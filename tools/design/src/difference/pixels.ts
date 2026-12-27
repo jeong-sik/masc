@@ -6,6 +6,7 @@ import type { Finding } from './finding.ts'
 import type { Laid, One, Thing } from './laid.ts'
 import { bounded } from './edges.ts'
 import { between, called, listed, px, sized } from './say.ts'
+import type { Other } from './shared.ts'
 
 export interface Box { readonly x: number; readonly y: number; readonly right: number; readonly bottom: number }
 type Tile = readonly [column: number, row: number]
@@ -75,11 +76,14 @@ function nudged({ was, is }: Thing): boolean {
   return before !== undefined && after !== undefined && before !== after
 }
 
-export function unexplained(laid: Laid, findings: readonly Finding[]): Finding[] {
+/** `shared` tells what an element shows from elsewhere. */
+export function unexplained(laid: Laid, findings: readonly Finding[], shared: (thing: Thing) => Other | undefined): Finding[] {
   const { before, after, things, page } = laid
   const tiles = differing(before, after)
-  // How the page itself looks shows everywhere, and a picture behind it is stretched with it. How it lays out what it holds shows in where that lies.
-  const stretched = before.long !== after.long && page.some(t => t.is?.dress.style['background-image'] !== undefined)
+  // How the page itself looks shows everywhere, and a picture behind it is stretched with it, as is what it draws beside its words, such
+  // as a frame around all that it holds. How it lays that out shows in where it lies.
+  const beside = (one: One | undefined) => JSON.stringify([one?.dress.before, one?.dress.after])
+  const stretched = page.some(t => (before.long !== after.long && t.is?.dress.style['background-image'] !== undefined) || beside(t.was) !== beside(t.is))
   if (!tiles.length || stretched || findings.some(f => f.thing && page.includes(f.thing) && WHOLE.has(f.kind))) return []
 
   const told = findings.flatMap(({ thing, kind }) => (thing ? (['was', 'is'] as const).flatMap(side => {
@@ -91,23 +95,41 @@ export function unexplained(laid: Laid, findings: readonly Finding[]): Finding[]
     const { x, y, right, bottom } = boxOf([tile])
     return !known.some(b => b.x < right && b.right > x && b.y < bottom && b.bottom > y)
   })
-  /** The smallest element that lies there. */
+  /** The smallest element that lies there, and of two that are as large the one within. */
   const at = ([column, row]: Tile): Thing | undefined => {
     const x = (column + 0.5) * TILE, y = (row + 0.5) * TILE
     let smallest: Thing | undefined, least = Infinity
     for (const t of things) {
       const n = t.is?.node
-      if (!n || n.w * n.h >= least || Math.abs(x - n.x - n.w / 2) > (n.w + TILE) / 2 || Math.abs(y - n.y - n.h / 2) > (n.h + TILE) / 2) continue
+      if (!n || n.w * n.h > least || Math.abs(x - n.x - n.w / 2) > (n.w + TILE) / 2 || Math.abs(y - n.y - n.h / 2) > (n.h + TILE) / 2) continue
       smallest = t
       least = n.w * n.h
     }
     return smallest
   }
+  /** The strokes that a drawing shows from elsewhere can reach out of it, where it does not cut them off. */
+  const reaching = things.flatMap(t => { const { is } = t, box = is?.tag === 'svg' && is.dress.style['overflow-x'] === undefined && shared(t) ? reached(is, true) : undefined; return box ? [{ t, box }] : [] })
   return [...Map.groupBy(open, at)].map(([thing, all]): Finding => {
-    const { x, y, right, bottom } = boxOf(all)
-    const what = { always: 'looks otherwise, though nothing that was read of it is other', text: `within ${sized(right - x, bottom - y)} at x ${x}, y ${y}` }
-    return { kind: 'pixels', hangs: [], what, ...(thing ? { key: `${thing.mark} pixels`, thing } : { key: 'page pixels', who: 'the page' }) }
+    const { x, y, right, bottom } = boxOf(all), beside = reaching.find(({ box: b }) => b.x < right + TILE && b.right > x - TILE && b.y < bottom + TILE && b.bottom > y - TILE)?.t
+    return {
+      kind: 'pixels', hangs: beside ? [`${beside.mark} look`, `${beside.mark} colour`] : [], ...(thing ? { key: `${thing.mark} pixels`, thing } : { key: 'page pixels', who: 'the page' }),
+      what: { always: `looks otherwise${beside ? ` beside ${called(beside)}` : ', though nothing that was read of it is other'}`, text: `within ${sized(right - x, bottom - y)} at x ${x}, y ${y}` },
+    }
   })
+}
+
+/** Whether the pictures show an element as they did: where it was, and with nothing in it or around it that is another. */
+export function asBefore({ before, after, page, homes }: Laid): (thing: Thing) => boolean {
+  const all = differing(before, after).map(tile => boxOf([tile]))
+  return thing => {
+    const { was, is } = thing
+    if (page.includes(thing)) return !all.length && before.height === after.height
+    // What stands in a home is seen somewhere else.
+    if (!was || !is || homes.has(thing)) return false
+    if (!was.node || !is.node) return !was.node && !is.node
+    const box = reached(is, true)
+    return !nudged(thing) && !all.some(b => box && b.x < box.right && b.right > box.x && b.y < box.bottom && b.bottom > box.y)
+  }
 }
 
 /** When more of a picture than this is another one, the rest of it is nothing to rely on. */
@@ -127,22 +149,16 @@ export function still({ before, after, things }: Laid): string | undefined {
   return `the first ${y}px are the same to the pixel${next ? `, down to ${called(next.t)}` : ''}`
 }
 
-type Style = Readonly<Record<string, string>>
-/** What words can come in many of. */
-const MANY: Readonly<Record<string, (style: Style) => string>> = {
-  size: s => px(parseFloat(s['font-size'] ?? '0')),
-  weight: s => s['font-weight'] ?? '400',
-  face: s => s['font-family']?.split(',')[0] ?? '',
-  colour: s => s['color'] ?? '',
-}
+/** In how many colours the words of a drawing come. No promise counts them. */
+const inksIn = ({ worn: { looks, dresses }, nodes }: Remembered): number =>
+  new Set(nodes.flatMap(({ mark, words }) => { const look = looks[mark]; return words && look ? [dresses[look.dress]!.style['color'] ?? ''] : [] })).size
+const MANY: Readonly<Record<string, (drawing: Remembered) => number>> = { size: d => d.many.sizes, weight: d => d.many.weights, face: d => d.many.faces, colour: inksIn }
 
 /** In how many sizes, weights, faces and colours the words come, where that is as it was. */
 export function asMany(frames: readonly Laid[]): string | undefined {
-  const styles = ({ worn: { looks, dresses }, nodes }: Remembered) => nodes.flatMap(({ mark, words }): Style[] => { const look = looks[mark]; return words && look ? [dresses[look.dress]!.style] : [] })
-  const all = frames.map(f => [styles(f.before), styles(f.after)] as const)
-  const many = Object.entries(MANY).flatMap(([name, kind]) => {
-    const count = (of: readonly Style[]) => new Set(of.map(kind)).size, now = all.map(([, is]) => count(is))
-    return all.every(([was], i) => count(was) === now[i]) ? [`${between(now, '')} ${name}${Math.max(...now) > 1 ? 's' : ''}`] : []
+  const many = Object.entries(MANY).flatMap(([name, count]) => {
+    const now = frames.map(f => count(f.after)), most = Math.max(...now)
+    return most && frames.every((f, i) => count(f.before) === now[i]) ? [`${between(now, '')} ${name}${most > 1 ? 's' : ''}`] : []
   })
   return many.length ? `words still come in ${listed(many)}` : undefined
 }

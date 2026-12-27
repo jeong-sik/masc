@@ -673,8 +673,7 @@ let unreadable_sources (store : Board.store) =
     | Posts_unobserved | Posts_refused _ | Posts_unsettled _ -> Some Posts in
   let comments = match store.comments_source with
     | Comments_readable _ | Comments_publishing _ -> None
-    | Comments_unobserved | Comments_recovered _ | Comments_refused _
-    | Comments_unsettled _ -> Some Comments in
+    | Comments_unobserved | Comments_refused _ | Comments_unsettled _ -> Some Comments in
   let votes = match store.votes_source with
     | Votes_readable _ -> None
     | Votes_publishing publication ->

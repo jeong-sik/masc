@@ -74,28 +74,6 @@ Read the diff.
 |}
 ;;
 
-let composition_document =
-  {|---
-name: lane-plan
-description: Read the lane status through a named plan.
----
-
-```toml composition
-[[compositions]]
-name = "lane-plan"
-description = "Read the lane status through a named plan."
-execution = "inline"
-
-[[compositions.nodes]]
-id = "lane"
-tool = "keeper_lane_status"
-[compositions.nodes.input]
-kind = "literal"
-value = {}
-```
-|}
-;;
-
 (* The row shape follows the [skills] table the snapshot froze; a table the
    snapshot refused or could not read has none. *)
 let test_available_list_follows_the_config_state () =
@@ -163,7 +141,7 @@ let capability_surface
   let tool_descriptors = Tool_descriptor.all_descriptors ()
     @ List.map Masc.Keeper_lane_addon_descriptor.create lane_addon_exports in
   let global_skill_catalog, diagnostics =
-    Masc.Keeper_skill_catalog.of_snapshot ~descriptors:tool_descriptors frozen
+    Masc.Keeper_skill_catalog.of_snapshot frozen
   in
   check int "catalog diagnostics" 0 (List.length diagnostics);
   Masc.Keeper_capability_surface.create_with_descriptors_policy
@@ -173,7 +151,7 @@ let capability_surface
     ~tool_deny
     ~skill_names
     ~global_skill_catalog
-    ~skill_inventory:(Inventory.of_snapshot ~descriptors:tool_descriptors frozen)
+    ~skill_inventory:(Inventory.of_snapshot frozen)
 ;;
 
 let exact_capability_by_reference surface reference =
@@ -241,8 +219,6 @@ let test_valid_instruction_and_exact_reference () =
   in
   let inventory = Inventory.of_snapshot frozen in
   let valid = valid_named "release-checklist" inventory in
-  (match valid.kind with
-   | Inventory.Instruction -> ());
   (match valid.catalog_status with
    | Inventory.Effective -> ()
    | Shadowed -> fail "effective instruction Skill was marked shadowed");
@@ -266,17 +242,6 @@ let test_valid_instruction_and_exact_reference () =
     "inventory names its frozen snapshot"
     (Snapshot.snapshot_revision frozen |> Snapshot.snapshot_revision_to_string)
     (Inventory.snapshot_revision inventory |> Snapshot.snapshot_revision_to_string)
-;;
-
-let test_valid_composition () =
-  let config = parse_config (config_text (source_row ~id:"only" ~path:"skills")) in
-  let inventory =
-    snapshot config [ [ candidate ~directory:"lane-plan" composition_document ] ]
-    |> Inventory.of_snapshot
-  in
-  let valid = valid_named "lane-plan" inventory in
-  match valid.kind with
-  | Inventory.Instruction -> ()
 ;;
 
 let test_invalid_sibling_isolated_with_digest () =
@@ -585,12 +550,9 @@ let test_shadowed_and_invalid_skills_keep_typed_availability () =
   in
   ignore (Masc_test_deps.init_unified_tool_registry ());
   let descriptors = Tool_descriptor.all_descriptors () in
-  let preparation = Masc.Keeper_skill_catalog.prepare_snapshot ~descriptors frozen in
-  let other = snapshot config [ []; [] ] in
-  ignore (Masc.Keeper_skill_catalog.of_snapshot ~descriptors other);
-  let inventory = Inventory.of_prepared preparation in
-  let catalog, diagnostics = Masc.Keeper_skill_catalog.prepared_catalog preparation in
-  check int "the retained catalog still has its effective Skill" 1
+  let inventory = Inventory.of_snapshot frozen in
+  let catalog, diagnostics = Masc.Keeper_skill_catalog.of_snapshot frozen in
+  check int "the catalog has its effective Skill" 1
     (List.length (Masc.Keeper_skill_catalog.skills catalog));
   check int "valid catalog projection keeps no fabricated diagnostic" 0 (List.length diagnostics);
   check int "retained inventory keeps both exact source entries" 2 (List.length (valid_items inventory));
@@ -1152,7 +1114,6 @@ let () =
     [ ( "inventory"
       , [ test_case "valid instruction and exact reference" `Quick
             test_valid_instruction_and_exact_reference
-        ; test_case "valid composition" `Quick test_valid_composition
         ; test_case "invalid sibling isolation" `Quick
             test_invalid_sibling_isolated_with_digest
         ; test_case "catalog source precedence" `Quick

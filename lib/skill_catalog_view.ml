@@ -26,17 +26,13 @@ let surfaces_of_snapshot snapshot =
   let catalog, diagnostics = Keeper_skill_catalog.all_entries_of_snapshot snapshot in
   let skills = Keeper_skill_catalog.skills catalog in
   let instruction (skill : Keeper_skill_catalog.skill) =
-    match skill.reference with
-    | None -> None
-    | Some reference ->
-      (match skill.surface with
-       | Keeper_skill_catalog.Instruction ->
-         Some
-           (Instruction
-              { reference
-              ; profile =
-                  Keeper_skill_observability.of_skill_with_reference reference skill
-              }))
+    Option.map
+      (fun reference ->
+         Instruction
+           { reference
+           ; profile = Keeper_skill_observability.of_skill_with_reference reference skill
+           })
+      skill.reference
   in
   let projected_references =
     List.filter_map (fun (skill : Keeper_skill_catalog.skill) -> skill.reference) skills

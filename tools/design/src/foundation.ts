@@ -101,7 +101,8 @@ export interface Foundation {
 export interface Problem { readonly line: number; readonly why: string }
 export type Read<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly problems: readonly Problem[] }
 
-const NAME = /^[a-z][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)*$/
+/** What a line can decide. */
+export const NAME = /^[a-z][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)*$/
 /** A name as CSS can have it, without its dots. */
 export const dashed = (name: string): string => name.replaceAll('.', '-')
 /** The one name that belongs to no facet: the screens that ranges run between. */
@@ -109,7 +110,8 @@ export const SCREEN = 'screen'
 export const isFacet = (word: string): word is Facet => FACETS.some(f => f === word)
 const isMeasure = (word: string): word is Measure => Object.hasOwn(MEASURES, word)
 
-function splitReason(text: string): [string, string | undefined] {
+/** What stands before the word because, and what after it. */
+export function splitReason(text: string): [string, string | undefined] {
   const at = text.search(/\sbecause\s/)
   return at < 0 ? [text.trim(), undefined] : [text.slice(0, at).trim(), text.slice(at).trim().slice('because'.length).trim()]
 }

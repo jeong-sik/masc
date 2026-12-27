@@ -77,21 +77,6 @@ val projection :
 (** Observe a Goal and serialize that observation with
     {!observation_to_yojson}; the wire states and fields are unchanged. *)
 
-type work_notice = Preparing of Patchbay_causes.Measurement.t | Committed of Patchbay_causes.Measurement.t | Uncommitted of Patchbay_causes.Measurement.t
-val set_work_observer : (work_notice -> unit) -> unit
-(** These notifications are synchronous, inside the primary Goal transaction.
-    The receiver may freeze the original witness in memory and must perform no I/O. *)
-
-val resolve_work : Workspace_utils.config -> Patchbay_causes.Measurement.t list ->
-  (Patchbay_causes.Measurement.t * Patchbay_causes.Measurement.resolution) list * string option
-(** Resolve exact committed observations and proven nonwrites using the primary outbox
-    and the ledger. An exclusion needs complete evidence consistent with the original
-    receipt. A conflicting witness stays pending. Independent confirmations survive a
-    damaged later row. Only the primary snapshot holds the Goal lock. *)
-
-val set_turn_capture : (keeper:string -> Goal_event_row.writing_turn option) -> unit
-(** Resolve the authenticated Keeper against the invocation currently writing. *)
-
 val content_revision : t -> string
 (** Digest of the Goal, criterion revision, observed value and evidence. *)
 

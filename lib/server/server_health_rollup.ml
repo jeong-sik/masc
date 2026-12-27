@@ -13,7 +13,6 @@ type t =
    response carries: it carries every section, named here or not. *)
 let rolled_up_section_names =
   [
-    "keeper_fibers";
     "fd_observation";
     "fd_accountant";
     "provider_connection_cache";
@@ -28,8 +27,6 @@ let rolled_up_section_names =
     "keeper_event_queue";
     "keeper_waiting_inventory";
     "typesafeai";
-    "keeper_terminal_effect_policy";
-    "keeper_observability_artifacts";
     "skill_catalog";
     "schedule_runner";
     "runtime_startup_degradation";
@@ -37,13 +34,6 @@ let rolled_up_section_names =
     "rocq_source_observation";
     "auxiliary_startup";
     "paused_keepers";
-    "keeper_config_error_count";
-    "keeper_config_errors";
-    "keeper_config_probe_error";
-    "keeper_config_schema_status";
-    "keeper_config_schema_blocking";
-    "keeper_config_schema_terminal_reason";
-    "keeper_config_operator_action_required";
   ]
 ;;
 

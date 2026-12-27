@@ -4,9 +4,6 @@
     This module assembles documents into a duplicate-free, name-sorted catalog
     of instruction skills served through {!Keeper_instruction_skill}. *)
 
-type surface =
-  | Instruction
-
 type provenance = private
   { source_root : string option
   ; resource_read_max_bytes : Skill_source_config.resource_read_max_bytes option
@@ -19,7 +16,6 @@ type skill = private
   ; body : string
   ; reference : Skill_reference.t option
   ; provenance : provenance option
-  ; surface : surface
   }
 
 type t
@@ -72,30 +68,21 @@ val validate_authored_source :
 val partition_documents :
   (string * string) list -> t * rejected_document list
 
-type prepared
+type projected_entry =
+  { snapshot_entry : Skill_catalog_snapshot.entry
+  ; projection : entry_projection
+  ; effective : bool
+      (** Whether no earlier source declares the same name. *)
+  }
 
-val prepare_snapshot :
-  descriptors:Keeper_tool_descriptor.t list -> Skill_catalog_snapshot.t -> prepared
-val prepared_matches :
-  prepared -> descriptors:Keeper_tool_descriptor.t list -> Skill_catalog_snapshot.t -> bool
-val prepared_snapshot : prepared -> Skill_catalog_snapshot.t
-val prepared_descriptor_count : prepared -> int
-val prepared_catalog : prepared -> t * projection_diagnostic list
-val project_prepared_entry : prepared -> Skill_catalog_snapshot.entry -> entry_projection
-val fold_prepared_entries :
-  prepared ->
-  init:'a ->
-  f:('a -> Skill_catalog_snapshot.entry -> entry_projection -> effective:bool -> 'a) ->
-  'a
+val project_snapshot : Skill_catalog_snapshot.t -> projected_entry list
+(** Every document of the snapshot, in its order. *)
 
-val of_snapshot :
-  ?descriptors:Keeper_tool_descriptor.t list -> Skill_catalog_snapshot.t -> t * projection_diagnostic list
+val of_snapshot : Skill_catalog_snapshot.t -> t * projection_diagnostic list
+(** The Skills a name reads: the effective entries. *)
 
-val all_entries_of_snapshot :
-  ?descriptors:Keeper_tool_descriptor.t list -> Skill_catalog_snapshot.t -> t * projection_diagnostic list
-
-val project_entry_or_fallback :
-  ?descriptors:Keeper_tool_descriptor.t list -> Skill_catalog_snapshot.t -> Skill_catalog_snapshot.entry -> entry_projection
+val all_entries_of_snapshot : Skill_catalog_snapshot.t -> t * projection_diagnostic list
+(** The shadowed entries too. *)
 
 val project_turn : names:string list option -> global:t -> turn_projection
 
@@ -107,6 +94,5 @@ val empty : t
 val skills : t -> skill list
 val find : t -> string -> skill option
 val instruction_entries : t -> (string * string * string) list
-val surface_to_string : surface -> string
 val error_code : error -> string
 val error_to_string : error -> string

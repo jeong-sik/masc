@@ -5,7 +5,8 @@ import type { Finding } from './finding.ts'
 import { PAGE, partKey } from './keys.ts'
 import type { Laid, One, Paired, Thing } from './laid.ts'
 import { moved } from './order.ts'
-import { called, listed, pieces, px, quoted, sized } from './say.ts'
+import { alike, apart, textIn } from './said.ts'
+import { called, compared, listed, pieces, px, quoted, sized } from './say.ts'
 import { writerOf } from './writer.ts'
 
 export interface Wrote {
@@ -16,6 +17,8 @@ export interface Wrote {
   room(thing: Thing): string | undefined
   /** Whether it was moved in the page. */
   moving(thing: Thing): boolean
+  /** The element of the sheet that asks for another part, or for one or none, where it is this one or this one is given to it. */
+  relaid(thing: Thing): string | undefined
   /** Whether one that is told to have moved past it stayed perhaps, and it was moved itself. */
   swapped(thing: Thing): boolean
   /** What was written of an element, or else around it and in it, for rules that count and look around. Or anywhere, for one that looks so far. */
@@ -34,16 +37,16 @@ function attributes(was: Attributes, is: Attributes): string[] {
     const [before, after] = [was[name], is[name]], said = name || 'its words'
     if (before?.startsWith('data:') || after?.startsWith('data:')) return 'shows another picture'
     if (before === undefined) return after ? `${said} is ${short(after)}` : `${said} is new`
-    return after === undefined ? `${said} is gone, was ${short(before)}` : `${said} is ${short(after)}, was ${short(before)}`
+    if (after === undefined) return `${said} is gone, was ${short(before)}`
+    const [had, has] = compared(before, after, MOST)
+    return `${said} is ${short(has)}, was ${short(had)}`
   })
 }
 
-const READ = 200   // As in nodes.ts.
-/** What it says, as somebody reads that: with the words of a bold element in its line. Of a text that was not read to its end its own words tell. */
-function words(was: One, is: One, own: readonly [was: string, is: string]): string {
-  const read = [was.node?.reads ?? own[0], is.node?.reads ?? own[1]] as const, [had, has] = read.some(text => text.length >= READ) ? own : read
-  if (had === has) return 'says the same, split otherwise into elements'
-  const [before, after] = pieces(had, has)
+/** What it says, as somebody reads that: with the words of the elements in it. */
+function words(was: string, is: string): string {
+  if (alike(was, is)) return 'says the same, split otherwise into elements'
+  const [had, has] = apart(was, is), [before, after] = pieces(had, has)
   return !had ? `says ${short(has)}` : !has ? `no longer says ${short(had)}` : `says ${short(after)}, was ${short(before)}`
 }
 
@@ -84,8 +87,10 @@ export function wroteIn(both: Laid, which: Paired): Wrote {
   const enclosed = (t: Thing, side: 'was' | 'is') => heldBy(t, side).filter(o => !isBoth(o)).length
   const waits = (t: Thing | undefined): boolean => { for (let h = t; h; h = holder(h, 'is')) if (h.is && shut(h.is)) return true; return false }
   const movers = new Map<Thing, readonly Thing[]>()
-  for (const [, all] of Map.groupBy(things.filter(isBoth), t => holderIn(t, 'is'))) {
-    const stays = (t: Thing) => holderIn(t, 'was') === holderIn(t, 'is'), stayed = all.filter(stays)
+  for (const [above, all] of Map.groupBy(things.filter(isBoth), t => holderIn(t, 'is'))) {
+    // A part need not have an element of its own around what is given to it, so this can go elsewhere and still have the same holder. What went with its holder is told with that.
+    const along = above && writer.regave(above)
+    const stays = (t: Thing) => { const by = writer.regave(t); return holderIn(t, 'was') === holderIn(t, 'is') && (by === undefined || by === along) }, stayed = all.filter(stays)
     for (const t of all) if (!stays(t)) movers.set(t, [])
     const places = stayed.map(t => order.get(t.was.mark)!), gone = moved(places, stayed.map(t => 1 + heldBy(t, 'is').length))
     // When as few others could have moved instead, nobody can tell which did.
@@ -123,9 +128,10 @@ export function wroteIn(both: Laid, which: Paired): Wrote {
     // One that lost all its words, or had none, can be drawn on one side alone. Of others that are not drawn nothing is told.
     const [said, says] = [wordsOf(was), wordsOf(is)], worded = said !== says && (was.node && is.node ? true : !!(was.node ?? is.node) && !(said && says))
     const stands = [
-      ...(was.tag !== is.tag ? [`is a ${is.tag}, was a ${was.tag}`] : []),
+      ...(was.tag !== is.tag ? [`is <${is.tag}>, was <${was.tag}>`] : []),
       ...attributes(was.look.attributes, is.look.attributes),
-      ...(worded ? [words(was, is, [said, says])] : []),
+      // Nobody reads what is not drawn, so its own words tell there.
+      ...(worded ? [was.node && is.node ? words(textIn(before, was), textIn(after, is)) : words(said, says)] : []),
       ...(was.look.inner !== is.look.inner && !worded ? [is.tag === 'svg' ? 'is drawn with other strokes' : 'has other markup inside that has no mark'] : []),
     ]
     if (!given.length && !stands.length) continue
@@ -134,7 +140,9 @@ export function wroteIn(both: Laid, which: Paired): Wrote {
     const all = by === undefined || by === its ? [{ by: its!, or, text: [...given, ...stands] }] : [{ by, or: [], text: given }, { by: its!, or, text: stands }]
     other.set(t, its === PAGE ? t.mark : its!)
     const named = (one: typeof was) => Object.entries(one.look.attributes).filter(([name]) => !UNFELT.test(name))
-    if (worded || was.look.inner !== is.look.inner || was.tag !== is.tag || !same(named(was), named(is))) roomy.add(t)
+    // Symbols that stand somewhere unseen need no room there.
+    const isSeen = is.tag !== 'svg' || !!(was.node ?? is.node)
+    if (isSeen && (worded || was.look.inner !== is.look.inner || was.tag !== is.tag || !same(named(was), named(is)))) roomy.add(t)
     for (const one of all) findings.push({ ...told(t, one.by), or: one.or, what: { text: one.text.join('; ') } })
   }
   for (const t of page) {
@@ -149,6 +157,8 @@ export function wroteIn(both: Laid, which: Paired): Wrote {
   return {
     findings: findings.map(f => (f.kind === 'words' ? { ...f, or: [...f.or ?? [], ...[...f.hangs].filter(key => !keys.has(key))] } : f)),
     key: t => other.get(t), room: t => (roomy.has(t) || !isBoth(t) ? other.get(t) : undefined), moving: t => movers.has(t), swapped: t => swapped.has(t),
+    // A part that asks for another one does so at many places, and nobody knows what a page typed anew asked for there before.
+    relaid(t) { const by = writer.relaid(t); return by?.startsWith('<') ? undefined : by },
     around(t, anywhere) {
       const own = other.get(t)
       if (own !== undefined) return [own]

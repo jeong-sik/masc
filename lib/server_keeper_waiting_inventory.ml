@@ -341,6 +341,13 @@ let urgency_what_suffix : Keeper_event_queue.urgency -> string = function
   | Low -> " (낮은 우선순위)"
 ;;
 
+(* How the operator boundary names one pending event. *)
+let event_address (selection : Keeper_event_queue_state.pending_selection) =
+  [ "source_ref", `String (Keeper_event_queue_state.source_snapshot_ref selection.source)
+  ; "source_incarnation", `String (Int64.to_string selection.admitted_revision)
+  ]
+;;
+
 (* Pending Connector_attention stimuli repeat one row per accepted message
    (the intake invariant keeps every event durable), so a Keeper that cannot
    consume right now — a blocked lane, a stalled cycle — turns the inventory
@@ -348,9 +355,9 @@ let urgency_what_suffix : Keeper_event_queue.urgency -> string = function
    drains a same-conversation backlog in one turn, so per-event rows carry no
    operator decision the aggregate loses: this projection collapses every
    pending Connector_attention stimulus into one row per urgency with a count
-   and the oldest arrival in that urgency. The first member in queue order
-   supplies its [source_ref] / [source_incarnation] to the operator boundary,
-   and [detail] lists a bounded set of its group's member event IDs.
+   and the oldest arrival in that urgency. [detail] lists a bounded set of its
+   group's member event IDs and every member's exact address, so the operator
+   boundary can cancel, transfer, or reprioritize any one of them.
    A singleton urgency group renders exactly the ungrouped row.
 
    Pending Schedule_due stimuli of one schedule repeat the same way: a
@@ -396,7 +403,7 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
            let urgency = Keeper_stimulus_wake_policy.effective_urgency stimulus in
            By_urgency.update urgency
              (fun members ->
-                Some ((event_id, stimulus.arrived_at) :: Option.value members ~default:[]))
+                Some ((event_id, selection) :: Option.value members ~default:[]))
              groups
          | Bootstrap | Board_routing_pending _ | Board_signal _ | Board_attention _
          | Schedule_due _ | Hitl_resolved _ | Ask_answered _
@@ -601,7 +608,8 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
                let count = List.length members in
                let oldest_arrived_at =
                  List.fold_left
-                   (fun oldest (_, arrived_at) -> Float.min oldest arrived_at)
+                   (fun oldest (_, (member : Keeper_event_queue_state.pending_selection)) ->
+                      Float.min oldest member.source.arrived_at)
                    stimulus.arrived_at members
                in
                let event_id_limit = 10 in
@@ -619,6 +627,11 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
                           @ [ "group_count", `Int count
                             ; "group_event_ids", `List (List.map (fun id -> `String id) event_ids)
                             ; "group_event_ids_truncated", `Bool (count > event_id_limit)
+                            ; ( "group_members"
+                              , `List
+                                  (List.rev_map
+                                     (fun (_, member) -> `Assoc (event_address member))
+                                     members) )
                             ]))
                     :: acc)
                  rest)
@@ -649,13 +662,10 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
                            * Keeper_continuation_channel.t
                            * Keeper_event_queue_state.pending_selection) ->
                       `Assoc
-                        [ ( "source_ref"
-                          , `String (Keeper_event_queue_state.source_snapshot_ref member.source) )
-                        ; ( "source_incarnation"
-                          , `String (Int64.to_string member.admitted_revision) )
-                        ; "tool_result_receipt_id", `String receipt_id
-                        ; "channel", Keeper_continuation_channel.public_yojson channel
-                        ])
+                        (event_address member
+                         @ [ "tool_result_receipt_id", `String receipt_id
+                           ; "channel", Keeper_continuation_channel.public_yojson channel
+                           ]))
                    members
                in
                go

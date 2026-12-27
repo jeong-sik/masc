@@ -254,7 +254,7 @@ let test_failed_comments_write_preserves_later_sources () =
   (match active.comments_source with
    | Board.Comments_unsettled _ -> ()
    | Board.Comments_unobserved | Board.Comments_readable _ | Board.Comments_publishing _
-   | Board.Comments_recovered _ | Board.Comments_refused _ ->
+   | Board.Comments_refused _ ->
      Alcotest.fail "actual post-rename comments uncertainty was not retained");
   check_later "failed comments source stops before later writes";
   let before_flush = !syncs in

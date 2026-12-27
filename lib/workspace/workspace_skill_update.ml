@@ -30,31 +30,18 @@ type audit_observation = Workspace_skill_publish.audit_observation =
   | Audit_call_returned
   | Audit_unconfirmed
 
-type skill_kind =
-  | Instruction_skill_kind
-
-let skill_kind_to_string = function
-  | Instruction_skill_kind -> "instruction"
-;;
-
 type update_outcome =
   | Updated_and_published of
       { reference : Skill_reference.t
       ; snapshot_revision : string
-      ; kind : skill_kind
-      ; diagnostics : string list
       }
   | Unchanged of
       { reference : Skill_reference.t
       ; snapshot_revision : string
-      ; kind : skill_kind
-      ; diagnostics : string list
       }
   | Updated_but_unpublished of
       { reference : Skill_reference.t
       ; reason : string
-      ; kind : skill_kind
-      ; diagnostics : string list
       }
 
 type history_root = Workspace_root | Source_root

@@ -78,7 +78,7 @@ let check_skill action kind () =
   let id, current = Model.modal_mark_submitting_with_id form first in
   let outcome : Wire_skills.skill_editor_outcome =
     { status = "saved"; snapshot_revision = None; reason = None;
-      recovery_id = None; audit_status = None; preview = None }
+      recovery_id = None; audit_status = None }
   in
   let reply modal_submission_id reference result =
     Msg.Reply_skill_editor_outcome { modal_submission_id; action; reference; result }
@@ -90,11 +90,8 @@ let check_skill action kind () =
   check_failure current (reply id "alpha" (Error error));
   check_success current (reply id "alpha" (Ok outcome))
 
-let with_preview reference (m : Model.t) =
-  let preview : Wire_skills.skill_editor_preview =
-    { reference; kind = None; activation_tool = None; execution = None;
-      body_bytes = None; diagnostics = [] }
-  in
+let with_preview checked (m : Model.t) =
+  let preview : Wire_skills.skill_editor_preview = { checked } in
   { m with runtime = Runtime_skills_store.apply_skill_editor_preview ~observed_at:now preview m.runtime }
 
 let inspecting name =
@@ -116,10 +113,10 @@ let success ~action ~reference modal_submission_id =
   Msg.Reply_skill_editor_outcome
     { modal_submission_id; action; reference;
       result = Ok { status = "saved"; snapshot_revision = None; reason = None;
-                    recovery_id = None; audit_status = None; preview = None } }
+                    recovery_id = None; audit_status = None } }
 
 let test_unrelated_skill_write () =
-  let m = loaded_skill ~requested:"alpha" ~reference:"beta" |> with_preview (Some "beta") in
+  let m = loaded_skill ~requested:"alpha" ~reference:"beta" |> with_preview "beta" in
   let next, cmds = receive m (success ~action:`Delete ~reference:"alpha" m.modal_submission_seq) in
   check bool "a request alias does not own the resolved source" true
     (next.runtime.skill_editor_loaded = m.runtime.skill_editor_loaded);
@@ -133,20 +130,18 @@ let test_unrelated_skill_write () =
        | _ -> false) cmds)
 
 let test_saved_after_escape () =
-  List.iter (fun reference ->
-    let m = loaded_skill ~requested:"a" ~reference:"alpha" |> with_preview reference in
-    let kind = Nav.Skill_edit_form { reference = "alpha" } in
-    let opened, _ = Nav_forms.open_inline_modal m kind in
-    let id, pending = Model.modal_mark_submitting_with_id (Modal_form.inline_modal_for kind) opened in
-    let closed, _ =
-      Update.execute_action ~now pending Masc_tui_keymap.Keymap.Pop_back_or_close
-    in
-    check bool "the inspector had a preview before the write completed" true
-      (Observed.is_value closed.runtime.skill_editor_preview);
-    let next, _ = receive closed (success ~action:`Save ~reference:"alpha" id) in
-    check bool "the saved skill has no pre-save preview" true
-      (next.runtime.skill_editor_preview = Observed.absent))
-    [Some "alpha"; None]
+  let m = loaded_skill ~requested:"a" ~reference:"alpha" |> with_preview "alpha" in
+  let kind = Nav.Skill_edit_form { reference = "alpha" } in
+  let opened, _ = Nav_forms.open_inline_modal m kind in
+  let id, pending = Model.modal_mark_submitting_with_id (Modal_form.inline_modal_for kind) opened in
+  let closed, _ =
+    Update.execute_action ~now pending Masc_tui_keymap.Keymap.Pop_back_or_close
+  in
+  check bool "the inspector had a preview before the write completed" true
+    (Observed.is_value closed.runtime.skill_editor_preview);
+  let next, _ = receive closed (success ~action:`Save ~reference:"alpha" id) in
+  check bool "the saved skill has no pre-save preview" true
+    (next.runtime.skill_editor_preview = Observed.absent)
 
 let catalog ~reference ~reference_json =
   let surface : Wire_skills.skill_surface_entry =
@@ -196,14 +191,14 @@ let test_created_source_takes_precedence () =
   in
   let m = { m with runtime =
       Runtime_skills_store.apply_skill_editor_loaded ~observed_at:now ~reference loaded m.runtime }
-          |> with_preview (Some reference)
+          |> with_preview reference
   in
   let check_source ~status ~first ~second expected =
     let next, _ =
       receive m (Msg.Reply_skill_editor_outcome {
         action = `Create; reference; modal_submission_id = 31;
         result = Ok { status; snapshot_revision = Some "r3"; reason = None;
-                      recovery_id = None; audit_status = None; preview = None } })
+                      recovery_id = None; audit_status = None } })
     in
     let seen, cmds =
       receive next (Msg.Reply_skills (Ok { state = "ready"; snapshot_revision = Some "r3";
@@ -292,7 +287,7 @@ let test_reopened_delete_keeps_source () =
 let test_new_skill_preview () =
   let m = loaded_skill ~requested:"alpha" ~reference:"alpha" in
   let m, _ = Nav_forms.open_inline_modal m Nav.Skill_create_form in
-  let m = with_preview None m in
+  let m = with_preview "alpha" m in
   let next, _ = receive m (success ~action:`Save ~reference:"alpha" m.modal_submission_seq) in
   check bool "a previous save cannot clear a new skill's preview" true
     (next.runtime.skill_editor_preview = m.runtime.skill_editor_preview);
@@ -304,9 +299,7 @@ let test_new_skill_preview () =
   check bool "an inspector reload cannot clear a create preview" true
     (after.runtime.skill_editor_preview = m.runtime.skill_editor_preview)
 
-let preview : Wire_skills.skill_editor_preview =
-  { reference = Some reference; kind = None; activation_tool = None;
-    execution = None; body_bytes = None; diagnostics = ["fixture"] }
+let preview : Wire_skills.skill_editor_preview = { checked = reference }
 
 let check_ignored m reply =
   let next, cmds = receive m reply in
@@ -332,14 +325,14 @@ let test_superseded_read () =
        (Runtime_skills_store.skill_editor_loaded_for ~reference invalid.runtime));
   let m, _ = receive m (Msg.Reply_skill_editor_preview
     { reference; reference_json = later_revision; result = Ok preview }) in
-  check bool "current diagnostics apply" true
+  check bool "the current preview applies" true
     (Observed.to_option m.runtime.skill_editor_preview = Some preview);
   let creating, _ = Nav_forms.open_inline_modal m Nav.Skill_create_form in
   List.iter (fun result ->
     check_ignored m (Msg.Reply_skill_editor_preview { reference; reference_json; result });
     check_ignored creating (Msg.Reply_skill_editor_preview
         { reference; reference_json = later_revision; result }))
-    [Ok { preview with diagnostics = [] }; Error error];
+    [Ok { Wire_skills.checked = "older" }; Error error];
   let mismatch = Msg.Workspace_mismatch { expected_instance = Some "old";
       observed_instance = Some "new"; observed_workspace_sha256 = None; message = "changed" } in
   let recovered, _ = receive m (Msg.Reply_skill_editor_loaded
@@ -414,7 +407,7 @@ let test_superseded_preview_auth () =
   in
   let m, _ = request_preview (create_form (initial ())) in
   let m = { m with server_identity = { m.server_identity with health = Some health };
-                  last_auth_recheck_mono = None } |> with_preview None in
+                  last_auth_recheck_mono = None } |> with_preview reference in
   let replies =
     [ (fun err -> Msg.Reply_skill_editor_preview_new { preview_id = -1; result = Error err });
       (fun err -> Msg.Reply_skill_editor_preview

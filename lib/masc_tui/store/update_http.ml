@@ -368,8 +368,6 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_work.gate_mutation ~now ~label ~reread result m
   | Msg.Reply_skill_editor_sources result ->
       Update_http_settings.skill_editor_sources ~now result m
-  | Msg.Reply_skill_editor_tools result ->
-      Update_http_settings.skill_editor_tools ~now result m
   | Msg.Reply_skill_editor_loaded { reference; reference_json; result } ->
       Update_reply_skill_read.source ~now ~reference ~reference_json result m
   | Msg.Reply_skill_editor_preview { reference; reference_json; result } ->

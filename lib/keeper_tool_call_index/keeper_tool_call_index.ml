@@ -158,18 +158,7 @@ type cursor =
   ; generation : string
   }
 
-let sqlite_error db operation rc =
-  Printf.sprintf
-    "%s: rc=%s detail=%s"
-    operation
-    (Sqlite3.Rc.to_string rc)
-    (Sqlite3.errmsg db)
-;;
-
-let exec db ~operation sql =
-  let rc = Sqlite3.exec db sql in
-  if Sqlite3.Rc.is_success rc then Ok () else Error (sqlite_error db operation rc)
-;;
+module Sql = Sqlite_statement.Text
 
 let close_db db =
   let closed = Sqlite3.db_close db in
@@ -178,13 +167,6 @@ let close_db db =
   (* fire-and-forget: the value is only kept reachable, never read. *)
   ignore (Sys.opaque_identity db);
   closed
-;;
-
-(* A finalize that fails leaves nothing for a caller to do, and the statement
-   is unreachable either way. *)
-let finalize stmt =
-  (* fire-and-forget: nothing to do with the code. *)
-  ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t)
 ;;
 
 (* Column decoders for result rows. Each lists every [Sqlite3.Data.t]
@@ -216,33 +198,6 @@ let nullable_text_cell = function
     None
 ;;
 
-(* Every statement runs through here so a caller cannot forget to finalize;
-   an abandoned statement holds the WAL read lock open. *)
-let with_stmt db ~operation sql f =
-  match Sqlite3.prepare db sql with
-  | exception Sqlite3.Error detail -> Error (operation ^ ": prepare failed: " ^ detail)
-  | stmt ->
-    Fun.protect ~finally:(fun () -> finalize stmt) (fun () ->
-      try f stmt with Sqlite3.Error detail -> Error (operation ^ ": " ^ detail))
-;;
-
-let step_done db ~operation stmt =
-  match Sqlite3.step stmt with
-  | Sqlite3.Rc.DONE -> Ok ()
-  | (Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.ROW | Sqlite3.Rc.UNKNOWN _) as rc -> Error (sqlite_error db operation rc)
-;;
-
-let single_int db ~operation sql =
-  with_stmt db ~operation sql (fun stmt ->
-    match Sqlite3.step stmt with
-    | Sqlite3.Rc.ROW ->
-      (match Sqlite3.column stmt 0 with
-       | Sqlite3.Data.INT value -> Ok (Int64.to_int value)
-       | Sqlite3.Data.NONE | Sqlite3.Data.NULL | Sqlite3.Data.FLOAT _ | Sqlite3.Data.TEXT _
-       | Sqlite3.Data.BLOB _ -> Error (operation ^ ": expected an integer"))
-    | (Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.DONE | Sqlite3.Rc.UNKNOWN _) as rc -> Error (sqlite_error db operation rc))
-;;
-
 let tuning_pragmas_sql =
   [ "set cache size", "PRAGMA cache_size=-65536"
   ; "set mmap size", "PRAGMA mmap_size=268435456"
@@ -255,27 +210,24 @@ let apply_tuning_pragmas db =
     (fun (operation, sql) ->
        (* fire-and-forget: best-effort tuning matching Tool_metrics_store;
           platforms without mmap or restricted pragmas keep SQLite defaults. *)
-       ignore (exec db ~operation sql : (unit, string) result))
+       ignore (Sql.exec db ~operation sql : (unit, string) result))
     tuning_pragmas_sql
 ;;
 
 let configure ~stamp_version db =
-  let* () = exec db ~operation:"set busy timeout" "PRAGMA busy_timeout=5000" in
-  let* _ =
-    with_stmt db ~operation:"set WAL journal mode" "PRAGMA journal_mode=WAL" (fun stmt ->
-      match Sqlite3.step stmt with
-      | Sqlite3.Rc.ROW | Sqlite3.Rc.DONE -> Ok ()
-      | (Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.UNKNOWN _) as rc -> Error (sqlite_error db "set WAL journal mode" rc))
+  let* () = Sql.exec db ~operation:"set busy timeout" "PRAGMA busy_timeout=5000" in
+  let* () =
+    Sqlite_file.set_journal db Wal |> Result.map_error Sqlite_file.journal_error_to_string
   in
-  let* () = exec db ~operation:"set NORMAL synchronous" "PRAGMA synchronous=NORMAL" in
+  let* () = Sql.exec db ~operation:"set NORMAL synchronous" "PRAGMA synchronous=NORMAL" in
   apply_tuning_pragmas db;
   (* INSERT OR REPLACE deletes a prior indexed row. Its delete trigger must
      run too, so the derived identity witness counts retained rows exactly. *)
-  let* () = exec db ~operation:"enable identity replacement triggers" "PRAGMA recursive_triggers=ON" in
-  let* () = exec db ~operation:"enable derived source ownership" "PRAGMA foreign_keys=ON" in
-  let* () = exec db ~operation:"create index schema" schema_sql in
+  let* () = Sql.exec db ~operation:"enable identity replacement triggers" "PRAGMA recursive_triggers=ON" in
+  let* () = Sql.exec db ~operation:"enable derived source ownership" "PRAGMA foreign_keys=ON" in
+  let* () = Sql.exec db ~operation:"create index schema" schema_sql in
   if stamp_version then
-    exec
+    Sql.exec
       db
       ~operation:"stamp schema version"
       (Printf.sprintf "PRAGMA user_version=%d" schema_version)
@@ -312,8 +264,8 @@ let open_store ~ledger_dir =
         (* fire-and-forget: the open failed or this handle will be replaced. *)
         if not !keep then ignore (close_db db : bool))
       (fun () ->
-        let* version = single_int db ~operation:"read schema version" "PRAGMA user_version" in
-        if version <> schema_version then Ok None
+        let* version = Sql.int64 db ~operation:"read schema version" "PRAGMA user_version" in
+        if Int64.to_int version <> schema_version then Ok None
         else
           let* () = configure ~stamp_version:false db in
           keep := true;
@@ -359,35 +311,28 @@ let forget_for_ledger ~ledger_dir =
 ;;
 
 let read_cursors store =
-  with_stmt
+  Sql.rows
     store.db
     ~operation:"read cursors"
     "SELECT ledger_path, boundary, device, inode, generation FROM cursors"
+    []
     (fun stmt ->
-       let rec loop acc =
-         match Sqlite3.step stmt with
-         | Sqlite3.Rc.ROW ->
-           if Sqlite3.column_count stmt <> 5 then
-             Error "read cursors: unexpected column types"
-           else
-             (match
-                ( text_cell (Sqlite3.column stmt 0)
-                , int_cell (Sqlite3.column stmt 1)
-                , int_cell (Sqlite3.column stmt 2)
-                , int_cell (Sqlite3.column stmt 3)
-                , text_cell (Sqlite3.column stmt 4) )
-              with
-              | Some path, Some boundary, Some device, Some inode, Some generation ->
-                let cursor =
-                  { boundary = Int64.to_int boundary; device = Int64.to_int device
-                  ; inode = Int64.to_int inode; generation }
-                in
-                loop ((path, cursor) :: acc)
-              | _ -> Error "read cursors: unexpected column types")
-         | Sqlite3.Rc.DONE -> Ok acc
-         | (Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.UNKNOWN _) as rc -> Error (sqlite_error store.db "read cursors" rc)
-       in
-       loop [])
+       match
+         ( text_cell (Sqlite3.column stmt 0)
+         , int_cell (Sqlite3.column stmt 1)
+         , int_cell (Sqlite3.column stmt 2)
+         , int_cell (Sqlite3.column stmt 3)
+         , text_cell (Sqlite3.column stmt 4) )
+       with
+       | Some path, Some boundary, Some device, Some inode, Some generation ->
+         Ok
+           ( path
+           , { boundary = Int64.to_int boundary
+             ; device = Int64.to_int device
+             ; inode = Int64.to_int inode
+             ; generation
+             } )
+       | _ -> Error "read cursors: unexpected column types")
 ;;
 
 let keeper_of_row json =
@@ -495,56 +440,12 @@ let cursor_sql =
    (ledger_path, boundary, device, inode, generation) \
    VALUES (?, ?, ?, ?, ?)"
 
-let check_bind db ~operation rc =
-  if Sqlite3.Rc.is_success rc then Ok () else Error (sqlite_error db operation rc)
-;;
-
-let bind_text db ~operation stmt index value =
-  check_bind db ~operation (Sqlite3.bind_text stmt index value)
-;;
-
-let bind_int db ~operation stmt index value =
-  check_bind db ~operation (Sqlite3.bind_int stmt index value)
-;;
-
-let bind_double db ~operation stmt index value =
-  check_bind db ~operation (Sqlite3.bind_double stmt index value)
-;;
-
-let bind_opt_text db ~operation stmt index = function
-  | Some value -> check_bind db ~operation (Sqlite3.bind_text stmt index value)
-  | None -> check_bind db ~operation (Sqlite3.bind stmt index Sqlite3.Data.NULL)
-;;
-
-let reset_stmt stmt =
-  (* fire-and-forget: reset returns the previous step error if any; clear
-     bindings before reusing the prepared statement on the next row. *)
-  ignore (Sqlite3.reset stmt : Sqlite3.Rc.t);
-  ignore (Sqlite3.clear_bindings stmt : Sqlite3.Rc.t)
-;;
+let int value = Sqlite3.Data.INT (Int64.of_int value)
 
 let delete_path store ~table ~path =
-  with_stmt store.db ~operation:"invalidate ledger path"
+  Sql.run store.db ~operation:"invalidate ledger path"
     ("DELETE FROM " ^ table ^ " WHERE ledger_path = ?")
-    (fun stmt ->
-      let* () = bind_text store.db ~operation:"bind ledger path" stmt 1 path in
-      step_done store.db ~operation:"invalidate ledger path" stmt)
-;;
-
-let transaction store f =
-  let* () = exec store.db ~operation:"begin advance" "BEGIN IMMEDIATE" in
-  let committed = ref false in
-  Fun.protect
-    ~finally:(fun () ->
-      if not !committed then
-        (* fire-and-forget: preserve the original transaction failure. *)
-        ignore (exec store.db ~operation:"rollback advance" "ROLLBACK"
-                : (unit, string) result))
-    (fun () ->
-      let* value = f () in
-      let* () = exec store.db ~operation:"commit advance" "COMMIT" in
-      committed := true;
-      Ok value)
+    [ Sqlite3.Data.TEXT path ]
 ;;
 
 (* A day file moved during its scan or before a selected row was read.
@@ -989,14 +890,14 @@ let advance_file
       | Some cursor when cursor_continues held -> cursor.boundary, false
       | Some _ -> 0, true
       | None -> 0, false in
-    transaction store (fun () ->
+    Sql.transaction store.db Write (fun () ->
       let* () = if invalidate then delete_path store ~table:"rows" ~path else Ok () in
       let scan_digest = ref (if from = held.boundary then held.prefix_digest else empty_digest) in
       let captured_prefix = ref (if from = held.boundary then Some held.prefix_digest else None) in
       let last_row = ref proved_last_row in
       let* boundary =
-        with_stmt store.db ~operation:"insert row" insert_sql (fun insert ->
-        with_stmt store.db ~operation:"insert answer source" insert_answer_source_sql (fun insert_source ->
+        Sql.with_statement store.db ~operation:"insert row" insert_sql (fun insert ->
+        Sql.with_statement store.db ~operation:"insert answer source" insert_answer_source_sql (fun insert_source ->
           Option.iter (fun act -> act Scan_starts ~path) on_scan;
           let pending, boundary =
             still (with_ledger_file ~before path (fun channel ->
@@ -1017,29 +918,25 @@ let advance_file
                 | None -> Ok ()
                 | Some (keeper, ts, execution_id, codebase, file_path, observation_invalid, answer_sources) ->
                   last_row := here;
-                  reset_stmt insert;
-                  let* () = bind_text store.db ~operation:"bind row" insert 1 path in
-                  let* () = bind_int store.db ~operation:"bind row" insert 2 offset in
-                  let* () = bind_int store.db ~operation:"bind row" insert 3 (String.length line) in
-                  let* () = bind_double store.db ~operation:"bind row" insert 4 ts in
-                  let* () = bind_text store.db ~operation:"bind row" insert 5 keeper in
-                  let* () = bind_opt_text store.db ~operation:"bind row" insert 6 execution_id in
-                  let* () = bind_opt_text store.db ~operation:"bind row" insert 7 codebase in
-                  let* () = bind_opt_text store.db ~operation:"bind row" insert 8 file_path in
                   let* () =
-                    bind_int store.db ~operation:"bind row" insert 9
-                      (if observation_invalid then 1 else 0)
+                    Sql.run_prepared store.db ~operation:"insert row" insert
+                      [ Sqlite3.Data.TEXT path
+                      ; int offset
+                      ; int (String.length line)
+                      ; Sqlite3.Data.FLOAT ts
+                      ; Sqlite3.Data.TEXT keeper
+                      ; Sqlite3.Data.opt_text execution_id
+                      ; Sqlite3.Data.opt_text codebase
+                      ; Sqlite3.Data.opt_text file_path
+                      ; int (if observation_invalid then 1 else 0)
+                      ]
                   in
-                  let* () = step_done store.db ~operation:"insert row" insert in
                   match answer_sources with
                   | None -> Ok ()
                   | Some sources -> List.fold_left (fun acc source ->
                       let* () = acc in
-                      reset_stmt insert_source;
-                      let* () = bind_text store.db ~operation:"bind answer source" insert_source 1 source in
-                      let* () = bind_text store.db ~operation:"bind answer source" insert_source 2 path in
-                      let* () = bind_int store.db ~operation:"bind answer source" insert_source 3 offset in
-                      step_done store.db ~operation:"insert answer source" insert_source)
+                      Sql.run_prepared store.db ~operation:"insert answer source" insert_source
+                        [ Sqlite3.Data.TEXT source; Sqlite3.Data.TEXT path; int offset ])
                       (Ok ()) sources)))
           in
           Option.iter (fun act -> act Scan_ended ~path) on_scan;
@@ -1094,13 +991,13 @@ let advance_file
         else saved_stamp
       in
       let+ () =
-        with_stmt store.db ~operation:"write cursor" cursor_sql (fun stmt ->
-          let* () = bind_text store.db ~operation:"bind cursor" stmt 1 path in
-          let* () = bind_int store.db ~operation:"bind cursor" stmt 2 boundary in
-          let* () = bind_int store.db ~operation:"bind cursor" stmt 3 after.st_dev in
-          let* () = bind_int store.db ~operation:"bind cursor" stmt 4 after.st_ino in
-          let* () = bind_text store.db ~operation:"bind cursor" stmt 5 held.generation in
-          step_done store.db ~operation:"write cursor" stmt)
+        Sql.run store.db ~operation:"write cursor" cursor_sql
+          [ Sqlite3.Data.TEXT path
+          ; int boundary
+          ; int after.st_dev
+          ; int after.st_ino
+          ; Sqlite3.Data.TEXT held.generation
+          ]
       in
       Option.map
         (fun continuity_stamp ->
@@ -1178,23 +1075,15 @@ let advance store ~on_scan ~paths ~cursors =
     match stale_paths with
     | [] -> Ok ()
     | _ ->
-      transaction store (fun () ->
-        with_stmt store.db ~operation:"invalidate ledger path"
-          "DELETE FROM rows WHERE ledger_path = ?" (fun delete_rows ->
-        with_stmt store.db ~operation:"invalidate ledger path"
-          "DELETE FROM cursors WHERE ledger_path = ?" (fun delete_cursors ->
-          List.fold_left
-            (fun acc path ->
-              let* () = acc in
-              Hashtbl.remove store.observations path;
-              Hashtbl.remove store.continuity_names path;
-              reset_stmt delete_rows;
-              let* () = bind_text store.db ~operation:"bind ledger path" delete_rows 1 path in
-              let* () = step_done store.db ~operation:"invalidate ledger path" delete_rows in
-              reset_stmt delete_cursors;
-              let* () = bind_text store.db ~operation:"bind ledger path" delete_cursors 1 path in
-              step_done store.db ~operation:"invalidate ledger path" delete_cursors)
-            (Ok ()) stale_paths)))
+      Sql.transaction store.db Write (fun () ->
+        List.fold_left
+          (fun acc path ->
+            let* () = acc in
+            Hashtbl.remove store.observations path;
+            Hashtbl.remove store.continuity_names path;
+            let* () = delete_path store ~table:"rows" ~path in
+            delete_path store ~table:"cursors" ~path)
+          (Ok ()) stale_paths)
   in
   (* The first file that moved ends the pass: the listing it came from is out
      of date. Files advanced before it keep what they committed. *)
@@ -1229,79 +1118,56 @@ let select_between_sql ~filtered =
     (if filtered then " AND keeper_name = ?" else "")
 ;;
 
-(* Steps a statement over the six location columns. The query is newest
-   first so a limit keeps the newest rows; the accumulator reverses it back
-   to oldest first, which is the order the ledger readers return. *)
-let collect_locations ?(require_execution = false) store stmt =
-  let rec loop acc =
-    match Sqlite3.step stmt with
-    | Sqlite3.Rc.ROW ->
-      if Sqlite3.column_count stmt <> 6 then
-        Error "select rows: unexpected column types"
-      else
-        (match
-           ( text_cell (Sqlite3.column stmt 0)
-           , int_cell (Sqlite3.column stmt 1)
-           , int_cell (Sqlite3.column stmt 2)
-           , text_cell (Sqlite3.column stmt 3)
-           , float_cell (Sqlite3.column stmt 4)
-           , nullable_text_cell (Sqlite3.column stmt 5) )
-         with
-         | Some path, Some offset, Some length, Some keeper, Some ts, Some execution_id
-           when not require_execution || Option.is_some execution_id ->
-           loop ((path, Int64.to_int offset, Int64.to_int length, keeper, ts,
-                  execution_id) :: acc)
-         | _ -> Error "select rows: unexpected column types")
-    | Sqlite3.Rc.DONE -> Ok acc
-    | (Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.UNKNOWN _) as rc -> Error (sqlite_error store.db "select rows" rc)
-  in
-  loop []
+(* Reads the six location columns. The queries are newest first so a limit
+   keeps the newest rows; the fold reverses them back to oldest first, which
+   is the order the ledger readers return. *)
+let read_locations ?(require_execution = false) store ~operation sql values =
+  Sql.fold store.db ~operation sql values ~init:[] (fun found stmt ->
+    match
+      ( text_cell (Sqlite3.column stmt 0)
+      , int_cell (Sqlite3.column stmt 1)
+      , int_cell (Sqlite3.column stmt 2)
+      , text_cell (Sqlite3.column stmt 3)
+      , float_cell (Sqlite3.column stmt 4)
+      , nullable_text_cell (Sqlite3.column stmt 5) )
+    with
+    | Some path, Some offset, Some length, Some keeper, Some ts, Some execution_id
+      when not require_execution || Option.is_some execution_id ->
+      Ok
+        ((path, Int64.to_int offset, Int64.to_int length, keeper, ts, execution_id) :: found)
+    | _ -> Error (operation ^ ": unexpected column types"))
 ;;
 
-let select_with_stmt store stmt ~keeper_name ~n =
-  let* () =
-    match keeper_name with
-    | Some name ->
-      let* () = bind_text store.db ~operation:"bind select" stmt 1 name in
-      bind_int store.db ~operation:"bind select" stmt 2 n
-    | None -> bind_int store.db ~operation:"bind select" stmt 1 n
-  in
-  collect_locations store stmt
+let keeper_value keeper_name =
+  Option.to_list (Option.map (fun name -> Sqlite3.Data.TEXT name) keeper_name)
 ;;
 
 let select_locations store ~keeper_name ~n =
   let filtered = Option.is_some keeper_name in
-  with_stmt store.db ~operation:"select rows" (select_sql ~filtered) (fun stmt ->
-    select_with_stmt store stmt ~keeper_name ~n)
+  read_locations store ~operation:"select rows" (select_sql ~filtered)
+    (keeper_value keeper_name @ [ int n ])
 ;;
 
 (* The oldest row the index still holds, across every Keeper: retention
    deletes whole day files for the ledger, not one Keeper's rows. *)
 let select_oldest_ts store =
-  with_stmt store.db ~operation:"select oldest row" "SELECT MIN(ts) FROM rows" (fun stmt ->
-    match Sqlite3.step stmt with
-    | Sqlite3.Rc.ROW ->
-      (match Sqlite3.column stmt 0 with
-       | Sqlite3.Data.FLOAT value -> Ok (Some value)
-       | Sqlite3.Data.NULL -> Ok None
-       | Sqlite3.Data.NONE | Sqlite3.Data.INT _ | Sqlite3.Data.TEXT _ | Sqlite3.Data.BLOB _ ->
-         Error "select oldest row: unexpected column type")
-    | (Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.DONE | Sqlite3.Rc.UNKNOWN _) as rc -> Error (sqlite_error store.db "select oldest row" rc))
+  let operation = "select oldest row" in
+  let+ oldest =
+    Sql.first store.db ~operation "SELECT MIN(ts) FROM rows" [] (fun stmt ->
+      match Sqlite3.column stmt 0 with
+      | Sqlite3.Data.FLOAT value -> Ok (Some value)
+      | Sqlite3.Data.NULL -> Ok None
+      | Sqlite3.Data.NONE | Sqlite3.Data.INT _ | Sqlite3.Data.TEXT _ | Sqlite3.Data.BLOB _ ->
+        Error (operation ^ ": unexpected column type"))
+  in
+  Option.join oldest
 ;;
 
 let select_locations_between store ~keeper_name ~from ~until ~n =
   let filtered = Option.is_some keeper_name in
-  with_stmt store.db ~operation:"select rows between" (select_between_sql ~filtered) (fun stmt ->
-    let* () = bind_double store.db ~operation:"bind select between" stmt 1 from in
-    let* () = bind_double store.db ~operation:"bind select between" stmt 2 until in
-    let* () =
-      match keeper_name with
-      | Some name ->
-        let* () = bind_text store.db ~operation:"bind select between" stmt 3 name in
-        bind_int store.db ~operation:"bind select between" stmt 4 n
-      | None -> bind_int store.db ~operation:"bind select between" stmt 3 n
-    in
-    collect_locations store stmt)
+  read_locations store ~operation:"select rows between" (select_between_sql ~filtered)
+    ((Sqlite3.Data.FLOAT from :: Sqlite3.Data.FLOAT until :: keeper_value keeper_name)
+     @ [ int n ])
 ;;
 
 (* ORDER BY ts made SQLite prefer rows_keeper_ts and visit every record for
@@ -1323,20 +1189,18 @@ let compare_execution_location
 ;;
 
 let select_identity_locations ~sql store ~keeper_name ~identities =
-  with_stmt store.db ~operation:"select execution rows" sql
-    (fun stmt ->
-      let* batches =
-        List.fold_left
-          (fun acc execution_id ->
-            let* batches = acc in
-            reset_stmt stmt;
-            let* () = bind_text store.db ~operation:"bind execution identity" stmt 1 keeper_name in
-            let* () = bind_text store.db ~operation:"bind execution identity" stmt 2 execution_id in
-            let* locations = collect_locations store stmt in
-            Ok (List.sort compare_execution_location locations :: batches))
-          (Ok []) (List.sort_uniq String.compare identities)
-      in
-      Ok (List.concat (List.rev batches)))
+  let+ batches =
+    List.fold_left
+      (fun acc identity ->
+        let* batches = acc in
+        let+ locations =
+          read_locations store ~operation:"select execution rows" sql
+            [ Sqlite3.Data.TEXT keeper_name; Sqlite3.Data.TEXT identity ]
+        in
+        List.sort compare_execution_location locations :: batches)
+      (Ok []) (List.sort_uniq String.compare identities)
+  in
+  List.concat (List.rev batches)
 ;;
 
 let row_changed path = Error ("indexed ledger row no longer matches its identity: " ^ path)
@@ -1540,21 +1404,18 @@ let latest_by_keeper ~store ~keeper_names ~project =
   | [] -> Ok (fun ~keeper_name:_ -> None)
   | names ->
     with_index ~store ~read:(fun ~files index ->
-      with_stmt index.db ~operation:"select latest calls" (select_sql ~filtered:true)
-        (fun stmt ->
-          let rec collect rows = function
-            | [] -> Ok (fun ~keeper_name -> String_map.find_opt keeper_name rows)
-            | name :: rest ->
-              reset_stmt stmt;
-              let* locations = select_with_stmt index stmt ~keeper_name:(Some name) ~n:1 in
-              let* values = map_locations ~files ~f:(fun row -> Some (project row)) locations in
-              let rows = match values with
-                | [] -> rows
-                | value :: _ -> String_map.add name value rows
-              in
-              collect rows rest
-          in
-          collect String_map.empty names))
+      let+ rows =
+        List.fold_left
+          (fun acc name ->
+            let* rows = acc in
+            let* locations = select_locations index ~keeper_name:(Some name) ~n:1 in
+            let+ values = map_locations ~files ~f:(fun row -> Some (project row)) locations in
+            match values with
+            | [] -> rows
+            | value :: _ -> String_map.add name value rows)
+          (Ok String_map.empty) names
+      in
+      fun ~keeper_name -> String_map.find_opt keeper_name rows)
 ;;
 
 let recent_rows_with ~on_scan ~store ?keeper_name ~n () =
@@ -1671,12 +1532,14 @@ let fold_by_execution_ids ~store ~keeper_name ~execution_ids ~init ~f =
 let addressed_rows ~store ~codebase ~keeper_names ~limit ~offset =
   if limit <= 0 || offset < 0 then Error "invalid addressed-row pagination"
   else with_index ~store ~read:(fun ~files index ->
-    let* invalid = single_int index.db ~operation:"check observation integrity"
+    let holds ~operation sql =
+      Result.map (Int64.equal 1L) (Sql.int64 index.db ~operation sql) in
+    let* invalid = holds ~operation:"check observation integrity"
         "SELECT EXISTS(SELECT 1 FROM rows WHERE observation_invalid = 1)" in
-    let* ambiguous = single_int index.db ~operation:"check observation execution identity"
+    let* ambiguous = holds ~operation:"check observation execution identity"
         "SELECT EXISTS(SELECT 1 FROM execution_identities WHERE row_count > 1)" in
-    if invalid <> 0 then raise (Ledger_unavailable "canonical tool observation metadata is invalid")
-    else if ambiguous <> 0 then raise (Ledger_unavailable "canonical tool observation execution identity is ambiguous")
+    if invalid then raise (Ledger_unavailable "canonical tool observation metadata is invalid")
+    else if ambiguous then raise (Ledger_unavailable "canonical tool observation execution identity is ambiguous")
     else
       (* The Keepers are part of the query, so a row of another Keeper neither
          shortens a page nor shifts the next one. *)
@@ -1685,12 +1548,10 @@ let addressed_rows ~store ~codebase ~keeper_names ~limit ~offset =
          FROM rows WHERE codebase = ? AND keeper_name IN (SELECT value FROM json_each(?)) \
          ORDER BY ts DESC, ledger_path DESC, ledger_offset DESC LIMIT ? OFFSET ?" in
       let names = Yojson.Safe.to_string (Json_encode.string_list keeper_names) in
-      let* locations = with_stmt index.db ~operation:"select addressed observations" sql (fun stmt ->
-        let* () = bind_text index.db ~operation:"bind observation query" stmt 1 codebase in
-        let* () = bind_text index.db ~operation:"bind observation query" stmt 2 names in
-        let* () = bind_int index.db ~operation:"bind observation query" stmt 3 limit in
-        let* () = bind_int index.db ~operation:"bind observation query" stmt 4 offset in
-        Result.map List.rev (collect_locations ~require_execution:true index stmt)) in
+      let* locations =
+        read_locations ~require_execution:true index ~operation:"select addressed observations" sql
+          [ Sqlite3.Data.TEXT codebase; Sqlite3.Data.TEXT names; int limit; int offset ] in
+      let locations = List.rev locations in
       let* rows = rows_of_locations ~files locations in
       let* () = List.fold_left (fun acc row ->
         let* () = acc in

@@ -826,14 +826,11 @@ let reject_dispatch_transport : Llm_transport.t =
 let test_zero_declaration_rejected_before_dispatch () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let config =
     make_config ~base_url:"http://invalid.test:1" ~max_concurrent_requests:0 ()
   in
   match
     (Complete.complete
-      ~sw
       ~net:(Eio.Stdenv.net env)
       ~transport:reject_dispatch_transport
       ~config
@@ -853,8 +850,6 @@ let test_zero_declaration_rejected_before_dispatch () =
 let test_zero_priority_run_limit_rejected_before_dispatch () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let config =
     make_config
       ~base_url:"http://invalid-run-limit.test:1"
@@ -864,7 +859,6 @@ let test_zero_priority_run_limit_rejected_before_dispatch () =
   in
   match
     (Complete.complete
-      ~sw
       ~net:(Eio.Stdenv.net env)
       ~transport:reject_dispatch_transport
       ~config
@@ -886,8 +880,6 @@ let test_zero_priority_run_limit_rejected_before_dispatch () =
 let test_run_limit_without_max_rejected_before_dispatch () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let config =
     make_config
       ~base_url:"http://run-limit-without-max.test:1"
@@ -896,7 +888,6 @@ let test_run_limit_without_max_rejected_before_dispatch () =
   in
   match
     (Complete.complete
-      ~sw
       ~net:(Eio.Stdenv.net env)
       ~transport:reject_dispatch_transport
       ~config
@@ -921,8 +912,6 @@ let test_run_limit_without_max_rejected_before_dispatch () =
 let test_complete_dispatch_is_admitted () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let config =
     make_config ~base_url:"http://wired.test:1" ~max_concurrent_requests:2 ()
   in
@@ -948,7 +937,6 @@ let test_complete_dispatch_is_admitted () =
   let job () =
     ignore
       ((Complete.complete
-         ~sw
          ~net:(Eio.Stdenv.net env)
          ~transport:counting_transport
          ~config
@@ -1010,7 +998,6 @@ let test_call_deadline_ends_the_wait_for_a_permit () =
   let started = Eio.Time.now clock in
   (match
      (Complete.complete
-       ~sw
        ~net:(Eio.Stdenv.net env)
        ~clock
        ~transport:
@@ -1072,7 +1059,6 @@ let test_admission_deadline_ends_the_wait_for_a_stream_permit () =
   let started = Eio.Time.now clock in
   (match
      (Complete.complete_stream
-       ~sw
        ~net:(Eio.Stdenv.net env)
        ~clock
        ~admission_timeout_s:call_deadline_s
@@ -1128,7 +1114,6 @@ let test_call_deadline_bounds_the_round_trip_with_what_the_wait_left () =
   let started = Eio.Time.now clock in
   (match
      (Complete.complete
-       ~sw
        ~net:(Eio.Stdenv.net env)
        ~clock
        ~transport:
@@ -1160,8 +1145,6 @@ let test_a_narrower_body_deadline_fires_inside_the_call_deadline () =
   Eio_main.run
   @@ fun env ->
   let clock = Eio.Stdenv.clock env in
-  Eio.Switch.run
-  @@ fun sw ->
   let config =
     make_config ~base_url:"http://call-deadline-nested.test:1" ~max_concurrent_requests:1 ()
   in
@@ -1169,7 +1152,6 @@ let test_a_narrower_body_deadline_fires_inside_the_call_deadline () =
   let started = Eio.Time.now clock in
   (match
      (Complete.complete
-       ~sw
        ~net:(Eio.Stdenv.net env)
        ~clock
        ~transport:

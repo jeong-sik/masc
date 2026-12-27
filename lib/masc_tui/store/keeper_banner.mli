@@ -29,16 +29,33 @@ val keeper_diagnostic_banner : name:string -> Model.t -> keeper_banner_row list
     ["direct_message"]) are suppressed so healthy keepers render zero banner
     rows. *)
 
-val keeper_hero_height :
-  embedded:bool -> tab:Nav.keeper_tab -> has_keeper:bool -> inner_h:int -> int
-(** Exact number of top rows [Keeper_dive.render_tabs_body] deducts for the
-    keeper hero/preview header ([1] for the compact preview bar in embedded
-    split view when [inner_h >= 10]; [5] for the multi-row hero + telemetry
-    strip when zoomed on non-Chat/non-Memory tabs with [inner_h >= 22]; [0]
-    otherwise). Shared by {!Keeper_dive}, {!Chat_transcript}, and
-    {!Memory_diagram} so scroll limits and image placement stay in sync. *)
-
 val keeper_diagnostic_banner_height : name:string -> avail_h:int -> Model.t -> int
-(** Exact number of rows [Keeper_dive.render_tabs_body] deducts for
-    {!keeper_diagnostic_banner}, shared by {!Chat_transcript} and
-    {!Memory_diagram} so chat scroll and Kitty image placement stay in sync. *)
+(** How many rows of {!keeper_diagnostic_banner} are shown in [avail_h] rows.
+    None in fewer than 6. *)
+
+(** What of the Keeper stands at the top of its card. *)
+type hero =
+  | No_hero
+      (** Too few rows, no Keeper by that name, or the chat or memory tab, which
+          keeps every row for itself. *)
+  | One_line  (** Beside the list. *)
+  | Full  (** Over the whole width, in 5 rows. *)
+
+type panes = {
+  hero : hero;
+  hero_rect : Rect.t;
+  banner : Rect.t;
+  content : Rect.t;  (** What the tab draws in. *)
+}
+
+val panes :
+  ?name:string ->
+  embedded:bool ->
+  tab:Nav.keeper_tab ->
+  has_keeper:bool ->
+  Model.t ->
+  Rect.t ->
+  panes
+(** Split the inside of a Keeper's card, from the top down. [Keeper_dive] draws
+    into these, {!Chat_transcript} scrolls by them and {!Memory_diagram} places
+    its picture in them. Without a [name] there is no banner. *)

@@ -387,7 +387,6 @@ let test_completion_usage_provenance () =
     }
   in
   Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
   let check ~stream reported expected =
     let telemetry =
       { Types.default_inference_telemetry with reported_model = Some reported }
@@ -413,9 +412,9 @@ let test_completion_usage_provenance () =
           then events := attrs :: !events)
         (fun () ->
           if stream then
-            Complete.complete_stream ~sw ~net:env#net ~transport ~config ~messages
+            Complete.complete_stream ~net:env#net ~transport ~config ~messages
               ~on_event:ignore ~metrics ()
-          else Complete.complete ~sw ~net:env#net ~transport ~config ~messages ~metrics ())
+          else Complete.complete ~net:env#net ~transport ~config ~messages ~metrics ())
     in
     Alcotest.(check bool) "completed" true (Result.is_ok result.Completion_outcome.result);
     let check_attrs attrs =

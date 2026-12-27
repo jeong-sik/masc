@@ -4,7 +4,8 @@ import type { Thing } from './laid.ts'
 
 /** Some letters, such as an emoji, are two units long. A piece of a text begins and ends with whole ones. */
 export const piece = (text: string, from: number, to: number): string => text.slice(from, to).replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g, '')
-export const quoted = (text: string, most: number): string => `"${text.length > most ? `${piece(text, 0, most).trimEnd()}…` : text}"`
+export const cut = (text: string, most: number): string => (text.length > most ? `${piece(text, 0, most).trimEnd()}…` : text)
+export const quoted = (text: string, most: number): string => `"${cut(text, most)}"`
 
 /** A length, without digits that nobody sees. */
 export const px = (n: number): string => String(Math.abs(n) < 10 ? Math.round(n * 10) / 10 : Math.round(n))
@@ -31,19 +32,26 @@ const hex = (...rgb: readonly string[]) => `#${rgb.map(v => Number(v).toString(1
 /** A value of a style with colours as they are told, and without digits that nobody sees. */
 export const plain = (value: string): string => value.replace(IN_RGB, (_, r: string, g: string, b: string) => hex(r, g, b)).replace(LENGTH, n => px(Number(n)))
 
-const FEW = 8
-/** Two texts without what is the same at both ends, but for a few letters. */
+/** So many letters stay beside what differs. A longer word than the second would take its place in the line. */
+const FEW = 8, WORD = 24
+/** Two texts without what is the same at both ends, but for a few letters. A number is not cut there: the rest of it would be another one. */
 export function pieces(was: string, is: string): readonly [was: string, is: string] {
   const most = Math.min(was.length, is.length)
   let start = 0, end = 0
   while (start < most && was[start] === is[start]) start++
   while (end < most - start && was.at(-1 - end) === is.at(-1 - end)) end++
   const other = (text: string) => {
-    const from = start > FEW + 2 ? start - FEW : 0, to = end > FEW + 2 ? text.length - end + FEW : text.length
+    let from = start > FEW + 2 ? start - FEW : 0, to = end > FEW + 2 ? text.length - end + FEW : text.length
+    const begins = text.lastIndexOf(' ', from) + 1, space = text.indexOf(' ', to), ends = space < 0 ? text.length : space
+    if (from - begins < WORD) from = begins
+    if (ends - to < WORD) to = ends
     return `${from ? '…' : ''}${piece(text, from, to)}${to < text.length ? '…' : ''}`
   }
   return [other(was), other(is)]
 }
+
+/** Two values: both whole when neither is longer than that, and else what `pieces` leaves of them. */
+export const compared = (was: string, is: string, most: number): readonly [was: string, is: string] => (Math.max(was.length, is.length) > most ? pieces(was, is) : [was, is])
 
 const FEW_WORDS = 20
 /** An element with what helps to find it: `e4 h1 "느린빵"`. One that is gone has its mark from before. */

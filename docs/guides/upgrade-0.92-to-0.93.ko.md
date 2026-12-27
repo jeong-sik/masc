@@ -83,6 +83,7 @@ WATCHERS=/path/to/scripts
 grep -rnE \
   -e '(runtimeProbe|RuntimeProbe|runtime_probe)' \
   -e '(board/reactions|boardPosts?([^a-zA-Z]|$))' \
+  -e 'keepers_bulk/event-queue' \
   -e '(goals/confirmation|goalConfirmation)' \
   -e '(keeper-memory-health|[kK]eeperMemoryHealth)' \
   -e '(selfChatGuid|self_chat_guid|gate/connector/status|fusionSeats)' \
@@ -144,6 +145,10 @@ grep -rnE \
 `GoalProofProven`이면 그 `verdict`가 증명입니다. `verdict`의 `criterion.revision`, `requestId`,
 `verificationRunId`와 Goal의 `id`를 `confirmGoal(input: { goalId, criterionRevision, requestId, verificationRunId })`로
 보내면 확정됩니다. 그사이 증명이 바뀌었으면 서버가 `GoalConfirmationFailed`로 거절합니다.
+
+**여러 Keeper의 대기열을 한 요청으로 취소하던 `POST /api/v1/keepers_bulk/event-queue`가 없어집니다.**
+한 건씩은 `POST /api/v1/keepers/<이름>/events/operator`로 취소합니다.
+작업 공간에 `.masc/event-queue-bulk-backups/` 폴더가 있으면 지워도 됩니다.
 
 **`GET /api/v1/dashboard/keeper-memory-health`가 없어집니다** (#62932). GraphQL에서 Keeper 하나는
 `keeperMemoryHealth(keeper:)`로, 전체는 `keeperMemoryHealthFleet`으로 읽습니다. `keeperMemoryHealth`도 모양이

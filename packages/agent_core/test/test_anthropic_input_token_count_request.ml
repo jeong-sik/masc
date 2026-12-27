@@ -333,9 +333,8 @@ let test_anthropic_synthesizes_type_for_combinator_only_schema () =
 let test_transport_success () =
   let result, (path, headers, body) =
     with_mock ~status:`OK ~response:{|{"input_tokens":321}|}
-    @@ fun ~sw ~net ~base_url ->
+    @@ fun ~sw:_ ~net ~base_url ->
     Count_tokens_sync.measure_completion_request
-      ~sw
       ~net
       (completion_request (config base_url))
   in
@@ -401,7 +400,7 @@ let test_gemini_transport_success () =
   ignore (gemini_body_or_fail (gemini_config "https://generativelanguage.googleapis.com/v1beta"));
   let result, (path, headers, body) =
     with_mock ~status:`OK ~response:{|{"totalTokens":91}|}
-    @@ fun ~sw ~net ~base_url ->
+    @@ fun ~sw:_ ~net ~base_url ->
     let config = gemini_config ~model_id:"models/input-count-fixture" (base_url ^ "/") in
     check
       string
@@ -412,7 +411,6 @@ let test_gemini_transport_success () =
        dispatch would otherwise leave the mock waiting for a request. *)
     match
       Count_tokens_sync.measure_completion_request
-        ~sw
         ~net
         { (completion_request config) with messages = gemini_messages }
     with
@@ -490,9 +488,9 @@ let test_gemini_vertex_count_body_is_top_level () =
 let test_kimi_transport_success () =
   let result, (path, headers, body) =
     with_mock ~status:`OK ~response:{|{"input_tokens":321}|}
-    @@ fun ~sw ~net ~base_url ->
+    @@ fun ~sw:_ ~net ~base_url ->
     let cfg = kimi_config base_url in
-    Count_tokens_sync.measure_completion_request ~sw ~net (completion_request cfg)
+    Count_tokens_sync.measure_completion_request ~net (completion_request cfg)
   in
   (match result with
    | Ok measurement ->
@@ -518,9 +516,8 @@ let test_kimi_transport_success () =
 let test_transport_error () =
   let result, _captured =
     with_mock ~status:`Too_many_requests ~response:"rate limited"
-    @@ fun ~sw ~net ~base_url ->
+    @@ fun ~sw:_ ~net ~base_url ->
     Count_tokens_sync.measure_completion_request
-      ~sw
       ~net
       (completion_request (config base_url))
   in
@@ -536,11 +533,8 @@ let test_transport_error () =
 let test_unsupported () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   match
     Count_tokens_sync.measure_completion_request
-      ~sw
       ~net:(Eio.Stdenv.net env)
       (completion_request (config ~kind:Provider_config.OpenAI_compat "not a URL"))
   with

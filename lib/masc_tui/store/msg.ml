@@ -978,8 +978,6 @@ type http_reply =
       result : (unit, http_error) result;
     }
   | Reply_skill_editor_sources of (string list, http_error) result
-  | Reply_skill_editor_tools of
-      (Wire_skills.skill_authoring_tool list, http_error) result
   | Reply_skill_editor_loaded of {
       reference : string;
       reference_json : Yojson.Safe.t;

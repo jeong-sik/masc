@@ -923,9 +923,31 @@ let test_emoji_result_lists_names_and_aliases () =
   check_result "nothing found" ~query:"parrot"
     {|{"workspace_count":3,"count":0,"names":[],"aliases":{}}|}
 
+(* mode = "templates" on Slack: what the list shows is what the post takes. *)
+let test_listed_template_examples_can_be_posted () =
+  let listed = `Assoc (Masc.Keeper_slack_template_read.result_fields ()) in
+  let templates = to_list (member "templates" listed) in
+  check bool "templates are listed" true (templates <> []);
+  List.iter
+    (fun template ->
+       match
+         Masc.Keeper_surface_post.blocks_of_args ~surface:"slack"
+           (`Assoc
+              [ "template", member "id" template; "values", member "example" template ])
+       with
+       | Ok (Some (_ :: _)) -> ()
+       | Ok (Some [] | None) -> fail (to_string_j (member "id" template) ^ " made no blocks")
+       | Error message -> fail message)
+    templates
+
 let () =
   run "keeper_surface_read"
     [
+      ( "templates",
+        [
+          test_case "every listed example can be posted" `Quick
+            test_listed_template_examples_can_be_posted;
+        ] );
       ( "emojis",
         [
           test_case "names and aliases, by query" `Quick

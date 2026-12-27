@@ -24,8 +24,7 @@ const archive = Schema.Struct({
 export type Archive = Schema.Schema.Type<typeof archive>
 const decodeArchive = Schema.decodeUnknownResult(archive)
 
-const profile = Schema.Struct({ reference })
-const preview = Schema.Struct({ profile, diagnostics: Schema.Array(Schema.String) })
+const preview = Schema.Struct({ reference })
 const saved = Schema.Union(
   Schema.Struct({ status: Schema.Literal('unchanged'), preview }),
   Schema.Struct({ status: Schema.Literal('saved_and_published'), preview, ...archive.fields }),
@@ -47,7 +46,7 @@ function readReceipt(expected: SkillReference) {
 
 function saveReceipt(expected: SkillReference) {
   return Schema.decodeUnknownSync(saved.pipe(Schema.filter<Schema.Schema.Type<typeof saved>>(value => {
-    const accepted = value.preview.profile.reference
+    const accepted = value.preview.reference
     return sameSkill(accepted, expected) && (value.status === 'unchanged'
       ? accepted.content_revision === expected.content_revision
       : value.previous_content_revision === expected.content_revision
@@ -188,10 +187,9 @@ export function useSkillEditor(epoch: number, canAdmin: boolean, refresh: () => 
       return
     }
     if (!result.ok && accessLost(result.error)) return clear()
-    const diagnostics = result.ok ? result.value.preview.diagnostics : []
     const note = !result.ok ? `검증에 실패했습니다. ${result.error.message}`
-      : !sameSkill(result.value.preview.profile.reference, draft.skill) ? '다른 스킬의 응답입니다. 다시 검증하세요.'
-      : diagnostics.length === 0 ? '검증 통과 (경고 0건)' : `진단: ${diagnostics.join(' · ')}`
+      : !sameSkill(result.value.preview.reference, draft.skill) ? '다른 스킬의 응답입니다. 다시 검증하세요.'
+      : '검증 통과'
     change(before => ({ ...before, busy: false, note: before.source === draft.source ? note : null }))
   }
 
@@ -238,7 +236,7 @@ export function useSkillEditor(epoch: number, canAdmin: boolean, refresh: () => 
     // already name a later writer's version, which this editor has never read.
     change(before => ({
       ...before, busy: false, history, error: null,
-      skill: saved.status === 'saved_and_published' ? saved.preview.profile.reference : before.skill,
+      skill: saved.status === 'saved_and_published' ? saved.preview.reference : before.skill,
     }))
     if (saved.status !== 'saved_but_unpublished') {
       pushShellToast(saved.status === 'unchanged' ? 'SKILL.md에 이미 같은 내용이 있습니다.' : 'SKILL.md를 저장했습니다.', 'success')

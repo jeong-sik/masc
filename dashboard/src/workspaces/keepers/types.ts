@@ -111,6 +111,12 @@ export interface KeeperActiveTurn {
   readonly preview?: KeeperActiveTurnPreview | null
 }
 
+/** One event in a Keeper's queue, as the operator route names it. */
+export interface QueuedEvent {
+  readonly source_ref: string
+  readonly source_incarnation: string
+}
+
 export interface KeeperWaitingRow {
   readonly source: string
   readonly waiting_on: string
@@ -122,6 +128,8 @@ export interface KeeperWaitingRow {
    *  or cancellation reason, a blocked shutdown stage, spent-quota
    *  candidates and when they come back. */
   readonly detail_lines: readonly string[]
+  /** The queued events the row stands for. None when it waits outside the event queue. */
+  readonly events: readonly QueuedEvent[]
 }
 
 export interface KeeperWaitingInventoryData {

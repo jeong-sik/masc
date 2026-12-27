@@ -5114,12 +5114,12 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
       }
     in
     Fs_compat.save_file
-      (Filename.concat msgs_dir (Printf.sprintf "%06d_msg.json" i))
+      (Filename.concat msgs_dir (Printf.sprintf "%09d_alpha_req-%d_broadcast.json" i i))
       (Yojson.Safe.to_string (Masc_domain.message_to_yojson msg))
   done;
   (* Inject a corrupt JSON file and a subdirectory into messages_dir to verify Never raises. *)
-  Fs_compat.save_file (Filename.concat msgs_dir "999999_corrupt.json") "{broken-json";
-  Unix.mkdir (Filename.concat msgs_dir "999998_dir.json") 0o755;
+  Fs_compat.save_file (Filename.concat msgs_dir "000999999_alpha_corrupt_broadcast.json") "{broken-json";
+  Unix.mkdir (Filename.concat msgs_dir "000999998_alpha_dir_broadcast.json") 0o755;
   let msgs_resp =
     read_direct ~sender:Masc_test_deps.operator_principal 501 "masc://messages.json?limit=1000000000"
   in

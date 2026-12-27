@@ -26,7 +26,6 @@ let test_complete_stream_http_rejects_typed_empty_completion () =
         start_mock_server ~sw ~net:env#net (anthropic_empty_sse wire_stop_reason)
       in
       (Complete.complete_stream
-        ~sw
         ~net:env#net
         ~config:(make_config url)
         ~messages
@@ -51,7 +50,7 @@ let test_complete_stream_http_preserves_content_free_terminal () =
     try Eio.Switch.run @@ fun sw ->
       let url = start_mock_server ~sw ~net:env#net
           (anthropic_empty_sse wire_stop_reason) in
-      (Complete.complete_stream ~sw ~net:env#net ~config:(make_config url)
+      (Complete.complete_stream ~net:env#net ~config:(make_config url)
         ~messages ~on_event:(fun _ -> ()) ()).Llm_provider.Completion_outcome.result
       |> check_content_free_terminal expected;
       Eio.Switch.fail sw Exit
@@ -155,7 +154,7 @@ let test_complete_stream_refused_frame_diagnostics () =
                   summaries := (terminal, read_dump ()) :: !summaries
               | _ -> () in
             let message = match
-              (Complete.complete_stream ~sw ~net:env#net ~config:(config url)
+              (Complete.complete_stream ~net:env#net ~config:(config url)
                 ~messages ~on_event ~on_telemetry ()).Llm_provider.Completion_outcome.result
             with
               | Error (Http_error.ProviderFailure
@@ -232,7 +231,6 @@ let test_complete_kimi_anthropic_stream_codec () =
     in
     (match
        (Complete.complete_stream
-         ~sw
          ~net:env#net
          ~config:(make_kimi_config url)
          ~messages
@@ -274,7 +272,6 @@ let test_complete_request_wire_observer_sees_exact_stream_body () =
     in
     (match
        Http_request_observer.with_observer http_observer (fun () -> (Complete.complete_stream
-         ~sw
          ~net:env#net
          ~capture_id:"stream-request-1"
          ~request_wire_observer
@@ -322,7 +319,7 @@ let test_complete_stream_ok () =
     let config = make_config url in
     let events = ref [] in
     let on_event evt = events := evt :: !events in
-    match (Complete.complete_stream ~sw ~net:env#net ~config ~messages ~on_event ()).Llm_provider.Completion_outcome.result with
+    match (Complete.complete_stream ~net:env#net ~config ~messages ~on_event ()).Llm_provider.Completion_outcome.result with
     | Ok resp ->
       let text =
         List.filter_map
@@ -352,7 +349,6 @@ let test_complete_stream_preserves_thinking_signature () =
     let config = make_config url in
     match
       (Complete.complete_stream
-        ~sw
         ~net:env#net
         ~config
         ~messages
@@ -396,7 +392,6 @@ let test_complete_stream_malformed_payload_is_wire_error () =
     in
     (match
        (Complete.complete_stream
-         ~sw
          ~net:env#net
          ~config:(make_config url)
          ~messages
@@ -440,7 +435,6 @@ let test_complete_provider_error_envelope_is_not_a_wire_error () =
     let telemetry = ref [] in
     (match
        (Complete.complete_stream
-         ~sw
          ~net:env#net
          ~config:(make_openai_config url)
          ~messages
@@ -491,7 +485,6 @@ let test_complete_declared_provider_condition_is_that_http_error () =
     let telemetry = ref [] in
     (match
        (Complete.complete_stream
-         ~sw
          ~net:env#net
          ~config:(make_openai_config url)
          ~messages
@@ -538,7 +531,6 @@ let test_complete_ollama_malformed_ndjson_is_wire_error () =
     let telemetry = ref [] in
     (match
        (Complete.complete_stream
-         ~sw
          ~net:env#net
          ~config:(make_config ~kind:Provider_config.Ollama ~request_path:"/api/chat" url)
          ~messages
@@ -590,7 +582,6 @@ let test_complete_ollama_provider_error_is_not_wire_error () =
     let events = ref [] in
     (match
        (Complete.complete_stream
-         ~sw
          ~net:env#net
          ~config:(make_config ~kind:Provider_config.Ollama ~request_path:"/api/chat" url)
          ~messages
@@ -661,7 +652,6 @@ let test_complete_ollama_missing_required_ndjson_field_is_wire_error () =
     in
     (match
        (Complete.complete_stream
-         ~sw
          ~net:env#net
          ~config:(make_config ~kind:Provider_config.Ollama ~request_path:"/api/chat" url)
          ~messages
@@ -700,7 +690,6 @@ let test_complete_ollama_incomplete_ndjson_preserves_wire_format () =
     let telemetry = ref [] in
     (match
        (Complete.complete_stream
-         ~sw
          ~net:env#net
          ~config:(make_config ~kind:Provider_config.Ollama ~request_path:"/api/chat" url)
          ~messages
@@ -749,7 +738,7 @@ let test_complete_stream_on_event_exception_is_nonfatal () =
       incr calls;
       failwith "stream observer failed"
     in
-    match (Complete.complete_stream ~sw ~net:env#net ~config ~messages ~on_event ()).Llm_provider.Completion_outcome.result with
+    match (Complete.complete_stream ~net:env#net ~config ~messages ~on_event ()).Llm_provider.Completion_outcome.result with
     | Ok resp ->
       check string "text" "streamed text" (text_of_response resp);
       check bool "callback invoked" true (!calls > 0);
@@ -776,7 +765,6 @@ let test_complete_stream_wire_observer_rejection_is_typed_nonfatal () =
     in
     match
       (Complete.complete_stream
-        ~sw
         ~net:env#net
         ~capture_id:"request-wire-1"
         ~wire_observer
@@ -863,7 +851,6 @@ let test_complete_stream_wire_failure_telemetry_exception_is_nonfatal () =
          in
          (match
             (Complete.complete_stream
-              ~sw
               ~net:env#net
               ~wire_observer
               ~config
@@ -899,8 +886,6 @@ let test_complete_stream_wire_failure_telemetry_exception_is_nonfatal () =
 let test_complete_stream_transport_on_event_exception_is_nonfatal () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let calls = ref 0 in
   let transport =
     { (make_transport (Ok (mock_transport_response "transport streamed"))) with
@@ -918,7 +903,7 @@ let test_complete_stream_transport_on_event_exception_is_nonfatal () =
   in
   let config = make_config "http://unused.test" in
   match
-    (Complete.complete_stream ~sw ~net:env#net ~transport ~config ~messages ~on_event ()).Llm_provider.Completion_outcome.result
+    (Complete.complete_stream ~net:env#net ~transport ~config ~messages ~on_event ()).Llm_provider.Completion_outcome.result
   with
   | Ok resp ->
     check string "text" "transport streamed" (text_of_response resp);
@@ -948,7 +933,6 @@ let test_complete_stream_preserves_repeated_incremental_text () =
     let on_event event = events := event :: !events in
     match
       (Complete.complete_stream
-        ~sw
         ~net:env#net
         ~config:(make_config url)
         ~messages
@@ -999,7 +983,7 @@ let complete_stream_preserves_repeated_content ~reasoning () =
       | Types.ContentBlockDelta {delta=Types.TextDelta text | Types.ThinkingDelta text;_} ->
         delivered := text :: !delivered
       | _ -> () in
-    (match (Complete.complete_stream ~sw ~net:env#net ~config:(make_config url)
+    (match (Complete.complete_stream ~net:env#net ~config:(make_config url)
               ~messages ~on_event ()).Llm_provider.Completion_outcome.result with
      | Error _ -> fail "valid repeating content must reach the provider terminal"
      | Ok response ->
@@ -1048,7 +1032,6 @@ let test_complete_stream_replaces_invalid_content_with_typed_failure () =
     let on_event event = events := event :: !events in
     (match
        (Complete.complete_stream
-         ~sw
          ~net:env#net
          ~config:(make_config url)
          ~messages

@@ -23,7 +23,7 @@ let capture store ~reader ~(target : reaction_target) =
        | Comments_readable { observation; rows; _ } when
            String.equal observation.source_path (Board_paths.comments_path store) -> Ok (Some (observation, rows))
        | Comments_readable _ | Comments_unobserved | Comments_publishing _
-       | Comments_refused _ | Comments_unsettled _ | Comments_recovered _ -> unavailable ()) in
+       | Comments_refused _ | Comments_unsettled _ -> unavailable ()) in
   let* post_id = match target, comment with
     | Reaction_post_target pid, None -> Ok pid
     | Reaction_comment_target _, Some (_, comments) ->

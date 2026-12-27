@@ -113,7 +113,7 @@ let response_content (response : L.api_response) =
     | [] -> Error (Provider_error (Llm_provider.Http_error.empty_completion_error
         ~stop_reason:response.stop_reason))
 
-let native_attempt ~sw ~net ~(runtime : Runtime_instance.t) ~provider (params : S.create_message_params) =
+let native_attempt ~net ~(runtime : Runtime_instance.t) ~provider (params : S.create_message_params) =
   let controls = unsupported_common params in
   let* () = if controls=[] then Ok () else Error (Unsupported_controls controls) in
   let* () = match params.temperature with
@@ -137,7 +137,7 @@ let native_attempt ~sw ~net ~(runtime : Runtime_instance.t) ~provider (params : 
       | None, None -> provider.temperature);
     system_prompt=(match params.system_prompt with Some prompt -> Some prompt | None -> provider.system_prompt)} in
   let* clock = Eio_context.get_clock () |> Result.map_error (fun detail -> Runtime_unavailable detail) in
-  let* response = (Llm_provider.Complete.complete ~sw ~net ~clock ~config
+  let* response = (Llm_provider.Complete.complete ~net ~clock ~config
     ~messages:(native_messages params) ~model_identity:Llm_provider.Complete.Reported_model ()).Llm_provider.Completion_outcome.result
     |> Result.map_error (fun error -> Provider_error error) in
   let* content = response_content response in
@@ -148,7 +148,7 @@ let native_attempt ~sw ~net ~(runtime : Runtime_instance.t) ~provider (params : 
     _meta=Some (`Assoc ["masc.lane_provider",`Assoc ["stop_reason",
       `String (L.stop_reason_to_string response.stop_reason)]])}
 
-let attempt ~sw ~net ~runtime_id ~runtime params =
+let attempt ~net ~runtime_id ~runtime params =
   match runtime with
   | None -> Error (Runtime_unavailable ("configured candidate is unavailable: " ^ runtime_id))
   | Some runtime -> match runtime.Runtime_instance.execution with
@@ -158,13 +158,13 @@ let attempt ~sw ~net ~runtime_id ~runtime params =
         (match Runtime_account_access.authorize_api sealed with
          | Error refusal ->
            Error (Runtime_unavailable (Runtime_account_access.refusal_to_string refusal))
-         | Ok provider -> native_attempt ~sw ~net ~runtime ~provider params)
+         | Ok provider -> native_attempt ~net ~runtime ~provider params)
       | Runtime_execution.Codex_app_server _ | Runtime_execution.Claude_code _
       | Runtime_execution.Acp _ ->
           let temperature = match params.S.temperature with None -> [] | Some _ -> [Temperature] in
           Error (Unsupported_controls (Output_limit :: (unsupported_common params @ temperature)))
 
-let invoke ~sw ~net ~store ~route ~request params =
+let invoke ~net ~store ~route ~request params =
   let* candidates = route_candidates route in
   let rec walk failures = function
     | [] -> Error (Yojson.Safe.to_string (`Assoc ["route",`String route;
@@ -172,7 +172,7 @@ let invoke ~sw ~net ~store ~route ~request params =
     | runtime_id :: rest ->
         let runtime = Runtime.get_runtime_by_id runtime_id in
         let started_at = Runtime_candidate_backpressure.mark_attempt_started () in
-        match attempt ~sw ~net ~runtime_id ~runtime params with
+        match attempt ~net ~runtime_id ~runtime params with
         | Error failure ->
             (match failure with
              | Provider_error error ->
@@ -229,22 +229,22 @@ let invoke ~sw ~net ~store ~route ~request params =
               :: List.remove_assoc "masc.lane_host" metadata))} in
   walk [] candidates
 
-let create_handler ~config ~net ~sw ~store ~instance_id ~package ~binding =
+let create_handler ~config ~net ~store ~instance_id ~package ~binding =
   let owned_store = Lane_addon_store.directory ~masc_dir:(Workspace.masc_dir config) in
   let* () = if String.equal (Lane_addon_store.root store) owned_store then Ok ()
     else Error "sampling worker store does not belong to the registered workspace" in
   let* route = route_of_binding binding in
   let* _candidates = route_candidates route in
   Lane_addon_sampling.create ~store ~package ~instance_id ~route
-    ~invoke:(invoke ~sw ~net ~store) ()
+    ~invoke:(invoke ~net ~store) ()
 
 let register ~config ~net =
   Lane_addon_worker_backend.register_sampling_factory
     (create_handler ~config ~net)
 
 module For_testing = struct
-  let attempt_captured ~sw ~net runtime params =
-    attempt ~sw ~net ~runtime_id:runtime.Runtime_instance.id ~runtime:(Some runtime) params
+  let attempt_captured ~net runtime params =
+    attempt ~net ~runtime_id:runtime.Runtime_instance.id ~runtime:(Some runtime) params
     |> Result.map_error failure_detail
   let response_content response = response_content response |> Result.map_error failure_detail
 end

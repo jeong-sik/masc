@@ -363,10 +363,6 @@ let capability_availability_to_string = function
   | Missing_configured_skill -> "missing_configured_skill"
 ;;
 
-let skill_kind_to_fields = function
-  | Keeper_skill_inventory.Instruction -> [ "kind", `String "instruction" ]
-;;
-
 let skill_exposure_to_string = function
   | Model_visible -> "model_visible"
   | Operator_only -> "operator_only"
@@ -446,7 +442,7 @@ let skill_capability_to_yojson capability =
        ; "availability", `String availability
        ]
        @ availability_detail_fields capability.availability
-       @ skill_kind_to_fields valid.kind)
+       @ [ "kind", `String "instruction" ])
   | Exact_skill (Keeper_skill_inventory.Invalid invalid) ->
     `Assoc
       (invalid_reference_fields invalid
@@ -509,12 +505,10 @@ let candidate_invocation_name = function
      | [] -> None
      | _ :: _ :: _ -> None)
   | Skill
-      { identity = Exact_skill (Keeper_skill_inventory.Valid valid)
+      { identity = Exact_skill (Keeper_skill_inventory.Valid _)
       ; availability = Active
       ; _
-      } ->
-    (match valid.kind with
-     | Keeper_skill_inventory.Instruction -> Some "keeper_skill")
+      } -> Some "keeper_skill"
   | Skill
       { identity = (Exact_skill (Keeper_skill_inventory.Invalid _)
                    | Missing_configured_skill_name _)
@@ -651,9 +645,7 @@ let digest_candidate = function
          { logical_identity = Digest_exact_reference valid.reference
          ; exposure = capability.exposure
          ; availability = capability.availability
-         ; kind =
-             (match valid.kind with
-              | Keeper_skill_inventory.Instruction -> Digest_instruction)
+         ; kind = Digest_instruction
          ; catalog_status = Some valid.catalog_status
          ; error_kind = None
          }
@@ -741,8 +733,7 @@ let tool_inventory_row (capability : tool_capability) =
 let skill_inventory_row (capability : skill_capability) =
   let kind_fields =
     match capability.identity with
-    | Exact_skill (Keeper_skill_inventory.Valid valid) ->
-      skill_kind_to_fields valid.kind
+    | Exact_skill (Keeper_skill_inventory.Valid _) -> [ "kind", `String "instruction" ]
     | Exact_skill (Keeper_skill_inventory.Invalid _) -> [ "kind", `String "invalid" ]
     | Missing_configured_skill_name _ -> [ "kind", `String "missing_configured" ]
   in

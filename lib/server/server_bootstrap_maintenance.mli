@@ -45,6 +45,14 @@ val run_periodic_task_gc : Workspace.config -> days:int -> unit
     never archived, and old workspace messages are never touched. Failures are logged here and never propagate to the cleanup
     loop. *)
 
+val prune_webhook_inbox : Workspace.config -> unit
+(** One pass over the webhook inbox, run by the maintenance loop at startup and
+    then every 24h of uptime. Removes the webhooks that
+    {!Lane_webhook_ingress_store.prune_settled} may after
+    [maintenance.webhook_retention_days], without the ones
+    {!Patchbay_keeper_delivery.unread_webhooks} finds. Failures are logged
+    here. *)
+
 val recover_keeper_msg_requests_on_startup :
   base_path:string -> Keeper_msg_async.recovery_report
 (** Tells the Keepers how the background runs of an earlier server process

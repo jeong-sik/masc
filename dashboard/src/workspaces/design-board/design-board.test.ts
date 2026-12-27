@@ -129,6 +129,28 @@ it('answers in words alone, and skips what was left open', async () => {
   ])
 })
 
+it('writes a sentence that lay ready into the words, which stay the person\'s to change', async () => {
+  openQuestion()
+  await press('다 별로입니다')
+  await press('우리 것과 안 맞습니다')
+  const words = screen.getByLabelText<HTMLTextAreaElement>('하고 싶은 말')
+  const written = words.value
+  expect(written).not.toBe('')
+  await press('어디서 본 듯합니다')
+  expect(words.value.startsWith(`${written}\n`)).toBe(true)
+  await press('어디서 본 듯합니다')
+  expect(words.value).toBe(written)
+  write(`${written} 머리글은 그대로 두세요.`)
+  await press('맡기기')
+
+  await waitFor(() => expect(studio.answers).toHaveLength(1))
+  expect(studio.answers[0]?.answers).toEqual([
+    { question_id: 'which', response: { kind: 'chose', choice_ids: ['none'] } },
+    { question_id: 'why', response: { kind: 'skipped' } },
+    { question_id: 'words', response: { kind: 'wrote', text: `${written} 머리글은 그대로 두세요.` } },
+  ])
+})
+
 it('says before the answer is handed in whether the Keeper will hear of it', async () => {
   openQuestion()
   await press('비슷합니다')

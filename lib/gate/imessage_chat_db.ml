@@ -277,47 +277,15 @@ let with_db ~db_path f =
          Printexc.raise_with_backtrace exn backtrace))
 ;;
 
-let with_statement db sql f =
-  match Sqlite3.prepare db sql with
-  | exception Sqlite3.Error detail -> Error (Query_failed ("prepare: " ^ detail))
-  | stmt ->
-    let finalize_stmt () =
-      match Sqlite3.finalize stmt with
-      | rc -> Sqlite3.Rc.is_success rc
-      | exception Sqlite3.Error _ -> false
-    in
-    (match f stmt with
-     | result ->
-       let finalized = finalize_stmt () in
-       (match result with
-        | Error _ as error -> error
-        | Ok _ when not finalized -> Error (Query_failed "finalize statement")
-        | Ok _ as ok -> ok)
-     | exception Sqlite3.Error detail ->
-       ignore (finalize_stmt () : bool);
-       Error (Query_failed detail)
-     | exception exn ->
-       let backtrace = Printexc.get_raw_backtrace () in
-       ignore (finalize_stmt () : bool);
-       Printexc.raise_with_backtrace exn backtrace)
-;;
+module Sql = Sqlite_statement.Make (struct
+    type t = error
+
+    let sqlite ~operation ~detail = Query_failed (operation ^ ": " ^ detail)
+  end)
 
 let check_poll_schema ~db_path =
-  with_db ~db_path (fun db -> with_statement db poll_sql (fun _ -> Ok ()))
-;;
-
-(* [Sqlite3.Rc.t] carries 31 constructors, so a three-arm pattern match needs a
-   catch-all and trips this library's fragile-match ratchet. Comparing against
-   the two codes that mean something here says the same thing without asking
-   the compiler to police an external vocabulary we do not own. *)
-let fold_rows stmt ~decode =
-  let rec loop acc =
-    let rc = Sqlite3.step stmt in
-    if rc = Sqlite3.Rc.ROW then loop (decode stmt :: acc)
-    else if rc = Sqlite3.Rc.DONE then Ok (List.rev acc)
-    else Error (Query_failed ("step: " ^ Sqlite3.Rc.to_string rc))
-  in
-  loop []
+  with_db ~db_path (fun db ->
+    Sql.with_statement db ~operation:"read new messages" poll_sql (fun _ -> Ok ()))
 ;;
 
 type raw_row =
@@ -380,17 +348,11 @@ let inbound_row_of_raw (raw : raw_row) : inbound_row option =
 ;;
 
 let read_batch db ~after_rowid =
-  with_statement db poll_sql (fun stmt ->
-    let rc =
-      Sqlite3.bind stmt 1 (Sqlite3.Data.INT (Int64.of_int after_rowid))
-    in
-    if not (Sqlite3.Rc.is_success rc) then
-      Error (Query_failed ("bind cursor: " ^ Sqlite3.Rc.to_string rc))
-    else
-      let limit = Sqlite3.bind stmt 2 (Sqlite3.Data.INT (Int64.of_int poll_batch_limit)) in
-      if not (Sqlite3.Rc.is_success limit) then
-        Error (Query_failed ("bind limit: " ^ Sqlite3.Rc.to_string limit))
-      else fold_rows stmt ~decode:decode_raw_row)
+  Sql.rows db ~operation:"read new messages" poll_sql
+    [ Sqlite3.Data.INT (Int64.of_int after_rowid)
+    ; Sqlite3.Data.INT (Int64.of_int poll_batch_limit)
+    ]
+    (fun row -> Ok (decode_raw_row row))
 ;;
 
 type poll_batch =
@@ -440,11 +402,9 @@ let process_batch ~cursor ~handle ~persist (batch : poll_batch) =
 
 let resolve_self_chat_guid ~db_path =
   with_db ~db_path (fun db ->
-    with_statement db self_chat_sql (fun stmt ->
-      let rc = Sqlite3.step stmt in
-      if rc = Sqlite3.Rc.ROW then (
-        let guid = String.trim (Sqlite3.column_text stmt 0) in
-        Ok (if String.equal guid "" then None else Some guid))
-      else if rc = Sqlite3.Rc.DONE then Ok None
-      else Error (Query_failed ("step: " ^ Sqlite3.Rc.to_string rc))))
+    Sql.first db ~operation:"find the self chat" self_chat_sql [] (fun row ->
+      Ok (String.trim (Sqlite3.column_text row 0)))
+    |> Result.map (function
+      | Some "" | None -> None
+      | Some _ as guid -> guid))
 ;;

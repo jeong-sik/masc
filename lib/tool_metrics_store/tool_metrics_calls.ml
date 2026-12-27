@@ -1,5 +1,5 @@
 open Result.Syntax
-open Tool_metrics_sql
+module Sql = Sqlite_statement.Text
 module Hours = Map.Make (Int)
 
 let hour_of ts = Float.to_int (Float.floor ts) / Masc_time_constants.hour_int
@@ -95,68 +95,36 @@ let lock = Mutex.create ()
 let held : held option ref = ref None
 let forget () = Mutex.protect lock (fun () -> held := None)
 
-let in_snapshot db f =
-  let* () = exec db ~operation:"begin reading tool metrics" "BEGIN" in
-  match f () with
-  | Ok value ->
-    let* () = exec db ~operation:"finish reading tool metrics" "COMMIT" in
-    Ok value
-  | Error _ as error ->
-    ignore (exec db ~operation:"roll back reading tool metrics" "ROLLBACK" : (unit, string) result);
-    error
-;;
-
 let last_row db =
-  let operation = "find the last tool metric" in
-  with_statement
+  Sql.first
     db
-    ~operation
+    ~operation:"find the last tool metric"
     "SELECT rowid, record_id FROM tool_metric_events ORDER BY rowid DESC LIMIT 1"
-    (fun statement ->
-       let found = ref None in
-       let* (_ : int) =
-         fold_statement db statement ~operation ~f:(fun row ->
-           found
-           := Some { rowid = Sqlite3.column_int row 0; record_id = Sqlite3.column_text row 1 };
-           Ok ())
-       in
-       Ok !found)
+    []
+    (fun row ->
+       Ok { rowid = Sqlite3.column_int row 0; record_id = Sqlite3.column_text row 1 })
 ;;
 
 (* The time of the oldest call still stored among the rows up to [row]. *)
 let oldest_up_to db { rowid; record_id = _ } =
-  let operation = "find the oldest tool metric read" in
-  with_statement
+  Sql.first
     db
-    ~operation
+    ~operation:"find the oldest tool metric read"
     "SELECT ts FROM tool_metric_events WHERE rowid <= ?1 ORDER BY ts LIMIT 1"
-    (fun statement ->
-       let* () = bind_all db statement ~operation [ Sqlite3.Data.INT (Int64.of_int rowid) ] in
-       let oldest = ref None in
-       let* (_ : int) =
-         fold_statement db statement ~operation ~f:(fun row ->
-           oldest := Some (Sqlite3.column_double row 0);
-           Ok ())
-       in
-       Ok !oldest)
+    [ Sqlite3.Data.INT (Int64.of_int rowid) ]
+    (fun row -> Ok (Sqlite3.column_double row 0))
 ;;
 
 let still_stored db { rowid; record_id } =
-  let operation = "find the last tool metric read" in
-  with_statement
-    db
-    ~operation
-    "SELECT 1 FROM tool_metric_events WHERE rowid = ?1 AND record_id = ?2"
-    (fun statement ->
-       let* () =
-         bind_all
-           db
-           statement
-           ~operation
-           [ Sqlite3.Data.INT (Int64.of_int rowid); Sqlite3.Data.TEXT record_id ]
-       in
-       let* rows = fold_statement db statement ~operation ~f:(fun _ -> Ok ()) in
-       Ok (rows = 1))
+  let+ found =
+    Sql.first
+      db
+      ~operation:"find the last tool metric read"
+      "SELECT 1 FROM tool_metric_events WHERE rowid = ?1 AND record_id = ?2"
+      [ Sqlite3.Data.INT (Int64.of_int rowid); Sqlite3.Data.TEXT record_id ]
+      (fun (_ : Sqlite3.stmt) -> Ok ())
+  in
+  Option.is_some found
 ;;
 
 let valid_sample_of_statement ~names row =
@@ -165,26 +133,22 @@ let valid_sample_of_statement ~names row =
   Ok call
 ;;
 
-let add_rows db ~names ~where values { hours; unreadable } =
-  let operation = "read tool metric calls" in
-  with_statement db ~operation (select ^ where) (fun statement ->
-    let* () = bind_all db statement ~operation values in
-    let hours = ref hours
-    and unreadable = ref unreadable in
-    let* (_ : int) =
-      fold_statement db statement ~operation ~f:(fun row ->
-        (match valid_sample_of_statement ~names row with
-         | Ok call -> hours := Hours.add_to_list (hour_of call.ts) call !hours
-         | Error reason ->
-           unreadable
-           := { ts = Sqlite3.column_double row 0
-              ; tool_name = Sqlite3.column_text row 1
-              ; reason
-              }
-              :: !unreadable);
-        Ok ())
-    in
-    Ok { hours = !hours; unreadable = !unreadable })
+let add_rows db ~names ~where values stored =
+  Sql.fold db ~operation:"read tool metric calls" (select ^ where) values ~init:stored
+    (fun stored row ->
+       Ok
+         (match valid_sample_of_statement ~names row with
+          | Ok call ->
+            { stored with hours = Hours.add_to_list (hour_of call.ts) call stored.hours }
+          | Error reason ->
+            { stored with
+              unreadable =
+                { ts = Sqlite3.column_double row 0
+                ; tool_name = Sqlite3.column_text row 1
+                ; reason
+                }
+                :: stored.unreadable
+            }))
 ;;
 
 let nothing = { hours = Hours.empty; unreadable = [] }
@@ -269,7 +233,7 @@ let extend_held db ~file ~hour =
   Mutex.protect lock (fun () ->
     match !held with
     | Some kept when reaches kept ~file ~hour ->
-      let* extended = in_snapshot db (fun () -> extend db kept ~hour) in
+      let* extended = Sql.transaction db Read (fun () -> extend db kept ~hour) in
       held := extended;
       Ok extended
     | Some _ | None -> Ok None)
@@ -278,7 +242,7 @@ let extend_held db ~file ~hour =
 (* A first read of a month takes seconds, so it does not hold the lock. Of two
    that ran together, the one that reaches further back stays. *)
 let load_and_hold db ~file ~hour =
-  let* loaded = in_snapshot db (fun () -> load db ~file ~hour) in
+  let* loaded = Sql.transaction db Read (fun () -> load db ~file ~hour) in
   Option.iter
     (fun kept ->
        Mutex.protect lock (fun () ->

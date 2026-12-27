@@ -84,7 +84,7 @@ tools-support=false
   let captured = match Runtime.get_runtime_by_id (Runtime.get_default_runtime_id ()) with Some value -> value | None -> fail "runtime missing" in
   load "after" 0.75;
   let text_params = {params with messages=[{S.role=S.User;content=S.Text {type_="text";text="test snapshot"}}]} in
-  ignore (require (Server_lane_addon_sampling.For_testing.attempt_captured ~sw ~net:env#net captured text_params));
+  ignore (require (Server_lane_addon_sampling.For_testing.attempt_captured ~net:env#net captured text_params));
   match !requests with
   | [path, body] ->
     check string "dispatch uses the captured endpoint" "/before/chat/completions" path;
@@ -232,7 +232,7 @@ max_reply_bytes=4194304
   let package = Lane_addon_manifest.load ~path:manifest
     |> Result.map_error Lane_addon_manifest.error_to_string |> require in
   let create ?(store=store) route = Server_lane_addon_sampling.create_handler
-    ~config ~net:env#net ~sw ~store ~instance_id:"installed-analysis-worker" ~package
+    ~config ~net:env#net ~store ~instance_id:"installed-analysis-worker" ~package
     ~binding:(`Assoc ["model_route",`String route]) in
   let broker = require (create "analysis") in
   let handler = require (Lane_addon_sampling.for_worker broker ~package
@@ -335,7 +335,7 @@ max_reply_bytes=4194304
    | `Bad_request | `Thinking | `Missing_model | `Blank_model -> ());
   check bool "unknown route is rejected before HTTP" true (Result.is_error (create "unconfigured"));
   check bool "missing binding route cannot use the host default" true
-    (Result.is_error (Server_lane_addon_sampling.create_handler ~config ~net:env#net ~sw ~store
+    (Result.is_error (Server_lane_addon_sampling.create_handler ~config ~net:env#net ~store
       ~instance_id:"installed-analysis-worker" ~package ~binding:(`Assoc [])));
   let foreign = Store.create ~root:(Filename.concat root "foreign-store") in
   check bool "another workspace store cannot borrow the host factory" true
@@ -416,16 +416,16 @@ max_reply_bytes=4194304
   let declare route = write declaration (Printf.sprintf
     "id=\"observer\"\nrun_id=\"preflight-world\"\nmanifest_path=%S\n[binding]\nsources=[]\n%s" manifest route) in
   let calls = ref [] and starts = ref [] and invocations = ref 0 in
-  let factory ~sw ~store ~instance_id ~package ~binding =
-    calls := (instance_id, sw) :: !calls;
-    Result.bind (Server_lane_addon_sampling.create_handler ~config ~net:env#net ~sw
+  let factory ~store ~instance_id ~package ~binding =
+    calls := instance_id :: !calls;
+    Result.bind (Server_lane_addon_sampling.create_handler ~config ~net:env#net
         ~store ~instance_id ~package ~binding) (fun _broker ->
       Lane_addon_sampling.create ~store ~instance_id ~package ~route:"fixture"
         ~invoke:(fun ~route:_ ~request:_ _params ->
           incr invocations; Error "fixture forbids provider invocation") ()) in
   let backend : Lane_addon_runtime.For_testing.backend = {
-    start=(fun ~sw ~state_owner:_ ~instance_id ~installation_id:_ ~package ~binding ~on_authority ~is_live_instance:_ ~on_created ->
-      let _handler = require (factory ~sw ~store ~instance_id ~package ~binding) in
+    start=(fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id:_ ~package ~binding ~on_authority ~is_live_instance:_ ~on_created ->
+      let _handler = require (factory ~store ~instance_id ~package ~binding) in
       starts := instance_id :: !starts;
       let connection : Lane_addon_runtime.For_testing.connection = {browser=None;
         await_exit = (fun () -> Eio.Fiber.await_cancel ());
@@ -482,12 +482,8 @@ max_reply_bytes=4194304
     let rec await predicate = if not (predicate ()) then (Eio.Time.sleep env#clock 0.001; await predicate) in
     await (fun () -> List.length !starts = 1);
     let id = List.hd !starts in
-    let construction_switches = List.filter_map (fun (owner, switch) ->
-      if owner = id then Some switch else None) !calls in
-    check int "exact attached identity constructed twice" 2 (List.length construction_switches);
-    check bool "preflight uses root switch and worker callback uses another switch" true
-      (List.exists (fun switch -> switch == sw) construction_switches
-       && List.exists (fun switch -> switch != sw) construction_switches);
+    check int "the attached instance is checked once and started once" 2
+      (List.length (List.filter (String.equal id) !calls));
     check string "runtime update recovers without editing installation TOML" unchanged_declaration
       (In_channel.with_open_bin declaration In_channel.input_all);
     check int "preflight and worker construction invoke no model" 0 !invocations;

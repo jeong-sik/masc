@@ -468,7 +468,21 @@ let test_pending_connector_rows_follow_reprioritization () =
       (U.member "group_count" immediate.detail = `Null);
     check int "only Low group members contribute to count" 2 (json_int_member "group_count" low.detail);
     check (list string) "only Low group member IDs" [ "low-newer"; "low-older" ]
-      (json_string_list_member "group_event_ids" low.detail)
+      (json_string_list_member "group_event_ids" low.detail);
+    check (list string) "every member address resolves, in queue order"
+      [ "low-older"; "low-newer" ]
+      (List.map
+         (fun member ->
+            match
+              State.resolve_pending_selection
+                ~source_ref:(json_string_member "source_ref" member)
+                ~source_incarnation:
+                  (Int64.of_string (json_string_member "source_incarnation" member))
+                state
+            with
+            | Ok selection -> selection.source.post_id
+            | Error detail -> fail detail)
+         U.(low.detail |> member "group_members" |> to_list))
   | rows -> failf "expected Immediate and Low rows, got %d rows" (List.length rows)
 ;;
 

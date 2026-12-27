@@ -761,13 +761,11 @@ let make_fields (type ctx)
           ; Schema.field "activationTool"
               ~typ:(Schema.non_null Schema.string)
               ~args:Arg.[]
-              ~resolve:(fun _ (_reference, (profile : Keeper_skill_observability.profile)) ->
-                profile.activation_tool)
+              ~resolve:(fun _ _ -> Keeper_instruction_skill.skill_tool_name)
           ; Schema.field "execution"
               ~typ:(Schema.non_null Schema.string)
               ~args:Arg.[]
-              ~resolve:(fun _ (_reference, (profile : Keeper_skill_observability.profile)) ->
-                Keeper_skill_observability.execution_label profile.surface)
+              ~resolve:(fun _ _ -> "on_demand")
           ; Schema.field "bodyBytes"
               ~typ:(Schema.non_null Schema.int)
               ~args:Arg.[]

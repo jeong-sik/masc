@@ -176,7 +176,7 @@ let handle ~capability_surface ~config ~keeper_name ~args =
              })
     in
     match editing with
-    | Ok { Update.update = Updated_and_published { reference; snapshot_revision; kind; diagnostics }; audit; previous } ->
+    | Ok { Update.update = Updated_and_published { reference; snapshot_revision }; audit; previous } ->
       Keeper_tool_execution.success_data
         (`Assoc
             (identity @ Keeper_skill_tool.audit_fields audit @ previous_fields previous
@@ -184,10 +184,8 @@ let handle ~capability_surface ~config ~keeper_name ~args =
                ; "status", `String "updated_and_published"
                ; "reference", Skill_reference.to_yojson reference
                ; "snapshot_revision", `String snapshot_revision
-               ; "kind", `String (Update.skill_kind_to_string kind)
-               ; "diagnostics", `List (List.map (fun value -> `String value) diagnostics)
                ]))
-    | Ok { Update.update = Unchanged { reference; snapshot_revision; kind; diagnostics }; audit; previous = _ } ->
+    | Ok { Update.update = Unchanged { reference; snapshot_revision }; audit; previous = _ } ->
       (* Nothing was written: the replacement matched the file byte for byte.
          Saying so is the point — a Keeper that re-sends its own text learns
          the edit is already in place instead of hunting a failure. *)
@@ -198,13 +196,11 @@ let handle ~capability_surface ~config ~keeper_name ~args =
                ; "status", `String "unchanged"
                ; "reference", Skill_reference.to_yojson reference
                ; "snapshot_revision", `String snapshot_revision
-               ; "kind", `String (Update.skill_kind_to_string kind)
-               ; "diagnostics", `List (List.map (fun value -> `String value) diagnostics)
                ; ( "message"
                  , `String
                      "The file already held exactly this text, so no write happened." )
                ]))
-    | Ok { Update.update = Updated_but_unpublished { reference; reason; kind; diagnostics }; audit; previous } ->
+    | Ok { Update.update = Updated_but_unpublished { reference; reason }; audit; previous } ->
       Keeper_skill_tool.failure
         ~class_:Tool_result.Runtime_failure
         ~effect_disposition:Tool_result.Proven_post_effect
@@ -214,8 +210,6 @@ let handle ~capability_surface ~config ~keeper_name ~args =
          @ [ "status", `String "updated_but_unpublished"
            ; "reference", Skill_reference.to_yojson reference
            ; "reason", `String reason
-           ; "kind", `String (Update.skill_kind_to_string kind)
-           ; "diagnostics", `List (List.map (fun value -> `String value) diagnostics)
            ])
     | Error Update.Not_installed ->
       Keeper_skill_tool.failure

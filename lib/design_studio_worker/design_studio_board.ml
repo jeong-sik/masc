@@ -1,4 +1,5 @@
 module Address = Design_studio_address
+module Decides = Design_studio_decides
 module Designs = Design_studio_designs
 module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
@@ -78,7 +79,8 @@ let promise ({ bound; verdict; meant = _ } : Judge.judged) : Yojson.Safe.t =
   `Assoc [ "text", `String bound.promise; "verdict", `String verdict; "say", `String say ]
 
 (* Those that every design keeps are counted among the faults. *)
-let own_promises drawn = List.filter (fun (judged : Judge.judged) -> not judged.bound.house) (Judge.promises drawn)
+let own_promises drawn =
+  List.filter (fun (judged : Judge.judged) -> Option.is_none judged.bound.house) (Judge.promises drawn)
 
 let draft (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) : Yojson.Safe.t =
   let state, why, drawn = match Drawings.state kit.drawings { draft; brief = design.brief } with
@@ -110,16 +112,18 @@ let answer ({ said; because; words; who; at } : Rounds.answer) : Yojson.Safe.t =
   `Assoc ([ "answer", `String (Rounds.said_text said); "because", texts (List.map Foundation.facet_text because);
             "words", `String words; "who", `String (Question.called who); "at", `Float at ] @ draft)
 
-let round ({ design; round; ask; question; lot; differ; shown; who; at; state } : Rounds.t) : Yojson.Safe.t =
+let round ({ design; round; ask; question; decides; lot; differ; shown; who; at; state } : Rounds.t) : Yojson.Safe.t =
   let answer, withdrawn = match state with
     | Rounds.Open -> `Null, `Null
     | Taken_back why | Ended (Withdrawn why) -> `Null, `String why
     | Ended (Reached_nobody _) -> `Null, `String "묻지 못했습니다."
     | Ended (Answered given) -> answer given, `Null in
+  let above decides =
+    `Assoc [ "what", `String (Decides.text decides); "say", `String (Question.above decides ~lot) ] in
   `Assoc [ "design", `String design; "round", `Int round; "ask", `String ask; "question", `String question;
-           "order", `List (List.map (fun n -> `Int n) lot); "differ", texts (List.map Foundation.facet_text differ);
-           "shown", Rounds.shown_json shown; "who", `String who; "at", `Float at; "answer", answer;
-           "withdrawn", withdrawn ]
+           "decides", or_null above decides; "order", `List (List.map (fun n -> `Int n) lot);
+           "differ", texts (List.map Foundation.facet_text differ); "shown", Rounds.shown_json shown;
+           "who", `String who; "at", `Float at; "answer", answer; "withdrawn", withdrawn ]
 
 (* -- What went out. -- *)
 

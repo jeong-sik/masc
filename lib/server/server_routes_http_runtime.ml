@@ -421,10 +421,6 @@ let make_health_json ?(listener = default_listener) ~request_authority request =
     ("keeper_event_queue", keeper_event_queue_json);
     ("keeper_waiting_inventory", keeper_waiting_inventory_json);
     ("typesafeai", typesafeai_json);
-    ( "keeper_terminal_effect_policy"
-    , Keeper_terminal_effect_policy.matrix_to_yojson () );
-    ( "keeper_observability_artifacts"
-    , Keeper_observability_artifact_registry.to_yojson () );
     ("skill_catalog", skill_catalog_json);
     ("dashboard_bundle", dashboard_bundle_json);
     (* Paused-keeper visibility: a keeper with [meta.paused = true] does not

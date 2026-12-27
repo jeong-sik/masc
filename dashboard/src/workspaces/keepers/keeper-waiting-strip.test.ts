@@ -1,8 +1,17 @@
 import { html } from '../../lib/html'
-import { act, render } from '@testing-library/react'
+import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { apiGet, apiMutate } from '../../core/transport'
+import { err, ok } from '../../lib/result'
+import { fetchKeeperWaitingInventoryApi } from './keeper-waiting-inventory-api'
 import { compactWaitingPreviewText, groupMembers, groupWaitingRows, KeeperWaitingStrip } from './keeper-waiting-strip'
 import type { KeeperWaitingInventoryData, KeeperWaitingRow } from './types'
+
+vi.mock(import('../../core/transport'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  apiGet: vi.fn(),
+  apiMutate: vi.fn(),
+}))
 
 function row(
   source: string,
@@ -13,7 +22,7 @@ function row(
 ): KeeperWaitingRow {
   return {
     source, waiting_on: waitingOn, what,
-    since, due_at: null, next_action: 'keeper_drain_event_queue', detail_lines: [],
+    since, due_at: null, next_action: 'keeper_drain_event_queue', detail_lines: [], events: [],
     ...extra,
   }
 }
@@ -219,5 +228,104 @@ describe('KeeperWaitingStrip', () => {
     expect(root.querySelector('.kp-block-preview')?.textContent).toContain('kmsg-3eaadf36…')
     expect(root.querySelector('[data-testid="chat-waiting-groups"]')?.textContent)
       .toContain('kmsg-3eaadf3614a39bbead227330958bddc1')
+  })
+})
+
+describe('taking events out of the queue', () => {
+  const queued = (id: string) => ({ source_ref: id.repeat(64), source_incarnation: '7' })
+  const waitingMessage = {
+    source: 'event_queue_pending', waiting_on: 'connector_attention', what: '외부 메시지 도착', next_action: 'none',
+    since: 1, due_at: null,
+  }
+  let host: HTMLDivElement | null = null
+
+  function unmount() {
+    if (host) render(null, { container: host })
+    host?.remove()
+    host = null
+  }
+
+  afterEach(() => {
+    unmount()
+    vi.mocked(apiGet).mockReset()
+    vi.mocked(apiMutate).mockReset()
+  })
+
+  function mount(rows: readonly KeeperWaitingRow[], cancel?: { isTurnRunning: boolean; onDone: () => void }) {
+    unmount()
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    render(html`
+      <${KeeperWaitingStrip}
+        inventory=${inventory(rows)}
+        cancel=${cancel && { keeperName: 'sangsu', ...cancel }}
+      />
+    `, { container: host })
+    return [...host.querySelectorAll('button')]
+  }
+
+  /** The rows as the server's answer gives them. */
+  async function read(rows: readonly unknown[]): Promise<readonly KeeperWaitingRow[]> {
+    vi.mocked(apiGet).mockImplementation(async (_path, opts) =>
+      ok(opts!.decode!({ rows, total_row_count: rows.length, oldest_age_seconds: null }, 200)) as never)
+    const answer = await fetchKeeperWaitingInventoryApi('sangsu')
+    if (!answer.ok) throw new Error(answer.error.message)
+    return answer.value.rows
+  }
+
+  it('asks for each event a line stands for, then reads the list again', async () => {
+    const rows = await read([
+      { ...waitingMessage, detail: { ...queued('a'), group_count: 2, group_members: [queued('a'), queued('b')] } },
+      { ...waitingMessage, source: 'schedule_waiting', waiting_on: 'keeper_wake', what: '예약', detail: {} },
+    ])
+    vi.mocked(apiMutate).mockResolvedValue(ok({}) as never)
+    const onDone = vi.fn()
+    const buttons = mount(rows, { isTurnRunning: false, onDone })
+    expect(buttons).toHaveLength(1)
+    fireEvent.click(buttons[0]!)
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(apiMutate).mock.calls.map(([method, path, body]) => [method, path, body])).toEqual(
+      [queued('a'), queued('b')].map((event) => [
+        'POST',
+        '/api/v1/keepers/sangsu/events/operator',
+        expect.objectContaining({ schema: 'keeper_event_queue.operator.request.v2', action: 'cancel', ...event }),
+      ]),
+    )
+    const ids = vi.mocked(apiMutate).mock.calls.map(([, , body]) => (body as { operator_operation_id: string }).operator_operation_id)
+    expect(new Set(ids).size).toBe(2)
+  })
+
+  it('takes out one of two different messages and leaves the other', async () => {
+    vi.mocked(apiMutate).mockResolvedValue(ok({}) as never)
+    const onDone = vi.fn()
+    const buttons = mount([
+      row('event_queue_pending', 'workspace_message', 'mother의 메시지', 1, { events: [queued('a')] }),
+      row('event_queue_pending', 'workspace_message', 'sister의 메시지', 2, { events: [queued('b')] }),
+    ], { isTurnRunning: false, onDone })
+    fireEvent.click(buttons.find((button) => button.getAttribute('aria-label')?.startsWith('sister'))!)
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(apiMutate).mock.calls.map(([, , body]) => body)).toEqual([expect.objectContaining(queued('b'))])
+  })
+
+  it('stops at a refusal, says why and reads the list again', async () => {
+    vi.mocked(apiMutate).mockResolvedValue(
+      err({ kind: 'conflict_cas', status: 409, code: null, message: 'keeper owner is busy', retryable: false }) as never,
+    )
+    const onDone = vi.fn()
+    const [button] = mount(
+      [row('event_queue_pending', 'message', '새 메시지', 1, { events: [queued('a'), queued('b')] })],
+      { isTurnRunning: false, onDone },
+    )
+    fireEvent.click(button!)
+    await waitFor(() => expect(host!.querySelector('[role=alert]')?.textContent).toContain('keeper owner is busy'))
+    expect(apiMutate).toHaveBeenCalledTimes(1)
+    expect(onDone).toHaveBeenCalledTimes(1)
+    expect(button!.disabled).toBe(false)
+  })
+
+  it('offers nothing to one who may not, and waits while a turn runs', () => {
+    const rows = [row('event_queue_pending', 'message', '새 메시지', 1, { events: [queued('a')] })]
+    expect(mount(rows)).toEqual([])
+    expect(mount(rows, { isTurnRunning: true, onDone: vi.fn() })[0]!.disabled).toBe(true)
   })
 })

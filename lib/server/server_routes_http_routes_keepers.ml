@@ -1,9 +1,8 @@
 (* server_routes_http_routes_keepers — HTTP routes for keepers.
 
-   [/api/v1/keepers_bulk/*] holds the fleet-wide operations and
-   [/api/v1/keepers/*] the per-keeper reads, mutations and lifecycle
-   actions. Server_routes_http_routes_dashboard.add_routes registers this
-   group in the middle of its own pipeline. *)
+   The per-keeper reads, mutations and lifecycle actions.
+   Server_routes_http_routes_dashboard.add_routes registers this group in
+   the middle of its own pipeline. *)
 
 open Server_auth
 open Server_keeper_chat_request
@@ -53,19 +52,6 @@ let add_routes ~sw ~clock router =
   let direct_request_index = Server_keeper_direct_request_index.create ~sw in
   router
   |> Server_connector_changes.add_routes ~sw ~clock
-  (* Fleet-wide event-queue bulk cancel — dry-run by default, explicit confirm
-     to execute, backup before mutation. The URL prefix is intentionally
-     outside [/api/v1/keepers/] so it does not collide with the per-name
-     [prefix_post] catch-all below. *)
-  |> Server_route.post (Server_route.Token_permission Server_dashboard_http_keeper_event_queue_bulk.permission) "/api/v1/keepers_bulk/event-queue" (fun state agent_name req reqd ->
-           Http.Request.read_body_async reqd (fun body_str ->
-             Server_dashboard_http_keeper_event_queue_bulk.handle_post
-               state
-               ~actor:agent_name
-               req
-               reqd
-               body_str))
-
   |> Server_route.post
        (Server_route.Private_token_permission Masc_domain.CanAdmin)
        "/api/v1/keepers/discord/reply"

@@ -8,14 +8,15 @@ module Split = Inline_reasoning_split
 let check = Alcotest.(check string)
 
 let feed_all pieces =
-  let state = Split.create () in
+  let split, fed = List.fold_left_map Split.feed Split.start pieces in
+  let _, held = Split.flush split in
   let reasoning = Buffer.create 64
   and text = Buffer.create 64 in
   let append = List.iter (function
     | Split.Reasoning bytes -> Buffer.add_string reasoning bytes
     | Split.Text bytes -> Buffer.add_string text bytes) in
-  List.iter (fun chunk -> append (Split.feed_segments state chunk)) pieces;
-  append (Split.flush_segments state);
+  List.iter append fed;
+  append held;
   Buffer.contents reasoning, Buffer.contents text
 ;;
 
@@ -62,21 +63,20 @@ let test_text_before_and_between_tags () =
   check "all three stretches of reply" "before middleafter" text
 ;;
 
-let test_chunk_rollback_preserves_positions () =
-  let state = Split.create () in
+(* A stream that refuses a chunk goes on from the value before it. *)
+let test_an_earlier_value_reads_on () =
   let bytes label expected actual = Alcotest.(check bool) label true (expected = actual) in
-  bytes "retain only the opening fragment" [Split.Text "a"] (Split.feed_segments state "a<th");
-  let before = Split.snapshot state in
-  ignore (Split.feed_segments state "ink>discarded</thi");
-  Split.restore state before;
+  let before, opening = Split.feed Split.start "a<th" in
+  bytes "retain only the opening fragment" [Split.Text "a"] opening;
+  let _refused, _ = Split.feed before "ink>discarded</thi" in
+  let within, segments =
+    Split.feed before "ink></think>b<think></think>c<think>생각</thi" in
   bytes "empty reasoning preserves separate occurrences"
-    [Split.Text "b"; Split.Text "c"; Split.Reasoning "생각"]
-    (Split.feed_segments state "ink></think>b<think></think>c<think>생각</thi");
-  let within = Split.snapshot state in
-  bytes "complete close tag" [Split.Text "d"] (Split.feed_segments state "nk>d");
-  Split.restore state within;
-  bytes "partial close remains inside reasoning" [Split.Reasoning "</thi"] (Split.flush_segments state);
-  bytes "flush consumes the held prefix once" [] (Split.flush_segments state)
+    [Split.Text "b"; Split.Text "c"; Split.Reasoning "생각"] segments;
+  bytes "complete close tag" [Split.Text "d"] (snd (Split.feed within "nk>d"));
+  let flushed, held = Split.flush within in
+  bytes "partial close remains inside reasoning" [Split.Reasoning "</thi"] held;
+  bytes "flush consumes the held prefix once" [] (snd (Split.flush flushed))
 ;;
 
 let () =
@@ -86,8 +86,8 @@ let () =
       , [ Alcotest.test_case "whole block" `Quick test_whole_block
         ; Alcotest.test_case "untagged text is untouched" `Quick
             test_untagged_text_is_untouched
-        ; Alcotest.test_case "rollback and segment identity" `Quick
-            test_chunk_rollback_preserves_positions
+        ; Alcotest.test_case "an earlier value reads on" `Quick
+            test_an_earlier_value_reads_on
         ; Alcotest.test_case "tag split across deltas" `Quick
             test_tag_split_across_deltas
         ; Alcotest.test_case "lone angle bracket is reply text" `Quick

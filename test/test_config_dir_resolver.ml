@@ -291,11 +291,6 @@ let test_wiki_dir () =
     "/x/.masc/wiki"
     (Config_dir_resolver.wiki_dir ~base_path:"/x")
 
-let test_event_queue_bulk_backups_dir () =
-  check string "bulk backups under .masc"
-    "/x/.masc/event-queue-bulk-backups"
-    (Config_dir_resolver.event_queue_bulk_backups_dir ~base_path:"/x")
-
 let test_rfc0121_repositories_toml () =
   check string "repositories.toml under .masc/config"
     "/x/.masc/config/repositories.toml"
@@ -557,8 +552,6 @@ let () =
           test_case "tmp_dir" `Quick test_rfc0121_tmp_dir;
           test_case "locks_dir" `Quick test_rfc0121_locks_dir;
           test_case "wiki_dir" `Quick test_wiki_dir;
-          test_case "event_queue_bulk_backups_dir" `Quick
-            test_event_queue_bulk_backups_dir;
           test_case "repositories_toml under config" `Quick
             test_rfc0121_repositories_toml;
           test_case "runtime.toml uses explicit workspace config root" `Quick

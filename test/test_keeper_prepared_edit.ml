@@ -143,12 +143,12 @@ let public_bundle ?(sourceful = true) env sw config meta recovery operation =
   let descriptors = [descriptor] in
   let snapshot =
     Skill_catalog_snapshot.config_unreadable ~detail:"tool-only fixture has no shared Skill source" in
-  let catalog, diagnostics = Keeper_skill_catalog.of_snapshot ~descriptors snapshot in
+  let catalog, diagnostics = Keeper_skill_catalog.of_snapshot snapshot in
   check int "tool-only catalog projects without errors" 0 (List.length diagnostics);
   let surface = Keeper_capability_surface.create_with_descriptors ~tool_descriptors:descriptors
       ~tool_deny:[] ~skill_names:None
       ~global_skill_catalog:catalog
-      ~skill_inventory:(Keeper_skill_inventory.of_snapshot ~descriptors snapshot) in
+      ~skill_inventory:(Keeper_skill_inventory.of_snapshot snapshot) in
   let causal = Keeper_gate_causal_context.create ~origin:Keeper_approval_origin.unavailable ~turn_id:(Some 13)
       ~initial:(`Assoc ["task_id", `String task.task_id]) in
   let bundle = Keeper_tools_agent_core_bundle.make_tool_bundle_for_capability_surface ~principal:None ~release_post:(fun _ ~draft:_ -> Ok ()) ~config ~meta

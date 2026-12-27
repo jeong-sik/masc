@@ -770,6 +770,7 @@ let apply_mix (kit : Kit.t) (req : mix_request) : (applied, error) result =
         words = words_sha;
         frames = base_draft.frames;
         note = req.note;
+        read_off = None;
       }
     in
     let* numbered =

@@ -1,5 +1,6 @@
 import { graphql } from 'relay-runtime'
 import type { RuntimeToolSeriesQuery, RuntimeToolSeriesQuery$data } from '../__generated__/RuntimeToolSeriesQuery.graphql'
+import { noticeNamesFor } from '../core/observer-notice'
 import { fetchRelaySnapshot } from '../core/relay-environment'
 import { type FetchReason, resourceCache } from '../core/resource-cache'
 import type { TimeWindow } from '../core/time-window'
@@ -64,7 +65,7 @@ export function runtimeToolSeries(win: TimeWindow, utcOffsetMin: number) {
         bucket: bucket === 'hour' ? 'HOUR' : 'DAY', sinceHours, utcOffsetMin,
       }, { signal })
       return res.ok ? project(request, res.value.toolSeries) : res
-    }, { topics: ['tool_metrics', 'tools', 'telemetry'], reason, observedAt, retainOnRetryableError: true })
+    }, { topics: noticeNamesFor(['tool_calls']), reason, observedAt, retainOnRetryableError: true })
   }
   return {
     key, streamPath, load,

@@ -1,7 +1,7 @@
 (** Server_routes_http_routes_keepers — HTTP routes for keepers.
 
-    Registers [/api/v1/keepers_bulk/*] (fleet-wide operations) and
-    [/api/v1/keepers/*] (per-keeper reads, mutations and lifecycle actions). *)
+    Registers [/api/v1/keepers/*] (per-keeper reads, mutations and lifecycle
+    actions). *)
 
 val add_routes :
   sw:Eio.Switch.t ->

@@ -49,8 +49,8 @@ val freshness_pill :
   model:Model.t ->
   compact:bool ->
   Glyph.t * string * Theme.status_token
-(** Project authoritative per-view SSOT telemetry provenance into a single
-    width-1 geometric glyph, localized label, and semantic status token. *)
+(** The {!View_freshness.mode} of the view in front as one glyph, its label
+    and its tone. *)
 
 val attention_kind_tag : Health.attention_kind -> Say.t
 val attention_kind_keeper : Health.attention_kind -> string option

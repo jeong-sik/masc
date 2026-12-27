@@ -1,8 +1,8 @@
 (** Ollama_stream — an Ollama chunk as stream events.
 
     {!Ollama_wire} reads each NDJSON line into an {!Ollama_wire.ollama_chunk}.
-    This module converts that chunk into {!Types.sse_event}s. Block indices, tool
-    identities and thinking state live in the shared {!Openai_stream_state}.
+    This module converts that chunk into {!Types.sse_event}s. The blocks, the
+    tool calls and the reasoning clock are kept in {!Openai_stream_state}.
 
     The module is private to the library. Callers use
     {!Streaming.ollama_chunk_to_events}. *)

@@ -1,8 +1,5 @@
 (** Typed inventory projected from one immutable Skill catalog snapshot. *)
 
-type skill_kind =
-  | Instruction
-
 type catalog_status =
   | Effective
   | Shadowed
@@ -10,9 +7,7 @@ type catalog_status =
 type valid_skill = private
   { reference : Skill_reference.t
   ; description : string
-  ; kind : skill_kind
   ; catalog_status : catalog_status
-  ; diagnostics : Keeper_skill_catalog.error list
   }
 
 type invalid_error =
@@ -35,8 +30,7 @@ type skill_inventory_item =
 
 type t
 
-val of_prepared : Keeper_skill_catalog.prepared -> t
-val of_snapshot : ?descriptors:Keeper_tool_descriptor.t list -> Skill_catalog_snapshot.t -> t
+val of_snapshot : Skill_catalog_snapshot.t -> t
 val snapshot_revision : t -> Skill_catalog_snapshot.snapshot_revision
 val available_list : t -> Skill_source_config.available_list option
 (** The row shape this snapshot's [[skills]] table chose. [None] when the

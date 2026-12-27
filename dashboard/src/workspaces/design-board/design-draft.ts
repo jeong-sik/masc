@@ -9,6 +9,7 @@ import { navigate } from '../../routes/router'
 import type { Draft, DraftPromise, MixApplied } from './design-answers'
 import type { Board } from './design-board'
 import { whyNoPicture } from './design-frames'
+import { DesignCases } from './design-cases'
 import { DesignDifference } from './design-difference'
 import { DesignAlone, DesignFrames, DesignHelpToggle, DesignPinToggle, DesignThumbs, DesignZoom } from './design-look'
 import { DesignMix } from './design-mix'
@@ -127,6 +128,8 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
         />`}
       ${missing === null && pinning.pointed === null && open === 'findings' && html`
         <${Findings} draft=${draft} />
+        ${displayed?.render && html`<${DesignCases} key=${JSON.stringify([design.design, draft.n, frame, displayed.render])}
+          board=${board} design=${design.design} frame=${frame} side=${{ draft: draft.n, render: displayed.render }} />`}
         ${before && previous?.render && displayed?.render && html`
           <${DesignDifference} key=${JSON.stringify([design.design, frame, before.n, previous.render, draft.n, displayed.render])}
             line=${board.line} design=${design.design} frame=${frame}

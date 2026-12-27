@@ -130,7 +130,6 @@ let handle ~config ~args =
              { fields =
                  identity
                  @ [ "ok", `Bool true
-                   ; "kind", `String (Keeper_skill_catalog.surface_to_string skill.surface)
                    ; "name", `String skill.name
                    ; "description", `String skill.description
                    ]

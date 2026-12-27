@@ -29,7 +29,6 @@ type t =
   ; skill_snapshot_revision : Skill_catalog_snapshot.snapshot_revision
   ; skill_resource_read_max_bytes : int option
   ; instruction_skills : Skill_reference.t list
-  ; skill_profiles : Keeper_skill_observability.profile list
   ; skill_load_reasons : (Skill_reference.t * skill_load_reason list) list
   ; tool_surface_bytes : int
   ; skill_tool_surface_bytes : int
@@ -119,12 +118,9 @@ let project
         config.resource_read_max_bytes
     | Config_rejected _ | Config_unreadable _ -> None
   in
-  let preparation =
-    Keeper_turn_tool_authority.bind ~descriptors:tool_descriptors
-      ~snapshot:skill_snapshot tool_authority
-  in
-    let global_skill_catalog = preparation.catalog in
-    let projection_diagnostics = preparation.diagnostics in
+    let global_skill_catalog, projection_diagnostics =
+      Keeper_skill_catalog.of_snapshot skill_snapshot
+    in
     let capability_surface =
       Keeper_capability_surface.create_with_descriptors_policy
         ~masc_tools
@@ -133,7 +129,7 @@ let project
         ~tool_deny
         ~skill_names
         ~global_skill_catalog
-        ~skill_inventory:preparation.inventory
+        ~skill_inventory:(Keeper_skill_inventory.of_snapshot skill_snapshot)
     in
     let descriptors = Keeper_capability_surface.descriptors capability_surface in
     let turn_skill_projection =
@@ -259,7 +255,6 @@ let project
           Skill_catalog_snapshot.snapshot_revision skill_snapshot
       ; skill_resource_read_max_bytes
       ; instruction_skills
-      ; skill_profiles
       ; skill_load_reasons
       ; tool_surface_bytes
       ; skill_tool_surface_bytes
@@ -474,7 +469,7 @@ let resolve ~config ~keeper_name =
            | Ok (runtime_id, runtime, native_posture, _) ->
                 (let snapshot = Keeper_lane_addon_runtime.snapshot ~config ~keeper_name in
                 let authority = Keeper_turn_tool_authority.capture_with_exports
-                    ~config ~keeper_name ~snapshot:skill_snapshot ~exports:snapshot.exports in
+                    ~config ~keeper_name ~exports:snapshot.exports in
                 (match
                    project
                      ~pull_requests_reader:Repository_pulls.(resolved_reader (current ()))

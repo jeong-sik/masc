@@ -1,164 +1,5 @@
-type direction =
-  | Top_down
-  | Bottom_up
-  | Left_right
-  | Right_left
-
-type shape =
-  | Rect
-  | Round
-  | Diamond
-  | Hexagon
-  | Asymmetric
-  | Database
-  | Subroutine
-  | Stadium
-  | Circle
-  | Bar
-
-(* Where a state diagram's [[*]] was written: at the top of the diagram, or
-   inside the composite state of that id. Each has a start and an end of
-   its own. *)
-type scope =
-  | Top_level
-  | Inside of string
-
-(* What names a node. [Named] is an id the source wrote. A state diagram's
-   [[*]] names no state: on the left of a transition it is where its scope
-   starts, on the right where it ends, and those are nodes of their own. *)
-type node_id =
-  | Named of string
-  | Initial of scope
-  | Final of scope
-
-type node = {
-  id : node_id;
-  label : string;
-  shape : shape;
-}
-
-type line_style =
-  | Solid
-  | Dotted
-  | Thick
-
-type edge = {
-  from_id : node_id;
-  to_id : node_id;
-  directed : bool;
-  style : line_style;
-  label : string option;
-}
-
-(* A [subgraph … end]. Its members are laid out on their own and the result
-   is placed in the enclosing scope as one item, so nesting is the same
-   thing one level down. [group_direction] is a [direction] statement
-   inside the subgraph; Mermaid ignores one at the top level, and so do
-   we. *)
-type group = {
-  group_id : string;
-  group_label : string;
-  group_direction : direction option;
-  group_nodes : node_id list;  (* ids declared directly inside, source order *)
-  group_children : group list;
-}
-
-type graph = {
-  direction : direction;
-  nodes : node list;  (* every node of the diagram, source order *)
-  edges : edge list;
-  groups : group list;  (* the subgraphs at the top level *)
-}
-
-(* ── Sequence diagrams ─────────────────────────────────────────────────── *)
-
-type head =
-  | Head_arrow
-  | Head_cross
-
-type sequence_event =
-  | Message of {
-      m_from : string;
-      m_to : string;
-      m_text : string;
-      m_style : line_style;
-      m_head : head;
-    }
-  | Note of {
-      n_over : string list;
-      n_text : string;
-    }
-  | Block_open of {
-      b_kind : string;
-      b_label : string;
-    }
-  | Block_else of string
-  | Block_close
-
-type participant = {
-  pid : string;
-  alias : string;
-}
-
-type sequence = {
-  participants : participant list;
-  events : sequence_event list;
-}
-
-type diagram =
-  | Graph of graph
-  | Sequence of sequence
-
-type failure =
-  | Unsupported of string
-  | Parse_error of {
-      line : int;
-      what : string;
-    }
-  | Too_wide of {
-      cells : int;
-      cols : int;
-      turning_it_fits : direction option;
-    }
-
 open Result.Syntax
-
-(* How a state diagram's source writes a start or an end. *)
-let pseudo_state_mark = "[*]"
-
-(* What a message calls a node: the id the source wrote, or the [[*]] that
-   stood for a start or an end. *)
-let node_id_text = function
-  | Named id -> id
-  | Initial _ | Final _ -> pseudo_state_mark
-
-let scope_equal a b =
-  match (a, b) with
-  | Top_level, Top_level -> true
-  | Inside a, Inside b -> String.equal a b
-  | Top_level, Inside _ | Inside _, Top_level -> false
-
-let node_id_equal a b =
-  match (a, b) with
-  | Named a, Named b -> String.equal a b
-  | Initial a, Initial b | Final a, Final b -> scope_equal a b
-  | Named _, (Initial _ | Final _)
-  | Initial _, (Named _ | Final _)
-  | Final _, (Named _ | Initial _) ->
-      false
-
-let direction_word = function
-  | Top_down -> "TD"
-  | Bottom_up -> "BT"
-  | Left_right -> "LR"
-  | Right_left -> "RL"
-
-(* The other axis. A graph laid across the pane is laid down it instead, and a
-   graph laid down it across. Whether that one fits is a question for the
-   renderer, not for this. *)
-let turned = function
-  | Left_right | Right_left -> Some Top_down
-  | Top_down | Bottom_up -> Some Left_right
+open Mermaid_ast
 
 (* ── Source ────────────────────────────────────────────────────────────── *)
 
@@ -315,6 +156,9 @@ type frame = {
   mutable f_nodes : node_id list;  (* reverse source order *)
   mutable f_children : group list;  (* reverse source order *)
 }
+
+(* The id of a subgraph and those of the subgraphs in it. *)
+let rec ids_of group = Named group.group_id :: List.concat_map ids_of group.group_children
 
 let declare declared id ~label ~shape ~explicit =
   match Hashtbl.find_opt declared.table id with
@@ -519,20 +363,26 @@ let split_statements lines =
              if statement = "" then None else Some (number, statement)))
     lines
 
-(* A sequence statement. The first word decides: a declaration, a note, a
-   block boundary, a line that only styles, or else a message. *)
-type roster = {
-  mutable roster_order : string list;  (* newest first *)
-  roster_table : (string, participant) Hashtbl.t;
-}
+(* The participants met so far, each with its place in the order they were
+   first named. *)
+type roster = (string, int * participant) Hashtbl.t
 
-let enrol roster pid ~alias ~explicit =
-  match Hashtbl.find_opt roster.roster_table pid with
-  | Some _ when not explicit -> ()
-  | Some _ | None ->
-      if not (Hashtbl.mem roster.roster_table pid) then
-        roster.roster_order <- pid :: roster.roster_order;
-      Hashtbl.replace roster.roster_table pid { pid; alias }
+(* The place of [pid], which a declaration names and a first use only
+   enrols. *)
+let enrol (roster : roster) pid ~alias ~explicit =
+  match Hashtbl.find_opt roster pid with
+  | Some (place, _) ->
+      if explicit then Hashtbl.replace roster pid (place, { pid; alias });
+      place
+  | None ->
+      let place = Hashtbl.length roster in
+      Hashtbl.add roster pid (place, { pid; alias });
+      place
+
+let participants_of (roster : roster) =
+  Hashtbl.fold (fun _ entry entries -> entry :: entries) roster []
+  |> List.sort (fun (one, _) (other, _) -> Int.compare one other)
+  |> List.map snd
 
 let first_word line =
   let stop =
@@ -580,15 +430,15 @@ let parse_message line roster =
     let target = read_while c is_id_char in
     if target = "" then Error "expected a participant after the arrow"
     else begin
-      enrol roster from ~alias:from ~explicit:false;
-      enrol roster target ~alias:target ~explicit:false;
+      let m_from = enrol roster from ~alias:from ~explicit:false in
+      let m_to = enrol roster target ~alias:target ~explicit:false in
       skip_spaces c;
       let text =
         if starts c ":" then
           String.trim (String.sub c.text (c.pos + 1) (String.length c.text - c.pos - 1))
         else ""
       in
-      Ok (Message { m_from = from; m_to = target; m_text = replace_breaks text; m_style = style; m_head = head })
+      Ok (Message { m_from; m_to; m_text = replace_breaks text; m_style = style; m_head = head })
     end
 
 let parse_note rest roster =
@@ -618,13 +468,38 @@ let parse_note rest roster =
             String.sub body 0 colon |> String.split_on_char ',' |> List.map String.trim
             |> List.filter (fun name -> name <> "")
           in
-          if names = [] then Error "a note names at least one participant"
-          else begin
-            List.iter (fun pid -> enrol roster pid ~alias:pid ~explicit:false) names;
-            Ok (Note { n_over = names; n_text = replace_breaks (rest_after_colon body) })
-          end)
+          let places =
+            List.fold_left
+              (fun places pid -> enrol roster pid ~alias:pid ~explicit:false :: places)
+              [] names
+          in
+          match places with
+          | [] -> Error "a note names at least one participant"
+          | first :: more ->
+              Ok
+                (Note
+                   { n_first = List.fold_left Int.min first more
+                   ; n_last = List.fold_left Int.max first more
+                   ; n_text = replace_breaks (rest_after_colon body)
+                   }))
 
-let parse_sequence_statement line roster =
+type heading = {
+  keyword : string;
+  said : string;  (* the rest of its line *)
+}
+
+(* What one line of a sequence diagram says. *)
+type sequence_line =
+  | Not_drawn  (* a declaration, or a line that only styles *)
+  | Happens of sequence_event
+  | Opens of heading
+  | Divides of heading
+  | Opens_box
+      (* groups participants in a browser and has no drawing here, so what
+         it holds belongs to whatever holds it *)
+  | Ends
+
+let sequence_line line roster =
   let word, rest = first_word line in
   match word with
   | "participant" | "actor" ->
@@ -638,53 +513,84 @@ let parse_sequence_statement line roster =
             label_text (String.sub c.text (c.pos + 3) (String.length c.text - c.pos - 3))
           else pid
         in
-        enrol roster pid ~alias ~explicit:true;
-        Ok None
+        let (_ : int) = enrol roster pid ~alias ~explicit:true in
+        Ok Not_drawn
       end
   | "note" ->
-      let* note = parse_note rest roster in
-      Ok (Some note)
-  | "loop" | "alt" | "opt" | "par" | "critical" | "break" | "rect" | "box" ->
-      Ok (Some (Block_open { b_kind = word; b_label = rest }))
-  | "else" | "and" | "option" -> Ok (Some (Block_else rest))
-  | "end" -> Ok (Some Block_close)
+      let+ note = parse_note rest roster in
+      Happens note
+  | "loop" | "alt" | "opt" | "par" | "critical" | "break" | "rect" ->
+      Ok (Opens { keyword = word; said = rest })
+  | "box" -> Ok Opens_box
+  | "else" | "and" | "option" -> Ok (Divides { keyword = word; said = rest })
+  | "end" -> Ok Ends
   | "autonumber" | "activate" | "deactivate" | "title" | "acctitle" | "accdescr" | "links"
   | "link" | "properties" | "details" ->
-      Ok None
+      Ok Not_drawn
   | _ ->
-      let* message = parse_message line roster in
-      Ok (Some message)
+      let+ message = parse_message line roster in
+      Happens message
+
+(* The line that stopped a run of events. *)
+type stop =
+  | End_of_source
+  | Divided of heading
+  | Ended
+
+type stopped = {
+  events : sequence_event list;
+  stop : stop;
+  stop_line : int;
+  after : (int * string) list;
+}
+
+let refused_at line what = Error (Parse_error { line; what })
+
+(* The events up to the line that ends or divides the block they are in.
+   [line] is the last one read, and [events] holds those met so far, newest
+   first. *)
+let rec read_events roster ~line ~events = function
+  | [] -> Ok { events = List.rev events; stop = End_of_source; stop_line = line; after = [] }
+  | (line, text) :: after -> (
+      let stopped stop = Ok { events = List.rev events; stop; stop_line = line; after } in
+      match sequence_line text roster with
+      | Error what -> refused_at line what
+      | Ok Not_drawn -> read_events roster ~line ~events after
+      | Ok (Happens event) -> read_events roster ~line ~events:(event :: events) after
+      | Ok (Divides heading) -> stopped (Divided heading)
+      | Ok Ends -> stopped Ended
+      | Ok (Opens heading) ->
+          let* (opening, more), after = read_sections roster ~opened:line heading after in
+          read_events roster ~line ~events:(Block { opening; more } :: events) after
+      | Ok Opens_box -> (
+          let* held = read_events roster ~line ~events after in
+          match held.stop with
+          | Ended ->
+              read_events roster ~line:held.stop_line ~events:(List.rev held.events) held.after
+          | Divided { keyword; _ } ->
+              refused_at held.stop_line (keyword ^ " divides no block")
+          | End_of_source -> refused_at line "a box that no end closes"))
+
+(* The section a heading starts and those after it, up to the block's [end]. *)
+and read_sections roster ~opened { keyword; said } lines =
+  let* { events; stop; stop_line = _; after } =
+    read_events roster ~line:opened ~events:[] lines
+  in
+  let section = { s_word = keyword; s_label = said; s_events = events } in
+  match stop with
+  | Ended -> Ok ((section, []), after)
+  | Divided heading ->
+      let+ (next, more), after = read_sections roster ~opened heading after in
+      ((section, next :: more), after)
+  | End_of_source -> refused_at opened "a block that no end closes"
 
 let parse_sequence lines =
-  let roster = { roster_order = []; roster_table = Hashtbl.create 8 } in
-  let events = ref [] in
-  let depth = ref 0 in
-  let rec go = function
-    | [] -> Ok ()
-    | (number, line) :: more -> (
-        match parse_sequence_statement line roster with
-        | Error what -> Error (Parse_error { line = number; what })
-        | Ok None -> go more
-        | Ok (Some event) ->
-            (match event with
-             | Block_open _ -> incr depth
-             | Block_close ->
-                 if !depth = 0 then () else decr depth
-             | Block_else _ | Message _ | Note _ -> ());
-            (match event with
-             | Block_close when !depth = 0 && not (List.exists (function
-               | Block_open _ -> true
-               | Message _ | Note _ | Block_else _ | Block_close -> false) !events) ->
-                 Error (Parse_error { line = number; what = "end closes no block" })
-             | Block_close | Block_open _ | Block_else _ | Message _ | Note _ ->
-                 events := event :: !events;
-                 go more))
-  in
-  let* () = go lines in
-  let participants =
-    List.rev roster.roster_order |> List.map (fun pid -> Hashtbl.find roster.roster_table pid)
-  in
-  Ok { participants; events = List.rev !events }
+  let roster = Hashtbl.create 8 in
+  let* { events; stop; stop_line; after = _ } = read_events roster ~line:1 ~events:[] lines in
+  match stop with
+  | End_of_source -> Ok { participants = participants_of roster; events }
+  | Ended -> refused_at stop_line "end closes no block"
+  | Divided { keyword; _ } -> refused_at stop_line (keyword ^ " divides no block")
 
 (* ── State diagrams ────────────────────────────────────────────────────── *)
 
@@ -1174,12 +1080,27 @@ let parse text =
             | [] -> Ok ()
             | frame :: _ -> Error (Unsupported ("subgraph " ^ frame.f_id ^ " with no end"))
           in
+          (* An edge that names a subgraph joins its box, and no node of that
+             id is drawn beside it. *)
+          let subgraphs = List.concat_map ids_of !top_groups in
+          let is_node id = not (List.mem id subgraphs) in
+          let rec with_nodes_only group =
+            { group with
+              group_nodes = List.filter is_node group.group_nodes
+            ; group_children = List.map with_nodes_only group.group_children
+            }
+          in
           let nodes =
-            List.rev declared.order |> List.map (fun id -> Hashtbl.find declared.table id)
+            List.rev declared.order |> List.filter is_node
+            |> List.map (fun id -> Hashtbl.find declared.table id)
           in
           Ok
             (Graph
-               { direction; nodes; edges = List.rev !edges; groups = List.rev !top_groups })
+               { direction
+               ; nodes
+               ; edges = List.rev !edges
+               ; groups = List.rev_map with_nodes_only !top_groups
+               })
       | [ "sequenceDiagram" ] ->
           let* sequence = parse_sequence rest in
           Ok (Sequence sequence)

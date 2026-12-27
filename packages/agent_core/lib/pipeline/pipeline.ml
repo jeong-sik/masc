@@ -11,10 +11,6 @@ open Agent_trace
 
 let _log = Log.create ~module_name:"pipeline" ()
 
-(* Shared with Pipeline_stage_prepare via Pipeline_common (re-raises Eio
-   cancellation); the thin wrapper keeps this module's log label. *)
-let safe_publish bus event = Pipeline_common.safe_publish ~log:_log bus event
-
 open Result.Syntax
 
 include Pipeline_common.Strategy
@@ -117,7 +113,7 @@ let stage_route
              else Sync, None
          in
          let outcome =
-           Pipeline_stage_route.dispatch ~sw ?clock ~strategy ?capture_id ~trace_context
+           Pipeline_stage_route.dispatch ?clock ~strategy ?capture_id ~trace_context
              ?on_provider_failure ~on_reasoning_replay_exclusion ?before_provider_attempt
              ~provider_config agent prep
          in
@@ -576,7 +572,7 @@ let stage_collect
        in
        (match Pipeline_common.transient_event_bus agent with
         | Some bus ->
-          safe_publish
+          Event_bus.publish
             bus
             { meta = Pipeline_common.event_envelope agent
             ; payload = TurnCompleted { agent_name = agent.state.config.name; turn }
@@ -604,7 +600,7 @@ let stage_collect
               | None -> ()
               | Some provider_kind ->
                 let timings = telemetry.timings in
-                safe_publish
+                Event_bus.publish
                   bus
                   { meta = Pipeline_common.event_envelope agent
                   ; payload =

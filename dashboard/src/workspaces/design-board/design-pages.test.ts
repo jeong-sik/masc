@@ -7,7 +7,7 @@ import { html } from '../../lib/html'
 import { designAskLink, designDraftLink, designQuestionLink, designStoryLink } from '../../routes/paths'
 import { resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { aDraft, aRound, designStudio, type Between, type KeptDesign } from '../../test-support/design-worker'
+import { aDraft, aRound, designStudio, sha256, type Between, type KeptDesign, type KeptFile } from '../../test-support/design-worker'
 import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import type { Shot } from './design-answers'
@@ -55,8 +55,8 @@ function loseAllBut(kind: 'board' | 'design', page: object): void {
 }
 const lastDraft = () => ({ ...bread, lang: 'ko', readers: [], drafts: bread.drafts.slice(0, 1), rounds: [], pins: [], releases: [] })
 
-function openAt(link: string, design: KeptDesign = bread) {
-  const studio = designStudio({ designs: [design], installation: board, between: (path, body) => between(path, body) })
+function openAt(link: string, design: KeptDesign = bread, files = new Map<string, KeptFile>()) {
+  const studio = designStudio({ designs: [design], files, installation: board, between: (path, body) => between(path, body) })
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     return isLaneAddonsRelayUrl(url) ? Response.json(studio.addons()) : await studio.fetch(url, init) ?? Response.json({})
@@ -110,6 +110,69 @@ it('keeps a late difference out of a different pair of drafts', async () => {
   expect(selected).toMatchObject({
     frame: '390', before: { draft: 3, render: '6'.repeat(64) }, after: { draft: 2, render: '5'.repeat(64) },
   })
+})
+
+it('distinguishes case outcomes for the selected frame', async () => {
+  const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
+  const picture = await sha256(bytes)
+  const design: KeptDesign = {
+    ...bread,
+    drafts: [aDraft(2, [{ frame: '390', width: 390, height: 900, picture, glance: picture, render: '5'.repeat(64) }])],
+    rounds: [],
+  }
+  const received: unknown[] = []
+  between = (_, body) => {
+    const action = (body.arguments as { action?: { kind: string; case?: { state: string } } } | undefined)?.action
+    if (action?.kind !== 'check_case') return undefined
+    received.push(action)
+    const state = action.case?.state
+    const result = state === 'hover' ? { kind: 'measured', lines: ['포인터를 올렸습니다.'], picture }
+      : state === 'focus' ? { kind: 'missing', lines: ['초점을 받을 요소가 없습니다.'] }
+      : { kind: 'failed', lines: ['이 검사를 완료하지 못했습니다.'] }
+    return Promise.resolve(Response.json({ status: 'confirmed', result }))
+  }
+  openAt(designDraftLink(board, 'slow-bread', 2), design, new Map([[picture, { type: 'image/png', bytes }]]))
+  fireEvent.click(await screen.findByRole('button', { name: '자세히' }))
+  fireEvent.click(screen.getByRole('button', { name: '포인터 올림' }))
+  await screen.findByText('검사 완료')
+  await screen.findByRole('img', { name: '포인터 올림' })
+  fireEvent.click(screen.getByRole('button', { name: '초점' }))
+  await screen.findByText('검사 결과 없음')
+  fireEvent.click(screen.getByRole('button', { name: '누름' }))
+  await screen.findByText('검사 실패')
+  expect(received).toHaveLength(3)
+  expect(received[0]).toMatchObject({ design: 'slow-bread', frame: '390', side: { draft: 2, render: '5'.repeat(64) } })
+})
+
+it('keeps a late case result out of a different frame', async () => {
+  const picture = '2'.repeat(64)
+  const design: KeptDesign = {
+    ...bread,
+    drafts: [aDraft(2, [
+      { frame: '390', width: 390, height: 900, picture, glance: picture, render: '5'.repeat(64) },
+      { frame: '1440', width: 1440, height: 900, picture, glance: picture, render: '6'.repeat(64) },
+    ])], rounds: [],
+  }
+  let finishOld: ((response: Response) => void) | undefined
+  between = (_, body) => {
+    const action = (body.arguments as { action?: { kind: string; frame?: string } } | undefined)?.action
+    if (action?.kind !== 'check_case') return undefined
+    if (action.frame === '390') return new Promise<Response>(resolve => { finishOld = resolve })
+    return Promise.resolve(Response.json({
+      status: 'confirmed', result: { kind: 'missing', lines: ['현재 화면에는 초점을 받을 요소가 없습니다.'] },
+    }))
+  }
+  openAt(designDraftLink(board, 'slow-bread', 2), design)
+  fireEvent.click(await screen.findByRole('button', { name: '자세히' }))
+  fireEvent.click(screen.getByRole('button', { name: '초점' }))
+  await waitFor(() => expect(finishOld).toBeDefined())
+  fireEvent.click(screen.getByRole('button', { name: '넓은 화면 1440' }))
+  fireEvent.click(screen.getByRole('button', { name: '초점' }))
+  await act(async () => finishOld?.(Response.json({
+    status: 'confirmed', result: { kind: 'measured', lines: ['이전 화면의 검사 결과'], picture },
+  })))
+  await screen.findByText('현재 화면에는 초점을 받을 요소가 없습니다.')
+  expect(screen.queryByText('이전 화면의 검사 결과')).toBeNull()
 })
 
 it('finds a question on a later page of the design', async () => {

@@ -200,7 +200,6 @@ type get_request =
   | Get_keeper_waiting_inventory of { keeper : string }
   | Get_keeper_board_attention_status of { keeper : string }
   | Get_skill_editor_sources
-  | Get_skill_editor_tools
   | Get_async_requests
   | Get_prompts
   | Get_presets
@@ -545,14 +544,12 @@ type post_request =
       preview_id : int;
       source_id : string;
       package_id : string;
-      kind : [ `Instruction | `Composition ];
       source_text : string;
     }
   | Post_skill_editor_create of {
       modal_submission_id : int;
       source_id : string;
       package_id : string;
-      kind : [ `Instruction | `Composition ];
       source_text : string;
     }
   | Post_skill_editor_preview of {
@@ -960,7 +957,6 @@ let get_request_path = function
   | Get_keeper_board_attention_status { keeper } ->
       Wire_board_attention.keeper_board_attention_status_path ~keeper
   | Get_skill_editor_sources -> Wire_skills.skill_editor_sources_path
-  | Get_skill_editor_tools -> Wire_skills.skill_editor_tools_path
   | Get_async_requests -> Wire_async_requests.async_requests_path
   | Get_prompts -> Wire_prompts.prompts_catalog_path
   | Get_presets -> Wire_presets.presets_listing_path
@@ -1430,10 +1426,9 @@ let post_request_body = function
       Wire_mcp_tools.encode_mcp_tools_call_body ~id:(`Int rpc_id) ~tool_name ~arguments
   | Post_skill_editor_read { reference_json; _ } ->
       Wire_skills.encode_skill_read_body ~reference_json
-  | Post_skill_editor_preview_new { source_id; package_id; kind; source_text; _ }
-  | Post_skill_editor_create { source_id; package_id; kind; source_text; _ } ->
-      Wire_skills.encode_skill_create_body ~source_id ~package_id ~kind
-        ~source_text
+  | Post_skill_editor_preview_new { source_id; package_id; source_text; _ }
+  | Post_skill_editor_create { source_id; package_id; source_text; _ } ->
+      Wire_skills.encode_skill_create_body ~source_id ~package_id ~source_text
   | Post_skill_editor_preview { reference_json; source_text; _ }
   | Post_skill_editor_save { reference_json; source_text; _ } ->
       Wire_skills.encode_skill_preview_or_save_body ~reference_json ~source_text
@@ -1552,7 +1547,6 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_keeper_waiting_inventory _
   | Get_keeper_board_attention_status _
   | Get_skill_editor_sources
-  | Get_skill_editor_tools
   | Get_async_requests
   | Get_prompts
   | Get_presets

@@ -17,6 +17,8 @@ import { everyStep } from './model-types'
 import { useModels } from './models-view'
 import { Orders } from './orders'
 import { ReplaceModel } from './replace-model'
+import { Found, Seek } from './seek'
+import { showEverything } from './sought'
 import { Ways } from './undo-bar'
 import { say } from './words'
 
@@ -25,6 +27,7 @@ export function Head({ focusKept, children }: { readonly focusKept?: ReturnType<
 }
 
 function goTo(title: string) {
+  showEverything()
   const head = document.getElementById(title)
   head?.scrollIntoView({ block: 'start' })
   head?.focus({ preventScroll: true })
@@ -51,7 +54,7 @@ export function Body({ linkedJob, linkedAccount }: {
   const focusKept = useFocusKept()
   // A link of the headline goes once what it asks for is done.
   const headKept = useFocusKept()
-  const { stored, mayChange } = useModels()
+  const { stored, shown, mayChange } = useModels()
   const [replaces, setReplaces] = useState(false)
   return html`
     <${Head} focusKept=${headKept}>
@@ -63,16 +66,18 @@ export function Body({ linkedJob, linkedAccount }: {
           ${mayChange && html`<${SettingsLink} page="answers" className="mdl-link" />`}
         </div>
       </div>
-      ${mayChange && html`
-        <div className="mdl-head-acts" onKeyDown=${preventRepeatedEnter}>
+      <div className="mdl-head-acts" onKeyDown=${preventRepeatedEnter}>
+        ${shown.orders.length > 0 && html`<${Seek} />`}
+        ${mayChange && html`
           <${Ways} />
           ${everyStep(stored).length > 0 && html`<button type="button" className="btn-ghost" onClick=${() => setReplaces(true)}>${say('모든 곳에서 모델 바꾸기', 'Replace a model everywhere')}</button>`}
           <button type="button" className="btn-ghost" data-focus-home onClick=${() => openConnect()}>${say('모델 계정 연결', 'Connect a model account')}</button>
-        </div>
-      `}
+        `}
+      </div>
     <//>
     <${Blocked} />
     ${!mayChange && html`<p className="mdl-hint">${say('보기만 할 수 있습니다. 바꾸려면 관리자에게 부탁하세요.', 'You can look but not change anything. Ask an administrator to change it.')}</p>`}
+    <${Found} />
     <div className="mdl-columns" ...${focusKept}><${Orders} /><${Accounts} linked=${linkedAccount} /><${Jobs} linked=${linkedJob} /></div>
     ${replaces && html`<${ReplaceModel} onClose=${() => setReplaces(false)} />`}
     <${ConnectWindow} />

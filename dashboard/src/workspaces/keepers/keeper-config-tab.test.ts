@@ -339,16 +339,15 @@ describe('Keeper connections', () => {
       const card = within(view.getByRole('region', { name }))
       expect(card.getByRole('alert').textContent).toContain('응답 시간')
     }
-    const retry = async (name: string) => {
-      const button = view.getByRole('button', { name })
+    const retry = async (button: HTMLElement) => {
       button.focus()
       fireEvent.click(button)
       await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     }
-    await retry('설정 새로고침')
+    await retry(view.getByRole('button', { name: '설정 새로고침' }))
     const editor = view.getByLabelText('컨텍스트 크기 (토큰)') as HTMLInputElement
     fireEvent.input(editor, { target: { value: '8192' } })
-    await retry('예약 새로고침')
+    await retry(within(view.getByRole('region', { name: '이 Keeper의 예약' })).getByRole('button', { name: '다시 읽기' }))
     expect(hits.slice(2)).toEqual(['schema', 'scheduled-automation'])
     expect(view.getByLabelText('컨텍스트 크기 (토큰)')).toBe(editor)
     expect(editor.value).toBe('8192')
@@ -356,7 +355,7 @@ describe('Keeper connections', () => {
     openKeeperSettings('alpha', 'connections')
     await act(async () => { await vi.advanceTimersByTimeAsync(DEFAULT_GET_TIMEOUT_MS) })
     expect(within(view.getByRole('region', { name: '서비스 로그인' })).getByRole('alert').textContent).toContain('응답 시간')
-    await retry('연결 다시 불러오기')
+    await retry(view.getByRole('button', { name: '연결 다시 불러오기' }))
     expect(document.activeElement).toBe(view.getByRole('heading', { name: '서비스 로그인' }))
     expect(view.queryByRole('button', { name: '연결 다시 불러오기' })).toBeNull()
 

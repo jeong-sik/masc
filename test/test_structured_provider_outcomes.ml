@@ -185,7 +185,6 @@ let test_chat_empty_token_cut () =
 
 let through_complete ~stream response =
   Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
   let transport : Llm_provider.Llm_transport.t =
     Llm_provider.Llm_transport.custom ({ complete_sync = (fun _ -> { response = Ok response; latency_ms = None })
     ; complete_stream = (fun ?on_telemetry:_ ~on_event:_ _ -> Ok response) })
@@ -195,11 +194,11 @@ let through_complete ~stream response =
       ~base_url:"http://127.0.0.1:1" () in
   let result =
     if stream then
-      (Llm_provider.Complete.complete_stream ~sw ~net:env#net ~transport ~config
+      (Llm_provider.Complete.complete_stream ~net:env#net ~transport ~config
         ~messages:[ Llm_provider.Types.user_msg "controlled terminal response" ]
         ~on_event:(fun _ -> ()) ()).Llm_provider.Completion_outcome.result
     else
-      (Llm_provider.Complete.complete ~sw ~net:env#net ~transport ~config
+      (Llm_provider.Complete.complete ~net:env#net ~transport ~config
         ~messages:[ Llm_provider.Types.user_msg "controlled terminal response" ] ()).Llm_provider.Completion_outcome.result
   in
   match result with

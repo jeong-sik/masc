@@ -589,20 +589,17 @@ let parse_openai_response_result_json_raw
     in
     (* Models declaring [Think_tags] (e.g. GLM served through ollama-cloud,
        Qwen3 chat-template runtimes) embed part of their reasoning inside
-       [message.content] itself. Feed the complete string through the same
-       splitter the streaming path uses; [flush] releases an unterminated
-       open tag as reasoning, so a reasoning-only turn stays typed [Thinking]
-       and never lands in visible [Text]. *)
+       [message.content] itself. It is split the way the streaming path splits
+       it. What follows an unterminated open tag is reasoning, so a
+       reasoning-only turn stays typed [Thinking] and never lands in visible
+       [Text]. *)
     let inline_content_blocks =
       match content_inline_reasoning with
       | Capabilities.Think_tags | Capabilities.Think_tags_with_chat_replay ->
-        let splitter = Inline_reasoning_split.create () in
-        let head = Inline_reasoning_split.feed_segments splitter text_content in
-        let tail = Inline_reasoning_split.flush_segments splitter in
-        let pieces = head @ tail in
         List.map (function
           | Inline_reasoning_split.Text text -> Text text
-          | Inline_reasoning_split.Reasoning content -> Thinking { signature = None; content }) pieces
+          | Inline_reasoning_split.Reasoning content -> Thinking { signature = None; content })
+          (Inline_reasoning_split.segments text_content)
       | Capabilities.No_content_inline_reasoning | Capabilities.Content_chunks ->
         if Api_common.string_is_blank text_content then [] else [ Text text_content ]
     in

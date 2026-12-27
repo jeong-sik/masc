@@ -72,6 +72,7 @@ import {
 import { MemoryGraphView, type MemoryGraphFocusRequest } from './memory-graph-view'
 import { BoardPostMemories } from './board-post-memories'
 import { CuratorConflicts } from './curator-conflicts'
+import { CuratorStatus } from './curator-status'
 import { indexWorldMemoryBundles } from './world-memory-bundles'
 import { WorldMemoryCategoryExplorer, type WorldMemoryCategoryPosition } from './world-memory-category-explorer'
 import {
@@ -1579,6 +1580,8 @@ export function MemoryTab(props: WorkspaceViewProps) {
             : html`<span className="dtable-absent">브리핑이 아직 생성되지 않았습니다.</span>`}
         </section>
       `}
+
+      ${canReadMember && worldObs.kind === 'value' && html`<${CuratorStatus} key=${epoch} readAt=${worldObs.updatedAt} />`}
 
         <div className="kn-chips" ...${sectionTabs.list} aria-label="공유 기억 상세 섹션">
           ${world && html`

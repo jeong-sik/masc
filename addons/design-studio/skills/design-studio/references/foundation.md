@@ -112,9 +112,10 @@ page needs no rule for them. Every other name holds only where the page uses it.
 
 ## Drawn without a page
 
-A foundation can be drawn before there is a page: leave `page` out of `design_draw`. The drawing shows what the
-lines decide, in use. Draw one when the decisions themselves are asked for, such as the look that five pages
-will share. For a single page, begin with the page: its skeleton comes before its colours.
+A foundation can be drawn before there is a page: leave `page` out of `design_draw`, or let `design_import` read one
+off CSS, design tokens, a Tailwind theme or a `DESIGN.md`. The drawing shows what the lines decide, in use. Draw one
+when the decisions themselves are asked for, such as the look that five pages will share. For a single page, begin
+with the page: its skeleton comes before its colours.
 
 - A colour takes the share that its promise gives it (`keep area(glaze) <= 4%`), and its `because` is written on it.
   A colour with neither stands among the others, as large as they are. When nothing stands out in the drawing,

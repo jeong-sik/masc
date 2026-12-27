@@ -1,6 +1,3 @@
-type skill_kind =
-  | Instruction
-
 type catalog_status =
   | Effective
   | Shadowed
@@ -8,9 +5,7 @@ type catalog_status =
 type valid_skill =
   { reference : Skill_reference.t
   ; description : string
-  ; kind : skill_kind
   ; catalog_status : catalog_status
-  ; diagnostics : Keeper_skill_catalog.error list
   }
 
 type invalid_error =
@@ -37,18 +32,16 @@ type t =
   ; items : skill_inventory_item list
   }
 
-let valid_of_projection ~effective entry (skill : Keeper_skill_catalog.skill) diagnostics =
+let valid_of_projection ~effective entry (skill : Keeper_skill_catalog.skill) =
   Valid
     { reference = Skill_catalog_snapshot.entry_reference entry
     ; description = skill.description
-    ; kind = Instruction
     ; catalog_status = if effective then Effective else Shadowed
-    ; diagnostics
     }
 ;;
 
 let item_of_entry ~effective (entry : Skill_catalog_snapshot.entry) = function
-  | Keeper_skill_catalog.Projected skill -> valid_of_projection ~effective entry skill []
+  | Keeper_skill_catalog.Projected skill -> valid_of_projection ~effective entry skill
   | Entry_unavailable error ->
     Invalid
       { source_index = entry.source_index
@@ -73,25 +66,17 @@ let item_of_rejection (rejection : Skill_catalog_snapshot.rejection) =
     }
 ;;
 
-let of_prepared preparation =
-  let snapshot = Keeper_skill_catalog.prepared_snapshot preparation in
+let of_snapshot snapshot =
   let projected =
-    Keeper_skill_catalog.fold_prepared_entries
-      preparation
-      ~init:[]
-      ~f:(fun items entry projection ~effective ->
-        item_of_entry ~effective entry projection :: items)
-    |> List.rev
+    Keeper_skill_catalog.project_snapshot snapshot
+    |> List.map (fun (entry : Keeper_skill_catalog.projected_entry) ->
+      item_of_entry ~effective:entry.effective entry.snapshot_entry entry.projection)
   in
   let rejected = Skill_catalog_snapshot.rejections snapshot |> List.map item_of_rejection in
   { snapshot
   ; snapshot_revision = Skill_catalog_snapshot.snapshot_revision snapshot
   ; items = projected @ rejected
   }
-;;
-
-let of_snapshot ?(descriptors = Keeper_tool_descriptor.all_descriptors ()) snapshot =
-  of_prepared (Keeper_skill_catalog.prepare_snapshot ~descriptors snapshot)
 ;;
 
 let snapshot_revision inventory = inventory.snapshot_revision

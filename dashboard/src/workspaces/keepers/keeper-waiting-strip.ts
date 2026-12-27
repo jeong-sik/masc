@@ -7,11 +7,13 @@
  * name the server step that consumes the row, not something the operator does.
  */
 
+import { useState } from 'react'
 import { html } from '../../lib/html'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import { formatElapsedCompact, formatWaitingSourceLabel } from './chat-blocks'
+import { cancelQueuedEvent } from './keeper-waiting-inventory-api'
 import { ROUTE_LIMIT_LABEL } from './turn-context'
-import type { KeeperWaitingInventoryData, KeeperWaitingRow } from './types'
+import type { KeeperWaitingInventoryData, KeeperWaitingRow, QueuedEvent } from './types'
 
 /** Member lines shown when a group is opened. The rest is counted. */
 const GROUP_MEMBER_LIMIT = 50
@@ -76,6 +78,7 @@ export interface KeeperWaitingMember {
   readonly key: string
   readonly label: string | null
   readonly details: readonly string[]
+  readonly events: readonly QueuedEvent[]
 }
 
 /** The lines an opened group of two or more rows lists, one per row that has
@@ -87,7 +90,7 @@ export function groupMembers(group: KeeperWaitingGroup): readonly KeeperWaitingM
   return group.rows.flatMap((row, index) => {
     const label = group.sharedWhat === null ? (row.what || row.waiting_on) : null
     if (label === null && row.detail_lines.length === 0) return []
-    return [{ key: `${index}:${row.what}`, label, details: row.detail_lines }]
+    return [{ key: `${index}:${row.what}`, label, details: row.detail_lines, events: row.events }]
   })
 }
 
@@ -106,7 +109,15 @@ export function compactWaitingPreviewText(text: string): string {
 
 export function KeeperWaitingStrip(props: {
   readonly inventory: KeeperWaitingInventoryData
+  /** Lets the reader take events out of the queue. Left out for one who may not. */
+  readonly cancel?: {
+    readonly keeperName: string
+    readonly isTurnRunning: boolean
+    readonly onDone: () => void
+  }
 }) {
+  const [cancelling, setCancelling] = useState<string | null>(null)
+  const [problem, setProblem] = useState<string | null>(null)
   useNowSecondsTicker()
   const nowUnix = nowSecondsSignal.value
   const { inventory } = props
@@ -133,6 +144,40 @@ export function KeeperWaitingStrip(props: {
       group.sharedWhat !== null && group.rows.length > 1 ? `${group.sharedWhat} ${group.rows.length}건` : groupLabel(group),
     ))
     .join(' · ')
+  const cancelEvents = async (
+    { keeperName, onDone }: NonNullable<typeof props.cancel>,
+    line: string,
+    events: readonly QueuedEvent[],
+  ) => {
+    setCancelling(line)
+    setProblem(null)
+    for (const event of events) {
+      const cancelled = await cancelQueuedEvent(keeperName, event)
+      if (cancelled.ok) continue
+      setProblem(`취소하지 못했습니다: ${cancelled.error.message}`)
+      break
+    }
+    setCancelling(null)
+    onDone()
+  }
+  /** Takes out every event that a line stands for. */
+  const cancelButton = (line: string, name: string, events: readonly QueuedEvent[]) => {
+    const { cancel } = props
+    if (!cancel || events.length === 0) return null
+    const label = events.length > 1 ? `${events.length}건 취소` : '취소'
+    return html`
+      <button
+        type="button"
+        className="kp-btn-danger kp-queue-btn kp-waiting-cancel"
+        aria-label=${`${name} ${label}`}
+        title=${cancel.isTurnRunning ? '턴이 끝난 뒤에 취소할 수 있습니다.' : undefined}
+        disabled=${cancel.isTurnRunning || cancelling !== null}
+        onClick=${() => void cancelEvents(cancel, line, events)}
+      >
+        ${cancelling === line ? '취소 중…' : label}
+      </button>
+    `
+  }
   return html`
     <details className="kp-waiting-strip" data-testid="chat-waiting-strip">
       <summary className="kp-activity-group-summary">
@@ -155,6 +200,7 @@ export function KeeperWaitingStrip(props: {
         aria-label="대기 목록"
         tabIndex=${0}
       >
+        ${problem !== null && html`<div className="ap-error" role="alert">${problem}</div>`}
         ${groups.map((group) => {
           const age = ageLabel(group.earliestSince, nowUnix)
           const members = groupMembers(group)
@@ -174,6 +220,7 @@ export function KeeperWaitingStrip(props: {
                 ${(group.sharedWhat !== null || group.rows.length === 1) && html`<span className="kp-waiting-what">${groupLabel(group)}</span>`}
                 ${group.rows.length > 1 && html`<span className="kp-waiting-count">${group.rows.length}건</span>`}
                 ${age && html`<span className="kp-waiting-age">${age}</span>`}
+                ${cancelButton(group.key, groupLabel(group), group.rows.flatMap((row) => row.events))}
               </div>
               ${single && single.detail_lines.map((line, index) => html`
                 <div className="kp-block-status" key=${`detail:${index}`}>${line}</div>
@@ -183,6 +230,7 @@ export function KeeperWaitingStrip(props: {
                   ${shown.map((member) => html`
                     <li key=${member.key}>
                       ${member.label}
+                      ${cancelButton(`${group.key}\u0000${member.key}`, member.label ?? groupLabel(group), member.events)}
                       ${member.details.map((line, index) => html`
                         <div className="kp-block-status" key=${`detail:${index}`}>${line}</div>
                       `)}

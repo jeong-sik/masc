@@ -60,23 +60,23 @@ import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { skillKey, useSkillEditor, type Archive, type SkillReference } from './use-skill-editor'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
+import { ReadAgain, ReadState } from '../../components/common/read-state'
+import { useFollowedReads } from '../../core/followed-reads'
+import { READ_LATE_AFTER_MS, useLateRead, useStayedTrue } from '../../core/late-read'
+import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
 import { StoreReadBoundary } from '../../core/store-read-boundary'
 import {
   authSession,
   canAccessAdmin,
   canAccessMemberWorkspace,
-  extractObserverTopics,
   isEpochCurrent,
   markViewSynced,
   resourceCache,
   sessionEpoch,
-  subscribeObserverFrames,
-  subscribeObserverReconnect,
-  subscribeObserverResync,
   timeWindow,
 } from '../../core'
-import { DataTable, RefreshButton, SplitHandle, useSplitSize, type DataTableColumn } from '../../components/primitives'
+import { DataTable, SplitHandle, useSplitSize, type DataTableColumn } from '../../components/primitives'
 import { KeeperBadge } from '../../components/keeper-badge'
 import {
   formatCompactNumber,
@@ -97,7 +97,6 @@ import {
   type ToolBoundary,
 } from './tool-boundary-badge'
 import {
-  MCP_CLIENTS_CHANGE_TOPICS,
   mcpClientsRead,
   preloadToolsTabMcpClients,
   readMcpClientsAfterChange,
@@ -105,6 +104,14 @@ import {
 import { decodeFailed } from '../../core/transport'
 
 type ToolsSubSection = 'calls' | 'catalog' | 'skills' | 'clients'
+
+/** What the open sub-section shows. It reads again only when a notice names it. */
+const SECTION_READS: Readonly<Record<ToolsSubSection, readonly ServerRead[]>> = {
+  calls: ['tool_calls'],
+  catalog: ['tool_catalog'],
+  skills: ['skill_catalog'],
+  clients: ['mcp_clients'],
+}
 
 function shouldIgnoreListShortcut(event: KeyboardEvent): boolean {
   return shouldIgnoreSharedListShortcut(event, { extraContainerSelector: '[role="toolbar"]' })
@@ -175,8 +182,9 @@ function ToolsTabMcpClientsBody(props: {
   readonly snapshotRef: ToolsTabMcpClients_snapshot$key
   readonly refreshError: string | null
   readonly refreshing: boolean
-  readonly onRefresh: () => void
+  readonly onRefresh: () => Promise<unknown>
 }) {
+  const late = useStayedTrue(props.refreshing, READ_LATE_AFTER_MS)
   const snapshot = useFragment(toolsTabMcpClientsSnapshotFragment, props.snapshotRef)
   const [sortDir, setSortDir] = useState<'none' | 'asc' | 'desc'>('none')
 
@@ -200,19 +208,15 @@ function ToolsTabMcpClientsBody(props: {
         <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
           MCP 클라이언트 (${snapshot.clients.length}) · 갱신 ${formatIsoTime(snapshot.generatedAt)}
         </span>
-        <button
-          type="button"
-          className="btn-ghost btn-compact"
-          data-testid="mcp-clients-refresh-btn"
-          disabled=${props.refreshing}
-          onClick=${props.onRefresh}
-        >
-          ${props.refreshing ? '새로고침 중…' : '새로고침'}
-        </button>
+        <${ReadAgain}
+          reads=${props.refreshError === null ? [] : [{ kind: 'failed' }]}
+          late=${late}
+          onReread=${props.onRefresh}
+        />
       </div>
       ${props.refreshError !== null && html`
         <div className="ap-error" role="status" data-testid="mcp-clients-refresh-error">
-          MCP 클라이언트 새로고침 실패: ${props.refreshError}
+          MCP 클라이언트 조회 불가 · 마지막 조회 결과 · ${props.refreshError}
         </div>
       `}
       ${snapshot.readFailures.length > 0 && html`
@@ -254,7 +258,7 @@ function ToolsTabMcpClientsReader(props: {
   readonly queryRef: PreloadedQuery<ToolsTabMcpClientsQuery>
   readonly refreshError: string | null
   readonly refreshing: boolean
-  readonly onRefresh: () => void
+  readonly onRefresh: () => Promise<unknown>
 }) {
   const data = usePreloadedQuery<ToolsTabMcpClientsQuery>(toolsTabMcpClientsQuery, props.queryRef)
   return html`
@@ -289,9 +293,7 @@ function unansweredDetail(read: UnansweredRead): string {
 
 function ToolsMcpClientsSection() {
   const opening = useStoreRead(mcpClientsRead)
-  const readAgain = () => {
-    void mcpClientsRead.refresh('manual')
-  }
+  const readAgain = () => mcpClientsRead.refresh('manual')
   const frame = (children: ReactNode) => html`
     <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
       ${children}
@@ -602,7 +604,8 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   }, [])
 
   const toolsObs = resourceCache.observe<DashboardToolsCatalog>(TOOLS_CATALOG_KEY).value
-  const skillsObs = resourceCache.observe<SkillsApiPayload>('runtime:skills').value
+  const skillsObs = resourceCache.observeKeepingLastValue<SkillsApiPayload>('runtime:skills').value
+  const skillsLate = useLateRead(skillsObs)
 
   const loadSubSection = (targetSection: ToolsSubSection, reason: 'mount' | 'sse' = 'mount') => {
     const cur = authSession.peek()
@@ -614,14 +617,14 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       return resourceCache.fetch<DashboardToolsCatalog>(
         TOOLS_CATALOG_KEY,
         fetchDashboardToolsCatalog,
-        { ttlMs: 20_000, topics: ['tools', 'tool_metrics', 'skills', 'async_requests'], reason },
+        { ttlMs: 20_000, topics: noticeNamesFor(SECTION_READS.catalog), reason },
       )
     }
     if (targetSection === 'skills') {
       return resourceCache.fetch<SkillsApiPayload>(
         'runtime:skills',
         fetchSkillsCatalog,
-        { ttlMs: 20_000, topics: ['skills', 'skill_usage', 'skill_activations'], reason },
+        { ttlMs: 20_000, topics: noticeNamesFor(SECTION_READS.skills), reason },
       )
     }
     if (targetSection === 'clients') {
@@ -631,54 +634,11 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     return Promise.resolve(null)
   }
 
-  // Observer SSE refresh for the catalog, skills and clients
-  useEffect(() => {
-    const watchedTopics = new Set([
-      'tools',
-      'tool_metrics',
-      'skills',
-      'async_requests',
-      'skill_usage',
-      'skill_activations',
-      'ide_presence',
-      'clients',
-      'dataset_invalidation',
-    ])
-    let timer: ReturnType<typeof setTimeout> | null = null
-    let pendingTopics = new Set<string>()
-    const refreshActive = (source: 'sse' | 'reconnect' | 'resync', topics?: ReadonlySet<string>) => {
-      if (!mountedRef.current || !isEpochCurrent(epoch)) return
-      const shouldRefreshSubSection =
-        section !== 'clients'
-        || source !== 'sse'
-        || (topics !== undefined && Array.from(topics).some((topic) => MCP_CLIENTS_CHANGE_TOPICS.has(topic)))
-      if (!shouldRefreshSubSection) return
-      void loadSubSection(section, 'sse').then(() => {
-        if (mountedRef.current && isEpochCurrent(epoch)) markViewSynced()
-      })
-    }
-    const unsubFrames = subscribeObserverFrames((frame) => {
-      const matched = extractObserverTopics(frame).filter((topic) => watchedTopics.has(topic))
-      if (matched.length > 0) {
-        for (const topic of matched) pendingTopics.add(topic)
-        if (timer !== null) clearTimeout(timer)
-        timer = setTimeout(() => {
-          timer = null
-          const topics = pendingTopics
-          pendingTopics = new Set<string>()
-          refreshActive('sse', topics)
-        }, 400)
-      }
+  useFollowedReads(SECTION_READS[section], () => {
+    void loadSubSection(section, 'sse').then(() => {
+      if (mountedRef.current && isEpochCurrent(epoch)) markViewSynced()
     })
-    const unsubReconnect = subscribeObserverReconnect(() => refreshActive('reconnect'))
-    const unsubResync = subscribeObserverResync(() => refreshActive('resync'))
-    return () => {
-      if (timer !== null) clearTimeout(timer)
-      unsubFrames()
-      unsubReconnect()
-      unsubResync()
-    }
-  }, [section, win, epoch])
+  })
 
   // Lazy load active sub-section. The chart's hours follow the viewer's clock,
   // so a new UTC offset is a new read.
@@ -1081,16 +1041,13 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
           <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
             <div className="wka-h">
               <h3>스킬 목록${skillsObs.kind === 'value' ? ` (${skillsList.length})` : ''}</h3>
-              <${RefreshButton} onRefresh=${refreshSkills} />
             </div>
             ${skillsObs.kind === 'value' && html`
               <${SkillRejections} rows=${skillsObs.data.snapshot.rejections} />
             `}
-            ${skillsObs.kind === 'failed'
-              ? html`<div className="ap-error" role="alert">스킬 목록 조회 실패: ${skillsObs.error.message}</div>`
-              : skillsList.length === 0
-                ? html`<div className="dtable-absent">${skillsObs.kind === 'loading' ? '스킬 불러오는 중…' : '발행된 스킬이 없습니다.'}</div>`
-                : skillsList.map((s) => html`
+            ${skillsObs.kind === 'value' && skillsList.length === 0
+              ? html`<div className="dtable-absent">발행된 스킬이 없습니다.</div>`
+              : skillsList.map((s) => html`
                   <button
                     key=${`${s.identity.source_id}:${s.identity.package_id}:${s.identity.name}`}
                     data-skill-key=${skillKey(s)}
@@ -1109,6 +1066,10 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                     <span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', flexShrink: 0 }}>${s.body_bytes !== null ? `${s.body_bytes}B` : '오류'}</span>
                   </button>
                 `)}
+            <${ReadState}
+              reads=${[{ label: '스킬 목록', observation: skillsObs, late: skillsLate }]}
+              onReread=${refreshSkills}
+            />
           </div>
 
           <${SplitHandle}

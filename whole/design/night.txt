@@ -1,0 +1,37 @@
+foundation night-boat "마지막 배를 놓친 사람이 밤에 전화기로 본다"
+screen = 360px..1200px
+
+colour
+  paper      = oklch(0.21 0.04 262)        because 등대만 켜진 밤바다
+  ink        = oklch(0.95 0.015 90)
+  ink.soft   = mix(ink, paper, 30%)
+  accent     = oklch(0.84 0.15 88)         because 등대 불빛
+  accent.ink = oklch(0.21 0.04 262)
+
+type
+  title.face   = "Gowun Batang", serif
+  text.face    = "Gowun Dodum", sans-serif
+  title.weight = 700
+  head.weight  = 400
+  text.weight  = 400
+  title.lead   = 1
+  text.lead    = 1.7
+
+scale
+  text.size  = 17px..19px
+  title.size = text.size * (6..11)         because 다음 배 시간 하나만 크게 보인다
+  head.size  = text.size * 1.2
+  note.size  = text.size * 0.85
+
+space
+  edge       = 24px..64px
+  gap        = text.size * 0.8
+  gap.wide   = gap * 2.5
+
+shape
+  rule.width = 1px
+
+keep contrast(ink, paper) >= 7
+keep contrast(accent, paper) >= 7
+keep hues <= 2
+keep faces <= 2

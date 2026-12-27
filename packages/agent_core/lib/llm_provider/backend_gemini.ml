@@ -1032,8 +1032,7 @@ let build_request_artifact_typed
       ()
   : (request_artifact, build_refusal) result
   =
-  ignore stream;
-  (* Gemini streaming is URL-based, not body-based *)
+  (* Streaming is chosen by the URL. Here [stream] only labels the observation. *)
   let open Result.Syntax in
   let* () =
     Provider_config.validate_reasoning_effort_request config

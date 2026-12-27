@@ -923,10 +923,7 @@ steps = [%s]
                                      ~detail:"test fixture has no Skill publication")
                                 ~tool_authority:
                                   (Keeper_turn_tool_authority.capture ~config
-                                     ~keeper_name:meta.name
-                                     ~snapshot:
-                                       (Skill_catalog_snapshot.config_unreadable
-                                          ~detail:"test fixture has no Skill publication"))
+                                     ~keeper_name:meta.name)
                                 ~runtime_id
                                 () in
                               let settlement = match Keeper_owner_registry.run_autonomous_turn

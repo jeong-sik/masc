@@ -176,7 +176,7 @@ let stage store ~authorization pid =
     let* () = authorize ~authorization source_parent in
     let* comments, comment_rows = match store.comments_source with
       | Comments_readable { observation; rows; _ } -> Ok (observation, rows)
-      | Comments_unobserved | Comments_publishing _ | Comments_recovered _
+      | Comments_unobserved | Comments_publishing _
       | Comments_refused _ | Comments_unsettled _ -> Error (Io_error "Board data is unavailable.") in
     let deleted_comments =
       Board_row_index.fold (fun _ (comment : comment) children ->
@@ -312,7 +312,7 @@ let source_effect_uncertain store operation =
       | Policy_unobserved | Policy_readable _ | Policy_refused _ -> false)
   | Delete_post _ ->
     posts || (match store.comments_source with
-      | Comments_unsettled _ | Comments_publishing _ | Comments_recovered _ -> true
+      | Comments_unsettled _ | Comments_publishing _ -> true
       | Comments_unobserved | Comments_readable _ | Comments_refused _ -> false)
     || (match store.votes_source with
       | Votes_unsettled _ | Votes_publishing _ -> true

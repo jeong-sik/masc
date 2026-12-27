@@ -40,9 +40,7 @@ type loaded = private
   }
 
 type preview = private
-  { profile : Keeper_skill_observability.profile
-  ; diagnostics : string list
-  }
+  { reference : Skill_reference.t }
 
 type save_outcome =
   | Unchanged of
@@ -190,31 +188,15 @@ type error =
       ; cause : recovery_cause
       }
 
-(** Capture the caller-visible attached tools once for authoring: the static
-    catalog and every Add-on export whose name nothing else claims. *)
-val authoring_descriptors :
-  config:Workspace.config -> access:Lane_addon_sources.access ->
-  Keeper_tool_descriptor.t list
-
 val load : base_path:string -> Skill_reference.t -> (loaded, error) result
 val preview : base_path:string -> Skill_reference.t -> source_text:string -> (preview, error) result
 
-type expected_kind = Instruction_kind | Composition_kind
-
 (** Parse a new package without writing files or publishing a snapshot. This
     validates the source without reserving the package name or establishing
-    source write availability.
-    A guided author supplies the selected kind; [None] is for source-first
-    publication, where the document itself expresses the author's intent. *)
+    source write availability. *)
 val preview_new :
-  expected_kind:expected_kind option ->
   source_id:Skill_source_config.source_id -> package_id:string -> string ->
   (preview, error) result
-
-(** Discovery projection of the model-facing descriptor names: name,
-    description, input schema and execution mode. This grants no execution
-    capability; preview/create revalidate. *)
-val authoring_tools_to_yojson : Keeper_tool_descriptor.t list -> Yojson.Safe.t
 
 (** Validate the expected revision under the file lock. Keep the original
     bytes before any replacement, also when publication later fails. *)
@@ -232,7 +214,6 @@ val writable_sources : base_path:string -> (writable_source list, error) result
 
 (** Create one new package directory and SKILL.md without overwriting. *)
 val create :
-  expected_kind:expected_kind option ->
   base_path:string ->
   source_id:Skill_source_config.source_id ->
   package_id:string ->

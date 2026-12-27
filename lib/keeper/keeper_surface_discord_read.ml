@@ -106,7 +106,7 @@ let discord_require_shape mode json =
     discord_require_items ~kind:"channel"
       (fun item -> discord_required_snowflake_field ~field:"id" "id" item)
       json
-  | Local_lane | Slack_thread -> Ok ()
+  | Local_lane | Slack_thread | Slack_templates -> Ok ()
 ;;
 
 (* The server lists carry far more than a name for an id (a channel's
@@ -128,7 +128,7 @@ let discord_catalog_view mode (json : Yojson.Safe.t) =
   | Discord_roles -> project [ "id"; "name"; "mentionable"; "managed" ]
   | Discord_channels -> project [ "id"; "name"; "type"; "parent_id" ]
   | Local_lane | Discord_channel | Messages | Discord_members | Discord_member
-  | Slack_thread ->
+  | Slack_thread | Slack_templates ->
     json
 ;;
 
@@ -147,7 +147,7 @@ let discord_read_writers mode (data : Yojson.Safe.t) =
   | Discord_members -> Keeper_discord_read_writers.members data
   | Discord_member -> [ Keeper_discord_read_writers.member data ]
   | Discord_channel | Emojis | Discord_roles | Discord_channels
-  | Local_lane | Slack_thread ->
+  | Local_lane | Slack_thread | Slack_templates ->
     [ Outside_text_laws.Unknown_writer ]
 ;;
 
@@ -228,7 +228,7 @@ let handle_discord_surface_read ~(meta : Keeper_meta_contract.keeper_meta) ~args
                    (discord_catalog_view mode data))
           in
           match mode with
-          | Local_lane | Slack_thread ->
+          | Local_lane | Slack_thread | Slack_templates ->
             Keeper_surface_call.discord_tool_error ~code:Tool_args.Internal_error
               "invalid Discord read mode"
           | Discord_channel ->
@@ -385,7 +385,8 @@ let handle_discord_surface_read ~(meta : Keeper_meta_contract.keeper_meta) ~args
                               ?clock ~token ~guild_id ())
                          ~guild_id
                          "channels"
-                     | Local_lane | Discord_channel | Messages | Slack_thread ->
+                     | Local_lane | Discord_channel | Messages | Slack_thread
+                     | Slack_templates ->
                        Keeper_surface_call.discord_tool_error ~code:Tool_args.Internal_error
                          "invalid Discord read mode")))))
   | Ok _ ->
@@ -395,7 +396,7 @@ let handle_discord_surface_read ~(meta : Keeper_meta_contract.keeper_meta) ~args
        | Emojis -> "mode='emojis' requires surface='slack' or surface='discord'"
        | Messages -> "mode='messages' requires surface='slack' or surface='discord'"
        | Local_lane | Discord_channel | Discord_members | Discord_member
-       | Discord_roles | Discord_channels | Slack_thread ->
+       | Discord_roles | Discord_channels | Slack_thread | Slack_templates ->
          "Discord live read modes require surface='discord'")
 ;;
 

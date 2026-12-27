@@ -23,8 +23,10 @@ export interface Declaration extends Span {
   readonly within: readonly string[]
 }
 
-const LETTER = String.raw`[\w\u{80}-\u{10ffff}-]|\\[^\n]`
-const NAME = String.raw`(?:--|-?(?:[a-z_\u{80}-\u{10ffff}]|\\[^\n]))(?:${LETTER})*`
+/** A letter by its number takes one blank after it along, as in `\31 0`. */
+const ESCAPED = String.raw`\\(?:[\da-f]{1,6}\s?|[^\n])`
+const LETTER = String.raw`[\w\u{80}-\u{10ffff}-]|${ESCAPED}`
+const NAME = String.raw`(?:--|-?(?:[a-z_\u{80}-\u{10ffff}]|${ESCAPED}))(?:${LETTER})*`
 const NUMBER = String.raw`[+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?`
 /** In the order that they are tried. What is open at the end of the text ends there. */
 const KINDS = [
@@ -96,6 +98,37 @@ export function ended(css: string): string {
   return isEven && !open.length ? whole : `${whole}${open.reverse().join('')} {}`
 }
 
+/** The first of these marks that stands in no bracket, from here on, or the end. */
+function seek(tokens: readonly Token[], start: number, marks: string): number {
+  const open: string[] = []
+  for (let i = start; i < tokens.length; i++) {
+    const token = tokens[i]!, closing = closes(token)
+    if (token.kind === 'mark' && !open.length && marks.includes(token.text)) return i
+    if (closing) open.push(closing)
+    else if (token.kind === 'mark' && token.text === open.at(-1)) open.pop()
+  }
+  return tokens.length
+}
+
+/** A rule as it is written: what stands before its block, with the comments there, and what stands in the block. One that ends without a block has none. */
+export interface Rule { readonly head: string; readonly block: string | undefined }
+
+/** The outermost rules of a style sheet. A browser drops one that has a brace or a semicolon too many before its block, so that is none of them. */
+export function rulesIn(css: string): Rule[] {
+  const tokens = tokensOf(css), rules: Rule[] = [], place = (i: number) => tokens[i]?.from ?? css.length, textAt = (i: number) => tokens[i]?.text
+  for (let at = 0; at < tokens.length;) {
+    const first = tokens[at]?.kind === 'space' ? at + 1 : at, isAt = tokens[first]?.kind === 'at'
+    if (first === tokens.length) break
+    let open = seek(tokens, first, '{;}')
+    const isWhole = textAt(open) === '{' || (isAt && textAt(open) !== '}')
+    if (!isWhole) open = seek(tokens, open, isAt ? '{;' : '{')
+    const hasBlock = textAt(open) === '{', end = hasBlock ? seek(tokens, open + 1, '}') : open
+    if (isWhole) rules.push({ head: css.slice(place(at), place(open)).trim(), block: hasBlock ? css.slice(place(open + 1), place(end)) : undefined })
+    at = end + 1
+  }
+  return rules
+}
+
 /** The terms of one value on its own. */
 export const termsOf = (value: string): Term[] => nested(tokensOf(value))
 
@@ -107,25 +140,13 @@ export function declarations(source: string, of: 'sheet' | 'attribute'): Declara
   const tokens = tokensOf(source), found: Declaration[] = [], around: Scope[] = []
   const is = (at: number, mark: string) => { const token = tokens[at]; return token?.kind === 'mark' && token.text === mark }
 
-  /** The first of these marks that stands in no bracket, from here on, or the end. */
-  const seek = (start: number, marks: string): number => {
-    const open: string[] = []
-    for (let i = start; i < tokens.length; i++) {
-      const token = tokens[i]!, closing = closes(token)
-      if (token.kind === 'mark' && !open.length && marks.includes(token.text)) return i
-      if (closing) open.push(closing)
-      else if (token.kind === 'mark' && token.text === open.at(-1)) open.pop()
-    }
-    return tokens.length
-  }
-
   /** A name, a colon, and a value that is no block of rules. Gives where it ends. */
   const declared = (start: number, { selectors, within }: Scope): number | undefined => {
     const { text, from } = tokens[start]!, own = text.startsWith('--')
     let colon = start + 1
     while (tokens[colon]?.kind === 'space') colon++
     if (!is(colon, ':')) return undefined
-    const end = seek(colon + 1, own ? ';}' : ';}{')
+    const end = seek(tokens, colon + 1, own ? ';}' : ';}{')
     if (is(end, '{')) return undefined
     const all = nested(tokens.slice(colon + 1, end)), [mark, word] = all.slice(-2)
     const important = mark?.kind === 'mark' && mark.text === '!' && word?.kind === 'word' && word.text.toLowerCase() === 'important'
@@ -144,11 +165,27 @@ export function declarations(source: string, of: 'sheet' | 'attribute'): Declara
     const after = inside && kind === 'word' ? declared(at, scope) : undefined
     if (after !== undefined) { at = after; continue }
     // What is no declaration begins a rule. One that ends without a block says nothing of an element.
-    const open = seek(at, inside || kind === 'at' ? '{;}' : '{')
+    const open = seek(tokens, at, inside || kind === 'at' ? '{;}' : '{')
     if (!is(open, '{')) { at = open; continue }
     const before = source.slice(from, tokens[open]!.from).replace(/\/\*[^]*?\*\//g, ' ').replace(/\s+/g, ' ').trim()
     around.push(kind === 'at' ? { ...scope, within: [...scope.within, before] } : { ...scope, selectors: [...scope.selectors, before] })
     at = open + 1
   }
   return found
+}
+
+/** The parts of a value between marks such as a comma. */
+export function parted(terms: readonly Term[], mark: string): Term[][] {
+  const parts: [Term[], ...Term[][]] = [[]]
+  for (const term of terms) { if (term.kind === 'mark' && term.text === mark) parts.push([]); else (parts.at(-1) ?? parts[0]).push(term) }
+  return parts
+}
+
+/** Every term, each before those inside it. */
+export function* deep(terms: readonly Term[]): Generator<Term> {
+  const left = terms.toReversed()
+  for (let term = left.pop(); term; term = left.pop()) {
+    yield term
+    if (term.kind === 'call' || term.kind === 'block') for (let i = term.inside.length; i--;) left.push(term.inside[i]!)
+  }
 }

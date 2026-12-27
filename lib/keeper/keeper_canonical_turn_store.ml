@@ -119,7 +119,7 @@ let delete_store ~keepers_dir ~keeper_id =
 
 (* --- SQLite WAL helpers (off-domain via Domain_pool_ref) --- *)
 
-module Sql = Keeper_sqlite_observation_io.Statements (struct
+module Sql = Sqlite_statement.Make (struct
     type t = store_error
 
     let sqlite ~operation ~detail = Sqlite_error { operation; detail }
@@ -131,7 +131,7 @@ let schema_state db ~path =
   if not present
   then Ok `Absent
   else
-    let* found = Sql.int64_pragma db "user_version" in
+    let* found = Sql.int64 db ~operation:"read_user_version" "PRAGMA user_version" in
     if Int64.equal found schema_version
     then Ok `Current
     else Error (Schema_not_current { path; found })
@@ -145,7 +145,7 @@ let create_schema_in_tx db ~path =
     let* () =
       Sql.exec
         db
-        "create_canonical_turns"
+        ~operation:"create_canonical_turns"
         "CREATE TABLE canonical_turns (\
          seq INTEGER PRIMARY KEY AUTOINCREMENT, \
          turn_id TEXT NOT NULL UNIQUE, \
@@ -163,13 +163,13 @@ let create_schema_in_tx db ~path =
     let* () =
       Sql.exec
         db
-        "create_idx_canonical_turns_seq"
+        ~operation:"create_idx_canonical_turns_seq"
         "CREATE INDEX idx_canonical_turns_seq ON canonical_turns(seq)"
     in
     let* () =
       Sql.exec
         db
-        "create_compaction_watermarks"
+        ~operation:"create_compaction_watermarks"
         "CREATE TABLE compaction_watermarks (\
          epoch_id INTEGER PRIMARY KEY, \
          settled_turn_id TEXT NOT NULL, \
@@ -179,7 +179,7 @@ let create_schema_in_tx db ~path =
     let* () =
       Sql.exec
         db
-        "create_history_resets"
+        ~operation:"create_history_resets"
         "CREATE TABLE history_resets (\
          id INTEGER PRIMARY KEY CHECK (id = 1), \
          reset_after_seq INTEGER NOT NULL, \
@@ -188,7 +188,7 @@ let create_schema_in_tx db ~path =
     in
     Sql.exec
       db
-      "set_user_version"
+      ~operation:"set_user_version"
       (Printf.sprintf "PRAGMA user_version=%Ld;" schema_version)
 ;;
 
@@ -196,66 +196,40 @@ let prune_turns_through_seq_in_tx db ~max_seq =
   if max_seq <= 0L
   then Ok false
   else
-    Sql.with_statement
-      db
-      "prune_turns_through_seq"
-      "DELETE FROM canonical_turns WHERE seq <= ?1"
-      (fun stmt ->
-         let* () = Sql.bind db "bind_prune_max_seq" stmt [ Sqlite3.Data.INT max_seq ] in
-         let rc = Sqlite3.step stmt in
-         if rc = Sqlite3.Rc.DONE
-         then Ok (Sqlite3.changes db > 0)
-         else Error (Sql.failure db "prune_turns_through_seq" rc))
+    let+ () =
+      Sql.run
+        db
+        ~operation:"prune_turns_through_seq"
+        "DELETE FROM canonical_turns WHERE seq <= ?1"
+        [ Sqlite3.Data.INT max_seq ]
+    in
+    Sqlite3.changes db > 0
 ;;
 
 let prune_retention_cap_in_tx db ~retain =
   let keep = Int.max 1 retain in
-  Sql.with_statement
-    db
-    "prune_retention_cap"
-    "DELETE FROM canonical_turns \
-     WHERE seq NOT IN (SELECT seq FROM canonical_turns ORDER BY seq DESC LIMIT ?1)"
-    (fun stmt ->
-       let* () =
-         Sql.bind db "bind_prune_retention_cap" stmt [ Sqlite3.Data.INT (Int64.of_int keep) ]
-       in
-       let rc = Sqlite3.step stmt in
-       if rc = Sqlite3.Rc.DONE
-       then Ok (Sqlite3.changes db > 0)
-       else Error (Sql.failure db "prune_retention_cap" rc))
+  let+ () =
+    Sql.run
+      db
+      ~operation:"prune_retention_cap"
+      "DELETE FROM canonical_turns \
+       WHERE seq NOT IN (SELECT seq FROM canonical_turns ORDER BY seq DESC LIMIT ?1)"
+      [ Sqlite3.Data.INT (Int64.of_int keep) ]
+  in
+  Sqlite3.changes db > 0
 ;;
 
 let run_incremental_vacuum_if_pruned db ~keeper_id pruned =
   if not pruned
   then ()
   else (
-    match Sql.exec db "incremental_vacuum" "PRAGMA incremental_vacuum(64);" with
+    match Sql.exec db ~operation:"incremental_vacuum" "PRAGMA incremental_vacuum(64);" with
     | Ok () -> ()
     | Error err ->
       Log.Keeper.debug
         ~keeper_name:keeper_id
         "canonical turn store incremental_vacuum skipped: %s"
         (store_error_to_string err))
-;;
-
-let with_transaction db ~begin_sql f =
-  let* () = Sql.exec db "begin_tx" begin_sql in
-  let rollback () =
-    ignore (Sql.exec db "rollback_tx" "ROLLBACK;" : (unit, store_error) result)
-  in
-  match f () with
-  | Ok value ->
-    (match Sql.exec db "commit_tx" "COMMIT;" with
-     | Ok () -> Ok value
-     | Error _ as err ->
-       rollback ();
-       err)
-  | Error _ as err ->
-    rollback ();
-    err
-  | exception exn ->
-    rollback ();
-    raise exn
 ;;
 
 (* The writer creates this file with this journal and readers open it with it. *)
@@ -268,9 +242,9 @@ let set_journal db =
 ;;
 
 let configure_writer db =
-  let* () = Sql.exec db "pragma_busy" "PRAGMA busy_timeout=5000;" in
-  let* () = Sql.exec db "pragma_fk" "PRAGMA foreign_keys=ON;" in
-  Sql.exec db "pragma_sync" "PRAGMA synchronous=NORMAL;"
+  let* () = Sql.exec db ~operation:"pragma_busy" "PRAGMA busy_timeout=5000;" in
+  let* () = Sql.exec db ~operation:"pragma_fk" "PRAGMA foreign_keys=ON;" in
+  Sql.exec db ~operation:"pragma_sync" "PRAGMA synchronous=NORMAL;"
 ;;
 
 let init_schema db ~path =
@@ -283,9 +257,9 @@ let init_schema db ~path =
        persists INCREMENTAL (2) in the header, and journal_mode cannot change
        inside a transaction. The tables and the version are written under one
        write lock, so a second process never reads the tables at version 0. *)
-    let* () = Sql.exec db "pragma_auto_vacuum" "PRAGMA auto_vacuum=INCREMENTAL;" in
+    let* () = Sql.exec db ~operation:"pragma_auto_vacuum" "PRAGMA auto_vacuum=INCREMENTAL;" in
     let* () = set_journal db in
-    with_transaction db ~begin_sql:"BEGIN IMMEDIATE;" (fun () ->
+    Sql.transaction db Write (fun () ->
       create_schema_in_tx db ~path)
 ;;
 
@@ -335,16 +309,13 @@ let with_db ~access ~keepers_dir ~keeper_id f =
              | Write_or_create ->
                let* () = init_schema db ~path in
                f db
-             | Write_existing ->
+             | Read_existing | Write_existing ->
                let* state = schema_state db ~path in
                (match state with
                 | `Absent -> Ok None
                 | `Current ->
-                  let* () = configure_writer db in
-                  f db)
-             | Read_existing ->
-               let* (`Absent | `Current) = schema_state db ~path in
-               f db)))
+                  let* () = if access = Write_existing then configure_writer db else Ok () in
+                  f db))))
 ;;
 
 let decode_json_column ~context raw =
@@ -378,107 +349,55 @@ let decode_opt_int64_column ~context stmt col =
 let inspect_stats ~keepers_dir ~keeper_id =
   let* res =
     with_db ~access:Read_existing ~keepers_dir ~keeper_id (fun db ->
-      let* has_turns = Sql.table_exists db "canonical_turns" in
-      let* turn_count, latest_turn_id, latest_runtime_kind, latest_runtime_id, latest_created_at =
-        if not has_turns
-        then Ok (0, None, None, None, None)
-        else (
-          let* count =
-            Sql.with_statement db "count_canonical_turns" "SELECT COUNT(*) FROM canonical_turns" (fun stmt ->
-              let rc = Sqlite3.step stmt in
-              if rc = Sqlite3.Rc.ROW
-              then Ok (Int64.to_int (Sqlite3.column_int64 stmt 0))
-              else if rc = Sqlite3.Rc.DONE
-              then Ok 0
-              else Error (Sql.failure db "count_canonical_turns" rc))
-          in
-          let* latest =
-            Sql.with_statement
-              db
-              "latest_canonical_turn_meta"
-              "SELECT turn_id, runtime_kind, runtime_id, created_at \
-               FROM canonical_turns ORDER BY seq DESC LIMIT 1"
-              (fun stmt ->
-                 let rc = Sqlite3.step stmt in
-                 if rc = Sqlite3.Rc.ROW
-                 then (
-                   let tid = Turn_id.of_string (Sqlite3.column_text stmt 0) in
-                   let rk_raw = Sqlite3.column_text stmt 1 in
-                   let* rk =
-                     runtime_kind_of_string rk_raw
-                     |> Result.map_error (fun detail ->
-                       Corrupt_record { context = "inspect_stats.runtime_kind"; detail })
-                   in
-                   let rid = Sqlite3.column_text stmt 2 in
-                   let created_at = Sqlite3.column_double stmt 3 in
-                   Ok (Some tid, Some rk, Some rid, Some created_at))
-                 else if rc = Sqlite3.Rc.DONE
-                 then Ok (None, None, None, None)
-                 else Error (Sql.failure db "latest_canonical_turn_meta" rc))
-          in
-          let tid, rk, rid, cat = latest in
-          Ok (count, tid, rk, rid, cat))
+      let* turns =
+        Sql.int64 db ~operation:"count_canonical_turns" "SELECT COUNT(*) FROM canonical_turns"
       in
-      let* has_watermarks = Sql.table_exists db "compaction_watermarks" in
-      let* compaction_watermark_seq, compaction_watermark_epoch =
-        if not has_watermarks
-        then Ok (None, None)
-        else
-          Sql.with_statement
-            db
-            "latest_compaction_watermark_meta"
-            "SELECT cutoff_seq, epoch_id FROM compaction_watermarks ORDER BY epoch_id DESC LIMIT 1"
-            (fun stmt ->
-               let rc = Sqlite3.step stmt in
-               if rc = Sqlite3.Rc.ROW
-               then
-                 Ok
-                   ( Some (Sqlite3.column_int64 stmt 0)
-                   , Some (Int64.to_int (Sqlite3.column_int64 stmt 1)) )
-               else if rc = Sqlite3.Rc.DONE
-               then Ok (None, None)
-               else Error (Sql.failure db "latest_compaction_watermark_meta" rc))
+      let* latest =
+        Sql.first
+          db
+          ~operation:"latest_canonical_turn_meta"
+          "SELECT turn_id, runtime_kind, runtime_id, created_at \
+           FROM canonical_turns ORDER BY seq DESC LIMIT 1"
+          []
+          (fun stmt ->
+             let+ runtime_kind =
+               runtime_kind_of_string (Sqlite3.column_text stmt 1)
+               |> Result.map_error (fun detail ->
+                 Corrupt_record { context = "inspect_stats.runtime_kind"; detail })
+             in
+             ( Turn_id.of_string (Sqlite3.column_text stmt 0)
+             , runtime_kind
+             , Sqlite3.column_text stmt 2
+             , Sqlite3.column_double stmt 3 ))
       in
-      let* has_resets = Sql.table_exists db "history_resets" in
-      let* history_resets_count, latest_reset_at =
-        if not has_resets
-        then Ok (0, None)
-        else
-          Sql.with_statement
-            db
-            "inspect_history_resets"
-            "SELECT COUNT(*), MAX(recorded_at) FROM history_resets"
-            (fun stmt ->
-               let rc = Sqlite3.step stmt in
-               if rc = Sqlite3.Rc.ROW
-               then (
-                 let cnt = Int64.to_int (Sqlite3.column_int64 stmt 0) in
-                 let ts =
-                   match Sqlite3.column stmt 1 with
-                   | Sqlite3.Data.FLOAT f -> Some f
-                   | Sqlite3.Data.INT i -> Some (Int64.to_float i)
-                   | Sqlite3.Data.NULL
-                   | Sqlite3.Data.NONE
-                   | Sqlite3.Data.TEXT _
-                   | Sqlite3.Data.BLOB _ -> None
-                 in
-                 Ok (cnt, ts))
-               else if rc = Sqlite3.Rc.DONE
-               then Ok (0, None)
-               else Error (Sql.failure db "inspect_history_resets" rc))
+      let* watermark =
+        Sql.first
+          db
+          ~operation:"latest_compaction_watermark_meta"
+          "SELECT cutoff_seq, epoch_id FROM compaction_watermarks ORDER BY epoch_id DESC LIMIT 1"
+          []
+          (fun stmt -> Ok (Sqlite3.column_int64 stmt 0, Sqlite3.column_int stmt 1))
+      in
+      let* reset_at =
+        Sql.first
+          db
+          ~operation:"latest_history_reset"
+          "SELECT recorded_at FROM history_resets"
+          []
+          (fun stmt -> Ok (Sqlite3.column_double stmt 0))
       in
       Ok
         (Some
            { present = true
-           ; turn_count
-           ; latest_turn_id
-           ; latest_runtime_kind
-           ; latest_runtime_id
-           ; latest_created_at
-           ; compaction_watermark_seq
-           ; compaction_watermark_epoch
-           ; history_resets_count
-           ; latest_reset_at
+           ; turn_count = Int64.to_int turns
+           ; latest_turn_id = Option.map (fun (id, _, _, _) -> id) latest
+           ; latest_runtime_kind = Option.map (fun (_, kind, _, _) -> kind) latest
+           ; latest_runtime_id = Option.map (fun (_, _, runtime_id, _) -> runtime_id) latest
+           ; latest_created_at = Option.map (fun (_, _, _, at) -> at) latest
+           ; compaction_watermark_seq = Option.map fst watermark
+           ; compaction_watermark_epoch = Option.map snd watermark
+           ; history_resets_count = (if Option.is_some reset_at then 1 else 0)
+           ; latest_reset_at = reset_at
            }))
   in
   match res with
@@ -603,110 +522,59 @@ let select_columns =
 ;;
 
 let lookup_history_reset_in_tx db =
-  let* ready = Sql.table_exists db "history_resets" in
-  if not ready
-  then Ok (0L, 0)
-  else
-    Sql.with_statement
+  let+ reset =
+    Sql.first
       db
-      "select_history_reset"
-      "SELECT reset_after_seq, reset_after_anchor_epoch FROM history_resets WHERE id = 1 LIMIT 1"
+      ~operation:"select_history_reset"
+      "SELECT reset_after_seq, reset_after_anchor_epoch FROM history_resets WHERE id = 1"
+      []
       (fun stmt ->
-         let rc = Sqlite3.step stmt in
-         if rc = Sqlite3.Rc.ROW
-         then (
-           let* reset_after_seq =
-             decode_int64_column ~context:"history_resets.reset_after_seq" stmt 0
-           in
-           let* reset_after_anchor_epoch =
-             decode_int64_column ~context:"history_resets.reset_after_anchor_epoch" stmt 1
-           in
-           Ok (reset_after_seq, Int64.to_int reset_after_anchor_epoch))
-         else if rc = Sqlite3.Rc.DONE
-         then Ok (0L, 0)
-         else Error (Sql.failure db "select_history_reset" rc))
+         let* reset_after_seq =
+           decode_int64_column ~context:"history_resets.reset_after_seq" stmt 0
+         in
+         let+ reset_after_anchor_epoch =
+           decode_int64_column ~context:"history_resets.reset_after_anchor_epoch" stmt 1
+         in
+         reset_after_seq, Int64.to_int reset_after_anchor_epoch)
+  in
+  Option.value reset ~default:(0L, 0)
 ;;
 
 let lookup_watermark_cutoff_seq_in_tx db ~epoch_id =
-  let* ready = Sql.table_exists db "compaction_watermarks" in
-  if not ready
-  then Ok None
-  else
-    Sql.with_statement
-      db
-      "select_compaction_watermark"
-      "SELECT cutoff_seq FROM compaction_watermarks WHERE epoch_id = ?1 LIMIT 1"
-      (fun stmt ->
-         let* () =
-           Sql.bind
-             db
-             "bind_watermark_epoch_id"
-             stmt
-             [ Sqlite3.Data.INT (Int64.of_int epoch_id) ]
-         in
-         let rc = Sqlite3.step stmt in
-         if rc = Sqlite3.Rc.ROW
-         then (
-           let* cutoff =
-             decode_int64_column ~context:"compaction_watermarks.cutoff_seq" stmt 0
-           in
-           Ok (Some cutoff))
-         else if rc = Sqlite3.Rc.DONE
-         then Ok None
-         else Error (Sql.failure db "select_compaction_watermark" rc))
+  Sql.first
+    db
+    ~operation:"select_compaction_watermark"
+    "SELECT cutoff_seq FROM compaction_watermarks WHERE epoch_id = ?1 LIMIT 1"
+    [ Sqlite3.Data.INT (Int64.of_int epoch_id) ]
+    (fun stmt -> decode_int64_column ~context:"compaction_watermarks.cutoff_seq" stmt 0)
 ;;
 
 let lookup_prior_watermark_cutoff_seq_in_tx db ~before_epoch_id =
-  let* ready = Sql.table_exists db "compaction_watermarks" in
-  if not ready
-  then Ok None
-  else
-    Sql.with_statement
+  let+ cutoff =
+    Sql.first
       db
-      "select_prior_compaction_watermark"
+      ~operation:"select_prior_compaction_watermark"
       "SELECT MAX(cutoff_seq) FROM compaction_watermarks WHERE epoch_id < ?1"
+      [ Sqlite3.Data.INT (Int64.of_int before_epoch_id) ]
       (fun stmt ->
-         let* () =
-           Sql.bind
-             db
-             "bind_prior_watermark_epoch_id"
-             stmt
-             [ Sqlite3.Data.INT (Int64.of_int before_epoch_id) ]
-         in
-         let rc = Sqlite3.step stmt in
-         if rc = Sqlite3.Rc.ROW
-         then
-           decode_opt_int64_column
-             ~context:"compaction_watermarks.prior_max_cutoff_seq"
-             stmt
-             0
-         else if rc = Sqlite3.Rc.DONE
-         then Ok None
-         else Error (Sql.failure db "select_prior_compaction_watermark" rc))
+         decode_opt_int64_column
+           ~context:"compaction_watermarks.prior_max_cutoff_seq"
+           stmt
+           0)
+  in
+  Option.join cutoff
 ;;
 
 let latest_turn_id_in_tx db ~excluding_turn_id =
   let* reset_after_seq, reset_after_anchor_epoch = lookup_history_reset_in_tx db in
   let excluding_str = Turn_id.to_string excluding_turn_id in
   let* from_live =
-    Sql.with_statement
+    Sql.first
       db
-      "select_parent_turn"
+      ~operation:"select_parent_turn"
       "SELECT turn_id FROM canonical_turns WHERE turn_id <> ?1 AND seq > ?2 ORDER BY seq DESC LIMIT 1"
-      (fun stmt ->
-         let* () =
-           Sql.bind
-             db
-             "bind_excluding_turn_id"
-             stmt
-             [ Sqlite3.Data.TEXT excluding_str; Sqlite3.Data.INT reset_after_seq ]
-         in
-         let rc = Sqlite3.step stmt in
-         if rc = Sqlite3.Rc.ROW
-         then Ok (Some (Turn_id.of_string (Sqlite3.column_text stmt 0)))
-         else if rc = Sqlite3.Rc.DONE
-         then Ok None
-         else Error (Sql.failure db "select_parent_turn" rc))
+      [ Sqlite3.Data.TEXT excluding_str; Sqlite3.Data.INT reset_after_seq ]
+      (fun stmt -> Ok (Turn_id.of_string (Sqlite3.column_text stmt 0)))
   in
   match from_live with
   | Some _ as hit -> Ok hit
@@ -714,69 +582,21 @@ let latest_turn_id_in_tx db ~excluding_turn_id =
     (* When compaction pruned all post-reset turns, preserve parent_turn_id
        continuity across the compaction boundary using the latest post-reset
        watermark's settled turn id (never crossing a history reset). *)
-    let* watermarks_ready = Sql.table_exists db "compaction_watermarks" in
-    if not watermarks_ready
-    then Ok None
-    else
-      Sql.with_statement
-        db
-        "select_parent_turn_from_watermark"
-        "SELECT settled_turn_id FROM compaction_watermarks \
-         WHERE epoch_id > ?1 AND cutoff_seq > ?2 AND settled_turn_id <> ?3 \
-         ORDER BY epoch_id DESC LIMIT 1"
-        (fun stmt ->
-           let* () =
-             Sql.bind
-               db
-               "bind_parent_watermark"
-               stmt
-               [ Sqlite3.Data.INT (Int64.of_int reset_after_anchor_epoch)
-               ; Sqlite3.Data.INT reset_after_seq
-               ; Sqlite3.Data.TEXT excluding_str
-               ]
-           in
-           let rc = Sqlite3.step stmt in
-           if rc = Sqlite3.Rc.ROW
-           then (
-             match Sqlite3.column stmt 0 with
-             | Sqlite3.Data.TEXT s when not (String.equal (String.trim s) "") ->
-               Ok (Some (Turn_id.of_string s))
-             | Sqlite3.Data.NULL
-             | Sqlite3.Data.NONE
-             | Sqlite3.Data.INT _
-             | Sqlite3.Data.FLOAT _
-             | Sqlite3.Data.TEXT _
-             | Sqlite3.Data.BLOB _ ->
-               Error
-                 (Corrupt_record
-                    { context = "compaction_watermarks.settled_turn_id"
-                    ; detail = "expected non-blank TEXT for settled_turn_id"
-                    }))
-           else if rc = Sqlite3.Rc.DONE
-           then Ok None
-           else Error (Sql.failure db "select_parent_turn_from_watermark" rc))
-;;
-
-let existing_parent_in_tx db turn_id =
-  Sql.with_statement
-    db
-    "select_existing_parent_turn"
-    "SELECT parent_turn_id FROM canonical_turns WHERE turn_id = ?1 LIMIT 1"
-    (fun stmt ->
-       let* () =
-         Sql.bind
-           db
-           "bind_existing_turn_id"
-           stmt
-           [ Sqlite3.Data.TEXT (Turn_id.to_string turn_id) ]
-       in
-       let rc = Sqlite3.step stmt in
-       if rc = Sqlite3.Rc.ROW
-       then (
+    Sql.first
+      db
+      ~operation:"select_parent_turn_from_watermark"
+      "SELECT settled_turn_id FROM compaction_watermarks \
+       WHERE epoch_id > ?1 AND cutoff_seq > ?2 AND settled_turn_id <> ?3 \
+       ORDER BY epoch_id DESC LIMIT 1"
+      [ Sqlite3.Data.INT (Int64.of_int reset_after_anchor_epoch)
+      ; Sqlite3.Data.INT reset_after_seq
+      ; Sqlite3.Data.TEXT excluding_str
+      ]
+      (fun stmt ->
          match Sqlite3.column stmt 0 with
-         | Sqlite3.Data.NULL -> Ok (`Exists None)
          | Sqlite3.Data.TEXT s when not (String.equal (String.trim s) "") ->
-           Ok (`Exists (Some (Turn_id.of_string s)))
+           Ok (Turn_id.of_string s)
+         | Sqlite3.Data.NULL
          | Sqlite3.Data.NONE
          | Sqlite3.Data.INT _
          | Sqlite3.Data.FLOAT _
@@ -784,12 +604,33 @@ let existing_parent_in_tx db turn_id =
          | Sqlite3.Data.BLOB _ ->
            Error
              (Corrupt_record
-                { context = "existing_parent_turn_id"
-                ; detail = "expected NULL or non-blank TEXT for parent_turn_id"
+                { context = "compaction_watermarks.settled_turn_id"
+                ; detail = "expected non-blank TEXT for settled_turn_id"
                 }))
-       else if rc = Sqlite3.Rc.DONE
-       then Ok `Absent
-       else Error (Sql.failure db "select_existing_parent_turn" rc))
+;;
+
+(* [None] when the turn has no row, [Some None] when its row names no parent. *)
+let existing_parent_in_tx db turn_id =
+  Sql.first
+    db
+    ~operation:"select_existing_parent_turn"
+    "SELECT parent_turn_id FROM canonical_turns WHERE turn_id = ?1 LIMIT 1"
+    [ Sqlite3.Data.TEXT (Turn_id.to_string turn_id) ]
+    (fun stmt ->
+       match Sqlite3.column stmt 0 with
+       | Sqlite3.Data.NULL -> Ok None
+       | Sqlite3.Data.TEXT s when not (String.equal (String.trim s) "") ->
+         Ok (Some (Turn_id.of_string s))
+       | Sqlite3.Data.NONE
+       | Sqlite3.Data.INT _
+       | Sqlite3.Data.FLOAT _
+       | Sqlite3.Data.TEXT _
+       | Sqlite3.Data.BLOB _ ->
+         Error
+           (Corrupt_record
+              { context = "existing_parent_turn_id"
+              ; detail = "expected NULL or non-blank TEXT for parent_turn_id"
+              }))
 ;;
 
 let commit_turn
@@ -841,16 +682,16 @@ let commit_turn
     let* committed =
       with_db ~access:Write_or_create ~keepers_dir ~keeper_id (fun db ->
         let* turn, pruned =
-          with_transaction db ~begin_sql:"BEGIN IMMEDIATE;" (fun () ->
+          Sql.transaction db Write (fun () ->
             let* existing = existing_parent_in_tx db turn_id in
             let* resolved_parent =
               match parent_turn_id, existing with
-              | Some _ as explicit, (`Exists _ | `Absent) -> Ok explicit
-              | None, `Exists preserved_parent ->
+              | Some _ as explicit, (Some _ | None) -> Ok explicit
+              | None, Some preserved_parent ->
                 (* Preserve original parent_turn_id on idempotent re-commit so
                    re-writing an older turn never points forward in time. *)
                 Ok preserved_parent
-              | None, `Absent -> latest_turn_id_in_tx db ~excluding_turn_id:turn_id
+              | None, None -> latest_turn_id_in_tx db ~excluding_turn_id:turn_id
             in
             let turn =
               { turn_id
@@ -877,9 +718,9 @@ let commit_turn
               | Some ep -> Sqlite3.Data.INT (Int64.of_int ep)
             in
             let* () =
-              Sql.with_statement
+              Sql.run
                 db
-                "upsert_canonical_turn"
+                ~operation:"upsert_canonical_turn"
                 "INSERT INTO canonical_turns \
                  (turn_id, parent_turn_id, runtime_kind, runtime_id, user_input, \
                   tool_calls_json, assistant_output, usage_json, compaction_epoch_id, created_at, \
@@ -896,33 +737,22 @@ let commit_turn
                    compaction_epoch_id = excluded.compaction_epoch_id, \
                    created_at = excluded.created_at, \
                    input_speaker_json = excluded.input_speaker_json"
-                (fun stmt ->
-                   let* () =
-                     Sql.bind
-                       db
-                       "bind_canonical_turn"
-                       stmt
-                       [ Sqlite3.Data.TEXT turn_id_str
-                       ; parent_data
-                       ; Sqlite3.Data.TEXT (runtime_kind_to_string runtime_kind)
-                       ; Sqlite3.Data.TEXT runtime_id
-                       ; Sqlite3.Data.TEXT user_input
-                       ; Sqlite3.Data.TEXT (Yojson.Safe.to_string tool_calls_json)
-                       ; Sqlite3.Data.TEXT assistant_output
-                       ; Sqlite3.Data.TEXT (Yojson.Safe.to_string usage_json)
-                       ; epoch_data
-                       ; Sqlite3.Data.FLOAT created_at
-                       ; (match input_speaker with
-                          | None -> Sqlite3.Data.NULL
-                          | Some speaker ->
-                            Sqlite3.Data.TEXT
-                              (Yojson.Safe.to_string (Keeper_input_speaker.to_json speaker)))
-                       ]
-                   in
-                   let rc = Sqlite3.step stmt in
-                   if rc = Sqlite3.Rc.DONE
-                   then Ok ()
-                   else Error (Sql.failure db "upsert_canonical_turn" rc))
+                [ Sqlite3.Data.TEXT turn_id_str
+                ; parent_data
+                ; Sqlite3.Data.TEXT (runtime_kind_to_string runtime_kind)
+                ; Sqlite3.Data.TEXT runtime_id
+                ; Sqlite3.Data.TEXT user_input
+                ; Sqlite3.Data.TEXT (Yojson.Safe.to_string tool_calls_json)
+                ; Sqlite3.Data.TEXT assistant_output
+                ; Sqlite3.Data.TEXT (Yojson.Safe.to_string usage_json)
+                ; epoch_data
+                ; Sqlite3.Data.FLOAT created_at
+                ; (match input_speaker with
+                   | None -> Sqlite3.Data.NULL
+                   | Some speaker ->
+                     Sqlite3.Data.TEXT
+                       (Yojson.Safe.to_string (Keeper_input_speaker.to_json speaker)))
+                ]
             in
             let* pruned = prune_retention_cap_in_tx db ~retain:max_retained_turns in
             Ok (turn, pruned))
@@ -943,41 +773,32 @@ let commit_turn
 (* Both the public listing and handoff must read exactly the same rows
    and apply the same corruption policy. Only handoff needs their sequence. *)
 let read_turns_in_tx db ~keeper_id ~operation ~project =
-  let* ready = Sql.table_exists db "canonical_turns" in
-  if not ready
-  then Ok []
-  else
-    Sql.with_statement
+  let+ rows, warnings =
+    Sql.fold
       db
-      operation
+      ~operation
       ("SELECT " ^ select_columns ^ " FROM canonical_turns ORDER BY seq ASC")
-      (fun stmt ->
-         let rec loop acc warnings =
-           let rc = Sqlite3.step stmt in
-           if rc = Sqlite3.Rc.ROW
-           then (
-             let* seq, row, warnings = decode_row ~warnings stmt in
-             loop (project seq row :: acc) warnings)
-           else if rc = Sqlite3.Rc.DONE
-           then (
-             (match warnings with
-              | [] -> ()
-              | _ :: _ ->
-                Log.Keeper.warn
-                  ~keeper_name:keeper_id
-                  "%d canonical turns read without attribution (%s)"
-                  (List.length warnings)
-                  (String.concat ", " (List.sort_uniq String.compare warnings)));
-             Ok (List.rev acc))
-           else Error (Sql.failure db operation rc)
-         in
-         loop [] [])
+      []
+      ~init:([], [])
+      (fun (rows, warnings) stmt ->
+         let+ seq, row, warnings = decode_row ~warnings stmt in
+         project seq row :: rows, warnings)
+  in
+  (match warnings with
+   | [] -> ()
+   | _ :: _ ->
+     Log.Keeper.warn
+       ~keeper_name:keeper_id
+       "%d canonical turns read without attribution (%s)"
+       (List.length warnings)
+       (String.concat ", " (List.sort_uniq String.compare warnings)));
+  List.rev rows
 ;;
 
 let list_turns ~keepers_dir ~keeper_id =
   let* res =
     with_db ~access:Read_existing ~keepers_dir ~keeper_id (fun db ->
-      with_transaction db ~begin_sql:"BEGIN DEFERRED;" (fun () ->
+      Sql.transaction db Read (fun () ->
         let* rows = read_turns_in_tx db ~keeper_id ~operation:"list_turns" ~project:(fun _ row -> row) in
         Ok (Some rows)))
   in
@@ -1036,22 +857,12 @@ let messages_of_canonical_turn (turn : canonical_turn) =
 ;;
 
 let lookup_turn_seq_in_tx db turn_id =
-  Sql.with_statement
+  Sql.first
     db
-    "select_turn_seq"
+    ~operation:"select_turn_seq"
     "SELECT seq FROM canonical_turns WHERE turn_id = ?1 LIMIT 1"
-    (fun stmt ->
-       let* () =
-         Sql.bind db "bind_turn_seq" stmt [ Sqlite3.Data.TEXT (Turn_id.to_string turn_id) ]
-       in
-       let rc = Sqlite3.step stmt in
-       if rc = Sqlite3.Rc.ROW
-       then (
-         let* seq = decode_int64_column ~context:"canonical_turns.seq" stmt 0 in
-         Ok (Some seq))
-       else if rc = Sqlite3.Rc.DONE
-       then Ok None
-       else Error (Sql.failure db "select_turn_seq" rc))
+    [ Sqlite3.Data.TEXT (Turn_id.to_string turn_id) ]
+    (fun stmt -> decode_int64_column ~context:"canonical_turns.seq" stmt 0)
 ;;
 
 (* Rows through the anchor's settled turn are covered: every atom of that
@@ -1081,7 +892,7 @@ let record_compaction_watermark
             (fun () ->
                let* () = init_schema db ~path in
                let* cutoff_opt, pruned =
-                 with_transaction db ~begin_sql:"BEGIN IMMEDIATE;" (fun () ->
+                 Sql.transaction db Write (fun () ->
                    let* reset_after_seq, (_ : int) = lookup_history_reset_in_tx db in
                    let* prior_cutoff =
                      lookup_prior_watermark_cutoff_seq_in_tx
@@ -1097,9 +908,9 @@ let record_compaction_watermark
                    | Some seq when seq <= floor_seq -> Ok (None, false)
                    | Some cutoff_seq ->
                      let* () =
-                       Sql.with_statement
+                       Sql.run
                          db
-                         "upsert_compaction_watermark"
+                         ~operation:"upsert_compaction_watermark"
                          "INSERT INTO compaction_watermarks \
                           (epoch_id, settled_turn_id, cutoff_seq, recorded_at) \
                           VALUES (?1, ?2, ?3, ?4) \
@@ -1107,22 +918,11 @@ let record_compaction_watermark
                             settled_turn_id = excluded.settled_turn_id, \
                             cutoff_seq = MAX(compaction_watermarks.cutoff_seq, excluded.cutoff_seq), \
                             recorded_at = excluded.recorded_at"
-                         (fun stmt ->
-                            let* () =
-                              Sql.bind
-                                db
-                                "bind_compaction_watermark"
-                                stmt
-                                [ Sqlite3.Data.INT (Int64.of_int anchor.epoch_id)
-                                ; Sqlite3.Data.TEXT (Turn_id.to_string settled)
-                                ; Sqlite3.Data.INT cutoff_seq
-                                ; Sqlite3.Data.FLOAT (Time_compat.now ())
-                                ]
-                            in
-                            let rc = Sqlite3.step stmt in
-                            if rc = Sqlite3.Rc.DONE
-                            then Ok ()
-                            else Error (Sql.failure db "upsert_compaction_watermark" rc))
+                         [ Sqlite3.Data.INT (Int64.of_int anchor.epoch_id)
+                         ; Sqlite3.Data.TEXT (Turn_id.to_string settled)
+                         ; Sqlite3.Data.INT cutoff_seq
+                         ; Sqlite3.Data.FLOAT (Time_compat.now ())
+                         ]
                      in
                      let* pruned = prune_turns_through_seq_in_tx db ~max_seq:cutoff_seq in
                      Ok (Some cutoff_seq, pruned))
@@ -1143,24 +943,17 @@ let record_history_reset ~keepers_dir ~keeper_id =
     let* _ =
       with_db ~access:Write_or_create ~keepers_dir ~keeper_id (fun db ->
         let* pruned =
-          with_transaction db ~begin_sql:"BEGIN IMMEDIATE;" (fun () ->
+          Sql.transaction db Write (fun () ->
             let* max_seq =
-              Sql.with_statement
+              Sql.int64
                 db
-                "select_max_seq_for_reset"
+                ~operation:"select_max_seq_for_reset"
                 "SELECT COALESCE(MAX(seq), 0) FROM canonical_turns"
-                (fun stmt ->
-                   let rc = Sqlite3.step stmt in
-                   if rc = Sqlite3.Rc.ROW
-                   then decode_int64_column ~context:"canonical_turns.max_seq" stmt 0
-                   else if rc = Sqlite3.Rc.DONE
-                   then Ok 0L
-                   else Error (Sql.failure db "select_max_seq_for_reset" rc))
             in
             let* () =
-              Sql.with_statement
+              Sql.run
                 db
-                "upsert_history_reset"
+                ~operation:"upsert_history_reset"
                 "INSERT INTO history_resets \
                  (id, reset_after_seq, reset_after_anchor_epoch, recorded_at) \
                  VALUES (1, ?1, ?2, ?3) \
@@ -1168,21 +961,10 @@ let record_history_reset ~keepers_dir ~keeper_id =
                    reset_after_seq = MAX(history_resets.reset_after_seq, excluded.reset_after_seq), \
                    reset_after_anchor_epoch = MAX(history_resets.reset_after_anchor_epoch, excluded.reset_after_anchor_epoch), \
                    recorded_at = excluded.recorded_at"
-                (fun stmt ->
-                   let* () =
-                     Sql.bind
-                       db
-                       "bind_history_reset"
-                       stmt
-                       [ Sqlite3.Data.INT max_seq
-                       ; Sqlite3.Data.INT (Int64.of_int latest_epoch)
-                       ; Sqlite3.Data.FLOAT (Time_compat.now ())
-                       ]
-                   in
-                   let rc = Sqlite3.step stmt in
-                   if rc = Sqlite3.Rc.DONE
-                   then Ok ()
-                   else Error (Sql.failure db "upsert_history_reset" rc))
+                [ Sqlite3.Data.INT max_seq
+                ; Sqlite3.Data.INT (Int64.of_int latest_epoch)
+                ; Sqlite3.Data.FLOAT (Time_compat.now ())
+                ]
             in
             prune_turns_through_seq_in_tx db ~max_seq)
         in
@@ -1195,19 +977,12 @@ let record_history_reset ~keepers_dir ~keeper_id =
 let suppress_assistant_output ~keepers_dir ~keeper_id ~turn_id =
   let* _ =
     with_db ~access:Write_existing ~keepers_dir ~keeper_id (fun db ->
-      Sql.with_statement
+      Sql.run
         db
-        "suppress_assistant_output"
+        ~operation:"suppress_assistant_output"
         "UPDATE canonical_turns SET assistant_output = '' WHERE turn_id = ?1"
-        (fun stmt ->
-           let* () =
-             Sql.bind db "bind_suppress_assistant_output" stmt
-               [ Sqlite3.Data.TEXT (Turn_id.to_string turn_id) ]
-           in
-           let rc = Sqlite3.step stmt in
-           if rc = Sqlite3.Rc.DONE
-           then Ok (Some ())
-           else Error (Sql.failure db "suppress_assistant_output" rc)))
+        [ Sqlite3.Data.TEXT (Turn_id.to_string turn_id) ]
+      |> Result.map Option.some)
   in
   Ok ()
 ;;
@@ -1235,7 +1010,7 @@ let load_handoff_context ~keepers_dir ~keeper_id =
   in
   let* db_snapshot =
     with_db ~access:Read_existing ~keepers_dir ~keeper_id (fun db ->
-      with_transaction db ~begin_sql:"BEGIN DEFERRED;" (fun () ->
+      Sql.transaction db Read (fun () ->
         let* reset_after_seq, reset_after_anchor_epoch = lookup_history_reset_in_tx db in
         let effective_anchor =
           match raw_anchor with
@@ -1311,36 +1086,32 @@ let decode_live_blob_references_json path =
              | Sqlite3.Error _ | Sqlite3.SqliteError _ -> ())
            (fun () ->
               let res =
-                with_transaction db ~begin_sql:"BEGIN DEFERRED;" (fun () ->
+                Sql.transaction db Read (fun () ->
                   let* present = Sql.table_exists db "canonical_turns" in
                   if not present
                   then Ok None
                   else
-                    Sql.with_statement
-                      db
-                      "scan_canonical_turns_blobs"
-                      "SELECT tool_calls_json, usage_json FROM canonical_turns ORDER BY seq ASC"
-                      (fun stmt ->
-                         let rec loop acc =
-                           let rc = Sqlite3.step stmt in
-                           if rc = Sqlite3.Rc.ROW
-                           then (
-                             let* tc =
-                               decode_json_column
-                                 ~context:"scan.tool_calls_json"
-                                 (Sqlite3.column_text stmt 0)
-                             in
-                             let* usage =
-                               decode_json_column
-                                 ~context:"scan.usage_json"
-                                 (Sqlite3.column_text stmt 1)
-                             in
-                             loop (usage :: tc :: acc))
-                           else if rc = Sqlite3.Rc.DONE
-                           then Ok (Some (`List (List.rev acc)))
-                           else Error (Sql.failure db "scan_canonical_turns_blobs" rc)
-                         in
-                         loop []))
+                    let+ found =
+                      Sql.fold
+                        db
+                        ~operation:"scan_canonical_turns_blobs"
+                        "SELECT tool_calls_json, usage_json FROM canonical_turns ORDER BY seq ASC"
+                        []
+                        ~init:[]
+                        (fun found stmt ->
+                           let* tool_calls =
+                             decode_json_column
+                               ~context:"scan.tool_calls_json"
+                               (Sqlite3.column_text stmt 0)
+                           in
+                           let+ usage =
+                             decode_json_column
+                               ~context:"scan.usage_json"
+                               (Sqlite3.column_text stmt 1)
+                           in
+                           usage :: tool_calls :: found)
+                    in
+                    Some (`List (List.rev found)))
               in
               Result.map_error store_error_to_string res)))
 ;;

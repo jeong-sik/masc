@@ -778,13 +778,6 @@ let inline_modal_for kind =
             secret = false;
           };
           {
-            Model.key = "kind";
-            label = Say.make ~ko:"종류 (instruction)" ~en:"Kind (instruction)";
-            value = "instruction";
-            required = true;
-            secret = false;
-          };
-          {
             Model.key = "source_text";
             label = Say.make ~ko:"SKILL.md 본문" ~en:"SKILL.md source";
             value = "---\nname: new-skill\ndescription: Skill summary\n---\n# Instructions\n";

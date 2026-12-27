@@ -13,17 +13,9 @@ import {
   type MixTokenOrigin,
 } from './design-answers'
 import type { Board } from './design-board'
+import { FACET_NAMES } from './design-hand'
 import type { MixAmendEntry, MixFields } from './design-line'
 import type { Design } from './design-store'
-
-export const MIX_FACET_LABELS: Readonly<Record<Facet, string>> = {
-  colour: '색',
-  type: '글자',
-  scale: '크기',
-  space: '여백',
-  shape: '모양',
-  motion: '움직임',
-}
 
 export const MIX_ORIGIN_LABELS: Readonly<Record<MixTokenOrigin, string>> = {
   base: '원본',
@@ -157,7 +149,7 @@ export function groupTokensByFacet(lines: readonly MixTokenLine[]): readonly Tok
   if (topLines.length > 0) groups.push({ id: 'top', label: '기본', lines: topLines })
   for (const facet of FACETS) {
     const under = lines.filter(line => line.facet === facet)
-    if (under.length > 0) groups.push({ id: facet, label: MIX_FACET_LABELS[facet], lines: under })
+    if (under.length > 0) groups.push({ id: facet, label: FACET_NAMES[facet], lines: under })
   }
   return groups
 }
@@ -430,7 +422,7 @@ export function DesignMix({ board, design, draft, initialDonor, onCreated }: Des
     view.kind === 'ready'
       ? FACETS.flatMap(facet => {
           const address = view.took[facet]
-          return address === undefined ? [] : [`${MIX_FACET_LABELS[facet]}(${address})`]
+          return address === undefined ? [] : [`${FACET_NAMES[facet]}(${address})`]
         })
       : []
   const canApply =
@@ -459,9 +451,9 @@ export function DesignMix({ board, design, draft, initialDonor, onCreated }: Des
               className="db-mix-pill"
               aria-pressed=${pressed}
               disabled=${donorNumber === null || donorRender === null || applying}
-              title=${donorNumber === null ? '가져올 시안을 먼저 고르세요' : `${MIX_FACET_LABELS[facet]} 가져오기`}
+              title=${donorNumber === null ? '가져올 시안을 먼저 고르세요' : `${FACET_NAMES[facet]} 가져오기`}
               onClick=${() => handleToggleFacet(facet)}
-            >${MIX_FACET_LABELS[facet]}</button>`
+            >${FACET_NAMES[facet]}</button>`
         })}
       </div>
 

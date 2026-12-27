@@ -7,7 +7,7 @@ import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { bodyOf } from './compose.ts'
 import { MARK, MEANT } from './expand.ts'
 import { meantIn } from './eyes/meant.ts'
-import { attributeOf, isElement, isText, pageOf } from './tree.ts'
+import { attributeOf, isElement, isText, nodesOf, pageOf } from './tree.ts'
 
 export type BriefTokenKind = 'url' | 'email' | 'phone' | 'price'
 
@@ -145,12 +145,16 @@ function isBriefExempt(node: Tree.Element): boolean {
   return false
 }
 
+const ENDS_IN_WORD = /[\p{L}\p{N}]$/u, BEGINS_WITH_WORD = /^[\p{L}\p{N}]/u
+/** A raised number points to a note, and a lowered one counts something. The words around it go on without it. */
+const isNote = (node: Tree.Element): boolean => /^su[bp]$/.test(node.tagName) && /^\s*\d+\s*$/.test([...nodesOf(node)].map(n => (isText(n) ? n.value : '')).join(''))
+
 interface TextSegment { readonly text: string; readonly at: string | undefined }
 
 function renderedSegments(html: string): readonly TextSegment[] {
   const root = bodyOf(pageOf(html))
   const segments: TextSegment[] = []
-  let currentText = '', currentMark: string | undefined
+  let currentText = '', currentMark: string | undefined, holder: Tree.ParentNode | null = null
 
   const flush = () => {
     const cleaned = currentText.replace(/\s+/g, ' ').trim()
@@ -162,6 +166,9 @@ function renderedSegments(html: string): readonly TextSegment[] {
   const walk = (node: Tree.Node, nearestMark: string | undefined): void => {
     if (isText(node)) {
       if (currentMark === undefined && nearestMark !== undefined) currentMark = nearestMark
+      // Two elements beside each other hold a word each, however they are laid out. What is one goes on at a sign, as in $, 49 and .99.
+      if (node.parentNode !== holder && ENDS_IN_WORD.test(currentText) && BEGINS_WITH_WORD.test(node.value)) currentText += ' '
+      holder = node.parentNode
       currentText += node.value
       return
     }
@@ -175,6 +182,7 @@ function renderedSegments(html: string): readonly TextSegment[] {
       flush()
       return
     }
+    if (isNote(node)) return
     if (tag === 'br') {
       currentText += '\n'
       return

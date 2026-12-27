@@ -1,14 +1,16 @@
 // What this program answers, a function for each question.
-import { fold, side } from '../board.ts'
+import { afar, fold, side } from '../board.ts'
 import { carry } from '../carry/carry.ts'
 import { tar } from '../carry/tar.ts'
 import { differ } from '../difference/differ.ts'
 import { MARK, TooMuch } from '../expand.ts'
 import type { Eyes } from './browser.ts'
 import type { Bytes } from './bytes.ts'
+import { Refusal } from '../expression.ts'
 import type { Fetcher } from '../fetch.ts'
 import { type FontFolder, withCustomWhole } from '../fonts.ts'
 import { nameOf } from '../frames.ts'
+import { lift } from '../lift/lift.ts'
 import { outline } from '../outline.ts'
 import type { Answers, Ask, Piece, Question, Shown } from '../protocol.ts'
 import { remember, type Remembered } from '../remember.ts'
@@ -18,6 +20,7 @@ import { tellCases } from '../tell-cases.ts'
 import { tellMoments, tellStill } from '../tell-moments.ts'
 import { tellNothing, tellStates } from '../tell-states.ts'
 import { tellStress, tellUnchanged } from '../tell-stress.ts'
+import { sayUsual } from '../usual.ts'
 import { wantedBy } from '../wanted.ts'
 import { frameOf, jobOf } from './draft.ts'
 import { edited } from './edits.ts'
@@ -34,6 +37,7 @@ export type Answerer = { readonly [A in Asked]: (question: Extract<Question, { r
 
 const MARKED = /^e\d+(\/e\d+)*$/
 const heavy = (problem: unknown): never => { throw problem instanceof TooMuch ? new Refused('too_heavy', [problem.message]) : problem }
+const unread = (problem: unknown): never => { throw problem instanceof Refusal ? new Refused('unreadable', [problem.message]) : problem }
 
 export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answerer {
   const facts = async (name: string): Promise<Remembered> => JSON.parse((await bytes.find(name, 'the facts of a drawing')).toString('utf8')) as Remembered
@@ -81,7 +85,7 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
         const [a, b, c, d] = await Promise.all([picture, glance, outline({ ...seen, carried: made.carried }, values), JSON.stringify(remember(shown, values, made.parts.built, made.specimen))].map(bytes.put))
         return { frame: nameOf(seen.frame), width: seen.whole.width, height: seen.whole.height, picture: a!, glance: b!, outline: c!, facts: d! }
       }
-      return { page: await bytes.put(made.page), frames: await Promise.all(made.shown.map(keep)), bounds: made.bounds, lacking: lackingIn(made), notes: [...pageless(made), ...notesOn(made)], whole: !made.unfetched.length }
+      return { page: await bytes.put(made.page), frames: await Promise.all(made.shown.map(keep)), bounds: made.bounds, lacking: lackingIn(made), notes: [...pageless(made), ...notesOn(made)], habits: made.look.map(({ key, what }) => ({ key, say: what })), usual: made.usual ? sayUsual(made.usual, new Date()) : null, whole: !made.unfetched.length }
     }),
     differ: async ({ before, after, marks }) => differ(await Promise.all(before.map(facts)), await Promise.all(after.map(facts)), marks),
     place: async question => placeAt(await facts(question.facts), question.x, question.y),
@@ -123,9 +127,9 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
       const size = `${Math.round(seen.region.width)}x${Math.round(seen.region.height)}px`, cut = columns > 1 ? `, cut into ${columns} columns` : ''
       return { picture: await bytes.put(picture), width, height, say: [`${at ?? 'the whole page'} at ${frame}, ${size}${cut}, shown at ${Math.round(shrunk * seen.scale * 100)}% of its size`] }
     }),
-    beside: ({ cells }) => inTurn(async () => {
+    beside: ({ cells, far }) => inTurn(async () => {
       const pictures = await Promise.all(cells.map(async c => ({ ...c, picture: await bytes.find(c.picture, `the picture "${c.label}"`) })))
-      const { picture, width, height } = await side(eyes, pictures)
+      const { picture, width, height } = await (far ? afar(eyes, pictures.map(c => ({ ...c, screen: frameOf(c.frame ?? refuse('bad_question', `"${c.label}" has no "frame", and far needs one`)).height }))) : side(eyes, pictures))
       return { picture: await bytes.put(picture), width, height }
     }),
     async carry({ draft, page, pictures, name, version, story }) {
@@ -134,6 +138,6 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
       const { files, lost } = await carry({ name, version, story, lang, foundation, sheet: specimen ? undefined : html, parts, assets, page: drawn, drawings }, withCustomWhole(fonts, customFonts)).catch(heavy), packed = tar(files)
       return { tar: await bytes.put(packed), bytes: packed.length, files: files.map(f => ({ name: f.name, bytes: f.data.length })), lost }
     },
-    lift: async () => refuse('bad_question', 'this program does not read other formats yet'),
+    lift: ({ from, bytes: name, name: called, lang }) => inTurn(async () => lift(from, await bytes.find(name, 'what is to be read'), called, lang, eyes).catch(unread)),
   }
 }

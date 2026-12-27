@@ -105,7 +105,6 @@ val measure_request
   -> ?timeout_s:float
   -> next_stage:'clock Eio.Time.clock measurement_next_stage
   -> ?permit_wait:Provider_admission.permit_wait Atomic.t
-  -> sw:Eio.Switch.t
   -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> serialized_request
   -> (measured_request, Count_tokens_sync.completion_request_error) result
@@ -175,7 +174,6 @@ val make_http_transport
   -> ?body_timeout_s:float
   -> ?connection_cache:Http_connection.cache
   -> ?latency_counter:latency_counter
-  -> sw:Eio.Switch.t
   -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> unit
   -> Llm_transport.t
@@ -202,8 +200,7 @@ val make_http_transport
     fails closed as [ProviderFailure { kind = Empty_completion { stop_reason } }]
     for built-in HTTP and injected transports alike. *)
 val complete
-  :  sw:Eio.Switch.t
-  -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
+  :  net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> ?clock:_ Eio.Time.clock
   -> ?transport:Llm_transport.t
   -> config:Provider_config.t
@@ -231,8 +228,7 @@ val complete
     ends as [Queue] with nothing sent, a round trip as [Non_streaming_body],
     and the messages name [call_timeout_s] with the budget as declared. *)
 val complete_admitted
-  :  sw:Eio.Switch.t
-  -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
+  :  net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> ?clock:'a Eio.Time.clock
   -> ?transport:Llm_transport.t
   -> admitted_request
@@ -249,8 +245,7 @@ val complete_admitted
     without attaching token-fit evidence. This is the typed body-only path;
     callers that require token fit must use {!complete_admitted}. *)
 val complete_serialized
-  :  sw:Eio.Switch.t
-  -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
+  :  net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> ?clock:_ Eio.Time.clock
   -> ?transport:Llm_transport.t
   -> serialized_request
@@ -413,8 +408,7 @@ val complete_serialized
     parameter is on {!complete_stream_serialized}; {!complete_stream_admitted}
     takes the window the caller opened before measuring instead. *)
 val complete_stream
-  :  sw:Eio.Switch.t
-  -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
+  :  net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> ?clock:_ Eio.Time.clock
   -> ?admission_timeout_s:float
   -> ?stream_idle_timeout_s:float
@@ -446,8 +440,7 @@ val complete_stream
     [deadline_at] as [TimeoutError { phase = Queue }] with nothing sent, and
     the message names [admission_timeout_s] with the budget as declared. *)
 val complete_stream_admitted
-  :  sw:Eio.Switch.t
-  -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
+  :  net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> ?clock:'a Eio.Time.clock
   -> admission_window:'a Eio.Time.clock Deadline_window.t
   -> ?permit_wait:Provider_admission.permit_wait Atomic.t
@@ -464,8 +457,7 @@ val complete_stream_admitted
 
 (** Streaming counterpart of {!complete_serialized}. *)
 val complete_stream_serialized
-  :  sw:Eio.Switch.t
-  -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
+  :  net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> ?clock:_ Eio.Time.clock
   -> ?admission_timeout_s:float
   -> ?permit_wait:Provider_admission.permit_wait Atomic.t

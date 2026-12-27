@@ -756,8 +756,6 @@ let tool_use_message id name : message =
 let check_ollama_correlation_rejected ~expected messages =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let net = Eio.Stdenv.net env in
   let config = ollama_tool_correlation_config () in
   let check_result label = function
@@ -768,11 +766,10 @@ let check_ollama_correlation_rejected ~expected messages =
   in
   check_result
     "sync correlation rejection"
-    ((Llm_provider.Complete.complete ~sw ~net ~config ~messages ())).Llm_provider.Completion_outcome.result;
+    ((Llm_provider.Complete.complete ~net ~config ~messages ())).Llm_provider.Completion_outcome.result;
   check_result
     "stream correlation rejection"
     ((Llm_provider.Complete.complete_stream
-       ~sw
        ~net
        ~config
        ~messages
@@ -1175,16 +1172,13 @@ let test_complete_rejects_glm_named_forced_tool_choice_before_request () =
   in
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let net = Eio.Stdenv.net env in
   assert_rejected
     "sync completion rejects before request"
-    ((Llm_provider.Complete.complete ~sw ~net ~config ~messages:[] ())).Llm_provider.Completion_outcome.result;
+    ((Llm_provider.Complete.complete ~net ~config ~messages:[] ())).Llm_provider.Completion_outcome.result;
   assert_rejected
     "stream completion rejects before request"
     ((Llm_provider.Complete.complete_stream
-       ~sw
        ~net
        ~config
        ~messages:[]
@@ -1248,12 +1242,9 @@ let rejected_before_transport : Llm_provider.Llm_transport.t =
 let complete_sync_and_stream ~config ~transport =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let net = Eio.Stdenv.net env in
   let sync =
     (Llm_provider.Complete.complete
-      ~sw
       ~net
       ~config
       ~messages:[ user_msg "hi" ]
@@ -1262,7 +1253,6 @@ let complete_sync_and_stream ~config ~transport =
   in
   let stream =
     (Llm_provider.Complete.complete_stream
-      ~sw
       ~net
       ~config
       ~messages:[ user_msg "hi" ]
@@ -1561,13 +1551,10 @@ let complete_with_captured_diag ~config ~response =
   let run () =
     Eio_main.run
     @@ fun env ->
-    Eio.Switch.run
-    @@ fun sw ->
     let net = Eio.Stdenv.net env in
     let transport = fake_transport response in
     match
       (Llm_provider.Complete.complete
-        ~sw
         ~net
         ~config
         ~messages:[ user_msg "hi" ]
@@ -1663,8 +1650,6 @@ let test_declared_glm_model_thinking_uses_model_capability () =
 let test_complete_rejects_output_schema_for_glm () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let net = Eio.Stdenv.net env in
   let config =
     PC.make
@@ -1675,7 +1660,7 @@ let test_complete_rejects_output_schema_for_glm () =
       ()
   in
   match
-    (Llm_provider.Complete.complete ~sw ~net ~config ~messages:[ user_msg "hi" ] ()).Llm_provider.Completion_outcome.result
+    (Llm_provider.Complete.complete ~net ~config ~messages:[ user_msg "hi" ] ()).Llm_provider.Completion_outcome.result
   with
   | Error (Llm_provider.Http_error.AcceptRejected { reason }) ->
     Alcotest.(check bool)
@@ -1692,8 +1677,6 @@ let test_complete_stream_rejects_output_schema_for_glm () =
      red before any transport I/O happens. *)
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let net = Eio.Stdenv.net env in
   let config =
     PC.make
@@ -1705,7 +1688,6 @@ let test_complete_stream_rejects_output_schema_for_glm () =
   in
   match
     (Llm_provider.Complete.complete_stream
-      ~sw
       ~net
       ~config
       ~messages:[ user_msg "hi" ]
@@ -1829,14 +1811,11 @@ cache_read_multiplier = 1.0
   with_model_catalog_toml catalog (fun () ->
     Eio_main.run
     @@ fun env ->
-    Eio.Switch.run
-    @@ fun sw ->
     let net = Eio.Stdenv.net env in
     let transport = fake_transport response in
     check_cost
       "sync exact provider price"
       ((Llm_provider.Complete.complete
-         ~sw
          ~net
          ~transport
          ~config
@@ -1845,7 +1824,6 @@ cache_read_multiplier = 1.0
     check_cost
       "stream exact provider price"
       ((Llm_provider.Complete.complete_stream
-         ~sw
          ~net
          ~transport
          ~config

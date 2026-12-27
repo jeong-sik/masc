@@ -106,7 +106,7 @@ let state (kit : Kit.t) (design : Designs.t) draft =
   | Never_drawn -> "not drawn yet"
   | Not_drawn trouble -> "not drawn: " ^ fst (not_drawn (Kit.address draft) trouble)
   | Drawn drawn ->
-    let own = List.filter (fun (judged : Judge.judged) -> not judged.bound.house) (Judge.promises drawn) in
+    let own = List.filter (fun (judged : Judge.judged) -> Option.is_none judged.bound.house) (Judge.promises drawn) in
     let count verdict = List.length (List.filter (fun (judged : Judge.judged) -> judged.verdict = verdict) own) in
     let unmeasured = match count Judge.Not_measured with
       | 0 -> ""
@@ -142,7 +142,11 @@ let compared (kit : Kit.t) ({ design; draft; address } : Kit.seen) n made =
     let has_no_drawing ((asked : Drawings.asked), trouble) =
       let address = Kit.address asked.draft in
       let because, (_ : string list) = not_drawn address trouble in
-      let why = Printf.sprintf "%s has no drawing by the present engine: %s" address because in
+      (* One of an engine or of a browser that is no longer here can be there all the same. *)
+      let drawn = match Drawings.latest kit.drawings asked with
+        | Some (_ : Drawings.made) -> "has no drawing by the present engine"
+        | None -> "is not drawn" in
+      let why = Printf.sprintf "%s %s: %s" address drawn because in
       match trouble with
       | Drawings.Goes_on -> later why
       | Records _ | Flawed _ -> why

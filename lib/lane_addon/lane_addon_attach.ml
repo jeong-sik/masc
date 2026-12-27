@@ -90,10 +90,9 @@ let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_ac
     restart_request = None;
     input_installations; webhook_outputs } in
   let* () = validate_live_connections m e in
-  (* Construction only validates the registered host boundary. Discard this
-     root-switch closure: backend.start constructs the actual callback with
-     the worker switch, so provider work cannot outlive its worker. *)
-  let* _prepared = Lane_addon_worker_backend.prepare_sampling_handler ~sw ~store:m.Lane_addon_instance.store
+  (* Construction only validates the registered host boundary. backend.start
+     constructs the callback that the worker's own fiber runs. *)
+  let* _prepared = Lane_addon_worker_backend.prepare_sampling_handler ~store:m.Lane_addon_instance.store
     ~instance_id:e.Lane_addon_instance.instance_id ~package ~binding in
   let* () = Lane_addon_instance_record.persist ~attaching:true m e in
   Hashtbl.add m.Lane_addon_instance.entries e.Lane_addon_instance.instance_id e;

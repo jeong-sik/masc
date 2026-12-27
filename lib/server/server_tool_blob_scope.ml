@@ -257,6 +257,8 @@ let workspace =
     ; no_reference "decision_audit"
       (* Nor this log of what came due in the schedules. *)
     ; no_reference "schedules"
+      (* Nor these copies of the queue rows that a removed route cancelled. *)
+    ; no_reference "event-queue-bulk-backups"
     ; no_reference Server_mcp_transport_http_session.sessions_filename
     ; no_reference Host_fd_pressure_poller.state_filename
     ; no_reference Builtin_skill_package.skills_dirname

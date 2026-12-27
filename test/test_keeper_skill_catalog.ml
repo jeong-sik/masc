@@ -101,88 +101,14 @@ description: Walk the release checklist before shipping.
 |}
 ;;
 
-let composition_document =
+let lane_document =
   {|---
-name: status-memory-query
-description: Feed the lane profile into memory search.
+name: lane-status
+description: Read the lane status before a report.
 ---
 
-Use when durable memory should be searched for the current lane.
-
-```toml composition
-[[compositions]]
-name = "status-memory-query"
-description = "Feed the lane profile into memory search."
-execution = "inline"
-
-[[compositions.nodes]]
-id = "lane"
-tool = "keeper_lane_status"
-[compositions.nodes.input]
-kind = "literal"
-value = {}
-
-[[compositions.nodes]]
-id = "search"
-tool = "keeper_memory_search"
-after = ["lane"]
-[compositions.nodes.input]
-kind = "object"
-[[compositions.nodes.input.fields]]
-name = "query"
-[compositions.nodes.input.fields.value]
-kind = "output"
-node = "lane"
-pointer = "/profile"
-```
+Read keeper_lane_status before reporting.
 |}
-;;
-
-let _async_composition_document =
-  {|---
-name: quiet-lane
-description: Read the lane status through the durable async broker.
----
-
-```toml composition
-[[compositions]]
-name = "quiet-lane"
-description = "Read the lane status through the durable async broker."
-execution = "async"
-
-[[compositions.nodes]]
-id = "lane"
-tool = "keeper_lane_status"
-[compositions.nodes.input]
-kind = "literal"
-value = {}
-```
-|}
-;;
-
-let composition_document_with_invocation_policy ~key value =
-  Printf.sprintf
-    {|---
-name: manual-lane
-description: Read the lane status only when a task explicitly names this skill.
-%s: %s
----
-
-```toml composition
-[[compositions]]
-name = "manual-lane"
-description = "Read the lane status only when a task explicitly names this skill."
-execution = "inline"
-
-[[compositions.nodes]]
-id = "lane"
-tool = "keeper_lane_status"
-[compositions.nodes.input]
-kind = "literal"
-value = {}
-```
-|}
-    key value
 ;;
 
 let parsed ~directory document =
@@ -211,83 +137,6 @@ let contains ~needle haystack =
   probe 0
 ;;
 
-let documented_composition_document =
-  {|---
-name: how-to-write-a-skill
-description: Show how a composition skill declares its plan.
----
-
-# Writing a composition skill
-
-A composition skill carries exactly one fence. The example below is escaped the
-CommonMark way, with a longer outer fence, so it is documentation and not a
-declaration:
-
-````markdown
-```toml composition
-[[compositions]]
-name = "example-plan"
-description = "An example, not a declaration."
-execution = "inline"
-
-[[compositions.nodes]]
-id = "lane"
-tool = "keeper_lane_status"
-[compositions.nodes.input]
-kind = "literal"
-value = {}
-```
-````
-
-Nothing above is declared by this file.
-|}
-;;
-
-let tilde_documented_composition_document =
-  {|---
-name: how-to-write-a-skill
-description: Show how a composition skill declares its plan.
----
-
-~~~markdown
-```toml composition
-[[compositions]]
-name = "example-plan"
-description = "An example, not a declaration."
-execution = "inline"
-```
-~~~
-|}
-;;
-
-let _fenced_prose_then_composition_document =
-  {|---
-name: status-memory-query
-description: Feed the lane profile into memory search.
----
-
-Check the runtime first:
-
-```sh
-masc keeper status
-```
-
-```toml composition
-[[compositions]]
-name = "status-memory-query"
-description = "Feed the lane profile into memory search."
-execution = "inline"
-
-[[compositions.nodes]]
-id = "lane"
-tool = "keeper_lane_status"
-[compositions.nodes.input]
-kind = "literal"
-value = {}
-```
-|}
-;;
-
 let test_instruction_skill_parses () =
   let skill = parsed ~directory:"release-checklist" instruction_document in
   check string "name" "release-checklist" skill.Skill_catalog.name;
@@ -296,11 +145,6 @@ let test_instruction_skill_parses () =
     "description"
     "Walk the release checklist before shipping."
     skill.Skill_catalog.description;
-  check
-    string
-    "surface"
-    "instruction"
-    (Skill_catalog.surface_to_string skill.Skill_catalog.surface);
   check
     bool
     "body keeps the markdown"
@@ -343,38 +187,6 @@ let test_missing_required_frontmatter_rejected () =
   | error -> fail ("unexpected error: " ^ Skill_catalog.error_to_string error)
 ;;
 
-(* A skill that documents the composition grammar must stay a document. Before
-   this was enforced, the inner fence of an escaped example was read as a
-   declaration and the skill was rejected or promoted by accident. *)
-let test_escaped_example_stays_an_instruction () =
-  let skill = parsed ~directory:"how-to-write-a-skill" documented_composition_document in
-  check
-    string
-    "surface"
-    "instruction"
-    (Skill_catalog.surface_to_string skill.Skill_catalog.surface);
-  check
-    bool
-    "body keeps the example verbatim"
-    true
-    (contains ~needle:"name = \"example-plan\"" skill.Skill_catalog.body)
-;;
-
-let test_tilde_fence_also_escapes_an_example () =
-  let skill =
-    parsed ~directory:"how-to-write-a-skill" tilde_documented_composition_document
-  in
-  check
-    string
-    "surface"
-    "instruction"
-    (Skill_catalog.surface_to_string skill.Skill_catalog.surface)
-;;
-
-(* The other direction: an ordinary fence before the declaration must not
-   swallow it. Skipping enclosed fences is only correct if it ends at the
-   closing run. *)
-
 let test_operator_projection_keeps_shadowed_exact_entries () =
   let snapshot = shadowed_snapshot () in
   let effective, effective_diagnostics = Skill_catalog.of_snapshot snapshot in
@@ -398,23 +210,20 @@ let test_operator_projection_keeps_shadowed_exact_entries () =
 let test_partition_documents_sorts_and_reports_duplicates () =
   let catalog, rejected =
     Skill_catalog.partition_documents
-      [ "status-memory-query", composition_document
+      [ "lane-status", lane_document
       ; "release-checklist", instruction_document
       ]
   in
   check int "valid catalog has no rejections" 0 (List.length rejected);
   (match Skill_catalog.skills catalog with
    | [ first; second ] ->
-     check string "sorted first" "release-checklist" first.Skill_catalog.name;
-     check string "sorted second" "status-memory-query" second.Skill_catalog.name
+     check string "sorted first" "lane-status" first.Skill_catalog.name;
+     check string "sorted second" "release-checklist" second.Skill_catalog.name
    | skills -> fail (Printf.sprintf "expected 2 skills, got %d" (List.length skills)));
-  (match Skill_catalog.find catalog "status-memory-query" with
+  (match Skill_catalog.find catalog "lane-status" with
    | Some skill ->
-     check
-       string
-       "find returns the skill"
-       "instruction"
-       (Skill_catalog.surface_to_string skill.Skill_catalog.surface)
+     check string "find returns the skill" "Read the lane status before a report."
+       skill.Skill_catalog.description
    | None -> fail "find missed an existing skill");
   let _catalog, rejected =
     Skill_catalog.partition_documents
@@ -545,25 +354,6 @@ let test_blank_body_is_rejected_not_offered () =
     cases
 ;;
 
-(* Long instruction bodies with embedded fenced blocks remain offered cleanly
-   instead of failing a 16 KiB size gate. *)
-let test_oversized_frozen_fallback_is_unavailable () =
-  let max_bytes = Common.max_tool_result_wire_bytes in
-  let document =
-    "---\nname: broken-long\ndescription: Long body with fenced block.\n---\n\n```toml composition\n[[compositions]]\n"
-    ^ String.make max_bytes 'x'
-  in
-  let catalog, diagnostics =
-    Skill_catalog.of_snapshot (snapshot_of_document ~directory:"broken-long" document)
-  in
-  check
-    int
-    "long skill body is offered"
-    1
-    (List.length (Skill_catalog.skills catalog));
-  check int "no projection diagnostics" 0 (List.length diagnostics)
-;;
-
 let skill_catalog_of documents =
   match Skill_catalog.partition_documents documents with
   | catalog, [] -> catalog
@@ -577,7 +367,9 @@ let test_unknown_policy_fields_are_document_rejections () =
        match
          Skill_catalog.parse_skill
            ~directory:"manual-lane"
-           (composition_document_with_invocation_policy ~key value)
+           (Printf.sprintf
+              "---\nname: manual-lane\ndescription: Read the lane status when a task names this skill.\n%s: %s\n---\nRead keeper_lane_status.\n"
+              key value)
        with
        | Error (Skill_catalog.Definition_rejected { diagnostics; _ }) ->
          check
@@ -594,10 +386,7 @@ let test_unknown_policy_fields_are_document_rejections () =
               key
               (Skill_catalog.error_to_string error))
        | Ok _ -> fail (key ^ " was silently assigned invocation semantics"))
-    [ "masc-composition-tool", "false"
-    ; "masc-composition-tool", "true"
-    ; "disable-model-invocation", "true"
-    ]
+    [ "disable-model-invocation", "true" ]
 ;;
 
 let test_tool_preapproval_hint_has_no_keeper_policy () =
@@ -622,7 +411,7 @@ allowed-tools: Read Bash(git:*)
       (String_util.contains_substring skill.body "Bash(git:*)")
 ;;
 
-let test_composition_skill_joins_projection () =
+let test_instruction_skill_joins_projection () =
   let descriptors = Masc.Keeper_tool_descriptor.model_visible_descriptors () in
   let expected_instruction =
     Masc.Keeper_run_tools_setup.expected_model_tool_names
@@ -636,86 +425,6 @@ let test_composition_skill_joins_projection () =
     "instruction skill joins the descriptor projection"
     true
     (List.mem Masc.Keeper_instruction_skill.skill_tool_name expected_instruction)
-;;
-
-(* The entries of one published snapshot are projected once, and every
-   projection of that snapshot gets the same projected skills: the effective
-   catalog, the operator catalog, and an entry resolved on its own as an
-   inventory row is. A snapshot built again from the same
-   document is projected afresh, and two snapshots asked about in turn each
-   get their own skills. *)
-let test_a_snapshot_is_projected_once () =
-  let document name =
-    Printf.sprintf "---\nname: %s\ndescription: Projected once.\n---\n\nRead me.\n" name
-  in
-  let skills (catalog, _diagnostics) = Skill_catalog.skills catalog in
-  let names projection =
-    List.map (fun (skill : Skill_catalog.skill) -> skill.name) (skills projection)
-  in
-  let same_skills left right =
-    List.length left = List.length right && List.for_all2 ( == ) left right
-  in
-  let snapshot = snapshot_of_document ~directory:"once" (document "once") in
-  let preparation = Skill_catalog.prepare_snapshot
-      ~descriptors:(Masc.Keeper_tool_descriptor.all_descriptors ()) snapshot in
-  let first = skills (Skill_catalog.of_snapshot snapshot) in
-  check bool "the same snapshot gives back its projected skills" true
-    (same_skills first (skills (Skill_catalog.of_snapshot snapshot)));
-  check bool "the operator catalog shares them" true
-    (same_skills first (skills (Skill_catalog.all_entries_of_snapshot snapshot)));
-  (match Snapshot.entries snapshot with
-   | [ entry ] ->
-     (match Skill_catalog.project_entry_or_fallback snapshot entry with
-      | Skill_catalog.Projected skill ->
-        check bool "an entry resolved on its own shares it" true (same_skills first [ skill ])
-      | Skill_catalog.Entry_unavailable _ ->
-        fail "the fixture entry did not project")
-   | _ -> fail "the fixture snapshot does not hold one entry");
-  let rebuilt = snapshot_of_document ~directory:"once" (document "once") in
-  let fresh = skills (Skill_catalog.of_snapshot rebuilt) in
-  check bool "a snapshot built again is projected afresh" false (same_skills first fresh);
-  check (list string) "into the same skills" [ "once" ]
-    (names (Skill_catalog.of_snapshot rebuilt));
-  let other = snapshot_of_document ~directory:"other" (document "other") in
-  check (list string) "another snapshot gets its own skills" [ "other" ]
-    (names (Skill_catalog.of_snapshot other));
-  Gc.full_major ();
-  check bool "interleaving and collecting list containers preserves the owned original binding" true
-    (same_skills first (skills (Skill_catalog.of_snapshot snapshot)));
-  check (list string) "and the first one its own again" [ "once" ]
-    (names (Skill_catalog.of_snapshot rebuilt));
-  let changed = snapshot_of_document ~directory:"once"
-      "---\nname: once\ndescription: Changed source.\n---\nCHANGED_BODY\n" in
-  (match Snapshot.entries changed with
-   | [entry] ->
-     (match Skill_catalog.project_prepared_entry preparation entry with
-      | Skill_catalog.Projected skill ->
-        check string "foreign same-identity entry keeps its changed content" "Changed source." skill.description;
-        check bool "foreign same-identity entry keeps its own revision" true
-          (match skill.reference with
-           | Some reference -> Skill_reference.equal reference (Snapshot.entry_reference entry)
-           | None -> false)
-      | Entry_unavailable _ -> fail "changed instruction did not project")
-   | _ -> fail "changed source fixture did not retain its entry");
-  check bool "foreign fallback does not mutate the original retained catalog" true
-    (same_skills first (skills (Skill_catalog.prepared_catalog preparation)))
-;;
-
-(* Each entry resolved on its own gets its own projection, a shadowed one
-   included. *)
-let test_each_entry_gets_its_own_projection () =
-  let snapshot = shadowed_snapshot () in
-  List.iter
-    (fun (entry : Snapshot.entry) ->
-       match Skill_catalog.project_entry_or_fallback snapshot entry with
-       | Skill_catalog.Projected { reference = Some reference; _ } ->
-         check bool
-           ("the projection names its own entry: " ^ entry.directory)
-           true
-           (Skill_reference.equal reference (Snapshot.entry_reference entry))
-       | Skill_catalog.Projected { reference = None; _ }
-       | Skill_catalog.Entry_unavailable _ -> fail "a shadowed fixture entry did not project")
-    (Snapshot.entries snapshot)
 ;;
 
 let () =
@@ -732,21 +441,9 @@ let () =
             `Quick
             test_missing_required_frontmatter_rejected
         ; test_case
-            "an example escaped by a longer outer fence stays an instruction"
-            `Quick
-            test_escaped_example_stays_an_instruction
-        ; test_case
-            "a tilde outer fence escapes an example too"
-            `Quick
-            test_tilde_fence_also_escapes_an_example
-        ; test_case
             "operator projection keeps shadowed exact entries"
             `Quick
             test_operator_projection_keeps_shadowed_exact_entries
-        ; test_case "a snapshot is projected once" `Quick
-            test_a_snapshot_is_projected_once
-        ; test_case "each entry gets its own projection" `Quick
-            test_each_entry_gets_its_own_projection
         ; test_case
             "partition sorts by name and reports duplicates"
             `Quick
@@ -760,10 +457,6 @@ let () =
             `Quick
             test_blank_body_is_rejected_not_offered
         ; test_case
-            "oversized frozen fallback is unavailable"
-            `Quick
-            test_oversized_frozen_fallback_is_unavailable
-        ; test_case
             "partition_documents isolates rejections"
             `Quick
             test_partition_documents_isolates_rejections
@@ -774,10 +467,9 @@ let () =
         ; test_case "allowed-tools has no Keeper policy" `Quick
             test_tool_preapproval_hint_has_no_keeper_policy
         ; test_case
-            "composition skill joins the model projection"
+            "instruction skill joins the model projection"
             `Quick
-            test_composition_skill_joins_projection
-        
-] )
+            test_instruction_skill_joins_projection
+        ] )
     ]
 ;;

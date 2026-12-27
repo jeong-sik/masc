@@ -102,8 +102,8 @@ let the_host_can_ask_it ~sw folder =
     (List.map (fun (shot : Rounds.shot) -> ok (Bytes.get run.kit.kept shot.picture)) (List.take 2 shown))
 
 let an_answer_counts_once ~sw folder =
-  let run = two_drafts ~sw folder in
-  ignore (shows run (ask [ 1; 2 ]) : told);
+  let run = two_drafts ~sw folder and asks_about_the_build = ask ~decides:"build" [ 1; 2 ] in
+  ignore (shows run asks_about_the_build : told);
   let name = List.hd (names run) and asked = questions run in
   is "a word that this worker does not know is brought again" true (delivers run name (ended "postponed") = None);
   texts "and ends nothing" [ "open" ] (state run);
@@ -119,9 +119,9 @@ let an_answer_counts_once ~sw folder =
   List.iter (fun arguments ->
       let heard = call ~keeper:"sign-painter" run "design_read" arguments in
       is "whoever hears of it can read it" false heard.refused;
-      List.iter (has heard.text) [ "slow-bread/2"; "the-owner"; "제목은 작게요" ])
+      List.iter (has heard.text) [ "slow-bread/2"; "the-owner"; "build"; "제목은 작게요" ])
     [ []; [ "what", string "answers" ]; [ "of", string "slow-bread" ] ];
-  ignore (shows run (ask [ 1; 2 ]) : told);
+  ignore (shows run asks_about_the_build : told);
   let in_words = answered asked [ "which", Wrote "1번이 좋은데 색만 바꿔 주세요"; "why", Skipped; "words", Skipped ] in
   is "the same question can be asked again" true (delivers run (List.hd (names run)) in_words = Some true);
   texts "and words pick no draft"
@@ -130,6 +130,26 @@ let an_answer_counts_once ~sw folder =
   texts "a bell rings for each question, for an answer that takes a draft, and for a release"
     [ "design/drafts slow-bread/2"; "design/drafts slow-bread/1"; "design/to-choose slow-bread:2";
       "design/to-choose slow-bread:1"; "design/picks slow-bread:1:answer"; "design/releases slow-bread@1.0.0" ] (rows run)
+
+(* Whoever drew them would only guess at what was wrong. *)
+let a_no_without_a_reason_says_so ~sw folder =
+  let run = two_drafts ~sw folder in
+  let lines () =
+    String.split_on_char '\n' (does run "design_read" [ "of", string "slow-bread"; "what", string "answers" ]).text in
+  let told_after submissions =
+    let before = lines () in
+    ignore (shows run (ask [ 1; 2 ]) : told);
+    let answer = answered (questions run) (("which", chose "none") :: submissions) in
+    is "it is accepted" true (delivers run (List.hd (names run)) answer = Some true);
+    let after = lines () in
+    (* Under the title, the newest round stands first. *)
+    List.take (List.length after - List.length before) (List.tl after) in
+  let for_a_facet = told_after [ "why", chose "colour"; "words", Skipped ] in
+  let in_words = told_after [ "why", Skipped; "words", Wrote "둘 다 어두워요" ] in
+  let alone = told_after [ "why", Skipped; "words", Skipped ] in
+  let last lines = String.trim (List.nth lines (List.length lines - 1)) in
+  texts "their words are the end of it" [ "둘 다 어두워요" ] [ last in_words ];
+  Alcotest.(check int) "without a reason there is a line more" (List.length for_a_facet + 1) (List.length alone)
 
 let a_design_has_one_open_question ~sw folder =
   let run = two_drafts ~sw folder in
@@ -210,6 +230,8 @@ let nobody_is_asked_in_vain ~sw folder =
   is_refused "a design that is not there" run (ask [ 1 ]);
   ignore (does run "design_draw" first : told);
   is_refused "a draft that is not there" run (ask [ 1; 7 ]);
+  is_refused "a question that does not say what it decides" run (List.remove_assoc "decides" (ask [ 1 ]));
+  is_refused "a word that nobody knows" run (ask ~decides:"direction" [ 1 ]);
   is_refused "a round that is not there" run (take_back 1);
   is_refused "somebody who was not let in" ~keeper:"sign-painter" run (ask [ 1 ]);
   let mended = start ~sw folder in
@@ -227,6 +249,7 @@ let () =
     "a round", [
       test "the host can ask it" the_host_can_ask_it;
       test "an answer counts once" an_answer_counts_once;
+      test "a no without a reason says so" a_no_without_a_reason_says_so;
       test "a design has one open question" a_design_has_one_open_question;
       test "a question can reach nobody" a_question_can_reach_nobody;
       test "a long list loses no design" a_long_list_loses_no_design;

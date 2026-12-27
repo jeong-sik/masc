@@ -74,11 +74,10 @@ let config_for ~port ~connect_timeout_s =
     ()
 ;;
 
-let complete ~sw ~net ?clock ~config () =
+let complete ~net ?clock ~config () =
   Result.map
     (fun (_ : Llm_provider.Types.api_response) -> ())
     ((Llm_provider.Complete.complete
-       ~sw
        ~net
        ?clock
        ~config
@@ -107,7 +106,7 @@ let test_a_silent_server_ends_the_sync_call_at_the_connect_budget () =
   let outcome =
     try
       Eio.Time.with_timeout_exn clock outer_budget_s (fun () ->
-        Ended (complete ~sw ~net ~clock ~config ()))
+        Ended (complete ~net ~clock ~config ()))
     with
     | Eio.Time.Timeout -> Hung
   in
@@ -136,9 +135,9 @@ let closed_port = 9
 
 let test_a_connect_budget_without_a_clock_is_refused_before_dispatch () =
   with_env
-  @@ fun ~sw ~clock:_ ~net ->
+  @@ fun ~sw:_ ~clock:_ ~net ->
   let config = config_for ~port:closed_port ~connect_timeout_s:(Some connect_budget_s) in
-  match complete ~sw ~net ~config () with
+  match complete ~net ~config () with
   | Error (Http_error.AcceptRejected { reason }) ->
     Alcotest.(check string)
       "the refusal names the budget and the missing clock"

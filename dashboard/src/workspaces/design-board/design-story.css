@@ -111,8 +111,9 @@
 
 .db-from > .db-strap {
   flex: none;
-  width: 78px;
+  min-width: 78px;
   height: 38px;
+  padding-inline: var(--sp-2);
   font-style: normal;
 }
 

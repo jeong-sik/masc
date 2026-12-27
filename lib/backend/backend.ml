@@ -62,10 +62,8 @@ module FileSystem = struct
     | Eio.Cancel.Cancelled _ as e ->
       Printexc.raise_with_backtrace e (Printexc.get_raw_backtrace ())
     | exn ->
-      Log.legacy_traceln ~level:Log.Debug ~module_name:"Backend"
-        (Printf.sprintf
-           "[DEBUG] backend mutex %s observer failed for op=%s: %s"
-           kind op (Printexc.to_string exn))
+      Log.Backend.debug "mutex %s observer failed for op=%s: %s" kind op
+        (Printexc.to_string exn)
 
   (* Sample elapsed time on a monotonic clock. Cancellation before entry
      gives a wait observation and no hold observation. Neither observer runs
@@ -98,9 +96,7 @@ module FileSystem = struct
     (try Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 path
      with Eio.Cancel.Cancelled _ as e -> raise e
         | e ->
-            Log.legacy_traceln ~level:Log.Warn ~module_name:"Backend"
-              (Printf.sprintf "[WARN] mkdirs base failed: %s"
-                 (Printexc.to_string e)));
+            Log.Backend.warn "mkdirs base failed: %s" (Printexc.to_string e));
     {
       config;
       fs = path;
@@ -168,9 +164,7 @@ module FileSystem = struct
          with Eio.Cancel.Cancelled _ as exn -> raise exn
           | exn ->
               if log_errors then
-                Log.legacy_traceln ~level:Log.Warn ~module_name:"Backend"
-                  (Printf.sprintf "[WARN] mkdirs failed: %s"
-                     (Printexc.to_string exn))
+                Log.Backend.warn "mkdirs failed: %s" (Printexc.to_string exn)
               else
                 raise exn)
     | None -> ()

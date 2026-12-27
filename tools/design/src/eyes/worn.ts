@@ -3,6 +3,7 @@
 // Runs inside the laid-out page.
 import type { Placed } from './nodes.ts'
 import { type Rule, readRules } from './rules.ts'
+import { readSaid } from './said.ts'
 
 type Style = Readonly<Record<string, string>>
 
@@ -26,16 +27,39 @@ export interface Look {
   readonly attributes: Readonly<Record<string, string>>
   /** All of its own words, where `Placed` holds only the first of them. */
   readonly words?: string
+  /** From where to where of the text of the page stands in it, in its own words or in those of an element in it. */
+  readonly holds?: readonly [from: number, to: number]
   /** What is written in it without a mark, such as a line break or the strokes of a drawing, as a hash. */
   readonly inner?: string
   /** How those strokes are painted, as another. */
   readonly paints?: string
   /** The custom properties that are named in the markup inside it, where no element has a mark. */
   readonly uses?: readonly string[]
+  /** The ids of all that it shows from elsewhere, in its styles or in the strokes of a drawing, and the colour that these can take from it. */
+  readonly shows?: readonly string[]
+  readonly colour?: string
   /** Where the first line of its own words stands. */
   readonly line?: Line
+  /** How it sets what it holds in rows and columns, such as "grid 3 row none" for three columns, if it does. */
+  readonly lays?: string
+  /** By what it sits in such a row or column itself, such as "center", and what is in a cell of a table in that. */
+  readonly sits?: { readonly x?: string; readonly y?: string }
   /** What `Placed` says of all others, for one that is not drawn or has no box itself, such as by `display: contents`. */
   readonly bare?: Pick<Placed, 'tag' | 'within' | 'words'>
+}
+
+/** Something that is written once and shown elsewhere by its id, such as a symbol, a gradient, a pattern or a mask. */
+export interface Shared {
+  readonly id: string
+  /** The mark of the element that it is written in. */
+  readonly home: string
+  /** How it is written, as a hash, and how it is painted, as another. */
+  readonly is: string
+  readonly paints: string
+  /** Something in it has the colour of the place where it is shown. */
+  readonly borrows: boolean
+  /** The ids of all that it shows itself. */
+  readonly shows: readonly string[]
 }
 
 export interface Worn {
@@ -43,27 +67,36 @@ export interface Worn {
   readonly dresses: readonly Dress[]
   /** By the mark of the element. The page itself has two, `html` and `body`. */
   readonly looks: Readonly<Record<string, Look>>
+  /** All that can be read on the page, as in `said.ts`. */
+  readonly text: string
+  /** All that something on the page shows by its id. */
+  readonly shared: readonly Shared[]
 }
 
-/** The first two attributes hold the mark of an element and the parts that draw it. The names of all that the engine writes begin with the third, and are not told. */
-export function readWorn(MARK: string, OF: string, OURS: string): Worn {
-  const LONG = 100, MOST_WORDS = 200   // As in nodes.ts.
-  // What an element begins with. What it comes to is kept where it is something else.
-  const LETTERS: Record<string, string> = {
+/** What each property is where nothing sets it. What an element comes to is kept only where that is something else. */
+export interface Begins { readonly letters: Readonly<Record<string, string>>; readonly paint: Readonly<Record<string, string>> }
+export const BEGINS: Begins = {
+  /** These are read only where there are words. */
+  letters: {
     'color': '', 'font-family': '', 'font-size': '', 'font-weight': '400', 'font-style': 'normal', 'font-stretch': '100%',
     'font-variation-settings': 'normal', 'font-feature-settings': 'normal', 'font-variant-numeric': 'normal', 'font-variant-caps': 'normal',
     'line-height': 'normal', 'letter-spacing': 'normal', 'word-spacing': '0px', 'text-indent': '0px', 'text-align': 'start', 'text-transform': 'none',
     'text-decoration-line': 'none', 'text-decoration-style': 'solid', 'text-decoration-thickness': 'auto', 'text-underline-offset': 'auto', 'text-shadow': 'none',
     'writing-mode': 'horizontal-tb', 'white-space-collapse': 'collapse', 'text-wrap-mode': 'wrap', 'text-wrap-style': 'auto', 'word-break': 'normal',
     '-webkit-text-stroke-width': '0px',
-  }
-  const PAINT: Record<string, string> = {
+  },
+  paint: {
     'background-color': '', 'background-image': 'none', 'background-size': 'auto', 'background-position': '0% 0%', 'background-repeat': 'repeat', 'background-clip': 'border-box',
     'border-image-source': 'none', 'box-shadow': 'none', 'display': 'block', 'position': 'static', 'float': 'none', 'opacity': '1', 'visibility': 'visible', 'z-index': 'auto',
     'rotate': 'none', 'scale': 'none', 'zoom': '1', 'filter': 'none', 'backdrop-filter': 'none', 'mix-blend-mode': 'normal',
     'clip-path': 'none', 'mask-image': 'none', 'object-fit': 'fill', 'object-position': '50% 50%', 'overflow-x': 'visible', 'overflow-y': 'visible', 'text-overflow': 'clip',
-  }
-  const IN_EM = new Set(['line-height', 'letter-spacing', 'word-spacing', 'text-indent']), HUES = new Set(['color', 'background-color'])
+  },
+}
+
+/** The first two attributes hold the mark of an element and the parts that draw it. The names of all that the engine writes begin with the third, and are not told. */
+export function readWorn(MARK: string, OF: string, OURS: string, { letters: LETTERS, paint: PAINT }: Begins): Worn {
+  const LONG = 100, MOST_WORDS = 200   // As in nodes.ts.
+  const IN_EM = new Set(['line-height', 'letter-spacing', 'word-spacing', 'text-indent']), HUES = new Set(['color', 'background-color']), TINTED = /^(.*-shadow|(backdrop-)?filter)$/
   const PAINTS = [
     'fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-linecap', 'stop-color',
     'opacity', 'transform', 'rotate', 'display',
@@ -97,6 +130,8 @@ export function readWorn(MARK: string, OF: string, OURS: string): Worn {
     for (const [property, begins] of Object.entries(worded ? { ...LETTERS, ...PAINT } : PAINT)) {
       let is = s.getPropertyValue(property)
       if (HUES.has(property)) is = hex(is)
+      // Colours in a longer value are kept as those that stand alone, so that they are told by their names, too.
+      else if (TINTED.test(property)) is = is.replace(/\b(?:rgba?|(?:ok)?lab|(?:ok)?lch|color)\([^()]*\)/g, colour => hex(colour) || 'transparent')
       else if (IN_EM.has(property) && is.endsWith('px') && is !== begins) is = `${Math.round((parseFloat(is) / size) * 1000) / 1000}em`
       if (is !== begins) style[property] = short(is)
     }
@@ -122,7 +157,7 @@ export function readWorn(MARK: string, OF: string, OURS: string): Worn {
     return style
   }
 
-  const { rules, applied } = readRules(MARK, whole), range = document.createRange()
+  const { rules, applied } = readRules(MARK, whole), { text, spans } = readSaid(MARK), range = document.createRange()
   const tenth = (n: number) => Math.round(n * 10) / 10
   /** The first line of its own words, measured as `words.ts` does. */
   const lineOf = (e: Element, s: CSSStyleDeclaration): Line | undefined => {
@@ -173,13 +208,37 @@ export function readWorn(MARK: string, OF: string, OURS: string): Worn {
     }
     return text.trim()
   }
+  /** The ids that an element names to show what stands there: with a link, as `use` and gradients do, or in its styles. */
+  const showing = (e: Element, s = getComputedStyle(e)): string[] => {
+    const link = e instanceof SVGElement && e.localName !== 'a' ? e.getAttribute('href') ?? e.getAttribute('xlink:href') ?? '' : ''
+    const styled = ['fill', 'stroke', 'clip-path', 'mask-image', 'filter', 'backdrop-filter', 'marker-start', 'marker-mid', 'marker-end'].map(p => s.getPropertyValue(p)).join(' ')
+    return [...(link.startsWith('#') ? [link.slice(1)] : []), ...[...styled.matchAll(/url\("#([^"]+)"\)/g)].map(m => m[1]!)]
+  }
   /** How something without a mark is painted. */
   const paint = (e: Element) => {
     const s = getComputedStyle(e), lettered = e.localName === 'text' || e.localName === 'tspan'
     return [...PAINTS, ...(lettered ? ['font-size', 'font-family', 'font-weight'] : [])].map(p => s.getPropertyValue(p)).join(' ')
   }
-  /** A field of a form can be named "attributes", and hides those of the form from whoever asks the form. */
-  const attributesOf = (e: Element) => e.getAttributeNames().map(name => [name, e.getAttribute(name) ?? ''] as const)
+  interface Rows { readonly lays: string; readonly x?: string; readonly y?: string }
+  const rows = new Map<Element, Rows | undefined>()
+  /** How an element sets what it holds in rows and columns, and by what this sits there unless it says so itself. */
+  const rowsOf = (e: Element): Rows | undefined => {
+    if (rows.has(e)) return rows.get(e)
+    const s = getComputedStyle(e), isColumn = s.flexDirection.startsWith('column')
+    const is = /flex$/.test(s.display) ? { lays: `flex ${s.flexDirection} ${s.flexWrap}`, ...(isColumn ? { x: s.alignItems } : { y: s.alignItems }) }
+      : /grid$/.test(s.display) ? { lays: `grid ${s.gridTemplateColumns.match(/[\d.]+px/g)?.length ?? 0} ${s.gridAutoFlow} ${short(s.gridTemplateAreas)}`, x: s.justifyItems, y: s.alignItems } : undefined
+    rows.set(e, is)
+    return is
+  }
+  const sitsIn = (e: Element, s: CSSStyleDeclaration): Look['sits'] => {
+    if (s.display === 'table-cell') return { y: s.verticalAlign }
+    let above = e.parentElement
+    while (above && getComputedStyle(above).display === 'contents') above = above.parentElement
+    const by = above && !/absolute|fixed/.test(s.position) ? rowsOf(above) : undefined, own = (self: string, all: string) => (self === 'auto' ? all : self)
+    return by && { ...(by.x ? { x: own(by.y ? s.justifySelf : s.alignSelf, by.x) } : {}), ...(by.y ? { y: own(s.alignSelf, by.y) } : {}) }
+  }
+  /** A field of a form can be named "attributes", and hides those of the form from whoever asks the form. The name of a slot shows nowhere, and is left only where no part takes the element. */
+  const attributesOf = (e: Element) => e.getAttributeNames().filter(name => !name.startsWith(OURS) && name !== 'data-eyes' && name !== 'slot').map(name => [name, e.getAttribute(name) ?? ''] as const)
   /** And how it is written. */
   const source = (e: Element) => [e.localName, ...attributesOf(e).map(a => a.join('=')), e.childElementCount ? '' : e.textContent].join(' ')
   const kept = (all: readonly (readonly [string, string])[]): Record<string, string> => Object.fromEntries(all.map(([name, value]) => [name, whole(value)]))
@@ -190,22 +249,37 @@ export function readWorn(MARK: string, OF: string, OURS: string): Worn {
     // A part whose markup begins with several elements is one thing; the first one speaks for it, and has the words of all.
     if (first) { if (first.bare) looks[mark] = { ...first, bare: { ...first.bare, words: `${first.bare.words} ${own.slice(0, MOST_WORDS)}`.trim() } }; continue }
     const uses = [...new Set(inner.flatMap(c => attributesOf(c).flatMap(([, value]) => value.match(/--[\w\u0080-\uffff-]+(?=\s*[,)])/g) ?? [])))]
-    const line = own ? lineOf(e, s) : undefined
+    const line = own ? lineOf(e, s) : undefined, holds = spans.get(mark), shows = [...new Set([...showing(e, s), ...(svg ? inner.flatMap(c => showing(c)) : [])])]
     const style = comes(s, !!own)
     // Every element has it from what holds it, and only these are drawn with it.
     if (/^(input|progress)$/.test(e.localName) && s.accentColor !== 'auto') style['accent-color'] = hex(s.accentColor)
+    const lays = rowsOf(e)?.lays, sits = sitsIn(e, s)
     const box = e.getBoundingClientRect(), bare = !(box.width || box.height) || !e.checkVisibility({ visibilityProperty: true, opacityProperty: true })
     looks[mark] = {
       dress: dressed({ style, ...beside(e, '::before'), ...beside(e, '::after'), rules: [...(applied.get(mark) ?? [])] }),
-      attributes: kept(attributesOf(e).filter(([name]) => !name.startsWith(OURS) && name !== 'data-eyes')),
+      attributes: kept(attributesOf(e)),
       ...(own.length > MOST_WORDS ? { words: own } : {}),
+      ...(holds ? { holds } : {}),
       ...(uses.length ? { uses } : {}),
+      ...(shows.length ? { shows, colour: hex(s.color) } : {}),
       ...(line ? { line } : {}),
+      ...(lays ? { lays } : {}),
+      ...(sits ? { sits } : {}),
       ...(bare ? { bare: { tag: e.localName, within: e.parentElement?.closest(`[${MARK}]`)?.getAttribute(MARK) ?? undefined, words: own.slice(0, MOST_WORDS) } } : {}),
       ...(inner.length ? { inner: hash(inner.map(source).join('\n')) } : {}),
       ...(svg ? { paints: hash(inner.map(paint).join('\n')) } : {}),
     }
   }
-  return { rules, dresses, looks }
+  const shared: Shared[] = [], named = new Set(Object.values(looks).flatMap(l => l.shows ?? []))
+  const CURRENT = /currentcolor/i, ruled = (mark: string) => [...applied.get(mark) ?? []].some(i => Object.values(rules[i]!.sets).some(value => CURRENT.test(value)))
+  // What is found is walked, too, since it can show something itself.
+  for (const id of named) {
+    const e = document.getElementById(id)
+    if (!e) continue
+    const all = [e, ...e.querySelectorAll('*')], written = all.map(source).join('\n'), home = e.closest(`[${MARK}]`)?.getAttribute(MARK) ?? '', shows = [...new Set(all.flatMap(c => showing(c)))]
+    for (const more of shows) named.add(more)
+    shared.push({ id, home, is: hash(written), paints: hash(all.map(paint).join('\n')), borrows: CURRENT.test(written) || ruled(home), shows })
+  }
+  return { rules, dresses, looks, text, shared }
 }
-readWorn.uses = [readRules]
+readWorn.uses = [readRules, readSaid]

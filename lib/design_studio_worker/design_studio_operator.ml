@@ -34,6 +34,7 @@ type reading =
   | Compare of { design : string; frame : string; before : comparison_side; after : comparison_side }
   | Foundation of Mix.parent_pin
   | Mix_preview of Mix.mix_request
+  | Check_case of { design : string; frame : string; side : comparison_side; case : Protocol.change * string option }
 
 type act =
   | Pin of { design : string; place : Pins.place; picture : string option; say : string }
@@ -98,6 +99,9 @@ let kinds = Argument_shape.(
       "foundation", reads (let+ design = design and+ draft = need "draft" from_one and+ render = need "render" text in
                            Foundation { Mix.design; draft; render });
       "mix_preview", reads (let+ req = mix_fields in Mix_preview req);
+      "check_case", reads (let+ design = design and+ frame = need "frame" text
+                           and+ side = need "side" side and+ case = need "case" Exports.case in
+                           Check_case { design; frame; side; case });
       "pin", does (let+ design = design and+ place = place and+ picture = may "picture" Words.sha
                    and+ say = need "say" text in Pin { design; place; picture; say });
       "unpin", does (let+ design = design and+ id = need "id" from_one in Unpin { design; id });
@@ -199,10 +203,8 @@ let inspect (kit : Kit.t) name ({ draft; frame; x; y } : Pins.place) picture =
        prerr_endline ("Design Studio could not read a measured element: " ^ Engine.words_of trouble);
        refused Unavailable "요소 속성을 읽지 못했습니다.")
 
-let compare_drawings (kit : Kit.t) name frame before after =
-  let* design = design_called kit name in
-  let load side =
-    let* draft = found kit (fun db -> Drafts.find db ~design:name side.draft) ~none:"그런 시안이 없습니다." in
+let selected_drawing (kit : Kit.t) (design : Designs.t) frame side =
+    let* draft = found kit (fun db -> Drafts.find db ~design:design.name side.draft) ~none:"그런 시안이 없습니다." in
     let shot (made : Drawings.made) =
       List.find_opt (fun (shown : Protocol.shown) ->
           String.equal shown.frame frame && String.equal (Places.render shown) side.render) made.drawn.shown in
@@ -210,10 +212,13 @@ let compare_drawings (kit : Kit.t) name frame before after =
     | Some made ->
       (match shot made with
        | Some shown -> Ok (draft, made, shown)
-       | None -> refused Missing "비교할 화면이 바뀌었습니다. 시안을 다시 읽어 주세요.")
-    | None -> refused Missing "비교할 화면의 측정값이 없습니다." in
-  let* before, old, first = load before in
-  let* after, recent, second = load after in
+       | None -> refused Missing "화면이 바뀌었습니다. 시안을 다시 읽어 주세요.")
+    | None -> refused Missing "이 화면의 측정값이 없습니다."
+
+let compare_drawings (kit : Kit.t) name frame before after =
+  let* design = design_called kit name in
+  let* before, old, first = selected_drawing kit design frame before in
+  let* after, recent, second = selected_drawing kit design frame after in
   if old.maker <> recent.maker then refused Invalid "같은 엔진과 브라우저에서 그린 화면끼리 비교할 수 있습니다."
   else
     let* change =
@@ -236,6 +241,25 @@ let compare_drawings (kit : Kit.t) name frame before after =
           [ "asked", texts report.asked; "followed", texts report.followed;
             "unasked", texts report.unasked; "same", texts report.same ] in
       Ok (`Assoc groups)
+
+let check_case (kit : Kit.t) name frame side (change, at) =
+  let* design = design_called kit name in
+  let* draft, made, _ = selected_drawing kit design frame side in
+  let answer kind lines fields =
+    Ok (`Assoc ([ "kind", `String kind; "lines", `List (List.map (fun line -> `String line) lines) ] @ fields)) in
+  match Drawings.to_draw kit.drawings draft with
+  | Error _ -> answer "failed" [ "검사할 시안을 읽지 못했습니다." ] []
+  | Ok drawing ->
+    let result = Engine.ask ~drawn_by:made.maker kit.engine ~until:kit.until
+        (Protocol.look drawing ~frame ~at ~scale:1 (Protocol.Changed change)) in
+    match result with
+    | Ok picture -> answer "measured" picture.says [ "picture", `String picture.bytes ]
+    | Error trouble ->
+      (match Kit.remedy trouble with
+       | Another_text no when no.why = Protocol.No_place -> answer "missing" no.say []
+       | Another_text _ | Another_try | The_operator ->
+         prerr_endline ("Design Studio could not check a case: " ^ Engine.words_of trouble);
+         answer "failed" [ "이 검사를 완료하지 못했습니다." ] [])
 
 (* -- Words at a place of a picture. -- *)
 
@@ -305,6 +329,7 @@ let read kit = function
   | Compare { design; frame; before; after } -> compare_drawings kit design frame before after
   | Foundation pin -> mix_result Mix.foundation_view_to_json (Mix.read_foundation kit pin)
   | Mix_preview req -> mix_result Mix.preview_to_json (Mix.preview_mix kit req)
+  | Check_case { design; frame; side; case } -> check_case kit design frame side case
 
 let act kit = function
   | Pin { design; place; picture; say } -> pin kit design place picture say

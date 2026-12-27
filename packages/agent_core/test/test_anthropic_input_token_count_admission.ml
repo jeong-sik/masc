@@ -57,7 +57,7 @@ let test_gemini_admission_selects_exact_fit () =
 let test_prepared_measure_admit_dispatch () =
   let (result, fit, dispatched), _captured =
     with_mock ~status:`OK ~response:{|{"input_tokens":321}|}
-    @@ fun ~sw ~net ~base_url ->
+    @@ fun ~sw:_ ~net ~base_url ->
     let cfg = config ~max_context:512 base_url in
     let prepared =
       Complete.prepare_request
@@ -68,7 +68,7 @@ let test_prepared_measure_admit_dispatch () =
         ()
     in
     let measured =
-      match Complete.measure_request ~sw ~net ~next_stage:unbounded_completion (serialize_sync prepared) with
+      match Complete.measure_request ~net ~next_stage:unbounded_completion (serialize_sync prepared) with
       | Ok measured -> measured
       | Error _ -> fail "expected prepared request measurement"
     in
@@ -94,7 +94,7 @@ let test_prepared_measure_admit_dispatch () =
       })
     in
     let result =
-      (Complete.complete_admitted ~sw ~net ~transport admitted ~call_window:unbounded_window ()).Llm_provider.Completion_outcome.result
+      (Complete.complete_admitted ~net ~transport admitted ~call_window:unbounded_window ()).Llm_provider.Completion_outcome.result
     in
     result, fit, !dispatched
   in
@@ -121,7 +121,7 @@ let test_prepared_measure_admit_dispatch () =
 let test_prepared_context_overflow_is_typed () =
   let result, _captured =
     with_mock ~status:`OK ~response:{|{"input_tokens":500}|}
-    @@ fun ~sw ~net ~base_url ->
+    @@ fun ~sw:_ ~net ~base_url ->
     let prepared =
       Complete.prepare_request
         ~config:(config ~max_context:512 base_url)
@@ -129,7 +129,7 @@ let test_prepared_context_overflow_is_typed () =
         ~tools:[ tool ]
         ()
     in
-    match Complete.measure_request ~sw ~net ~next_stage:unbounded_completion (serialize_sync prepared) with
+    match Complete.measure_request ~net ~next_stage:unbounded_completion (serialize_sync prepared) with
     | Error _ -> fail "expected prepared request measurement"
     | Ok measured ->
       (match Complete.resolve_context_limit prepared with
@@ -148,7 +148,7 @@ let test_prepared_context_overflow_is_typed () =
 let test_prepared_admission_resolves_catalog_context_limit () =
   let result, _captured =
     with_mock ~status:`OK ~response:{|{"input_tokens":321}|}
-    @@ fun ~sw ~net ~base_url ->
+    @@ fun ~sw:_ ~net ~base_url ->
     let cfg = { (config base_url) with model_id = "claude-sonnet-5" } in
     let expected =
       Option.bind (Provider_config.capabilities_for_config_model cfg) (fun capabilities ->
@@ -157,7 +157,7 @@ let test_prepared_admission_resolves_catalog_context_limit () =
     in
     let prepared = Complete.prepare_request ~config:cfg ~messages ~tools:[ tool ] () in
     let measured =
-      Complete.measure_request ~sw ~net ~next_stage:unbounded_completion (serialize_sync prepared) |> Result.get_ok
+      Complete.measure_request ~net ~next_stage:unbounded_completion (serialize_sync prepared) |> Result.get_ok
     in
     let max_context_tokens = Complete.resolve_context_limit prepared |> Result.get_ok in
     Complete.admit_request ~now_unix_s:0 ~max_context_tokens measured, expected
@@ -526,10 +526,10 @@ let test_serialization_admission_validates_before_io () =
 let test_measurement_uses_provider_admission () =
   let result, _captured =
     with_mock ~status:`OK ~response:{|{"input_tokens":321}|}
-    @@ fun ~sw ~net ~base_url ->
+    @@ fun ~sw:_ ~net ~base_url ->
     let cfg = config ~max_context:512 ~max_concurrent_requests:1 base_url in
     let prepared = Complete.prepare_request ~config:cfg ~messages ~tools:[ tool ] () in
-    let result = Complete.measure_request ~sw ~net ~next_stage:unbounded_completion (serialize_sync prepared) in
+    let result = Complete.measure_request ~net ~next_stage:unbounded_completion (serialize_sync prepared) in
     result, Provider_admission.snapshot_for ~config:cfg
   in
   match result with
@@ -632,8 +632,6 @@ let test_unsupported_provider_blocks_stream_dispatch () =
 let test_missing_output_ceiling_precedes_io () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let cfg =
     { (config "not a URL") with
       model_id = "request-measurement-missing-output-ceiling"
@@ -642,7 +640,6 @@ let test_missing_output_ceiling_precedes_io () =
   in
   match
     Count_tokens_sync.measure_completion_request
-      ~sw
       ~net:(Eio.Stdenv.net env)
       (completion_request cfg)
   with

@@ -1,0 +1,8 @@
+@import "tailwindcss";
+@theme {
+  --color-paper: #f4f1e6;
+  --color-ink: #1c2433;
+  --color-mailbox: #b3261e;
+  --text-title: 2.5rem;
+  --radius-stamp: 2px;
+}

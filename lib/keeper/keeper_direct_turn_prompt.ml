@@ -102,10 +102,9 @@ let observe
          current_task, Keeper_agent_run.capture_skill_snapshot ~base_path:config.base_path)
   in
   let tool_authority =
-    Keeper_skill_preparation_runtime_observation.with_turn ~preview ~config ~keeper_name:meta.name
-      ~turn_ref ~phase:Keeper_skill_preparation_runtime_observation.Direct_turn_capture
-      (fun () ->
-         Keeper_turn_tool_authority.capture ~config ~keeper_name:meta.name ~snapshot:skill_snapshot)
+    Keeper_turn_preview.with_preparation ~writer:(Some preview) ~turn_ref:(Some turn_ref)
+      ~phase:Keeper_turn_preview.Skill_preparation
+      (fun () -> Keeper_turn_tool_authority.capture ~config ~keeper_name:meta.name)
   in
   let active_goal_summaries =
     Keeper_unified_prompt.active_goal_summaries ~config ~keeper_name:meta.name

@@ -3,7 +3,7 @@ rfc: "a-keeper-answers-slack-with-rich-blocks-and-files"
 title: "Keeper 가 Slack 에 표·차트·카드와 파일로 답하고, 받은 파일을 읽는다"
 status: Draft
 created: 2026-12-14
-updated: 2026-12-18
+updated: 2026-12-28
 author: claude
 related: ["a-keeper-has-its-own-slack-app"]
 ---
@@ -244,8 +244,9 @@ Builder 안의 JSON 을 그대로 옮기지 않는다. 사용 조건을 확인�
 seed 는 그 seed 가 쓰는 값 종류가 생기는 층에서 넣는다. 값 종류가 없는 seed 는 읽을 때 거절되기 때문이다.
 `alert` 블록은 문서상 모달과 홈 탭에서만 쓸 수 있어 메시지 seed 에 쓰지 않는다.
 
-**Keeper 가 고르는 법.** 읽기 도구 `keeper_surface_slack_templates` 를 더한다.
-인자가 없으면 id·분류·한 줄 설명 목록을 준다. `id` 를 주면 빈칸 종류와 예시 값을 준다.
+**Keeper 가 고르는 법.** `keeper_surface_read(surface="slack", mode="templates")` 가 템플릿마다 id·분류·한 줄 설명·빈칸 종류·예시 값을 한 번에 준다(12-28).
+처음에는 읽기 도구 `keeper_surface_slack_templates` 를 따로 두려고 했다.
+템플릿이 셋이라 목록과 자세히 보기를 나눌 까닭이 없었고, 도구를 하나 더하면 도구 종류를 나누는 자리 스무 곳 남짓을 모두 고쳐야 했다.
 보낼 때는 `keeper_surface_post(template=…, values=…)` 나 §3.4 의 도구다. `template` 과 `blocks` 는 함께 줄 수 없다.
 템플릿은 Slack 에서만 쓴다. 다른 surface 에 `template` 을 주면 거절한다.
 
@@ -385,7 +386,7 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 | 2 | 블록 + 파일(§3.2) | `data_table` 과 PNG 한 장이 한 메시지에 보인다. 멘션과 본문이 블록 앞에 블록으로 붙고, 이들을 더해 50개면 보내고 51개면 업로드 전에 거절한다. 승인 뒤 다시 보낼 때도 같은 수를 센다 |
 | 3a | 템플릿 읽기·검사·채우기(§3.3). 값 종류는 `text`·`integer`·`rows` | 노드 바꾸기, optional 블록 빼기, 값 종류별 거절, 한 번만 훑기가 각각 시험된다 |
 | 3b | 바이너리 안 seed 목록, seed 3개(`data_table`·`research_result`·`notification`) | seed 가 모두 읽히고 예시로 채워진다. 깨진 파일과 이름이 틀린 파일은 목록에서 빠지지 않고 거절 이유와 함께 남는다 |
-| 3c | 읽기 도구 `keeper_surface_slack_templates`, `keeper_surface_post(template=…)` | 3b seed 를 예시로 채워 보낸 결과가 모두 `ok` 다 |
+| 3c | `keeper_surface_read` 의 `mode="templates"`, `keeper_surface_post(template=…)` | 3b seed 를 예시로 채워 보낸 결과가 모두 `ok` 다 |
 | 3d | 값 종류 `fields`·`url`·`image`·`chart`·`cards`, seed `catalog`·`chart` | `fields` 2,000자·`*`/`\n` 치환, `https://` 전용 URL·시크릿 쿼리 가림이 검사된다. 템플릿 중첩 `attachment_id` 가 Gate 입력과 50블록 사전 계산에 포함된다. 새 seed 를 예시로 채워 보낸 결과가 `ok` 다 |
 | 4 | 턴을 끝내지 않는 블록 도구(§3.4) | 한 턴에서 표 메시지를 올리고, 거절된 블록을 고쳐 다시 올리고, 최종 답까지 낸다. `mrkdwn`/`markdown` 의 `<!channel>` 만 풀어 쓰고 `plain_text`·URL·`value` 는 손상되지 않는다. `broadcast` 요소, 외부 `image_url`, 출처를 확인할 수 없는 원시 `slack_file` 참조는 거절된다. `cards[].image`에 `Connector_inbound` 첨부를 넣으면 업로드와 게시가 모두 0건이다 |
 | 5 | 받은 파일(§3.5). 저장소 `Text` 계약과 256 KiB reader 상한은 5a, Slack 내려받기 시점 변경과 hard cut 전환은 5b 다 | PDF·CSV·PNG 를 보낸 턴에서 Keeper 가 셋의 내용을 말한다. `200 text/html` 로그인 페이지와 HTML/SVG 시작 파일은 거절되고, 256 KiB 초과 `Text` 는 `Output_too_large` 로 거절되며 저장소에 남는다 |

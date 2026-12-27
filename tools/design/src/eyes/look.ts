@@ -2,6 +2,7 @@
 // picture, and the facts read from the page and from its pixels.
 import { LOST, MARK, MEANT, OF, OURS } from '../expand.ts'
 import { isPhone, lengthOf } from '../frames.ts'
+import { sidesIn } from './box-sides.ts'
 import type { Browser, Page } from './browser.ts'
 import { type Counts, countsOf } from './counts.ts'
 import type { Measured } from './checks.ts'
@@ -18,9 +19,10 @@ import { type Prints, prints } from './prints.ts'
 import { drawAll, rest, settleAll } from './rest.ts'
 import { largestRoom, type Room } from './room.ts'
 import { FAR, goesLeft, holdLeft, letGo } from './side.ts'
+import { placesOf, strengths, strikesIn, type Struck } from './struck.ts'
 import { readStyles, type Written } from './styles.ts'
 import { type Unread, unreadOf } from './unread.ts'
-import { readWorn, type Worn } from './worn.ts'
+import { BEGINS, readWorn, type Worn } from './worn.ts'
 
 export interface Frame {
   readonly width: number
@@ -169,8 +171,11 @@ export async function emulate(page: Pick<Page, 'call'>, frame: Frame, wasPhone =
   await page.call('Emulation.setEmulatedMedia', media)
 }
 
+/** Tells a page something before it is laid out for any frame. */
+type Begins = (page: Page) => Promise<unknown>
+
 /** Opens a page and lays this out in it. What it asks for beside itself goes into `refused`. */
-async function load(browser: Browser, html: string, refused: string[]): Promise<Page> {
+async function load(browser: Browser, html: string, refused: string[], begins: Begins | undefined): Promise<Page> {
   const page: Page = await browser.open()
   try {
     await page.call('Page.enable')
@@ -199,13 +204,15 @@ async function load(browser: Browser, html: string, refused: string[]): Promise<
     if (errorText) throw new Error(`the page was not laid out: ${String(errorText)}`)
     while (!loads.includes(loaderId)) await page.once('Page.lifecycleEvent')
     await page.run(drawAll, false)
+    await begins?.(page)
     return page
   } catch (problem) { await page.close().catch(() => undefined); throw problem }
 }
 
-export async function draw(browser: Browser, html: string): Promise<Drawing> {
+/** One drawing can take more than one page, so what a page has to know goes into `begins`. */
+export async function draw(browser: Browser, html: string, begins?: Begins): Promise<Drawing> {
   const refused: string[] = []
-  let page = await load(browser, html, refused), phone = false, faces = ''
+  let page = await load(browser, html, refused, begins), phone = false, faces = ''
   const shoot = async (clip: Region, scale: number, format: Record<string, unknown>) => {
     const left = await page.run(holdLeft, FAR)
     // Told to look beyond its window, Chromium hands the page its settings anew before it draws. Up to version 158 the mouse of
@@ -229,7 +236,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
     // WORKAROUND: up to Chromium 158 a page does not get its mouse back on a machine that has none (crbug.com/581922008). A new page has one.
     if (wasPhone && !phone && !(await page.run(() => matchMedia('(pointer: fine)').matches))) {
       const old = page
-      page = await load(browser, html, refused)
+      page = await load(browser, html, refused, begins)
       await old.close()
       if (faces) await wear()
       await emulate(page, frame)
@@ -253,7 +260,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       const read = await page.run(readPage, MARK, LOST, MEANT)
       // What was gone for a moment, to find out what is too wide, moves from its beginning again.
       if (read.spill) await page.run(rest)
-      const nodes = await page.run(readNodes, MARK), worn = await page.run(readWorn, MARK, OF, OURS)
+      const nodes = await page.run(readNodes, MARK), worn = await page.run(readWorn, MARK, OF, OURS, BEGINS)
       // In the words of `refused`, so that the two can be held against each other.
       const facts: Facts = { ...read, pictures: read.pictures.map(p => ({ ...p, lost: p.lost && asWritten(p.lost) })) }
       whole = { x: 0, y: 0, width: frame.width, height: Math.min(TALLEST, lengthOf(frame, facts.height)) }
@@ -271,6 +278,8 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
         const near = await pixels({ x, y, width, height }, scale)
         figures.push(figured({ ...f, x: f.x - x, y: f.y - y }, near, scale) ?? far)
       }
+      const struck: Struck[] = []
+      for (const { here, place } of placesOf(strikesIn(facts.lines, bare, HALF))) struck.push(...strengths(here, await pixels(place, CLOSE), place, CLOSE))
       // Over a picture or a gradient no style tells what is around a field.
       const controls = facts.controls.map(c => (c.bounds && !c.bounds.on ? { ...c, bounds: { ...c.bounds, on: groundAround(c.bounds, bare, HALF) ?? null } } : c))
       const loud = loudOn(palette), shade = [...facts.lines, ...facts.typed].some(l => l.cast && l.within) ? await painted('transparent', true) : undefined
@@ -285,7 +294,8 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       return {
         frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(whole, 1)), tally: own, palette, counts: countsOf(facts, patches(own), frame),
         room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF },
-        measured: measure({ facts: { ...facts, controls }, lines, typed, meetings, figures, nodes, frame, blank }), unread: unreadOf(facts, lines, worn),
+        measured: measure({ facts: { ...facts, controls }, lines, typed, meetings, figures, struck, showsSide: sidesIn(bare, HALF), nodes, frame, blank }),
+        unread: unreadOf(facts, lines, worn),
       }
     },
     picture: (region = whole, scale = 1) => shoot(region, scale, { format: 'webp', quality: QUALITY }),

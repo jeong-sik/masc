@@ -17,7 +17,7 @@ import { allOf, type Drawing, type Frame, type Region, type Seen, TALLEST } from
 import { readNodes } from './eyes/nodes.ts'
 import { type Noticed, noticed } from './eyes/noticed.ts'
 import type { Pixels } from './eyes/png.ts'
-import { readWorn } from './eyes/worn.ts'
+import { BEGINS, readWorn } from './eyes/worn.ts'
 import { MARK, OF, OURS } from './expand.ts'
 import type { Keep } from './foundation.ts'
 import { lengthOf } from './frames.ts'
@@ -278,7 +278,7 @@ export async function inState(stage: Stage, { state, at, scale: wanted }: Asked)
   const lay = async (): Promise<void> => { await dress(frame); await drawing.settle() }
   const now = async (): Promise<Remembered> => {
     await lay()
-    const nodes = await drawing.run(readNodes, MARK), worn = await drawing.run(readWorn, MARK, OF, OURS)
+    const nodes = await drawing.run(readNodes, MARK), worn = await drawing.run(readWorn, MARK, OF, OURS, BEGINS)
     return { ...rest, nodes, worn, long: lengthOf(frame, await drawing.run(() => document.documentElement.scrollHeight)) }
   }
   const shoot = async (region: Region) => ({ pixels: await drawing.pixels(region), picture: await drawing.picture(region, scale) })

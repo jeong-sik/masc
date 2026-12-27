@@ -1145,7 +1145,7 @@ let test_acceptance_during_a_read_remains_due () =
 
 let sampling_interface = "[interface]\nmodel_access=\"host_sampling\"\n"
 let sampling_owner _clock _config =
-  Lane_addon_worker_backend.register_sampling_factory (fun ~sw:_ ~store ~instance_id ~package ~binding:_ ->
+  Lane_addon_worker_backend.register_sampling_factory (fun ~store ~instance_id ~package ~binding:_ ->
     Lane_addon_sampling.create ~store ~package ~instance_id ~route:"fixture"
       ~invoke:(fun ~route:_ ~request:_ _ -> Error "unexpected model call") ());
   fun () -> ()

@@ -5,7 +5,7 @@ module Words = Design_studio_words
 
 include Design_studio_wire
 
-let version = 2
+let version = 3
 
 let string text : Yojson.Safe.t = `String text
 let strings texts : Yojson.Safe.t = `List (List.map string texts)
@@ -96,6 +96,8 @@ let fonts draft =
       let one = closed (let+ (_ : string) = need "family" text and+ (_ : string) = need "why" any_text in ()) in
       closed (let+ (_ : unit list) = need "missing" (many one) in ()))
 
+type spot = { frame : string; x : float; y : float; width : float; height : float }
+
 type shown = {
   frame : string;
   width : int;
@@ -106,11 +108,12 @@ type shown = {
   facts : string;
 }
 
-type reading = { value : Laws.share; say : string; meant : string option }
+type habit = { key : string; say : string }
+type reading = { value : Laws.share; say : string; meant : string option; spots : spot list }
 
 type bound = {
   promise : string;
-  house : bool;
+  house : string option;
   low : Laws.share option;
   high : Laws.share option;
   readings : reading list;
@@ -122,6 +125,8 @@ type drawn = {
   bounds : bound list;
   lacking : string list;
   notes : string list;
+  habits : habit list;
+  usual : string option;
   whole : bool;
 }
 
@@ -130,6 +135,14 @@ let share = Shape.(checked (function
     | [] | [ _ ] | _ :: _ :: _ :: _ -> Error "must be the parts and the whole")
     (many (whole ~least:(- largest) ~most:largest)))
 
+let spot = Shape.(closed (
+    let+ frame = need "frame" text and+ x = need "x" number and+ y = need "y" number
+    and+ width = need "width" number and+ height = need "height" number in
+    { frame; x; y; width; height }))
+
+(* An answer has them only when there are some. *)
+let spots key = Shape.(let+ spots = may key (many spot) in Option.value spots ~default:[])
+
 let shown = Shape.(closed (
     let+ frame = need "frame" text and+ width = need "width" size and+ height = need "height" size
     and+ picture = need "picture" sha and+ glance = need "glance" sha and+ outline = need "outline" sha
@@ -137,22 +150,37 @@ let shown = Shape.(closed (
     { frame; width; height; picture; glance; outline; facts }))
 
 let reading = Shape.(closed (
-    let+ value = need "value" share and+ say = need "say" any_text and+ meant = may "meant" any_text in
-    { value; say; meant }))
+    let+ value = need "value" share and+ say = need "say" any_text and+ meant = may "meant" any_text
+    and+ spots = spots "spots" in
+    { value; say; meant; spots }))
 
 let bound = Shape.(
     let of_the_house = "house", true in
     let sorts = of_the_house :: List.map (fun sort -> Foundation.sort_text sort, false) Foundation.sorts in
+    let house = that (function
+        | true, (Some (_ : string) as check) -> Ok check
+        | false, None -> Ok None
+        | true, None -> Error "a promise of every design has a name"
+        | false, Some _ -> Error "a promise of a foundation is called by its line")
+        (let+ of_the_house = need "sort" (one_of sorts) and+ check = may "check" text in of_the_house, check) in
     closed (
-      let+ promise = need "text" text and+ house = need "sort" (one_of sorts) and+ low = may "low" share
-      and+ high = may "high" share and+ readings = need "readings" (many reading) in
+      let+ promise = need "text" text and+ house = house and+ low = may "low" share and+ high = may "high" share
+      and+ readings = need "readings" (many reading) in
       { promise; house; low; high; readings }))
+
+let habit = Shape.(closed (let+ key = need "key" text and+ say = need "say" any_text in { key; say }))
+
+let text_or_null = Shape.(checked (function
+    | `Null -> Ok None
+    | `String text -> Ok (Some text)
+    | _ -> Error "must be a text or null") anything)
 
 let drawn_fields = Shape.(
     let+ page = need "page" sha and+ shown = need "frames" (many shown) and+ bounds = need "bounds" (many bound)
     and+ lacking = need "lacking" (many any_text) and+ notes = need "notes" (many any_text)
+    and+ habits = need "habits" (many habit) and+ usual = need "usual" text_or_null
     and+ whole = need "whole" flag in
-    { page; shown; bounds; lacking; notes; whole })
+    { page; shown; bounds; lacking; notes; habits; usual; whole })
 
 let drawn = Shape.closed drawn_fields
 
@@ -160,7 +188,7 @@ let draw draft ~frames ~brief =
   question Drawing "draw" [ "draft", draft_json draft; "frames", strings frames; "brief", string brief ]
     Shape.(closed (let+ drawn, sent = as_sent drawn_fields in drawn, `Assoc sent))
 
-type changed = { key : string; because : string list; line : string }
+type changed = { key : string; because : string list; line : string; was : spot list; is : spot list }
 type difference = { changed : changed list; same : string list }
 
 let differ ~before ~after ~marks =
@@ -169,8 +197,9 @@ let differ ~before ~after ~marks =
     ([ "before", strings before; "after", strings after ] @ optional "marks" marks pairs)
     Shape.(
       let changed = closed (
-          let+ key = need "key" text and+ because = need "because" (many text) and+ line = need "say" any_text in
-          { key; because; line }) in
+          let+ key = need "key" text and+ because = need "because" (many text) and+ line = need "say" any_text
+          and+ was = spots "was" and+ is = spots "is" in
+          { key; because; line; was; is }) in
       closed (
         let+ changed = need "changes" (many changed) and+ same = need "same" (many any_text) in
         { changed; same }))

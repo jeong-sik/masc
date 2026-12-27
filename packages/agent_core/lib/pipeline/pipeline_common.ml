@@ -60,12 +60,6 @@ let timestamp_now ?clock () =
   | None -> Unix.gettimeofday ()
 ;;
 
-(* Publishing never waits for queue capacity to become available. Each matching
-   subscriber applies its own explicit bounded-queue overflow behavior, and any
-   discarded event is retained in that subscription's dropped_total
-   observation. Do not absorb cancellation or allocation/runtime faults here. *)
-let safe_publish ~log:_ bus event = Event_bus.publish bus event
-
 (* Durable turn/tool observations come from the journal's cursor consumer.
    Store-free runs retain direct, transient event delivery. *)
 let transient_event_bus (agent:Agent_types.t) =

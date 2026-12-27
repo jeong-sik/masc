@@ -55,6 +55,8 @@ export interface Boxes {
   readonly controls: readonly Control[]
   readonly figures: readonly Figure[]
   readonly pictures: readonly Picture[]
+  /** The rectangles that drawings are made of, such as the bars of a chart. */
+  readonly rects: readonly Place[]
   /** Boxes with more to the side than they show, and whether something is cut off there, so that a reader goes on to it. */
   readonly sideways: readonly { readonly at: string; readonly by: number; readonly tells: boolean }[]
   readonly moves: readonly number[]
@@ -111,11 +113,14 @@ export function readBoxes(tools: Inside, lines: Words['lines'], LOST: string): B
     const takesAll = (e: Element, side: string) => e.computedStyleMap().get(`margin-${side}`)?.toString() === 'auto'
     return !takesAll(a, down ? 'bottom' : 'right') && !takesAll(b, down ? 'top' : 'left')
   }
+  const isInk = (c: string) => c !== 'none' && paint(c)[3] > FAINT
   /** Whether a drawing holds more than words. */
   const hasShapes = (svg: Element) => [...svg.querySelectorAll('path, circle, ellipse, rect, line, polyline, polygon, use, image, foreignObject')].some(e => {
     const { fill, stroke } = style(e)
-    return !isKept(e) && (e.matches('use, image, foreignObject') || [fill, stroke].some(c => c !== 'none' && paint(c)[3] > FAINT))
+    return !isKept(e) && (e.matches('use, image, foreignObject') || [fill, stroke].some(isInk))
   })
+  const rects = [...document.body.querySelectorAll('svg rect')].filter(e => !isKept(e) && shown(e) && !hidden(e) && isInk(style(e).fill))
+    .map((e): Place => ({ at: placeOf(e), ...areaOf(onPage(e.getBoundingClientRect())) }))
   const words = lines.map(({ x, y, w, h }): Rect => ({ left: x, top: y, right: x + w, bottom: y + h }))
   let low = Math.max(0, ...lines.filter(l => l.within).map(l => l.view.y + l.view.h))
   /** The address of what is not there. One from outside was taken out of the page, so nobody asked for it. */
@@ -136,7 +141,7 @@ export function readBoxes(tools: Inside, lines: Words['lines'], LOST: string): B
     if (e.parentElement?.closest('svg') || !shown(e) || hidden(e.parentElement)) continue
     const r = e.getBoundingClientRect(), tag = e.localName, isOpen = !hidden(e) && r.width >= 1 && r.height >= 1
     const place = () => ({ at: placeOf(e), ...areaOf(onPage(r)) }), thing = () => ({ ...place(), behind: isBehind(e, onPage(r)) })
-    const broken = e instanceof HTMLImageElement ? e.complete && e.naturalWidth === 0 : e.hasAttribute(LOST), lost = broken ? lostAt(e) : null
+    const broken = e instanceof HTMLImageElement ? e.complete && (e.naturalWidth === 0 || tools.isClear(e)) : e.hasAttribute(LOST), lost = broken ? lostAt(e) : null
     if (lost !== null || (tag === 'img' && isOpen)) pictures.push({ ...place(), broken, lost, named: e.hasAttribute('alt') })
     if (!isOpen) continue
     const fill = paint(s.backgroundColor)
@@ -191,7 +196,7 @@ export function readBoxes(tools: Inside, lines: Words['lines'], LOST: string): B
   const tells = ({ left, top, right, bottom }: Rect) => [...words, ...painted.filter(t => t.right - t.left < right - left)]
     .some(t => t.top < bottom && t.bottom > top && [left, right].some(side => t.left < side - PEEK && t.right > side + PEEK))
   return {
-    boxes, runs, controls, figures, pictures, moves: [...moves], low,
+    boxes, runs, controls, figures, pictures, rects, moves: [...moves], low,
     sideways: sideways.map(({ at, by, box }) => ({ at, by, tells: tells(box) })),
   }
 }

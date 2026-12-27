@@ -732,9 +732,9 @@ let test_unified_bootstrap_and_demotion_cleanup () =
                streams
          | _ -> false)
        cmds2);
-  (match View_freshness.active_view_ssot_mode m2 with
-  | Model.Live_sse { planned_count = 2; _ } -> ()
-  | Model.Live_sse _ | Model.Synced_snapshot _ | Model.Snapshot_only _ ->
+  (match View_freshness.mode m2 with
+  | View_freshness.Live_sse { planned_count = 2; _ } -> ()
+  | View_freshness.Live_sse _ | View_freshness.Synced_snapshot _ | View_freshness.Snapshot_only _ ->
       Alcotest.fail "Account Pulse should count Observer + Fleet streams");
 
   (* Reply_dashboard_shell never mutates auth_session *)
@@ -800,14 +800,14 @@ let test_unified_bootstrap_and_demotion_cleanup () =
   in
   Alcotest.(check bool) "worker PAT Synced_snapshot degrades to Snapshot_only (no observer)"
     true
-    (match View_freshness.active_view_ssot_mode m_pat_wiki with
-    | Model.Snapshot_only _ -> true
-    | Model.Live_sse _ | Model.Synced_snapshot _ -> false);
+    (match View_freshness.mode m_pat_wiki with
+    | View_freshness.Snapshot_only _ -> true
+    | View_freshness.Live_sse _ | View_freshness.Synced_snapshot _ -> false);
   let m_player = Model.initial ~auth_session:Rbac.player_session () in
   Alcotest.(check bool) "player_session SSOT mode is Snapshot_only" true
-    (match View_freshness.active_view_ssot_mode m_player with
-    | Model.Snapshot_only _ -> true
-    | Model.Live_sse _ | Model.Synced_snapshot _ -> false);
+    (match View_freshness.mode m_player with
+    | View_freshness.Snapshot_only _ -> true
+    | View_freshness.Live_sse _ | View_freshness.Synced_snapshot _ -> false);
 
   (* SSE 401 on authenticated session transitions to Signed_out + Auth_gate *)
   let m_sse_401, _ =

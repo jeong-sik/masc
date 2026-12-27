@@ -15,8 +15,10 @@ import {
   mergeCustomReport, type Unfetched, withCustomFonts,
 } from './fonts.ts'
 import type { Foundation, Keep } from './foundation.ts'
+import { nameOf, readFrame } from './frames.ts'
 import { fold, folded, type Sized } from './board.ts'
 import { ground } from './ground.ts'
+import type { Habit } from './habits.ts'
 import { house } from './house.ts'
 import { lettersOf } from './letters.ts'
 import { atMoments, type Still, type Strip, type Timed } from './moments.ts'
@@ -28,7 +30,8 @@ import { isJudged, type Page } from './specimen.ts'
 import { type Asked, inState, type Nothing, type Stage, type States } from './states.ts'
 import { type Stray, strays } from './stray.ts'
 import { type Other, type Stressed, type Unchanged, under } from './stress.ts'
-import type { Values } from './values.ts'
+import { lookOf, type Shared, usualOf } from './usual.ts'
+import { screenOf, type Values } from './values.ts'
 
 export interface Job extends Page {
   readonly lang: string
@@ -87,6 +90,10 @@ export interface Made extends Omit<Composed, 'drawn' | 'leaving' | 'outside'> {
   readonly a11y: readonly A11yCheck[]
   /** Concrete factual entities on the page that do not appear in `brief`. */
   readonly briefFindings: readonly BriefFinding[]
+  /** What it looks like, in words that can be counted among designs, read where it is widest, and in the light if it was drawn so. */
+  readonly look: readonly Habit[]
+  /** What of that it shares with many pages that models drew. */
+  readonly usual: Shared | undefined
 }
 
 const SYSTEM = /^(-apple-system|blinkmacsystemfont|system-ui|ui-\w+(-\w+)?|serif|sans-serif|monospace|cursive|fantasy|math|emoji)$/i
@@ -191,6 +198,12 @@ const rules = (cuts: readonly Cut[], leads: Leads, packed: boolean) =>
   [...cuts.map(c => face(c, packed && c.format !== 'woff2' ? toWoff2(c.data) : undefined)), ...leadRules(leads)].join('\n')
 /** What a drawing of this job can keep. A specimen keeps no promise about a page. */
 const heldIn = ({ foundation, specimen }: Job): readonly Keep[] => (foundation?.read.promises ?? []).filter(promise => !specimen || isJudged(promise))
+/** Where it is found what the lines of a specimen need. At the ends of its screens they need the same whichever frame is drawn, so one that is looked at alone shows them as all others do. */
+const settledAt = ({ foundation, frames, specimen }: Job): readonly Frame[] => {
+  if (!specimen || !foundation) return []
+  const { narrow, wide } = screenOf(foundation.values)
+  return [...new Map([...[narrow, wide].flatMap(width => readFrame(`${Math.round(width)}`) ?? []), ...frames].map(frame => [nameOf(frame), frame])).values()]
+}
 /** The axes that a sheet moves by their own names. */
 const axesIn = (text: string) => [...new Set([...text.matchAll(/["']([A-Za-z]{4})["']\s+-?[\d.]/g)].map(m => m[1]!))]
 
@@ -240,6 +253,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
         await drawing.carry(rules([...cuts.values()], leads, false))
         return drawing.see(frame)
       }
+      for (const frame of settledAt(job)) await see(frame)
       for (const [i, frame] of job.frames.entries()) {
         const seen = await see(frame), also = i ? undefined : more?.(seen)
         all.push(await at(drawing, seen, dress, composed))
@@ -319,6 +333,8 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
           const semantic = [...semanticSeen.values()].filter(c => c.status !== 'pass' || !failedSemanticIds.has(c.id))
           const a11y: A11yCheck[] = [...apcaSeen.values(), ...semantic]
           const briefFindings = !specimen && job.brief?.trim() ? checkBriefFidelity(page, job.brief) : []
+          // The pages that were counted were not read in the dark.
+          const [widest] = shown.map(s => s.seen).toSorted((a, b) => Number(a.frame.dark) - Number(b.frame.dark) || b.frame.width - a.frame.width), read = job.foundation?.read, look = widest ? lookOf(widest, read, specimen) : []
           return {
             specimen, crowded: job.foundation ? sayCrowded(job.foundation, leads) : [],
             // A family draws the letters that it has, which can be the fewer ones on a page.
@@ -334,6 +350,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
             refused: [...new Set([...outside.map(asWritten), ...drawing.refused])],
             a11y,
             briefFindings,
+            look, usual: widest && usualOf(look, widest.frame, read),
           }
         },
         // Where its widths turn is tested with the engine, and no author could mend it.

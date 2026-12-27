@@ -15,7 +15,7 @@ import type { Sort } from './foundation.ts'
 import type { Loss } from './loss.ts'
 import type { Share } from './share.ts'
 
-export const PROTOCOL = 2
+export const PROTOCOL = 3
 
 /** The SHA-256 of some bytes, in 64 small hex digits. */
 export type Sha = string
@@ -171,8 +171,22 @@ export interface Look {
   readonly cases?: readonly Case[]
 }
 
-/** Drawings beside each other in one picture. */
-export interface Beside { readonly ask: 'beside'; readonly cells: readonly { readonly label: string; readonly picture: Sha; readonly width: number; readonly height: number }[] }
+/**
+ * Drawings beside each other in one picture. From `far` each is there twice: what a
+ * screen shows of it, small, and the same blurred until only its masses are left.
+ */
+export interface Beside {
+  readonly ask: 'beside'
+  readonly cells: readonly {
+    readonly label: string
+    readonly picture: Sha
+    readonly width: number
+    readonly height: number
+    /** What it was drawn at, such as "390". `far` needs it, since a screen shows only so much of a page. */
+    readonly frame?: string
+  }[]
+  readonly far?: boolean
+}
 
 /** The files of a release, in one tar. A foundation goes out without a page too, and with its specimen. */
 export interface Carry {
@@ -188,7 +202,7 @@ export interface Carry {
   readonly story: readonly string[]
 }
 
-/** Reads a foundation off something that was made elsewhere. */
+/** Reads a foundation off something that was made elsewhere, and off a picture the colours that one could begin with. */
 export interface Lift {
   readonly ask: 'lift'
   readonly from: 'page' | 'css' | 'tokens' | 'tailwind' | 'design.md' | 'picture'
@@ -218,6 +232,9 @@ export interface Shown {
   readonly facts: Sha
 }
 
+/** Where an element lies at one of the sizes, in px of the page. */
+export interface Spot { readonly frame: string; readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+
 /** Something that was measured. Places with the same number and nothing to tell apart are one reading. */
 export interface Reading {
   readonly value: Share
@@ -228,10 +245,18 @@ export interface Reading {
   readonly say: string
   /** Why its author wants it so. Such a reading breaks no promise, and is told on its own. */
   readonly meant?: string
+  /**
+   * Of one that lies outside what every design promises, the element that `say`
+   * names, at each size where it does. Left out for the page as a whole. A size
+   * that nobody asked for has no picture and can be among them.
+   */
+  readonly spots?: readonly Spot[]
 }
 
 /** A promise, and all that was measured for it. */
 export interface Bound {
+  /** Its name in data/eyes.json, when it is one that every design makes. */
+  readonly check?: string
   /** `area(accent) <= 5%`, or in words when it is one that every design makes. */
   readonly text: string
   /** Where its line stands in the foundation. `house`: every design promises it, and no line says so. */
@@ -253,6 +278,10 @@ export interface Drawn {
   readonly lacking: readonly string[]
   /** What is worth knowing and breaks nothing: first that there is no page yet, where that is so, then fonts, values written out instead of named, what was not looked at. */
   readonly notes: readonly string[]
+  /** What it looks like in a few words that can be counted among designs, such as a cream ground. */
+  readonly habits: readonly { readonly key: string; /** Reads after "it has". */ readonly say: string }[]
+  /** Those of them that models draw when nobody asks, in a line. Null where there are none, or where the foundation says why. */
+  readonly usual: string | null
   /** False when something that can come later was missing, such as a font. The add-on does not keep such an answer. */
   readonly whole: boolean
 }
@@ -269,6 +298,13 @@ export interface Changed {
   readonly because: readonly string[]
   /** A whole line, frame included. */
   readonly say: string
+  /**
+   * Where that is seen in the drawing before, and in this one. Left out for what
+   * only moved or grew because something else did, and for the page itself. What
+   * is in one of the drawings alone has no place in the other.
+   */
+  readonly was?: readonly Spot[]
+  readonly is?: readonly Spot[]
 }
 
 /** Measurements from one drawing. No source, rule text, links or arbitrary attributes. */
@@ -325,7 +361,15 @@ export interface Answers {
   readonly beside: { readonly picture: Sha; readonly width: number; readonly height: number }
   readonly carry: { readonly tar: Sha; readonly bytes: number; readonly files: readonly { readonly name: string; readonly bytes: number }[]; readonly lost: readonly Loss[] }
   /** A page gives a sheet too, whose own values have given way to the names of the foundation. */
-  readonly lift: { readonly foundation: string; readonly sheet?: string; readonly lost: readonly Loss[] }
+  readonly lift: {
+    /** A picture gives none. */
+    readonly foundation?: string
+    readonly sheet?: string
+    /** What was found and what was not, in whole lines of 8,000 bytes together at most. A foundation that is longer is told here by its shared names and how the others begin. */
+    readonly say: readonly string[]
+    /** All that did not come along as it was, with every name. */
+    readonly lost: readonly Loss[]
+  }
 }
 
 /** Why a question has no answer. A word outside this list means that the two sides are of different builds. */

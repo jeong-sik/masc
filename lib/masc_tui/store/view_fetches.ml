@@ -937,12 +937,6 @@ let fetches_for_inspector ~force (m : Model.t) =
                && not m.runtime.skill_editor_sources_auth_denied)
            && needs_fetch ~force m.runtime.skill_editor_sources)
            Cmd.Get_skill_editor_sources
-      |> add_if
-           ((force
-            || (not m.runtime.skill_editor_tools_absent)
-               && not m.runtime.skill_editor_tools_auth_denied)
-           && needs_fetch ~force m.runtime.skill_editor_tools)
-           Cmd.Get_skill_editor_tools
   | Some (Nav.Exact_run_inspector run_id) ->
       []
       |> add_if
@@ -1487,12 +1481,6 @@ let fetches_for_workspace ~force (m : Model.t) =
                          && not m.runtime.skill_editor_sources_auth_denied)
                      && needs_fetch ~force m.runtime.skill_editor_sources)
                      Cmd.Get_skill_editor_sources
-                |> add_if
-                     ((force
-                      || (not m.runtime.skill_editor_tools_absent)
-                         && not m.runtime.skill_editor_tools_auth_denied)
-                     && needs_fetch ~force m.runtime.skill_editor_tools)
-                     Cmd.Get_skill_editor_tools
             | Runtime_state.Tools_prompts_presets ->
                 let presets_allowed =
                   force

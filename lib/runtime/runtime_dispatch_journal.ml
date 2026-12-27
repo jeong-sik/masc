@@ -1,9 +1,20 @@
 (* The authorization key never leaves the worker until it has terminal evidence.
    A prepared row alone has no recovery action that could send a generation. *)
 module Sqlite3 = Masc_sqlite3.Sqlite3
+open Result.Syntax
 
 type call = { id : string; request : string; key : string }
 type scope = { origin : string; authority : string; account : string }
+
+let unavailable = "Dispatch worker journal unavailable"
+
+(* The rows hold authorization keys, so an error names the step and leaves
+   out what SQLite says of it. *)
+module Sql = Sqlite_statement.Make (struct
+    type t = string
+
+    let sqlite ~operation ~detail:_ = Printf.sprintf "%s: %s" unavailable operation
+  end)
 
 let schema = {|
   CREATE TABLE IF NOT EXISTS dispatch_calls (
@@ -37,63 +48,50 @@ let with_db dir f =
         match Sqlite_file.set_journal db Delete with
         | Error _ -> Error "Dispatch worker journal mode unavailable"
         | Ok () ->
-          Sqlite3.Rc.check (Sqlite3.exec db "PRAGMA synchronous=EXTRA");
-          Sqlite3.Rc.check (Sqlite3.exec db schema);
+          let* () =
+            Sql.exec db ~operation:"create the calls table" ("PRAGMA synchronous=EXTRA;" ^ schema)
+          in
           f db
     end
   with
   | Unix.Unix_error _ | Sqlite3.Error _ | Sqlite3.SqliteError _ | Sqlite3.InternalError _ ->
-    Error "Dispatch worker journal unavailable"
+    Error unavailable
 ;;
 
-let statement db sql values f =
-  let stmt = Sqlite3.prepare db sql in
-  Fun.protect ~finally:(fun () -> ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t)) @@ fun () ->
-  Sqlite3.Rc.check (Sqlite3.bind_values stmt values);
-  f stmt
-;;
 let text s = Sqlite3.Data.TEXT s
-let update db sql values =
-  statement db sql values (fun stmt ->
-    if Sqlite3.step stmt = Sqlite3.Rc.DONE then Ok (Sqlite3.changes db)
-    else Error "Dispatch worker journal update failed")
+let update db ~operation sql values =
+  let+ () = Sql.run db ~operation sql values in
+  Sqlite3.changes db
 ;;
 let prepare ~dir scope ~request =
   let call = { id = Random_id.uuid_v7 (); request; key = Random_id.hex ~bytes:32 } in
   with_db dir (fun db ->
-    update db "INSERT INTO dispatch_calls(id,origin,authority,account,request,key) VALUES(?,?,?,?,?,?)"
+    update db ~operation:"record a call" "INSERT INTO dispatch_calls(id,origin,authority,account,request,key) VALUES(?,?,?,?,?,?)"
       (List.map text [call.id;scope.origin;scope.authority;scope.account;request;call.key])
     |> Result.map (fun _ -> call))
 ;;
 let record_terminal ~dir call ~digest ~evidence =
   with_db dir (fun db ->
-    let open Result.Syntax in
-    let* changed = update db
+    let* changed = update db ~operation:"record a terminal"
       "UPDATE dispatch_calls SET terminal=?, evidence=? WHERE id=? AND key=? AND (terminal IS NULL OR terminal=?)"
       [text digest;Sqlite3.Data.BLOB evidence;text call.id;text call.key;text digest] in
     if changed = 1 then Ok () else Error "Dispatch worker terminal has no matching intent")
 ;;
 let forget ~dir call =
   with_db dir (fun db ->
-    update db "DELETE FROM dispatch_calls WHERE id=? AND key=?" [text call.id;text call.key]
+    update db ~operation:"forget a call" "DELETE FROM dispatch_calls WHERE id=? AND key=?" [text call.id;text call.key]
     |> Result.map ignore)
 ;;
 let pending ~dir scope =
   with_db dir (fun db ->
-    statement db
+    Sql.rows db ~operation:"read settled calls"
       "SELECT id,request,key,terminal,evidence FROM dispatch_calls WHERE origin=? AND authority=? AND account=? AND terminal IS NOT NULL ORDER BY id"
-      (List.map text [scope.origin;scope.authority;scope.account]) (fun stmt ->
-        let rec read acc =
-          let rc = Sqlite3.step stmt in
-          if rc = Sqlite3.Rc.DONE then Ok (List.rev acc)
-          else if rc = Sqlite3.Rc.ROW then
-            let col = Sqlite3.column_text stmt in
-            let terminal = col 3 in
-            (match Sqlite3.column stmt 4 with
-             | BLOB evidence when Agent_core_sha256.hex evidence = terminal ->
-               read (({id=col 0;request=col 1;key=col 2}, terminal) :: acc)
-             | BLOB _ | NONE | NULL | INT _ | FLOAT _ | TEXT _ ->
-               Error "Dispatch worker terminal evidence does not match its digest")
-          else Error "Dispatch worker journal read failed"
-        in read []))
+      (List.map text [scope.origin;scope.authority;scope.account]) (fun row ->
+        let col = Sqlite3.column_text row in
+        let terminal = col 3 in
+        match Sqlite3.column row 4 with
+        | BLOB evidence when Agent_core_sha256.hex evidence = terminal ->
+          Ok ({id=col 0;request=col 1;key=col 2}, terminal)
+        | BLOB _ | NONE | NULL | INT _ | FLOAT _ | TEXT _ ->
+          Error "Dispatch worker terminal evidence does not match its digest"))
 ;;

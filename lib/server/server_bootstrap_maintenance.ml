@@ -276,6 +276,28 @@ let run_periodic_task_gc config ~days =
   | exn ->
     Log.Server.error "periodic task gc failed: %s" (Printexc.to_string exn)
 
+let prune_webhook_inbox (config : Workspace.config) =
+  try
+    let retention_days = File_setting.(read webhook_retention_days) in
+    match
+      Lane_webhook_ingress_store.prune_settled ~config ~retention_days
+        ~unread:(Patchbay_keeper_delivery.unread_webhooks ~base_path:config.base_path)
+    with
+    | Ok 0 -> ()
+    | Ok pruned ->
+      Log.Server.info
+        "webhook inbox prune: pruned %d row(s) (retention=%dd)"
+        pruned
+        retention_days
+    | Error err ->
+      Log.Server.error
+        "webhook inbox prune failed: %s"
+        (Lane_webhook_ingress_store.error_to_string err)
+  with
+  | Eio.Cancel.Cancelled _ as e -> raise e
+  | exn ->
+    Log.Server.error "webhook inbox prune failed: %s" (Printexc.to_string exn)
+
 let recover_keeper_config_journal_on_startup ~base_path =
   let recover () =
     Keeper_config_journal.recover_interrupted ~base_path
@@ -1033,30 +1055,7 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
             | exn ->
               Log.Server.error "external activity prune failed: %s"
                 (Printexc.to_string exn));
-           (try
-              let retention_days =
-                Env_config_runtime_services.Maintenance.jsonl_retention_days ()
-              in
-              match
-                Lane_webhook_ingress_store.prune_settled
-                  ~config:(Mcp_server.workspace_config state)
-                  ~retention_days
-              with
-              | Ok 0 -> ()
-              | Ok pruned ->
-                Log.Server.info
-                  "webhook inbox prune: pruned %d row(s) (retention=%dd)"
-                  pruned
-                  retention_days
-              | Error err ->
-                Log.Server.error
-                  "webhook inbox prune failed: %s"
-                  (Lane_webhook_ingress_store.error_to_string err)
-            with
-            | Eio.Cancel.Cancelled _ as e -> raise e
-            | exn ->
-              Log.Server.error "webhook inbox prune failed: %s"
-                (Printexc.to_string exn))
+           prune_webhook_inbox (Mcp_server.workspace_config state)
          end;
          (* Dual-write consistency audit of the chat event
             journal against keeper_chat_store. Runs hourly — far more often

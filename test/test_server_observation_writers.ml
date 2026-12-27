@@ -120,9 +120,9 @@ let test_actual_agent_and_log_inputs_preserve_writer_outcomes () =
         (List.mem (Input.Workspace_agent_signal {agent = "foreign-agent"}) !other);
       write config ~previous:(Some first) first;
       check int "an unchanged record creates no writer notification" own_count (List.length !own);
-      Log.legacy_stderr ~level:Log.Info ~module_name:"UnrelatedLog" "unrelated source";
+      Log.emit Log.Info ~module_name:"UnrelatedLog" "unrelated source";
       check int "unrelated process logging is not a source input" own_count (List.length !own);
-      Log.legacy_stderr ~level:Log.Error
+      Log.emit Log.Error
         ~module_name:"FailingRingObserver" "original process selection source";
       check int "agent observer failures are counted without changing either write"
         (failed_agents + 2) (Workspace_agent_record.signal_observer_failures ());

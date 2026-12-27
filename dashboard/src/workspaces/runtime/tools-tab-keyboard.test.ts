@@ -94,7 +94,7 @@ function skillSave(
 ) {
   return jsonResponse({
     status, reason,
-    preview: { profile: { reference: skillReference(name, current) }, diagnostics: [] },
+    preview: { reference: skillReference(name, current) },
     ...(status === 'unchanged' ? {} : {
       previous_content_revision: previous, previous_body_root: 'workspace',
       previous_body_path: `.masc/skill-history/${previous}.md`,
@@ -715,11 +715,11 @@ describe('ToolsTab keyboard & filter UX', () => {
     await waitFor(() => expect(preview).toHaveBeenCalledOnce())
     fireEvent.input(editor(), { target: { value: 'after' } })
     pending.answer(jsonResponse({
-      preview: { profile: { reference: skillReference('alpha-skill', 'candidate') }, diagnostics: ['obsolete diagnostic'] },
+      preview: { reference: skillReference('alpha-skill', 'candidate') },
     }))
     await answered()
     expect(editor().value).toBe('after')
-    expect(within(container).queryByText(/obsolete diagnostic/)).toBeNull()
+    expect(within(container).queryByText('검증 통과')).toBeNull()
   })
 
   it('says that a saved Skill is not live until it opens again, and does not put the next save on top of a text nobody has seen', async () => {
@@ -776,7 +776,7 @@ describe('ToolsTab keyboard & filter UX', () => {
       await within(container).findByRole('alert')
       edit('keep editing')
       published = true
-      frames.enqueue(new TextEncoder().encode('data: {"type":"skill_catalog_published"}\n\n'))
+      frames.enqueue(new TextEncoder().encode('data: {"type":"workspace_dataset_changed","dataset":"dashboard_observation","topic":"skills"}\n\n'))
       await waitFor(() => expect(skillButtons()[0]!.textContent).toContain('41B'))
       expect(reads).toEqual(['r1'])
       expect(editor().value).toBe('keep editing')

@@ -1,27 +1,7 @@
-let find_entry ~module_name ~message =
-  Log.Ring.recent ~limit:50 ~module_filter:module_name ()
-  |> List.find_opt (fun (entry : Log.Ring.entry) -> String.equal entry.message message)
-
 let latest_seq () =
   match Log.Ring.recent ~limit:1 () with
   | (entry : Log.Ring.entry) :: _ -> entry.seq
   | [] -> -1
-
-let test_legacy_traceln_records_metadata () =
-  let module_name = "TestLogLegacy" in
-  let message =
-    Printf.sprintf "[WARN] legacy warning %f" (Unix.gettimeofday ())
-  in
-  Log.legacy_traceln ~level:Log.Warn ~module_name message;
-  match find_entry ~module_name ~message with
-  | None -> Alcotest.fail "legacy traceln entry not found"
-  | Some (entry : Log.Ring.entry) ->
-      Alcotest.(check string)
-        "source" "legacy_traceln"
-        (Log.source_to_string entry.source);
-      Alcotest.(check string)
-        "level" "WARN"
-        (Log.level_to_string entry.level)
 
 let test_recent_since_seq_returns_only_new_entries () =
   let module_name = "TestLogDelta" in
@@ -378,21 +358,21 @@ let test_publication_hook_observes_actual_ring_overwrite () =
     unsubscribe (); Console_sink.For_testing.set_writer None) (fun () ->
     (* Only the convenience console mirror is suppressed. The actual log
        producer and ring capacity/overwrite path remain in use. *)
-    Log.legacy_stderr ~level:Log.Info ~module_name "original retained slot";
+    Log.emit Log.Info ~module_name "original retained slot";
     let original = match !original with
       | Some original -> original | None -> Alcotest.fail "actual ring publication was not observed" in
     for _ = 1 to 12 do
-      Log.legacy_stderr ~level:Log.Info ~module_name "newer module-window entry"
+      Log.emit Log.Info ~module_name "newer module-window entry"
     done;
     for _ = 1 to Log.Ring.capacity - 12 do
-      Log.legacy_stderr ~level:Log.Info ~module_name:"RingCapacityFill" "later ring entry"
+      Log.emit Log.Info ~module_name:"RingCapacityFill" "later ring entry"
     done;
     match !overwritten with
     | [previous, replacing] ->
         Alcotest.(check int) "the source hook retains the exact overwritten incarnation" original.seq previous.seq;
         Alcotest.(check int) "the actual capacity wrap replaces this slot" (original.seq + Log.Ring.capacity) replacing.seq;
         for _ = 1 to 12 do
-          Log.legacy_stderr ~level:Log.Info ~module_name:"RingCapacityFill" "overwrite selected module row"
+          Log.emit Log.Info ~module_name:"RingCapacityFill" "overwrite selected module row"
         done;
         Alcotest.(check int) "all 12 newer module overwrites are observed" 12 !module_overwrites;
         Alcotest.(check int) "all overwritten module rows have actually left the retained ring" 0
@@ -492,8 +472,6 @@ let () =
           test_publication_hook_observes_actual_ring_overwrite;
         Alcotest.test_case "recent filter case-insensitive module, bitmask categories, and O(1) miss alloc" `Quick
           test_recent_filter_ci_categories_and_zero_alloc_miss;
-        Alcotest.test_case "legacy traceln records metadata" `Quick
-          test_legacy_traceln_records_metadata;
         Alcotest.test_case "recent since_seq returns only new entries" `Quick
           test_recent_since_seq_returns_only_new_entries;
         Alcotest.test_case "recent before_seq returns only older entries" `Quick

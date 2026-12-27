@@ -18,7 +18,8 @@ import { foundApartAt, mergedBy, replaceModel } from './replace-edit'
 import { FormNote } from './save-note'
 import { Fields, SaveButton, useSaving } from './saving'
 import {
-  ALL_EFFORTS, howItThinks, isDescribedByHand, isUnfinished, takesEffort, withKnownTools, withModel, type ModelRef, type StepDraft, type Thinks,
+  ALL_EFFORTS, howItThinks, isDescribedByHand, isUnfinished, takesEffort, withKnownTools, withModel, withWanted, type ModelRef, type StepDraft, type Thinks,
+  type Wanted,
 } from './step-draft'
 import { DescribeField, foundWords, passedWords } from './step-fields'
 import { accountsLeftWords, counted, effortWords, leftBehindWords, listWords, NO_EFFORT, placeWords, say, seatWords } from './words'
@@ -179,9 +180,9 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
                 uses=${uses}
                 calls=${used ? [used.service] : []}
                 isPicked=${(service: string, model: string) => draft?.service === service && draft.model === model}
-                onPick=${saving.field((ref: ModelRef) => {
-                  setChosen(withModel(stored, null, ref))
-                  setEffort(KEEP)
+                onPick=${saving.field((ref: ModelRef, wanted: Wanted) => {
+                  setChosen(withWanted(withModel(stored, null, ref), wanted))
+                  setEffort(wanted.effort ?? KEEP)
                 })}
               />
             </div>

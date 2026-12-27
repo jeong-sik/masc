@@ -181,7 +181,7 @@ let every_reading_counts ~sw:_ folder =
   check "there is nothing of it" "not measured" (judged []);
   let nothing = reading (5, 0) "five of nothing" in
   check "a number that says nothing" "not comparable" (judged [ nothing ]);
-  let of_every_design = at_most ~sort:"house" "the spaces are even" (4, 1) [ nothing; large ] in
+  let of_every_design = at_most ~check:"uneven" "the spaces are even" (4, 1) [ nothing; large ] in
   let report = Report.of_drawing Report.Short (drawn_with folder [ of_every_design ]) in
   Alcotest.(check bool) "and what lies beside it is not lost" true
     (List.exists (String_util.string_contains_substring ~needle:"; five") report)
@@ -190,15 +190,15 @@ let what_an_edit_broke_is_all_told ~sw:_ folder =
   let promise n readings = at_most (Printf.sprintf "promise %d" n) (4, 1) readings in
   let kept = [ reading (3, 1) "three" ] and broken = [ reading (5, 1) "five" ] in
   let all = List.init 40 Fun.id in
-  let overlaps places = at_most ~sort:"house" "words do not lie on other words" (1, 100)
+  let overlaps places = at_most ~check:"overlap" "words do not lie on other words" (1, 100)
       (List.map (reading (2, 100)) places) in
   let before = drawn_with folder (promise 0 broken :: overlaps [ "e2 on e1"; "e4 on e3" ]
                                   :: List.map (fun n -> promise n kept) (List.init 20 succ)) in
   let after = drawn_with folder (overlaps [ "e4 on e3"; "e9 on e8" ] :: List.map (fun n -> promise n broken) all) in
+  let changed key because line = { Protocol.key; because; line; was = []; is = [] } in
   let difference = { Protocol.changed = [
-      { key = "title.size"; because = []; line = "title.size" };
-      { key = "e2 place"; because = [ "title.size" ]; line = "e2" };
-      { key = "e9 colour"; because = [ "e8" ]; line = "e9" } ]; same = [] } in
+      changed "title.size" [] "title.size"; changed "e2 place" [ "title.size" ] "e2";
+      changed "e9 colour" [ "e8" ] "e9" ]; same = [] } in
   let since = Judge.since ~before ~after ~edited:[ "title.size" ] difference in
   texts "broken as it was" [ "words do not lie on other words"; "promise 0" ] (names (List.map fst since.still));
   check "with the place that is new in front" "broken by e9 on e8 e4 on e3" (verdict (fst (List.hd since.still)));
@@ -212,7 +212,7 @@ let what_an_edit_broke_is_all_told ~sw:_ folder =
 
 let what_an_edit_mended_is_told ~sw:_ folder =
   let promises = [ at_most "sizes <= 4" (4, 1); at_most "area(accent) <= 4%" (4, 100);
-                   at_most ~sort:"house" "the spaces are even" (2, 1) ] in
+                   at_most ~check:"uneven" "the spaces are even" (2, 1) ] in
   let drawn readings = drawn_with folder (List.map2 ( @@ ) promises readings) in
   let before = drawn (List.map (fun _ -> [ reading (5, 1) "five" ]) promises) in
   let after = drawn [ [ reading (3, 1) "three" ]; []; [] ] in

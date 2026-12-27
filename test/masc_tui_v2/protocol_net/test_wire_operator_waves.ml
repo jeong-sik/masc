@@ -612,20 +612,13 @@ let test_wave4_layer3_wire_codecs () =
                     ("package_id", `String "ocaml-coding");
                     ("name", `String "ocaml-coding") ] );
               ("content_revision", `String "sha256:abc") ]));
-  (* 2. Skill editor sources, tools, loaded, preview, outcome, refresh *)
+  (* 2. Skill editor sources, loaded, preview, outcome, refresh *)
   let sources =
     expect_ok "decode_skill_editor_sources"
       (Wire_skills.decode_skill_editor_sources
          (parse_json {|{"status":"ready","sources":[{"source_id":"workspace"},{"source_id":"local"}]}|}))
   in
   Alcotest.(check (list string)) "writable sources" [ "workspace"; "local" ] sources;
-  let tools =
-    expect_ok "decode_skill_editor_tools"
-      (Wire_skills.decode_skill_editor_tools
-         (parse_json
-            {|{"schema":"masc.skill-authoring-tools/v1","tools":[{"name":"masc_status","description":"Status","execution":"concurrent"}]}|}))
-  in
-  Alcotest.(check int) "authoring tools count" 1 (List.length tools);
   let loaded =
     expect_ok "decode_skill_editor_loaded"
       (Wire_skills.decode_skill_editor_loaded
@@ -644,9 +637,10 @@ let test_wave4_layer3_wire_codecs () =
     expect_ok "decode_skill_editor_preview"
       (Wire_skills.decode_skill_editor_preview
          (parse_json
-            {|{"ok":true,"status":"valid","preview":{"profile":{"kind":"instruction","activation_tool":"skill_demo","execution":"inline","context":{"body_bytes":42}},"diagnostics":["warn1"]}}|}))
+            {|{"ok":true,"status":"valid","preview":{"reference":{"identity":{"source_id":"workspace","package_id":"demo","name":"demo"},"content_revision":"rev-2"}}}|}))
   in
-  Alcotest.(check (list string)) "preview diagnostics" [ "warn1" ] prev.diagnostics;
+  Alcotest.(check string) "the preview names the skill it checked"
+    loaded.reference prev.checked;
   let outcome =
     expect_ok "decode_skill_editor_outcome"
       (Wire_skills.decode_skill_editor_outcome

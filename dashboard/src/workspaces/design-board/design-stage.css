@@ -69,6 +69,13 @@
   line-height: 1.5;
 }
 
+/* What to look for comes before the question. */
+.db-asked > .db-decides {
+  margin: 0 0 var(--sp-1);
+  color: var(--db-on-mat);
+  font-weight: 600;
+}
+
 .db-asked a {
   display: inline-block;
   padding-block: var(--sp-1);

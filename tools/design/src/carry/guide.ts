@@ -4,16 +4,19 @@
 import { toHex } from '../colour.ts'
 import { cssName, describe } from '../css.ts'
 import type { Value } from '../expression.ts'
-import type { Facet } from '../foundation.ts'
+import type { Definition, Facet } from '../foundation.ts'
 import type { Loss } from '../loss.ts'
 import { declarations } from '../syntax.ts'
 import { attributeOf, isElement, nodesOf } from '../tree.ts'
 import { screenOf } from '../values.ts'
 import { beginning } from './begin.ts'
+import { GIVES_WAY } from './components/element.ts'
 import { type Component, type Components, elementOf, PAGE, scopeRootOf, withNeeds } from './components/part.ts'
 import { type Decided, hasDark, valueOf, writtenOf } from './decided.ts'
 
 export const GUIDE = 'DESIGN.md'
+/** Whoever reads such a file again knows it for one of ours by this sentence. */
+export const OPENING = 'A line is a decision: its name, how it is made, what that comes to, and the reason in the words of whoever decided.'
 
 /** Words of others as words, whatever Markdown or a page would make of them. "10시~6시, 1~2개" would be struck through. */
 const prose = (text: string) => text.replace(/\s+/g, ' ').replace(/[\\`*_[\]<>~]|&(?=#?\w+;)/g, '\\$&')
@@ -23,25 +26,30 @@ function code(text: string): string {
   return /^`|`$/.test(line) ? `${fence} ${line} ${fence}` : `${fence}${line}${fence}`
 }
 
-const HEADINGS: readonly (readonly [heading: string, facets: readonly Facet[]])[] = [
+export const HEADINGS: readonly (readonly [heading: string, facets: readonly Facet[]])[] = [
   ['Colors', ['colour']], ['Typography', ['type', 'scale']], ['Layout', ['space']], ['Shapes', ['shape']], ['Motion & Micro-interaction', ['motion']],
 ]
-const told = (value: Value) => (value.kind === 'colour' ? toHex(value.colour) : describe(value))
+export const told = (value: Value): string => (value.kind === 'colour' ? toHex(value.colour) : describe(value))
 /** Without what can be written one way or the other, such as .2 and 0.2. */
-const bare = (text: string) => text.replace(/["\s]|\b0(?=\.)/g, '')
+export const bare = (text: string): string => text.replace(/["\s]|\b0(?=\.)/g, '')
 /** The end of a sentence, with the reason that its author gave. */
 const because = (reason: string | undefined) => (reason ? `, because ${prose(reason)}${/[.!?]$/.test(reason) ? '' : '.'}` : '.')
 
 function decisions(decided: Decided, isPage: boolean): string[] {
   const { read, values } = decided, { narrow, wide } = screenOf(values), dark = read.definitions.some(d => hasDark(decided, d.name))
-  const line = (name: string, made: string, comes: string, dark: string | undefined, reason: string | undefined) =>
-    `- ${code(cssName(name))} is ${code(made)}${bare(comes) === bare(made) ? '' : `, which is ${code(comes)}`}${dark ? `, and ${code(dark)} in the dark` : ''}${because(reason)}`
+  const line = (d: Definition): string => {
+    const comes = (dark: boolean) => told(valueOf(decided, d.name, dark))
+    const made = (dark: boolean) => { const text = writtenOf(d, dark), is = comes(dark); return `${code(text)}${bare(is) === bare(text) ? '' : `, which is ${code(is)}`}` }
+    // What only follows others into the dark comes to something else there, and nobody decided that.
+    const dark = d.dark ? `, and in the dark ${made(true)}` : hasDark(decided, d.name) ? `, and ${code(comes(true))} in the dark` : ''
+    return `- ${code(cssName(d.name))} is ${made(false)}${dark}${because(d.because)}`
+  }
   return [
     '## How to read what was decided',
-    `A line is a decision: its name, how it is made, what that comes to, and the reason in the words of whoever decided. What is made of other names follows them, so change those and not the result. ${code('16px..18px')} is 16px on a screen ${narrow}px wide, 18px on one ${wide}px wide, and grows evenly between.${dark ? ' What is said of the dark is for a device that is set to it.' : ''}`,
+    `${OPENING} What is made of other names follows them, so change those and not the result. ${code('16px..18px')} is 16px on a screen ${narrow}px wide, 18px on one ${wide}px wide, and grows evenly between.${dark ? ' What is said of the dark is for a device that is set to it.' : ''}`,
     ...HEADINGS.flatMap(([heading, facets]) => {
       const some = read.definitions.filter(d => d.facet && facets.includes(d.facet))
-      return some.length ? [`## ${heading}`, some.map(d => line(d.name, writtenOf(d, false), told(valueOf(decided, d.name, false)), hasDark(decided, d.name) ? told(valueOf(decided, d.name, true)) : undefined, d.because)).join('\n')] : []
+      return some.length ? [`## ${heading}`, some.map(line).join('\n')] : []
     }),
     ...(read.promises.length ? ['## Promises', `${isPage ? 'The drawings were' : 'No page was'} measured against these${isPage ? '' : ' yet'}. A change that breaks one undoes a decision.`, read.promises.map(p => `- ${code(p.text)}${because(p.because)}`).join('\n')] : []),
   ]
@@ -56,37 +64,29 @@ function component(part: Component, react: string, isPage: boolean, address: Tol
 
 /** A selector without a name in it finds every such element there is. */
 const NAME = /[.#[]/
-/** How far the style sheets of the components reach: scoped parts stay inside `@scope`, while `@keyframes` and any unscoped sheets hold for the whole site. */
+/** How far the style sheets of the components reach: their names, which a site can have too, and what they say of elements by their kind. */
 function reachOf(components: Components): string | undefined {
   const classes = new Set<string>(), animations = new Set<string>(), kinds = new Set<string>()
-  let scopedCount = 0, unscopedCount = 0
-  for (const component of components.values()) {
-    const isScoped = scopeRootOf(component, components) !== undefined
-    let hasRules = false
-    for (const { selectors, within } of declarations(component.css, 'sheet')) {
-      // Words in a selector, such as ".pdf", name nothing.
-      const [outer = '', ...inner] = selectors.map(s => s.replace(/"[^"]*"|'[^']*'/g, '""'))
-      hasRules = true
-      const moves = within.flatMap(rule => /^@(?:-\w+-)?keyframes\s+(.+)$/i.exec(rule)?.[1] ?? [])
-      for (const name of moves) animations.add(name)
-      if (moves.length || isScoped) continue
-      for (const [, name = ''] of [outer, ...inner].join(' ').matchAll(/\.((?:[\w\u0080-\u{10ffff}-]|\\[^])+)/gu)) classes.add(name)
-      if (!inner.some(s => NAME.test(s))) for (const one of outer.split(/,(?![^(]*\))/)) if (one.trim() && !NAME.test(one)) kinds.add(one.trim())
-    }
-    if (hasRules) {
-      if (isScoped) scopedCount++
-      else unscopedCount++
-    }
+  let isStyled = false
+  for (const { css } of components.values()) for (const { selectors, within } of declarations(css, 'sheet')) {
+    // Words in a selector, such as ".pdf", name nothing.
+    const [outer = '', ...inner] = selectors.map(s => s.replace(/"[^"]*"|'[^']*'/g, '""'))
+    isStyled = true
+    const moves = within.flatMap(rule => /^@(?:-\w+-)?keyframes\s+(.+)$/i.exec(rule)?.[1] ?? [])
+    for (const name of moves) animations.add(name)
+    if (moves.length) continue
+    for (const [, name = ''] of [outer, ...inner].join(' ').matchAll(/\.((?:[\w\u0080-\u{10ffff}-]|\\[^])+)/gu)) classes.add(name)
+    if (!inner.some(s => NAME.test(s))) for (const one of outer.split(/,(?![^(]*\))/)) if (one.trim() && !NAME.test(one)) kinds.add(one.trim())
   }
-  if (!scopedCount && !unscopedCount) return undefined
-  const listed = (what: string, names: ReadonlySet<string>) => (names.size ? [`${what} ${[...names].map(code).join(', ')}`] : [])
-  const named = [...listed('classes', classes), ...listed('animations', animations)]
-  const sentences: string[] = []
-  if (scopedCount) sentences.push(`Each part style sheet in ${code('components/')} is wrapped in ${code('@layer components')} and ${code('@scope')}, so its selectors stay inside that part and unlayered site styles win over them.`)
-  if (unscopedCount) sentences.push(scopedCount ? `Unscoped style sheets in ${code('components/')} still hold for the whole site, as they did for the whole page in the drawings.` : `What the style sheets in ${code('components/')} say holds for the whole site, as it did for the whole page in the drawings.`)
-  if (named.length) sentences.push(`Where the site has one of these global names for something else, one of the two has to change: ${named.join('; ')}.`)
-  for (const say of listed('They speak of every', kinds)) sentences.push(`${say} as well.`)
-  return sentences.join(' ')
+  const listed = (what: string, names: ReadonlySet<string>) => (names.size ? [`${what} ${[...names].map(code).join(', ')}`] : []), named = [...listed('classes', classes), ...listed('animations', animations)]
+  const parts = [...components.values()].filter(c => c.css && c.name !== PAGE), without = parts.filter(c => scopeRootOf(c, components) === undefined), scoped = parts.find(c => !without.includes(c))?.name
+  return isStyled ? [
+    `What the style sheets in ${code('components/')} say holds for the whole site, as it did for the whole page in the drawings.`,
+    ...(named.length ? [`Where the site has one of these names for something else, one of the two has to change: ${named.join('; ')}.`] : []),
+    ...listed('They speak of every', kinds).map(say => `${say} as well.`),
+    ...(scoped ? [`For a part that stands in another site there is a second sheet, such as ${code(`${scoped}.scoped.css`)}. Its rules hold inside that part alone: in its element, and in what has ${code(`data-part="${scoped}"`)}, as its component of React has. What is named for a whole page, such as an animation, and what is said of ${code(':root')}, ${code('html')} and ${code('body')} still hold everywhere.`] : []),
+    ...(scoped && without.length ? [`There is none for ${without.map(c => code(c.name)).join(', ')}.`] : []),
+  ].join(' ') : undefined
 }
 
 function componentsIn(components: Components, called: ReadonlyMap<string, string>, address: Told['address']): string[] {
@@ -126,7 +126,7 @@ export function guide({ name, version, decided, components, called, files, addre
   const has = (start: string) => [...files].some(f => f.startsWith(start)), about = decided?.read.about, isPage = components.has(PAGE)
   const asComponents = [
     ...(isPage ? ['the page as a component of React 19'] : []),
-    ...([...components.keys()].some(c => c !== PAGE) ? [`the parts as custom elements and as components of React${isPage ? '' : ' 19'}, with one scoped style sheet for both. Each custom element keeps its host node in place with ${code('display: contents')}, so frameworks can reconcile it without losing the node`] : []),
+    ...([...components.keys()].some(c => c !== PAGE) ? [`the parts as custom elements and as components of React${isPage ? '' : ' 19'}, with the same style sheets. An element stays where it is put, so React can change its attributes and what stands inside it. Where a server sends the page that React wakes up, take the components of React, since an element can draw itself before that and React then finds other children than it sent. With ${code(GIVES_WAY)} on its script${isPage ? `, as in ${code('sheet.html')},` : ''} what the part draws takes the place of the element`] : []),
   ].join(', and ')
   const uses = [
     ['page.html', 'is the page as it was drawn. It opens alone, with its fonts and pictures inside.'],

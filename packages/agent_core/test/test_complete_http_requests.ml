@@ -64,7 +64,7 @@ let test_complete_anthropic_ok () =
     @@ fun sw ->
     let url = start_mock_server ~sw ~net:env#net (anthropic_response "mock response") in
     let config = make_config url in
-    match (Complete.complete ~sw ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
+    match (Complete.complete ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
     | Ok resp ->
       check string "model" "mock" resp.model;
       let text =
@@ -92,7 +92,7 @@ let test_complete_http_rejects_typed_empty_completion () =
       let url =
         start_mock_server ~sw ~net:env#net (anthropic_empty_response wire_stop_reason)
       in
-      (Complete.complete ~sw ~net:env#net ~config:(make_config url) ~messages ()).Llm_provider.Completion_outcome.result
+      (Complete.complete ~net:env#net ~config:(make_config url) ~messages ()).Llm_provider.Completion_outcome.result
       |> check_typed_empty_completion expected;
       Eio.Switch.fail sw Exit
     with
@@ -112,7 +112,7 @@ let test_complete_http_preserves_content_free_terminal () =
     try Eio.Switch.run @@ fun sw ->
       let url = start_mock_server ~sw ~net:env#net
           (anthropic_empty_response wire_stop_reason) in
-      (Complete.complete ~sw ~net:env#net ~config:(make_config url) ~messages ()).Llm_provider.Completion_outcome.result
+      (Complete.complete ~net:env#net ~config:(make_config url) ~messages ()).Llm_provider.Completion_outcome.result
       |> check_content_free_terminal expected;
       Eio.Switch.fail sw Exit
     with Exit -> ())
@@ -144,7 +144,6 @@ let test_complete_request_wire_observer_sees_exact_sync_body () =
     in
     (match
        Http_request_observer.with_observer http_observer (fun () -> (Complete.complete
-         ~sw
          ~net:env#net
          ~capture_id:"sync-request-1"
          ~request_wire_observer
@@ -182,8 +181,6 @@ let test_complete_request_wire_observer_sees_exact_sync_body () =
 let test_complete_invalid_uri_rejects_before_wire_observation () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let observed_request_count = ref 0 in
   let request_wire_observer _observation =
     incr observed_request_count;
@@ -191,7 +188,6 @@ let test_complete_invalid_uri_rejects_before_wire_observation () =
   in
   match
     (Complete.complete
-      ~sw
       ~net:env#net
       ~request_wire_observer
       ~config:(make_config "http://")
@@ -214,7 +210,7 @@ let test_complete_openai_ok () =
     @@ fun sw ->
     let url = start_mock_server ~sw ~net:env#net (openai_response "openai reply") in
     let config = make_openai_config url in
-    match (Complete.complete ~sw ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
+    match (Complete.complete ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
     | Ok resp ->
       let text =
         List.filter_map
@@ -250,7 +246,7 @@ let test_complete_openai_responses_sync_ok () =
         ~max_tokens:100
         ()
     in
-    match (Complete.complete ~sw ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
+    match (Complete.complete ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
     | Ok resp ->
       check bool "stop tool use" true (resp.stop_reason = Types.StopToolUse);
       (match resp.content with
@@ -299,7 +295,7 @@ let test_complete_openai_responses_json_mode_body () =
         ~max_tokens:100
         ()
     in
-    (match (Complete.complete ~sw ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
+    (match (Complete.complete ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
      | Ok _ -> ()
      | Error _ -> fail "expected Ok for OpenAI Responses JSON mode");
     match !captured with
@@ -385,7 +381,6 @@ let test_complete_stream_openai_responses_ok () =
     let events = ref [] in
     match
       (Complete.complete_stream
-        ~sw
         ~net:env#net
         ~config
         ~messages
@@ -467,7 +462,7 @@ let test_complete_trace_context_headers () =
       ; "tracestate", "vendor=value"
       ]
     in
-    (match (Complete.complete ~sw ~net:env#net ~config ~messages ~trace_context ()).Llm_provider.Completion_outcome.result with
+    (match (Complete.complete ~net:env#net ~config ~messages ~trace_context ()).Llm_provider.Completion_outcome.result with
      | Ok _ -> ()
      | Error _ -> fail "expected Ok");
     match !seen with
@@ -501,7 +496,7 @@ let test_complete_openai_mlx_vlm_telemetry () =
         (openai_mlx_vlm_response "mlx reply")
     in
     let config = make_openai_config url in
-    match (Complete.complete ~sw ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
+    match (Complete.complete ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
     | Ok resp ->
       let text =
         List.filter_map
@@ -562,7 +557,7 @@ let test_complete_sync_latency_uses_injected_clock () =
         (anthropic_response "clocked")
     in
     let config = make_config url in
-    match (Complete.complete ~sw ~net:env#net ~clock ~config ~messages ()).Llm_provider.Completion_outcome.result with
+    match (Complete.complete ~net:env#net ~clock ~config ~messages ()).Llm_provider.Completion_outcome.result with
     | Ok resp ->
       (match resp.telemetry with
        | Some telemetry ->
@@ -615,7 +610,6 @@ let test_complete_kimi_path_override_stays_anthropic_codec () =
     let request_path = "/v1/chat/completions" in
     (match
        (Complete.complete
-         ~sw
          ~net:env#net
          ~config:(make_kimi_config ~request_path url)
          ~messages
@@ -659,7 +653,7 @@ let test_complete_openai_compatible_kimi_uses_openai_codec () =
         ~max_tokens:100
         ()
     in
-    (match (Complete.complete ~sw ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
+    (match (Complete.complete ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
      | Ok resp -> check string "Kimi OpenAI text" "kimi openai" (text_of_response resp)
      | Error _ -> fail "expected OpenAI-compatible Kimi response to parse");
     (match !captured_path with
@@ -722,12 +716,11 @@ let test_complete_rejects_unsupported_reasoning_before_io () =
     check_accept_rejected
       ~label:"sync unsupported reasoning effort"
       ~needle:"does not accept reasoning effort"
-      ((Complete.complete ~sw ~net:env#net ~config ~messages ())).Llm_provider.Completion_outcome.result;
+      ((Complete.complete ~net:env#net ~config ~messages ())).Llm_provider.Completion_outcome.result;
     check_accept_rejected
       ~label:"stream unsupported reasoning effort"
       ~needle:"does not accept reasoning effort"
       ((Complete.complete_stream
-         ~sw
          ~net:env#net
          ~config
          ~messages
@@ -763,12 +756,11 @@ let test_complete_rejects_missing_anthropic_output_ceiling_before_io () =
     check_accept_rejected
       ~label:"sync missing Anthropic output ceiling"
       ~needle:"requires max_tokens"
-      ((Complete.complete ~sw ~net:env#net ~config ~messages ())).Llm_provider.Completion_outcome.result;
+      ((Complete.complete ~net:env#net ~config ~messages ())).Llm_provider.Completion_outcome.result;
     check_accept_rejected
       ~label:"stream missing Anthropic output ceiling"
       ~needle:"requires max_tokens"
       ((Complete.complete_stream
-         ~sw
          ~net:env#net
          ~config
          ~messages
@@ -903,9 +895,9 @@ let test_responses_tool_images_on_http ~stream () =
     in
     let result =
       if stream then
-        (Complete.complete_stream ~sw ~net:env#net ~config ~messages:history
+        (Complete.complete_stream ~net:env#net ~config ~messages:history
           ~on_event:(fun _ -> ()) ()).Llm_provider.Completion_outcome.result
-      else (Complete.complete ~sw ~net:env#net ~config ~messages:history ()).Llm_provider.Completion_outcome.result
+      else (Complete.complete ~net:env#net ~config ~messages:history ()).Llm_provider.Completion_outcome.result
     in
     (match result with Ok _ -> () | Error _ -> fail "Responses fixture completion failed");
     let body = match !captured with
@@ -986,9 +978,9 @@ let test_anthropic_image_sources_on_http ~stream () =
     let config = make_config url in
     let result =
       if stream then
-        (Complete.complete_stream ~sw ~net:env#net ~config ~messages:history
+        (Complete.complete_stream ~net:env#net ~config ~messages:history
           ~on_event:(fun _ -> ()) ()).Llm_provider.Completion_outcome.result
-      else (Complete.complete ~sw ~net:env#net ~config ~messages:history ()).Llm_provider.Completion_outcome.result
+      else (Complete.complete ~net:env#net ~config ~messages:history ()).Llm_provider.Completion_outcome.result
     in
     (match result with Ok _ -> () | Error _ -> fail "fixture completion failed");
     let body = match !captured with
@@ -1036,8 +1028,8 @@ let test_refresh_failure_prevents_http () =
         ~credential_source:(Refreshable_credential (fun () -> Error Credential_unavailable))
         ~model_capabilities_override:Capabilities.gemini_capabilities () in
       List.iter (fun stream ->
-        let result = if stream then (Complete.complete_stream ~sw ~net:env#net ~config ~messages
-          ~on_event:(fun _ -> ()) ()).Llm_provider.Completion_outcome.result else (Complete.complete ~sw ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result in
+        let result = if stream then (Complete.complete_stream ~net:env#net ~config ~messages
+          ~on_event:(fun _ -> ()) ()).Llm_provider.Completion_outcome.result else (Complete.complete ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result in
         match result with
         | Error (Http_error.AcceptRejected { reason }) ->
           check string "safe refusal" "Provider credential refresh is unavailable" reason
@@ -1070,9 +1062,9 @@ let test_vertex_native_transport () =
         let http_events = ref [] in
         let http_observer = Http_request_observer.create (fun event -> http_events := event :: !http_events; Ok ()) in
         let result = Http_request_observer.with_observer http_observer (fun () ->
-          if stream then (Complete.complete_stream ~sw ~net:env#net ~config
+          if stream then (Complete.complete_stream ~net:env#net ~config
             ~messages ~tools ~on_event:(fun _ -> ()) ()).Llm_provider.Completion_outcome.result
-          else (Complete.complete ~sw ~net:env#net ~config ~messages ~tools ()).Llm_provider.Completion_outcome.result) in
+          else (Complete.complete ~net:env#net ~config ~messages ~tools ()).Llm_provider.Completion_outcome.result) in
         (match result with
          | Error _ -> fail "native Vertex-shaped transport failed"
          | Ok response -> check bool "native function call survives transport" true

@@ -176,8 +176,6 @@ let admitted_round_one ~stream =
   let completed =
     Eio_main.run
     @@ fun env ->
-    Eio.Switch.run
-    @@ fun sw ->
     let net = Eio.Stdenv.net env in
     let prepared = Complete.prepare_request ~config ~messages:[ carrier ] ~tools () in
     match Complete.admit_request_body ~stream prepared with
@@ -186,13 +184,12 @@ let admitted_round_one ~stream =
       if stream
       then
         (Complete.complete_stream_serialized
-          ~sw
           ~net
           ~transport
           serialized
           ~on_event:ignore
           ()).Llm_provider.Completion_outcome.result
-      else (Complete.complete_serialized ~sw ~net ~transport serialized ()).Llm_provider.Completion_outcome.result
+      else (Complete.complete_serialized ~net ~transport serialized ()).Llm_provider.Completion_outcome.result
   in
   match completed with
   | Error _ -> Alcotest.fail "the stubbed admitted completion must succeed"

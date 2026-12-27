@@ -26,14 +26,13 @@ val register : config:Workspace.config -> net:Eio_context.eio_net -> unit
 (** Bind the process-wide factory to the registering workspace's Lane store.
     A worker belonging to another workspace is refused before provider I/O. *)
 val create_handler :
-  config:Workspace.config -> net:Eio_context.eio_net -> sw:Eio.Switch.t ->
-  store:Lane_addon_store.t -> instance_id:string ->
+  config:Workspace.config -> net:Eio_context.eio_net -> store:Lane_addon_store.t -> instance_id:string ->
   package:Lane_addon_types.package -> binding:Yojson.Safe.t ->
   (Lane_addon_sampling.t, string) result
 (** Assemble the same worker-bound production handler installed by [register]. *)
 
 module For_testing : sig
-  val attempt_captured : sw:Eio.Switch.t -> net:Eio_context.eio_net ->
+  val attempt_captured : net:Eio_context.eio_net ->
     Runtime_instance.t -> Mcp_protocol.Sampling.create_message_params ->
     (Mcp_protocol.Sampling.create_message_result, string) result
   val response_content : Llm_provider.Types.api_response ->

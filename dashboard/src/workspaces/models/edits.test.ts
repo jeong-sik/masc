@@ -197,14 +197,15 @@ it('writes down what an account said of a model it listed, and asks for the rest
 
 it('describes a model once when two steps of one list call it', () => {
   const before = makeExample({ services: [makeService('router', [makeAccount('r', 0)], { kind: 'API' })] })
-  const [nova] = withAdded(before, [], { service: 'router', model: 'nova' })
+  const alone = { effort: null, window: null, limit: null }
+  const [nova] = withAdded(before, [], { service: 'router', model: 'nova' }, alone)
   if (!nova) throw new Error('nothing was added')
   const described = withDraft([nova], 0, { ...nova, described: { window: 128_000, tools: true } })
-  const both = withDraft(withAdded(before, described, nova), 1, { ...nova, effort: 'high', described: { window: 64_000, tools: true } })
+  const both = withDraft(withAdded(before, described, nova, alone), 1, { ...nova, effort: 'high', described: { window: 64_000, tools: true } })
   const edit = addSteps(MAIN, both)
   const drawn = edit.draw(before)
   const sent = drawn ? edit.changes(drawn, before).filter(({ change }) => change === 'describe_model') : []
-  expect([withAdded(before, described, nova).some(isUnfinished), sent]).toMatchObject([false, [{ max_context: 64_000 }]])
+  expect([withAdded(before, described, nova, alone).some(isUnfinished), sent]).toMatchObject([false, [{ max_context: 64_000 }]])
 })
 
 it('finds what else changes when a person describes a model, and nothing while they describe none', () => {

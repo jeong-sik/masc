@@ -115,8 +115,12 @@ let reading ?meant value say : Yojson.Safe.t =
   `Assoc ([ "value", share value; "say", string say ]
           @ Option.to_list (Option.map (fun why -> "meant", string why) meant))
 
-let at_most ?(sort = "keep") text high readings : Yojson.Safe.t =
-  `Assoc [ "text", string text; "sort", string sort; "high", share high; "readings", `List readings ]
+(* [check] is the name of a promise that every design makes. *)
+let at_most ?check text high readings : Yojson.Safe.t =
+  let sort = match check with
+    | None -> [ "sort", string "keep" ]
+    | Some check -> [ "sort", string "house"; "check", string check ] in
+  `Assoc ([ "text", string text; "high", share high; "readings", `List readings ] @ sort)
 
 (* A drawing at these frames. What it names is put into the folder first. *)
 let drawing folder ?(whole = true) ?(bounds = []) page frames : Yojson.Safe.t =
@@ -126,4 +130,4 @@ let drawing folder ?(whole = true) ?(bounds = []) page frames : Yojson.Safe.t =
     `Assoc [ "frame", string frame; "width", `Int 390; "height", `Int 865;
              file "picture"; file "glance"; file "outline"; file "facts" ] in
   `Assoc [ "page", put page; "frames", `List (List.map shown frames); "bounds", `List bounds;
-           "lacking", `List []; "notes", `List []; "whole", `Bool whole ]
+           "lacking", `List []; "notes", `List []; "habits", `List []; "usual", `Null; "whole", `Bool whole ]

@@ -675,8 +675,6 @@ let rewrite_comments store =
   in
   finish_comments_write (Board_comments_source.rewrite store comments)
 ;;
-let settle_comments_source store = finish_comments_write (Board_comments_source.settle store)
-let acknowledge_comments_recovery = Board_comments_source.acknowledge_recovery
 let append_comment store ~reader comment =
   let* () = Board_comments_source.require_readable store in
   let* admission = with_lock store (fun () -> Board_comment_admission.capture store ~reader comment) in

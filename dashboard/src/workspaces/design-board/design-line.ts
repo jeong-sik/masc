@@ -38,6 +38,12 @@ export interface Readings {
   readonly compare: { readonly design: string; readonly frame: string; readonly before: ComparisonSide; readonly after: ComparisonSide }
   readonly foundation: { readonly design: string; readonly draft: number; readonly render: string }
   readonly mix_preview: MixFields
+  readonly check_case: {
+    readonly design: string
+    readonly frame: string
+    readonly side: ComparisonSide
+    readonly case: { readonly state: string } | { readonly stress: string }
+  }
 }
 
 /** What a person can do there. */

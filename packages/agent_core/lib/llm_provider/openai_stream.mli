@@ -7,8 +7,8 @@
     - No explicit content_block_start/stop events (unlike Anthropic)
 
     {!Openai_wire} reads each SSE chunk into an {!Openai_wire.openai_chunk}.
-    This module converts it to a {!Types.sse_event} list using a stateful
-    adapter ({!Openai_stream_state.openai_stream_state}).
+    This module converts it to a {!Types.sse_event} list and keeps what the
+    answer has said so far in {!Openai_stream_state.openai_stream_state}.
 
     The module is private to the library. Callers use
     {!Streaming.openai_chunk_to_events} and

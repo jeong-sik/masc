@@ -65,15 +65,7 @@ let settle_preview ~now ~context result (m : Model.t) =
   match result with
   | Ok preview ->
       let runtime = Runtime_skills_store.apply_skill_editor_preview ~observed_at:now preview m.runtime in
-      let diag_n = List.length preview.diagnostics in
-      let toast =
-        if diag_n = 0 then
-          Say.make ~ko:"스킬 검증 통과 (진단 경고 없음)" ~en:"Skill preview valid (0 diagnostics)"
-        else
-          Say.make
-            ~ko:(Printf.sprintf "스킬 검증 완료 (%d건 진단)" diag_n)
-            ~en:(Printf.sprintf "Skill preview completed (%d diagnostic(s))" diag_n)
-      in
+      let toast = Say.make ~ko:"스킬 검증 통과" ~en:"Skill preview valid" in
       Model.with_toast ~now ~level:Model.Toast_info toast { m with runtime }, []
   | Error err ->
       let next, cmds =

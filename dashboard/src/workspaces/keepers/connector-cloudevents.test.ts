@@ -159,6 +159,30 @@ describe('scoped delivery summaries and details', () => {
     expect(view.queryByRole('alert')).toBeNull()
   })
 
+  it.each(['timeline', 'logs'])('raises no alert in %s for a webhook the server no longer keeps', async surface => {
+    const open = (status: number, body: unknown) => {
+      vi.stubGlobal('fetch', vi.fn(async () =>
+        new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })))
+      return render(html`<${WebhookReceiptRow} remember=${vi.fn()} surface=${surface} expanded=${true}
+        receipt=${rows(receipt)[0]!.receipt} />`)
+    }
+    const refused = { error: 'refused' }
+    const again = { ...raw, delivery: { ...delivery, first_at: 99_000, last_at: 99_000, count: 1 }, attempts: [{ number: 1, at: 99_000 }] }
+    const explained: (string | null)[] = []
+    for (const [status, body] of [[404, refused], [200, again]] as const) {
+      const view = open(status, body)
+      const loading = view.getByRole('status').textContent
+      await waitFor(() => expect(view.getByRole('status').textContent).not.toBe(loading))
+      expect(view.queryByRole('alert')).toBeNull()
+      expect(view.container.textContent).toContain(type)
+      explained.push(view.getByRole('status').textContent)
+      view.unmount()
+    }
+    expect(explained[0]).toBeTruthy()
+    expect(explained[1]).toBe(explained[0])
+    await open(400, refused).findByRole('alert')
+  })
+
   it.each(['timeline', 'logs'])('updates one %s receipt and retains only the refreshed summary after close', async surface => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })

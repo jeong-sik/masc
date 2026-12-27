@@ -96,7 +96,11 @@ let test_observe_discard_without_persistent_effects () =
              List.iter
                (fun path ->
                   assert_denied "persistent write" Unix.EACCES (fun () ->
-                    with_fd path [ Unix.O_WRONLY; Unix.O_TRUNC ] (fun _ -> ())))
+                    with_fd path [ Unix.O_WRONLY; Unix.O_TRUNC ] (fun _ -> ()));
+                  (* truncate(2) opens nothing: Landlock refuses it by a right
+                     of its own. *)
+                  assert_denied "persistent truncate" Unix.EACCES (fun () ->
+                    Unix.truncate path 0))
                [ persistent; alias ];
              assert_denied "persistent create" Unix.EACCES (fun () ->
                with_fd created [ Unix.O_CREAT; Unix.O_WRONLY ] (fun _ -> ()));

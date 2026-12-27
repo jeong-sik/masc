@@ -5,7 +5,10 @@ module Designs = Design_studio_designs
 module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
 module Foundation = Design_studio_foundation
+module Habits = Design_studio_habits
+module Imports = Design_studio_imports
 module Kit = Design_studio_kit
+module Loss = Design_studio_loss
 module Pins = Design_studio_pins
 module Places = Design_studio_places
 module Protocol = Design_studio_protocol
@@ -22,7 +25,7 @@ let wrong why = Error (Reply.Wrong why)
 let only lines = Ok (Reply.lines lines)
 
 let kept (kit : Kit.t) name what =
-  Result.map_error (fun why -> Reply.Down (Printf.sprintf "%s %s." what why)) (Bytes.get kit.kept name)
+  Result.map_error (fun why -> Reply.only_the_operator (Printf.sprintf "%s %s." what why)) (Bytes.get kit.kept name)
 
 let markup_of kit parts =
   let+ texts = Masc_result_list.map (fun ({ part; markup } : Words.part) ->
@@ -33,7 +36,8 @@ let markup_of kit parts =
 let outline_of (kit : Kit.t) (drawn : Protocol.drawn) =
   let+ texts = Masc_result_list.map (fun (shown : Protocol.shown) ->
       let+ text = Result.map_error (fun why ->
-          Reply.Down (Printf.sprintf "The outline at %s %s." shown.frame why)) (Drawings.file kit.drawings shown.outline) in
+          Reply.Down (Printf.sprintf "The outline at %s %s. Send the same call again." shown.frame why))
+          (Drawings.file kit.drawings shown.outline) in
       Printf.sprintf "%s\n%s" shown.frame text) drawn.shown in
   String.concat "\n\n" texts
 
@@ -50,10 +54,12 @@ let no_page address (words : Words.t) =
 let no_foundation = "It has no foundation: the page decides everything in its own styles."
 let no_parts = "It has no parts."
 
-let text kit ({ design; draft; address } as seen : Kit.seen) what ~from =
+let losses lost = String.concat "\n" (Loss.whole lost)
+
+let text kit ~keeper ({ design; draft; address } as seen : Kit.seen) what ~from =
   let* words = Kit.words kit draft in
-  let show title text =
-    Reply.one_text (title ^ " of " ^ address) text ~from ~call:(fun from -> Tools.to_read address ~what ~from) in
+  let titled title text = Reply.one_text title text ~from ~call:(fun from -> Tools.to_read address ~what ~from) in
+  let show title = titled (title ^ " of " ^ address) in
   let drawn read =
     let account = Account.of_draft kit seen ~fetch:false in
     match Account.drawn account with
@@ -73,8 +79,18 @@ let text kit ({ design; draft; address } as seen : Kit.seen) what ~from =
     (match words.parts with
      | [] -> only [ no_parts ]
      | parts -> Result.bind (markup_of kit parts) (show "The parts"))
-  | Report -> drawn (fun account (_ : Protocol.drawn) -> show "The report" (Account.whole account))
+  | Report -> drawn (fun account drawn ->
+      show "The report" (String.concat "\n" (Account.whole account :: Habits.lines kit ~keeper design draft drawn)))
   | Outline -> drawn (fun _ drawn -> Result.bind (outline_of kit drawn) (show "The outline"))
+  | Losses ->
+    let* import = Kit.records kit (fun db -> Imports.of_draft db ~design:draft.design draft.n) in
+    (match import with
+     | None -> only [ address ^ " was not read off anything else." ]
+     | Some { source; lost = []; _ } ->
+       only [ Printf.sprintf "%s was read off %s, and all of it came along." address (Imports.called source) ]
+     | Some { source; lost; _ } ->
+       titled (Printf.sprintf "What did not come along when %s was read off %s" address (Imports.called source))
+         (losses lost))
   | Brief -> wrong ("A brief belongs to a design: " ^ Tools.to_read design.name ~what)
   | Answers -> wrong ("People are asked about a design: " ^ Tools.to_read design.name ~what)
   | Pins -> wrong ("The pins are read with the design: " ^ Tools.to_read design.name ~what)
@@ -87,11 +103,12 @@ let whole (kit : Kit.t) ~keeper (design : Designs.t) (draft : Drafts.t) =
   let long title what text =
     Reply.Long { title = Some title; text; from = 0; call = (fun from -> Tools.to_read address ~what ~from) } in
   let* words = Kit.words kit draft in
-  let* went_out, pins = Kit.records kit (fun db ->
+  let* went_out, pins, import = Kit.records kit (fun db ->
+      let* import = Imports.of_draft db ~design:design.name draft.n in
       let* releases = Releases.of_design db design.name in
       let of_it (release : Releases.t) = if release.draft = draft.n then Some (Releases.address release) else None in
       let+ pins = Pins.of_design db design.name in
-      List.filter_map of_it releases, List.filter (fun (pin : Pins.t) -> pin.place.draft = draft.n) pins) in
+      List.filter_map of_it releases, List.filter (fun (pin : Pins.t) -> pin.place.draft = draft.n) pins, import) in
   let pins = Places.of_all kit design pins in
   let* wearing = Kit.wearing kit ~keeper (address :: went_out) in
   let* page = Kit.page kit words in
@@ -113,6 +130,9 @@ let whole (kit : Kit.t) ~keeper (design : Designs.t) (draft : Drafts.t) =
     Printf.sprintf "%s, in %s, at %s" (String.concat ", " (address :: Account.origin draft)) words.lang
       (String.concat ", " draft.frames)
     :: (if String.equal draft.note "" then [] else [ "Its note: " ^ Address.one_line draft.note ])
+    @ (match import with
+        | None -> []
+        | Some { source; _ } -> [ Printf.sprintf "It was read off %s." (Imports.called source) ])
     @ named "It went out as" went_out
     @ named "Drafts that wear its foundation" (List.map Kit.address wearing)
     @ named "Its pictures" (List.map (fun (picture : Words.picture) -> picture.called) words.pictures)
@@ -128,7 +148,10 @@ let whole (kit : Kit.t) ~keeper (design : Designs.t) (draft : Drafts.t) =
        | None -> Lines [ no_page address words ]);
       (match words.parts with
        | [] -> Lines [ no_parts ]
-       | _ :: _ -> long "The parts:" Tools.Parts parts) ])
+       | _ :: _ -> long "The parts:" Tools.Parts parts);
+      (match import with
+       | None | Some { lost = []; _ } -> Lines []
+       | Some { lost; _ } -> long "What did not come along:" Tools.Losses (losses lost)) ])
 
 (* -- An element. -- *)
 
@@ -147,10 +170,30 @@ let lies (kit : Kit.t) (design : Designs.t) draft mark =
   | Drawings.Drawn drawn -> List.concat_map at drawn.shown
   | Being_drawn | Not_drawn _ | Never_drawn -> []
 
-let element kit ({ design; draft; address } : Kit.seen) mark ~from =
-  let address = Address.element address mark in
+(* The engine reads the text of a part where a page asks for the part. This page
+   does nothing else, so the part stands at e1. The text cannot be the page
+   itself: a row of a table is an element of a part, and of no page. *)
+let page_with part = Printf.sprintf "<%s></%s>" part part
+let on_that_page mark = "e1/" ^ mark
+
+let markup_at (kit : Kit.t) address (words : Words.t) = function
+  | Address.On_the_page mark -> Kit.ask kit (Protocol.element ~sheet:words.sheet ~parts:words.parts mark)
+  | In_a_part (name, mark) ->
+    match List.filter (fun (one : Words.part) -> String.equal one.part name) words.parts with
+    | _ :: _ as parts ->
+      let* sheet = Kit.down (Bytes.put kit.kept (page_with name)) in
+      Kit.ask kit (Protocol.element ~sheet ~parts (on_that_page mark))
+    | [] ->
+      let there = match words.parts with
+        | [] -> no_parts
+        | parts -> Printf.sprintf "It has %s." (Reply.some (List.map (fun (one : Words.part) -> one.part) parts)) in
+      wrong (Printf.sprintf "%s has no part named %s. %s" address name there)
+
+let element kit ({ design; draft; address } : Kit.seen) element ~from =
+  let mark = Address.mark element in
   let* words = Kit.words kit draft in
-  let* markup, part = Kit.ask kit (Protocol.element ~sheet:words.sheet ~parts:words.parts mark) in
+  let* markup, part = markup_at kit address words element in
+  let address = Address.element address mark in
   let place = match part with Some part -> "the part " ^ part | None -> "the page" in
   let+ answer = Reply.one_text (Printf.sprintf "%s, in %s" address place) markup ~from
       ~call:(fun from -> Tools.to_read address ~from) in

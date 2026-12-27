@@ -18,11 +18,15 @@ let tables = [
    parent INTEGER, took TEXT NOT NULL, wears TEXT, words TEXT NOT NULL, frames TEXT NOT NULL, note TEXT NOT NULL, \
    change TEXT, who TEXT NOT NULL, call TEXT NOT NULL, at REAL NOT NULL, \
    UNIQUE (design, n), UNIQUE (design, who, call), CHECK ((parent IS NULL) = (change IS NULL))) STRICT";
+  "CREATE TABLE IF NOT EXISTS imports (design TEXT NOT NULL, draft INTEGER NOT NULL, source TEXT NOT NULL, \
+   bytes TEXT NOT NULL, told TEXT NOT NULL, lost TEXT NOT NULL, PRIMARY KEY (design, draft)) STRICT";
   "CREATE TABLE IF NOT EXISTS drawings (seq INTEGER PRIMARY KEY, what TEXT NOT NULL, made_by TEXT NOT NULL, \
    drawn TEXT NOT NULL, at REAL NOT NULL, UNIQUE (what, made_by)) STRICT";
   "CREATE TABLE IF NOT EXISTS rounds (seq INTEGER PRIMARY KEY, design TEXT NOT NULL, round INTEGER NOT NULL, \
    ask TEXT NOT NULL UNIQUE, request TEXT NOT NULL, question TEXT NOT NULL, lot TEXT NOT NULL, differ TEXT NOT NULL, \
    shown TEXT NOT NULL, who TEXT NOT NULL, at REAL NOT NULL, UNIQUE (design, round)) STRICT";
+  "CREATE TABLE IF NOT EXISTS round_decides (design TEXT NOT NULL, round INTEGER NOT NULL, decides TEXT NOT NULL, \
+   PRIMARY KEY (design, round)) STRICT, WITHOUT ROWID";
   "CREATE TABLE IF NOT EXISTS taken_back (design TEXT NOT NULL, round INTEGER NOT NULL, why TEXT NOT NULL, \
    who TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (design, round)) STRICT, WITHOUT ROWID";
   "CREATE TABLE IF NOT EXISTS picks (seq INTEGER PRIMARY KEY, design TEXT NOT NULL, round INTEGER NOT NULL, \

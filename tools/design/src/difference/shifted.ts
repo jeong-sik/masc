@@ -167,9 +167,9 @@ export function shifted(laid: Laid, causes: Causes, { room, moving }: Wrote): Fi
     return near.length ? [`${t.mark} y`, ...all] : []
   }
 
-  /** How its words are set: in how many lines, or else where in its box. */
+  /** How its words are set: in how many lines, or else where in its box. The labels of a drawing are its strokes, and stand in no lines. */
   const lined = (t: Thing, was: One, is: One, wordy: boolean): Finding[] => {
-    if (!was.lined || !is.lined) return []
+    if (!was.lined || !is.lined || is.tag === 'svg') return []
     const had = was.lined.chars, has = is.lined.chars, said = (was.look.words ?? was.node?.words) === (is.look.words ?? is.node?.words)
     // Other words are told where they were written. Only that they need more room is new. The last line ends with the words, wherever that is.
     const elsewhere = said && JSON.stringify(had.slice(0, -1)) !== JSON.stringify(has.slice(0, -1))

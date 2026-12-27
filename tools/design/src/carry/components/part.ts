@@ -193,7 +193,7 @@ export function canScopeRoots(component: Component, components: Components): boo
   })
 }
 
-/** The `@scope` root selector for a part's exported style sheet when every top-level branch is covered in both custom elements and React/expanded sheets, or undefined to fall back to `@layer components`. */
+/** What finds a part on a page, where a sheet with its styles in a scope begins: its element, and outermost ones that say whose they are, as those of React do. None where one of them cannot say it, and then the part has no such sheet. */
 export function scopeRootOf(component: Component, components: Components): string | undefined {
   if (!canScopeRoots(component, components)) return undefined
   return component.element ? `${component.name}, [data-part="${component.name}"]` : `[data-part="${component.name}"]`

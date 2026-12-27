@@ -12,6 +12,7 @@ import { lengthOf, nameOf } from './frames.ts'
 import type { Bound, Reading } from './protocol.ts'
 import { partOf, type Stray } from './stray.ts'
 import { local, type Made, swapped } from './studio.ts'
+import { sayUsual } from './usual.ts'
 import { verdictOf } from './verdict.ts'
 
 const MOST_OF_A_KIND = 4, MOST_IN_A_LINE = 12, MOST_OF_AN_ADDRESS = 100
@@ -129,5 +130,6 @@ export function tell(made: Made): string {
     ...group('to fix', [...lackingIn(made), ...house.flatMap(({ by }) => some(by.map(r => r.say)))]),
     ...group('meant by its author', all.flatMap(({ meant }) => some(meant.map(r => `${r.say} (${r.meant})`)))),
     ...notesOn(made),
+    ...(made.usual ? [sayUsual(made.usual, new Date())] : []),
   ].join('\n')
 }

@@ -1,7 +1,9 @@
 (** What Keepers may ask. {!Design_studio_exports} reads it from their arguments. *)
 
 module Address = Design_studio_address
+module Decides = Design_studio_decides
 module Foundation = Design_studio_foundation
+module Lift = Design_studio_lift
 module Protocol = Design_studio_protocol
 
 type at_draft = { design : string; which : Address.which }
@@ -44,7 +46,7 @@ type edit = {
 }
 
 (** The first four belong to a design, and the others to a draft. *)
-type what = Brief | Answers | Pins | Releases | Page | Foundation_text | Parts | Report | Outline
+type what = Brief | Answers | Pins | Releases | Page | Foundation_text | Parts | Report | Outline | Losses
 
 type piece =
   | Text of what
@@ -61,10 +63,26 @@ type look = {
 }
 
 type show =
-  | Ask of { design : string; drafts : int list; question : string }
+  | Ask of { design : string; drafts : int list; question : string; decides : Decides.t }
   | Take_back of { design : string; round : int; because : string }
 
 type release = { draft : at_draft; note : string }
+
+type given =
+  | Written_here of string
+  | In_file of string  (** Of the shared folder. *)
+
+(** Something that was made elsewhere. *)
+type import = {
+  design : string;
+  source : Lift.source;
+  given : given;
+  brief : string option;
+  frames : string list option;
+  lang : string option;
+  note : string;
+  see : string list option;
+}
 
 (** With the arguments by which the same call is known when it comes again. *)
 type asked =
@@ -74,6 +92,8 @@ type asked =
   | Look of look
   | Show of show
   | Release of release
+  | Import of import * (string * Yojson.Safe.t) list
+  | Colours of { design : string; file : string }  (** Of a picture, for whoever begins this design. *)
 
 val what_text : what -> string
 
@@ -85,6 +105,7 @@ val read_name : string
 val look_name : string
 val show_name : string
 val release_name : string
+val import_name : string
 
 val to_read : ?what:what -> ?file:string -> ?from:int -> string -> string
 (** Of an address. *)

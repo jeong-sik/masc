@@ -140,7 +140,7 @@ const questions: { readonly [A in Ask]: Read<Extract<Question, { readonly ask: A
     ask: one('look'), draft, frame: text, at: maybe(text), scale: one(1, 2),
     state: maybe(state), stress: maybe(stress), moments: maybe(moments), cases: maybe(cases),
   }),
-  beside: record<Beside>({ ask: one('beside'), cells: list(record<Beside['cells'][number]>({ label: text, picture: sha, width: whole(1), height: whole(1) }), 1) }),
+  beside: record<Beside>({ ask: one('beside'), cells: list(record<Beside['cells'][number]>({ label: text, picture: sha, width: whole(1), height: whole(1), frame: maybe(text) }), 1), far: maybe(flag) }),
   carry: record<Carry>({
     ask: one('carry'), draft, page: sha, pictures: list(record<Carry['pictures'][number]>({ frame: text, picture: sha })), story: list(text),
     // They name files.

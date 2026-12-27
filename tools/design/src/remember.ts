@@ -40,6 +40,8 @@ export interface Remembered {
   readonly names: Readonly<Record<string, Named>>
   readonly nodes: readonly Placed[]
   readonly worn: Worn
+  /** In how many sizes, weights and faces its words are set, as a promise counts them. */
+  readonly many: { readonly sizes: number; readonly weights: number; readonly faces: number }
   /** The parts in it. */
   readonly built: Built
   /** By the mark of the element that holds them. */
@@ -70,11 +72,11 @@ function told(value: Value, values: Values, width: number): string {
   }
 }
 
-export function remember({ seen: { frame, whole, facts, nodes, worn, prints } }: Pick<Shown, 'seen'>, values: Values, built: Built, specimen = false): Remembered {
+export function remember({ seen: { frame, whole, facts, nodes, worn, prints, counts } }: Pick<Shown, 'seen'>, values: Values, built: Built, specimen = false): Remembered {
   const named = ({ light, dark, needs, text }: Settled): Named => {
     const value = (frame.dark ? dark : undefined) ?? light, fluid = value.kind === 'number' && value.narrow !== value.wide && values.has(SCREEN)
     return { kind: value.kind, is: told(value, values, frame.width), needs: fluid ? [...needs, SCREEN] : needs, text }
   }
   const names = Object.fromEntries([...values].map(([name, settled]) => [name, named(settled)]))
-  return { frame: nameOf(frame), ...(specimen ? { specimen } : {}), width: whole.width, height: whole.height, long: lengthOf(frame, facts.height), names, nodes, worn, built, lined: linedOf(facts), prints }
+  return { frame: nameOf(frame), ...(specimen ? { specimen } : {}), width: whole.width, height: whole.height, long: lengthOf(frame, facts.height), names, nodes, worn, many: { sizes: counts.sizes.length, weights: counts.weights.length, faces: counts.faces.length }, built, lined: linedOf(facts), prints }
 }

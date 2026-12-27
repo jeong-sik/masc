@@ -3,7 +3,6 @@
 module KCB = Keeper_turn_runtime_budget
 module KEC = Keeper_context_runtime
 module KUM = Keeper_unified_metrics
-module KTP = Keeper_terminal_effect_policy
 open Keeper_meta_contract
 
 (* success-path keeper-facing metric label = external boundary; redact via SSOT. *)
@@ -105,9 +104,8 @@ let append_metrics_snapshot
      snapshot + the failure-path label all derive from one value, so the
      reactive/autonomous decision can no longer drift between sites. *)
   let channel_tag = Keeper_world_observation.channel_to_string channel in
-  KTP.run_best_effort
-    ~terminal_effect:KTP.Metrics_snapshot
-    ~on_error:(fun exn ->
+  Cancel_safe.observe
+    ~on_exn:(fun exn ->
       Otel_metric_store.inc_counter
         Keeper_metrics.(to_string MetricEmitDropped)
         ~labels:
@@ -156,13 +154,12 @@ let emit_activity_graph
       ~wall_tokens_per_second
       ~terminal_outcome
   =
-  KTP.run_best_effort
-    ~terminal_effect:KTP.Activity_graph
-    ~on_error:(fun exn ->
+  Cancel_safe.observe
+    ~on_exn:(fun exn ->
       Keeper_turn_helpers.report_keeper_cycle_side_effect_issue
         ~config
         ~keeper_name:updated_meta.name
-        ~side_effect:(KTP.effect_label KTP.Activity_graph)
+        ~side_effect:"activity_graph"
         (Printexc.to_string exn))
     (fun () ->
        let activity_kind =
@@ -528,17 +525,19 @@ let handle
   Eio_guard.with_named_switch "turn:post" @@ fun () ->
   let result = Keeper_execution_outcome.result execution_outcome in
   let channel = Keeper_execution_outcome.metrics_channel execution_outcome in
-  let run_projection terminal_effect f =
-    KTP.run_best_effort
-      ~terminal_effect
-      ~on_error:(fun exn ->
+  (* The turn is already committed. A projection of it that raises is
+     reported and leaves the turn successful. *)
+  let run_projection side_effect f =
+    Cancel_safe.observe
+      ~on_exn:(fun exn ->
         Keeper_turn_helpers.report_keeper_cycle_side_effect_issue
           ~config
           ~keeper_name:meta.name
-          ~side_effect:(KTP.effect_label terminal_effect)
+          ~side_effect
           (Printexc.to_string exn))
       f
   in
+  let run_usage_projection f = run_projection "usage_metrics" f in
   let lifecycle =
     apply_lifecycle
       ~config
@@ -672,7 +671,7 @@ let handle
     ~lifecycle
     ~wall_tokens_per_second
     ~terminal_outcome;
-  run_projection KTP.Decision_record (fun () ->
+  run_projection "decision_record" (fun () ->
     KUM.append_decision_record
       ~config
       ~meta
@@ -711,7 +710,7 @@ let handle
        ~cause:Keeper_turn_pulse.Chat
        Keeper_turn_pulse.Turn_ok
    | Keeper_execution_outcome.Autonomous _ -> ());
-  run_projection KTP.Usage_metrics (fun () ->
+  run_usage_projection (fun () ->
     emit_usage_metrics_and_log
       ~updated_meta
       ~result
@@ -720,7 +719,7 @@ let handle
       ~usage_trust
       ~turn_mode_label
       ~terminal_outcome);
-  run_projection KTP.Usage_metrics (fun () ->
+  run_usage_projection (fun () ->
     Keeper_hooks_agent_core.broadcast_resolved_turn_complete
       ~keeper_name:updated_meta.name
       ~turn:keeper_turn_id
@@ -753,7 +752,7 @@ let handle
      (#47973). *)
   let row_written write =
     let written = ref false in
-    run_projection KTP.Usage_metrics (fun () ->
+    run_usage_projection (fun () ->
       match write () with
       | Ok () -> written := true
       | Error (_ : Keeper_hooks_agent_core.append_failure) -> ());
@@ -797,7 +796,7 @@ let handle
   (* Single source of truth for success-path terminal FSM transitions.
      Completion-contract observations never rewrite a successful runtime turn
      into a failed Keeper lifecycle transition. *)
-  run_projection KTP.Terminal_fsm_projection (fun () ->
+  run_projection "terminal_fsm_projection" (fun () ->
     Keeper_turn_fsm.emit_success ~keeper_name:meta.name ~turn_id:keeper_turn_id
       ~pending:pending_tool_count);
   (* Turn success is product state, not a best-effort FSM projection. Keep the

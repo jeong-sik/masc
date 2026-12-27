@@ -101,11 +101,6 @@ let refusal_of_editor_error ?audit ?current ?previous error =
     { code; message; cause = cause_of_editor_error error; audit; current; previous }
 ;;
 
-let skill_kind preview =
-  match preview.Server_skill_editor.profile.Keeper_skill_observability.surface with
-  | Keeper_skill_observability.Instruction_skill -> Update.Instruction_skill_kind
-;;
-
 let evidence_to_list (evidence : Update.evidence) =
   Update.evidence_to_list evidence
 ;;
@@ -258,11 +253,9 @@ let save ~refresh (config : Workspace.config) (request : Update.request) =
         , "updated_and_published"
         , Audit_log.Success
         , Update.Updated_and_published
-            { reference = preview.profile.reference
+            { reference = preview.reference
             ; snapshot_revision =
                 Skill_catalog_snapshot.snapshot_revision_to_string snapshot_revision
-            ; kind = skill_kind preview
-            ; diagnostics = preview.diagnostics
             }
         , Some previous )
       | Unchanged { preview; snapshot_revision } ->
@@ -270,11 +263,9 @@ let save ~refresh (config : Workspace.config) (request : Update.request) =
         , "unchanged"
         , Audit_log.Success
         , Update.Unchanged
-            { reference = preview.profile.reference
+            { reference = preview.reference
             ; snapshot_revision =
                 Skill_catalog_snapshot.snapshot_revision_to_string snapshot_revision
-            ; kind = skill_kind preview
-            ; diagnostics = preview.diagnostics
             }
         , None )
       | Saved_but_unpublished { preview; reason; previous } ->
@@ -282,10 +273,8 @@ let save ~refresh (config : Workspace.config) (request : Update.request) =
         , "updated_but_unpublished"
         , Audit_log.Failure reason
         , Update.Updated_but_unpublished
-            { reference = preview.profile.reference
+            { reference = preview.reference
             ; reason
-            ; kind = skill_kind preview
-            ; diagnostics = preview.diagnostics
             }
         , Some previous )
     in
@@ -293,7 +282,7 @@ let save ~refresh (config : Workspace.config) (request : Update.request) =
       Server_skill_write_audit.record
         config
         ~agent_id:request.actor
-        ~subject:(Server_skill_write_audit.Published preview.profile.reference)
+        ~subject:(Server_skill_write_audit.Published preview.reference)
         ~source_text:request.source_text
         ~status
         ~evidence:(evidence_to_list request.evidence)
@@ -305,7 +294,7 @@ let save ~refresh (config : Workspace.config) (request : Update.request) =
         ()
     in
     Option.iter
-      (post_board_receipt ~actor:request.actor preview.profile.reference ~status)
+      (post_board_receipt ~actor:request.actor preview.reference ~status)
       previous;
     Ok { Update.update = result; audit; previous }
 ;;

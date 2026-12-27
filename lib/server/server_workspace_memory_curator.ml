@@ -955,10 +955,22 @@ module Status = struct
       `Assoc [ "kind", `String "recording_answer"; "since", time since; "facts", `Int facts ]
   ;;
 
+  let standing_reason = function
+    | Not_resolved (Registry.Exact_lane_off _) -> "off"
+    | Not_resolved (Registry.Exact_lane_unconfigured _) -> "not_configured"
+    | Not_resolved (Registry.No_admitted_lane_slots _) -> "no_slots"
+    | Not_published _ -> "not_published"
+    | Replacement_in_progress -> "replacing"
+  ;;
+
   let step_end_to_json = function
     | Nothing_pending -> `Assoc [ "kind", `String "nothing_pending" ]
     | Not_asked standing ->
-      `Assoc [ "kind", `String "not_asked"; "detail", `String (lane_standing_to_string standing) ]
+      `Assoc
+        [ "kind", `String "not_asked"
+        ; "reason", `String (standing_reason standing)
+        ; "detail", `String (lane_standing_to_string standing)
+        ]
     | Drained -> `Assoc [ "kind", `String "drained" ]
     | Lane_silent -> `Assoc [ "kind", `String "lane_silent" ]
     | Host_failed (step, detail) ->

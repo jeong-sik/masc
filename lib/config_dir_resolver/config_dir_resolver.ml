@@ -472,9 +472,6 @@ let microvm_agent_socket_dir ~base_path =
 let wiki_dirname = "wiki"
 let wiki_dir ~base_path = Filename.concat (masc_root ~base_path) wiki_dirname
 
-let event_queue_bulk_backups_dir ~base_path =
-  Filename.concat (masc_root ~base_path) "event-queue-bulk-backups"
-
 let repositories_toml_basename = "repositories.toml"
 
 let repositories_toml_path ~base_path =

@@ -218,7 +218,6 @@ type get_request =
   | Get_keeper_board_attention_status of { keeper : string }
   (* Wave 4 Layer 3: Skill Editor, Async Requests, Prompts, Presets *)
   | Get_skill_editor_sources
-  | Get_skill_editor_tools
   | Get_async_requests
   | Get_prompts
   | Get_presets
@@ -569,14 +568,12 @@ type post_request =
       preview_id : int;
       source_id : string;
       package_id : string;
-      kind : [ `Instruction | `Composition ];
       source_text : string;
     }
   | Post_skill_editor_create of {
       modal_submission_id : int;
       source_id : string;
       package_id : string;
-      kind : [ `Instruction | `Composition ];
       source_text : string;
     }
   | Post_skill_editor_preview of {

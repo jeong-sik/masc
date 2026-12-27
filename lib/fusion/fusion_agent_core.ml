@@ -284,7 +284,6 @@ let deadline_clock () =
   | None -> None
 
 let build_agent
-    ~sw
     ~net
     ~system_prompt
     ?event_bus
@@ -381,7 +380,7 @@ let build_agent
        match config with
        | Error _ as err -> err
        | Ok config ->
-         (match Runtime_agent.build ~sw ~net ~config with
+         (match Runtime_agent.build ~net ~config with
            | Ok agent -> Ok agent
            | Error e ->
              Error

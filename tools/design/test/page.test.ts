@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setTimeout as pause } from 'node:timers/promises'
 import { compose } from '../src/compose.ts'
 import { startBrowser } from '../src/eyes/browser.ts'
 import { allOf, draw, TALLEST } from '../src/eyes/look.ts'
@@ -83,6 +84,18 @@ test('words are seen however far below the screen they stand', { ...drawing, tim
     const page = await draw(eyes, html), { lines } = await page.see(PHONE)
     await page.close()
     assert.deepEqual([lines.length, lines.flatMap((l, k) => (l.shown && !l.absent ? [] : [k]))], [LINES, []], `the lines without letters in drawing ${i}`)
+  }
+})
+
+test('every browser draws the first page that it opens, also one with nothing on it', { ...drawing, timeout: 180_000 }, async () => {
+  // A window can lack a part of its first frame. With --run-all-compositor-stages-before-draw it waited for that without an end, in one browser of six.
+  const BROWSERS = 12, LONGEST = 10_000
+  for (let i = 1; i <= BROWSERS; i++) {
+    const eyes = await startBrowser(browser!)
+    try {
+      const page = await eyes.open()
+      assert.equal(await Promise.race([page.call('Page.captureScreenshot').then(() => 'drawn'), pause(LONGEST, 'never drawn', { ref: false })]), 'drawn', `the first page of browser ${i}`)
+    } finally { await eyes.close() }
   }
 })
 

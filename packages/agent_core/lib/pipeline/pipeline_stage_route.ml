@@ -525,7 +525,7 @@ type 'clock fit =
   | Fits of Complete.admitted_request * 'clock spent
   | Too_large of Failure.detailed_error * 'clock spent
 
-let measure ~sw ~clock ~binding ~provider ~strategy
+let measure ~clock ~binding ~provider ~strategy
       agent position prepared serialized =
   let open Result.Syntax in
   let from_http answer = Result.map_error (Failure.of_http_error ~binding ~provider) answer in
@@ -534,7 +534,7 @@ let measure ~sw ~clock ~binding ~provider ~strategy
   in
   let* spent, next_stage = start_measurement ~clock agent strategy position |> from_http in
   let* measured =
-    Complete.measure_request ~sw ~net:agent.net ?clock
+    Complete.measure_request ~net:agent.net ?clock
       ?timeout_s:agent.options.body_timeout_s ~next_stage
       ?permit_wait:agent.options.permit_wait serialized
     |> Result.map_error
@@ -591,29 +591,28 @@ type 'clock payload =
   | Serialized of Complete.serialized_request
   | Admitted of Complete.admitted_request * 'clock spent
 
-let complete ~sw ~clock agent (strategy : Pipeline_common.api_strategy) payload =
+let complete ~clock agent (strategy : Pipeline_common.api_strategy) payload =
   let net = agent.net in
   let { transport; body_timeout_s; permit_wait; _ } = agent.options in
   let request_wire_observer = agent.pre_dispatch_serialization_observer in
   match strategy, payload with
   | Sync, Serialized serialized ->
-    Complete.complete_serialized ~sw ~net ?clock ?transport serialized
+    Complete.complete_serialized ~net ?clock ?transport serialized
       ?body_timeout_s ?call_timeout_s:agent.options.call_timeout_s
       ?permit_wait ?request_wire_observer ()
   | Sync, Admitted (admitted, spent) ->
-    Complete.complete_admitted ~sw ~net ?clock ?transport admitted
+    Complete.complete_admitted ~net ?clock ?transport admitted
       ?body_timeout_s ~call_window:spent.window ?permit_wait ?request_wire_observer ()
   | Stream { on_event; on_telemetry }, Serialized serialized ->
-    Complete.complete_stream_serialized ~sw ~net ?clock
+    Complete.complete_stream_serialized ~net ?clock
       ?admission_timeout_s:agent.options.admission_timeout_s ?permit_wait
       ?transport serialized ~on_event ?on_telemetry ?request_wire_observer ()
   | Stream { on_event; on_telemetry }, Admitted (admitted, spent) ->
-    Complete.complete_stream_admitted ~sw ~net ?clock ~admission_window:spent.window
+    Complete.complete_stream_admitted ~net ?clock ~admission_window:spent.window
       ?permit_wait ?transport admitted ~on_event ?on_telemetry ?request_wire_observer ()
 ;;
 
 let dispatch
-      ~sw
       ?clock
       ~(strategy : Pipeline_common.api_strategy)
       ?capture_id
@@ -708,7 +707,7 @@ let dispatch
           let sent payload =
             let strategy, generating, flush = observe_stream strategy in
             let mapped =
-              complete ~sw ~clock agent strategy payload
+              complete ~clock agent strategy payload
               |> Outcome.map_result (Result.map_error (Failure.of_http_error ~binding ~provider))
             in
             match mapped.result with
@@ -725,7 +724,7 @@ let dispatch
           | Error failure -> failed failure
           | Ok () when not requires_exact_fit -> sent (Serialized serialized)
           | Ok () ->
-            match measure ~sw ~clock ~binding ~provider ~strategy
+            match measure ~clock ~binding ~provider ~strategy
                     agent position prepared serialized with
             | Error failure -> failed failure
             | Ok (Fits (admitted, spent)) -> sent (Admitted (admitted, spent))

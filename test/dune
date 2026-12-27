@@ -828,7 +828,6 @@
   test_keeper_classifier_helper
   test_keeper_turn_fsm_emit
   test_keeper_event_queue
-  test_keeper_event_queue_bulk
   test_keeper_event_queue_owner_lock
   test_cross_context_mutex
   test_keeper_event_queue_persist_poison
@@ -1212,7 +1211,6 @@
   test_keeper_classifier_helper
   test_keeper_turn_fsm_emit
   test_keeper_event_queue
-  test_keeper_event_queue_bulk
   test_keeper_event_queue_owner_lock
   test_cross_context_mutex
   test_keeper_event_queue_persist_poison
@@ -2642,6 +2640,7 @@
 (include stanzas/test_keeper_shim_fleet.inc)
 (include stanzas/test_keeper_sqlite_observation_io.inc)
 (include stanzas/test_sqlite_file.inc)
+(include stanzas/test_sqlite_statement.inc)
 (include stanzas/test_keeper_wire_terminal.inc)
 (include stanzas/test_tool_series_query_params.inc)
 
@@ -4131,7 +4130,6 @@
   fs_compat
   masc
   masc.agent_core
-  masc.server
   masc.skill_config
   masc.skill_reference
   masc.skill_snapshot
@@ -5888,7 +5886,7 @@
 (test
  (name test_lane_webhook_binding)
  (modules test_lane_webhook_binding lane_webhook_cloudevent_cases lane_webhook_inbox_cases)
- (libraries masc_test_deps digestif))
+ (libraries masc_test_deps masc.patchbay_stage digestif))
 
 (test
  (name test_external_activity)
@@ -5941,11 +5939,13 @@
 (include stanzas/test_design_studio_trouble.inc)
 (include stanzas/test_design_studio_rounds.inc)
 (include stanzas/test_design_studio_board.inc)
+(include stanzas/test_design_studio_habits.inc)
 (include stanzas/test_design_studio_look.inc)
 (include stanzas/test_design_studio_releases.inc)
 (include stanzas/test_design_studio_went_out.inc)
 (include stanzas/test_design_studio_pack.inc)
 (include stanzas/test_design_studio_mix.inc)
+(include stanzas/test_design_studio_import.inc)
 (include stanzas/test_operator_quiz_projection.inc)
 (include stanzas/test_operator_quiz_golden.inc)
 (include stanzas/test_operator_quiz_flow.inc)

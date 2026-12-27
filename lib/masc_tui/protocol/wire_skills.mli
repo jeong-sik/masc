@@ -4,8 +4,6 @@ val skills_path : string
 
 val skill_editor_sources_path : string
 
-val skill_editor_tools_path : string
-
 val skill_editor_read_path : string
 
 val skill_editor_preview_new_path : string
@@ -50,12 +48,6 @@ type skill_access =
 
 val skill_access_to_string : skill_access -> string
 
-type skill_authoring_tool = {
-  name : string;
-  description : string option;
-  execution : string option;
-}
-
 type skill_editor_loaded = {
   reference : string;
   reference_json : Yojson.Safe.t;
@@ -64,14 +56,8 @@ type skill_editor_loaded = {
   access : skill_access;
 }
 
-type skill_editor_preview = {
-  reference : string option;
-  kind : string option;
-  activation_tool : string option;
-  execution : string option;
-  body_bytes : int option;
-  diagnostics : string list;
-}
+type skill_editor_preview = { checked : string }
+(** The server read the text as a Skill. [checked] names which one. *)
 
 type skill_write_status =
   | Skill_saved_published
@@ -91,7 +77,6 @@ type skill_editor_outcome = {
   reason : string option;
   recovery_id : string option;
   audit_status : string option;
-  preview : skill_editor_preview option;
 }
 
 type skill_refresh_receipt = {
@@ -108,7 +93,6 @@ val encode_skill_preview_or_save_body :
 val encode_skill_create_body :
   source_id:string ->
   package_id:string ->
-  kind:[ `Instruction | `Composition ] ->
   source_text:string ->
   Yojson.Safe.t
 
@@ -116,9 +100,6 @@ val encode_skill_delete_body :
   reference_json:Yojson.Safe.t -> confirmed:bool -> Yojson.Safe.t
 
 val decode_skill_editor_sources : Yojson.Safe.t -> (string list, string) result
-
-val decode_skill_editor_tools :
-  Yojson.Safe.t -> (skill_authoring_tool list, string) result
 
 val decode_skill_editor_loaded :
   Yojson.Safe.t -> (skill_editor_loaded, string) result

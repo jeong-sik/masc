@@ -1,12 +1,13 @@
 /* What the person says about the drafts: straps for the reasons, words, and 「맡기기」. */
 
 .db-hand {
+  --db-side: clamp(16px, 2cqi, 24px);
   position: relative;
   display: grid;
   gap: var(--sp-3);
   max-height: 46cqh;
   overflow-y: auto;
-  padding: var(--sp-4) clamp(16px, 2cqi, 24px) var(--sp-1);
+  padding: var(--sp-4) var(--db-side) var(--sp-1);
   font-size: var(--fs-16);
   animation: db-risen var(--t-med) var(--ease-out);
 }
@@ -40,7 +41,7 @@
 .db-strap {
   position: relative;
   display: grid;
-  flex: 1 1 78px;
+  flex: 1 1 96px;
   max-width: 132px;
   height: 44px;
   overflow: hidden;
@@ -74,6 +75,7 @@ button.db-strap {
   box-shadow: 0 1px 2px #00000066;
   outline: 1px dashed #191c1b66;
   outline-offset: -4px;
+  white-space: nowrap;
 }
 
 /* Taken: the label is turned, and a tick is stamped on the strap, which says so without the colour. */
@@ -146,6 +148,24 @@ button.db-strap {
   --db-strap: repeating-linear-gradient(115deg, #7c35c9 0 9px, #b98bf0 9px 15px);
 }
 
+/* ── Sentences that lie ready ── */
+
+/* On a phone they are one row that runs off the edge, since more rows would push 「맡기기」 out of sight. The 5px are for
+   the ring of the focus. */
+.db-ready-lines {
+  display: flex;
+  gap: var(--sp-2);
+  overflow: auto hidden;
+  margin: -5px calc(-1 * var(--db-side));
+  padding: 5px var(--db-side);
+  scrollbar-width: none;
+}
+
+.db-ready-lines > .db-key {
+  flex: none;
+  padding-inline: var(--sp-3);
+}
+
 /* ── Words, and handing in ── */
 
 .db-say {
@@ -196,6 +216,29 @@ button.db-strap {
   position: absolute;
 }
 
+/* With the sentences there can be more here than the window of a phone's browser has room for. The words and 「맡기기」
+   then stay at the foot, and the rest scrolls under them. In a grid they could not leave their row, so this is a column. */
+@container db-room (width < 1000px) {
+  .db-hand:has(> .db-ready-lines) {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .db-hand:has(> .db-ready-lines) > * {
+    flex: none;
+  }
+
+  /* The 5px are for the ring of the focus, here too. */
+  .db-ready-lines ~ .db-say {
+    position: sticky;
+    z-index: 3;
+    bottom: 0;
+    margin: calc(-1 * var(--sp-3)) calc(-1 * var(--db-side)) -5px;
+    padding: var(--sp-3) var(--db-side) 5px;
+    background: var(--db-beam);
+  }
+}
+
 /* ── The answer that stands ── */
 
 .db-verdict {
@@ -230,13 +273,18 @@ button.db-strap {
 }
 
 @container db-room (width >= 720px) {
+  .db-ready-lines {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+
   .db-why {
     grid-template-columns: auto 1fr;
   }
 
   .db-straps > .db-strap.db-strap {
     flex: 0 1 auto;
-    width: 104px;
+    width: 112px;
   }
 
   .db-said {
@@ -263,7 +311,7 @@ button.db-strap {
     gap: var(--sp-3) var(--sp-5);
   }
 
-  .db-hand > :is(.db-say:first-child, .db-hears, .db-note) {
+  .db-hand > :is(.db-ready-lines, .db-say:first-child, .db-ready-lines + .db-say, .db-hears, .db-note) {
     grid-column: 1 / -1;
   }
 }

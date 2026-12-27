@@ -139,8 +139,6 @@ let test_sync_dispatches_via_complete_triggers_metrics () =
   (* Sanity: options carries transport *)
   Alcotest.(check bool) "transport field plumbed" true (Option.is_some options.transport);
   (* Direct invocation of Complete.complete via the same path stage_route takes *)
-  Eio.Switch.run
-  @@ fun sw ->
   let pc =
     Llm_provider.Provider_config.make
       ~kind:Anthropic
@@ -153,7 +151,6 @@ let test_sync_dispatches_via_complete_triggers_metrics () =
   in
   let result =
     (Llm_provider.Complete.complete
-      ~sw
       ~net
       ~transport
       ~config:pc

@@ -16,8 +16,7 @@ let fresh store =
     | Posts_readable _ | Posts_refused _ | Posts_unsettled _ -> false in
   let comments = match store.comments_source with
     | Comments_unobserved -> true
-    | Comments_readable _ | Comments_publishing _ | Comments_recovered _
-    | Comments_refused _ | Comments_unsettled _ -> false in
+    | Comments_readable _ | Comments_publishing _ | Comments_refused _ | Comments_unsettled _ -> false in
   let votes = match store.votes_source with
     | Votes_unobserved -> true
     | Votes_readable _ | Votes_publishing _ | Votes_refused _ | Votes_unsettled _ -> false in

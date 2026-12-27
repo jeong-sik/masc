@@ -383,6 +383,13 @@ export function decodeWebhookReceiptEvidence(raw: unknown): WebhookReceiptEviden
   }
 }
 
+/** The list keeps a row longer than the server keeps the webhook itself (`maintenance.webhook_retention_days`). */
+export class WebhookGone extends Error {
+  constructor() {
+    super('원문을 볼 수 없습니다. 받은 웹훅의 원문은 설정한 기간이 지나면 지웁니다.')
+  }
+}
+
 export async function fetchWebhookReceipt(
   receiptId: string,
   signal?: AbortSignal,
@@ -396,6 +403,7 @@ export async function fetchWebhookReceipt(
   })
   if (!result.ok) {
     if (result.error.kind === 'aborted' || result.error.kind === 'epoch_stale') return null
+    if (result.error.kind === 'not_found') throw new WebhookGone()
     throw new Error(result.error.message || '수신 영수증을 불러오지 못했습니다.')
   }
   if (result.value.eventId !== receiptId) throw new Error('요청한 수신 기록과 응답이 일치하지 않습니다.')

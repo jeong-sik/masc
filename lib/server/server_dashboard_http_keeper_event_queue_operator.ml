@@ -157,8 +157,7 @@ let record_audit record =
       ]
 ;;
 
-(* Every admin action on one queue row runs here, whichever route asked, so
-   each one leaves who asked for it. *)
+(* Every admin action on one queue row leaves who asked for it. *)
 let run_recorded ~config ~actor ~keeper_name operation =
   let source_ref, source_incarnation, action, operator_operation_id =
     match operation with

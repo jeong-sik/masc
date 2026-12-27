@@ -8,12 +8,16 @@ module Rounds = Design_studio_rounds
 val as_they_lie : Rounds.t -> string
 (** The drafts of a round, with what the person sees in place of their numbers. *)
 
+val round : Rounds.t -> string
+(** One of them, with what came of it. *)
+
 val rounds : Rounds.t list -> string
-(** All of them in this order, each with what came of it. *)
+(** All of a design, the newest first. When nobody said what was wrong with the
+    drafts of that one, this says so and what to do about it. *)
 
 val choices : Rounds.t list -> string
-(** The drafts that people took in them: who, when, why, what they were asked and
-    what they said. *)
+(** The drafts that people took in them: who, when, for what, why, what they were
+    asked and what they said. *)
 
 val reached_nobody : string -> string
 (** Of a round, for this reason. *)

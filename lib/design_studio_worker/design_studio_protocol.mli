@@ -57,6 +57,9 @@ val fonts : draft -> unit question
 (** Brings its fonts into the folder. No other question reaches the network. The
     drawing says which ones did not come, and why. *)
 
+type spot = { frame : string; x : float; y : float; width : float; height : float }
+(** Where an element lies at one of the sizes, in px of the page. *)
+
 type shown = {
   frame : string;
   width : int;
@@ -67,11 +70,26 @@ type shown = {
   facts : string;
 }
 
-type reading = { value : Laws.share; say : string; meant : string option }
+type habit = {
+  key : string;
+  say : string;  (** It reads on after "it has": [a cream ground]. *)
+}
+
+type reading = {
+  value : Laws.share;
+  say : string;
+  meant : string option;
+  spots : spot list;
+      (** Where it breaks what every design promises, unless somebody meant it so. A
+          size that nobody asked for can be among them, and has no picture. None
+          for the page as a whole. *)
+}
 
 type bound = {
   promise : string;
-  house : bool;  (** Every design promises it, and no line of a foundation says so. *)
+  house : string option;
+      (** What the engine calls it when every design promises it, and no line of a
+          foundation says so. *)
   low : Laws.share option;
   high : Laws.share option;
   readings : reading list;  (** The worst first. *)
@@ -83,6 +101,8 @@ type drawn = {
   bounds : bound list;
   lacking : string list;
   notes : string list;
+  habits : habit list;  (** Looks that can be counted among designs. *)
+  usual : string option;  (** Those that many pages have when a model draws them, in a line. *)
   whole : bool;  (** False when something was missing that can come later, such as a font. *)
 }
 
@@ -91,7 +111,14 @@ val drawn : drawn Argument_shape.t
 val draw : draft -> frames:string list -> brief:string -> (drawn * Yojson.Safe.t) question
 (** With the answer as it was sent, to be kept. *)
 
-type changed = { key : string; because : string list; line : string }
+type changed = {
+  key : string;
+  because : string list;
+  line : string;
+  was : spot list;  (** Where it is seen in the drawing before. *)
+  is : spot list;  (** And in this one. What only followed has no place in either. *)
+}
+
 type difference = { changed : changed list; same : string list }
 
 val differ : before:string list -> after:string list -> marks:(string * string) list option -> difference question

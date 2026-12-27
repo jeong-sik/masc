@@ -1,10 +1,9 @@
-(** Authorized presentation of receipt metadata. This projection does not
-    affect the activity cursor, the signed payload or Patchbay replay. *)
-val enrich_page :
-  config:Workspace.config -> operator:bool -> readers:External_activity.owner list ->
-  Yojson.Safe.t -> Yojson.Safe.t
-(** Augment only inbound receipts already present on an authorized page.
-    A missing journal leaves the original page readable. *)
+(** What the activity list and an opened receipt say about a webhook beyond its
+    payload. *)
+
+val occurrence : Lane_webhook_ingress_store.row -> (string * Yojson.Safe.t) list
+(** The name of the GitHub event, or the CloudEvents context, with everything
+    a list page must not show left out. Empty for the other protocols. *)
 
 val enrich_receipt :
   config:Workspace.config -> row:Lane_webhook_ingress_store.row -> Yojson.Safe.t -> Yojson.Safe.t

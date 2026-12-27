@@ -665,6 +665,17 @@ let pending t =
     select t db "WHERE f.pending=1 ORDER BY f.ticket" [])
 ;;
 
+let open_panels installed ~directory =
+  let events store =
+    let+ rows = pending store in
+    List.filter_map (fun (row : row) -> match row.input.source with
+      | Panel p -> Some p.event
+      | Panel_delivery p -> Some p.event
+      | Thought _ | Dialogue _ -> None) rows
+  in
+  inspect_if_present installed ~directory ~missing:[] events
+;;
+
 let page t db ~keeper ~before ~limit =
   let cursor = Data.opt_int64 before in
   select t db "WHERE f.keeper=? AND (? IS NULL OR f.ticket<?) ORDER BY f.ticket DESC LIMIT ?"

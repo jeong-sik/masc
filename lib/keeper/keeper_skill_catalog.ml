@@ -1,6 +1,3 @@
-type surface =
-  | Instruction
-
 type provenance =
   { source_root : string option
   ; resource_read_max_bytes : Skill_source_config.resource_read_max_bytes option
@@ -13,7 +10,6 @@ type skill =
   ; body : string
   ; reference : Skill_reference.t option
   ; provenance : provenance option
-  ; surface : surface
   }
 
 type t = skill list
@@ -64,7 +60,6 @@ let parse_document (document : Agent_core.Skill_document.t) =
     ; body = document.body
     ; reference = None
     ; provenance = None
-    ; surface = Instruction
     }
 ;;
 
@@ -162,125 +157,8 @@ let projected_entry_of snapshot (entry : Skill_catalog_snapshot.entry) =
   }
 ;;
 
-type prepared =
-  { snapshot : Skill_catalog_snapshot.t
-  ; descriptors : Keeper_tool_descriptor.t list
-  ; entries : projected_entry list
-  ; entries_by_identity : projected_entry Skill_reference.Identity_map.t
-  }
-
-module Preparation_snapshot_key = struct
-  type t = Skill_catalog_snapshot.t
-  let equal left right = left == right
-  let hash snapshot = Hashtbl.hash (Skill_catalog_snapshot.snapshot_revision snapshot)
-end
-
-module Preparation_descriptor_key = struct
-  type t = Keeper_tool_descriptor.t
-  let equal left right = left == right
-  let hash descriptor = Hashtbl.hash descriptor.Keeper_tool_descriptor.id
-end
-
-module Preparation_snapshots = Ephemeron.K1.Make (Preparation_snapshot_key)
-module Preparation_bindings = Ephemeron.Kn.Make (Preparation_descriptor_key)
-
-type preparation_slot =
-  { construction_lock : Cross_context_mutex.t
-  ; mutable value : prepared option
-  }
-
-let preparations : preparation_slot Preparation_bindings.t Preparation_snapshots.t =
-  Preparation_snapshots.create 0
-;;
-
-let preparations_mutex = Stdlib.Mutex.create ()
-
-let preparation_slot ~descriptors snapshot =
-  let keys = Array.of_list descriptors in
-  Stdlib.Mutex.protect preparations_mutex (fun () ->
-    let bindings =
-      match Preparation_snapshots.find_opt preparations snapshot with
-      | Some bindings -> bindings
-      | None ->
-        Preparation_snapshots.clean preparations;
-        let bindings = Preparation_bindings.create 0 in
-        Preparation_snapshots.add preparations snapshot bindings;
-        bindings
-    in
-    match Preparation_bindings.find_opt bindings keys with
-    | Some slot -> slot
-    | None ->
-      Preparation_bindings.clean bindings;
-      let slot = { construction_lock = Cross_context_mutex.create (); value = None } in
-      Preparation_bindings.add bindings keys slot;
-      slot)
-;;
-
-let prepared_matches prepared ~descriptors snapshot =
-  prepared.snapshot == snapshot
-  && (prepared.descriptors == descriptors
-      || (List.length prepared.descriptors = List.length descriptors
-          && List.for_all2 ( == ) prepared.descriptors descriptors))
-;;
-
-let prepared_snapshot prepared = prepared.snapshot
-let prepared_descriptor_count prepared = List.length prepared.descriptors
-
-let prepare_snapshot ~descriptors snapshot =
-  Keeper_skill_preparation_observation.cache_access
-    Keeper_skill_preparation_observation.Projection
-    ~snapshot
-    ~descriptor_count:(fun () -> List.length descriptors)
-  @@ fun observation ->
-  let slot = preparation_slot ~descriptors snapshot in
-  Keeper_skill_preparation_observation.lookup_finished observation;
-  Cross_context_mutex.with_lock slot.construction_lock (fun () ->
-    Keeper_skill_preparation_observation.lock_acquired observation;
-    match slot.value with
-    | Some prepared ->
-      Keeper_skill_preparation_observation.decided
-        observation
-        Keeper_skill_preparation_observation.Reused;
-      prepared
-    | None ->
-      let entries =
-        List.map (projected_entry_of snapshot) (Skill_catalog_snapshot.entries snapshot)
-      in
-      let entries_by_identity =
-        List.fold_left
-          (fun index (entry : projected_entry) ->
-             Skill_reference.Identity_map.add entry.snapshot_entry.identity entry index)
-          Skill_reference.Identity_map.empty
-          entries
-      in
-      let prepared = { snapshot; descriptors; entries; entries_by_identity } in
-      slot.value <- Some prepared;
-      Keeper_skill_preparation_observation.decided
-        observation
-        Keeper_skill_preparation_observation.Constructed;
-      prepared)
-;;
-
-let project_prepared_entry prepared (entry : Skill_catalog_snapshot.entry) =
-  match Skill_reference.Identity_map.find_opt entry.identity prepared.entries_by_identity with
-  | Some projected when projected.snapshot_entry == entry -> projected.projection
-  | Some _ | None -> entry_projection_of prepared.snapshot entry
-;;
-
-let project_entry_or_fallback
-      ?(descriptors = Keeper_tool_descriptor.all_descriptors ())
-      snapshot
-      entry
-  =
-  project_prepared_entry (prepare_snapshot ~descriptors snapshot) entry
-;;
-
-let fold_prepared_entries prepared ~init ~f =
-  List.fold_left
-    (fun acc (entry : projected_entry) ->
-       f acc entry.snapshot_entry entry.projection ~effective:entry.effective)
-    init
-    prepared.entries
+let project_snapshot snapshot =
+  List.map (projected_entry_of snapshot) (Skill_catalog_snapshot.entries snapshot)
 ;;
 
 let catalog_of_projected_entries projected_entries =
@@ -295,22 +173,14 @@ let catalog_of_projected_entries projected_entries =
   |> fun (catalog, diagnostics) -> List.rev catalog, List.rev diagnostics
 ;;
 
-let prepared_catalog prepared =
-  prepared.entries
+let of_snapshot snapshot =
+  project_snapshot snapshot
   |> List.filter (fun (projected : projected_entry) -> projected.effective)
   |> catalog_of_projected_entries
 ;;
 
-let of_snapshot ?(descriptors = Keeper_tool_descriptor.all_descriptors ()) snapshot =
-  prepared_catalog (prepare_snapshot ~descriptors snapshot)
-;;
-
-let all_entries_of_snapshot
-      ?(descriptors = Keeper_tool_descriptor.all_descriptors ())
-      snapshot
-  =
-  let preparation = prepare_snapshot ~descriptors snapshot in
-  catalog_of_projected_entries preparation.entries
+let all_entries_of_snapshot snapshot =
+  catalog_of_projected_entries (project_snapshot snapshot)
 ;;
 
 let project_turn ~names ~global =
@@ -373,10 +243,6 @@ let find catalog name =
 
 let instruction_entries catalog =
   List.map (fun skill -> skill.name, skill.description, skill.body) catalog
-;;
-
-let surface_to_string = function
-  | Instruction -> "instruction"
 ;;
 
 let error_code = function

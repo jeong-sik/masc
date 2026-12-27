@@ -40,9 +40,7 @@ val operator_summary :
 
     Which of [sections] it reads is one list inside this module: a section is
     rolled up when its name is in that list and its ["status"] parses as a
-    grade. Before the list the eight it read were named one by one, and
-    [keeper_observability_artifacts] -- grade-bearing, and in the payload
-    since it was added -- was simply not among them (#34893).
+    grade.
 
     The list says only what is graded. What the response carries does not
     depend on it: one outside the list, such as [dashboard_surface], is served
@@ -64,5 +62,4 @@ val operator_summary :
     so the operator is owed a line, and silence is the one answer this list
     must not give (#34894).
 
-    A section with no ["status"] is skipped, which is most of the listed
-    fields: [keeper_config_errors] is a list, [keeper_fibers] an int. *)
+    A section with no ["status"] is skipped. *)

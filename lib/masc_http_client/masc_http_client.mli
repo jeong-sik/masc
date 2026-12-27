@@ -76,6 +76,21 @@ val request :
     Use [`Unreserved] to keep punctuation escaped in object path segments.
     The query is sent verbatim in either mode. *)
 
+val request_with_completion :
+  completed:response Eio.Promise.u ->
+  max_body_bytes:int ->
+  method_:Pool.http_method ->
+  url:string ->
+  headers:(string * string) list ->
+  ?body:string ->
+  unit ->
+  (response, failure) result
+(** Like {!request}, with an external deadline and a fresh resolver
+    for this attempt. The complete size-checked and decoded response
+    reaches [completed] before the body scope closes. Neither a failed
+    read nor a partial body resolves it. Cancellation still propagates.
+    Inspect the promise after the request unwinds. *)
+
 val forget_connect_failure : url:string -> unit
 (** {!Pool.forget_connect_failure} on the pool of the calling domain. *)
 

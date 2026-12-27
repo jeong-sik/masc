@@ -1061,7 +1061,7 @@ let outgoing_body (method_ : http_method) body =
 (* Wrap a single request: acquire-or-create client, send, release.
    Errors return [Error request_error]; the connection is dropped (close)
    on error, parked on success. *)
-let do_request t ?headers ?body ?max_body_bytes ?resolved_addresses ?path_encoding
+let do_request t ?headers ?body ?max_body_bytes ?resolved_addresses ?path_encoding ?completed
     ~method_ ~key uri : (response, request_error) result =
   let host_origin = Uri.with_uri ~path:(Some "") ~query:None uri in
   let acquired =
@@ -1105,24 +1105,34 @@ let do_request t ?headers ?body ?max_body_bytes ?resolved_addresses ?path_encodi
           let headers_list =
             Piaf.Response.headers resp |> Piaf.Headers.to_list
           in
-          let body_result =
+          let guard work =
             with_client_scope client
-              ~on_error:(fun exn -> Exchange_failed (exn_message exn))
-              (fun () -> read_response_body ?max_body_bytes ~status (Piaf.Response.body resp)) in
-          let decoded_result =
-            match body_result with
+              ~on_error:(fun exn -> Exchange_failed (exn_message exn)) work in
+          let read () = read_response_body ?max_body_bytes ~status (Piaf.Response.body resp) in
+          let decode = function
             | Error _ as error -> error
-            | Ok body_str ->
+            | Ok raw ->
               decode_response_encoding ~method_ ~status ~request_headers:headers
-                ?max_body_bytes ~response_headers:headers_list body_str
-          in
-          (match decoded_result with
+                ?max_body_bytes ~response_headers:headers_list raw
+              |> Result.map (fun (headers, body) -> { status; headers; body }) in
+          let response = match completed with
+            | None -> decode (guard read)
+            | Some received ->
+              (* A caller's timeout may cancel the scope watcher after
+                 the body was read but before [guard] returns. Publish
+                 only a complete, accepted body, from inside that scope.
+                 Cancellation and lease cleanup proceed as usual. *)
+              guard (fun () ->
+                let result = decode (read ()) in
+                Result.iter (Eio.Promise.resolve received) result;
+                result) in
+          (match response with
            | Error error ->
              release_once ~close_only:true;
              Error error
-           | Ok (final_headers, final_body) ->
+           | Ok response ->
              release_once ~close_only:(Option.is_some resolved_addresses);
-             Ok { status; headers = final_headers; body = final_body }))
+             Ok response))
 
 (* The request's wall-clock window, when the caller gave one. The one
    window over a request: [Masc_http_client]'s sync entry points call
@@ -1137,8 +1147,8 @@ let with_optional_timeout
       Error (timed_out t))
   | _ -> f ()
 
-let request t ?(clock : [> float Eio.Time.clock_ty ] Eio.Resource.t option)
-    ?timeout_seconds ?max_body_bytes ?resolved_addresses ?path_encoding
+let buffered_request t ?(clock : [> float Eio.Time.clock_ty ] Eio.Resource.t option)
+    ?timeout_seconds ?max_body_bytes ?resolved_addresses ?path_encoding ?completed
     ~method_ ~url ?headers ?body () =
   match max_body_bytes with
   | Some limit when limit < 0 -> Error (Invalid_request (Negative_body_limit limit))
@@ -1151,7 +1161,15 @@ let request t ?(clock : [> float Eio.Time.clock_ty ] Eio.Resource.t option)
     | Ok (key, uri) ->
     with_optional_timeout ?clock ?timeout_seconds
       ~timed_out:(fun after_seconds -> Timed_out { after_seconds }) @@ fun () ->
-    do_request t ?headers ?body ?max_body_bytes ?resolved_addresses ?path_encoding ~method_ ~key uri
+    do_request t ?headers ?body ?max_body_bytes ?resolved_addresses ?path_encoding ?completed ~method_ ~key uri
+
+let request t ?clock ?timeout_seconds ?max_body_bytes ?resolved_addresses ?path_encoding
+    ~method_ ~url ?headers ?body () =
+  buffered_request t ?clock ?timeout_seconds ?max_body_bytes ?resolved_addresses ?path_encoding
+    ~method_ ~url ?headers ?body ()
+
+let request_with_completion t ~completed ~max_body_bytes ~method_ ~url ~headers ?body () =
+  buffered_request t ~completed ~max_body_bytes ~method_ ~url ~headers ?body ()
 
 (* ── idle-timeout request with streaming progress ────── *)
 

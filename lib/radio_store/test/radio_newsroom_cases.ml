@@ -118,7 +118,7 @@ let submission db =
   let story, _ = ok (Database.transaction db (fun writer ->
     let* ctx = Radio_store.Clock.inspect (Database.reading writer) config channel ~at in
     Radio_store.News_alerts.add writer ctx ~outputs ~kind:Story.Laws.Bulletin ~actor:None
-      ~title:"Notice" ~body:"A message for the host" ~priority:1 ~at ())) in
+      ~title:"Notice" ~body:"A message for the host" ~priority:1 ())) in
   recheck db ~config ~wired:outputs ~change:(fun () ->
     let changed = ok (Database.transaction db (fun writer ->
       Story.decide writer story.id Story.Laws.Dismissed ~by:"rin" ~at ())) in

@@ -8,6 +8,7 @@ import type { Loss } from '../../loss.ts'
 import { attributeOf, isBlank, isComment, isElement, isText } from '../../tree.ts'
 import { type Kind, typedTag } from './attributes.ts'
 import { onOneLine } from './element.ts'
+import { choosersIn, goesTo, openLists, valueOf } from './lists.ts'
 import { attributesOf, type Components, hasHole, type Hole, PAGE, partAt, piecesOf, textIn } from './part.ts'
 import { isNumber, nameIn, openProps, type Prop, takenBy } from './props.ts'
 import { spaceIn } from './space.ts'
@@ -43,9 +44,9 @@ function merged(nodes: readonly Tree.ChildNode[]): readonly Tree.ChildNode[] {
 }
 
 export function reactFiles(components: Components, design: string, pictures: ReadonlyMap<string, string>): { readonly files: readonly Written[]; /** What each of them is called there. */ readonly called: ReadonlyMap<string, string>; readonly lost: readonly Loss[] } {
-  const propsOf = openProps(components), lost: Loss[] = [], taken = new Set(TAKEN.map(name => name.toLowerCase())), called = new Map([...components.keys()].map(name => [name, nameIn(taken, name, 'capital')])), space = spaceIn(components)
+  const lists = openLists(components), propsOf = openProps(components, lists), lost: Loss[] = [], taken = new Set(TAKEN.map(name => name.toLowerCase())), called = new Map([...components.keys()].map(name => [name, nameIn(taken, name, 'capital')])), space = spaceIn(components)
   const files = [...components.values()].map((component): Written => {
-    const { name, about, css, needs, tree } = component, { given, slots } = propsOf(name), inReact = called.get(name)!, file = `${inReact}.tsx`, types = new Set<string>(), others = new Map<string, string>(), names = new Set(taken), typed = nameIn(names, `${inReact}Props`, 'capital')
+    const { name, about, css, needs, tree } = component, { given, slots, chosen } = propsOf(name), inReact = called.get(name)!, file = `${inReact}.tsx`, types = new Set<string>(), others = new Map<string, string>(), names = new Set(taken), typed = nameIn(names, `${inReact}Props`, 'capital')
     const apart = (text: string) => piecesOf(text, component), slotIn = (node: Tree.Node) => { const slot = slotOf(node); return slot === undefined ? undefined : slots.get(slot) }
     const lose = (what: string, outcome: Loss['outcome'], say: string) => { lost.push({ in: `components/${file}`, what: `${name}: ${what}`, outcome, say }) }
     let Pictures: string | undefined
@@ -121,8 +122,11 @@ export function reactFiles(components: Components, design: string, pictures: Rea
     /** What stands in the code for an element that React's types do not have. */
     const other = (tag: string): string => { const constant = others.get(tag) ?? nameIn(names, tag, 'capital'); others.set(tag, constant); return constant }
     const attributes = (element: Tree.Element): string[] => {
-      const untyped: string[] = []
+      const untyped: string[] = [], tag = element.tagName
+      // An option is chosen on its list. A page knows no value of a list or of a field for several lines, and React does.
+      const unsaid = tag === 'option' ? lists && 'selected' : tag === 'select' || tag === 'textarea' ? 'value' : undefined
       const all = attributesOf(element).flatMap(({ name: attribute, value: text }) => {
+        if (attribute === unsaid) return []
         const takes = takenBy(element, attribute), code = takes && value(takes.kind, text)
         if (takes && code !== undefined) return [written(takes.name, code)]
         // React hands on what its types do not know.
@@ -134,6 +138,16 @@ export function reactFiles(components: Components, design: string, pictures: Rea
       })
       return untyped.length ? [...all, `{...({ ${untyped.join(', ')} } as object)}`] : all
     }
+    /** Which option is chosen in the lists that an element makes. The last one that says so counts, and where a prop leaves that open, the one before it. */
+    const choices = (element: Tree.Element, named: (slot: string) => string): string[] => [...lists?.at(element) ?? []].flatMap(([slot, inside]) => {
+      const all: string[] = []
+      for (const one of choosersIn(inside, component).toReversed()) {
+        const from = slotOf(one), on = from === undefined && (value('switch', attributeOf(one, 'selected')!) ?? 'true'), said = words(valueOf(one))
+        all.push(from !== undefined ? chosen.get(from)! : on === 'true' ? said : `(${on} ? ${said} : undefined)`)
+        if (on === 'true') break
+      }
+      return all.length ? [written(named(slot), all.join(' ?? '))] : []
+    })
     const open = (tag: string, attrs: readonly string[], inside: readonly string[]): string => {
       const start = [tag, ...attrs].join(' ')
       if (!inside.length) return tag ? `<${start} />` : '<></>'
@@ -158,7 +172,7 @@ export function reactFiles(components: Components, design: string, pictures: Rea
       if (inner) return part(node)
       if (tag === 'textarea') return open(tag, [...attributes(node), ...(textIn(node) ? [written('defaultValue', joined(filled(textIn(node))))] : [])], [])
       const inside = tag === 'style' ? [`{${joined(textIn(node).split(ASSET).map((text, i) => (i % 2 ? shown(text) : text)))}}`] : children(node)
-      return open(typedTag(tag) ?? other(tag), attributes(node), inside)
+      return open(typedTag(tag) ?? other(tag), [...attributes(node), ...choices(node, () => 'defaultValue')], inside)
     }
     /** Whether it gives something to a part whatever the props are. Space alone gives nothing, and a slot hands on what was given for it or stands in it. */
     const gives = (node: Tree.ChildNode): boolean => (isElement(node) ? slotIn(node) === undefined || node.childNodes.some(gives) : isText(node) && apart(node.value).some(p => typeof p === 'string' && !isBlank(p)))
@@ -178,9 +192,9 @@ export function reactFiles(components: Components, design: string, pictures: Rea
         if (!takes || (text === '' && takes.otherwise === undefined && (takes.kind === 'number' || takes.kind === 'style'))) return []
         return [written(takes.name, value(takes.kind, text) ?? `(${words(text, true)}) as never`)]
       })
-      const goes = (child: Tree.ChildNode) => (isElement(child) ? attributeOf(child, 'slot') ?? '' : '')
+      props.push(...choices(node, slot => inner.chosen.get(slot)!))
       const into = (slot: string): string[] => {
-        const all = node.childNodes.filter(c => goes(c) === slot).map(c => (isElement(c) ? { ...c, attrs: c.attrs.filter(a => a.name !== 'slot') } : c)), inside = children({ ...node, childNodes: all })
+        const all = node.childNodes.filter(c => goesTo(c) === slot).map(c => (isElement(c) ? { ...c, attrs: c.attrs.filter(a => a.name !== 'slot') } : c)), inside = children({ ...node, childNodes: all })
         if (all.some(gives)) return inside
         const maybe = all.flatMap(handed), any = maybe.map(code => (code.includes('||') ? `(${code})` : code)).join(' ?? ')
         if (maybe.length < 2 && inside.length < 2) return maybe.map(code => `{${code}}`)
@@ -220,9 +234,9 @@ export function reactFiles(components: Components, design: string, pictures: Rea
     const inside = children(tree), drawn = only(inside), slotted = [...slots.values()]
     if (slotted.length) types.add('ReactNode')
     for (const { type } of given.values()) for (const used of ['ComponentProps', 'CSSProperties']) if (type.startsWith(used)) types.add(used)
-    const shape = [...[...given.values()].map(p => `  ${p.name}?: ${p.type}`), ...slotted.map(slot => `  ${slot}?: ReactNode`)]
+    const shape = [...[...given.values()].map(p => `  ${p.name}?: ${p.type}`), ...[...chosen.values()].map(choice => `  ${choice}?: string`), ...slotted.map(slot => `  ${slot}?: ReactNode`)]
     const start = ({ kind, otherwise }: Prop) => (otherwise === undefined ? '' : ` = ${value(kind, otherwise) ?? quoted(otherwise)}`)
-    const taking = [...[...given.values()].map(p => `${p.name}${start(p)}`), ...slotted]
+    const taking = [...[...given.values()].map(p => `${p.name}${start(p)}`), ...chosen.values(), ...slotted]
     return { file, text: [
       ...(name === PAGE
         ? [`// The page of ${design}.${css ? ` Its styles are in ${inReact}.css, which a site loads after the others.` : ''}`]

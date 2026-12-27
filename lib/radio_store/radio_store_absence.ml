@@ -46,22 +46,32 @@ let began (notice : Signal.kept) =
   | Some first, Some claimed -> Laws.waiting_since first sent claimed
   | (Some _ | None), _ -> sent
 
-let previous db t clip =
-  let name = name t (Clip clip) in
+let placed db t kind name =
   let key = key t name in
-  let* own = Signal.id ~binding:t.mic Laws.Break_due ~key in
-  let* shared = Signal.id ~binding:Signal.cue Laws.Break_due ~key in
-  let* rows = Signal.found db "id IN (?, ?) ORDER BY rowid DESC LIMIT 1" [ Db.text own; Db.text shared ] in
-  match rows with
-  | [] -> Ok None
-  | notice :: _ ->
-    if not (belongs t notice && Laws.absence notice.signal.sg_call &&
-            notice.signal.sg_call.cl_reason = Station_fill &&
-            Signal.text_in notice.payload "segment_id" = Some clip)
-    then Ok None
+  let* own = Signal.id ~binding:t.mic kind ~key in
+  let* shared = Signal.id ~binding:Signal.cue kind ~key in
+  let+ rows = Signal.found db "id IN (?, ?) ORDER BY rowid DESC" [ Db.text own; Db.text shared ] in
+  List.find_opt (fun (notice : Signal.kept) ->
+    notice.signal.sg_call.cl_kind = kind && belongs t notice) rows
+
+let previous db t anchor =
+  let name = name t anchor in
+  let* known = placed db t Laws.Break_due name in
+  match known with
+  | None -> Ok None
+  | Some notice ->
+    let call = notice.signal.sg_call in
+    let same = match anchor with
+      | Clip clip -> call.cl_reason = Station_fill && Signal.text_in notice.payload "segment_id" = Some clip
+      | Gap _ -> call.cl_reason = Idle && Option.is_none (Signal.text_in notice.payload "segment_id") in
+    if not (same && Laws.absence call) then Ok None
     else
       let+ since = began notice in
       Some ({ name; id = notice.id; since = Instant.instant since }, notice.signal.sg_state)
+
+let in_gap db t last =
+  let+ prior = previous db t (Gap last) in
+  Option.map fst prior
 
 (* Every start gets a sequence number under the station writer. Use
    timestamps only for records from before that sequence existed. The
@@ -142,7 +152,7 @@ let recover db (t : t) =
     | Look_earlier -> next newest
     | Before_bulletin -> next ~bulletin:piece.started_at newest
     | Find_call ->
-      let* old = previous db t piece.clip in
+      let* old = previous db t (Clip piece.clip) in
       match newest, old with
       | _, None -> next newest
       | None, Some (call, _) -> next (Some call)
@@ -190,3 +200,37 @@ let reminder_due (notice : Signal.kept) ~delay ~now =
     | Some at -> Result.map Option.some (Instant.exact "presenter receipt" at) in
   let+ interval = Instant.exact "reminder delay" (float_of_int delay) in
   Laws.reminder interval clock received
+
+type next =
+  | Quiet
+  | Ask of float option
+  | Keep of call
+  | Remind of call * Signal.kept
+
+let earlier db t anchor =
+  let* latest = recover db t in
+  match latest, anchor with
+  | None, Gap last -> in_gap db t last
+  | _ -> Ok latest
+
+let follow db t ~anchor ~known ~since ~after_song ~delay ~now =
+  let need = Laws.pursue (Option.is_some since) after_song false None in
+  let* previous = match known, need with
+    | None, Call_once -> earlier (Database.reading db) t anchor
+    | existing, _ -> Ok existing in
+  match previous with
+  | None when need = Call_once -> Ok (Ask since, false)
+  | None -> Ok (Quiet, false)
+  | Some saved ->
+    let* current, resumed = reconcile db t saved in
+    match current with
+    | None -> Ok (Quiet, false)
+    | Some notice ->
+      let same = String.equal saved.name (name t anchor) in
+      let+ next = match Laws.pursue true after_song same (Some notice.signal.sg_state) with
+        | Leave_alone -> Ok (Keep saved)
+        | Call_once -> Ok (Ask (Some saved.since))
+        | Check_receipt ->
+          let+ due = reminder_due notice ~delay ~now in
+          if due then Remind (saved, notice) else Keep saved in
+      next, resumed

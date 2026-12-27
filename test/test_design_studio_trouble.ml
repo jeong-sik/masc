@@ -40,9 +40,24 @@ let the_guide_waits_for_nothing ~sw folder =
   has (Option.fold (told ()) ~none:"it waits for the engine" ~some:(fun { text; _ } -> text)) "how to write a page";
   Alcotest.(check int) "the engine starts besides" 1 !begun
 
+(* Whoever reads it writes a page next, which can take some minutes. *)
+let the_guide_keeps_the_engine_there ~sw folder =
+  let run = start ~sw folder in
+  let draws page = ignore (does run "design_draw" (("page", string page) :: List.remove_assoc "page" first) : told) in
+  draws "<h1>느린빵</h1>";
+  let minutes many = pass run.clock (60. *. many) in
+  minutes 15.; minutes 14.;
+  ignore (does run "design_read" [] : told);
+  minutes 5.;
+  draws "<h1>바쁜빵</h1>";
+  Alcotest.(check int) "the same one draws" 1 run.played.runs;
+  minutes 15.; minutes 15.;
+  Alcotest.(check (list int)) "and it goes when nobody needs it" [ 1 ] run.played.stopped
+
 let () =
   let test name run = Alcotest.test_case name `Quick (with_folder run) in
   Alcotest.run "design_studio_trouble" [
     "an answer", [
       test "names no folder" no_answer_names_a_folder;
-      test "that is the guide waits for nothing" the_guide_waits_for_nothing ] ]
+      test "that is the guide waits for nothing" the_guide_waits_for_nothing;
+      test "that is the guide keeps the engine there" the_guide_keeps_the_engine_there ] ]

@@ -118,6 +118,7 @@ let coming engine =
   Fiber.fork_daemon ~sw:engine.sw (fun () ->
       let now = ready engine in
       Result.iter_error note_down now;
+      Result.iter (fun { run; hello = _ } -> Run.rest_later run) now;
       Promise.resolve tell now;
       `Stop_daemon);
   found

@@ -41,3 +41,17 @@
   font-weight: 700;
   font-display: swap;
 }
+
+@font-face {
+  font-family: 'Dashboard Martian';
+  src: url('../../assets/fonts/martian.woff2') format('woff2');
+  font-weight: 100 800;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Dashboard Yeonsung';
+  src: url('../../assets/fonts/yeonsung.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}

@@ -52,7 +52,12 @@ val keep :
   now:float -> (t option, string) result
 (** Once the tar is among the kept bytes. [None], and nothing is kept: something
     was released or chosen since the plan was made, and the tar has a number or a
-    choice that is no longer right. *)
+    choice that is no longer right.
+
+    The version is given out before the release is kept, because a version must
+    never mean two things. When keeping it fails after that, there is no release,
+    and its version is used up: what the same draft would go out as next has the
+    version after it. *)
 
 (** {1 Reading them} *)
 

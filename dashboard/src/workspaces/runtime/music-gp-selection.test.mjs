@@ -434,6 +434,53 @@ it('changes live tempo and pedal through undo and redo, but stops when the writt
   expect(player.change).toHaveBeenCalledTimes(length)
 })
 
+it('restores the selected note for each tempo revision during playback', () => {
+  const player = { play: vi.fn(), change: vi.fn(), stop: vi.fn(), close: vi.fn() }
+  const bytes = String.raw`\track "First" \instrument 25 :4 r 0.1 r r | :1 r
+    \track "Pair" {instrument 25}
+    \staff {score tabs} \tuning (E4 B3 G3 D3 A2 E2) :1 r | r
+    \staff {score tabs} \tuning (E4 B3 G3 D3 A2 E2) :1 r | :4 r (0.1 0.2) r r`
+  const { host, pick, field, action } = editor({ player, bytes })
+  const choose = (key, value) => {
+    const control = pick(key)
+    control.value = value
+    control.dispatchEvent(new Event('change'))
+  }
+  const cursor = () => Object.fromEntries(['track', 'staff', 'bar', 'voice', 'beat', 'note']
+    .map(key => [key, pick(key).value]))
+  const chord = { track: '1', staff: '1', bar: '2', voice: '0', beat: '1', note: '1' }
+  const first = { track: '0', staff: '0', bar: '1', voice: '0', beat: '1', note: '0' }
+  for (const [key, value] of Object.entries(chord)) choose(key, value)
+  expect(cursor()).toEqual(chord)
+  host.querySelector('[data-panel=text]').click()
+  pick('play').click()
+  player.stop.mockClear()
+  field('unit').value = '2'
+  field('tempo').value = '60'
+  action('tempo').click()
+  expect(cursor()).toEqual(chord)
+
+  // Neither position is the default. Redo must return to the note we
+  // selected after applying the edit, not the note at the time of the edit.
+  for (const [key, value] of Object.entries(first)) choose(key, value)
+  expect(cursor()).toEqual(first)
+  pick('undo').click()
+  expect(cursor()).toEqual(chord)
+  pick('redo').click()
+  expect(cursor()).toEqual(first)
+  expect(player.play).toHaveBeenCalledOnce()
+  expect(player.stop).not.toHaveBeenCalled()
+  expect(player.change).toHaveBeenCalledTimes(3)
+  const secondBarTempo = ([make]) => {
+    const { clock, tempos } = readSmf(make())
+    return tempos.findLast(t => t.tick <= 4 * clock.ticks).quarter
+  }
+  const before = secondBarTempo(player.play.mock.lastCall)
+  const atSixtyBpm = 1000000
+  expect(before).not.toBe(atSixtyBpm)
+  expect(player.change.mock.calls.map(secondBarTempo)).toEqual([atSixtyBpm, before, atSixtyBpm])
+})
+
 it('reserves space on a settings disclosure for the native keyboard action', () => {
   const { host, plays } = editor()
   host.querySelector('[data-panel=practice]').click()

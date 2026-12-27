@@ -8,7 +8,7 @@ import type { Part } from '../../expand.ts'
 import type { Loss } from '../../loss.ts'
 import { type Asked, still, type Stilled } from '../../still.ts'
 import { ended } from '../../syntax.ts'
-import { attributeOf, isComment, isElement, isPlain, isStyles, isText, nodesOf, pageOf, partOf, written } from '../../tree.ts'
+import { attributeOf, drawnOf, isComment, isElement, isPlain, isStyles, isText, nodesOf, pageOf, partOf, written } from '../../tree.ts'
 
 /** `{name}` or `{name=otherwise}`, which the attribute of that name fills. */
 export interface Hole { readonly name: string; readonly otherwise: string | undefined }
@@ -17,7 +17,7 @@ export interface Component {
   readonly name: string
   /** What its author says of it, in the comments beside its markup. */
   readonly about: readonly string[]
-  /** As its author wrote it, without these, its styles and what no component has. */
+  /** What it puts in its place, as its author wrote it, without these, its styles and what no component has. */
   readonly tree: Tree.DocumentFragment
   readonly css: string
   /** What the attributes of its element fill, each with the words it has when there is none, in the order they are written. */
@@ -97,9 +97,9 @@ const FROM_A_SITE = 'https://site.invalid/'
 /** What the page of a design is called among its components. No part has a capital in its name. */
 export const PAGE = 'Page'
 
-/** The components of a design by their names, those of the parts first and the page last. */
-export function componentsOf(parts: readonly Part[], sheet: string): { readonly components: Components; readonly lost: readonly Loss[] } {
-  const lost: Loss[] = [], trees = new Map(parts.map(({ name, html }) => [name, partOf(html)]))
+/** The components of a design by their names, those of the parts first and the page last, where there is one. */
+export function componentsOf(parts: readonly Part[], sheet: string | undefined): { readonly components: Components; readonly lost: readonly Loss[] } {
+  const lost: Loss[] = [], trees = new Map(parts.map(({ name, html }) => { const tree = partOf(html); tree.childNodes = drawnOf(tree); return [name, tree] as const }))
   const isPart = (element: Tree.Element): boolean => isPlain(element) && trees.has(element.tagName)
   const partsIn = (tree: Tree.DocumentFragment) => new Set([...nodesOf(tree)].flatMap(n => (isElement(n) && isPart(n) ? [n.tagName] : [])))
   const uses = new Map([...trees].map(([name, tree]) => [name, partsIn(tree)]))
@@ -156,11 +156,12 @@ export function componentsOf(parts: readonly Part[], sheet: string): { readonly 
 
   const components = new Map([...read].map(([name, { stilled, ...part }]): [string, Component] => {
     const why = whyNot(name), addresses = addressesOf(name)
-    if (why) lost.push({ in: 'components/', what: name, outcome: 'dropped', say: `${why} sheet.html has its markup written out, and React has it as a component.` })
+    if (why) lost.push({ in: 'components/', what: name, outcome: 'dropped', say: `${why} ${sheet === undefined ? '' : 'sheet.html has its markup written out, and '}React has it as a component.` })
     for (const all of [stilled, still(part.tree, asks)]) lost.push(...lossesOf(all, `components/${name}`))
     return [name, { ...part, holes: holesIn(part.tree), addresses, element: why === undefined }]
   }))
 
+  if (sheet === undefined) return { components, lost }
   // Nothing is given to the page, so a brace in it is a letter and a slot is an element like any other. What is taken out of it is told for sheet.html.
   const page = pageOf(sheet), tree = partOf('')
   still(page, asksIn(components))

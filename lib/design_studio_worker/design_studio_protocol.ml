@@ -185,9 +185,37 @@ let picture says = Shape.(closed (
     let+ bytes = need "picture" sha and+ across = need "width" size and+ down = need "height" size and+ says = says in
     { bytes; across; down; says }))
 
-let look draft ~frame ~at ~scale =
+type state = Hover | Focus | Pressed | Open | Checked | Disabled | Wrong
+type stress = Long | Short | Empty | Many | Large
+
+type change = Into of state | With of stress
+type how = At_rest | Changed of change | At_moments of int list | In_cases of (change * string option) list
+
+let state_text = function
+  | Hover -> "hover"
+  | Focus -> "focus"
+  | Pressed -> "pressed"
+  | Open -> "open"
+  | Checked -> "checked"
+  | Disabled -> "disabled"
+  | Wrong -> "wrong"
+
+let stress_text = function Long -> "long" | Short -> "short" | Empty -> "empty" | Many -> "many" | Large -> "large"
+
+let changed_to = function
+  | Into state -> "state", string (state_text state)
+  | With stress -> "stress", string (stress_text stress)
+
+let look draft ~frame ~at ~scale how =
+  let case (change, at) : Yojson.Safe.t = `Assoc (changed_to change :: optional "at" at string) in
+  let done_first = match how with
+    | At_rest -> []
+    | Changed change -> [ changed_to change ]
+    | At_moments moments -> [ "moments", `List (List.map (fun ms -> `Int ms) moments) ]
+    | In_cases cases -> [ "cases", `List (List.map case cases) ] in
   question Drawing "look"
-    ([ "draft", draft_json draft; "frame", string frame ] @ optional "at" at string @ [ "scale", `Int scale ])
+    ([ "draft", draft_json draft; "frame", string frame ] @ optional "at" at string @ [ "scale", `Int scale ]
+     @ done_first)
     (picture Shape.(need "say" (many any_text)))
 
 let beside cells =

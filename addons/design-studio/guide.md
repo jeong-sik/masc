@@ -20,7 +20,9 @@ element of the part, and a <tr> is a row of its table. A part takes only what it
 class="card {class}" lets a place add one.
 
 THE FOUNDATION holds the decisions, one a line. The page uses them by name: title.size is
-var(--title-size). A page without one is drawn too, but cannot be mixed with others.
+var(--title-size). A page without one is drawn too, but cannot be mixed with others. The foundation can
+come first, without a page: the answer shows in use what it decides, and a person can choose between two
+or three of them.
 
   foundation ferry-ticket "read in the rain, with one hand"
   screen = 360px..1200px
@@ -66,7 +68,10 @@ for design_edit. After an edit read `also, not asked for` first: there an edit b
 a promise breaks, change the page, not the promise.
 
 THEN
-- Look at the picture once: is the thing seen first the one you decided on?
+- Look at the picture once: is the thing seen first the one you decided on? Then look with design_look at
+  what a drawing at rest does not show, where the page has it: state for what is pressed or typed into,
+  stress for longer texts and empty lists, moments for what moves. cases puts several states and
+  stresses in one picture, beside the drawing at rest.
 - After two rounds of repair, go on from the best draft, which need not be the last, or take another
   direction. More rounds polish a weak one.
 - design_show puts one to five drafts before a person. Let them differ in what comes first and in how

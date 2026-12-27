@@ -25,6 +25,9 @@ let given_foundation =
         | Ok address -> Result.map (fun draft -> Worn draft) (draft_or otherwise address)
         | Error (_ : string) -> Error otherwise) text
 
+let no_more_than most = checked (fun items ->
+    if List.length items > most then Error (Printf.sprintf "must hold at most %d" most) else Ok items)
+
 let of_a_design = told "Its name, such as slow-bread" (checked Address.design_of_text text)
 let from_one = whole ~least:1 ~most:largest
 
@@ -55,22 +58,28 @@ let parts = checked (fun parts ->
     Result.map (fun () -> parts) (Masc_result_list.iter read parts)) (by_name any_text)
 
 let draw = closed (
-    let+ asked, sent = known_by (
-        let+ design = need "design" of_a_design
-        and+ page = need "page" (told "HTML with one <style>" text)
-        and+ brief = may "brief" (told "For a new design: what was asked for, in the words of whoever asked" text)
-        and+ foundation = may "foundation" (told "Its text, or the draft or release whose foundation this one wears"
-                                              given_foundation)
-        and+ parts = may "parts" (told "Markup by the name of its tag, such as bread-day" parts)
-        and+ pictures = may "pictures" (told "Files of the shared folder; the page has them as asset:NAME" picture_files)
-        and+ frames = may "frames" (told "Widths, such as 390 or 1440 dark, or sizes, such as 1080x1350" (many ~least:1 text))
-        and+ lang = may "lang" Words.lang
-        and+ from = may "from" (told "The draft that this one goes on from. Foundation, parts, pictures and frames \
-                                      that you leave out are as in that one" from_one)
-        and+ note = note
-        and+ see = see "Frames to see. The first one unless you say; none with []" in
-        { design; page; brief; foundation; parts; pictures; frames; lang; from; note; see }) in
-    Draw (asked, sent))
+    that (function
+        | { page = None; foundation = None; from = None; _ }, (_ : (string * Yojson.Safe.t) list) ->
+          Error "Give a page, or a foundation to see alone"
+        | asked, sent -> Ok (Draw (asked, sent)))
+      (known_by (
+          let+ design = need "design" of_a_design
+          and+ page = may "page" (told "HTML with one <style>. Leave it out to see a foundation alone, as long as \
+                                        there is no page" text)
+          and+ brief = may "brief" (told "For a new design: what was asked for, in the words of whoever asked" text)
+          and+ foundation = may "foundation" (told "Its text, or the draft or release whose foundation this one wears"
+                                                given_foundation)
+          and+ parts = may "parts" (told "Markup by the name of its tag, such as bread-day" parts)
+          and+ pictures = may "pictures" (told "Files of the shared folder; the page has them as asset:NAME"
+                                            picture_files)
+          and+ frames = may "frames" (told "Widths, such as 390 or 1440 dark, or sizes, such as 1080x1350"
+                                        (many ~least:1 text))
+          and+ lang = may "lang" Words.lang
+          and+ from = may "from" (told "The draft that this one goes on from. Page, foundation, parts, pictures and \
+                                        frames that you leave out are as in that one" from_one)
+          and+ note = note
+          and+ see = see "Frames to see. The first one unless you say; none with []" in
+          { design; page; brief; foundation; parts; pictures; frames; lang; from; note; see })))
 
 let where = one_of (List.map (fun where -> Protocol.where_text where, where) [ Protocol.Before; After; First; Last ])
 
@@ -125,16 +134,55 @@ let read = closed (
        subject, what, file, from))
 
 let most_beside = 6
+let most_moments = 12
+let most_cases = 6
+
+let mark = checked Address.mark_of_text text
+let state = one_of (List.map (fun state -> Protocol.state_text state, state)
+                      [ Protocol.Hover; Focus; Pressed; Open; Checked; Disabled; Wrong ])
+let stress = one_of (List.map (fun stress -> Protocol.stress_text stress, stress)
+                       [ Protocol.Long; Short; Empty; Many; Large ])
+
+let case = closed (
+    that (function
+        | (Some state, None), at -> Ok (Protocol.Into state, at)
+        | (None, Some stress), at -> Ok (With stress, at)
+        | (Some _, Some _ | None, None), _ -> Error "Each case is a state or a stress, with at for one element")
+      (let+ state = may "state" state and+ stress = may "stress" stress and+ at = may "at" mark in
+       (state, stress), at))
+
+let how =
+  that (function
+      | (None, None), (None, None) -> Ok Protocol.At_rest
+      | (Some state, None), (None, None) -> Ok (Changed (Into state))
+      | (None, Some stress), (None, None) -> Ok (Changed (With stress))
+      | (None, None), (Some moments, None) -> Ok (At_moments moments)
+      | (None, None), (None, Some cases) -> Ok (In_cases cases)
+      | _ -> Error "Give one of state, stress, moments and cases at a time")
+    (let+ state = may "state" (told "The element under the pointer, with the focus and so on; without at, one of \
+                                     each kind on the page. wrong is a field with a wrong value" state)
+     and+ stress = may "stress" (told "The page with other content: long or short texts, empty lists, many rows, \
+                                       letters twice as large" stress)
+     and+ moments = may "moments" (told "How it stands at up to 12 instants after the page has opened, in ms, \
+                                         such as [0, 150, 600]" (no_more_than most_moments (many ~least:1 count)))
+     and+ cases = may "cases" (told "Up to six states and stresses in one picture, beside the drawing at rest, such \
+                                     as [{\"state\":\"wrong\",\"at\":\"e12\"},{\"stress\":\"empty\"}]"
+                                 (no_more_than most_cases (many ~least:1 case))) in
+     (state, stress), (moments, cases))
 
 let look = closed (
-    let few = checked (fun subjects ->
-        if List.length subjects > most_beside then Error (Printf.sprintf "must hold at most %d" most_beside)
-        else Ok subjects) (many ~least:1 address) in
-    let+ subjects = need "of" (told "One draft or element, or up to six to see beside each other" few)
-    and+ frame = may "frame" (told "The first one of the draft unless you say" text)
-    and+ at = may "at" (told "An element, such as e12" (checked Address.mark_of_text text))
-    and+ scale = may "scale" (told "2 shows it twice as large" (whole ~least:1 ~most:2)) in
-    Look { subjects; frame; at; scale = Option.value scale ~default:1 })
+    let is_at_rest = function Protocol.At_rest -> true | Changed _ | At_moments _ | In_cases _ -> false in
+    that (fun ((subjects, frame), (at, scale), how) ->
+        if List.compare_length_with subjects 1 > 0 && not (is_at_rest how) then
+          Error "state, stress, moments and cases show one draft or element at a time"
+        else Ok (Look { subjects; frame; at; scale = Option.value scale ~default:1; how }))
+      (let+ subjects = need "of" (told "One draft or element, or up to six to see beside each other"
+                                   (no_more_than most_beside (many ~least:1 address)))
+       and+ frame = may "frame" (told "The first one of the draft unless you say" text)
+       and+ at = may "at" (told "An element, such as e12" mark)
+       and+ scale = may "scale" (told "2 shows it twice as large" (whole ~least:1 ~most:2))
+       and+ how = how in
+       (subjects, frame), (at, scale), how))
 
 (* -- Showing. -- *)
 
@@ -143,9 +191,8 @@ let longest_question = 200
 
 let show = closed (
     let numbers = checked (fun numbers ->
-        if List.length numbers > most_shown then Error (Printf.sprintf "must hold at most %d" most_shown)
-        else if List.compare_lengths (List.sort_uniq Int.compare numbers) numbers < 0 then Error "names a draft twice"
-        else Ok numbers) (many ~least:1 from_one) in
+        if List.compare_lengths (List.sort_uniq Int.compare numbers) numbers < 0 then Error "names a draft twice"
+        else Ok numbers) (no_more_than most_shown (many ~least:1 from_one)) in
     that (function
         | design, (Some drafts, Some question), (None, None) -> Ok (Show (Ask { design; drafts; question }))
         | design, (None, None), (Some round, Some because) -> Ok (Show (Take_back { design; round; because }))
@@ -172,7 +219,8 @@ let release = closed (
 let all = [
   { name = draw_name; keeps = true; takes = draw;
     says = "Keep a page as a new draft of a design, draw it, and read what is broken.\n\
-            The answer shows a picture. Call design_read without arguments first: it says how to write a page." };
+            The answer shows a picture. Send a foundation without a page to see it in use. Call design_read without \
+            arguments first: it says how to write a page." };
   { name = edit_name; keeps = true; takes = edit;
     says = "Change a draft of a design, and read what that did to the drawing.\n\
             By exact edits of its page, by lines of its foundation, or with facets of other drafts. It becomes a \
@@ -182,7 +230,8 @@ let all = [
             Changes nothing. A release is open to every Keeper, a draft to those that come into its design." };
   { name = look_name; keeps = false; takes = look;
     says = "See a draft, an element of it, or several drafts beside each other.\n\
-            Changes nothing. The answer is one picture and a line for what is on it. " ^ in_columns ^ "." };
+            Changes nothing. The answer is one picture and what there is to say of it. state, stress, moments and \
+            cases show one draft or element as the drawing at rest does not. " ^ in_columns ^ "." };
   { name = show_name; keeps = true; takes = show;
     says = "Put up to five drafts of a design before a person, with one question.\n\
             The answer comes to you as that person's message: do not wait for it, and do not ask again. A new question \

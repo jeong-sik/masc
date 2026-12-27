@@ -8,7 +8,7 @@ type picture_file = { called : string; file : string }
 
 type draw = {
   design : string;
-  page : string;
+  page : string option;
   brief : string option;
   foundation : given_foundation option;
   parts : (string * string) list option;
@@ -32,7 +32,7 @@ type edit = {
 type what = Brief | Answers | Pins | Releases | Page | Foundation_text | Parts | Report | Outline
 type piece = Text of what | File of string
 type read = { subject : Address.t option; piece : piece option; from : int }
-type look = { subjects : Address.t list; frame : string option; at : string option; scale : int }
+type look = { subjects : Address.t list; frame : string option; at : string option; scale : int; how : Protocol.how }
 
 type show =
   | Ask of { design : string; drafts : int list; question : string }

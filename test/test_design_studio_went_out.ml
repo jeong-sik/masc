@@ -63,6 +63,10 @@ let what_cannot_be_read_is_refused () =
   refused "a piece of it" (String.sub tar 0 (String.length tar - 3 * block));
   refused "another design" (packed "ferry" [ "DESIGN.md", guide ]);
   refused "a tar without a list" (Design_studio_called.tar [ "slow-bread/DESIGN.md", guide ]);
+  let lacks_its_font = List.filter_map (fun (path, bytes) ->
+      if String.equal path "fonts/bread.woff2" then None else Some ("slow-bread/" ^ path, bytes))
+      (ok (Carried.read ~design:"slow-bread" tar)).files in
+  refused "one that lacks a file of its list" (Design_studio_called.tar lacks_its_font);
   refused "a list that is no JSON" (Design_studio_called.tar [ "slow-bread/release.json", "{" ])
 
 let () =

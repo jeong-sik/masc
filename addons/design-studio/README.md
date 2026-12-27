@@ -6,6 +6,9 @@ ordinary HTML and CSS. Each version of it is a numbered draft, such as
 drawn in a Chromium on this machine and measured, and the Keeper reads what is
 broken and what its edit did to the rest of the page.
 
+To set it up and choose a first design, read the Korean guide:
+[디자인 스튜디오 사용법](../../docs/guides/design-studio.md).
+
 ## Install in a workspace
 
 masc brings the worker (`masc-addon-worker design-studio`) and the program that
@@ -41,9 +44,9 @@ warning, where Node.js 22.18 or pnpm is missing.
 | Tool | What it does |
 | --- | --- |
 | `design_read` | Without arguments it begins with the drafts that people chose last and with the newest releases, in whichever design, says how to write a page, and lists the designs that the Keeper may enter. It also reads a design, a draft, one element of a draft (`slow-bread/4#e12`), what people were asked about a design and what they answered, or the words that they left at places of its pictures. A release (`slow-bread@1.0.0`) and its files are open to every Keeper. |
-| `design_draw` | Keeps a page as a new draft, draws it, and answers with what is broken and one picture. |
+| `design_draw` | Keeps a page as a new draft, draws it, and answers with what is broken and one picture. A foundation can come before there is a page: a specimen is drawn then, which shows in use what it decides. |
 | `design_edit` | Makes a new draft out of an old one: by exact edits of the page, by lines of its foundation, or with the colours, letters or sizes of another draft or of a release. It answers with what changed, what followed from that, what nobody asked for, and what stayed. |
-| `design_look` | Shows a draft, an element of it, or up to six drafts beside each other. |
+| `design_look` | Shows a draft, an element of it, or up to six drafts beside each other. It also shows what a drawing at rest does not: an element under the pointer, with the focus or in another state, the page with longer texts or empty lists, several of these beside each other, and how it stands at instants after it has opened. |
 | `design_show` | Puts up to five drafts before a person with one question, or takes a question back. |
 | `design_release` | Packs a draft as files under a version, and answers with the files, what is otherwise since the last version, and what did not come along. |
 
@@ -109,7 +112,8 @@ A release, such as `slow-bread@1.0.0`, is one tar that needs nothing of the
 studio. It holds the page as it was drawn and as it was written, its
 foundation, the same as CSS, as a Tailwind theme and as design tokens, its parts
 as components for any page and for React, its pictures, its fonts with their
-licences, and the drawings. `DESIGN.md` in it says how to build with it.
+licences, and the drawings. As long as there is no page, the specimen of its
+foundation goes out instead. `DESIGN.md` in it says how to build with it.
 `release.json` lists every file with its SHA-256 and says what a format had no
 place for.
 

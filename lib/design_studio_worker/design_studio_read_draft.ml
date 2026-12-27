@@ -43,6 +43,10 @@ let not_drawn address trouble =
       | Drawings.Goes_on -> Printf.sprintf "%s is kept, and %s." address why
       | Records _ | Flawed _ | Unanswered _ -> Printf.sprintf "%s is not drawn: %s." address why) :: more)
 
+let no_page address (words : Words.t) =
+  let how = Printf.sprintf " One that is sent with \"foundation\":\"%s\" wears its foundation." address in
+  "The page: none yet." ^ if Option.is_some words.foundation then how else ""
+
 let no_foundation = "It has no foundation: the page decides everything in its own styles."
 let no_parts = "It has no parts."
 
@@ -56,7 +60,11 @@ let text kit ({ design; draft; address } as seen : Kit.seen) what ~from =
     | Ok drawn -> read account drawn
     | Error trouble -> not_drawn address trouble in
   match what with
-  | Tools.Page -> Result.bind (kept kit words.sheet "The page") (show "The page")
+  | Tools.Page ->
+    let* page = Kit.page kit words in
+    (match page with
+     | Some page -> show "The page" page
+     | None -> only [ no_page address words ])
   | Foundation_text ->
     (match words.foundation with
      | Some foundation -> show "The foundation" (Foundation.text foundation)
@@ -86,7 +94,7 @@ let whole (kit : Kit.t) ~keeper (design : Designs.t) (draft : Drafts.t) =
       List.filter_map of_it releases, List.filter (fun (pin : Pins.t) -> pin.place.draft = draft.n) pins) in
   let pins = Places.of_all kit design pins in
   let* wearing = Kit.wearing kit ~keeper (address :: went_out) in
-  let* page = kept kit words.sheet "The page" in
+  let* page = Kit.page kit words in
   let+ parts = markup_of kit words.parts in
   let report = match Drawings.state kit.drawings { draft; brief = design.brief } with
     | Drawn drawn ->
@@ -114,7 +122,9 @@ let whole (kit : Kit.t) ~keeper (design : Designs.t) (draft : Drafts.t) =
       (match words.foundation with
        | Some foundation -> long "The foundation:" Tools.Foundation_text (Foundation.text foundation)
        | None -> Lines [ no_foundation ]);
-      long "The page:" Tools.Page page;
+      (match page with
+       | Some page -> long "The page:" Tools.Page page
+       | None -> Lines [ no_page address words ]);
       (match words.parts with
        | [] -> Lines [ no_parts ]
        | _ :: _ -> long "The parts:" Tools.Parts parts) ])

@@ -69,6 +69,8 @@ let keep (kit : Kit.t) (design : Designs.t) ~is_new call fresh ~see ~remarks =
   | Ok draft -> Ok (Receipt.answer kit design draft ~is_kept ~see ~remarks)
   | Error (Wrong why | Down why) -> Ok (Reply.lines [ why ])
 
+let says_it_already draft = wrong (Kit.address draft ^ " says all of this already.")
+
 (* -- A page as a whole. -- *)
 
 type base = { draft : Drafts.t; words : Words.t }
@@ -139,13 +141,20 @@ let draw_anew kit ~keeper (asked : Tools.draw) call pictures whose =
   let* given_parts = match asked.parts with
     | None -> Ok None
     | Some parts -> Result.map Option.some (put_parts kit parts) in
-  let* sheet = put kit asked.page in
+  let* sheet = match asked.page, base with
+    | Some page, _ -> put kit page
+    | None, Some base -> Ok base.words.sheet
+    (* The engine draws a specimen of the foundation then. *)
+    | None, None -> put kit "" in
   let words = {
     Words.lang = or_as_before asked.lang (fun base -> base.words.lang)
         (of_the_design (fun (design : Designs.t) -> design.lang) usual_lang);
     foundation; sheet;
     parts = or_as_before given_parts (fun base -> base.words.parts) [];
     pictures = or_as_before pictures (fun base -> base.words.pictures) [] } in
+  let* () = match base with
+    | Some before when words = before.words && frames = before.draft.frames -> says_it_already before.draft
+    | Some _ | None -> Ok () in
   let* name = Kit.down (Words.put kit.kept words) in
   let design, is_new = match whose with
     | There design -> design, false
@@ -198,13 +207,15 @@ let nothing_changed = function
   | Reply.Wrong why -> Reply.Wrong (unchanged why)
   | Down why -> Down (unchanged why)
 
-(* What is replaced has to be given to the letter. *)
-let with_the_text address (words : Words.t) = function
+(* What is replaced has to be given to the letter. As long as there is no page,
+   the engine says what else can be done. *)
+let with_the_text kit address (words : Words.t) = function
   | Reply.Wrong why ->
-    let text = match words.parts with
-      | [] -> Tools.to_read address ~what:Tools.Page
-      | _ :: _ -> Tools.to_read address in
-    Reply.Wrong (Printf.sprintf "%s\nIts exact text: %s" why text)
+    let exact text = Printf.sprintf "%s\nIts exact text: %s" why text in
+    Reply.Wrong (match words.parts, Kit.page kit words with
+        | [], Ok None -> why
+        | [], (Ok (Some (_ : string)) | Error (Wrong _ | Down _)) -> exact (Tools.to_read address ~what:Tools.Page)
+        | _ :: _, (Ok _ | Error _) -> exact (Tools.to_read address))
   | Down why -> Down why
 
 let another (kit : Kit.t) ~keeper (asked : Tools.edit) (design : Designs.t) (parent : Drafts.t) =
@@ -219,12 +230,12 @@ let another (kit : Kit.t) ~keeper (asked : Tools.edit) (design : Designs.t) (par
   let* after = amended kit address asked.lines crossed in
   let foundation = if after = before then words.foundation else Some after in
   let* () = in_order ~before:words.foundation ~after:foundation in
-  let* edited = Result.map_error (with_the_text address words)
+  let* edited = Result.map_error (with_the_text kit address words)
       (Kit.ask kit (Protocol.edit ~sheet:words.sheet ~parts:words.parts asked.page)) in
   let* sheet = put kit edited.sheet in
   let* parts = put_parts kit edited.parts in
   let now = { words with foundation; sheet; parts } in
-  if now = words then wrong (address ^ " says all of this already.")
+  if now = words then says_it_already parent
   else
     let+ name = Kit.down (Words.put kit.kept now) in
     let took = List.map (fun (facet, address, _) -> facet, address) taken in

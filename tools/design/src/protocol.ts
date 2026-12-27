@@ -49,6 +49,12 @@ export interface Draft {
   readonly foundation?: Foundation
   /** The names of the foundation, each after the names that it needs. */
   readonly order: readonly string[]
+  /**
+   * The page. A blank one is no page yet: then all that would draw it or look
+   * at it has a specimen in its place, which shows what the foundation decides.
+   * It comes from the lines of the foundation alone. Its elements have marks
+   * for `look` and `place`, and cannot be read or edited.
+   */
   readonly sheet: Sha
   readonly parts: readonly Piece[]
   readonly pictures: readonly Picture[]
@@ -123,7 +129,18 @@ export type State = 'hover' | 'focus' | 'pressed' | 'open' | 'checked' | 'disabl
 /** What a page looks like with content that its author did not think of. */
 export type Stress = 'long' | 'short' | 'empty' | 'many' | 'large'
 
-/** A drawing, or a part of it at its own size or larger. */
+/**
+ * A page that something has happened to. `at` names the element that is in the
+ * state or holds the other content; without it, that is all of what is shown.
+ * There every box is checked, every field wrong, every button and field
+ * disabled. The pointer, the focus or a press is on one element of each kind,
+ * and of all that can open the first does.
+ */
+export type Case =
+  | { readonly state: State; readonly at?: string }
+  | { readonly stress: Stress; readonly at?: string }
+
+/** A drawing, or a part of it at its own size or larger. Of `state`, `stress`, `moments` and `cases` one at a time. */
 export interface Look {
   readonly ask: 'look'
   readonly draft: Draft
@@ -131,19 +148,24 @@ export interface Look {
   /** An element such as e12. Left out for the whole drawing. */
   readonly at?: string
   readonly scale: 1 | 2
+  /** Puts the element into the state, or what in it can be so. Without one, an element of each kind on the page. */
   readonly state?: State
+  /** Puts other content into the element, or into the whole page. */
   readonly stress?: Stress
-  /** Milliseconds after the page has opened. Several make a strip. Left out for the page at rest. */
+  /** Up to 12 instants, in ms after the page has opened: how it stands at each of them, or how the element does. */
   readonly moments?: readonly number[]
+  /** Up to 6: the drawing at rest, or the element, and beside it the same in each of these cases, all at one size. */
+  readonly cases?: readonly Case[]
 }
 
 /** Drawings beside each other in one picture. */
 export interface Beside { readonly ask: 'beside'; readonly cells: readonly { readonly label: string; readonly picture: Sha; readonly width: number; readonly height: number }[] }
 
-/** The files of a release, in one tar. */
+/** The files of a release, in one tar. A foundation goes out without a page too, and with its specimen. */
 export interface Carry {
   readonly ask: 'carry'
   readonly draft: Draft
+  /** As `draw` answered it. */
   readonly page: Sha
   readonly pictures: readonly { readonly frame: string; readonly picture: Sha }[]
   /** "slow-bread" and "1.0.0". */
@@ -212,11 +234,11 @@ export interface Drawn {
   /** The page alone, with its fonts and pictures inside. */
   readonly page: Sha
   readonly frames: readonly Shown[]
-  /** The promises of the foundation in the order of their lines, then those that every design makes. */
+  /** The promises of the foundation in the order of their lines, then those that every design makes. Those about a page have no readings as long as there is none. */
   readonly bounds: readonly Bound[]
   /** What the draft refers to and is not there, a line each: a name without a value, a part, a picture. */
   readonly lacking: readonly string[]
-  /** What is worth knowing and breaks nothing: fonts, values written out instead of named, what was not looked at. */
+  /** What is worth knowing and breaks nothing: first that there is no page yet, where that is so, then fonts, values written out instead of named, what was not looked at. */
   readonly notes: readonly string[]
   /** False when something that can come later was missing, such as a font. The add-on does not keep such an answer. */
   readonly whole: boolean

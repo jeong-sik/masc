@@ -4,8 +4,8 @@ import { isAbsolute } from 'node:path'
 import { NAME, VERSION } from '../carry/carry.ts'
 import { FACETS, type Sort } from '../foundation.ts'
 import type {
-  Ask, Beside, Carry, Differ, Draft, DrawDraft, EditSheet, FetchFonts, Foundation, Hello, Lift, Line, Look, Picture, Piece, Place, Question,
-  ReadChanges, ReadElement, ReadFoundation, ReadFrames, SheetEdit,
+  Ask, Beside, Carry, Case, Differ, Draft, DrawDraft, EditSheet, FetchFonts, Foundation, Hello, Lift, Line, Look, Picture, Piece, Place, Question,
+  ReadChanges, ReadElement, ReadFoundation, ReadFrames, SheetEdit, State, Stress,
 } from '../protocol.ts'
 import { isSha } from '../store.ts'
 import { refuse } from './refused.ts'
@@ -21,8 +21,8 @@ const such = (is: (text: string) => boolean, what: string): Read<string> => (val
 const written = (pattern: RegExp, how: string): Read<string> => (value, at) => (pattern.test(text(value, at)) ? text(value, at) : refuse('unreadable', `"${text(value, at)}" ${how}`))
 const whole = (least: number): Read<number> => (value, at) => (typeof value === 'number' && Number.isSafeInteger(value) && value >= least ? value : wrong(at, `has to be a whole number from ${least}`))
 const one = <T extends string | number>(...all: readonly T[]): Read<T> => (value, at) => all.find(a => a === value) ?? wrong(at, `has to be ${all.map(a => JSON.stringify(a)).join(' or ')}`)
-const list = <T>(each: Read<T>, least = 0): Read<readonly T[]> => (value, at) =>
-  !Array.isArray(value) ? wrong(at, 'has to be a list') : value.length < least ? wrong(at, `is empty`) : value.map((v, i) => each(v, `${at}[${i}]`))
+const list = <T>(each: Read<T>, least = 0, most = Infinity): Read<readonly T[]> => (value, at) =>
+  !Array.isArray(value) ? wrong(at, 'has to be a list') : value.length < least ? wrong(at, `is empty`) : value.length > most ? wrong(at, `has more than ${most}`) : value.map((v, i) => each(v, `${at}[${i}]`))
 const distinct = <T extends { readonly name: string }>(all: Read<readonly T[]>): Read<readonly T[]> => (value, at) => {
   const read = all(value, at), twice = read.find(({ name }, i) => read.findIndex(r => r.name === name) < i)
   return twice ? wrong(at, `has "${twice.name}" twice`) : read
@@ -71,6 +71,25 @@ const pair: Read<readonly [string, string]> = (value, at) => {
   return before !== undefined && after !== undefined && !more.length ? [before, after] : wrong(at, 'has to be two marks, before and after')
 }
 
+const state = one('hover', 'focus', 'pressed', 'open', 'checked', 'disabled', 'wrong')
+export const readState = (value: unknown): State => state(value, 'state')
+const stress = one('long', 'short', 'empty', 'many', 'large')
+export const readStress = (value: unknown): Stress => stress(value, 'stress')
+/** Of more than these a picture shows too little. */
+const MOST_MOMENTS = 12
+const moments = list(whole(0), 1, MOST_MOMENTS)
+export const readMoments = (value: unknown): readonly number[] => moments(value, 'moments')
+const inState = record<Extract<Case, { readonly state: State }>>({ state, at: maybe(text) })
+const withOther = record<Extract<Case, { readonly stress: Stress }>>({ stress, at: maybe(text) })
+const oneCase: Read<Case> = (value, at) => {
+  const other = has(value, 'stress')
+  return has(value, 'state') === other ? wrong(at, 'has to have a "state" or a "stress", and not both') : (other ? withOther : inState)(value, at)
+}
+/** The page at rest stands beside them, and of more pages than these a picture shows too little. */
+const MOST_CASES = 6
+const cases = list(oneCase, 1, MOST_CASES)
+export const readCases = (value: unknown): readonly Case[] => cases(value, 'cases')
+
 const questions: { readonly [A in Ask]: Read<Extract<Question, { readonly ask: A }>> } = {
   hello: record<Hello>({ ask: one('hello'), protocol: whole(0), kept: path, drawn: path, fonts: path, browser: maybe(path) }),
   read: record<ReadFoundation>({ ask: one('read'), text }),
@@ -83,8 +102,8 @@ const questions: { readonly [A in Ask]: Read<Extract<Question, { readonly ask: A
   differ: record<Differ>({ ask: one('differ'), before: list(sha, 1), after: list(sha, 1), marks: maybe(list(pair)) }),
   place: record<Place>({ ask: one('place'), facts: sha, x: whole(0), y: whole(0) }),
   look: record<Look>({
-    ask: one('look'), draft, frame: text, at: maybe(text), scale: one(1, 2), moments: maybe(list(whole(0), 1)),
-    state: maybe(one('hover', 'focus', 'pressed', 'open', 'checked', 'disabled', 'wrong')), stress: maybe(one('long', 'short', 'empty', 'many', 'large')),
+    ask: one('look'), draft, frame: text, at: maybe(text), scale: one(1, 2),
+    state: maybe(state), stress: maybe(stress), moments: maybe(moments), cases: maybe(cases),
   }),
   beside: record<Beside>({ ask: one('beside'), cells: list(record<Beside['cells'][number]>({ label: text, picture: sha, width: whole(1), height: whole(1) }), 1) }),
   carry: record<Carry>({

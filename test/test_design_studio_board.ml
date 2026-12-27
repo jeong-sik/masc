@@ -125,14 +125,23 @@ let in_pieces run sha ~says =
     Base64.decode_exn base64 ^ Option.fold next ~none:"" ~some:from in
   from 0
 
+let room_for_a_piece = 4 * 1024 * 1024
+
 let a_picture_comes_in_pieces ~sw folder =
-  let run = start ~sw ~max_reply_bytes:(4 * 1024 * 1024) folder in
+  let run = start ~sw ~max_reply_bytes:room_for_a_piece folder in
   let picture = "RIFF\x00\x00\x00\x00WEBPVP8 " ^ String.init 1_700_000 (fun at -> Char.chr (at * at mod 251)) in
   let sha = ok (Bytes.put run.kit.kept picture) and says = Printf.sprintf "image/webp, %d bytes" (String.length picture) in
   is "together they are the picture" true (String.equal picture (in_pieces run sha ~says))
 
 let what_went_out_comes_with_its_files ~sw folder =
-  let run = two_drafts ~sw folder in
+  ignore (two_drafts ~sw folder : run);
+  let run = start ~sw ~max_reply_bytes:room_for_a_piece folder in
+  let knows = run.played.reply and drawn = Bytes.create (Filename.concat folder "drawn") in
+  let longer_than_a_piece = string (ok (Bytes.put drawn (String.init 1_000_000 (fun at -> Char.chr (at mod 251))))) in
+  run.played.reply <- (fun asked -> match asked.ask, asked.question with
+      | "carry", `Assoc said ->
+        knows { asked with question = `Assoc (("page", longer_than_a_piece) :: List.remove_assoc "page" said) }
+      | _ -> knows asked);
   let goes_out () = ignore (does run "design_release" [ "draft", string "slow-bread/1" ] : told) in
   goes_out ();
   ignore (does run "design_show" (ask [ 1; 2 ]) : told);
@@ -145,7 +154,7 @@ let what_went_out_comes_with_its_files ~sw folder =
     "1.0.1 patch, draft 1 by bakery, chosen by 이름 없는 사람 in round 1";
     "1.0.0 first, draft 1 by bakery, chosen by nobody" ] (List.map fst releases);
   let _, _, designs, _ = reads run Board.front "board" [] in
-  texts "the design has both" [ "slow-bread: 2 drafts, the last one is 2. Out: 1.0.1 1.0.0" ] designs;
+  texts "the design has the newest" [ "slow-bread: 2 drafts, the last one is 2. Out: 1.0.1" ] designs;
   Fs_compat.remove_tree (Filename.concat folder "drawn");
   List.iter (fun (_, (tar, bytes)) ->
       let files = in_pieces run tar ~says:(Printf.sprintf "application/x-tar, %d bytes" bytes) in

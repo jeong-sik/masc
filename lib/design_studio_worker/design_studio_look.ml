@@ -37,10 +37,13 @@ let asked (kit : Kit.t) question = match Kit.ask_for_long kit kit.looks question
   | None -> Error Drawings.Goes_on
   | Some answer -> Result.map_error (fun trouble -> Drawings.Unanswered trouble) answer
 
-let drawn_anew (kit : Kit.t) { seen; mark; frame } ~scale =
+(* The first line names what is seen, and the others go on from there. *)
+let drawn_anew (kit : Kit.t) { seen; mark; frame } ~scale how =
   let* to_draw = Drawings.to_draw kit.drawings seen.draft in
-  let+ picture = asked kit (Protocol.look to_draw ~frame ~at:mark ~scale) in
-  let says = List.map (fun line -> seen.address ^ ": " ^ line) picture.says in
+  let+ picture = asked kit (Protocol.look to_draw ~frame ~at:mark ~scale how) in
+  let says = match picture.says with
+    | [] -> []
+    | first :: more -> (seen.address ^ ": " ^ first) :: more in
   { picture = { picture with says }; glance = picture.bytes }
 
 let of_its_drawing shot (drawn : Protocol.drawn) (shown : Protocol.shown) =
@@ -50,15 +53,15 @@ let of_its_drawing shot (drawn : Protocol.drawn) (shown : Protocol.shown) =
   { picture = { bytes = shown.picture; across = shown.width; down = shown.height; says = size :: lacks };
     glance = shown.glance }
 
-let take (kit : Kit.t) ({ seen = { design; draft; address = _ }; mark; frame } as shot) ~scale =
+let take (kit : Kit.t) ({ seen = { design; draft; address = _ }; mark; frame } as shot) ~scale how =
   let is_here (shown : Protocol.shown) = String.equal shown.frame frame in
-  match mark, scale with
-  | None, 1 when List.mem frame draft.frames ->
+  match mark, scale, how with
+  | None, 1, Protocol.At_rest when List.mem frame draft.frames ->
     let* made = Drawings.make kit.drawings { draft; brief = design.brief } ~fetch:false ~until:kit.until in
     (match List.find_opt is_here made.drawn.shown with
      | Some shown -> Ok (of_its_drawing shot made.drawn shown)
-     | None -> drawn_anew kit shot ~scale)
-  | (None | Some _), _ -> drawn_anew kit shot ~scale
+     | None -> drawn_anew kit shot ~scale how)
+  | (None | Some _), _, (At_rest | Changed _ | At_moments _ | In_cases _) -> drawn_anew kit shot ~scale how
 
 (* A line for each of them, since several can be missing. *)
 let missed called trouble ~says_how =
@@ -70,16 +73,19 @@ let missed called trouble ~says_how =
   | Flawed _ -> is_not_drawn says_how
   | Records _ -> is_not_drawn [ Reply.for_the_operator ]
   | Unanswered trouble ->
-    is_not_drawn (match Kit.remedy trouble with
-        | Another_text _ -> []
-        | Another_try -> [ "The same call tries again." ]
-        | The_operator -> [ Reply.for_the_operator ])
+    (match Kit.remedy trouble with
+     (* The page is drawn, and nothing on it can be seen in this way. *)
+     | Another_text no when no.why = Protocol.No_place ->
+       Reply.clipped (Printf.sprintf "%s: %s." called (String.concat "; " no.say))
+     | Another_text _ -> is_not_drawn []
+     | Another_try -> is_not_drawn [ "The same call tries again." ]
+     | The_operator -> is_not_drawn [ Reply.for_the_operator ])
 
-let answer (kit : Kit.t) ~keeper { Tools.subjects; frame; at; scale } =
+let answer (kit : Kit.t) ~keeper { Tools.subjects; frame; at; scale; how } =
   let* shots = Masc_result_list.map (shot kit ~keeper ~frame ~at) subjects in
   let taken, lost = List.partition_map (fun shot ->
       let says_how = [ Tools.to_read shot.seen.address ~what:Tools.Report ^ " says how to mend that." ] in
-      match take kit shot ~scale with
+      match take kit shot ~scale how with
       | Ok taken -> Either.Left (called shot, taken)
       | Error trouble -> Right (missed (called shot) trouble ~says_how)) shots in
   let says = List.concat_map (fun (_, { picture; _ }) -> picture.says) taken @ lost in

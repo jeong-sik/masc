@@ -148,7 +148,7 @@ keep area(accent) <= 5%                      because 빨강은 문 하나다
 
 | 파일 | 쓰임 |
 |---|---|
-| `page.html` | 글꼴과 그림이 안에 든 한 장. 어디서 열어도 같다 |
+| `page.html` | 글꼴과 그림이 안에 든 한 장. 어디서 열어도 같다. 아직 페이지가 없으면 토대의 견본인 `specimen.html` 이 나간다 |
 | `sheet.html`, `parts/`, 그림 | 원본. 부품은 웹 컴포넌트와 React 로도 나간다. Vue 와 Svelte 는 웹 컴포넌트를 태그 그대로 쓴다 |
 | `foundation.txt`, `foundation.css` | 토대의 글과, 관계가 살아 있는 CSS (`calc(var(--text-size) * 3.2)`) |
 | `tokens.json`, `tailwind.css` | DTCG 2025.10 과 Tailwind v4. 이 형식이 담지 못한 것은 목록으로 적는다 |
@@ -168,21 +168,21 @@ Figma 파일은 읽지 않는다. 지금 약관이 경쟁 제품에 쓰는 것�
 
 ## 3. Keeper 의 도구
 
-도구를 쓰기 전에 배울 것이 없어야 한다. 처음에는 평범한 HTML 한 장이면 된다. 토대는 나중에 붙여도 된다.
+도구를 쓰기 전에 배울 것이 없어야 한다. 처음에는 평범한 HTML 한 장이면 된다. 토대는 나중에 붙여도 된다. 토대만 먼저 보내도 된다. 그러면 토대를 쓰는 모습을 견본으로 그려 준다. 견본은 그릴 때마다 토대의 줄에서 새로 만들고 저장하지 않는다. 사람이 색과 글자부터 고를 수 있다.
 
 | 도구 | 받는 것 | 답 |
 |---|---|---|
-| `design_draw` | `design`, `page`, 있으면 `brief foundation parts pictures frames from note see` | 번호, 흠과 잰 수, 그림 한 장 |
+| `design_draw` | `design`, `page` 와 `foundation` 가운데 하나 이상, 있으면 `brief parts pictures frames from note see` | 번호, 흠과 잰 수, 그림 한 장 |
 | `design_edit` | `draft`, 그리고 `page`(정확한 글 바꾸기, 넣기, 옮기기, 빼기), `foundation`(바꿀 줄), `take`(`{"colour":"slow-bread/2"}`) 가운데 하나 이상 | 새 번호, 깨진 약속, D2 의 네 갈래 |
 | `design_read` | 없으면 새로 고른 시안과 새 판, 쓰는 법, 내가 들어갈 수 있는 디자인. `of` 에 디자인, 시안, 요소(`slow-bread/4#e12`), 릴리스(`slow-bread@1.0.0`) | 글. 릴리스는 파일로도 준다 |
-| `design_look` | `of` 하나 또는 여럿, `frame at scale state stress moments` | 그림 한 장과 설명 |
+| `design_look` | `of` 하나 또는 여럿, `frame at scale state stress moments cases` | 그림 한 장과 설명 |
 | `design_show` | 시안 1~5개와 물음. 또는 거둘 물음의 번호와 까닭 | 물음의 번호와 시안마다 그림 한 장. 사람이 답하면 그 사람의 메시지로 온다. 기다리거나 되묻지 않는다 |
 | `design_release` | 시안 | 판 번호, 올린 까닭, 파일 목록과 파일, 옮기며 잃은 것, 누가 골랐는지 |
 | `design_import` | 가져올 글이나 파일 | 토대와 첫 시안, 읽지 못한 것 |
 
 - 답은 12,000바이트를 넘지 않는다. 몇몇 클라이언트가 16KB 근처에서 자른다.
 - 거절에는 가장 가까운 올바른 글이 같이 간다. 거절은 언제나 「아무것도 저장하지 않았다」는 뜻이다.
-- `state` 는 마우스를 올렸을 때나 초점이 갔을 때의 모습이다. `stress` 는 긴 이름이나 빈 목록을 넣어 본 모습이다. `moments` 는 움직임을 정해진 순간에 멈춘 모습이다.
+- `state` 는 마우스를 올렸을 때나 초점이 갔을 때의 모습이다. `stress` 는 긴 이름이나 빈 목록을 넣어 본 모습이다. `moments` 는 움직임을 정해진 순간에 멈춘 모습이다. `cases` 는 상태와 글을 여섯 가지까지, 가만히 있는 그림과 함께 한 장에 보여 준다.
 - 부름 하나는 10초까지 기다린다. 그보다 오래 걸리면 「4번을 저장했고 아직 그리는 중」이라고 답한다. 나중에 `design_look` 이 읽는다.
 
 ## 4. 엔진과 작업자가 주고받는 것
@@ -276,7 +276,7 @@ masc 본체에서 고칠 것은 넷이다. 넷 다 디자인을 모르고, 다�
 | 변수, 스타일, 모드 | 토대. 관계와 까닭, 약속까지 | 1 |
 | 부품 | `parts` | 1 |
 | 판 기록 | 번호, 네 갈래 차이, 내력 | 1 |
-| 상태, 긴 글, 빈 목록 | `state`, `stress` | 1 |
+| 상태, 긴 글, 빈 목록 | `state`, `stress`, `cases` | 1 |
 | 움직임 비교 | `moments` | 1 |
 | 댓글 | 그림에 남기는 말 | 2 |
 | 시안 비교와 고르기 | 볼 것, 고르기 | 2 |

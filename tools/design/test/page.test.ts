@@ -5,6 +5,7 @@ import { startBrowser } from '../src/eyes/browser.ts'
 import { allOf, draw, TALLEST } from '../src/eyes/look.ts'
 import { readPage } from '../src/eyes/page.ts'
 import { patches, tally } from '../src/eyes/palette.ts'
+import type { Pixels } from '../src/eyes/png.ts'
 import { LOST, MARK, MEANT } from '../src/expand.ts'
 import { ground } from '../src/ground.ts'
 import { toNumber } from '../src/share.ts'
@@ -83,6 +84,18 @@ test('words are seen however far below the screen they stand', { ...drawing, tim
     await page.close()
     assert.deepEqual([lines.length, lines.flatMap((l, k) => (l.shown && !l.absent ? [] : [k]))], [LINES, []], `the lines without letters in drawing ${i}`)
   }
+})
+
+test('a page that ends within a point of a smaller picture has no colour there but its own', { ...drawing, timeout: 120_000 }, async t => {
+  const eyes = await startBrowser(browser!), EIGHTH = 1 / 8
+  t.after(() => eyes.close())
+  // Half as large it has 450 rows and a half. Its first screen is as large as the window, and has 48 columns and three quarters by 105 rows and a half.
+  const page = await draw(eyes, `<!doctype html><style>body{margin:0;height:901px;background:${LOAF}}</style>`), { whole } = await page.see(PHONE)
+  const pictures = [await page.pixels(whole, 1 / 2), await page.pixels(whole, EIGHTH), await page.pixels({ ...whole, height: PHONE.height }, EIGHTH)]
+  await page.close()
+  // What is mixed in can be a single step of one channel, which a palette takes for the same colour.
+  const coloursIn = ({ data, channels }: Pixels) => [...new Set(Array.from({ length: data.length / channels }, (_, i) => `#${Buffer.from(data.subarray(i * channels, i * channels + 3)).toString('hex')}`))]
+  assert.deepEqual(pictures.map(coloursIn), [[LOAF], [LOAF], [LOAF]])
 })
 
 test('a page with a photograph of several megabytes is read like any other', { ...drawing, timeout: 120_000 }, async t => {

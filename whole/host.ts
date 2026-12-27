@@ -432,26 +432,33 @@ if (takes('design_draw', ALONE)) await part('A foundation before its page', asyn
   await refused('neither-page-nor-foundation', HARU, 'design_draw', { design: 'nothing-yet', brief: '아직 아무것도 없습니다' })
 })
 
-const FAR = { of: [at(1), at(right), at(night)], far: true }
-if (takes('design_look', FAR)) await part('Other looks at a draft', async () => {
+const looksAt = async (looks: Readonly<Record<string, object>>) => {
+  for (const [name, args] of Object.entries(looks)) { const { text, pictures } = await patiently(name, HARU, 'design_look', args); check(`${name}: shows one picture`, pictures.length === 1, text.slice(0, 400)) }
+}
+if (takes('design_look', { of: [at(1)], state: 'hover' })) await part('Other looks at a draft', async () => {
   const form = 'boat-ticket', ticket = [at(1, form)], of = [at(right)]
   await keeps('form', HARU, 'design_draw', { design: form, brief: '배표를 예약하는 칸', page: file('ticket.html') }, form)
   await drawn('form', HARU, form, 1)
-  const looks: Record<string, object> = {
-    'far': FAR, 'far-wide': { of, frame: '1440', far: true },
+  await looksAt({
     ...Object.fromEntries(['hover', 'focus', 'pressed', 'open', 'checked', 'disabled', 'wrong'].map(state => [`state-${state}`, { of: ticket, state }])),
     ...Object.fromEntries(['long', 'short', 'empty', 'many', 'large'].map(stress => [`stress-${stress}`, { of, stress }])),
     'stress-of-an-element': { of, at: 'e4', stress: 'long' }, 'moments': { of: ticket, moments: [0, 150, 600] },
     'cases': { of: ticket, cases: [{ state: 'wrong' }, { state: 'disabled' }, { stress: 'long' }, { stress: 'large' }] },
-  }
-  for (const [name, args] of Object.entries(looks)) { const { text, pictures } = await patiently(name, HARU, 'design_look', args); check(`${name}: shows one picture`, pictures.length === 1, text.slice(0, 400)) }
+  })
   const still = await patiently('moments-of-a-still-page', HARU, 'design_look', { of, moments: [0, 150] })
   check('a page on which nothing moves says so', !still.refused && still.pictures.length === 0 && still.text.includes('nothing moves'), still.text.slice(0, 400))
   const wrong: Record<string, object> = {
-    'two-at-a-time': { of, state: 'hover', stress: 'long' }, 'moments-of-two': { of: [at(1), at(right)], moments: [0] }, 'far-with-an-element': { of, at: 'e4', far: true },
+    'two-at-a-time': { of, state: 'hover', stress: 'long' }, 'moments-of-two': { of: [at(1), at(right)], moments: [0] },
     'a-case-of-nothing': { of, cases: [{ at: 'e4' }] }, 'thirteen-moments': { of, moments: Array.from({ length: 13 }, (_, i) => i * 100) },
   }
   for (const [name, args] of Object.entries(wrong)) await refused(name, HARU, 'design_look', args)
+})
+
+const FAR = { of: [at(1), at(right), at(night)], far: true }
+if (takes('design_look', FAR)) await part('Drafts from far', async () => {
+  const of = [at(right)]
+  await looksAt({ 'far': FAR, 'far-wide': { of, frame: '1440', far: true } })
+  await refused('far-with-an-element', HARU, 'design_look', { of, at: 'e4', far: true })
 })
 
 interface Spot { readonly x: number; readonly y: number; readonly width: number; readonly height: number }

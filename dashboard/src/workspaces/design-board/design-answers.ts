@@ -95,7 +95,8 @@ export interface Card {
   readonly owner: string
   readonly drafts: number
   readonly last: Draft
-  readonly releases: readonly string[]
+  /** The newest version that went out. */
+  readonly release: string | null
   readonly at: number
 }
 
@@ -200,7 +201,7 @@ const PinShape: WireSchema<Pin> = Schema.Struct({
 
 const CardShape: WireSchema<Card> = Schema.Struct({
   design: Schema.NonEmptyString, brief: Schema.String, owner: Schema.String, drafts: FromOne, last: DraftShape,
-  releases: Schema.Array(Schema.NonEmptyString), at: Seconds,
+  release: Schema.NullOr(Schema.NonEmptyString), at: Seconds,
 })
 
 const ReleaseShape: WireSchema<Release> = Schema.Struct({

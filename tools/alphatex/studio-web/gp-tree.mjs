@@ -154,6 +154,11 @@ export function gpPlace(tree, score, pos, depth = 'read') {
   const master = tree.masters[bar], id = tree.order[track]
   const part = tree.row('Tracks', id)
   const measure = tree.at(master, 'Bars', staffSlot, ['bar','voice','beat','note','rhythm'].includes(depth))
+  if (depth !== 'read' && depth !== 'bar') {
+    const sign = textOf(measure, 'SimileMark')
+    if (sign && sign !== 'None')
+      throw new Error('앞 마디 반복 기호를 먼저 펼치거나 해제한 뒤 음표와 성부를 편집하세요.')
+  }
   const occupied = (node, tag) => refs(node, tag).flatMap((id, index) => id === '-1' ? [] : [index])
   const voices = occupied(measure, 'Voices')
   const line = tree.at(measure, 'Voices', voice, ['voice','beat','note','rhythm'].includes(depth))

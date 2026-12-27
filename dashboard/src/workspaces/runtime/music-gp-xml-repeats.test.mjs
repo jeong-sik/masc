@@ -5,6 +5,8 @@ import * as zip from 'fflate'
 import { importMidiSource, midiSourcePattern } from '../../../../tools/alphatex/midi-source.mjs'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { setAutomation, setMeasure } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
+import { editBeat, editMeasure } from '../../../../tools/alphatex/studio-web/gp-rhythm.mjs'
+import { editPitch } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
 import { gpPlace, refs } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
 import { compareWrittenScore, exportMusicXml } from '../../../../tools/alphatex/studio-web/musicxml-export.mjs'
 import { drumKey } from '../../../../tools/alphatex/studio-web/musicxml-note.mjs'
@@ -198,16 +200,50 @@ it.each([
   expect(archive.canUndo).toBe(false)
 })
 
+it('refuses to change a repeat source by slipping another bar in front of the sign', () => {
+  const editor = repeatedGuitar()
+  const before = editor.current
+  for (const [index, action] of [[0, 'insert'], [1, 'insert'], [1, 'remove'], [0, 'remove']]) {
+    expect(() => editor.edit(editMeasure(index, action))).toThrow(/반복/)
+    expect(editor.current).toBe(before)
+    expect(editor.canUndo).toBe(false)
+  }
+  editor.edit(editMeasure(2, 'insert'))
+  expect(marks(staves(editor.current.score)[0])).toEqual([None, Simple, Simple, None, None])
+  editor.undo()
+  expect(editor.current.bytes).toEqual(before.bytes)
+})
+
+it('never edits an invisible GP note, rhythm or voice under a repeat sign', () => {
+  const editor = fixture(':1 1.1 | 2.1', score => { staves(score)[0].bars[1].simileMark = Simple })
+  const before = editor.current
+  const pos = at(1)
+  for (const edit of [editPitch(pos, 'move', { string: 1, fret: 5 }), editBeat(pos, 'rest'),
+    editBeat(pos, 'duplicate'), editBeat(pos, 'rhythm', { duration: 'Half', dots: 0, numerator: 1, denominator: 1 })]) {
+    expect(() => editor.edit(edit)).toThrow(/반복/)
+    expect(editor.current).toBe(before)
+  }
+  expect(editor.canUndo).toBe(false)
+  expect(staves(editor.current.score)[0].bars[1].voices[0].beats[0].notes[0].fret).toBe(2)
+})
+
 it('allows equal-length meter changes but refuses an incompatible repeated measure', () => {
   const editor = repeatedGuitar()
   for (const bar of [1, 2]) editor.edit(setMeasure(at(bar), { numerator: 8, denominator: 8 }))
   const { plain } = exportBoth(editor, false)
   expect(plain.masterBars[1]).toMatchObject({ timeSignatureNumerator: 8, timeSignatureDenominator: 8 })
-  editor.edit(setMeasure(at(2), { numerator: 7 }))
   const before = editor.current
-  expect(() => exportMusicXml(before.score, { engine, zip, compressed: true })).toThrow(/3마디.*길이/)
+  expect(() => editor.edit(setMeasure(at(2), { numerator: 7 }))).toThrow(/3마디.*길이/)
+  expect(() => editor.edit(setMeasure(at(0), { numerator: 3 }))).toThrow(/2마디.*길이/)
   expect(editor.current).toBe(before)
+  // A foreign file can still arrive with mismatched bars. Test the
+  // exporter against that input independently of the editor's guard.
+  const foreign = read(before.bytes)
+  foreign.masterBars[2].timeSignatureNumerator = 7
+  expect(() => exportMusicXml(foreign, { engine, zip, compressed: true })).toThrow(/3마디.*길이/)
   editor.undo()
+  expect(editor.current.score.masterBars[2].timeSignatureNumerator).toBe(4)
+  editor.redo()
   expect(editor.current.score.masterBars[2].timeSignatureNumerator).toBe(8)
 })
 

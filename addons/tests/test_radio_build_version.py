@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import shlex
 import subprocess
@@ -206,6 +207,8 @@ class PublishedRecordTests(unittest.TestCase):
             "lib/radio_recording_wire/radio_recording_wire.ml",
             "lib/radio_source/dune",
             "lib/json_encode/json_encode.ml",
+            "bin/dune",
+            "scripts/embed-setup.py",
         )
         step_ts = initial_ts
         for path in decider_paths:
@@ -268,6 +271,72 @@ class PublishedRecordTests(unittest.TestCase):
         upgraded_package = Path(tomllib.loads(self.declaration.read_text())["manifest_path"]).parent
         self.assertNotEqual(upgraded_package, initial_package)
         self.assertEqual(readings(upgraded_package, {MASC_SOURCE: new_stamp})["radio_version"], "same")
+
+    def test_committed_build_input_change_refuses_old_decider_publish_and_upgrade(self):
+        # Seed the decider Dune/codegen build inputs, publish cleanly, and fetch
+        # origin so upgrade sees refs/remotes/origin/main.
+        for path in ("bin/dune", "scripts/embed-setup.py"):
+            self.commit(path, f"Seed {path}")
+        self.git("fetch", "-q", "origin")
+
+        old_decide = self.program("masc-radio-decide-v1", clock_model.names_line())
+        old_recording = self.program("masc-radio-recording-v1", recording_decider.names_line())
+        initial = self.install("--decide", old_decide, "--recording", old_recording)
+        live_package = Path(initial["manifest_path"]).parent
+        record = json.loads((live_package / RECORD).read_text())
+        self.assertEqual(readings(live_package, {MASC_SOURCE: self.stamp()})["radio_version"], "same")
+
+        step_ts = record["changed_at"]
+        for index, build_input in enumerate(("scripts/embed-setup.py", "bin/dune"), start=2):
+            with self.subTest(build_input=build_input):
+                prior_package, prior_record = live_package, record
+                before_decl = (self.declaration.read_bytes(), self.declaration.stat().st_ino)
+                step_ts += 1
+                self.env = {**self.env, "GIT_COMMITTER_DATE": f"@{step_ts} +0000"}
+                changed = self.commit(build_input, f"Update {build_input}")
+                self.git("fetch", "-q", "origin")
+
+                new_record = json.loads(
+                    subprocess.check_output(
+                        ["sh", "scripts/lib/radio-source-id.sh", "."],
+                        cwd=self.repo, env=self.env, text=True,
+                    )
+                )
+                new_source = new_record["source"]
+                self.assertNotEqual(new_source, prior_record["source"])
+                self.assertEqual(new_record["commit"], changed)
+                self.assertEqual(new_record["changed_at"], step_ts)
+                new_stamp = self.stamp()
+                self.assertEqual(new_stamp, f"{new_source}@{step_ts}")
+                self.assertEqual(readings(prior_package, {MASC_SOURCE: new_stamp})["radio_version"], "older")
+
+                fresh_decide = self.program(f"masc-radio-decide-v{index}", clock_model.names_line())
+                fresh_recording = self.program(f"masc-radio-recording-v{index}", recording_decider.names_line())
+                mismatch = f"was built from radio source {prior_record['source']}, not {new_source}"
+
+                for label, decide_bin, recording_bin in (
+                    ("old decide", old_decide, fresh_recording),
+                    ("old recording", fresh_decide, old_recording),
+                ):
+                    with self.subTest(stale=label):
+                        for mode in (["--dry-run"], []):
+                            refused = self.refusal("--decide", decide_bin, "--recording", recording_bin, *mode)
+                            self.assertIn(mismatch, refused)
+                        upgrade_err = self.upgrade("--decide", decide_bin, "--recording", recording_bin, refused=True)
+                        self.assertIn(mismatch, upgrade_err)
+                        self.assertEqual((self.declaration.read_bytes(), self.declaration.stat().st_ino), before_decl)
+                        current_pkg = Path(tomllib.loads(self.declaration.read_text())["manifest_path"]).parent
+                        self.assertEqual(current_pkg, prior_package)
+                        self.assertEqual(readings(current_pkg, {MASC_SOURCE: new_stamp})["radio_version"], "older")
+
+                # Upgrading with binaries rebuilt from the new commit succeeds and reports "same".
+                self.assertIn("Published", self.upgrade("--decide", fresh_decide, "--recording", fresh_recording))
+                live_package = Path(tomllib.loads(self.declaration.read_text())["manifest_path"]).parent
+                self.assertNotEqual(live_package, prior_package)
+                record = json.loads((live_package / RECORD).read_text())
+                self.assertEqual(record, new_record)
+                self.assertEqual(readings(live_package, {MASC_SOURCE: new_stamp})["radio_version"], "same")
+                old_decide, old_recording = fresh_decide, fresh_recording
 
     def test_dirty_decider_working_tree_emits_none_and_publisher_refuses_it(self):
         # Seed OCaml decider sources and build rules in the fixture checkout.
@@ -476,6 +545,51 @@ class PublishedRecordTests(unittest.TestCase):
 class SourceIdDuneClosureTests(unittest.TestCase):
     """Keep scripts/lib/radio-source-id.sh aligned with Dune's decider dependency closure."""
 
+    @staticmethod
+    def _rule_external_file_deps(
+        dune_deps,
+        base_dir: str,
+        forms: list,
+        *,
+        covered_dirs: set[str],
+    ) -> set[str]:
+        """Collect external repository file inputs declared by `(rule ...)` stanzas."""
+        # lib/radio_source/dune invokes radio-source-id.sh itself to emit the
+        # stamp; scripts/install-radio.py verifies the script separately.
+        self_script = "scripts/lib/radio-source-id.sh"
+        found: set[str] = set()
+
+        def record(raw: str) -> None:
+            if not raw or raw.startswith(":") or "%{" in raw:
+                return
+            resolved = posixpath.normpath(posixpath.join(base_dir, raw))
+            if resolved == self_script or resolved == ".." or resolved.startswith("../"):
+                return
+            if any(resolved == d or resolved.startswith(f"{d}/") for d in covered_dirs):
+                return
+            found.add(resolved)
+
+        def walk_for_dep_vars(node) -> None:
+            if isinstance(node, str):
+                for match in re.finditer(r"%\{dep:([^}]+)\}", node):
+                    record(match[1])
+            elif isinstance(node, list):
+                for item in node:
+                    walk_for_dep_vars(item)
+
+        for form in forms:
+            if not form or form[0] != "rule":
+                continue
+            for dep_field in dune_deps.fields(form, "deps"):
+                for item in dep_field[1:]:
+                    if isinstance(item, str):
+                        record(item)
+                    elif isinstance(item, list) and len(item) == 2 and item[0] in ("file", "source_tree"):
+                        if isinstance(item[1], str):
+                            record(item[1])
+            walk_for_dep_vars(form)
+        return found
+
     def test_tracked_paths_match_bundled_ocaml_decider_dune_dependencies(self):
         dune_deps = _load_dune_deps()
         script = ROOT / "scripts/lib/radio-source-id.sh"
@@ -484,20 +598,41 @@ class SourceIdDuneClosureTests(unittest.TestCase):
 
         inputs = dune_deps.program_inputs_from_repo(ROOT, DECIDER_TARGETS)
         expected_libs = {directory.rstrip("/") for directory in inputs.directories}
+        expected_files = set(inputs.files)
         expected_bins = {
             f"{prefix}{ext}"
             for prefix in inputs.module_prefixes
             for ext in ("ml", "mli")
         }
-        expected = {"addons/radio", "addons/protocol.py", *expected_libs, *expected_bins}
-        self.assertEqual(set(watched), expected)
-
+        covered_dirs = {"addons/radio", *expected_libs}
+        expected_rule_deps: set[str] = set()
         # radio-source-id.sh excludes lib/*/test/**; verify every watched library
-        # declares `(include_subdirs no)` so test subtrees are never compiled in.
+        # declares `(include_subdirs no)` so test subtrees are never compiled in,
+        # and gather any external build-rule inputs (such as code generators).
         for lib_dir in sorted(expected_libs):
             with self.subTest(lib_dir=lib_dir):
                 forms = list(dune_deps.included_forms(str(ROOT / lib_dir / "dune")))
                 self.assertIn(["include_subdirs", "no"], forms, f"{lib_dir}/dune must keep (include_subdirs no)")
+                expected_rule_deps.update(
+                    self._rule_external_file_deps(dune_deps, lib_dir, forms, covered_dirs=covered_dirs)
+                )
+        for dune_file in sorted(expected_files):
+            forms = list(dune_deps.included_forms(str(ROOT / dune_file)))
+            base_dir = posixpath.dirname(dune_file) or "."
+            expected_rule_deps.update(
+                self._rule_external_file_deps(dune_deps, base_dir, forms, covered_dirs=covered_dirs)
+            )
+        self.assertIn("bin/dune", expected_files)
+        self.assertIn("scripts/embed-setup.py", expected_rule_deps)
+        expected = {
+            "addons/radio",
+            "addons/protocol.py",
+            *expected_libs,
+            *expected_files,
+            *expected_bins,
+            *expected_rule_deps,
+        }
+        self.assertEqual(set(watched), expected)
 
     def test_real_checkout_emits_valid_json_and_ocaml_stamp(self):
         script = ROOT / "scripts/lib/radio-source-id.sh"
@@ -507,8 +642,6 @@ class SourceIdDuneClosureTests(unittest.TestCase):
         watched = subprocess.check_output(["sh", str(script), "--paths"], cwd=ROOT, text=True).splitlines()
         pathspecs = [
             *watched,
-            "bin/dune",
-            "scripts/embed-setup.py",
             ":(exclude,glob)addons/radio/*.md",
             ":(exclude,glob)lib/*/test/**",
         ]

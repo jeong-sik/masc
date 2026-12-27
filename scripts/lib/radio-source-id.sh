@@ -26,13 +26,14 @@ radio_record() (
   mode=$2
   rev=${3:-HEAD}
   export GIT_OPTIONAL_LOCKS=0
-  # Shipped Python radio sources plus the bundled OCaml decider executables
-  # (bin/masc_radio_decide.exe, bin/masc_radio_recording.exe) and their
-  # transitive Dune library dependencies. Verified against Dune stanzas by
-  # addons/tests/test_radio_build_version.py.
+  # Shipped Python radio sources, bundled OCaml decider executables
+  # (bin/masc_radio_decide.exe, bin/masc_radio_recording.exe), their
+  # transitive Dune libraries, and their Dune/codegen build inputs.
+  # Verified against Dune stanzas by addons/tests/test_radio_build_version.py.
   set -- \
     addons/radio \
     addons/protocol.py \
+    bin/dune \
     bin/masc_radio_decide.ml \
     bin/masc_radio_decide.mli \
     bin/masc_radio_recording.ml \
@@ -44,7 +45,8 @@ radio_record() (
     lib/radio_recording \
     lib/radio_recording_laws \
     lib/radio_recording_wire \
-    lib/radio_source
+    lib/radio_source \
+    scripts/embed-setup.py
   if [ "$mode" = paths ]; then
     printf '%s\n' "$@"
     exit 0
@@ -54,17 +56,17 @@ radio_record() (
   head=$(git --no-replace-objects rev-parse --verify "${rev}^{commit}") || exit 1
   if [ "$mode" = ocaml ]; then
     # Dune compiles the working tree, not HEAD. Emit Some only when every
-    # shipped radio input and decider build rule matches HEAD cleanly so a
+    # shipped radio input and decider build input matches HEAD cleanly so a
     # dirty binary cannot impersonate HEAD's --source-id.
     unset GIT_DIFF_OPTS GIT_EXTERNAL_DIFF GIT_EXTERNAL_DIFF_TRUST_EXIT_CODE
     git --no-replace-objects --no-optional-locks diff --quiet --no-ext-diff --no-textconv "$head" -- \
-      "$@" bin/dune scripts/embed-setup.py \
+      "$@" \
       ':(exclude,glob)addons/radio/*.md' ':(exclude,glob)lib/*/test/**' >/dev/null 2>&1 || exit 1
     git --no-replace-objects --no-optional-locks diff --cached --quiet --no-ext-diff --no-textconv "$head" -- \
-      "$@" bin/dune scripts/embed-setup.py \
+      "$@" \
       ':(exclude,glob)addons/radio/*.md' ':(exclude,glob)lib/*/test/**' >/dev/null 2>&1 || exit 1
     untracked=$(git --no-replace-objects --no-optional-locks ls-files --others --exclude-standard -- \
-      "$@" bin/dune scripts/embed-setup.py \
+      "$@" \
       ':(exclude,glob)addons/radio/*.md' ':(exclude,glob)lib/*/test/**') || exit 1
     [ -z "$untracked" ] || exit 1
   fi

@@ -1315,6 +1315,7 @@ let test_harness_followup_preserves_undrained_sample () =
                       reason = "";
                       evaluator_runtime = "";
                       notes_hash = "";
+                      verification_id = None;
                     };
                   ];
                 recent_verdicts_unreadable_count = 0;

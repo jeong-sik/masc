@@ -22,7 +22,7 @@ let wrong why = Error (Reply.Wrong why)
 let only lines = Ok (Reply.lines lines)
 
 let kept (kit : Kit.t) name what =
-  Result.map_error (fun why -> Reply.Down (Printf.sprintf "%s %s." what why)) (Bytes.get kit.kept name)
+  Result.map_error (fun why -> Reply.only_the_operator (Printf.sprintf "%s %s." what why)) (Bytes.get kit.kept name)
 
 let markup_of kit parts =
   let+ texts = Masc_result_list.map (fun ({ part; markup } : Words.part) ->
@@ -33,7 +33,8 @@ let markup_of kit parts =
 let outline_of (kit : Kit.t) (drawn : Protocol.drawn) =
   let+ texts = Masc_result_list.map (fun (shown : Protocol.shown) ->
       let+ text = Result.map_error (fun why ->
-          Reply.Down (Printf.sprintf "The outline at %s %s." shown.frame why)) (Drawings.file kit.drawings shown.outline) in
+          Reply.Down (Printf.sprintf "The outline at %s %s. Send the same call again." shown.frame why))
+          (Drawings.file kit.drawings shown.outline) in
       Printf.sprintf "%s\n%s" shown.frame text) drawn.shown in
   String.concat "\n\n" texts
 

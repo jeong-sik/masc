@@ -22,7 +22,7 @@ let shot kit ~keeper ~frame ~at address =
     let+ frame = match frame, seen.draft.frames with
       | Some frame, known -> Kit.frame kit ~known frame
       | None, first :: _ -> Ok first
-      | None, [] -> Error (Reply.Down (seen.address ^ " has no frame.")) in
+      | None, [] -> Error (Reply.only_the_operator (seen.address ^ " has no frame.")) in
     { seen; mark; frame } in
   match address, at with
   | Address.Draft (design, which), mark -> of_draft { design; which } mark
@@ -90,7 +90,8 @@ let answer (kit : Kit.t) ~keeper { Tools.subjects; frame; at; scale; how } =
       | Error trouble -> Right (missed (called shot) trouble ~says_how)) shots in
   let says = List.concat_map (fun (_, { picture; _ }) -> picture.says) taken @ lost in
   let show name =
-    let+ webp = Result.map_error (fun why -> Reply.Down (Printf.sprintf "The picture %s." why))
+    let+ webp = Result.map_error (fun why ->
+        Reply.Down (Printf.sprintf "The picture %s. Send the same call again." why))
         (Drawings.file kit.drawings name) in
     { Reply.parts = [ Reply.Lines says ];
       pictures = [ { webp; instead = "The picture is too large for an answer. Look at an element, or at fewer drafts." } ];

@@ -34,7 +34,8 @@ let call ~keeper tool sent files =
 let found (kit : Kit.t) (design : Designs.t) n =
   let* draft = Kit.records kit (fun db -> Drafts.find db ~design:design.name n) in
   Option.to_result draft
-    ~none:(Reply.Down (Printf.sprintf "%s is kept, and its records are gone." (Address.draft design.name n)))
+    ~none:(Reply.only_the_operator
+             (Printf.sprintf "%s is kept, and its records are gone." (Address.draft design.name n)))
 
 (* Frames that somebody wants to see are frames of the draft. *)
 let seen kit see ~frames =

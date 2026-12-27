@@ -16,12 +16,13 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { loadQuery, useRelayEnvironment, type PreloadedQuery } from 'react-relay'
+import { useRelayEnvironment, type PreloadedQuery } from 'react-relay'
 import { createOperationDescriptor, getRequest, type GraphQLTaggedNode, type OperationType } from 'relay-runtime'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import type { Result } from '../lib/result'
 import { markViewSynced } from './observer'
 import { fetchRelayQuery, type FetchRelayQueryOptions } from './relay-environment'
+import { useStoreOnlyQuery } from './relay-store-only-query'
 import { observedFailed, observedLoading, type Observed } from './resource-cache'
 import { accessLost, type ApiError } from './transport'
 
@@ -63,11 +64,6 @@ interface Asked<Q extends ListQuery> {
   answered: boolean
 }
 
-/** Even clearing an answer on access loss has its own place in draw order. */
-interface View<Q extends ListQuery> {
-  readonly queryRef: PreloadedQuery<Q> | null
-}
-
 interface Reading {
   readonly abort: AbortController
   /** How many rows the list has once this read has answered. */
@@ -96,9 +92,7 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
   readonly refusal?: FetchRelayQueryOptions<Q['response']>['refusal']
 }): LiveQuery<Q> {
   const environment = useRelayEnvironment()
-  const views = useRef(new Set<View<Q>>())
-  const [view, setView] = useState<View<Q> | null>(null)
-  const queryRef = view?.queryRef ?? null
+  const [queryRef, show] = useStoreOnlyQuery<Q>(query)
   const [standing, setStanding] = useState<Standing>({ out: null, failure: null, drawnSince: null })
   const rows = useRef(0)
   const asked = useRef<Asked<Q> | null>(null)
@@ -113,34 +107,12 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
   // The answer to something the screen sent can come after it is gone, and ask for the list again.
   const gone = useRef(false)
   useEffect(() => {
-    const retained = views.current
     gone.current = false
     return () => {
       gone.current = true
       stopReading()
-      for (const held of retained) held.queryRef?.dispose()
-      retained.clear()
     }
   }, [stopReading])
-
-  const show = useCallback((variables: Q['variables'] | null) => {
-    const next = {
-      queryRef: variables === null ? null : loadQuery<Q>(environment, query, variables, { fetchPolicy: 'store-only' }),
-    }
-    views.current.add(next)
-    setView(next)
-  }, [environment, query])
-
-  // A click can prepare the next view before this effect runs. Release only
-  // views older than the committed one, including any React skipped drawing.
-  useEffect(() => {
-    if (view === null) return
-    for (const held of views.current) {
-      if (held === view) break
-      held.queryRef?.dispose()
-      views.current.delete(held)
-    }
-  }, [view])
 
   /** Reads the question asked last in place of the read that is out. */
   const read = useCallback(async (leastRows: number): Promise<void> => {

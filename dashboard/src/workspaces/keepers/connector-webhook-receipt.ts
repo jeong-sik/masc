@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { html } from '../../lib/html'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
-import { fetchWebhookReceipt, type Receipt, type WebhookDelivery, type WebhookReceiptEvidence } from './external-activity'
+import { fetchWebhookReceipt, WebhookGone, type Receipt, type WebhookDelivery, type WebhookReceiptEvidence } from './external-activity'
 import { DeliverySummary } from './connector-webhook-delivery'
 import { WebhookOutput } from './connector-webhook-output'
 
@@ -54,7 +54,7 @@ function ReceiptBody({ receipt, surface, onDelivery, minimum }: Pick<Props, 'rec
   readonly onDelivery: (value: WebhookDelivery) => void
   readonly minimum?: number
 }) {
-  const [result, setResult] = useState<WebhookReceiptEvidence | string | null>(null)
+  const [result, setResult] = useState<WebhookReceiptEvidence | Error | null>(null)
   const { receiptId, installation, label, ts } = receipt
   useEffect(() => {
     if (!receiptId) return
@@ -64,13 +64,13 @@ function ReceiptBody({ receipt, surface, onDelivery, minimum }: Pick<Props, 'rec
     void fetchWebhookReceipt(receiptId, controller.signal).then(data => {
       if (!current() || !data) return
       if (data.installationId !== installation || data.bindingId !== label || (data.delivery && data.delivery.firstAt !== ts)) {
-        setResult('선택한 연결과 수신 기록이 일치하지 않습니다.')
+        setResult(new Error('선택한 연결과 수신 기록이 일치하지 않습니다.'))
         return
       }
       if (data.delivery) onDelivery(data.delivery)
       setResult(data)
     }, err => {
-      if (current()) setResult(err instanceof Error ? err.message : '수신 원문을 불러오지 못했습니다.')
+      if (current()) setResult(err instanceof Error ? err : new Error('수신 원문을 불러오지 못했습니다.'))
     })
     return () => controller.abort()
   }, [receiptId, installation, label, ts, onDelivery])
@@ -78,9 +78,10 @@ function ReceiptBody({ receipt, surface, onDelivery, minimum }: Pick<Props, 'rec
   const logs = surface === 'logs'
   const box = logs ? 'pb-log-receipt-box' : 'ct-receipt-body'
   if (result === null) return html`<div className=${box} role="status">웹훅 수신 원문을 불러오는 중…</div>`
-  if (typeof result === 'string' || (result.delivery && result.delivery.count < (minimum ?? 1))) {
+  if (result instanceof WebhookGone) return html`<div className=${box} role="status">${result.message}</div>`
+  if (result instanceof Error || (result.delivery && result.delivery.count < (minimum ?? 1))) {
     return html`<div className=${logs ? 'ap-error' : 'ct-receipt-body ct-receipt-error'} role="alert">
-      ${typeof result === 'string' ? result : HISTORY_UNAVAILABLE}
+      ${result instanceof Error ? result.message : HISTORY_UNAVAILABLE}
     </div>`
   }
   return html`<div className=${box} data-testid=${logs ? 'pb-log-receipt-body-' + receipt.id : undefined}>

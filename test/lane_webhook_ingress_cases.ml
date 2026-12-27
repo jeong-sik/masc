@@ -462,7 +462,7 @@ let check_cloud ~config ~send ~url ~key ~admin ~await ~queued =
 
 (* The sender gives no delivery ID, and the connection declares the two fields
    that tell its events apart. *)
-let check_event_key ~installation ~send ~url ~key ~admin ~await ~queued ~set_condition =
+let check_event_key ~config ~installation ~send ~url ~key ~admin ~await ~queued ~set_condition =
   let open Yojson.Safe.Util in
   let get path =
     let status, body = send ~meth:"GET" ~path ~headers:admin ~body:"" in
@@ -510,7 +510,22 @@ let check_event_key ~installation ~send ~url ~key ~admin ~await ~queued ~set_con
   await (fun () -> List.length (queued ()) >= 5);
   check (list string) "the Keeper gets one row for each event"
     (List.sort String.compare [eligible; paid; refunded; unnamed; unnamed_again])
-    (List.map (fun (event, _, _) -> event) (queued ()) |> List.sort String.compare)
+    (List.map (fun (event, _, _) -> event) (queued ()) |> List.sort String.compare);
+  (* The daily pass removes the paid notice, and the list keeps its row. The
+     same notice is then a new arrival with a row of its own, and a repeat of
+     it has none. *)
+  let listed () =
+    get "/api/v1/external-activity" |> member "entries" |> to_list
+    |> List.filter (fun row -> member "receipt_id" row = `String paid) in
+  await (fun () -> List.length (listed ()) = 1);
+  await (fun () -> Store.drain ~config ~accept:(fun _ -> Error "handoff still pending") = Ok ());
+  inbox_sql config "UPDATE observations SET at=at-172800; UPDATE redeliveries SET at=at-172800";
+  Server_bootstrap_maintenance.prune_webhook_inbox config;
+  check (pair string string) "a removed notice is received again" (paid, "retained")
+    (post (notice ~sent:4 "paid"));
+  check (pair string string) "and once more as a repeat" (paid, "already_retained")
+    (post (notice ~sent:5 "paid"));
+  await (fun () -> List.length (listed ()) = 2)
 
 let record_slack_message ~base_path ~keeper_name =
   let module Attention = Keeper_external_attention in
@@ -633,7 +648,7 @@ sources=[]
       let set_condition condition =
         write declaration_path (declaration condition);
         ignore (reconcile config directory) in
-      check_event_key ~installation ~send ~url ~key ~set_condition ~admin:(Masc_test_rbac_fixture.admin_headers fx)
+      check_event_key ~config ~installation ~send ~url ~key ~set_condition ~admin:(Masc_test_rbac_fixture.admin_headers fx)
         ~await:(await clock) ~queued:(fun () -> Masc_test_deps.queued_patchbay_events ~base_path ~keeper_name:target)
     else
     let post ?(key=key) ?(timestamp=now) ?(delivery=id) body =

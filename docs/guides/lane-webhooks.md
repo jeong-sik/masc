@@ -199,6 +199,11 @@ decoded payload. Append `/body` for the original request bytes. Slack
 form receipts withhold their raw bytes, as described below. Access follows
 the installation or personal owner and the concrete wired recipients.
 
+Once a day, masc removes the routed receipts that last arrived more than a day
+ago. To keep receipts longer, set `webhook_retention_days` under `[maintenance]`
+in `runtime.toml`. The list of deliveries in the Dashboard keeps its rows for
+`jsonl_retention_days`, 30 by default, without the payload.
+
 ### Deliver only some events
 
 A sender often reports more than a Keeper should wake for. GitHub sends one
@@ -310,9 +315,9 @@ time, and rings no cable. The same order with another status is a new event.
   occurrence ID or timestamp when the sender supplies one.
 - A retained name can conflict (HTTP 409) after changing the connection's
   identity or output, or the installation's run ID.
-- A repeat is known as long as its first receipt is kept. masc removes a settled
-  receipt when neither it nor a repeat has arrived for `jsonl_retention_days`
-  under `[maintenance]` in `runtime.toml`, 30 by default.
+- A repeat is known as long as its first receipt is kept: a day after the last
+  arrival, or `webhook_retention_days` if you set it. Sent again after that, it
+  is a new event.
 - Other fields make other names: after you change `event_key`, a repeat of an
   earlier delivery is a new event once. The owner of a personal connection has
   to approve its signing key again after such a change.

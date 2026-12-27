@@ -28,11 +28,15 @@ let admit ?protocol ?(context = Lane_webhook_wire.Plain) ?(body = {|{"status":"r
     ?(observed_at = 1_700_000_000.) ?(handoff = S.Offer) ?(repeat = S.Same_bytes) config source =
   S.admit ~config ~origin:(origin ?protocol ()) ~observed_at ~source ~repeat ~context ~handoff ~body
 
-let read config event_id =
+let stored_body config event_id =
   match S.owned_body ~config ~access:Lane_addon_sources.Operator_configuration ~event_id with
-  | Ok (Some found) -> found
-  | Ok None -> fail ("no retained arrival " ^ event_id)
+  | Ok found -> found
   | Error unread -> fail (S.body_unread_to_string unread)
+
+let read config event_id =
+  match stored_body config event_id with
+  | Some found -> found
+  | None -> fail ("no retained arrival " ^ event_id)
 
 let receipt config event_id =
   let row, body = read config event_id in
@@ -330,6 +334,25 @@ let prune_settled_preserves_pending_and_vacuums () = with_inbox (fun ~base_path:
        (Printf.sprintf "SELECT accepted FROM observations WHERE event='%s'" old_pending.event_id));
   ignore (read config old_pending.event_id))
 
+(* The daily pass keeps a webhook for the days saved in runtime.toml, and a day
+   when none is saved. *)
+let the_daily_pass_keeps_the_saved_days () = with_inbox (fun ~base_path:_ config ->
+  let arrived days =
+    let observed_at = Time_compat.now () -. Masc_time_constants.days_to_seconds days in
+    let row, _ = stored (admit ~observed_at ~handoff:S.Keep config (S.Sender Unnamed)) in
+    row.event_id in
+  let four_days = arrived 4 in
+  let two_days = arrived 2 in
+  let today = arrived 0 in
+  let pass saved =
+    Masc_test_deps.with_file_owned_values saved (fun () ->
+      Server_bootstrap_maintenance.prune_webhook_inbox config);
+    List.filter (fun event_id ->
+      Option.is_some (stored_body config event_id)) [four_days; two_days; today] in
+  check (list string) "three days are saved" [two_days; today]
+    (pass [File_setting.webhook_retention_days.store_name, "3"]);
+  check (list string) "nothing is saved" [today] (pass []))
+
 (* The first write cannot commit while a reader holds the file. A cancelled
    caller waits for its system thread to end, so an arrival that waited inside
    SQLite would leave only when SQLite gave up, five seconds later, and by then
@@ -575,6 +598,8 @@ let cases = [
     arrivals_are_stored_while_old_rows_are_pruned;
   test_case "pruning settled rows preserves pending work and enables incremental auto_vacuum" `Quick
     prune_settled_preserves_pending_and_vacuums;
+  test_case "the daily pass keeps a webhook for the saved days" `Quick
+    the_daily_pass_keeps_the_saved_days;
   test_case "settled_observations_at is used on fresh inboxes and avoided via chunk fallback on existing ones" `Quick
     settled_index_used_on_fresh_and_skipped_on_legacy_dbs;
   test_case "a concurrent expired Keep arrival survives an in-flight indexed prune" `Quick

@@ -159,6 +159,21 @@ describe('scoped delivery summaries and details', () => {
     expect(view.queryByRole('alert')).toBeNull()
   })
 
+  it.each(['timeline', 'logs'])('raises no alert in %s for a webhook the server no longer keeps', async surface => {
+    const open = (status: number) => {
+      vi.stubGlobal('fetch', vi.fn(async () =>
+        new Response('{"error":"refused"}', { status, headers: { 'Content-Type': 'application/json' } })))
+      return render(html`<${WebhookReceiptRow} remember=${vi.fn()} surface=${surface} expanded=${true}
+        receipt=${{ ...rows(receipt)[0]!.receipt, delivery: undefined }} />`)
+    }
+    const removed = open(404)
+    const loading = removed.getByRole('status').textContent
+    await waitFor(() => expect(removed.getByRole('status').textContent).not.toBe(loading))
+    expect(removed.queryByRole('alert')).toBeNull()
+    removed.unmount()
+    await open(400).findByRole('alert')
+  })
+
   it.each(['timeline', 'logs'])('updates one %s receipt and retains only the refreshed summary after close', async surface => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })

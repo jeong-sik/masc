@@ -398,6 +398,10 @@ task_archive_retention_days = 30
 # Past checkpoints of a session kept beside the current one, from 0 to 12. Each
 # is a whole copy, 111 MB for a long-lived Keeper.
 checkpoint_history_retained = 3
+# Days a received webhook stays after it, or a repeat of it, last arrived, at
+# least 1. Until then its body can be read and a repeat is known as one. Older
+# ones are removed once a day. One that is not routed yet stays.
+webhook_retention_days = 1
 
 # Removing what Keepers leave behind in their sandboxes.
 [workspace_cleanup]

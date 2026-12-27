@@ -172,6 +172,7 @@ let file_owned_keys =
   ; "maintenance.terminal_schedule_retention_days"
   ; "maintenance.task_archive_retention_days"
   ; "maintenance.checkpoint_history_retained"
+  ; "maintenance.webhook_retention_days"
   ; "workspace_cleanup.interval_sec"
   ; "workspace_cleanup.builds"
   ; "workspace_cleanup.builds_retention_sec"

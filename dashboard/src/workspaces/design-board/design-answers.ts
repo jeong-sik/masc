@@ -38,6 +38,19 @@ export interface Flaw {
   readonly at: Readonly<Record<string, readonly Spot[]>>
 }
 
+/** The places of changes in one frame: on the draft before, and on the one that was made from it. */
+export interface Moved {
+  readonly was: readonly Spot[]
+  readonly is: readonly Spot[]
+}
+
+/** Where a draft looks otherwise than the one that it was made from, by frame. What only lies elsewhere now is not here. */
+export interface Since {
+  /** What the Keeper changed, and what followed from that. */
+  readonly changed: Readonly<Record<string, Moved>>
+  readonly unasked: Readonly<Record<string, Moved>>
+}
+
 export interface Draft {
   readonly n: number
   readonly from: number | null
@@ -179,6 +192,11 @@ const FlawShape: WireSchema<Flaw> = Schema.Struct({
   at: Schema.Record({ key: Schema.NonEmptyString, value: Schema.NonEmptyArray(SpotShape) }),
 })
 
+const MovedShape: WireSchema<Since['changed']> = Schema.Record({
+  key: Schema.NonEmptyString, value: Schema.Struct({ was: Schema.Array(SpotShape), is: Schema.Array(SpotShape) }),
+})
+const SinceShape: WireSchema<Since> = Schema.Struct({ changed: MovedShape, unasked: MovedShape })
+
 const DraftShape: WireSchema<Draft> = Schema.Struct({
   n: FromOne,
   from: Schema.NullOr(FromOne),
@@ -265,6 +283,7 @@ const PieceShape: WireSchema<Piece> = Schema.Struct({
 export interface Results {
   readonly board: FrontPage
   readonly design: DesignPage
+  readonly since: Since
   readonly picture: Piece
   readonly pin: Pin
   readonly unpin: null
@@ -274,6 +293,7 @@ export interface Results {
 export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results[K] } = {
   board: Schema.decodeUnknownSync(FrontShape),
   design: Schema.decodeUnknownSync(DesignShape),
+  since: Schema.decodeUnknownSync(SinceShape),
   picture: Schema.decodeUnknownSync(PieceShape),
   pin: Schema.decodeUnknownSync(PinShape),
   unpin: () => null,

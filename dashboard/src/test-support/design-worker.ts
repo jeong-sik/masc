@@ -1,4 +1,4 @@
-import type { Answer, Card, Draft, Facet, Pin, Release, Round, Shot } from '../workspaces/design-board/design-answers'
+import type { Answer, Card, Draft, Facet, Pin, Release, Round, Shot, Since } from '../workspaces/design-board/design-answers'
 import { laneAddonsRelayData } from './lane-addons-graphql'
 
 /** A design as the stand-in keeps it. Drafts are newest first, as the worker lists them. */
@@ -12,6 +12,8 @@ export interface KeptDesign {
   pins?: readonly Pin[]
   releases?: readonly Release[]
   readers?: readonly string[]
+  /** What a draft has otherwise than the one that it was made from, by its number. */
+  since?: Readonly<Record<number, Since>>
 }
 
 export interface KeptFile { readonly type: string; readonly bytes: Uint8Array }
@@ -136,6 +138,11 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
         }
       case 'design':
         return { pins: [], releases: [], readers: [], ...designOf(action.design), lang: 'ko' }
+      case 'since': {
+        const since = designOf(action.design).since?.[Number(action.draft)]
+        if (since === undefined) throw new Refused('앞 시안의 그림이 없습니다.')
+        return since
+      }
       case 'pin': {
         const one = designOf(action.design)
         const { draft, frame, x, y, say } = action as unknown as Pin

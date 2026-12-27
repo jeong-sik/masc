@@ -24,10 +24,10 @@ function around(width: number, height: number): string {
   ].join('')
 }
 
-/** `name` is what is wrong at all of these places. */
+/** `name` is what there is at all of these places. */
 export function DesignLoops({ name, spots, scale }: { name: string; spots: readonly Spot[]; scale: number }) {
   return spots.length > 0 && html`
-    <div role="img" aria-label=${`${name} ${spots.length}곳`}>
+    <div role="img" aria-label=${`${name} ${spots.length}군데`}>
       ${spots.map(({ x, y, width, height }, index) => {
         const box = { width: width * scale + 2 * OFF, height: height * scale + 2 * OFF }
         const line = around(box.width, box.height)

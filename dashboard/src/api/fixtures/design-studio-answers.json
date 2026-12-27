@@ -215,6 +215,10 @@
     "releases": [],
     "next_offset": 20
   },
+  "since": {
+    "changed": { "390": { "was": [{ "x": 39, "y": 0, "width": 50, "height": 20 }], "is": [{ "x": 39, "y": 0, "width": 50, "height": 24 }] } },
+    "unasked": { "390": { "was": [{ "x": 20, "y": 140, "width": 200, "height": 18 }], "is": [] } }
+  },
   "picture": { "sha": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a", "type": "image/webp", "bytes": 1000000, "from": 0, "base64": "UklGRg==", "next": 786432 },
   "pin": { "id": 1, "draft": 2, "frame": "390", "x": 195, "y": 40, "say": "더 크게", "at": 1798243560.5, "mark": "e1", "on": "h1 \"느린빵\"" },
   "reader": { "readers": ["sign-painter"] }

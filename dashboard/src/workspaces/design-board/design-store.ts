@@ -1,7 +1,7 @@
 /** What the board knows of the design studio, read again whenever the studio says that something changed. */
 
 import { signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
-import type { Card, Draft, Pin, Release, Round } from './design-answers'
+import type { Card, Draft, Pin, Release, Round, Since } from './design-answers'
 import type { Line, Reply } from './design-line'
 
 /** `whole` says that this is all there is, as far as the studio has told. `trouble` is why the latest reading failed
@@ -113,6 +113,10 @@ export interface DesignStore {
   readDesign(name: string): Promise<void>
   /** Shows what a person just did there, before the next reading says it too. */
   amend(name: string, change: (design: Design) => Design): void
+  /** Where a draft looks otherwise than the one that it was made from. */
+  since(name: string, draft: number): ReadonlySignal<Known<Since>>
+  /** Reads that, once: a draft never changes. */
+  compare(name: string, draft: number): Promise<void>
 }
 
 export function openStore(line: Line): DesignStore {
@@ -142,6 +146,14 @@ export function openStore(line: Line): DesignStore {
     return one
   }
 
+  const compared = new Map<string, { readonly known: Signal<Known<Since>>; under?: Promise<void> | undefined }>()
+  function comparisonOf(name: string, draft: number) {
+    const key = `${name}/${draft}`
+    const one = compared.get(key) ?? { known: signal<Known<Since>>({ kind: 'unread' }) }
+    compared.set(key, one)
+    return one
+  }
+
   function watch<T>(one: Watched<T>): () => void {
     const had = one.known.peek()
     // While nobody watched, nothing was read again.
@@ -166,6 +178,17 @@ export function openStore(line: Line): DesignStore {
       const had = known.peek()
       if (had.kind === 'known') known.value = { ...had, value: change(had.value) }
       read.outdate()
+    },
+    since: (name, draft) => comparisonOf(name, draft).known,
+    compare(name, draft) {
+      const one = comparisonOf(name, draft)
+      if (one.known.peek().kind === 'known') return Promise.resolve()
+      one.under ??= (async () => {
+        one.known.value = { kind: 'unread' }
+        const reply = await line.read('since', { design: name, draft })
+        one.known.value = reply.ok ? { kind: 'known', value: reply.value, whole: true } : { kind: 'failed', say: reply.error }
+      })().finally(() => { one.under = undefined })
+      return one.under
     },
   }
 }

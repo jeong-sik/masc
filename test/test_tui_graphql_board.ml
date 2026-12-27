@@ -342,6 +342,8 @@ let test_a_post_carries_its_own_marks () =
   let extras = extras post in
   Alcotest.check labels "who it is for" (Some "@bob") extras.audience_label;
   Alcotest.check labels "who closed it" (Some "alice") extras.closed_by;
+  Alcotest.check labels "why it closed" (Some "continued") extras.closed_summary;
+  Alcotest.(check bool) "a reader cannot act as Alice" true (Option.is_none extras.author_version);
   Alcotest.check labels "for which post" (Some "Release v2")
     extras.closed_successor;
   Alcotest.(check bool) "its flair" true (Option.is_some extras.flair_label);

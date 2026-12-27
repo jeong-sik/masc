@@ -111,9 +111,13 @@ type board_reactions =
   | Reactions of string
   | Reactions_unread
 
+type author_version = { node_id : string; revision : string }
+
 type board_post_extras = {
   audience_label : string option;
+  author_version : author_version option;
   closed_by : string option;
+  closed_summary : string option;
   closed_successor : string option;
   flair_label : string option;
   reactions : board_reactions option;
@@ -323,11 +327,14 @@ let audience_label = function
   | Some (G.BoardAudienceBroadcast _) -> Some "@all"
   | Some (G.BoardAudienceThreadParticipants _) -> Some "@thread"
 
-let post_extras ~closed_successor (row : G.board_post) =
+let post_extras ~closed_successor ~author_version (row : G.board_post) =
   let audience_label = audience_label row.audience in
-  let closed_by =
-    Option.bind row.closed (fun { G.closed_by } ->
-        board_opt_nonblank_str (Some closed_by))
+  let* closed_by, closed_summary =
+    match row.closed with
+    | None -> Ok (None, None)
+    | Some { G.closed_by; summary } ->
+        let* actor = board_nonblank_str ~field:"closedBy" closed_by in
+        Ok (Some actor, board_opt_nonblank_str summary)
   in
   let flair_label =
     Option.bind row.flair (fun { G.name; emoji; label } ->
@@ -343,20 +350,23 @@ let post_extras ~closed_successor (row : G.board_post) =
   in
   if
     Option.is_none audience_label
+    && Option.is_none author_version
     && Option.is_none closed_by
     && Option.is_none closed_successor
     && Option.is_none flair_label
     && Option.is_none reactions
-  then None
+  then Ok None
   else
-    Some
+    Ok (Some
       {
         audience_label;
+        author_version;
         closed_by;
+        closed_summary;
         closed_successor;
         flair_label;
         reactions;
-      }
+      })
 
 let author_karma ~observed_at credits = function
   | [] -> Observed.known ~observed_at credits
@@ -364,7 +374,7 @@ let author_karma ~observed_at credits = function
       Observed.failed ~reason:"the Board could not read all posts, comments or votes"
         ~retryable:true ~at:observed_at
 
-let decode_post ~observed_at ~line ?closed_successor (row : G.board_post) =
+let decode_post ~observed_at ~line ?closed_successor ?author_version (row : G.board_post) =
   let* id = board_nonblank_str ~field:"postId" row.post_id in
   let* author = board_nonblank_str ~field:"author" row.author in
   let* created_at_unix =
@@ -374,6 +384,7 @@ let decode_post ~observed_at ~line ?closed_successor (row : G.board_post) =
     board_finite_float ~field:"updatedAt" row.updated_at
   in
   let* comment_count = board_nonneg_int ~field:"replyCount" row.reply_count in
+  let* extras = post_extras ~closed_successor ~author_version row in
   let* attachments =
     decode_list "attachments" decode_attachment row.attachments
   in
@@ -406,7 +417,7 @@ let decode_post ~observed_at ~line ?closed_successor (row : G.board_post) =
       author_karma =
         author_karma ~observed_at row.author_karma row.unreadable_karma_sources;
       line;
-      extras = post_extras ~closed_successor row;
+      extras;
       pinned = row.pinned;
       attachments;
       typed_media = List.filter_map typed_media row.media;
@@ -495,7 +506,15 @@ let decode_board_thread ~observed_at json =
       Error (Printf.sprintf "board post %S not found" post_id)
   | G.BoardPostUnavailable { detail } ->
       Error ("board post unavailable: " ^ detail)
-  | G.BoardPost { post; predecessors; successor; comments } ->
+  | G.BoardPost { post; id; author_revision; predecessors; successor; comments } ->
+      let* author_version =
+        match author_revision with
+        | None -> Ok None
+        | Some revision ->
+            let* revision = board_nonblank_str ~field:"authorRevision" revision in
+            let* node_id = board_nonblank_str ~field:"id" id in
+            Ok (Some { node_id; revision })
+      in
       (* The answer counts the posts before this one. Where another follows it,
          the length of the line is not known here. *)
       let line =
@@ -509,7 +528,7 @@ let decode_board_thread ~observed_at json =
       let closed_successor =
         Option.map (fun (later : G.board_later_post) -> later.title) successor
       in
-      let* post = decode_post ~observed_at ~line ?closed_successor post in
+      let* post = decode_post ~observed_at ~line ?closed_successor ?author_version post in
       let* comments =
         decode_list "comments"
           (fun (edge : G.board_comment_edge) -> decode_comment ~observed_at edge.node)

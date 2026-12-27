@@ -1065,6 +1065,7 @@ let test_board_closes_during_reply () =
       updated_at_unix = Some 102.;
       extras = Some {
         Wire_board.closed_by = Some open_post.author; closed_successor = None;
+        author_version = None; closed_summary = None;
         audience_label = None; flair_label = None; reactions = None;
       } }
   in

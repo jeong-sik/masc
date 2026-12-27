@@ -340,10 +340,14 @@ let find_owner_mention ~config ~(app : Server_slack_gateway_app.gateway_app) ~co
       Runtime_account_access.engine_keeper_admission keeper_name
     with
     | Some app_workspace, Registered_operator_keeper ->
-      Slack_sender_access.registered_owner (Runtime_account_access.keeper_access_environment ())
-        ~keeper:keeper_name ~app_workspace
-      |> Result.map_error (fun uncertain ->
-        Gw.Retryable_refusal (Authz_zone.uncertain_to_string uncertain))
+      (match Slack_apps.open_keeper_bot ~keeper_name with
+       | Some (bot, token) when String.equal bot.team_id app_workspace
+                                && String.equal token app.bot_token ->
+         Slack_sender_access.registered_owner (Runtime_account_access.keeper_access_environment ())
+           ~keeper:keeper_name ~bot
+         |> Result.map_error (fun uncertain ->
+           Gw.Retryable_refusal (Authz_zone.uncertain_to_string uncertain))
+       | Some _ | None -> Ok None)
     | Some _, Authz_uncertain -> Server_slack_gateway_app.ingress_refusal "cannot verify Slack ambient wake eligibility"
     | Some _, (Active_person_keeper _ | Owner_disabled _ | Unregistered_keeper) | None, _ -> Ok None
   in

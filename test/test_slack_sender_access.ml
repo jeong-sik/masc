@@ -274,20 +274,64 @@ let access_follows_the_verified_app_and_not_its_token () =
   with_installation (fun t ->
     let keeper = operator_keeper and guest = "U0STRANGER" in
     grant t ~author:t.admin_user_id ~keeper (person_subject guest);
-    let exchange ~app ~token ~user =
+    let exchange ~app ~token ~user ~workspace =
       let bot : Slack_app.bot_identity =
-        { bot_user_id = user; bot_app_id = app; team_id = team
+        { bot_user_id = user; bot_app_id = app; team_id = workspace
         ; bot_name = None; team_name = None }
       in
       Slack_apps.upsert_keeper_app ~keeper_name:keeper (Slack_apps.Starting { bot_token = token });
       get (Slack_apps.claim_keeper_hello ~keeper_name:keeper ~bot ~app_id:(Some app))
     in
     let standing () = List.map (fun user -> code (decide t ~keeper user)) [ "U0ADMIN1"; guest ] in
-    exchange ~app:"A0OPERATOR" ~token:"rotated-credential" ~user:"U0ADMINBOT";
+    let original ~workspace ~token =
+      exchange ~app:"A0OPERATOR" ~user:"U0ADMINBOT" ~workspace ~token
+    in
+    (* The answer belongs to the app that asked, even if another app
+       can see a conversation or a user with the same local id. *)
+    let audience ?(on_owner = Fun.id) ?(channel = "D0OWNER") ~during body =
+      let issued = get (Slack_apps.bot_token_for ~keeper_name:keeper) in
+      let environment () =
+        on_owner ();
+        Runtime_account_access.Multi_account_zone t.zone
+      in
+      let read ~token ~channel_id =
+        check bool "the request used the issued credential" true (String.equal issued token);
+        check string "destination" channel channel_id;
+        during ();
+        Slack_rest_client.parse_conversation_audience_response ~status:200 ~body
+      in
+      Keeper_call_destination.For_testing.slack ~environment ~read
+        ~keeper_name:keeper ~channel_id:channel ()
+    in
+    let dm =
+      {|{"ok":true,"channel":{"id":"D0OWNER","is_im":true,"user":"U0ADMIN1"}}|}
+    in
+    let judge = option (testable Yojson.Safe.pp Yojson.Safe.equal) in
+    let rotate () = original ~workspace:team ~token:"rotated-credential" in
+    check judge "a rotated credential keeps the registered owner"
+      (Some (`Assoc [ "place", `String "slack"; "kind", `String "direct_message"
+                    ; "with_owner", `Bool true ]))
+      (audience ~during:rotate dm);
     check (list string) "same app, new token" [ "linked_and_allowed"; "guest" ] (standing ());
-    exchange ~app:"A0NEWAPP" ~token:"other-app-credential" ~user:"U0NEWBOT";
+    check judge "a workspace change during the owner read discards the whole answer" None
+      (audience ~during:Fun.id
+         ~on_owner:(fun () -> original ~workspace:"T0OTHER" ~token:"workspace-change") dm);
+    rotate ();
+    let replace () =
+      exchange ~app:"A0NEWAPP" ~token:"other-app-credential" ~user:"U0NEWBOT" ~workspace:team
+    in
+    check judge "a channel has no facts from its previous app" None
+      (audience ~channel:"C0PROJECT" ~during:replace
+         ~on_owner:(fun () -> fail "a channel needs no owner lookup")
+         {|{"ok":true,"channel":{"id":"C0PROJECT","name":"project","is_private":true}}|});
     check (list string) "new app in the same team"
       [ "wrong_installation"; "wrong_installation" ] (standing ());
+    check judge "the new app does not inherit the old registration"
+      (Some (`Assoc [ "place", `String "slack"; "kind", `String "direct_message" ]))
+      (audience ~during:Fun.id dm);
+    check judge "a closed installation has no audience" None
+      (audience ~during:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] []) dm);
+    replace ();
     let pressed =
       A.decide_presser (Runtime_account_access.Multi_account_zone t.zone)
         ~keeper ~sender_team_id:(Some team) ~sender_user_id:"U0ADMIN1"

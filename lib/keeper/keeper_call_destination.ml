@@ -77,18 +77,10 @@ let slack_conversation ~owner (said : Slack_rest_client.conversation_audience) =
 
 (* [None] also when the owner has registered no account, or the records cannot
    be read now. *)
-let registered_owner ~keeper_name () =
-  match Slack_apps.open_keeper_bot ~keeper_name with
-  | None -> None
-  | Some (bot, (_ : string)) ->
-    (match
-       Slack_sender_access.registered_owner
-         (Runtime_account_access.keeper_access_environment ())
-         ~keeper:keeper_name
-         ~app_workspace:bot.Slack_app.team_id
-     with
-     | Ok (Some { Slack_sender_access.user_id; registration = (_ : string) }) -> Some user_id
-     | Ok None | Error (_ : Authz_zone.uncertain) -> None)
+let registered_owner ~environment ~keeper_name ~bot () =
+  match Slack_sender_access.registered_owner (environment ()) ~keeper:keeper_name ~bot with
+  | Ok (Some { Slack_sender_access.user_id; registration = (_ : string) }) -> Some user_id
+  | Ok None | Error (_ : Authz_zone.uncertain) -> None
 ;;
 
 let nowhere () = None
@@ -129,21 +121,26 @@ let speech ~keeper_name () =
    lets run when it reads nothing (6 of 24, measured on 2026-12-26). An app that
    may not read its channels never gets an answer, so the reason is for the
    operator. *)
-let slack ~keeper_name ~channel_id () =
+let slack_using ~environment ~read ~keeper_name ~channel_id () =
   let answer =
     let open Result.Syntax in
-    let* token =
-      Slack_apps.bot_token_for ~keeper_name |> Result.map_error Slack_app.token_error_to_string
+    let* bot, token =
+      Slack_apps.keeper_bot_for ~keeper_name |> Result.map_error Slack_app.token_error_to_string
     in
-    Slack_rest_client.conversation_audience
-      ?clock:(Eio_context.get_clock_opt ())
-      ~token
-      ~channel_id
-      ()
-    |> Result.map_error (Format.asprintf "%a" Slack_rest_client.pp_error)
+    let* said =
+      read ~token ~channel_id
+      |> Result.map_error (Format.asprintf "%a" Slack_rest_client.pp_error)
+    in
+    let owner = registered_owner ~environment ~keeper_name ~bot in
+    let conversation = slack_conversation ~owner said in
+    (* Either read may yield. A replacement app cannot vouch for any
+       part of the audience the previous installation reported. *)
+    if Slack_apps.installation_is_current ~keeper_name bot
+    then Ok conversation
+    else Error "the Slack installation changed during the lookup"
   in
   match answer with
-  | Ok said -> told (Slack (slack_conversation ~owner:(registered_owner ~keeper_name) said))
+  | Ok conversation -> told (Slack conversation)
   | Error why ->
     Log.Keeper.warn
       ~keeper_name
@@ -152,6 +149,18 @@ let slack ~keeper_name ~channel_id () =
       why;
     None
 ;;
+
+let slack =
+  slack_using
+    ~environment:Runtime_account_access.keeper_access_environment
+    ~read:(fun ~token ~channel_id ->
+      Slack_rest_client.conversation_audience
+        ?clock:(Eio_context.get_clock_opt ()) ~token ~channel_id ())
+;;
+
+module For_testing = struct
+  let slack = slack_using
+end
 
 let discord ~base_path ~channel_id () =
   (* The host may have seen names only of the channel that a thread hangs from. *)

@@ -82,8 +82,12 @@ before trusting the artifact. For a pull request, the SHA can identify
 the test merge commit. Record the reviewed branch head separately.
 
 To include the dependency report, request it on a manual run of the
-same workflow. Choose the branch or tag containing the sources you
-intend to check.
+same workflow. Use main or a separate branch without an open pull
+request. The [merge check](../../scripts/review/type-check-state.py)
+looks at the newest type-check on the commit. A failed manual run
+on a pull request head can keep automatic merging on hold even if the
+ordinary checks passed. For a distinct result, use a commit that is
+not the head of an open pull request.
 
 ```sh
 gh workflow run pr-type-check.yml --ref main -f rocq_composition=true
@@ -95,10 +99,14 @@ Rocq job. One compilation supplies both reports. Download
 `verification` field is the same report as that run's `verified.json`.
 Pull requests and manual runs with the option off keep their usual checks.
 
-If a suite has no cross-suite witness, the job fails and keeps the
-composition report for diagnosis. Inspect `uncovered` and the dependencies
-in `cross_suite_proofs`. The job withholds the verification artifact for
-that run. A failed proof or extraction produces neither artifact.
+While any suite lacks a cross-suite witness, expect the job to fail and
+keep the composition report for diagnosis. Inspect `uncovered` and the
+dependencies in `cross_suite_proofs`. For example, the connector's
+`SlackDestination.owner_dm_exact` relates the app and workspace checks
+to Slack's description of the recipient in a direct message. It cannot
+verify the response from Slack or the host's execution of those checks.
+The job withholds the verification artifact for an incomplete composition.
+A failed proof or extraction produces neither artifact.
 
 A report from an untrusted change can be fabricated. For an independent
 result, run the verifier in a trusted checkout. To inspect a trusted CI

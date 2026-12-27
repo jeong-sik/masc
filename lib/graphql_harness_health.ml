@@ -486,7 +486,7 @@ let corrections_field =
         | Some (verdict, _) ->
             Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
               match Harness_submission.read ~config verdict with
-              | Ok note -> Ok (Option.map (fun text -> (text :> string)) note)
+              | Ok note -> Ok (note : Harness_submission.t option :> string option)
               | Error Harness_submission.Original_missing ->
                   Error (Gql_field_error.Failed "The original review is missing")
               | Error (Harness_submission.Original_unreadable | Harness_submission.Note_unreadable) ->

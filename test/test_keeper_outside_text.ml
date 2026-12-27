@@ -744,7 +744,7 @@ let test_owner_schedule () =
   check_delivery ()
 ;;
 
-let with_registered_invitation run =
+let with_registered_invitation ?persist run =
   with_slack @@ fun () ->
   let user = "U0GUEST1" in
   let grant (installation : F.t) id =
@@ -778,7 +778,7 @@ let with_registered_invitation run =
     grant_admin installation;
     Some (route installation (grant installation original))
   in
-  with_session ~source @@ fun ~clock ~(installation : F.t) ~turn ~restart ~place ~write ->
+  with_session ?persist ~source @@ fun ~clock ~(installation : F.t) ~turn ~restart ~place ~write ->
   let first = Result.get_ok (Authz_types.Slack_guest_grant_id.of_string original) in
   let channel = route installation first in
   let revoke () =
@@ -789,8 +789,8 @@ let with_registered_invitation run =
   run ~clock ~installation ~turn ~restart ~write ~place ~user ~original ~channel ~revoke ~reinvite
 ;;
 
-let with_invitation run =
-  with_registered_invitation @@ fun ~clock ~installation ~turn ~restart ~write ~place
+let with_invitation ?persist run =
+  with_registered_invitation ?persist @@ fun ~clock ~installation ~turn ~restart ~write ~place
     ~user ~original ~channel ~revoke ~reinvite ->
   ok (Record.enter place [L.Slack_account (Some team, owner); L.Slack_account (Some team, user)]);
   run ~clock ~installation ~turn ~restart ~write ~user ~original ~channel ~revoke ~reinvite
@@ -1646,7 +1646,7 @@ let test_an_approval_from_a_persons_turn wake () =
    path may open a live waiter, even if the setting changes between the
    pre-tool hook and its callback. *)
 let test_slack_queued_review scenario () =
-  with_invitation @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~write:_
+  with_invitation ~persist:true @@ fun ~clock ~(installation : F.t) ~turn ~restart ~write:_
     ~user:_ ~original:_ ~channel ~revoke ~reinvite ->
   let module Queue = Keeper_approval_queue in
   let module Store = Keeper_approval_queue_result in
@@ -1657,14 +1657,14 @@ let test_slack_queued_review scenario () =
   set_mode installation Keeper_gate_mode.Auto_judge;
   let registry = Registry.create () and ids = ref [] in
   let wait = ref (if scenario = `Change_wait then Some 1. else None) in
-  let base = Gate.create ~occurrence_for:(Fun.const None)
-      ~origin:(Gate.origin_of_channel ~keeper_name channel) ~registry ~base_path
-      ~keeper_name ~clock ~timeout_sec:(fun () -> !wait) ~redact_text:Fun.id
-      ~late_approvals:(Keeper_late_approval.create ())
-      ~publish:(fun _ -> fail "the chat must not wait on a queued review") in
   let invocation = invocation () in
   let event = Agent_core.Hooks.PreToolUse { invocation; tool_name; input; usage = None } in
-  let attached ?grant () =
+  let attached ?grant ~registry ~channel turn =
+    let base = Gate.create ~occurrence_for:(Fun.const None)
+        ~origin:(Gate.origin_of_channel ~keeper_name channel) ~registry ~base_path
+        ~keeper_name ~clock ~timeout_sec:(fun () -> !wait) ~redact_text:Fun.id
+        ~late_approvals:(Keeper_late_approval.create ())
+        ~publish:(fun _ -> fail "the chat must not wait on a queued review") in
     let on_review review =
       check bool "only a person can answer" true (Outside.answerer review = L.Asks_person);
       Outside.gate review ~cycle_grants:(Option.to_list grant) ~causal_context:None
@@ -1672,7 +1672,7 @@ let test_slack_queued_review scenario () =
     in
     Gate.attach base turn ~identity_tool_index ~on_review
   in
-  let gate = attached () in
+  let gate = attached ~registry ~channel turn in
   (match gate.pre_tool_use ~identity_tool_index event, scenario with
    | Block _, (`Approve | `Reject | `Replace) -> ()
    | ElicitToolApproval prompt, `Change_wait ->
@@ -1684,15 +1684,24 @@ let test_slack_queued_review scenario () =
     | [Some id] -> id
     | _ -> fail "the turn needs exactly one stored obligation" in
   check int "no live waiter remains" 0 (List.length (Registry.pending registry));
-  (match Queue.list_pending_entries_for_workspace ~base_path
-         |> Result.map_error Store.storage_error_to_string |> ok with
+  (* Only the persisted entry and a fresh admission may carry this request
+     across the end of chat. *)
+  Queue.For_testing.reset_runtime_state ();
+  ignore (Queue.install_persistence ~base_path |> Result.map_error Store.install_error_to_string |> ok);
+  let session user =
+    let state = (Authz_zone.snapshot installation.zone).state in
+    let caller = { (Masc_test_deps.operator_caller ()) with
+      Auth_gate.principal = Authz_types.Principal.Human user } in
+    state, caller
+  in
+  let channel =
+    match Queue.list_pending_entries_for_workspace ~base_path
+          |> Result.map_error Store.storage_error_to_string |> ok with
    | [entry] ->
      check bool "the approval belongs to the original Slack request" true
        (Keeper_continuation_channel.same_route channel entry.continuation_channel);
      let route user =
-       let state = (Authz_zone.snapshot installation.zone).state in
-       let caller = { (Masc_test_deps.operator_caller ()) with
-         Auth_gate.principal = Authz_types.Principal.Human user } in
+       let state, caller = session user in
        Keeper_approval_reviewer.route ~state ~caller entry
      in
      check bool "the Slack owner can decide" true
@@ -1700,12 +1709,15 @@ let test_slack_queued_review scenario () =
      let other = route installation.worker_user_id in
      check bool "another administrator has no decision route" true (Option.is_none other);
      check bool "another administrator cannot open the original input" false
-       (Keeper_approval_reviewer.may_read_original other)
-   | _ -> fail "one request must yield one pending question");
+       (Keeper_approval_reviewer.may_read_original other);
+     entry.continuation_channel
+   | _ -> fail "one request must yield one pending question"
+  in
   let decision = if scenario = `Reject then Decision.Reject "no" else Decision.Approve in
   let resolve user decision =
-    Queue.resolve_as_reviewer ~base_path ~id ~decision
-      ~reviewer:(dashboard_reviewer (fun ~keeper:_ -> Some user)) ()
+    let reviewer = Keeper_approval_reviewer.from_session Dashboard_gate
+        (fun () -> Some (session user)) in
+    Queue.resolve_as_reviewer ~base_path ~id ~decision ~reviewer ()
   in
   List.iter (fun vote ->
     match resolve installation.worker_user_id vote with
@@ -1723,7 +1735,8 @@ let test_slack_queued_review scenario () =
     if scenario = `Replace then (revoke (); ignore (reinvite ()));
     let grant = Keeper_gate.cycle_grant_of_resolution
         { approval_id = id; channel; decision = Hitl_approved } |> Option.get in
-    let resumed = attached ~grant () in
+    let resumed = attached ~grant ~registry:(Registry.create ()) ~channel
+        (restart ~continuation:(Some channel) ()) in
     match resumed.pre_tool_use ~identity_tool_index event, scenario with
     | Block _, `Replace -> ()
     | Continue, (`Approve | `Change_wait) ->
@@ -1733,6 +1746,31 @@ let test_slack_queued_review scenario () =
          check bool "a repeated call needs a fresh answer" false (String.equal next id)
        | _ -> fail "one answer must not run a second call")
     | _ -> fail "only the original live grant can resume the approved request"
+;;
+
+let test_unavailable_chat_queue () =
+  with_session @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+  let module Queue = Keeper_approval_queue in
+  let base_path = installation.base_path and registry = Registry.create () in
+  Fun.protect ~finally:Queue.For_testing.reset_runtime_state @@ fun () ->
+  Queue.For_testing.reset_runtime_state ();
+  ok (Record.enter place [L.Bot_app "B1"]);
+  let base =
+    Gate.create ~occurrence_for:(Fun.const None) ~origin:Gate.Non_slack ~registry
+      ~base_path ~keeper_name ~clock ~timeout_sec:(fun () -> None)
+      ~late_approvals:(Keeper_late_approval.create ()) ~redact_text:Fun.id
+      ~publish:(fun _ -> fail "storage failure must not open a live wait")
+  in
+  let on_review review =
+    Outside.gate review ~causal_context:None
+      ~on_deferred:(fun ~approval_id:_ -> fail "no durable question was recorded") ()
+  in
+  let gate = Gate.attach base turn ~identity_tool_index ~on_review in
+  match gate.pre_tool_use ~identity_tool_index
+      (Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None })
+  with
+  | Block _ -> check int "no live fallback" 0 (List.length (Registry.pending registry))
+  | _ -> fail "a missing queue must stop the tool before execution"
 ;;
 
 let test_no_chat () =
@@ -1957,6 +1995,8 @@ let () =
                   (test_slack_queued_review `Replace)
               ; test_case "a wait removed before the callback goes to the Gate" `Quick
                   (test_slack_queued_review `Change_wait)
+              ; test_case "unavailable storage neither grants nor parks a live chat" `Quick
+                  test_unavailable_chat_queue
               ; test_case "no chat parks the call" `Quick test_no_chat
               ; test_case "the queue shows what runs behind a secret" `Quick
                   test_the_queue_shows_what_runs_behind_a_secret

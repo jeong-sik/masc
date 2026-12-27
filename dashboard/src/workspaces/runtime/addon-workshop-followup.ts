@@ -202,7 +202,7 @@ function Actions({ target, run, controls, sameScope, id, proposal, consume }: Pr
         }}>${labels[op]}</button>`)}
     </div>`
   return html`<section className="lw-action" aria-label=${labels[choice]}>
-    <b>${labels[choice]}</b>
+    <h3>${labels[choice]}</h3>
     <p>${impact[choice]}</p>
     ${choice !== 'reopen' && choice !== 'show_plans' && html`<label>
       ${choice === 'revise' ? '무엇을 바꿀까요?' : choice === 'resume' ? '추가로 고칠 점 (선택)' : '중단 사유 (선택)'}

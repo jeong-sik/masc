@@ -247,6 +247,22 @@ it('does not let a stale observation or a read-only user run a control', () => {
   expect(post).not.toHaveBeenCalled()
 })
 
+it('keeps feedback without inventing empty production chapters or staff', async () => {
+  post.mockImplementationOnce(async () => Response.json({ status: 'confirmed', result: {
+    schema: journalSchema, run: 'r1', sequence: 17, attempts: [
+      { attempt: 1, rounds: [{ kind: 'gate', ok: false, findings: ['설명이 그림과 겹칩니다'] }], sessions: [] },
+      { attempt: 2, rounds: [{ kind: 'gate', ok: true, findings: [] }], sessions: [] },
+    ],
+  } }))
+  render(mount([run]))
+  open(screen.getByText(/담당자별 작업/))
+  open(await screen.findByText(/자동 검사 당시 지적/))
+  expect(screen.getByText('설명이 그림과 겹칩니다')).toBeDefined()
+  expect(screen.queryByRole('heading', { name: '2차 제작 과정' })).toBeNull()
+  expect(screen.queryByText(/담당자와 모델은/)).toBeNull()
+  expect(post).toHaveBeenCalledTimes(1)
+})
+
 it('offers a journal suggestion again after the refusal has been dismissed', async () => {
   const change = '설명을 그림 아래에 두세요'
   post.mockImplementationOnce(async () => Response.json({ status: 'confirmed', result: {
@@ -282,6 +298,8 @@ it.each([['revise', '수정 요청'], ['resume', '이어서 제작']])('opens th
   expect(screen.queryByText(change)).toBeNull()
   open(screen.getByText(/수정 제안 · 담당자별 작업/))
   await screen.findByText(change)
+  expect(screen.getByText(/지난 수정 제안 · 지난 제안/)).toBeDefined()
+  expect(screen.queryByRole('heading', { name: '2차 제작 과정' })).toBeNull()
   click(/^제안으로 수정 요청 쓰기$/)
   const editor = within(screen.getByRole('region', { name: title })).getByRole('textbox') as HTMLTextAreaElement
   expect(editor.value).toBe(change)
@@ -303,6 +321,7 @@ it('reads only matching private records and releases them when the evidence chan
   expect(post).not.toHaveBeenCalled()
   open(screen.getByText(/담당자별 작업/))
   await screen.findByText(answer)
+  expect(screen.getByText(/담당자와 모델은/)).toBeDefined()
   expect(screen.getByText('바람은 어디에서 불까요?')).toBeDefined()
   expect(screen.getByText(/같은 모델이 보고/)).toBeDefined()
   click(/이 지점으로 수정 요청 쓰기/)

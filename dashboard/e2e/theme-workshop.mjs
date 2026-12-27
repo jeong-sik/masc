@@ -32,6 +32,35 @@ export function readJournal(body) {
   } })
 }
 
+async function checkEditor(control, size, field) {
+  const geometry = await control.evaluate(input => {
+    const pane = input.closest('.md-detail')
+    if (!pane) throw new Error('Expected an editor in the detail pane')
+    const box = input.getBoundingClientRect()
+    const bounds = pane.getBoundingClientRect()
+    let frames = 0
+    let intermediate = 0
+    for (let node = input; node; node = node.parentElement) {
+      const style = getComputedStyle(node)
+      const border = ['Top', 'Right', 'Bottom', 'Left'].every(side =>
+        parseFloat(style['border' + side + 'Width']) > 0 && style['border' + side + 'Color'] !== 'rgba(0, 0, 0, 0)')
+      if (border || parseFloat(style.outlineWidth) > 0) {
+        frames++
+        if (node !== input && node !== pane) intermediate++
+      }
+      if (node === pane) break
+    }
+    return {
+      frames, intermediate, focused: input === document.activeElement,
+      contained: box.left >= bounds.left && box.right <= bounds.right,
+      editorWidth: Math.round(box.width), paneWidth: Math.round(bounds.width),
+    }
+  })
+  console.info('workshop geometry', size, field, JSON.stringify(geometry))
+  assert(geometry.focused && geometry.contained, 'The active editor should fit inside its pane')
+  assert.equal(geometry.intermediate, 0, 'Keep the space between the pane and its editor free of nested frames')
+}
+
 export async function checkWorkshop({ page, size, capture }) {
   const writes = []
   const observe = request => {
@@ -45,6 +74,7 @@ export async function checkWorkshop({ page, size, capture }) {
     const panel = page.getByTestId('addon-workshop')
     const question = panel.getByLabel('그림 질문')
     await question.fill('새가 날개를 접으면 공기는 어떻게 흐를까요?')
+    await checkEditor(question, size, 'question')
     await panel.getByRole('button', { name: '기획안 먼저 보기' }).click()
     const impact = page.getByTestId('addon-impact')
     const logs = page.getByTestId('addon-installation-logs')
@@ -69,6 +99,7 @@ export async function checkWorkshop({ page, size, capture }) {
     const editor = panel.getByRole('region', { name: '수정 요청' }).getByRole('textbox')
     assert.equal(await editor.inputValue(), suggestion)
     await editor.fill('첫 장면에 바람 방향을 표시해 주세요.')
+    await checkEditor(editor, size, 'revision')
     await panel.locator('.lw-action .btn-primary').scrollIntoViewIfNeeded()
     assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Workshop is wider than its pane')
     await capture(page, size + '-workshop-revision')

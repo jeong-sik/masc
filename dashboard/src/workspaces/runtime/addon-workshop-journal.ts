@@ -159,6 +159,8 @@ function Reports({ source, attempts }: { source: Props; attempts: Attempt[] }) {
   const [prior, setPrior] = useState(Math.max(0, readers.length - 2))
   const latest = readers.at(-1)
   const change = attempts.at(-1)?.suggestion
+  const history = attempts.filter(item => item.sessions.length || item.rounds.some(round => round.findings.length)
+    || (item !== attempts.at(-1) && item.suggestion))
   return html`<div className="lw-report">
     ${change && html`<section className="lw-reader">
       <h3>이번 회차의 수정 제안</h3><p>${change}</p>
@@ -178,11 +180,11 @@ function Reports({ source, attempts }: { source: Props; attempts: Attempt[] }) {
         <${ReaderReport} source=${source} current=${latest.attempt === attempts.at(-1)?.attempt} ...${latest} />
       </div>
     `}
-    ${[...attempts].reverse().map(item => html`<section key=${item.attempt}>
+    ${history.reverse().map(item => html`<section key=${item.attempt}>
       <h3>${item.attempt}차 제작 과정</h3>
       ${item !== attempts.at(-1) && item.suggestion && html`<p>지난 수정 제안 · ${item.suggestion}</p>`}
       <${Independence} item=${item} />
-      <ol className="lw-seats">
+      ${item.sessions.length > 0 && html`<ol className="lw-seats">
         ${item.sessions.map((s, i) => html`<li key=${i}>
           <div className="lw-row"><b>${roles[s.role]}</b><small>${states[s.state]}</small></div>
           <small>${[s.keeper, s.model, s.session].filter(Boolean).join(' · ')}</small>
@@ -194,13 +196,15 @@ function Reports({ source, attempts }: { source: Props; attempts: Attempt[] }) {
           ${s.handoff && html`<p>${s.handoff.finding}</p><p>확인 근거 · ${s.handoff.evidence}</p>
             ${s.handoff.unresolved && html`<p className="lw-warning">남은 의문 · ${s.handoff.unresolved}</p>`}`}
         </li>`)}
-      </ol>
+      </ol>`}
       ${item.rounds.map((r, i) => r.findings.length > 0 && html`
         <details key=${i}><summary>${i + 1}단계 · ${r.kind === 'review' ? '검수' : '자동 검사'} 당시 지적 ${r.findings.length}건</summary>
           <ol className="lw-findings">${r.findings.map((f, index) => html`<li key=${index}>${f}</li>`)}</ol>
         </details>`)}
     </section>`)}
-    <small>담당자와 모델은 각 세션의 보고입니다. 최종 통과 여부는 검수 결과에서 확인하세요.</small>
+    ${!change && !history.length && html`<small>아직 기록된 작업이나 검수 의견이 없습니다.</small>`}
+    ${history.some(item => item.sessions.some(s => s.keeper || s.model)) && html`
+      <small>담당자와 모델은 각 세션의 보고입니다. 최종 통과 여부는 검수 결과에서 확인하세요.</small>`}
   </div>`
 }
 

@@ -8,7 +8,7 @@ import { READ_LATE_AFTER_MS } from '../../core/late-read'
 import * as observer from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { html } from '../../lib/html'
-import { resetRouterForTests } from '../../routes/router'
+import { resetRouterForTests, resolveRoute } from '../../routes/router'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { fakeBoard, fakeComment, fakePost, type FakePost } from '../../test-support/board-graphql'
@@ -548,6 +548,74 @@ describe('an open post', () => {
     expect(post().getByRole('button', { name: '추천 1' }).getAttribute('aria-pressed')).toBe('true')
   })
 
+  it.each([
+    { operation: 'BoardReactionsToggleMutation', commentId: null },
+    { operation: 'BoardVotesCastMutation', commentId: 'c+1&n=2' },
+  ])('can reopen the target of a late $operation refusal without losing a new draft', async ({ operation, commentId }) => {
+    const opened = vi.spyOn(window, 'open').mockReturnValue(null)
+    const first = fakePost('earlier/one', { comments: commentId === null ? [] : [fakeComment(commentId)] })
+    const second = fakePost('p-2', { reactions: [{ emoji: '🔥', count: 1, reacted: true }] })
+    openBoard([first, second])
+    await screen.findByText(first.body)
+    const release = hold(operation)
+    if (commentId === null) {
+      press(post().getByRole('button', { name: '반응 추가' }))
+      press(post().getByRole('button', { name: '🔥' }))
+    } else {
+      press(within(post().getByLabelText('댓글 스레드')).getByRole('button', { name: '추천 0' }))
+    }
+    await waitFor(() => expect(board.variablesOf(operation)).toHaveLength(1))
+    press(list().getByText(second.title))
+    await screen.findByText(second.body)
+    write(post().getByRole('textbox'), 'Keep this here')
+    board.refusal = 'writes paused'
+    await release()
+    await waitFor(() => expect(shellToasts.value.at(-1)?.message).toContain('writes paused'))
+    const notice = shellToasts.value.at(-1)
+    expect(opened).not.toHaveBeenCalled()
+    expect(post().getByRole('button', { name: /🔥 1/ }).getAttribute('aria-pressed')).toBe('true')
+    expect(notice?.message).toContain(first.postId)
+    if (commentId !== null) expect(notice?.message).toContain(commentId)
+    const action = notice?.action
+    if (!action) throw new Error('the refusal gives no way back to its entry')
+    action.run()
+    expect(opened).toHaveBeenCalledTimes(1)
+    const [address, target, features] = opened.mock.calls[0] ?? []
+    expect([target, features]).toEqual(['_blank', 'noopener,noreferrer'])
+    const route = resolveRoute(String(address))
+    expect(route).toMatchObject({ workspace: 'knowledge', subroute: 'board', entityId: first.postId })
+    expect(route.query.comment ?? null).toBe(commentId)
+    expect(post().getByText(second.body)).toBeTruthy()
+    expect(draft()).toBe('Keep this here')
+    expect(board.variablesOf(operation)).toHaveLength(1)
+    await act(async () => { bumpSessionEpoch() })
+    // The new session reads the list and opens its first post afresh.
+    await screen.findByText(first.body)
+    expect(shellToasts.value).not.toContain(notice)
+    action.run()
+    expect(opened).toHaveBeenCalledTimes(1)
+  })
+
+  it('links a transport failure to the original comment without attempting the reaction again', async () => {
+    const opened = vi.spyOn(window, 'open').mockReturnValue(null)
+    const comment = fakeComment('c-1')
+    openBoard([fakePost('p-1', { comments: [comment] })])
+    await screen.findByText(comment.content)
+    const operation = 'BoardReactionsToggleMutation'
+    board.instead.set(operation, failing)
+    const thread = within(post().getByLabelText('댓글 스레드'))
+    press(thread.getByRole('button', { name: '반응 추가' }))
+    press(thread.getByRole('button', { name: '👍' }))
+    await waitFor(() => expect(shellToasts.value.at(-1)?.tone).toBe('error'))
+    const notice = shellToasts.value.at(-1)
+    expect(notice?.message).toContain('👍')
+    notice?.action?.run()
+    const route = resolveRoute(String(opened.mock.calls[0]?.[0]))
+    expect([route.entityId, route.query.comment]).toEqual(['p-1', comment.commentId])
+    expect(board.variablesOf(operation)).toHaveLength(1)
+    expect(comment.reactions).toEqual([])
+  })
+
   it('goes from the list when it is deleted, which it asks about first', async () => {
     openBoard([fakePost('p-1'), fakePost('p-2')])
     await screen.findByText('Body of p-1')
@@ -1084,10 +1152,14 @@ describe('a new post', () => {
     expect(board.variablesOf('BoardListQuery')).toHaveLength(1)
   })
 
-  it('does not tell a new session about a pending post, comment or vote', async () => {
+  it('does not tell a new session about a pending post, comment, reaction or vote', async () => {
     const { release } = await sendSlowly()
     const releaseVote = hold('BoardVotesCastMutation')
+    const releaseReaction = hold('BoardReactionsToggleMutation')
     const releaseComment = await holdComment('By the previous account')
+    press(post().getByRole('button', { name: '반응 추가' }))
+    press(post().getByRole('button', { name: '🔥' }))
+    await waitFor(() => expect(board.variablesOf('BoardReactionsToggleMutation')).toHaveLength(1))
     press(post().getByRole('button', { name: '추천 0' }))
     await waitFor(() => expect(board.variablesOf('BoardVotesCastMutation')).toHaveLength(1))
     act(() => { bumpSessionEpoch() })
@@ -1095,6 +1167,9 @@ describe('a new post', () => {
     await release()
     await releaseVote()
     await releaseComment()
+    board.refusal = 'previous account only'
+    await releaseReaction()
+    board.refusal = null
     announce('p-1')
     await list().findByText('My post')
     expect(shellToasts.value).toEqual([])

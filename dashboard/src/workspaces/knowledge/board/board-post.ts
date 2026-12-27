@@ -16,6 +16,7 @@ import type { LiveQuery } from '../../../core/relay-live-query'
 import { html } from '../../../lib/html'
 import { useWriteComment, type WriteComment } from './board-comment-write'
 import { BoardComments } from './board-comments'
+import { BoardPostId } from './board-entry-write'
 import { BOARD_COMMENT_PAGE } from './board-filters'
 import { BoardPostChain, type BoardPostInChain } from './board-post-chain'
 import { BoardPostHead } from './board-post-head'
@@ -110,7 +111,7 @@ function BoardPost(props: BoardPostProps & {
   } : null
   const [asking, setAsking] = useState(false)
   const askButton = useRef<HTMLButtonElement>(null)
-  return html`
+  return html`<${BoardPostId.Provider} value=${post.postId}>
     <${BoardPostHead} post=${post}>
       <div className="kn-actions">
         <${BoardVotes} entry=${post} canVote=${canWrite} />
@@ -160,7 +161,7 @@ function BoardPost(props: BoardPostProps & {
       canWrite=${canWrite}
       write=${write}
     />
-  `
+  <//>`
 }
 
 function BoardPostAnswer(props: BoardPostProps & { readonly queryRef: PreloadedQuery<BoardPostQuery> }) {

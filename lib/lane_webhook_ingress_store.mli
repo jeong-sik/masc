@@ -135,7 +135,8 @@ val prune_settled : config:Workspace.config -> retention_days:int -> (int, error
     [settled_observations_at] index create it idempotently before scanning.
     Pending observations ([accepted = 0]) and their child rows are never
     removed. It removes every qualifying row present when it starts, in steps
-    that each commit, so arrivals are stored between them and an error keeps
-    what earlier steps removed. Returns [Ok 0] without creating or modifying
+    that each commit. An arrival stored between steps waits for the next
+    prune even if its observed time is old. An error keeps what earlier
+    steps removed. Returns [Ok 0] without creating or modifying
     the database when [retention_days <= 0], the file is absent, or the file
     has version 0. *)

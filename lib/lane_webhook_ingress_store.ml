@@ -368,7 +368,7 @@ let settled_observation_predicate =
 let rows_per_prune_step = 500
 
 type prune_state = {
-  newest : int64 option;
+  newest : (int64 * string) option;
   has_settled_index : bool;
   has_removable : bool;
   incremental_vacuum : bool;
@@ -377,8 +377,8 @@ type prune_state = {
 
 let inspect_prune_state ~cutoff db =
   let* newest = choose db ~operation:"find the newest webhook"
-    "SELECT sequence FROM observations ORDER BY sequence DESC LIMIT 1" []
-    (fun st -> Ok (Sqlite3.column_int64 st 0)) in
+    "SELECT sequence, receipt FROM observations ORDER BY sequence DESC LIMIT 1" []
+    (fun st -> Ok (Sqlite3.column_int64 st 0, Sqlite3.column_text st 1)) in
   let* index_row = choose db ~operation:"check settled webhook index"
     "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?"
     [ text settled_observations_index_name ]
@@ -387,7 +387,7 @@ let inspect_prune_state ~cutoff db =
   let* auto_vacuum = Sql.scalar ~error:sql_error ~on_cleanup:cleanup db "PRAGMA auto_vacuum" in
   let* freelist = Sql.scalar ~error:sql_error ~on_cleanup:cleanup db "PRAGMA freelist_count" in
   let* has_removable = match newest, has_settled_index with
-    | Some last, true ->
+    | Some (last, _), true ->
         let+ found = choose db ~operation:"check expired webhook observations"
           ("SELECT 1 FROM observations WHERE " ^ settled_observation_predicate
            ^ " AND sequence<=? ORDER BY at ASC, sequence ASC LIMIT 1")
@@ -414,24 +414,38 @@ let rec last_at_of = function
   | [ (_, _, at) ] -> Some at
   | _ :: (_ :: _ as rest) -> last_at_of rest
 
-(* Removes up to [rows_per_prune_step] expired settled rows up to [last],
-   seeking through [settled_observations_at] so recent rows and their body
-   overflow pages are not scanned. Returns [next_min_at = None] once all
-   expired rows up to [last] have been removed. *)
+(* SQLite can reuse the highest INTEGER PRIMARY KEY as soon as it is
+   deleted. Keep that row until the final transaction, even if its time
+   sorts first. A concurrent prune may have finished in the meantime:
+   do not continue through a missing or replaced receipt. *)
+let prune_candidates ~cutoff ~min_at ~last:(last, receipt) db =
+  let window = [ Sqlite3.Data.FLOAT cutoff; Sqlite3.Data.FLOAT cutoff ] in
+  let* boundary = choose db ~operation:"check webhook prune boundary"
+    ("SELECT event, at, (" ^ settled_observation_predicate
+     ^ ") FROM observations WHERE sequence=? AND receipt=?")
+    (window @ [ Sqlite3.Data.INT last; text receipt ])
+    (fun st -> Ok (Sqlite3.column_text st 0, Sqlite3.column_double st 1, Sqlite3.column_int st 2 = 1)) in
+  match boundary with
+  | None -> Ok ([], None)
+  | Some (event, at, removable) ->
+      let lower_bound, lower_bindings = match min_at with
+        | None -> "", []
+        | Some floor_at -> " AND at >= ?", [ Sqlite3.Data.FLOAT floor_at ] in
+      let select_sql =
+        "SELECT sequence, event, at FROM observations WHERE "
+        ^ settled_observation_predicate ^ lower_bound
+        ^ " AND sequence<? ORDER BY at ASC, sequence ASC LIMIT ?" in
+      let select_bindings =
+        window @ lower_bindings
+        @ [ Sqlite3.Data.INT last; Sqlite3.Data.INT (Int64.of_int rows_per_prune_step) ] in
+      let+ rows = collect db ~operation:"find expired webhook observations" select_sql select_bindings
+        (fun st -> Ok (Sqlite3.column_int64 st 0, Sqlite3.column_text st 1, Sqlite3.column_double st 2)) in
+      if List.length rows = rows_per_prune_step then rows, last_at_of rows
+      else if removable then (last, event, at) :: rows, None
+      else rows, None
+
 let prune_step ~cutoff ~min_at ~last db =
-  let lower_bound, lower_bindings = match min_at with
-    | None -> "", []
-    | Some floor_at -> " AND at >= ?", [ Sqlite3.Data.FLOAT floor_at ] in
-  let select_sql =
-    "SELECT sequence, event, at FROM observations WHERE "
-    ^ settled_observation_predicate ^ lower_bound
-    ^ " AND sequence<=? ORDER BY at ASC, sequence ASC LIMIT ?" in
-  let select_bindings =
-    [ Sqlite3.Data.FLOAT cutoff; Sqlite3.Data.FLOAT cutoff ]
-    @ lower_bindings
-    @ [ Sqlite3.Data.INT last; Sqlite3.Data.INT (Int64.of_int rows_per_prune_step) ] in
-  let* rows = collect db ~operation:"find expired webhook observations" select_sql select_bindings
-    (fun st -> Ok (Sqlite3.column_int64 st 0, Sqlite3.column_text st 1, Sqlite3.column_double st 2)) in
+  let* rows, next_min_at = prune_candidates ~cutoff ~min_at ~last db in
   match rows with
   | [] -> Ok { removed = 0; next_min_at = None }
   | _ :: _ ->
@@ -445,8 +459,6 @@ let prune_step ~cutoff ~min_at ~last db =
         ("DELETE FROM redeliveries WHERE event IN (" ^ places ^ ")") event_bindings in
       let+ observations = delete_count db ~operation:"prune settled webhook observations"
         ("DELETE FROM observations WHERE sequence IN (" ^ places ^ ")") seq_bindings in
-      let next_min_at =
-        if count < rows_per_prune_step then None else last_at_of rows in
       { removed = receivers + redeliveries + observations; next_min_at }
 
 (* An arrival's time is taken before it waits to be stored, and a clock can be

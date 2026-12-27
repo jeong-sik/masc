@@ -455,9 +455,10 @@ let settled_index_created_on_fresh_and_existing_dbs () = with_inbox (fun ~base_p
   let plan = query_plan_details path
     (Printf.sprintf
        "SELECT sequence, event, at FROM observations \
-        WHERE accepted=1 AND at < %.1f AND sequence<=100 \
-        ORDER BY at ASC, sequence ASC LIMIT 500"
-       (now -. day)) in
+        WHERE accepted=1 AND at < %.1f AND NOT EXISTS \
+          (SELECT 1 FROM redeliveries r WHERE r.event=observations.event AND r.at >= %.1f) \
+        AND sequence<100 ORDER BY at ASC, sequence ASC LIMIT 500"
+       (now -. day) (now -. day)) in
   check bool "prune query uses settled_observations_at index" true
     (List.exists (fun line -> String_util.contains_substring line "settled_observations_at") plan);
   (* Simulate a pre-upgrade format-4 inbox without settled_observations_at. *)

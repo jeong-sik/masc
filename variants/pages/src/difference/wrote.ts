@@ -81,7 +81,7 @@ export function wroteIn(both: Laid, which: Paired): Wrote {
     return all.slice(1)
   }
   /** What came or went with it. What only got another holder is not counted. */
-  const inIt = (t: Thing, side: 'was' | 'is') => { const n = heldBy(t, side).filter(o => !isBoth(o)).length; return n ? `, with ${n} element${n > 1 ? 's' : ''} in it` : '' }
+  const enclosed = (t: Thing, side: 'was' | 'is') => heldBy(t, side).filter(o => !isBoth(o)).length
   const waits = (t: Thing | undefined): boolean => { for (let h = t; h; h = holder(h, 'is')) if (h.is && shut(h.is)) return true; return false }
   const movers = new Map<Thing, readonly Thing[]>()
   for (const [, all] of Map.groupBy(things.filter(isBoth), t => holderIn(t, 'is'))) {
@@ -98,10 +98,10 @@ export function wroteIn(both: Laid, which: Paired): Wrote {
     if (along !== undefined) { other.set(t, along); findings.push({ key: t.mark, kind: 'wrote', thing: t, untold: true, hangs: [along], what: { text: '' } }); continue }
     const by = writer.brought(t)
     other.set(t, by === PAGE ? t.mark : by)
-    if (!is) findings.push({ ...told(t, by), what: { always: `is gone${inIt(t, 'was')}`, text: '' } })
+    if (!is) findings.push({ ...told(t, by), what: { always: 'is gone', text: '', enclosed: enclosed(t, 'was') } })
     else if (is.node || !waits(t)) {
       const at = is.node ? `${sized(is.node.w, is.node.h)} at x ${px(is.node.x)}, y ${px(is.node.y)}` : heldBy(t, 'is').some(o => o.is?.node) ? 'without a box' : 'not drawn'
-      findings.push({ ...told(t, by), what: { always: 'is new', text: `${at}${inIt(t, 'is')}` } })
+      findings.push({ ...told(t, by), what: { always: 'is new', text: at, enclosed: enclosed(t, 'is') } })
     }
   }
   const swapped = new Set<Thing>()

@@ -109,3 +109,20 @@ export function written(root: Tree.ParentNode): string {
   for (const first of after) first.value = first.value.slice(1)
   return markup
 }
+
+const inXml = (text: string) => text.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)
+/** The same by the rules of XML, for a drawing in a file of its own. Its comments are left out. */
+export function xmlOf(root: Tree.ParentNode): string {
+  let out = ''
+  const left: (Tree.ChildNode | string)[] = root.childNodes.toReversed()
+  for (let next = left.pop(); next !== undefined; next = left.pop()) {
+    if (typeof next === 'string') out += next
+    else if (isText(next)) out += inXml(next.value)
+    else if (isElement(next)) {
+      out += `<${next.tagName}${next.attrs.map(({ prefix, name, value }) => ` ${prefix ? `${prefix}:` : ''}${name}="${inXml(value)}"`).join('')}>`
+      left.push(`</${next.tagName}>`)
+      for (const child of next.childNodes.toReversed()) left.push(child)
+    }
+  }
+  return out
+}

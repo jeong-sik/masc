@@ -71,6 +71,31 @@ function nested(tokens: readonly Token[]): Term[] {
   return terms
 }
 
+/** What is still to come of a comment, a string or an address that the end of the text cuts short. */
+function restOf({ kind, text }: Token): string {
+  if (kind === 'space') return text.replace(/\/\*[^]*?\*\//g, '').includes('/*') ? '*/' : ''
+  if (kind === 'string') return /^(["'])(?:\\[^]|(?!\1)[^\\])*\1$/.test(text) ? '' : text.charAt(0)
+  return kind === 'url' && !text.endsWith(')') ? ')' : ''
+}
+
+/**
+ * A style sheet that another one can follow in the same file. A page ends each
+ * with its element, so what it leaves open, or one bracket too many, does no
+ * harm there.
+ */
+export function ended(css: string): string {
+  const open: string[] = [], tokens = tokensOf(css), last = tokens.at(-1), whole = last ? `${css}${restOf(last)}` : css
+  let isEven = true
+  for (const token of tokens) {
+    const end = closes(token)
+    if (end) open.push(end)
+    else if (token.kind === 'mark' && token.text === open.at(-1)) open.pop()
+    else if (token.text === '}' && !open.length) isEven = false
+  }
+  // A brace too many begins a rule, and an empty block ends that.
+  return isEven && !open.length ? whole : `${whole}${open.reverse().join('')} {}`
+}
+
 /** The terms of one value on its own. */
 export const termsOf = (value: string): Term[] => nested(tokensOf(value))
 

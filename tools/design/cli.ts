@@ -1,6 +1,7 @@
 // The studio without masc, from the command line.
 //
 //   node tools/design/cli.ts draw page.html --foundation f.txt --frames 390,1440 --out drawn
+//   node tools/design/cli.ts carry page.html slow-bread@1.0.0 --foundation f.txt --out releases
 //   node tools/design/cli.ts values f.txt
 //   node tools/design/cli.ts cross f.txt --colour g.txt --type h.txt --name both
 //   node tools/design/cli.ts read page.html e12        the twelfth element, as it is written
@@ -10,9 +11,12 @@
 //
 // It ends with 1 when it could not do what was asked. A promise that a drawing
 // breaks is told, and is no failure.
+import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { parseArgs } from 'node:util'
+import { carry, NAME, type Release, VERSION } from './src/carry/carry.ts'
+import { placeOf, put } from './src/carry/folder.ts'
 import { startBrowser } from './src/eyes/browser.ts'
 import { cross, write } from './src/cross.ts'
 import { describe } from './src/css.ts'
@@ -25,6 +29,7 @@ import { openFetcher } from './src/fetch.ts'
 import { openFonts } from './src/fonts.ts'
 import { nameOf, readFrame } from './src/frames.ts'
 import { orderOf } from './src/order.ts'
+import type { Loss } from './src/loss.ts'
 import { edit, read as readElement } from './src/nodes.ts'
 import { outline } from './src/outline.ts'
 import type { Answers } from './src/protocol.ts'
@@ -113,7 +118,7 @@ async function drawing<T>(work: (make: (draft: Draft) => Promise<Made>) => Promi
   } finally { await browser.close() }
 }
 
-async function draw(sheet: string): Promise<void> {
+async function draw(sheet: string, release?: Pick<Release, 'name' | 'version'>): Promise<void> {
   const started = performance.now(), draft = await draftAt(sheet), made = await drawing(make => make(draft))
   await mkdir(values.out, { recursive: true })
   const stem = join(values.out, basename(sheet, extname(sheet)))
@@ -126,6 +131,16 @@ async function draw(sheet: string): Promise<void> {
   await writeFile(`${stem}.outline.txt`, `${made.shown.map(({ seen }) => outline({ ...seen, carried: made.carried }, draft.foundation?.values)).join('\n\n')}\n`)
   say(tell(made))
   say(`\n${Math.round(performance.now() - started)}ms; pictures in ${values.out}`)
+  if (release) await pack({ ...release, story: [], lang: values.lang, foundation: draft.foundation, sheet: draft.html, parts: draft.parts, assets: await pictures(), page: made.page, drawings: made.shown.map(({ seen, picture }) => ({ frame: nameOf(seen.frame), picture })) })
+}
+
+const linesOf = (lost: readonly Loss[]): string => lost.map(({ in: where, what, outcome, say: why }) => `${outcome} in ${where}: ${what}. ${why}\n`).join('')
+
+async function pack(release: Release): Promise<void> {
+  const { files, lost } = await carry(release, openFonts(values.fonts))
+  await put(values.out, release, files)
+  process.stdout.write(linesOf(lost))
+  say(`${files.length} files in ${join(placeOf(values.out, release), release.name)}, and beside it all of them as one .tar`)
 }
 
 /** A draft after a change, and the keys of what was written in it. Without marks the page was typed anew. */
@@ -154,9 +169,16 @@ async function compare(sheet: string, change: string): Promise<void> {
 }
 
 const [verb, file, more] = positionals
-if (!file) stop('usage: cli.ts draw page.html | differ page.html edits | values foundation.txt | cross foundation.txt --colour other.txt | read page.html e12 | edit page.html edits')
+if (!file) stop('usage: cli.ts draw page.html | carry page.html name@1.0.0 | differ page.html edits | values foundation.txt | cross foundation.txt --colour other.txt | read page.html e12 | edit page.html edits')
 else switch (verb) {
   case 'draw': await draw(file); break
+  case 'carry': {
+    const [, name = '', version = ''] = /^(.*)@(.*)$/.exec(more ?? '') ?? []
+    if (!NAME.test(name) || !VERSION.test(version)) stop('say what the release is called and which version it is, such as slow-bread@1.0.0')
+    const there = placeOf(values.out, { name, version })
+    await (existsSync(there) ? stop(`${there} is there already, and a release is not written over another one. Give the next version, or name another folder with --out.`) : draw(file, { name, version }))
+    break
+  }
   case 'differ': await compare(file, more ?? '[]'); break
   case 'values':
     for (const [name, { light, dark }] of valued(await foundationAt(file))) say(`${name.padEnd(16)} ${describe(light)}${dark ? ` | dark: ${describe(dark)}` : ''}`)

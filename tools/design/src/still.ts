@@ -13,13 +13,16 @@ export interface Stilled {
   readonly fetched: readonly string[]
 }
 
+/** What an attribute is for the part that its element stands for: a word, or an address that is fetched. No part asks for the others. */
+export type Asked = 'word' | 'address' | undefined
+
 // They run, or hold what a script would draw.
 const RUNNING = new Set(['script', 'noscript', 'template'])
 /** What an animation of a drawing can make run: the address of a link, and any name that somebody else fills in. */
 const TURNED = /^(?:xlink:)?href$|^on|\{/i
-const ADDRESSES: ReadonlySet<string> = new Set(['href', 'src', 'action', 'formaction', 'data'])
+export const ADDRESSES: ReadonlySet<string> = new Set(['href', 'src', 'action', 'formaction', 'data'])
 /** An address that runs. A browser passes over the unseen letters before it. */
-const RUNS = /^[\0- ]*javascript:/i
+export const RUNS = /^[\0- ]*javascript:/i
 
 /** Nothing is fetched for these: none at all, a place on the page itself, a hole for a site to fill, and what the page brings along. */
 const OWN = /^[\0- ]*(?:$|[#{]|about:|asset:|data:)/i, BROUGHT = /^[\0- ]*(?:asset|data):/i
@@ -39,7 +42,7 @@ const FONT_SERVICE = /^\s*(?:https?:)?\/\/fonts\.(?:googleapis|gstatic)\.com\b/i
 /** The attributes of a drawing that hold what a style can hold. */
 const PAINTS = new Set(['style', 'fill', 'stroke', 'filter', 'mask', 'clip-path', 'cursor', 'marker', 'marker-start', 'marker-mid', 'marker-end'])
 /** Pieces of a style, for an expression that reads one. What is left open ends with the line or the text. */
-const COMMENT = /\/\*[^]*?(?:\*\/|$)/.source, WORDS = /(?:"(?:[^"\\\n]|\\[^]?)*(?:"|$|(?=\n))|'(?:[^'\\\n]|\\[^]?)*(?:'|$|(?=\n)))/.source
+export const COMMENT = /\/\*[^]*?(?:\*\/|$)/.source, WORDS = /(?:"(?:[^"\\\n]|\\[^]?)*(?:"|$|(?=\n))|'(?:[^'\\\n]|\\[^]?)*(?:'|$|(?=\n)))/.source
 /** Whatever a style can fetch, and what only looks like it: a comment, the name of a namespace, the type of a picture, and words. */
 const IN_STYLE = new RegExp([
   String.raw`${COMMENT}|@namespace\b[^;{]*|\btype\([^)]*(?:\)|$)`,
@@ -55,8 +58,9 @@ const NOWHERE = 'data:,'
 /**
  * Takes it out and tells it. Says nothing of what changes no drawing: the page has its letters in it, and is written in UTF-8.
  * A marked element that loses its picture keeps the address in an attribute of ours, so that the eyes can tell which place is empty.
+ * Where parts stand as elements, `asks` says what one makes of an attribute, whatever its name is.
  */
-export function still(root: Tree.ParentNode): Stilled {
+export function still(root: Tree.ParentNode, asks: (element: Tree.Element, attribute: string) => Asked = () => undefined): Stilled {
   const runs: string[] = [], fetched: string[] = []
   /** The address as it stays, if it does. The words of a hole for when nothing is given are an address too. */
   const own = (address: string): string | undefined => {
@@ -103,7 +107,8 @@ export function still(root: Tree.ParentNode): Stilled {
     const mark = attributeOf(node, MARK), at = mark ?? node.tagName
     let lost: string | undefined
     node.attrs = node.attrs.flatMap(one => {
-      const { name, value } = one, what = `${node.tagName}.${name}`, next = fetched.length, as = (now: string | undefined) => (now === undefined ? [] : now === value ? one : { ...one, value: now })
+      const { name, value } = one, asked = asks(node, name), what = `${node.tagName}.${name}`, next = fetched.length, as = (now: string | undefined) => (now === undefined ? [] : now === value ? one : { ...one, value: now })
+      if (asked) return asked === 'word' ? one : as(own(value))
       if (/^on[a-z]+$/.test(name) || (ADDRESSES.has(name) && RUNS.test(value.replace(/[\t\n\r]/g, ''))) || (PAGES.has(what) && BROUGHT.test(value))) { runs.push(`${name} of ${at}`); return [] }
       if (PICTURES.has(what) || PAGES.has(what) || SETS.has(what)) {
         const now = !SETS.has(what) ? own(value) : [...value.matchAll(ONE_OF_A_SET)].filter(([, address = '']) => own(address) !== address).length ? undefined : value
@@ -122,7 +127,7 @@ export function still(root: Tree.ParentNode): Stilled {
 }
 
 /** The same for a text, by the tree that is read from it. One that has nothing of this stays letter for letter. */
-export function stillText(source: string, read: (source: string) => Tree.ParentNode): Stilled & { readonly text: string } {
-  const tree = read(source), before = written(tree), out = still(tree), after = written(tree)
+export function stillText(source: string, read: (source: string) => Tree.ParentNode, asks?: (element: Tree.Element, attribute: string) => Asked): Stilled & { readonly text: string } {
+  const tree = read(source), before = written(tree), out = still(tree, asks), after = written(tree)
   return { ...out, text: after === before ? source : after }
 }

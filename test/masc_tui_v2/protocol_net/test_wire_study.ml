@@ -30,6 +30,7 @@ let resolve_replacement () =
   let ask declaration_id ask_id worker answered_at =
     let study = [
       "instance_id", `String worker; "questions_lane", `String "quiz/questions";
+      "sessions_lane", `String "quiz/sessions";
       "review_lane", `String "quiz/review"; "measures_lane", `String "quiz/measures" ] in
     `Assoc [ "declaration_id", `String declaration_id; "ask_id", `String ask_id;
              "title", `String "Course"; "asked_at", `Int 1; "questions", `List [];
@@ -93,7 +94,7 @@ let read_observation () =
   let open Wire_study in
   let study : Wire_lane_addons.study =
     { instance_id = "worker"; questions_lane = "quiz/questions";
-      measures_lane = "quiz/measures"; review_lane = "quiz/review" }
+      measures_lane = "quiz/measures"; review_lane = "quiz/review"; sessions_lane = "quiz/sessions" }
   in
   let json = observation study.instance_id in
   let report ?(json = json) ask_id =

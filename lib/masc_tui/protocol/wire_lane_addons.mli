@@ -109,6 +109,7 @@ type study = {
   questions_lane : string;
   measures_lane : string;
   review_lane : string;
+  sessions_lane : string;
 }
 
 type study_offer = Waiting_for_worker | Study_disabled | Serving of study

@@ -362,6 +362,7 @@ type study = {
   questions_lane : string;
   measures_lane : string;
   review_lane : string;
+  sessions_lane : string;
 }
 
 type study_offer = Waiting_for_worker | Study_disabled | Serving of study
@@ -401,7 +402,11 @@ let decode_study_offer json =
       let* questions_lane = read "questions_lane" in
       let* measures_lane = read "measures_lane" in
       let* review_lane = read "review_lane" in
-      Ok (Some (Serving { instance_id; questions_lane; measures_lane; review_lane }))
+      let* sessions_lane = read "sessions_lane" in
+      let lanes = [questions_lane; measures_lane; review_lane; sessions_lane] in
+      if List.length (List.sort_uniq String.compare lanes) <> List.length lanes then
+        Error "study lanes overlap"
+      else Ok (Some (Serving { instance_id; questions_lane; measures_lane; review_lane; sessions_lane }))
 
 let decode_study_address json =
   let* offer = decode_study_offer json in

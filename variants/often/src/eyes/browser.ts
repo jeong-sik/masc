@@ -64,9 +64,6 @@ const FLAGS = [
   // One picture of one drawing is the same on every run. A graphics card that paints it gives thousands of points another colour the next time, by one step,
   // and one that a machine only imitates let whoever waited for the picture of a poster wait for minutes.
   '--font-render-hinting=none', '--disable-lcd-text', '--disable-partial-raster', '--disable-gpu-rasterization',
-  // A photograph that its page lets come later, `<img decoding="async">`, is read before the page is shown. Else the first picture of
-  // a page, from which its colours and contrasts are read, lacked those that were not read by then.
-  '--disable-checker-imaging',
 ]
 
 /**

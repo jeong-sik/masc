@@ -90,10 +90,13 @@ export function flowTitle(f: SceneFlow) {
   return owner + lost + f.name
 }
 
-export function dim(p: Paint, place: Region, faded: number) {
-  const on = place.kind === 'flow' ? p.light.flow(place.flow.id)
+export function isLit(p: Paint, place: Region) {
+  return place.kind === 'flow' ? p.light.flow(place.flow.id)
     : place.kind === 'keeper' ? p.light.keeper(place.keeper.name) : p.light.ask(place.ask)
-  p.c.globalAlpha = on ? 1 : faded
+}
+
+export function dim(p: Paint, place: Region, faded: number) {
+  p.c.globalAlpha = isLit(p, place) ? 1 : faded
 }
 
 export function inView(p: Paint, box: Box) {

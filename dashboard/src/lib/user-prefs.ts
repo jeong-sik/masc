@@ -12,6 +12,7 @@ import { batch, computed, effect, signal, type ReadonlySignal } from '@preact/si
 import { isPictureTheme, THEMES, type ThemePreset } from './appearance-names'
 import { DEFAULT_UI_LANG, parseUiLang, setUiLang, type UiLang } from './copy'
 import { FLOW_VIEW_IDS } from './flow-view-ids'
+import type { PictureId } from './picture-names'
 import { applyLocalPalette, paletteKey, parseChoice, parsePalette, selectedChoice, type LocalPalette, type PaletteError, type ThemeChoice } from './local-palettes'
 import { deletePaletteFile, isPaletteFile, readPaletteLibrary, savePaletteFile, type PaletteFile, type PaletteLibrary } from './palette-storage'
 import { readPersistedValue } from './persisted-ui-signal'
@@ -279,6 +280,14 @@ export const contrastHidesArtwork = computed(() => {
   return forcedColors.value || contrast === 'high' || (contrast === 'auto' && systemHighContrast.value)
 })
 
+/** A conversation link can supply its own illustration. The same accessibility
+ * setting suppresses all artwork, including pictures selected on that link. */
+export function visiblePicture(override: PictureId | null = null): PictureId | null {
+  if (contrastHidesArtwork.value) return null
+  const preset = concreteTheme.value
+  return override ?? (isPictureTheme(preset) ? preset : null)
+}
+
 export const activeContrast = computed<ContrastId | null>(() => {
   const contrast = userPrefs.value.contrast
   return contrast === 'auto' ? null : contrast
@@ -296,10 +305,10 @@ function applyDocumentPrefs(): void {
   else root.dataset.contrast = contrast
 
   root.dataset.themePreset = concreteTheme.value
-  const preset = concreteTheme.value
+  const picture = visiblePicture()
   const hidden = contrastHidesArtwork.value
   applyLocalPalette(root, hidden ? undefined : prefs.palettes.find(p => paletteKey(p) === prefs.theme))
-  if (isPictureTheme(preset) && !hidden) root.dataset.dashboardLook = preset
+  if (picture !== null) root.dataset.dashboardLook = picture
   else delete root.dataset.dashboardLook
   root.dataset.accent = prefs.accent
   root.dataset.lang = prefs.language

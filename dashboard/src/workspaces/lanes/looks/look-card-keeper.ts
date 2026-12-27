@@ -2,7 +2,8 @@
 
 import type { ReadonlySignal } from '@preact/signals-react'
 import { html } from '../../../lib/html'
-import { keeperPath } from '../../../routes/paths'
+import type { PictureId } from '../../../lib/picture-names'
+import { chatPictureAddress } from '../../../routes/router'
 import { amount as digits } from '../../../flow-views/kit/words'
 import { waitingText } from '../../../flow-views/waiting'
 import { DayBars, Face, TurnStatus } from './look-parts'
@@ -34,7 +35,8 @@ function Waits({ keeper, scene, now }: { readonly keeper: SceneKeeper; readonly 
   `
 }
 
-export function KeeperCard({ keeper, scene, clock, until, faces }: {
+export function KeeperCard({ picture, keeper, scene, clock, until, faces }: {
+  readonly picture: PictureId
   readonly keeper: SceneKeeper
   readonly scene: FlowScene
   readonly clock: ReadonlySignal<number>
@@ -42,6 +44,7 @@ export function KeeperCard({ keeper, scene, clock, until, faces }: {
   readonly until: number | null
   readonly faces: Faces
 }) {
+  const chat = chatPictureAddress(keeper.name, {}, picture)
   const group = scene.groups.find(({ id }) => id === keeper.group)?.name ?? keeper.group
   return html`
     <header className="lk-head">
@@ -66,6 +69,6 @@ export function KeeperCard({ keeper, scene, clock, until, faces }: {
     </dl>
     <${Waits} keeper=${keeper} scene=${scene} now=${clock.value} />
     ${keeper.turns !== null && html`<${DayBars} day=${keeper.turns} startsAt=${scene.dayStartsAt} until=${until} unit="턴" />`}
-    <footer className="lk-foot"><a className="lk-link" href=${`#${keeperPath(keeper.name, 'chat')}`}>대화 열기</a></footer>
+    <footer className="lk-foot"><a className="lk-link" href=${`#${chat}`}>대화 열기</a></footer>
   `
 }

@@ -16,6 +16,7 @@ import type { WorkspaceInspectPayload } from '../types'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { authSession, canAccessAdmin, currentSessionEpoch, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
+import { visiblePicture } from '../../lib/user-prefs'
 import { isMobileViewport } from '../../shell/shell-state'
 import { callNames } from '../runtime/model-names'
 import type { AssistantStreamHost } from './chat-assistant-stream'
@@ -52,6 +53,7 @@ import { useChatLive, useChatRefresh } from './keeper-chat-live'
 import { LiveTurnCard, useLiveTurn } from './keeper-chat-live-turn'
 import { KeeperChatMessage } from './keeper-chat-message'
 import { useChatMessages } from './keeper-chat-messages'
+import type { ChatPictureChoice } from './keeper-chat-picture'
 import { useChatQueue, type ChatQueue } from './keeper-chat-queue'
 import { KeeperChatQueueStrip } from './keeper-chat-queue-strip'
 import { useChatScope } from './keeper-chat-scope'
@@ -82,6 +84,7 @@ const UNREAD: Readonly<Record<ChatReadProblem['read'], { readonly name: string; 
 }
 
 export interface KeeperChatTabProps {
+  readonly picture?: ChatPictureChoice
   readonly keeper: KeeperRosterItem
   readonly turnSnapshot?: TurnSnapshot
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
@@ -388,6 +391,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
   }
   const toolbar = html`
     <${KeeperChatToolbar}
+      picture=${props.picture}
       prefs=${prefs}
       updatePrefs=${updatePrefs}
       onToggleBroadcasts=${toggleBroadcasts}
@@ -449,7 +453,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
       data-companion-resizable="true"
       style=${panel.isOpen ? { '--kp-companion-w': `${panelWidth.size}px` } : undefined}
     >
-      <div className="kp-chat-main">
+      <div className="kp-chat-main" data-illustration=${visiblePicture(props.picture?.requested) ?? undefined}>
         ${!mobile && toolbar}
 
         ${problem && html`

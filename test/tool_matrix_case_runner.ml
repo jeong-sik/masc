@@ -1,5 +1,3 @@
-module Types = Masc_domain
-
 module Cases = Test_mcp_tool_matrix_cases
 module Mcp_eio = Masc.Mcp_server_eio
 

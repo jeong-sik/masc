@@ -1,6 +1,4 @@
 module Candidate = Keeper_board_attention_candidate
-module Exact_flow = Keeper_board_attention_exact_flow
-module Partition = Keeper_board_attention_partition
 module Rearm = Keeper_board_attention_rearm_state
 module Wake = Keeper_board_attention_worker_wake
 

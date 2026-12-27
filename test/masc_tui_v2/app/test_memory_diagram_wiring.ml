@@ -10,7 +10,7 @@ open Masc_tui_app
 let rendering (d : Knowledge_state.memory_diagram_state) =
   match d.render with
   | Knowledge_state.Diagram_rendering _ -> true
-  | Knowledge_store.(Diagram_rendered _ | Diagram_render_failed _) -> false
+  | Diagram_rendered _ | Diagram_render_failed _ -> false
 
 let now0 = Clock.Mono.zero
 let obs v = Observed.known ~observed_at:now0 v
@@ -1431,7 +1431,7 @@ let test_visibility_enter_refresh_and_resize () =
   check bool "diagram enters Failed state" true
     (match (Option.get m_failed.knowledge.memory_diagram).render with
     | Knowledge_state.Diagram_render_failed _ -> true
-    | Knowledge_store.(Diagram_rendering _ | Diagram_rendered _) -> false);
+    | Diagram_rendering _ | Diagram_rendered _ -> false);
   let preferences =
     match
       Wire_config.decode_tui_preferences
@@ -2570,7 +2570,7 @@ let test_progress_belongs_to_the_open_render () =
     match (Option.get model.Model.knowledge.memory_diagram).render with
     | Knowledge_state.Diagram_rendering { phase; started_at } ->
         phase = expected && Clock.Mono.equal opened_at started_at
-    | Knowledge_store.(Diagram_rendered _ | Diagram_render_failed _) -> false
+    | Diagram_rendered _ | Diagram_render_failed _ -> false
   in
   let epoch = model.epoch and request_id = diagram.request_id in
   let model = progress model ~epoch:(Epoch.next epoch) ~request_id Loading_fonts in

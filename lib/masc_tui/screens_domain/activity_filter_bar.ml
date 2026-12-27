@@ -1,5 +1,4 @@
 open Masc_tui_core
-open Masc_tui_ui
 open Masc_tui_protocol
 open Masc_tui_store
 module H = Domain_helpers

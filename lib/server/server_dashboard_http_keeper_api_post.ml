@@ -2,7 +2,6 @@
 
 module Http = Http_server_eio
 module Checkpoints = Server_dashboard_http_keeper_api_checkpoints
-module Trace = Server_dashboard_http_keeper_api_trace
 
 include Server_dashboard_http_keeper_api_types
 

@@ -2,7 +2,6 @@ module Ask = Radio_store_ask
 module Database = Radio_store_database
 module Db = Addon_database
 module Instant = Radio_store_instant
-module Laws = Radio_panel_laws
 module Piece = Radio_store_piece
 module Signal = Radio_store_signal
 module Signals = Radio_store_signals

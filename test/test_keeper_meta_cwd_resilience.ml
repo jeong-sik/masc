@@ -1,7 +1,5 @@
 open Alcotest
 
-open Masc
-
 let with_temp_dir prefix f =
   let dir = Filename.temp_file prefix "" in
   Sys.remove dir;

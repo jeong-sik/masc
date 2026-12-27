@@ -10,7 +10,6 @@
    [project-agents] is the one it can correct there. *)
 
 module Update = Workspace_skill_update
-module Publish = Workspace_skill_publish
 
 let default_source_id = Update.default_source_id
 

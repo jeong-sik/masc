@@ -5,7 +5,6 @@
    message then reaches a turn instead of being turned away as a stranger. *)
 
 open Alcotest
-open Masc
 module Rig = Slack_sender_gate_rig
 module Gw = Slack_gateway_state
 

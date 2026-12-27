@@ -18,8 +18,6 @@
   tool_task_schemas_toml
   tool_task_transition_rejection
   workflow_rejection_payload)
- (flags
-  (:standard -w +37))
  (libraries
   masc.shared_types
   yojson

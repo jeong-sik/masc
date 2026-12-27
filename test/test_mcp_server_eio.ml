@@ -1,5 +1,3 @@
-module Types = Masc_domain
-
 (** Test suite for Mcp_server_eio module
 
     Tests the Eio-native MCP server implementation.
@@ -9,11 +7,9 @@ module Types = Masc_domain
 module Mcp_eio = Masc.Mcp_server_eio
 module Mcp = Masc.Mcp_server
 module Mcp_server = Masc.Mcp_server
-module Config = Masc.Config
 module Client_registry_eio = Masc.Client_registry_eio
 module Tool_result = Tool_result
 module Keeper_types = Keeper_types
-module Keeper_identity = Masc.Keeper_identity
 module Keeper_registry = Masc.Keeper_registry
 module Keeper_lifecycle_reservation = Masc.Keeper_lifecycle_reservation
 module Masc_log = Log

@@ -8,8 +8,6 @@ open Toml_access
 
 (* JSON Schema [type] values a param may declare. The vocabulary grows only
    when a consumer grows; an unknown value is a boot error, never a default. *)
-type param_type = Llm_provider.Types.param_type
-
 let param_type_to_string = Llm_provider.Types.param_type_to_string
 
 let param_type_of_string raw =

@@ -5,9 +5,6 @@
     Agent.run execution. After the run returns, the turn reads its fields
     directly. *)
 
-open Keeper_types
-open Keeper_meta_contract
-open Keeper_types_profile
 open Keeper_agent_tool_surface
 open Keeper_agent_result
 

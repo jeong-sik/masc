@@ -5,9 +5,6 @@ let () = Mirage_crypto_rng_unix.use_default ()
 
 open Alcotest
 module Auth = Auth
-module Tool_spec = Tool_spec
-module Tool_dispatch = Tool_dispatch
-module Types = Masc_domain
 
 let unknown_tool_denial_count ~agent_name ~tool_class =
   Masc.Otel_metric_store.metric_value_or_zero

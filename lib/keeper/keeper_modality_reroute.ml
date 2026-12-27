@@ -1,5 +1,3 @@
-open Keeper_internal_error
-
 let dedupe_runtimes_preserve_order runtimes =
   let rec loop seen acc = function
     | [] -> List.rev acc

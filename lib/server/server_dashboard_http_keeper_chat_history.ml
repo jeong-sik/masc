@@ -3,14 +3,6 @@
 module Http = Http_server_eio
 module Limits = Server_dashboard_http_keeper_read_limits
 module Types = Server_dashboard_http_keeper_api_types
-module String_map = Map.Make (String)
-module Chat_turn_map = Map.Make (struct
-  type t = Ids.Turn_ref.t
-  let compare left right =
-    match String.compare (Ids.Turn_ref.trace_id left) (Ids.Turn_ref.trace_id right) with
-    | 0 -> Int.compare (Ids.Turn_ref.absolute_turn left) (Ids.Turn_ref.absolute_turn right)
-    | order -> order
-end)
 
 let keeper_chat_allowed_trace_ids (m : Keeper_meta_contract.keeper_meta) =
   [ Keeper_id.Trace_id.to_string m.runtime.trace_id ]

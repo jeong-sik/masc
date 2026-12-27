@@ -1,7 +1,6 @@
 open Masc_tui_core
 open Masc_tui_keymap
 open Masc_tui_protocol
-open Update_action_reads
 open Update_action_modals
 
 let addon ~now (m : Model.t) (act : Slash.addon_action) =

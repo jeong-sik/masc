@@ -1,6 +1,5 @@
 open Runtime_config_projection
 open Runtime_schema
-open Runtime_config_error
 open Runtime_config_text
 open Result.Syntax
 

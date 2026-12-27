@@ -11,7 +11,6 @@ module Native_input = Browser_native_input_contract
     boundary (tool input, lane issue, backend), the same rule the observe
     gate learned the hard way (#33638). *)
 
-open Time_compat
 module Pointer = Browser_pointer
 module Action = Browser_action
 module Keyboard = Browser_keyboard

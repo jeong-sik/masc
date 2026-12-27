@@ -1,5 +1,3 @@
-module Types = Masc_domain
-
 (** Tests for Tool_spec — unified tool specification and registration. *)
 
 module Tool_spec = Tool_spec

@@ -7,7 +7,6 @@
 
 open Masc_tui_core
 open Masc_tui_term
-open Masc_tui_ui
 open Masc_tui_store
 
 val draw :

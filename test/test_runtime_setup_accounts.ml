@@ -1,5 +1,4 @@
 open Alcotest
-open Masc
 module Accounts = Runtime_setup_accounts
 
 let get = function Ok value -> value | Error error -> fail (Accounts.error_message error)

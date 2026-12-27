@@ -1,7 +1,5 @@
 (** Keeper identity fields of a row of the operator control snapshot. *)
 
-open Operator_pending_confirm
-
 ;;
 
 let keeper_runtime_identity_fields (meta : Keeper_meta_contract.keeper_meta) =

@@ -10,8 +10,6 @@
  (name masc_lsp_client)
  (public_name masc.lsp_client)
  (wrapped false)
- (flags
-  (:standard -w +33))
  (libraries
   masc.ide_memo
   masc.masc_eio_context

@@ -5,7 +5,6 @@
    function is the primary heartbeat status persistence path, reading
    context from checkpoint and appending observations to the metrics ledger. *)
 
-open Keeper_types
 open Keeper_meta_contract
 open Keeper_types_profile
 

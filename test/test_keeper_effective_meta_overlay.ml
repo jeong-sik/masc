@@ -6,7 +6,6 @@ module Status_detail = Masc.Keeper_status_detail
 module Status_options_defaults = Masc.Keeper_status_options_defaults
 module Turn_setup = Masc.Keeper_turn_setup
 module Turn = Masc.Keeper_turn
-module Keeper_tool_surface = Masc.Keeper_tool_surface
 module Keeper_tool_surface_ops = Masc.Keeper_tool_surface_ops
 module Heartbeat_presence = Masc.Keeper_heartbeat_loop_presence
 module Turn_up_args = Masc.Keeper_turn_up_args

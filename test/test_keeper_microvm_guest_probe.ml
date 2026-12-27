@@ -250,19 +250,11 @@ type runtime_mode =
   | Guest_absent
   | Apiserver_stalled
   | Guest_running
-  | Inspect_stalled_listing of string
-      (** Inspect stalls; the listing answers with this text. *)
 
 let mode_word = function
   | Guest_absent -> "absent"
   | Apiserver_stalled -> "stalled"
   | Guest_running -> "running"
-  | Inspect_stalled_listing _ -> "listed"
-;;
-
-let mode_listing = function
-  | Inspect_stalled_listing listing -> listing
-  | Guest_absent | Apiserver_stalled | Guest_running -> ""
 ;;
 
 (* The listing an empty host answers: nerdctl's is a JSON line per guest, so
@@ -323,17 +315,9 @@ let with_fake_cli backend f =
     Out_channel.with_open_bin path (fun channel -> output_string channel text)
   in
   let mode_file = Filename.concat dir "mode" in
-  let listed_file = Filename.concat dir "listed" in
   let after_mode_file = Filename.concat dir "after-mode" in
-  let after_listed_file = Filename.concat dir "after-listed" in
-  let set_mode mode =
-    write mode_file (mode_word mode);
-    write listed_file (mode_listing mode)
-  in
-  let after_boot mode =
-    write after_mode_file (mode_word mode);
-    write after_listed_file (mode_listing mode)
-  in
+  let set_mode mode = write mode_file (mode_word mode) in
+  let after_boot mode = write after_mode_file (mode_word mode) in
   set_mode Guest_absent;
   let shim_dir = List.fold_left Filename.concat base [ ".masc"; "microvm"; "shim" ] in
   List.iter
@@ -361,7 +345,7 @@ case "$1" in
   image) printf '[]\n' ;;
   volume) case "$2" in inspect|delete) exit 0 ;; *) exit 99 ;; esac ;;
   run)
-    if [ "$2" = -d ] && [ -e %s ]; then cp %s %s; cp %s %s; fi ;;
+    if [ "$2" = -d ] && [ -e %s ]; then cp %s %s; fi ;;
   inspect|list|ps)
     case "$mode" in
       stalled)
@@ -377,11 +361,6 @@ case "$1" in
           inspect) printf '%%s\n' %s ;;
           *) printf '%%s\n' %s ;;
         esac ;;
-      listed)
-        case "$1" in
-          inspect) echo 'Error: XPC timeout' >&2; exit 1 ;;
-          *) cat %s ;;
-        esac ;;
     esac ;;
   *) exit 99 ;;
 esac
@@ -391,12 +370,9 @@ esac
       (Filename.quote after_mode_file)
       (Filename.quote after_mode_file)
       (Filename.quote mode_file)
-      (Filename.quote after_listed_file)
-      (Filename.quote listed_file)
       (Filename.quote (empty_listing backend))
       (Filename.quote (running_inspect backend))
-      (Filename.quote (running_listing ~base_path:base backend))
-      (Filename.quote listed_file));
+      (Filename.quote (running_listing ~base_path:base backend)));
   Unix.chmod cli 0o755;
   let previous_path = Sys.getenv "PATH" in
   Unix.putenv "PATH" (bin ^ ":" ^ previous_path);

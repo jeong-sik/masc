@@ -1,6 +1,5 @@
 open Agent_core_test_deps
 open Agent_core_base
-open Types
 open Hooks
 
 let rules =

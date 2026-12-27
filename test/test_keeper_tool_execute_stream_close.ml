@@ -18,7 +18,6 @@ open Masc
 
 module Keeper_tool_execute_runtime = Masc.Keeper_tool_execute_runtime
 module Keeper_keepalive_signal = Masc.Keeper_keepalive_signal
-module Keeper_identity = Masc.Keeper_identity
 module Keeper_sandbox = Masc.Keeper_sandbox
 module Keeper_registry = Masc.Keeper_registry
 module Keeper_types_profile_sandbox = Keeper_types_profile_sandbox

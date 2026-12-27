@@ -1,4 +1,3 @@
-open Json_decode_fields
 open Result.Syntax
 
 let prompts_path = "/api/v1/prompts"

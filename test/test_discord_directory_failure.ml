@@ -4,7 +4,6 @@
    it back into the retryable bucket matters. *)
 
 open Alcotest
-open Masc
 
 module G = Server_discord_in_process_gateway
 

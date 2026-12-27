@@ -7,8 +7,6 @@
     - with the env var unset (the CI default) the value is the
       documented default [15.0] *)
 
-open Masc
-
 let test_interval_floor () =
   (* Non-vacuous: exercises the clamp directly, so deleting [Float.max 1.0]
      from the code turns the sub-floor case red. *)

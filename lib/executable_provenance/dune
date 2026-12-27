@@ -6,8 +6,6 @@
 (library
  (name executable_provenance)
  (public_name masc.executable_provenance)
- (flags
-  (:standard -w +4))
  (libraries
   masc.agent_core.digest
   masc.argument_shape

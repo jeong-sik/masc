@@ -4,9 +4,6 @@ open Server_auth
 open Server_routes_http_common
 
 module Http = Http_server_eio
-module Mcp_eio = Mcp_server_eio
-module Common = Server_routes_http_common
-module Runtime = Server_routes_http_runtime
 
 let validate_write_workspace ~config args =
   match Workspace.validate_expected_workspace ~config args with

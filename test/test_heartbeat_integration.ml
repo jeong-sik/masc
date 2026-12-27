@@ -24,9 +24,7 @@ module Workspace = Masc.Workspace
 module Keeper_types_profile = Masc.Keeper_types_profile
 module Keeper_profile_defaults = Masc.Keeper_types_profile_defaults
 module Sup = Masc.Keeper_supervisor
-module KT = Keeper_types
 module KSM = Keeper_state_machine
-module Cfg = Env_config
 module KHL = Masc.Keeper_heartbeat_loop
 module Keeper_lifecycle_admission = Masc.Keeper_lifecycle_admission
 module WO = Masc.Keeper_world_observation
@@ -52,7 +50,6 @@ module Keeper_checkpoint_store = Masc.Keeper_checkpoint_store
 module Keeper_lifecycle_reservation = Masc.Keeper_lifecycle_reservation
 module Keeper_types_support = Masc.Keeper_types_support
 module Keeper_fs = Masc.Keeper_fs
-module Supervisor_cleanup = Masc.Keeper_supervisor_cleanup
 module Dashboard_purge = Masc.Keeper_dashboard_purge
 module Dashboard_delete = Server_dashboard_http_delete_actions
 

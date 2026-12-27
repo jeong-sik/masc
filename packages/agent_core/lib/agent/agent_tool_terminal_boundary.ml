@@ -1,5 +1,3 @@
-open Types
-
 (* Tool calls and their recovered results are provider blocks, as in
    [Agent_tools]. *)
 open Llm_provider.Types

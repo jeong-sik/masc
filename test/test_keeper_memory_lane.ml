@@ -5,7 +5,6 @@
     leak-safe on a raising unit. *)
 
 module Lane = Masc.Keeper_memory_lane
-module Keeper_lane = Masc.Keeper_lane
 module Post_turn_memory = Masc.Keeper_agent_run_post_turn_memory
 module Signal = Masc.Keeper_working_context_signal
 

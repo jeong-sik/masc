@@ -1,6 +1,5 @@
 open Alcotest
 module Types = Masc.Keeper_memory_os_types
-module Current = Masc.Keeper_memory_os_current_types
 module Answer = Masc.Librarian_answer
 module Effects = Masc.Librarian_effects
 module Plan = Masc.Librarian_plan

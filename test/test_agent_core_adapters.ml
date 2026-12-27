@@ -1,7 +1,5 @@
 (** Tests for AGENT_CORE shared message types and response projections. *)
 
-open Masc
-
 (* ================================================================ *)
 (* Message roundtrip tests to/from AGENT_CORE                       *)
 (* ================================================================ *)

@@ -5,8 +5,4 @@
  (public_name masc.masc_random_id)
  (wrapped false)
  (modules random_id csp_nonce)
- ; Leaf util sublib.
- ; Warning 4 (fragile pattern match), 33 (unused open) and 37 (unused constructor) on.
- (flags
-  (:standard -w +4 -w +33 -w +37))
  (libraries masc.crypto_rng threads unix uuidm))

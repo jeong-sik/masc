@@ -2533,7 +2533,6 @@ let test_discord_documents_sound_video_and_replay_scope () =
 let test_discord_component_media_read () =
   with_temp_dir @@ fun base_path ->
   let module Media = Server_discord_inbound_media in
-  let module Payload = Keeper_chat_operation_payload in
   let channel_id = "100002" and message_id = "100003" and author_id = "100004" in
   let url id name = "https://cdn.discordapp.com/attachments/" ^ channel_id ^ "/"
                     ^ id ^ "/" ^ name ^ "?hm=refreshed" in

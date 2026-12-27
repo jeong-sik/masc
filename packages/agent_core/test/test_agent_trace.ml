@@ -1,9 +1,7 @@
 open Agent_core_test_deps
 open Agent_core_base
-open Agent_core_protocol
 open Agent_core__
 open Types
-open Agent_types
 open Agent_trace
 
 let rules =

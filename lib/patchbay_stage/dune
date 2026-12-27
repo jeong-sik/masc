@@ -4,7 +4,6 @@
  (name masc_patchbay_stage)
  (public_name masc.patchbay_stage)
  (wrapped false)
- (flags (:standard -w +4 -w +27 -w +32 -w +33 -w +37 -w +69))
  (modules patchbay_first_class patchbay_bay_layout patchbay_channel_filter
   patchbay_drop_board
   patchbay_drop_intake

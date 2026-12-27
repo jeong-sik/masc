@@ -1,12 +1,9 @@
 (** Keeper_status_detail — single-keeper detailed status handler. *)
 
-open Keeper_types
 open Keeper_meta_contract
 open Keeper_meta_store
 open Keeper_types_profile
 open Keeper_memory_recall
-open Keeper_tool_dispatch_runtime
-open Keeper_status_runtime
 open Keeper_status_metrics
 open Keeper_status_bridge
 

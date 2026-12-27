@@ -186,7 +186,6 @@ let empty_terminal_error stop_reason =
        { provider = "test"; stop_reason; detail = "empty assistant turn" })
 
 let test_empty_terminal_completion_requires_this_attempt_saved_checkpoint () =
-  let module Keeper_provider_stall = Masc.Keeper_provider_stall in
   let module Keeper_turn_driver_try_provider = Masc.Keeper_turn_driver_try_provider in
   let progress = Progress.create () in
   let saved_count () = Progress.tool_result_saves progress in
@@ -272,7 +271,6 @@ let run_tool_then_empty_with_checkpoint_store store_case () =
   Eio.Switch.run @@ fun sw ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let module Core = Agent_core in
-  let module Keeper_provider_stall = Masc.Keeper_provider_stall in
   let module Keeper_turn_driver_try_provider = Masc.Keeper_turn_driver_try_provider in
   let module Store = Masc.Keeper_checkpoint_store in
   let root = Filename.temp_file "tool-empty-checkpoint-" "" in
@@ -1493,7 +1491,6 @@ let with_live_progress_observation test =
 
 let live_progress_stalled ~base_path ~keeper_name ~attempt_started_at () =
   let module Keeper_provider_stall = Masc.Keeper_provider_stall in
-  let module Keeper_turn_driver_try_provider = Masc.Keeper_turn_driver_try_provider in
   Keeper_provider_stall.provider_lease_stalled
     ~lease_phase:(Keeper_provider_stall.Provider_active_since attempt_started_at)
     ~now:(Time_compat.now ()) ~threshold_sec:60.0 ~attempt_started_at
@@ -1639,7 +1636,6 @@ let test_keeper_tool_slot_callbacks_are_always_wired () =
   on_resume ()
 
 let test_official_failure_observation_reaches_receipt () =
-  let open Masc in
   let error = Agent_core.Error.Provider
     (Llm_provider.Error.ProviderReportedError
        { provider = "acp"; error_type = Some "turn_failed";
@@ -1671,7 +1667,6 @@ let test_official_failure_observation_reaches_receipt () =
     | Captured_execution -> Alcotest.fail "raw Error cannot supply an execution capture"
 
 let test_official_success_observation_is_preserved () =
-  let open Masc in
   let capture = Runtime_observation.create_attempt_capture ~runtime_id:"official.test" () in
   let observed = Runtime_observation.runtime_observation_of_capture
       ~selected_model:None ~attempt_details_source:"official_client_fixture" ~capture () in

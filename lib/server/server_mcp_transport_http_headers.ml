@@ -1,4 +1,3 @@
-module Http = Http_server_eio
 module Http_negotiation = Mcp_transport_protocol.Http_negotiation
 
 type deps = Server_mcp_transport_http_types.deps

@@ -21,9 +21,6 @@
  (wrapped false)
  (preprocess
   (pps ppx_enumerate))
- ; Warning 4 (fragile pattern match), 33 (unused open) and 37 (unused constructor) on.
- (flags
-  (:standard -w +4 -w +33 -w +37))
  (libraries
   masc_types
   masc.task_handlers

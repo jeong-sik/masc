@@ -33,8 +33,6 @@ let budget_env_key = "MASC_KEEPER_LANE_ADMISSION_WAIT_BUDGET_SEC"
 
 let set_budget sec = Unix.putenv budget_env_key (Printf.sprintf "%.3f" sec)
 
-exception Synthetic_background_switch_closed
-
 let with_temp_base f =
   let base =
     Filename.concat

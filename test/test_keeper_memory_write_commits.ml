@@ -692,8 +692,6 @@ let test_source_parser_rejects_json_rendering_of_a_non_string () =
      = None)
 ;;
 
-module Events = Masc.Keeper_memory_os_events
-
 (* A successful retract records removal in its own journal row, which
    outlives the fact; it writes no sidecar event (#37433). A retract of an id
    no fact has records nothing. *)

@@ -1,6 +1,5 @@
 (** Success-path post-processing for [Keeper_unified_turn]. *)
 
-module KCB = Keeper_turn_runtime_budget
 module KEC = Keeper_context_runtime
 module KUM = Keeper_unified_metrics
 open Keeper_meta_contract

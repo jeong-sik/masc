@@ -1,5 +1,4 @@
 open Keeper_meta_contract
-open Keeper_types_profile
 open Keeper_turn_sandbox_runtime_record
 open Keeper_turn_sandbox_runtime_container
 open Keeper_turn_sandbox_runtime_work_volume

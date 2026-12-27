@@ -215,9 +215,7 @@ let parse_response raw =
   | [] -> failf "empty response %S" raw
 ;;
 
-type origin = Same_origin | No_origin | Origin of string
-
-let dispatch ?(host = "127.0.0.1") ?(method_ = "GET") ?(origin = Same_origin)
+let dispatch ?(host = "127.0.0.1") ?(method_ = "GET")
     ?(headers = []) ?body router path =
   Server_request_authority.with_current (authority_of host) (fun () ->
     let output = Buffer.create 256 in
@@ -228,15 +226,7 @@ let dispatch ?(host = "127.0.0.1") ?(method_ = "GET") ?(origin = Same_origin)
     let has_origin =
       List.exists (fun (k, _) -> String.equal (String.lowercase_ascii k) "origin") headers
     in
-    let origin =
-      if has_origin
-      then ""
-      else
-        match origin with
-        | Same_origin -> "Origin: http://" ^ host ^ ":8935\r\n"
-        | No_origin -> ""
-        | Origin value -> "Origin: " ^ value ^ "\r\n"
-    in
+    let origin = if has_origin then "" else "Origin: http://" ^ host ^ ":8935\r\n" in
     let body, headers = match body with
       | None -> "", headers
       | Some body ->

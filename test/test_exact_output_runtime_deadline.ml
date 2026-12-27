@@ -1,5 +1,4 @@
 open Alcotest
-open Masc
 
 module EO = Agent_core.Exact_output
 module Registry = Runtime_exact_output_registry

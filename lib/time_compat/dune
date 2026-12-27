@@ -4,8 +4,4 @@
  (name time_compat)
  (public_name masc.time_compat)
  (modules time_compat)
- ; Leaf util sublib.
- ; Warning 4 (fragile pattern match), 33 (unused open) and 37 (unused constructor) on.
- (flags
-  (:standard -w +4 -w +33 -w +37))
  (libraries mcp_protocol.eio))

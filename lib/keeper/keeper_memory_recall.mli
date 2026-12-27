@@ -4,9 +4,6 @@
     a row that fails (including old rows without content blocks) counts as
     unreadable rather than as empty text. *)
 
-open Keeper_types
-open Keeper_meta_contract
-open Keeper_types_profile
 
 (** {1 File Reading} *)
 

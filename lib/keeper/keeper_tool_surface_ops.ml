@@ -1,10 +1,8 @@
 (** Runtime operations used by the keeper MCP tool surface. *)
 open Tool_args
-open Keeper_types
 open Keeper_meta_contract
 open Keeper_meta_store
 open Keeper_types_profile
-open Keeper_runtime
 open Result.Syntax
 module Turn = Keeper_turn
 type 'a context = 'a Keeper_types_profile.context = {

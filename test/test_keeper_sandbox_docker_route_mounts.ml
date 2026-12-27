@@ -4,8 +4,6 @@ module Workspace = Masc.Workspace
 module Keeper_meta_contract = Masc.Keeper_meta_contract
 module Keeper_tool_execute_runtime = Masc.Keeper_tool_execute_runtime
 
-module Keeper_sandbox = Masc.Keeper_sandbox
-
 module Keeper_sandbox_factory = Masc.Keeper_sandbox_factory
 module Keeper_sandbox_runtime = Masc.Keeper_sandbox_runtime
 module Keeper_turn_sandbox_runtime = Masc.Keeper_turn_sandbox_runtime

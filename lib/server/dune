@@ -14,7 +14,7 @@
   server_dashboard_http_keeper_event_queue_operator_execute
   server_schedule_runner_policy)
  ; Sqlite3 here has no READONLY open (Masc_sqlite3, #36195).
- (flags :standard -open Masc -open Masc_sqlite3 -w +33)
+ (flags :standard -open Masc -open Masc_sqlite3)
  (libraries
   cmarkit
   uucp

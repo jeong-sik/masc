@@ -1,6 +1,5 @@
 open Result.Syntax
 open Json_decode_fields
-open Wire_common
 
 let workspace_memory_ledger_path = Workspace_memory_ledger_graphql_query.get_path
 let workspace_memory_context_path =

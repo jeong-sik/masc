@@ -1,5 +1,3 @@
-open Masc
-
 module EO = Agent_core.Exact_output
 
 (* Every wait a case makes on the fixture is bounded by this budget. A

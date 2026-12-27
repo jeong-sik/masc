@@ -687,8 +687,6 @@ let test_direct_retry_resumes_after_another_operation ~remove_candidate () =
 ;;
 
 let test_direct_retry_retains_turn_entry_dispatch_witness () =
-  let module Keeper_owner_error = Masc.Keeper_owner_error in
-  let module Keeper_operation_runner = Masc.Keeper_operation_runner in
   let module Keeper_owner = Masc.Keeper_owner in
   let module Semantic = Keeper_semantic_execution in
   let keeper_name = "direct-wait-inflight" in

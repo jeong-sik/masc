@@ -16,8 +16,6 @@
    exactly the rows it holds rather than scanning ring slots this process
    never filled. *)
 
-open Masc
-
 let high_seq_on_disk = 90_000
 
 let utc_day ~days_ago =

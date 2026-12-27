@@ -9,8 +9,5 @@
  (public_name masc.wss_connection)
  (wrapped false)
  (modules wss_connection)
- ; Warning 4 (fragile pattern match), 33 (unused open) and 37 (unused constructor) on.
- (flags
-  (:standard -w +4 -w +33 -w +37))
  (libraries bigstringaf ca-certs domain-name eio eio.unix masc.crypto_rng masc.tls_ciphers tls tls-eio uri
   ws-direct-core ws-direct-eio))

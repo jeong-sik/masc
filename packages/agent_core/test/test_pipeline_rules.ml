@@ -1,12 +1,7 @@
 open Agent_core_test_deps
 open Agent_core_base
-open Agent_core_protocol
 open Agent_core__
 open Types
-open Agent_types
-open Agent_trace
-open Result.Syntax
-open Pipeline
 
 let rules =
   [ holds "last_tool_results_from empty messages" (fun () ->

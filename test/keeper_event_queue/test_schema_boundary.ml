@@ -1,5 +1,3 @@
-open Keeper_event_queue
-
 let fail fmt =
   Printf.ksprintf (fun message -> print_endline ("FAIL: " ^ message); exit 1) fmt
 

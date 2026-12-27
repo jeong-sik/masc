@@ -3,7 +3,6 @@
    for both; the accounts stay apart in admission and quota. *)
 
 open Alcotest
-open Masc
 
 module Registry = Runtime_exact_output_registry
 

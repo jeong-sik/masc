@@ -9,7 +9,6 @@ module Json = Yojson.Safe.Util
 module Keeper_tool_filesystem_runtime = Masc.Keeper_tool_filesystem_runtime
 module Keeper_registry = Masc.Keeper_registry
 module Keeper_sandbox = Masc.Keeper_sandbox
-module Keeper_types = Keeper_types
 
 (* The bare string-returning wrapper handle_file_write (formerly exported
    from [Keeper_tool_filesystem_runtime]) was retired: it had zero

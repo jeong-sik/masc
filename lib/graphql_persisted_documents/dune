@@ -7,6 +7,4 @@
  (name graphql_persisted_documents)
  (public_name masc.graphql_persisted_documents)
  (wrapped false)
- (flags
-  (:standard -w +4))
  (libraries digestif yojson))

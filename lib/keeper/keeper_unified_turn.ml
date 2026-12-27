@@ -7,9 +7,7 @@
 
     Error classification predicates are in [Keeper_error_classify]. *)
 
-open Keeper_types
 open Keeper_meta_contract
-open Keeper_meta_store
 open Keeper_types_profile
 open Keeper_context_runtime
 include Keeper_turn_helpers

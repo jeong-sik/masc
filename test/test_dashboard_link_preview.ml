@@ -1,7 +1,5 @@
 open Alcotest
 
-module Lib = Masc
-
 let test_extract_html_preview_fields () =
   let html =
     {|

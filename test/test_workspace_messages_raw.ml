@@ -1,5 +1,3 @@
-module Types = Masc_domain
-
 open Masc
 
 let with_test_env ?(agent_name = Some "claude") f =

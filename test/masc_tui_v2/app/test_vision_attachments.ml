@@ -7,7 +7,6 @@ open Masc_tui_term
 open Masc_tui_ui
 open Masc_tui_screens_core
 open Masc_tui_screens_domain
-open Masc_tui_screens_ops
 open Masc_tui_app
 
 let contains_sub ~needle ~haystack =

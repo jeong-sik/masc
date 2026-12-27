@@ -1,12 +1,7 @@
 open Agent_core_test_deps
 open Agent_core_base
-open Agent_core_protocol
 open Agent_core__
 open Types
-open Agent_types
-open Agent_trace
-open Result.Syntax
-open Pipeline_stage_prepare
 
 let rules =
   [ (* [Agent_turn.last_tool_results_from] reads history blocks as they are: the

@@ -1,4 +1,3 @@
-open Alcotest
 open Test_runtime_per_keeper_routing_fixture
 
 let execution_for_binding config binding =

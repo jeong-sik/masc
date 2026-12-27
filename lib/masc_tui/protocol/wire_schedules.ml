@@ -1,6 +1,5 @@
 open Result.Syntax
 open Json_decode_fields
-open Wire_common
 
 (* Active schedules only: the Keepers list reads each keeper's next due time
    from this list, and ended one-shot rows outnumber live ones by about

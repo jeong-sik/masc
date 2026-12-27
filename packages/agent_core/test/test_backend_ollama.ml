@@ -1,7 +1,6 @@
 open Agent_core_test_deps
 open Llm_provider
 open Types
-open Result.Syntax
 open Backend_ollama
 
 let parse_response ?content_inline_reasoning body =

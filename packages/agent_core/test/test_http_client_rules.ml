@@ -1,6 +1,5 @@
 open Agent_core_test_deps
 open Llm_provider
-open Result.Syntax
 open Http_client
 
 let rules =

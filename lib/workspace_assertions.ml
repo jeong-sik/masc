@@ -1,6 +1,5 @@
 (** Workspace_assertions - State inspection and assertion-based verification *)
 
-open Masc_domain
 open Workspace_types
 
 type agent_state =

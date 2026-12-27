@@ -2,7 +2,6 @@
 
 open Alcotest
 open Masc
-open Types_core
 
 let test_generate_session_key () =
   let key1 = Client_identity.generate_session_key () in

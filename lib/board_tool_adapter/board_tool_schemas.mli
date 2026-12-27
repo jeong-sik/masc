@@ -3,8 +3,6 @@
     Extracted from board_tool.ml to reduce godfile size.
 *)
 
-open Masc_board_handlers
-
 val tool_post_create : Masc_domain.tool_schema
 val tool_post_edit : Masc_domain.tool_schema
 val tool_post_list : Masc_domain.tool_schema

@@ -1,7 +1,6 @@
 open Masc_tui_core
 open Masc_tui_store
 open Masc_tui_app
-open Test_app_fixture
 
 let test_music_launch_args () =
   let base_path = "/ws" in

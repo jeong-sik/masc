@@ -5,9 +5,6 @@
  (public_name masc.masc_board)
  (wrapped false)
  (modules board_workspace_binding board_row_index board_types)
- ; Warning 4 (fragile pattern match), 33 (unused open) and 37 (unused constructor) on.
- (flags
-  (:standard -w +4 -w +33 -w +37))
  ; masc_types provides Ids.Turn_ref for the typed post origin.
  ; masc_types has no board/keeper edge, so this is cycle-safe; the origin
  ; source stays a string (Surface_ref.lane_label) because Surface_ref lives

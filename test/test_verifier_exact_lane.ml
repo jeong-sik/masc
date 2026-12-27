@@ -387,7 +387,6 @@ let test_a_provider_rest_retries_the_review_when_the_rest_ends () =
 
 let test_a_rest_expiring_inside_one_slot_still_retries () =
   let module Keeper_walk_owner = Masc.Keeper_walk_owner in
-  let module Keeper_turn_driver = Masc.Keeper_turn_driver in
   let module CA = Masc.Completion_authority_agent.For_testing in
   with_rest_runtimes (fun () ->
     List.iter

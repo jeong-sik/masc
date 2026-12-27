@@ -1,5 +1,3 @@
-open Keeper_internal_error
-
 (* Quota demotion must never promote a candidate the runtime table cannot
    resolve (for example one removed by a runtime.toml reload while a deferred
    suffix was frozen): a missing id at the head fails the attempt with a

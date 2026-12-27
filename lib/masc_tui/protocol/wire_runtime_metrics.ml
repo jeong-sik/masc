@@ -1,5 +1,4 @@
 open Masc_tui_core
-open Json_decode_fields
 open Wire_common
 open Result.Syntax
 

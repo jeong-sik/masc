@@ -2,8 +2,6 @@
    and its physical cursor, at the expected page depth, with one call per page.
    The fixture comes from a formula, so each run reads the same rows. *)
 
-module K = Masc.Keeper_chat_store
-
 let temp_base_path prefix =
   Filename.concat
     (Filename.get_temp_dir_name ())

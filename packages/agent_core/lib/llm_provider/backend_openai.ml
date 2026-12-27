@@ -7,8 +7,6 @@
     @since 0.92.0 decomposed into Backend_openai_serialize,
     Backend_openai_parse *)
 
-open Types
-
 (* ── Re-exports from serialization ─────────────────────── *)
 
 let tool_calls_to_openai_json = Backend_openai_serialize.tool_calls_to_openai_json

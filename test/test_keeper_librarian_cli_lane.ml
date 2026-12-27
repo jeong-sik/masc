@@ -9,7 +9,6 @@ open Alcotest
 
 module Librarian = Masc.Keeper_librarian
 module Runtime = Masc.Keeper_librarian_runtime
-module Current = Masc.Keeper_memory_os_current
 module Cli = Masc.Keeper_lane_cli_oneshot
 module Fixture = Exact_output_fixture
 module Failure = Masc.Keeper_exact_walk_failure

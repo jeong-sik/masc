@@ -7,8 +7,6 @@
 
     @since God file decomposition *)
 
-open Keeper_types
-open Keeper_types_profile
 
 (* ── Runtime blocker surface ───────────────────────────────── *)
 

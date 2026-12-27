@@ -1,5 +1,4 @@
 open Alcotest
-open Masc
 module EO = Agent_core.Exact_output
 module Resolver = Llm_provider.Exact_output_resolver
 module Plan = Llm_provider.Exact_output_plan

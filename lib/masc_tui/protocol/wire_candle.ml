@@ -1,6 +1,5 @@
 open Result.Syntax
 open Json_decode_fields
-open Wire_common
 
 let candle_ledger_path ?limit () =
   let limit = Option.map (fun n -> max 1 n) limit in

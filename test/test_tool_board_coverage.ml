@@ -1,5 +1,3 @@
-module Types = Masc_domain
-
 open Masc
 (** {1 Test helpers} *)
 

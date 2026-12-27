@@ -1,4 +1,3 @@
-module Backend = Keeper_microvm_backend
 open Keeper_sandbox_microvm_base
 
 (** The keeper's root on the work volume: [<work root>/<keeper>], the

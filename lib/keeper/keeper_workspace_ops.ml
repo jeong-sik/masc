@@ -5,10 +5,7 @@
    Execute tool. The rg search implementation lives in
    Keeper_workspace_read_ops. *)
 
-open Keeper_types
 open Keeper_meta_contract
-open Keeper_types_profile
-open Keeper_tool_shared_runtime
 
 (* TEL-OK: handler rename only. *)
 let handle_tool_search_files_with_read_authority

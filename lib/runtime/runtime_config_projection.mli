@@ -1,7 +1,5 @@
 
 
-open Runtime_schema
-open Runtime_instance
 
 type config_source_revision = private Config_source_revision of Agent_core_sha256.t
 

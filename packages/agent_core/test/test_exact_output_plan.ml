@@ -1,6 +1,5 @@
 open Agent_core_test_deps
 open Llm_provider
-open Result.Syntax
 open Exact_output_plan
 
 (* A rejection names the constructor it hit: folded into [false] it reads as

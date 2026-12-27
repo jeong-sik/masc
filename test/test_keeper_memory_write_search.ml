@@ -2,7 +2,6 @@ open Test_keeper_memory_write_fixture
 
 module Runtime = Masc.Keeper_tool_memory_runtime
 module Current = Masc.Keeper_memory_os_current
-module Render = Masc.Keeper_memory_os_render
 
 let with_history_search ~checkpoint_texts ~current_texts check =
   with_temp_dir

@@ -5,7 +5,6 @@
 
 open Keeper_types
 open Keeper_meta_contract
-open Keeper_types_profile
 module StringMap = Set_util.StringMap
 
 (* Failure reason types and kill-class re-exports extracted to

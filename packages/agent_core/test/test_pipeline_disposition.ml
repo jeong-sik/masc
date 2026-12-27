@@ -1,8 +1,6 @@
 open Agent_core
 open Test_pipeline_fixture
 
-module Internal = Agent_core__
-
 let test_terminal_disposition_retires_settled_provider_failure () =
   with_execution_test_dir "agent_core-agent-terminal-failure-"
   @@ fun ~env ~sw ~runtime ~dir ->

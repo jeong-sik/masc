@@ -17,7 +17,6 @@ type file_object =
   }
 
 let file_object_of_yojson (json : Yojson.Safe.t) : (file_object, string) result =
-  let open Yojson.Safe.Util in
   match json with
   | `Assoc fields ->
     let field name = List.assoc_opt name fields in

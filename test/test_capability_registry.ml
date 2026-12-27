@@ -1,5 +1,3 @@
-module Types = Masc_domain
-
 module Lib = Masc
 
 open Alcotest

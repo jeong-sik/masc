@@ -13,8 +13,6 @@
  (wrapped false)
  (modules page_encoding page_encoding_tables)
  (private_modules page_encoding_tables)
- (flags
-  (:standard -w +4 -w +33))
  (libraries masc.markup_document masc.string_util))
 
 (rule

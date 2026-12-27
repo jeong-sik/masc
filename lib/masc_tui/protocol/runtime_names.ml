@@ -1,5 +1,3 @@
-open Masc_tui_core
-
 let is_hex_char = function
   | '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true
   | _ -> false

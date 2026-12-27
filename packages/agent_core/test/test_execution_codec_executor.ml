@@ -1,5 +1,4 @@
 open Alcotest
-open Agent_core
 module Internal = Agent_core__
 module Runtime_internal = Internal.Execution_runtime
 module Codec = Internal.Execution_codec_executor

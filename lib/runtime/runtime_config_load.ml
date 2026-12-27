@@ -3,7 +3,6 @@ open Runtime_schema
 open Runtime_config_error
 open Runtime_instance
 open Runtime_config_validation
-open Runtime_config_text
 open Result.Syntax
 
 (* The lanes and their ids are [Standalone_lane]'s. The Verifier lane

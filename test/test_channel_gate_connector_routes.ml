@@ -4,7 +4,6 @@ module Routes = Server_routes_http_routes_channel_gate
 module Mcp_server = Masc.Mcp_server
 module Http_server_eio = Masc.Http_server_eio
 module Workspace = Masc.Workspace
-module Keeper_types_profile = Masc.Keeper_types_profile
 module Keeper_meta_store = Masc.Keeper_meta_store
 module U = Yojson.Safe.Util
 

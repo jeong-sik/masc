@@ -10,7 +10,6 @@
 
 open Alcotest
 module Obs = Masc.Keeper_agent_run_thinking_trajectory
-module T = Agent_core.Types
 
 (* Every case gets its own root AND its own trace id: Trajectory keeps
    per-(keeper, trace) writer state cached in-process, so reusing a path

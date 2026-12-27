@@ -1,10 +1,8 @@
 (** Tests for Tool_result — structured tool result type *)
 
 module Tool_result = Tool_result
-module Tool_dispatch = Tool_dispatch
 module Time_compat = Time_compat
 module Keeper_tool_execution = Masc.Keeper_tool_execution
-module Keeper_tools_agent_core = Masc.Keeper_tools_agent_core
 
 let test_with_message_gives_the_message () =
   let ok data = Tool_result.make_ok ~tool_name:"probe" ~start_time:(Tool_timing.start ()) ~data () in

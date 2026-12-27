@@ -4,7 +4,6 @@
    the Grep facade stays as the public dispatcher instead of reabsorbing
    read-backend and path-resolution details. *)
 
-open Keeper_types
 open Keeper_meta_contract
 open Keeper_types_profile
 open Keeper_tool_shared_runtime

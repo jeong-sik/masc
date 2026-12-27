@@ -1,5 +1,4 @@
 open Alcotest
-open Masc
 module Receipt = Runtime_setup_login_receipt
 module Accounts = Runtime_setup_accounts
 module Session = Runtime_setup_login_session

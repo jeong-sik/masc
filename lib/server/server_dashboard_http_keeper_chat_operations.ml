@@ -1,4 +1,3 @@
-module Http = Http_server_eio
 module Operation = Keeper_owner.Chat_operation
 module Operation_id = Operation.Operation_id
 module Registry = Keeper_owner_registry

@@ -1,6 +1,5 @@
 module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
-open Graphql_goal_activity
 
 (* ------------------------------------------------------------------------- *)
 (* Query.runtimeAccounts                                                     *)

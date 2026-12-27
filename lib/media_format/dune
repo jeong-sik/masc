@@ -22,8 +22,6 @@
   image_format
   audio_video_format
   media_format)
- (flags
-  (:standard -w +4 -w +33 -w +37))
  ; Each [all] is derived, so a new format is in it by construction.
  (preprocess
   (pps ppx_enumerate))

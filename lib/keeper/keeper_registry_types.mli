@@ -6,9 +6,7 @@
     so existing 126 callers continue to use [Keeper_registry.failure_reason]
     unchanged. *)
 
-open Keeper_types
 open Keeper_meta_contract
-open Keeper_types_profile
 
 module StringMap : Map.S with type key = string
 

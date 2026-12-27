@@ -1,6 +1,5 @@
 open Masc_tui_core
 open Masc_tui_keymap
-open Masc_tui_protocol
 
 let set_tab active_tab t =
   let next0 = Knowledge_state.set_tab_raw active_tab t in

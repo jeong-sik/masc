@@ -5,7 +5,6 @@ open Server_routes_http_runtime
 open Server_voice_config
 
 module Http = Http_server_eio
-module Common = Server_routes_http_common
 
 let respond_redirect = Server_canonical_host.respond_redirect
 let canonical_loopback_location = Server_canonical_host.canonical_loopback_location

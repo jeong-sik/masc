@@ -1,4 +1,3 @@
-open Masc
 module Aux = Server_auxiliary_startup
 
 exception Failed_start of Aux.component

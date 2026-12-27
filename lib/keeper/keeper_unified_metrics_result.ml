@@ -4,10 +4,7 @@
     Pure write-only side-effect: updates keeper_meta runtime fields
     based on a successful turn result. *)
 
-open Keeper_types
 open Keeper_meta_contract
-open Keeper_types_profile
-open Keeper_context_runtime
 
 include Keeper_unified_metrics_support
 include Keeper_unified_metrics_json_support

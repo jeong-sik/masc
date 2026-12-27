@@ -1,7 +1,6 @@
 open Alcotest
 open Masc
 module Pulls = Server_repository_pulls
-module Reader = Server_github_run_reader
 module Loop = Server_schedule_run_watch
 module Watch = Schedule_run_watch
 module Checks = Schedule_checks_watch

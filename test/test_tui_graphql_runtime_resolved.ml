@@ -7,7 +7,6 @@
     field the ATD selects that the schema does not have, or an enum value one
     side renames, fails here and not on the Runtime screen. *)
 
-module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module Wire_runtime_resolved = Masc_tui_protocol.Wire_runtime_resolved
 module Wire_account_usage = Masc_tui_protocol.Wire_account_usage

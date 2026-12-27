@@ -7,16 +7,12 @@
  (wrapped false)
  (modules cross_context_mutex directory_fsync storage_lock_path storage_file_lock)
  (foreign_stubs (language c) (names storage_file_lock_stubs))
- (flags (:standard -w +4+33+37))
  (libraries eio fs_compat_internal threads unix))
 
 (library
  (name masc_core)
  (public_name masc.masc_core)
  (wrapped false)
- ; Closed variants must remain exhaustive; unused declarations are build errors.
- (flags
-  (:standard -w +4 -w +33 -w +37))
  (modules
   atomic_util
   json_util

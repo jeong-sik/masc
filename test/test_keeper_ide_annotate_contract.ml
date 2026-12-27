@@ -4,7 +4,6 @@
    the line's indentation, and refuse with a reason rather than guess. *)
 
 module Workspace = Masc.Workspace
-module Keeper_meta_contract = Masc.Keeper_meta_contract
 module Keeper_tool_execution = Masc.Keeper_tool_execution
 module Keeper_file_change_evidence = Masc.Keeper_file_change_evidence
 module Keeper_registry = Masc.Keeper_registry

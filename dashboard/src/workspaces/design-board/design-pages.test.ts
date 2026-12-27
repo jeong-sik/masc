@@ -31,12 +31,6 @@ beforeEach(() => {
     design: 'slow-bread', brief: '동네 빵집', owner: 'bakery', frames: ['390'],
     drafts: [aDraft(2, shot(2), { from: 1 }), aDraft(1, shot(1))], rounds: [asked],
   }
-  const studio = designStudio({ designs: [bread], installation: board, between: (path, body) => between(path, body) })
-  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input)
-    return isLaneAddonsRelayUrl(url) ? Response.json(studio.addons()) : await studio.fetch(url, init) ?? Response.json({})
-  }) as typeof fetch
-  authSession.value = makeSignedInSession()
 })
 
 afterEach(() => {
@@ -61,7 +55,13 @@ function loseAllBut(kind: 'board' | 'design', page: object): void {
 }
 const lastDraft = () => ({ ...bread, lang: 'ko', readers: [], drafts: bread.drafts.slice(0, 1), rounds: [], pins: [], releases: [] })
 
-function openAt(link: string) {
+function openAt(link: string, design: KeptDesign = bread) {
+  const studio = designStudio({ designs: [design], installation: board, between: (path, body) => between(path, body) })
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    return isLaneAddonsRelayUrl(url) ? Response.json(studio.addons()) : await studio.fetch(url, init) ?? Response.json({})
+  }) as typeof fetch
+  authSession.value = makeSignedInSession()
   resetRouterForTests(link)
   return render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${board} />`)
 }
@@ -84,7 +84,10 @@ it('shows the drafts that were read beside the reason why the others are missing
 
 it('keeps a late difference out of a different pair of drafts', async () => {
   const rendered = (n: number) => shot(n).map(frame => ({ ...frame, render: String(n + 3).repeat(64) }))
-  bread.drafts = [aDraft(3, rendered(3)), aDraft(2, rendered(2), { from: 1 }), aDraft(1, rendered(1))]
+  const design: KeptDesign = {
+    ...bread,
+    drafts: [aDraft(3, rendered(3)), aDraft(2, rendered(2), { from: 1 }), aDraft(1, rendered(1))],
+  }
   let finishOld: ((response: Response) => void) | undefined
   let selected: unknown
   between = (_, body) => {
@@ -94,7 +97,7 @@ it('keeps a late difference out of a different pair of drafts', async () => {
     selected = action
     return Promise.resolve(Response.json({ status: 'confirmed', result: { changes: ['현재 비교 결과'], same: [] } }))
   }
-  openAt(designDraftLink(board, 'slow-bread', 2))
+  openAt(designDraftLink(board, 'slow-bread', 2), design)
   fireEvent.click(await screen.findByRole('button', { name: '자세히' }))
   await waitFor(() => expect(finishOld).toBeDefined())
   fireEvent.change(screen.getByRole('combobox', { name: '비교할 버전' }), { target: { value: '3' } })

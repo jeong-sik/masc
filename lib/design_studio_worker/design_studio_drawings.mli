@@ -48,10 +48,24 @@ type state =
   | Drawn of Protocol.drawn
   | Being_drawn
   | Not_drawn of trouble
-  | Never_drawn
+  | Never_drawn  (** Or its drawing is gone, or another version of the worker wrote it. *)
 
 val state : t -> asked -> state
 (** Without drawing. *)
+
+val give_a_turn : t -> asked -> unit
+(** For a draft in the state [Never_drawn], when nobody waits for it: it is
+    drawn when it is its turn, the newest first and one after the other. A
+    drawing that somebody waits for comes before all but the one that is being
+    made. {!state} says what became of it. Fonts are not brought for it. *)
+
+val take_turns_back : t -> unit
+(** For when somebody looks at other drafts now. The one that is being drawn
+    goes on. *)
+
+val comes_first : t -> (unit -> 'a) -> 'a
+(** Every call is answered in here. None of the drawings in turn begins before
+    the answer is there, not even between two that the call needs. *)
 
 val latest : t -> asked -> made option
 (** The drawing currently on record, without starting a render. *)

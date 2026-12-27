@@ -85,6 +85,11 @@ answer, and `design_look` shows it later. The program starts when a Keeper reads
 how to write a page, or when a call first needs it. It ends, with its Chromium,
 15 to 30 minutes after a Keeper last read that or a call last needed it.
 
+No Keeper has to look at a draft again for the board to show it. A draft there
+that has no picture is drawn by itself, the newest first and one at a time, as
+after an update of masc that cannot read the old drawings. A Keeper who draws
+meanwhile waits for one of them at most.
+
 ## What was made elsewhere
 
 A change to a screen that exists begins with its page. It becomes the first

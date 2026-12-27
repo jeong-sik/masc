@@ -146,9 +146,11 @@ let holding ask run =
   let knows = run.played.reply in
   run.played.reply <- (fun asked -> if String.equal asked.ask ask then Waits else knows asked)
 
-(* The engine answers what it was asked last, and nobody waits at that moment. *)
-let goes_on folder run =
-  let asked = last run.played in
+(* The engine answers what it was asked last of this kind, and nobody waits at that moment. *)
+let goes_on ?ask folder run =
+  let asked = match ask with
+    | None -> last run.played
+    | Some ask -> List.find (fun asked -> String.equal asked.ask ask) run.played.heard in
   (match knows ~kept:run.kit.kept ~drawn:(Bytes.create (Filename.concat folder "drawn")) asked with
    | Answers answer -> answers run.played asked.id answer
    | Refuses _ | Waits -> Alcotest.fail "it knows no answer");

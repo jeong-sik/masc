@@ -126,6 +126,7 @@
 }
 .lw-compose textarea:focus, .lw-action textarea:focus {
   border-color: transparent;
+  box-shadow: none;
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }

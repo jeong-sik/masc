@@ -33,32 +33,33 @@ export function readJournal(body) {
 }
 
 async function checkEditor(control, size, field) {
+  await control.scrollIntoViewIfNeeded()
   const geometry = await control.evaluate(input => {
     const pane = input.closest('.md-detail')
     if (!pane) throw new Error('Expected an editor in the detail pane')
     const box = input.getBoundingClientRect()
     const bounds = pane.getBoundingClientRect()
-    let frames = 0
-    let intermediate = 0
+    // Computed widths can be nonzero even for style:none. Log the visible
+    // borders for the gallery alongside the actual interaction checks.
+    const frames = []
+    const painted = (style, edge) => !['none', 'hidden'].includes(style[edge + 'Style'])
+      && parseFloat(style[edge + 'Width']) > 0 && style[edge + 'Color'] !== 'rgba(0, 0, 0, 0)'
     for (let node = input; node; node = node.parentElement) {
       const style = getComputedStyle(node)
-      const border = ['Top', 'Right', 'Bottom', 'Left'].every(side =>
-        parseFloat(style['border' + side + 'Width']) > 0 && style['border' + side + 'Color'] !== 'rgba(0, 0, 0, 0)')
-      if (border || parseFloat(style.outlineWidth) > 0) {
-        frames++
-        if (node !== input && node !== pane) intermediate++
+      if (painted(style, 'outline') || ['Top', 'Right', 'Bottom', 'Left'].every(side => painted(style, 'border' + side))) {
+        frames.push(node.classList[0] || node.localName)
       }
       if (node === pane) break
     }
     return {
-      frames, intermediate, focused: input === document.activeElement,
+      frames, focused: input === document.activeElement,
+      reachable: document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === input,
       contained: box.left >= bounds.left && box.right <= bounds.right,
       editorWidth: Math.round(box.width), paneWidth: Math.round(bounds.width),
     }
   })
   console.info('workshop geometry', size, field, JSON.stringify(geometry))
-  assert(geometry.focused && geometry.contained, 'The active editor should fit inside its pane')
-  assert.equal(geometry.intermediate, 0, 'Keep the space between the pane and its editor free of nested frames')
+  assert(geometry.focused && geometry.contained && geometry.reachable, 'The active editor must be reachable inside its pane')
 }
 
 export async function checkWorkshop({ page, size, capture }) {

@@ -38,15 +38,17 @@ let promise = closed (
     String.concat ", " [ verdict; what; say ])
 
 type draft = {
-  n : int; state : string; why : string option; frames : string list; faults : int; promises : string list }
+  n : int; state : string; why : string option; frames : string list; page : string option; faults : int;
+  promises : string list }
 
 let draft = closed (
     let+ n = need "n" from_one and+ _ = need "from" (or_null from_one) and+ _ = need "took" (Foundation.by_facet text)
     and+ _ = need "wears" (or_null text) and+ _ = need "note" any_text and+ _ = need "who" any_text
     and+ _ = need "at" number and+ state = need "state" (word "state")
-    and+ why = may "why" text and+ frames = need "shots" (many shot) and+ faults = need "faults" count
+    and+ why = may "why" text and+ frames = need "shots" (many shot) and+ page = may "page" Words.sha
+    and+ faults = need "faults" count
     and+ _ = need "report" (many any_text) and+ promises = need "promises" (many promise) in
-    { n; state; why; frames; faults; promises })
+    { n; state; why; frames; page; faults; promises })
 
 let answer = closed (
     let+ said = need "answer" (word "answer") and+ draft = may "draft" from_one
@@ -116,9 +118,9 @@ let story = closed (
     and+ pins = need "pins" (many pin) and+ releases = need "releases" (many release) and+ next = next in
     { drafts; rounds; pins; releases; let_in; next })
 
-type piece = { media : string; bytes : int; from : int; base64 : string; next : int option }
+type piece = { sha : string; media : string; bytes : int; from : int; base64 : string; next : int option }
 
 let piece = closed (
-    let+ _ = need "sha" Words.sha and+ media = need "type" text and+ bytes = need "bytes" from_one
+    let+ sha = need "sha" Words.sha and+ media = need "type" text and+ bytes = need "bytes" from_one
     and+ from = need "from" count and+ base64 = need "base64" text and+ next = may "next" from_one in
-    { media; bytes; from; base64; next })
+    { sha; media; bytes; from; base64; next })

@@ -37,6 +37,8 @@ export interface Draft {
   readonly state: 'drawn' | 'drawing' | 'not_drawn' | 'never_drawn'
   readonly why?: string
   readonly shots: readonly Shot[]
+  /** The page that these pictures show, with all that it needs inside, by the SHA-256 of its bytes. */
+  readonly page?: string
   readonly faults: number
   readonly report: readonly string[]
   readonly promises: readonly DraftPromise[]
@@ -241,6 +243,7 @@ const DraftShape: WireSchema<Draft> = Schema.Struct({
   state: Schema.Literal('drawn', 'drawing', 'not_drawn', 'never_drawn'),
   why: Schema.optional(Schema.String),
   shots: Schema.Array(ShotShape),
+  page: Schema.optional(Sha),
   faults: Schema.NonNegativeInt,
   report: Schema.Array(Schema.String),
   promises: Schema.Array(Schema.Struct({

@@ -3693,6 +3693,14 @@
  (modules test_keeper_tool_read_window)
  (libraries masc_test_deps))
 
+; Manual Test workflow suite=test_keeper_tool_read_window,keeper_docker_read_series
+; The regular suite selects the Docker image. Run it first so the series
+; has the daemon to itself. Only an explicit request runs the extra starts.
+(rule
+ (alias runtest-keeper_docker_read_series)
+ (deps (alias runtest-test_keeper_tool_read_window))
+ (action (run %{exe:test_keeper_tool_read_window.exe} --docker-read-series)))
+
 ; Event-bus concurrency regression tests (S1–S3).
 
 (test

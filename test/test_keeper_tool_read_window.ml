@@ -183,8 +183,7 @@ let read ~config ~meta args =
 
 (* Six Read calls from one model response used to race to create the
    Keeper's container. A new turn gets a new factory, but the same guest. *)
-let test_parallel_read_across_turns () =
-  if not (Env_config_core.real_docker_allowed_under_test ()) then Alcotest.skip ();
+let parallel_read_across_turns () =
   setup @@ fun ~config ~meta ~playground ->
   let module Docker = Masc.Keeper_sandbox_runtime in
   let module Factory = Masc.Keeper_sandbox_factory in
@@ -235,6 +234,26 @@ let test_parallel_read_across_turns () =
     let next = turn "warm" in
     Alcotest.(check string) "next turn adopted the same Docker ID" first next);
   Alcotest.(check bool) "fixture left no guest" true (inventory () = [])
+;;
+
+let test_parallel_read_across_turns () =
+  if not (Env_config_core.real_docker_allowed_under_test ()) then Alcotest.skip ();
+  parallel_read_across_turns ()
+;;
+
+(* Repeat the reported workload. Each trial gets its own workspace and a
+   separate verdict so a failing start cannot hide the later ones. *)
+let run_docker_read_series program =
+  if not (Env_config_core.real_docker_allowed_under_test ())
+     || Option.is_some (Env_config_core.fake_docker_path_opt ()) then
+    failwith "The cold read series requires the live Docker test fixture";
+  let starts = 20 in
+  let trials =
+    List.init starts (fun i ->
+      let name = Printf.sprintf "fresh guest %d, six cold and six next-turn Reads" (i + 1) in
+      Alcotest.test_case name `Slow parallel_read_across_turns)
+  in
+  Alcotest.run ~argv:[| program |] "keeper_docker_read_series" [ "cold-start", trials ]
 ;;
 
 (* The live regression, end to end through the descriptor wire contract: a
@@ -996,8 +1015,8 @@ let test_read_result_fits_the_ceiling_it_is_given () =
   Alcotest.(check bool) "next_offset is set" true (Option.is_some (parse_int "next_offset" raw))
 ;;
 
-let () =
-  Alcotest.run
+let run_window_tests argv =
+  Alcotest.run ~argv
     "keeper_tool_read_window"
     [ ( "read-line-window"
       , [ Alcotest.test_case "schema integer coordinates survive lowering" `Quick
@@ -1088,4 +1107,10 @@ let () =
             test_read_result_fits_the_ceiling_it_is_given
         ] )
     ]
+;;
+
+let () =
+  match Sys.argv with
+  | [| program; "--docker-read-series" |] -> run_docker_read_series program
+  | argv -> run_window_tests argv
 ;;

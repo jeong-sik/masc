@@ -1157,6 +1157,7 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
         emit(inline, 'pause', 28)
         emit(inline, 'play', 30)
         emit(inline, 'playing', 31)
+        Object.defineProperty(inline, 'ended', { value: true })
         emit(inline, 'pause', 32)
         emit(inline, 'ended', 33)
         emit(audio, 'waiting', 34)
@@ -1171,7 +1172,7 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
         { ms: 4, detail: { ...video, phase: 'seek', outcome: 'seeked' } },
         { ms: 25, detail: { ...video, phase: 'attempt', outcome: 'pause', frames: { total: 20, dropped: 3 } } },
         { ms: 1, detail: { ...video, phase: 'resume', outcome: 'playing' } },
-        { ms: 2, detail: { ...video, phase: 'attempt', outcome: 'pause' } },
+        { ms: 2, detail: { ...video, phase: 'attempt', outcome: 'ended' } },
       ])
       const playing = [audio, inline, modal]
       for (const element of playing) Object.defineProperty(element, 'paused', { configurable: true, value: false })

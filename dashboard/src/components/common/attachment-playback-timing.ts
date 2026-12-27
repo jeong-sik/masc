@@ -86,7 +86,8 @@ export function observeAttachmentPlayback(player: HTMLMediaElement, source: 'nat
       if (seek !== null) record('seek', seek, at, 'seeked')
       seek = null
     },
-    pause: at => stop('pause', at),
+    // At the end of a non-looping file the browser fires pause first.
+    pause: at => stop(player.ended ? 'ended' : 'pause', at),
     ended: at => stop('ended', at),
     abort: at => stop('abort', at),
     emptied: at => stop('emptied', at),

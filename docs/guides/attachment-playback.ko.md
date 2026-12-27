@@ -21,7 +21,7 @@ playback.observe({ entryTypes: ['measure'] })
 | resume | play | 한 번 재생됐던 파일이 다시 playing에 이르기까지 |
 | rebuffer | 재생 중 첫 waiting | 다음 playing까지. 탐색 중 waiting은 별도로 세지 않는다. |
 | seek | seeking | seeked까지. 일시 정지 중에도 탐색할 수 있다. |
-| attempt | play | pause, ended, error, abort, emptied 중 처음까지. 시작과 끊김을 포함한다. |
+| attempt | play | pause, ended, error, abort, emptied 중 처음까지. 시작과 끊김을 포함한다. [파일 끝에서 pause가 먼저 오면](https://html.spec.whatwg.org/multipage/media.html#ended-playback) 플레이어의 ended 값을 보고 완주로 기록한다. |
 
 지연을 요약할 때는 `outcome`이 playing인 세 종류와 seeked인 탐색을 각각 집계한다. 중단된 구간은 중단 이유와 함께 따로 센다. 탐색으로 끊긴 대기는 seeking으로 끝난다. 구간이 겹칠 수 있어 합산하면 안 된다. playing은 브라우저가 재생을 시작했다는 신호다. 첫 프레임을 본 시각이나 소리가 들린 시각은 알 수 없다.
 

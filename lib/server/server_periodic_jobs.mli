@@ -21,4 +21,5 @@ val start :
   unit
 (** After each [pass_every_s], runs the jobs that are due, in the order of the
     list and one at a time. A job that raises is logged under its name; the
-    jobs after it run, and it runs again after its period. *)
+    jobs after it run, and it is tried again at the next pass. Only a run that
+    returns moves its next due time forward by its period. *)

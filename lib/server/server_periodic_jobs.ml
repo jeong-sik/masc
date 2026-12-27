@@ -32,8 +32,8 @@ let start ~sw ~clock ~label ~pass_every_s jobs =
       Some
         ( job.name
         , fun () ->
-            next := now +. job.every_s;
-            job.run () )
+            job.run ();
+            next := now +. job.every_s )
   in
   Server_bootstrap_loops_fiber.fork_logged_fiber
     ~sw

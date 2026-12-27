@@ -3050,6 +3050,7 @@
 (include stanzas/test_keeper_execution_join.inc)
 (include stanzas/test_change_driven_read.inc)
 (include stanzas/test_server_periodic_jobs.inc)
+(include stanzas/test_server_retention.inc)
 (include stanzas/test_server_observation_input.inc)
 (include stanzas/test_server_observation_writers.inc)
 (include stanzas/test_dashboard_observation_broadcast.inc)

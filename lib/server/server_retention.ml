@@ -13,23 +13,69 @@ let prune_day_files ~base_path =
       outcome.days
 ;;
 
+let compaction_store_entries keepers_dir =
+  match Unix.stat keepers_dir with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> []
+  | { Unix.st_kind =
+        ( Unix.S_REG
+        | Unix.S_CHR
+        | Unix.S_BLK
+        | Unix.S_LNK
+        | Unix.S_FIFO
+        | Unix.S_SOCK )
+    ; _
+    } -> []
+  | { Unix.st_kind = Unix.S_DIR; _ } ->
+    let names = Sys.readdir keepers_dir in
+    Array.sort String.compare names;
+    Array.to_list names
+    |> List.filter_map (fun entry ->
+      match Filename.chop_suffix_opt ~suffix:Keeper_compaction.db_suffix entry with
+      | None -> None
+      | Some keeper_id ->
+        if String.equal keeper_id ""
+        then None
+        else (
+          let path = Filename.concat keepers_dir entry in
+          match Unix.lstat path with
+          | { Unix.st_kind = Unix.S_REG; _ } -> Some (keeper_id, Ok ())
+          | { Unix.st_kind =
+                ( Unix.S_DIR
+                | Unix.S_CHR
+                | Unix.S_BLK
+                | Unix.S_LNK
+                | Unix.S_FIFO
+                | Unix.S_SOCK )
+            ; _
+            } -> None
+          | exception Unix.Unix_error (Unix.ENOENT, _, _) -> None
+          | exception Unix.Unix_error (code, fn, arg) ->
+            Some
+              ( keeper_id
+              , Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)) )))
+;;
+
 let maintain_compaction_stores ~base_path =
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  let maintain keeper_id =
-    match Keeper_compaction.maintain ~keepers_dir ~keeper_id () with
-    | Ok () -> ()
-    | Error error ->
+  let maintain keeper_id = function
+    | Error detail ->
       Log.Keeper.warn
         ~keeper_name:keeper_id
-        "compaction store upkeep failed: %s"
-        (Keeper_compaction.store_error_to_string error)
+        "compaction store upkeep skipped: %s"
+        detail
+    | Ok () ->
+      (match Keeper_compaction.maintain ~keepers_dir ~keeper_id () with
+       | Ok () -> ()
+       | Error error ->
+         Log.Keeper.warn
+           ~keeper_name:keeper_id
+           "compaction store upkeep failed: %s"
+           (Keeper_compaction.store_error_to_string error))
   in
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    if Sys.file_exists keepers_dir then Sys.readdir keepers_dir else [||])
-  |> Array.to_list
-  |> List.sort String.compare
-  |> List.filter_map (Filename.chop_suffix_opt ~suffix:Keeper_compaction.db_suffix)
-  |> List.map (fun keeper_id -> keeper_id, fun () -> maintain keeper_id)
+    compaction_store_entries keepers_dir)
+  |> List.map (fun (keeper_id, entry_result) ->
+    keeper_id, fun () -> maintain keeper_id entry_result)
   |> Server_bootstrap_loops_fiber.run_steps
        ~on_error:(Server_bootstrap_loops_fiber.log_server_step_failure "compaction store upkeep")
 ;;

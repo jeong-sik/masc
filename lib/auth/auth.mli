@@ -75,6 +75,10 @@ val authorize_permission_for_role :
 
 (** {1 Request admission} *)
 
+val pat_effect_of_permission : permission -> Authz_types.Effect.t option
+(** The effect a permission needs in the scope of a PAT, or [None] for the
+    permissions a PAT never gets (design 4.4, user decision 2026-11-08). *)
+
 val authorize_permission_for_pat_binding :
   agent_name:string ->
   pat_binding:Authz_types.Pat_binding.t ->

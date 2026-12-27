@@ -510,7 +510,7 @@ method 와 상관없이 거절한다(`Authz_browser_request.unsafe_needs`).
 PAT 는 `CanAdmin`, `CanInit`, `CanReset` 을 받지 않는다(403,
 `a PAT does not get …`). 나머지 권한은 PAT 범위의 효과로 본다. `CanReadState` 는
 `Read_state`, task·broadcast·vote·`CanPlayMachine` 은 `Use_tool` 이다
-(`Auth_gate.pat_effect`).
+(`Auth.pat_effect_of_permission`).
 
 도구 호출은 `Tool_catalog` 에 등록된 도구별 `required_permission` 을 요구한다.
 등록되지 않은 도구 이름은 접두사와 상관없이 거부한다(`Auth_gate.tool_need`).

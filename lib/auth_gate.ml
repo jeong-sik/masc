@@ -312,21 +312,6 @@ let credential trusted ~now_ms request =
   | Ok None | Error (_ : reason) -> None
 ;;
 
-(* The effect a permission needs in the scope of a PAT, or [None] for the
-   permissions a PAT never gets (design 4.4, user decision 2026-11-08). *)
-let pat_effect : Masc_domain.permission -> Effect.t option = function
-  | Masc_domain.CanReadState -> Some Effect.Read_state
-  | Masc_domain.CanAddTask
-  | Masc_domain.CanClaimTask
-  | Masc_domain.CanCompleteTask
-  | Masc_domain.CanBroadcast
-  | Masc_domain.CanVote
-  | Masc_domain.CanPlayMachine -> Some Effect.Use_tool
-  | Masc_domain.CanInit
-  | Masc_domain.CanReset
-  | Masc_domain.CanAdmin -> None
-;;
-
 let is_human_member (who : authenticated) =
   match who.principal, who.role with
   | Authz_types.Principal.Human (_ : Authz_types.User_id.t), (Masc_domain.Admin | Masc_domain.Worker) -> true
@@ -343,7 +328,7 @@ let permits ~role ~narrowing ~pat_binding permission =
     (match pat_binding with
      | Pat_binding.Not_pat -> Ok ()
      | Pat_binding.Pat { Pat_scope.scope; expires_at = _ } ->
-       (match pat_effect permission with
+       (match Auth.pat_effect_of_permission permission with
         | None -> Error (Pat_admin_permission permission)
         | Some effect_ ->
           if Effect_scope.mem effect_ scope.Authorization_scope.allowed_effects

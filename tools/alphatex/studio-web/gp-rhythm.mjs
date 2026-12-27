@@ -28,7 +28,7 @@ function writeRhythm(rhythm, { duration, dots = 0, numerator = 1, denominator = 
   field(rhythm, 'NoteValue', duration)
 }
 
-function rest(tree, value) {
+export function rest(tree, value) {
   const beat = tree.create('Beats'), rhythm = tree.create('Rhythms')
   writeRhythm(rhythm, value)
   field(beat, 'Dynamic', 'MF')
@@ -44,7 +44,7 @@ export function freeVoice({ voices, line }, pos) {
 // The GP reader chains each voice to the same numbered slot in the
 // following measure, including through empty measures. Change the width
 // of the staff once, preserving holes and every occupied slot.
-function alignVoices(tree, staffSlot) {
+export function alignVoices(tree, staffSlot) {
   const rows = tree.masters.map(master => {
     const bar = tree.at(master, 'Bars', staffSlot)
     return { master, slots: refs(bar, 'Voices') }

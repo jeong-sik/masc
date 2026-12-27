@@ -33,6 +33,7 @@ function unpack(bytes, zip, limit) {
 // Keep unfamiliar GPIF elements, fonts, audio, and stylesheet files. Passing
 // every edition through a fresh GP7 exporter would rebuild these from scratch.
 export function openGpArchive(source, { engine, zip }) {
+  const archiveId = Symbol('GP')
   const limit = new engine.Settings().importer.maxDecodingBufferSize
   const read = bytes => engine.importer.ScoreLoader.loadScoreFromBytes(bytes, new engine.Settings())
   const packed = source[0] === 0x50 && source[1] === 0x4b ? unpack(source, zip, limit) : null
@@ -45,7 +46,7 @@ export function openGpArchive(source, { engine, zip }) {
   const path = entries[0]
   const before = [], after = []
   let serial = 0, saved = 0
-  const initial = () => ({ tree: xmlOf(files[path]), bytes: original, score: read(original), id: 0,
+  const initial = () => ({ archiveId, tree: xmlOf(files[path]), bytes: original, score: read(original), id: 0,
     views: trackViews(files) })
   let state = initial()
   if (input && (input.masterBars.length !== state.score.masterBars.length || input.tracks.length !== state.score.tracks.length))
@@ -57,7 +58,7 @@ export function openGpArchive(source, { engine, zip }) {
     const score = read(bytes)
     if (score.masterBars.length !== tree.masters.length || score.tracks.length !== tree.order.length)
       throw new Error('다시 연 악보에서 마디나 트랙 수가 달라졌습니다.')
-    return { tree, bytes, score, id, views }
+    return { archiveId, tree, bytes, score, id, views }
   }
   function checkpoint() {
     return { id: state.id, compressed: zip.deflateSync(bytesOf(state.tree.doc)), views: state.views }
@@ -84,7 +85,7 @@ export function openGpArchive(source, { engine, zip }) {
     edit(change) {
       const draft = gpTree(state.tree.doc.cloneNode(true))
       const views = trackViews(state.views)
-      const check = change(draft, state.score, views)
+      const check = change(draft, state.score, views, archiveId)
       const next = candidate(bytesOf(draft.doc), serial + 1, views)
       check?.(next)
       before.push(checkpoint())

@@ -24,15 +24,14 @@
   outline-offset: -2px;
 }
 
-/* Forced colours can turn a transparent tap highlight into a solid block
-   over the newly opened dialog. Only the touch opener paints its system
-   colours explicitly. Keep the system focus ring and pressed outline. */
-@media (forced-colors: active) and (any-pointer: coarse) {
+/* A forced tap highlight can cover the dialog. Use the system canvas pair
+   on the opener because ButtonFace can be translucent on macOS. */
+@media (forced-colors: active) {
   .kp-chat-toolbar .kp-chat-picture {
     forced-color-adjust: none;
-    color: ButtonText;
-    background: ButtonFace;
-    border-color: ButtonText;
+    color: CanvasText;
+    background: Canvas;
+    border-color: currentColor;
     box-shadow: none;
   }
 

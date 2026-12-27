@@ -88,6 +88,7 @@ test('whatever comes of a change leads back to it', PATIENT, async t => {
     // It leaves less room to what is measured by it, and no room for two cards beside each other.
     'a rule of the sheet': { edits: [{ old: 'main{padding:16px', new: 'main{padding:50px' }] },
     'the styles of the page itself': { edits: [{ old: 'body{margin:0', new: 'body{margin:0;padding:12px' }] },
+    'the ground of the page, which shows wherever nothing lies on it': { edits: [{ old: 'body{margin:0', new: 'body{margin:0;background:#f1e4d0' }] },
     'a rule that is for others now': { edits: [{ old: '.note{', new: 'td{' }] },
     'a rule that stands before the one that it had the last word over': { edits: [{ old: WIDE, new: '' }, { old: 'body{', new: `${WIDE} body{` }] },
     'a margin that reaches out of what holds it': { edits: [{ old: '.note{', new: '.note{margin-bottom:40px;' }] },
@@ -208,11 +209,13 @@ test('two drawings of a page are the same, and what looks otherwise without a re
   const { after } = await studio(t, LIST, ['390']), again = await after({})
   assert.deepEqual(again.changes, [])
   assert.ok(again.same.length > 0)
-  // Nothing reads the first letter of an element on its own.
-  const { asked, unasked } = await after({ edits: [{ old: 'margin:0}', new: 'margin:0} span::first-letter{color:#f00}' }] })
-  assert.deepEqual(keys(asked), ['<style>'])
-  assert.ok(unasked.length > 0)
-  for (const { key } of unasked) assert.match(key, / pixels$/)
+  // Nothing reads the first letter of an element on its own. That the page is laid out otherwise is no reason for it.
+  for (const page of ['', 'body{position:relative}']) {
+    const { asked, unasked } = await after({ edits: [{ old: 'margin:0}', new: `margin:0} ${page} span::first-letter{color:#f00}` }] })
+    assert.deepEqual(keys(asked), ['<style>'])
+    assert.ok(unasked.length > 0)
+    for (const { key } of unasked) assert.match(key, / pixels$/)
+  }
 })
 
 test('only what is drawn counts as gone or new in a page typed anew', PATIENT, async t => {

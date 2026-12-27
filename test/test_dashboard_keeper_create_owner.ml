@@ -476,7 +476,7 @@ let test_create_firecracker_keeper () =
       | _ -> Alcotest.fail "the VM backend cannot be selected" in
     let changes =
       [ instructions; set_keeper "sandbox_profile" "microvm"; set_keeper "sandbox_image" "base"
-      ; set_keeper "microvm_backend" selected ] in
+      ; set_keeper "microvm_backend" selected; set_keeper "network_mode" "policy" ] in
     Alcotest.(check int) "Keeper created" 200
       (status_of (create ~changes ~config ~caller:(Some (admin_caller fx)) ~dry_run:false name));
     match Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
@@ -484,7 +484,9 @@ let test_create_firecracker_keeper () =
     | Error error -> Alcotest.fail error.detail
     | Ok profile ->
       Alcotest.(check bool) "the saved profile selects Firecracker at boot" true
-        (profile.microvm_backend = Some Keeper_microvm_backend.Firecracker))
+        (profile.microvm_backend = Some Keeper_microvm_backend.Firecracker);
+      Alcotest.(check bool) "the saved profile requests the allowlist proxy" true
+        (profile.network_mode = Some Keeper_types_profile_sandbox.Network_policy))
 ;;
 
 let test_a_switch_the_file_sets_is_shown () =
@@ -972,7 +974,7 @@ let () =
             `Quick
             test_a_new_keeper_picks_a_shipped_image
         ; Alcotest.test_case
-            "the selected Firecracker backend reaches the stored profile"
+            "the selected Firecracker backend and network reach the stored profile"
             `Quick
             test_create_firecracker_keeper
         ; Alcotest.test_case

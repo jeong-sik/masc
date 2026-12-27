@@ -38,7 +38,7 @@ Linux에서 Keeper를 만드는 방법은
 | `apple_container` | 뜬다 | sparse ext4 작업 볼륨(`masc-keeper-ws-<작업 공간 해시>-work-<keeper>`)과 부팅마다 새로 만드는 빌드 볼륨(`masc-keeper-ws-<작업 공간 해시>-build-<keeper>`)을 붙인다. 그 작업 볼륨이 없고 옛 이름(`masc-keeper-work-<keeper>`)의 볼륨이 있으면 그 작업 볼륨을 붙인다. 빌드 볼륨은 이때도 작업 공간 이름이 든 것을 쓴다. Keeper 해산 시 소유권을 확인할 수 없으면 볼륨 자동 삭제를 건너뛴다 |
 | `nerdctl_kata` | 뜬다 (`network_mode = "none"` 또는 `"inherit"`) | `nerdctl volume create` + `inspect` 로 호스트 관리형 디렉터리 볼륨을 확인해 붙인다 (`capacity_enforced=false; host filesystem capacity applies`). `network_mode = "policy"` 는 지원하지 않는다 |
 | `microsandbox` | `microvm_constraint_unexpressible` | 작업 볼륨(`msb volume create --kind dir`)은 준비되지만, `msb 0.6.16` 에 `--cap-drop` 과 `--read-only` 가 없어 프로필이 요구하는 격리 플래그를 줄 수 없으므로 부팅을 거절한다 |
-| `firecracker` | Linux/KVM에서 커널과 ext4 이미지로 부팅 | 작업 공간과 Keeper별로 ext4 작업 디스크를 보존한다. `none`과 전용 TAP을 준비한 `inherit`를 지원한다. 명령과 파일은 vsock으로 주고받는다 |
+| `firecracker` | Linux/KVM에서 커널과 ext4 이미지로 부팅 | 작업 공간과 Keeper별로 ext4 작업 디스크를 보존한다. 명령과 파일은 vsock으로 주고받는다. 기본값 `none`은 외부 연결을 차단한다. [`policy`](operations/egress-policy-runbook.md)는 vsock으로 Keeper 전용 프록시에 연결한다. `inherit`에만 전용 TAP이 필요하다 |
 
 #### Apple·Kata·microsandbox의 볼륨 이름과 정리
 

@@ -24,8 +24,11 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: zoom-real }
-          - { os: macos-26, what: zoom-real }
+          - { os: ubuntu-24.04, what: line }
+          - { os: macos-26, what: line }
+          - { os: ubuntu-24.04, what: planted-count }
+          - { os: ubuntu-24.04, what: kit-try }
+          - { os: macos-26, what: kit-try }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

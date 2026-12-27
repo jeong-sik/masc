@@ -1,0 +1,11 @@
+<style>
+  .many { display: grid; gap: var(--gap-tight); font-size: var(--note-size); color: var(--ink-soft) }
+  .many > button { display: flex; flex-wrap: wrap; gap: 4px; padding: .5em .75em; min-height: 2.8em; font-size: var(--text-size); color: var(--ink); text-align: start; background: var(--paper); border: 1px solid var(--rule); border-radius: var(--radius-control) }
+  .many > button:hover { border-color: var(--ink) }
+  .many > button:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px }
+  .many > button:disabled { background: var(--paper-alt); border-style: dashed }
+  .many b { padding: 0 .5em; font-weight: 400; background: var(--paper-alt); border-radius: 5px }
+  .many [popover] { position-area: end span-end; margin: 4px 0; padding: 12px; font-size: var(--text-size); color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: var(--radius-control); box-shadow: 0 8px 20px rgb(0 0 0 / .18) }
+  .many [popover]:popover-open { display: grid; gap: var(--gap) }
+</style>
+<div class="many">{label}<button type="button" popovertarget="{id}"><slot name="chosen">{none=아직 없음}</slot></button><div popover id="{id}"><slot></slot></div></div>

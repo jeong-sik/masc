@@ -1,0 +1,148 @@
+<style>
+  /* 골 하나가 자다. 함 3 + 쉬는 나흘 32 + 밑대 1 + 여는 사흘 24 = 예순 골이 한 화면이다. */
+  .front {
+    --s: round(var(--slat), 1px);          /* 골이 화소 사이에 걸려 흐려지지 않게 */
+    --bay: calc(var(--s) * 8);             /* 하루 한 칸 */
+    display: grid;
+    grid-template-columns: var(--edge) [day] calc(var(--s) * 7) var(--gap-wide) [what] 1fr var(--edge);
+    grid-template-rows: minmax(calc(var(--s) * 3), auto) 1fr auto;
+    min-block-size: 100svh;
+    overflow: clip;
+  }
+  main, .days { display: contents; }
+  .hood, .shut, .open, .bay { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; }
+
+  /* 간판 글자: 몸통만 남겨 칸에 맞추고, 글꼴이 왼쪽에 두는 빈틈을 뺀다 */
+  .sign {
+    font-family: var(--title-face); font-weight: var(--title-weight);
+    letter-spacing: var(--title-track); line-height: var(--title-lead);
+    text-box: trim-both cap alphabetic;
+    margin-inline-start: -.06em;
+    list-style: none;
+  }
+
+  /* 셔터를 감는 함: 가게 이름 */
+  .hood { position: relative; z-index: 2; align-items: center; background: var(--paper-alt); color: var(--paint); }
+  .name { grid-column: day; align-self: end; margin-block-end: var(--gap-tight); font-size: var(--lead-size); white-space: nowrap; }
+  .about { grid-column: what / -1; }
+
+  /* 글자는 밑줄로 세운다. 일곱 골을 쓰고 남은 한 골에서 검은 줄을 뺀 만큼을 위아래로 나눈다 */
+  .day, .word { align-self: end; margin-block-end: calc((var(--s) + var(--rule-width)) / 2); }
+  .day { grid-column: day; font-size: var(--head-size); font-weight: var(--head-weight); }
+
+  /* 내려온 나흘 */
+  .shut {
+    position: relative; z-index: 1; align-self: end;
+    grid-template-rows: repeat(4, var(--bay));
+    background: var(--paper);
+  }
+  .word { grid-row: 1 / -1; white-space: nowrap; color: var(--paint); }
+  /* 골은 글자 위로 지나간다. 셔터에 칠한 글자라 접힌 자리마다 끊긴다. 하루가 끝나는 골만 검다 */
+  .shut::after {
+    content: ""; position: absolute; inset: calc(var(--bay) * -6) 0 0; pointer-events: none;
+    background:
+      repeating-linear-gradient(transparent 0 calc(var(--bay) - var(--rule-width)), var(--ink) 0 var(--bay)) bottom / 100% calc(var(--bay) * 4) no-repeat,
+      repeating-linear-gradient(transparent 0 calc(var(--s) - var(--rule-width)), var(--rule) 0 var(--s));
+  }
+  /* 셔터 밑대. 마지막 골의 줄까지 덮어 한 덩어리로 끝난다 */
+  .shut::before {
+    content: ""; position: absolute; z-index: 1; inset: calc(100% - var(--rule-width)) 0 auto;
+    block-size: calc(var(--gap-section) + var(--rule-width)); background: var(--paper-alt);
+  }
+
+  /* 올라간 사흘 */
+  .open { margin-block-start: var(--gap-section); padding: 0; list-style: none; grid-auto-rows: minmax(var(--bay), auto); background: var(--accent); color: var(--accent-ink); }
+  .bay { position: relative; align-items: center; }
+  .bay:not(:last-child)::after { content: ""; position: absolute; inset: auto 0 0; block-size: var(--rule-width); background: var(--accent-ink); }
+  .offer { grid-column: what / -1; display: grid; justify-items: start; row-gap: var(--gap); }
+  .bread { font-size: var(--lead-size); }
+  .book {
+    display: inline-grid; align-items: center; min-block-size: calc(var(--s) * 3); padding-inline: var(--gap);
+    background: var(--accent-ink); color: var(--accent); border-radius: var(--radius-control); text-decoration: none;
+    transition: color var(--quick) var(--ease), background-color var(--quick) var(--ease);
+  }
+  .book::after { content: ""; position: absolute; inset: 0; }      /* 칸 어디를 눌러도 그날 예약 */
+  .bay:hover .book { background: var(--paint); color: var(--ink); }
+  .book:focus-visible { outline: var(--rule-width) solid var(--accent-ink); outline-offset: var(--rule-width); }
+
+  @media (width < 900px) {
+    /* 세로로 쓴다. 한 글자가 이틀을 내려온다 */
+    .word {
+      grid-column: what; place-self: start; margin: 0 0 0 -.089em;
+      writing-mode: vertical-rl; text-box: normal; letter-spacing: calc(var(--bay) * 2 - 1em);
+      font-size: min(var(--title-size), calc(var(--s) * 19.5));
+    }
+  }
+  @media (width >= 900px) {
+    /* 셋째 줄은 "힘"의 왼쪽 획에서 시작한다 */
+    .front {
+      grid-template-columns: var(--edge) [day] calc(var(--s) * 7) var(--gap-wide)
+        [what] minmax(max-content, calc(var(--title-size) * .837 - var(--gap-wide))) var(--gap-wide) [how] 1fr var(--edge);
+    }
+    .word { grid-column: what / -1; font-size: var(--title-size); }
+    .offer { display: contents; }
+    .bread { grid-column: what; }
+    .book { grid-column: how; justify-self: start; }
+  }
+
+  /* 낮은 창에서도 한 주가 한 화면이다. 골이 온 화소로 떨어지는 비율로 통째로 줄인다 */
+  @media (width >= 900px) and (height < 900px) {
+    .front {
+      --k: calc(round(down, max(100svh / 60, 12px), 1px) / var(--s));
+      zoom: var(--k); min-block-size: calc(100svh / var(--k));
+    }
+  }
+
+  /* 세 번 당겨 세 칸을 연다 */
+  @media (prefers-reduced-motion: no-preference) {
+    .shut { animation: pull calc(var(--slow) * 3) var(--ease) backwards; }
+  }
+  @keyframes pull {
+    from { translate: 0 calc(var(--bay) * 3); }
+    33.3% { translate: 0 calc(var(--bay) * 2); }
+    66.7% { translate: 0 var(--bay); }
+  }
+</style>
+
+<div class="front">
+  <header class="hood">
+    <h1 class="sign name">느린빵</h1>
+    <p class="about">연남동에서 사워도우만 굽습니다</p>
+  </header>
+
+  <main>
+    <section class="shut" aria-label="쉬는 날">
+      <ol class="days">
+        <li class="sign day">일</li>
+        <li class="sign day">월</li>
+        <li class="sign day">화</li>
+        <li class="sign day">수</li>
+      </ol>
+      <h2 class="sign word">닫힘</h2>
+    </section>
+
+    <ol class="open" start="5" aria-label="여는 날">
+      <li class="bay">
+        <h2 class="sign day">목</h2>
+        <div class="offer">
+          <p class="sign bread">사워도우 60개</p>
+          <a class="book" href="#thu">수요일 저녁 6시까지 예약하기</a>
+        </div>
+      </li>
+      <li class="bay">
+        <h2 class="sign day">금</h2>
+        <div class="offer">
+          <p class="sign bread">사워도우 60개</p>
+          <a class="book" href="#fri">목요일 저녁 6시까지 예약하기</a>
+        </div>
+      </li>
+      <li class="bay">
+        <h2 class="sign day">토</h2>
+        <div class="offer">
+          <p class="sign bread">사워도우 60개</p>
+          <a class="book" href="#sat">금요일 저녁 6시까지 예약하기</a>
+        </div>
+      </li>
+    </ol>
+  </main>
+</div>

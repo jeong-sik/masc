@@ -1,0 +1,13 @@
+<style>
+  .pick { display: grid; gap: var(--gap-tight); font-size: var(--note-size); color: var(--ink-soft) }
+  .pick select, .pick select::picker(select) { appearance: base-select }
+  .pick select { font-size: var(--text-size); color: var(--ink); padding: .6em .75em; background: var(--paper); border: 1px solid var(--rule); border-radius: var(--radius-control) }
+  .pick select:hover { border-color: var(--ink) }
+  .pick select:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px }
+  .pick select:disabled { background: var(--paper-alt); border-style: dashed }
+  .pick select::picker(select) { margin-top: 4px; padding: 4px; color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: var(--radius-control); box-shadow: 0 8px 20px rgb(0 0 0 / .18) }
+  .pick option { padding: .5em .6em; border-radius: 5px }
+  .pick option:checked { font-weight: 700 }
+  .pick option:is(:hover, :focus-visible) { background: var(--paper-alt) }
+</style>
+<label class="pick">{label}<select name="{name}"><slot></slot></select></label>

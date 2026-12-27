@@ -134,17 +134,10 @@ let project_host_mount_aliases ~aliases path =
 (** Path allowlist. When workdir is set, restrict to workdir + /tmp only.
     When unset, allow /tmp, cwd subtree, and the documented sandbox workspace
     root from [Host_config.sandbox_workspace_root]. In both cases a path
-    within one of [host_extra_roots] (after {!project_host_mount_aliases}
-    and {!resolve_path}) or [extra_roots] (lexically) is also allowed. *)
-let validate_path
-      ?workdir
-      ?(host_extra_roots = [])
-      ?(host_mount_aliases = [])
-      ~extra_roots
-      path
-  =
-  let host_path = project_host_mount_aliases ~aliases:host_mount_aliases path in
-  let resolved = resolve_path ?base_dir:workdir host_path in
+    within one of [host_extra_roots] (after {!resolve_path}) or [extra_roots]
+    (lexically) is also allowed. *)
+let validate_path ?workdir ?(host_extra_roots = []) ~extra_roots path =
+  let resolved = resolve_path ?base_dir:workdir path in
   let within_default_boundary =
     match workdir with
     | Some wd ->

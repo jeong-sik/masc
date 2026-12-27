@@ -48,16 +48,14 @@ val project_host_mount_aliases :
 val validate_path :
   ?workdir:string ->
   ?host_extra_roots:string list ->
-  ?host_mount_aliases:host_mount_alias list ->
   extra_roots:string list ->
   string ->
   bool
 (** Resolve symlinks and validate only objective cwd/host-sandbox containment.
     No caller identity or product metadata is accepted at this boundary.
-    [host_mount_aliases] project container-namespace absolute paths under a
-    bind-mounted Keeper root into their corresponding host paths before
-    {!resolve_path} runs, so host symlinks pointing outside the mount fail
-    closed.
+    A path of a container is given as the host path it stands for
+    ({!project_host_mount_aliases}), so host symlinks pointing outside the
+    mount fail closed.
     [host_extra_roots] are additional roots on this host, checked after
     {!resolve_path} so symlinks pointing outside them are rejected.
     [extra_roots] are further allowed roots on the machine the command runs

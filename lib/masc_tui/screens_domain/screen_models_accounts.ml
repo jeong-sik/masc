@@ -198,17 +198,20 @@ let lines view =
   let head =
     title view ~ko:"함께 쓰는 모델 계정" ~en:"Shared model accounts"
       ~about:
-        (match List.filter Models_rows.takes_turns services with
+        (let by_hand = ("< >로 순서를 바꿉니다.", "< > changes their order.") in
+         match List.filter Models_rows.takes_turns services with
          | [] -> []
          | ranked when List.exists (fun (s : service) -> s.start = By_keeper) ranked ->
              [
                ( "한 계정이 안 되면 다음 계정을 씁니다."
                , "When one cannot answer, the next one is used." );
+               by_hand;
              ]
          | _ :: _ ->
              [
                ( "위에 있는 계정부터 쓰고, 안 되면 다음 계정을 씁니다."
                , "The one on top is used first. When it cannot answer, the next one is." );
+               by_hand;
              ])
   in
   let folded =

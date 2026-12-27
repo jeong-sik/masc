@@ -122,6 +122,13 @@ let test_a_new_order_is_saved_whole () =
        ])
     (made (back :: back :: letters "grok-4.7" @ [ enter ]))
 
+let test_the_context_of_every_order_is_one_key_away () =
+  let settings = Fixture.settings in
+  let opened_by keys store = open_now (fst (press keys store)) in
+  Alcotest.(check bool) "it opens what the line on top opens" true
+    (opened_by (letters "c") (on_order "reviewers" settings)
+     = opened_by [ enter ] (on (Line Context_cap) settings))
+
 let test_a_model_is_replaced_from_wherever_a_person_is () =
   let settings = Fixture.settings in
   let ({ service; model; _ } : spec) = List.hd (specs settings "main") in
@@ -844,6 +851,8 @@ let () =
           case "one model after another" test_one_model_after_another;
           case "a new order is saved whole" test_a_new_order_is_saved_whole;
           case "a model with its effort and context" test_a_model_with_its_effort_and_context;
+          case "the context of every order, from any line"
+            test_the_context_of_every_order_is_one_key_away;
           case "a model replaced from any line"
             test_a_model_is_replaced_from_wherever_a_person_is;
           case "a model nobody lists" test_a_model_nobody_lists_and_its_service;

@@ -95,6 +95,25 @@ describe('where a setting is listed', () => {
     expect(words('ko', 'fusion.added_later')).toEqual([['Server label', 'Server words']])
   })
 
+  it.each(['ko', 'en'] as const)('keeps each approval deadline with its own value, bounds and name in %s', (lang) => {
+    const seconds = (key: string, value: number, max: number | null): ConfigFieldSpec => ({
+      ...field(key), current_value: value, label: key, description: `Server description of ${key}`,
+      kind: { type: 'float', unit: 'seconds', range: { min: 0, min_exclusive: false, max, max_exclusive: false } },
+    })
+    const times = [seconds('approval.wait_sec', 60, 3600), seconds('approval.late_window_sec', 0, null)]
+    const sections = placeSettings([category('turn', times)], lang)
+      .flatMap(page => page.sections).filter(section => section.fields.length > 0)
+    expect(sections).toHaveLength(1)
+    expect(sections[0]!.id).toBe('approval')
+    const fields = sections[0]!.fields
+    expect(fields).toHaveLength(times.length)
+    for (const time of times) {
+      const { full_key, current_value, kind } = time
+      const [label, description] = lang === 'ko' ? SETTINGS_FIELD_NAMES[full_key]! : [time.label, time.description]
+      expect(fields).toContainEqual(expect.objectContaining({ full_key, current_value, kind, label, description }))
+    }
+  })
+
   it('gives no two settings one Korean name', () => {
     const names = Object.values(SETTINGS_FIELD_NAMES).map(([name]) => name)
     expect(names.filter((name, index) => names.indexOf(name) !== index)).toEqual([])

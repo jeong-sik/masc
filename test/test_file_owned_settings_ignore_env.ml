@@ -85,6 +85,7 @@ let file_owned_keys =
   ; "turn.checkpoint_save_min_interval_sec"
   ; "turn.redact_account_names"
   ; "approval.wait_sec"
+  ; "approval.late_window_sec"
   ; "approval.judge_max_concurrent"
   ; "approval.judge_thinking_blocks"
   ; "approval.judge_stderr_bytes"

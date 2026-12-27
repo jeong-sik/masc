@@ -709,19 +709,26 @@ let test_replaced_approval_prompt_cannot_be_claimed () =
   in
   let timed_out registration =
     ignore (register registration);
-    ignore (A.mark_timed_out ~now:1. ~ttl_sec:10. ~approval_id);
+    ignore (A.mark_timed_out ~now:1. ~expires_at:(Some 11.) ~approval_id);
     Option.get (A.find_prompt ~now:2. ~approval_id)
   in
   let claim prompt =
     A.claim_slack_settlement ~prompt ~actor:"U123" ~outcome_label:"approved"
   in
   Fun.protect ~finally:(fun () -> A.remove_prompt ~approval_id) (fun () ->
+    List.iter (fun expires_at ->
+      ignore (register 'a');
+      check bool "retire the buttons even when no late answer is possible" true
+        (Option.is_some (A.mark_timed_out ~now:1. ~expires_at ~approval_id));
+      check bool "no prompt remains for an expired or unrecorded wait" true
+        (Option.is_none (A.find_prompt ~now:1. ~approval_id)))
+      [ None; Some (Float.pred 1.) ];
     let old = register 'a' in
     let current = register 'b' in
     check bool "a stale lookup cannot claim its replacement" false (claim old);
     check bool "the replacement remains available" true (claim current);
     let racing = register 'a' in
-    ignore (A.mark_timed_out ~now:1. ~ttl_sec:10. ~approval_id);
+    ignore (A.mark_timed_out ~now:1. ~expires_at:(Some 11.) ~approval_id);
     check bool "the journal recognizes the same card after its timeout" true
       (A.claim_late_settlement ~now:2. ~prompt:racing);
     check bool "one claim across both phases" false
@@ -736,7 +743,7 @@ let test_replaced_approval_prompt_cannot_be_claimed () =
     check bool "the journal can win before the adapter observes the timeout" true
       (A.claim_late_settlement ~now:2. ~prompt:open_card);
     check bool "the adapter has no second edit" true
-      (Option.is_none (A.mark_timed_out ~now:2. ~ttl_sec:10. ~approval_id));
+      (Option.is_none (A.mark_timed_out ~now:2. ~expires_at:(Some 12.) ~approval_id));
     let old = timed_out 'a' in
     let current = timed_out 'b' in
     check bool "a stale late lookup cannot consume its replacement" false
@@ -1170,12 +1177,19 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
        check bool "settled prompt cleaned from registry" true
          (Option.is_none
             (Slack_tool_approval.find_prompt ~now:1001.0 ~approval_id:claimed_id)));
-  (* On Timed_out, Keeper_chat_slack removes buttons and retains the prompt in
-     Timed_out_pending_late for Keeper_late_approval.ttl_sec so a racing late
-     Slack click remains verifiable. *)
+  (* The adapter handles the timeout halfway through the gate's interval. *)
   let timeout_updates = ref [] in
   let timeout_stream = Masc.Keeper_chat_events.create () in
   let timeout_id = "ap-10-timeout" in
+  let module Late = Masc.Keeper_late_approval in
+  let base_path = Filename.get_temp_dir_name () in
+  let noted = 2000.0 and window = Late.configured_window_sec () in
+  let expires_at = noted +. window in
+  let registration = String.make 64 'a' in
+  Late.note_timed_out (Late.shared ()) ~base_path ~keeper_name:feedback_keeper
+    ~tool_call_id:"tc-10-t" ~approval_id:timeout_id ~tool_name:"keeper_shell"
+    ~slack_registration:registration ~slack_owner_registration:registration
+    ~args:(`Assoc []) ~now:noted ();
   List.iter (Masc.Keeper_chat_events.publish timeout_stream)
     [ Masc.Keeper_chat_events.Run_started { run_id = "run-ap-t"; thread_id = "t" }
     ; Masc.Keeper_chat_events.Tool_approval_requested
@@ -1198,7 +1212,7 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
   Fun.protect
     ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id:timeout_id)
     (fun () ->
-       run_turn ~keeper_name:feedback_keeper ~events:timeout_stream
+       run_turn ~keeper_name:feedback_keeper ~events:timeout_stream ~base_path
          ~send_plain:(fun ~content:_ -> Ok ())
          ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
          ~approval_channel_id:"C123"
@@ -1211,12 +1225,12 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
          ~update_approval:(fun ~ts ~content ~blocks ->
            timeout_updates := (ts, content, blocks) :: !timeout_updates;
            Ok ())
-         ~now:(fun () -> 2000.0)
+         ~now:(fun () -> noted +. window /. 2.)
          ();
        check int "timeout removes buttons via chat.update" 1
          (List.length !timeout_updates);
        (match
-          Slack_tool_approval.find_prompt ~now:2050.0 ~approval_id:timeout_id
+          Slack_tool_approval.find_prompt ~now:expires_at ~approval_id:timeout_id
         with
         | Some
             { Slack_tool_approval.settlement =
@@ -1227,10 +1241,10 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
             (Some (String.make 64 'a')) registration
         | Some _ | None ->
           fail "timed-out prompt must stay retained for late approval within TTL");
-       check bool "timed-out prompt expires after ttl_sec" true
+       check bool "delayed settlement did not restart the clock" true
          (Option.is_none
             (Slack_tool_approval.find_prompt
-               ~now:(2000.0 +. Masc.Keeper_late_approval.ttl_sec +. 1.0)
+               ~now:(Float.succ expires_at)
                ~approval_id:timeout_id)))
 
 let test_approval_rate_limit_releases_prompt_without_retry () =

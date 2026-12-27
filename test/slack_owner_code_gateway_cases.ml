@@ -181,7 +181,9 @@ let the_same_account_cannot_answer_an_earlier_tool_prompt () =
     refuse Approval.Approve
   in
   let on_timed_out () =
-    ignore (Approval.mark_timed_out ~approval_id ~now:(now ()) ~ttl_sec:Masc.Keeper_late_approval.ttl_sec)
+    let now = now () in
+    let expires_at = Some (now +. Masc.Keeper_late_approval.configured_window_sec ()) in
+    ignore (Approval.mark_timed_out ~approval_id ~now ~expires_at)
   in
   let outcome =
     Registry.await_reviewed ~base_path:(Env_config_core.base_path ()) rig.other_approvals

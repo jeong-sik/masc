@@ -121,8 +121,9 @@ val adapter_loop :
     closes, or is interrupted — the adapter removes buttons via [chat.update]
     unless the Slack gateway already claimed the single settlement update, and
     resumes [processing] once all waits settle. On [Timed_out], prompt
-    coordinates are retained for {!Keeper_late_approval.ttl_sec} so a racing
-    late click can still be verified and remembered once.
+    coordinates remain in this process until the recorded question deadline
+    so a racing click can still be verified and remembered once. Only the
+    journaled question and answer can be recovered after restart.
 
     The selected attempt can carry external links and images as blocks
     and Keeper-generated attachments and voice as file uploads. A media-only

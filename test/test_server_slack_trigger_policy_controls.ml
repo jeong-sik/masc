@@ -689,8 +689,9 @@ let test_controls_stay_with_the_original_registration () =
       check bool "the press did not claim the pending prompt" true (find () = Some prior)
     in
     intact ();
-    ignore (Slack_tool_approval.mark_timed_out ~approval_id ~now:(Eio.Time.now clock)
-        ~ttl_sec:Keeper_late_approval.ttl_sec);
+    let now = Eio.Time.now clock in
+    ignore (Slack_tool_approval.mark_timed_out ~approval_id ~now
+        ~expires_at:(Some (now +. Keeper_late_approval.configured_window_sec ())));
     intact ()
   in
   Fun.protect ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
@@ -945,8 +946,9 @@ let test_tool_approval_previous_registration () =
   List.iter (fun (_, _, _, text, _) ->
     check bool "a bystander learns no approval state" false (contains_substring text "이전 Slack 앱 연결"))
     !notices;
-  ignore (Slack_tool_approval.mark_timed_out ~approval_id ~now:(Eio.Time.now clock)
-      ~ttl_sec:Keeper_late_approval.ttl_sec);
+  let now = Eio.Time.now clock in
+  ignore (Slack_tool_approval.mark_timed_out ~approval_id ~now
+      ~expires_at:(Some (now +. Keeper_late_approval.configured_window_sec ())));
   explain ()
 ;;
 
@@ -1372,8 +1374,9 @@ let test_tool_approval_late_answer_remembered () =
     ~message_ts:"1765400020.000500" ~now ();
   (* Simulate Keeper_chat_slack processing Tool_approval_settled { Timed_out }. *)
   ignore
-    (Slack_tool_approval.mark_timed_out ~now
-       ~ttl_sec:Keeper_late_approval.ttl_sec ~approval_id
+    (Slack_tool_approval.mark_timed_out ~now ~approval_id
+       ~expires_at:(Keeper_late_approval.pending_deadline late
+         ~base_path:base ~keeper_name:"luna" ~tool_call_id:"tc-late" ~approval_id)
      : Slack_tool_approval.active_prompt option);
   let edits = ref [] in
   Fun.protect

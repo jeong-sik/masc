@@ -78,6 +78,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'turn.provider_call_deadline_sec': ['응답 없는 모델 호출 대기 시간', '모델 호출이나 도구 안의 모델 호출이 이 시간 동안 진행되지 않으면 멈춘 것으로 봅니다.'],
   'heartbeat.body_timeout_sec': ['한꺼번에 오는 답을 기다리는 시간', '조금씩 보내지 않는 모델의 답을 다 받을 때까지입니다. 비우면 따로 제한하지 않습니다.'],
   'approval.wait_sec': ['승인을 기다리는 시간', '답이 없으면 그 도구를 실행하지 않고 넘어갑니다. 0이면 답할 때까지 기다립니다.'],
+  'approval.late_window_sec': ['시간 초과 후 승인과 재시도 기한', '대기가 끝난 뒤 답할 시간과 답을 받은 뒤 한 번 재시도할 시간에 각각 적용합니다. 0이면 이후 시간 초과된 질문은 늦은 답을 받지 않습니다.'],
   'approval.judge_max_concurrent': ['동시에 도는 자동 승인 판단의 수', 'Keeper 하나에 적용됩니다.'],
   'approval.judge_thinking_blocks': ['자동 승인 판단에 보내는 Keeper의 생각', '최근 것부터 이만큼 보냅니다. 0이면 보내지 않습니다.'],
   'approval.judge_stderr_bytes': ['자동 승인 판단에 보내는 오류 출력', '미리 돌려 본 명령이 거절됐을 때 오류 출력의 끝부분을 보냅니다.'],

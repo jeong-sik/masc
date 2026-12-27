@@ -421,20 +421,21 @@ let claim_slack_settlement ~prompt ~actor ~outcome_label =
     | None | Some { settlement = Open | Timed_out_pending_late _ | Settled_via_slack _; _ } ->
       map, false)
 
-let mark_timed_out ~now ~ttl_sec ~approval_id =
+let mark_timed_out ~now ~expires_at ~approval_id =
   cas_update (fun map ->
     let map = reap_expired ~now map in
     match String_map.find_opt approval_id map with
     | None -> map, None
     | Some ({ settlement = Open; _ } as entry) ->
-      if ttl_sec > 0.0 then
+      (match expires_at with
+       | Some expires_at when Float.is_finite expires_at && now <= expires_at ->
         let updated =
           { entry with
-            settlement = Timed_out_pending_late { expires_at = now +. ttl_sec; opened = entry }
+            settlement = Timed_out_pending_late { expires_at; opened = entry }
           }
         in
         String_map.add approval_id updated map, Some entry
-      else String_map.remove approval_id map, Some entry
+       | Some _ | None -> String_map.remove approval_id map, Some entry)
     | Some ({ settlement = Settled_via_slack _; _ } as entry) ->
       String_map.remove approval_id map, Some entry
     | Some ({ settlement = Timed_out_pending_late _; _ } as entry) ->

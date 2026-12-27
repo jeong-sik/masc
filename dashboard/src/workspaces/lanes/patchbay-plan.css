@@ -68,7 +68,8 @@
 
 .pb-plan-sheet > footer .pb-btn,
 .pb-plan-sources > *,
-.pb-plan-sheet .pb-plan-log,
+.pb-plan-tools .pb-btn,
+.pb-plan-earlier .pb-btn,
 .pb-plan-history .pb-btn {
   height: auto;
   max-width: 100%;
@@ -83,11 +84,41 @@
   cursor: pointer;
 }
 
-.pb-plan-sheet .pb-plan-log {
-  justify-content: flex-start;
-  text-align: start;
-  overflow-wrap: anywhere;
+.pb-plan-tools,
+.pb-plan-earlier,
+.pb-plan-counts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+}
+
+.pb-plan-tools .pb-btn {
+  flex: 1 1 auto;
   font-size: var(--fs-13);
+}
+
+.pb-plan-quote {
+  white-space: pre-wrap;
+}
+
+.pb-plan-counts > span {
+  word-break: keep-all;
+}
+
+.pb-plan-counts > span:last-child {
+  color: var(--pb-ink-soft);
+  font-size: var(--fs-13);
+  font-weight: 500;
+}
+
+.pb-plan-look-back {
+  justify-self: start;
+}
+
+.pb-plan-answer + .pb-plan-look-back {
+  margin-top: var(--sp-2);
 }
 
 .pb-plan-history {
@@ -235,7 +266,8 @@
   font-weight: 650;
 }
 
-.pb-plan-diff [data-change="remove"] .pb-plan-operation {
+.pb-plan-diff [data-change="remove"] .pb-plan-operation,
+.pb-plan-minus {
   color: var(--pb-orange);
 }
 

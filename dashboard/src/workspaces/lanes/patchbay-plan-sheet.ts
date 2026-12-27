@@ -15,7 +15,10 @@ import { useDialogWhileMounted } from './patchbay-dialog'
 import { currentPatchEdit, samePatchAuthority } from './patchbay-edit-rights'
 import { createEmptyPatch, nextUniqueSlug, renderPatchToml, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import { goalPlan, readCheckedPlan } from './patchbay-plan'
-import { followUp, PlanConversation, writtenPlan, type PlanTurn } from './patchbay-plan-conversation'
+import {
+  continuation, PlanConversation, revisit, writtenPlan,
+  type Conversation, type PlanPage, type PlanSuggestion, type PlanTurn,
+} from './patchbay-plan-conversation'
 import type { PatchPlanner, PlanRuntime } from '../../api/patchbay-plan-wire'
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { useEpochAdvance } from '../../lib/use-epoch-advance'
@@ -119,8 +122,9 @@ function PlanSheet(props: SheetProps) {
   const [choices, setChoices] = useState<Choices>({ status: 'loading' })
   const [reading, readAgain] = useState(0)
   const [runtimeId, choose] = useState('')
-  const [turns, setTurns] = useState<readonly PlanTurn[]>([])
-  const [historyOpen, showHistory] = useState(false)
+  const [conversation, setConversation] = useState<Conversation>({ turns: [], later: [] })
+  const { turns, later } = conversation
+  const [page, show] = useState<PlanPage>('review')
   const [error, setError] = useState<string | null>(null)
   const [invalidated, setInvalidated] = useState(false)
   const [takenId, setTakenId] = useState<string | null>(null)
@@ -155,23 +159,24 @@ function PlanSheet(props: SheetProps) {
     if (!panel.current) return
     if (content.current) content.current.scrollTop = 0
     panel.current.focus({ preventScroll: true })
-  }, [turns, historyOpen])
+  }, [turns, page])
   const problem = !validatePatchSlug(id) ? `패치 ID는 영문 소문자와 숫자로 ${PATCH_SLUG_MAX_LEN}자까지 씁니다. 하이픈은 글자 사이에 하나씩만 넣습니다.`
     : stale ? '원본 또는 초안이 바뀌었습니다. 계획을 복사한 뒤 최신 버전에서 다시 열어 주세요.'
       : origin.creating && (props.taken.includes(id) || takenId === id) ? '이미 쓰는 패치 ID입니다.'
         : props.disabled ? '열려 있는 편집을 먼저 마쳐 주세요.' : null
   const busy = operation.running !== null
   const reviewing = last?.kind === 'proposed'
-  const canAsk = !historyOpen && !busy && !problem && !!runtime && !!text.trim()
+  const canAsk = page === 'review' && !busy && !problem && !!runtime && !!text.trim()
 
   const write = (next: string) => {
     setText(next)
     setError(null)
   }
+  const ownText = () => writtenPlan([...turns, ...later], text)
   const resetConversation = () => {
-    write(writtenPlan(turns, text))
-    showHistory(false)
-    setTurns([])
+    write(ownText())
+    show('review')
+    setConversation({ turns: [], later: [] })
     choose('')
   }
   const reject = (failure: string | ApiError) => {
@@ -191,11 +196,23 @@ function PlanSheet(props: SheetProps) {
     }
     setError(failure.message)
   }
-  const resume = (turn: PlanTurn) => {
+  const resume = (turn: PlanSuggestion) => {
     if (operation.inFlight() || text.trim() || stale) return
-    showHistory(false)
-    setTurns(turns.slice(0, turns.indexOf(turn) + 1))
+    show('review')
+    setConversation(revisit(conversation, turn))
     write('')
+  }
+  const returnToLatest = () => {
+    if (operation.inFlight() || stale) return
+    setConversation({ turns: [...turns, ...later], later: [] })
+    setError(null)
+  }
+  const accept = (turn: PlanTurn) => {
+    setConversation({ turns: [...turns, turn], later: [] })
+    // A dropped provisional route can be invisible in the cumulative edit.
+    // Show that comparison before returning to the full change on apply.
+    if (turn.kind === 'proposed' && turn.change.sincePrevious?.removed.length) show('difference')
+    setText('')
   }
   const append = (addition: string) => write(text ? `${text}\n\n${addition}` : addition)
   const readFile = (file: File) => operation.run('file', async (wanted) => {
@@ -216,27 +233,27 @@ function PlanSheet(props: SheetProps) {
       request.current = controller
       setError(null)
       try {
+        const { previous, followUp } = continuation(turns)
         const answer = await planner.ask(account, {
           runtimeId: runtime.id, patchId: base.id, plan: text,
           draftToml: renderPatchToml(base), expectedRevision: origin.revision,
-          ...(last && { followUp: followUp(turns) }),
+          ...(followUp && { followUp }),
         }, controller.signal)
         if (!wanted()) return
         if (!answer.ok) {
           reject(answer.error)
           return
         } else if (answer.value.kind === 'reply') {
-          setTurns([...turns, { request: text, ...answer.value }])
+          accept({ request: text, ...answer.value })
         } else {
-          const checked = await readCheckedPlan(props.view, base, answer.value, controller.signal)
+          const checked = await readCheckedPlan(props.view, base, answer.value, previous, controller.signal)
           if (!wanted()) return
           if (!checked.ok) {
             reject(checked.error)
             return
           }
-          setTurns([...turns, { request: text, kind: 'proposed', change: checked.value }])
+          accept({ request: text, kind: 'proposed', change: checked.value })
         }
-        setText('')
       } catch {
         if (wanted()) setError('제안을 확인할 수 없습니다. 입력한 글을 확인하고 다시 요청하세요.')
       } finally {
@@ -246,11 +263,11 @@ function PlanSheet(props: SheetProps) {
   }
 
   const pause = () => {
-    const written = writtenPlan(turns, text)
+    const written = ownText()
     close(!stale && isEpochCurrent(epoch) && written ? { id, text: written, origin } : null)
   }
   const apply = () => {
-    if (historyOpen || !reviewing || text.trim() || problem || operation.inFlight() || !isEpochCurrent(epoch)) return
+    if (page !== 'review' || !reviewing || text.trim() || problem || operation.inFlight() || !isEpochCurrent(epoch)) return
     props.apply(last.change.patch)
     close(null)
   }
@@ -261,7 +278,7 @@ function PlanSheet(props: SheetProps) {
       <div className="pb-role-sheet pb-plan-sheet" ref=${panel} tabIndex=${-1}>
         <header>
           <div>
-            <h2 className="pb-sheet-title">${historyOpen ? '대화 기록' : 'AI로 연결'}</h2>
+            <h2 className="pb-sheet-title">${page === 'history' ? '대화 기록' : page === 'difference' ? '이번 수정' : 'AI로 연결'}</h2>
             <div className="pb-plan-step" aria-label="진행 순서">
               <span aria-current=${!last ? 'step' : undefined}>1 계획</span> →
               <span aria-current=${last ? 'step' : undefined}>2 검토</span> →
@@ -274,8 +291,8 @@ function PlanSheet(props: SheetProps) {
           ${last && runtime ? html`
             <${PlanConversation} turns=${turns} draft=${draft} groups=${groups}
               runtime=${runtime} revision=${origin.revision} disabled=${busy || stale} writing=${!!text.trim()}
-              historyOpen=${historyOpen} openHistory=${() => showHistory(true)} resume=${resume} />
-            ${!historyOpen && html`
+              page=${page} open=${show} resume=${resume} returnToLatest=${later.length ? returnToLatest : null} />
+            ${page === 'review' && html`
               <label className="pb-plan-follow-up">답변 또는 수정 요청
                 <textarea rows="2" value=${text} disabled=${busy || stale}
                   placeholder=${reviewing ? '바꾸거나 덧붙일 내용을 적어 주세요.' : '확인할 내용을 여기에 답해 주세요.'}
@@ -355,13 +372,18 @@ function PlanSheet(props: SheetProps) {
             ${error && html`<p role="alert">${error}</p>`}
             ${problem && html`<p role="alert">${problem}</p>`}
             ${operation.running === 'ask' ? html`<p role="status">연결을 검토하고 있습니다. 닫아도 이미 보낸 요청은 계속될 수 있습니다.</p>`
-              : historyOpen ? html`<p>내 글만 다시 편집하면 AI의 답과 제안을 지우고 계정을 다시 고릅니다.</p>`
-                : last ? html`<p>이 창의 문답과 연결을 같은 모델에 보냅니다. 요청마다 계정 사용량이 발생합니다.</p>`
+              : page === 'history' ? html`<p>내 글만 다시 편집하면 AI의 답과 제안을 지우고 계정을 다시 고릅니다.</p>`
+                : page === 'difference' ? html`<p>초안에 반영할 모든 연결은 전체 변경에서 확인하세요.</p>`
+                : last && runtime ? html`<p>${later.length
+                  ? '이 제안까지의 문답과 연결만 보냅니다. 새 답을 받으면 이후 문답은 사라집니다.'
+                  : '이어서 요청하면 이 창의 문답과 연결을 보냅니다.'} ${runtime.model} 계정 사용량이 발생합니다.</p>`
                   : html`<p>선택한 모델에 계획서와 현재 연결을 보냅니다. 내게 보이는 모듈과 잭을 조회할 수 있으며 계정 사용량이 발생합니다.</p>`}
           </div>
-          ${historyOpen ? html`
+          ${page === 'history' ? html`
             <button type="button" className="pb-btn" disabled=${busy || stale} onClick=${resetConversation}>내 글만 다시 편집</button>
-            <button type="button" className="pb-btn pb-btn--primary" onClick=${() => showHistory(false)}>검토로 돌아가기</button>
+            <button type="button" className="pb-btn pb-btn--primary" onClick=${() => show('review')}>검토로 돌아가기</button>
+          ` : page === 'difference' ? html`
+            <button type="button" className="pb-btn pb-btn--primary" onClick=${() => show('review')}>전체 변경 검토</button>
           ` : html`
             <button type="button" className=${reviewing && !text.trim() ? 'pb-btn' : 'pb-btn pb-btn--primary'}
               disabled=${!canAsk} onClick=${ask}>

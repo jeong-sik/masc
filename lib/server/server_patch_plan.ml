@@ -11,6 +11,7 @@ open Result.Syntax
 type proposal = {
   draft : Toml.patch_doc;
   changes : Changes.t;
+  since_previous : Changes.t option;
   explanation : string;
 }
 
@@ -18,13 +19,21 @@ type answer = Proposed of { proposal : proposal; note : string option } | Replie
 
 type exchange = { request : string; answer : string }
 
+(* A provisional id is only an address in the copy displayed by the
+   browser. The tools operate on the rechecked document, never those ids. *)
+type preview = { shown : Signal.cable list; checked : Toml.patch_doc }
+
 type edit = {
   original : Toml.patch_doc;
-  working : Toml.patch_doc;
+  preview : preview option;
   history : exchange list;
 }
 
-let start original = {original; working = original; history = []}
+let start original = {original; preview = None; history = []}
+
+let working edit = match edit.preview with
+  | None -> edit.original
+  | Some previous -> previous.checked
 
 type catalog = {
   index : Yojson.Safe.t;
@@ -62,7 +71,7 @@ let prompt plan edit =
   in
   Yojson.Safe.to_string (`Assoc ([
     "plan", `String plan;
-    "current_cables", `List (List.map route_json edit.working.cables)
+    "current_cables", `List (List.map route_json (working edit).cables)
   ] @ history))
 
 let require_module catalog address =
@@ -199,11 +208,13 @@ let validate ~read ~check (base : Toml.patch_doc) cables =
   Ok (checked, Changes.between ~before:base.cables ~after:checked.cables)
 
 let resume ~read ~check ~history ~preview (original : Toml.patch_doc) =
-  let* working = match preview with
-    | None -> Ok original
-    | Some cables -> Result.map fst (validate ~read ~check original cables)
+  let* preview = match preview with
+    | None -> Ok None
+    | Some shown ->
+        let* checked, _ = validate ~read ~check original shown in
+        Ok (Some {shown; checked})
   in
-  Ok {original; working; history}
+  Ok {original; preview; history}
 
 let object_schema required properties : Yojson.Safe.t =
   `Assoc ["type", `String "object"; "additionalProperties", `Bool false;
@@ -239,7 +250,10 @@ let tool name description input_schema respond : Tool.dynamic_tool =
 let ask ~read ~check ~turn ~plan edit =
   let review (draft : Toml.patch_doc) explanation =
     let* draft, changes = validate ~read ~check edit.original draft.cables in
-    Ok {draft; changes; explanation}
+    let since_previous = Option.map (fun previous ->
+      Changes.between ~before:previous.shown ~after:draft.cables) edit.preview
+    in
+    Ok {draft; changes; since_previous; explanation}
   in
   let catalog =
     tool "patchbay_catalog"
@@ -266,7 +280,7 @@ let ask ~read ~check ~turn ~plan edit =
         match fields input with
         | Some ["add", `List add; "explanation", `String explanation; "remove", `List remove]
           when not (String.equal (String.trim explanation) "") ->
-            let* draft = tool_edit edit.working ~add ~remove in
+            let* draft = tool_edit (working edit) ~add ~remove in
             let* proposal = review draft explanation in
             accepted := Some proposal;
             Ok (`Assoc ["added", `List (List.map route_json proposal.changes.added);

@@ -4,6 +4,9 @@
 type proposal = {
   draft : Patchbay_toml.patch_doc;
   changes : Patchbay_cable_changes.t;
+  since_previous : Patchbay_cable_changes.t option;
+      (** Relative to the last proposal shown to the person. Its removed
+          ids belong to that proposal, added ids to this one. *)
   explanation : string;
 }
 

@@ -234,6 +234,13 @@ to = "keeper:%s.in.inbox"
           Alcotest.(check (list string)) "review changes against the original, not the last suggestion"
             (List.map (fun (c : Patchbay_signal.cable) -> c.id) doc.cables)
             (U.member "added" answer |> U.to_list |> List.map U.to_string);
+          let step = List.assoc_opt "since_previous" (U.to_assoc answer) in
+          (match existing, step, List.rev doc.cables with
+           | false, Some `Null, _ -> ()
+           | true, Some change, added :: _ ->
+               Alcotest.(check bool) "the earlier route is unchanged even though its id was assigned again"
+                 true (U.member "added" change = `List [`String added.id] && U.member "removed" change = `List [])
+           | _ -> Alcotest.fail "the response must distinguish a first proposal from a revision");
           Alcotest.(check string) "the selected base" (if existing then "Stored" else "Work") doc.name
       | _ -> Alcotest.fail "unexpected delivery of the plan"))
 
@@ -541,6 +548,9 @@ let proposal () =
     let final = Yojson.Safe.from_string refined.body in
     Alcotest.(check bool) "removing a provisional cable never removes an editor cable" true
       (U.member "removed" final = `List []);
+    let step = U.member "since_previous" final in
+    Alcotest.(check bool) "both sides of a replacement remain visible, even if an id is reused" true
+      (U.member "removed" step = U.member "added" json && U.member "added" step = U.member "added" final);
     let result = get_ok (P.parse_toml ~id:patch_id (U.member "toml" final |> U.to_string)) in
     Alcotest.(check (list string)) "only the replacement remains" ["domain:tasks.out.task_done"]
       (List.map (fun (c : Patchbay_signal.cable) -> Patchbay_first_class.out_jack_to_string c.from_jack) result.cables);
@@ -553,6 +563,50 @@ to = "keeper:missing.in.inbox"
       (fun ~prompt:_ ~tools:_ -> Alcotest.fail "do not spend a turn on an unavailable preview") in
     Alcotest.(check bool) "recheck the previous destination before calling" true (rejected.status = R.Bad_request_400);
     Alcotest.(check bool) "no save" false (Sys.file_exists file))
+
+let proposal_comparison () =
+  with_editor (fun ~plan ~keeper ~file ~revoke:_ ~save:_ ->
+    let preview = Printf.sprintf {|[patch]
+name = "Work"
+enabled = false
+[[cables]]
+id = "shown-review"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:%s.in.inbox"
+[[cables]]
+id = "shown-notice"
+from = "domain:tasks.out.task_done"
+to = "keeper:%s.in.inbox"
+|} keeper keeper in
+    let follow_up = {
+      Http_plan.history = [{Server_patch_plan.request = instruction; answer = "제출과 완료"}];
+      proposal_toml = Some preview
+    } in
+    let answer : R.answer = plan ~follow_up (fun ~prompt ~tools ->
+      let current = U.member "current_cables" (Yojson.Safe.from_string prompt) |> U.to_list in
+      let submitted = List.find_opt (fun row ->
+        U.member "from" row = `String "domain:tasks.out.task_submitted") current in
+      let id = match submitted with
+        | None -> Alcotest.fail "the earlier submission route did not reach the model"
+        | Some row -> U.member "id" row
+      in
+      Alcotest.(check bool) "the checker assigns the tool's id" false (id = `String "shown-review");
+      expect "keep only the completion notice" true (propose tools ~remove:[id] []);
+      Ok "done") in
+    if answer.status <> R.Ok_200 then Alcotest.fail answer.body;
+    let json = Yojson.Safe.from_string answer.body in
+    let step = U.member "since_previous" json in
+    Alcotest.(check bool) "the removal points to the visible suggestion" true
+      (U.member "removed" step = `List [`String "shown-review"] && U.member "added" step = `List []);
+    let doc = get_ok (P.parse_toml ~id:patch_id (U.member "toml" json |> U.to_string)) in
+    (match doc.cables with
+     | [kept] ->
+         Alcotest.(check string) "the remaining route" "domain:tasks.out.task_done"
+           (Patchbay_first_class.out_jack_to_string kept.from_jack);
+         Alcotest.(check bool) "the original draft gains that route and loses nothing" true
+           (U.member "added" json = `List [`String kept.id] && U.member "removed" json = `List [])
+     | _ -> Alcotest.fail "only one cable should remain");
+    Alcotest.(check bool) "comparison cannot publish" false (Sys.file_exists file))
 
 let failure () =
   with_editor (fun ~plan ~keeper ~file ~revoke:_ ~save ->
@@ -634,5 +688,6 @@ let suites =
       Alcotest.test_case "saved elsewhere while resuming" `Quick (interrupted_preview `Save);
       Alcotest.test_case "direct own-account scope and CSRF" `Quick permissions;
       Alcotest.test_case "real catalogue, scripted turn, checked draft only" `Quick proposal;
+      Alcotest.test_case "compare with both the displayed suggestion and the editor" `Quick proposal_comparison;
       Alcotest.test_case "no stale suggestion after refusal, failure or simultaneous save" `Quick failure
     ] ]

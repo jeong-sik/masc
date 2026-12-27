@@ -47,6 +47,41 @@ let require_visible (auth : Graphql_board.authorized) ~post_id =
   |> Result.map (fun (_ : Board.post) -> ())
   |> Result.map_error Board.board_error_of_read_error
 
+type closure_change =
+  | Close of { summary : string; successor : string option }
+  | Reopen
+
+let change_closure (auth : Graphql_board.authorized) ~post_id ~expected change =
+  let* actor = Board.Agent_id.of_string auth.actor in
+  let action = match change with Close _ -> `Close | Reopen -> `Reopen in
+  (* The dashboard acts on the decision it showed the author. The writer
+     calls this with the current row under the same lock as the change. *)
+  let authorize post =
+    let* () =
+      Masc_board_handlers.Board_access.authorize_closure
+        ~reader:auth.reader ~action ~actor post
+    in
+    if not (String.equal expected (Graphql_board.author_revision post)) then
+      Error (Board.Validation_error "The post changed. Read it again before submitting.")
+    else
+      match change, post.closed with
+      | Close _, None | Reopen, Some _ -> Ok ()
+      | Close _, Some _ -> Error (Board.Validation_error "This post is already closed.")
+      | Reopen, None -> Error (Board.Validation_error "This post is already open.")
+  in
+  match change with
+  | Reopen -> Board_dispatch.reopen ~authorize ~post_id
+  | Close { summary; successor } ->
+      let* successor =
+        match successor with
+        | None -> Ok Board.No_successor
+        | Some next ->
+            let* () = require_visible auth ~post_id:next in
+            Ok (Board.Successor next)
+      in
+      Board_dispatch.set_closed ~authorize ~post_id ~closed_by:auth.actor
+        ~successor ~summary ()
+
 let set_pinned auth ~post_id ~pinned =
   let* () = require_visible auth ~post_id in
   Board_dispatch.set_pinned ~post_id ~pinned
@@ -376,6 +411,35 @@ let make_fields ~authorize (board : _ Graphql_board.bundle) =
       (fun auth (emoji, target_id) ->
         let+ target = read_entry_ref "targetId" target_id in
         entry_result auth target (toggle_reaction auth target emoji))
+  ; mutation "closeBoardPost" ~typ:entry_result_typ
+      ~input:
+        (Arg.obj "CloseBoardPostInput"
+           ~coerce:(fun expected id successor summary ->
+             (expected, id, Close { summary; successor }))
+           ~fields:
+             Arg.
+               [ arg "expectedAuthorRevision" ~typ:(non_null string)
+               ; arg "postId" ~typ:(non_null guid)
+               ; arg "successorPostId" ~typ:string
+               ; arg "summary" ~typ:(non_null string)
+               ])
+      (fun auth (expected, id, change) ->
+        let+ post_id = read_post_id "postId" id in
+        entry_result auth (Post_entry post_id)
+          (change_closure auth ~post_id:(Board.Post_id.to_string post_id) ~expected change))
+  ; mutation "reopenBoardPost" ~typ:entry_result_typ
+      ~input:
+        (Arg.obj "ReopenBoardPostInput"
+           ~coerce:(fun expected id -> (expected, id))
+           ~fields:
+             Arg.
+               [ arg "expectedAuthorRevision" ~typ:(non_null string)
+               ; arg "postId" ~typ:(non_null guid)
+               ])
+      (fun auth (expected, id) ->
+        let+ post_id = read_post_id "postId" id in
+        entry_result auth (Post_entry post_id)
+          (change_closure auth ~post_id:(Board.Post_id.to_string post_id) ~expected Reopen))
   ; mutation "setBoardPostPinned" ~typ:entry_result_typ
       ~input:
         (Arg.obj "SetBoardPostPinnedInput"

@@ -216,6 +216,7 @@ type BoardPost implements BoardEntry & Node {
   id: ID!
   postId: String!
   author: String!
+  authorRevision: String
   title: String!
   body: String!
   flair: BoardFlair
@@ -599,6 +600,13 @@ enum CheckpointStatus {
   AVAILABLE
   MISSING
   UNAVAILABLE
+}
+
+input CloseBoardPostInput {
+  expectedAuthorRevision: String!
+  postId: ID!
+  successorPostId: String
+  summary: String!
 }
 
 enum CompletionAuthorityKind {
@@ -5310,6 +5318,8 @@ type Mutation {
   addBoardComment(input: AddBoardCommentInput!): AddBoardCommentResult!
   castBoardVote(input: CastBoardVoteInput!): BoardEntryWriteResult!
   toggleBoardReaction(input: ToggleBoardReactionInput!): BoardEntryWriteResult!
+  closeBoardPost(input: CloseBoardPostInput!): BoardEntryWriteResult!
+  reopenBoardPost(input: ReopenBoardPostInput!): BoardEntryWriteResult!
   setBoardPostPinned(input: SetBoardPostPinnedInput!): BoardEntryWriteResult!
   deleteBoardPost(input: DeleteBoardPostInput!): DeleteBoardPostResult!
   confirmGoal(input: ConfirmGoalInput!): ConfirmGoalResult!
@@ -6744,6 +6754,11 @@ type Query {
   connectorTurns(after: String, before: String, first: Int, keepers: [String!], last: Int): ConnectorTurnsConnection!
   webPushKey: String!
   webPushSubscriptions: [WebPushSubscription!]!
+}
+
+input ReopenBoardPostInput {
+  expectedAuthorRevision: String!
+  postId: ID!
 }
 
 type Repository implements Node {

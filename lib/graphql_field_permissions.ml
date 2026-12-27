@@ -187,6 +187,8 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Mutation", "addBoardComment", Holds Masc_domain.CanBroadcast)
   ; ("Mutation", "castBoardVote", Holds Masc_domain.CanVote)
   ; ("Mutation", "toggleBoardReaction", Holds Masc_domain.CanVote)
+  ; ("Mutation", "closeBoardPost", Holds Masc_domain.CanBroadcast)
+  ; ("Mutation", "reopenBoardPost", Holds Masc_domain.CanBroadcast)
   ; ("Mutation", "setBoardPostPinned", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "deleteBoardPost", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "confirmGoal", Holds Masc_domain.CanAdmin)

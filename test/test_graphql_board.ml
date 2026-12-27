@@ -1611,6 +1611,75 @@ let test_votes_and_reactions_come_back () =
              (Graphql_node_ref.Board (Graphql_node_ref.Sub_board sub_board))))
       : string)
 
+let test_an_author_closes_and_reopens () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let author = "user-board-1" in
+  let post_id = create_post ~author ~title:"Plan" "on Friday" in
+  let later = create_post ~title:"Next" "next week" in
+  let fields =
+    "postId authorRevision closed { closedBy summary } successor { postId }"
+  in
+  let read id = read_post_root ~config ~board_reader:(member_reader author) ~fields id in
+  let revision = text "authorRevision" in
+  let change ?caller name id expected extra =
+    write ~config ?caller name
+      (Printf.sprintf "postId: %S, expectedAuthorRevision: %S%s"
+         (post_ref id) expected extra)
+      ("... on BoardEntryWritten { entry { ... on BoardPost { " ^ fields ^ " } } }")
+  in
+  let close ?next id expected summary =
+    let successor = Option.fold ~none:""
+      ~some:(Printf.sprintf ", successorPostId: %S") next in
+    change "closeBoardPost" id expected (Printf.sprintf ", summary: %S%s" summary successor)
+  in
+  let reopen id expected = change "reopenBoardPost" id expected "" in
+  let comment () =
+    write ~config "addBoardComment"
+      (Printf.sprintf {|postId: %S, content: "after"|} (post_ref post_id))
+      "... on BoardCommentAdded { comment { post { replyCount } } }"
+  in
+  let initial = revision (read post_id) in
+  let admin = Masc_test_deps.operator_caller () in
+  fails "an Admin with the current revision cannot close for the author"
+    (change ~caller:admin "closeBoardPost" post_id initial {|, summary: "admin"|});
+  Alcotest.(check bool) "another author's revision stays private" true
+    (member "authorRevision" (read later) = `Null);
+  fails "cannot close for the other author" (close later initial "done");
+  fails "a summary cannot be blank" (close post_id initial "  ");
+  fails "cannot link the post to itself" (close ~next:post_id post_id initial "self");
+  fails "cannot name an unreadable successor"
+    (close ~next:(a_direct_post ()) post_id initial "private");
+  fails "cannot reopen a post which accepts comments" (reopen post_id initial);
+  ignore (ok (Board_dispatch.update_post ~post_id ~editor:author ~content:"on Monday" ()));
+  fails "the author saw an older text" (close post_id initial "Friday");
+  let current = revision (read post_id) in
+  ok (Board_dispatch.set_pinned ~post_id ~pinned:true);
+  let closed = member "entry" (close ~next:later post_id current "  moved  ") in
+  Alcotest.(check (triple string string string)) "author, reason and continuation"
+    (author, "moved", later)
+    (text "closedBy" (member "closed" closed),
+     text "summary" (member "closed" closed), text "postId" (member "successor" closed));
+  fails "a late second tab cannot replace the summary" (close post_id current "stale");
+  fails "an Admin with the current revision cannot reopen for the author"
+    (change ~caller:admin "reopenBoardPost" post_id (revision closed) "");
+  fails "closing again is not an edit" (close post_id (revision closed) "replace");
+  fails "cannot comment after closure" (comment ());
+  Alcotest.(check string) "original summary survived" "moved"
+    (text "summary" (member "closed" (read post_id)));
+  ok (Board_dispatch.set_closed ~post_id ~closed_by:author
+        ~successor:Board.No_successor ~summary:"changed elsewhere" ());
+  fails "the old reopen would erase someone else's decision"
+    (reopen post_id (revision closed));
+  let latest = read post_id in
+  Alcotest.(check string) "the newer decision survived" "changed elsewhere"
+    (text "summary" (member "closed" latest));
+  let opened = member "entry" (reopen post_id (revision latest)) in
+  Alcotest.(check string) "same post reopened" post_id (text "postId" opened);
+  Alcotest.(check bool) "closure cleared" true (member "closed" opened = `Null);
+  Alcotest.(check int) "a new comment is accepted" 1
+    (number "replyCount" (member "post" (member "comment" (comment ()))))
+
 let test_an_admin_pins_and_deletes () =
   with_board_workspace @@ fun ~base_path:_ ~config ->
   let caller = Masc_test_deps.operator_caller () in
@@ -1670,6 +1739,8 @@ let test_who_may_ask () =
     ; on_post "addBoardComment" "postId" {|, content: "c"|}
     ; on_post "castBoardVote" "targetId" ", direction: UP"
     ; on_post "toggleBoardReaction" "targetId" {|, emoji: "👍"|}
+    ; on_post "closeBoardPost" "postId" {|, expectedAuthorRevision: "r", summary: "done"|}
+    ; on_post "reopenBoardPost" "postId" {|, expectedAuthorRevision: "r"|}
     ]
   in
   let refuses (label, caller) request =
@@ -1877,6 +1948,8 @@ let () =
         ; quick "uploads stay with what names them"
             test_uploads_stay_with_what_names_them
         ; quick "votes and reactions come back" test_votes_and_reactions_come_back
+        ; quick "the author closes the version they saw and can reopen it"
+            test_an_author_closes_and_reopens
         ; quick "an Admin pins and deletes" test_an_admin_pins_and_deletes
         ] )
     ]

@@ -1,0 +1,19 @@
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box }
+body { font: 16px/1.6 serif; color: #26150d }
+main { display: grid; gap: 16px; padding: 24px }
+h1 { font-size: 30px; line-height: 1.2 }
+main > article { border-left: 6px solid #a53 }
+main > article:nth-child(2) { border-left-color: #1f7a6d }
+.card + .card { border-top: 2px dashed #a53 }
+.card > h2 + p { color: #a53 }
+.card > :last-child { font-style: italic }
+.list > li + li { margin-top: 12px }
+.list > :first-child { font-weight: 700 }
+</style>
+<main class="night"><h1>Bread that takes a night</h1>
+<day-card day="Thursday">Rye, and <more-link to="oats">oats</more-link> until noon.<b slot="more">Order by Wednesday</b></day-card>
+<day-card day="Friday">Oats and barley.</day-card>
+<day-card day="Saturday" sold="yes"></day-card>
+<ul class="list"><loaf-item name="Rye">4.80</loaf-item><loaf-item name="Oats">5.20</loaf-item><loaf-item name="Barley"></loaf-item></ul>
+<p>Read <more-link to="more">more</more-link>, or <more-link to="less"></more-link>.</p></main>

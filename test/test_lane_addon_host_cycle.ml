@@ -960,6 +960,45 @@ let test_a_waiting_request_does_not_take_the_turn_of_the_next_page () =
        | _ -> fail "the not-final request must show as waiting");
       check int "each request was asked once" 2 !(state.resolutions))
 
+let test_rechecking_a_wait_does_not_hide_its_neighbours () =
+  let pending, release = Eio.Promise.create () and inside, signal = Eio.Promise.create () in
+  let first = 2_000_000_000. and later = 2_000_000_150. in
+  let make_runner state : Exact.runner =
+    fun ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ request ->
+      incr state.resolutions;
+      match !(state.mode) with
+      | Off -> Error (Exact.Every_slot_held { until = first })
+      | Answer _ ->
+        match request.request_id with
+        | "a" | "d" -> Ok answered
+        | "b" -> Error (Exact.Every_slot_held { until = later })
+        | "c" -> Ok (fun ~validate ->
+            Eio.Promise.resolve signal ();
+            Eio.Promise.await pending;
+            answered ~validate)
+        | _ -> fail "unexpected request" in
+  let waits config =
+    member "waiting" (host_requests config) |> Yojson.Safe.Util.to_list
+    |> List.map (fun row ->
+      text "request_id" row, Yojson.Safe.Util.to_number (member "until" (member "reason" row))) in
+  let ids = [ "a"; "b"; "c"; "d" ] in
+  with_installation ~make_runner ~mode:Off ~listing:(List.map exact ids)
+    (fun clock config worker state _root ->
+      await clock (fun () -> cycles config >= 1);
+      let check_waits = check (list (pair string (float 0.))) in
+      check_waits "all requests held" (List.map (fun id -> id, first) ids) (waits config);
+      state.mode := Answer `Null;
+      publish_lane_change ();
+      Eio.Promise.await inside;
+      let during = waits config in
+      Eio.Promise.resolve release ();
+      check_waits "delivered a and running c no longer wait, b has a new time and d is untouched"
+        [ "b", later; "d", first ] during;
+      await clock (fun () -> cycles config >= 2);
+      check_waits "only the new hold remains" [ "b", later ] (waits config);
+      check (list string) "only the three available requests were delivered once"
+        [ "a"; "c"; "d" ] (List.map (text "request_id") !(worker.delivered) |> List.sort String.compare))
+
 let test_requests_of_two_pages_run_side_by_side () =
   let entered = ref 0 in
   let together, reached = Eio.Promise.create () and released, release = Eio.Promise.create () in
@@ -2974,6 +3013,8 @@ let () =
             test_a_paged_listing_is_read_to_an_empty_page
         ; test_case "a one-answer worker is asked without a cursor" `Quick
             test_a_one_answer_worker_is_asked_without_a_cursor
+        ; test_case "a retry replaces just its previous wait before the cycle finishes" `Quick
+            test_rechecking_a_wait_does_not_hide_its_neighbours
         ; test_case "a waiting request does not take the turn of the next page" `Quick
             test_a_waiting_request_does_not_take_the_turn_of_the_next_page
         ; test_case "requests of two pages run side by side" `Quick

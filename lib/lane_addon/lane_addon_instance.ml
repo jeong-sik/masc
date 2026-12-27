@@ -115,7 +115,10 @@ type host_wait_reason =
 
 (* The last cycle, with terminal operator asks removed as they resolve. *)
 type host_status = { cycles : int; waiting : (string * host_wait_reason) list;
-  exact_waiting : exact_wait list; observed_at : float option; issue : host_issue option }
+  exact_waiting : exact_wait list; observed_at : float option; issue : host_issue option;
+  (* For Inspect only. While the next cycle runs, a visited id supersedes its
+     old wait. None means no wait has been established again. *)
+  rechecked : (string, exact_wait option) Hashtbl.t }
 type patchbay_host_action = {
   identity : Lane_webhook_config.identity;
   configuration_revision : string;

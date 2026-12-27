@@ -55,10 +55,17 @@ let host_wait_reason_json = function
       `Assoc ["reason", `String "source_unavailable"; "detail", `String detail]
   | Lane_addon_instance.Exact_waiting exact -> Lane_addon_exact.not_final_to_json exact.Lane_addon_instance.reason
 
-let host_status_json status =
-  `Assoc ["cycles", `Int status.Lane_addon_instance.cycles;
-    "waiting", `List (List.map (fun (request_id, reason) ->
-      `Assoc ["request_id", `String request_id; "reason", host_wait_reason_json reason]) status.Lane_addon_instance.waiting);
+let host_status_json (status : Lane_addon_instance.host_status) =
+  let current = function
+    | Lane_addon_instance.Exact_waiting exact as prior ->
+      (match Hashtbl.find_opt status.rechecked exact.request_id with
+       | None -> Some prior
+       | Some updated -> Option.map (fun wait -> Lane_addon_instance.Exact_waiting wait) updated)
+    | (Lane_addon_instance.Awaiting_operator | Lane_addon_instance.Source_unavailable _) as reason -> Some reason in
+  `Assoc ["cycles", `Int status.cycles;
+    "waiting", `List (List.filter_map (fun (request_id, reason) ->
+      Option.map (fun live ->
+        `Assoc ["request_id", `String request_id; "reason", host_wait_reason_json live]) (current reason)) status.waiting);
     "issue", Option.fold ~none:`Null ~some:host_issue_to_json status.Lane_addon_instance.issue]
 
 let record_resolved_host_ask e ask_id =
@@ -108,7 +115,14 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
   (* A cycle can read an open ask before the operator answers and settle after
      that answer. Remember terminal asks until this cycle publishes its view. *)
   e.Lane_addon_instance.host_cycle_resolved_asks <- Some String_set.empty;
-  Fun.protect ~finally:(fun () -> e.Lane_addon_instance.host_cycle_resolved_asks <- None) @@ fun () ->
+  (* A slow sibling can keep the cycle open long after an earlier request
+     resumed. Invalidate just that wait on the wire, keeping the completed
+     cycle's scheduling and export evidence intact. *)
+  let previous = e.Lane_addon_instance.host_status in
+  let rechecked = previous.rechecked in
+  Fun.protect ~finally:(fun () ->
+    Hashtbl.clear rechecked;
+    e.Lane_addon_instance.host_cycle_resolved_asks <- None) @@ fun () ->
   let delivered = Hashtbl.create 8 and tried = Hashtbl.create 8 in
   (* Each ended request with the position the walk reached it at, counted
      across the listings of this cycle. *)
@@ -333,6 +347,11 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
   (* One request from its retained result or its work to its delivery. *)
   let run_request ~position request ~running_at_start =
     let request_id = Lane_addon_host_request.request_id request in
+    if not (List.is_empty previous.exact_waiting) then
+      (match request with
+       | Lane_addon_host_request.Exact_output _ -> Hashtbl.replace rechecked request_id None
+       | Lane_addon_host_request.Read_records _ | Read_file _ | Read_result _ | Ask _
+       | Lane_addon_host_request.Withdraw_ask _ | Web_search _ | Storage _ -> ());
     let settled request_end =
       (match request_end with
        | Request_delivered -> Hashtbl.replace delivered request_id ()
@@ -348,7 +367,12 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
           Result.map (fun () -> Request_delivered) (deliver_arguments request arguments)
       | Deliver result ->
           Result.map (fun () -> Request_delivered) (deliver request result)
-      | Wait reason -> Ok (Request_waiting {request_id; reason}) in
+      | Wait reason ->
+          (match reason with
+           | Lane_addon_instance.Exact_waiting exact ->
+               if Hashtbl.mem rechecked request_id then Hashtbl.replace rechecked request_id (Some exact)
+           | Lane_addon_instance.Awaiting_operator | Lane_addon_instance.Source_unavailable _ -> ());
+          Ok (Request_waiting {request_id; reason}) in
     match attempted with
     | Ok request_end -> settled request_end
     | Error ((Lane_addon_instance.Exact_record_failed _ | Lane_addon_instance.Ask_record_failed _ | Lane_addon_instance.Result_delivery_failed _) as issue) ->
@@ -437,7 +461,7 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
   let previous = e.Lane_addon_instance.host_status.Lane_addon_instance.issue in
   let current = match outcome with Ok () -> request_issue | Error issue -> Some issue in
   e.Lane_addon_instance.host_status <- { Lane_addon_instance.cycles = e.Lane_addon_instance.host_status.Lane_addon_instance.cycles + 1; waiting; exact_waiting;
-    observed_at = Some (Time_compat.now ()); issue = current };
+    observed_at = Some (Time_compat.now ()); issue = current; rechecked = Hashtbl.create 4 };
   log_host_issue_change e ~previous ~current;
   if !more_work && Result.is_ok outcome && not e.Lane_addon_instance.stopping then
     if Hashtbl.length delivered > 0 then Lane_addon_instance.wake_host e

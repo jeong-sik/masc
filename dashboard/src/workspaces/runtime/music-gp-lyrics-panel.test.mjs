@@ -5,6 +5,9 @@ import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { beatIn } from '../../../../tools/alphatex/studio-web/gp-beat-selection.mjs'
 import { gpInspector } from '../../../../tools/alphatex/studio-web/gp-inspector.mjs'
+import { pendingLyrics } from '../../../../tools/alphatex/studio-web/gp-lyrics-panel.mjs'
+import { moveTrack, removeTrack } from '../../../../tools/alphatex/studio-web/gp-track-order.mjs'
+import { copyTrack } from '../../../../tools/alphatex/studio-web/gp-track-copy.mjs'
 import { append, child } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
 
 const at = { track: 0, staff: 0, voice: 0, bar: 0, beat: 0, note: 0 }
@@ -35,8 +38,70 @@ function editor(archive, bar = 0) {
     element.dispatchEvent(new Event(element.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }))
   }
   const preview = () => host.querySelector('[data-gp-lyrics=preview] ol')
-  return { refresh, field, input, action, preview, position: () => pos }
+  const track = index => { pos = { ...pos, track: index }; refresh() }
+  return { refresh, field, input, action, preview, track, position: () => pos,
+    pending: () => pendingLyrics(host, archive.current.tree) }
 }
+
+it('keeps separate drafts and cursor verses when switching between two parts and moving them', () => {
+  const a = guitar(':4 0.1 0.1 r r | :1 0.2 \\track "B" \\instrument 25 :4 0.2 0.2 r r | :1 0.2')
+  const { input, track, field, action, pending } = editor(a)
+  input('lyricVerse', 2)
+  input('lyricText', '가 나')
+  expect(pending()).toBe(true)
+  track(1)
+  expect(field('lyricText').value).toBe('')
+  input('lyricStart', 2)
+  input('lyricText', '라')
+  track(0)
+  expect(field('lyricVerse').value).toBe('2')
+  expect(field('lyricText').value).toBe('가 나')
+  expect(field('lyricStart').value).toBe('1')
+  expect(a.canUndo).toBe(false)
+  a.edit(moveTrack(at, 1))
+  track(0)
+  expect(field('lyricText').value).toBe('라')
+  expect(field('lyricStart').value).toBe('2')
+  action('applyLyrics').click()
+  expect(pending()).toBe(true)
+  track(1)
+  expect(field('lyricText').value).toBe('가 나')
+  action('applyLyrics').click()
+  expect(pending()).toBe(false)
+  const saved = open(a.current.bytes)
+  expect(word(saved, 1, 0, 0)).toBe('라')
+  expect(beatIn(saved.current.score, { ...at, track: 1 }).lyrics[2]).toBe('가')
+})
+
+it('restores an unapplied verse only on undoing removal, keeping a replacement part blank', () => {
+  const a = guitar(':4 0.1 r r r \\track "B" \\instrument 25 :4 0.2 r r r')
+  const { input, track, field, pending } = editor(a)
+  track(1)
+  input('lyricText', '라')
+  a.edit(removeTrack({ ...at, track: 1 }))
+  a.edit(copyTrack(at, { name: 'B', empty: false }))
+  track(1)
+  expect(field('lyricText').value).toBe('')
+  expect(pending()).toBe(false)
+  a.undo()
+  a.undo()
+  track(1)
+  expect(field('lyricText').value).toBe('라')
+  expect(pending()).toBe(true)
+})
+
+it('offers recovery instead of replacing a new syllable from a different edit', () => {
+  const a = guitar(':4 0.1 r r r')
+  const { field, input, action } = editor(a)
+  input('lyricText', '라')
+  input('lyric', '다')
+  action('annotate').click()
+  expect(field('lyricText').value).toBe('다')
+  expect(action('recoverLyrics').hidden).toBe(false)
+  action('recoverLyrics').click()
+  expect(field('lyricText').value).toBe('라')
+  expect(word(a, 0, 0, 0)).toBe('다')
+})
 
 it('distributes, shifts and clears a verse through the text inspector and edits the printed words alone', () => {
   const a = guitar(':4 0.1 r 0.1 r | :4 0.1 r 0.1 r | :4 0.1 r 0.1 r')

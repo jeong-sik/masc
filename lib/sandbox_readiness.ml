@@ -215,8 +215,9 @@ let state_id = function Service_ready -> "service_ready" | Missing_prerequisite 
   | Unsupported_host _ -> "unsupported_host" | Unsupported_capability _ -> "unsupported_capability"
   | Probe_failed _ -> "probe_failed" | Needs_configuration _ -> "needs_configuration"
 let network_modes = function
-  | Docker | Nerdctl_kata | Firecracker -> [Keeper_types_profile_sandbox.Network_none; Network_inherit]
-  | Apple_container -> [Keeper_types_profile_sandbox.Network_none; Network_inherit; Network_policy]
+  | Docker | Nerdctl_kata -> [Keeper_types_profile_sandbox.Network_none; Network_inherit]
+  | Apple_container | Firecracker ->
+    [Keeper_types_profile_sandbox.Network_none; Network_inherit; Network_policy]
   | Microsandbox -> []
   | Remote_ssh -> [Keeper_types_profile_sandbox.Network_inherit]
 let boundaries backend =

@@ -1861,6 +1861,146 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resp.headers.get("Referrer-Policy"), "strict-origin-when-cross-origin")
         self.assertIn("default-src 'self'", resp.headers.get("Content-Security-Policy", ""))
 
+    def _enable_voice_calls(self):
+        private = self.data_dir / "openai-live.toml"
+        secret = os.urandom(18).hex()
+        with private.open("x", encoding="utf-8") as output:
+            os.fchmod(output.fileno(), 0o600)
+            output.write(f'model="voice"\nresponses_model="backend"\napi_key="{secret}"\n')
+        return private, secret
+
+    async def test_live_calls_require_private_settings_and_a_direct_local_receiver(self):
+        headers = {"Origin": self.origin}
+        offer = {"channel": "main", "role": "listener", "sdp": "v=0"}
+
+        async def request(code, body=offer, origin=headers):
+            response = await self.client.post("/live/session", headers=origin, json=body)
+            self.assertEqual(response.status, code)
+
+        with patch.object(radio_web.live_voice, "exchange") as exchange:
+            await request(404)
+            self.assertEqual((await self.client.get("/live/context?ch=main")).status, 404)
+            file, _ = self._enable_voice_calls()
+            await request(403, origin={"Origin": "https://other.example"})
+            await request(404, origin={**headers, "X-Forwarded-For": "192.0.2.2"})
+            await request(400, {**offer, "model": "arbitrary"})
+            await request(400, {**offer, "channel": "unknown"})
+            await request(400, {**offer, "role": "other"})
+            await request(413, {**offer, "sdp": "x" * radio_web.live_voice.MAX_OFFER_BYTES})
+            public_host = "radio.example.org"
+            public = radio_web.build_app(
+                self.store, self.config, self.search, self.air, allowed_origin=f"https://{public_host}",
+                local_only=False,
+            )
+            async with TestClient(TestServer(public)) as client:
+                station = await (await client.get("/station", headers={"Host": public_host})).json()
+                self.assertNotIn("live_voice", station["capabilities"])
+                response = await client.post("/live/session", json=offer,
+                                             headers={"Origin": f"https://{public_host}", "Host": public_host})
+                self.assertEqual(response.status, 404)
+            file.chmod(0o644)
+            await request(503)
+            file.unlink()
+            await request(404)
+            exchange.assert_not_awaited()
+
+    async def test_live_session_limits_tools_to_listener_and_never_forwards_private_fields(self):
+        _, secret = self._enable_voice_calls()
+        station = await (await self.client.get("/station")).json()
+        self.assertEqual(station["capabilities"]["live_voice"], "ready")
+        self.assertNotIn(secret, json.dumps(station))
+        sessions = []
+        sdp = "v=0\r\n" + "a=candidate:local\r\n" * 350
+
+        async def answer(request):
+            if request.headers.get("Authorization") != f"Bearer {secret}":
+                raise radio_web.web.HTTPUnauthorized()
+            data = await request.json()
+            sessions.append(data["session"])
+            if data["transport"] != {"type": "webrtc", "sdp": sdp}:
+                raise radio_web.web.HTTPBadRequest()
+            if len(sessions) == 4:
+                return radio_web.web.json_response({"details": secret}, status=401)
+            if len(sessions) == 5:
+                return radio_web.web.json_response({"transport": {"sdp": "bad"}}, status=201)
+            return radio_web.web.json_response({
+                "session": {"id": "live_test", "unrelated": secret},
+                "transport": {"type": "webrtc", "sdp": "answer"}, "extra": secret,
+            }, status=201)
+
+        async def fragmented(role):
+            payload = json.dumps({"role": role, "channel": "main", "sdp": sdp}).encode()
+            yield payload[:100]
+            await asyncio.sleep(0)
+            yield payload[100:]
+
+        provider = radio_web.web.Application()
+        provider.router.add_post("/sessions", answer)
+        async with TestServer(provider) as server:
+            with patch.object(radio_web.live_voice, "SESSION_URL", str(server.make_url("/sessions"))):
+                for role, code in (("listener", 201), ("host", 201), ("panel", 201),
+                                   ("listener", 502), ("listener", 502)):
+                    response = await self.client.post("/live/session", data=fragmented(role),
+                        headers={"Origin": self.origin, "Content-Type": "application/json"})
+                    self.assertEqual(response.status, code)
+                    data = await response.json()
+                    self.assertNotIn(secret, json.dumps(data))
+                    if code == 201:
+                        self.assertEqual(data["transport"]["sdp"], "answer")
+                        self.assertEqual(data["session"], {"id": "live_test"})
+        self.assertEqual(len(sessions), 5)
+        listener, host, panel = sessions[:3]
+        self.assertEqual(listener["model"], "voice")
+        backend = listener["delegation"]["responses"]
+        self.assertEqual(backend["model"], "backend")
+        self.assertEqual({tool["name"] for tool in backend["tools"]}, {"radio_air", "radio_request_draft"})
+        self.assertNotEqual(host["audio"], panel["audio"])
+        def permits(session, operation):
+            return operation in session["client"]["data_channel"]["allowed_client_events"]
+        self.assertTrue(permits(listener, "response.item.create"))
+        self.assertTrue(permits(host, "session.commentary.append"))
+        self.assertFalse(permits(panel, "session.commentary.append"))
+        for other in (host, panel):
+            self.assertEqual(other["delegation"], {"type": "client"})
+            self.assertFalse(permits(other, "response.create"))
+        for session in sessions:
+            self.assertTrue(permits(session, "session.close"))
+            self.assertFalse(permits(session, "session.update"))
+        self.assertTrue(all(row["store"] is False for row in sessions))
+        self.assertEqual(self.store.list_listener_requests(channel="main"), [])
+
+    async def test_live_context_distinguishes_separate_plays_and_omits_the_queue(self):
+        self._enable_voice_calls()
+
+        async def context(channel):
+            return await (await self.client.get(f"/live/context?ch={channel}")).json()
+
+        def start():
+            play = self.store.enqueue_segment(channel="main", kind=SegmentKind.TRACK,
+                duration=60, track_id=self.track["id"], now=self.now)
+            self.store.start_segment(play["id"], self.now)
+            return play["id"]
+
+        first = start()
+        now = await context("main")
+        self.assertEqual(now["song"], {"title": self.track["title"], "artist": self.track["artist"]})
+        self.assertIsNone(now["previous_song"])
+        self.now += 60
+        self.store.finish_segment(first, now=self.now)
+        self.assertIsNone((await context("main"))["song"])
+        start()
+        self.store.enqueue_segment(channel="main", kind=SegmentKind.VOICE, duration=20,
+            text="unreleased", title="next guest", now=self.now)
+        again = await context("main")
+        self.assertEqual(again["song"], now["song"])
+        self.assertEqual(again["previous_song"], now["song"])
+        self.assertNotIn("unreleased", json.dumps(again))
+        self.assertNotIn("next guest", json.dumps(again))
+        other = await context("cinema")
+        self.assertIsNone(other["song"])
+        self.assertIsNone(other["previous_song"])
+        self.assertEqual((await self.client.get("/live/context")).status, 400)
+
     async def _voice_behind_music(self):
         self.store.enqueue_segment(channel="main", kind=SegmentKind.TRACK, duration=60,
                                    track_id=self.track["id"], now=self.now)

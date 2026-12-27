@@ -2660,11 +2660,15 @@ async function main() {
   const box = els.get("discover-results");
   Object.defineProperty(box, "textContent", { set() { this.children = []; } });
   const submitted = [];
-  let post = () => Promise.resolve({ ok: true, status: 201, json: async () => ({ accepted: true }) });
+  const received = () => ({ ok: true, status: 201, json: async () => ({ accepted: true, request_id: "test-request", channel: "main", repeated: false }) });
+  let post = () => Promise.resolve(received());
   let lookup = async () => ({ ok: true, json: async () => ({ items: discoverItems }) });
   let scheduledDiscover = null;
   const ctx = {
     window: null,
+    RadioRequestReceipts: {
+      async reserve() { return { id: require("node:crypto").randomBytes(16).toString("hex"), release() {} }; },
+    },
     document: {
       title: "",
       getElementById: (id) => els.get(id) || makeEl(id),
@@ -2794,23 +2798,31 @@ async function main() {
   assert.strictEqual(lookups, 3);
   assert.strictEqual(submitted.length, expected.length);
   // Do not erase the next draft or submit the same song twice during a slow POST.
-  post = () => new Promise(r => { release = r; });
+  function nextPost() {
+    return new Promise(started => {
+      post = () => new Promise(r => { release = r; started(); });
+    });
+  }
+  const firstPost = nextPost();
   const pending = submit();
   await submit();
+  await firstPost;
   assert.strictEqual(submitted.length, expected.length + 1);
   assert.strictEqual(submitted.at(-1).query, "밤");
   input("새 곡");
   els.get("req-note").value = "다음 신청";
-  release({ ok: true, status: 201, json: async () => ({ accepted: true }) });
+  release(received());
   await pending;
   assert.strictEqual(field("req-query"), "새 곡");
   assert.strictEqual(field("req-note"), "다음 신청");
   assert.strictEqual(els.get("request-submit").disabled, false);
+  const secondPost = nextPost();
   const same = submit();
+  await secondPost;
   let delayed;
   lookup = () => new Promise(r => { delayed = r; });
   enter();
-  release({ ok: true, status: 201, json: async () => ({ accepted: true }) });
+  release(received());
   await same;
   assert.strictEqual(field("req-query"), "");
   assert.strictEqual(field("req-note"), "");

@@ -24,6 +24,10 @@ _SCRIPTS = (
     "nacre.js",
     "replay.js",
     "notes.js",
+    "live_tools.js",
+    "live_audio.js",
+    "live_room.js",
+    "request_receipts.js",
     "player.js",
     "report.js",
     "app.js",
@@ -34,6 +38,7 @@ STATIC_FILES: Mapping[str, tuple[str, str]] = MappingProxyType({
     "/": _PAGE,
     "/index.html": _PAGE,
     "/dial.css": ("dial.css", "text/css; charset=utf-8"),
+    "/live.css": ("live.css", "text/css; charset=utf-8"),
     **{f"/{name}": (name, "application/javascript; charset=utf-8") for name in _SCRIPTS},
     "/mark.svg": ("mark.svg", "image/svg+xml"),
 })

@@ -1,0 +1,110 @@
+#live-open { color: var(--accent); border-color: currentColor; }
+#live-room {
+  --room-padding: clamp(15px, 4vw, 26px);
+  width: min(32rem, 94vw);
+  max-height: 92dvh;
+  box-sizing: border-box;
+  padding: var(--room-padding);
+  scroll-padding-block: var(--room-padding);
+  font: inherit;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  box-shadow: 0 20px 80px #0006;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.pearl #live-room { background: #fffbf6; }
+#live-room::backdrop { background: #090611b5; }
+#live-room :is(p, h2, h3, dl, dd) { margin: 0; }
+#live-room p { line-height: 1.6; font-size: .91rem; }
+#live-room h2 { margin-top: 4px; font: bold 1.6rem var(--display); }
+#live-room h3 { font-size: .95rem; margin-bottom: 8px; }
+#live-room button { min-height: 42px; }
+#live-room :is(button, textarea):focus-visible { outline: 2px solid var(--guest); outline-offset: 3px; }
+#live-room button:disabled { opacity: .6; cursor: default; }
+#live-room :is(.call-head, .call-state, .call-controls) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+#live-room .call-modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 20px 0 14px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--sunken);
+  border: 1px solid var(--line);
+}
+#live-room .call-modes button {
+  background: transparent;
+  color: var(--muted);
+  border: none;
+  border-radius: 9px;
+  padding: 6px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+#live-room .call-modes [aria-pressed=true] {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 650;
+  opacity: 1;
+}
+#live-room .call-state { font-size: .86rem; margin-top: 18px; }
+#live-room #live-call-state::before {
+  content: "";
+  display: inline-block;
+  width: .58rem;
+  height: .58rem;
+  margin-inline-end: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+#live-room[data-call="connected"] #live-call-state::before { background: var(--ok); }
+#live-room:is([data-call="problem"], [data-call="missing-opening"]) #live-call-state { color: var(--live-ink); }
+#live-channel, #live-draft-title { color: var(--accent); }
+#live-usage { color: var(--muted); font-variant-numeric: tabular-nums; }
+#live-room :is(section, #live-lines, #live-topic) {
+  margin-top: 14px;
+  padding: 14px;
+  display: block;
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: .875rem;
+}
+#live-room textarea {
+  margin-top: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+  resize: vertical;
+  color: var(--text);
+  font: inherit;
+}
+#live-lines > div + div { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+#live-lines b { color: var(--guest); font-size: .8rem; }
+#live-lines #live-right-name { color: var(--accent); }
+#live-lines p { max-height: 6.5em; min-height: 1.6em; overflow-y: auto; white-space: pre-wrap; }
+#live-facts dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; }
+#live-facts dt, #live-message { color: var(--muted); }
+#live-apply { margin: 12px 0 6px; }
+#live-review { display: block; color: var(--muted); }
+#live-room footer { margin-top: 20px; }
+#live-room #live-fee { font-size: .8rem; color: var(--muted); margin-bottom: 10px; }
+#live-room .call-controls button { flex: auto; }
+#live-room #live-stop { background: var(--live); color: white; }
+@media (max-width: 370px) {
+  #live-room .call-modes button { font-size: .85rem; }
+}

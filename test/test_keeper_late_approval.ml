@@ -1384,6 +1384,65 @@ let test_unreadable_row_shapes_are_all_counted () =
       (Late.take second ~base_path:workspace ~keeper_name:keeper
         ~tool_name:"Edit" ~args () = Some Registry.Approve))
 
+let test_replay_skip_summary_distinguishes_retired_and_malformed () =
+  let skip_logs ~since_seq =
+    Log.Ring.recent ~since_seq ()
+    |> List.filter_map (fun (entry : Log.Ring.entry) ->
+         if
+           String.equal entry.module_name "Keeper"
+           && String.starts_with ~prefix:"late_approval_journal: skipped " entry.message
+         then Some (Log.level_to_string entry.level, entry.message)
+         else None)
+  in
+  with_journal (fun ~clock:_ ~journal ~make ~remove:_ ~base_path:_ ->
+    let approval_id = Random_id.uuid_v7 () in
+    let first = make () in
+    let args = edit_input "lib/a.ml" in
+    Late.note_timed_out first ~approval_id ~base_path:workspace ~keeper_name:keeper
+      ~tool_call_id:"call-1" ~tool_name:"Edit" ~args ();
+    ignore
+      (Late.remember_late first ~approval_id ~base_path:workspace ~keeper_name:keeper
+         ~tool_call_id:"call-1" ~actor:"operator" Registry.Approve ());
+    (* Clean journal emits no skip summary log. *)
+    let since_clean = (Log.Ring.bounds ()).total - 1 in
+    let clean = make () in
+    check int "clean journal skips nothing" 0 (Late.journal_skipped clean);
+    check (list (pair string string)) "clean replay emits no skip summary"
+      [] (skip_logs ~since_seq:since_clean);
+    (* Retired-schema rows emit a single INFO summary instead of per-row WARNs. *)
+    let oc = open_out_gen [ Open_append ] 0o644 journal in
+    Fun.protect
+      ~finally:(fun () -> close_out oc)
+      (fun () ->
+         output_string oc "{\"schema\":\"masc.late_approval.v2\",\"op\":\"note_timed_out\"}\n";
+         output_string oc "{\"schema\":\"masc.late_approval.v2\",\"op\":\"remember_late\"}\n";
+         output_string oc "{\"schema\":\"masc.late_approval.v2\",\"op\":\"consume\"}\n";
+         output_string oc "{\"schema\":\"masc.late_approval.v1\"}\n";
+         output_string oc "{\"schema\":\"masc.late_approval.v3\",\"op\":\"note_timed_out\"}\n";
+         output_string oc "{\"op\":\"consume\",\"at\":0}\n");
+    let since_retired = (Log.Ring.bounds ()).total - 1 in
+    let retired = make () in
+    check bool "retired-only replay stays clean" true (Late.journal_error retired = None);
+    check int "all six retired rows are counted" 6 (Late.journal_skipped retired);
+    check (list (pair string string)) "retired-only replay emits one INFO summary"
+      [ "INFO", "late_approval_journal: skipped 6 retired-schema, 0 malformed" ]
+      (skip_logs ~since_seq:since_retired);
+    (* Adding malformed rows escalates the single summary log to WARN. *)
+    let oc = open_out_gen [ Open_append ] 0o644 journal in
+    Fun.protect
+      ~finally:(fun () -> close_out oc)
+      (fun () ->
+         output_string oc "this is not json at all\n";
+         output_string oc "[1,2,3]\n";
+         output_string oc "{\"schema\":\"masc.late_approval.unrecognized\",\"op\":\"remember_late\"}\n");
+    let since_mixed = (Log.Ring.bounds ()).total - 1 in
+    let mixed = make () in
+    check bool "mixed replay stays unfenced" true (Late.journal_error mixed = None);
+    check int "retired and malformed rows are both counted" 9 (Late.journal_skipped mixed);
+    check (list (pair string string)) "mixed replay emits one WARN summary"
+      [ "WARN", "late_approval_journal: skipped 6 retired-schema, 3 malformed" ]
+      (skip_logs ~since_seq:since_mixed))
+
 let test_unavailable_journal_exits_through_explicit_restore () =
   with_journal (fun ~clock:_ ~journal ~make ~remove ~base_path:dir ->
     let approval_id = Random_id.uuid_v7 () in
@@ -1680,6 +1739,8 @@ let () =
             `Quick test_one_foreign_row_among_valid_rows_does_not_fence_restore
         ; test_case "unreadable row shapes are all counted" `Quick
             test_unreadable_row_shapes_are_all_counted
+        ; test_case "replay skip summary distinguishes retired schema from malformed" `Quick
+            test_replay_skip_summary_distinguishes_retired_and_malformed
         ; test_case
             "an unavailable journal exits through the explicit restore"
             `Quick test_unavailable_journal_exits_through_explicit_restore

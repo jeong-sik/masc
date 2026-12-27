@@ -200,6 +200,7 @@ let journal_op_of_string raw =
    lifetimes. The latter remains actionable even without any question. *)
 let permission_schema = "masc.late_approval.v4"
 let execution_schema = "masc.late_approval.v3"
+let retired_schemas = [ "masc.late_approval.v1"; "masc.late_approval.v2" ]
 
 let journal_schema = function
   | Note_timed_out | Remember_late -> permission_schema
@@ -219,6 +220,28 @@ let current_record fields =
         | None -> true)
      | _ -> true)
   | _ -> false
+;;
+
+type skipped_row_kind =
+  | Retired_schema
+  | Malformed
+
+(* Classify a row declined by [current_record]: known retired schemas (v1, v2,
+   retired v3 permission rows, and pre-schema-tag rows carrying a known op) vs.
+   malformed JSON or unrecognized rows. *)
+let classify_non_current_row = function
+  | Some (`Assoc fields) ->
+    (match List.assoc_opt "schema" fields with
+     | Some (`String tag) ->
+       if List.exists (String.equal tag) retired_schemas || String.equal tag execution_schema
+       then Retired_schema
+       else Malformed
+     | None ->
+       (match List.assoc_opt "op" fields with
+        | Some (`String op) when Option.is_some (journal_op_of_string op) -> Retired_schema
+        | Some _ | None -> Malformed)
+     | Some _ -> Malformed)
+  | Some _ | None -> Malformed
 ;;
 
 type t =
@@ -469,7 +492,8 @@ let bind_to_journal ?now ~base_path t =
            line must not fence the whole store. Its contents stay in the
            journal. [decode_records] checks every current row before
            replay, including execution receipts without any live question. *)
-        let skipped = ref 0 in
+        let retired_skipped = ref 0 in
+        let malformed_skipped = ref 0 in
         let records =
           snapshot.Fs_compat.bytes
           |> String.split_on_char '\n'
@@ -485,11 +509,20 @@ let bind_to_journal ?now ~base_path t =
                  | Some (`Assoc fields) when current_record fields ->
                      Some (index + 1, fields)
                  | _ ->
-                     incr skipped;
-                     Log.Keeper.warn "late_approval_journal: skipped unreadable entry (total %d)" !skipped;
+                     (match classify_non_current_row parsed with
+                      | Retired_schema -> incr retired_skipped
+                      | Malformed -> incr malformed_skipped);
                      None)
         in
-        t.skipped_rows <- !skipped;
+        t.skipped_rows <- !retired_skipped + !malformed_skipped;
+        if !malformed_skipped > 0 then
+          Log.Keeper.warn
+            "late_approval_journal: skipped %d retired-schema, %d malformed"
+            !retired_skipped !malformed_skipped
+        else if !retired_skipped > 0 then
+          Log.Keeper.info
+            "late_approval_journal: skipped %d retired-schema, %d malformed"
+            !retired_skipped !malformed_skipped;
         let rows, still_open = decode_records records in
         let live_asks = ref [] in
         let remembered = ref [] in

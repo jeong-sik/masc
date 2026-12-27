@@ -388,6 +388,14 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     }
     if (event.target.closest('input,textarea,select')) return
     if (event.target === ui.paper && (event.metaKey || event.ctrlKey) && !event.altKey) {
+      if (event.shiftKey && key === 'v') {
+        event.preventDefault()
+        if (event.repeat || !entry.commit()) return
+        page = 'range'
+        inspect()
+        selection.showPaste(ui.tools)
+        return
+      }
       if (/^[1-4]$/.test(key)) {
         event.preventDefault()
         if (!event.repeat && entry.commit()) select({ voice: Number(key) - 1, beat: 0, note: 0 })

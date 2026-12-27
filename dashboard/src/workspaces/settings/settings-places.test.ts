@@ -91,24 +91,27 @@ describe('where a setting is listed', () => {
       .flatMap((page) => page.fields.map((entry) => [entry.label, entry.description]))
     expect(words('ko', 'autonomous.enabled')).toEqual([[...SETTINGS_FIELD_NAMES['autonomous.enabled']!]])
     expect(words('en', 'autonomous.enabled')).toEqual([['Server label', 'Server words']])
-    expect(words('ko', 'approval.late_window_sec')).toEqual([[...SETTINGS_FIELD_NAMES['approval.late_window_sec']!]])
-    expect(words('en', 'approval.late_window_sec')).toEqual([['Server label', 'Server words']])
     expect(words('ko', 'fusion.presets.trio.judge')).toEqual([[...SETTINGS_FIELD_NAMES['fusion.presets.*.judge']!]])
     expect(words('ko', 'fusion.added_later')).toEqual([['Server label', 'Server words']])
   })
 
-  it('groups the two wait settings while keeping their saved values distinct', () => {
+  it.each(['ko', 'en'] as const)('keeps each approval deadline with its own value, bounds and name in %s', (lang) => {
     const seconds = (key: string, value: number, max: number | null): ConfigFieldSpec => ({
-      ...field(key), current_value: value,
+      ...field(key), current_value: value, label: key, description: `Server description of ${key}`,
       kind: { type: 'float', unit: 'seconds', range: { min: 0, min_exclusive: false, max, max_exclusive: false } },
     })
     const times = [seconds('approval.wait_sec', 60, 3600), seconds('approval.late_window_sec', 0, null)]
-    const sections = placeSettings([category('turn', times)], 'ko')
+    const sections = placeSettings([category('turn', times)], lang)
       .flatMap(page => page.sections).filter(section => section.fields.length > 0)
     expect(sections).toHaveLength(1)
     expect(sections[0]!.id).toBe('approval')
-    expect(sections[0]!.fields).toEqual(expect.arrayContaining(times.map(({ full_key, current_value, kind }) =>
-      expect.objectContaining({ full_key, current_value, kind }))))
+    const fields = sections[0]!.fields
+    expect(fields).toHaveLength(times.length)
+    for (const time of times) {
+      const { full_key, current_value, kind } = time
+      const [label, description] = lang === 'ko' ? SETTINGS_FIELD_NAMES[full_key]! : [time.label, time.description]
+      expect(fields).toContainEqual(expect.objectContaining({ full_key, current_value, kind, label, description }))
+    }
   })
 
   it('gives no two settings one Korean name', () => {

@@ -1,15 +1,5 @@
 include Masc_error
 
-type rate_limit_config = Masc_error.rate_limit_config = {
-  per_minute: int;
-  burst_allowed: int;
-  priority_agents: string list;
-  worker_multiplier: float;
-  admin_multiplier: float;
-  broadcast_per_minute: int;
-  task_ops_per_minute: int;
-}
-
 type masc_error = t
 let masc_error_to_string = to_string
 let show_masc_error = show
@@ -261,22 +251,3 @@ let has_permission role permission =
             | CanCompleteTask | CanBroadcast | CanVote | CanAdmin ) -> false
 
 let permissions_for_role role = List.filter (has_permission role) all_of_permission
-
-(* ============================================ *)
-(* Rate limit role integration                  *)
-(* ============================================ *)
-
-(** Get role multiplier for rate limits *)
-let multiplier_for_role config = function
-  | Worker -> config.worker_multiplier
-  | Admin -> config.admin_multiplier
-  (* A Player holds none of the permissions whose tools are rate limited
-     today (only masc_broadcast is), so it takes the worker's share rather
-     than a config knob no call would read. *)
-  | Player -> config.worker_multiplier
-
-(** Compute effective limit for role and category *)
-let effective_limit config ~role ~category =
-  let base = limit_for_category config category in
-  let mult = multiplier_for_role config role in
-  int_of_float (float_of_int base *. mult)

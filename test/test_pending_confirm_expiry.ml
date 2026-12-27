@@ -340,13 +340,13 @@ let test_store_and_deadline_publish_sse () =
     Fun.protect ~finally:(fun () ->
       Masc.Sse.unsubscribe_external external_id;
       Masc.Sse.unregister current_session;
-      ignore (Masc.Session.McpSessionStore.remove current_session);
+      Masc.Mcp_session_store.remove current_session;
       Server_auth.For_testing.restore_server_state previous_state)
       (fun () ->
         Server_auth.For_testing.restore_server_state (Some state);
         let register session_id =
           let auth = Masc_test_deps.gate_principal "pending-confirm-test" in
-          ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());
+          Masc.Mcp_session_store.touch ~id:session_id ();
           match Masc.Sse.register ~may_read:(fun _ -> true) ~kind:Observer ~on_disconnect:ignore ~principal:auth session_id ~last_event_id:0 with
           | Ok (_, stream) -> stream
           | Error error -> fail (Masc.Sse.registration_error_to_string error) in

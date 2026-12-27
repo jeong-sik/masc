@@ -4,7 +4,7 @@
 
     Sub-modules (extracted for maintainability):
     - Mcp_server_eio_types: Shared types (tool_profile)
-    - Mcp_server_eio_helpers: Logging, wait_for_message_eio
+    - Mcp_server_eio_helpers: Logging, refusal data
     - Mcp_server_eio_resource: Resource reading handler
     - Mcp_server_eio_execute: Core execute_tool_eio function
     - Mcp_server_eio_call_tool: Tool call handler (retry, timeout, result envelope)

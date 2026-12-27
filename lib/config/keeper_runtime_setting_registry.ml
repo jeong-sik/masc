@@ -1749,8 +1749,7 @@ let all =
       ~toml_key:Env_config_runtime.Session.max_age_toml_key
       ~value_kind:(Float Number_unit.Seconds)
       ~consumers:
-        [ "Session.McpSessionStore.cleanup_stale"
-        ; "Session.start_mcp_session_cleanup_loop"
+        [ "Mcp_session_store.drop_idle_forever"
         ; "Sse.register"
         ]
       ~category:Session

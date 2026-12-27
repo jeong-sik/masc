@@ -12,8 +12,6 @@ type task_owner_hooks =
   ; sync_current_task_binding : Workspace_core.config -> agent_name:string -> unit
   }
 
-val push_event_to_sessions_fn : (Yojson.Safe.t -> unit) Atomic.t
-
 val set_task_owner_hooks : task_owner_hooks -> unit
 (** Formats [fmt] and emits it on [Log.Task] at warn level, prefixed with
     [task_id=<task_id> ]. *)

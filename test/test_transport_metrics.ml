@@ -264,9 +264,7 @@ let test_transport_health_json () =
   let register_exn ?kind session_id ~last_event_id =
     (* Pre-create the MCP session so registration validates an existing
        session rather than auto-bootstrapping one (security/sse-auth-validation). *)
-    let (_ : Masc.Session.McpSessionStore.mcp_session) =
-      Masc.Session.McpSessionStore.get_or_create ~id:session_id ()
-    in
+    Masc.Mcp_session_store.touch ~id:session_id ();
     match Masc.Sse.register ~may_read:(fun _ -> true) ?kind ~on_disconnect:ignore ~principal:auth session_id ~last_event_id with
     | Ok result -> result
     | Error e ->

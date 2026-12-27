@@ -37,7 +37,7 @@ val remember_protocol_version :
     expected to have validated first). Valid registration publishes version,
     owner (preserving any existing recorded owner), initial activity/start
     and any transport context in one CAS transition and syncs
-    {!Session.McpSessionStore}. *)
+    {!Mcp_session_store}. *)
 
 val remember_protocol_version_if_initialize_succeeded :
   ?otel_transport_context:Otel_dispatch_hook.transport_context ->
@@ -55,7 +55,7 @@ val session_owner : string -> string option
 (** The authenticated owner recorded for [session_id], if any. *)
 
 val presence_session_id : string -> string
-(** Backing {!Session.McpSessionStore} key for the [/events/presence] stream
+(** Backing {!Mcp_session_store} key for the [/events/presence] stream
     associated with a raw transport [session_id] (["presence:" ^ session_id]). *)
 
 val is_known_session : string -> bool

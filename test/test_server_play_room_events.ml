@@ -222,7 +222,7 @@ let test_http_read_say_and_idempotent_join () = workspace (fun base_path ->
 let test_registration_cas_rejects_older_commit () = workspace (fun _base_path ->
   let session_id = "play-room-cas-" ^ Random_id.hex ~bytes:4 in
   let auth = Masc_test_deps.gate_principal "cas-observer" in
-  ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());
+  Masc.Mcp_session_store.touch ~id:session_id ();
   let previous_hook = Atomic.get Masc.Sse.register_commit_test_hook in
   Fun.protect
     ~finally:(fun () ->
@@ -243,7 +243,7 @@ let test_registration_cas_rejects_older_commit () = workspace (fun _base_path ->
 let test_register_returns_exact_client_identity () = workspace (fun _base_path ->
   let session_id = "play-room-register-" ^ Random_id.hex ~bytes:4 in
   let auth = Masc_test_deps.gate_principal "registered-keeper" in
-  ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());
+  Masc.Mcp_session_store.touch ~id:session_id ();
   match Masc.Sse.register_with_client ~may_read:(fun _ -> true) ~kind:Masc.Sse.Observer ~on_disconnect:ignore ~principal:auth session_id ~last_event_id:0 with
   | Error error -> fail (Masc.Sse.registration_error_to_string error)
   | Ok (client, _) ->

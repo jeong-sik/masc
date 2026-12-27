@@ -1113,14 +1113,12 @@ let commit_verdict_r
       | Masc_domain.Verdict_rejected { reason; flaws = _ } ->
         [ verdict_word; "reason", `String reason ]
     in
-    (* The evaluator's evidence stays in private records. The public
-       transition subscription receives only the verdict. *)
     let evidence_reads_fields =
       match evidence_reads with
       | None -> []
       | Some reads -> [ "evidence_reads", reads ]
     in
-    verdict_fields, authority_fields @ verdict_fields @ evidence_reads_fields
+    authority_fields @ verdict_fields @ evidence_reads_fields
   in
   (* Whether this call began to write the verdict. Its delivery to the producer
      is asked for as the call ends, however it ends. A write that did not land
@@ -1330,7 +1328,7 @@ let commit_verdict_r
               | Masc_domain.InProgress _
               | Masc_domain.AwaitingVerification _
               | Masc_domain.Cancelled _ -> None in
-             let verdict_fields, completion_verdict_fields =
+             let completion_verdict_fields =
                verdict_record ~authority_kind ~authority_actor ~producer ~verification_id in
              let decision = Workspace_hooks.Decision
                  { task_id; producer; verification_id; authority; outcome;
@@ -1403,8 +1401,7 @@ let commit_verdict_r
                , authority_kind
                , authority_actor
                , producer
-               , verification_id
-               , verdict_fields ))
+               , verification_id ))
       with
       | Eio.Cancel.Cancelled _ as e -> raise e
       | e ->
@@ -1420,8 +1417,7 @@ let commit_verdict_r
       , authority_kind
       , authority_actor
       , producer
-      , verification_id
-      , verdict_fields ) ->
+      , verification_id ) ->
     (* The backlog acquisition has ended. Run cross-subsystem projections and
        terminal reconciliation outside [backlog.json.lock] so Board writes,
        intake hooks, and notifications cannot deadlock or starve the backlog
@@ -1490,17 +1486,6 @@ let commit_verdict_r
         ~authority
         ~verification_id
         ~decision);
-    run_post_commit "task_transition_subscription" (fun () ->
-      (Atomic.get Workspace_hooks.push_task_event_fn)
-        ~event_type:"masc/task_transition"
-        ~details:
-          ([ "task_id", `String task_id
-           ; "action", `String "completion_verdict"
-           ; "authority_kind", `String authority_kind
-           ; "authority_actor", `String authority_actor
-           ; "verification_id", `String verification_id
-           ]
-           @ verdict_fields));
     Ok
       { message =
           Printf.sprintf

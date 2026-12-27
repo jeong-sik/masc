@@ -651,7 +651,7 @@
   test_domain_pool
   test_sse
   test_sse_keeper_topics
-  test_session
+  test_mcp_session_store
   test_progress
   test_validation
   test_channel_gate_binding_store
@@ -1002,7 +1002,7 @@
   test_domain_pool
   test_sse
   test_sse_keeper_topics
-  test_session
+  test_mcp_session_store
   test_progress
   test_validation
   test_channel_gate_binding_store
@@ -1926,7 +1926,7 @@
   test_http_server_eio
   test_compression
   test_fs_compat
-  test_concurrency_stress
+  test_broadcast_limit
   test_eio_mutex_concurrency
   test_eio_guard_yield_meter
   test_board_dispatch
@@ -2054,7 +2054,7 @@
   test_http_server_eio
   test_compression
   test_fs_compat
-  test_concurrency_stress
+  test_broadcast_limit
   test_eio_mutex_concurrency
   test_eio_guard_yield_meter
   test_board_dispatch
@@ -2212,11 +2212,6 @@
 
 ; MCP HTTP session persistence: save/forget/load round-trip through the
 ; fd-safe write path (close_out_noerr finally guard).
-
-(test
- (name test_session_restore)
- (modules test_session_restore)
- (libraries alcotest masc eio eio_main unix yojson masc.fs_compat))
 
 (test
  (name test_server_mcp_session_persist)
@@ -3067,7 +3062,6 @@
 
 (include stanzas/test_channel_gate_content_length_knob.inc)
 
-(include stanzas/test_mcp_session_store_loop.inc)
 
 (include stanzas/test_keeper_terminal_reason_typed.inc)
 
@@ -5576,7 +5570,6 @@
 
 (include stanzas/test_prompt_mutation_recovery.inc)
 
-(include stanzas/test_keeper_held_session_restore.inc)
 
 (include stanzas/test_server_auxiliary_startup.inc)
 

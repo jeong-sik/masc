@@ -24,11 +24,9 @@ let session_registry : registry Atomic.t = Atomic.make empty_registry
 (* A stateful request records its profile before dispatch. Keep that admission
    ordered with termination through client/subscription teardown, including
    when a new initialize uses a previously supplied session ID.
-   Lock order: [lifecycle_mutex] -> [Session.McpSessionStore] mailbox.
-   Holding [lifecycle_mutex] across [McpSessionStore.sync_transport_session]
-   orders backing-row creation ahead of [remove_mcp_sessions]'s post-unlock
-   [McpSessionStore.remove], preventing zombie backing rows.
-   [Session.McpSessionStore] must never call back into this module. *)
+   Holding [lifecycle_mutex] across [Mcp_session_store.touch] orders
+   backing-row creation ahead of [remove_mcp_sessions]'s post-unlock
+   [Mcp_session_store.remove], preventing zombie backing rows. *)
 let lifecycle_mutex = Eio.Mutex.create ()
 
 let default_base_path () =
@@ -114,9 +112,7 @@ let remember_protocol_version ?otel_transport_context ?owner session_id version 
         effective_owner := resolved_owner;
         with_session_activity ?otel_transport_context ~now session_id
           { state with versions = SMap.add session_id version state.versions; owners });
-      ignore
-        (Session.McpSessionStore.sync_transport_session
-           ~id:session_id ?agent_name:!effective_owner ~last_activity:now ()))
+      Mcp_session_store.touch ~id:session_id ?agent_name:!effective_owner ~at:now ())
   end
 
 let jsonrpc_response_succeeded = function
@@ -169,11 +165,7 @@ let ensure_sse_backing_session_for_known_transport_session
         | Some ts when ts > 0.0 -> ts
         | Some _ | None -> Time_compat.now ()
       in
-      let (_ : Session.McpSessionStore.mcp_session) =
-        Session.McpSessionStore.sync_transport_session
-          ~id:sse_session_id ?agent_name ~last_activity ()
-      in
-      ())
+      Mcp_session_store.touch ~id:sse_session_id ?agent_name ~at:last_activity ())
 
 let record_mcp_profile ?otel_transport_context session_id profile =
   let now = Unix.gettimeofday () in
@@ -229,8 +221,8 @@ let remove_mcp_sessions select =
   let removed_ids = Eio_guard.with_mutex lifecycle_mutex remove in
   List.iter
     (fun session_id ->
-      ignore (Session.McpSessionStore.remove session_id);
-      ignore (Session.McpSessionStore.remove (presence_session_id session_id)))
+      Mcp_session_store.remove session_id;
+      Mcp_session_store.remove (presence_session_id session_id))
     removed_ids;
   List.length removed_ids
 

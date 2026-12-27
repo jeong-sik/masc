@@ -294,10 +294,6 @@ let record_task_metric_fn
      unit) Atomic.t
   = Atomic.make (fun _config ~agent_id:_ ~task_id:_ ~started_at:_ ~completed_at:_ ~terminal:_ ~error_message:_ ~collaborators:_ ~handoff_from:_ ~handoff_to:_ -> ())
 
-let push_task_event_fn
-  : (event_type:string -> details:(string * Yojson.Safe.t) list -> unit) Atomic.t
-  = Atomic.make (fun ~event_type:_ ~details:_ -> ())
-
 let task_terminal_committed_fn
   : (Workspace_utils_backend_setup.config ->
      actor:task_terminal_actor ->

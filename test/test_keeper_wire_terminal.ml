@@ -1932,9 +1932,7 @@ let test_a_large_batch_leaves_a_reading_observer_connected () =
   let op_id = Keeper_chat_operation.Operation_id.of_string operation_id |> ok_or_fail in
   let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id () in
   let session_id = "observer-of-a-large-batch" in
-  let (_ : Masc.Session.McpSessionStore.mcp_session) =
-    Masc.Session.McpSessionStore.get_or_create ~id:session_id ()
-  in
+  Masc.Mcp_session_store.touch ~id:session_id ();
   let queue =
     match
       Sse.register ~kind:Sse.Observer ~may_read:(fun _ -> true) ~on_disconnect:ignore

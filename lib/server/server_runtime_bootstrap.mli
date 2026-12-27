@@ -139,26 +139,8 @@ module For_testing : sig
       server's minor heap. *)
 end
 
-val restore_persisted_sessions : Mcp_server.server_state -> unit
 val bootstrap_server_state_blocking : Mcp_server.server_state -> unit
 (** {1 Startup Tasks} *)
-
-type lazy_startup_task = Restore_sessions
-
-type lazy_startup_group = {
-  group_name : string;
-  tasks : lazy_startup_task list;
-}
-
-val lazy_startup_plan : unit -> lazy_startup_group list
-(** Deterministic grouping of work required before Keeper autoboot. Retention
-    runs separately as post-readiness maintenance. Groups run in list order; the
-    tasks inside a group run in parallel, so a group holds only tasks whose
-    stores are independent. *)
-
-val lazy_startup_task_names : unit -> string list
-(** Flattened task names in the same dependency order used to activate
-    {!Server_startup_state}'s lazy task queue. *)
 
 type startup_failure_disposition =
   | Fatal_pre_ready
@@ -195,7 +177,6 @@ type owner_initialization_error =
   | Keeper_persistence_start_failed of
       Server_bootstrap_loops.keeper_persistence_start_error
   | Startup_path_guard_rejected of Server_base_path_diagnostics.t
-  | Lazy_startup_barrier_failed of Server_startup_state.lazy_prepare_error
   | Readiness_transition_failed of Server_startup_state.state_ready_error
   | Readiness_publication_failed of
       { observed_phase : Server_startup_state.phase

@@ -6,36 +6,6 @@ module W = Workspace_core
 module VP = Masc.Verification_protocol
 module CA = Masc.Completion_authority_agent
 
-let test_verdict_event_preserves_typed_authority () =
-  let event =
-    VP.For_testing.verdict_event_json
-      ~authority:(Masc_domain.System_llm_agent { agent_run_id = "agent_core-agent-run-7" })
-      ~task_id:"task-001"
-      ~verification_id:"vrf-001"
-      ~verdict:Masc_domain.Verdict_approved
-      ~notes:"reviewed evidence"
-      ~timestamp:1234.5
-  in
-  let open Yojson.Safe.Util in
-  Alcotest.(check string)
-    "event type"
-    "masc/verification/verdict"
-    (event |> member "type" |> to_string);
-  Alcotest.(check string)
-    "authority kind"
-    "system_llm_agent"
-    (event |> member "authority_kind" |> to_string);
-  Alcotest.(check string)
-    "authority actor"
-    "agent_core-agent-run-7"
-    (event |> member "authority_actor" |> to_string);
-  Alcotest.(check bool)
-    "event does not expose verifier role"
-    false
-    (match event with
-     | `Assoc fields -> List.mem_assoc "verifier" fields
-     | _ -> Alcotest.fail "verdict event must be an object")
-
 (* Re-submitting one task posted the same 'Verify: <title>' each time
    (audit-adversarial-20260912 R10: 55 titles with three or more posts). The
    title carries the verification id, so two requests for one task are two
@@ -74,25 +44,34 @@ let test_verify_title_names_the_verification () =
       titles)
 ;;
 
-let test_rejected_verdict_event_preserves_wire_type () =
-  let event =
-    VP.For_testing.verdict_event_json
-      ~authority:(Masc_domain.System_llm_agent { agent_run_id = "agent_core-agent-run-8" })
-      ~task_id:"task-002"
-      ~verification_id:"vrf-002"
-      ~verdict:(Masc_domain.Verdict_rejected { reason = "insufficient evidence"; flaws = None })
-      ~notes:""
-      ~timestamp:1234.5
-  in
-  let open Yojson.Safe.Util in
-  Alcotest.(check string)
-    "rejected event type"
-    "masc/verification/rejected"
-    (event |> member "type" |> to_string);
-  Alcotest.(check string)
-    "rejected reason"
-    "insufficient evidence"
-    (event |> member "reason" |> to_string)
+(* A reader of a verdict's post can tell who judged and how. *)
+let test_a_verdicts_post_names_who_judged () =
+  with_eio_temp_dir (fun base_path ->
+    with_prepared_board ~base_path @@ fun () ->
+    let judge id = Masc_domain.System_llm_agent { agent_run_id = id } in
+    VP.notify_approve_verification ~task_id:"task-001" ~authority:(judge "run-7")
+      ~verification_id:"vrf-001" ~notes:"";
+    VP.notify_reject_verification ~task_id:"task-002" ~authority:(judge "run-8")
+      ~verification_id:"vrf-002" ~reason:"insufficient evidence";
+    let posted =
+      Masc.Board_dispatch.list_posts ~reader:Masc_board_handlers.Board_access.Operator
+        ~hearth:"verification" ~limit:200 ()
+      |> List.map (fun (post : Masc.Board.post) ->
+        let field name =
+          match post.meta_json with
+          | Some meta -> Yojson.Safe.Util.(member name meta |> to_string)
+          | None -> Alcotest.fail "a verdict post without its fields"
+        in
+        List.map field
+          [ "verification_id"; "verdict"; "authority_kind"; "authority_actor" ])
+      |> List.sort compare
+    in
+    Alcotest.(check (list (list string))) "one post for each verdict"
+      [ [ "vrf-001"; "approved"; "system_llm_agent"; "run-7" ]
+      ; [ "vrf-002"; "rejected"; "system_llm_agent"; "run-8" ]
+      ]
+      posted)
+;;
 
 (* --- Criterion tests --- *)
 
@@ -364,10 +343,8 @@ let suites =
       ; Alcotest.test_case "10k ids collision-free" `Quick test_generate_id_no_collisions
       ] )
   ; ( "notifications"
-    , [ Alcotest.test_case "verdict keeps typed authority" `Quick
-        test_verdict_event_preserves_typed_authority
-      ; Alcotest.test_case "rejected verdict keeps wire type" `Quick
-        test_rejected_verdict_event_preserves_wire_type
+    , [ Alcotest.test_case "a verdict's post names who judged" `Quick
+        test_a_verdicts_post_names_who_judged
       ; Alcotest.test_case "the Verify title names the verification" `Quick
         test_verify_title_names_the_verification
       ] )

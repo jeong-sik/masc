@@ -506,7 +506,7 @@ record and returns a rejected delivery. Messages addressed only to `@@리뷰어`
 `@alpha/path` used to reach everyone. They are now rejected before publication.
 All published broadcasts remain visible in the workspace log and stream.
 An external `masc_broadcast` or HTTP request with no address returns
-`workspace_only=true` and adds no Keeper or session inbox copies. Use
+`workspace_only=true` and adds no Keeper copies. Use
 `@@all` for a fleet announcement. It overrides individual names without a
 direct wake. A Keeper or a confirmed browser administrator can still
 announce to the fleet without an address.

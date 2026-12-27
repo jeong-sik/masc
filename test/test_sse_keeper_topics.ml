@@ -46,9 +46,7 @@ let calls readers = List.fold_left (fun total reader -> total + Atomic.get reade
 let register_exn ~principal ~kind ~may_read session_id =
   (* Pre-create the MCP session so registration validates an existing
      session rather than auto-bootstrapping one (security/sse-auth-validation). *)
-  let (_ : Session.McpSessionStore.mcp_session) =
-    Session.McpSessionStore.get_or_create ~id:session_id ()
-  in
+  Mcp_session_store.touch ~id:session_id ();
   match Sse.register ~kind ~may_read ~on_disconnect:ignore ~principal session_id ~last_event_id:0 with
   | Ok (_client_id, stream) -> stream
   | Error error ->

@@ -58,7 +58,7 @@ let previous db t clip =
     if not (belongs t notice && Laws.absence notice.signal.sg_call &&
             notice.signal.sg_call.cl_reason = Station_fill &&
             Signal.text_in notice.payload "segment_id" = Some clip)
-    then Error "a station fill call does not name its own clip and presenter"
+    then Ok None
     else
       let+ since = began notice in
       Some ({ name; id = notice.id; since = Instant.instant since }, notice.signal.sg_state)
@@ -72,7 +72,11 @@ type started = {
   clip : string;
   cursor : cursor;
   programme : string option;
+  started_at : float;
+  ends_at : float option;
   aired : bool;
+  skipped : bool;
+  standby : bool;
   fill : bool;
   automatic : bool;
   speaker : string option;
@@ -88,7 +92,8 @@ let page db (t : t) cursor =
       [ Db.real at; Db.number row ] in
   let sql = Printf.sprintf
     "SELECT s.id, s.start_seq, s.started_at, s.rowid, s.programme_key, s.status, \
-            s.station_fill OR s.standby_fill, p.category IS NOT NULL, s.speaker \
+            s.station_fill OR s.standby_fill, p.category IS NOT NULL, s.speaker, \
+            s.ends_at, s.standby_fill \
        FROM segments s LEFT JOIN station_plays p ON p.segment_id = s.id \
       WHERE s.channel = ? AND s.started_at IS NOT NULL AND %s ORDER BY %s LIMIT 32"
     condition order in
@@ -101,31 +106,41 @@ let page db (t : t) cursor =
     let* status = Db.text_at row 5 in
     let* fill = Column.flag_at row 6 in
     let* automatic = Column.flag_at row 7 in
-    let+ speaker = Db.text_or_null_at row 8 in
+    let* speaker = Db.text_or_null_at row 8 in
+    let* ends_at = Column.real_or_null_at row 9 in
+    let+ standby = Column.flag_at row 10 in
     let cursor = if seq > 0 then Earlier seq else Before (at, id) in
     let is state = String.equal status (Piece.status_to_string state) in
-    { clip; cursor; programme; aired = is Playing || is Finished; fill; automatic; speaker })
+    { clip; cursor; programme; started_at = at; ends_at; aired = is Playing || is Finished;
+      skipped = is Skipped; standby; fill; automatic; speaker })
 
 let recover db (t : t) =
-  let rec more cursor newest =
+  let rec more cursor newest bulletin =
     let* rows = page db t cursor in
     match cursor, rows with
-    | (Newest | Earlier _), [] -> more Legacy newest
+    | (Newest | Earlier _), [] -> more Legacy newest bulletin
     | (Legacy | Before _), [] -> Ok newest
-    | _, head :: tail -> read newest head tail
-  and read newest piece rest =
-    let next kept = match rest with
-      | [] -> more piece.cursor kept
-      | head :: tail -> read kept head tail in
+    | _, head :: tail -> read newest bulletin head tail
+  and read newest bulletin piece rest =
+    (* Only the next actual start can explain an interruption. Passing
+       a page boundary consumes no start, passing a recording does. *)
+    let next ?bulletin kept = match rest with
+      | [] -> more piece.cursor kept bulletin
+      | head :: tail -> read kept bulletin head tail in
     let same = piece.programme = Some t.programme in
     let* colleague =
       if not same || not piece.aired || piece.fill || piece.automatic || piece.speaker = Some t.host then Ok false
       else
         let+ duty = Radio_store_history.duty db piece.clip in
         duty = Radio_panel_laws.Newsroom in
-    match Laws.trace same piece.aired piece.fill piece.automatic colleague with
+    let bulletin_at_cut = match piece.ends_at, bulletin with
+      | Some ending, Some start -> Float.equal ending start
+      | _ -> false in
+    let edge = { Laws.was_standby = piece.standby; was_skipped = piece.skipped; bulletin_at_cut } in
+    match Laws.trace same piece.aired piece.fill piece.automatic colleague edge with
     | Stop_here -> Ok newest
     | Look_earlier -> next newest
+    | Before_bulletin -> next ~bulletin:piece.started_at newest
     | Find_call ->
       let* old = previous db t piece.clip in
       match newest, old with
@@ -135,7 +150,7 @@ let recover db (t : t) =
         match Laws.earlier_wait (Instant.parts latest.since) (Instant.parts older.since) state with
         | None -> Ok newest
         | Some since -> next (Some { latest with since = Instant.instant since }) in
-  more Newest None
+  more Newest None None
 
 let find db (t : t) id =
   let covered =

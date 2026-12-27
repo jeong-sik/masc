@@ -22,8 +22,10 @@ type call = { name : string; id : string; since : float }
 
 val recover : Radio_store_database.t -> t -> (call option, string) result
 (** Walk back through actual starts to the first unanswered call of
-    this break. The newest replacement keeps the receipt. Read in the
-    same snapshot as {!scope}. *)
+    this break. A skipped standby recording belongs to it only when
+    a colleague's bulletin immediately took over at the cut. Ignore
+    a signal naming a different clip or presenter. The newest replacement
+    keeps the receipt. Read in the same snapshot as {!scope}. *)
 
 val uncovered :
   Radio_store_database.t -> t -> string -> (Radio_store_signal.kept option, string) result

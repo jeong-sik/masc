@@ -151,12 +151,19 @@ val using_line : ('a1 -> bool) -> 'a1 -> 'a1 -> 'a1
 val presenter_line :
   ('a1 -> bool) -> notice -> 'a1 option -> 'a1 -> 'a1 -> 'a1
 
+type interruption = { was_standby : bool; was_skipped : bool;
+                      bulletin_at_cut : bool }
+
+val reclaimed : interruption -> bool
+
 type history_step =
 | Stop_here
 | Look_earlier
+| Before_bulletin
 | Find_call
 
-val trace : bool -> bool -> bool -> bool -> bool -> history_step
+val trace :
+  bool -> bool -> bool -> bool -> bool -> interruption -> history_step
 
 val waiting_since : int -> int -> int -> int
 

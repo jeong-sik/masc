@@ -588,36 +588,62 @@ Proof. reflexivity. Qed.
 
 (** ---- One absence over several station recordings ---- *)
 
-(** Walk backwards from the last actual start. A bulletin that somebody
-    else read can stand between two clips without ending the wait. *)
-Inductive history_step := Stop_here | Look_earlier | Find_call.
+(** Walk backwards from the last actual start. Only the immediately
+    following bulletin can account for a reclaimed standby recording. *)
+Record interruption := {
+  was_standby : bool;
+  was_skipped : bool;
+  bulletin_at_cut : bool
+}.
 
-Definition trace (same aired fill automatic colleague : bool) : history_step :=
-  if same && aired then
+Definition reclaimed (edge : interruption) : bool :=
+  was_standby edge && was_skipped edge && bulletin_at_cut edge.
+
+Inductive history_step := Stop_here | Look_earlier | Before_bulletin | Find_call.
+
+Definition trace (same aired fill automatic colleague : bool)
+  (edge : interruption) : history_step :=
+  if same && (aired || (fill && reclaimed edge)) then
     if fill then Find_call
-    else if automatic || colleague then Look_earlier else Stop_here
+    else if automatic then Look_earlier
+    else if colleague then Before_bulletin else Stop_here
   else Stop_here.
 
-Theorem a_call_never_crosses_a_skip_or_programme_change :
-  forall same aired fill automatic colleague,
-    trace same aired fill automatic colleague <> Stop_here ->
-    same = true /\ aired = true.
+Theorem an_interrupted_wait_only_crosses_a_bulletin_cut :
+  forall same fill automatic colleague edge,
+    trace same false fill automatic colleague edge <> Stop_here ->
+    same = true /\ fill = true /\ was_standby edge = true /\ was_skipped edge = true /\
+    bulletin_at_cut edge = true.
 Proof.
-  intros same aired fill automatic colleague. unfold trace.
-  destruct (same && aired) eqn:E.
-  - intro. apply andb_true_iff. exact E.
+  intros same fill automatic colleague edge. unfold trace.
+  destruct (same && (false || (fill && reclaimed edge))) eqn:E.
+  - unfold reclaimed in E. cbn [orb] in E. rewrite !andb_true_iff in E. tauto.
   - intro H. exfalso. apply H. reflexivity.
 Qed.
 
 Theorem only_a_covering_clip_can_have_the_call :
-  forall same aired fill automatic colleague,
-    trace same aired fill automatic colleague = Find_call <->
-    same = true /\ aired = true /\ fill = true.
+  forall same aired fill automatic colleague edge,
+    trace same aired fill automatic colleague edge = Find_call <->
+    same = true /\ (aired = true \/ reclaimed edge = true) /\ fill = true.
 Proof.
-  intros. unfold trace. destruct (same && aired) eqn:E.
-  - rewrite andb_true_iff in E.
-    destruct fill, (automatic || colleague); intuition discriminate.
-  - rewrite andb_false_iff in E. intuition congruence.
+  intros. unfold trace.
+  destruct (same && (aired || (fill && reclaimed edge))) eqn:E.
+  - rewrite andb_true_iff, orb_true_iff, andb_true_iff in E.
+    destruct fill, automatic, colleague; intuition discriminate.
+  - split; [discriminate|]. intros [S [A F]].
+    assert (T : aired || reclaimed edge = true) by (apply orb_true_iff; exact A).
+    rewrite S, F in E. cbn [andb] in E. rewrite T in E. discriminate E.
+Qed.
+
+Theorem only_a_colleagues_bulletin_carries_its_start :
+  forall same aired fill automatic colleague edge,
+    trace same aired fill automatic colleague edge = Before_bulletin ->
+    same = true /\ aired = true /\ fill = false /\ automatic = false /\ colleague = true.
+Proof.
+  intros. unfold trace. destruct (same && (aired || (fill && reclaimed edge))) eqn:E.
+  - rewrite andb_true_iff, orb_true_iff, andb_true_iff in E.
+    destruct fill, automatic, colleague; intuition discriminate.
+  - discriminate.
 Qed.
 
 (** A payload cannot move the start of the wait outside its own show

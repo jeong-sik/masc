@@ -742,18 +742,30 @@ let presenter_line there what mic requests cue =
    | Some own -> using_line there own shared
    | None -> shared)
 
+type interruption = { was_standby : bool; was_skipped : bool;
+                      bulletin_at_cut : bool }
+
+(** val reclaimed : interruption -> bool **)
+
+let reclaimed edge =
+  (&&) ((&&) edge.was_standby edge.was_skipped) edge.bulletin_at_cut
+
 type history_step =
 | Stop_here
 | Look_earlier
+| Before_bulletin
 | Find_call
 
-(** val trace : bool -> bool -> bool -> bool -> bool -> history_step **)
+(** val trace :
+    bool -> bool -> bool -> bool -> bool -> interruption -> history_step **)
 
-let trace same aired fill automatic colleague =
-  if (&&) same aired
+let trace same aired fill automatic colleague edge =
+  if (&&) same ((||) aired ((&&) fill (reclaimed edge)))
   then if fill
        then Find_call
-       else if (||) automatic colleague then Look_earlier else Stop_here
+       else if automatic
+            then Look_earlier
+            else if colleague then Before_bulletin else Stop_here
   else Stop_here
 
 (** val waiting_since : int -> int -> int -> int **)

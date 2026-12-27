@@ -981,7 +981,7 @@ let test_judge_effect_prompt_comes_from_registry () =
       (Some "judge.md")
       (Option.map Filename.basename resolution.file_path);
     check bool "no override stands in for the shipped text" false
-      resolution.has_override;
+      (Option.is_some resolution.override_value);
     check (result string string) "the worker renders the registry's text"
       (Prompt_registry.render_prompt_template Prompt_names.judge_effect
          [ "input_speaker", Prompt_registry.get_prompt Prompt_names.judge_input_speaker

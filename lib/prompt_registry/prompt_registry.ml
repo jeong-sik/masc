@@ -56,12 +56,7 @@ type prompt_resolution = Types.prompt_resolution = {
   file_value: string option;
   override_value: string option;
   file_path: string option;
-  file_exists: bool;
-  has_override: bool;
 }
-
-let prompt_resolution_to_yojson = Types.prompt_resolution_to_yojson
-let prompt_resolution_of_yojson = Types.prompt_resolution_of_yojson
 
 type persisted_mutation_error =
   | Validation_error of string
@@ -674,8 +669,6 @@ let build_resolved_from_snapshot ~key ~override_value ~file_value =
     file_value;
     override_value;
     file_path;
-    file_exists = Option.is_some file_value;
-    has_override = Option.is_some override_value;
   }
 
 (* What [validate_prompt_templates] gathers for each prompt under
@@ -768,9 +761,7 @@ let resolve_prompt_with_file key ~file_path ~file_value =
       Prompt_registry_types.resolve_source ~override_value ~file_value
     in
     {
-      effective; source; file_value; override_value;
-      file_path; file_exists = Option.is_some file_value;
-      has_override = Option.is_some override_value;
+      effective; source; file_value; override_value; file_path;
     }, Hashtbl.find_opt meta_tbl key) in
   warn_template_metadata_drift key meta resolved.effective;
   resolved

@@ -135,7 +135,7 @@ let prompt_item_typ =
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
           ~resolve:(fun _ (p : Prompt_registry.listed_prompt) ->
-            p.Prompt_registry.resolution.Prompt_registry.file_exists)
+            Option.is_some p.Prompt_registry.resolution.Prompt_registry.file_value)
       ; Schema.field "source"
           ~typ:(Schema.non_null prompt_source_typ)
           ~args:Arg.[]
@@ -145,7 +145,7 @@ let prompt_item_typ =
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
           ~resolve:(fun _ (p : Prompt_registry.listed_prompt) ->
-            p.Prompt_registry.resolution.Prompt_registry.has_override)
+            Option.is_some p.Prompt_registry.resolution.Prompt_registry.override_value)
       ; Schema.field "charCount"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]

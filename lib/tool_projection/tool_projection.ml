@@ -260,13 +260,13 @@ let failure_next_move (class_ : Tool_result.tool_failure_class) : string option 
     | Tool_result.Operator_cancelled -> Prompt_names.tool_failure_operator_cancelled
   in
   match Prompt_registry.resolve_prompt key with
-  | { Prompt_registry.file_exists = false; has_override = false; _ } ->
+  | { Prompt_registry.source = Missing; _ } ->
     Log.Misc.error
       "tool_bridge: prompt %s has no file and no override; the model sees only failure_class=%s"
       key
       (Tool_result.tool_failure_class_to_string class_);
     None
-  | resolution -> Some (String.trim resolution.effective)
+  | { source = Override | File; effective; _ } -> Some (String.trim effective)
 ;;
 
 let agent_core_error_class_of_tool_failure_class = function

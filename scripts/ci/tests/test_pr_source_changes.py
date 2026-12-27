@@ -17,16 +17,21 @@ import ast
 import importlib.util
 import json
 import os
+import re
+import shlex
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import ModuleType
+from typing import cast
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts" / "ci" / "pr_source_changes.py"
+DUNE_DEPS = ROOT / "scripts" / "ci" / "dune_deps.py"
+WORKFLOW = ROOT / ".github" / "workflows" / "pr-type-check.yml"
 
 
 def load(name: str) -> ModuleType:
@@ -71,6 +76,7 @@ class RocqInputs(unittest.TestCase):
             "test/test_turn_reader_laws.ml",
             "scripts/ci/tests/test_run_tests_without_skips.py",
             "scripts/ci/tests/test_rocq_report.txt",
+            "scripts/ci/dune_deps.py",
             "docs/guides/ROCQ-VERIFICATION.md",
             "changelog.d/60490.md",
             ".github/workflows/test.yml",
@@ -119,16 +125,27 @@ class RadioWebInputs(unittest.TestCase):
             "lib/radio_recording_laws/radio_recording_laws.ml",
             "lib/radio_recording_wire/radio_recording_wire.ml",
             "bin/masc_radio_recording.ml",
+            "bin/masc_radio_recording.mli",
             "lib/radio_station/radio_station_config.ml",
             "lib/radio_store/schema.sql",
+            "lib/radio_store/test/radio_web_requests.ml",
+            "lib/radio_store/test/dune",
             "lib/radio_schedule_laws/radio_schedule_laws.ml",
             "lib/radio_catalog_laws/radio_catalog_laws.ml",
             "lib/iana_zone/iana_zone.ml",
             "lib/addon_records/addon_records_json.ml",
+            "lib/addon_worker/addon_worker.ml",
+            "lib/lane_worker_server/lane_worker_server.ml",
+            "lib/json_encode/json_encode.ml",
+            "lib/fs_compat/fs_compat.ml",
             "lib/otoml_strings/otoml_strings.ml",
             "lib/sqlite_file/sqlite_file.ml",
             "lib/result_list/masc_result_list.ml",
+            "packages/agent_core/lib/digest/sha256.ml",
             "bin/masc_addon_worker.ml",
+            "bin/masc_addon_worker.mli",
+            "bin/dune",
+            "scripts/ci/dune_deps.py",
             ".github/workflows/pr-type-check.yml",
             "scripts/ci/pr_source_changes.py",
         ):
@@ -139,11 +156,99 @@ class RadioWebInputs(unittest.TestCase):
         for path in (
             "addons/tests/test_radio_broadcast_station.py",
             "addons/tests/radio_weather.test.cjs",
+            "bin/main_eio.ml",
+            "bin/masc_radio_recording_other.ml",
             "lib/radio.ml",
+            "lib/turn_reader/turn_reader.ml",
+            "lib/masc_tui/core/state.ml",
+            "lib/keeper_contract/keeper_contract.ml",
             "docs/radio.md",
         ):
             with self.subTest(path=path):
                 self.assertFalse(SOURCES.needs_radio_web_check([path]))
+
+    def test_radio_program_targets_match_pr_type_check_workflow(self) -> None:
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn(
+            'git -C "$work" show "$GITHUB_SHA:scripts/ci/dune_deps.py" > "$decider/dune_deps.py"',
+            text,
+        )
+        step = text.split(
+            "      - name: Run the radio add-on's tests with this commit's programs\n", 1
+        )[1].split("\n  rocq-proofs:", 1)[0]
+        match = re.search(r"dune build --root \.((?:[^\n\\]|\\[^\n]|\\\n)*)", step)
+        self.assertIsNotNone(match, "expected dune build command in radio programs step")
+        assert match is not None
+        tokens = shlex.split(match.group(1).replace("\\\n", " "))
+        targets = tuple(tok for tok in tokens if tok.endswith(".exe"))
+        self.assertEqual(targets, SOURCES.RADIO_PROGRAM_TARGETS)
+
+    def test_radio_programs_cover_full_dune_transitive_closure(self) -> None:
+        dune_deps = SOURCES._load_dune_deps()
+        inputs = SOURCES.radio_program_inputs(ROOT)
+        self.assertNotIn("bin/", inputs.directories)
+        self.assertIn("bin/dune", inputs.files)
+        self.assertIn("bin/masc_radio_recording.", inputs.module_prefixes)
+        self.assertIn("bin/masc_addon_worker.", inputs.module_prefixes)
+
+        # Independently compute per-target local library closures from the repo's
+        # Dune files and assert every transitively linked directory triggers radio_web.
+        libs: dict[str, list[tuple[str, list[str]]]] = {}
+        exes: dict[tuple[str, str], list[str]] = {}
+        for top in ("bin", "lib", "packages"):
+            for current, dirnames, filenames in os.walk(ROOT / top):
+                dirnames[:] = sorted(d for d in dirnames if not dune_deps.skip_dir(d))
+                if "dune" not in filenames:
+                    continue
+                rel_dir = Path(current).relative_to(ROOT).as_posix()
+                for form in dune_deps.included_forms(str(Path(current) / "dune")):
+                    deps: list[str] = []
+                    for field in dune_deps.fields(form, "libraries"):
+                        for item in field[1:]:
+                            if isinstance(item, str):
+                                deps.append(item)
+                            elif isinstance(item, list):
+                                pair = cast("list[object]", item)
+                                if (
+                                    len(pair) == 2
+                                    and pair[0] == "re_export"
+                                    and isinstance(pair[1], str)
+                                ):
+                                    deps.append(pair[1])
+                    if form[0] == "library":
+                        names = set(
+                            a for f in dune_deps.fields(form, "name") for a in dune_deps.atoms(f)
+                        ) | set(
+                            a for f in dune_deps.fields(form, "public_name") for a in dune_deps.atoms(f)
+                        )
+                        for name in names:
+                            libs.setdefault(name, []).append((rel_dir, deps))
+                    elif form[0] in ("executable", "executables"):
+                        key_name = "name" if form[0] == "executable" else "names"
+                        for exe_name in (
+                            a for f in dune_deps.fields(form, key_name) for a in dune_deps.atoms(f)
+                        ):
+                            exes[(rel_dir, exe_name)] = deps
+
+        for target in SOURCES.RADIO_PROGRAM_TARGETS:
+            parsed = dune_deps.ExecutableTarget.from_exe_path(target)
+            self.assertIn((parsed.directory, parsed.name), exes)
+            visited: set[str] = set()
+            closure_dirs: set[str] = set()
+            queue = list(exes[(parsed.directory, parsed.name)])
+            while queue:
+                lib = queue.pop()
+                if lib in visited:
+                    continue
+                visited.add(lib)
+                for lib_dir, lib_deps in libs.get(lib, ()):
+                    closure_dirs.add(lib_dir)
+                    queue.extend(lib_deps)
+            self.assertTrue(closure_dirs, f"expected local deps for {target}")
+            for lib_dir in sorted(closure_dirs):
+                with self.subTest(target=target, lib_dir=lib_dir):
+                    self.assertIn(f"{lib_dir}/", inputs.directories)
+                    self.assertTrue(SOURCES.needs_radio_web_check([f"{lib_dir}/probe.ml"]))
 
     def test_radio_test_imports_are_covered_by_radio_inputs(self) -> None:
         discovered: set[str] = set()
@@ -679,6 +784,7 @@ class PullRequestChecks(unittest.TestCase):
         script = root / "scripts/ci/pr_source_changes.py"
         script.parent.mkdir(parents=True)
         script.write_bytes(SCRIPT.read_bytes())
+        (script.parent / DUNE_DEPS.name).write_bytes(DUNE_DEPS.read_bytes())
         manifest = "scripts/ci/radio-pr.json"
         web = "addons/tests/test_radio_new_page.py"
         program = "addons/tests/test_radio_new_driver.py"
@@ -798,6 +904,101 @@ class PullRequestChecks(unittest.TestCase):
         merge = self.commit("addons/radio/web.py", "x = 1\n")
         stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": {"sha": base}})
         self.assertIs(self.decision(merge, stack)["radio_web"], True)
+
+    def _commit_synthetic_radio_dune_tree(self) -> str:
+        self.commit("dune-project", "(lang dune 3.22)\n(name masc)\n")
+        self.commit("bin/dune", """
+(executable
+ (name main_eio)
+ (modules main_eio)
+ (libraries masc.unrelated))
+(executable
+ (name masc_radio_recording)
+ (modules masc_radio_recording)
+ (libraries masc.rec_mid))
+(include worker_exe.inc)
+""")
+        self.commit("bin/worker_exe.inc", """
+(executable
+ (name masc_addon_worker)
+ (modules masc_addon_worker)
+ (libraries masc.addon_worker))
+""")
+        self.commit("lib/rec_mid/dune", """
+(library
+ (name rec_mid)
+ (public_name masc.rec_mid)
+ (libraries (re_export masc.deep_leaf)))
+""")
+        self.commit("lib/deep_leaf/dune", """
+(library
+ (name deep_leaf)
+ (public_name masc.deep_leaf))
+""")
+        self.commit("lib/addon_worker/dune", """
+(library
+ (name addon_worker)
+ (public_name masc.addon_worker)
+ (libraries masc.fs_compat))
+""")
+        self.commit("lib/fs_compat/dune", """
+(library
+ (name fs_compat)
+ (public_name masc.fs_compat))
+""")
+        self.commit("packages/agent_core/lib/digest/dune", """
+(library
+ (name agent_core_digest)
+ (public_name masc.agent_core.digest))
+""")
+        self.commit("lib/radio_store/test/dune", """
+(executable
+ (name radio_store_driver)
+ (modules radio_store_driver driver_helper)
+ (libraries masc.agent_core.digest))
+""")
+        return self.commit("lib/unrelated/dune", """
+(library
+ (name unrelated)
+ (public_name masc.unrelated))
+""")
+
+    def test_dune_transitive_radio_dependencies_from_blobless_git_tree(self) -> None:
+        self._commit_synthetic_radio_dune_tree()
+        origin_repo = Path(self.git)
+        dune_deps = SOURCES._load_dune_deps()
+        from_repo = dune_deps.program_inputs_from_repo(origin_repo, SOURCES.RADIO_PROGRAM_TARGETS)
+        from_git = dune_deps.program_inputs_from_git(str(origin_repo), "HEAD", SOURCES.RADIO_PROGRAM_TARGETS)
+        self.assertEqual(from_repo, from_git)
+
+        cases = (
+            ("lib/deep_leaf/leaf.ml", "let x = 1\n", True),
+            ("lib/fs_compat/compat.ml", "let x = 1\n", True),
+            ("packages/agent_core/lib/digest/sha256.ml", "let x = 1\n", True),
+            ("lib/radio_store/test/driver_helper.ml", "let x = 1\n", True),
+            ("bin/masc_radio_recording.mli", "val run : unit -> unit\n", True),
+            (
+                "bin/worker_exe.inc",
+                "; comment edit\n(executable (name masc_addon_worker)"
+                " (modules masc_addon_worker) (libraries masc.addon_worker))\n",
+                True,
+            ),
+            ("lib/unrelated/other.ml", "let x = 1\n", False),
+            ("bin/main_eio.ml", "let () = ()\n", False),
+        )
+        for path, content, expected in cases:
+            with self.subTest(path=path):
+                self.git = str(origin_repo)
+                merge = self.commit(path, content)
+                self.shallow_fetch(merge)
+                self.assertIs(self.decision(merge)["radio_web"], expected)
+
+    def test_missing_radio_program_target_in_dune_tree_fails_closed(self) -> None:
+        self.commit("dune-project", "(lang dune 3.22)\n(name masc)\n")
+        self.commit("bin/dune", "(executable (name main_eio) (modules main_eio))\n")
+        merge = self.commit("lib/x.ml", "let x = 1\n")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.decision(merge)
 
 
 if __name__ == "__main__":

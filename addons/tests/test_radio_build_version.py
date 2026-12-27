@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -360,6 +361,72 @@ class PublishedRecordTests(unittest.TestCase):
         live_package = Path(tomllib.loads(self.declaration.read_text())["manifest_path"]).parent
         self.assertEqual(live_package, initial_package)
         self.assertEqual(readings(live_package, {MASC_SOURCE: new_stamp})["radio_version"], "older")
+
+    def test_staged_file_or_head_mismatch_fails_closed_and_keeps_live_installation_and_patch(self):
+        self.git("fetch", "-q", "origin")
+        decide = self.program("masc-radio-decide-clean", clock_model.names_line())
+        recording = self.program("masc-radio-recording-clean", recording_decider.names_line())
+        initial = self.install("--decide", decide, "--recording", recording)
+        initial_package = Path(initial["manifest_path"]).parent
+        # Customize the live patch so we verify it is preserved untouched on every refusal.
+        self.patch.write_text(self.patch.read_text(encoding="utf-8") + "\n# operator custom cable\n", encoding="utf-8")
+        before_decl = (self.declaration.read_bytes(), self.declaration.stat().st_ino)
+        before_patch = (self.patch.read_bytes(), self.patch.stat().st_ino)
+        clean_stamp = self.stamp()
+        self.assertEqual(readings(initial_package, {MASC_SOURCE: clean_stamp})["radio_version"], "same")
+
+        def assert_live_preserved() -> None:
+            self.assertEqual((self.declaration.read_bytes(), self.declaration.stat().st_ino), before_decl)
+            self.assertEqual((self.patch.read_bytes(), self.patch.stat().st_ino), before_patch)
+            live_pkg = Path(tomllib.loads(self.declaration.read_text())["manifest_path"]).parent
+            self.assertEqual(live_pkg, initial_package)
+
+        # Uncommitted edits to staged package files (worker, protocol, lane.toml)
+        # must never publish or upgrade with HEAD's source ID, and must preserve
+        # the live declaration and patch.
+        for rel in ("addons/radio/worker.py", "addons/protocol.py", "addons/radio/lane.toml"):
+            with self.subTest(dirty_file=rel):
+                target = self.repo / rel
+                original_bytes = target.read_bytes()
+                try:
+                    target.write_bytes(original_bytes + b"\n# uncommitted edit\n")
+                    preview = self.install("--dry-run", "--decide", decide, "--recording", recording)
+                    self.assertTrue(preview["changed"])
+                    refused = self.refusal(
+                        "--decide", decide, "--recording", recording, "--publish", preview["publish_id"],
+                    )
+                    self.assertIn(rel, refused)
+                    assert_live_preserved()
+                    upgrade_err = self.upgrade("--decide", decide, "--recording", recording, refused=True)
+                    self.assertIn(rel, upgrade_err)
+                    assert_live_preserved()
+                finally:
+                    target.write_bytes(original_bytes)
+
+        # If HEAD moves between staging/source.json computation and _release_source,
+        # publication must fail closed rather than mixing commit A's source.json
+        # with commit B's staged files or verification.
+        first_head = self.git("rev-parse", "HEAD")
+        second_head = self.commit("addons/radio/worker.py", "Advance main during staging")
+        self.git("switch", "-q", "--detach", first_head)
+        moving_decide = Path(self.program("masc-radio-decide-move", clock_model.names_line()))
+        # Move HEAD onto main (second_head == origin/main) during the decider
+        # greeting (after source_head was pinned at first_head, before
+        # _publication_lock / _release_source).
+        with moving_decide.open("a", encoding="utf-8") as stream:
+            stream.write(f"git -C {shlex.quote(str(self.repo))} switch -q main\n")
+        # Preview on clean first_head without triggering the move yet, then publish
+        # using the moving decider so source_head == first_head while _release_source
+        # observes HEAD == main (second_head).
+        clean_decide = self.program("masc-radio-decide-first", clock_model.names_line())
+        plan = self.install("--dry-run", "--web-port", "19424", "--decide", clean_decide, "--recording", recording)
+        moved_err = self.refusal(
+            "--web-port", "19424", "--decide", str(moving_decide), "--recording", recording,
+            "--publish", plan["publish_id"],
+        )
+        self.assertIn("HEAD changed during staging", moved_err)
+        self.assertEqual(self.git("rev-parse", "HEAD"), second_head)
+        assert_live_preserved()
 
     def test_an_unrelated_release_commit_cannot_reverse_the_order(self) -> None:
         split = self.git("rev-parse", "HEAD")

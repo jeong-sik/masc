@@ -16,14 +16,15 @@
 # lib/*/test/ are left out of the package and binaries, so changes to them do
 # not make a published radio old.
 #
-# Usage: radio-source-id.sh DIRECTORY  the publication record as JSON
-#        radio-source-id.sh --ocaml    the OCaml module, None without a clean checkout
-#        radio-source-id.sh --paths    the tracked source paths, one per line
+# Usage: radio-source-id.sh DIRECTORY [COMMIT]  the publication record as JSON
+#        radio-source-id.sh --ocaml             the OCaml module, None without a clean checkout
+#        radio-source-id.sh --paths             the tracked source paths, one per line
 set -u
 
 radio_record() (
   dir=$1
   mode=$2
+  rev=${3:-HEAD}
   export GIT_OPTIONAL_LOCKS=0
   # Shipped Python radio sources plus the bundled OCaml decider executables
   # (bin/masc_radio_decide.exe, bin/masc_radio_recording.exe) and their
@@ -50,7 +51,7 @@ radio_record() (
   fi
   root=$(git -C "$dir" rev-parse --show-toplevel) || exit 1
   cd "$root" || exit 1
-  head=$(git --no-replace-objects rev-parse --verify 'HEAD^{commit}') || exit 1
+  head=$(git --no-replace-objects rev-parse --verify "${rev}^{commit}") || exit 1
   if [ "$mode" = ocaml ]; then
     # Dune compiles the working tree, not HEAD. Emit Some only when every
     # shipped radio input and decider build rule matches HEAD cleanly so a
@@ -106,4 +107,4 @@ if [ "${1:-}" = "--ocaml" ]; then
   exit 0
 fi
 
-radio_record "${1:?a directory in a checkout}" json
+radio_record "${1:?a directory in a checkout}" json "${2:-HEAD}"

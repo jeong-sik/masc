@@ -18,6 +18,13 @@ val place : t -> Radio_shifts_laws.slot
 val programme : Radio_station.Config.t -> string -> int -> Radio_shifts_laws.slot option
 (** The programme of a channel at an instant. *)
 
+val roster : Radio_station.Config.t -> string list
+(** Named hosts, including programme and channel defaults. A person
+    can occur more than once. Open hosting adds no named line. *)
+
+val guests : Radio_station.Config.t -> string list
+(** Named panelists, including those invited by individual programmes. *)
+
 val is_host : Radio_station.Config.t -> string -> bool
 (** Whether the station has them among its presenters. *)
 
@@ -63,6 +70,9 @@ val shift_of :
   Radio_store_database.t -> Radio_station.Config.t -> string -> at:float ->
   (Radio_store_shifts.kept option, string) result
 (** The shift that they are on, unless the timetable took it away since. *)
+
+val others : Radio_station.Config.t -> string -> Radio_station.Config.channel list
+(** Enabled channels other than the one given. *)
 
 val elsewhere :
   Radio_store_database.t -> Radio_station.Config.t -> channel:string -> at:float -> (string list, string) result

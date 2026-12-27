@@ -2091,3 +2091,113 @@ Theorem a_reading_hands_over_its_own_hours :
 Proof.
   intros [[[] first]|] since; cbn; intuition congruence.
 Qed.
+
+(** Relief during a presenter's absence. A planned host can be reserved
+    from the cut onwards. Looking back needs a record of the assignment,
+    including the actual presenter of an already completed shift. *)
+Inductive commitment :=
+| From_plan (who : option string)
+| From_record (who : option string).
+
+Definition at_handover (future ended : bool) (m : microphone) : commitment :=
+  let planned := From_plan (if future then mc_host m else None) in
+  match mc_shift m with
+  | None => planned
+  | Some s =>
+      match sh_status s with
+      | Invited => planned
+      | Completed => From_record (if ended then Some (sh_host s) else mc_host m)
+      | _ => From_record (mc_host m)
+      end
+  end.
+
+Theorem a_plan_alone_cannot_fill_in_the_past :
+  forall ended m who,
+    at_handover false ended m <> From_plan (Some who).
+Proof.
+  intros ended [host [s|]] who; cbn [at_handover mc_shift mc_host].
+  - destruct (sh_status s); discriminate.
+  - discriminate.
+Qed.
+
+Theorem a_finished_shift_names_its_actual_presenter :
+  forall future m s,
+    mc_shift m = Some s -> sh_status s = Completed ->
+    at_handover future true m = From_record (Some (sh_host s)).
+Proof.
+  intros future m s H E. unfold at_handover. rewrite H, E. reflexivity.
+Qed.
+
+(** The list contains one observation at every change of programme.
+    A single gap is enough to keep a person in the set of possible
+    substitutes. An empty list carries no evidence of a commitment. *)
+Definition always_busy (turns : list (list string)) (who : string) : bool :=
+  match turns with
+  | [] => false
+  | _ :: _ => forallb (fun turn => existsb (String.eqb who) turn) turns
+  end.
+
+Definition available_for_relief (excluded : list string) (turns : list (list string))
+  (roster : list string) : list string :=
+  filter (fun who => negb (existsb (String.eqb who) excluded)
+                     && negb (always_busy turns who)) roster.
+
+Theorem no_offer_to_an_excluded_presenter :
+  forall excluded turns roster who,
+    In who (available_for_relief excluded turns roster) -> ~ In who excluded.
+Proof.
+  intros excluded turns roster who H E. apply filter_In in H as [_ F].
+  apply andb_true_iff in F as [F _]. apply negb_true_iff in F.
+  apply (proj2 (on_the_roster who excluded)) in E. congruence.
+Qed.
+
+Theorem a_free_handover_keeps_the_substitute :
+  forall excluded turns roster who turn,
+    In who roster -> ~ In who excluded -> In turn turns -> ~ In who turn ->
+    In who (available_for_relief excluded turns roster).
+Proof.
+  intros excluded turns roster who turn R E T F.
+  apply filter_In. split; [exact R |]. apply andb_true_iff. split.
+  - apply negb_true_iff. destruct (existsb (String.eqb who) excluded) eqn:H.
+    + exfalso. apply E. apply on_the_roster. exact H.
+    + reflexivity.
+  - apply negb_true_iff. destruct turns as [|head rest]; [contradiction|].
+    destruct (always_busy (head :: rest) who) eqn:B; [|reflexivity].
+    change (forallb (fun names => existsb (String.eqb who) names) (head :: rest) = true) in B.
+    rewrite forallb_forall in B. specialize (B turn T).
+    exfalso. apply F. apply on_the_roster. exact B.
+Qed.
+
+Theorem no_failed_relief_report_without_a_reply :
+  forall excluded turns roster who turn told boundary offers,
+    In who roster -> ~ In who excluded -> In turn turns -> ~ In who turn ->
+    relief_from (available_for_relief excluded turns roster) told boundary offers = Nobody_comes ->
+    exists o passed, In o offers /\ of_host o = who /\
+      passed_at o = Some passed /\ passed <= boundary.
+Proof.
+  intros excluded turns roster who turn told boundary offers R E T F H.
+  eapply everybody_was_asked_before_nobody_comes; [exact H|].
+  eapply a_free_handover_keeps_the_substitute; eassumption.
+Qed.
+
+Definition choose_relief (pending : bool) (excluded roster : list string) : option string :=
+  if pending then None
+  else match available_for_relief excluded [] roster with
+       | who :: _ => Some who
+       | [] => None
+       end.
+
+Theorem the_only_invitation_is_to_the_first_available :
+  forall pending excluded roster who,
+    choose_relief pending excluded roster = Some who ->
+    pending = false /\ ~ In who excluded /\
+    exists rest, available_for_relief excluded [] roster = who :: rest.
+Proof.
+  intros [] excluded roster who H; [discriminate H|].
+  unfold choose_relief in H.
+  destruct (available_for_relief excluded [] roster) as [|first rest] eqn:E; [discriminate H|].
+  inversion H; subst first. split; [reflexivity|]. split.
+  - apply (no_offer_to_an_excluded_presenter excluded [] roster who).
+    rewrite E. left. reflexivity.
+  - exists rest. reflexivity.
+Qed.

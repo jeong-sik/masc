@@ -1,15 +1,9 @@
 import { gpPrintPapers, printFonts } from './gp-print-style.mjs'
+import { makeOption } from './gp-option.mjs'
 
 const tokens = {
   TITLE: '제목', SUBTITLE: '부제', ARTIST: '아티스트', ALBUM: '앨범', WORDS: '작사', MUSIC: '작곡',
   TABBER: '채보', COPYRIGHT: '저작권', TRACKS: '파트 이름', PAGE: '현재 쪽', PAGES: '전체 쪽 수',
-}
-
-function addOption(select, value, label) {
-  const option = document.createElement('option')
-  option.value = value
-  option.textContent = label
-  select.append(option)
 }
 
 export function controls(dialog, { tree, score, track, tracks, profile = 'source', title, selection }, arrange) {
@@ -161,9 +155,9 @@ export function controls(dialog, { tree, score, track, tracks, profile = 'source
     ui.first.value = String(selection.first + 1)
     ui.last.value = String(selection.last + 1)
   }
-  for (const size of gpPrintPapers.keys()) addOption(ui.paper, size, size)
-  for (const [id, { label }] of printFonts) addOption(ui.font, id, label)
-  for (const [key, name] of Object.entries(tokens)) addOption(ui.token, '%' + key + '%', name + ' · %' + key + '%')
+  for (const size of gpPrintPapers.keys()) ui.paper.append(makeOption(size, size))
+  for (const [id, { label }] of printFonts) ui.font.append(makeOption(label, id))
+  for (const [key, name] of Object.entries(tokens)) ui.token.append(makeOption(name + ' · %' + key + '%', '%' + key + '%'))
   const visible = new Set(tracks ?? [track])
   const parts = score.tracks.map((part, i) => {
     const row = document.createElement('div')
@@ -177,12 +171,12 @@ export function controls(dialog, { tree, score, track, tracks, profile = 'source
     select.dataset.gpPrintProfile = String(i)
     select.setAttribute('aria-label', (i + 1) + ' · ' + part.name + ' 인쇄 보표')
     select.disabled = !box.checked
-    addOption(select, '', '공통')
+    select.append(makeOption('공통', ''))
     const fretted = part.staves.some(s => s.isStringed && !s.isPercussion)
     for (const option of ui.profile.options) {
       if (!fretted && (option.value === 'score-tab' || option.value === 'tab')) continue
       if (option.value === 'numbered' && part.staves.every(s => s.isPercussion)) continue
-      addOption(select, option.value, option.textContent)
+      select.append(makeOption(option.textContent, option.value))
     }
     box.onchange = () => { select.disabled = !box.checked }
     row.append(label, select)

@@ -5,6 +5,17 @@ import { paperPage, scorePrintFont } from './score-print-page.mjs'
 
 const ns = 'http://www.w3.org/2000/svg'
 
+// alphaTab's header lists every diagram in the staff's library. For an
+// excerpt, hide only the shapes that don't occur in its written measures.
+function excerptDiagrams(staff, { first, last }) {
+  if (!staff.chords?.size || first === 1 && last === staff.bars.length) return
+  const used = new Set()
+  for (const bar of staff.bars.slice(first - 1, last))
+    for (const voice of bar.voices)
+      for (const beat of voice.beats) if (beat.chordId) used.add(beat.chordId)
+  for (const [id, chord] of staff.chords) if (!used.has(id)) chord.showDiagram = false
+}
+
 // The editor retains the score, its staff flags and its beat identities.
 // Use the same model copy as alphaTab's worker, without a GP or MIDI rewrite.
 function printCopy(engine, score, settings, options) {
@@ -20,6 +31,7 @@ function printCopy(engine, score, settings, options) {
     if (!['source', 'score-tab', 'score', 'tab', 'numbered', 'slash'].includes(profile))
       throw new Error(track.name + ' 트랙의 보표를 선택하세요.')
     for (const staff of track.staves) {
+      excerptDiagrams(staff, options)
       const fretted = staff.isStringed && !staff.isPercussion
       if (profile === 'source') {
         if (!staff.showStandardNotation && !staff.showSlash && !staff.showNumbered && !(fretted && staff.showTablature))

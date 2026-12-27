@@ -1,0 +1,222 @@
+(* The launcher owns Firecracker processes. Only a complete, scoped answer
+   identifies a guest or its generation-specific vsock endpoint. *)
+module Setup = Keeper_sandbox_runtime_setup
+module Backend = Keeper_microvm_backend
+module Profile = Keeper_types_profile_sandbox
+module Microvm = Keeper_sandbox_microvm
+
+let backend = Backend.Firecracker
+let command = Backend.cli_name backend
+let workspace_args base_path = [ "--workspace"; Setup.base_path_hash base_path ]
+
+let labels ~base_path ~keeper_name ~network_mode =
+  let network_label = Profile.network_mode_to_string network_mode in
+  (Microvm.microvm_backend_label_key, Backend.to_string backend)
+  :: Setup.stable_labels ~base_path ~keeper_name
+       ~container_kind:Microvm.keeper_vm_container_kind ~network_label
+;;
+
+type state = Running | Stopped
+
+type t =
+  { name : string
+  ; keeper_name : string
+  ; network_mode : Profile.network_mode
+  ; generation : string
+  ; host_socket : string
+  ; owner_pid : int
+  ; image : string
+  ; revision : string
+  ; memory_bytes : int
+  ; cpus : int
+  ; state : state
+  }
+
+let invalid field = Error ("invalid Firecracker guest " ^ field)
+
+let fields key = function
+  | `Assoc pairs ->
+    let names = List.map fst pairs in
+    if List.length names = List.length (List.sort_uniq String.compare names)
+    then Ok pairs else invalid (key ^ " with duplicate fields")
+  | _ -> invalid key
+;;
+
+let field pairs key =
+  match List.assoc_opt key pairs with
+  | Some value -> Ok value
+  | None -> invalid key
+;;
+
+let obj pairs key = Result.bind (field pairs key) (fields key)
+
+let string pairs key =
+  match List.assoc_opt key pairs with
+  | Some (`String text) when String.trim text <> "" && not (String.contains text '\000') -> Ok text
+  | Some _ | None -> invalid key
+;;
+
+let number pairs key =
+  match List.assoc_opt key pairs with
+  | Some (`Int n) when n > 0 -> Ok n
+  | Some _ | None -> invalid key
+;;
+
+let decode ~base_path value =
+  let open Result.Syntax in
+  let* row = fields "row" value in
+  let* name = string row "id" in
+  let* generation = string row "generation" in
+  let* host_socket = string row "vsock" in
+  let* () =
+    if Filename.is_relative host_socket then invalid "vsock path" else Ok () in
+  let* status = obj row "status" in
+  let* state = match List.assoc_opt "state" status with
+    | Some (`String "running") -> Ok Running
+    | Some (`String "stopped") -> Ok Stopped
+    | Some _ | None -> invalid "state" in
+  let* config = obj row "configuration" in
+  let* source = obj config "image" in
+  let* image = string source "reference" in
+  let* revision = string config "identity_revision" in
+  let* resources = obj config "resources" in
+  let* cpus = number resources "cpus" in
+  let* memory_bytes = number resources "memoryInBytes" in
+  let* actual = obj config "labels" in
+  let* keeper_name = string actual Setup.sandbox_keeper_label_key in
+  let* owner = string actual Setup.sandbox_owner_pid_label_key in
+  let* owner_pid = match int_of_string_opt owner with
+    | Some pid when pid > 0 && string_of_int pid = owner -> Ok pid
+    | Some _ | None -> invalid "server PID" in
+  let* network = string actual Setup.sandbox_network_label_key in
+  let* network_mode = match Profile.network_mode_of_string network with
+    | Some ((Profile.Network_none | Profile.Network_inherit) as mode) -> Ok mode
+    | Some Profile.Network_policy | None -> invalid "network" in
+  let expected_name =
+    Keeper_sandbox_container_name.make
+      (Keeper_sandbox_container_name.Micro_vm_persistent
+         {base_path; keeper_name; network_mode})
+    |> Keeper_sandbox_container_name.to_string in
+  let matches (key, text) = List.assoc_opt key actual = Some (`String text) in
+  if not (String.equal expected_name name
+          && List.for_all matches (labels ~base_path ~keeper_name ~network_mode))
+  then invalid "workspace, name or ownership"
+  else Ok { name; keeper_name; network_mode; generation; host_socket; owner_pid;
+            image; revision; memory_bytes; cpus; state }
+;;
+
+let rows raw =
+  match Yojson.Safe.from_string raw with
+  | `List rows -> Ok rows
+  | _ -> invalid "inventory"
+  | exception Yojson.Json_error _ -> invalid "JSON"
+;;
+
+let read ~timeout_sec argv =
+  Fd_accountant.observe ~kind:Fd_accountant.Docker_spawn (fun () ->
+    Keeper_microvm_cli_output.read_with_environment ~timeout_sec
+      ~stdout_limit:Common.max_process_capture_head_bytes
+      ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
+      ~cwd:(Config_dir_resolver.current_working_dir ()) ~argv ()
+    |> Result.map_error Keeper_microvm_cli_output.error_message)
+;;
+
+let failed status =
+  Error ("Firecracker launcher " ^ Process_exit_text.short status)
+;;
+
+let list ~base_path ~timeout_sec =
+  let open Result.Syntax in
+  let* status, stdout = read ~timeout_sec ([command; "list"] @ workspace_args base_path) in
+  match status with
+  | Unix.WEXITED 0 ->
+    let* entries = rows stdout in
+    let rec loop seen acc = function
+      | [] -> Ok (List.rev acc)
+      | entry :: rest ->
+        let* guest = decode ~base_path entry in
+        if List.mem guest.keeper_name seen then invalid "duplicate Keeper"
+        else loop (guest.keeper_name :: seen) (guest :: acc) rest in
+    loop [] [] entries
+  | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> failed status
+;;
+
+let inspect ~base_path ~timeout_sec ~name =
+  let open Result.Syntax in
+  let* status, stdout =
+    read ~timeout_sec ([command; "inspect"] @ workspace_args base_path @ [name]) in
+  match status with
+  | Unix.WEXITED 0 ->
+    let* entries = rows stdout in
+    (match entries with
+     | [entry] ->
+       let* guest = decode ~base_path entry in
+       if guest.name = name then Ok (Some guest) else invalid "inspect name"
+     | [] | _ :: _ :: _ -> invalid "inspect row count")
+  | Unix.WEXITED 1 ->
+    (* A failed process spawn must never serve as proof of absence. *)
+    let* guests = list ~base_path ~timeout_sec in
+    Ok (List.find_opt (fun guest -> String.equal guest.name name) guests)
+  | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> failed status
+;;
+
+(* A controller mutation cannot be replayed through a fallback spawn. The
+   launcher receives paths on stdin and only returns non-secret metadata. *)
+let invoke ~timeout_sec ~stdin_content args =
+  let open Result.Syntax in
+  let* (status, stderr), capture =
+    Process_output_capture.with_reserved_stdout_bytes
+      ~stdout_limit:Common.max_process_capture_head_bytes
+      ~capture_dir:(Filename.get_temp_dir_name ()) (fun output_capture ->
+        Fd_accountant.observe ~kind:Fd_accountant.Docker_spawn (fun () ->
+          let status, _, stderr =
+            Process_eio.run_argv_with_stdin_and_status_split ~timeout_sec
+              ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
+              ~cwd:(Config_dir_resolver.current_working_dir ())
+              ~fallback_policy:Process_eio.Eio_only ~output_capture ~stdin_content
+              (command :: args) in
+          status, stderr))
+    |> Result.map_error Process_output_capture.stdout_error_message in
+  match status with
+  | Unix.WEXITED 0 ->
+    Result.map_error Process_output_capture.stdout_error_message capture
+  | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
+    Error (Printf.sprintf "Firecracker launcher %s: %s"
+      (Process_exit_text.short status)
+      (Keeper_sandbox_runtime.docker_failure_output_for_log
+         (Observability_redact.redact_text stderr)))
+;;
+
+let ensure ~timeout_sec ~base_path ~plan =
+  let open Result.Syntax in
+  let* response = invoke ~timeout_sec ~stdin_content:(Yojson.Safe.to_string plan) ["ensure"] in
+  let* entries = rows response in
+  match entries with
+  | [entry] ->
+    let* guest = decode ~base_path entry in
+    let* row = fields "row" entry in
+    (match List.assoc_opt "fresh" row with
+     | Some (`Bool fresh) -> Ok (guest, fresh)
+     | Some _ | None -> invalid "launch outcome")
+  | [] | _ :: _ :: _ -> invalid "launch row count"
+;;
+
+let delete ~timeout_sec ~base_path guest =
+  let open Result.Syntax in
+  let* _ = invoke ~timeout_sec ~stdin_content:""
+      (["delete"; "--force"] @ workspace_args base_path
+       @ ["--owner-pid"; string_of_int (Unix.getpid ()); "--generation"; guest.generation; guest.name]) in
+  let* remaining = inspect ~timeout_sec ~base_path ~name:guest.name in
+  match remaining with
+  | None -> Ok ()
+  | Some _ -> Error "Firecracker guest still present after removal"
+;;
+
+let remove_work ~timeout_sec ~base_path ~keeper_name =
+  if not (String.equal keeper_name (Playground_paths.sanitize_keeper_name keeper_name))
+  then invalid "work volume owner"
+  else
+    invoke ~timeout_sec ~stdin_content:""
+      (["volume"; "delete"] @ workspace_args base_path @ ["--keeper"; keeper_name])
+    |> Result.map (fun _ -> ())
+;;

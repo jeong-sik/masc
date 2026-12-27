@@ -17,6 +17,11 @@ let start_microvm_container ?timeout_sec t =
         | None -> Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io () in
       with_apple_lifecycle_scope ~keeper_name:t.meta.name ~unavailable:Runtime_context_unavailable
         (fun ~fs ~scope -> start_apple_microvm_container ~fs ~scope ~timeout_sec t)
+    | Ok Keeper_microvm_backend.Firecracker ->
+      let timeout_sec = Option.value timeout_sec
+          ~default:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ()) in
+      with_microvm_lifecycle_lock ~keeper_name:t.meta.name ~operation:"firecracker_start"
+        (fun () -> Keeper_turn_sandbox_runtime_firecracker.start ~timeout_sec t)
     | Ok (Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox) ->
       with_microvm_lifecycle_lock ~keeper_name:t.meta.name ~operation:"start_adopt"
         (fun () -> start_process_bound_microvm_container ?timeout_sec t) in
@@ -335,6 +340,17 @@ let start_container ?timeout_sec (t : t) =
 
 let ensure_started_with_cause ?(validate_running = false) ?timeout_sec (t : t) =
   match get_state t with
+  | Running { container_name }
+    when is_microvm t && t.meta.microvm_backend = Some Keeper_microvm_backend.Firecracker ->
+    let timeout_sec = Option.value timeout_sec
+        ~default:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ()) in
+    (match Keeper_firecracker_guest.inspect ~base_path:t.config.base_path ~timeout_sec
+             ~name:container_name with
+     | Error detail -> Error (Sandbox_unavailable detail)
+     | Ok (Some {state=Keeper_firecracker_guest.Running; _}) -> Ok container_name
+     | Ok (Some {state=Keeper_firecracker_guest.Stopped; _} | None) ->
+       set_state t Not_started;
+       start_container ~timeout_sec t)
   | Running { container_name } ->
     if not validate_running
     then Ok container_name

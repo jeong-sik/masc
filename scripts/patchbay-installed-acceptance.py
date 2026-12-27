@@ -51,6 +51,7 @@ require(identities == {f'{args.source_sha}/clean'.encode()}, 'binary is not the 
 # Refuse edited drivers: the evidence names the actual committed inputs.
 report_script = 'scripts/patchbay_installed_report.py'
 inputs = ['scripts/patchbay-installed-acceptance.py', report_script,
+          'scripts/casebook_terminal_goal.py',
           'dashboard/e2e/patchbay-installed.mjs',
           'scripts/lib/install-dashboard-beside-binary.sh', 'test/fixtures/item-http/runtime.toml']
 manifest = {'source_sha': args.source_sha, 'binary_sha256': digest(binary),
@@ -292,6 +293,15 @@ try:
                         run_owned(['node', str(repo / 'dashboard/e2e/patchbay-installed.mjs')],
                                   input=json.dumps(request), text=True, cwd=run, env=env,
                                   stdout=browser_log, stderr=subprocess.STDOUT)
+                    manifest['stage'] = f'{phase}-terminal'
+                    with (run / f'{phase}-terminal.log').open('w') as private_log:
+                        run_owned(['python3', '-I', str(repo / 'scripts/casebook_terminal_goal.py'),
+                                   '--base', str(workspace), '--port', str(port),
+                                   '--runtime', str(installed), '--source', args.source_sha,
+                                   '--terminal', str(binary.with_name('masc_tui.exe')),
+                                   '--phase', phase, '--out', str(result_dir)],
+                                  timeout=215, cwd=run, env=env, stdout=private_log,
+                                  stderr=subprocess.STDOUT)
                 finally:
                     stop_owned(server)
                     record['server_exits'].append({'phase': phase, 'code': server.returncode,

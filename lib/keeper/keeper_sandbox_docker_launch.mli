@@ -4,7 +4,7 @@ type t = private
   ; resource_args : string list
   }
 
-val resolve : image:string -> t
+val resolve : image:string -> limits:Keeper_docker_limits.t -> t
 (** Read once before deciding whether to adopt or create a container. *)
 
 val configuration_key : t -> string

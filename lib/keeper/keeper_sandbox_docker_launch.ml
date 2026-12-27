@@ -3,15 +3,15 @@ type t =
   ; resource_args : string list
   }
 
-let resolve ~image =
-  let module Limits = Env_config_sandbox.Hardening in
-  let nofile = Limits.nofile_limit () in
+let resolve ~image ~limits =
+  let effective = Keeper_docker_limits.resolve limits in
+  let nofile = effective.max_open_files in
   { image
   ; resource_args =
       [ "--ulimit"; Printf.sprintf "nofile=%d:%d" nofile nofile
-      ; "--tmpfs"; Limits.tmpfs_mount ()
-      ; "--pids-limit"; string_of_int (Limits.pids_limit ())
-      ; "--memory"; Limits.memory ()
+      ; "--tmpfs"; Printf.sprintf "/tmp:rw,nosuid,nodev,noexec,size=%s" effective.tmpfs_size_arg
+      ; "--pids-limit"; string_of_int effective.max_pids
+      ; "--memory"; effective.memory_arg
       ]
   }
 ;;

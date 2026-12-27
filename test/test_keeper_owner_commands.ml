@@ -233,6 +233,7 @@ let test_profile_update_preserves_owner_runtime_state () =
     ; microvm_backend = Some Keeper_microvm_backend.Nerdctl_kata
     ; microvm_memory = profile_update_memory
     ; microvm_cpus = profile_update_cpus
+    ; docker_limits = Keeper_docker_limits.inherited
     ; network_mode = current.network_mode
     ; mention_targets = [ "profile-target" ]
     ; board_interests = [ "MASC runtime" ]
@@ -246,8 +247,24 @@ let test_profile_update_preserves_owner_runtime_state () =
     ; updated_at = "profile-updated"
     }
   in
+  let docker_limits =
+    match Keeper_docker_limits.memory_of_string "512m" with
+    | Ok memory -> { Keeper_docker_limits.inherited with memory = Some memory }
+    | Error detail -> fail detail
+  in
+  let docker =
+    { update with sandbox_profile = Keeper_types_profile_sandbox.Docker
+    ; microvm_backend = None; microvm_memory = None; microvm_cpus = None
+    ; docker_limits; updated_at = "docker-updated" }
+  in
+  let state = reducer_ok (Reducer.apply_meta state (Update_profile docker)) in
+  let selected = Option.get (Reducer.projection state).meta in
+  check string "the running owner sees the Docker override" "512m"
+    (Keeper_docker_limits.resolve selected.docker_limits).memory_arg;
   let state = reducer_ok (Reducer.apply_meta state (Update_profile update)) in
   let committed = Option.get (Reducer.projection state).meta in
+  check bool "switching to a microVM clears the Docker override" true
+    (committed.docker_limits = Keeper_docker_limits.inherited);
   check string "profile instructions updated" update.instructions committed.instructions;
   check bool "profile backend reaches owner projection" true
     (committed.microvm_backend = Some Keeper_microvm_backend.Nerdctl_kata);

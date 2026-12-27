@@ -21,6 +21,54 @@ let observe profile ?containers_override () =
 
 let field key = Yojson.Safe.Util.member key
 
+let test_resource_settings_follow_the_declared_profile () =
+  let read = function Ok value -> value | Error reason -> fail reason in
+  let configured =
+    Keeper_toml_loader.parse_toml
+      {|[keeper]
+sandbox_profile = "docker"
+sandbox_image = "base"
+docker_memory = "1024M"
+docker_pids_limit = 32
+docker_nofile_limit = 1024
+docker_tmpfs_size = "1m"
+|}
+    |> read |> profile_defaults_of_toml |> read
+  in
+  let project defaults live =
+    Keeper_meta_contract.effective_meta_of_profile_defaults defaults live |> read
+  in
+  let selected = project configured (meta Docker) in
+  let base_path = Filename.temp_dir "keeper-docker-settings-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let observed =
+    Keeper_sandbox_control.live_status_json
+      ~include_preflight:false ~include_repository_checkouts:false
+      ~containers_override:(Ok []) ~config:(Workspace.default_config base_path)
+      ~meta:selected ~timeout_sec:1. ~verbose:false ()
+    |> field "resource_config"
+  in
+  let open Yojson.Safe.Util in
+  check string "memory in the next start" "1g" (observed |> member "memory" |> to_string);
+  check int "PID floor" 32 (observed |> member "pids_limit" |> to_int);
+  check int "open file floor" 1024 (observed |> member "nofile_limit" |> to_int);
+  check string "temporary space" "1m" (observed |> member "tmpfs_size" |> to_string);
+  let no_override = { configured with docker_limits = Keeper_docker_limits.inherited } in
+  let microvm =
+    { configured with sandbox_profile = Some Micro_vm
+    ; microvm_backend = Some Keeper_microvm_backend.Apple_container }
+  in
+  let remote =
+    { configured with sandbox_profile = Some Remote_ssh; sandbox_image = None
+    ; remote_endpoint = Some "test-endpoint" }
+  in
+  List.iter (fun defaults ->
+    let updated = project defaults selected in
+    check bool "no previous Docker limits survive removal or a profile switch"
+      true (updated.docker_limits = Keeper_docker_limits.inherited))
+    [ no_override; microvm; remote ]
+;;
+
 let test_failed_inventory_is_unknown () =
   let json = observe Docker ~containers_override:(Error "inventory unavailable") () in
   check bool "failed Docker inventory cannot establish a mode" true
@@ -291,6 +339,8 @@ let () =
     [ "inventory", [ test_case "failed inventory is unknown" `Quick test_failed_inventory_is_unknown
                    ; test_case "unresolved microVM is unknown" `Quick test_unresolved_microvm_is_unknown
                    ; test_case "successful inventory keeps mode" `Quick test_successful_inventory_keeps_mode
+                   ; test_case "Docker settings follow the selected profile"
+                       `Quick test_resource_settings_follow_the_declared_profile
                    ; test_case "image issue code retains diagnostic" `Quick test_image_issue_code_preserves_original_diagnostic
                    ; test_case "guest size code retains diagnostic" `Quick test_guest_size_code_preserves_original_diagnostic
                    ; test_case "Kata environment and name request" `Quick test_kata_environment_and_name_request

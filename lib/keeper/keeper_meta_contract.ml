@@ -101,6 +101,7 @@ type keeper_meta =
   ; microvm_backend : Keeper_microvm_backend.t option
   ; microvm_memory : Keeper_microvm_guest_size.memory option
   ; microvm_cpus : Keeper_microvm_guest_size.cpus option
+  ; docker_limits : Keeper_docker_limits.t
   ; mention_targets : string list
   ; board_interests : string list
   ; (* -- Lifecycle -- *)
@@ -270,6 +271,13 @@ let sandbox_profile_admission ~keeper_name
      | None -> Ok sandbox_profile)
 ;;
 
+let docker_limits_for ~(sandbox_profile : Keeper_types_profile.sandbox_profile)
+    (defaults : Keeper_types_profile.keeper_profile_defaults) =
+  match sandbox_profile with
+  | Docker -> defaults.docker_limits
+  | Micro_vm | Remote_ssh -> Keeper_docker_limits.inherited
+;;
+
 let effective_meta_of_profile_defaults
     (defaults : Keeper_types_profile.keeper_profile_defaults)
     (meta : keeper_meta) : (keeper_meta, string) result =
@@ -329,6 +337,7 @@ let effective_meta_of_profile_defaults
             (match sandbox_profile with
              | Micro_vm -> defaults.microvm_cpus
              | Docker | Remote_ssh -> None);
+          docker_limits = docker_limits_for ~sandbox_profile defaults;
           telemetry_feedback_enabled =
             declared_or_live defaults defaults.telemetry_feedback_enabled
               meta.telemetry_feedback_enabled;

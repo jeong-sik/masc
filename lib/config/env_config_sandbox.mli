@@ -17,12 +17,14 @@ module Hardening : sig
 
   val pids_limit_env : string
   val pids_limit_toml_key : string
+  val min_pids_limit : int
 
   val pids_limit : unit -> int
   (** Docker [--pids-limit].  Floored at 32. *)
 
   val nofile_limit_env : string
   val nofile_limit_toml_key : string
+  val min_nofile_limit : int
 
   val nofile_limit : unit -> int
   (** Soft and hard [nofile] inside the container.  Floored at 1024. *)
@@ -41,9 +43,6 @@ module Hardening : sig
 
   val read_only_rootfs_args : string list
   (** The docker flags that mount the container root read-only. *)
-
-  val tmpfs_mount : unit -> string
-  (** Derived: ["/tmp:rw,nosuid,nodev,noexec,size=<tmpfs_size>"]. *)
 
   val seccomp_profile_env : string
   val seccomp_profile_toml_key : string

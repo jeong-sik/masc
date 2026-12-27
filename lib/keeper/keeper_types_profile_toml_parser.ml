@@ -297,6 +297,20 @@ let parse_profile_fields (doc : Keeper_toml_loader.toml_doc)
   let* microvm_cpus =
     guest_dimension Microvm_cpus Keeper_microvm_guest_size.cpus_of_int (int_ Microvm_cpus)
   in
+  let* docker_limits =
+    let module Limits = Keeper_docker_limits in
+    let* memory = guest_dimension Docker_memory Limits.memory_of_string (str Docker_memory) in
+    let* pids_limit =
+      guest_dimension Docker_pids_limit Limits.pids_limit_of_int (int_ Docker_pids_limit)
+    in
+    let* nofile_limit =
+      guest_dimension Docker_nofile_limit Limits.nofile_limit_of_int (int_ Docker_nofile_limit)
+    in
+    let* tmpfs_size =
+      guest_dimension Docker_tmpfs_size Limits.tmpfs_size_of_string (str Docker_tmpfs_size)
+    in
+    Ok { Limits.memory; pids_limit; nofile_limit; tmpfs_size }
+  in
   let group = normalize_keeper_group (str Group) in
   Ok
     {
@@ -314,6 +328,7 @@ let parse_profile_fields (doc : Keeper_toml_loader.toml_doc)
       microvm_backend;
       microvm_memory;
       microvm_cpus;
+      docker_limits;
       observation_run;
       max_context_override;
       telemetry_feedback_enabled = bool_ Telemetry_feedback_enabled;

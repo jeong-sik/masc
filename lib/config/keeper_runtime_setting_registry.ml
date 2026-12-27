@@ -1924,21 +1924,21 @@ let all =
        Blank copies the host's first resolver; a guest is refused when that resolver \
        is zone-scoped, link-local, loopback or multicast"
   ; shipped_file_setting
-      ~range:(int_range ~min:32 ())
+      ~range:(int_range ~min:Env_config_sandbox.Hardening.min_pids_limit ())
       ~effective:(Reader (fun () -> display_int (Env_config_sandbox.Hardening.pids_limit ())))
       ~env_name:Env_config_sandbox.Hardening.pids_limit_env
       ~toml_key:Env_config_sandbox.Hardening.pids_limit_toml_key
       ~value_kind:(Integer Number_unit.Count)
-      ~consumers:[ "Keeper_sandbox_docker_launch" ]
+      ~consumers:[ "Keeper_docker_limits" ]
       ~category:Sandbox
       "PID limit for hardened keeper containers"
   ; shipped_file_setting
-      ~range:(int_range ~min:1024 ())
+      ~range:(int_range ~min:Env_config_sandbox.Hardening.min_nofile_limit ())
       ~effective:(Reader (fun () -> display_int (Env_config_sandbox.Hardening.nofile_limit ())))
       ~env_name:Env_config_sandbox.Hardening.nofile_limit_env
       ~toml_key:Env_config_sandbox.Hardening.nofile_limit_toml_key
       ~value_kind:(Integer Number_unit.Count)
-      ~consumers:[ "Keeper_sandbox_docker_launch" ]
+      ~consumers:[ "Keeper_docker_limits" ]
       ~category:Sandbox
       "Soft and hard nofile limit inside hardened keeper containers"
   ; shipped_file_setting
@@ -1946,7 +1946,7 @@ let all =
       ~env_name:Env_config_sandbox.Hardening.memory_env
       ~toml_key:Env_config_sandbox.Hardening.memory_toml_key
       ~value_kind:String
-      ~consumers:[ "Keeper_sandbox_docker_launch" ]
+      ~consumers:[ "Keeper_docker_limits" ]
       ~category:Sandbox
       "Memory limit for hardened keeper containers"
   ; shipped_file_setting
@@ -1954,7 +1954,7 @@ let all =
       ~env_name:Env_config_sandbox.Hardening.tmpfs_size_env
       ~toml_key:Env_config_sandbox.Hardening.tmpfs_size_toml_key
       ~value_kind:String
-      ~consumers:[ "Keeper_sandbox_docker_launch" ]
+      ~consumers:[ "Keeper_docker_limits" ]
       ~category:Sandbox
       "Writable /tmp tmpfs size for hardened keeper containers"
   ; shipped_file_setting

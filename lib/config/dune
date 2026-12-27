@@ -24,6 +24,8 @@
   env_config_imessage
   env_config_snapshot
   file_setting
+  keeper_docker_limits
+  keeper_guest_quantity
   keeper_microvm_guest_size
   keeper_runtime_setting_registry
   keeper_sandbox_config

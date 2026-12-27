@@ -34,6 +34,32 @@ let with_limits requested f =
 
 let or_fail = function Ok value -> value | Error detail -> Alcotest.fail detail
 
+let cgroup_command = [ "cat"; "/sys/fs/cgroup/memory.max"; "/sys/fs/cgroup/pids.max" ]
+
+let check_cgroup expected text =
+  match String.split_on_char '\n' (String.trim text) with
+  | [ bytes; pids ] ->
+    Alcotest.(check (option int)) "kernel memory limit" (Some expected.bytes) (int_of_string_opt bytes);
+    Alcotest.(check (option int)) "kernel PID limit" (Some expected.pids) (int_of_string_opt pids)
+  | _ -> Alcotest.fail "expected memory.max and pids.max from the guest"
+;;
+
+let with_profile meta =
+  let profile =
+    Keeper_toml_loader.parse_toml
+      {|[keeper]
+sandbox_profile = "docker"
+sandbox_image = "base"
+docker_memory = "512m"
+docker_pids_limit = 96
+docker_nofile_limit = 4096
+docker_tmpfs_size = "64m"
+|}
+    |> or_fail |> Masc.Keeper_types_profile.profile_defaults_of_toml |> or_fail
+  in
+  Masc.Keeper_meta_contract.effective_meta_of_profile_defaults profile meta |> or_fail
+;;
+
 let inspect ~cwd ~timeout_sec expected name =
   let format =
     {|[{{json .Id}},{{json .State.Running}},{{json .HostConfig.Memory}},|}
@@ -56,12 +82,16 @@ let inspect ~cwd ~timeout_sec expected name =
      | [] | _ :: _ :: _ -> Alcotest.fail "expected one nofile limit");
     Alcotest.(check bool) "size of /tmp" true
       (List.mem ("size=" ^ expected.tmpfs) (String.split_on_char ',' tmpfs));
+    let args = Docker.docker_command_argv () @ [ "exec"; id ] @ cgroup_command in
+    let status, output = Process_eio.run_argv_with_status ~cwd ~timeout_sec args in
+    if status <> Unix.WEXITED 0 then Alcotest.fail "could not read the cgroup of the inspected guest";
+    check_cgroup expected output;
     id
   | _ -> Alcotest.fail ("expected the resource fields of a running container: " ^ out)
 ;;
 
 let run ~(config : Masc.Workspace.config) ~(meta : Masc.Keeper_meta_contract.keeper_meta)
-    ~playground =
+    ~playground ~other_keeper =
   with_limits None @@ fun () ->
   let timeout_sec = Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io () in
   let inspect = inspect ~cwd:playground ~timeout_sec in
@@ -75,7 +105,7 @@ let run ~(config : Masc.Workspace.config) ~(meta : Masc.Keeper_meta_contract.kee
   check_empty ();
   Masc_test_deps.with_fixture_sandbox ~config ~meta (fun () ->
     Eio.Switch.run @@ fun sw ->
-    let factory () =
+    let factory meta =
       let turn = Factory.create ~config ~meta () in
       Eio.Switch.on_release sw (fun () -> Factory.cleanup turn);
       turn
@@ -85,7 +115,7 @@ let run ~(config : Masc.Workspace.config) ~(meta : Masc.Keeper_meta_contract.kee
       | Factory.Runtime { runtime; _ } -> runtime
       | Factory.No_factory | Factory.Remote_ssh_profile -> Alcotest.fail "expected a Docker runtime"
     in
-    let fresh () = runtime (factory ()) playground in
+    let fresh () = runtime (factory meta) playground in
     let execute turn limits =
       (match Turn.run_exec_observed ~timeout_sec turn ~cwd:playground
                ~command_argv:[ "cat"; "workspace-marker" ] |> or_fail with
@@ -96,27 +126,43 @@ let run ~(config : Masc.Workspace.config) ~(meta : Masc.Keeper_meta_contract.kee
       | Turn.Not_started -> Alcotest.fail "the turn has no running guest"
       | Turn.Running { container_name } -> inspect limits container_name
     in
-    let first_turn = factory () in
+    let first_turn = factory meta in
     let old = runtime first_turn playground in
     let first = execute old defaults in
-    with_limits (Some changed) (fun () ->
+    let changed_id = with_limits (Some changed) (fun () ->
       let second = execute (fresh ()) changed in
       Alcotest.(check bool) "changed limits select a new ID" false (first = second);
       Alcotest.(check string) "next turn adopts changed limits" second (execute (fresh ()) changed);
       let other = runtime first_turn config.base_path in
       Alcotest.(check bool) "separate working-directory binding" false (old == other);
       Alcotest.(check string) "same turn, different binding" first (execute other defaults);
-      Alcotest.(check string) "old turn still runs" first (execute old defaults));
+      Alcotest.(check string) "old turn still runs" first (execute old defaults);
+      second)
+    in
+    let overridden = runtime (factory (with_profile meta)) playground in
+    Alcotest.(check string) "the same effective limits reuse the existing guest"
+      changed_id (execute overridden changed);
     Alcotest.(check string) "restore selects the old ID" first (execute (fresh ()) defaults));
   check_empty ();
+  let read_limits meta expected =
+    let max_bytes = 128 in
+    Masc.Keeper_sandbox_read_backend.run_command ~config ~meta ~command_argv:cgroup_command
+      ~max_bytes ~timeout_sec () |> or_fail |> check_cgroup expected
+  in
+  let other = with_profile other_keeper in
+  read_limits other changed;
+  read_limits meta defaults;
   Eio.Switch.run (fun sw ->
-    Eio.Switch.on_release sw (fun () ->
+    let cleanup (keeper : Masc.Keeper_meta_contract.keeper_meta) =
       let stopped =
-        Managed.stop_containers ~keeper_name:meta.name ~scope:Managed.Stop_managed
+        Managed.stop_containers ~keeper_name:keeper.name ~scope:Managed.Stop_managed
           ~config ~timeout_sec ()
       in
-      Alcotest.(check (list string)) "stopped both managed guests" [] stopped.errors);
-    let start ~create limits =
+      Alcotest.(check (list string)) "managed guest cleanup" [] stopped.errors
+    in
+    Eio.Switch.on_release sw (fun () -> cleanup meta);
+    Eio.Switch.on_release sw (fun () -> cleanup other);
+    let start ~meta ~create limits =
       let reply =
         Managed.start_managed_container ~config ~meta ~network_mode:Keeper_types_profile_sandbox.Network_none
           ~ttl_sec:0. ~timeout_sec () |> or_fail
@@ -129,12 +175,19 @@ let run ~(config : Masc.Workspace.config) ~(meta : Masc.Keeper_meta_contract.kee
       Alcotest.(check string) "manual start returned the inspected ID" id (inspect limits id);
       id
     in
-    let first = start ~create:true defaults in
+    let first = start ~meta ~create:true defaults in
+    let peer = start ~meta:other ~create:true changed in
+    Alcotest.(check bool) "two Keepers in one workspace have different guests" false (first = peer);
+    Alcotest.(check string) "the first Keeper still uses workspace limits" first
+      (start ~meta ~create:false defaults);
     with_limits (Some changed) (fun () ->
-      let second = start ~create:true changed in
+      let second = start ~meta ~create:true changed in
       Alcotest.(check bool) "manual start after a change" false (first = second);
-      Alcotest.(check string) "manual adoption" second (start ~create:false changed));
-    Alcotest.(check string) "manual restore" first (start ~create:false defaults);
+      Alcotest.(check string) "manual adoption" second (start ~meta ~create:false changed));
+    Alcotest.(check string) "manual restore" first (start ~meta ~create:false defaults);
+    Alcotest.(check string) "the other Keeper retains its settings" peer (start ~meta:other ~create:false changed);
     Alcotest.(check int) "both managed configurations remain visible" 2 (List.length (inventory ())));
-  check_empty ()
+  check_empty ();
+  let remaining = Docker.list_containers ~base_path:config.base_path ~timeout_sec () |> or_fail in
+  Alcotest.(check int) "no guests of either Keeper remain" 0 (List.length remaining)
 ;;

@@ -16,6 +16,10 @@ type t =
   | Sandbox_profile
   | Network_mode
   | Sandbox_image
+  | Docker_memory
+  | Docker_pids_limit
+  | Docker_nofile_limit
+  | Docker_tmpfs_size
   | Microvm_backend
   | Microvm_memory
   | Microvm_cpus

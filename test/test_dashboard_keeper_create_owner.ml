@@ -53,6 +53,12 @@ let set table key value : Yojson.Safe.t =
 
 let set_keeper key value = set "keeper" key value
 
+let set_keeper_int key value : Yojson.Safe.t =
+  `Assoc
+    [ "op", `String "set_int"; "table", `String "keeper"
+    ; "key", `String key; "value", `Int value ]
+;;
+
 let role = "Read the change.\n  Record \"why\" before deciding."
 let instructions = set_keeper "instructions" role
 let docker = [ set_keeper "sandbox_profile" "docker"; set_keeper "sandbox_image" "base" ]
@@ -151,6 +157,62 @@ let test_a_created_keeper_is_an_operator_keeper () =
 
 (* The form sends the answer to "when does it work" with the create. Boot and
    every wake read it from the definition, so each answer must be there. *)
+let test_docker_limits_inherit_independently () =
+  with_fixture (fun ~config fx ->
+    let caller = Some (admin_caller fx) in
+    let name = "sized-docker" in
+    let changes =
+      set_keeper "docker_memory" "512m"
+      :: set_keeper_int "docker_nofile_limit" 4096
+      :: set_keeper "docker_tmpfs_size" "64m"
+      :: bootable
+    in
+    Alcotest.(check int) "created with a subset of limits" 200
+      (create ~changes ~config ~caller ~dry_run:false name |> status_of);
+    let reload () =
+      match Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
+              ~base_path:config.Workspace.base_path name with
+      | Error error -> Alcotest.fail error.detail
+      | Ok profile -> profile.docker_limits
+    in
+    let edit changes =
+      let source = In_channel.with_open_bin (definition_path ~config name) In_channel.input_all in
+      let body_str = Yojson.Safe.to_string
+        (`Assoc [ "target", `String ("keeper:" ^ name)
+                ; "expected_sha256", `String (Server_dashboard_http_v2_envelope.sha256_hex source)
+                ; "dry_run", `Bool false; "changes", `List changes ]) in
+      Patch.config_patch_json ~config ~actor:"dashboard-test" ~caller ~body_str () |> status_of
+    in
+    let declared = reload () in
+    Alcotest.(check bool) "the unset limit stayed absent" true (Option.is_none declared.pids_limit);
+    let module Workspace_limits = Env_config_sandbox.Hardening in
+    Masc_test_deps.with_process_env Workspace_limits.pids_limit_env (Some "99") @@ fun () ->
+    Masc_test_deps.with_process_env Workspace_limits.memory_env (Some "3g") @@ fun () ->
+    let before = Keeper_docker_limits.resolve declared in
+    Alcotest.(check string) "declared memory" "512m" before.memory_arg;
+    Alcotest.(check int) "inherited PID limit" 99 before.max_pids;
+    Alcotest.(check int) "declared open files" 4096 before.max_open_files;
+    Alcotest.(check string) "declared tmpfs" "64m" before.tmpfs_size_arg;
+    let clear_memory =
+      `Assoc [ "op", `String "remove"; "table", `String "keeper"; "key", `String "docker_memory" ]
+    in
+    Alcotest.(check int) "a failed change refuses the entire edit" 422
+      (edit [ clear_memory; set_keeper "docker_tmpfs_size" "0m" ]);
+    Alcotest.(check string) "failed edit did not drop memory" "512m"
+      (Keeper_docker_limits.resolve (reload ())).memory_arg;
+    Alcotest.(check int) "clear and update separate dimensions" 200
+      (edit [ clear_memory; set_keeper_int "docker_pids_limit" 48 ]);
+    let stored = reload () in
+    Alcotest.(check bool) "memory override removed from the file" true (Option.is_none stored.memory);
+    let after = Keeper_docker_limits.resolve stored in
+    Alcotest.(check string) "memory follows the workspace again" "3g" after.memory_arg;
+    Alcotest.(check int) "a new PID limit" 48 after.max_pids;
+    Alcotest.(check int) "unrelated setting remains" 4096 after.max_open_files;
+    Masc_test_deps.with_process_env Workspace_limits.memory_env (Some "1g") @@ fun () ->
+    Alcotest.(check string) "a later default follows through" "1g"
+      (Keeper_docker_limits.resolve stored).memory_arg)
+;;
+
 let test_a_created_keeper_works_when_the_person_chose () =
   with_fixture (fun ~config fx ->
     let caller = Some (admin_caller fx) in
@@ -422,6 +484,18 @@ let test_a_create_boot_would_refuse_is_refused () =
       (set_keeper "activation_mode" "sometimes" :: bootable);
     refused ~field:"keeper.max_context_override" "wrong-limit-type"
       (set_keeper "max_context_override" "128001" :: bootable);
+    refused ~field:"keeper.docker_memory" "docker-memory-too-small"
+      (set_keeper "docker_memory" "5m" :: bootable);
+    refused ~field:"keeper.docker_memory" "docker-memory-overflow"
+      (set_keeper "docker_memory" "8796093022208m" :: bootable);
+    refused ~field:"keeper.docker_pids_limit" "docker-pid-floor"
+      (set_keeper_int "docker_pids_limit" 31 :: bootable);
+    refused ~field:"keeper.docker_nofile_limit" "docker-file-floor"
+      (set_keeper_int "docker_nofile_limit" 1023 :: bootable);
+    refused ~field:"keeper.docker_tmpfs_size" "docker-tmpfs-units"
+      (set_keeper "docker_tmpfs_size" "512" :: bootable);
+    refused ~field:"keeper.docker_pids_limit" "docker-pid-type"
+      (set_keeper "docker_pids_limit" "64" :: bootable);
     refused ~field:"keeper.remote_endpoint" "remote-no-endpoint"
       [ instructions; set_keeper "sandbox_profile" "remote_ssh" ];
     let name = "remote-made" in
@@ -927,6 +1001,9 @@ let () =
             "a created Keeper is an operator Keeper"
             `Quick
             test_a_created_keeper_is_an_operator_keeper
+        ; Alcotest.test_case
+            "Docker limits save, clear and inherit independently"
+            `Quick test_docker_limits_inherit_independently
         ; Alcotest.test_case
             "keyboard input corrects each missing field before the Keeper is written"
             `Quick

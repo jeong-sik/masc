@@ -1,8 +1,5 @@
 (** Typed inventory projected from one immutable Skill catalog snapshot. *)
 
-type skill_kind =
-  | Instruction
-
 type catalog_status =
   | Effective
   | Shadowed
@@ -10,9 +7,7 @@ type catalog_status =
 type valid_skill = private
   { reference : Skill_reference.t
   ; description : string
-  ; kind : skill_kind
   ; catalog_status : catalog_status
-  ; diagnostics : Keeper_skill_catalog.error list
   }
 
 type invalid_error =

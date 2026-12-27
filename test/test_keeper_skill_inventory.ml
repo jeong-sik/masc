@@ -74,28 +74,6 @@ Read the diff.
 |}
 ;;
 
-let composition_document =
-  {|---
-name: lane-plan
-description: Read the lane status through a named plan.
----
-
-```toml composition
-[[compositions]]
-name = "lane-plan"
-description = "Read the lane status through a named plan."
-execution = "inline"
-
-[[compositions.nodes]]
-id = "lane"
-tool = "keeper_lane_status"
-[compositions.nodes.input]
-kind = "literal"
-value = {}
-```
-|}
-;;
-
 (* The row shape follows the [skills] table the snapshot froze; a table the
    snapshot refused or could not read has none. *)
 let test_available_list_follows_the_config_state () =
@@ -241,8 +219,6 @@ let test_valid_instruction_and_exact_reference () =
   in
   let inventory = Inventory.of_snapshot frozen in
   let valid = valid_named "release-checklist" inventory in
-  (match valid.kind with
-   | Inventory.Instruction -> ());
   (match valid.catalog_status with
    | Inventory.Effective -> ()
    | Shadowed -> fail "effective instruction Skill was marked shadowed");
@@ -266,17 +242,6 @@ let test_valid_instruction_and_exact_reference () =
     "inventory names its frozen snapshot"
     (Snapshot.snapshot_revision frozen |> Snapshot.snapshot_revision_to_string)
     (Inventory.snapshot_revision inventory |> Snapshot.snapshot_revision_to_string)
-;;
-
-let test_valid_composition () =
-  let config = parse_config (config_text (source_row ~id:"only" ~path:"skills")) in
-  let inventory =
-    snapshot config [ [ candidate ~directory:"lane-plan" composition_document ] ]
-    |> Inventory.of_snapshot
-  in
-  let valid = valid_named "lane-plan" inventory in
-  match valid.kind with
-  | Inventory.Instruction -> ()
 ;;
 
 let test_invalid_sibling_isolated_with_digest () =
@@ -1152,7 +1117,6 @@ let () =
     [ ( "inventory"
       , [ test_case "valid instruction and exact reference" `Quick
             test_valid_instruction_and_exact_reference
-        ; test_case "valid composition" `Quick test_valid_composition
         ; test_case "invalid sibling isolation" `Quick
             test_invalid_sibling_isolated_with_digest
         ; test_case "catalog source precedence" `Quick

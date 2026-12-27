@@ -225,49 +225,6 @@ let skill_editor_sources ~now
             ~source:Health.Source_client_http ~ko:"스킬 편집 소스 목록 조회"
             ~en:"Skill editor sources fetch" err m)
 
-let skill_editor_tools ~now
-    (result : (Wire_skills.skill_authoring_tool list, Msg.http_error) result) (m : Model.t) =
-  match result with
-  | Ok tools ->
-      let runtime =
-        Runtime_skills_store.apply_skill_editor_tools ~observed_at:now tools m.runtime
-      in
-      ({ m with runtime }, [])
-  | Error err -> (
-      match err with
-      | Msg.Http_error { status = 404; _ } ->
-          ( on_runtime
-              (fun (x : Runtime_state.t) ->
-                {
-                  x with
-                  skill_editor_tools = Observed.absent;
-                  skill_editor_tools_absent = true;
-                })
-              m
-          , [] )
-      | Msg.Http_error { status = 401 | 403; _ } ->
-          ( on_runtime
-              (fun (x : Runtime_state.t) ->
-                {
-                  x with
-                  skill_editor_tools = Observed.unreported;
-                  skill_editor_tools_auth_denied = true;
-                })
-              m
-          , [] )
-      | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
-      | Msg.Decode_error _ ->
-          Update_reply_failure.read_err_reply ~now
-            ~fail:
-              (fun { settle_failed_read } ->
-                (on_runtime (fun (x : Runtime_state.t) ->
-                   {
-                     x with
-                     skill_editor_tools = settle_failed_read x.skill_editor_tools;
-                   })))
-            ~source:Health.Source_client_http ~ko:"스킬 작성 도구 목록 조회"
-            ~en:"Skill authoring tools fetch" err m)
-
 let skills_refreshed ~now
     (result : (Wire_skills.skill_refresh_receipt, Msg.http_error) result) (m : Model.t) =
   match result with

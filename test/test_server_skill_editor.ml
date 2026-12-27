@@ -4,12 +4,6 @@ module Editor = Server_skill_editor
 module Service = Skill_catalog_snapshot_service
 module Snapshot = Skill_catalog_snapshot
 
-(* The candidate's profile is an instruction, not a composition. *)
-let is_instruction (profile : Masc.Keeper_skill_observability.profile) =
-  match profile.surface with
-  | Masc.Keeper_skill_observability.Instruction_skill -> true
-;;
-
 let with_workspace f =
   let base_path = Filename.temp_file "server-skill-editor-" "" in
   Sys.remove base_path;
@@ -132,24 +126,23 @@ let test_load_preview_and_publish () =
   (match Editor.preview ~base_path reference ~source_text:edited with
    | Error error -> fail (Editor.error_to_string error)
    | Ok preview ->
-     check bool "instruction profile" true (is_instruction preview.profile);
      check bool "candidate revision changes" false
-       (Skill_reference.equal reference preview.profile.reference));
+       (Skill_reference.equal reference preview.reference));
   (match Editor.save ~base_path ~reference ~source_text:edited ~refresh with
    | Error error -> fail (Editor.error_to_string error)
    | Ok (Editor.Saved_and_published { preview; _ } as outcome) ->
      check bool "new exact reference" false
-       (Skill_reference.equal reference preview.profile.reference);
+       (Skill_reference.equal reference preview.reference);
      let save_json = Editor.save_outcome_to_yojson outcome in
      check_previous ~root:base_path ~relative_to:"workspace" ~original save_json;
      check string "wire status is saved_and_published" "saved_and_published"
        Yojson.Safe.Util.(save_json |> member "status" |> to_string);
      (match Skill_reference.of_yojson
-              Yojson.Safe.Util.(save_json |> member "preview" |> member "profile" |> member "reference") with
+              Yojson.Safe.Util.(save_json |> member "preview" |> member "reference") with
       | Ok wire_ref ->
-        check bool "wire carries nested profile reference" true
-          (Skill_reference.equal preview.profile.reference wire_ref)
-      | Error _ -> fail "save receipt missing valid nested profile reference")
+        check bool "the receipt carries the saved reference" true
+          (Skill_reference.equal preview.reference wire_ref)
+      | Error _ -> fail "save receipt has no valid reference")
    | Ok (Unchanged _ | Saved_but_unpublished _) ->
      fail "edited Skill was not saved and published");
   let persisted =
@@ -214,7 +207,7 @@ let test_invalid_new_skill_is_never_created () =
     "---\nname: different-name\ndescription: The package and name disagree.\n---\nBody\n"
   in
   (match
-     Editor.create ~expected_kind:None
+     Editor.create
        ~base_path
        ~source_id
        ~package_id:"not-created"
@@ -232,7 +225,7 @@ let test_invalid_new_skill_is_never_created () =
   ;
   let whitespace_package = "alpha " in
   (match
-     Editor.create ~expected_kind:None
+     Editor.create
        ~base_path
        ~source_id
        ~package_id:whitespace_package
@@ -256,40 +249,28 @@ let test_new_preview_writes_nothing_and_create_revalidates () =
   let _, _, _, refresh = setup base_path ~access:"read-write" in
   let source_id = Skill_source_config.source_id_of_string "workspace" |> Result.get_ok in
   let valid = named_skill_text "authored" "Inspect the lane twice." "# Instructions" in
-  let preview = match Editor.preview_new ~expected_kind:None ~source_id ~package_id:"authored" valid with
+  let preview = match Editor.preview_new ~source_id ~package_id:"authored" valid with
     | Ok value -> value | Error error -> fail (Editor.error_to_string error) in
   check string "preview binds exact source bytes"
     (Skill_reference.content_revision_to_string (Skill_reference.content_revision_of_source_text valid))
-    (Skill_reference.content_revision_to_string preview.profile.reference.content_revision);
+    (Skill_reference.content_revision_to_string preview.reference.content_revision);
   check bool "preview does not create a package" false
     (Sys.file_exists (Filename.concat base_path "skills/authored"));
-  (match Editor.create ~expected_kind:None ~base_path ~source_id ~package_id:"authored" ~source_text:valid ~refresh with
+  (match Editor.create ~base_path ~source_id ~package_id:"authored" ~source_text:valid ~refresh with
    | Ok (Editor.Created_and_published { preview = published; _ } as outcome) ->
      check bool "create revalidates and publishes the exact previewed revision" true
-       (Skill_reference.equal published.profile.reference preview.profile.reference);
+       (Skill_reference.equal published.reference preview.reference);
      let wire = Editor.create_outcome_to_yojson outcome in
      check string "wire status is created_and_published" "created_and_published"
        Yojson.Safe.Util.(wire |> member "status" |> to_string);
      (match Skill_reference.of_yojson
-              Yojson.Safe.Util.(wire |> member "preview" |> member "profile" |> member "reference") with
+              Yojson.Safe.Util.(wire |> member "preview" |> member "reference") with
       | Ok wire_ref ->
         check bool "wire create receipt binds actual persisted revision" true
-          (Skill_reference.equal wire_ref published.profile.reference)
-      | Error _ -> fail "create receipt missing valid nested profile reference")
+          (Skill_reference.equal wire_ref published.reference)
+      | Error _ -> fail "create receipt has no valid reference")
    | Ok _ -> fail "authored Skill was not published"
    | Error error -> fail (Editor.error_to_string error))
-;;
-
-let test_authoring_tools_keep_canonical_names_and_contracts () =
-  let descriptors = Masc.Keeper_tool_descriptor.all_descriptors () in
-  let open Yojson.Safe.Util in
-  let tools = Editor.authoring_tools_to_yojson descriptors |> member "tools" |> to_list in
-  let lane = List.find (fun row -> row |> member "name" |> to_string = "keeper_lane_status") tools in
-  check string "declaration concurrency is visible" "concurrent" (lane |> member "execution" |> to_string);
-  check string "input contract is an actual schema" "object" (lane |> member "input_schema" |> member "type" |> to_string);
-  let names = List.map (fun row -> row |> member "name" |> to_string) tools in
-  check bool "operator-only garbage collection is not suggested as a plan leaf" false
-    (List.mem "masc_gc" names)
 ;;
 
 let test_external_edit_causes_revision_conflict () =
@@ -424,17 +405,17 @@ let test_missing_writable_source_is_discoverable_without_initializing_it () =
     (Sys.file_exists (Filename.concat base_path "read-only"));
   let source_id = match Skill_source_config.source_id_of_string "first" with
     | Ok source_id -> source_id | Error detail -> fail detail in
-  (match Editor.create ~expected_kind:(Some Editor.Instruction_kind)
+  (match Editor.create
     ~base_path ~source_id ~package_id:"first-skill" ~source_text:"invalid" ~refresh with
    | Error (Editor.Validation_failed _) -> ()
    | Error error -> fail (Editor.error_to_string error)
    | Ok _ -> fail "invalid source initialized a package");
   check bool "validation precedes source initialization" false (Sys.file_exists future);
   let source_text = named_skill_text "first-skill" "The first procedure." "# Check evidence" in
-  (match Editor.create ~expected_kind:(Some Editor.Instruction_kind)
+  (match Editor.create
     ~base_path ~source_id ~package_id:"first-skill" ~source_text ~refresh with
    | Ok (Editor.Created_and_published { preview; _ }) ->
-     (match Editor.load ~base_path preview.profile.reference with
+     (match Editor.load ~base_path preview.reference with
       | Ok loaded -> check string "first package is readable by exact reference" source_text loaded.source_text
       | Error error -> fail (Editor.error_to_string error))
    | Ok (Created_but_shadowed _ | Created_but_unpublished _) -> fail "first package was not published"
@@ -462,22 +443,21 @@ let test_create_publishes_without_host_path_input () =
    | Ok _ -> fail "expected one writable source"
    | Error error -> fail (Editor.error_to_string error));
   (match
-     Editor.create ~expected_kind:None
+     Editor.create
        ~base_path
        ~source_id
        ~package_id:"generated"
        ~source_text
        ~refresh
    with
-   | Ok (Editor.Created_and_published { preview; _ }) ->
-     check bool "generated profile" true (is_instruction preview.profile)
+   | Ok (Editor.Created_and_published _) -> ()
    | Ok (Created_but_shadowed _) -> fail "the only source's Skill was shadowed"
    | Ok (Created_but_unpublished _) -> fail "generated Skill was not published"
    | Error error -> fail (Editor.error_to_string error));
   let persisted = Filename.concat base_path "skills/generated/SKILL.md" in
   check bool "created package" true (Sys.file_exists persisted);
   (match
-     Editor.create ~expected_kind:None
+     Editor.create
        ~base_path
        ~source_id
        ~package_id:"generated"
@@ -539,7 +519,7 @@ let test_create_behind_an_earlier_source_names_the_winner () =
     | Error detail -> fail detail
   in
   let create package_id =
-    Editor.create ~expected_kind:None
+    Editor.create
       ~base_path
       ~source_id
       ~package_id
@@ -553,7 +533,7 @@ let test_create_behind_an_earlier_source_names_the_winner () =
      check string "winner package" "shared"
        (Skill_reference.identity_package_id_to_string winner);
      check string "the shadow is the created package" "workspace"
-       (Skill_reference.identity_source_id_to_string preview.profile.reference.identity);
+       (Skill_reference.identity_source_id_to_string preview.reference.identity);
      let json = Editor.create_outcome_to_yojson outcome in
      check string "receipt status" "created_but_shadowed"
        Yojson.Safe.Util.(member "status" json |> to_string);
@@ -571,7 +551,7 @@ let test_create_behind_an_earlier_source_names_the_winner () =
      shadowed by itself. *)
   (match create "trailing" with
    | Ok (Editor.Created_and_published { preview; snapshot_revision = _ }) ->
-     let created = preview.profile.reference.identity in
+     let created = preview.reference.identity in
      let published =
        match Service.current ~workspace with
        | Some snapshot -> snapshot
@@ -837,7 +817,7 @@ let test_delete_removes_empty_package_and_id_is_reusable () =
   in
   let recreated = skill_text "Recreated." "# Recreated" in
   (match
-     Editor.create ~expected_kind:None
+     Editor.create
        ~base_path
        ~source_id
        ~package_id:"sample"
@@ -1482,8 +1462,6 @@ let () =
             test_invalid_new_skill_is_never_created
         ; test_case "new preview writes nothing and create revalidates" `Quick
             test_new_preview_writes_nothing_and_create_revalidates
-        ; test_case "authoring tool discovery preserves canonical contracts" `Quick
-            test_authoring_tools_keep_canonical_names_and_contracts
         ; test_case "external edit conflicts" `Quick test_external_edit_causes_revision_conflict
         ; test_case "read-only source rejects save" `Quick test_read_only_source_rejects_save
         ; test_case "oversized candidate is never written" `Quick

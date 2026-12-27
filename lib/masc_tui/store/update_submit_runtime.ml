@@ -52,30 +52,17 @@ let call_tool (form : Form.t) ~tool_name =
   in
   Form.post { form with m = { form.m with runtime } } req
 
-let skill_kind form =
-  match String.lowercase_ascii (Form.text form "kind") with
-  | "instruction" -> Ok `Instruction
-  | "composition" ->
-      Error
-        "Only 'instruction' skills are supported (composition skills are \
-         retired)"
-  | _ -> Error "Kind must be 'instruction'"
-
 let preview_skill (form : Form.t) =
-  let written =
-    let* () = Form.required_fields_filled form in
-    skill_kind form
-  in
   (* The preview on the screen was of the text before. *)
   let runtime =
     { form.m.runtime with skill_editor_preview = Observed.absent }
   in
   let m = { form.m with runtime } in
-  match written with
+  match Form.required_fields_filled form with
   | Error reason ->
       let modal = { form.modal with skill_preview_id = None } in
       Form.refuse { form with modal; m } reason
-  | Ok kind ->
+  | Ok () ->
       let preview_id, m = Model.next_modal_submission_id m in
       let modal =
         { form.modal with skill_preview_id = Some preview_id; error = None }
@@ -94,21 +81,18 @@ let preview_skill (form : Form.t) =
                     preview_id;
                     source_id = Form.text form "source_id";
                     package_id = Form.text form "package_id";
-                    kind;
                     source_text = Form.raw_text form "source_text";
                   };
             };
         ] )
 
 let create_skill form =
-  let* kind = skill_kind form in
   Form.post_numbered form (fun modal_submission_id ->
       Cmd.Post_skill_editor_create
         {
           modal_submission_id;
           source_id = Form.text form "source_id";
           package_id = Form.text form "package_id";
-          kind;
           source_text = Form.raw_text form "source_text";
         })
 

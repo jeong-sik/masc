@@ -102,15 +102,6 @@ let apply_skill_editor_sources ~observed_at sources t =
     skill_editor_sources_auth_denied = false;
   }
 
-let apply_skill_editor_tools ~observed_at tools t =
-  {
-    t with
-    Runtime_state.skill_editor_tools =
-      Observed.settle (Observed.answer ~observed_at tools) t.Runtime_state.skill_editor_tools;
-    skill_editor_tools_absent = false;
-    skill_editor_tools_auth_denied = false;
-  }
-
 let apply_skill_editor_loaded ~observed_at ~reference loaded t =
   {
     t with

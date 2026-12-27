@@ -203,7 +203,6 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_keeper_waiting_inventory _
   | Cmd.Get_keeper_board_attention_status _
   | Cmd.Get_skill_editor_sources
-  | Cmd.Get_skill_editor_tools
   | Cmd.Get_async_requests
   | Cmd.Get_prompts
   | Cmd.Get_presets

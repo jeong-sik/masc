@@ -34,12 +34,6 @@ val skill_editor_sources :
   Model.t ->
   Model.t * Cmd.t list
 
-val skill_editor_tools :
-  now:Clock.Mono.t ->
-  (Wire_skills.skill_authoring_tool list, Msg.http_error) result ->
-  Model.t ->
-  Model.t * Cmd.t list
-
 val skills_refreshed :
   now:Clock.Mono.t ->
   (Wire_skills.skill_refresh_receipt, Msg.http_error) result ->

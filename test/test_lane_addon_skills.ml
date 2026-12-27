@@ -422,10 +422,9 @@ let test_machine_package_skills_follow_attachment () =
       let catalog, diagnostics = Catalog.of_snapshot ~descriptors published in
       check int "package instructions parse without diagnostics" 0 (List.length diagnostics);
       List.iter (fun name ->
-        let entry = List.find (fun (entry : Catalog.skill) -> entry.name=name) (Catalog.skills catalog) in
-        check bool "package skill is instruction" true
-          (match entry.surface with
-           | Catalog.Instruction -> true)) names;
+        check bool "the catalog offers the package skill" true
+          (List.exists (fun (entry : Catalog.skill) -> String.equal entry.name name)
+             (Catalog.skills catalog))) names;
       detach clock fixture;
       List.iter (fun name -> check bool "detachment withdraws machine instructions" true
         (absent (snapshot fixture) name)) names;

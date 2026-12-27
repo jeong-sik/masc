@@ -15,9 +15,6 @@ val apply_skills :
 val apply_skill_editor_sources :
   observed_at:Clock.Mono.t -> string list -> Runtime_state.t -> Runtime_state.t
 
-val apply_skill_editor_tools :
-  observed_at:Clock.Mono.t -> Wire_skills.skill_authoring_tool list -> Runtime_state.t -> Runtime_state.t
-
 val apply_skill_editor_loaded :
   observed_at:Clock.Mono.t ->
   reference:string ->

@@ -8,18 +8,12 @@
     is asked about a call the policy simply failed to recognise, with a reason
     that tells them nothing they can act on.
 
-    Such tools shipped that way. [keeper_compose_<name>],
-    [keeper_composition_status] and [keeper_composition_cancel] are
-    materialised as Agent-Core tools outside the descriptor registry, so
-    every composition asked — including one whose whole plan is reads, while
-    the same tools called directly ran unasked.
-
-    Nothing caught it. The nearest test partitions [Descriptor.public_names ()]
+    A tool built outside the descriptor registry is such a tool. The nearest
+    test partitions [Descriptor.public_names ()]
     — the seven LLM-native names — against a hard-coded answer, and never
     looks at the bundle. So this walks the bundle the keeper actually gets and
     fails on any name the policy cannot place, whatever the reason it was
-    added. A fifth kind of undescribed tool trips it on the way in rather than
-    after an operator wonders why they are being asked.
+    added.
 
     The same bundle is walked once more for a rule a provider applies to the
     whole tool list: no input schema holds [$ref] or [$defs]. *)
@@ -76,97 +70,14 @@ let make_meta ~name () : Keeper_meta_contract.keeper_meta =
   | Error e -> failf "make_meta failed: %s" e
 ;;
 
-(* A bundle with no skills carries no composition tools, so a gate run
-   against one would only ever see the descriptor half — and would pass
-   while the tools this gate exists for were never in it. These two skills
-   put every kind in: an inline composition and an async one (which is what
-   brings keeper_composition_status and _cancel with it). *)
-let composition_skill ~deferred ~name ~execution =
-  Printf.sprintf
-    {|---
-name: %s
-description: A composition used by the bundle classification gate.
----
-
-# %s
-
-```toml composition
-[[compositions]]
-name = "%s"
-description = "A composition used by the bundle classification gate."
-execution = "%s"
-%s
-[[compositions.nodes]]
-id = "lane"
-tool = "keeper_lane_status"
-[compositions.nodes.input]
-kind = "literal"
-value = {}
-```
-|}
-    name name name execution (if deferred then "defer_loading = true\n" else "")
-;;
-
-let mixed_composition_document =
-  {|---
-name: gate-mixed
-description: A read followed by a file write.
----
-```toml composition
-[[compositions]]
-name = "gate-mixed"
-execution = "inline"
-[[compositions.nodes]]
-id = "read"
-tool = "keeper_lane_status"
-[compositions.nodes.input]
-kind = "literal"
-value = {}
-[[compositions.nodes]]
-id = "write"
-tool = "Write"
-after = ["read"]
-[compositions.nodes.input]
-kind = "literal"
-value = { file_path = "fixture.txt", content = "written" }
-```
-|}
-;;
-
 let instruction_document =
   "---\nname: gate-instruction\ndescription: what the gate reads\n---\n\ndistinctive gate-instruction body\n"
 ;;
 
-let skill_snapshot_documents ~deferred =
-  [ "gate-inline", composition_skill ~deferred ~name:"gate-inline" ~execution:"inline"
-  ; "gate-async", composition_skill ~deferred ~name:"gate-async" ~execution:"async"
-  ; "gate-instruction", instruction_document
-  ; "gate-mixed", mixed_composition_document
-  ] @ if deferred then ["gate-result", {|---
-name: gate-result
-description: Read a selected check run.
----
-```toml composition
-[[compositions]]
-name = "gate-result"
-execution = "inline"
-defer_loading = true
-[[compositions.params]]
-name = "run_id"
-type = "string"
-description = "Selected check run"
-[[compositions.nodes]]
-id = "result"
-tool = "keeper_check_status"
-[compositions.nodes.input]
-kind = "object"
-[[compositions.nodes.input.fields]]
-name = "run_id"
-[compositions.nodes.input.fields.value]
-kind = "param"
-name = "run_id"
-```
-|}] else []
+let skill_snapshot_documents =
+  [ "gate-instruction", instruction_document
+  ; "gate-other", "---\nname: gate-other\ndescription: another Skill\n---\n\nother body\n"
+  ]
 ;;
 
 let build_skill_snapshot ?(skills_lines = "") documents =
@@ -208,8 +119,8 @@ let build_skill_snapshot ?(skills_lines = "") documents =
 ;;
 
 (* [skills_lines] are written under [skills], above the source table. *)
-let skill_snapshot_and_catalog ?(deferred = false) ?(skills_lines = "") () =
-  let snapshot = build_skill_snapshot ~skills_lines (skill_snapshot_documents ~deferred) in
+let skill_snapshot_and_catalog ?(skills_lines = "") () =
+  let snapshot = build_skill_snapshot ~skills_lines skill_snapshot_documents in
   match Keeper_skill_catalog.of_snapshot snapshot with
   | catalog, [] -> snapshot, catalog
   | _, _ :: _ -> fail "bundle Skill snapshot projection was rejected"
@@ -242,8 +153,8 @@ let contains ~needle haystack =
   n = 0 || scan 0
 ;;
 
-(* An attached work service's tools reach the bundle the same way the
-   composition ones do, and the policy places them from what the service said
+(* An attached work service's tools reach the bundle from outside the
+   descriptor registry, and the policy places them from what the service said
    about each. Included here rather than only where they are built: this is
    the gate that walks what the model is actually handed, and a later path
    that hands one out without recording its annotation would make every call
@@ -298,7 +209,6 @@ audience = "api.atlassian.com"
 let with_bundle_tools
       ?turn_context
       ?(agent_core = false)
-      ?(deferred_compositions = false)
       ?skills_lines
       ?(extra_inventory_documents = [])
       ?(skill_names = None)
@@ -329,14 +239,14 @@ let with_bundle_tools
          | Ok task_id -> task_id | Error detail -> fail detail) current_task_id in
        let meta = {meta with current_task_id} in
        let skill_snapshot, skill_catalog =
-         skill_snapshot_and_catalog ~deferred:deferred_compositions ?skills_lines ()
+         skill_snapshot_and_catalog ?skills_lines ()
        in
        let inventory_snapshot =
          match extra_inventory_documents with
          | [] -> skill_snapshot
          | extra ->
            build_skill_snapshot ?skills_lines
-             (skill_snapshot_documents ~deferred:deferred_compositions @ extra)
+             (skill_snapshot_documents @ extra)
        in
        let trace_id = meta.runtime.trace_id in
        let session_dir =
@@ -430,7 +340,7 @@ let with_bundle f =
 
 let test_the_bundle_is_the_model_visible_surface () =
   with_bundle_tools
-  @@ fun _config _meta _skill_snapshot _composition_plan_index _surface tools ->
+  @@ fun _config _meta _skill_snapshot () _surface tools ->
   let names =
     List.map (fun (tool : Agent_core.Tool.t) -> tool.schema.name) tools
   in
@@ -1104,7 +1014,7 @@ let test_batch_creation_from_the_loaded_tool () =
 
 let test_tools_list_reads_the_supplied_capability_surface () =
   with_bundle_tools
-  @@ fun config _meta _snapshot _composition_plan_index capability_surface tools ->
+  @@ fun config _meta _snapshot () capability_surface tools ->
   let tool =
     match
       List.find_opt
@@ -1293,7 +1203,7 @@ let test_the_skill_tool_serves_the_body () =
    bundle that stops passing them fails here. *)
 let test_the_bundle_reads_a_skill_outside_the_selection_by_name () =
   with_bundle_tools
-    ~skill_names:(Some [ "gate-inline"; "gate-async"; "gate-mixed" ])
+    ~skill_names:(Some [ "gate-other" ])
     (fun _config _meta _snapshot () _surface tools ->
        match
          List.find_opt
@@ -1504,10 +1414,6 @@ let test_bundle_matches_expected_projection () =
       "instruction tools match the expected projection"
       expected
       (List.sort_uniq String.compare names);
-    Keeper_skill_observability.of_catalog skill_catalog
-    |> List.iter (fun (profile : Keeper_skill_observability.profile) ->
-      match profile.surface with
-      | Keeper_skill_observability.Instruction_skill -> ());
     match
       Keeper_effective_tool_surface.For_testing.project
         ~keeper_name:"bundle-classifiable"

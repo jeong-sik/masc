@@ -85,6 +85,16 @@ let token_now ~base_path ~keeper_name ~(provider : Provider.t) ~account =
 
 let moment_of_text value = float_of_string_opt (String.trim value)
 
+(* A file with nothing in it holds no token to renew with. *)
+let own_refresh_token ~base_path ~keeper_name ~container_path =
+  let+ on_file =
+    Secrets.read_file_entry ~base_path ~keeper_name ~scope:Secrets.Keeper_secret ~container_path
+  in
+  match Option.map String.trim on_file with
+  | None | Some "" -> None
+  | Some token -> Some token
+;;
+
 let its_own_login ~base_path ~keeper_name ~(provider : Provider.t) ~account =
   let places = Provider.places provider ~account in
   let { Provider.token_env; expiry_env; refresh_file } = places in
@@ -99,10 +109,7 @@ let its_own_login ~base_path ~keeper_name ~(provider : Provider.t) ~account =
   match written token_env with
   | None -> Ok None
   | Some access_token ->
-    let* refresh_token =
-      Secrets.read_file_entry ~base_path ~keeper_name ~scope:Secrets.Keeper_secret
-        ~container_path:refresh_file
-    in
+    let* refresh_token = own_refresh_token ~base_path ~keeper_name ~container_path:refresh_file in
     let* client =
       Store.load_binding_record
         ~path:(client_binding_path ~base_path ~keeper_name ~provider_id:provider.id ~account)
@@ -118,10 +125,7 @@ let its_own_login ~base_path ~keeper_name ~(provider : Provider.t) ~account =
     Some
       { Shared.access_token
       ; expires_at = Option.bind (written expiry_env) moment_of_text
-      ; refresh_token =
-          (match refresh_token with
-           | Some token when String.trim token <> "" -> Some (String.trim token)
-           | Some _ | None -> None)
+      ; refresh_token
       ; client
       ; moving = false
       }
@@ -148,8 +152,7 @@ let refresh_token ~(provider : Provider.t) attachment =
   let scope = Pending.attachment_scope attachment in
   match Pending.attachment_place attachment with
   | Pending.Its_own ->
-    Secrets.read_file_entry ~base_path:scope.base_path ~keeper_name:scope.keeper
-      ~scope:Secrets.Keeper_secret
+    own_refresh_token ~base_path:scope.base_path ~keeper_name:scope.keeper
       ~container_path:(Provider.places provider ~account:scope.account).Provider.refresh_file
   | Pending.Shared_login ->
     let+ login = shared_login ~provider scope in

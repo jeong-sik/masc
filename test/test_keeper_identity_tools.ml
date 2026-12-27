@@ -1842,8 +1842,10 @@ let test_an_ended_login_is_marked_until_it_is_replaced () =
    with
   | Ok () -> ()
   | Error message -> Alcotest.failf "could not delete the refresh token: %s" message);
-  renew ~now:7. refused;
-  check ended "with nothing to present, masc says so itself" (Some 7.) (ended_at ());
+  renew ~now:64. refused;
+  check ended "a login that cannot be renewed lasts as long as its token" None (ended_at ());
+  renew ~now:65. refused;
+  check ended "with nothing to present, masc says so itself" (Some 65.) (ended_at ());
   (match
      Identity_tools.detach_local ~base_path ~keeper_name ~provider
        ~account:Keeper_oauth_account.default ~revoke:false
@@ -1851,6 +1853,49 @@ let test_an_ended_login_is_marked_until_it_is_replaced () =
   | Ok _ -> ()
   | Error message -> Alcotest.failf "could not detach: %s" message);
   check ended "a detach forgets it" None (ended_at ())
+
+(* The service gave no refresh token, so the minutes that the declaration keeps
+   for a renewal are no reason to give up a token that still works. *)
+let test_a_login_without_a_refresh_token_works_until_its_token_ends () =
+  let base_path = temp_base () and keeper_name = "attaching-fixture" in
+  let provider = provider () in
+  (match
+     Projection.set_env_entry ~base_path ~keeper_name ~scope:Projection.Keeper_secret
+       ~name:provider.Provider.access_token_env ~value:"the-only-token"
+   with
+  | Ok () -> ()
+  | Error message -> Alcotest.failf "could not store an access token: %s" message);
+  let called_ended () =
+    Option.is_some
+      (Keeper_oauth_pending.login_ended_at (Keeper_oauth_pending.for_base_path base_path)
+         ~keeper:keeper_name ~provider_id:provider.Provider.id
+         ~account:Keeper_oauth_account.default)
+  in
+  let call_with_seconds_left seconds =
+    store_expiry ~base_path ~provider ~at:(Unix.gettimeofday () +. seconds);
+    let post, sent = recording_transport () in
+    let answer =
+      Identity_tools.run_call ~account:Keeper_oauth_account.default
+        ~transports:(transports_of_post post) ~config:(Masc.Workspace.default_config base_path)
+        ~keeper_name ~provider ~remote_name:"getJiraIssue" ~arguments:(`Assoc []) ()
+    in
+    (answer, bearer sent)
+  in
+  (match call_with_seconds_left 540. with
+  | Ok result, sent ->
+      check str "nine minutes before the end the service answers" "PK-1" result.Mcp_client.text;
+      check (Alcotest.option str) "the stored token" (Some "Bearer the-only-token") sent
+  | Error error, _ ->
+      Alcotest.failf "a token that still works was refused: %s"
+        (Identity_tools.call_error_to_string error));
+  check Alcotest.bool "the account is not called ended" false (called_ended ());
+  (match call_with_seconds_left (-60.) with
+  | Error (Identity_tools.Precondition _), sent ->
+      check (Alcotest.option str) "an ended token is not sent" None sent
+  | Error error, _ ->
+      Alcotest.failf "refused for another reason: %s" (Identity_tools.call_error_to_string error)
+  | Ok _, _ -> Alcotest.fail "a call went out after the token had ended");
+  check Alcotest.bool "the account needs a new login" true (called_ended ())
 
 let test_a_transient_renewal_failure_is_marked_transient () =
   (* A network blip while renewing must not be reported as permanent: the token
@@ -2658,6 +2703,8 @@ let () =
             test_a_renewal_with_no_record_of_its_client_asks_for_a_new_login;
           Alcotest.test_case "an ended login is marked until it is replaced" `Quick
             test_an_ended_login_is_marked_until_it_is_replaced;
+          Alcotest.test_case "a login without a refresh token works until its token ends" `Quick
+            test_a_login_without_a_refresh_token_works_until_its_token_ends;
           Alcotest.test_case "renewal fails closed when discovered issuer changes" `Quick
             test_renewal_refuses_when_discovered_issuer_changes;
           Alcotest.test_case "post-send 401 does not repeat" `Quick

@@ -37,6 +37,7 @@ export function useTranscriptScroll(): TranscriptScroll {
   // The scroll handler and the rendered control share one synchronous state.
   const reading = useSignal<Reading>('following')
   const forced = useRef(true)
+  const pendingScrollTop = useRef<number | null>(null)
   const heldPlace = useRef<{ readonly scrollHeight: number; readonly scrollTop: number } | null>(null)
   const drawnTail = useRef('')
 
@@ -45,6 +46,9 @@ export function useTranscriptScroll(): TranscriptScroll {
     if (!list) return
     reading.value = 'following'
     list.scrollTop = list.scrollHeight
+    // The browser clamps the write. A growing draft can move the end
+    // before the scroll event for this exact position reaches us.
+    pendingScrollTop.current = list.scrollTop
   }, [reading])
 
   const go = useCallback(() => {
@@ -71,6 +75,9 @@ export function useTranscriptScroll(): TranscriptScroll {
   const onScroll = useCallback(() => {
     const list = listRef.current
     if (!list) return
+    const fromFollow = list.scrollTop === pendingScrollTop.current
+    pendingScrollTop.current = null
+    if (fromFollow) return
     if (atEnd(list)) reading.value = 'following'
     else if (reading.peek() === 'following') reading.value = 'earlier'
   }, [reading])
@@ -88,6 +95,7 @@ export function useTranscriptScroll(): TranscriptScroll {
 
   const reset = useCallback(() => {
     reading.value = 'following'
+    pendingScrollTop.current = null
     forceBottom()
     releasePlace()
   }, [reading, forceBottom, releasePlace])

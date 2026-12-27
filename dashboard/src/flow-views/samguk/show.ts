@@ -1,13 +1,10 @@
 import type { Paint } from '../kit/canvas'
 import { activity, census, dim, inView, label, numberOf, rect } from '../kit/canvas-words'
-import type { SceneKeeper } from '../scene'
+import { turnSeconds } from '../scene'
 import type { Atlas, Officer } from './plan'
 import { territory } from './map'
 import { banner, bevel, blue, fill, gold, heavy, ink, paper, portraits, provinces, red, regular, shade,
   type Pen, type Portraits } from './tiles'
-
-const elapsed = (k: SceneKeeper, unix: number) => k.activity === 'turning' && k.turnStartedAt !== null
-  ? Math.max(0, unix - k.turnStartedAt) : null
 
 function bar(c: Pen, x: number, y: number, size: number, n: number | null, largest: number, colour: string) {
   fill(c, x, y, size, 7, ink)
@@ -30,7 +27,7 @@ function officer(p: Paint, r: Officer, images: Portraits, waiting: number, runni
   if (!full) return
   const values = [
     [k.backlog, waiting, '#fb5d51', numberOf(k.backlog)],
-    [elapsed(k, unix), running, '#fdbe37', activity(k, unix)],
+    [turnSeconds(k, unix), running, '#fdbe37', activity(k, unix)],
     [k.contextPct, 100, '#68aeff', k.contextPct === null ? '?' : k.contextPct + '%'],
   ] as const
   const room = width - 69
@@ -68,7 +65,7 @@ export function show() {
     bevel(c, roll.x, roll.y, roll.width, roll.height, '#1a1738')
     label(c, '대기  ·  턴 시간  ·  컨텍스트', rect(roll.x + 6, roll.y, roll.width - 12, 30), heavy, 15, gold, 'center')
     const waiting = Math.max(1, ...scene.keepers.map(k => k.backlog ?? 0))
-    const running = Math.max(1, ...scene.keepers.map(k => elapsed(k, p.unix) ?? 0))
+    const running = Math.max(1, ...scene.keepers.map(k => turnSeconds(k, p.unix) ?? 0))
     for (const r of map.officers) if (inView(p, r)) {
       c.save()
       dim(p, r, 0.49)

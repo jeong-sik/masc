@@ -1,13 +1,14 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
+import { observerStreamLost } from '../../core/observer'
 import type { Observed } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { nowMs1sSignal, useNowMs1sTicker } from '../../lib/now-signal'
 import { formatElapsedCompact } from './chat-blocks'
 
-/** When the running-turn rows were read, and whether a turn event has asked for them again since. */
+/** When the running-turn rows were read and whether their clocks can advance. */
 export interface KeeperTurnsObservation {
   readonly observedAt: number
-  /** A turn event came after the read and the re-read has not answered: the rows may be over. */
+  /** A read is pending or live updates have stopped. The rows may be over. */
   readonly stale: boolean
 }
 
@@ -16,8 +17,27 @@ export interface KeeperTurnsObservation {
  * the time stops (`KeeperTurnElapsed` with `live` false) and counts on when the re-read answers. The turns are not
  * kept through a failed read, so a failed read leaves no value and no time.
  */
-export function keeperTurnsObservation(turns: Observed<unknown>): KeeperTurnsObservation | null {
-  return turns.kind === 'value' ? { observedAt: turns.updatedAt, stale: turns.stale } : null
+export function keeperTurnsObservation(turns: Observed<unknown>, interrupted = false): KeeperTurnsObservation | null {
+  return turns.kind === 'value' ? { observedAt: turns.updatedAt, stale: turns.stale || interrupted } : null
+}
+
+export function useKeeperTurnsObservation(turns: Observed<unknown>): KeeperTurnsObservation | null {
+  const interrupted = observerStreamLost.value
+  return useMemo(() => keeperTurnsObservation(turns, interrupted), [turns, interrupted])
+}
+
+/** Milliseconds. Hold a visible timer where it stopped, a newly mounted one at
+ * the read. Only a later turn read can advance a stopped timer. */
+export function useTurnHeldAt(observedAt: number, live: boolean): number | null {
+  const [held, setHeld] = useState(() => live ? null : observedAt)
+  if (live) {
+    if (held !== null) setHeld(null)
+    return null
+  }
+  if (held !== null) return Math.max(held, observedAt)
+  const at = Math.max(Date.now(), observedAt)
+  setHeld(at)
+  return at
 }
 
 const TURN_ELAPSED_HINT = '턴 경과 시간'
@@ -44,11 +64,8 @@ export function KeeperTurnElapsed({ startedAt, observedAt, live, inMinutes = fal
   readonly inMinutes?: boolean
 }) {
   const now = useNowMs(live)
-  // Where the clock stood when [live] last changed: the moment it stopped, or the read it counts on from.
-  const [mark, setMark] = useState(() => ({ live, at: observedAt }))
-  const at = mark.live === live ? mark.at : live ? observedAt : Math.max(now, observedAt)
-  if (mark.live !== live) setMark({ live, at })
-  const elapsedAt = live ? Math.max(now, observedAt) : Math.max(at, observedAt)
+  const heldAt = useTurnHeldAt(observedAt, live)
+  const elapsedAt = heldAt ?? Math.max(now, observedAt)
   const seconds = (elapsedAt - startedAt) / 1000
   return html`<span className="kp-turn-elapsed" role="timer" aria-label=${TURN_ELAPSED_HINT} title=${TURN_ELAPSED_HINT}>${(inMinutes ? formatElapsedMinutes : formatElapsedCompact)(seconds)}</span>`
 }

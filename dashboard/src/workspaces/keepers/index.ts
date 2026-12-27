@@ -59,7 +59,7 @@ import {
 import { KeeperRoster, type KeeperRosterProps } from './keeper-roster'
 import { keeperReadError, KeeperRosterNotice } from './keeper-roster-notice'
 import { filterAndSortRoster } from './keeper-roster-view'
-import { keeperTurnsObservation } from './turn-elapsed'
+import { useKeeperTurnsObservation } from './turn-elapsed'
 import { KeeperDeletionRecords } from './keeper-deletion-records'
 import { KeeperHeader, type KeeperHeaderProps } from './keeper-header'
 import { KeeperChatTab } from './keeper-chat-tab'
@@ -289,7 +289,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     ? { ...listing, data: joinedRows ?? listing.data.rows } : listing, [listing, joinedRows])
   // The merged roster carries the listing's read time, so the running-turn
   // rows' own read time and freshness travel beside it.
-  const turnsObservation = keeperTurnsObservation(turns)
+  const turnsObservation = useKeeperTurnsObservation(turns)
   const [localSelectedName, setLocalSelectedName] = useState<string | null>(props.entityId ?? null)
   const [deletionsRevision, setDeletionsRevision] = useState(0)
   const kpRootRef = useRef<HTMLDivElement>(null)

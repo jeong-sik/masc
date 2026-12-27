@@ -2,11 +2,12 @@
 
 import type { ReadonlySignal } from '@preact/signals-react'
 import { useEffect, useState } from 'react'
+import { ACTIVITY_WORD } from '../../../lib/keeper-activity'
 import { kSigil } from '../../../components/keeper-badge'
 import { html } from '../../../lib/html'
 import { lengthParts } from '../../../flow-views/duration'
 import type { Faces } from '../../../flow-views/open-stage'
-import { DAY_SLOTS, HALF_HOUR_SEC, type DayCounts } from '../../../flow-views/scene'
+import { DAY_SLOTS, HALF_HOUR_SEC, turnSeconds, type DayCounts, type SceneKeeper } from '../../../flow-views/scene'
 
 export function Face({ name, faces }: { readonly name: string; readonly faces: Faces }) {
   useEffect(() => { faces.want(name) }, [faces, name])
@@ -21,10 +22,12 @@ export function Face({ name, faces }: { readonly name: string; readonly faces: F
 const pad = (part: number) => String(part).padStart(2, '0')
 
 /** Counts on by itself, so the card around it is not drawn each second. */
-export function Running({ since, clock }: { readonly since: number; readonly clock: ReadonlySignal<number> }) {
+export function TurnStatus({ keeper, clock }: { readonly keeper: SceneKeeper; readonly clock: ReadonlySignal<number> }) {
+  const seconds = turnSeconds(keeper, clock.value)
+  if (seconds === null) return html`<p className="lk-big lk-big--word">${ACTIVITY_WORD[keeper.activity]}</p>`
   return html`
     <p className="lk-big" role="timer" aria-label="이번 턴">
-      ${lengthParts(clock.value - since).map(({ digits, unit }) => html`
+      ${lengthParts(seconds).map(({ digits, unit }) => html`
         <span key=${unit}>${digits}<small>${unit}</small></span>
       `)}
     </p>

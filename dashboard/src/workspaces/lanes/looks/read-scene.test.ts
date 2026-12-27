@@ -10,7 +10,7 @@ import { reachOf } from '../../../flow-views/btop/reach'
 import { reachesOf } from '../../../flow-views/cult/people'
 import { broughtBy } from '../../../flow-views/machine/board'
 import { reachedBy } from '../../../flow-views/machine/display'
-import { DAY_SLOTS, HALF_HOUR_SEC, type FlowScene, type SceneFlow, type SceneKeeper } from '../../../flow-views/scene'
+import { DAY_SLOTS, HALF_HOUR_SEC, turnSeconds, type FlowScene, type SceneFlow, type SceneKeeper } from '../../../flow-views/scene'
 
 const THIS_HALF_HOUR = 1_800_000_000
 const NOW_SEC = THIS_HALF_HOUR + 600
@@ -86,7 +86,7 @@ function patches(list: readonly PatchbayPatch[], over: Partial<PatchbaySnapshot>
 function read(over: Partial<SceneInput>, before: FlowScene | null = null): FlowScene {
   return readScene({
     keepers: [], turns: 'live', tasks: [], patches: null, asks: null, diskPct: null, tints: new Map(), laying: [],
-    reader: 'u-1', nowSec: NOW_SEC, keepersUntil: null, flowsUntil: null, flowAgesHold: true, ...over,
+    reader: 'u-1', nowSec: NOW_SEC, keepersUntil: null, turnsUntil: null, flowsUntil: null, flowAgesHold: true, askAgesHold: true, ...over,
   }, before)
 }
 
@@ -148,6 +148,16 @@ describe('a Keeper', () => {
     expect(onlyKeeper({ keepers, turns: 'unseen' })).toMatchObject({
       activity: 'unobserved', turnStartedAt: null, doing: null, tool: null, tail: null, backlog: null,
     })
+  })
+
+  it('caps a held turn at its own observation and resumes on a live read', () => {
+    const keepers = [keeper('ember', { active_turn: runningTurn('board_post') })]
+    const held = onlyKeeper({ keepers, turnsUntil: NOW_SEC - 20 })
+    const later = NOW_SEC + HALF_HOUR_SEC
+    expect(turnSeconds(held, later)).toBe(70)
+    expect(turnSeconds(held, NOW_SEC - 30)).toBe(60)
+    expect(turnSeconds(onlyKeeper({ keepers }), later)).toBe(90 + HALF_HOUR_SEC)
+    expect(turnSeconds(onlyKeeper({ keepers, turns: 'unseen' }), later)).toBeNull()
   })
 
   it('drops a previous turn and its queue if this row alone becomes unreadable', () => {
@@ -393,7 +403,10 @@ describe('the scene over time', () => {
       askId, keeper: 'ember', askedAt, context: null, promptSummary: `${askId}?`, questionCount: 2, questions: [],
       revision: '', returnsTo: 'KEEPER', pushedToOperator: null, viewerCanAnswer: false,
     })
-    const scene = read({ asks: [ask('undated', null), ask('late', 20), ask('early', 10)] })
+    const asks = [ask('undated', null), ask('late', 20), ask('early', 10)]
+    const scene = read({ asks })
+    const snapshot = read({ asks, askAgesHold: false }, scene)
+    expect(snapshot.asks?.map(a => [a.id, a.askedAt])).toEqual([['early', null], ['late', null], ['undated', null]])
     expect(scene.asks?.map((one) => one.id)).toEqual(['early', 'late', 'undated'])
     expect(scene.asks?.[0]).toMatchObject({ text: 'early?', questionCount: 2, canAnswer: false })
   })

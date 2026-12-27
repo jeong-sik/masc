@@ -14,7 +14,7 @@ import { GONE, silentText } from './look-card-words'
 import { useEachFrame } from './look-hang'
 import { lengthText } from '../../../flow-views/duration'
 import { countedSpan, type ReadUntil } from './look-parts'
-import { isGone, type FlowScene, type SceneAsk, type SceneFlow, type SceneKeeper } from '../../../flow-views/scene'
+import { isGone, turnSeconds, type FlowScene, type SceneAsk, type SceneFlow, type SceneKeeper } from '../../../flow-views/scene'
 
 interface Stop {
   readonly thing: Thing
@@ -41,12 +41,15 @@ const flowText = (flow: SceneFlow, dayStartsAt: number, until: number | null, no
   flow.waiting !== null && flow.waiting.count > 0 && `대기 ${flow.waiting.count}`,
 ])
 
-const keeperText = (keeper: SceneKeeper, now: number) => said([
-  keeper.name,
-  keeper.turnStartedAt === null ? ACTIVITY_WORD[keeper.activity] : `턴 ${lengthText(now - keeper.turnStartedAt)}째`,
-  keeper.backlog === null ? '대기 모름' : keeper.backlog > 0 && `대기 ${keeper.backlog}`,
-  keeper.scheduled !== null && keeper.scheduled > 0 && `예약 ${keeper.scheduled}`,
-])
+function keeperText(keeper: SceneKeeper, now: number) {
+  const seconds = turnSeconds(keeper, now)
+  return said([
+    keeper.name,
+    seconds === null ? ACTIVITY_WORD[keeper.activity] : `턴 ${lengthText(seconds)}째`,
+    keeper.backlog === null ? '대기 모름' : keeper.backlog > 0 && `대기 ${keeper.backlog}`,
+    keeper.scheduled !== null && keeper.scheduled > 0 && `예약 ${keeper.scheduled}`,
+  ])
+}
 
 function stopsOf(scene: FlowScene, now: number, until: ReadUntil): readonly { readonly name: string; readonly stops: readonly Stop[] }[] {
   return [

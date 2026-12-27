@@ -24,8 +24,10 @@ export interface SceneKeeper {
   readonly name: string
   readonly group: string | null
   readonly activity: KeeperActivity
-  /** When the running turn began. Null when no turn runs. */
+  /** Unix seconds when this turn began, if reported. */
   readonly turnStartedAt: number | null
+  /** Last instant through which its duration is known. Null while the turn clock is live. */
+  readonly turnUntil: number | null
   /** What the running turn does, as the Keeper list says it. */
   readonly doing: string | null
   /** The tool the running turn waits for. */
@@ -43,6 +45,12 @@ export interface SceneKeeper {
   readonly contextPct: number | null
   /** The turns that ended in each half hour. */
   readonly turns: DayCounts | null
+}
+
+/** Another source may have advanced the scene clock without observing this turn. */
+export function turnSeconds(k: SceneKeeper, unix: number): number | null {
+  if (k.activity !== 'turning' || k.turnStartedAt === null) return null
+  return Math.max(0, Math.min(unix, k.turnUntil ?? unix) - k.turnStartedAt)
 }
 
 export interface SceneGroup {

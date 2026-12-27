@@ -1112,6 +1112,21 @@ let test_recent_resolved_paging_and_clamping () =
   in
   Alcotest.(check int) "max limit clamped to 200" 200 (high_page |> member "limit" |> to_int);
   Alcotest.(check int) "max window clamped to 10080" 10080 (high_page |> member "windowMinutes" |> to_int);
+  let recent ~reads_keeper =
+    exec_ok ~config ~reads_keeper (query_for ~limit:5 ~window:60)
+    |> member "data"
+    |> member "dashboardGate"
+    |> member "recentResolved"
+  in
+  let hidden = recent ~reads_keeper:(Fun.const false) in
+  Alcotest.(check int)
+    "no decisions returned when every Keeper is hidden"
+    0
+    (hidden |> member "items" |> to_list |> List.length);
+  Alcotest.(check int)
+    "a healthy audit with no visible Keepers has no matches"
+    0
+    (hidden |> member "page" |> member "matched" |> to_int);
   (* Malformed audit line -> DashboardGateRecentResolvedUnavailable without host path leak. *)
   let location =
     Dated_jsonl.Store.(at (root_of_base_path ~base_path) Root.Audit_approvals)
@@ -1124,24 +1139,23 @@ let test_recent_resolved_paging_and_clamping () =
   Fun.protect
     ~finally:(fun () -> close_out_noerr oc)
     (fun () -> output_string oc "{malformed-jsonl\n");
-  let corrupt =
-    exec_ok ~config (query_for ~limit:5 ~window:60)
-    |> member "data"
-    |> member "dashboardGate"
-    |> member "recentResolved"
+  let check_corrupt ~reads_keeper =
+    let corrupt = recent ~reads_keeper in
+    Alcotest.(check string)
+      "corrupt audit typename"
+      "DashboardGateRecentResolvedUnavailable"
+      (corrupt |> member "__typename" |> to_string);
+    Alcotest.(check string)
+      "corrupt audit stage"
+      "LIST_RECENT_RESOLVED"
+      (corrupt |> member "stage" |> to_string);
+    assert_no_host_path
+      ~base_path
+      "corrupt audit error"
+      (corrupt |> member "error" |> to_string)
   in
-  Alcotest.(check string)
-    "corrupt audit typename"
-    "DashboardGateRecentResolvedUnavailable"
-    (corrupt |> member "__typename" |> to_string);
-  Alcotest.(check string)
-    "corrupt audit stage"
-    "LIST_RECENT_RESOLVED"
-    (corrupt |> member "stage" |> to_string);
-  assert_no_host_path
-    ~base_path
-    "corrupt audit error"
-    (corrupt |> member "error" |> to_string)
+  check_corrupt ~reads_keeper:(Fun.const true);
+  check_corrupt ~reads_keeper:(Fun.const false)
 ;;
 
 (* 6. A decision is in the very next answer. *)

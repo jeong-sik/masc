@@ -44,11 +44,13 @@ import { readInlineData, type Disposable } from 'relay-runtime'
 import { apiErrorOf, getRelayEnvironment } from '../../core/relay-environment'
 import { observedFailed, type Observed } from '../../core/resource-cache'
 import { mapWikiSource } from '../../api/wiki'
+import { entityPath, ROUTE } from '../../routes/paths'
 import type { WikiTabIndexQuery } from '../../__generated__/WikiTabIndexQuery.graphql'
 import type { WikiTabSaveMutation, WikiTabSaveMutation$data } from '../../__generated__/WikiTabSaveMutation.graphql'
 import type { WikiPageDetail_inline$key } from '../../__generated__/WikiPageDetail_inline.graphql'
 import { wikiTabSaveMutation } from './wiki-relay'
 import { prepareWikiSave, type MissingWikiField, type WikiRequiredField } from './wiki-save'
+import { tellWriteResult } from './write-feedback'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { VirtualList, type VirtualListHandle } from '../../components/primitives/virtual-list'
 import { computeMarkdownLineDiff } from './wiki-diff'
@@ -110,7 +112,7 @@ type WikiEditorViewMode = 'write' | 'split' | 'preview'
 const SPLIT_PREVIEW_DEBOUNCE_MS = 150
 
 type WikiSaveFeedback =
-  | { readonly kind: 'err'; readonly message: string }
+  | { readonly kind: 'err'; readonly message: string; readonly draft?: WikiDraftState }
   | (MissingWikiField & { readonly draft: WikiDraftState })
 
 function embedPagesOf(indexData: WikiPageListData | null, read: Observed<unknown>): WikiEmbedPages {
@@ -271,7 +273,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
     ? newPageDraft
     : (selectedSlug ? draftsBySlug.get(selectedSlug) ?? null : null)
   const editing = activeDraft !== null
-  const saveFeedback = feedback?.kind === 'missing' && feedback.draft !== activeDraft ? null : feedback
+  const saveFeedback = feedback?.draft && feedback.draft !== activeDraft ? null : feedback
   const requiredField = (field: WikiRequiredField) => {
     const invalid = saveFeedback?.kind === 'missing' && saveFeedback.field === field
     return {
@@ -554,10 +556,16 @@ function WikiTabContentBody(props: WikiTabContentProps) {
     }
     const { input } = prepared
     const startEpoch = currentSessionEpoch()
-    // The save goes on when the screen is left. Its failure is then told by a toast.
+    // A tab can keep its slug while its contents change or its draft is
+    // discarded and recreated. Only the submitted draft owns this result.
+    const onSubmittedDraft = () => mountedRef.current && (wasCreatingNew
+      ? creatingNewRef.current && newWikiPageDraft() === draft
+      : draftSlugKey !== null && !creatingNewRef.current
+        && selectedSlugRef.current === draftSlugKey && wikiDrafts().get(draftSlugKey) === draft)
+    const notifyFailure = (message: string) => tellWriteResult(startEpoch, `${input.slug} · ${message}`, 'error')
     const reportFailure = (message: string) => {
-      if (mountedRef.current) setSaveFeedback({ kind: 'err', message })
-      else pushShellToast(`${input.slug}: ${message}`, 'error')
+      if (onSubmittedDraft()) setSaveFeedback({ kind: 'err', message, draft })
+      else notifyFailure(message)
     }
     saveAbortRef.current?.dispose()
     saveAbortRef.current = null
@@ -602,13 +610,13 @@ function WikiTabContentBody(props: WikiTabContentProps) {
             localSummary: draft.summary,
             message: result.message || '다른 작성자가 페이지를 먼저 수정했습니다.',
           }
+          const showingConflict = onSubmittedDraft()
           if (wasCreatingNew) {
             updateNewWikiPageDraft((prev) => (prev === draft ? { ...prev, casConflict: conflict } : prev))
           } else if (draftSlugKey) {
             updateWikiDraft(draftSlugKey, (prev) => (prev === draft ? { ...prev, casConflict: conflict } : prev))
           }
-          // The editor shows the conflict; away from it, only a toast can.
-          if (!mountedRef.current) reportFailure(`저장 실패: ${conflict.message}`)
+          if (!showingConflict) notifyFailure(`저장 충돌 · ${conflict.message}`)
           return
         }
         case 'SaveWikiPageValidationFailure':
@@ -620,12 +628,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
           // read after the write lock is released: another save may land in
           // between, and a failed read leaves it null.
           const savedSlug = result.slug
-          const submittedDraftIsCurrent = wasCreatingNew
-            ? newPageDraftRef.current === draft
-            : (draftSlugKey !== null && draftsBySlugRef.current.get(draftSlugKey) === draft)
-          const stillOnThisDraft = submittedDraftIsCurrent && (wasCreatingNew
-            ? creatingNewRef.current
-            : (!creatingNewRef.current && selectedSlugRef.current === draftSlugKey))
+          const stillOnThisDraft = onSubmittedDraft()
           if (stillOnThisDraft) {
             resetUploadUi()
             setSaveFeedback(null)
@@ -635,17 +638,24 @@ function WikiTabContentBody(props: WikiTabContentProps) {
             if (stillOnThisDraft) {
               setCreatingNew(false)
               setSelectedSlug(savedSlug)
-            } else {
+            } else if (mountedRef.current) {
               setOpenSlugs((prev) => (prev.includes(savedSlug) ? prev : [...prev, savedSlug]))
             }
           } else if (draftSlugKey) {
             updateWikiDraft(draftSlugKey, (prev) => (prev === draft ? null : prev))
             if (stillOnThisDraft) setSelectedSlug(savedSlug)
           }
-          pushShellToast(
-            `${savedSlug} (rev ${result.revision}) ${result.action === 'CREATED' ? '생성' : '저장'} 완료`,
-            'success',
-          )
+          const saved = `${savedSlug} (rev ${result.revision}) ${result.action === 'CREATED' ? '생성' : '저장'} 완료`
+          if (result.warnings.length || result.missingMediaRefs.length) {
+            const issue = result.warnings.length
+              ? result.warnings.join(' · ')
+              : `찾을 수 없는 첨부 파일 · ${result.missingMediaRefs.join(', ')}`
+            tellWriteResult(startEpoch, `${saved} · ${issue}`, 'warning', {
+              path: entityPath(ROUTE.knowledgeWiki, savedSlug), query: {}, label: '문서 새 탭에서 보기',
+            })
+          } else {
+            tellWriteResult(startEpoch, saved, 'success')
+          }
           await rereadWiki(result.savedPage ? { query: wikiPageDetailQuery, variables: { slug: savedSlug } } : null)
           return
         }

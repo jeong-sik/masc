@@ -5,6 +5,7 @@ module Protocol = Design_studio_protocol
 type at_draft = { design : string; which : Address.which }
 type given_foundation = Written of string | Worn of at_draft
 type picture_file = { called : string; file : string }
+type font_file = { family : string; file : string; weight : string option; italic : bool }
 
 type draw = {
   design : string;
@@ -13,6 +14,7 @@ type draw = {
   foundation : given_foundation option;
   parts : (string * string) list option;
   pictures : picture_file list option;
+  fonts : font_file list option;
   frames : string list option;
   lang : string option;
   from : int option;

@@ -2,7 +2,8 @@
 // data-meant="contrast: why". It holds for the element and all inside it.
 import { type Check, CHECKS } from './checks.ts'
 
-const KINDS = new Map(CHECKS.map(({ check, kind }) => [check, kind])), KNOWN = new Set(KINDS.values())
+const KINDS = new Map(CHECKS.map(({ check, kind }) => [check, kind]))
+const KNOWN = new Set<string>([...KINDS.values(), 'brief', 'a11y'])
 
 /** The kinds that a text names, and why. Undefined where it names none that there is, or no reason. */
 export function meantIn(text: string): { readonly kinds: readonly string[]; readonly why: string } | undefined {

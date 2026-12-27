@@ -31,7 +31,7 @@ let design ?(owner = "bakery") name =
 let made = function Designs.Made -> "made" | Used_before _ -> "used before"
 let make run design = made (ok (Store.write run.store (fun db -> Designs.make db run.names design)))
 
-let words = { Words.lang = "ko"; foundation = None; sheet = Bytes.name "<p>빵</p>"; parts = []; pictures = [] }
+let words = { Words.lang = "ko"; foundation = None; sheet = Bytes.name "<p>빵</p>"; parts = []; pictures = []; fonts = [] }
 
 let keep ?(who = "bakery") ?parent run hash =
   let change = { Drafts.marks = Some [ "e1", "e2" ]; edited = [ "제목"; "e1" ]; stayed = [] } in

@@ -1,7 +1,8 @@
 // The fonts a sheet carries. A drawing cannot reach the network, so its fonts
-// are put inside it, cut down here to the letters of each sheet. They are taken
-// from a folder of whole files, which `fetch` fills. Nothing in this module
-// reaches the network: a font that is not in the folder is told as missing.
+// are put inside it, cut down here to the letters of each sheet. Custom brand
+// fonts supplied with a draft are resolved first, before Google Fonts. They are
+// taken from a folder of whole files, which `fetch` fills. Nothing in this
+// module reaches the network: a font that is not in the folder is told as missing.
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -9,7 +10,8 @@ import type { Cut } from './compose.ts'
 import { cutFont, toWoff2Aside } from './cut.ts'
 import type { Used } from './eyes/cuts.ts'
 import { families, type Family } from './faces.ts'
-import { type Font, fontOf, glyphOf } from './sfnt.ts'
+import type { CustomFontType } from './protocol.ts'
+import { customFontOf, type Font, fontOf, glyphOf, weightRangeOf, woff2FontOf } from './sfnt.ts'
 
 /** One file of a family: a single weight, or all of them where the font varies. */
 export interface Style { readonly weight: string; readonly italic: boolean }
@@ -30,11 +32,37 @@ function indexIn(text: string): Index {
 export interface Unfetched { readonly family: string; readonly why: string }
 /** Hangul that a font with other Hangul does not have, so that the next font of its list draws it. */
 export interface Lacking { readonly family: string; readonly letters: string }
+
+/** Load outcome for an uploaded custom/brand font family. */
+export type FontLoadStatus = 'loaded' | 'corrupt' | 'partial_hangul_fallback'
+
+export interface CustomFontAsset {
+  readonly family: string
+  readonly type: CustomFontType
+  readonly data: Buffer
+  readonly weight?: string
+  readonly italic?: boolean
+}
+
+export interface CustomFontReport {
+  readonly family: string
+  readonly status: FontLoadStatus
+  readonly detail?: string
+  readonly missingHangul?: string
+}
+
 /** `unfetched` names the families that Google Fonts serves and the folder does not hold. */
-export interface Worn { readonly cuts: readonly Cut[]; readonly unfetched: readonly Unfetched[]; readonly lacking: readonly Lacking[] }
+export interface Worn {
+  readonly cuts: readonly Cut[]
+  readonly unfetched: readonly Unfetched[]
+  readonly lacking: readonly Lacking[]
+  readonly custom?: readonly CustomFontReport[]
+}
 
 /** A font with the letters of one drawing alone, and those of them that it does not have. */
 interface Trimmed { readonly data: Buffer; readonly lacks: ReadonlySet<string> }
+
+export type CutFontFn = (whole: Buffer, letters: Iterable<string>, named?: readonly string[]) => Promise<Buffer>
 
 export interface FontStore {
   /** The fonts that draw these words, cut down to these letters, unless the drawing is `over`. A family that is not served is passed over. */
@@ -86,6 +114,196 @@ export function weightIn(family: Family, words: string, wanted: number): number 
 const NOT_HERE = 'it is not in the font folder'
 const HANGUL = /[가-힣]/
 const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex')
+
+const STATUS_RANK: Readonly<Record<FontLoadStatus, number>> = { loaded: 0, partial_hangul_fallback: 1, corrupt: 2 }
+
+/** Merges two load reports for the same custom family, keeping the more severe failure status and unioning missing Hangul. */
+export function mergeCustomReport(before: CustomFontReport | undefined, next: CustomFontReport): CustomFontReport {
+  if (!before) return next
+  const missingHangul = [...new Set([...(before.missingHangul ?? ''), ...(next.missingHangul ?? '')])].join('')
+  const winner = STATUS_RANK[next.status] >= STATUS_RANK[before.status] ? next : before
+  return {
+    family: winner.family,
+    status: winner.status,
+    ...(winner.detail === undefined ? {} : { detail: winner.detail }),
+    ...(missingHangul ? { missingHangul } : {}),
+  }
+}
+
+interface ParsedCustomFace {
+  readonly asset: CustomFontAsset
+  readonly font: Font | undefined
+  readonly weight: string
+  readonly low: number
+  readonly high: number
+  readonly italic: boolean
+}
+
+function parseWeightBounds(weight: string): readonly [number, number] {
+  const [low = REGULAR, high = low] = weight.split(' ').map(Number)
+  return [low, high]
+}
+
+function pickCustomFace(faces: readonly ParsedCustomFace[], wanted: Pick<Used, 'weight' | 'italic'>): ParsedCustomFace {
+  const byStyle = faces.filter(f => f.italic === wanted.italic)
+  const pool = byStyle.length ? byStyle : faces
+  const covering = pool.find(f => wanted.weight >= f.low && wanted.weight <= f.high)
+  if (covering) return covering
+  const representatives = pool.map(f => (wanted.weight < f.low ? f.low : f.high))
+  const chosen = weightFor(representatives, wanted.weight)
+  return pool.find((f, i) => representatives[i] === chosen) ?? pool[0]!
+}
+
+function cutCovers(cut: Cut, letter: string): boolean {
+  const parsed = cut.format === 'woff2' ? woff2FontOf(cut.data) : fontOf(cut.data)
+  return parsed !== undefined && glyphOf(parsed, letter) !== 0
+}
+
+/**
+ * Resolves uploaded custom/brand font assets FIRST before consulting Google Fonts (`base`).
+ * Valid WOFF2 files are preserved directly; TTF/OTF files are subsetted via HarfBuzz (`cut`).
+ * Records per-family load status (`loaded`, `corrupt`, `partial_hangul_fallback`) cleanly.
+ */
+export function withCustomFonts(
+  base: FontStore,
+  customFonts: readonly CustomFontAsset[],
+  options: { readonly cut?: CutFontFn } = {},
+): FontStore {
+  if (!customFonts.length) return base
+  const cutter = options.cut ?? cutFont
+  const byFamily = new Map<string, ParsedCustomFace[]>()
+  for (const asset of customFonts) {
+    const font = customFontOf(asset.data, asset.type)
+    const weight = asset.weight ?? (font ? weightRangeOf(font) : String(REGULAR))
+    const [low, high] = parseWeightBounds(weight)
+    const face: ParsedCustomFace = { asset, font, weight, low, high, italic: asset.italic ?? false }
+    const key = asset.family.toLowerCase(), list = byFamily.get(key)
+    if (list) list.push(face); else byFamily.set(key, [face])
+  }
+
+  type CustomTrimmed =
+    | { readonly ok: true; readonly cut: Cut; readonly lacks: ReadonlySet<string> }
+    | { readonly ok: false; readonly why: string }
+
+  const cache = new WeakMap<ReadonlySet<string>, Map<string, Promise<CustomTrimmed>>>()
+  const prepare = (face: ParsedCustomFace, letters: ReadonlySet<string>, axes: readonly string[]): Promise<CustomTrimmed> => {
+    const bucket = cache.get(letters) ?? new Map<string, Promise<CustomTrimmed>>()
+    const key = `${face.asset.family.toLowerCase()}|${face.weight}|${face.italic}|${face.asset.type}|${digest(face.asset.data)}|${axes.join(',')}`
+    const existing = bucket.get(key)
+    if (existing) return existing
+    const work = (async (): Promise<CustomTrimmed> => {
+      if (!face.font) return { ok: false, why: `corrupt or invalid ${face.asset.type} font data` }
+      const lacks = new Set([...letters].filter(letter => !glyphOf(face.font!, letter)))
+      if (face.asset.type === 'font/woff2') {
+        return {
+          ok: true,
+          cut: { family: face.asset.family, weight: face.weight, italic: face.italic, stretch: undefined, level: undefined, data: face.asset.data, format: 'woff2' },
+          lacks,
+        }
+      }
+      try {
+        const subset = await cutter(face.font.bytes, letters, axes)
+        return {
+          ok: true,
+          cut: {
+            family: face.asset.family, weight: face.weight, italic: face.italic, stretch: undefined, level: undefined,
+            data: subset, format: face.asset.type === 'font/otf' ? 'otf' : 'ttf',
+          },
+          lacks,
+        }
+      } catch (problem) {
+        return { ok: false, why: problem instanceof Error ? problem.message : String(problem) }
+      }
+    })()
+    bucket.set(key, work)
+    cache.set(letters, bucket)
+    return work
+  }
+
+  return {
+    async wear(used, letters, axes, over) {
+      if (!used.stack.some(name => byFamily.has(name.toLowerCase()))) {
+        return base.wear(used, letters, axes, over)
+      }
+      const cuts: Cut[] = [], unfetched: Unfetched[] = [], lacking: Lacking[] = []
+      const customReports = new Map<string, CustomFontReport>()
+      const recordCustom = (report: CustomFontReport) => {
+        const key = report.family.toLowerCase()
+        customReports.set(key, mergeCustomReport(customReports.get(key), report))
+      }
+      let left = [...used.letters]
+      for (const name of used.stack) {
+        if (!left.length) break
+        over?.throwIfAborted()
+        const faces = byFamily.get(name.toLowerCase())
+        if (faces) {
+          const chosen = pickCustomFace(faces, used)
+          const prepared = await prepare(chosen, letters, axes)
+          if (!prepared.ok) {
+            recordCustom({ family: chosen.asset.family, status: 'corrupt', detail: prepared.why })
+            continue
+          }
+          cuts.push(prepared.cut)
+          const stillMissing = left.filter(letter => prepared.lacks.has(letter))
+          const missingHangul = stillMissing.filter(letter => HANGUL.test(letter)).join('')
+          left = stillMissing
+          if (missingHangul) {
+            lacking.push({ family: chosen.asset.family, letters: missingHangul })
+            recordCustom({
+              family: chosen.asset.family,
+              status: 'partial_hangul_fallback',
+              missingHangul,
+              detail: `missing Hangul glyphs: ${[...missingHangul].join(', ')}`,
+            })
+          } else {
+            recordCustom({ family: chosen.asset.family, status: 'loaded' })
+          }
+        } else {
+          const delegated = await base.wear({ ...used, stack: [name], letters: left.join('') }, letters, axes, over)
+          cuts.push(...delegated.cuts)
+          unfetched.push(...delegated.unfetched)
+          lacking.push(...delegated.lacking)
+          if (delegated.cuts.length) {
+            left = left.filter(letter => !delegated.cuts.some(cut => cutCovers(cut, letter)))
+          }
+        }
+      }
+      return {
+        cuts, unfetched, lacking,
+        ...(customReports.size ? { custom: [...customReports.values()] } : {}),
+      }
+    },
+  }
+}
+
+const CUSTOM_LICENCE = Buffer.from('Custom font asset supplied by the design author.\n', 'utf8')
+
+/** Serves uploaded custom fonts ahead of Google Fonts when packaging a release (`carry`). */
+export function withCustomWhole(base: WholeFonts, customFonts: readonly CustomFontAsset[]): WholeFonts {
+  if (!customFonts.length) return base
+  const byFamily = new Map<string, ParsedCustomFace[]>()
+  for (const asset of customFonts) {
+    const font = customFontOf(asset.data, asset.type)
+    if (!font) continue
+    const weight = asset.weight ?? weightRangeOf(font)
+    const [low, high] = parseWeightBounds(weight)
+    const face: ParsedCustomFace = { asset, font, weight, low, high, italic: asset.italic ?? false }
+    const key = asset.family.toLowerCase(), list = byFamily.get(key)
+    if (list) list.push(face); else byFamily.set(key, [face])
+  }
+  return {
+    async whole(family, style) {
+      const faces = byFamily.get(family.toLowerCase())
+      if (faces) {
+        const exact = faces.find(f => same({ weight: f.weight, italic: f.italic }, style))
+        const chosen = exact ?? pickCustomFace(faces, { weight: parseWeightBounds(style.weight)[0], italic: style.italic })
+        const data = chosen.asset.type === 'font/woff2' ? chosen.asset.data : await toWoff2Aside(chosen.font!.bytes)
+        return { data, licence: CUSTOM_LICENCE }
+      }
+      return base.whole(family, style)
+    },
+  }
+}
 
 export function openFonts(folder: string): FontFolder {
   // Read anew each time: another program can have filled the folder since.

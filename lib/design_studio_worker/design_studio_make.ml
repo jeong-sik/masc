@@ -3,6 +3,7 @@ module Address = Design_studio_address
 module Bytes = Design_studio_bytes
 module Designs = Design_studio_designs
 module Drafts = Design_studio_drafts
+module Fonts = Design_studio_fonts
 module Foundation = Design_studio_foundation
 module Kit = Design_studio_kit
 module Pictures = Design_studio_pictures
@@ -118,7 +119,7 @@ let brief_stays (design : Designs.t) = function
 (* As the engine calls the page itself. No name of a foundation looks like it. *)
 let page_itself = "<page>"
 
-let draw_anew kit ~keeper (asked : Tools.draw) call pictures whose =
+let draw_anew kit ~keeper (asked : Tools.draw) call pictures fonts whose =
   let* base = base_of kit ~keeper asked in
   (* What is left out is as in the draft that this one goes on from. *)
   let or_as_before given field otherwise = match given, base with
@@ -151,7 +152,8 @@ let draw_anew kit ~keeper (asked : Tools.draw) call pictures whose =
         (of_the_design (fun (design : Designs.t) -> design.lang) usual_lang);
     foundation; sheet;
     parts = or_as_before given_parts (fun base -> base.words.parts) [];
-    pictures = or_as_before pictures (fun base -> base.words.pictures) [] } in
+    pictures = or_as_before pictures (fun base -> base.words.pictures) [];
+    fonts = or_as_before fonts (fun base -> base.words.fonts) [] } in
   let* () = match base with
     | Some before when words = before.words && frames = before.draft.frames -> says_it_already before.draft
     | Some _ | None -> Ok () in
@@ -169,9 +171,12 @@ let draw_anew kit ~keeper (asked : Tools.draw) call pictures whose =
 let draw kit ~keeper ((asked : Tools.draw), sent) =
   let* whose = whose kit ~keeper asked.design asked.brief in
   let* pictures = Pictures.given kit asked.pictures in
-  let files = List.map (fun (picture : Words.picture) -> picture.bytes) (Option.value pictures ~default:[]) in
+  let* fonts = Fonts.given kit asked.fonts in
+  let files =
+    List.map (fun (picture : Words.picture) -> picture.bytes) (Option.value pictures ~default:[])
+    @ List.map (fun (font : Words.font) -> font.bytes) (Option.value fonts ~default:[]) in
   let call = call ~keeper Tools.draw_name sent files in
-  once kit call whose ~see:asked.see (fun () -> draw_anew kit ~keeper asked call pictures whose)
+  once kit call whose ~see:asked.see (fun () -> draw_anew kit ~keeper asked call pictures fonts whose)
 
 (* -- A draft out of another one. -- *)
 

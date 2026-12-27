@@ -12,6 +12,7 @@ module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
 module Engine = Design_studio_engine
 module Exports = Design_studio_exports
+module Fonts = Design_studio_fonts
 module Foundation = Design_studio_foundation
 module Jobs = Design_studio_jobs
 module Judge = Design_studio_judge

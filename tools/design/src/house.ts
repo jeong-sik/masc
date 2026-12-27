@@ -12,7 +12,8 @@ const same = ({ say, like, meant }: Measured) => JSON.stringify([like ?? say, me
 
 export const house = (seen: readonly Pick<Seen, 'frame' | 'measured'>[]): Bound[] => CHECKS.map(({ check, text, low, high }) => {
   const all = seen.flatMap(({ frame, measured }) => measured.filter(m => m.check === check).map(m => ({ m, frame: nameOf(frame) }))), ends = { ...(low ? { low } : {}), ...(high ? { high } : {}) }
-  const worse = (a: Pick<Reading, 'value'>, b: Pick<Reading, 'value'>) => (low ? toNumber(a.value) - toNumber(b.value) : toNumber(b.value) - toNumber(a.value))
+  const rank = ({ value }: Pick<Reading, 'value'>) => (value[1] > 0 ? toNumber(value) : low ? -Infinity : Infinity)
+  const worse = (a: Pick<Reading, 'value'>, b: Pick<Reading, 'value'>) => (low ? rank(a) - rank(b) : rank(b) - rank(a))
   const readings = [...Map.groupBy(all, ({ m }) => same(m)).values()].map((here): Reading => {
     const { value, say, meant } = here.toSorted((a, b) => worse(a.m, b.m))[0]!.m, bad = here.filter(({ m }) => verdictOf(ends, [m]).kind === 'broken')
     const frames = [...new Set((bad.length ? bad : here).map(h => h.frame))]

@@ -17,6 +17,8 @@ export interface Cut {
   readonly stretch: string | undefined
   readonly level: Level | undefined
   readonly data: Buffer
+  /** Underlying font payload format. Defaults to 'ttf' (TrueType SFNT). */
+  readonly format?: 'ttf' | 'otf' | 'woff2'
 }
 
 export interface Sheet {
@@ -53,8 +55,14 @@ const percent = (n: number) => `${Math.round(n * 1000) / 10}%`
 const even = ({ scale, above, below }: Levelled) => ` size-adjust: ${percent(scale)}; ascent-override: ${percent(above)}; descent-override: ${percent(below)}; line-gap-override: 0%;`
 
 /** The rule of a font that a page carries, levelled with the others. */
-export function face({ family, weight, italic, stretch, level, data }: Cut, packed?: Buffer): string {
-  const src = packed ? `url(${dataUrl('font/woff2', packed)}) format("woff2")` : `url(${dataUrl('font/ttf', data)}) format("truetype")`
+export function face({ family, weight, italic, stretch, level, data, format }: Cut, packed?: Buffer): string {
+  const src = format === 'woff2'
+    ? `url(${dataUrl('font/woff2', data)}) format("woff2")`
+    : packed
+      ? `url(${dataUrl('font/woff2', packed)}) format("woff2")`
+      : format === 'otf'
+        ? `url(${dataUrl('font/otf', data)}) format("opentype")`
+        : `url(${dataUrl('font/ttf', data)}) format("truetype")`
   return `@font-face { font-family: "${family}"; font-weight: ${weight}; font-style: ${italic ? 'italic' : 'normal'};${stretch ? ` font-stretch: ${stretch};` : ''}${level ? even(levelled(level)) : ''} src: ${src}; }`
 }
 

@@ -38,7 +38,7 @@ let ask ~sw engine mark = later ~sw (fun () ->
     Result.map fst (Engine.ask engine ~until:(Engine.after engine 10.) (element mark)))
 let markup text : Yojson.Safe.t = `Assoc [ "text", `String text ]
 
-let words = { Words.lang = "ko"; foundation = None; sheet = page; parts = []; pictures = [] }
+let words = { Words.lang = "ko"; foundation = None; sheet = page; parts = []; pictures = []; fonts = [] }
 let look frame = Protocol.look { Protocol.words; order = [] } ~frame ~at:None ~scale:1 Protocol.At_rest
 
 let draw ~sw engine frame = later ~sw (fun () ->

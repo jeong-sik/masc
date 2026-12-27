@@ -27,7 +27,7 @@ let start ~sw ?(browser = "Chromium/1") folder reply =
   { played; drawings; kept; drawn }
 
 let draft ?(n = 1) run page =
-  let words = { Words.lang = "ko"; foundation = None; sheet = ok (Bytes.put run.kept page); parts = []; pictures = [] } in
+  let words = { Words.lang = "ko"; foundation = None; sheet = ok (Bytes.put run.kept page); parts = []; pictures = []; fonts = [] } in
   { Drawings.brief = "동네 빵집";
     draft = { design = "slow-bread"; n; parent = None; took = []; wears = None; words = ok (Words.put run.kept words);
               frames = [ "390" ]; note = ""; who = "bakery"; at = 1. } }

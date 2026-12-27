@@ -53,6 +53,18 @@ let picture_files = checked (fun pictures ->
          let+ called = need "name" Words.picture_name and+ file = need "file" text in
          { called; file })))
 
+let most_fonts = 16
+
+let font_files = checked (fun fonts ->
+    let keys = List.map (fun ({ family; weight; italic; file = _ } : font_file) ->
+        Printf.sprintf "%s|%s|%b" (String.lowercase_ascii family) (Option.value weight ~default:"") italic) fonts in
+    if List.compare_lengths (List.sort_uniq String.compare keys) keys < 0 then Error "has a font face twice"
+    else Ok fonts)
+    (no_more_than most_fonts (many (closed (
+         let+ family = need "family" Words.font_family and+ file = need "file" text
+         and+ weight = may "weight" Words.font_weight and+ italic = may "italic" flag in
+         { family; file; weight; italic = Option.value italic ~default:false }))))
+
 let parts = checked (fun parts ->
     let read (name, (_ : string)) = Result.map ignore (Argument_shape.read Words.part_name (Address.quoted name) (`String name)) in
     Result.map (fun () -> parts) (Masc_result_list.iter read parts)) (by_name any_text)
@@ -72,14 +84,16 @@ let draw = closed (
           and+ parts = may "parts" (told "Markup by the name of its tag, such as bread-day" parts)
           and+ pictures = may "pictures" (told "Files of the shared folder; the page has them as asset:NAME"
                                             picture_files)
+          and+ fonts = may "fonts" (told "Custom font files (.woff2, .ttf, .otf) of the shared folder, each under its \
+                                          CSS family name" font_files)
           and+ frames = may "frames" (told "Widths, such as 390 or 1440 dark, or sizes, such as 1080x1350"
                                         (many ~least:1 text))
           and+ lang = may "lang" Words.lang
-          and+ from = may "from" (told "The draft that this one goes on from. Page, foundation, parts, pictures and \
-                                        frames that you leave out are as in that one" from_one)
+          and+ from = may "from" (told "The draft that this one goes on from. Page, foundation, parts, pictures, fonts \
+                                        and frames that you leave out are as in that one" from_one)
           and+ note = note
           and+ see = see "Frames to see. The first one unless you say; none with []" in
-          { design; page; brief; foundation; parts; pictures; frames; lang; from; note; see })))
+          { design; page; brief; foundation; parts; pictures; fonts; frames; lang; from; note; see })))
 
 let where = one_of (List.map (fun where -> Protocol.where_text where, where) [ Protocol.Before; After; First; Last ])
 

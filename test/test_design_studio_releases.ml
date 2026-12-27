@@ -133,13 +133,16 @@ let it_is_open_to_every_keeper ~sw folder =
 (* What counts as the same never goes out. *)
 let the_same_is_all_of_it ~sw:_ (_ : string) =
   let picture bytes = { Words.called = "loaf.webp"; media = "image/webp"; bytes } in
+  let font bytes = { Words.family = "Pretendard"; media = "font/woff2"; bytes; weight = Some "400"; italic = false } in
   let words = {
-    Words.lang = "ko"; foundation = None; sheet = Bytes.name page; parts = []; pictures = [ picture "one" ] } in
+    Words.lang = "ko"; foundation = None; sheet = Bytes.name page; parts = []; pictures = [ picture "one" ];
+    fonts = [ font "one" ] } in
   let pieces ?(frames = [ "390" ]) ?round words = Pieces.of_a_draft words ~frames ~round in
   List.iter (fun (what, expected, now) ->
       check what expected (Releases.kind_text (Laws.kind String.equal String.equal (Some (pieces words)) now))) [
     "the same", "same", pieces words;
     "another picture", "patch", pieces { words with pictures = [ picture "another" ] };
+    "another font", "patch", pieces { words with fonts = [ font "another" ] };
     "another language", "patch", pieces { words with lang = "en" };
     "another frame", "patch", pieces words ~frames:[ "390"; "1440" ];
     "somebody chose it", "patch", pieces words ~round:1 ]

@@ -115,7 +115,8 @@ let whole (kit : Kit.t) ~keeper (design : Designs.t) (draft : Drafts.t) =
     :: (if String.equal draft.note "" then [] else [ "Its note: " ^ Address.one_line draft.note ])
     @ named "It went out as" went_out
     @ named "Drafts that wear its foundation" (List.map Kit.address wearing)
-    @ named "Its pictures" (List.map (fun (picture : Words.picture) -> picture.called) words.pictures) in
+    @ named "Its pictures" (List.map (fun (picture : Words.picture) -> picture.called) words.pictures)
+    @ named "Its fonts" (List.map (fun (font : Words.font) -> font.family) words.fonts) in
   let to_the_pins = Tools.to_read design.name ~what:Tools.Pins in
   Reply.only ((Reply.Lines about :: Said.left_there "its pictures" pins ~call:(Fun.const to_the_pins)) @ [
       report;

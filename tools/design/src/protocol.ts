@@ -42,6 +42,15 @@ export interface Foundation {
 
 export interface Piece { readonly name: string; readonly text: Sha }
 export interface Picture { readonly name: string; readonly type: string; readonly bytes: Sha }
+export type CustomFontType = 'font/woff2' | 'font/ttf' | 'font/otf'
+export interface CustomFont {
+  readonly family: string
+  readonly type: CustomFontType
+  readonly bytes: Sha
+  /** Single CSS weight (e.g. "400") or ascending range (e.g. "100 900"). When omitted, inferred from the font file. */
+  readonly weight?: string
+  readonly italic?: boolean
+}
 
 export interface Draft {
   readonly lang: string
@@ -58,6 +67,8 @@ export interface Draft {
   readonly sheet: Sha
   readonly parts: readonly Piece[]
   readonly pictures: readonly Picture[]
+  /** Uploaded custom/brand font assets resolved ahead of Google Fonts. */
+  readonly fonts?: readonly CustomFont[]
 }
 
 // -- Questions. --
@@ -107,7 +118,7 @@ export interface DrawDraft {
   readonly draft: Draft
   /** "390", "1440 dark", "1080x1350", or a medium by its name, such as "slide". */
   readonly frames: readonly string[]
-  /** What was asked for. It is there for telling what the page says and nobody asked for, which this program does not do yet. */
+  /** What was asked for. When non-empty on a non-specimen page, concrete URLs, emails, phone numbers and currency prices on the page are checked against it. */
   readonly brief: string
 }
 

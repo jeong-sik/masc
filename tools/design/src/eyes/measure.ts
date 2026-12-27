@@ -1,5 +1,6 @@
 // Measures a drawing for all that every drawing promises. Nothing is judged:
 // every place is handed on with its number.
+import type { A11yCheck } from '../a11y.ts'
 import { measureBeside } from './beside.ts'
 import { type Check, HUNDREDTHS, type Measured, type Notes, type Sight } from './checks.ts'
 import { whyMeant } from './meant.ts'
@@ -10,9 +11,15 @@ import { inParts, type Share } from '../share.ts'
 export function measure(sight: Sight): Measured[] {
   const { facts, frame, lines, blank } = sight, found: Measured[] = []
   const meantAt = (check: Check, place: string) => whyMeant(check, facts.meant[place])
-  const note: Notes = Object.assign((check: Check, value: Share, say: string, place: string | undefined, like: string | undefined = place) => {
+  const note: Notes = Object.assign((check: Check, value: Share, say: string, place: string | undefined, like: string | undefined = place, apca?: A11yCheck) => {
     const meant = place === undefined ? undefined : meantAt(check, place)
-    found.push({ check, value, say, ...(place === undefined ? {} : { at: place }), ...(like === undefined ? {} : { like }), ...(meant === undefined ? {} : { meant }) })
+    found.push({
+      check, value, say,
+      ...(place === undefined ? {} : { at: place }),
+      ...(like === undefined ? {} : { like }),
+      ...(meant === undefined ? {} : { meant }),
+      ...(apca === undefined ? {} : { apca }),
+    })
   }, { meantAt })
   note('blank', [blank ? 1 : 0, 1], 'nothing is to be seen: the picture has one colour from edge to edge', undefined)
   const { tooWide, heldOpen } = facts, remedy = heldOpen.length ? `; it fits with min-width: 0 on ${few(heldOpen)}` : ''

@@ -2,6 +2,7 @@
 // lines that its author needs to read. What is wrong comes first, and each line
 // says where. The add-on writes the same lines, with its own verdicts.
 import eyes from '../data/eyes.json' with { type: 'json' }
+import { isA11yPass } from './a11y.ts'
 import { cssName } from './css.ts'
 import { quoted } from './difference/say.ts'
 import { type Frame, type Seen, TALLEST } from './eyes/look.ts'
@@ -73,7 +74,7 @@ export const emptyIn = ({ frame, room }: Pick<Seen, 'frame' | 'room'>): string[]
   (room ? [`nothing stands in ${room.width}x${room.height}px from ${room.x},${room.y} at ${nameOf(frame)}`] : [])
 
 /** What is worth knowing and breaks nothing. */
-export const notesOn = ({ specimen, crowded, shown, between, fonts, stray, unused, unfetched, lacking, stilled }: Made): string[] => [
+export const notesOn = ({ specimen, crowded, shown, between, fonts, stray, unused, unfetched, lacking, stilled, a11y, briefFindings }: Made): string[] => [
   ...crowded,
   ...(between.measured.length ? [`measured without a picture too: ${byWidth(between.measured)}`] : []),
   ...(between.left.length ? [`not looked at, though the page can break there: ${byWidth(between.left)}`] : []),
@@ -83,11 +84,18 @@ export const notesOn = ({ specimen, crowded, shown, between, fonts, stray, unuse
     .map(({ frame, long, drawn }) => `the page is ${long}px long at ${nameOf(frame)}, and only its first ${drawn}px were drawn`),
   ...group('fonts', [
     ...fonts.filter(f => !f.named).map(f => `no style gives some words a font; this browser sets them in "${f.drew}", and another can take a different one`),
-    ...fonts.filter(f => f.named && swapped(f)).map(f => `"${f.asked}" is not here; ${f.drew} drew it`),
-    ...fonts.filter(f => f.named && local(f) && !swapped(f)).map(f => `"${f.asked}" is only on this machine; elsewhere another font draws it`),
+    ...fonts.filter(f => f.status !== undefined).map(f => {
+      const usedBy = (f.used?.length ? f.used : f.drew ? [f.drew] : []).join(', ') || 'none'
+      const tail = f.detail ? `: ${f.detail}` : ''
+      return `"${f.asked}" ${f.status} (browser used: ${usedBy})${tail}`
+    }),
+    ...fonts.filter(f => f.named && f.status === undefined && swapped(f)).map(f => `"${f.asked}" is not here; ${f.drew} drew it`),
+    ...fonts.filter(f => f.named && f.status === undefined && local(f) && !swapped(f)).map(f => `"${f.asked}" is only on this machine; elsewhere another font draws it`),
     ...unfetched.map(({ family, why }) => `"${family}" could not be fetched: ${why}`),
     ...lacking.map(({ family, letters }) => `"${family}" has no ${[...letters].join(', ')}; another font draws ${[...letters].length > 1 ? 'them' : 'it'}`),
   ]),
+  ...group('a11y', specimen ? [] : some([...new Set(a11y.filter(c => !isA11yPass(c)).map(c => c.say))])),
+  ...group('not in the brief', specimen ? [] : some(briefFindings.map(f => f.say))),
   ...group('written out instead of named', (['colour', 'size', 'face', 'time'] as const).flatMap(sort => some(stray.filter(s => s.sort === sort).map(sayStray)))),
   ...(unused.length ? [`decided and used nowhere: ${some(unused, MOST_IN_A_LINE).join(', ')}`] : []),
   ...sayUnread(shown.map(s => s.seen.unread)),

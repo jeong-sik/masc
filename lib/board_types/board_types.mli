@@ -1244,7 +1244,7 @@ type store = {
       Path projection creates nothing and grants no loaded-source authority. *)
   posts : (string, post) Hashtbl.t;
   comments : (string, comment) Hashtbl.t;
-  vote_log : (string, vote_direction * float) Hashtbl.t;
+  vote_log : (reaction_target * Agent_id.t, vote_direction * float) Hashtbl.t;
   (** #10086: value carries [(direction, cast_ts)] so a rewrite of the
       ledger preserves the original cast time. *)
   post_count : int ref;

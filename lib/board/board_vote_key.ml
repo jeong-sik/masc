@@ -1,17 +1,17 @@
 open Board_types
 
-type t = { target : reaction_target; voter : Agent_id.t }
+type t = reaction_target * Agent_id.t
 
-let post ~post_id ~voter = { target = Reaction_post_target post_id; voter }
-let comment ~comment_id ~voter = { target = Reaction_comment_target comment_id; voter }
-let target vote = vote.target
-let voter vote = vote.voter
+let post ~post_id ~voter = Reaction_post_target post_id, voter
+let comment ~comment_id ~voter = Reaction_comment_target comment_id, voter
+let target = fst
+let voter = snd
 
-let to_string vote =
+let to_string (target, voter) =
   String.concat ":"
-    [ Board_core_json.reaction_target_type_to_string (reaction_target_type_of_target vote.target)
-    ; reaction_target_id_to_string vote.target
-    ; Agent_id.to_string vote.voter
+    [ Board_core_json.reaction_target_type_to_string (reaction_target_type_of_target target)
+    ; reaction_target_id_to_string target
+    ; Agent_id.to_string voter
     ]
 ;;
 
@@ -26,7 +26,7 @@ let decode raw first second =
       let raw_voter = String.sub raw (second + 1) (String.length raw - second - 1) in
       (match Agent_id.of_string raw_voter with
        | Ok voter when String.equal (Agent_id.to_string voter) raw_voter ->
-         Some { target; voter }
+         Some (target, voter)
        | Ok _ | Error _ -> None)
     | Ok _ -> None
 ;;

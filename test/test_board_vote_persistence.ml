@@ -896,8 +896,9 @@ let test_vote_survives_snapshot_before_persistence_release
           let rows = Fs_compat.load_jsonl path in
           let retained = Board.with_lock store (fun () ->
             List.filter (fun row ->
-              let target = Yojson.Safe.Util.(row |> member "target" |> to_string) in
-              Hashtbl.mem store.Board.vote_log target) rows) in
+              Yojson.Safe.Util.(row |> member "target" |> to_string)
+              |> Masc_board_handlers.Board_vote_key.of_string
+              |> Option.fold ~none:false ~some:(Hashtbl.mem store.Board.vote_log)) rows) in
           let content = retained |> List.map (fun row ->
             Yojson.Safe.to_string row ^ "\n") |> String.concat "" in
           match Fs_compat.save_file_atomic path content with

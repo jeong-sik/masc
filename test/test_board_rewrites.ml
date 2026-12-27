@@ -138,6 +138,14 @@ let check_same label running restarted =
     (label ^ ": what a restart changes and adds") ([], [])
     (List.map fst changed, List.map fst added)
 
+let votes (store : Board.store) =
+  let by_name = Hashtbl.create 16 in
+  Hashtbl.iter
+    (fun vote cast ->
+       Hashtbl.replace by_name (Masc_board_handlers.Board_vote_key.to_string vote) cast)
+    store.vote_log;
+  by_name
+
 let answers_by_post (store : Board.store) =
   List.map (fun (post_id, ids) -> post_id, List.sort String.compare ids)
     (rows store.comments_by_post)
@@ -148,7 +156,7 @@ let check_restart base_path (running : Board.store) =
   let restarted = open_store base_path in
   check_same "posts" running.posts restarted.posts;
   check_same "comments" running.comments restarted.comments;
-  check_same "votes" running.vote_log restarted.vote_log;
+  check_same "votes" (votes running) (votes restarted);
   check_same "reactions" running.reactions restarted.reactions;
   check_same "sub-boards" running.sub_boards restarted.sub_boards;
   Alcotest.(check (list (pair string (list string)))) "answers of each post"

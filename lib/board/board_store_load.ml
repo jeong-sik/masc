@@ -39,24 +39,21 @@ let recalculate_vote_counts store =
   let post_votes = Hashtbl.create 256 in
   let comment_votes = Hashtbl.create 256 in
   Hashtbl.iter
-    (fun key (direction, ts) ->
-       match Board_vote_key.of_string key with
-       | None -> ()
-       | Some vote ->
-         let du, dd = match direction with Up -> 1, 0 | Down -> 0, 1 in
-         (match Board_vote_key.target vote with
-          | Reaction_post_target pid ->
-            let target_id = Post_id.to_string pid in
-            (match Hashtbl.find_opt post_votes target_id with
-             | None -> Hashtbl.add post_votes target_id (du, dd, ts)
-             | Some (u, d, max_ts) ->
-               Hashtbl.replace post_votes target_id (u + du, d + dd, Stdlib.Float.max max_ts ts))
-          | Reaction_comment_target cid ->
-            let target_id = Comment_id.to_string cid in
-            (match Hashtbl.find_opt comment_votes target_id with
-             | None -> Hashtbl.add comment_votes target_id (du, dd)
-             | Some (u, d) ->
-               Hashtbl.replace comment_votes target_id (u + du, d + dd))))
+    (fun vote (direction, ts) ->
+       let du, dd = match direction with Up -> 1, 0 | Down -> 0, 1 in
+       match Board_vote_key.target vote with
+       | Reaction_post_target pid ->
+         let target_id = Post_id.to_string pid in
+         (match Hashtbl.find_opt post_votes target_id with
+          | None -> Hashtbl.add post_votes target_id (du, dd, ts)
+          | Some (u, d, max_ts) ->
+            Hashtbl.replace post_votes target_id (u + du, d + dd, Stdlib.Float.max max_ts ts))
+       | Reaction_comment_target cid ->
+         let target_id = Comment_id.to_string cid in
+         (match Hashtbl.find_opt comment_votes target_id with
+          | None -> Hashtbl.add comment_votes target_id (du, dd)
+          | Some (u, d) ->
+            Hashtbl.replace comment_votes target_id (u + du, d + dd)))
     store.vote_log;
   let posts_changed = ref false in
   Hashtbl.iter
@@ -105,7 +102,7 @@ let load_votes_under_persistence store =
     let install rows =
       List.iter (fun (vote, direction, ts) ->
         (* Target absence is not authority to discard an accepted vote. *)
-        Hashtbl.replace store.vote_log (Board_vote_key.to_string vote) (direction, ts)) rows;
+        Hashtbl.replace store.vote_log vote (direction, ts)) rows;
       store.karma_cache <- None in
     let outcome =
       try

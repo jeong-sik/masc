@@ -54,12 +54,7 @@ let publish_vote_write store outcome publish =
 let vote_log_jsonl store =
   let buf = Buffer.create 4096 in
   Hashtbl.iter
-    (fun target (direction, ts) ->
-      let vote =
-        match Board_vote_key.of_string target with
-        | Some vote -> vote
-        | None -> invalid_arg (Printf.sprintf "invalid in-memory vote key: %S" target)
-      in
+    (fun vote (direction, ts) ->
       let json = Board_vote_row.to_yojson (vote, direction, ts) in
       Buffer.add_string buf (Yojson.Safe.to_string json);
       Buffer.add_char buf '\n')
@@ -142,8 +137,8 @@ let[@inline] with_vote store content ~voter ~id f =
       | Error _ as error -> error
       | Ok () -> f vote (reaction_target_id_to_string (Board_vote_key.target vote))
 
-let previous store vote_key =
-  Option.map fst (Hashtbl.find_opt store.vote_log vote_key)
+let previous store vote =
+  Option.map fst (Hashtbl.find_opt store.vote_log vote)
 
 type receipt = {
   score : int;
@@ -180,15 +175,7 @@ let parent_locked store target ~id =
    back until the reader is known to see the target. *)
 let vote_lookup ~voter (target_type, id) =
   let* target = reaction_target_of_string target_type id in
-  let key =
-    let* voter = Agent_id.parse voter in
-    let vote = match target with
-      | Reaction_post_target post_id -> Board_vote_key.post ~post_id ~voter
-      | Reaction_comment_target comment_id -> Board_vote_key.comment ~comment_id ~voter
-    in
-    Ok (Board_vote_key.to_string vote)
-  in
-  Ok (target, id, key)
+  Ok (target, id, Result.map (fun voter -> target, voter) (Agent_id.parse voter))
 
 let observe_vote_locked store lookup =
   let* target, id, key = lookup in
@@ -237,7 +224,6 @@ type staged_cast = Duplicate_cast of board_error | Cast_at of float
 let cast store content ~reader ~voter ~id ~direction =
   with_vote store content ~voter ~id @@ fun vote key ->
   let target = Board_vote_key.target vote in
-  let vote_key = Board_vote_key.to_string vote in
   let voter = Agent_id.to_string (Board_vote_key.voter vote) in
   let duplicate () =
     let label = match target with
@@ -254,7 +240,7 @@ let cast store content ~reader ~voter ~id ~direction =
       let kind = reaction_target_type_to_string (reaction_target_type_of_target target) in
       Error (Validation_error (Printf.sprintf "%s cannot vote on own %s %s" voter kind id))
     | Some row ->
-      let previous = previous store vote_key in
+      let previous = previous store vote in
       Ok (row, Board_vote_transition.decide ~previous ~direction)
   in
   let stage () =
@@ -266,7 +252,7 @@ let cast store content ~reader ~voter ~id ~direction =
       (* The row of the vote it replaces goes. An earlier time than that one's,
          after the clock was set back, would move the post's activity time back
          at the next start. *)
-      let replaced = Option.fold ~none:0. ~some:snd (Hashtbl.find_opt store.vote_log vote_key) in
+      let replaced = Option.fold ~none:0. ~some:snd (Hashtbl.find_opt store.vote_log vote) in
       Ok (admission, Cast_at (Float.max replaced (Time_compat.now ())))
   in
   match with_lock store stage with
@@ -283,8 +269,8 @@ let cast store content ~reader ~voter ~id ~direction =
     | Ok (row, Board_vote_transition.Cast transition) ->
       let score = content.publish store key row transition ~ts in
       (* The ledger keeps one row for each vote: the one this replaces has to go. *)
-      if Hashtbl.mem store.vote_log vote_key then mark_rewrite store Rewrites.Votes;
-      Hashtbl.replace store.vote_log vote_key (direction, ts);
+      if Hashtbl.mem store.vote_log vote then mark_rewrite store Rewrites.Votes;
+      Hashtbl.replace store.vote_log vote (direction, ts);
       content.changed store;
       let parent = Hashtbl.find_opt store.posts (Post_id.to_string admission.post_id) in
       Ok { score; vote; direction; target_author = content.author row; parent }

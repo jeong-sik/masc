@@ -103,10 +103,8 @@ let remove_dependents store batch =
     in
     let reactions = Hashtbl.fold (fun key (reaction : reaction) keys ->
       if removed reaction.target then key :: keys else keys) store.reactions [] in
-    let votes = Hashtbl.fold (fun key _ keys ->
-      match Board_vote_key.of_string key with
-      | Some vote when removed (Board_vote_key.target vote) -> key :: keys
-      | None | Some _ -> keys) store.vote_log [] in
+    let votes = Hashtbl.fold (fun vote _ votes ->
+      if removed (Board_vote_key.target vote) then vote :: votes else votes) store.vote_log [] in
     List.iter (Hashtbl.remove store.reactions) reactions;
     List.iter (Hashtbl.remove store.vote_log) votes;
     List.length reactions, List.length votes

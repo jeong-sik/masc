@@ -3,7 +3,7 @@
     The voter's namespace separator is part of its identifier. *)
 open Board_types
 
-type t
+type t = reaction_target * Agent_id.t
 
 val post : post_id:Post_id.t -> voter:Agent_id.t -> t
 val comment : comment_id:Comment_id.t -> voter:Agent_id.t -> t

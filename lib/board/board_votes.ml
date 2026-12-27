@@ -221,32 +221,29 @@ let karma_post_id_locked store (event : karma_event) =
     Option.map (fun (comment : comment) -> Post_id.to_string comment.post_id)
       (Hashtbl.find_opt store.comments (Comment_id.to_string cid))
 
-let karma_event_of_vote store key (direction, ts) =
+let karma_event_of_vote store vote (direction, ts) =
   let delta = karma_score_for_direction direction in
   if delta = 0 then None
   else
-    match Board_vote_key.of_string key with
+    let target = Board_vote_key.target vote in
+    let voter = Board_vote_key.voter vote |> Agent_id.to_string in
+    let recipient_opt =
+      match target with
+      | Reaction_post_target pid ->
+        Option.map (fun (p : post) -> Agent_id.to_string p.author)
+          (Hashtbl.find_opt store.posts (Post_id.to_string pid))
+      | Reaction_comment_target cid ->
+        Option.map (fun (c : comment) -> Agent_id.to_string c.author)
+          (Hashtbl.find_opt store.comments (Comment_id.to_string cid))
+    in
+    match recipient_opt with
     | None -> None
-    | Some vote ->
-        let target = Board_vote_key.target vote in
-        let voter = Board_vote_key.voter vote |> Agent_id.to_string in
-        let recipient_opt =
-          match target with
-          | Reaction_post_target pid ->
-            Option.map (fun (p : post) -> Agent_id.to_string p.author)
-              (Hashtbl.find_opt store.posts (Post_id.to_string pid))
-          | Reaction_comment_target cid ->
-            Option.map (fun (c : comment) -> Agent_id.to_string c.author)
-              (Hashtbl.find_opt store.comments (Comment_id.to_string cid))
-        in
-        match recipient_opt with
-        | None -> None
-        | Some recipient when String.equal recipient voter ->
-            (* Content score still records the vote, but karma is
-               peer recognition; self-upvotes do not mint reputation. *)
-            None
-        | Some recipient ->
-            Some { recipient; voter; target; delta; ts }
+    | Some recipient when String.equal recipient voter ->
+        (* Content score still records the vote, but karma is
+           peer recognition; self-upvotes do not mint reputation. *)
+        None
+    | Some recipient ->
+        Some { recipient; voter; target; delta; ts }
 
 (** Rebuild the karma ledger from the in-memory vote log and
     post/comment author tables.
@@ -264,8 +261,8 @@ let karma_event_of_vote store key (direction, ts) =
 let build_karma_ledger store =
   with_lock store (fun () ->
     Hashtbl.fold
-      (fun key (direction, ts) acc ->
-         match karma_event_of_vote store key (direction, ts) with
+      (fun vote cast acc ->
+         match karma_event_of_vote store vote cast with
          | None -> acc
          | Some event -> event :: acc)
       store.vote_log [])
@@ -330,8 +327,8 @@ let karma_rollup_locked store =
   match store.karma_cache with
   | Some cached -> cached
   | None ->
-    let by_recipient, by_post = Hashtbl.fold (fun key vote (totals, index) ->
-      match karma_event_of_vote store key vote with
+    let by_recipient, by_post = Hashtbl.fold (fun vote cast (totals, index) ->
+      match karma_event_of_vote store vote cast with
       | None -> totals, index
       | Some (event : karma_event) ->
         let previous = match String_map.find_opt event.recipient totals with None -> 0 | Some n -> n in

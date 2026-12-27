@@ -1491,7 +1491,7 @@ type store = {
      instead of overwriting it with the wall clock.
      The float is Unix seconds at which the vote was first cast,
      or the flip time on a direction change. *)
-  vote_log: (string, vote_direction * float) Hashtbl.t;
+  vote_log: (reaction_target * Agent_id.t, vote_direction * float) Hashtbl.t;
   post_count: int ref;
   mutable last_sweep: float;
   mutable next_expiry: next_expiry;

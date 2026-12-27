@@ -13,6 +13,7 @@ import { scorePerformance } from '../../tools/alphatex/score-performance.mjs'
 import { describePerformance } from '../../tools/alphatex/studio-performance.mjs'
 import { inspectAsciiTab } from '../../tools/alphatex/studio-web/ascii-tab.mjs'
 import { checkBacking } from './theme-music-backing.mjs'
+import { checkGpBacking } from './theme-music-gp-backing.mjs'
 
 const installation = 'studio-preview'
 const lane = { instance_id: 'music-worker', incarnation: 'fixture' }
@@ -153,6 +154,7 @@ export async function checkStudioPage(parent, { prefix, url, serveScore, directo
     assert.equal(back.capo, 1)
     assert.equal(back.tempo, 100)
     assert.equal(back.timed, true)
+    await checkGpBacking(page, app, gp, wave, directory, audio)
     await app.locator('.ms-gp-editor [data-panel=mix]').click()
     await app.locator('[data-mix-mode=master]').click()
     const master = key => app.locator('[data-master="' + key + '"]')

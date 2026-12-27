@@ -30,8 +30,8 @@ let line_of_the_reminder db ~binding payload =
                    && kept.signal.sg_state = Laws.Delivered -> Ok kept.back
   | Some _ | None -> Error "Standby outcome needs the delivered presenter reminder"
 
-let add db ~id ~binding kind payload ~coalesce ~returns ~at =
-  let signal = Laws.added (call ~binding kind payload) in
+let add db ~interruptible ~id ~binding kind payload ~coalesce ~returns ~at =
+  let signal = Laws.added interruptible (call ~binding kind payload) in
   let* back =
     if not (Laws.on_the_return signal.sg_call) then Ok None
     else if kind = Laws.Break_reminder && says payload "standby_unfilled" then
@@ -55,7 +55,7 @@ let take_the_place db id = function
         [ Db.text coalesce; Db.text id ] in
     stop db superseded there
 
-let post_with db ~binding kind make ~key ?coalesce ?(again = false) ~returns ~at () =
+let post_with ?(interruptible = false) db ~binding kind make ~key ?coalesce ?(again = false) ~returns ~at () =
   let* id = id ~binding kind ~key in
   let* known = find (Database.reading db) id in
   match Laws.requested again (Option.map (fun kept -> kept.signal) known) with
@@ -63,7 +63,7 @@ let post_with db ~binding kind make ~key ?coalesce ?(again = false) ~returns ~at
   | Laws.Adds ->
     let* payload = make () in
     let* () = take_the_place db id coalesce in
-    let* () = add db ~id ~binding kind payload ~coalesce ~returns ~at in
+    let* () = add db ~interruptible ~id ~binding kind payload ~coalesce ~returns ~at in
     Ok { id; wakes = true }
   | Laws.Restores later ->
     let* () = take_the_place db id coalesce in
@@ -81,7 +81,7 @@ let needed db id =
   let* known = find db id in
   Ok (Laws.needed (Option.map (fun kept -> kept.signal) known))
 
-let prepare_shift db ~channel ~start ~until ~host payload ~returns ~at =
+let prepare_shift ?(interruptible = false) db ~channel ~start ~until ~host payload ~returns ~at =
   let* binding = Text.port "mic" host in
   let* key = digest [ `String "shift-prepare"; `String channel; `Int start; `Int until ] in
   let* id = id ~binding Laws.Shift_prepare ~key in
@@ -89,8 +89,8 @@ let prepare_shift db ~channel ~start ~until ~host payload ~returns ~at =
   if not needed then Ok None
   else
     Result.map Option.some
-      (post db ~binding Laws.Shift_prepare payload ~key ~coalesce:("shift-prepare:" ^ channel) ~again:true ~returns
-         ~at ())
+      (post_with ~interruptible db ~binding Laws.Shift_prepare (fun () -> Ok payload) ~key
+         ~coalesce:("shift-prepare:" ^ channel) ~again:true ~returns ~at ())
 
 let once_for_host db ~binding ~host kind make ~key ~coalesce ~returns ~at =
   let* other = if String.equal binding cue then Text.port "mic" host else Ok cue in
@@ -154,6 +154,11 @@ let due db ~busy ~early ~most ~now =
     Laws.due on_air early queued kept.signal && not (List.exists (String.equal (line kept)) busy) in
   Ok (List.filteri (fun index _ -> index < most) (List.map fst (List.filter goes there)))
 
+let eligible db id ~early ~now =
+  let* on_air = Mode.on_air db in
+  let+ rows = rows_with db asked_but_queued "id = ? AND next_attempt_at <= ?" [ Db.text id; Db.real now ] in
+  List.exists (fun (kept, queued) -> Laws.due on_air early queued kept.signal) rows
+
 let claim db (seen : kept) =
   let* known = find (Database.reading db) seen.id in
   match known with
@@ -199,6 +204,29 @@ let failed db id failure ~at =
                          sg_unsent = Laws.still_unsent never_left kept.signal } in
     save db { kept with stopped; next_attempt_at; signal }
   | Some _ | None -> Ok ()
+
+type interruption = Preempted | Expired
+
+(* Cancelling a preparation is a scheduling change, never a refusal.
+   Preserve the count, the route and any evidence of a possible send.
+   Even a row from an older sender with no such flag is uncertain. *)
+let interrupt db (seen : kept) why =
+  let* known = find (Database.reading db) seen.id in
+  match known with
+  | None -> Ok false
+  | Some current ->
+    let stop_as signal reason =
+      let+ () = save db { current with stopped = Some reason; signal } in
+      true in
+    match Laws.interrupt seen.signal.sg_attempts current.signal, why with
+    | No_interruption, _ -> Ok false
+    | Await_receipt, Preempted -> stop_as current.signal preparation_unconfirmed
+    | Never_sent, Preempted -> stop_as current.signal "preparation_preempted"
+    | (Never_sent | Await_receipt), Expired ->
+      (* The ledger counts a deadline miss. Keep that distinct from
+         the bit recording whether an attempt may have left the station. *)
+      let signal = { current.signal with sg_attempts = current.signal.sg_attempts + 1 } in
+      stop_as signal preparation_expired
 
 let while_waiting db id ~otherwise act =
   let* known = find (Database.reading db) id in

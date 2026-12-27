@@ -44,6 +44,7 @@ type stop =
 | Primary_returned
 | Out_of_attempts
 | Closed
+| In_flight
 
 type state =
 | Waiting
@@ -82,7 +83,9 @@ val private_ask : call -> bool
 
 val story_cue : call -> bool
 
-val added : call -> signal
+val preparation : call -> bool
+
+val added : bool -> call -> signal
 
 val on_the_return : call -> bool
 
@@ -141,6 +144,13 @@ val stands : bool -> kind -> bool
 val paused : signal -> stop -> bool
 
 val watched : bool -> signal -> watch
+
+type interruption_of_preparation =
+| No_interruption
+| Never_sent
+| Await_receipt
+
+val interrupt : int -> signal -> interruption_of_preparation
 
 type notice =
 | From_wire

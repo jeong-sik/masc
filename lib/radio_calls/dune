@@ -8,5 +8,5 @@
 (library
  (name radio_calls)
  (public_name masc.radio_calls)
- (libraries digestif eio masc.addon_records masc.http_client masc.radio_calls_laws masc.radio_signals_laws
+ (libraries digestif eio eio.unix masc.addon_records masc.http_client masc.radio_calls_laws masc.radio_signals_laws
   masc.radio_station masc.radio_store))

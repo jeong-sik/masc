@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import time
 from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass
+from enum import Enum
 
 from models import (
     AskState,
@@ -24,6 +27,35 @@ from models import (
 from protocol import webhook_event_id
 from store_schema import DEFAULT_MAX_PENDING_REQUESTS
 from store_session import StoreSession
+
+
+class RequestRefusal(Enum):
+    CLOSED = "reading_programme"
+    FULL = "queue_full"
+    MISMATCH = "submission_mismatch"
+
+
+@dataclass(frozen=True, slots=True)
+class ListenerReceipt:
+    row: dict[str, object]
+    repeated: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ListenerSubmission:
+    channel: str
+    listener: str
+    query: str
+    note: str
+    track_id: str | None
+
+    def matches(self, row: dict[str, object]) -> bool:
+        # A selected track can have a new catalogue title by the next visit.
+        return (
+            row["channel"] == self.channel and row["listener_name"] == self.listener
+            and row["note"] == self.note and row["track_id"] == self.track_id
+            and (self.track_id is not None or row["query_text"] == self.query)
+        )
 
 
 class PanelStoreMixin(StoreSession):
@@ -783,16 +815,49 @@ class PanelStoreMixin(StoreSession):
         max_pending: int = DEFAULT_MAX_PENDING_REQUESTS,
         now: float | None = None,
     ) -> dict:
-        cid = slug(channel, "channel")
         ts = time.time() if now is None else now
-        req_id = identity("radio-req-v2", cid, listener_name, query_text, ts, os.urandom(8).hex())
+        result = self.submit_listener_request(
+            ListenerSubmission(channel, listener_name, query_text, note, track_id),
+            submission_id=None, accepting=True, max_pending=max_pending, now=ts,
+        )
+        if result is RequestRefusal.FULL:
+            raise ValueError("Listener request queue is full for this channel")
+        if isinstance(result, RequestRefusal):
+            raise RuntimeError(f"Unexpected refusal of a new request: {result.value}")
+        return result.row
+
+    def submit_listener_request(
+        self,
+        submission: ListenerSubmission,
+        *,
+        submission_id: str | None,
+        accepting: bool,
+        now: float,
+        max_pending: int = DEFAULT_MAX_PENDING_REQUESTS,
+        notify: Callable[[dict[str, object]], None] | None = None,
+    ) -> ListenerReceipt | RequestRefusal:
+        cid = slug(submission.channel, "channel")
+        if submission_id is None:
+            req_id = identity("radio-req-v2", cid, submission.listener, submission.query, now, os.urandom(8).hex())
+        else:
+            if not re.fullmatch(r"[0-9a-f]{32}", submission_id):
+                raise ValueError("submission_id must be 32 lowercase hexadecimal digits")
+            req_id = identity("radio-request-submission-v1", submission_id)
         with self.transaction():
+            if submission_id is not None:
+                previous = self.get_listener_request(req_id)
+                if previous is not None:
+                    if not submission.matches(previous):
+                        return RequestRefusal.MISMATCH
+                    return ListenerReceipt(previous, repeated=True)
+            if not accepting:
+                return RequestRefusal.CLOSED
             pending = self.db.execute(
                 "SELECT COUNT(*) AS c FROM listener_requests WHERE channel = ? AND status = ?",
                 (cid, RequestStatus.PENDING.value),
             ).fetchone()["c"]
             if pending >= max_pending:
-                raise ValueError("Listener request queue is full for this channel")
+                return RequestRefusal.FULL
             self.db.execute(
                 """
                 INSERT INTO listener_requests(
@@ -800,9 +865,16 @@ class PanelStoreMixin(StoreSession):
                     status, created_at, updated_at
                 ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (req_id, cid, listener_name, query_text, note, track_id, RequestStatus.PENDING.value, ts, ts),
+                (req_id, cid, submission.listener, submission.query, submission.note, submission.track_id,
+                 RequestStatus.PENDING.value, now, now),
             )
-        return self.get_listener_request(req_id)
+            row = self.get_listener_request(req_id)
+            if row is None:
+                raise RuntimeError("The new listener request is missing")
+            # Save the presenter's signal in the same transaction as the receipt.
+            if notify is not None:
+                notify(row)
+            return ListenerReceipt(row, repeated=False)
 
     def get_listener_request(self, req_id: str) -> dict | None:
         row = self.db.execute("SELECT * FROM listener_requests WHERE id = ?", (req_id,)).fetchone()

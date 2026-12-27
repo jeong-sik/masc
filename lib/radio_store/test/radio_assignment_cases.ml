@@ -57,18 +57,25 @@ let post ?(at = now) db kind ~binding fields =
   | Some notice -> notice
   | None -> Alcotest.fail "the posted notice disappeared"
 
+let new_request db ~channel ~listener ~query ~at =
+  match write db (fun writer ->
+    Requests.add writer ~channel ~listener ~query ~note:"" ~accepting:true ~at ()) with
+  | Requests.Added request -> request.id
+  | Requests.Full -> Alcotest.fail Requests.full_message
+  | Requests.Closed -> Alcotest.fail "the test inbox should accept new requests"
+  | Requests.Repeated _ | Requests.Submission_mismatch ->
+    Alcotest.fail "a request without a submission id cannot replay an earlier receipt"
+
 let listener db =
   let station = settings "Second" in
-  let add channel at =
-    match write db (fun writer ->
-      Requests.add writer ~channel ~listener:"listener" ~query:"A request" ~note:"" ~at ()) with
-    | Requests.Added request -> request.id
-    | Requests.Full -> Alcotest.fail "the inbox is full" in
+  let add = new_request db ~channel ~listener:"listener" ~query:"A request" in
   let dismiss id at =
     let request = accepted (Requests.reply (`Assoc [ "request_id", `String id; "status", `String "dismissed" ])) in
     ignore (accepted (Requests.answer db station ~by:None ~now:(fun () -> at) ~mark_effect:ignore request)) in
-  let first = add channel (now -. 2.) in
-  let last = add channel (now -. 1.) in
+  let first = add ~at:(now -. 2.) in
+  let last = add ~at:(now -. 1.) in
+  Alcotest.(check bool) "identical requests without submission ids stay separate"
+    false (String.equal first last);
   let notice = post db Listener_request ~binding:"mic-rin" [ "request_id", `String last ] in
   let check at outputs = Assignments.listener db (context db station at) notice ~outputs in
   let outputs = [ Signal.cue; "mic-rin" ] in

@@ -18,6 +18,8 @@
     window.RadioPlayer?.setMiniMode?.(true);
   }
   let activeChannel = (params.get("ch") && SLUG_RE.test(params.get("ch"))) ? params.get("ch") : "";
+  let liveRoom = null;
+  let voiceDraftChannel = null;
   let stationCapabilities = { stage: false, apple_music: false, spotify_soloist: false, local_channel: null };
   let stationCountry = "us";
   // Operator-only listener counts. A new key per page load: a tab opened from
@@ -268,6 +270,7 @@
 
   function syncUrlChannel(chId) {
     activeChannel = chId || "";
+    updateRequestState();
     const url = new URL(window.location.href);
     if (activeChannel) {
       url.searchParams.set("ch", activeChannel);
@@ -363,6 +366,14 @@
 
   function switchChannel(chId) {
     if (chId === activeChannel) return;
+    liveRoom?.configure(null, null);
+    if (voiceDraftChannel !== null) {
+      clearChoice();
+      closeSearch();
+      requestQuery.value = "";
+      $("req-note").value = "";
+      voiceDraftChannel = null;
+    }
     window.RadioListening?.closePanel();
     window.RadioWeather?.configure(null);
     channelSeq += 1;
@@ -1292,6 +1303,8 @@
       setListenerPeriod(Number.isSafeInteger(period) && period > 0 ? period : null);
       renderChannels(data.channels, data.selected_channel);
       const selectedObj = (data.channels || []).find((c) => c.id === data.selected_channel);
+      liveRoom?.configure(data.continuity ? null : data.capabilities?.live_voice,
+        selectedObj?.id === activeChannel ? selectedObj : null);
       const schedHead = $("schedule-heading");
       if (schedHead) {
         schedHead.textContent = selectedObj ? `${requestText("Schedule", "편성표")} · ${selectedObj.name}` : requestText("Channel Schedule", "편성표");
@@ -1613,6 +1626,7 @@
 
   // Tune In / Stop toggle with live drift compensation
   function toggleListening() {
+    if (liveRoom?.busy()) return;
     reportRequest += 1;
     if (!window.RadioPlayer) return;
     // Only one of the two is heard. Turning live on ends the replay.
@@ -1703,20 +1717,152 @@
   let readingNow = false;
   let readingEpoch = 0;
   let refusedThrough = 0;
-  let sendingRequest = false;
+  let sendingRequest = null;
   const readingText = () => requestText(
     "Requests are closed while the station reads a book.", "낭독 시간에는 신청을 받지 않습니다.",
   );
-  // The form stays closed for the whole reading, so its notice outlives other messages.
-  const restingFeedback = () => (readingNow ? readingText() : "");
+  // Here a second ordinary submit stays blocked. An explicit retry can
+  // replay this tab's original ID even if another tab has since confirmed it.
+  const unconfirmedRequests = new Map();
+  const retryRequest = $("request-retry");
+  const lookupRequest = $("request-lookup");
+  let readingLookup = null;
+  let requestOutcome = "";
+
+  function requestDraft() {
+    const entered = requestQuery.value.trim();
+    const chosen = selection?.value === entered ? selection : null;
+    const listener = $("req-listener").value.trim();
+    const payload = {
+      channel: activeChannel,
+      // The station supplies the anonymous name. A late locale response
+      // may change the placeholder, never the contents of a pending request.
+      listener,
+      query: chosen?.query || entered,
+      note: $("req-note").value.trim(),
+    };
+    if (chosen && $("req-track-id").value) payload.track_id = $("req-track-id").value;
+    if (chosen && $("req-video").value) payload.video = $("req-video").value;
+    // A catalogue choice keeps its identity when the station retitles it.
+    // Keep sending the display fields for the server's missing-track path.
+    const { channel, track_id, query, video, note } = payload;
+    // Both station implementations compare plain text in NFC. Leave the
+    // listener's draft and opaque catalogue IDs in their original form.
+    const key = JSON.stringify({
+      channel,
+      listener: listener.normalize("NFC"),
+      note: note.replace(/[\r\n\t ]+/g, " ").normalize("NFC"),
+      ...(track_id ? { track_id } : { query: query.normalize("NFC"), video }),
+    });
+    return { entered, chosen, listener, payload, key };
+  }
+
+  // A different tab can confirm this draft and reserve it again. Only cache
+  // whether to offer the button. Read the shared ID when it is activated.
+  function readPendingTicket(refresh = false) {
+    if (!readingNow || !activeChannel || composing || !requestQuery.value.trim()) {
+      readingLookup = null;
+      return;
+    }
+    const { key } = requestDraft();
+    if (unconfirmedRequests.has(key) || !window.RadioRequestReceipts) {
+      readingLookup = null;
+      return;
+    }
+    const current = readingLookup?.key === key ? readingLookup : null;
+    if (current && !refresh) return;
+    const lookup = { key, found: current?.found ?? false, busy: true };
+    readingLookup = lookup;
+    window.RadioRequestReceipts.lookup(key).then(ticket => {
+      if (readingLookup !== lookup) return;
+      lookup.busy = false;
+      lookup.found = Boolean(ticket);
+      renderRequestState();
+    }, () => {
+      if (readingLookup !== lookup) return;
+      lookup.busy = false;
+      lookup.found = false;
+      renderRequestState(requestText("Could not read site storage.", "저장된 신청 번호를 읽지 못했습니다."));
+    });
+  }
+
+  function requestAction() {
+    if (sendingRequest) return sendingRequest;
+    if (!activeChannel) return "channel";
+    if (readingNow) {
+      const { key } = requestDraft();
+      const pending = unconfirmedRequests.has(key) || (readingLookup?.key === key && readingLookup.found);
+      return pending ? "lookup" : "reading";
+    }
+    if (unconfirmedRequests.size && unconfirmedRequests.has(requestDraft().key)) {
+      return "retry";
+    }
+    return "submit";
+  }
+
+  function updateRequestState(outcome = "") {
+    requestOutcome = outcome;
+    readPendingTicket();
+    renderRequestState();
+  }
+
+  function renderRequestState(storageProblem = "") {
+    const action = requestAction();
+    const looking = action === "lookup" || action === "checking";
+    const recover = looking || action === "retry" || action === "retrying";
+    const busy = action === "checking" || action === "retrying";
+    const submit = $("request-submit");
+    const feedback = $("req-feedback");
+    // Space activates the focused button on keyup. A reading can end while
+    // it is down, so a receipt check and a resubmission need distinct nodes.
+    const active = looking ? lookupRequest : recover ? retryRequest : null;
+    const leaving = document.activeElement !== active
+      && (document.activeElement === retryRequest || document.activeElement === lookupRequest);
+    submit.disabled = action !== "submit";
+    submit.hidden = recover;
+    for (const button of [retryRequest, lookupRequest]) {
+      if (!button) continue;
+      button.hidden = button !== active;
+      button.disabled = button !== active;
+      // Keep the triggering button focused while its reply is outstanding.
+      // submitRequest also rejects a repeated activation while busy.
+      button.setAttribute("aria-disabled", String(button !== active || busy));
+      button.setAttribute("aria-busy", String(button === active && busy));
+    }
+    const notice = {
+      reading: readingText(),
+      lookup: readingText(),
+      channel: requestText("Waiting for a channel…", "채널을 확인하고 있어요."),
+      sending: requestText("Sending…", "보내는 중…"),
+      retrying: requestText("Retrying…", "다시 시도하는 중…"),
+      checking: requestText("Checking receipt…", "접수증 확인 중…"),
+      retry: requestText(
+        "No receipt yet. Retry to send only if the station did not receive it.",
+        "접수증을 받지 못했어요. 다시 시도하면 미접수일 때만 새로 등록합니다.",
+      ),
+    }[action];
+    feedback.setAttribute("aria-busy", String(Boolean(readingLookup?.busy)));
+    const message = [requestOutcome, storageProblem, notice].filter(Boolean).join(" ");
+    if (feedback.textContent !== message) feedback.textContent = message;
+    // Enter can still be down when a retry finishes. Never transfer that
+    // key to the control that would submit a new request.
+    if (leaving) feedback.focus();
+  }
+
+  window.addEventListener?.("focus", () => {
+    if (readingNow && !sendingRequest) {
+      readPendingTicket(true);
+      renderRequestState();
+    }
+  });
 
   // A waiting request would hold back the reading, so the server refuses it too.
   function closeRequestsForReading(reading) {
     if (readingNow === reading) return;
     readingNow = reading;
+    liveRoom?.reading(reading);
     readingEpoch += 1;
-    $("request-submit").disabled = reading || sendingRequest;
-    $("req-feedback").textContent = restingFeedback();
+    updateRequestState();
   }
 
   function configureRequests(locale) {
@@ -1733,6 +1879,8 @@
       "req-search": requestText("Search", "검색"),
       "req-note-label": requestText("Message for the host (optional)", "DJ에게 남길 사연 (선택)"),
       "request-submit": requestText("Send request", "신청하기"),
+      "request-lookup": requestText("Check receipt only", "접수증만 확인"),
+      "request-retry": requestText("Retry same request", "같은 신청 다시 시도"),
       "react-enjoy": requestText("Nice", "좋아요"),
       "react-music": requestText("Track", "노래 좋다"),
       "react-talk": requestText("Talk", "이야기 좋다"),
@@ -1760,7 +1908,7 @@
     $("req-listener").placeholder = requestText("Listener", "청취자");
     requestQuery.placeholder = requestText("Song title or artist", "곡명 또는 가수 이름");
     $("req-note").placeholder = requestText("Say hello or share a story", "이 곡을 듣고 싶은 이유가 있나요?");
-    if (readingNow) $("req-feedback").textContent = readingText();
+    updateRequestState();
   }
 
   function searchStatus(message = "", state = "") {
@@ -1787,6 +1935,34 @@
     $("req-video").value = "";
   }
 
+  if (!isMiniPopup) liveRoom = window.RadioLiveRoom?.bind({
+    language: requestText,
+    channel: () => activeChannel,
+    interrupt() {
+      const tuned = window.RadioPlayer?.isTuned();
+      replay?.stop({ rejoin: false });
+      if (tuned) toggleListening();
+      return () => {
+        if (tuned && !window.RadioPlayer.isTuned()) toggleListening();
+      };
+    },
+    useDraft({ channel, query, note }) {
+      if (channel !== activeChannel || readingNow || sendingRequest || composing) return;
+      if ((requestQuery.value || $("req-note").value) && !window.confirm(requestText(
+        "Replace the song and note already in the form?", "신청 화면에 쓰던 곡과 사연을 이 초안으로 바꿀까요?",
+      ))) return;
+      clearChoice();
+      closeSearch();
+      voiceDraftChannel = channel;
+      requestQuery.value = query;
+      $("req-note").value = note;
+      updateRequestState(requestAction() === "submit" ? requestText(
+        "Draft only. Review before sending.", "아직 보내지 않았어요. 내용을 확인하고 신청해 주세요.",
+      ) : "");
+      return () => requestQuery.focus();
+    },
+  });
+
   function chooseTrack(item, label) {
     closeSearch();
     const catalog = item.provider === "catalog" && item.id;
@@ -1804,6 +1980,7 @@
     if (apple) query = `https://music.apple.com/${stationCountry}/song/${item.apple_song}`;
     if (item.provider === "youtube" && video) query = video;
     selection = { label, value: requestQuery.value.trim(), query };
+    updateRequestState();
     searchStatus();
   }
 
@@ -1852,11 +2029,11 @@
   function search(immediate = false) {
     if (composing) return;
     const q = requestQuery.value.trim();
-    if (discovering?.query === q) return;
     if (selection?.value !== q) clearChoice();
+    updateRequestState();
+    if (discovering?.query === q) return;
     closeSearch();
     if (selection && !immediate) return;
-    $("req-feedback").textContent = restingFeedback();
     if (!q) {
       if (immediate) searchStatus(requestText("Enter a song or artist.", "곡명이나 가수 이름을 입력해 주세요."));
       return;
@@ -1867,6 +2044,9 @@
   }
 
   configureRequests();
+  for (const id of ["req-listener", "req-note"]) {
+    $(id).addEventListener("input", () => updateRequestState());
+  }
   $("req-listener").addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
@@ -1892,75 +2072,126 @@
   });
   $("req-search")?.addEventListener("click", () => search(true));
 
-  $("request-form").addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const submitBtn = $("request-submit");
-    if (submitBtn.disabled || composing) return;
-    const fb = $("req-feedback");
-    const entered = requestQuery.value.trim();
+  async function submitRequest(action) {
+    if (composing) return;
+    if (requestAction() !== action) return updateRequestState();
+    const checking = action === "lookup";
+    const { entered, chosen, listener, payload, key } = requestDraft();
     if (!entered) {
-      fb.textContent = requestText("Enter a song or artist.", "신청할 곡이나 가수 이름을 입력해 주세요.");
+      updateRequestState(requestText("Enter a song or artist.", "신청할 곡이나 가수 이름을 입력해 주세요."));
       return;
     }
-    const chosen = selection?.value === entered ? selection : null;
-    const listener = $("req-listener").value.trim();
-    const payload = {
-      channel: activeChannel || undefined,
-      listener: listener || requestText("Listener", "청취자"),
-      query: chosen?.query || entered,
-      note: $("req-note").value.trim(),
-    };
-    if (chosen && $("req-track-id").value) payload.track_id = $("req-track-id").value;
-    if (chosen && $("req-video").value) payload.video = $("req-video").value;
     closeSearch();
     const changed = () => composing || chosen !== selection || entered !== requestQuery.value.trim()
       || listener !== $("req-listener").value.trim() || payload.note !== $("req-note").value.trim()
-      || payload.channel !== (activeChannel || undefined);
+      || payload.channel !== activeChannel;
+    let ticket = unconfirmedRequests.get(key);
+    const unconfirmed = () => {
+      unconfirmedRequests.set(key, ticket);
+      return requestDraft().key !== key
+        ? requestText("Previous request unconfirmed.", "앞선 신청의 접수 여부를 확인할 수 없습니다.") : "";
+    };
     const submittedChannel = channelSeq;
     const submittedEpoch = readingEpoch;
-    sendingRequest = true;
-    submitBtn.disabled = true;
-    fb.textContent = requestText("Sending…", "보내는 중…");
+    sendingRequest = checking ? "checking" : action === "retry" ? "retrying" : "sending";
+    updateRequestState();
     let outcome = "";
     try {
+      if (checking && !ticket) {
+        ticket = await window.RadioRequestReceipts.lookup(key);
+        if (!ticket) {
+          if (readingLookup?.key === key) readingLookup = null;
+          outcome = requestText("No pending ID for these details. No request was sent.",
+            "이 내용으로 확인할 신청 번호가 없어 전송하지 않았어요.");
+          return;
+        }
+      }
+      if (!ticket && action === "submit") {
+        try {
+          ticket = await window.RadioRequestReceipts.reserve(key);
+        } catch {
+          outcome = requestText("Not sent. Check site storage permissions and reload the receiver.",
+            "신청 번호를 확인하지 못해 보내지 않았어요. 사이트 저장 권한을 확인하고 새로고침해 주세요.");
+          return;
+        }
+      }
+      if (!ticket) return;
+      if ((!checking && readingNow) || submittedChannel !== channelSeq) {
+        outcome = requestText("The programme changed before sending.", "전송 전에 방송이 바뀌어 보내지 않았어요.");
+        return;
+      }
       const resp = await fetch("/request", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, submission_id: ticket.id, receipt_only: checking || undefined }),
       });
       const data = await resp.json();
+      const receipt = resp.status === 201 && data?.accepted === true
+        && typeof data.request_id === "string" && data.request_id.trim()
+        && data.channel === payload.channel && typeof data.repeated === "boolean"
+        && (!checking || data.repeated);
+      const refused = resp.status >= 400 && resp.status < 500;
+      const reading = resp.status === 409 && data?.reason === "reading_programme";
+      const mismatch = resp.status === 409 && data?.reason === "submission_mismatch";
+      let retained = false;
+      if (receipt || mismatch) {
+        unconfirmedRequests.delete(key);
+        if (readingLookup?.key === key) readingLookup = null;
+        try { await ticket.release(); } catch { retained = true; }
+      }
       // Editing the next song does not change which programme refused this one.
       // A later channel or an already observed reopening supersedes that refusal.
-      if (data.reason === "reading_programme" && submittedChannel === channelSeq
+      if (mismatch) {
+        outcome = requestText("That ID belongs to different details. Review before making a new request.",
+          "이전 접수 내역과 내용이 달라요. 새로 신청하기 전에 내용을 확인해 주세요.");
+      } else if (receipt && data.repeated) {
+        outcome = changed() || readingNow
+          ? requestText("The earlier request was already received.", "앞선 신청은 이미 접수됐어요.")
+          : requestText("Already received. Send again only for a new request.",
+            "이미 접수된 신청입니다. 새로 신청하려면 한 번 더 눌러 주세요.");
+      } else if (checking) {
+        outcome = requestText("No receipt confirmed. No new request was sent.",
+          "접수증을 확인하지 못했어요. 새 신청은 보내지 않았습니다.");
+      } else if (!receipt && !refused) {
+        outcome = unconfirmed();
+      } else if (reading && submittedChannel === channelSeq
           && submittedEpoch === readingEpoch) {
         refusedThrough = onAirSeq;
         closeRequestsForReading(true);
-      } else if (changed() || data.reason === "reading_programme") {
-        outcome = resp.ok
+      } else if (changed() || reading) {
+        outcome = receipt
           ? requestText("Previous request sent.", "앞서 신청한 곡을 방송국에 보냈습니다.")
           : requestText("Previous request failed.", "앞선 신청을 보내지 못했습니다.");
-      } else if (!resp.ok) {
+      } else if (refused) {
         outcome = resp.status === 429
           ? requestText("Too many requests. Try again later.", "신청이 많습니다. 잠시 후 다시 신청해 주세요.")
-          : requestText(data.error || "Request failed", "신청하지 못했습니다. 곡명이나 링크를 확인해 주세요.");
+          : requestText(data?.error || "Request failed", "신청하지 못했습니다. 곡명이나 링크를 확인해 주세요.");
       } else {
         outcome = requestText("Request sent to the studio!", "방송국에 신청곡을 보냈습니다.");
+        voiceDraftChannel = null;
         requestQuery.value = "";
         $("req-note").value = "";
         clearChoice();
         closeSearch();
       }
+      if (retained) outcome += " " + requestText("The browser could not clear the previous ID.",
+        "브라우저에서 이전 신청 번호를 지우지 못했습니다.");
     } catch (_) {
-      outcome = changed()
-        ? requestText("Previous request unconfirmed.", "앞선 신청의 접수 여부를 확인할 수 없습니다.")
-        : requestText("Request unconfirmed. Check your connection.", "접수 여부를 확인할 수 없습니다. 연결을 확인해 주세요.");
+      outcome = checking
+        ? requestText("Could not check the receipt.", "접수증을 확인하지 못했어요.")
+        : unconfirmed();
     } finally {
-      sendingRequest = false;
-      submitBtn.disabled = readingNow;
-      fb.textContent = [outcome, restingFeedback()].filter(Boolean).join(" ");
+      sendingRequest = null;
+      updateRequestState(outcome);
     }
+  }
+  $("request-form").addEventListener("submit", ev => {
+    ev.preventDefault();
+    return submitRequest("submit");
   });
+  lookupRequest?.addEventListener("click", () => submitRequest("lookup"));
+  retryRequest?.addEventListener("click", () => submitRequest("retry"));
   const appleBtn = $("apple-connect-btn");
   if (appleBtn) {
     appleBtn.addEventListener("click", async () => {

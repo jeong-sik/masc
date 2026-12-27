@@ -333,11 +333,7 @@ let test_listener_reply ~state ~file:_ =
   let station = ok (Config.of_toml station) in
   using state (fun db ->
     let new_request () =
-      match ok (Database.transaction db (fun writing ->
-        Requests.add writing ~channel:"main" ~listener:"reader" ~query:"A song?"
-          ~note:"" ~at:1. ())) with
-      | Requests.Added kept -> kept.id
-      | Requests.Full -> Alcotest.fail "the test inbox is full"
+      Radio_assignment_cases.new_request db ~channel:"main" ~listener:"reader" ~query:"A song?" ~at:1.
     in
     let read id =
       match ok (Requests.find db id) with
@@ -390,6 +386,32 @@ let test_listener_reply ~state ~file:_ =
       (Requests.state_to_string kept.request.rq_state);
     Alcotest.(check (option string)) "the queued segment is retained" (Some "queued-reply") kept.request.rq_reply;
     Alcotest.(check int) "the queued refusal marks no effect" 1 !effects)
+
+let test_listener_receipt ~state ~file:_ =
+  let module Requests = Radio_store.Requests in
+  let submit db ~accepting hex query at =
+    let submission = ok (Requests.submission (String.make 32 hex)) in
+    ok (Database.transaction db (fun writing ->
+      Requests.add writing ~channel:"main" ~listener:"reader" ~query ~note:"" ~submission ~accepting ~at ())) in
+  let query = "A song?" in
+  let first = using state (fun db ->
+    match submit db ~accepting:true 'a' query 1. with
+    | Requests.Added kept -> kept
+    | Requests.Full | Requests.Repeated _ | Requests.Submission_mismatch | Requests.Closed ->
+      Alcotest.fail "the first request should have been admitted") in
+  using state (fun db ->
+    let again = submit db ~accepting:false 'a' query 2. in
+    Alcotest.(check bool) "a restart and a closed inbox preserve the first receipt" true
+      (again = Requests.Repeated first);
+    Alcotest.(check bool) "the old number cannot change the request" true
+      (submit db ~accepting:true 'a' "Another" 3. = Requests.Submission_mismatch);
+    Alcotest.(check bool) "a new number cannot bypass closure" true
+      (submit db ~accepting:false 'b' query 4. = Requests.Closed);
+    match submit db ~accepting:true 'b' query 5. with
+    | Requests.Added kept ->
+      Alcotest.(check bool) "the same words can start a new request" false (String.equal kept.id first.id)
+    | Requests.Full | Requests.Repeated _ | Requests.Submission_mismatch | Requests.Closed ->
+      Alcotest.fail "the listener should be able to ask twice")
 
 let with_stage state act =
   let stage = ok (Stage.open_ ~state) in
@@ -479,6 +501,7 @@ let () =
                 case "a refused file" test_a_refused_file_stays_as_it_was;
                 case "a failed change" test_nothing_of_a_failed_change_is_kept;
                 case "a transaction that is over" test_a_transaction_that_is_over ];
+      "request receipts", [ case "a receipt survives a restart and a closed inbox" test_listener_receipt ];
       "stage", [ case "reopen after recording a stop" (test_stop_recovery Stop_recorded);
                  case "reopen after ending the cues" (test_stop_recovery Cues_ended);
                  case "reopen after acknowledgement" (test_stop_recovery Stop_acknowledged) ];

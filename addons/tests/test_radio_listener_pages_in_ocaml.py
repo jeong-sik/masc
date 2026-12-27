@@ -8,6 +8,7 @@ the rows be that the stations then have.
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import closing
 import json
 from pathlib import Path
@@ -354,22 +355,90 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(answer["query"])
             self.assertEqual(await self.woken(both), 1)
 
+    async def test_other_tabs_recover_one_receipt_without_another_notification(self) -> None:
+        async with self.stations() as both:
+            entry = {"channel": "main", "query": "a request", "listener": "Ana", "note": "here\nwe go"}
+            submission = {**entry, "submission_id": "b" * 32}
+
+            headers = [pages.JSON, ("Origin", f"https://{both.host}")]
+            data = json.dumps(submission).encode()
+            request = pages.written("POST", "/request",
+                                    [("Host", both.host), *headers, ("Content-Length", str(len(data)))], data)
+            # Either socket can get there first, independently at each station.
+            recovered = []
+            for port in (both.python, both.ocaml):
+                replies = await asyncio.gather(pages.ask(port, request), pages.ask(port, request))
+                self.assertEqual([answer.status for answer in replies], [201, 201])
+                new, known = sorted((json.loads(answer.body) for answer in replies), key=lambda r: r["repeated"])
+                self.assertIs(new["accepted"], True)
+                self.assertIs(new["repeated"], False)
+                self.assertTrue(new["request_id"])
+                self.assertEqual(known, {**new, "repeated": True})
+                recovered.append(known)
+            receipt, other = recovered
+            self.assertEqual(receipt, other)
+            requests, signals, *_ = self.same_rows(both)
+            self.assertEqual((len(requests), len(signals), await self.woken(both)), (1, 1, 1))
+
+            for change in ({"query": "different"}, {"channel": "night"}, {"listener": "Ben"}, {"note": "new"}):
+                status, reason = await self.sends(both, "/request", {**submission, **change})
+                self.assertEqual((status, reason), (409, {"reason": "submission_mismatch"}))
+            self.assertEqual((await self.sends(both, "/request", {**entry, "submission_id": "c" * 32}))[0], 201)
+            check = {**submission, "note": "here we go", "receipt_only": True}
+            retry = await both.both("POST", "/request", headers, json.dumps(check).encode())
+            self.assertEqual((retry.status, json.loads(retry.body)), (201, receipt))
+            self.assertEqual(len(self.same_rows(both)[0]), 2)
+            self.assertEqual(await self.woken(both), 2)
+            ids = [row[0] for row in both.store.db.execute(REQUESTS)]
+            self.assertEqual(ids[0], receipt["request_id"])
+            self.assertNotEqual(ids[0], ids[1])
+
+    async def test_receipt_lookup_does_not_admit_an_unseen_request(self) -> None:
+        async with self.stations() as both:
+            submission = {"query": "night", "submission_id": "a" * 32}
+            for channel in ("main", "books"):
+                check = {**submission, "channel": channel, "receipt_only": True}
+                self.assertEqual(await self.sends(both, "/request", check), (404, {"reason": "receipt_not_found"}))
+            for invalid in ({"query": "night", "receipt_only": True}, {**submission, "receipt_only": 1},
+                            {**submission, "receipt_only": None}):
+                self.assertEqual((await self.sends(both, "/request", invalid))[0], 400)
+            self.assertEqual(self.same_rows(both)[:2], [[], []])
+            self.assertEqual(await self.woken(both), 0)
+            status, original = await self.sends(both, "/request", submission)
+            self.assertEqual(status, 201)
+            assert isinstance(original, dict)
+            self.assertIs(original["repeated"], False)
+            status, recovered = await self.sends(both, "/request", {**submission, "receipt_only": True})
+            self.assertEqual((status, recovered), (201, {**original, "repeated": True}))
+            self.assertEqual(await self.woken(both), 1)
+
+    async def test_invalid_submission_never_becomes_a_new_request(self) -> None:
+        async with self.stations() as both:
+            for value in (None, 1, "", "a" * 31, "0" * 33, "Z" * 32, "b" * 32 + "\n"):
+                status, _ = await self.sends(both, "/request", {"query": "night", "submission_id": value})
+                self.assertEqual(status, 400)
+            self.assertEqual(self.same_rows(both)[:2], [[], []])
+            self.assertEqual(await self.woken(both), 0)
+
     async def test_a_failed_notification_rolls_back_the_request(self) -> None:
         async with self.stations(expected_warnings=1) as both:
             with closing(sqlite3.connect(both.records)) as db:
-                db.execute("CREATE TRIGGER refuse_alert BEFORE INSERT ON signals "
-                           "WHEN NEW.kind = 'radio_listener_request' BEGIN SELECT RAISE(ABORT, 'offline'); END")
-                data = json.dumps({"query": "night"}).encode()
+                for store in (db, both.store.db):
+                    store.execute("CREATE TRIGGER refuse_alert BEFORE INSERT ON signals "
+                                  "WHEN NEW.kind = 'radio_listener_request' BEGIN SELECT RAISE(ABORT, 'offline'); END")
+                data = json.dumps({"query": "night", "submission_id": "e" * 32}).encode()
                 request = pages.written("POST", "/request",
                                         [("Host", both.host), pages.JSON, ("Origin", f"https://{both.host}"),
                                          ("Content-Length", str(len(data)))], data)
-                page = await pages.ask(both.ocaml, request)
-                self.assertEqual(page.status, 500)
-                self.assertNotIn("offline", json.loads(page.body)["error"])
+                for port in (both.python, both.ocaml):
+                    page = await pages.ask(port, request)
+                    self.assertEqual(page.status, 500)
+                    self.assertNotIn("offline", json.loads(page.body)["error"])
                 self.assertEqual(self.same_rows(both)[:2], [[], []])
                 self.assertEqual(await self.woken(both), 0)
-                db.execute("DROP TRIGGER refuse_alert")
-            status, _ = await self.sends(both, "/request", {"query": "night"})
+                for store in (db, both.store.db):
+                    store.execute("DROP TRIGGER refuse_alert")
+            status, _ = await self.sends(both, "/request", data)
             self.assertEqual(status, 201)
             self.assertEqual(await self.woken(both), 1)
 
@@ -379,9 +448,12 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
             for number in range(199):
                 store.add_listener_request(channel="main", listener_name="A", query_text=f"song {number}", now=1.0)
         async with self.stations(prepare=almost_full) as both:
-            statuses = [(await self.sends(both, "/request", {"query": "a", "channel": channel}, client))[0]
-                        for client, channel in enumerate(("main", "main", "night"))]
-            self.assertEqual(statuses, [201, 429, 201])
+            request = {"query": "a", "channel": "main", "submission_id": "a" * 32}
+            attempts = (request, request, {**request, "submission_id": "c" * 32},
+                        {"query": "a", "channel": "night"})
+            statuses = [(await self.sends(both, "/request", body, client))[0]
+                        for client, body in enumerate(attempts)]
+            self.assertEqual(statuses, [201, 201, 429, 201])
             self.assertEqual(await self.woken(both), 2)
             self.assertEqual(len(self.same_rows(both)[0]), 201)
 

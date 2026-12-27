@@ -505,14 +505,28 @@ async function main() {
     if (id) els.set(id, el);
     return el;
   };
-  ["request-form", "request-submit", "req-feedback", "req-query", "req-listener", "req-note",
+  ["request-form", "request-submit", "request-retry", "request-lookup", "req-feedback", "req-query", "req-listener", "req-note",
    "req-track-id", "req-video", "discover-results", "discover-status"].forEach(makeEl);
   const polls = [];
   let reading = false, deferred = false;
   let holdAir = null;
-  let answer = () => Promise.resolve({ ok: true, status: 201, json: async () => ({ accepted: true }) });
+  const received = (repeated = false) => ({ ok: true, status: 201, json: async () => ({
+    accepted: true, request_id: "test-request", channel: "main", repeated,
+  }) });
+  let answer = () => Promise.resolve(received());
+  let previous = null, reservations = 0;
+  const posts = [];
+  const windowEvents = {};
   const ctx = {
     window: null,
+    addEventListener(name, listener) { windowEvents[name] = listener; },
+    RadioRequestReceipts: {
+      async reserve() {
+        reservations++;
+        return { id: require("node:crypto").randomBytes(16).toString("hex"), release() {} };
+      },
+      async lookup() { return previous; },
+    },
     document: {
       title: "", getElementById: (id) => els.get(id) || makeEl(id),
       querySelectorAll: () => [], createElement: () => makeEl(""),
@@ -525,8 +539,11 @@ async function main() {
     setTimeout: () => 1, clearTimeout: () => {},
     setInterval: (fn, ms) => { if (ms === 3000) polls.push(fn); return 1; },
     RadioPlayer: { sync() { if (deferred) return "deferred"; }, stop() {} },
-    fetch: async (path) => {
-      if (path === "/request") return answer();
+    fetch: async (path, options) => {
+      if (path === "/request") {
+        posts.push(JSON.parse(options.body));
+        return answer();
+      }
       if (path.startsWith("/station")) {
         return Promise.resolve({ ok: true, status: 200, json: async () => ({
           station: { name: "FM", motto: "", language: "ko" }, selected_channel: "main", channels: [], schedule: [] }) });
@@ -558,8 +575,75 @@ async function main() {
   query.value = "Sakamoto";
   query.listeners.input[0]({});
   assert.strictEqual(notice.textContent, closed, "typing keeps the notice");
+  const checkButton = els.get("request-lookup");
+  const check = () => checkButton.listeners.click[0]();
+  await settle();
+  assert(button.disabled && !button.hidden && checkButton.hidden);
+  await submit();
+  await check();
+  assert.strictEqual(posts.length, 0, "nothing to look up in this browser");
+  const lookup = ctx.RadioRequestReceipts.lookup;
+  let finishLookup;
+  ctx.RadioRequestReceipts.lookup = () => new Promise(resolve => { finishLookup = resolve; });
+  query.value = "Old draft";
+  query.listeners.input[0]({});
+  ctx.RadioRequestReceipts.lookup = lookup;
+  query.value = "Next draft";
+  query.listeners.input[0]({});
+  finishLookup({ id: "b".repeat(32) });
+  await settle();
+  assert(checkButton.hidden, "a late lookup cannot enable a different draft");
+  const pending = id => ({
+    id: id.repeat(32),
+    release() { if (previous === this) previous = null; },
+  });
+  previous = pending("a");
+  query.value = "Sakamoto";
+  query.listeners.input[0]({});
+  await settle();
+  assert(button.disabled && button.hidden && !checkButton.hidden);
+  // This tab only previewed the number. Another tab confirmed it and
+  // reserved a second request before the check, without a focus change.
+  previous = pending("c");
+  answer = async () => ({ status: 404, json: async () => ({ reason: "receipt_not_found" }) });
+  await check();
+  assert.strictEqual(posts[0].submission_id, previous.id, "check the current reservation");
+  assert(previous, "a lookup miss must retain the number");
+  answer = async () => received(true);
+  await check();
+  assert.strictEqual(previous, null);
+  assert.strictEqual(query.value, "Sakamoto");
+  assert.strictEqual(posts.length, 2);
+  assert(posts.every(p => p.receipt_only === true && p.submission_id === "c".repeat(32)));
+  assert(button.disabled && !button.hidden && checkButton.hidden);
+  const receipt = notice.textContent;
+  assert.notStrictEqual(receipt, closed);
+  windowEvents.focus();
+  await settle();
+  assert.strictEqual(notice.textContent, receipt, "a fresh local lookup cannot erase the previous receipt");
+  assert.strictEqual(posts.length, 2, "tab return sends nothing");
+
+  previous = pending("d");
+  windowEvents.focus();
+  await settle();
+  assert(!checkButton.hidden);
+  previous = null;
+  await check();
+  assert.strictEqual(posts.length, 2, "a released reservation must not send the old ID or reserve another");
+  assert(checkButton.hidden && button.disabled);
+  previous = pending("e");
+  windowEvents.focus();
+  await settle();
+  assert(!checkButton.hidden);
+  previous = null;
+  windowEvents.focus();
+  await settle();
+  assert(checkButton.hidden && button.disabled, "returning rechecks even a visible receipt button");
+  assert.strictEqual(posts.length, 2);
+  assert.strictEqual(reservations, 0, "receipt checks never allocate submission IDs");
 
   reading = false; await poll();
+  assert(checkButton.hidden && !button.hidden);
   assert.deepStrictEqual([button.disabled, notice.textContent], [false, ""], "reading ended");
 
   // A page that has not seen the reading begin.
@@ -577,7 +661,7 @@ async function main() {
   reading = true; await poll();
   reading = false; await poll();
   assert.strictEqual(button.disabled, true, "a request in flight keeps Send disabled");
-  release({ ok: true, status: 201, json: async () => ({ accepted: true }) });
+  release(received());
   await sending;
   assert.strictEqual(button.disabled, false, "Send returns after the answer");
   // A voice handoff can defer rendering, but requests use the current programme.
@@ -612,7 +696,7 @@ async function main() {
 
   const accepted = submit();
   reading = true; await poll();
-  release({ ok: true, status: 201, json: async () => ({ accepted: true }) });
+  release(received());
   await accepted; await poll();
   assert(button.disabled && notice.textContent.includes(closed) && notice.textContent.includes("보냈습니다"));
   console.log("READING_FORM_OK");

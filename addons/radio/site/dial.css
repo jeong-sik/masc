@@ -834,6 +834,11 @@ body.is-mini #video-booth::part(stage) {
   flex-wrap: wrap;
 }
 
+.req-form .form-row button[aria-busy="true"] {
+  cursor: wait;
+  border-style: dashed;
+}
+
 .song-field {
   display: grid;
   gap: 6px;

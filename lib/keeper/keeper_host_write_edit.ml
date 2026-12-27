@@ -69,7 +69,7 @@ let with_parents (place : Place.t) ~prepared ~args consume =
     let endpoint = Keeper_alerting_path.confined_endpoint_components place.confined in
     with_confined_write_parent place.confined
     @@ fun ~root_dir ~parent_dir ~parent_components ~missing_parents ~leaf ->
-    (match missing_parents, split_leaf_components endpoint with
+    (match missing_parents, Keeper_pinned_directory.split_leaf endpoint with
      | _ :: _, _ -> missing ()
      | [], None -> Error "filesystem patch source has no readable leaf"
      | [], Some (source_components, source_leaf) ->

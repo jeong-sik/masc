@@ -815,6 +815,7 @@ let in_assignment range first at_time seq =
 let response_within key first past range q r asked at_time =
   (&&)
     ((&&)
-      ((&&) ((&&) (on_record r) (named r.pc_programme key)) ((<) at_time
-        past)) (follows_question q r asked at_time))
+      ((&&) ((&&) (on_record r) (named r.pc_programme key))
+        ((<) at_time past))
+      (follows_question q r asked at_time))
     (in_assignment range first at_time r.pc_order)

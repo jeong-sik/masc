@@ -583,7 +583,8 @@ class SkippedTypeCheck(unittest.TestCase):
     def test_a_skip_on_a_scope_without_sources_is_admitted_and_armed(self):
         with FakeGitHub() as github, redirect_stdout(io.StringIO()):
             github.type_checks[sha(101)] = [type_check(1, sha(101))]
-            github.compared[sha(101)] = ['dashboard/a.ts', 'docs/evidence/run/a.ml', 'changelog.d/101.md']
+            github.compared[sha(101)] = ['dashboard/a.ts', 'docs/evidence/run/a.ml',
+                                         'changelog.d/101.md', 'scripts/review/stack-scope.py']
             MERGE.prepare(REPO, 101)
             MERGE.auto_merge_default(REPO, 101)
         self.assertEqual(github.mutations, [self.ARM])
@@ -602,6 +603,11 @@ class SkippedTypeCheck(unittest.TestCase):
 
     def test_a_skip_on_a_scope_with_sources_is_held_and_never_armed(self):
         scopes = {
+            'server input in a UI change': ['dashboard/a.ts', 'dashboard/src/lib/sse-wire.mjs'],
+            'moved server stylesheet': [
+                {'filename': 'dashboard/ordinary.css', 'status': 'renamed',
+                 'previous_filename': 'dashboard/src/lib/artifact-foundation/elements.css'}],
+            'script outside review': ['scripts/review/stack-scope.py', 'scripts/embed-setup.py'],
             'source file': ['dashboard/a.ts', 'lib/a.ml'],
             'build file': ['test/dune'],
             'moved away from a source path': [

@@ -31,9 +31,15 @@ The selector and both jobs use the manifest from the merge commit.
 A change to the manifest runs both radio groups. It does not by itself
 select Rocq. The `test_radio_*_in_ocaml.py` files run automatically.
 
-`type-check` runs `dune build @check` when a
-file outside `docs/`, `changelog.d/`, `dashboard/`, `proofs/` (and
-`CHANGELOG.md`) changed, and when `radio_web` is true also builds
+`type-check` runs `dune build @check` for changes to build inputs.
+Ordinary changes under `docs/`, `changelog.d/`, `dashboard/`, `proofs/`
+and edits to `CHANGELOG.md` skip compilation. The server also embeds
+the dashboard's artifact styles and tokens, diagram fence names and
+`sse-wire.mjs`. These files select both the dashboard and OCaml jobs.
+Changes confined to Python files directly under `scripts/review/` keep
+the Python and review suites and skip OCaml compilation. Both paths
+of a move count, including the old name of an embedded file.
+When `radio_web` is true, the job also builds
 `masc-radio-recording`, `masc-addon-worker` and `radio-store-driver` and runs the tests that ask them.
 A native stack is type-checked once, at its
 top pull request. On a pull request, `type-check` compiles GitHub's merge commit

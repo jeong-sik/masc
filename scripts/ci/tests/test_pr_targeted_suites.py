@@ -9,11 +9,35 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from dune_deps import fields, included_forms
+from pr_source_changes import DASHBOARD_BUILD_INPUTS, is_source
 from pr_targeted_suites import select_suites
-from targeted_suites import declared_runtest_aliases, root_shard_targets, workflow_setup
+from targeted_suites import declared_runtest_aliases, root_shard_targets, stanza_targets, workflow_setup
 
 
 class SelectorTests(unittest.TestCase):
+    def test_generated_targets_keep_their_dashboard_and_review_inputs(self):
+        # The merge worker checks a path without a source checkout. Compare
+        # that decision with literal inputs in the full CI checkout.
+        root = Path(__file__).resolve().parents[3]
+        files = subprocess.check_output(
+            ["git", "ls-files", "-z", "--", "dune", "*/dune"], cwd=root)
+        embedded: set[str] = set()
+        for name in os.fsdecode(files).split("\0"):
+            if not name:
+                continue
+            directory = os.path.dirname(name)
+            for form in included_forms(str(root / name)):
+                if form[0] != "rule" or not (fields(form, "target") or fields(form, "targets")):
+                    continue
+                for target in stanza_targets(form, directory):
+                    path = os.path.normpath(os.path.join(directory, target))
+                    if path.startswith("dashboard/"):
+                        embedded.add(path)
+                    if path.startswith(("dashboard/", "scripts/review/")):
+                        self.assertTrue(is_source(path), f"{name} reads {path}")
+        self.assertSetEqual(embedded, set(DASHBOARD_BUILD_INPUTS))
+
     def test_selects_declared_suites_using_changed_modules(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

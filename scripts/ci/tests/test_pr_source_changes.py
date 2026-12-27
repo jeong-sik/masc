@@ -619,6 +619,49 @@ class PullRequestChecks(unittest.TestCase):
         self.assertIsNone(plan["suite_since"])
         self.assertEqual(self.paths.read_bytes(), b"")
 
+    def test_review_python_keeps_python_checks_without_compiling_ocaml(self) -> None:
+        base = self.run_git("rev-parse", "HEAD")
+        head = self.commit("scripts/review/stack-scope.py", "active = True\n")
+        plan = self.decision(head)
+        self.assertIs(plan["src"], False)
+        self.assertIs(plan["binary_free"], True)
+        self.assertEqual(plan["suite_since"], base)
+        self.assertIsNone(plan["dashboard_since"])
+        self.assertIs(plan["rocq"], False)
+        self.assertIs(plan["radio_web"], False)
+
+        for other in ("scripts/review/dune", "scripts/review/sub/tool.py",
+                      "scripts/reviewer/tool.py", "scripts/embed-setup.py", "bin/main.ml"):
+            with self.subTest(other=other):
+                self.assertTrue(SOURCES.needs_type_check(["scripts/review/stack-scope.py", other]))
+
+    def test_embedded_dashboard_input_keeps_both_checks_across_a_move(self) -> None:
+        base = self.run_git("rev-parse", "HEAD")
+        embedded = "dashboard/src/lib/artifact-foundation/elements.css"
+        head = self.commit(embedded, "body {}\n")
+        plan = self.decision(head)
+        self.assertIs(plan["src"], True)
+        self.assertEqual(plan["dashboard_since"], base)
+        self.assertIs(plan["rocq"], False)
+        self.run_git("mv", embedded, "dashboard/ordinary.css")
+        self.run_git("commit", "-q", "-m", "move away from server input")
+        moved = self.run_git("rev-parse", "HEAD")
+        self.assertIs(self.decision(moved)["src"], True)
+        ordinary = self.decision(self.commit("dashboard/ordinary.css", "body { margin: 0 }\n"))
+        self.assertIs(ordinary["src"], False)
+        self.assertEqual(ordinary["dashboard_since"], moved)
+
+    def test_review_change_on_top_does_not_hide_a_lower_server_input(self) -> None:
+        base = self.run_git("rev-parse", "HEAD")
+        self.commit("dashboard/src/lib/diagram-fence-tags.json", "[]\n")
+        top = self.commit("scripts/review/test_approval_auto_merge.py", "import unittest\n")
+        stack = {"number": 1, "size": 2, "position": 2, "base": {"sha": base}}
+        plan = self.decision(top, json.dumps(stack))
+        self.assertIs(plan["src"], True)
+        self.assertIs(plan["binary_free"], True)
+        self.assertEqual(plan["dashboard_since"], base)
+        self.assertIs(plan["rocq"], False)
+
     def test_ocaml_only_change_selects_suites_from_the_parent(self) -> None:
         base = self.commit("test/dune", "(test (name keeper))\n")
         merge = self.commit("test/keeper.ml", "let x = 1\n")

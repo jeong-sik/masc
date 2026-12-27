@@ -5,13 +5,20 @@ import { importer } from '@coderline/alphatab'
 
 // Exercise real archive editing, renderer bounds and playback expansion with
 // an in-memory project. No library, hardware access or Keeper is involved.
-async function openGp(base) {
+async function gpModules(base) {
   const engine = await import(base + 'alphaTab.mjs')
   const zip = await import(base + 'fflate.mjs')
   const { mountStudio } = await import(base + 'studio-web/studio.mjs')
   const { describePerformance } = await import(base + 'studio-performance.mjs')
   const { scorePerformance } = await import(base + 'score-performance.mjs')
   const { importMidiSource, midiSourcePattern } = await import(base + 'midi-source.mjs')
+  return { base, engine, zip, mountStudio, describePerformance, scorePerformance, importMidiSource, midiSourcePattern }
+}
+
+// Keep a handle to the host before mounting. The editor returns its cleanup
+// synchronously, but opens the initial project in a separate operation.
+function openGp(app) {
+  const { base, engine, zip, mountStudio, describePerformance, scorePerformance, importMidiSource, midiSourcePattern } = app
   const tex = new engine.importer.AlphaTexImporter()
   tex.initFromString(String.raw`\track "Guitar" \instrument 25 :4 0.1 0.1 r r | 0.1 r r r`, new engine.Settings())
   const bytes = new engine.exporter.Gp7Exporter().export(tex.readScore())
@@ -23,14 +30,15 @@ async function openGp(base) {
   const song = { id: 'original', revision: 'a', kind: 'gp', title: 'Study', parts: [], midi, source,
     ...describePerformance({ kind: 'gp', trackNames: ['Guitar'], bars }, midi) }
   const host = document.createElement('div')
+  app.host = host
   host.className = 'gp-test-host'
   host.style.cssText = 'position:fixed;inset:0;z-index:var(--z-overlay);overflow:auto'
   document.body.append(host)
   const results = { imports: 0 }
-  const close = mountStudio(host, {
+  app.close = mountStudio(host, {
     project: song.id, signal: new AbortController().signal, notationEngine: engine,
     loadScoreArchive: async () => zip, scoreFontUrl: base + 'Bravura.woff2',
-    score: load, encode, remember() {}, recall() {},
+    score: load, encode, remember(id) { app.opened = id }, recall() {},
     createPlayer(listener) {
       return {
         async play(make, wish) {
@@ -102,7 +110,8 @@ async function openGp(base) {
       return { id: 'copy', title: 'Copy' }
     },
   })
-  return { host, close, results, blackHead: String.fromCodePoint(engine.model.MusicFontSymbol.NoteheadBlack) }
+  app.results = results
+  app.blackHead = String.fromCodePoint(engine.model.MusicFontSymbol.NoteheadBlack)
 }
 
 async function download(page, button, extension) {
@@ -283,12 +292,19 @@ async function checkWriting(page, studio, dialog, pick, action, control, directo
 }
 
 export async function checkGpEditor(page, url, directory, size) {
-  const app = await page.evaluateHandle(openGp, url)
+  const app = await page.evaluateHandle(gpModules, url)
   const studio = page.locator('.gp-test-host')
   const pick = name => studio.locator('[data-gp="' + name + '"]')
   const action = name => studio.locator('[data-gp-action="' + name + '"]')
   const control = name => studio.locator('[data-gp-field="' + name + '"]')
   try {
+    await app.evaluate(openGp)
+    await page.waitForFunction(({ host, opened }) => {
+      const message = host.querySelector('[data-el=message]').textContent
+      if (opened === 'original' && host.querySelector('[data-el=score] svg')) return true
+      if (message) throw new Error('Opening Study.gp: ' + message)
+      return false
+    }, app)
     await studio.locator('[data-el=gpEditor]').click()
     const dialog = studio.locator('.ms-gp-editor[open]')
     await dialog.locator('[data-gp=paper] svg').first().waitFor()
@@ -358,7 +374,10 @@ export async function checkGpEditor(page, url, directory, size) {
     await studio.locator('[data-print=close]').click()
     console.info(size, 'GP marks, undo, repeat playback, independent GP copy and SVG/PNG downloads passed')
   } finally {
-    await app.evaluate(({ host, close }) => { close(); host.remove() })
-    await app.dispose()
+    try {
+      await app.evaluate(({ host, close }) => {
+        try { close?.() } finally { host?.remove() }
+      })
+    } finally { await app.dispose() }
   }
 }

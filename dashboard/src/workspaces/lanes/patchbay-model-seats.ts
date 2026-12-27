@@ -12,7 +12,7 @@ import {
   type PatchbayCable,
   type PatchbayModelSeat,
   type PatchbayUtility,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 
 interface Props {
   readonly utilities: readonly PatchbayUtility[]

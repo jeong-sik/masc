@@ -1,6 +1,6 @@
 /** Edits of the patch on the rack: its controls, its walks and the picked cable. */
 
-import { splitInJack, splitOutJack } from './patchbay-address'
+import { splitInJack, splitOutJack } from '../../lib/patchbay-address'
 import type { CableFocus } from './patchbay-cable-focus'
 import {
   cableTouches,

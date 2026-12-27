@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { importer } from '@coderline/alphatab'
 import { checkPassages } from './theme-music-passage.mjs'
+import { checkEngraving } from './theme-music-engraving.mjs'
 import { resizeDashboard } from './theme-inspection.mjs'
 
 // Exercise real archive editing, renderer bounds and playback expansion with
@@ -507,6 +508,7 @@ export async function checkGpEditor(page, url, directory, size) {
     await checkWriting(page, studio, dialog, pick, action, control, directory, size)
     await checkPassages(page, app, dialog, pick, action, control, directory, size,
       async () => importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(await download(page, pick('download'), 'gp'))))
+    await checkEngraving(page, app, studio, dialog, pick, action, control, download, directory, size)
     await checkMixer(page, app, dialog, pick, directory, size)
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'detached' })

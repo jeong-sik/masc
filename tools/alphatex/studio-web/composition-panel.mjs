@@ -31,18 +31,20 @@ function caption(text) {
 function neck(board, play) {
   let shape, cells, focused
   function build(instrument) {
-    const { tuning, frets, capo } = instrument
+    const { tuning, frets, capo, chromatic } = instrument
     const last = frets - capo
+    board.setAttribute('aria-label', chromatic ? '반음계 건반' : '기타 지판')
+    board.classList.toggle('ms-chromatic', !!chromatic)
     board.style.setProperty('--ms-fret-count', last + 1)
-    const labels = [caption('줄')]
+    const labels = [caption(chromatic ? 'MIDI' : '줄')]
     for (let fret = 0; fret <= last; fret++) {
-      const label = caption(fret)
+      const label = caption(chromatic ? tuning[0] + fret : fret)
       label.className = 'ms-fret-number'
-      if (fret && [0, 3, 5, 7, 9].includes((fret + capo) % 12)) label.classList.add('ms-fret-marker')
+      if (!chromatic && fret && [0, 3, 5, 7, 9].includes((fret + capo) % 12)) label.classList.add('ms-fret-marker')
       labels.push(label)
     }
     for (const [index, pitch] of tuning.entries()) {
-      const label = caption((index + 1) + ' · ' + pitchName(pitch + capo))
+      const label = caption(chromatic ? '음이름' : (index + 1) + ' · ' + pitchName(pitch + capo))
       label.className = 'ms-string-label'
       label.style.gridRow = index + 2
       labels.push(label)
@@ -54,7 +56,8 @@ function neck(board, play) {
       button.type = 'button'
       Object.assign(button.dataset, { pitch, string, fret })
       Object.assign(button.style, { gridRow: string + 1, gridColumn: fret + 2 })
-      button.onclick = () => play(pitch, string)
+      if (chromatic) button.dataset.black = String([1, 3, 6, 8, 10].includes(pitch % 12))
+      button.onclick = () => play(pitch, chromatic ? undefined : string)
       button.tabIndex = focused ? -1 : 0
       focused ??= button
       button.onfocus = () => {
@@ -72,12 +75,13 @@ function neck(board, play) {
       }
       const dot = caption('')
       button.append(dot)
-      return { pitch, string, button, dot, location: string + '번 줄 ' + fret + '프렛 ' + pitchName(pitch) }
+      const location = chromatic ? 'MIDI ' + pitch : string + '번 줄 ' + fret + '프렛'
+      return { pitch, string, button, dot, location: location + ' ' + pitchName(pitch) }
     })
     board.replaceChildren(...labels, ...cells.map(cell => cell.button))
   }
   return (instrument, harmony, picked, suggested) => {
-    const key = JSON.stringify([instrument.tuning, instrument.capo, instrument.frets])
+    const key = JSON.stringify([instrument.tuning, instrument.capo, instrument.frets, instrument.chromatic])
     if (key !== shape) {
       build(instrument)
       shape = key
@@ -89,7 +93,18 @@ function neck(board, play) {
       button.setAttribute('aria-label', label)
       button.dataset.tone = tone.kind
       button.classList.toggle('ms-picked-pitch', suggested ? suggested.get(pitch) === string : picked.has(pitch))
-      dot.textContent = tone.name
+      dot.textContent = instrument.chromatic ? pitchName(pitch) : tone.name
+    }
+    if (instrument.chromatic) {
+      const target = [...picked][0] ?? 60
+      const first = cells.find(cell => cell.pitch >= target) ?? cells.at(-1)
+      if (first && first.button !== focused && !board.contains(document.activeElement)) {
+        focused.tabIndex = -1
+        focused = first.button
+        focused.tabIndex = 0
+        const view = board.parentElement
+        view.scrollLeft = Math.max(0, focused.offsetLeft - view.clientWidth / 2)
+      }
     }
   }
 }
@@ -199,7 +214,8 @@ export function compositionPanel(host, actions) {
       hear.title = kindLabel[idea.tone.kind]
       hear.disabled = busy
       hear.onclick = () => {
-        if (writable && ui.leadIn.checked) actions.transition({ pitch: idea.pitch, tick: destination })
+        if (writable && ui.leadIn.checked) actions.transition({ pitch: idea.pitch, tick: destination,
+          ...(fretting ? { string: idea.string } : {}) })
         else play(idea.pitch, destination, false)
       }
       insert.textContent = '＋'
@@ -242,12 +258,14 @@ export function compositionPanel(host, actions) {
     ui.passage.textContent = passage(pending ? editRange : range)
     const editable = !busy && canSetSection !== false
     for (const field of form.elements) field.disabled = !editable
-    ui.reset.disabled = !editable || !original.length
+    ui.reset.disabled = !editable || !original.length && !state.mixedSelection
   }
 
   function draw() {
     if (!state || !panel.open) return
     const { track, instrument, picked, entry, busy, writable } = state
+    ui.ahead.textContent = instrument.chromatic ? '다음 마디 건반' : '다음 마디 지판'
+    ui.write.textContent = instrument.chromatic ? '건반으로 입력' : '지판으로 입력'
     const fingers = state.fretboard.stringed ? state.fretboard.positions() : undefined
     analysis = composition({ ...state, fingers }, ui.genre.value)
     const { current, target, borrowed } = analysis
@@ -267,7 +285,7 @@ export function compositionPanel(host, actions) {
     if (!writable) setWriting(false)
     const pitches = ahead ? new Set(analysis.ideas.map(idea => idea.pitch)) :
       new Set(track.notes.filter(note => picked.has(note.id)).map(note => note.pitch))
-    if (!ahead && !pitches.size && entry) pitches.add(entry.pitch)
+    if (!ahead && !pitches.size && entry?.pitch !== undefined) pitches.add(entry.pitch)
     ui.mark.textContent = !pitches.size ? '' : ahead ? '◎ 추천 음높이' : '◎ 선택 음높이'
     const suggested = ahead && fingers ? new Map(analysis.ideas.map(idea => [idea.pitch, idea.string])) : null
     drawNeck(instrument, displayed, pitches, suggested)
@@ -343,5 +361,5 @@ export function compositionPanel(host, actions) {
     const span = analysis?.current.sounding
     if (!span || tick < span.startTick || tick >= span.endTick) draw()
   }
-  return { update, position, destroy() { state = null; compare(null); panel.remove() } }
+  return { update, position, expand() { panel.open = true }, destroy() { state = null; compare(null); panel.remove() } }
 }

@@ -134,6 +134,18 @@
   color: var(--err-fg);
 }
 .ms-fretboard button.ms-picked-pitch > span {outline: 2px solid var(--focus); outline-offset: 1px}
+.ms-neck-scroll:has(.ms-chromatic) {position: relative}
+.music-studio .ms-fretboard.ms-chromatic button[data-fret] {
+  background: var(--bg-2);
+  min-height: 4.5rem;
+  align-items: end;
+  border-inline-start: 1px solid var(--line-2);
+}
+.music-studio .ms-fretboard.ms-chromatic button[data-black=true] {
+  background: var(--bg-0);
+  align-items: start;
+}
+.ms-chromatic button[data-fret] > span {font-size: 10px; border-radius: 5px}
 .ms-neck footer {color: var(--fg-3); gap: 3px 10px}
 .ms-neck .ms-key-chord {color: var(--brass-1)}
 .ms-neck .ms-key-tension {color: var(--err-fg)}

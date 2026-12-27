@@ -39,6 +39,8 @@ export function whyNoPicture({ state, why = '' }: Draft): string | null {
     case 'drawn': return null
     case 'drawing': return '그리는 중입니다.'
     case 'not_drawn': return `그리지 못했습니다. ${why}`
+    // It may have had one that somebody removed.
+    case 'never_drawn': return `지금은 그림이 없습니다. ${why}`
   }
 }
 

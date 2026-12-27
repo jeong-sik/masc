@@ -63,7 +63,9 @@ import type { WorkspaceViewProps } from '../types'
 import { ConnectorsPanel } from './connectors-panel'
 import { SharedStoragePanel } from './shared-storage-panel'
 import { isOff, switchOf } from './settings-switches'
-import { SETTINGS_PAGES, settingsPageOf, settingsPagePath, type SettingsPageId } from './settings-catalog'
+import {
+  SCREENS_OF_OTHER_MENUS, SETTINGS_PAGES, settingsGroupTitle, settingsPageOf, settingsPagePath, type SettingsPageId,
+} from './settings-catalog'
 import { type FieldDraft, forgetStagedEdits, type StagedEdits, stagedEdits, updateStagedEdits } from './settings-drafts'
 import { revertButtonId, SettingsFieldRow } from './settings-field-row'
 import { isChanged, isDotKeyQuery } from './settings-field-state'
@@ -107,7 +109,8 @@ function addressOfPage(id: string): string {
     case 'file': return RUNTIME_TOML_PATH
     default: {
       const page = SETTINGS_PAGES.find((spec) => spec.id === id)
-      return memberPage(id)?.path ?? (page === undefined ? ROUTE.settings : settingsPagePath(page.id))
+      if (page !== undefined) return memberPage(id)?.path ?? settingsPagePath(page.id)
+      return SCREENS_OF_OTHER_MENUS.find((screen) => screen.id === id)?.path ?? ROUTE.settings
     }
   }
 }
@@ -240,6 +243,14 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     const placed = placeSettings(schemaData?.categories ?? [], uiLang)
     return adminLocked ? placed.filter((page) => memberPage(page.id) !== undefined) : placed
   }, [schemaData, uiLang, adminLocked])
+  const elsewhere = useMemo(() => adminLocked ? [] : SCREENS_OF_OTHER_MENUS.map(({ id, path, title, about }) => ({
+    id,
+    title: resolveCopy(title, uiLang),
+    about: resolveCopy(about, uiLang),
+    group: resolveCopy(settingsGroupTitle('elsewhere')!, uiLang),
+    href: `#${path}`,
+    fields: [],
+  })), [uiLang, adminLocked])
   const allFields = useMemo(() => pages.flatMap((page) => page.fields), [pages])
   const fieldOf = (fullKey: string) => allFields.find((field) => field.full_key === fullKey)
 
@@ -313,20 +324,22 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   // What a panel holds is not searched, so its page is found by its name and by what it says of itself.
   const found = useMemo(() => {
     const words = wordsOf(effectiveSearchQuery)
-    const rows = pages.flatMap((page) => [
-      ...(PAGES_WITH_A_PANEL.has(page.id) ? [{ id: page.id, count: wordsFound(words, [page.title, page.about]) }] : []),
+    const byName = (page: { readonly id: string; readonly title: string; readonly about: string }) =>
+      ({ id: page.id, count: wordsFound(words, [page.title, page.about]) })
+    const rows = [...elsewhere.map(byName), ...pages.flatMap((page) => [
+      ...(PAGES_WITH_A_PANEL.has(page.id) ? [byName(page)] : []),
       ...page.sections.flatMap((section) => section.fields.map((field) => ({
         id: field.full_key,
         // A key also matches with spaces between its words, as the server writes it in English.
         count: wordsFound(words, [field.full_key, field.key.replace(/[_-]/g, ' '), field.label, field.description, page.title, section.title]),
       }))),
-    ])
+    ])]
     const most = Math.max(0, ...rows.map((row) => row.count))
     return {
       ids: new Set(rows.filter((row) => row.count > 0 && row.count === most).map((row) => row.id)),
       isNear: most > 0 && most < words.length,
     }
-  }, [pages, effectiveSearchQuery])
+  }, [pages, elsewhere, effectiveSearchQuery])
   const shownSections = useMemo<readonly (SettingsSection & { readonly key: string })[]>(() => {
     if (effectiveSearchQuery === '') {
       return (activePage?.sections ?? []).map((section) => ({
@@ -345,7 +358,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       }
     })).filter((section) => section.fields.length > 0)
   }, [pages, activePage, effectiveSearchQuery, found, sleeping])
-  const shownCount = pages.filter((page) => found.ids.has(page.id)).length + shownSections.reduce((count, section) => count + section.fields.length, 0)
+  const shownCount = [...pages, ...elsewhere].filter((page) => found.ids.has(page.id)).length + shownSections.reduce((count, section) => count + section.fields.length, 0)
   // The section the address names.
   const linkedSection = shownSections.find((section) => section.id === routeQuery.open)?.key
   // A closed section opens by itself while a link names it or it holds a changed value or an edit.
@@ -652,7 +665,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     { id: HOME_ID, label: HOME_TITLE, href: `#${ROUTE.settings}`, group: null },
     ...listedPages.map(({ id, title, href, edited, group }) => ({ id, label: title, href, edited, group })),
   ], [listedPages])
-  const foundPages = listedPages.filter((page) => found.ids.has(page.id)).map((page) => ({ ...page, group: null, fields: [] }))
+  const foundPages = [...listedPages, ...elsewhere].filter((page) => found.ids.has(page.id)).map((page) => ({ ...page, group: null, fields: [] }))
 
   const renderField = (field: ConfigField, reloadOnHeading: boolean): ReactNode => html`
     <${SettingsFieldRow}
@@ -915,7 +928,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         `}
 
         ${!effectiveSearchQuery && pageId === null && html`
-          <${SettingsHome} pages=${listedPages} onOpenPage=${openAtHeading} onOpenField=${openField} showKeyPath=${keyPathsVisible} />
+          <${SettingsHome} pages=${[...listedPages, ...elsewhere]} onOpenPage=${openAtHeading} onOpenField=${openField} showKeyPath=${keyPathsVisible} />
         `}
 
         ${schemaData !== null && foundPages.length > 0 && html`

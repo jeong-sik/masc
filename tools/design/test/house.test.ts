@@ -19,3 +19,15 @@ test('a fault is told once, by the worst of it, with the sizes where it is one',
   // Where it is at every size, none has to be named.
   assert.deepEqual(told(30, 20, 40), [{ value: [40, 1], at: [] }])
 })
+
+test('a fault on some of several pages says on which, unless its place says so', () => {
+  const said = (at: (page: string) => string, past: Readonly<Record<string, number>>) => house(Object.entries(past).map(([frame, by]) => {
+    const [page = '', size = ''] = frame.split(' '), place = at(page)
+    return { frame: { ...readFrame(size)!, page }, measured: [{ check: 'spill', value: [by, 1], say: 'past the edge', at: place, like: place } satisfies Measured] }
+  })).flatMap(b => b.readings.filter(({ value: [by] }) => by > 0).map(r => r.say))
+  // A header stands on all of them, and what is on the page menu nowhere else.
+  assert.deepEqual(said(() => 'e1', { 'home 390': 9, 'home 1440': 9, 'menu 390': 0, 'menu 1440': 0 }), ['home: past the edge'])
+  assert.deepEqual(said(() => 'e1', { 'home 390': 9, 'home 1440': 0, 'menu 390': 9, 'menu 1440': 0 }), ['390: past the edge'])
+  assert.deepEqual(said(page => `${page}:e1`, { 'home 390': 0, 'home 1440': 0, 'menu 390': 9, 'menu 1440': 9 }), ['past the edge'])
+  assert.deepEqual(said(page => `${page}:e1`, { 'home 390': 0, 'home 1440': 0, 'menu 390': 9, 'menu 1440': 0 }), ['390: past the edge'])
+})

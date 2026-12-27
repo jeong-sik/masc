@@ -78,6 +78,8 @@ let a_foundation_goes_out_before_its_page ~sw folder =
   let goes_on more = (does run "design_draw" (("design", string "slow-bread") :: more)).pictures in
   let with_a_page = [ "glance of " ^ page ^ " at 390" ] in
   texts "a page goes on from it" with_a_page (goes_on [ "from", `Int 1; "page", string page ]);
+  ignore (does run "design_release" (release ~draft:"slow-bread/2" []) : told);
+  texts "which is something new" [ "slow-bread@1.1.0"; "slow-bread@1.0.0" ] (out run);
   texts "and stays when only its foundation is sent" with_a_page
     (goes_on [ "from", `Int 2; "foundation", string "ink = #333" ]);
   Alcotest.(check bool) "nothing new is no draft" true
@@ -108,6 +110,8 @@ let what_cannot_be_read_does_not_go_out ~sw folder =
     `Assoc [ "tar", string tar; "bytes", `Int 1; "files", `List []; "lost", `List [] ] in
   let packs tar = run.played.reply <- (fun asked ->
       if String.equal asked.ask "carry" then Answers (answers tar) else knows asked) in
+  run.played.reply <- (fun asked -> if String.equal asked.ask "pages" then Refuses "unreadable" else knows asked);
+  refused_and_then_out run "nobody can tell its pages apart";
   packs (Bytes.name "bytes that are nowhere");
   refused_and_then_out run "the tar is not there";
   packs (ok (Bytes.put drawn "no tar"));
@@ -123,14 +127,8 @@ let a_lost_first_commit_never_reuses_its_number ~sw folder =
   (* End the transaction after the name file is written. Store.write's
      final COMMIT fails, but opening the store again must find the number. *)
   let failed = Store.write run.kit.store (fun db ->
-      let draft = match ok (Drafts.find db ~design 1) with
-        | Some draft -> draft
-        | None -> Alcotest.fail "the first draft is missing" in
-      let version = match ok (Releases.next db run.kit.names run.kit.kept draft) with
-        | Releases.Goes_out plan -> plan.version
-        | Releases.There_already _ -> Alcotest.fail "nothing has gone out" in
       let last = ok (Names.last run.kit.names design) in
-      ok (Names.give_out run.kit.names design { last with version = Some version });
+      ok (Names.give_out run.kit.names design { last with version = Address.version_of_text "1.0.0" });
       ok (Store.add db "ROLLBACK" []);
       Ok ()) in
   is "commit failed" true (Result.is_error failed);

@@ -8,10 +8,6 @@ type accepted_inbound =
   ; operation_id : string
   }
 
-val effective_team_id :
-  app:Server_slack_gateway_app.gateway_app -> event_team_id:string option ->
-  gateway_team_id:string option -> string option
-
 val viewing_context_metadata : string option -> (string * string) list
 
 val slack_file_refs :
@@ -27,7 +23,7 @@ val record_event :
   app:Server_slack_gateway_app.gateway_app -> writer:Server_slack_keeper_queue_entry.writer ->
   registration:string option -> render:(string -> string) ->
   context_cache:Slack_context_cache.t -> clock:_ Eio.Time.clock -> base_dir:string ->
-  team_id:string option -> Slack_gateway_state.slack_event ->
+  Slack_gateway_state.slack_event ->
   (Masc.Keeper_external_attention.item, string) result option
 
 val operation_receipt :

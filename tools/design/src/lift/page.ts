@@ -6,6 +6,7 @@ import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { MARK } from '../expand.ts'
 import type { Browser } from '../eyes/browser.ts'
 import { refuse } from '../expression.ts'
+import { PAGE_NAME } from '../page-name.ts'
 import { isElement, isPlain, isText, nodesOf, pageOf } from '../tree.ts'
 import type { Lifted } from './account.ts'
 import { type Change, changesOf, heldAgainst } from './against.ts'
@@ -14,6 +15,7 @@ import { decides } from './decides.ts'
 import type { Decision } from './decisions.ts'
 import { promising } from './draft.ts'
 import { isOwn, laid, marksOf, readingOf, readingsOf, screensFor, type Sheets, sheetsOf } from './drawn.ts'
+import { asOnePage, WHY_ONE } from './one-page.ts'
 import type { Statement } from './places.ts'
 import { promisesOf } from './promised.ts'
 import { pictured, type Readings } from './readings.ts'
@@ -29,8 +31,8 @@ const RENAMED = 'They have other names in the foundation, and in the sheet too: 
 const NOTHING = 'the page writes no colour, size or font of its own, so there is nothing to read off it. No script of it runs here, and nothing is fetched. Take it as a browser has it after its scripts, put the rules of its style sheets into it, and import that'
 const UNWORN = 'no rule of the page uses its custom properties, and it writes no other colour, size or font. Import its style sheet by itself to have them in a foundation, or take the page as a browser has it after its scripts'
 
-export async function fromPage(source: string, name: string, lang: string, browser: Browser): Promise<Lifted> {
-  const sheets = await sheetsOf(browser, source), { said, watched, screen, used } = sheets, screens = screensFor(sheets, /color-scheme|light-dark\(/.test(source)), [narrow] = screens.frames
+export async function fromPage(written: string, name: string, lang: string, browser: Browser): Promise<Lifted> {
+  const source = asOnePage(written), sheets = await sheetsOf(browser, source), { said, watched, screen, used } = sheets, screens = screensFor(sheets, /color-scheme|light-dark\(/.test(source)), [narrow] = screens.frames
   // No value is read off the narrow screen in the dark. It is there to see that the page stays what it was on that one too.
   const frames = [...screens.frames, ...(narrow && screens.frames.some(f => f.dark) ? [{ ...narrow, dark: true }] : [])]
   const first = await laid(browser, { html: marked(source, said), css: '', lang }, { ...screens, frames }, marksOf(sheets), (drawing, frame) => readingOf(drawing, frame, sheets))
@@ -48,7 +50,7 @@ export async function fromPage(source: string, name: string, lang: string, brows
     return {
       from: 'page', read: promised.read, sheet: now.sheet, held,
       told: [
-        ...far, ...(first.seen.some(s => s.facts.height > s.whole.height) ? [tell('the end of the page', 'approximated', `Only its first ${first.seen[0]?.whole.height}px and its height were held against the original.`)] : []),
+        ...far, ...(source === written ? [] : [tell(PAGE_NAME, 'approximated', WHY_ONE)]), ...(first.seen.some(s => s.facts.height > s.whole.height) ? [tell('the end of the page', 'approximated', `Only its first ${first.seen[0]?.whole.height}px and its height were held against the original.`)] : []),
         ...tellAll(calledAnew(now.decisions), 'approximated', RENAMED),
         ...tellAll(now.decisions.filter(d => d.isPlain).map(d => d.name), 'approximated', PLAINLY),
         ...grew(now.decisions, screen), ...reworded(now.decisions, now.lines, now.plainly, readings), ...near,

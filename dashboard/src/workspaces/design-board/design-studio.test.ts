@@ -90,7 +90,7 @@ it('finds the worker when its start invalidates the plugin list', async () => {
 })
 
 it.each<[string, Partial<Draft>]>([
-  ['is still being drawn', { state: 'drawing' }],
+  ['was never drawn', { state: 'never_drawn', why: 'Keeper가 이 시안을 다시 보면 그립니다.' }],
   ['has a promise that cannot be judged', { promises: [{ text: 'sizes <= 4', verdict: 'not_comparable', say: '' }] }],
 ])('shows the question that waits when the last draft %s', async (_what, last) => {
   studio = designStudio({ designs: [{ ...bread, drafts: [aDraft(3, [], last), ...drafts] }], installation: board })

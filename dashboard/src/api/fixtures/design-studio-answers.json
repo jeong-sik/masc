@@ -33,11 +33,12 @@
           "note": "",
           "who": "bakery",
           "at": 1798243500.25,
-          "state": "drawing",
+          "state": "never_drawn",
           "shots": [],
           "faults": 0,
           "report": [],
-          "promises": []
+          "promises": [],
+          "why": "Keeper가 이 시안을 다시 보면 그립니다."
         },
         "release": "2.0.0",
         "at": 1798243500.25
@@ -57,11 +58,12 @@
           "note": "",
           "who": "bakery",
           "at": 1798243500.25,
-          "state": "drawing",
+          "state": "never_drawn",
           "shots": [],
           "faults": 0,
           "report": [],
-          "promises": []
+          "promises": [],
+          "why": "Keeper가 이 시안을 다시 보면 그립니다."
         },
         "release": "2.0.0",
         "at": 1798243500.25
@@ -77,7 +79,7 @@
     "owner": "bakery",
     "readers": ["sign-painter"],
     "drafts": [
-      { "n": 5, "from": 4, "took": {}, "wears": "ferry-ticket/3", "note": "", "who": "bakery", "at": 1798243500.25, "state": "drawing", "shots": [], "faults": 0, "report": [], "promises": [] },
+      { "n": 5, "from": 4, "took": {}, "wears": "ferry-ticket/3", "note": "", "who": "bakery", "at": 1798243500.25, "state": "never_drawn", "shots": [], "faults": 0, "report": [], "promises": [], "why": "Keeper가 이 시안을 다시 보면 그립니다." },
       { "n": 4, "from": 3, "took": { "colour": "ferry-ticket/3", "type": "ferry-ticket/3" }, "wears": null, "note": "", "who": "bakery", "at": 1798243400.25, "state": "drawing", "shots": [], "faults": 0, "report": [], "promises": [] },
       { "n": 3, "from": 2, "took": {}, "wears": null, "note": "", "who": "bakery", "at": 1798243300.25, "state": "not_drawn", "shots": [], "faults": 0, "report": [], "promises": [], "why": "페이지가 너무 무겁습니다." },
       {

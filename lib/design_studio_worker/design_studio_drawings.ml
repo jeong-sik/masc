@@ -10,29 +10,26 @@ module Words = Design_studio_words
 open Result.Syntax
 
 type made = { drawn : Protocol.drawn; maker : Engine.maker }
-type asked = { draft : Drafts.t; brief : string }
 
 type t = {
-  sw : Eio.Switch.t;
   store : Store.t;
   kept : Bytes.t;
   drawn : Bytes.t;
   engine : Engine.t;
   now : unit -> float;
   jobs : (made, Engine.trouble) result Jobs.t;
-  mutable in_turn : asked list;  (* The next one first. *)
-  mutable takes_turns : bool;  (* A fiber draws them. *)
 }
 
 let create ~sw store ~kept ~drawn engine ~now =
-  { sw; store; kept; drawn; engine; now; jobs = Jobs.create ~sw ~is_final:Engine.is_final; in_turn = [];
-    takes_turns = false }
+  { store; kept; drawn; engine; now; jobs = Jobs.create ~sw ~is_final:Engine.is_final }
 
 type trouble =
   | Records of string
   | Flawed of { flaw : Foundation.flaw; mending : Foundation.mending list }
   | Unanswered of Engine.trouble
   | Goes_on
+
+type asked = { draft : Drafts.t; brief : string }
 
 let file studio name = Bytes.get studio.drawn name
 
@@ -69,18 +66,18 @@ let maker_shape = Argument_shape.(checked (function
 let maker_text ({ engine; browser } : Engine.maker) = Store.texts [ engine; browser ]
 
 (* A row that says it in another way, such as one of another version of the
-   worker, is as good as none: the drawing can be made again. Whoever makes it
-   says so in the log. *)
-let of_row ~unread row =
+   worker, is as good as none: the drawing can be made again. *)
+let of_row row =
   let made =
     let* maker = Store.json_at maker_shape row 0 in
     let+ drawn = Store.json_at Protocol.drawn row 1 in
     { drawn; maker } in
-  Result.iter_error unread made;
+  Result.iter_error (fun why -> prerr_endline ("Design Studio draws anew what it cannot read: " ^ why)) made;
   Ok (Result.to_option made)
 
-let files ({ drawn = { page; shown; _ }; _ } : made) =
-  page :: List.concat_map (fun ({ picture; glance; outline; facts; _ } : Protocol.shown) ->
+let files ({ drawn = { pages; shown; _ }; _ } : made) =
+  List.map (fun ({ html; _ } : Protocol.page) -> html) pages
+  @ List.concat_map (fun ({ picture; glance; outline; facts; _ } : Protocol.shown) ->
       [ picture; glance; outline; facts ]) shown
 
 (* A list asks this of twenty drawings, and the facts of a long page alone can
@@ -89,13 +86,13 @@ let has_files studio made = List.for_all (Bytes.has studio.drawn) (files made)
 
 let can_be_read studio made = List.for_all (fun name -> Result.is_ok (file studio name)) (files made)
 
-let find studio what ~by ~unread =
+let find studio what ~by =
   let asked, values = match by with
     | None -> "", []
     | Some maker -> "AND made_by = ? ", [ maker_text maker ] in
   let found = Store.read studio.store (fun db ->
       Store.first db (Printf.sprintf "SELECT made_by, drawn FROM drawings WHERE what = ? %sORDER BY seq DESC LIMIT 1" asked)
-        (Store.text what :: values) (of_row ~unread)) in
+        (Store.text what :: values) of_row) in
   (* The store writes down its own trouble, which names folders of this machine. *)
   Result.map_error (fun (_ : string) -> Records "the records of its drawings cannot be read") (Result.map Option.join found)
 
@@ -130,9 +127,7 @@ let draw studio { address; what; to_ask; question } ~fetch () =
 
 let made studio asked ~by ~fetch ~until =
   let* subject = subject studio asked in
-  let unread why =
-    prerr_endline (Printf.sprintf "Design Studio draws %s anew and cannot read what is there: %s" subject.address why) in
-  let* kept = find studio subject.what ~by ~unread in
+  let* kept = find studio subject.what ~by in
   match kept with
   | Some made when can_be_read studio made -> Ok made
   | Some _ | None ->
@@ -172,7 +167,7 @@ let current studio asked =
   | Error trouble -> Error (Not_drawn trouble)
   | Ok { what; _ } ->
     (* One whose files are gone can be made again and is as good as none. *)
-    (match find studio what ~by:None ~unread:ignore, Jobs.state studio.jobs what with
+    (match find studio what ~by:None, Jobs.state studio.jobs what with
      | Error trouble, _ -> Error (Not_drawn trouble)
      | Ok (Some made), _ when has_files studio made -> Ok made
      | Ok (Some _ | None), Some (Jobs.Ended (Ok made)) when has_files studio made -> Ok made
@@ -184,36 +179,3 @@ let state studio asked =
   match current studio asked with Ok made -> Drawn made.drawn | Error state -> state
 
 let latest studio asked = Result.to_option (current studio asked)
-
-(* -- Drawing while nobody waits. -- *)
-
-let newest_first (one : asked) (other : asked) =
-  let turn { draft = { at; design; n; _ }; brief = _ } = at, design, n in
-  Stdlib.compare (turn other) (turn one)
-
-(* The browser serves whoever comes first, and only one of these is ever with
-   it. So a Keeper who draws waits for that one at most. *)
-let rec draw_in_turn studio =
-  (* The answer that says of them that they are being drawn goes first. *)
-  Eio.Fiber.yield ();
-  match studio.in_turn with
-  | [] -> studio.takes_turns <- false
-  | next :: later ->
-    studio.in_turn <- later;
-    (match state studio next with
-     | Never_drawn ->
-       let never = lazy (fst (Eio.Promise.create ())) in
-       (* Whoever looks next finds what became of it. *)
-       ignore (make studio next ~fetch:false ~until:never : (made, trouble) result)
-     (* A Keeper had it drawn meanwhile. *)
-     | Drawn _ | Being_drawn | Not_drawn _ -> ());
-    draw_in_turn studio
-
-let give_a_turn studio asked =
-  studio.in_turn <- List.sort_uniq newest_first (asked :: studio.in_turn);
-  if not studio.takes_turns then begin
-    studio.takes_turns <- true;
-    Eio.Fiber.fork_daemon ~sw:studio.sw (fun () -> draw_in_turn studio; `Stop_daemon)
-  end
-
-let take_turns_back studio = studio.in_turn <- []

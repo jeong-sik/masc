@@ -3,7 +3,8 @@
 // property of an element hangs on.
 import { cssName } from '../css.ts'
 import type { Rule } from '../eyes/rules.ts'
-import type { Named } from '../remember.ts'
+import { NUMBERS } from '../pages.ts'
+import type { Named, Remembered } from '../remember.ts'
 import { PAGE, partKey, STYLES } from './keys.ts'
 import type { Laid, One, Thing } from './laid.ts'
 import { moved } from './order.ts'
@@ -102,8 +103,11 @@ const painted = ({ kind }: Named) => kind === 'colour' || kind === 'shadow'
 /** What a changed custom property or animation leads back to: the keys of what was written, and the rules among it. */
 interface Root { readonly keys: ReadonlySet<string>; readonly rules: ReadonlySet<Rule> }
 
-/** `typed` when the sheet was typed anew: then its rules are the page's. */
-export function causesOf({ before, after, things, page, text: { holder } }: Laid, typed: boolean, { key: own, around, moving }: Wrote): Causes {
+/** What a page is told of its place among the others. */
+const numbered = ({ frame: { page = '' }, among }: Remembered) => ({ [NUMBERS.number]: `${among.indexOf(page)}`, [NUMBERS.count]: `${among.length}` })
+
+/** `typed` when the sheet was typed anew: then its rules are the page's. `turned` are the keys of what was done to its pages, which gives others another number. */
+export function causesOf({ before, after, things, page, text: { holder } }: Laid, typed: boolean, { key: own, around, moving }: Wrote, turned: readonly string[]): Causes {
   const known = Object.keys({ ...after.names, ...before.names }), names = known.filter(name => before.names[name]?.is !== after.names[name]?.is)
   /** The names whose value is such a one, before and after. */
   const only = (such: (name: Named) => boolean): ReadonlySet<string> => new Set(known.filter(name => [before.names[name], after.names[name]].every(n => !n || such(n))))
@@ -128,6 +132,7 @@ export function causesOf({ before, after, things, page, text: { holder } }: Laid
   // The names of the foundation arrive as custom properties. One that is made
   // of a changed one is changed itself, and hangs on the same.
   const roots = new Map<string, Root>(names.filter(n => !times.has(n)).map(n => [cssName(n), { keys: new Set([n]), rules: new Set() }]))
+  for (const { property } of differing(numbered(before), numbered(after))) roots.set(property, { keys: new Set(turned), rules: new Set() })
   /** Whether that told something new. */
   const add = (name: string, more: readonly Root[]): boolean => {
     const root = roots.get(name), all = root ? [root, ...more] : more

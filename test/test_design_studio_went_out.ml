@@ -16,13 +16,14 @@ let tar =
 
 (* slow-bread@1.0.0, made of the first draft. *)
 let goes_out run =
-  let { Kit.store; names; kept; _ } = run.kit in
+  let { Kit.store; names; kept; _ } as kit = run.kit in
   let draft = List.find (fun (draft : Drafts.t) -> draft.n = 1) (drafts run) in
   let bytes = String.length tar and tar = ok (Bytes.put kept tar) in
-  match ok (Store.read store (fun db -> Releases.next db names kept draft)) with
-  | Releases.There_already _ -> Alcotest.fail "nothing went out before"
-  | Goes_out plan ->
-    (match ok (Releases.keep store names kept draft plan ~tar ~bytes ~note:"" ~who:"bakery" ~now:1.) with
+  match Pack.next kit draft with
+  | Error (Reply.Wrong why | Down why) -> Alcotest.fail why
+  | Ok (Releases.There_already _) -> Alcotest.fail "nothing went out before"
+  | Ok (Goes_out plan) ->
+    (match ok (Releases.keep store names draft plan ~tar ~bytes ~note:"" ~who:"bakery" ~now:1.) with
      | Some _ -> ()
      | None -> Alcotest.fail "nobody came in between")
 

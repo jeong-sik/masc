@@ -32,7 +32,7 @@ let default_reaction_reads ~(app : Server_slack_gateway_app.gateway_app) ~clock 
    neither the reactor's workspace nor the thread, so Slack is asked. Nothing
    of the reaction is kept yet. A read that fails refuses the event, so
    Slack sends it again. *)
-let judge_reaction ~(app : Server_slack_gateway_app.gateway_app) ~team_id ~user_directory ~clock ~base_dir ~conversation
+let judge_reaction ~(app : Server_slack_gateway_app.gateway_app) ~user_directory ~clock ~base_dir ~conversation
     ~event_team_id ~(reads : Server_slack_reaction_turn.reads)
     (reaction : Server_slack_reaction_turn.t) =
   let { Server_slack_reaction_turn.channel_id; message_ts; user_id; emoji = _; event_ts } =
@@ -84,7 +84,7 @@ let judge_reaction ~(app : Server_slack_gateway_app.gateway_app) ~team_id ~user_
             ~keeper_name ~channel_id ~event_id:event_ts ~user_id
             ~sender_team_id:(Some reactor_team_id)
             ~place:
-              (Server_slack_original_dispatch.guest_place ~app ~conversation ~event_team_id ~gateway_team_id:team_id ~channel_id)
+              (Server_slack_original_dispatch.guest_place ~app ~conversation ~event_team_id ~channel_id)
         with
         | Server_slack_sender_gate.Turned_away { receipt; notice = _ }, _ -> settled receipt
         | Server_slack_sender_gate.Admitted, registration ->
@@ -118,7 +118,7 @@ let judge_reaction ~(app : Server_slack_gateway_app.gateway_app) ~team_id ~user_
    text and thread, and the queue takes it once. No turn mark is placed: the
    message is the Keeper's own, and without [external_message_id] neither the
    receipt nor the turn's later states have one to mark. *)
-let accept_reaction ~(app : Server_slack_gateway_app.gateway_app) ~team_id ~dispatch_for_delivery ~base_dir ~event_team_id
+let accept_reaction ~(app : Server_slack_gateway_app.gateway_app) ~dispatch_for_delivery ~base_dir ~event_team_id
     ~(admission : Server_slack_original_messages.message_admission)
     (admitted : admitted_reaction) (reaction : Server_slack_reaction_turn.t) =
   let keeper_name = app.Server_slack_gateway_app.keeper_name in
@@ -137,18 +137,16 @@ let accept_reaction ~(app : Server_slack_gateway_app.gateway_app) ~team_id ~disp
       -> Keeper_external_attention.Mention
   in
   let* (original : Keeper_external_attention.item) =
-    Server_slack_original_messages.record_reaction_attention ~base_dir ~keeper_name ~team_id
-      ~admission:(Server_slack_original_messages.admission_metadata ~app admission)
-      ~activity_team_id:(Server_slack_inbound.effective_team_id ~app ~event_team_id ~gateway_team_id:team_id)
+    Server_slack_original_messages.record_reaction_attention ~app ~base_dir ~admission
       ~channel_name:admitted.channel_name ~root_ts:admitted.root_ts ~user_name
       ~content:admitted.content ~urgency reaction
     |> retryable
   in
   let* route = Server_slack_original_messages.original_route original in
   let dedupe_key = Server_slack_reaction_turn.attention_key reaction in
-  let* team_id, channel_name, root_ts =
+  let* channel_name, root_ts =
     match original.conversation.surface with
-    | Surface_ref.Slack { team_id = saved; channel_id = channel; channel_name; thread_ts = Some root_ts }
+    | Surface_ref.Slack { team_id; channel_id = channel; channel_name; thread_ts = Some root_ts }
       when route = Server_slack_original_messages.Triggered_route && String.equal channel_id channel
         && String.equal original.keeper_name keeper_name && String.equal original.dedupe_key dedupe_key
         && String.equal original.event_id (Keeper_external_attention.event_id_of_dedupe_key dedupe_key)
@@ -156,24 +154,22 @@ let accept_reaction ~(app : Server_slack_gateway_app.gateway_app) ~team_id ~disp
         && String.equal original.conversation.conversation_id (Server_slack_keeper_queue_entry.slack_conversation_id ~channel_id)
         && String.equal original.content_preview admitted.content
         && original.actor.actor_id = Some user_id && original.actor.authority = Keeper_chat_store.External
-        && Option.for_all (fun team -> String.equal team (Option.value saved ~default:app.Server_slack_gateway_app.team_id)) team_id ->
-      Ok (saved, channel_name, root_ts)
+        && team_id = Some app.team_id ->
+      Ok (channel_name, root_ts)
     | Surface_ref.Slack _ | Surface_ref.Dashboard _ | Surface_ref.Discord _
     | Surface_ref.Webhook _ | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Gate _ ->
       Server_slack_gateway_app.ingress_refusal "original reaction attention does not match this Slack reaction"
   in
-  let* admission = Server_slack_original_messages.read_admission ~app ~sender_team_id:(Some admitted.reactor_team_id) original.metadata in
-  match admission with
-  | None -> Server_slack_gateway_app.ingress_refusal "no matching committed Slack reaction admission"
-  | Some saved when not (Option.equal String.equal saved.Server_slack_original_messages.registration admitted.registration) ->
+  let* saved = Server_slack_original_messages.read_admission ~app ~sender_team_id:(Some admitted.reactor_team_id) original.metadata in
+  if not (Option.equal String.equal saved.Server_slack_original_messages.registration admitted.registration) then
     Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
-  | Some saved ->
-    let* current = Server_slack_original_dispatch.admission_current ~app ~user_id ~channel_id ~team_id ~event_team_id saved in
+  else
+    let* current = Server_slack_original_dispatch.admission_current ~app ~user_id ~channel_id ~event_team_id saved in
     if not current then Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
     else
       let registration = saved.Server_slack_original_messages.registration in
       let* continuation_channel =
-        Server_slack_keeper_queue_entry.slack_continuation ~app ~registration ~conversation:saved.Server_slack_original_messages.conversation ~team_id ~channel_id
+        Server_slack_keeper_queue_entry.slack_continuation ~app ~registration ~conversation:saved.Server_slack_original_messages.conversation ~channel_id
           ~thread_ts:(Some root_ts) ~user_id ~sender_team_id:saved.Server_slack_original_messages.sender_team_id
         |> retryable
       in
@@ -186,11 +182,11 @@ let accept_reaction ~(app : Server_slack_gateway_app.gateway_app) ~team_id ~disp
         { Gate_keeper_backend.continuation_channel
         ; fork_candidate = None
         ; mention_source = Gate_keeper_backend.Recorded_mentions []
-        ; surface = Surface_ref.Slack { team_id; channel_id; channel_name; thread_ts }
+        ; surface = Surface_ref.Slack { team_id = Some app.team_id; channel_id; channel_name; thread_ts }
         ; conversation_id = Some conversation_id
         ; external_message_id = None
         ; attachments = []
-        ; workspace_id = team_id
+        ; workspace_id = Some app.team_id
         }
       in
       let operation_id = Server_slack_reaction_turn.operation_id reaction in
@@ -198,13 +194,13 @@ let accept_reaction ~(app : Server_slack_gateway_app.gateway_app) ~team_id ~disp
         { channel = State.channel
         ; channel_user_id = user_id
         ; channel_user_name = Option.value original.actor.display_name ~default:user_id
-        ; channel_workspace_id = Option.value team_id ~default:""
+        ; channel_workspace_id = app.team_id
         ; keeper_name
         ; content = original.content_preview
         ; idempotency_key = operation_id
         ; metadata =
-            [ "conversation_id", conversation_id; "slack.channel_id", channel_id ]
-            @ Server_slack_original_messages.metadata_opt "slack.team_id" team_id
+            [ "conversation_id", conversation_id; "slack.channel_id", channel_id
+            ; "slack.team_id", app.team_id ]
             @ Server_slack_original_messages.metadata_opt "slack.thread_ts" thread_ts
         }
       in
@@ -214,7 +210,7 @@ let accept_reaction ~(app : Server_slack_gateway_app.gateway_app) ~team_id ~disp
 (* A person's emoji on a message this app's bot wrote (RFC
    a-keeper-uses-slack-to-the-full §3.3): a turn of the Keeper, answered in
    the message's thread. *)
-let submit_reaction ~(app : Server_slack_gateway_app.gateway_app) ~team_id ~user_directory ~reads ~dispatch_for_delivery
+let submit_reaction ~(app : Server_slack_gateway_app.gateway_app) ~user_directory ~reads ~dispatch_for_delivery
     ~clock ~base_dir ~conversation ~event_team_id (reaction : Server_slack_reaction_turn.t) =
   Slack_observability.record_gateway_event ~route:Slack_observability.Triggered
     Slack_observability.Reaction_added;
@@ -226,7 +222,7 @@ let submit_reaction ~(app : Server_slack_gateway_app.gateway_app) ~team_id ~user
       match
         Eio.Time.with_timeout clock (Env_config_slack.read_before_ack_sec ()) (fun () ->
           Ok
-            (judge_reaction ~app ~team_id ~user_directory ~clock ~base_dir ~conversation
+            (judge_reaction ~app ~user_directory ~clock ~base_dir ~conversation
                ~event_team_id ~reads reaction))
       with
       | Ok judged -> judged
@@ -246,8 +242,8 @@ let submit_reaction ~(app : Server_slack_gateway_app.gateway_app) ~team_id ~user
       in
       let* current =
         Server_slack_original_dispatch.admission_current ~app ~user_id:reaction.user_id ~channel_id:reaction.channel_id
-          ~team_id ~event_team_id admission
+          ~event_team_id admission
       in
       if not current then Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
-      else accept_reaction ~app ~team_id ~dispatch_for_delivery ~base_dir ~event_team_id
+      else accept_reaction ~app ~dispatch_for_delivery ~base_dir ~event_team_id
           ~admission admitted reaction

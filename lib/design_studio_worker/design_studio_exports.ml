@@ -10,7 +10,7 @@ let address = checked Address.of_text text
 
 let draft_or otherwise = function
   | Address.Draft (design, which) -> Ok { design; which }
-  | Design _ | Element _ -> Error otherwise
+  | Design _ | Page _ | Element _ -> Error otherwise
 
 let at_draft = checked (draft_or "must be a draft, such as slow-bread/4") address
 
@@ -71,8 +71,8 @@ let parts = checked (fun parts ->
     Result.map (fun () -> parts) (Masc_result_list.iter read parts)) (by_name any_text)
 
 let brief = may "brief" (told "For a new design: what was asked for, in the words of whoever asked" text)
-let frames =
-  may "frames" (told "Widths, such as 390 or 1440 dark, or sizes, such as 1080x1350" (many ~least:1 text))
+let sizes = "Widths, such as 390 or 1440 dark, or sizes, such as 1080x1350"
+let frames words = may "frames" (told words (many ~least:1 text))
 
 let draw = closed (
     that (function
@@ -91,7 +91,7 @@ let draw = closed (
                                             picture_files)
           and+ fonts = may "fonts" (told "Custom font files (.woff2, .ttf, .otf) of the shared folder, each under its \
                                           CSS family name" font_files)
-          and+ frames = frames
+          and+ frames = frames (sizes ^ ". Of several pages, share 1200x630 is a size for the page share alone")
           and+ lang = may "lang" Words.lang
           and+ from = may "from" (told "The draft that this one goes on from. Page, foundation, parts, pictures, fonts \
                                         and frames that you leave out are as in that one" from_one)
@@ -108,7 +108,8 @@ let page_edit = closed (
         | (None, (None, None)), (None, Some mark, None), (Some where, Some beside) -> Ok (Move { mark; where; beside })
         | (None, (None, None)), (None, None, Some mark), (None, None) -> Ok (Remove mark)
         | _ -> Error "each edit is old and new; or put, where and of; or move, where and of; or remove")
-      (let+ inside = may "in" (told "Where old stands: an element such as e12, or a part" text)
+      (let+ inside = may "in" (told "Where old stands: an element such as e12 or menu:e12, a page such as menu, or a \
+                                     part" text)
        and+ old = may "old" (told "Exact text that stands there once" text) and+ new_ = may "new" any_text
        and+ put = may "put" (told "Markup" text) and+ move = may "move" (told "An element" text)
        and+ remove = may "remove" (told "An element" text)
@@ -142,8 +143,9 @@ let read = closed (
         | Some what, None -> read (Some (Text what))
         | None, Some file -> read (Some (File file))
         | Some _, Some _ -> Error "Give what or file, and not both")
-      (let+ subject = may "of" (told "A design, a draft such as slow-bread/4, a release such as slow-bread@1.0.0, or an \
-                                      element such as slow-bread/4#e12 or slow-bread/4#bread-day/e2" address)
+      (let+ subject = may "of" (told "A design, a draft such as slow-bread/4, a release such as slow-bread@1.0.0, one \
+                                      of several pages such as slow-bread/4:menu, or an element such as \
+                                      slow-bread/4#e12 or slow-bread/4#bread-day/e2" address)
        and+ what = may "what" (told "One text of a draft, or of a design: its brief, the answers of people, its \
                                      releases, or the pins, which are words that they left at places of its pictures. \
                                      losses is what did not come along with an import. Whole, however long" what)
@@ -194,10 +196,11 @@ let look = closed (
         if List.compare_length_with subjects 1 > 0 && not (is_at_rest how) then
           Error "state, stress, moments and cases show one draft or element at a time"
         else Ok (Look { subjects; frame; at; scale = Option.value scale ~default:1; how }))
-      (let+ subjects = need "of" (told "One draft or element, or up to six to see beside each other"
+      (let+ subjects = need "of" (told "One draft, page or element, such as slow-bread/4, slow-bread/4:menu or \
+                                        slow-bread/4#e12, or up to six to see beside each other"
                                    (no_more_than most_beside (many ~least:1 address)))
        and+ frame = may "frame" (told "The first one of the draft unless you say" text)
-       and+ at = may "at" (told "An element, such as e12" mark)
+       and+ at = may "at" (told "An element, such as e12, or menu:e12 on the page menu" mark)
        and+ scale = may "scale" (told "2 shows it twice as large" (whole ~least:1 ~most:2))
        and+ how = how in
        (subjects, frame), (at, scale), how))
@@ -268,7 +271,7 @@ let import = closed (
                                             or a poster, for its colours" made_as)
            and+ text = may "text" (told "All of it, as it is written" text)
            and+ file = may "file" (told "Or its path in the shared folder" text)
-           and+ brief = brief and+ frames = frames and+ lang = may "lang" Words.lang and+ note = note
+           and+ brief = brief and+ frames = frames sizes and+ lang = may "lang" Words.lang and+ note = note
            and+ see = see_the_first in
            let made source given sent = Import ({ design; source; given; brief; frames; lang; note; see }, sent) in
            (design, source, made), (text, file))) in

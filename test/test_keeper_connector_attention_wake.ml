@@ -382,7 +382,7 @@ let test_an_observed_post_names_its_writer () =
     (named
        (Masc.Outside_text_writer.slack_writer ~team_id:(Some "T456") ~user_id:(Some "user-1")
           ~bot_id:None))
-    (kinds (slack_item {|{"app_team_id":"T123","sender_team_id":"T456"}|}));
+    (kinds (slack_item {|{"app_team_id":"T123","sender_team_id":"T456","registration":null}|}));
   let unknown =
     named (Masc.Outside_text_writer.slack_writer ~team_id:None ~user_id:None ~bot_id:None)
   in

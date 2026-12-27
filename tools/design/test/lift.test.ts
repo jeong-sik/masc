@@ -11,8 +11,10 @@ import { ground } from '../src/ground.ts'
 import { heldAgainst } from '../src/lift/against.ts'
 import type { Shown } from '../src/lift/drawn.ts'
 import { lift } from '../src/lift/lift.ts'
+import { asOnePage } from '../src/lift/one-page.ts'
 import { isOurs, regionsOf, statementsOf } from '../src/lift/places.ts'
 import { textOf } from '../src/lift/value.ts'
+import { pagesIn } from '../src/pages.ts'
 import { frameOf } from '../src/serve/draft.ts'
 import { pageOf } from '../src/tree.ts'
 import type { Values } from '../src/values.ts'
@@ -285,6 +287,13 @@ test('a release that one element wears alone is not the foundation of the page',
   const { css } = foundationCss(decided(SHOP), []), ours = (body: string) => { const page = `<!doctype html><style>${css}</style>${body}`; return statementsOf(regionsOf(pageOf(page), page)).filter(isOurs).map(s => s.declaration.property) }
   assert.deepEqual(ours('<main data-wear="shop">Open at seven</main>'), [])
   for (const body of ['<main>Open at seven</main>', '<main data-wear="cellar">Open at seven</main>']) assert.ok(ours(body).includes('--paper'), body)
+})
+
+test('links that carry the number of a page become no pages of the sheet, and their styles still find them', () => {
+  const links = (name: string) => `<!doctype html><style>[${name}="2"] { font-weight: 700 } a::after { content: attr( ${name} ) } .data-page { color: red }</style><a ${name}="1">data-page</a> <a ${name}="2">2</a>`
+  const sheet = asOnePage(links('data-page'))
+  assert.equal(sheet, links('data-was-page'))
+  assert.deepEqual(pagesIn(sheet, []).names, [])
 })
 
 test('what a page keeps to itself is told, and a reason beside a value goes with it', PATIENT, async () => {

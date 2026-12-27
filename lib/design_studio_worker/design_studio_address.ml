@@ -11,13 +11,27 @@ type element =
 type t =
   | Design of string
   | Draft of string * which
+  | Page of string * which * string
   | Element of string * which * element
+
+let split letter text = match String.index_opt text letter with
+  | None -> text, None
+  | Some at -> String.sub text 0 at, Some (String.sub text (at + 1) (String.length text - at - 1))
 
 let draft design n = Printf.sprintf "%s/%d" design n
 let version { Laws.major; minor; patch } = Printf.sprintf "%d.%d.%d" major minor patch
 let release design number = design ^ "@" ^ version number
+let page draft name = draft ^ ":" ^ name
 let mark = function On_the_page mark -> mark | In_a_part (part, mark) -> part ^ "/" ^ mark
-let element draft mark = draft ^ "#" ^ mark
+
+(* The name of a page stands with the draft, and the mark behind both. *)
+let element draft mark = match split ':' mark with
+  | mark, None -> draft ^ "#" ^ mark
+  | name, Some mark -> page draft name ^ "#" ^ mark
+
+let page_of_mark mark = match split ':' mark with
+  | name, Some (_ : string) -> Some name
+  | _, None -> None
 
 let most_quoted = 80
 
@@ -80,9 +94,16 @@ let is_mark word =
   String.length word > 1 && word.[0] = first_of_a_mark
   && Option.is_some (from_one (String.sub word 1 (String.length word - 1)))
 
-let element_of_text text = match String.split_on_char '/' text with
-  | [ part; mark ] when is_part part && is_mark mark -> Some (In_a_part (part, mark))
-  | steps -> if List.for_all is_mark steps then Some (On_the_page text) else None
+(* The engine knows which other names no page can have, and says so. *)
+let is_page text = Option.is_some (words_of_a_name text) && not (is_mark text)
+
+let element_of_text text =
+  let on_a_page steps =
+    if List.for_all is_mark (String.split_on_char '/' steps) then Some (On_the_page text) else None in
+  match split ':' text, split '/' text with
+  | (page, Some steps), _ -> if is_page page then on_a_page steps else None
+  | (_, None), (part, Some mark) when is_part part && is_mark mark -> Some (In_a_part (part, mark))
+  | (_, None), _ -> on_a_page text
 
 let on_the_page = function
   | On_the_page mark -> Ok mark
@@ -92,17 +113,14 @@ let on_the_page = function
 
 let mark_of_text text = match element_of_text text with
   | Some element -> on_the_page element
-  | None -> Error (quoted text ^ " is not the mark of an element. Write it as the outline has it, such as e12")
+  | None ->
+    Error (quoted text ^ " is not the mark of an element. Write it as the outline has it, such as e12 or menu:e12")
 
 let marks = Argument_shape.(checked (function
     | [ before; after ] -> Ok (before, after)
     | [] | [ _ ] | _ :: _ :: _ :: _ -> Error "must be two marks") (many text))
 
 (* -- An address. -- *)
-
-let split letter text = match String.index_opt text letter with
-  | None -> text, None
-  | Some at -> String.sub text 0 at, Some (String.sub text (at + 1) (String.length text - at - 1))
 
 let draft_of_text text = match split '/' text, split '@' text with
   | (design, Some number), (_, None) when is_design design ->
@@ -111,12 +129,20 @@ let draft_of_text text = match split '/' text, split '@' text with
     Option.map (fun version -> design, Version version) (version_of_text version)
   | _, _ -> None
 
+(* The outline of a drawing has menu:e12, so slow-bread/4#menu:e12 is read as
+   slow-bread/4:menu#e12. *)
 let of_text text =
   let before, mark = split '#' text in
-  match draft_of_text before, Option.map element_of_text mark with
-  | Some (design, which), None -> Ok (Draft (design, which))
-  | Some (design, which), Some (Some element) -> Ok (Element (design, which, element))
-  | None, None when is_design text -> Ok (Design text)
-  | (Some _ | None), (Some _ | None) ->
-    Error (quoted text ^ " is not an address. Write a design as slow-bread, a draft as slow-bread/4, a release as \
-                          slow-bread@1.0.0 and an element as slow-bread/4#e12")
+  let draft, page = split ':' before in
+  let on_it mark = Option.fold page ~none:mark ~some:(fun page -> page ^ ":" ^ mark) in
+  let found = match draft_of_text draft, page, Option.map on_it mark with
+    | Some (design, which), _, Some mark ->
+      Option.map (fun element -> Element (design, which, element)) (element_of_text mark)
+    | Some (design, which), Some page, None -> if is_page page then Some (Page (design, which, page)) else None
+    | Some (design, which), None, None -> Some (Draft (design, which))
+    | None, None, None -> if is_design text then Some (Design text) else None
+    | None, _, _ -> None in
+  Option.to_result found ~none:(
+    quoted text ^ " is not an address. Write a design as slow-bread, a draft as slow-bread/4, a release as \
+                   slow-bread@1.0.0, a page as slow-bread/4:menu, and an element as slow-bread/4#e12 or \
+                   slow-bread/4:menu#e12")

@@ -90,7 +90,7 @@ let address ?(channel="456") ?(speaker="789") route message =
   D.address ~route ~workspace:"123" ~channel ~speaker ~receiver:"200" ~message |> require
 ;;
 
-let submit ?registration ?operation ?(eligible=true) ?(metadata=[]) lab ~(address:D.address) ~content =
+let submit ?registration ?(eligible=true) ?(metadata=[]) lab ~(address:D.address) ~content =
   let channel_id = address.channel and user_id = address.speaker in
   let workspace_id = Some address.workspace in
   let continuation_channel,surface,conversation_id = match address.route with
@@ -116,10 +116,9 @@ let submit ?registration ?operation ?(eligible=true) ?(metadata=[]) lab ~(addres
     { continuation_channel;surface;conversation_id=Some conversation_id;mention_source = Gate_keeper_backend.Message_body
     ; external_message_id=Some address.message;attachments=[];workspace_id;fork_candidate } in
   let clock = Option.get (Eio_context.get_clock_opt ()) in
-  let idempotency_key = Option.value operation ~default:(D.operation address) in
   Gate_keeper_backend.accept_connector ~delivery ~clock ~config:lab.config
     ~channel:(D.network address) ~channel_user_id:user_id ~channel_user_name:"Host"
-    ~channel_workspace_id:address.workspace ~keeper_name:keeper ~idempotency_key
+    ~channel_workspace_id:address.workspace ~keeper_name:keeper ~idempotency_key:(D.operation address)
     ~metadata:(("mentions_bound_keeper","true")::metadata) ~content
 ;;
 

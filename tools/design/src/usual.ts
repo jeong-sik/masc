@@ -3,8 +3,9 @@
 // whoever draws, since one drawing alone shows nobody that many others look so.
 // It is a fact and no fault: nothing is counted against a draft for it.
 import table from '../data/usual.json' with { type: 'json' }
+import { few } from './few.ts'
 import type { Foundation } from './foundation.ts'
-import { nameOf, PHONE } from './frames.ts'
+import { PHONE, sizeOf } from './frames.ts'
 import { type Found, type Habit, HABITS, habitsOf, type Lack, type Looked, READING } from './habits.ts'
 
 /** What was read of one page at one width. */
@@ -73,7 +74,7 @@ type Told = Found['has'][number] & Pick<Feature, 'ai' | 'human'> & {
 }
 export interface Shared {
   readonly habits: readonly Told[]
-  /** The size at which it has them. */
+  /** The size at which it has them, or the sizes of its pages. */
   readonly frame: string
 }
 
@@ -86,17 +87,25 @@ function insteadOf(habit: Habit, own: Feature, known: ReadonlyMap<string, Featur
 
 /** Names that a specimen shows as a page would. Which colour is the accent only a page tells. */
 const SHOWN = ['paper', 'title.face']
-/** What a drawing has in common with many that models drew. What a reason stands beside in the foundation was chosen, and is left out. */
-export function usualIn(seen: Looked, foundation: Foundation | undefined, specimen: boolean, { features }: Usual = usual): Shared | undefined {
-  const lines = new Map(foundation?.definitions.map(d => [d.name, d])), known = new Map(features[seen.frame.width < PHONE ? 'narrow' : 'wide'].map(f => [f.id, f]))
+/** What the pages of a draft have in common with many that models drew, each habit once. What a reason stands beside in the foundation was chosen, and is left out. */
+export function usualIn(pages: readonly Looked[], foundation: Foundation | undefined, specimen: boolean, { features }: Usual = usual): Shared | undefined {
+  const lines = new Map(foundation?.definitions.map(d => [d.name, d]))
   const isOpen = ({ by }: Habit) => { const line = by === undefined ? undefined : lines.get(by); return line?.because === undefined && (!specimen || (line !== undefined && SHOWN.includes(line.name))) }
-  const habits = habitsOf(seen).has.filter(isOpen).flatMap(({ at, ...habit }): Told[] => {
-    const own = known.get(habit.key)
-    if (!own || !isTold(own)) return []
-    // The marks of a specimen are of elements that nobody wrote.
-    return [{ ...habit, ...(at === undefined || specimen ? {} : { at }), ai: own.ai, human: own.human, instead: insteadOf(habit, own, known) }]
+  const found = pages.flatMap(seen => {
+    const known = new Map(features[seen.frame.width < PHONE ? 'narrow' : 'wide'].map(f => [f.id, f]))
+    return habitsOf(seen).has.filter(isOpen).flatMap(({ at, ...habit }) => {
+      const own = known.get(habit.key)
+      // The marks of a specimen are of elements that nobody wrote.
+      return own && isTold(own) ? [{ habit, at: specimen ? undefined : at, on: seen.frame.page, ai: own.ai, human: own.human, instead: insteadOf(habit, own, known) }] : []
+    })
   })
-  return habits.length ? { habits: habits.sort((a, b) => b.ai.matched / b.ai.eligible - a.ai.matched / a.ai.eligible), frame: nameOf(seen.frame) } : undefined
+  const habits = [...Map.groupBy(found, ({ habit }) => habit.key).values()].map((same): Told => {
+    const { habit, ai, human, instead } = same[0]!, places = new Set(same.flatMap(({ at }) => at ?? []))
+    // What is true of a page as a whole has no place on it, and goes without saying where all of them have it.
+    const at = few(places.size ? [...places] : same.length < pages.length ? same.flatMap(({ on }) => on ?? []) : [])
+    return { ...habit, ...(at === '' ? {} : { at }), ai, human, instead }
+  })
+  return habits.length ? { habits: habits.sort((a, b) => b.ai.matched / b.ai.eligible - a.ai.matched / a.ai.eligible), frame: few([...new Set(pages.map(({ frame }) => sizeOf(frame)))]) } : undefined
 }
 
 const DAY = 86_400_000, OLD = 180

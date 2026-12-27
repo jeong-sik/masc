@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { DAY, NIGHT, stamp } from './pictures.ts'
 import {
-  begin, call, carried, check, designCalled, drawn, end, engineLives, goesOut, host, inPieces, keeps, newest, note, offers, operate, part, patiently, type Draft, type Pin, refused, room,
+  begin, call, carried, check, designCalled, drawn, end, engineLives, goesOut, host, inPieces, keeps, newest, note, offers, operate, part, patiently, type Pin, refused, room,
   sha256, shared, stays, summed, takes, type Told, whole, worker,
 } from './play.ts'
 import { running, staying, under, until } from './worker.ts'
@@ -659,46 +659,6 @@ await part('masc is started again', async () => {
   check('a draft whose drawing was thrown away says so', drafts.length > 0 && drafts.every(([line]) => line.endsWith(': not drawn yet')), gone)
   for (const [, n] of drafts) await call(`look-again-${n}`, HARU, 'design_look', { of: [at(Number(n))] })
   compare('after the drawings were thrown away', whole, await lasting('drawn-again'))
-})
-
-if (board) await part('Only the board is open, and no drawing is there', async () => {
-  const LONGEST = 180_000, BETWEEN = 250, from = Date.now()
-  const drafts = async () => (await designCalled(ISLAND))?.drafts ?? []
-  const states = (some: readonly Draft[]) => some.map(({ n, state, why }) => `${n} ${state}${why ? ` (${why})` : ''}`).join(', ')
-  const before = new Map((await drafts()).map(({ n, shots }) => [n, JSON.stringify(shots)]))
-  await end()
-  rmSync(join(room, 'state/drawn'), { recursive: true })
-  await begin()
-  const opened = await drafts()
-  check('what has no picture is being drawn as soon as somebody opens the design', opened.length > 0 && opened.every(({ state }) => state === 'drawing'), states(opened))
-
-  /** Their numbers, as they came. */
-  const order: number[] = []
-  const watched = async (enough: (now: readonly Draft[]) => boolean): Promise<readonly Draft[]> => {
-    for (;;) {
-      const now = await drafts()
-      order.push(...now.filter(({ n, state }) => state !== 'drawing' && !order.includes(n)).map(({ n }) => n))
-      if (enough(now) || Date.now() - from > LONGEST) return now
-      await pause(BETWEEN)
-    }
-  }
-  await watched(() => order.length >= 2)
-  const there = order.length
-  const made = await keeps('draws-meanwhile', HARU, 'design_edit', { draft: at(night), page: [{ old: '다음 편지 배', new: '오늘 남은 배' }], see: ['390'] }, ISLAND)
-  await watched(() => true)
-  // The one that is being made can be there just before the call is, and then the next one is begun.
-  check('a Keeper who draws meanwhile does not wait for all of them', order.includes(made) && order.length <= there + 3, order.join(', '))
-  const all = await watched(now => now.every(({ state }) => state !== 'drawing')), alone = order.filter(n => n !== made)
-  check('nobody looks again, and all of them are drawn', all.every(({ state }) => state === 'drawn'), states(all))
-  check('they come one after the other, the newest first', alone.every((n, i) => i === 0 || n < alone[i - 1]!), order.join(', '))
-  for (const { n, shots } of all) if (n !== made && before.get(n) !== JSON.stringify(shots)) console.log(`  ${at(n)} has other pictures than before`)
-
-  const lasts = async () => (await operate<{ readonly designs: readonly { readonly design: string; readonly last: Draft }[] }>({ kind: 'board' })).result.designs
-  let cards = await lasts()
-  check('the first page has the last draft of each design drawn, too', cards.some(({ last }) => last.state === 'drawing'))
-  while (cards.some(({ last }) => last.state === 'drawing') && Date.now() - from < LONGEST) { await pause(BETWEEN); cards = await lasts() }
-  check('and it says why of those that cannot be drawn', cards.every(({ last }) => last.state === 'drawn' || (last.state === 'not_drawn' && !!last.why)), cards.map(({ design, last }) => `${design}/${states([last])}`).join(', '))
-  note('drawn-by-itself', 'lane_operator', { order, seconds: (Date.now() - from) / 1000, cards: cards.map(({ design, last }) => `${design}/${states([last])}`) })
 })
 
 await part('No browser is here', async () => {

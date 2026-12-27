@@ -1,12 +1,10 @@
 module Address = Design_studio_address
-module Bytes = Design_studio_bytes
 module Drafts = Design_studio_drafts
 module Laws = Design_records_laws
 module Names = Design_studio_names
 module Pieces = Design_studio_pieces
 module Rounds = Design_studio_rounds
 module Store = Design_studio_store
-module Words = Design_studio_words
 
 open Result.Syntax
 
@@ -73,9 +71,6 @@ let select more =
 let of_design db design =
   Store.rows db (select "WHERE design = ? ORDER BY releases.seq DESC") [ Store.text design ] of_row
 
-let last_of db design =
-  Store.first db (select "WHERE design = ? ORDER BY releases.seq DESC LIMIT 1") [ Store.text design ] of_row
-
 let newest db ~most = Store.rows db (select "ORDER BY releases.seq DESC LIMIT ?") [ Store.number most ] of_row
 
 let newest_of_each db =
@@ -88,10 +83,17 @@ let has_tar db name =
 
 (* -- The next one. -- *)
 
+type standing = {
+  chosen : Rounds.choice option;
+  out_as : t option;
+  last : (t * Drafts.t) option;
+  given_out : Laws.version option;
+}
+
 type plan = {
+  standing : standing;
   version : Laws.version;
   kind : Laws.release_kind;
-  chosen : Rounds.choice option;
   since : (t * Pieces.difference) option;
 }
 
@@ -101,51 +103,41 @@ type next =
 
 let round_of chosen = Option.map (fun ({ round; _ } : Rounds.choice) -> round) chosen
 
-let pieces kept (draft : Drafts.t) chosen =
-  Result.map (Pieces.of_a_draft ~frames:draft.frames ~round:(round_of chosen)) (Words.get kept draft.words)
-
-let released db kept (release : t) =
+let with_its_draft db (release : t) =
   let* draft = Drafts.find db ~design:release.design release.draft in
   match draft with
-  | Some draft -> pieces kept draft release.chosen
+  | Some draft -> Ok (release, draft)
   | None -> Error (Printf.sprintf "%s went out and is gone" (Address.draft release.design release.draft))
 
-(* What the draft went out as before, however many others went out since. As the
-   newest version it would take everybody back who has gone on. *)
-let out_already db (draft : Drafts.t) chosen =
-  let+ releases = of_design db draft.design in
-  List.find_opt (fun (release : t) ->
-      release.draft = draft.n && Option.equal Int.equal (round_of release.chosen) (round_of chosen)) releases
+let standing db names (draft : Drafts.t) =
+  let* chosen = Rounds.choice db ~design:draft.design draft.n in
+  let* releases = of_design db draft.design in
+  let is_of_this (release : t) =
+    release.draft = draft.n && Option.equal Int.equal (round_of release.chosen) (round_of chosen) in
+  let* last = match releases with
+    | [] -> Ok None
+    | last :: _ -> Result.map Option.some (with_its_draft db last) in
+  let+ given_out = Names.last names draft.design in
+  { chosen; out_as = List.find_opt is_of_this releases; last; given_out = given_out.Names.version }
 
-let after_the_last db names kept (draft : Drafts.t) chosen =
-  let* now = pieces kept draft chosen in
-  let* last = last_of db draft.design in
-  let* before = match last with
-    | None -> Ok None
-    | Some last -> Result.map (fun pieces -> Some (last, pieces)) (released db kept last) in
-  let* given_out = Names.last names draft.design in
-  let kind = Laws.kind String.equal String.equal (Option.map snd before) now in
-  match Laws.next given_out.Names.version kind, before with
+let next standing ~was ~now =
+  let kind = Laws.kind String.equal String.equal (Option.map snd was) now in
+  match Laws.next standing.given_out kind, was with
   | Some version, _ ->
-    Ok (Goes_out { version; kind; chosen;
-                   since = Option.map (fun (last, pieces) -> last, Pieces.since pieces now) before })
+    Ok (Goes_out { standing; version; kind;
+                   since = Option.map (fun (last, pieces) -> last, Pieces.since pieces now) was })
   | None, Some (last, _) -> Ok (There_already last)
   (* The laws have a number for all that is not the same, and nothing is the same as no release. *)
   | None, None -> Error "the first release got no number"
 
-let next db names kept (draft : Drafts.t) =
-  let* chosen = Rounds.choice db ~design:draft.design draft.n in
-  let* out = out_already db draft chosen in
-  match out with
-  | Some release -> Ok (There_already release)
-  | None -> after_the_last db names kept draft chosen
-
 (* As a draft does: the number is given out last. *)
-let keep store names kept (draft : Drafts.t) (plan : plan) ~tar ~bytes ~note ~who ~now =
+let keep store names (draft : Drafts.t) ({ standing = before; version; kind; since = _ } : plan) ~tar ~bytes ~note
+    ~who ~now =
   Store.write store (fun db ->
-      let* next = next db names kept draft in
-      match next with
-      | Goes_out { version; kind; chosen; since = _ } when version = plan.version && chosen = plan.chosen ->
+      let* standing = standing db names draft in
+      if standing <> before then Ok None
+      else
+        let { chosen; _ } = before in
         let* () = Store.add db
             "INSERT INTO releases(design, version, draft, kind, round, note, tar, bytes, who, at) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
@@ -154,5 +146,4 @@ let keep store names kept (draft : Drafts.t) (plan : plan) ~tar ~bytes ~note ~wh
               Store.number bytes; Store.text who; Store.real now ] in
         let* last = Names.last names draft.design in
         let+ () = Names.give_out names draft.design { last with version = Some version } in
-        Some { design = draft.design; version; draft = draft.n; kind; chosen; note; tar; bytes; who; at = now }
-      | Goes_out _ | There_already _ -> Ok None)
+        Some { design = draft.design; version; draft = draft.n; kind; chosen; note; tar; bytes; who; at = now })

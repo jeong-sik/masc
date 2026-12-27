@@ -197,9 +197,11 @@ let page (kit : Kit.t) name n ~from =
   let* draft = found kit (fun db -> Drafts.find db ~design:name n) ~none:"그런 시안이 없습니다." in
   match Drawings.latest kit.drawings { draft; brief = design.brief } with
   | None -> refused Missing "지금은 이 시안의 페이지가 없습니다."
-  | Some { drawn = { page; _ }; maker = _ } ->
-    let* bytes = shown page ~none:"그 페이지를 읽지 못했습니다." (Drawings.file kit.drawings page) in
-    piece_of page "text/html" bytes ~from
+  | Some { drawn = { pages = [] | _ :: _ :: _; _ }; maker = _ } ->
+    refused Missing "페이지가 여럿인 시안은 아직 그림으로만 볼 수 있습니다."
+  | Some { drawn = { pages = [ { html; name = _ } ]; _ }; maker = _ } ->
+    let* bytes = shown html ~none:"그 페이지를 읽지 못했습니다." (Drawings.file kit.drawings html) in
+    piece_of html "text/html" bytes ~from
 
 (* A vote can keep a picture long after its measurements are gone. Never
    project the measurements of a newer drawing onto that picture. *)

@@ -264,7 +264,7 @@ shape
 keep contrast(ink, paper) >= 7  because it is read by candlelight
 keep area(glaze) <= 4%
 `
-const ours = (source: string) => guide({ name: 'bowls', version: '1.0.0', decided: decided(source), components: new Map(), called: new Map(), files: new Set(['foundation.css']), address: () => undefined, lost: [] })
+const ours = (source: string) => guide({ name: 'bowls', version: '1.0.0', decided: decided(source), components: new Map(), called: new Map(), flow: new Map(), files: new Set(['foundation.css']), address: () => undefined, lost: [] })
 
 test('a DESIGN.md that went out from here comes back as the foundation that it tells of', async () => {
   // In CSS, and so in the file, a full stop is a hyphen.

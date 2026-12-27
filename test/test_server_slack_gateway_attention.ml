@@ -24,13 +24,16 @@ let pending ~base_path ~keeper_name =
   A.load_events ~base_path ~keeper_name
   |> List.filter_map (function A.Recorded item -> Some item)
 
-let record ~base_path ?(team_id = Some "T1") ?(thread_ts = None)
+let record ~base_path ?(thread_ts = None)
     ?(user_name = Some "user-one") ?(channel_name = None) ~ts ~route ~urgency ()
   =
   let content = "hello keeper" in
-  Server_slack_original_messages.record_external_attention ~admission:[]
-    ~activity_team_id:None ~base_dir:base_path
-    ~keeper_name:"alpha" ~team_id ~channel_id:"C1" ~channel_name ~thread_ts ~ts
+  Server_slack_original_messages.record_external_attention
+    ~app:{ keeper_name = "alpha"; team_id = "T1"; bot_token = "xoxb-test" }
+    ~admission:
+      { conversation = None; registration = None; is_app_mention = false; sender_team_id = None
+      ; viewing_context = None }
+    ~base_dir:base_path ~channel_id:"C1" ~channel_name ~thread_ts ~ts
     ~user_id:"U1" ~user_name ~content ~authored_text:content ~text:content ~files:[]
     ~mentions_bot:(urgency = A.Mention) ~route ~urgency
   |> Result.map (fun item -> item.A.event_id)

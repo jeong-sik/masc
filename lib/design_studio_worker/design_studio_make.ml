@@ -40,12 +40,18 @@ let found (kit : Kit.t) (design : Designs.t) n =
     ~none:(Reply.only_the_operator
              (Printf.sprintf "%s is kept, and its records are gone." (Address.draft design.name n)))
 
-(* Frames that somebody wants to see are frames of the draft. *)
+(* What somebody wants to see has a size of the draft. The page before it, as in
+   menu 390, is one that the drawing knows. *)
 let seen kit see ~frames =
-  let* see = Kit.frames kit ~known:frames see in
-  match List.find_opt (fun frame -> not (List.mem frame frames)) see with
-  | None -> Ok see
-  | Some frame -> wrong (Printf.sprintf "see has %s, and the draft is drawn at %s." frame (String.concat ", " frames))
+  if List.for_all (fun frame -> List.mem frame frames) see then Ok see
+  else
+    let* see = Kit.ask kit (Protocol.frames see) in
+    let* of_the_draft = Kit.ask kit (Protocol.frames frames) in
+    let is_drawn_at (frame : Protocol.frame) (one : Protocol.frame) = String.equal one.size frame.size in
+    match List.find_opt (fun frame -> not (List.exists (is_drawn_at frame) of_the_draft)) see with
+    | None -> Ok (List.map (fun (frame : Protocol.frame) -> frame.called) see)
+    | Some { Protocol.called; size = _ } ->
+      wrong (Printf.sprintf "see has %s, and the draft is drawn at %s." called (String.concat ", " frames))
 
 (* What this call made when it came before. *)
 let made_before (kit : Kit.t) (design : Designs.t) call ~see =

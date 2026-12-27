@@ -5,7 +5,7 @@ module Words = Design_studio_words
 
 include Design_studio_wire
 
-let version = 2
+let version = 3
 
 let string text : Yojson.Safe.t = `String text
 let strings texts : Yojson.Safe.t = `List (List.map string texts)
@@ -38,13 +38,19 @@ let changes written ~known =
   question Reading "changes" [ "text", string written; "known", `List known ]
     Shape.(closed (need "changes" (many Foundation.change)))
 
+type frame = { called : string; size : string }
+
 let frames written =
-  question Reading "frames" [ "frames", strings written ] Shape.(closed (need "frames" (many text)))
+  let frame = Shape.(closed (let+ called = need "name" text and+ size = need "size" text in { called; size })) in
+  question Reading "frames" [ "frames", strings written ] Shape.(closed (need "frames" (many frame)))
 
 let texts_of ~sheet ~parts =
   [ "sheet", string sheet;
     "parts", `List (List.map (fun { Words.part; markup } ->
         `Assoc [ "name", string part; "text", string markup ]) parts) ]
+
+let page_files ~sheet ~parts =
+  question Reading "pages" (texts_of ~sheet ~parts) Shape.(closed (need "files" (many text)))
 
 let element ~sheet ~parts mark =
   question Reading "element" (texts_of ~sheet ~parts @ [ "mark", string mark ])
@@ -96,8 +102,11 @@ let fonts draft =
       let one = closed (let+ (_ : string) = need "family" text and+ (_ : string) = need "why" any_text in ()) in
       closed (let+ (_ : unit list) = need "missing" (many one) in ()))
 
+type page = { name : string option; html : string }
+
 type shown = {
   frame : string;
+  page : string option;
   width : int;
   height : int;
   picture : string;
@@ -117,7 +126,7 @@ type bound = {
 }
 
 type drawn = {
-  page : string;
+  pages : page list;
   shown : shown list;
   bounds : bound list;
   lacking : string list;
@@ -130,11 +139,13 @@ let share = Shape.(checked (function
     | [] | [ _ ] | _ :: _ :: _ :: _ -> Error "must be the parts and the whole")
     (many (whole ~least:(- largest) ~most:largest)))
 
+let page = Shape.(closed (let+ name = may "name" text and+ html = need "page" sha in { name; html }))
+
 let shown = Shape.(closed (
-    let+ frame = need "frame" text and+ width = need "width" size and+ height = need "height" size
-    and+ picture = need "picture" sha and+ glance = need "glance" sha and+ outline = need "outline" sha
-    and+ facts = need "facts" sha in
-    { frame; width; height; picture; glance; outline; facts }))
+    let+ frame = need "frame" text and+ page = may "page" text and+ width = need "width" size
+    and+ height = need "height" size and+ picture = need "picture" sha and+ glance = need "glance" sha
+    and+ outline = need "outline" sha and+ facts = need "facts" sha in
+    { frame; page; width; height; picture; glance; outline; facts }))
 
 let reading = Shape.(closed (
     let+ value = need "value" share and+ say = need "say" any_text and+ meant = may "meant" any_text in
@@ -149,10 +160,10 @@ let bound = Shape.(
       { promise; house; low; high; readings }))
 
 let drawn_fields = Shape.(
-    let+ page = need "page" sha and+ shown = need "frames" (many shown) and+ bounds = need "bounds" (many bound)
-    and+ lacking = need "lacking" (many any_text) and+ notes = need "notes" (many any_text)
-    and+ whole = need "whole" flag in
-    { page; shown; bounds; lacking; notes; whole })
+    let+ pages = need "pages" (many page) and+ shown = need "frames" (many shown)
+    and+ bounds = need "bounds" (many bound) and+ lacking = need "lacking" (many any_text)
+    and+ notes = need "notes" (many any_text) and+ whole = need "whole" flag in
+    { pages; shown; bounds; lacking; notes; whole })
 
 let drawn = Shape.closed drawn_fields
 
@@ -241,11 +252,12 @@ let beside cells =
     (picture Shape.(let+ () = nothing in []))
 
 (* What is in the tar, the tar says itself. *)
-let carry draft ({ page; shown; _ } : drawn) ~name ~version ~story =
+let carry draft ({ pages; shown; _ } : drawn) ~name ~version ~story =
+  let page { name; html } : Yojson.Safe.t = `Assoc (optional "name" name string @ [ "page", string html ]) in
   let picture ({ frame; picture; _ } : shown) : Yojson.Safe.t =
     `Assoc [ "frame", string frame; "picture", string picture ] in
   question Reading "carry"
-    [ "draft", draft_json draft; "page", string page; "pictures", `List (List.map picture shown);
+    [ "draft", draft_json draft; "pages", `List (List.map page pages); "pictures", `List (List.map picture shown);
       "name", string name; "version", string version; "story", strings story ]
     Shape.(closed (
         let+ tar = need "tar" sha and+ (_ : int) = need "bytes" size and+ (_ : Yojson.Safe.t) = need "files" anything

@@ -31,7 +31,7 @@ type State =
 
 function failure(error: ApiError, applying: boolean): State {
   if (error.status === 409) {
-    return { kind: 'failed', message: '현재 상태에서는 정리할 수 없습니다. Keeper를 완전히 멈추고 다시 미리 보세요.' }
+    return { kind: 'failed', message: `현재 상태에서는 정리할 수 없습니다. ${error.message}` }
   }
   const summary = applying
     ? '정리 결과를 확인하지 못했습니다. 현재 체크포인트와 백업을 확인하세요.'
@@ -54,8 +54,7 @@ function Summary({ plan }: { readonly plan: CleanupPreview | CleanupReceipt }) {
       </dl>
       ${report.dropped > 0 && html`
         <div className="kp-notice" data-tone="warn" role="alert">
-          도구 호출과 응답이 맞지 않는 지점부터 메시지 ${count(report.dropped)}개를
-          ${plan.kind === 'applied' ? '삭제했습니다.' : '삭제합니다.'}
+          도구 호출과 응답이 맞지 않는 지점부터 메시지 ${count(report.dropped)}개를 ${plan.kind === 'applied' ? '삭제했습니다.' : '삭제합니다.'}
         </div>
       `}
       ${warnings.length > 0 && html`<div role="alert" className="kp-notice" data-tone="warn">${warnings.join('\n')}</div>`}
@@ -71,8 +70,9 @@ function ConfirmCleanup({ plan, submit }: {
   return html`
     <div className="kp-cleanup">
       <div className="kp-notice" data-tone="warn">
-        현재 체크포인트만 백업합니다.
-        ${plan.history > 0 && '삭제한 과거 이력은 백업으로 복구할 수 없습니다.'}
+        ${plan.history > 0
+          ? '목록에서 생략한 사본도 이력에 포함됩니다. 현재 체크포인트만 백업합니다. 삭제한 과거 이력은 백업으로 복구할 수 없습니다.'
+          : '현재 체크포인트를 백업합니다.'}
       </div>
       <label>
         정리할 Keeper 이름을 입력하세요

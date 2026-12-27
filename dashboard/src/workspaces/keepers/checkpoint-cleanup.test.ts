@@ -152,6 +152,16 @@ describe('checkpoint cleanup', () => {
     expect(posts).toEqual([{ action: 'preview_purge' }, { action: 'preview_purge' }])
   })
 
+  it('shows the actual refusal when stopping the Keeper cannot fix a broken checkpoint', async () => {
+    const detail = 'checkpoint purge refused: unreadable transcript'
+    const { posts } = serve(json({ error: detail }, 409))
+    render(actions())
+    fireEvent.click(previewButton())
+    expect((await screen.findByRole('alert')).textContent).toContain(detail)
+    expect(applyButton()).toBeNull()
+    expect(posts).toEqual([{ action: 'preview_purge' }])
+  })
+
   it.each([
     { keeper: 'elm' }, { trace_id: 'other' }, { history_count: -1 },
     { preview_id: undefined }, { preview_id: 'bad' }, { applied: true },

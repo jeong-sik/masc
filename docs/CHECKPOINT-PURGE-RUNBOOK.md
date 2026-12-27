@@ -156,6 +156,7 @@ dashboard's checkpoint list fills again as the keeper saves.
 | Refusal | Why | What to do |
 |---|---|---|
 | Keeper still registered | a live keeper's next save overwrites the purge | stop it completely, preview again |
+| An archive head cannot be read | The dashboard and the terminal's `apply_purge` cannot verify the entire set of files to remove | Check the named file and access to the session directory. Preserve the original and restore a readable copy before retrying. The offline CLI uses its own archive policy. |
 | the keeper's turn log, or the head it is compared with, does not read | which messages the Memory writer still reads from the head is unknown; it is never taken as "no turn log" | leave both files untouched and report the keeper and the error |
 | structural validation fails even with its break set aside | the write boundary admitted a history recovery cannot cut back to a sound prefix (#25443) | leave the file untouched and record the trace and error in #25443 |
 

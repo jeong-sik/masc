@@ -318,19 +318,16 @@ let prepare_docker ?timeout_sec ~(launch : Keeper_sandbox_docker_launch.t) ~cont
 ;;
 
 let start_container ?timeout_sec (t : t) =
-  if is_microvm t
-  then start_microvm_container ?timeout_sec t
-  else
-    match t.image with
-    | Error error -> Error (Sandbox_unavailable (image_unresolved_message error))
-    | Ok image ->
-      let launch = Keeper_sandbox_docker_launch.resolve ~image in
-      let container_name = docker_container_name t ~launch in
-      Docker_start.share container_name (fun () ->
-        prepare_docker ?timeout_sec ~launch ~container_name t)
-      |> Result.map (fun () ->
-        set_state t (Running { container_name });
-        container_name)
+  match t.launch with
+  | Microvm_image _ -> start_microvm_container ?timeout_sec t
+  | Launch_unavailable error -> Error (Sandbox_unavailable (image_unresolved_message error))
+  | Docker_launch launch ->
+    let container_name = docker_container_name t ~launch in
+    Docker_start.share container_name (fun () ->
+      prepare_docker ?timeout_sec ~launch ~container_name t)
+    |> Result.map (fun () ->
+      set_state t (Running { container_name });
+      container_name)
 ;;
 
 let ensure_started_with_cause ?(validate_running = false) ?timeout_sec (t : t) =

@@ -39,7 +39,6 @@ let dated_store root =
   (* Tool-call rows can be the only owner of a result. The bounded wire
      capture owns its references for as long as its row stays in retention. *)
   | Tool_calls | Wire_capture -> Some (dated_tree root)
-  | Transition_audit
   | Audit_approvals
   | Verdicts
   | Audit
@@ -173,7 +172,6 @@ let workspace =
     ; attachment_only Config_dir_resolver.wiki_dirname
     ; no_reference Config_dir_resolver.microvm_dirname
     ; no_reference Config_dir_resolver.runtime_dirname
-    ; no_reference Dated_jsonl.Store.decision_audit_dirname
     ; no_reference Schedule_runner.schedules_dirname
     ; no_reference Schedule_store.schedules_filename
     ; no_reference Schedule_store.finished_schedules_filename
@@ -268,6 +266,9 @@ let workspace =
       (* Nor these copies of the tool-call rows. *)
     ; no_reference "tool_usage"
     ; no_reference "tool-events"
+      (* Nor these records of Keeper state changes and decisions. *)
+    ; no_reference "transition-audit"
+    ; no_reference "decision_audit"
     ; no_reference Server_mcp_transport_http_session.sessions_filename
     ; no_reference Host_fd_pressure_poller.state_filename
     ; no_reference Builtin_skill_package.skills_dirname

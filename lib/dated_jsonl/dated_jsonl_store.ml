@@ -1,6 +1,5 @@
 module Root = struct
   type t =
-    | Transition_audit
     | Audit_approvals
     | Verdicts
     | Audit
@@ -20,7 +19,6 @@ module Root = struct
   (* The path below [<base>/.masc]. Schedule signals sit one level down,
      beside the schedule ledger. *)
   let segments = function
-    | Transition_audit -> [ "transition-audit" ]
     | Audit_approvals -> [ "audit-approvals" ]
     | Verdicts -> [ "verdicts" ]
     | Audit -> [ "audit" ]
@@ -71,7 +69,6 @@ type t =
   | Root of Root.t
   | Keeper of Keeper.t
   | Reaction_ledger
-  | Decision_audit
 [@@deriving enumerate]
 
 type location =
@@ -103,10 +100,6 @@ let reaction_ledger root ~keeper ~generation =
     ; generation
     ]
 
-let decision_audit_dirname = "decision_audit"
-
-let decision_audit root ~keeper_dirname =
-  under root Decision_audit [ decision_audit_dirname; keeper_dirname ]
 
 let dir location = location.dir
 
@@ -123,7 +116,6 @@ let pool_job_name = function
   | Keeper store -> "keeper/" ^ Keeper.dirname store
   | Reaction_ledger ->
     "keeper/" ^ Common.keeper_runtime_store_dirname Common.Keeper_reaction_ledger
-  | Decision_audit -> decision_audit_dirname
 
 type retention =
   | Operator_window
@@ -136,7 +128,6 @@ type retention =
 let provider_usage_history_days = 16
 
 let root_retention = function
-  | Root.Transition_audit
   | Root.Audit_approvals
   | Root.Audit
   | Root.Telemetry
@@ -169,7 +160,7 @@ let keeper_retention = function
 let retention = function
   | Root store -> root_retention store
   | Keeper store -> keeper_retention store
-  | Reaction_ledger | Decision_audit -> Operator_window
+  | Reaction_ledger -> Operator_window
 
 type facts =
   | Kept_by_the_lease_holder
@@ -190,7 +181,6 @@ let root_facts = function
      read index keeps its own files beside the months and changes no day
      file. Day files go by the prune pass, in that process. *)
   | Root.Tool_calls -> Kept_by_the_lease_holder
-  | Root.Transition_audit
   | Root.Audit_approvals
   | Root.Verdicts
   | Root.Audit
@@ -229,7 +219,7 @@ let keeper_facts = function
 let facts = function
   | Root store -> root_facts store
   | Keeper store -> keeper_facts store
-  | Reaction_ledger | Decision_audit -> Read_from_the_files
+  | Reaction_ledger -> Read_from_the_files
 
 (* What a store's owner keeps in the store's own directory, beside the month
    directories, and no reader of the day files reads. Each store answers for
@@ -242,7 +232,6 @@ let root_side_file store name =
     Common.is_tool_call_read_index_file name
     || String.equal name Common.tool_call_continuity_dirname
   | Root.Activity_events -> Common.is_activity_side_file name
-  | Root.Transition_audit
   | Root.Audit_approvals
   | Root.Verdicts
   | Root.Audit
@@ -270,7 +259,7 @@ let is_side_file store name =
   match store with
   | Root store -> root_side_file store name
   | Keeper store -> keeper_side_file store name
-  | Reaction_ledger | Decision_audit -> false
+  | Reaction_ledger -> false
 
 let with_retention_root (Masc_dir dir) f =
   (* BasePath admission allows aliases, including macOS /var and /tmp.
@@ -303,10 +292,6 @@ let fold_retention_directories root held store ~f =
         (fun ledger -> Directory.fold_children ledger ~init:0
           ~f:(fun count generation directory ->
             count + f (reaction_ledger root ~keeper:name ~generation) directory)))
-  | Decision_audit ->
-    Directory.descend held [ decision_audit_dirname ] (fun directory ->
-      Directory.fold_children directory ~init:0
-        ~f:(fun count name child -> count + f (decision_audit root ~keeper_dirname:name) child))
 
 let fold_keeper_retention_directories
       root

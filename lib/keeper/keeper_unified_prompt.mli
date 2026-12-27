@@ -2,8 +2,8 @@
     and world observation.
 
     Admitted scheduled requests and answered Asks are durable turn input;
-    changing world observations remain ephemeral and runtime telemetry remains
-    on the decision-audit path.
+    changing world observations remain ephemeral and runtime telemetry stays
+    out of the prompt.
 
     @since Unified Keeper Loop *)
 

@@ -38,7 +38,6 @@ let test_shared_prune_skips_ancestor_links () =
       ["keepers";"keeper-a"], ["turn-records";"2020-01";"01.jsonl"];
       ["keepers";"keeper-a";"raw-traces"], ["old.jsonl"];
       ["keepers";"keeper-a";"reaction-ledger";"v7"], ["2020-01";"01.jsonl"];
-      ["decision_audit";"keeper-a"], ["2020-01";"01.jsonl"];
       ["agent-core-events";"2020-01"], ["01.jsonl"];
       ["schedules"], ["signals";"2020-01";"01.jsonl"] ]
 
@@ -168,13 +167,10 @@ let test_prune_shared_jsonl_stores_production_geometry () =
   let raw_old = p [ "keepers"; "keeper-a"; "raw-traces"; "turn-old.jsonl" ] in
   let manifest_old = p [ "keepers"; "keeper-a"; "runtime-manifests"; "trace-x.jsonl.1" ] in
   let manifest_fresh = p [ "keepers"; "keeper-a"; "runtime-manifests"; "trace-x.jsonl" ] in
-  (* costs and audit-approvals are dated stores at the root; decision_audit
-     keeps one folder per keeper at the masc root. *)
+  (* costs and audit-approvals are dated stores at the root. *)
   let costs_old = p [ "costs"; "2020-01"; "01.jsonl" ] in
   let costs_fresh = p [ "costs"; "2999-01"; "01.jsonl" ] in
   let approvals_old = p [ "audit-approvals"; "2020-01"; "01.jsonl" ] in
-  let decision_old = p [ "decision_audit"; "keeper-a"; "2020-01"; "01.jsonl" ] in
-  let decision_fresh = p [ "decision_audit"; "keeper-a"; "2999-01"; "01.jsonl" ] in
   (* messages/: flat .json files, stale by mtime — the dated pruner was a
      no-op on this layout the whole time it sat on the dated list. *)
   let message_old = p [ "messages"; "000000001_bravo_wmsg-old_broadcast.json" ] in
@@ -203,8 +199,6 @@ let test_prune_shared_jsonl_stores_production_geometry () =
     ; costs_old
     ; costs_fresh
     ; approvals_old
-    ; decision_old
-    ; decision_fresh
     ; message_old
     ; message_fresh
     ; reaction_old
@@ -217,7 +211,7 @@ let test_prune_shared_jsonl_stores_production_geometry () =
     (fun f -> Unix.utimes f old_ts old_ts)
     [ logs_old; raw_old; manifest_old; message_old ];
   let n = SM.prune_shared_jsonl_stores ~days:30 ~masc_root in
-  Alcotest.(check int) "thirteen stale files pruned" 13 n;
+  Alcotest.(check int) "twelve stale files pruned" 12 n;
   Alcotest.(check bool)
     "stale provider usage day removed" false (Sys.file_exists provider_usage_old);
   Alcotest.(check bool)
@@ -233,10 +227,6 @@ let test_prune_shared_jsonl_stores_production_geometry () =
   Alcotest.(check bool) "future costs day kept" true (Sys.file_exists costs_fresh);
   Alcotest.(check bool)
     "stale audit-approvals day removed" false (Sys.file_exists approvals_old);
-  Alcotest.(check bool)
-    "stale decision_audit day removed" false (Sys.file_exists decision_old);
-  Alcotest.(check bool)
-    "future decision_audit day kept" true (Sys.file_exists decision_fresh);
   Alcotest.(check bool) "stale agent-core-events day removed" false (Sys.file_exists agent_core_old);
   Alcotest.(check bool) "future agent-core-events day kept" true (Sys.file_exists agent_core_fresh);
   Alcotest.(check bool) "stale log day removed" false (Sys.file_exists logs_old);

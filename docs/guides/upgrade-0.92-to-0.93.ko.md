@@ -87,6 +87,7 @@ grep -rnE \
   -e '(selfChatGuid|self_chat_guid|gate/connector/status|fusionSeats)' \
   -e '(inputJson|outputExcerpt|PatchbayCheckRun|VerificationToolObservation)' \
   -e '(attached-tools|masc_operator_snapshot|masc_operator_digest|withheld_change_count)' \
+  -e 'transition[_-]audit|decision_audit' \
   -e '/graphql([^a-zA-Z]|$)' \
   "$WATCHERS"
 ```
@@ -183,6 +184,10 @@ diff -U0 -F '^[a-z]' schema-v0.92.0.graphql schema-v0.93.0.graphql | grep -E '^(
 `dashboardLogs`에서는 로그 출처(`source`)와 설치 ID(`query.installation`)를 계속 읽을 수 있습니다.
 읽지 못한 줄 수(`query.unreadableRows`)는 실시간 로그에서 `null`입니다.
 설치별 로그 파일을 모두 읽으면 `0`입니다.
+
+**지표 `masc_keeper_transition_audit_queue_depth`와 `masc_keeper_decision_audit_ring_overflows_total`이
+없어집니다.** `masc_store_bytes`와 `masc_store_files`에서도 `store="transition-audit"`가 빠집니다. 이 지표가 세던
+기록을 0.93.0은 남기지 않습니다.
 
 ## Keeper와 Add-on의 읽기 권한
 
@@ -343,7 +348,7 @@ grep -nE '^[[:space:]]*url[[:space:]]*=.*https?://[^/"]+@' "$BASE/.masc/config/r
   않습니다. 크기를 보고 지웁니다. 지운 뒤에 0.92.0으로 돌아가도 0.92.0이 폴더를 새로 만듭니다.
 
   ```sh
-  (cd /path/to/workspace/.masc && du -sh tool-events)
+  (cd /path/to/workspace/.masc && du -sh tool-events transition-audit decision_audit)
   ```
 
 - **라디오 방송국을 서비스 관리자로 따로 켜 두었으면** 라디오를 새로 게시한 뒤 그 서비스를 새 폴더에서 다시 켭니다.

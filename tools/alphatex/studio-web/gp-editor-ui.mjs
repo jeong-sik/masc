@@ -1,0 +1,84 @@
+export function shell(host) {
+  const dialog = document.createElement('dialog')
+  dialog.className = 'ms-gp-editor'
+  dialog.setAttribute('role', 'dialog')
+  dialog.setAttribute('aria-modal', 'true')
+  dialog.setAttribute('aria-label', 'GP 기보 편집')
+  dialog.innerHTML = `
+    <header>
+      <strong>GP 기보</strong><h3 data-gp="title"></h3><small data-gp="dirty"></small>
+      <div class="ms-gp-actions">
+      <button data-gp="undo" title="실행 취소" aria-label="실행 취소">↶</button>
+      <button data-gp="redo" title="다시 실행" aria-label="다시 실행">↷</button>
+      <button data-gp="play">처음부터 재생</button><button data-gp="repeat">마디 반복</button>
+      <button data-gp="print" aria-haspopup="dialog">기보 인쇄</button>
+      <select data-gp="format" aria-label="내려받을 파일 형식">
+        <option value="gp">Guitar Pro</option><option value="mid">MIDI</option><option value="atex">AlphaTex</option>
+        <option value="musicxml">MusicXML</option><option value="mxl">압축 MusicXML</option>
+        <option value="txt">텍스트 TAB</option></select>
+      <button data-gp="download">내려받기</button>
+      </div>
+      <button data-gp="save" class="ms-primary">사본 저장</button>
+      <button data-gp="close">닫기</button>
+    </header>
+    <div class="ms-gp-location">
+      <select data-gp="track" aria-label="트랙"></select><select data-gp="staff" aria-label="보표"></select>
+      <button data-gp="before" aria-label="앞 마디">‹</button>
+      <label>마디<input data-gp="bar" type="number" min="1"></label><span data-gp="length"></span>
+      <button data-gp="after" aria-label="다음 마디">›</button>
+      <button data-gp="entry" title="악보에서 ↑↓로 줄을 고르고 숫자로 프렛을 입력합니다. Enter로 확정합니다." hidden></button>
+      <button data-gp="span" aria-label="마디 구간 편집"></button>
+      <label>성부<select data-gp="voice"></select></label><label>박<select data-gp="beat"></select></label>
+      <button data-gp="meter" aria-label="성부의 박자 확인"></button>
+      <label>음표<select data-gp="note"></select></label>
+      <select data-gp="profile" aria-label="표기"><option value="score-tab">오선보 + TAB</option>
+        <option value="score">오선보</option><option value="tab">TAB</option></select>
+    </div>
+    <div class="ms-gp-main">
+      <div class="ms-score" data-gp="paper" tabindex="0" role="region" aria-label="편집 중인 GP 악보"></div>
+      <aside><nav data-gp="tabs" aria-label="기보 도구"></nav><section data-gp="tools"></section></aside>
+    </div>
+    <footer><span data-gp="message" role="status"></span><span data-gp="caution"></span></footer>`
+  host.append(dialog)
+  return { dialog, ui: Object.fromEntries(Array.from(dialog.querySelectorAll('[data-gp]'), el => [el.dataset.gp, el])) }
+}
+
+const bounded = (i, items) => Number.isInteger(i) ? Math.max(0, Math.min(i, items.length - 1)) : 0
+function options(select, values, selected) {
+  const rows = values.map((name, i) => {
+    const option = document.createElement('option')
+    option.value = String(i)
+    option.textContent = name
+    return option
+  })
+  select.replaceChildren(...rows)
+  select.value = String(selected)
+  select.disabled = !rows.length
+}
+
+export function locate(ui, score, request) {
+  const track = bounded(request.track, score.tracks), part = score.tracks[track]
+  const staff = bounded(request.staff, part.staves), stave = part.staves[staff]
+  const tab = ui.profile.querySelector('option[value=tab]')
+  tab.disabled = !stave.isStringed || stave.isPercussion
+  if (tab.disabled && ui.profile.value === 'tab') ui.profile.value = 'score'
+  const bar = bounded(request.bar, stave.bars), measure = stave.bars[bar]
+  const voice = bounded(request.voice, measure.voices)
+  const beats = measure.voices[voice]?.beats ?? []
+  const beat = bounded(request.beat, beats), heads = beats[beat]?.notes ?? []
+  const note = request.note === -1 && heads.length ? -1 : bounded(request.note, heads)
+  options(ui.track, score.tracks.map((t, i) => (i + 1) + ' · ' + t.name), track)
+  options(ui.staff, part.staves.map((_, i) => '보표 ' + (i + 1)), staff)
+  ui.staff.hidden = part.staves.length === 1
+  options(ui.voice, measure.voices.map((_, i) => String(i + 1)), voice)
+  options(ui.beat, beats.map((b, i) => (i + 1) + (b.isRest ? ' · 쉼' : '')), beat)
+  options(ui.note, heads.map(n => n.isStringed
+    ? (stave.tuning.length + 1 - n.string) + '번 줄 · ' + n.fret + '프렛'
+    : 'MIDI ' + n.realValue), note)
+  ui.bar.value = String(bar + 1)
+  ui.bar.max = String(stave.bars.length)
+  ui.length.textContent = '/ ' + stave.bars.length
+  ui.before.disabled = !bar
+  ui.after.disabled = bar + 1 >= stave.bars.length
+  return { track, staff, bar, voice, beat, note, anchor: bounded(request.anchor ?? bar, score.masterBars) }
+}

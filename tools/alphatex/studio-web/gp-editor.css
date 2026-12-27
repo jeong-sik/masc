@@ -18,6 +18,8 @@
 .ms-gp-location [data-gp=track] { max-width:min(18rem,100%) }
 .ms-gp-location input[type=number] { width:5rem; font-variant-numeric:tabular-nums }
 .ms-gp-location [data-gp=profile] { margin-left:auto }
+.ms-gp-editor button[data-gp=entry] { font-variant-numeric:tabular-nums; color:var(--brass-1) }
+.ms-gp-editor button[data-gp=entry].is-entering { background:var(--brass-soft); border-color:var(--brass-border) }
 .ms-gp-main { display:grid; grid-template-columns:minmax(0,1fr) min(23rem,36%); min-height:0 }
 .ms-gp-main .ms-score { min-width:0; overflow:auto; scrollbar-gutter:stable; overscroll-behavior:contain }
 .ms-gp-main .ms-score:focus-visible { outline-offset:-3px }

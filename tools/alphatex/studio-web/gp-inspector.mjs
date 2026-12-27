@@ -1,5 +1,6 @@
 import { children, gpPlace, one, property, textOf } from './gp-tree.mjs'
 import { trackTools } from './gp-track-panel.mjs'
+import { transposeTools } from './gp-transpose-panel.mjs'
 import { beatMarks, noteMarks, pitchCurve, readMark, setMark, setPitchCurve } from './gp-marks.mjs'
 import { durations, editBeat, editMeasure, freeVoice, rhythmicValue } from './gp-rhythm.mjs'
 import { editPitch, noteAt, setHarmonicFret, setTrill, tieForward } from './gp-pitches.mjs'
@@ -230,10 +231,11 @@ function credits({ host, tree, apply }) {
   })
 }
 
-export const inspectorTabs = { effects: '주법', notes: '음표', measures: '마디', text: '가사 · 템포', track: '트랙', song: '곡' }
+export const inspectorTabs = { effects: '주법', notes: '음표', measures: '마디', text: '가사 · 템포', track: '트랙', transpose: '이조 · 조율', song: '곡' }
 export function gpInspector(host, page, { tree, score }, pos, apply, { engine, zip, stringCursor } = {}) {
   const place = gpPlace(tree, score, pos)
-  const render = { effects, notes: rhythmTools, measures: measureTools, text: annotations, track: trackTools, song: credits }
+  const render = { effects, notes: rhythmTools, measures: measureTools, text: annotations,
+    track: trackTools, transpose: transposeTools, song: credits }
   const previous = host.scrollTop
   const focused = host.ownerDocument.activeElement
   const id = host.contains(focused) && (focused.dataset.gpAction ?? focused.dataset.gpField)

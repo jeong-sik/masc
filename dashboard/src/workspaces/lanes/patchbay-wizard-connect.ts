@@ -221,11 +221,12 @@ export function checkDraft(
       secretName: isSafeWebhookComponent(secretName) ? secretName : 'trigger_key',
       timestampToleranceSeconds: draft.tolerance,
       eventKey: '',
+      conditions: draft.conditions,
     },
     installation?.bindings ?? [],
     null,
   )
-  if (!checked.ok) return refuse(checked.error)
+  if (!checked.ok) return refuse(checked.error, direction === 'inbound' && draft.conditions.length > 0)
   const { webhookId, spec } = checked.value
 
   if (choice.signalKind !== undefined) {

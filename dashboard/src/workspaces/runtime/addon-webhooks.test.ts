@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { findNodeAtLocation, parseTree } from 'jsonc-parser'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
@@ -32,6 +32,7 @@ import {
   type WebhookBindingInventory,
   type WebhookDeclarationInventory,
   type WebhookDraft,
+  type WebhookEditorChange,
 } from './addon-webhooks'
 import { AddonDeclarationCard } from './addon-declaration-card'
 import { AddonWebhooksPanel } from './addon-webhooks-panel'
@@ -1140,6 +1141,124 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
       }),
       'a'.repeat(64),
     )
+  })
+
+  function editShop(binding: Partial<WebhookBindingInventory> = {}) {
+    const saves: { revision: string; body: Record<string, unknown> }[] = []
+    const refresh = vi.fn()
+    const edit = async (change: WebhookEditorChange, revision: string) => {
+      saves.push({ revision, body: changeBody(change) })
+      return true
+    }
+    const inventory = sampleInventory({ bindings: [
+      sampleBinding({ id: 'shop', protocol: 'hmac_sha256_v1', port: 'order', timestampToleranceSeconds: null,
+        eventKey: ['/orderId', '/status'], deliverWhen: { '/status': 'paid' }, ...binding }),
+      sampleBinding({ id: 'other', protocol: 'github_v1', port: 'review', timestampToleranceSeconds: null,
+        deliverWhen: { '/count': { operator: 'lt', threshold: 3 } } }),
+    ] })
+    const view = render(html`
+      <${AddonWebhooksPanel} fileName="webhook.toml" installationId="webhook" runId="default"
+        inventory=${inventory} inventoryState="ready" inventoryError=${null} lockedReason=${null}
+        onEditDeclaration=${edit} onRefreshInventory=${refresh} onCredentialProvisioned=${vi.fn()} />
+    `)
+    fireEvent.click(view.getByTestId('webhook-edit-btn-shop'))
+    const form = within(view.getByTestId('addon-webhook-editor-form'))
+    const submit = async () => act(async () => { fireEvent.click(form.getByTestId('addon-webhook-editor-submit')) })
+    return { view, form, saves, refresh, submit }
+  }
+
+  it('수신 조건과 사건 번호를 함께 고치고 실제 저장 요청에 두 자료형을 담는다', async () => {
+    const { form, saves, submit, refresh } = editShop()
+    expect(form.getByLabelText<HTMLTextAreaElement>('비교할 문자열').value).toBe('paid')
+    fireEvent.click(form.getByRole('button', { name: '조건 추가' }))
+    const second = within(form.getByRole('group', { name: '전달 조건 2' }))
+    const pointer = second.getByLabelText('본문 경로')
+    expect(document.activeElement).toBe(pointer)
+    fireEvent.input(pointer, { target: { value: '/amount' } })
+    fireEvent.change(second.getByLabelText('비교 방법'), { target: { value: 'gte' } })
+    const amount = second.getByLabelText<HTMLTextAreaElement>('기준 정수')
+    fireEvent.input(amount, { target: { value: '49999.9999999999999' } })
+    await submit()
+    expect(saves).toEqual([])
+    expect(amount.value).toBe('49999.9999999999999')
+    fireEvent.input(amount, { target: { value: '50000' } })
+    await submit()
+    expect(saves).toEqual([])
+    expect(form.getByRole('alert').textContent).toContain('/amount')
+    expect(amount.value).toBe('50000')
+    fireEvent.input(form.getByLabelText(/event_key/), { target: { value: '/orderId\n/status\n/amount' } })
+    await submit()
+    expect(saves).toMatchObject([{ revision: 'a'.repeat(64), body: {
+      kind: 'replace_webhook', webhook_id: 'shop', fields: {
+        output_id: 'order', event_key: ['/orderId', '/status', '/amount'],
+        deliver_when: { '/status': 'paid', '/amount': { gte: 50000 } },
+      },
+    } }])
+    expect(refresh).toHaveBeenCalledOnce()
+  })
+
+  it('칸과 조건을 추가해도 기존 사건 번호와 비교 값의 공백과 줄바꿈을 유지한다', async () => {
+    const path = '/status\r\n/label'
+    const fields = ['/order ', '/order\n/tenant', path]
+    const { form, saves, submit } = editShop({ eventKey: fields, deliverWhen: { [path]: 'paid\r\nold' } })
+    const value = form.getByLabelText<HTMLTextAreaElement>('JSON 문자열')
+    fireEvent.input(value, { target: { value: value.value.replace('old', 'new') } })
+    const key = form.getByLabelText<HTMLTextAreaElement>(/event_key/)
+    fireEvent.input(key, { target: { value: key.value + '\n/amount' } })
+    fireEvent.click(form.getByRole('button', { name: '조건 추가' }))
+    const second = within(form.getByRole('group', { name: '전달 조건 2' }))
+    fireEvent.input(second.getByLabelText('본문 경로'), { target: { value: '/amount' } })
+    fireEvent.change(second.getByLabelText('비교 방법'), { target: { value: 'gte' } })
+    fireEvent.input(second.getByLabelText('기준 정수'), { target: { value: '50000' } })
+    await submit()
+    expect(saves).toMatchObject([{ body: { fields: {
+      event_key: [...fields, '/amount'],
+      deliver_when: { [path]: 'paid\r\nnew', '/amount': { gte: 50000 } },
+    } } }])
+  })
+
+  it('사건 번호가 없어도 붙여 넣은 경로 끝을 확인하고 비교 값의 줄바꿈은 유지한다', async () => {
+    const { form, saves, submit } = editShop({ eventKey: [] })
+    const path = form.getByLabelText('본문 경로')
+    fireEvent.input(form.getByLabelText('비교할 문자열'), { target: { value: 'paid\n' } })
+    expect(form.getByText(/문자열 끝의 줄바꿈/)).toBeTruthy()
+    for (const value of ['/amount\n', '/amount ']) {
+      fireEvent.input(path, { target: { value } })
+      await submit()
+      expect(saves).toEqual([])
+      expect(form.getByRole('alert').textContent).toContain('JSON 문자열')
+      expect(path).toHaveProperty('value', value)
+    }
+    fireEvent.input(path, { target: { value: '"/amount "' } })
+    await submit()
+    expect(saves).toMatchObject([{ body: { fields: { deliver_when: { '/amount ': 'paid\n' } } } }])
+  })
+
+  it('새 수신 연결을 만들 때 숫자 모양의 문자열을 그대로 지정한다', async () => {
+    const { view, form, saves, submit } = editShop()
+    fireEvent.click(view.getByTestId('webhook-preset-github-in'))
+    expect(form.queryByLabelText('본문 경로')).toBeNull()
+    fireEvent.click(form.getByRole('button', { name: '조건 추가' }))
+    fireEvent.input(form.getByLabelText('본문 경로'), { target: { value: '/issue/code' } })
+    fireEvent.input(form.getByLabelText('비교할 문자열'), { target: { value: '0012' } })
+    await submit()
+    expect(saves).toMatchObject([{ body: { kind: 'add_webhook', fields: {
+      protocol: 'github_v1', deliver_when: { '/issue/code': '0012' },
+    } } }])
+  })
+
+  it('다른 연결을 열면 기존 조건을 읽고 마지막 조건을 지우면 그 필드를 보내지 않는다', async () => {
+    const { view, form, saves, submit } = editShop()
+    fireEvent.click(form.getByRole('button', { name: '조건 추가' }))
+    fireEvent.click(view.getByTestId('webhook-edit-btn-other'))
+    expect(form.getByLabelText<HTMLTextAreaElement>('본문 경로').value).toBe('/count')
+    expect(form.getByLabelText<HTMLSelectElement>('비교 방법').value).toBe('lt')
+    expect(form.getByLabelText<HTMLTextAreaElement>('기준 정수').value).toBe('3')
+    fireEvent.click(form.getByRole('button', { name: '전달 조건 1 삭제' }))
+    expect(document.activeElement).toBe(form.getByRole('button', { name: '조건 추가' }))
+    await submit()
+    expect(saves).toMatchObject([{ body: { webhook_id: 'other', fields: { output_id: 'review' } } }])
+    expect(saves[0]?.body.fields).not.toHaveProperty('deliver_when')
   })
 
   it('opens quick GitHub preset and curl preview in AddonWebhooksPanel', async () => {

@@ -541,7 +541,7 @@ MODEL_STEP = '2 · Connect your models'
 # The order that Keepers of a new workspace call.
 FIRST_ORDER = 'main'
 
-SOMETHING_ELSE, LATER = 'Connect something else…', 'Later'
+SOMETHING_ELSE, LATER = 'Connect something else…', 'Later, on the Models screen'
 
 BILLING = {'SUBSCRIPTION': 'subscription', 'API_KEY': 'pay per use', 'LOCAL': 'your own hardware'}
 WAY_IN = {'LOGIN': 'sign in here', 'TERMINAL': 'sign in here', 'KEY': 'paste an API key',
@@ -1540,7 +1540,7 @@ def select_sandbox(binary, base_path, port=8945):
         action = pick(SANDBOX_STEP, labels + [
             'Refresh after installing or starting a service',
             'Show common choices' if advanced else 'Advanced sandbox choices',
-            *(label for _, label in document_tools), 'Finish later'])[0]
+            *(label for _, label in document_tools), 'Later'])[0]
         if action == len(rows):
             catalog = sandbox_catalog(binary)
             continue
@@ -1644,22 +1644,24 @@ def quick_sandbox(binary, backend):
 SETUP_MODEL_FAILED = 3
 
 
-def native_setup(binary, base, port, sandbox_args):
+def native_setup(binary, base, port, sandbox_args, models_later=False):
     """Run `masc setup` on the workspace and return its exit status.
 
     It checks the workspace's model, prepares the sandbox image when a backend
-    is named, signs in and leaves the server running. --no-browser leaves the
-    Patchbay to open_patchbay, which runs only once setup has finished, and
-    keeps setup from entering this journey again.
+    is named, signs in and leaves the server running. With `models_later` it
+    asks no model. --no-browser leaves the dashboard to open_dashboard, which
+    runs only once setup has finished, and keeps setup from entering this
+    journey again.
     """
     return subprocess.run([str(binary), 'setup', '--base-path', base, '--port', str(port), '--no-browser']
-                          + list(sandbox_args), stdout=sys.stderr).returncode
+                          + (['--models-later'] if models_later else []) + list(sandbox_args),
+                          stdout=sys.stderr).returncode
 
 
-def open_patchbay(binary, base, port):
-    """Open the dashboard on the Patchbay with a one-time sign-in link, and return the exit status."""
+def open_dashboard(binary, base, port, page='patchbay'):
+    """Open the dashboard on this page with a one-time sign-in link, and return the exit status."""
     return subprocess.run([str(binary), 'dashboard', '--base-path', base, '--port', str(port),
-                           '--page', 'patchbay'], stdout=sys.stderr).returncode
+                           '--page', page], stdout=sys.stderr).returncode
 
 
 def retry_setup():
@@ -1754,10 +1756,8 @@ def journey(binary, base_path, port, resume=False):
 
 def model_step(binary, base, port, quick_backend=None, ask_first=False):
     """Step 2 and the steps after it, in a workspace that is initialized and has its port."""
-    if not connect_models(binary, base, port, ask_first=ask_first):
-        print('Your workspace is saved. Run masc to continue from here.', file=sys.stderr)
-        return 0
-    return sandbox_journey(binary, base, port, quick_backend=quick_backend)
+    answered = connect_models(binary, base, port, ask_first=ask_first)
+    return sandbox_journey(binary, base, port, quick_backend=quick_backend, models_later=not answered)
 
 
 def verify_then_patchbay(binary, base, port):
@@ -1772,7 +1772,7 @@ def verify_then_patchbay(binary, base, port):
     while True:
         code = native_setup(binary, base, port, ())
         if code == 0:
-            return open_patchbay(binary, base, port)
+            return open_dashboard(binary, base, port)
         if code == SETUP_MODEL_FAILED:
             return model_step(binary, base, port, ask_first=True)
         if not retry_setup():
@@ -1787,7 +1787,12 @@ def sandbox_step(binary, base, port):
     return sandbox_journey(binary, base, port, refresh_owner=True)
 
 
-def sandbox_journey(binary, base, port, *, refresh_owner=False, quick_backend=None):
+def sandbox_journey(binary, base, port, *, refresh_owner=False, quick_backend=None, models_later=False):
+    """Prepare a sandbox, start the server and open the dashboard.
+
+    Leaving the sandbox for later still opens the dashboard, except where
+    another sandbox was all the reader came for (`refresh_owner`).
+    """
     if port is None:
         port = workspace_port(binary, base)
     if refresh_owner:
@@ -1803,15 +1808,20 @@ def sandbox_journey(binary, base, port, *, refresh_owner=False, quick_backend=No
                   + ' on its own. Choose how to continue.', file=sys.stderr)
     if sandbox_args is None:
         sandbox_args = select_sandbox(binary, base, port=port)
-    if sandbox_args is None:
+    if sandbox_args is None and refresh_owner:
         print('Your model connection is saved. Run masc to open the Patchbay; masc sandbox-catalog '
               'lists the masc setup flags that prepare a sandbox.', file=sys.stderr)
         return 0
+    if sandbox_args is None:
+        sandbox_args = ()
     while True:
-        code = native_setup(binary, base, port, sandbox_args)
+        code = native_setup(binary, base, port, sandbox_args, models_later)
+        if code == 0 and models_later:
+            print('\n4 · Connect a model on the Models screen', file=sys.stderr)
+            return open_dashboard(binary, base, port, 'models')
         if code == 0:
             print('\n4 · Open the Patchbay', file=sys.stderr)
-            return open_patchbay(binary, base, port)
+            return open_dashboard(binary, base, port)
         if code == SETUP_MODEL_FAILED:
             # A session that began earlier (--sandbox-step) never checked the
             # model itself; a sign-in may have expired since.

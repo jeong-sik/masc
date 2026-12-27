@@ -326,15 +326,21 @@ let test_a_writer_resting_on_an_input_fault () =
 
 (* One completed turn whose chat grew by a byte: a unit with an item, past
    where the writer has read. *)
-let close_a_turn_with_an_item config =
+let close_a_turn_with_an_item ?after_first config =
   let path = turns_path config in
-  let mark : Masc.Keeper_turn_log.mark = (turn_log_start config).mark in
+  let start : Masc.Keeper_turn_log.mark = (turn_log_start config).mark in
+  let absolute_turn, mark, closed_messages =
+    match after_first with
+    | None -> 1, start, start.closed_messages
+    | Some (first : Deps.turn_log_closing) ->
+        2, { start with closed_messages = first.closed_messages }, first.closed_messages + 1
+  in
   let opened_at = Int64.to_int (In_channel.with_open_bin path In_channel.length) in
   match
     Masc.Keeper_turn_log_store.append ~path ~at_end:opened_at
       ( Masc.Keeper_turn_log.Opened
           { at = 2.0
-          ; turn_ref = Ids.Turn_ref.make ~trace_id:mark.trace ~absolute_turn:1
+          ; turn_ref = Ids.Turn_ref.make ~trace_id:mark.trace ~absolute_turn
           ; runtime = "fixture"
           ; task = Masc.Keeper_turn_log.No_task
           ; stimuli = []
@@ -344,7 +350,7 @@ let close_a_turn_with_an_item config =
             { turn = opened_at
             ; at = 3.0
             ; outcome = Masc.Keeper_turn_log.Completed
-            ; after = { mark with chat_bytes = mark.chat_bytes + 1 }
+            ; after = { mark with closed_messages; chat_bytes = mark.chat_bytes + 1 }
             ; unattributed = []
             ; own = []
             }
@@ -385,15 +391,17 @@ let test_pausing_keeps_the_last_read_and_reports_request_gaps () =
     let keepers_dir = Masc.Workspace.keepers_runtime_dir config in
     let trace_id = "trace-" ^ keeper in
     let first =
-      match Deps.write_closed_turn_log ~keepers_dir ~keeper_name:keeper ~trace_id [ 1; 2 ] with
-      | [ first; _ ] -> first
-      | _ -> fail "expected two completed turns"
+      match Deps.write_closed_turn_log ~keepers_dir ~keeper_name:keeper ~trace_id [ 1 ] with
+      | [ first ] -> first
+      | _ -> fail "expected one completed turn"
     in
     let summary = "The first turn asked for a draft." in
     Deps.commit_memory_read ~config ~keeper_name:keeper ~trace_id
       ~working_state:(Masc.Librarian_answer.Set summary) first;
     let view = Deps.booted_memory_writer_view ~sw ~config keeper in
     check (option string) "the existing summary remains available" (Some summary) view.working_state;
+    (* A closed message count alone contributes no item for the writer. *)
+    close_a_turn_with_an_item ~after_first:first config;
     Eio.Switch.on_release sw (fun () -> Start.forget ~config ~keeper_name:keeper);
     let observe message =
       Start.of_request ~config ~keeper_name:keeper ~trace_id
@@ -407,7 +415,11 @@ let test_pausing_keeps_the_last_read_and_reports_request_gaps () =
     check (list string) "only the request gap warns" [ "W2" ] (alarms skipped);
     let covered = observe 1 in
     check (list string) "covering the second message removes the gap" [] (alarms covered);
-    check bool "a request does not advance the reader" true (member "unread" covered = `Bool true))
+    List.iter (fun row ->
+      check bool "the new chat item is still unread" true (member "unread" row = `Bool true);
+      check int "neither request advances the reader" first.closed_messages
+        (member "request" row |> member "read_end" |> Yojson.Safe.Util.to_int))
+      [ skipped; covered ])
     ()
 ;;
 

@@ -82,7 +82,8 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
   }
   return html`
     <${DesignStage} shelf=${shelf} sheets=${sheets} tall=${tall} stand=${stand} pinning=${pinning} foot=${foot}>
-      <div className="db-versions" data-writing=${open === 'revision' || undefined}>
+      <div className="db-versions" data-writing=${open === 'revision' || undefined}
+        data-inspecting=${pinning.pointed !== null || undefined}>
         <h1>${versionName(design, draft.n)}</h1>
         ${(alternatives.length > 0 || reference?.image) && html`
           <label>비교

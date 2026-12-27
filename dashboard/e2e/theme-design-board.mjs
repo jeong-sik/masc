@@ -162,6 +162,15 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   for (const [actual, measured] of [[selected.x - drawn.x, heading.x], [selected.y - drawn.y, heading.y],
     [selected.width, heading.w], [selected.height, heading.h]]) assert(Math.abs(actual - measured * scale) < 1)
   assert(await properties.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1))
+  if (size === 'phone') {
+    assert(await implementation.isVisible())
+    assert.equal(await board.locator('.db-versions :disabled:visible').count(), 0)
+    assert(await primary.locator('.db-selection-box').evaluate(box => {
+      const selected = box.getBoundingClientRect()
+      const stage = box.closest('.db-stage').getBoundingClientRect()
+      return selected.top >= stage.top && selected.bottom <= stage.bottom
+    }), 'The measured element should stay in view above its properties')
+  }
   await capture(page, size + '-design-inspect')
   await press('본문')
   assert.equal(await properties.locator('.db-contrast').count(), 0)

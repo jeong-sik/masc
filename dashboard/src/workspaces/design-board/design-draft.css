@@ -181,6 +181,16 @@
 }
 
 @container db-room (width < 720px) {
+  /* Keep the two destinations visible. The comparison and edit controls
+     cannot be used while there is a pin in hand. */
+  .db-asked:has(.db-versions[data-inspecting]) {
+    padding-block: var(--sp-2);
+  }
+
+  .db-versions[data-inspecting] > :is(button:disabled, label:has(select:disabled)) {
+    display: none;
+  }
+
   .db-bar:has(.db-revision-actions) > .db-thumbs {
     /* Both thumbnails, the gap and their focus rings. */
     flex-basis: calc(2 * 44px + var(--db-gap) + 10px);

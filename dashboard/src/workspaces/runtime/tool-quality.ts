@@ -21,6 +21,7 @@ import {
   type Observed,
   type TimeWindow,
 } from '../../core'
+import { noticeNamesFor } from '../../core/observer-notice'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { err, ok, type Result } from '../../lib/result'
 import { DataTable, RefreshButton, type DataTableColumn } from '../../components/primitives'
@@ -189,7 +190,7 @@ export function loadToolQuality(win: TimeWindow, reason: 'mount' | 'sse' | 'manu
       return mapToolQualityData(res.value.toolQuality, hours)
     },
     // The server keeps its own answer for 30 s; asking sooner returns the same.
-    { ttlMs: 30_000, topics: ['tool_metrics', 'tools'], reason },
+    { ttlMs: 30_000, topics: noticeNamesFor(['tool_calls']), reason },
   )
 }
 

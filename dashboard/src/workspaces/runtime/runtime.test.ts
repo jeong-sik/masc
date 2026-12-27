@@ -5422,35 +5422,43 @@ describe('workspaces/runtime', () => {
     }
   }
 
-  it('mcp-clients refresh button still requests when the preload settled before the section mounted', async () => {
-    const gqlCalls: string[] = []
+  it('ToolsTab MCP clients offers to read again only while the last read has failed, and keeps its rows', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const emit = captureObserverFrames()
+    let gqlCallCount = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      const relay = parseGraphqlRequest(url, init)
+      const relay = parseGraphqlRequest(String(input), init)
       const operation = relay?.op ?? null
       if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
       if (operation === 'ToolsTabDashboardToolsQuery') return emptyDashboardToolsGql()
       if (operation === 'ToolsTabMcpClientsQuery') {
-        gqlCalls.push(url)
-        return jsonResponse(makeMcpClientsPayload({ name: 'settled-client' }))
+        gqlCallCount += 1
+        if (gqlCallCount === 2) return jsonResponse({ errors: [{ message: 'mcp backend down' }] })
+        return jsonResponse(makeMcpClientsPayload({ name: `client-read-${gqlCallCount}` }))
       }
       return jsonResponse({})
     }) as typeof fetch
+    const readAgain = () => container.querySelector<HTMLButtonElement>('[data-testid="read-again"] button')
 
-    preloadToolsTabMcpClients()
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+    try {
+      render(html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      openMcpClients(container)
+      await waitFor(() => expect(container.textContent).toContain('client-read-1'))
+      expect(readAgain()).toBeNull()
 
-    render(html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    const clientsTabBtn = Array.from(container.querySelectorAll('button[role="tab"]'))
-      .find((b) => b.textContent?.includes('MCP 클라이언트')) as HTMLButtonElement
-    fireEvent.click(clientsTabBtn)
-    await waitFor(() => {
-      expect(container.textContent).toContain('settled-client')
-    })
-    expect(gqlCalls).toHaveLength(1)
+      emit(CLIENTS_CHANGED)
+      await waitFor(() => expect(readAgain()).not.toBeNull())
+      expect(container.textContent).toContain('mcp backend down')
+      expect(container.textContent).toContain('client-read-1')
 
-    fireEvent.click(container.querySelector('[data-testid="mcp-clients-refresh-btn"]') as HTMLButtonElement)
-    await waitFor(() => expect(gqlCalls).toHaveLength(2))
+      fireEvent.click(readAgain()!)
+      await waitFor(() => expect(container.textContent).toContain('client-read-3'))
+      expect(container.textContent).not.toContain('mcp backend down')
+      await waitFor(() => expect(readAgain()).toBeNull())
+      expect(gqlCallCount).toBe(3)
+    } finally {
+      consoleErrorSpy.mockRestore()
+    }
   })
 
   it('preloadToolsTabMcpClients() + ToolsTab mount consumes preloaded query in 1 GET /graphql fetch total', async () => {
@@ -5497,6 +5505,23 @@ describe('workspaces/runtime', () => {
         now += ms
         vi.setSystemTime(now)
       },
+    }
+  }
+
+  const CLIENTS_CHANGED = { type: 'workspace_dataset_changed', dataset: 'clients' }
+  const topicChanged = (topic: string) => ({ type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic })
+
+  /** Notices reach the screen without a stream: what is returned sends one. */
+  const captureObserverFrames = () => {
+    const listeners = new Set<(frame: observer.ObserverFrame) => void>()
+    vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    })
+    return (data: Readonly<Record<string, unknown>>) => {
+      for (const listener of listeners) listener({ id: 'n', event: 'message', data, raw: '{}' })
     }
   }
 
@@ -5659,6 +5684,7 @@ describe('workspaces/runtime', () => {
   })
 
   it('ToolsTab MCP clients keeps existing rows mounted during in-flight refresh without Suspense unmount and updates on resolve', async () => {
+    const emit = captureObserverFrames()
     let gqlCallCount = 0
     let resolveSecond!: (response: Response) => void
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -5690,14 +5716,12 @@ describe('workspaces/runtime', () => {
     const tableBefore = container.querySelector('[data-testid="mcp-clients-table"]')
     expect(tableBefore).not.toBeNull()
 
-    const refreshBtn = container.querySelector('[data-testid="mcp-clients-refresh-btn"]') as HTMLButtonElement
-    fireEvent.click(refreshBtn)
+    emit(CLIENTS_CHANGED)
 
     await waitFor(() => expect(gqlCallCount).toBe(2))
     expect(container.querySelector('[data-testid="mcp-clients-table"]')).toBe(tableBefore)
     expect(container.querySelector('[data-testid="mcp-clients-loading"]')).toBeNull()
     expect(container.textContent).toContain('before-refresh')
-    expect(refreshBtn.disabled).toBe(true)
 
     resolveSecond(jsonResponse(makeMcpClientsPayload({ name: 'after-refresh', status: 'ACTIVE' })))
 
@@ -5705,7 +5729,6 @@ describe('workspaces/runtime', () => {
       expect(container.textContent).toContain('after-refresh')
       expect(container.textContent).toContain('active')
     })
-    expect(refreshBtn.disabled).toBe(false)
   })
 
   it('ToolsTab enters on default catalog with 0 mcpClients requests, then catalog -> clients -> catalog -> clients reads again only once the TTL has passed', async () => {
@@ -5778,17 +5801,7 @@ describe('workspaces/runtime', () => {
   })
 
   it('ToolsTab MCP clients keeps a read that is out when a clients change arrives, and reads once more after it', async () => {
-    const observerListeners = new Set<(frame: observer.ObserverFrame) => void>()
-    const spy = vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
-      observerListeners.add(listener)
-      return () => {
-        observerListeners.delete(listener)
-      }
-    })
-    const emitObserverFrame = (frame: observer.ObserverFrame) => {
-      for (const listener of observerListeners) listener(frame)
-    }
-
+    const emit = captureObserverFrames()
     let gqlCallCount = 0
     let resolveSecond!: (response: Response) => void
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -5812,70 +5825,49 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    try {
-      render(html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-      openMcpClients(container)
+    render(html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    openMcpClients(container)
 
-      await waitFor(() => {
-        expect(container.textContent).toContain('initial-client')
-      })
-      expect(gqlCallCount).toBe(1)
+    await waitFor(() => {
+      expect(container.textContent).toContain('initial-client')
+    })
+    expect(gqlCallCount).toBe(1)
 
-      // Unrelated SSE topic should NOT refetch mcpClients
-      emitObserverFrame({ id: 'u1', event: 'tools', data: { topic: 'tools' }, raw: '{}' })
-      await new Promise((r) => setTimeout(r, 500))
-      expect(gqlCallCount).toBe(1)
+    // Unrelated SSE topic should NOT refetch mcpClients
+    emit(topicChanged('tools'))
+    await new Promise((r) => setTimeout(r, 500))
+    expect(gqlCallCount).toBe(1)
 
-      // Start manual refresh #1 (gqlCallCount -> 2), keep it in-flight
-      const refreshBtn = container.querySelector('[data-testid="mcp-clients-refresh-btn"]') as HTMLButtonElement
-      fireEvent.click(refreshBtn)
-      await waitFor(() => expect(gqlCallCount).toBe(2))
+    // The first change starts read #2, which stays out.
+    emit(CLIENTS_CHANGED)
+    await waitFor(() => expect(gqlCallCount).toBe(2))
 
-      // A clients change arrives while that read is out: it is not dropped,
-      // and it does not cancel that read. The read that started before it
-      // cannot hold the change, so one more read starts when it answers.
-      emitObserverFrame({ id: 'c1', event: 'clients', data: { topic: 'clients' }, raw: '{}' })
-      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
-      expect(gqlCallCount).toBe(2)
+    // Another clients change arrives while that read is out: it is not dropped,
+    // and it does not cancel that read. The read that started before it
+    // cannot hold the change, so one more read starts when it answers.
+    emit(CLIENTS_CHANGED)
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 500)) })
+    expect(gqlCallCount).toBe(2)
 
-      resolveSecond(jsonResponse(makeMcpClientsPayload({ name: 'during-signal', status: 'BUSY' })))
-      await waitFor(() => {
-        expect(gqlCallCount).toBe(3)
-        expect(container.textContent).toContain('post-signal-client')
-        expect(container.textContent).toContain('active')
-      })
-      expect(container.textContent).not.toContain('during-signal')
+    resolveSecond(jsonResponse(makeMcpClientsPayload({ name: 'during-signal', status: 'BUSY' })))
+    await waitFor(() => {
       expect(gqlCallCount).toBe(3)
-    } finally {
-      spy.mockRestore()
-    }
+      expect(container.textContent).toContain('post-signal-client')
+      expect(container.textContent).toContain('active')
+    })
+    expect(container.textContent).not.toContain('during-signal')
+    expect(gqlCallCount).toBe(3)
   })
 
-  it('ToolsTab MCP clients reads on its own Observer topics, on reconnect and resync, and not on other topics', async () => {
-    const frameListeners = new Set<(frame: observer.ObserverFrame) => void>()
+  it('ToolsTab MCP clients reads on the notices that name it and on reconnect, and not on others', async () => {
+    const emit = captureObserverFrames()
     const reconnectListeners = new Set<() => void>()
-    const resyncListeners = new Set<(reason: string) => void>()
-    vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
-      frameListeners.add(listener)
-      return () => {
-        frameListeners.delete(listener)
-      }
-    })
     vi.spyOn(observer, 'subscribeObserverReconnect').mockImplementation((listener) => {
       reconnectListeners.add(listener)
       return () => {
         reconnectListeners.delete(listener)
       }
     })
-    vi.spyOn(observer, 'subscribeObserverResync').mockImplementation((listener) => {
-      resyncListeners.add(listener)
-      return () => {
-        resyncListeners.delete(listener)
-      }
-    })
-    const emitTopic = (topic: string) => {
-      for (const listener of frameListeners) listener({ id: topic, event: topic, data: { topic }, raw: '{}' })
-    }
 
     let gqlCallCount = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -5897,16 +5889,16 @@ describe('workspaces/runtime', () => {
       expect(container.textContent).toContain('client-read-1')
     })
 
-    // A topic of the other sub-sections starts no read of the clients.
-    emitTopic('tools')
-    emitTopic('skills')
+    // A notice for the other sub-sections starts no read of the clients.
+    emit(topicChanged('tools'))
+    emit(topicChanged('skills'))
     await new Promise((r) => setTimeout(r, 500))
     expect(gqlCallCount).toBe(1)
 
     let expected = 1
-    for (const topic of ['clients', 'ide_presence', 'dataset_invalidation']) {
+    for (const notice of [CLIENTS_CHANGED, topicChanged('ide_presence')]) {
       expected += 1
-      emitTopic(topic)
+      emit(notice)
       await waitFor(() => expect(gqlCallCount).toBe(expected))
       await waitFor(() => expect(container.textContent).toContain(`client-read-${expected}`))
     }
@@ -5917,18 +5909,6 @@ describe('workspaces/runtime', () => {
     })
     await waitFor(() => expect(gqlCallCount).toBe(expected))
     await waitFor(() => expect(container.textContent).toContain(`client-read-${expected}`))
-
-    expected += 1
-    act(() => {
-      for (const listener of resyncListeners) listener('observer_eof')
-    })
-    await waitFor(() => expect(gqlCallCount).toBe(expected))
-    await waitFor(() => expect(container.textContent).toContain(`client-read-${expected}`))
-
-    // The button always reads, however fresh the answer is.
-    expected += 1
-    fireEvent.click(container.querySelector('[data-testid="mcp-clients-refresh-btn"]') as HTMLButtonElement)
-    await waitFor(() => expect(gqlCallCount).toBe(expected))
   })
 
   it('ToolsTab MCP clients says why a read failed or was refused, and reads again from the retry button', async () => {

@@ -173,10 +173,13 @@ export function instrumentInput(host, { preview, previewChord, insertChord }) {
   const diagram = chordPanel(ui.diagram, { active, preview, insertChord, previewChord, velocity })
   const midi = midiDevice(ui.midi, { active, strike, insert, clear, report })
   const tuner = microphoneTuner(ui.tuner, active)
-  function selectMode(id) {
-    mode = id
+  function cancel() {
     midi.cancel()
     clear()
+  }
+  function selectMode(id) {
+    mode = id
+    cancel()
   }
   for (const id of modes) ui[id].onclick = () => selectMode(id)
   ui.clear.onclick = clear

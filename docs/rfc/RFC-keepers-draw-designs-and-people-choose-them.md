@@ -3,9 +3,9 @@ rfc: "keepers-draw-designs-and-people-choose-them"
 title: "디자인은 Keeper 가 그리고 사람이 고른다. 그림은 엔진이 재고, 판정은 증명된 코드가 한다"
 status: Draft
 created: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-28
 author: claude
-related: ["every-add-on-worker-runs-in-ocaml-and-calls-the-extracted-proofs", "operator-quiz-lane"]
+related: ["every-add-on-worker-runs-in-ocaml-and-calls-the-extracted-proofs", "operator-quiz-lane", "design-studio-interactive-flow-prototypes"]
 ---
 
 # 디자인은 Keeper 가 그리고 사람이 고른다. 그림은 엔진이 재고, 판정은 증명된 코드가 한다
@@ -165,6 +165,10 @@ keep area(accent) <= 5%                      because 빨강은 문 하나다
 `design_import` 는 페이지, CSS, DTCG, Tailwind, `DESIGN.md`, 그림에서 토대를 읽어 낸다. 페이지는 원본의 값을 이름으로 바꾼 뒤에도 같은 그림이 나와야 한다. 읽지 못한 것은 모두 목록에 적는다. 까닭은 지어내지 않는다.
 
 Figma 파일은 읽지 않는다. 지금 약관이 경쟁 제품에 쓰는 것을 막는다([AUP §2(e)](https://www.figma.com/legal/aup/), 2026-12-25 확인).
+
+### D9. 시안 하나에 페이지를 여럿 담을 수 있다
+
+여섯 페이지짜리 앱, 열 장짜리 발표 자료, 카드 한 벌은 같이 놓고 봐야 고를 수 있다. 그래서 시안의 글 하나에 `data-page` 로 페이지를 여럿 적고, 보통 링크로 잇고, 스크립트 없이 눌러 보며 잰다. 적는 법, 나가는 파일, 보드, 판 번호는 [RFC-design-studio-interactive-flow-prototypes.md](RFC-design-studio-interactive-flow-prototypes.md) 가 정한다.
 
 ## 3. Keeper 의 도구
 

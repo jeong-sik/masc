@@ -277,7 +277,7 @@
       own.card.play();
       // A browser can refuse to start sound that nobody pressed for.
       own.silence = window.setTimeout(() => {
-        if (own === request) setManual(true);
+        if (own === request && !own.preview) setManual(true);
       }, providers.readyMs);
     }
 
@@ -306,7 +306,11 @@
       hasEnded: segment => endedSegment !== null && endedSegment === segment,
       hasExited: (key, id) => hasExited(key, TRACK_URI + id),
       forgetExit() { lastExit = null; },
-      observe(part) { request?.observe(part); },
+      observe(part) {
+        request?.observe(part);
+        // The song's next player can become ready after the preview began or ended.
+        if (request?.preview && request.current() && !hold.isHeld()) request.previewed();
+      },
       takeStartCheck() {
         if (!desktop?.checkStart || desktop.pending || !desktop.current()) return false;
         desktop.checkStart = false;

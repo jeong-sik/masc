@@ -276,7 +276,7 @@ let running_listing ~base_path = function
   | Backend.Firecracker ->
     let keeper = "probe-reason-firecracker" in
     let name = Turn.For_testing_microvm.microvm_container_name
-        ~config:(Workspace.default_config base_path) ~keeper_name:keeper
+        ~config:(Masc.Workspace.default_config base_path) ~keeper_name:keeper
         ~network_mode:Profile.Network_none in
     let labels = `Assoc
       [ "masc.mcp.base_path_hash", `String (Runtime.base_path_hash base_path)

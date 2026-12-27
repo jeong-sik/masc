@@ -64,6 +64,17 @@ let interactive endpoint =
     | Remote.Payload_finished { status = Unix.WEXITED 7; _ } -> ()
     | Remote.Payload_finished _ | Remote.Dispatch_failed _ -> failwith "lost interactive exit"
 
+let disconnect_agent endpoint =
+  match Remote.transport endpoint with
+  | Remote.Microvm { delivery=Remote.Agent_socket {host_socket; connection=Firecracker_vsock; _}; _ } ->
+    (* This is the disposable fixture's socket. Leave its VMM and API live
+       while making the old relay unreachable. *)
+    Unix.rename host_socket (host_socket ^ ".detached")
+  | Remote.Microvm { delivery=Remote.Agent_socket {connection=Published_socket; _}; _ }
+  | Remote.Microvm { delivery=Remote.Exec_per_request _; _ }
+  | Remote.Openssh _ | Remote.Docker_exec _ -> failwith "the Keeper did not use Firecracker vsock"
+;;
+
 let exercise ~base_path ~fs =
   let config = Workspace.default_config base_path in
   let meta = meta () in
@@ -124,11 +135,20 @@ let exercise ~base_path ~fs =
     expect "policy refusal replaced the running guest"
       (Remote.same_endpoint next (require "attach after refusal" (attach ())));
     report "warm adoption and network policy refusal";
+    disconnect_agent next;
+    let recovered = start (turn ()) in
+    expect "the unresponsive agent was adopted" (not (Remote.same_endpoint recovered next));
+    expect "a stale turn attached to the new generation"
+      (Result.is_error (Turn.microvm_remote_endpoint ~timeout_sec runtime));
+    expect "recovery lost the work disk" (require "read after recovery" (read (capture ())) = body);
+    report "lost vsock, live VMM recovery, refusal of the old turn";
+    ignore (command recovered ["sh"; "-ec"; "printf alive > /tmp/first-boot"]);
+    let before_stop = capture () in
     stop ();
     expect "read restarted a stopped guest" (Result.is_error (attach ()));
     let restarted = start (turn ()) in
-    expect "a stopped generation was reused" (not (Remote.same_endpoint next restarted));
-    expect "a stale read authority crossed boots" (Result.is_error (read original));
+    expect "a stopped generation was reused" (not (Remote.same_endpoint recovered restarted));
+    expect "a stale read authority crossed boots" (Result.is_error (read original) && Result.is_error (read before_stop));
     ignore (command ~exit:1 restarted ["test"; "-f"; "/tmp/first-boot"]);
     expect "work data was lost at restart" (require "read after reboot" (read (capture ())) = body);
     report "new boot, stale route refusal, empty scratch and retained work bytes"

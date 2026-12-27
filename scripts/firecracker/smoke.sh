@@ -18,11 +18,44 @@ masc-firecracker image import "$ref" --kernel "$1" --rootfs "$2"
 
 base=$(realpath "$scratch")/workspace
 shim_dir="$base/.masc/microvm/shim"
-mkdir -p "$base/.masc/config" "$shim_dir"
-printf '%s\n' "$base" > "$base/.firecracker-smoke"
 ln -s "$PWD/_build/default/bin/main_eio.exe" "$scratch/bin/masc"
+export EIO_BACKEND=posix DUNE_SOURCEROOT="$PWD" MASC_KEEPER_MICROVM_WORK_VOLUME_SIZE=2g
+masc sandbox-catalog --backend firecracker |
+    jq -e '.candidates | length == 1 and .[0].id == "firecracker" and .[0].state == "service_ready"'
+masc init --base-path "$base" --config-only > "$scratch/init.log"
+mkdir -p "$shim_dir"
+printf '%s\n' "$base" > "$base/.firecracker-smoke"
 install -m 0700 _build/default/bin/masc_exec_shim.exe "$shim_dir/masc-exec-shim"
 (cd "$shim_dir" && sha256sum masc-exec-shim > masc-exec-shim.sha256)
-export EIO_BACKEND=posix DUNE_SOURCEROOT="$PWD" MASC_KEEPER_MICROVM_WORK_VOLUME_SIZE=2g
 masc sandbox-image promote --base-path "$base" base "$ref" --runtime firecracker
+workspace=$(printf %s "$base" | md5sum | cut -d' ' -f1)
+scope=(--workspace "$workspace" --keeper firecracker-proof)
+printf 'Disposable Keeper workspace %s\n' "$workspace"
+# Also recover on a signal or an early OCaml failure. Restrict cleanup to
+# our freshly created workspace, unique image and observed generation.
+reclaim() {
+    local row generation name
+    row=$(masc-firecracker list "${scope[@]}") || return 1
+    if [[ "$row" != '[]' ]]; then
+        generation=$(jq -er --arg ref "$ref" \
+            'select(length == 1) | .[0] | select(.configuration.image.reference == $ref) | .generation' <<< "$row") || return 1
+        name=$(jq -er '.[0].id' <<< "$row") || return 1
+        masc-firecracker delete "${scope[@]}" --force --generation "$generation" "$name" || return 1
+    fi
+    masc-firecracker volume delete "${scope[@]}"
+}
+finish() {
+    local result=$?
+    if ((result != 0)) && ! reclaim; then
+        printf 'Check the disposable workspace before removing it: %s (%s)\n' "$workspace" "$scratch" >&2
+        exit "$result"
+    fi
+    rm -rf -- "$scratch"
+    exit "$result"
+}
+trap finish EXIT
+trap 'exit 1' HUP INT TERM
 _build/default/test/firecracker/firecracker_smoke.exe "$base"
+masc-firecracker list "${scope[@]}" | jq -e 'length == 0'
+disk="$(getent passwd "$(id -u)" | cut -d: -f6)/.local/share/masc/firecracker/volumes/$workspace/firecracker-proof.ext4"
+test ! -e "$disk"

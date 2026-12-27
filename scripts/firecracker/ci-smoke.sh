@@ -44,8 +44,14 @@ ln -s usr/bin "$root/bin"
 for program in sh bash cat cmp mount ip stat mkdir id test readlink df git rg head tail env; do
     install -m 0755 "$(type -P "$program")" "$root/usr/bin/$program"
 done
-ldd "$root"/usr/bin/* _build/default/bin/masc_exec_shim.exe |
-    awk '$2 == "=>" && $3 ~ /^\// {print $3} $1 ~ /^\// {print $1}' |
+# Inspect one ELF at a time. Batched ldd output also contains absolute
+# program names as headers. Static executables need no interpreter.
+for executable in "$root"/usr/bin/* _build/default/bin/masc_exec_shim.exe; do
+    readelf -l "$executable" > "$temp/headers"
+    if awk '$1 == "INTERP" {found=1} END {exit !found}' "$temp/headers"; then
+        ldd "$executable"
+    fi
+done | awk '$2 == "=>" && $3 ~ /^\// {print $3} $1 ~ /^\// {print $1}' |
     sort -u > "$temp/libraries"
 while IFS= read -r path; do
     cp -L --parents -- "$path" "$root"

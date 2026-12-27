@@ -324,8 +324,7 @@ let for_editor t db config channel (alert : Signal.kept) recipient notice ~at =
     Laws.News_desk (theirs, t.settings = Read && t.station.current (), taken, matter),
     leave_the_desk db channel.id alert
 
-let assignment t db alert letter ~at =
-  let config = t.station.config () in
+let assignment t db (config : Config.t) alert letter ~at =
   let channel id =
     List.find_opt (fun (ch : Config.channel) -> ch.air.ch_enabled && String.equal ch.id id) config.channels in
   match letter with
@@ -336,41 +335,60 @@ let assignment t db alert letter ~at =
 
 type decision = Send | Handled | Check_with_owner
 
-let decide t (seen : Signal.kept) ~at =
-  let* decision, posted =
-    Database.transaction t.station.records (fun db ->
-      let reading = Database.reading db in
-      let* known = Signal.find reading seen.id in
-      match known with
-      | Some alert when Radio_signals_laws.waits alert.signal ->
-        let* playing = Mode.on_air reading in
-        let letter = Alert.read alert in
-        let* facts, instead = assignment t db alert letter ~at in
-        let stop () = Signals.failed db alert.id (Signals.Refused Signal.superseded) ~at in
-        (match Laws.standing_of playing facts with
-         | Needs_owner -> Ok (Ok Check_with_owner, [])
-         | Goes -> Ok (Ok Send, [])
-         | Waits ->
-           (* Persist the delay even if the stored letter needs repair. An
-              outer error would roll back and keep it at the head of due. *)
-           let until = Float.max alert.next_attempt_at (at +. longest_pause) in
-           let+ () = Signals.put_off db alert.id ~until in
-           let result = match letter with
-             | Ok _ -> Ok Handled
-             | Error why -> Error (alert.id ^ ": " ^ why) in
-           result, []
-         | Over -> Result.map (fun () -> Ok Handled, []) (stop ())
-         | Passes_on ->
-           let* () = stop () in
-           Result.map (fun posted -> Ok Handled, posted) (instead ()))
-      | Some _ | None -> Ok (Ok Handled, [])) in
+type assessment = {
+  desk : t;
+  id : string;
+  result : (decision, string) result;
+  posted : Signals.posted list;
+}
+
+let assess t db ~config (seen : Signal.kept) ~at =
+  let reading = Database.reading db in
+  if reading != t.station.records then Error "the newsroom and sender must share the station database"
+  else
+    let done_with result posted = { desk = t; id = seen.id; result; posted } in
+    let* known = Signal.find reading seen.id in
+    match known with
+    | Some alert when Radio_signals_laws.waits alert.signal ->
+      let* playing = Mode.on_air reading in
+      let letter = Alert.read alert in
+      let* facts, instead = assignment t db config alert letter ~at in
+      let stop () = Signals.failed db alert.id (Signals.Refused Signal.superseded) ~at in
+      (match Laws.standing_of playing facts with
+       | Needs_owner -> Ok (done_with (Ok Check_with_owner) [])
+       | Goes -> Ok (done_with (Ok Send) [])
+       | Waits ->
+         (* Deferring a damaged letter is itself a successful change.
+            Propagating the diagnostic now would undo that change. *)
+         let until = Float.max alert.next_attempt_at (at +. longest_pause) in
+         let+ () = Signals.put_off db alert.id ~until in
+         let result = match letter with
+           | Ok _ -> Ok Handled
+           | Error why -> Error (alert.id ^ ": " ^ why) in
+         done_with result []
+       | Over ->
+         let+ () = stop () in
+         done_with (Ok Handled) []
+       | Passes_on ->
+         let* () = stop () in
+         let+ posted = instead () in
+         done_with (Ok Handled) posted)
+    | Some _ | None -> Ok (done_with (Ok Handled) [])
+
+let decision checked = Result.value checked.result ~default:Handled
+
+let publish { desk = t; id; result; posted } =
   wake t posted;
-  (* A deferred letter remains repairable. Report each new defect once,
-     without consuming delivery attempts or changing the retry decision. *)
-  (match decision with
-   | Ok _ -> Hashtbl.remove t.warned seen.id
-   | Error why ->
-     if Hashtbl.find_opt t.warned seen.id <> Some why then (
-       Hashtbl.replace t.warned seen.id why;
-       t.station.warn why));
-  decision
+  (* Report each new defect once, without consuming delivery attempts. *)
+  match result with
+  | Ok _ -> Hashtbl.remove t.warned id
+  | Error why ->
+    if Hashtbl.find_opt t.warned id <> Some why then (
+      Hashtbl.replace t.warned id why;
+      t.station.warn why)
+
+let decide t seen ~at =
+  let* checked = Database.transaction t.station.records (fun db ->
+    assess t db ~config:(t.station.config ()) seen ~at) in
+  publish checked;
+  checked.result

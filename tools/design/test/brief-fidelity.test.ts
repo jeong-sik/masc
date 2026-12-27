@@ -51,6 +51,22 @@ test('invented URLs, emails, phone numbers and prices not in brief are flagged d
   for (const f of findings) assert.match(f.say, /is not in the brief/)
 })
 
+test('words of two elements beside each other are read apart, and what goes on at a sign is read as one', () => {
+  const brief = 'Hobby $0 for 500 pages, Team $49.99. 배송 5,000원. hello@slowbread.kr, https://slowbread.kr/menu, 010-1234-5678'
+  const told = (inside: string) => checkBriefFidelity(`<p data-design-mark="e1">${inside}</p>`, brief).map(f => [f.kind, f.raw])
+  for (const inside of [
+    '<span>$0</span><span>500 pages a month</span>',
+    '<span>$</span><b>49</b><small>.99</small>',
+    '<b>5</b><small>,000</small><span>원</span>',
+    '<b>5,000</b><sup>1</sup>원',
+    '한 자씩 그려요.<sup><a href="#n3">3</a></sup> 원리만 보면 같아요.',
+    '<b>Mail</b><a>hello@slow<wbr>bread.kr</a><a>https://slowbread.kr/menu</a><i>and the shop</i>',
+    '<b>010</b><b>1234</b><b>5678</b>',
+  ]) assert.deepEqual(told(inside), [], inside)
+  assert.deepEqual(told('<b>+ $90</b><span>50,000 pages</span>'), [['price', '$90']])
+  assert.deepEqual(told('<b>Mail</b><a>press@fake-shop.example</a>'), [['email', 'press@fake-shop.example']])
+})
+
 test('data-meant="brief: ..." exempts intentional placeholders while still checking unmarked siblings', () => {
   assert.deepEqual(meantIn('brief: sample price until menu is final'), { kinds: ['brief'], why: 'sample price until menu is final' })
   assert.equal(meantIn('a11y: unsupported kind'), undefined)

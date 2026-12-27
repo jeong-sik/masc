@@ -4,10 +4,10 @@ const step = 16
 const largeStep = 48
 const scoreRoom = 128
 const toolRoom = 96
-const size = '--gp-tools-height'
 let nextId = 0
 
-export function panelDivider(node) {
+export function panelDivider(node, { size = '--gp-tools-height', heightLabel = '도구', initial = 0.5,
+  minimum = toolRoom, remaining = scoreRoom } = {}) {
   const main = node.parentElement, panel = node.nextElementSibling
   const tabs = panel.querySelector(':scope > nav')
   const doc = node.ownerDocument, view = doc.defaultView
@@ -20,12 +20,12 @@ export function panelDivider(node) {
     panel.id = id
   }
   const named = panel.hasAttribute('aria-label')
-  if (!named) panel.setAttribute('aria-label', tabs.getAttribute('aria-label'))
+  if (!named) panel.setAttribute('aria-label', tabs?.getAttribute('aria-label') ?? heightLabel)
   node.setAttribute('role', 'separator')
   node.setAttribute('aria-label', panel.getAttribute('aria-label'))
   node.setAttribute('aria-controls', panel.id)
   node.setAttribute('aria-orientation', 'horizontal')
-  node.title = '도구 높이 조절 · ↑ ↓로 이동, Shift로 크게 이동, Enter 또는 두 번 클릭으로 초기화'
+  node.title = heightLabel + ' 높이 조절 · ↑ ↓로 이동, Shift로 크게 이동, Enter 또는 두 번 클릭으로 초기화'
   node.setAttribute('aria-description', node.title)
   let limits, height, preferred, drag
 
@@ -36,7 +36,7 @@ export function panelDivider(node) {
     height = next
     main.style.setProperty(size, height + 'px')
     node.setAttribute('aria-valuenow', String(height))
-    node.setAttribute('aria-valuetext', '도구 높이 ' + height + '픽셀')
+    node.setAttribute('aria-valuetext', heightLabel + ' 높이 ' + height + '픽셀')
   }
 
   function finish(commit) {
@@ -63,7 +63,7 @@ export function panelDivider(node) {
 
   function measure() {
     if (signal.aborted) return
-    const rail = node.offsetHeight, navigation = tabs.offsetHeight
+    const rail = node.offsetHeight, navigation = tabs?.offsetHeight ?? 0
     const room = main.clientHeight - rail - navigation
     // CSS removes the handle for the desktop side inspector. Its two
     // columns never consume the stored height of the last bottom panel.
@@ -72,9 +72,9 @@ export function panelDivider(node) {
     // one third for each scroll area, keeping the middle third adjustable.
     const reserve = Math.max(1, Math.floor(room / 3))
     limits = {
-      min: navigation + Math.min(toolRoom, reserve),
-      max: navigation + room - Math.min(scoreRoom, reserve),
-      initial: navigation + Math.round(room / 2),
+      min: navigation + Math.min(minimum, reserve),
+      max: navigation + room - Math.min(remaining, reserve),
+      initial: navigation + Math.round(room * initial),
     }
     node.tabIndex = 0
     node.setAttribute('aria-valuemin', String(limits.min))
@@ -149,7 +149,7 @@ export function panelDivider(node) {
   const observer = new ResizeObserver(measure)
   observer.observe(main)
   observer.observe(node)
-  observer.observe(tabs)
+  if (tabs) observer.observe(tabs)
   measure()
   return () => {
     if (signal.aborted) return

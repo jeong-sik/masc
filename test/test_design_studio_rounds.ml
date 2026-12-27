@@ -126,9 +126,10 @@ let an_answer_counts_once ~sw folder =
   is "the same question can be asked again" true (delivers run (List.hd (names run)) in_words = Some true);
   texts "and words pick no draft"
     [ "the-owner words 1번이 좋은데 색만 바꿔 주세요"; "the-owner 2 colour 제목은 작게요" ] (state run);
-  texts "a bell rings for each question, and for an answer that takes a draft"
+  ignore (does run "design_release" [ "draft", string "slow-bread/2" ] : told);
+  texts "a bell rings for each question, for an answer that takes a draft, and for a release"
     [ "design/drafts slow-bread/2"; "design/drafts slow-bread/1"; "design/to-choose slow-bread:2";
-      "design/to-choose slow-bread:1"; "design/picks slow-bread:1:answer" ] (rows run)
+      "design/to-choose slow-bread:1"; "design/picks slow-bread:1:answer"; "design/releases slow-bread@1.0.0" ] (rows run)
 
 let a_design_has_one_open_question ~sw folder =
   let run = two_drafts ~sw folder in

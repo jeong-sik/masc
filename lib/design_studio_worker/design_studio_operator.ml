@@ -1,5 +1,6 @@
 module Board = Design_studio_board
 module Bytes = Design_studio_bytes
+module Carried = Design_studio_carried
 module Designs = Design_studio_designs
 module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
@@ -8,6 +9,7 @@ module Kit = Design_studio_kit
 module Pins = Design_studio_pins
 module Places = Design_studio_places
 module Ports = Design_studio_ports
+module Releases = Design_studio_releases
 module Reply = Design_studio_reply
 module S = Mcp_protocol.Mcp_types
 module Store = Design_studio_store
@@ -84,31 +86,39 @@ let found (kit : Kit.t) find ~none =
 
 let design_called kit name = found kit (fun db -> Designs.find db name) ~none:"그런 디자인이 없습니다."
 
-(* -- Pictures. -- *)
+(* -- Pictures, and the files of a release. -- *)
 
 (* Four letters of base64 are three bytes. *)
 let longest_piece = 1024 * 1024
 let bytes_of_a_piece = longest_piece / 4 * 3
 
-let bytes_of (kit : Kit.t) sha = match Drawings.file kit.drawings sha with
-  | Ok bytes -> Ok bytes
-  (* What a person was shown is kept, also when the drawings are thrown away. *)
-  | Error (_ : string) ->
-    Result.map_error (fun why ->
-        prerr_endline (Printf.sprintf "Design Studio cannot show the picture %s: it %s" sha why);
-        { code = Missing; message = "그 그림을 읽지 못했습니다. Keeper가 시안을 다시 보면 다시 그립니다." })
-      (Bytes.get kit.kept sha)
+let kept (kit : Kit.t) sha ~none =
+  Result.map_error (fun why ->
+      prerr_endline (Printf.sprintf "Design Studio cannot show %s: it %s" sha why);
+      { code = Missing; message = none }) (Bytes.get kit.kept sha)
 
-let picture kit sha ~from : (Yojson.Safe.t, refusal) result =
-  let* bytes = bytes_of kit sha in
-  let whole = String.length bytes in
+let picture (kit : Kit.t) sha =
+  let* bytes = match Drawings.file kit.drawings sha with
+    | Ok bytes -> Ok bytes
+    (* What a person was shown is kept, also when the drawings are thrown away. *)
+    | Error (_ : string) ->
+      kept kit sha ~none:"그 그림을 읽지 못했습니다. Keeper가 시안을 다시 보면 다시 그립니다." in
   match Image_format.of_bytes bytes with
+  | Some format -> Ok (Image_format.wire_mime format, bytes)
   | None -> refused Invalid "그림이 아닙니다."
-  | Some _ when from >= whole -> refused Invalid "그림은 그 앞에서 끝납니다."
-  | Some format ->
+
+let tar kit sha =
+  Result.map (fun bytes -> Carried.media, bytes) (kept kit sha ~none:"내보낸 파일을 읽지 못했습니다.")
+
+let piece (kit : Kit.t) sha ~from : (Yojson.Safe.t, refusal) result =
+  let* went_out = was_read (Store.read kit.store (fun db -> Releases.has_tar db sha)) in
+  let* media, bytes = if went_out then tar kit sha else picture kit sha in
+  let whole = String.length bytes in
+  if from >= whole then refused Invalid "파일은 그 앞에서 끝납니다."
+  else
     let next = Int.min whole (from + bytes_of_a_piece) in
-    Ok (`Assoc ([ "sha", `String sha; "type", `String (Image_format.wire_mime format); "bytes", `Int whole;
-                  "from", `Int from; "base64", `String (Base64.encode_string (String.sub bytes from (next - from))) ]
+    Ok (`Assoc ([ "sha", `String sha; "type", `String media; "bytes", `Int whole; "from", `Int from;
+                  "base64", `String (Base64.encode_string (String.sub bytes from (next - from))) ]
                 @ if next < whole then [ "next", `Int next ] else []))
 
 (* -- Words at a place of a picture. -- *)
@@ -154,7 +164,7 @@ let read kit = function
   | Design { design; from } ->
     let* design = design_called kit design in
     was_read (Board.design kit design ~from)
-  | Picture { sha; from } -> picture kit sha ~from
+  | Picture { sha; from } -> piece kit sha ~from
 
 let act kit = function
   | Pin { design; place; say } -> pin kit design place say

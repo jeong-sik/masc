@@ -97,11 +97,11 @@ design say so with the reason, and so does the next `design_show`.
 A design has one open question. Another one takes its place, and a Keeper that
 heard the answer somewhere else takes the question back and says what it heard.
 
-The dashboard reads designs, questions and pictures through `lane_operator`,
-which masc lets only the operator call. There the operator also lets Keepers in
-to a design, and leaves words at a place of a picture. `design_read` tells them
-to the Keepers of the design, each with the element that lies there, until the
-operator takes them away.
+The dashboard reads designs, questions, pictures and the files of releases
+through `lane_operator`, which masc lets only the operator call. There the
+operator also lets Keepers in to a design, and leaves words at a place of a
+picture. `design_read` tells them to the Keepers of the design, each with the
+element that lies there, until the operator takes them away.
 
 ## What goes out
 
@@ -136,14 +136,16 @@ Everything lies in the state folder of the installation.
 | `names` | The last number and the last version that were given out for each design. Keep it: with it neither ever means two things. |
 | `drawn`, `fonts` | Pictures of the drafts, and fonts that were fetched. Both can be deleted while masc is stopped. They are made and fetched again. |
 
-Three lanes have a row for each of the newest hundred of their kind, and an
+Four lanes have a row for each of the newest hundred of their kind, and an
 output that rings once for each new one. A row says which one it is and whose,
-and that of a choice also why it was made and what the person said. The bell lets
-nobody in: `design_read` shows a draft to those who may read its design, and what
-a person chose to every Keeper.
+that of a choice also why it was made and what the person said, and that of a
+release who had chosen its draft. The bell lets nobody in: `design_read` shows a
+draft to those who may read its design, and what a person chose and what was
+released to every Keeper.
 
 | Lane | Output | A row for |
 | --- | --- | --- |
 | `design/drafts` | `drafts` | each draft |
 | `design/to-choose` | `to_choose` | each question that a person was asked |
 | `design/picks` | `picks` | each draft that a person chose |
+| `design/releases` | `releases` | each release |

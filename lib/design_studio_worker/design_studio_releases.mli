@@ -64,5 +64,11 @@ val keep :
 val of_design : Store.db -> string -> (t list, string) result
 (** The newest first. *)
 
+val newest : Store.db -> most:int -> (t list, string) result
+(** Of all designs, the newest first. *)
+
 val newest_of_each : Store.db -> (t list, string) result
 (** The last one of each design. The newest first. *)
+
+val has_tar : Store.db -> string -> (bool, string) result
+(** Whether the kept bytes with this name are the files of a release. *)

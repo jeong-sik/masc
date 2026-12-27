@@ -25,7 +25,7 @@ let tool ?output_schema ?keeps name says input_schema : S.tool =
     annotations = Option.map (fun keeps -> hinted (not keeps)) keeps }
 
 let all =
-  tool observe "Read the newest drafts, questions and choices." (schema observation) ~keeps:false
+  tool observe "Read the newest drafts, questions, choices and releases." (schema observation) ~keeps:false
     ~output_schema:Addon_worker.output_schema
   :: tool Lane_addon_call_context.tool_name "Invoke a tool of Design Studio with the principal admitted by the host."
     Lane_addon_call_context.input_schema

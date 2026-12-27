@@ -24,6 +24,8 @@ let facet_label = function
   | Shape -> "모양"
   | Motion -> "움직임"
 
+let called who = Option.value who ~default:"이름 없는 사람"
+
 let choice id label : Yojson.Safe.t = `Assoc [ "choice_id", `String id; "label", `String label ]
 
 let question ?hint id ~header ~mode ~choices prompt : Yojson.Safe.t =

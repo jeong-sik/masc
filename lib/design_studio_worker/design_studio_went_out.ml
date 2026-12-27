@@ -100,7 +100,7 @@ let media bytes = match Image_format.of_bytes bytes with
 
 let whole release bytes =
   let read = Tools.to_read (Releases.address release) ~file:how_to_use_it in
-  { Reply.called = whole_file release; media = "application/x-tar"; bytes;
+  { Reply.called = whole_file release; media = Carried.media; bytes;
     instead = Printf.sprintf "%s finds no room in an answer here. Its files come one by one, such as %s"
         (whole_file release) read }
 

@@ -54,7 +54,7 @@ related: ["tui-rereads-what-the-notice-names", "health-wire-words-are-one-closed
 - 대시보드는 GraphQL GET 을 `cache: 'no-cache'` 로 보낸다(`dashboard/src/core/relay-environment.ts:299`). 브라우저는 매번 `If-None-Match` 를 실어 서버에 묻는다.
 - 서버는 `If-None-Match` 를 읽은 뒤(`lib/server/server_routes_http_pages.ml:940`) 질의를 먼저 끝까지 돈다(`:1150-1167`).
 - 그다음 답 본문의 digest 로 약한 ETag 를 만든다(`:999-1002`). 같으면 304 로 답한다(`:1178-1179`, `:1080`).
-- 질의 전에 답하는 응답 캐시는 루트 필드 넷만 받는다(`lib/graphql_api.ml:19182-19190`). `workspaceMemoryLedger`, `workspaceMemoryContext`, `harnessHealth`, 순수한 `planning` 이다. 다섯 읽기는 여기에 없다.
+- 질의 전에 답하는 응답 캐시는 루트 필드 셋만 받는다(`lib/graphql_api.ml` 의 `prepare_operation`). `workspaceMemoryContext`, `harnessHealth`, 순수한 `planning` 이다. 다섯 읽기는 여기에 없다.
 - 그래서 304 하나는 질의 한 번이다. 304 가 아끼는 것은 본문 전송과 브라우저의 파싱뿐이다.
 
 ### 1.3 200 도 바뀐 답이 아닐 수 있다

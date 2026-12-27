@@ -28,4 +28,5 @@ val make_fields :
     - [CanAdmin] for [configSchema]
 
     For [memoryDiff(scope: KEEPER, ...)], [reads_keeper] decides whether the
-    Keeper's memory is read. *)
+    Keeper's memory is read. For [memoryDiff(scope: WORLD, ...)] it decides
+    which changes the diff holds and counts ({!Memory_diff_projection.read_diff}). *)

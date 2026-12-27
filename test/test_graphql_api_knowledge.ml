@@ -70,12 +70,11 @@ let test_world_memory_query () =
         }
       }|}
   in
-  let run_wm () =
+  let run_wm ?(reads_keeper = Fun.const true) () =
     let resp =
       Masc_test_graphql.handle_query ~config
         ~caller:(Masc_test_deps.operator_caller ())
-        ~reads_keeper:(fun _ -> true)
-        ~allow_mutations:false ~query ()
+        ~reads_keeper ~allow_mutations:false ~query ()
     in
     (match resp.status with
      | `OK -> ()
@@ -192,7 +191,12 @@ let test_world_memory_query () =
     "WorldMemoryLogAvailable"
     (log |> member "__typename" |> to_string);
   Alcotest.(check bool) "log lastCommittedSeq > 0" true
-    (log |> member "lastCommittedSeq" |> to_int > 0)
+    (log |> member "lastCommittedSeq" |> to_int > 0);
+  let cut = Yojson.Safe.to_string (run_wm ~reads_keeper:(String.equal "helen") ()) in
+  Alcotest.(check (pair bool bool))
+    "a reader of one Keeper gets its fact and no trace of the other Keeper's"
+    (true, false)
+    (String_util.contains_substring cut f2, String_util.contains_substring cut f1)
 
 (* 17a. Query.skills answers with one of the two catalog members. Which one
        depends on whether this process has published a snapshot for the

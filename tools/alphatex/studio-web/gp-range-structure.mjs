@@ -124,7 +124,7 @@ function labels(score, bar) {
       const at = [track.index, staff.index, voice.index, beat.index]
       if (beat.text) result.text.push([...at, beat.text])
       if (beat.lyrics?.length) result.lyrics.push([...at, beat.lyrics.slice()])
-      if (beat.chordId) result.chords.push([...at, beat.chordId])
+      if (beat.chordId) result.chords.push([...at, beat.chordId, staff.getChord(beat.chordId)?.uniqueId])
       if (beat.showTimer) result.timers.push(at)
     }
   }

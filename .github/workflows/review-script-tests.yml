@@ -30,6 +30,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Run the existing suites with only the two directories available to the merge workers.
+          sparse-checkout: |
+            /scripts/review/
+            /scripts/ci/
+          sparse-checkout-cone-mode: false
       - name: Run scripts/review offline unit tests
         run: |
           env -u GITHUB_STEP_SUMMARY -u GITHUB_EVENT_PATH \

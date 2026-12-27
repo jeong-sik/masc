@@ -121,11 +121,12 @@ val board_detail_post : Knowledge_state.t -> Wire_board.board_post option
 (** The post of {!board_detail_post_id}. For an uncached jump target it is the
     loaded thread's post, and [None] while that thread is not loaded. *)
 
+val current_post : Wire_board.board_post -> Knowledge_state.t -> Wire_board.board_post
+(** Use one edition of the post in the preview and its author form. *)
+
 val post_extras :
   Wire_board.board_post -> Knowledge_state.t -> Wire_board.board_post_extras option
-(** Read the newer revision of the same post from the feed and thread.
-    For a tie, keep the thread's successor title unless the two answers
-    disagree about closure. Then use the more recently observed answer. *)
+(** The metadata of {!current_post}, including the successor when known. *)
 
 val post_lines :
   theme:Theme.t -> lang:Say.lang -> width:int -> Wire_board.board_post ->

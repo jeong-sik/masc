@@ -907,7 +907,8 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         match Observed.to_option k.active_thread with
         | Some (tp, _) when String.equal tp.Wire_board.id post_id -> Some tp
         | Some _ | None -> None)
-    | Some _ | None -> selected_list_post
+    | Some _ | None ->
+        Option.map (fun p -> Knowledge_board_store.current_post p k) selected_list_post
   in
   if Model.is_zoomed_active model then
     draw_board_preview ~grid ~cache ~rect:panes.detail ~theme ~bp ~lang ~now_unix
@@ -1182,8 +1183,9 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                          cx := !cx + adv + 2
                      | Some _ | None -> ()
                    end;
+                   let p = Knowledge_board_store.current_post p k in
                    let closed_prefix =
-                     match Knowledge_board_store.post_extras p k with
+                     match p.extras with
                      | Some { Wire_board.closed_by = Some _; _ } -> "[CLOSED] "
                      | Some { Wire_board.closed_by = None; _ } | None -> ""
                    in

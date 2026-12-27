@@ -75,6 +75,24 @@ let test_who_can_open () =
   ignores { loaded with knowledge =
       { loaded.knowledge with active_thread = Observed.invalidate loaded.knowledge.active_thread } }
 
+let test_one_edition () =
+  let latest = { (edition "new") with title = "Changed"; body = "New text" } in
+  let first = board () |> read latest in
+  let check expected (m : Model.t) =
+    match Knowledge_board_store.board_detail_post m.knowledge with
+    | None -> Alcotest.fail "lost the selected post"
+    | Some p -> Alcotest.(check (pair string string)) "title and body agree"
+                  expected (p.title, p.body)
+  in
+  check (latest.title, latest.body) first;
+  let feed = { Wire_board.posts = [listed]; has_more = false; unreadable_sources = [] } in
+  let changed =
+    { first with knowledge = { first.knowledge with board = Observed.known ~observed_at:t2 feed } }
+  in
+  check (listed.title, listed.body) changed;
+  Alcotest.(check bool) "the previous thread cannot supply a revision for different text"
+    true (Option.is_none (letter "e" changed).inline_modal)
+
 let test_edit () =
   let opened = board () |> read (edition "first") |> letter "e" in
   let draft = neither_write_nor_close "nothing edited" opened |> paste " edited" in
@@ -142,5 +160,6 @@ let test_closure () =
 let suites =
   [ "board_author",
     [ Alcotest.test_case "only a fresh author thread can open the form" `Quick test_who_can_open
+    ; Alcotest.test_case "show and edit the same edition" `Quick test_one_edition
     ; Alcotest.test_case "keep a stale draft and preserve the untouched body" `Quick test_edit
     ; Alcotest.test_case "close, reopen and ignore earlier replies" `Quick test_closure ] ]

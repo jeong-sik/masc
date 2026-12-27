@@ -157,31 +157,42 @@ let thread_post ~post_id t =
   | Some (post, _) when String.equal post.Wire_board.id post_id -> Some post
   | Some _ | None -> None
 
-let board_detail_post t =
-  match uncached_thread_target t with
-  | Some post_id -> thread_post ~post_id t
-  | None -> selected_post t
-
-(* A notice starts separate reads. A late reply can describe an older
-   revision, including one from before a close or a reopen. *)
-let post_extras (post : Wire_board.board_post) t =
+(* A notice starts separate feed and thread reads. Render the title, text,
+   closure and author revision from the same edition. The position in a
+   collapsed chain belongs to the list. *)
+let current_post (post : Wire_board.board_post) t =
   match thread_post ~post_id:post.id t with
-  | None -> post.extras
+  | None -> post
   | Some detail ->
       let version =
         Option.compare Float.compare post.updated_at_unix detail.updated_at_unix
       in
       (* Only a thread names the successor. Keep it when the reads agree. *)
-      let closed_by (p : Wire_board.board_post) =
-        Option.bind p.extras (fun extras -> extras.closed_by)
+      let closure (p : Wire_board.board_post) =
+        Option.bind p.extras (fun extras ->
+            Option.map (fun author -> author, extras.closed_summary) extras.closed_by)
+      in
+      let disagrees () =
+        not (String.equal post.title detail.title && String.equal post.body detail.body)
+        || closure post <> closure detail
       in
       if version > 0
          || (version = 0
-            && not (Option.equal String.equal (closed_by post) (closed_by detail))
+            && disagrees ()
             && Option.compare Clock.Mono.compare (Observed.observed_at t.board)
                  (Observed.observed_at t.active_thread) > 0)
-      then post.extras
-      else detail.extras
+      then post
+      else
+        match post.line with
+        | None -> detail
+        | Some _ -> { detail with line = post.line }
+
+let post_extras post t = (current_post post t).extras
+
+let board_detail_post t =
+  match uncached_thread_target t with
+  | Some post_id -> thread_post ~post_id t
+  | None -> Option.map (fun post -> current_post post t) (selected_post t)
 
 let post_lines ~theme ~lang ~width (post : Wire_board.board_post) t =
   let open Masc_tui_ui in
@@ -210,7 +221,7 @@ let author_read (t : Knowledge_state.t) =
       (match Option.bind post.extras (fun extras -> extras.author_version) with
        | None -> Reader_post
        | Some version ->
-           match post_extras selected t with
+           match selected.extras with
            | Some { author_version = Some current; _ }
              when String.equal current.node_id version.node_id
                   && String.equal current.revision version.revision ->

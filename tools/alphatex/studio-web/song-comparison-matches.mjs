@@ -1,20 +1,5 @@
-import { drumChannel } from './harmony.mjs'
+import { topLine } from './harmony.mjs'
 import { selectionSpan } from './proposal-audition.mjs'
-
-// Each attack contributes its highest new pitch. A held note is not
-// another attack. Simultaneous unisons use the one held longest.
-function topLine(track, range) {
-  if (track.channel === drumChannel) return []
-  const tops = new Map()
-  for (const note of track.notes) {
-    if (note.channel === drumChannel || !note.duration) continue
-    if (range && (note.tick < range.startTick || note.tick >= range.endTick)) continue
-    const previous = tops.get(note.tick)
-    if (!previous || note.pitch > previous.pitch || note.pitch === previous.pitch && note.duration > previous.duration)
-      tops.set(note.tick, { tick: note.tick, pitch: note.pitch, duration: note.duration })
-  }
-  return [...tops.values()].sort((a, b) => a.tick - b.tick)
-}
 
 function atResolution(attacks, otherPpq) {
   // Cross-multiply once. Distinct tick fractions stay distinct without rounding.

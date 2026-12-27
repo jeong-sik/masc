@@ -482,6 +482,12 @@ let () =
       "stage", [ case "reopen after recording a stop" (test_stop_recovery Stop_recorded);
                  case "reopen after ending the cues" (test_stop_recovery Cues_ended);
                  case "reopen after acknowledgement" (test_stop_recovery Stop_acknowledged) ];
+      "aircheck", [
+        station "a closed microphone clears recent citations" Radio_aircheck_cases.interruption;
+        station "no private report without both start numbers" Radio_aircheck_cases.incomplete;
+        station "zero is a boundary but corrupt numbers are storage errors" Radio_aircheck_cases.corrupt;
+        case "a reflection survives reopening and an identical retry"
+          (fun ~state ~file:_ -> Radio_aircheck_cases.retry (using state)) ];
       "channels", [ case "added on the air" test_added_on_the_air ];
       "editors",
       [ station "the production plan belongs to its date and editor" Radio_editor_cases.plans;

@@ -99,6 +99,7 @@ interface BoardPostProps {
   readonly connections: readonly string[]
   readonly onOpen: (post: BoardPostInChain) => void
   readonly onChange: () => void
+  readonly onUncertain: (postId: string) => void
   readonly onWritten: (commentId: string) => void
   readonly onGone: () => void
 }
@@ -158,7 +159,10 @@ function BoardPost(props: BoardPostProps & {
   } : null
   const [asking, setAsking] = useState(false)
   const askButton = useRef<HTMLButtonElement>(null)
-  const scope = useMemo(() => ({ postId: post.postId, onChange: props.onChange }), [post.postId, props.onChange])
+  const confirmedThread = confirmed !== null
+  const scope = useMemo(() => ({
+    postId: post.postId, confirmedThread, onChange: props.onChange, onUncertain: props.onUncertain,
+  }), [post.postId, confirmedThread, props.onChange, props.onUncertain])
   return html`<${BoardPostWrite.Provider} value=${scope}>
     <${BoardPostHead} post=${post} karma=${karma} actions=${(author: string) => html`
       <div className="kn-actions">

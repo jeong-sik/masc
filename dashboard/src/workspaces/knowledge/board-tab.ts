@@ -69,6 +69,12 @@ function BoardScreen({ entityId, route, onDenied }: WorkspaceViewProps & { reado
     void list.reread('notice')
     if (open !== null && (posts === null || posts.has(open.postId))) void post.reread('notice')
   })
+  const { reread: readList } = list
+  const { reread: readPost } = post
+  const onUncertain = useCallback((postId: string) => {
+    void readList('notice')
+    if (openId.current === postId) void readPost('uncertain-write')
+  }, [readList, readPost])
 
   return html`
     <${MasterDetail}
@@ -93,6 +99,7 @@ function BoardScreen({ entityId, route, onDenied }: WorkspaceViewProps & { reado
           live=${post}
           open=${open}
           onChange=${onChange}
+          onUncertain=${onUncertain}
           connections=${drawnFeeds(list)}
           onOpen=${openPost}
           onWritten=${(commentId: string) => {

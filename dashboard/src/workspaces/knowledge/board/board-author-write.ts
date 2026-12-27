@@ -12,14 +12,14 @@ type Receipt =
 /** Each form belongs to one post in one session. A late receipt may refresh
  * the list, but it cannot close a different form or discard its contents. */
 export function useBoardAuthorWrite(action: string, onDone: () => void) {
-  const { onChange, tellFailure } = useBoardWriteFeedback()
+  const { onChange, tellFailure, confirmedThread, readAgain } = useBoardWriteFeedback()
   const [failure, setFailure] = useState<string | null>(null)
   const form = useRef<HTMLFormElement>(null)
   const busy = useRef(false)
   const clearFailure = () => setFailure(null)
   const begin = () => {
     const submitted = form.current
-    if (!submitted || busy.current) return null
+    if (!submitted || busy.current || !confirmedThread) return null
     busy.current = true
     const epoch = currentSessionEpoch()
     clearFailure()
@@ -38,15 +38,15 @@ export function useBoardAuthorWrite(action: string, onDone: () => void) {
         if (form.current === submitted) setFailure(reason)
         else tellFailure(action, reason)
       }
-      // Acknowledged and uncertain writes both warrant a read, never a replay.
-      onChange()
+      if (receipt.kind === 'unknown') readAgain()
+      else onChange()
     }
   }
   const notice = failure && html`
     <div className="kn-notice kn-notice--err" role="alert">
       ${failure}
-      <button type="button" className="btn-ghost" onClick=${onChange}>글 다시 읽기</button>
+      <button type="button" className="btn-ghost" onClick=${readAgain}>글 다시 읽기</button>
     </div>
   `
-  return { begin, form, clearFailure, notice }
+  return { begin, form, clearFailure, notice, confirmedThread }
 }

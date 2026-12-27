@@ -28,7 +28,9 @@ export function boardWriteAnswer(result: BoardEntryWrite_result$key) {
 // Board links use the identifiers shown on the post and its comments.
 export const BoardPostWrite = createContext<{
   readonly postId: string
+  readonly confirmedThread: boolean
   readonly onChange: () => void
+  readonly onUncertain: (postId: string) => void
 } | null>(null)
 export const BoardCommentId = createContext<string | null>(null)
 
@@ -37,7 +39,7 @@ export function useBoardWriteFeedback() {
   const commentId = useContext(BoardCommentId)
   const epoch = currentSessionEpoch()
   if (scope === null) throw new Error('A Board write needs its post')
-  const { postId, onChange } = scope
+  const { postId, confirmedThread, onChange, onUncertain } = scope
 
   const tellFailure = (what: string, why: string) => {
     const post = `글 ${shortIdentifier(postId)}`
@@ -71,5 +73,5 @@ export function useBoardWriteFeedback() {
     }
   }
   const tellVote = (result: BoardEntryWrite_result$key) => tellRefusal('투표 실패', result, onChange)
-  return { tellFailure, tellError, tellRefusal, tellVote, onChange }
+  return { tellFailure, tellError, tellRefusal, tellVote, onChange, confirmedThread, readAgain: () => onUncertain(postId) }
 }

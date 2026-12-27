@@ -30,7 +30,7 @@ export const bounded = ({ tag, look, dress }: One): boolean =>
 export type Anchor = 'left' | 'right' | 'centre'
 export const anchorOf = ({ align }: Lined): Anchor => (/center$/.test(align) ? 'centre' : /(right|end)$/.test(align) ? 'right' : 'left')
 
-function edgesOf(one: One, along: Along): Edges | undefined {
+export function edgesOf(one: One, along: Along): Edges | undefined {
   const { node, lined, look } = one
   if (!node) return undefined
   const { x, y, w, h } = node, wide = { from: x, to: x + w }, high = { from: y, to: y + h }

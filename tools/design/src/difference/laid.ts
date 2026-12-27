@@ -21,7 +21,7 @@ export interface One {
   readonly lined: Lined | undefined
 }
 
-/** An element that is in both texts or in one of them. It is new, or drawn in one of the drawings at least, or holds something that is. */
+/** An element that is in both texts or in one of them. It is new, or drawn in one of the drawings at least, or holds something that is or that is shown elsewhere, as symbols are. */
 export interface Thing {
   /** Its mark after the change, or `was e12` when it is gone. */
   readonly mark: string
@@ -44,6 +44,8 @@ export interface Laid {
   readonly things: readonly Thing[]
   /** The page itself, which has no mark: its `html` and its `body`. */
   readonly page: readonly Thing[]
+  /** Those of them in which something is written that is shown elsewhere by its id, such as a symbol. */
+  readonly homes: ReadonlySet<Thing>
   /** As it is written: who hands on letters and colours, and who was moved where. */
   readonly text: Tree
   /** As it is drawn: who gives room to whom. What has no box is passed by, such as by `display: contents`. */
@@ -151,7 +153,8 @@ export function laid(before: Remembered, after: Remembered, { to, typed }: Paire
   const then = new Map(all.flatMap(t => (t.was ? [[t.was.mark, t]] : []))), now = new Map(all.flatMap(t => (t.is ? [[t.is.mark, t]] : [])))
   const up = (t: Thing, side: 'was' | 'is') => (side === 'is' ? now : then).get(t[side]?.within ?? '')
   // Of a sheet that was typed anew nobody knows which elements are new, but for those that are drawn.
-  const kept = new Set(all.filter(t => t.was?.node ?? t.is?.node ?? (!typed && !t.was)))
+  const homes = new Set([...before.worn.shared.flatMap(s => then.get(s.home) ?? []), ...after.worn.shared.flatMap(s => now.get(s.home) ?? [])])
+  const kept = new Set(all.filter(t => t.was?.node ?? t.is?.node ?? (typed ? t.was && t.is && homes.has(t) : !t.was || homes.has(t))))
   for (const t of kept) for (const side of SIDES) { const h = up(t, side); if (h) kept.add(h) }
   const things = all.filter(t => kept.has(t))
 
@@ -170,7 +173,7 @@ export function laid(before: Remembered, after: Remembered, { to, typed }: Paire
     return { holder, inside: t => inside.get(t) ?? [] }
   }
   return {
-    before, after, things,
+    before, after, things, homes,
     page: ROOTS.flatMap(mark => { const was = olds.get(mark), is = news.get(mark); return was && is ? [{ mark, was, is }] : [] }),
     text: tree(one => !!one), boxes: tree(one => !!one?.node),
   }

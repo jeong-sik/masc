@@ -260,6 +260,13 @@ function applied(version: Version, changes: readonly Change[]): Version {
   return { ...next, part, left: [...kept].map(([e, after]) => ({ ...after, mark: e.mark, holder: holderOf(after) })) }
 }
 
+/** What holds each element of a text, past all that the other text does not have. What holds one was written before it. */
+function holdersOf(all: readonly Element[], isInBoth: (mark: string) => boolean): ReadonlyMap<string, string | undefined> {
+  const held = new Map<string, string | undefined>()
+  for (const { mark, holder } of all) held.set(mark, holder === undefined || isInBoth(holder) ? holder : held.get(holder))
+  return held
+}
+
 export type Edited = { readonly ok: true; readonly value: Answers['edit'] } | { readonly ok: false; readonly edit: number; readonly why: string }
 
 /**
@@ -287,12 +294,14 @@ export function edit(sheet: string, parts: readonly { readonly name: string; rea
   const touched = [...texts].filter(([name, { source }]) => name === SHEET || source !== begun.get(name)!.source)
   const marks = touched.flatMap(([, { part, tree, left }]) => { const now = new Map(elementsIn(tree, part).map(e => [e.from, e.mark])); return left.map(e => [e.mark, now.get(e.from)!] as const) })
   const first = begun.get(SHEET)!, last = texts.get(SHEET)!, all = elementsIn(last.tree), wrote = own(first, first.left), writes = own(last, all), was = new Map(marks.map(([b, a]) => [a, b])), left = new Set(marks.map(([b]) => b))
+  // A tag that was written at another place puts what it passed into something else, as a move does. What was only put around an element did not move it.
+  const held = holdersOf(first.left, mark => left.has(mark)), holds = holdersOf(all, mark => was.has(mark)), stays = (before: string, mark: string) => held.get(before) === was.get(holds.get(mark) ?? '')
   const styles = (text: Text) => [...heldIn(text, [])].filter(({ node }) => node.nodeName === 'style').map(({ from, to }) => text.source.slice(from, to)).join('\n')
   return { ok: true, value: {
     sheet: last.source, parts: parts.map(({ name }) => ({ name, text: texts.get(name)!.source })), marks,
     edited: [
       ...(wrote.get('') === writes.get('') ? [] : [PAGE]), ...(styles(first) === styles(last) ? [] : [STYLES]),
-      ...all.map(e => e.mark).filter(mark => { const before = was.get(mark); return before === undefined || moved.has(before) || wrote.get(before) !== writes.get(mark) }),
+      ...all.map(e => e.mark).filter(mark => { const before = was.get(mark); return before === undefined || moved.has(before) || wrote.get(before) !== writes.get(mark) || !stays(before, mark) }),
       ...first.left.filter(e => !left.has(e.mark)).map(e => `was ${e.mark}`),
       ...touched.flatMap(([, { part }]) => (part === undefined ? [] : [partKey(part)])),
     ],

@@ -36,11 +36,16 @@ export interface Causes {
   readonly rules: readonly RuleChange[]
   /** Those of them that something in the drawing hangs on. It fills while causes are asked for. */
   readonly shown: ReadonlySet<Rule>
+  /** All that a changed rule applies to, or applied to. */
+  wearers(change: RuleChange): readonly Thing[]
   /** What was changed of the declarations on an element that are such ones: names, `<style>`, parts, elements by their marks, and what their values are measured by. */
   of(thing: Thing, such: Such): ReadonlySet<string>
   /** The same for what an element has from what holds it: of the nearest where something was changed. */
   handed(thing: Thing, such: Such): ReadonlySet<string>
 }
+
+/** The rules that reach an element in this frame. */
+export const applied = (one: One | undefined, all: readonly Rule[]): Rule[] => (one?.dress.rules ?? []).flatMap(i => { const r = all[i]; return r?.on ? [r] : [] })
 
 /** The rules that are in both, as they were and as they are. One that only got another selector is still that rule. */
 function sameRules(before: readonly Rule[], after: readonly Rule[]): Map<Rule, Rule> {
@@ -79,7 +84,7 @@ function apart(property: string, value: string): readonly (readonly [property: s
   if (property === 'gap') return [['row-gap', a], ['column-gap', b]]
   return [a, b, c, d].map((v, i) => [property === 'inset' ? SIDES[i]! : `${property}-${SIDES[i]!}`, v])
 }
-const whole = (sets: Readonly<Record<string, string>>): Record<string, string> => Object.fromEntries(Object.entries(sets).flatMap(([p, v]) => apart(p, v)))
+export const whole = (sets: Readonly<Record<string, string>>): Record<string, string> => Object.fromEntries(Object.entries(sets).flatMap(([p, v]) => apart(p, v)))
 /** Whether one of two properties sets the other, too, as `font` does with `font-size`. */
 const meet = (one: string, other: string) => one === other || one.startsWith(`${other}-`) || other.startsWith(`${one}-`)
 
@@ -239,7 +244,6 @@ export function causesOf({ before, after, things, page, text: { holder } }: Laid
       turned ||= /\battr\(/.test(text)
     }
 
-    const applied = (one: One | undefined, all: readonly Rule[]) => (one?.dress.rules ?? []).flatMap(i => { const r = all[i]; return r?.on ? [r] : [] })
     const had = applied(was, old), has = applied(is, now)
     for (const r of [...had, ...has]) {
       const change = changes.get(r), other = change && sides(change), pair = both.get(r) ?? then.get(r)
@@ -279,6 +283,7 @@ export function causesOf({ before, after, things, page, text: { holder } }: Laid
   return {
     names: known.map(name => ({ name, was: before.names[name], is: after.names[name], needs: (after.names[name]?.needs ?? []).filter(n => names.includes(n)) })),
     still: only(painted), rules, shown, of,
+    wearers: change => written.filter(({ was, is }) => [...applied(was, old), ...applied(is, now)].some(r => changes.get(r) === change)),
     handed(thing, such) {
       for (const t of [thing, ...above(thing)]) {
         const found = of(t, such)

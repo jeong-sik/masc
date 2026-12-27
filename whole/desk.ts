@@ -31,8 +31,9 @@ for (const file of readdirSync(folder).filter(name => name.endsWith('.json')).so
     }
     for (let n = 1, last = await newest(design); n <= last; n++) {
       await drawn(`${design}-${n}`, design, design, n)
-      const { files } = await goesOut(`${design}-out-${n}`, design, { draft: `${design}/${n}` })
-      writeFileSync(join(pages, `${design}-${n}.html`), files.get('page.html') ?? '')
+      // One that could not be drawn does not leave, and is no reason to keep back those after it.
+      const out = await goesOut(`${design}-out-${n}`, design, { draft: `${design}/${n}` }).catch((problem: Error) => { process.stdout.write(`${problem.message}\n`) })
+      if (out) writeFileSync(join(pages, `${design}-${n}.html`), out.files.get('page.html') ?? '')
     }
   })
 }

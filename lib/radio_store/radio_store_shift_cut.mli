@@ -14,6 +14,10 @@ type t = private {
 
 val read : Radio_store_database.t -> Radio_store_shifts.kept -> (t, string) result
 
+val live_interruption :
+  Radio_store_database.t -> channel:string -> programme:string -> now:float -> (float option, string) result
+(** The most recent interruption up to and including a live reading. *)
+
 val parameters : t -> Addon_database.value list
 (** Bind channel, start, end, programme, exclusive lower and inclusive
     upper start numbers, prior interruption and restart at the cut. *)

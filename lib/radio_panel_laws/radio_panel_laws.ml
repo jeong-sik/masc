@@ -915,3 +915,40 @@ let recap_turn key first past e =
 
 let resume_from stopped q r =
   (&&) ((&&) ((<) stopped q.pc_admitted) (on_air q)) (on_air r)
+
+(** val asked_here : string -> int -> int -> int -> exchange -> bool **)
+
+let asked_here programme first past closed e =
+  match recap_turn (Some programme) first past e with
+  | Some p ->
+    let (q, _) = p in
+    (&&) ((<) closed q.pc_admitted)
+      (match q.pc_started with
+       | Some at_time -> (<=) first at_time
+       | None -> false)
+  | None -> false
+
+(** val heard_now : string -> int -> ask -> exchange -> bool **)
+
+let heard_now programme now wanted e =
+  (&&)
+    ((&&)
+      ((&&) ((=) e.ex_ask.ak_id wanted.ak_id)
+        (both_named e.ex_ask.ak_reply wanted.ak_reply))
+      (ended_by now wanted.ak_turn wanted.ak_host programme e))
+    (match question e with
+     | Some q -> (&&) (reached now q.pc_started) (reached now q.pc_ends)
+     | None -> false)
+
+(** val latest_answer :
+    string -> int -> int -> int -> int -> ask -> exchange list -> bool **)
+
+let latest_answer programme first past closed now wanted newest =
+  match find (asked_here programme first past closed) newest with
+  | Some e -> heard_now programme now wanted e
+  | None -> false
+
+(** val reads_return : bool -> bool -> bool -> bool **)
+
+let reads_return current own available =
+  (&&) ((&&) current own) available

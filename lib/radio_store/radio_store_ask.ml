@@ -90,7 +90,7 @@ let find db id = one db "a.id = ?" id
 let by_question db piece = one db "a.ask_segment_id = ?" piece
 let by_reply db piece = one db "a.reply_segment_id = ?" piece
 
-type order = By_question | By_reply
+type order = By_question | By_reply | Latest_question
 
 (* Find earlier questions through the reply and decision indexes.
    The joined rows supply the same two real pieces to both reports.
@@ -108,6 +108,7 @@ let in_slot db ~channel ~first ~past ~programme ~range ~after ~restart ~previous
      ) candidates ON candidates.id=a.ask_segment_id" in
   let order_by = match order with
     | By_question -> "q.started_at,a.id"
+    | Latest_question -> "q.start_seq DESC,q.started_at DESC,q.rowid DESC"
     | By_reply -> "r.start_seq DESC,r.started_at DESC,a.turn_index DESC,a.id" in
   found db ~from
     ("a.channel=?1 AND q.channel=?1 AND q.started_at<?3 \

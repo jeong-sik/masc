@@ -2,6 +2,7 @@
 import { type A11yCheck, evaluateSemanticA11y } from './a11y.ts'
 import { below, type Below } from './between.ts'
 import { type BriefFinding, checkBriefFidelity } from './brief.ts'
+import type { Built } from './built.ts'
 import type { Composed, Cut } from './compose.ts'
 import { type Font, fontsIn } from './drawn-fonts.ts'
 import { asWritten, type Drawn, type Frame, type Seen } from './eyes/look.ts'
@@ -19,7 +20,13 @@ import type { Job } from './studio.ts'
 import { type Shared, usualIn } from './usual.ts'
 import type { Values } from './values.ts'
 
-export interface Shown { readonly seen: Seen; readonly picture: Buffer; readonly glance: Buffer }
+export interface Shown {
+  readonly seen: Seen
+  readonly picture: Buffer
+  readonly glance: Buffer
+  /** The parts on it. */
+  readonly built: Built
+}
 
 export interface Dressed {
   readonly cuts: readonly Cut[]

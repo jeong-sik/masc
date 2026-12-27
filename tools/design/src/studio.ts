@@ -141,10 +141,10 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
       const glimpsed: Seen[] = [], { specimen = false } = job
       let left: readonly Frame[] = []
       return drawn(job,
-        async (drawing, seen): Promise<Shown> => {
+        async (drawing, seen, _dress, { parts: { built } }): Promise<Shown> => {
           const fine = fineness(seen), picture = await drawing.picture(undefined, fine), { width, height } = seen.whole, { columns, scale } = folded(width, height)
           // Only a page that is cut into columns has to be put together again.
-          return { seen, picture, glance: columns > 1 ? (await fold(browser, { picture, width, height })).picture : scale === fine ? picture : await drawing.picture(undefined, scale) }
+          return { seen, picture, glance: columns > 1 ? (await fold(browser, { picture, width, height })).picture : scale === fine ? picture : await drawing.picture(undefined, scale), built }
         },
         async (drawing, composed, shown, dressed): Promise<Made> => madeOf(job, css(job), {
           composed, shown, glimpsed, left, dressed, drawn: await drawing.fonts(), styles: specimen ? [] : await drawing.styles(),

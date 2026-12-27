@@ -1,5 +1,6 @@
 // Words for elements and numbers, as the outline of a drawing has them.
 import type { Placed } from '../eyes/nodes.ts'
+import { pageIn } from '../page-name.ts'
 import type { Thing } from './laid.ts'
 
 /** Some letters, such as an emoji, are two units long. A piece of a text begins and ends with whole ones. */
@@ -62,12 +63,12 @@ export function called({ mark, is, was }: Thing): string {
 }
 
 const MOST_MARKS = 6
-/** Elements in a row are told by the first and the last of them: "e8 to e11, e15 and 4 more". */
+/** Elements in a row are told by the first and the last of them: "e8 to e11, e15 and 4 more". No row goes on from one page into the next. */
 export function marks(all: readonly string[], order: ReadonlyMap<string, number>): string {
   const runs: string[][] = []
   for (const mark of all) {
     const run = runs.at(-1), last = run?.at(-1)
-    if (run && last !== undefined && order.get(mark) === order.get(last)! + 1) run.push(mark); else runs.push([mark])
+    if (run && last !== undefined && order.get(mark) === order.get(last)! + 1 && pageIn(mark) === pageIn(last)) run.push(mark); else runs.push([mark])
   }
   const told = runs.flatMap(run => (run.length > 2 ? [{ text: `${run[0]!} to ${run.at(-1)!}`, many: run.length }] : run.map(text => ({ text, many: 1 }))))
   const left = told.slice(MOST_MARKS).reduce((sum, { many }) => sum + many, 0)

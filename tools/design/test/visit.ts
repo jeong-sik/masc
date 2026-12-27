@@ -3,14 +3,14 @@
 import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
 import type { Browser, Page } from '../src/eyes/browser.ts'
+import { emulate } from '../src/eyes/look.ts'
 import { frameOf } from '../src/serve/draft.ts'
 
 /** `frame` as a drawing is asked for, such as "390 dark". */
 export async function visit(eyes: Browser, file: string, frame: string): Promise<Page> {
-  const page = await eyes.open(), { width, height, dark } = frameOf(frame), loads: unknown[] = []
+  const page = await eyes.open(), loads: unknown[] = []
   await page.call('Emulation.setScriptExecutionDisabled', { value: false })
-  await page.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
-  await page.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] })
+  await emulate(page, frameOf(frame))
   // The empty page that stands there first is loaded too, so it has to be known which one was.
   page.on('Page.lifecycleEvent', ({ name, loaderId }) => { if (name === 'load') loads.push(loaderId) })
   await page.call('Page.enable')

@@ -21,7 +21,7 @@ const PARTS = [
   { name: 'ui-card', html: `<article id="{id}" data-x="\`\${id}\` \\ {{id}} { id }"><h3><slot name="head">No <b>head</b> &amp; {title=Untitled}</slot></h3><slot></slot>
   <ui-button title="{title}" tone="{tone}"><svg slot="icon" viewBox="0 0 8 8"><style>.s{fill:red}</style><path class="s" d="M1 1" stroke-width="{w=2}"/></svg>{action=Go}</ui-button><textarea>
 {title}</textarea></article>` },
-  { name: 'ui-twice', html: '<p><slot></slot> and <slot></slot><slot name="note"><i>none</i></slot></p>' },
+  { name: 'ui-twice', html: '<p data-tag="{tag=first}"><slot></slot> and <slot></slot><slot name="note"><i>none</i></slot></p>' },
   { name: 'ui-outer', html: '<ui-card title="{title}"><slot name="top" slot="head"></slot><slot></slot></ui-card>' },
   { name: 'ui-link', html: '<a href="{to}"><img src="asset:{file}" alt="">{to}</a>' },
   { name: 'ui-row', html: '<tr><td>{label}</td><td><slot></slot></td></tr>' },
@@ -42,16 +42,21 @@ async function disk(t: TestContext, components: Components) {
   const scripts = new Map([...components.values()].filter(c => c.element).map(c => [c.name, elementFile(c, components, 'try', new Map([['loaf.svg', 'loaf.svg']]))]))
   await mkdir(join(folder, 'components'))
   for (const [name, code] of scripts) await writeFile(join(folder, 'components', `${name}.js`), code)
-  /** What stands in the page, to the last text. A picture lies elsewhere in each, and has the same name. */
+  /** What stands in the page, to the last text. Custom element hosts stay connected with `display: contents`; we also unwrap a clone to verify exact DOM parity with `compose()`. */
   const held = async (page: string) => {
     await writeFile(file, page)
-    const opened = await visit(eyes, file, '390'), found = await opened.run(() => {
+    const opened = await visit(eyes, file, '390'), tags = [...scripts.keys()], found = await opened.run((hostTags: string[]) => {
       for (const image of document.images) image.setAttribute('src', image.getAttribute('src')!.replace(/^.*[/:]/, ''))
-      const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), all: string[] = []
+      const hosts = hostTags.length ? [...document.body.querySelectorAll<HTMLElement>(hostTags.join(','))] : []
+      const allContents = hosts.every(host => host.style.display === 'contents')
+      const clone = document.body.cloneNode(true) as HTMLElement
+      if (hostTags.length) for (const host of [...clone.querySelectorAll(hostTags.join(','))].reverse()) host.replaceWith(...host.childNodes)
+      clone.normalize()
+      const texts = document.createTreeWalker(clone, NodeFilter.SHOW_TEXT), all: string[] = []
       // A text without a letter draws nothing, and no page that is read has one.
       while (texts.nextNode()) if (texts.currentNode.nodeValue) all.push(texts.currentNode.nodeValue)
-      return { markup: document.body.innerHTML, all }
-    })
+      return { markup: clone.innerHTML, all, hostCount: hosts.length, allContents }
+    }, tags)
     return { opened, found }
   }
   return { scripts, held }
@@ -61,30 +66,49 @@ const drawnOf = (sheet: string, parts: readonly Part[]) => compose({ html: sheet
 const sheetOf = (sheet: string, parts: readonly Part[], components: Components, names: readonly string[]) =>
   sheetFile({ sheet, lang: 'en', parts, components, styles: [], scripts: names.map(name => `components/${name}.js`), address: () => undefined }).page
 
-test('an element of a release draws what its part draws', { ...drawing, timeout: 300_000 }, async t => {
+test('an element of a release draws what its part draws and keeps its host node VDOM-safe', { ...drawing, timeout: 300_000 }, async t => {
   const { components } = componentsOf(PARTS, SHEET), { scripts, held } = await disk(t, components), sheet = (names: readonly string[]) => sheetOf(SHEET, PARTS, components, names)
   const drawn = await held(drawnOf(SHEET, PARTS)), names = [...scripts.keys()], one = await held(sheet(names))
-  assert.deepEqual(one.found, drawn.found)
+  const parity = ({ markup, all }: { readonly markup: string; readonly all: readonly string[] }) => ({ markup, all })
+  assert.ok(one.found.hostCount > 0 && one.found.allContents, 'custom element hosts stay connected with display: contents')
+  assert.deepEqual(parity(one.found), parity(drawn.found))
   // An element can be there before those that it stands in, or that stand in it.
-  assert.deepEqual((await held(sheet(names.toReversed()))).found, drawn.found)
+  const rev = await held(sheet(names.toReversed()))
+  assert.ok(rev.found.hostCount > 0 && rev.found.allContents)
+  assert.deepEqual(parity(rev.found), parity(drawn.found))
   // A page can hold the files inside itself, without the rule of this one. There they run before it has been read to its end.
   const whole = sheet(names).replace(/<meta http-equiv=[^>]*>/, '').replace(/<script src="components\/([\w-]+)\.js" defer=""><\/script>/g, (_, name: string) => `<script>${scripts.get(name)}</script>`)
-  assert.deepEqual((await held(whole)).found, drawn.found)
-  // One that comes to the page later is drawn as well, and what a script gave it stays what it was.
+  const inline = await held(whole)
+  assert.ok(inline.found.hostCount > 0 && inline.found.allContents)
+  assert.deepEqual(parity(inline.found), parity(drawn.found))
+  // One that comes to the page later stays connected in its parent, reacts to attribute updates, keeps slotted listeners, and does not double-render on move.
   assert.deepEqual(await one.opened.run(() => {
     const late = document.createElement('ui-button'), inside = document.createElement('b'), place = document.body.appendChild(document.createElement('div'))
+    const other = document.body.appendChild(document.createElement('div'))
     let pressed = 0
     inside.onclick = () => { pressed++ }
     late.setAttribute('title', 'late'); late.append(inside); place.append(late); inside.click()
-    return [place.querySelector('button')?.title, place.querySelector('ui-button'), pressed]
-  }), ['late', null, 1])
+    const stayedBefore = place.querySelector('ui-button') === late
+    const display = late.style.display
+    late.setAttribute('title', 'later'); inside.click()
+    const stayedAfter = place.querySelector('ui-button') === late
+    const updatedTitle = place.querySelector('button')?.title
+    other.append(late)
+    // Re-rendering a multi-slot host whose slot holds another custom element must not double-wrap the cloned slot copy.
+    const twice = document.createElement('ui-twice'), inner = document.createElement('ui-button')
+    inner.textContent = 'Hi'
+    twice.setAttribute('tag', 'v1'); twice.append(inner); other.append(twice)
+    twice.setAttribute('tag', 'v2')
+    const twiceButtons = [...twice.querySelectorAll('button')].map(b => b.textContent)
+    return [stayedBefore, stayedAfter, display, updatedTitle, pressed, late.querySelectorAll('button').length, twice.querySelector('p')?.getAttribute('data-tag'), twiceButtons]
+  }), [true, true, 'contents', 'later', 2, 1, 'v2', ['Hi', 'Hi']])
 })
 
 /** What React makes of its elements. It has names of its own for some attributes, and leaves one out that is undefined or false. */
 const AS_WRITTEN: Readonly<Record<string, string>> = { defaultChecked: 'checked', className: 'class' }
 const markupOf = (one: unknown): string => {
   if (typeof one === 'string') return one
-  const { tag, props, inside } = one as Drawn, attributes = Object.entries(props).filter(([, value]) => value !== undefined && value !== false)
+  const { tag, props, inside } = one as Drawn, attributes = Object.entries(props).filter(([name, value]) => name !== 'data-part' && value !== undefined && value !== false)
   return `<${tag}${attributes.map(([name, value]) => ` ${AS_WRITTEN[name] ?? name}="${value === true ? '' : value}"`).join('')}>${inside.map(markupOf).join('')}${tag === 'input' ? '' : `</${tag}>`}`
 }
 

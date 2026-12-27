@@ -1,6 +1,6 @@
 # What changes with the medium
 
-`frames` takes a width, `390`, or a fixed size, `1080x1350`. A size that the brief names comes before those below.
+`frames` takes a width (`390`), a fixed size (`1080x1350`), or a named preset (`slide`, `og`, `poster`, `card`, `a4`, `email`), optionally followed by `dark`. A size that the brief names comes before those below.
 A page of fixed size fills it exactly: give its outermost element that width and height, and write sizes as single
 values, since nothing has to grow.
 
@@ -8,10 +8,11 @@ values, since nothing has to grow.
 |---|---|---|
 | Web page | `390` `1440`; the narrowest of `screen` is measured too | The phone first. The wide screen is another arrangement, not more air |
 | Screen to work with | `390` `1440`, `1440 dark` if used at night | How much is seen without scrolling, and how fast a wrong row is found |
-| Picture for a link | `1200x630` | Read at a width of 300px: a title from 72px, nothing small. Services crop it to 2:1, so what matters stays 60px from the sides and 75px from top and bottom |
-| Poster, card | `1080x1350`, `1080x1920` | Two distances. From across the street one thing, and right after it what that is, unless the name says so. From an arm's length when and where. Little in between |
-| Slide | `1920x1080` | Read from the back of a room: title from 72px, words from 28px, notes from 20px, 72px of margin |
-| A4 sheet | `794x1123` | Words from 12px (9pt). Colours are those of a screen; a print shop has to turn them into ink |
+| Picture for a link | `og` (`1200x630`) | Read at a width of 300px: a title from 72px, nothing small. Services crop it to 2:1, so what matters stays 60px from the sides and 75px from top and bottom |
+| Poster, card | `poster` (`1080x1350`), `card` (`1080x1080`), `1080x1920` | Two distances. From across the street one thing, and right after it what that is, unless the name says so. From an arm's length when and where. Little in between |
+| Slide | `slide` (`1920x1080`) | Read from the back of a room: title from 72px, words from 28px, notes from 20px, 72px of margin |
+| A4 sheet | `a4` (`794x1123`) | Words from 12px (9pt). Colours are those of a screen; a print shop has to turn them into ink |
+| Mail | `email` (`600`) | Tables and old styles; drawn here at 600px, though nothing checks how a mail program shows it |
 
 **Screens to work with.** Start from what the person does all day, not from numbers about the work: a row of large
 totals above a table is only right when somebody acts on the totals. Dense is kind here. Rows of 28 to 40px, digits

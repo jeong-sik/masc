@@ -5,25 +5,28 @@ import { SCREEN } from './foundation.ts'
 import { readFrame } from './frames.ts'
 import type { Values } from './values.ts'
 
-const LENGTH = String.raw`([\d.]+)(px|r?em)`, EM = 16
-/** What a condition of `@media` says of the width, and the last width, in px, before it says something else. */
-const TURNS = [
-  { said: new RegExp(`min-width:\\s*${LENGTH}|\\bwidth\\s*(?:>=|<(?!=))\\s*${LENGTH}|${LENGTH}\\s*(?:<=|>(?!=))\\s*width\\b`, 'g'), last: (px: number) => Math.ceil(px) - 1 },
-  { said: new RegExp(`max-width:\\s*${LENGTH}|\\bwidth\\s*(?:<=|>(?!=))\\s*${LENGTH}|${LENGTH}\\s*(?:>=|<(?!=))\\s*width\\b`, 'g'), last: Math.floor },
-]
+const LENGTH = String.raw`([\d.]+)(px|r?em)`, WIDTH = String.raw`(?:width|inline-size)`, OP = String.raw`(<=|>=|<|>)`, EM = 16
+const RULE = /^@(?:media|container)(?![\w-])/i
+const LEGACY = new RegExp(`(?<![\\w-])(min|max)-${WIDTH}:\\s*${LENGTH}`, 'gi')
+const FORWARD = new RegExp(`(?<![\\w-])${WIDTH}\\s*${OP}\\s*${LENGTH}`, 'gi')
+const REVERSE = new RegExp(`${LENGTH}\\s*${OP}\\s*${WIDTH}(?![\\w-])`, 'gi')
 
-/** The last width before each change, in the conditions that rules stand under. Those of a container are not about the screen. */
+const before = (px: number) => Math.ceil(px) - 1
+const toPx = (number: string | undefined, unit: string | undefined): number | undefined => {
+  const value = Number(number)
+  return Number.isFinite(value) && unit ? value * (unit.toLowerCase() === 'px' ? 1 : EM) : undefined
+}
+
+/** The last width before each change, in the `@media` and `@container` width conditions that rules stand under. */
 export function turnsIn(conditions: Iterable<string>): number[] {
   const found = new Set<number>()
+  const record = (px: number | undefined, lower: boolean) => { if (px !== undefined) found.add(lower ? before(px) : Math.floor(px)) }
   for (const condition of conditions) {
     for (const one of condition.split(/(?=@)/)) {
-      if (!one.startsWith('@media')) continue
-      for (const { said, last } of TURNS) {
-        for (const match of one.matchAll(said)) {
-          const [number, unit] = match.slice(1).filter(part => part !== undefined)
-          found.add(last(Number(number) * (unit === 'px' ? 1 : EM)))
-        }
-      }
+      if (!RULE.test(one)) continue
+      for (const [, kind, number, unit] of one.matchAll(LEGACY)) record(toPx(number, unit), kind?.toLowerCase() === 'min')
+      for (const [, op, number, unit] of one.matchAll(FORWARD)) record(toPx(number, unit), op === '>=' || op === '<')
+      for (const [, number, unit, op] of one.matchAll(REVERSE)) record(toPx(number, unit), op === '<=' || op === '>')
     }
   }
   return [...found].sort((a, b) => a - b)

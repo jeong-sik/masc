@@ -224,9 +224,12 @@ test('the guide documents scoped part styles while still naming global keyframes
     parts: [{ name: 'day-row', html: `<style>${partCss}</style><p class="card"></p>` }],
   })
   const guide = text('DESIGN.md')
+  const start = guide.indexOf('## Components'), end = guide.indexOf('## Files')
+  assert.ok(start >= 0 && end > start, guide)
+  const componentsSection = guide.slice(start, end)
   // Lines of code stand between fences of the same letter that names stand between.
-  const told = new Set([...guide.replace(/^(`{3,}).*\n[^]*?\n\1$/gm, '').matchAll(/`([^`]+)`/g)].map(m => m[1]))
-  assert.ok(told.has('@layer components') && told.has('@scope'), guide)
+  const told = new Set([...componentsSection.replace(/^(`{3,}).*\n[^]*?\n\1$/gm, '').matchAll(/`([^`]+)`/g)].map(m => m[1]))
+  assert.ok(told.has('@layer components') && told.has('@scope'), componentsSection)
   // Scoped part classes/elements do not leak globally; @keyframes and unscoped Page.css selectors do.
   assert.deepEqual(['rise', 'hero', 'section p'].filter(name => !told.has(name)), [])
   assert.deepEqual(['card', 'a', 'b', 'day', 'ul li', 'pdf', 'old', '5', 'h3'].filter(name => told.has(name)), [])

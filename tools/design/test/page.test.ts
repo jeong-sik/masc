@@ -48,7 +48,6 @@ test('a page that is too long for twice its size is shown as large as a picture 
 })
 
 const PHONE = { width: 390, height: 844, fixed: false, dark: false }, DESK = { ...PHONE, width: 1440, height: 900 }
-const VIEWPORT = '<meta name="viewport" content="width=device-width, initial-scale=1">'
 const LOAF = '#b5532a'
 
 test('what nobody changed is painted the same to the last point', { ...drawing, timeout: 300_000 }, async t => {
@@ -65,7 +64,7 @@ test('what nobody changed is painted the same to the last point', { ...drawing, 
 test('letters keep the shape that their font gives them, and are not moved to the rows of a screen', { ...drawing, timeout: 120_000 }, async t => {
   const eyes = await startBrowser(browser!), SIZES = Array.from({ length: 14 }, (_, i) => 30 + i * 0.7), LINE = 60, PAPER = 250
   t.after(() => eyes.close())
-  const page = await draw(eyes, `<!doctype html>${VIEWPORT}<style>body{margin:0;background:#fff;color:#000} b{display:block;font:700 1px/${LINE}px sans-serif}</style>${SIZES.map(size => `<b style="font-size:${size}px">I</b>`).join('')}`)
+  const page = await draw(eyes, `<!doctype html><style>body{margin:0;background:#fff;color:#000} b{display:block;font:700 1px/${LINE}px sans-serif}</style>${SIZES.map(size => `<b style="font-size:${size}px">I</b>`).join('')}`)
   await page.see(PHONE)
   const { data, channels, width } = await page.pixels()
   await page.close()
@@ -79,7 +78,7 @@ test('words are seen however far below the screen they stand', { ...drawing, tim
   const eyes = await startBrowser(browser!), LINES = 7, TIMES = 8
   t.after(() => eyes.close())
   // Each line is painted by itself, and the last ones are out of sight until a picture is taken. Now and then such a line came out without its letters.
-  const html = `<!doctype html>${VIEWPORT}<style>@keyframes come{from{opacity:0;translate:0 80px}} body{margin:0;background:#fff} p{margin:0 0 500px;padding:28px;background:${LOAF};color:#fff;animation:come linear both;animation-timeline:view();animation-range:entry 0% entry 100%}</style>${'<p>Rye at seven</p>'.repeat(LINES)}`
+  const html = `<!doctype html><style>@keyframes come{from{opacity:0;translate:0 80px}} body{margin:0;background:#fff} p{margin:0 0 500px;padding:28px;background:${LOAF};color:#fff;animation:come linear both;animation-timeline:view();animation-range:entry 0% entry 100%}</style>${'<p>Rye at seven</p>'.repeat(LINES)}`
   for (let i = 0; i < TIMES; i++) {
     const page = await draw(eyes, html), { lines } = await page.see(PHONE)
     await page.close()
@@ -91,7 +90,7 @@ test('a page that ends within a point of a smaller picture has no colour there b
   const eyes = await startBrowser(browser!), EIGHTH = 1 / 8
   t.after(() => eyes.close())
   // Half as large it has 450 rows and a half. Its first screen is as large as the window, and has 48 columns and three quarters by 105 rows and a half.
-  const page = await draw(eyes, `<!doctype html>${VIEWPORT}<style>body{margin:0;height:901px;background:${LOAF}}</style>`), { whole } = await page.see(PHONE)
+  const page = await draw(eyes, `<!doctype html><style>body{margin:0;height:901px;background:${LOAF}}</style>`), { whole } = await page.see(PHONE)
   const pictures = [await page.pixels(whole, 1 / 2), await page.pixels(whole, EIGHTH), await page.pixels({ ...whole, height: PHONE.height }, EIGHTH)]
   await page.close()
   // What is mixed in can be a single step of one channel, which a palette takes for the same colour.
@@ -111,7 +110,7 @@ test('a page with a photograph of several megabytes is read like any other', { .
 test('a page that is longer than a picture can be is seen to its end, and so is a drawing on it', { ...drawing, timeout: 300_000 }, async t => {
   const eyes = await startBrowser(browser!), LONG = 20_000, END = 1000, LINE = LONG - END
   t.after(() => eyes.close())
-  const page = await draw(eyes, `<!doctype html>${VIEWPORT}<style>body{margin:0;background:#fff} svg,i{display:block} svg{margin-left:40px} i{height:${END}px;background:${LOAF}}</style>
+  const page = await draw(eyes, `<!doctype html><style>body{margin:0;background:#fff} svg,i{display:block} svg{margin-left:40px} i{height:${END}px;background:${LOAF}}</style>
     <svg width="100" height="${LINE}"><path d="M20 0V${LINE}" stroke="#ddd" stroke-width="4"/></svg><i></i>`)
   const seen = await page.see(PHONE), all = allOf(seen), shown = patches(tally(await page.pixels(all, TALLEST / all.height)))
   await page.close()
@@ -128,7 +127,7 @@ test('a page that begins at its right side is pictured like one that begins at i
   // One box is wider than a phone. The other tells how far a picture was moved.
   const WIDE = 600, SLIM = 200, HIGH = 200, END = 2 * DESK.height
   const pictures = async (begins: string) => {
-    const page = await draw(eyes, `<!doctype html><html ${begins}>${VIEWPORT}<style>body{margin:0} b{position:absolute;right:0;height:${HIGH}px;background:${LOAF}}</style>
+    const page = await draw(eyes, `<!doctype html><html ${begins}><style>body{margin:0} b{position:absolute;right:0;height:${HIGH}px;background:${LOAF}}</style>
       <b style="top:0;width:${WIDE}px"></b><b style="top:${END - HIGH}px;width:${SLIM}px"></b>`), all = new Map<string, string>()
     for (const frame of [PHONE, DESK]) {
       const { width, height } = frame, { palette } = await page.see(frame), covered = palette.find(p => p.hex === LOAF)?.share ?? 0
@@ -151,7 +150,7 @@ test('an element is pictured as far as somebody can scroll to it', { ...drawing,
   const eyes = await startBrowser(browser!)
   t.after(() => eyes.close())
   const look = async (begins: string, left: number, width: number) => {
-    const page = await draw(eyes, `<!doctype html><html ${begins}>${VIEWPORT}<style>body{margin:0} b{position:absolute;top:300px;left:${left}px;width:${width}px;height:100px;background:${LOAF}}</style><b></b>`)
+    const page = await draw(eyes, `<!doctype html><html ${begins}><style>body{margin:0} b{position:absolute;top:300px;left:${left}px;width:${width}px;height:100px;background:${LOAF}}</style><b></b>`)
     await page.see(PHONE)
     const region = await page.find('b'), picture = region?.width && await page.picture(region)
     await page.close()

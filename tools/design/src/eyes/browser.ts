@@ -55,8 +55,8 @@ const FLAGS = [
   // large as the page, and what came into sight by that was a field of its colour now and then, without its letters.
   '--disable-features=IsolateSandboxedIframes,CCSlimming',
   // Desktop baseline: without being told, a headless browser on a machine with no mouse misses `(hover: hover)` and `(pointer: fine)`.
-  // Phone frames override these per session via CDP `Emulation.setDeviceMetricsOverride({ mobile: true })` and `Emulation.setEmulatedMedia`,
-  // and non-phone frames restore them via `mobile: false`.
+  // Phone frames switch to `(pointer: coarse)` / `(hover: none)` per session via CDP `Emulation.setTouchEmulationEnabled` and
+  // `Emulation.setEmitTouchEventsForMouse`, and non-phone frames disable both to restore the desktop baseline.
   '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4',
   // Lets `drawAll` in rest.ts stop pictures that move, such as a GIF. The setting that does so for all of a page, `imageAnimationPolicy`, stops the clocks of its drawings too, before they have begun.
   '--enable-blink-features=CSSImageAnimation',

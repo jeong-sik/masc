@@ -74,22 +74,25 @@ shape
   assert.deepEqual(lost.map(l => l.what).sort(), ['big.size', 'center', 'full', 'note.shadow', 'note.size', 'note.weight', 'radius.card'])
 })
 
-test('component CSS is wrapped in @layer components and @scope while hoisting global at-rules', () => {
-  const raw = `/* It isn't } */ .card { color: var(--ink); content: "}" } @media (min-width: 600px) { .card { gap: var(--gap) } } @keyframes rise { from { opacity: 0 } to { opacity: 1 } } @property --angle { syntax: "<angle>"; inherits: false; initial-value: 0deg }`
+test('component CSS is wrapped in @layer components and @scope while matching scope roots and hoisting global at-rules', () => {
+  const raw = `/* It isn't } */ .card, tr.hour > th { color: var(--ink); content: "}" } a.more:hover::before { content: "" } :scope > .own { gap: 4px } @media (min-width: 600px) { .card { gap: var(--gap) } } @keyframes rise { from { opacity: 0 } to { opacity: 1 } } @property --angle { syntax: "<angle>"; inherits: false; initial-value: 0deg }`
   const scoped = scopeCss(raw, 'day-card, [data-part="day-card"]')
   assert.match(scoped, /^@layer ground, components;\n\n@layer components \{\n  @scope \(day-card, \[data-part="day-card"\]\) \{/)
-  assert.match(scoped, /color: var\(--ink\)/)
-  assert.match(scoped, /@media \(min-width: 600px\) \{ \.card \{ gap: var\(--gap\) \} \}/)
+  // Zero-specificity `:where(:scope)` twins match `[data-part="..."]` root elements as well as custom-element descendants.
+  assert.match(scoped, /\.card:where\(:scope\), \.card, tr\.hour:where\(:scope\) > th, tr\.hour > th \{ color: var\(--ink\); content: "\}" \}/)
+  assert.match(scoped, /a\.more:hover:where\(:scope\)::before, a\.more:hover::before \{ content: "" \}/)
+  assert.match(scoped, /:scope > \.own \{ gap: 4px \}/)
+  assert.match(scoped, /@media \(min-width: 600px\) \{ \.card:where\(:scope\), \.card \{ gap: var\(--gap\) \} \}/)
   // Global name-defining at-rules sit outside @scope so browsers parse them cleanly.
   const scopeEnd = scoped.indexOf('\n}\n\n@keyframes rise')
   assert.ok(scopeEnd > 0, scoped)
   assert.ok(scoped.indexOf('@property --angle') > scopeEnd, scoped)
   assert.equal(scopeCss('@keyframes only { to { opacity: 0 } }', 'day-card'), '@keyframes only { to { opacity: 0 } }\n')
   assert.equal(scopeCss('', 'day-card'), '')
-  // Unscoped fallback (e.g. a non-element fragment without a root element) still layers under @layer components.
+  // Unscoped fallback (e.g. a non-element fragment without a root element) still layers under @layer components without `:where(:scope)`.
   const layered = scopeCss('.bare { color: red }', undefined)
   assert.match(layered, /@layer components \{\n  \.bare \{ color: red \}\n\}/)
-  assert.doesNotMatch(layered, /@scope/)
+  assert.doesNotMatch(layered, /@scope|:where\(:scope\)/)
   // Stray closing braces (including `ended()` padding on malformed part CSS) never escape @scope or @layer components.
   for (const malformed of ['.a { color: red } }', '.a { color: red } } {}', '.a { color: red } } } .b { color: blue }', '.a { color: red']) {
     const out = scopeCss(malformed, 'day-card')
@@ -99,6 +102,6 @@ test('component CSS is wrapped in @layer components and @scope while hoisting gl
       else if (ch === '}') { depth--; assert.ok(depth >= 0, `brace underflow in:\n${out}`) }
     }
     assert.equal(depth, 0, out)
-    assert.match(out, /^@layer ground, components;\n\n@layer components \{\n  @scope \(day-card\) \{\n    \.a \{ color: red ?\}\n(?:    \.b \{ color: blue \}\n)?  \}\n\}\n$/)
+    assert.match(out, /^@layer ground, components;\n\n@layer components \{\n  @scope \(day-card\) \{\n    \.a:where\(:scope\), \.a \{ color: red ?\}\n(?:    \.b:where\(:scope\), \.b \{ color: blue \}\n)?  \}\n\}\n$/)
   }
 })

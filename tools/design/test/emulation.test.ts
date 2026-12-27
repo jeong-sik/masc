@@ -10,36 +10,23 @@ import { atMoments } from '../src/moments.ts'
 import type { Stage } from '../src/states.ts'
 import { browser, drawing } from './program.ts'
 
-test('phone frames enable mobile touch and coarse-pointer media features, and non-phone frames reset them', async () => {
+test('phone frames enable mobile touch and coarse-pointer emulation without shrinking viewport, and non-phone frames reset them', async () => {
   const phone = readFrame('390 dark')!, desk = readFrame('1440')!, fixed = readFrame('390x844')!
   assert.deepEqual(emulationOf(phone), {
-    metrics: { width: 390, height: 844, deviceScaleFactor: 1, mobile: true },
+    metrics: { width: 390, height: 844, deviceScaleFactor: 1, mobile: false },
     touch: { enabled: true, maxTouchPoints: 5 },
-    media: {
-      features: [
-        { name: 'prefers-color-scheme', value: 'dark' },
-        { name: 'pointer', value: 'coarse' },
-        { name: 'hover', value: 'none' },
-        { name: 'any-pointer', value: 'coarse' },
-        { name: 'any-hover', value: 'none' },
-      ],
-    },
+    mouseTouch: { enabled: true, configuration: 'mobile' },
+    media: { features: [{ name: 'prefers-color-scheme', value: 'dark' }] },
   })
   assert.deepEqual(emulationOf(desk), {
     metrics: { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false },
     touch: { enabled: false },
-    media: {
-      features: [
-        { name: 'prefers-color-scheme', value: 'light' },
-        { name: 'pointer', value: 'fine' },
-        { name: 'hover', value: 'hover' },
-        { name: 'any-pointer', value: 'fine' },
-        { name: 'any-hover', value: 'hover' },
-      ],
-    },
+    mouseTouch: { enabled: false, configuration: 'desktop' },
+    media: { features: [{ name: 'prefers-color-scheme', value: 'light' }] },
   })
   assert.equal(emulationOf(fixed).metrics.mobile, false)
   assert.deepEqual(emulationOf(fixed).touch, { enabled: false })
+  assert.deepEqual(emulationOf(fixed).mouseTouch, { enabled: false, configuration: 'desktop' })
 
   const calls: { readonly method: string; readonly params: Record<string, unknown> | undefined }[] = []
   const fake = {
@@ -51,16 +38,18 @@ test('phone frames enable mobile touch and coarse-pointer media features, and no
   await emulate(fake, phone)
   await emulate(fake, desk)
   assert.deepEqual(calls.map(c => c.method), [
-    'Emulation.setDeviceMetricsOverride', 'Emulation.setTouchEmulationEnabled', 'Emulation.setEmulatedMedia',
-    'Emulation.setDeviceMetricsOverride', 'Emulation.setTouchEmulationEnabled', 'Emulation.setEmulatedMedia',
+    'Emulation.setDeviceMetricsOverride', 'Emulation.setTouchEmulationEnabled', 'Emulation.setEmitTouchEventsForMouse', 'Emulation.setEmulatedMedia',
+    'Emulation.setDeviceMetricsOverride', 'Emulation.setTouchEmulationEnabled', 'Emulation.setEmitTouchEventsForMouse', 'Emulation.setEmulatedMedia',
   ])
-  assert.equal(calls[0]!.params?.['mobile'], true)
+  assert.equal(calls[0]!.params?.['mobile'], false)
   assert.deepEqual(calls[1]!.params, { enabled: true, maxTouchPoints: 5 })
-  assert.equal(calls[3]!.params?.['mobile'], false)
-  assert.deepEqual(calls[4]!.params, { enabled: false })
+  assert.deepEqual(calls[2]!.params, { enabled: true, configuration: 'mobile' })
+  assert.equal(calls[4]!.params?.['mobile'], false)
+  assert.deepEqual(calls[5]!.params, { enabled: false })
+  assert.deepEqual(calls[6]!.params, { enabled: false, configuration: 'desktop' })
 })
 
-test('atMoments preserves phone pointer and hover media features alongside prefers-reduced-motion', async () => {
+test('atMoments preserves frame prefers-color-scheme alongside prefers-reduced-motion', async () => {
   const mediaCalls: Record<string, unknown>[] = []
   const phone = readFrame('390 dark')!
   const stage = {
@@ -82,10 +71,6 @@ test('atMoments preserves phone pointer and hover media features alongside prefe
   assert.deepEqual(mediaCalls[0], {
     features: [
       { name: 'prefers-color-scheme', value: 'dark' },
-      { name: 'pointer', value: 'coarse' },
-      { name: 'hover', value: 'none' },
-      { name: 'any-pointer', value: 'coarse' },
-      { name: 'any-hover', value: 'none' },
       { name: 'prefers-reduced-motion', value: 'no-preference' },
     ],
   })
@@ -94,7 +79,10 @@ test('atMoments preserves phone pointer and hover media features alongside prefe
 test('pointer, hover, and touch state switches cleanly between phone and desktop frames on one page', { ...drawing, timeout: 120_000 }, async t => {
   const eyes = await startBrowser(browser!)
   t.after(() => eyes.close())
-  const html = compose({ html: '<p>Touch and mouse</p>', lang: 'en', css: '', parts: [], assets: new Map() }).drawn
+  const html = compose({
+    html: '<style>@media (pointer: coarse) { p { color: rgb(1, 2, 3) } } @media (pointer: fine) { p { color: rgb(4, 5, 6) } }</style><p>Touch and mouse</p>',
+    lang: 'en', css: '', parts: [], assets: new Map(),
+  }).drawn
   const page = await draw(eyes, html)
   try {
     const read = () => page.run(() => ({
@@ -107,15 +95,16 @@ test('pointer, hover, and touch state switches cleanly between phone and desktop
       anyNoHover: matchMedia('(any-hover: none)').matches,
       anyHover: matchMedia('(any-hover: hover)').matches,
       touchPoints: navigator.maxTouchPoints,
+      colour: getComputedStyle(document.querySelector('p')!).color,
     }))
     await page.see(readFrame('390')!)
-    assert.deepEqual(await read(), { coarse: true, fine: false, noHover: true, hover: false, anyCoarse: true, anyFine: false, anyNoHover: true, anyHover: false, touchPoints: 5 })
+    assert.deepEqual(await read(), { coarse: true, fine: false, noHover: true, hover: false, anyCoarse: true, anyFine: false, anyNoHover: true, anyHover: false, touchPoints: 5, colour: 'rgb(1, 2, 3)' })
     await page.see(readFrame('1440')!)
-    assert.deepEqual(await read(), { coarse: false, fine: true, noHover: false, hover: true, anyCoarse: false, anyFine: true, anyNoHover: false, anyHover: true, touchPoints: 0 })
+    assert.deepEqual(await read(), { coarse: false, fine: true, noHover: false, hover: true, anyCoarse: false, anyFine: true, anyNoHover: false, anyHover: true, touchPoints: 0, colour: 'rgb(4, 5, 6)' })
     await page.see(readFrame('390')!)
     assert.equal((await read()).coarse, true)
     await page.see(readFrame('390x844')!)
-    assert.deepEqual(await read(), { coarse: false, fine: true, noHover: false, hover: true, anyCoarse: false, anyFine: true, anyNoHover: false, anyHover: true, touchPoints: 0 })
+    assert.deepEqual(await read(), { coarse: false, fine: true, noHover: false, hover: true, anyCoarse: false, anyFine: true, anyNoHover: false, anyHover: true, touchPoints: 0, colour: 'rgb(4, 5, 6)' })
   } finally {
     await page.close()
   }

@@ -78,7 +78,7 @@ async function lightsIn(drawing: Drawing, seen: Seen, moves: readonly Move[]): P
 
 export async function atMoments({ browser, drawing, seen, values }: Stage, { moments: asked, at, scale: wanted }: Timed): Promise<Strip | Still> {
   const { frame } = seen, whole = allOf(seen), moments = [...new Set(asked)].sort((a, b) => a - b)
-  // Without a word a browser takes what the machine is set to; keep all frame media features (pointer/hover/scheme) intact.
+  // Without a word a browser takes what the machine is set to; keep frame media features intact alongside reduced motion.
   const prefer = (motion: 'no-preference' | 'reduce') =>
     drawing.call('Emulation.setEmulatedMedia', { features: [...emulationOf(frame).media.features, { name: 'prefers-reduced-motion', value: motion }] })
   await prefer('no-preference')

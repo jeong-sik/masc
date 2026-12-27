@@ -70,7 +70,9 @@ export const groundCss = ({ read, values }: Decided): string => `${comment(
 
 const LEADING_GLOBAL = /^@(?:charset|import|namespace)(?![\w-])/i
 const GLOBAL_AT = /^@(?:(?:-\w+-)?keyframes|font-face|property|counter-style|font-feature-values|font-palette-values|position-try|view-transition)(?![\w-])/i
+const GROUPING_AT = /^@(?:media|supports|container|layer|starting-style)(?![\w-])/i
 const LAYER_STATEMENT = /^@layer(?![\w-])[^{]*;$/i
+const LEGACY_PSEUDO_ELEMENT = /^:(?:before|after|first-line|first-letter)(?![\w-])/i
 
 /** Splits balanced CSS into top-level rules and statements while preserving comments and quoted strings. */
 function topLevelRules(css: string): string[] {
@@ -121,6 +123,163 @@ function topLevelRules(css: string): string[] {
   return rules
 }
 
+/** Splits a CSS selector list on top-level commas while ignoring comments, strings, brackets, and parens. */
+function splitSelectors(list: string): string[] {
+  const out: string[] = []
+  let start = 0, paren = 0, bracket = 0
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i]!
+    if (c === '\\') { i++; continue }
+    if (c === '/' && list[i + 1] === '*') {
+      const end = list.indexOf('*/', i + 2)
+      i = end < 0 ? list.length - 1 : end + 1
+      continue
+    }
+    if (c === '"' || c === "'") {
+      for (i++; i < list.length; i++) {
+        if (list[i] === '\\') i++
+        else if (list[i] === c) break
+      }
+      continue
+    }
+    if (c === '(') paren++
+    else if (c === ')') { if (paren > 0) paren-- }
+    else if (c === '[') bracket++
+    else if (c === ']') { if (bracket > 0) bracket-- }
+    else if (c === ',' && paren === 0 && bracket === 0) {
+      const item = list.slice(start, i).trim()
+      if (item) out.push(item)
+      start = i + 1
+    }
+  }
+  const tail = list.slice(start).trim()
+  if (tail) out.push(tail)
+  return out
+}
+
+/** Skips leading whitespace and CSS comments and returns the index of the first meaningful token. */
+function skipLeading(text: string): number {
+  let i = 0
+  while (i < text.length) {
+    if (/\s/.test(text[i]!)) { i++; continue }
+    if (text[i] === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2)
+      i = end < 0 ? text.length : end + 2
+      continue
+    }
+    break
+  }
+  return i
+}
+
+/** Whether a selector already anchors itself to `:scope`/`&` or starts with a relative combinator. */
+function hasOwnScope(selector: string): boolean {
+  const start = skipLeading(selector)
+  if (start >= selector.length || /[>+~]/.test(selector[start]!)) return true
+  for (let i = start; i < selector.length; i++) {
+    const c = selector[i]!
+    if (c === '\\') { i++; continue }
+    if (c === '/' && selector[i + 1] === '*') {
+      const end = selector.indexOf('*/', i + 2)
+      i = end < 0 ? selector.length - 1 : end + 1
+      continue
+    }
+    if (c === '"' || c === "'") {
+      for (i++; i < selector.length; i++) {
+        if (selector[i] === '\\') i++
+        else if (selector[i] === c) break
+      }
+      continue
+    }
+    if (c === '&') return true
+    if (c === ':' && selector[i - 1] !== ':' && /^:scope(?![\w-])/i.test(selector.slice(i))) return true
+  }
+  return false
+}
+
+/** Index immediately after the first compound selector (before any combinator or pseudo-element). */
+function firstCompoundEnd(selector: string): number {
+  const start = skipLeading(selector)
+  let paren = 0, bracket = 0
+  for (let i = start; i < selector.length; i++) {
+    const c = selector[i]!
+    if (c === '\\') { i++; continue }
+    if (c === '/' && selector[i + 1] === '*') {
+      const end = selector.indexOf('*/', i + 2)
+      i = end < 0 ? selector.length - 1 : end + 1
+      continue
+    }
+    if (c === '"' || c === "'") {
+      for (i++; i < selector.length; i++) {
+        if (selector[i] === '\\') i++
+        else if (selector[i] === c) break
+      }
+      continue
+    }
+    if (c === '(') paren++
+    else if (c === ')') { if (paren > 0) paren-- }
+    else if (c === '[') bracket++
+    else if (c === ']') { if (bracket > 0) bracket-- }
+    else if (paren === 0 && bracket === 0) {
+      if (/[\s>+~]/.test(c)) return i
+      if (c === ':' && (selector[i + 1] === ':' || LEGACY_PSEUDO_ELEMENT.test(selector.slice(i)))) return i
+    }
+  }
+  return selector.length
+}
+
+/**
+ * Inside `@scope (<root>)`, bare selectors implicitly become `:scope <selector>`, which skips the scoping root itself.
+ * Adding a zero-specificity `:where(:scope)` twin to each selector's first compound matches `[data-part="..."]` roots
+ * (React components and expanded non-element parts like `<tr>`) while the bare selector still matches descendants
+ * (custom element hosts).
+ */
+function includeScopeRoot(selectorList: string): string {
+  return splitSelectors(selectorList).flatMap(sel => {
+    if (hasOwnScope(sel)) return [sel]
+    const at = firstCompoundEnd(sel)
+    return [`${sel.slice(0, at)}:where(:scope)${sel.slice(at)}`, sel]
+  }).join(', ')
+}
+
+/** Finds the first top-level `{` in a CSS rule outside strings and comments. */
+function firstOpenBrace(chunk: string): number {
+  for (let i = 0; i < chunk.length; i++) {
+    const c = chunk[i]!
+    if (c === '\\') { i++; continue }
+    if (c === '/' && chunk[i + 1] === '*') {
+      const end = chunk.indexOf('*/', i + 2)
+      i = end < 0 ? chunk.length - 1 : end + 1
+      continue
+    }
+    if (c === '"' || c === "'") {
+      for (i++; i < chunk.length; i++) {
+        if (chunk[i] === '\\') i++
+        else if (chunk[i] === c) break
+      }
+      continue
+    }
+    if (c === '{') return i
+  }
+  return -1
+}
+
+/** Rewrites style rules inside `@scope` (and nested conditional at-rules) to match both the scope root and its descendants. */
+function scopeRule(chunk: string): string {
+  const open = firstOpenBrace(chunk), close = chunk.lastIndexOf('}')
+  if (open < 0 || close <= open) return chunk
+  const head = chunk.slice(0, open).trimEnd(), body = chunk.slice(open + 1, close)
+  const start = skipLeading(head), lead = head.slice(0, start), bare = head.slice(start)
+  if (!bare) return chunk
+  if (bare.startsWith('@')) {
+    if (!GROUPING_AT.test(bare)) return chunk
+    const inner = topLevelRules(body).map(scopeRule)
+    if (!inner.length) return chunk
+    return body.includes('\n') ? `${head} {\n${inner.map(s => indent(s, '  ')).join('\n')}\n}` : `${head} { ${inner.join(' ')} }`
+  }
+  return `${lead}${includeScopeRoot(bare)} {${body}}`
+}
+
 const indent = (text: string, by: string) => text.split('\n').map(line => (line ? `${by}${line}` : line)).join('\n')
 
 /**
@@ -144,7 +303,7 @@ export function scopeCss(css: string, root: string | undefined): string {
     const inner = [
       ...statements.map(s => indent(s, '  ')),
       ...(scoped.length
-        ? [root ? `  @scope (${root}) {\n${scoped.map(s => indent(s, '    ')).join('\n')}\n  }` : scoped.map(s => indent(s, '  ')).join('\n')]
+        ? [root ? `  @scope (${root}) {\n${scoped.map(s => indent(scopeRule(s), '    ')).join('\n')}\n  }` : scoped.map(s => indent(s, '  ')).join('\n')]
         : []),
     ]
     blocks.push(`@layer components {\n${inner.join('\n')}\n}`)

@@ -2,7 +2,7 @@ import { paintScore } from './score-engraving.mjs'
 import { staffSpace } from './score-layout.mjs'
 
 const ns = 'http://www.w3.org/2000/svg'
-const font = 'MASC Bravura'
+export const scorePrintFont = 'MASC Bravura'
 const musicSize = 4 * staffSpace
 const pixelsPerMm = 300 / 25.4
 
@@ -33,7 +33,7 @@ function stave(sheet, part, barNumbers) {
   drawing.querySelectorAll('.ms-sheet-range,.ms-sheet-hit,.ms-sheet-markers').forEach(el => el.remove())
   if (!barNumbers) drawing.querySelectorAll('.ms-sheet-bar-number').forEach(el => el.remove())
   const styles = [
-    ['.ms-sheet-glyph', { 'font-family': font, 'font-size': musicSize }],
+    ['.ms-sheet-glyph', { 'font-family': scorePrintFont, 'font-size': musicSize }],
     ['.ms-sheet-rules', { color: '#555' }],
     ['.ms-sheet-dynamic,.ms-sheet-bar-number,.ms-sheet-tuplet', { 'font-family': 'Georgia,serif', 'font-style': 'italic', 'font-weight': 600 }],
     ['.ms-sheet-dynamic', { 'font-size': 14 }],
@@ -56,15 +56,20 @@ function stave(sheet, part, barNumbers) {
   drawing.querySelectorAll('[data-note-id]').forEach(el => el.removeAttribute('data-note-id'))
 }
 
-export function printPage(book, { title, credit, pageNumbers, barNumbers }, index) {
-  const { pages, width, height, inset, widthMm, heightMm } = book
+export function paperPage({ width, height, widthMm, heightMm }, title, index) {
   const sheet = add(document.createDocumentFragment(), 'svg', {
     width: widthMm + 'mm', height: heightMm + 'mm', viewBox: '0 0 ' + width + ' ' + height,
     color: '#161616', fill: '#161616', 'font-family': 'system-ui,sans-serif', 'font-size': 12,
     role: 'img', 'aria-label': title + ' · ' + (index + 1) + '쪽',
   })
-  const room = width - 2 * inset
   add(sheet, 'rect', { x: 0, y: 0, width, height, fill: 'white' })
+  return sheet
+}
+
+export function printPage(book, { title, credit, pageNumbers, barNumbers }, index) {
+  const { pages, width, height, inset } = book
+  const sheet = paperPage(book, title, index)
+  const room = width - 2 * inset
   label(sheet, title, width / 2, inset + 32, 28, room, 'middle').setAttribute('font-weight', 'bold')
   const first = pages[index][0]
   const tick = first.page.rows[0].bars[0].startTick
@@ -84,15 +89,15 @@ export function printPage(book, { title, credit, pageNumbers, barNumbers }, inde
 
 // The original document stays mounted. An afterprint event can arrive
 // after print() returns. Closing the preview also disposes an abandoned job.
-export async function printBook(book, options, signal) {
-  const faces = await document.fonts.load(musicSize + 'px "' + font + '"')
+export async function printBook(book, options, signal, drawPage = printPage) {
+  const faces = await document.fonts.load(musicSize + 'px "' + scorePrintFont + '"')
   signal.throwIfAborted()
   if (!faces.length) throw new Error('악보 글꼴을 불러오지 못했습니다.')
   const batch = document.createElement('div')
   batch.className = 'ms-print-batch'
   batch.dataset.paper = book.paper
   batch.dataset.orientation = book.orientation
-  book.pages.forEach((_, i) => batch.append(printPage(book, options, i)))
+  book.pages.forEach((_, i) => batch.append(drawPage(book, options, i)))
   function cleanup() {
     window.removeEventListener('afterprint', cleanup)
     signal.removeEventListener('abort', cleanup)
@@ -115,7 +120,9 @@ async function musicFont(url, signal) {
   const response = await fetch(url, { mode: 'same-origin', signal })
   if (!response.ok) throw new Error('악보 글꼴을 불러오지 못했습니다. HTTP ' + response.status)
   const bytes = await response.arrayBuffer()
-  await new FontFace(font, bytes).load()
+  signal.throwIfAborted()
+  await new FontFace(scorePrintFont, bytes).load()
+  signal.throwIfAborted()
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onerror = () => reject(reader.error)
@@ -146,11 +153,11 @@ async function rasterize(svg, width, height, signal) {
   }
 }
 
-export async function savePage(book, options, index, format, fontUrl, signal) {
+export async function savePage(book, options, index, format, fontUrl, signal, drawPage = printPage) {
   const source = await musicFont(fontUrl, signal)
   signal.throwIfAborted()
-  const page = printPage(book, options, index)
-  add(page, 'style', {}, '@font-face{font-family:"' + font + '";src:url("' + source + '") format("woff2")}')
+  const page = drawPage(book, options, index)
+  add(page, 'style', {}, '@font-face{font-family:"' + scorePrintFont + '";src:url("' + source + '") format("woff2")}')
   const width = Math.round(book.widthMm * pixelsPerMm), height = Math.round(book.heightMm * pixelsPerMm)
   if (format === 'png') {
     page.setAttribute('width', String(width))

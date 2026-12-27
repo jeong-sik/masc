@@ -105,9 +105,20 @@ document independent.
 ## Browser check
 
 Run `gh workflow run linux-x64-probe.yml --ref <branch> -f target=dashboard-looks`
-on a ref containing the probe. It builds that ref, launches Chromium with
-fixture responses, and uploads the desktop and phone captures under
-`dashboard-looks-<commit>`. Screenshots illustrate the run. Interaction,
+on a ref containing the probe. Each manual run builds that ref and launches
+one browser with local fixtures. Chromium is the default. Add
+`-f dashboard_browser=firefox` or `-f dashboard_browser=webkit` for the other
+engines. Firefox uses a touch viewport for the phone layout. Playwright's
+[WebKit build](https://playwright.dev/docs/browsers#webkit) runs on Linux.
+Check Safari and physical devices separately. All three engines check print
+layout. Only Chromium also writes a PDF.
+
+Chromium uploads the desktop and phone captures under `dashboard-looks-<commit>`.
+The other runs append `-firefox` or `-webkit`. Each archive includes
+`browser.json` and the saved choices under `desktop-saved.json` and
+`phone-saved.json`. The picker has to restore the chosen option and the
+rendered colours after reloading without a theme in the URL.
+Screenshots illustrate the run. Interaction,
 image loading, computed contrast and selection persistence are checked in
 [the browser scenario](e2e/theme-gallery.mjs). The route tour also opens
 an installed example add-on, the Patchbay and an opted-in HTML document.
@@ -125,4 +136,5 @@ to exercise secondary text near the 7:1 limit.
 
 For a focused run against the Vite development server, run
 `agent-check -- pnpm exec tsx e2e/theme-gallery.mjs` from `dashboard/` on the
-shared Mac. The scenario starts and stops both local servers itself.
+shared Mac. Append `--browser firefox` or `--browser webkit` to select an
+installed engine. The scenario starts and stops both local servers itself.

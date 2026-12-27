@@ -18,6 +18,7 @@ export interface ReplyTarget {
 
 export function BoardCommentComposer(props: {
   readonly write: WriteComment | null
+  readonly allowFiles: boolean
   /** A new object each time the reader asks to answer, so the field takes the focus each time. */
   readonly replyTo: ReplyTarget | null
   readonly onStopReply: (target: ReplyTarget) => void
@@ -54,7 +55,7 @@ export function BoardCommentComposer(props: {
   const empty = text.trim() === ''
   const send = async (event: FormEvent | KeyboardEvent) => {
     event.preventDefault()
-    if (sending || files.blocked) return
+    if (sending || files.blocked || (!props.allowFiles && files.items.length > 0)) return
     setFailure(empty ? '댓글 본문을 입력하세요.' : null)
     if (empty) return
     const submitted = revision.current
@@ -90,7 +91,8 @@ export function BoardCommentComposer(props: {
       <${AttachmentComposer}
         items=${files.items}
         onChange=${files.setItems}
-        disabled=${sending}
+        disabled=${sending || !props.allowFiles}
+        showTrigger=${props.allowFiles}
         triggerLabel="댓글 파일 첨부"
         onError=${setFailure}
       >
@@ -98,7 +100,9 @@ export function BoardCommentComposer(props: {
           ref=${field}
           className="kn-textarea kn-textarea--reply"
           required
-          placeholder="댓글 내용을 입력하세요 (필수 · Markdown · 이미지 붙여넣기/드롭 · ⌘↵ 등록)…"
+          placeholder=${props.allowFiles
+            ? '댓글 내용을 입력하세요 (필수 · Markdown · 이미지 붙여넣기/드롭 · ⌘↵ 등록)…'
+            : '댓글 내용을 입력하세요 (텍스트만 · ⌘↵ 등록)…'}
           value=${text}
           onInput=${(event: ChangeEvent<HTMLTextAreaElement>) => setText(event.currentTarget.value)}
           onKeyDown=${(event: KeyboardEvent) => {

@@ -83,7 +83,7 @@ function MoreForRun({ target, run, progress }: { target: WorkshopTarget; run: st
   const [proposal, propose] = useState<{ run: string; seq: number; text: string } | null>(null)
   const sameScope = progress.delivery?.service === (target.offer.scope === 'external_review_and_submit' ? 'enabled' : 'disabled')
   const canDraft = target.enabled && target.offer.controls && controls && sameScope && journal === controls.sequence
-    && controls.operations.includes('revise') && !followUpPending(target, run, controls.sequence)
+    && (controls.operations.includes('revise') || controls.operations.includes('resume')) && !followUpPending(target, run, controls.sequence)
   const suggest = canDraft && controls ? (text: string) => propose({ run, seq: controls.sequence, text }) : undefined
   return html`
     ${awaiting && outlet && target.wiring && html`<${Connections} key=${JSON.stringify([run, outlet.port, awaiting.since, target.wiring])}
@@ -102,7 +102,7 @@ function MoreForRun({ target, run, progress }: { target: WorkshopTarget; run: st
     </details>`}
     ${brief && html`<details><summary>맡긴 조건과 이해 목표</summary>
       <${BriefSummary} brief=${brief} catalog=${target.catalog ?? null} library=${target.library ?? null} /></details>`}
-    ${journal && html`<${WorkshopJournal} target=${target} run=${run} sequence=${journal} suggest=${suggest} />`}
+    ${journal && html`<${WorkshopJournal} target=${target} run=${run} sequence=${journal} suggested=${progress.suggested} suggest=${suggest} />`}
     ${controls && sameScope && html`
       <${WorkshopFollowUp} target=${target} run=${run} controls=${controls}
         proposal=${proposal?.run === run && controls.sequence === proposal.seq ? proposal : null}
@@ -127,8 +127,8 @@ export function DecisionPreview({ target, run }: { target: WorkshopTarget; run: 
     <//>`
 }
 
-function ProgressCard({ progress, target, run }: {
-  progress: Progress; target: WorkshopTarget; run: string | null
+function ProgressCard({ progress, target, run, receiptId = run }: {
+  progress: Progress; target: WorkshopTarget; run: string | null; receiptId?: string | null
 }) {
   const { discord, delivery } = progress
   const decision = progress.askId ? target.decisions?.get(progress.askId) : undefined
@@ -157,8 +157,8 @@ function ProgressCard({ progress, target, run }: {
       ${decision && decision.run.id === run && html`
         <button type="button" className="btn-primary lw-choose" aria-controls=${decision.anchor}
           onClick=${() => showDecision(decision.anchor)}>답변 선택하기 ↑</button>`}
-      ${run && (progress.deliveryUnreadable || progress.deliveryConflict) && html`
-        <details><summary>서버 기록과 대조할 작업 번호</summary><code>${run}</code></details>`}
+      ${receiptId && (progress.deliveryUnreadable || progress.deliveryConflict) && html`
+        <details><summary>서버 기록과 대조할 작업 번호</summary><code>${receiptId}</code></details>`}
       ${delivery?.service === 'disabled' && progress.kind !== 'closed' && html`
         <p className="lw-warning">이 작업은 서버 제출이 꺼져 있습니다. 진행 기록과 결과를 서버에 전송하지 않습니다.</p>`}
       <${WorkshopLinks} progress=${progress} run=${run} />
@@ -504,7 +504,8 @@ function WorkshopSession(props: Props) {
           <div role="status" aria-atomic="true">
             ${message && html`<p>${message}</p>`}
           </div>
-          ${progress && html`<${ProgressCard} progress=${progress} target=${workshop} run=${(current || recovered) && !conflict ? runId : null} />`}
+          ${progress && html`<${ProgressCard} progress=${progress} target=${workshop} receiptId=${runId}
+            run=${(current || recovered) && !conflict ? runId : null} />`}
           <details><summary>요청 번호 확인</summary><code>${attempt.request.request_id}</code>
             ${runId && html`<div>작업 <code>${runId}</code></div>`}
           </details>

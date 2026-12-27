@@ -58,7 +58,7 @@ export function workshopOffer(schema: Json | null): WorkshopOffer | null {
 
 // These variants belong to the lead and the scheduler once a typed workshop owns the same actions.
 export const isWorkshopCommand = (kind: unknown) => typeof kind === 'string'
-  && ['plans', 'open', 'again', 'stop', 'card', 'poll', followKind].includes(kind)
+  && ['plans', 'open', 'again', 'suggest_revision', 'stop', 'card', 'poll', followKind].includes(kind)
 
 /** Every value a member's schema spells out, as `const`, `enum` or a `oneOf` of either. */
 function spelledValues(property: Json): readonly unknown[] {
@@ -137,6 +137,7 @@ export interface Progress {
   readonly awaiting?: { port: string; since: number }
   readonly controls?: Controls
   readonly journal?: number
+  readonly suggested?: boolean
   readonly brief?: Brief
   readonly plans?: Plans
   readonly askId?: string
@@ -304,10 +305,11 @@ function progressOf(fields: Json): (Progress & Pick<WorkshopRun, 'scope'>) | nul
     && typeof pending.since === 'number' && pending.since > 0 && Number.isFinite(new Date(pending.since * 1000).getTime())
     ? { port: pending.port, since: pending.since } : undefined
   const journal = journalAt(raw.journal)
+  const suggested = isRecord(raw.journal) && raw.journal.suggested === true
   const offered = delivery && fields.dry === (delivery.service === 'disabled') && (raw.brief === undefined || brief)
     ? readControls(raw.controls) : undefined
   const controls = offered && (journal === undefined || journal === offered.sequence) ? offered : undefined
-  return { ...local, headline: failure ?? headline, delivery, ...(askId || planId ? { askId: askId ?? planId! } : {}), controls, journal, plans, awaiting,
+  return { ...local, headline: failure ?? headline, delivery, ...(askId || planId ? { askId: askId ?? planId! } : {}), controls, journal, suggested, plans, awaiting,
     detail: failure && !delivery ? `${detail} · ${headline}` : detail,
     href: url !== delivery?.job && url !== delivery?.serviceRun ? url : null }
 }

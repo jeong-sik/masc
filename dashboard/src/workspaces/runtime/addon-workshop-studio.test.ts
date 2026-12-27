@@ -242,6 +242,27 @@ it('does not let a stale observation or a read-only user run a control', () => {
   expect(post).not.toHaveBeenCalled()
 })
 
+it.each([['revise', '수정 요청'], ['resume', '이어서 제작']])('opens the latest suggestion for %s without starting work', async (op, title) => {
+  const change = '둘째 장면에 바람 방향을 표시해 주세요'
+  post.mockImplementation(async () => Response.json({ status: 'confirmed', result: {
+    schema: journalSchema, run: 'r1', sequence: 17, attempts: [
+      { attempt: 1, suggestion: '지난 제안', rounds: [], sessions: [] },
+      { attempt: 2, suggestion: change, rounds: [], sessions: [] },
+    ],
+  } }))
+  render(mount([{ ...run, fields: { ...run.fields, workshop: { ...progress,
+    journal: { ...progress.journal, suggested: true }, controls: { ...controls, operations: [op] } } } }]))
+  expect(screen.queryByText(change)).toBeNull()
+  open(screen.getByText(/수정 제안 · 담당자별 작업/))
+  await screen.findByText(change)
+  click(/^제안으로 수정 요청 쓰기$/)
+  const editor = within(screen.getByRole('region', { name: title })).getByRole('textbox') as HTMLTextAreaElement
+  expect(editor.value).toBe(change)
+  fireEvent.input(editor, { target: { value: '직접 다듬은 제안' } })
+  expect(editor.value).toBe('직접 다듬은 제안')
+  expect(post).toHaveBeenCalledTimes(1)
+})
+
 it('reads only matching private records and releases them when the evidence changes', async () => {
   const answer = '원래 제목을 가리면 방향을 모르겠어요'
   const raw = { schema: journalSchema, run: 'r1', sequence: 17, attempts: [{ attempt: 1, rounds: [], sessions: [

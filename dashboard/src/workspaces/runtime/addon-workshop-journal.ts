@@ -32,8 +32,8 @@ interface Seat {
   reading?: Reading
 }
 interface Round { kind: 'gate' | 'review'; ok: boolean; findings: string[] }
-interface Attempt { attempt: number; sessions: Seat[]; rounds: Round[] }
-interface Props { target: QuestionTarget; run: string; sequence: number; suggest?: (text: string) => void }
+interface Attempt { attempt: number; suggestion?: string; sessions: Seat[]; rounds: Round[] }
+interface Props { target: QuestionTarget; run: string; sequence: number; suggested?: boolean; suggest?: (text: string) => void }
 type Failure = 'stale' | 'invalid' | 'unavailable' | 'large'
 const reasons: Record<Failure, string> = {
   stale: '새 작업 기록이 있습니다. 진행 상황을 새로 읽어 주세요.',
@@ -72,6 +72,7 @@ function seatOf(raw: unknown): raw is Seat {
 }
 function attemptsOf(raw: unknown): raw is Attempt[] {
   return Array.isArray(raw) && raw.length > 0 && raw.every((item, i) => isRecord(item) && positive(item.attempt)
+    && (item.suggestion === undefined || text(item.suggestion))
     && (!i || item.attempt > raw[i - 1].attempt) && Array.isArray(item.sessions) && item.sessions.every(seatOf)
     && Array.isArray(item.rounds) && item.rounds.every(round => isRecord(round)
       && (round.kind === 'gate' || round.kind === 'review') && typeof round.ok === 'boolean'
@@ -157,7 +158,13 @@ function Reports({ source, attempts }: { source: Props; attempts: Attempt[] }) {
     ? [{ title: `${item.attempt}차 · ${s.session}`, reading: s.reading, attempt: item.attempt }] : []))
   const [prior, setPrior] = useState(Math.max(0, readers.length - 2))
   const latest = readers.at(-1)
+  const change = attempts.at(-1)?.suggestion
   return html`<div className="lw-report">
+    ${change && html`<section className="lw-reader">
+      <h3>이번 회차의 수정 제안</h3><p>${change}</p>
+      ${source.suggest && html`<small>제안을 편집하고 비용을 확인한 뒤 제작을 맡길 수 있습니다.</small>
+        <button type="button" className="lw-link" onClick=${() => source.suggest?.(change)}>제안으로 수정 요청 쓰기</button>`}
+    </section>`}
     ${latest && html`
       <h3>${readers.length > 1 ? '수정 전후 · 첫 독자가 읽은 것' : '그림만 본 첫 독자의 답'}</h3>
       <small>그림 번호는 각 판독의 순서입니다. 같은 장면인지 확인한 뒤 비교하세요.</small>
@@ -173,6 +180,7 @@ function Reports({ source, attempts }: { source: Props; attempts: Attempt[] }) {
     `}
     ${[...attempts].reverse().map(item => html`<section key=${item.attempt}>
       <h3>${item.attempt}차 제작 과정</h3>
+      ${item !== attempts.at(-1) && item.suggestion && html`<p>지난 수정 제안 · ${item.suggestion}</p>`}
       <${Independence} item=${item} />
       <ol className="lw-seats">
         ${item.sessions.map((s, i) => html`<li key=${i}>
@@ -221,7 +229,7 @@ export function WorkshopJournal(props: Props) {
   return html`<details className="lw-journal" onToggle=${(e: SyntheticEvent<HTMLDetailsElement>) => {
     if (e.target === e.currentTarget) setOpen(e.currentTarget.open)
   }}>
-    <summary>담당자별 작업과 첫 독자 판독</summary>
+    <summary>${props.suggested && '수정 제안 · '}담당자별 작업과 첫 독자 판독</summary>
     ${open && html`<${JournalContent} key=${JSON.stringify([instance.instance_id, instance.incarnation, instance.run_id, props.run, props.sequence])} source=${props} />`}
   </details>`
 }

@@ -107,8 +107,9 @@ function Actions({ target, run, controls, id, proposal, consume }: Props & { id:
   const seq = instance.observation_seq
   useEffect(() => {
     if (!proposal) return
-    if (!ticket && enabled && controls.operations.includes('revise')) {
-      choose('revise')
+    const change = controls.operations.find(op => op === 'revise' || op === 'resume')
+    if (!ticket && enabled && change) {
+      choose(change)
       write(value => value.trim() ? value + '\n' + proposal.text : proposal.text)
       focusNext(true)
     }

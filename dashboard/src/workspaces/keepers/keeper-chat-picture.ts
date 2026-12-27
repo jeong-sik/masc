@@ -1,5 +1,6 @@
 import type { ChangeEvent } from 'react'
 import { chatPictureAddress, chatPictureOf, type ResolvedRoute } from '../../routes/router'
+import { chatInterest } from './chat-landmarks'
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { PICTURE_IDS, PICTURE_NAMES, pictureId, type PictureId } from '../../lib/picture-names'
@@ -18,7 +19,7 @@ export function chatPictureChoice(
   }
 }
 
-export function ChatPictureSelect({ requested, onSelect }: ChatPictureChoice) {
+export function ChatPictureSelect({ requested, onSelect, hasJump }: ChatPictureChoice & { readonly hasJump: boolean }) {
   return html`
     <select
       className="kp-chat-picture"
@@ -28,7 +29,10 @@ export function ChatPictureSelect({ requested, onSelect }: ChatPictureChoice) {
       onChange=${(event: ChangeEvent<HTMLSelectElement>) => onSelect(pictureId(event.currentTarget.value))}
     >
       <option value="">전체 테마</option>
-      ${PICTURE_IDS.map(id => html`<option key=${id} value=${id}>${resolveCopy(PICTURE_NAMES[id])}</option>`)}
+      ${PICTURE_IDS.map(id => {
+        const name = resolveCopy(PICTURE_NAMES[id])
+        return html`<option key=${id} value=${id}>${id === requested && hasJump ? name : name + ' · ' + chatInterest(id)}</option>`
+      })}
     </select>
   `
 }

@@ -1,6 +1,7 @@
 import { PopoverMenu } from '../../components/primitives/popover-menu'
 import { html } from '../../lib/html'
 import { ChatPictureSelect, type ChatPictureChoice } from './keeper-chat-picture'
+import type { ChatJump } from './use-chat-landmark'
 import {
   internalModeLabel,
   nextInternalMode,
@@ -18,6 +19,7 @@ function withCount(label: string, count: number): string {
 /** What the conversation shows, and what opens beside it. */
 export function KeeperChatToolbar(props: {
   readonly picture?: ChatPictureChoice
+  readonly jump?: ChatJump | null
   readonly prefs: ChatBlockPrefs
   readonly updatePrefs: (update: (cur: ChatBlockPrefs) => ChatBlockPrefs) => void
   /** The server leaves broadcasts out of the pages it sends, so this one is not only a display choice. */
@@ -84,7 +86,12 @@ export function KeeperChatToolbar(props: {
             },
           ]}
         />
-        ${props.picture && html`<${ChatPictureSelect} ...${props.picture} />`}
+        ${props.picture && html`<${ChatPictureSelect} ...${props.picture} hasJump=${!!props.jump} />`}
+        ${props.jump && html`
+          <button type="button" className="btn-ghost kp-chat-jump"
+            title=${`${props.jump.label} 위치로 이동`} onClick=${props.jump.go}
+          >${props.jump.label}<span aria-hidden="true"> ↧</span></button>
+        `}
         ${props.hasEarlier && html`
           <button type="button" className="btn-ghost" disabled=${props.isLoading} onClick=${props.onLoadEarlier}>
             이전 대화 불러오기

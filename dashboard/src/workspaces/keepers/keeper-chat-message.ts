@@ -29,9 +29,11 @@ import {
   turnCacheHitPillTone,
   type TurnCacheHitMetric,
 } from './turn-cache-hit'
-import type { ChatTranscriptEntry } from './types'
+import { canShowEvidence, isAwaitingReply, visibleTrace } from './chat-message-visibility'
+import type { ChatMark } from './use-chat-landmark'
 
 interface MessageProps {
+  readonly mark?: ChatMark
   readonly entry: ParsedTranscriptEntry
   readonly keeperName: string
   readonly prefs: ChatBlockPrefs
@@ -45,19 +47,6 @@ interface MessageProps {
   readonly isTurnCardShown: boolean
   /** Asks the server again whether it has a message whose delivery is not known. */
   readonly onCheckDelivery: () => void
-}
-
-function isAwaitingReply(msg: ChatTranscriptEntry): boolean {
-  return msg.deliveryState === 'Streaming' || msg.deliveryState === 'Pending_processing'
-}
-
-/** A reply that a turn wrote and finished. An operator's reply ran no turn, so it has no evidence to open. */
-function hasReplyEvidence({ msg, blocks }: ParsedTranscriptEntry): boolean {
-  return msg.role === 'assistant' && blocks.bodyText.trim().length > 0
-    && msg.deliveryProvenance?.delivery_key.kind !== 'operator_reply'
-    && (msg.kind === undefined || msg.kind === 'chat' || msg.kind === 'autonomous')
-    && (msg.deliveryState === undefined || msg.deliveryState === 'Delivered' || msg.deliveryState === 'Cut_recovered')
-    && !msg.errorDetail && !msg.stoppedTurn
 }
 
 function CacheHitButton({ metric, onOpen }: { readonly metric: TurnCacheHitMetric; readonly onOpen: () => void }) {
@@ -112,7 +101,7 @@ function MessageHead({ entry, keeperName, prefs, names, cards, cacheHit, panel, 
         ${deliveryLabel && html`
           <span className="kp-pill" data-tone=${deliveryBadgeTone(msg.deliveryState)}>${deliveryLabel}</span>
         `}
-        ${canReadPrivate && hasReplyEvidence(entry) && html`
+        ${canShowEvidence(entry, canReadPrivate) && html`
           <button
             type="button"
             className="kp-reply-evidence-trigger"
@@ -184,10 +173,7 @@ function MessageTools({ entry, cards }: Pick<MessageProps, 'entry' | 'cards'>) {
 function MessageTrace({ entry, prefs, cards }: Pick<MessageProps, 'entry' | 'prefs' | 'cards'>) {
   const { msg, blocks } = entry
   const { expansion } = cards
-  const showsThinking = Boolean(blocks.thinkingText && prefs.thinking !== 'hidden')
-  const showsTools = blocks.toolBlocks.length > 0 && prefs.tools !== 'hidden'
-  const showsMemory = blocks.memoryItems.length > 0 && prefs.internal === 'shown'
-  const showsAutonomous = blocks.autonomousSummary !== null && prefs.internal === 'shown'
+  const { showsThinking, showsTools, showsMemory, showsAutonomous } = visibleTrace(entry, prefs)
   if (!showsThinking && !showsTools && !showsMemory && !showsAutonomous) return null
   const thinkingKey = `${msg.id}:thinking`
   return html`
@@ -263,7 +249,7 @@ export function KeeperChatMessage(props: MessageProps) {
   const surfaceLabel = msg.surface ? formatChatSurfaceLabel(msg.surface) : null
   const attachments = entryDisplayAttachments(msg)
   return html`
-    <article className="kp-msg" data-role=${msg.role} data-delivery-state=${msg.deliveryState}>
+    <article ...${props.mark} className="kp-msg" data-role=${msg.role} data-delivery-state=${msg.deliveryState}>
       <${MessageHead}
         entry=${entry}
         keeperName=${keeperName}

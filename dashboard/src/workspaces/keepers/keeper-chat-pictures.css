@@ -1,8 +1,9 @@
 /* The conversation keeps the dashboard's text, status and field colours.
    Artwork is behind the scroll surface. It never receives pointer events. */
 .kp-chat-picture {
-  min-width: 0;
-  max-width: min(100%, 10rem);
+  field-sizing: content;
+  min-width: min(100%, 6.5rem);
+  max-width: 100%;
   min-height: 28px;
   padding-inline: var(--sp-2);
   border: 1px solid var(--line-2);
@@ -13,8 +14,23 @@
   cursor: pointer;
 }
 
+/* A select can report a smaller intrinsic width before its minimum is
+   applied. Use the free toolbar space before wrapping the jump. */
+.kp-chat-toolbar > .kp-pill-row:has(.kp-chat-picture) {
+  flex-grow: 1;
+}
+
+.ap-shell[data-mobile="true"] .kp-chat-list .kp-chat-toolbar > .kp-pill-row:has(.kp-chat-picture) {
+  justify-content: center;
+}
+
 .ap-shell[data-mobile="true"] .kp-chat-picture {
   min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}
+
+.ap-shell[data-mobile="true"] .kp-chat-main[data-illustration] .kp-chat-list > .kp-chat-toolbar {
+  background-color: var(--bg-1);
 }
 
 .kp-chat-main[data-illustration] {
@@ -66,6 +82,14 @@
 .kp-chat-main[data-illustration] .kp-msg[data-role="user"] {
   --card-fill: var(--bg-2);
   border-inline-end-color: var(--chat-stitch);
+}
+
+.kp-chat-main[data-illustration] .kp-msg[data-role="request_failure"] {
+  --card-fill: color-mix(in oklab, var(--err) 14%, var(--bg-1));
+}
+
+.kp-chat-main[data-illustration] :is(.kp-activity-single, .kp-msg[data-role="system"]) {
+  background-color: var(--bg-1);
 }
 
 .kp-chat-main[data-illustration] .kp-msg-head > span:first-child {
@@ -142,7 +166,7 @@
   --chat-rule: repeating-linear-gradient(90deg, var(--brass-1) 0 6px, transparent 6px 10px);
 }
 
-.kp-chat-main[data-illustration="stitch"] .kp-msg:is([data-role="assistant"], [data-role="user"]) {
+.kp-chat-main[data-illustration="stitch"] .kp-msg:is([data-role="assistant"], [data-role="user"]):not([data-chat-landmark]) {
   outline: 1px dashed var(--chat-stitch);
   outline-offset: -5px;
 }
@@ -191,6 +215,20 @@
     linear-gradient(0deg, var(--bg-1) 49%, var(--line-3) 50%, var(--bg-0) 51%);
   --chat-corner: 1.25rem 1.25rem 1.25rem var(--r-1);
   --chat-depth: 0 0 1.5rem var(--chat-faint);
+}
+
+.kp-chat-main[data-illustration] .kp-chat-jump {
+  border-color: var(--chat-stitch);
+}
+
+.kp-chat-main [data-chat-landmark] {
+  outline: 2px solid var(--chat-stitch, var(--focus));
+  outline-offset: 1px;
+  scroll-margin-block: var(--sp-3);
+}
+
+.kp-chat-main [data-chat-landmark]:focus-visible {
+  outline-color: var(--focus);
 }
 
 @media (prefers-reduced-transparency: reduce), print {

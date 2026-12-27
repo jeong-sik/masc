@@ -97,7 +97,7 @@ for (const file of [...(from ?? []).map(folder => join(folder, ROWS)), kept]) {
 const limits = new Map(CHECKS.map(c => [c.check, c]))
 const told = (seen: Seen): Told[] => [
   ...seen.measured.filter(m => m.meant === undefined && verdictOf(limits.get(m.check)!, [m]).kind === 'broken').map(({ check, say }) => ({ check, say })),
-  ...emptyIn(seen).map((say): Told => ({ check: 'room', say })),
+  ...emptyIn([seen]).map((say): Told => ({ check: 'room', say })),
 ]
 const MARK = /(?<!#)\be(\d+)\b/g   // Not a colour.
 /** What the same check says of another element is another thing, and so is what it says in other words where it names none. */

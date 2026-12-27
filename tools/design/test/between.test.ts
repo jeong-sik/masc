@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { between, turnsIn } from '../src/between.ts'
-import { largestRoom } from '../src/eyes/room.ts'
+import { endOf, largestRoom } from '../src/eyes/room.ts'
 import { nameOf, readFrame } from '../src/frames.ts'
 import { decided } from './decided.ts'
 import { drawing, start } from './program.ts'
@@ -58,6 +58,22 @@ test('the sides of something in the middle are its margins, and beside something
   assert.equal(around(23, 40), undefined)
   assert.deepEqual(around(8, 24), { x: 24, y: 0, width: 40, height: 48 })
   assert.deepEqual(around(0, 40), { x: 40, y: 0, width: 24, height: 48 })
+})
+
+test('a page ends early where the screen below its last thing is empty, and not where that is the margin of what stands in the middle', () => {
+  const width = 16, SCREEN = 90, FOOT = 60, ends = (things: readonly (readonly [from: number, to: number])[], height = SCREEN) => {
+    // The ground below is another than the one above.
+    const data = new Uint8Array(width * height * 3).fill(9).fill(70, width * FOOT * 3)
+    for (const [from, to] of things) for (let y = from; y < to; y++) for (let x = 4; x < 9; x++) data[(y * width + x) * 3] = 200
+    return endOf({ width, height, channels: 3, data }, SCREEN, 13)
+  }
+  assert.equal(ends([[5, 65]]), 65)
+  assert.equal(ends([[5, 80]]), undefined)
+  assert.equal(ends([[20, 65]]), undefined)
+  assert.equal(ends([[2, 6], [26, 65]]), undefined)
+  // What does not show can make a page longer than its screen.
+  assert.equal(ends([[5, 65]], 120), 65)
+  assert.equal(ends([[5, 100]], 120), undefined)
 })
 
 test('a page that breaks only where nobody looked is told so', { ...drawing, timeout: 120_000 }, async t => {

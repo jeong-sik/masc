@@ -80,6 +80,7 @@
       { "kind": "a line of the next box through words", "by": ["struck"], "planted": 11, "caught": 11, "false": 0 },
       { "kind": "words on the upper and the lower line of their box", "by": ["touch.line"], "planted": 10, "caught": 10, "false": 0 },
       { "kind": "an empty place as high as a screen", "by": ["room"], "planted": 10, "caught": 10, "false": 1 },
+      { "kind": "a page that ends in the middle of the screen", "by": ["room"], "planted": 10, "caught": 10, "false": 1 },
       { "kind": "bars whose lengths contradict their numbers", "by": ["bars"], "planted": 10, "caught": 9, "false": 0 },
       { "kind": "one bar that is cut short", "by": ["bars"], "planted": 10, "caught": 9, "false": 0 },
       { "kind": "a large number that is pulled apart at its comma", "by": ["digits"], "planted": 10, "caught": 9, "false": 0 },

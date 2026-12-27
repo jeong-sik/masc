@@ -207,11 +207,6 @@ val inspect_posts_source_with_io_for_testing :
 
 
 val require_comments_source_readable : store -> (unit, board_error) result
-val settle_comments_source : store -> (comments_recovery_receipt option, board_error) result
-val acknowledge_comments_recovery : store -> comments_recovery_receipt -> (unit, board_error) result
-(** Explicitly fence a fresh source without replay. Completed receipts survive
-    cleanup exceptions and can be retrieved again. Receive and acknowledge the
-    exact receipt under persistence, then reload the complete model. *)
 
 (** {1 Wire encoders and decoders} *)
 

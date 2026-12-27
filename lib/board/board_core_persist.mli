@@ -178,11 +178,6 @@ val inspect_posts_source_with_io_for_testing :
   io:Fs_compat.private_jsonl_transaction_io_for_testing -> posts_inspection
 
 val require_comments_source_readable : store -> (unit, board_error) result
-val settle_comments_source : store -> (comments_recovery_receipt option, board_error) result
-val acknowledge_comments_recovery : store -> comments_recovery_receipt -> (unit, board_error) result
-(** Explicit storage recovery retains its completed receipt through cleanup
-    exceptions. Receive and acknowledge it under persistence, then fully reload
-    comments before model authority. Does not replay the interrupted operation. *)
 type comment_append_receipt
 
 val append_comment : store -> reader:Board_access.reader -> comment -> (comment_append_receipt, board_error) result

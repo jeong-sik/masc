@@ -49,16 +49,6 @@ export async function checkStudyPlaces({
   await visit(chat, '.kp-chat-feed .kp-msg')
   await choosePicture(page, picker, 'ink', mobile)
 
-  // The previous result can be reopened in another room without a new submission.
-  await openRound()
-  await panel.locator('.study-round .study-guide[data-picture=ink][data-pose=review]').waitFor()
-  await checkLandscape(panel, 'ink', images)
-  await press('전체 기록')
-  await press(/Wiki의 변경 이력 .*복습/)
-  await panel.locator('.study-recall .study-guide[data-picture=ink][data-pose=ask]').waitFor()
-  await capture(page, size + '-study-chat-review')
-  await close('닫기')
-
   publish()
   await invite('ink')
   await capture(page, size + '-study-chat-invite')

@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { resetAppearancePrefs, updateUserPrefs } from '../../lib/user-prefs'
 import { html } from '../../lib/html'
+import { useDisplayedPicture, WorkspacePictureScope } from '../../lib/workspace-picture'
 import { isRecord } from '../../lib/type-guards'
 import { resolveRoute } from '../../routes/router'
 import { readWorldMemoryLocation } from '../knowledge/world-memory-location'
@@ -81,23 +82,39 @@ it('repeats missed cards, finishes one practice pass and leaves the graded recor
   updateUserPrefs({ theme: 'glass' })
   const data = readStudyRows(rows, address)
   const originalScores = data.measures && { ...data.measures }
-  const view = render(html`<${StudyFeedback} data=${data} askId=${null} onLeave=${vi.fn()} />`)
+  function Chat() {
+    useDisplayedPicture('ink')
+    return null
+  }
+  const feedback = html`<${StudyFeedback} data=${data} askId=${null} onLeave=${vi.fn()} />`
+  const shell = (inChat: boolean) => html`
+    <${WorkspacePictureScope}>${feedback}${inChat && html`<${Chat} />`}<//>`
+  const view = render(shell(false))
   const press = (name: string | RegExp) => fireEvent.click(view.getByRole('button', { name }))
   press(/오답 복습/)
   const progress = within(view.container).getByRole<HTMLProgressElement>('progressbar', { name: '이번 복습' })
   expect(progress.max).toBe(data.review.length)
-  const pose = () => view.getByRole('heading', { level: 3 }).querySelector('.study-guide')?.getAttribute('data-pose')
+  const guide = () => view.getByRole('heading', { level: 3 }).querySelector('.study-guide')
+  const pose = () => guide()?.getAttribute('data-pose')
   expect(pose()).toBe('ask')
   expect(view.getAllByRole('listitem').map(item => within(item).getByRole('button').textContent)).toEqual(['Facts', 'Plans'])
   press('Facts')
   expect(pose()).toBe('answer')
   press('Plans')
+  const chosen = view.getByRole('button', { name: 'Plans', pressed: true })
+  chosen.focus()
+  view.rerender(shell(true))
+  expect(guide()?.getAttribute('data-picture')).toBe('ink')
+  expect(document.activeElement).toBe(chosen)
   expect(pose()).toBe('answer')
   expect(view.getByRole('button', { name: 'Facts', pressed: false })).toBeTruthy()
   expect(view.getByRole('button', { name: 'Plans', pressed: true })).toBeTruthy()
   expect(view.queryByRole('button', { name: '기억났어요' })).toBeNull()
   expect(view.container.querySelector('blockquote')).toBeNull()
   press('답과 근거 보기')
+  expect(document.activeElement).toBe(view.getByRole('heading', { level: 4 }))
+  view.rerender(shell(false))
+  expect(guide()?.getAttribute('data-picture')).toBe('glass')
   expect(document.activeElement).toBe(view.getByRole('heading', { level: 4 }))
   expect(pose()).toBe('review')
   expect(view.getByText('연습 답').nextElementSibling?.textContent).toBe('Plans')

@@ -272,6 +272,7 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     await panel.locator('.study-options').waitFor()
     const practice = panel.locator('.study-recall')
     await practice.locator('.study-guide[data-pose=ask]').waitFor()
+    await checkLandscape(panel, picture, images)
     await capture(page, size + '-study-recall')
     assert.equal(await panel.getByText(wikiQuote, { exact: true }).count(), 0)
     await press(reading.choices[1].label)
@@ -290,8 +291,7 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     await panel.waitFor({ state: 'detached' })
     assert.equal(page.url(), location)
     assert.equal(await filter.inputValue(), 'dawn')
-    assert.deepEqual(posts, [{ ...target, answers }], 'Rehearsal must stay local')
-    console.info(size, 'study', { reads, submissions: posts.length, graded, reviewed: reading.question_id, presets: presets.length })
+    const readsBeforeMoving = reads
     assert.equal(new Set(images.values()).size, presets.filter(isPictureTheme).length)
     await checkStudyPlaces({
       page, mobile, capture, size, bar, panel, reading, images, openRound, press, base: picture,
@@ -300,7 +300,9 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
         announce()
       },
     })
-    assert.deepEqual(posts, [{ ...target, answers }], 'Changing rooms must not send another answer')
+    assert.equal(reads, readsBeforeMoving, 'A local picture or a new draft must not fetch a solution')
+    assert.deepEqual(posts, [{ ...target, answers }], 'Rehearsal must stay local')
+    console.info(size, 'study', { reads, submissions: posts.length, graded, reviewed: reading.question_id, presets: presets.length })
   } finally {
     await page.unroute(onAsk)
     await page.unroute(onAnswer)

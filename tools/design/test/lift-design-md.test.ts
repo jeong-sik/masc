@@ -220,5 +220,5 @@ test('a file that nothing can be read off says so, and one of ours says where it
   const refused = (source: string, why: RegExp) => assert.rejects(read(source), (error: unknown) => error instanceof Refusal && why.test(error.message))
   await refused('# Notes\n\nWe like blue.', /no value that can be read/)
   await refused('---\ncolors: { ink: "#222" }\n---\n\n```yaml\ncolors: { ink: "#333" }\n```\n', /colors stands in the YAML that begins at line 2 and in that at line 6/)
-  await refused(guide({ name: 'clay', version: '1.0.0', decided: decided('foundation clay\ncolour\n  ink = #222222\n'), components: new Map(), called: new Map(), files: new Set(), lost: [] }), /foundation\.txt/)
+  await refused(guide({ name: 'clay', version: '1.0.0', decided: decided('foundation clay\ncolour\n  ink = #222222\n'), components: new Map(), called: new Map(), files: new Set(), address: () => undefined, lost: [] }), /foundation\.txt/)
 })

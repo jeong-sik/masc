@@ -49,11 +49,11 @@ function decisions(decided: Decided, isPage: boolean): string[] {
   ]
 }
 
-function component(part: Component, react: string, isPage: boolean): string {
+function component(part: Component, react: string, isPage: boolean, address: Told['address']): string {
   const named = [...part.slots].filter(Boolean).map(s => code(`slot="${s}"`)).join(', ')
   const about = part.about.map(prose).join(' ')
   const content = [...(part.slots.has('') ? ['What stands inside it is its content.'] : []), ...(named ? [`An element inside it with ${named} goes to a place of its own.`] : [])].join(' ') || 'It takes no content.'
-  return `- ${code(elementOf(part))}, in React ${code(`<${react}>`)}${part.element ? '' : ` and nowhere else${isPage ? `, so ${code('sheet.html')} has its markup written out` : ''}`}.${about ? ` ${about}` : ''} ${content}${part.needs.size ? ` It is built from ${[...part.needs].map(code).join(', ')}.` : ''}`
+  return `- ${code(elementOf(part, address))}, in React ${code(`<${react}>`)}${part.element ? '' : ` and nowhere else${isPage ? `, so ${code('sheet.html')} has its markup written out` : ''}`}.${about ? ` ${about}` : ''} ${content}${part.needs.size ? ` It is built from ${[...part.needs].map(code).join(', ')}.` : ''}`
 }
 
 /** A selector without a name in it finds every such element there is. */
@@ -80,7 +80,7 @@ function reachOf(components: Iterable<Component>): string | undefined {
   ].join(' ') : undefined
 }
 
-function componentsIn(components: Components, called: ReadonlyMap<string, string>): string[] {
+function componentsIn(components: Components, called: ReadonlyMap<string, string>, address: Told['address']): string[] {
   if (!components.size) return []
   const isPage = components.has(PAGE), parts = [...components.values()].filter(c => c.name !== PAGE), one = parts.find(c => c.element)?.name, shown = withNeeds([PAGE], components), hidden = parts.filter(p => !shown.includes(p)), reach = reachOf(components.values())
   const isMeant = [...components.values()].some(c => [...nodesOf(c.tree)].some(n => isElement(n) && attributeOf(n, 'data-meant') !== undefined))
@@ -90,7 +90,7 @@ function componentsIn(components: Components, called: ReadonlyMap<string, string
     ...(parts.some(p => [...p.slots].some(Boolean)) ? ['In React, what goes to a slot by its name is a prop of that name.'] : []),
     ...(isMeant ? [`Where an element has ${code('data-meant')}, something that looks like a fault is there on purpose, and it says why.`] : []),
   ].join(' ')
-  return ['## Components', ...(about ? [about] : []), ...(reach ? [reach] : []), [...parts.map(c => component(c, called.get(c.name) ?? '', isPage)), ...(isPage ? [`- In React, ${code(`<${called.get(PAGE) ?? PAGE}>`)} is the page itself. It takes nothing.`] : [])].join('\n')]
+  return ['## Components', ...(about ? [about] : []), ...(reach ? [reach] : []), [...parts.map(c => component(c, called.get(c.name) ?? '', isPage, address)), ...(isPage ? [`- In React, ${code(`<${called.get(PAGE) ?? PAGE}>`)} is the page itself. It takes nothing.`] : [])].join('\n')]
 }
 
 /** What is told alike of several things is told once. */
@@ -108,10 +108,12 @@ export interface Told {
   /** What each of them is called in React. */
   readonly called: ReadonlyMap<string, string>
   readonly files: ReadonlySet<string>
+  /** Where a picture lies for a page beside the folder. */
+  readonly address: (picture: string) => string | undefined
   readonly lost: readonly Loss[]
 }
 
-export function guide({ name, version, decided, components, called, files, lost }: Told): string {
+export function guide({ name, version, decided, components, called, files, address, lost }: Told): string {
   const has = (start: string) => [...files].some(f => f.startsWith(start)), about = decided?.read.about, isPage = components.has(PAGE)
   const asComponents = [
     ...(isPage ? ['the page as a component of React 19'] : []),
@@ -137,9 +139,9 @@ export function guide({ name, version, decided, components, called, files, lost 
   return `${[
     `# ${name}`,
     `Version ${version}, for whoever builds with it next.${about ? ` ${prose(about)}` : ''}`,
-    ...beginning({ name, foundation: decided?.read.name, components, called, files }),
+    ...beginning({ name, foundation: decided?.read.name, components, called, files, address }),
     ...(decided ? decisions(decided, isPage) : []),
-    ...componentsIn(components, called),
+    ...componentsIn(components, called, address),
     '## Files',
     uses.filter(([file]) => has(file)).map(([file, say]) => `- ${code(file)} ${say}`).join('\n'),
     ...(lost.length ? ['### What did not come along', losses(lost)] : []),

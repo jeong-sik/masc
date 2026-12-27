@@ -170,17 +170,8 @@ let handle_sandbox_volume_choose_again ~tool_name ~start_time (ctx : context) ar
     | Error detail -> failed Tool_result.Runtime_failure detail
     | Ok None -> refuse (Printf.sprintf "there is no Keeper named %s" name)
     | Ok (Some (_, meta)) ->
-      let uses_apple_container =
-        match meta.Keeper_meta_contract.sandbox_profile, meta.microvm_backend with
-        | Keeper_types_profile_sandbox.Micro_vm, Some Keeper_microvm_backend.Apple_container -> true
-        | ( Keeper_types_profile_sandbox.Micro_vm
-          , ( Some Keeper_microvm_backend.(Microsandbox | Nerdctl_kata)
-            | None ) )
-        | ( Keeper_types_profile_sandbox.(Docker | Remote_ssh)
-          , ( Some Keeper_microvm_backend.(Apple_container | Microsandbox | Nerdctl_kata)
-            | None ) ) -> false
-      in
-      if not uses_apple_container
+      if not (Keeper_microvm_volume_asking.applies_to
+                ~profile:meta.Keeper_meta_contract.sandbox_profile ~backend:meta.microvm_backend)
       then refuse (Printf.sprintf "%s does not use the apple_container backend" meta.name)
       else (
         match Keeper_volume_gc_host.apple_container_ready () with

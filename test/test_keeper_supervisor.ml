@@ -2064,7 +2064,12 @@ let test_supervised_stop_joins_workers ~policy () =
             let header = Egress_proxy_decision.expected_proxy_authorization ~token:auth in
             check string "authenticated request meets an empty allowlist" "HTTP/1.1 403 Forbidden"
               (status ("Proxy-Authorization: " ^ header ^ "\r\n"));
-            Some (path, connect sw)
+            (* Require a later request to finish, so this client has left
+               the accept queue and shutdown must cancel its handler. *)
+            let silent = connect sw in
+            check string "accepted past a silent client" "HTTP/1.1 407 Proxy Authentication Required"
+              (status "");
+            Some (path, silent)
           | None | Some {address = Tcp _; _} -> fail "supervisor has no private policy socket"
       in
       let joined =

@@ -35,29 +35,38 @@ scope=(--workspace "$workspace" --keeper firecracker-proof)
 store="$(getent passwd "$(id -u)" | cut -d: -f6)/.local/share/masc/firecracker"
 network_dir="$store/networks/$workspace"
 network_file="$network_dir/firecracker-proof.toml"
+peer_file="$network_dir/firecracker-peer.toml"
 created_network_dir=false
 printf 'Disposable Keeper workspace %s\n' "$workspace"
 # Also recover on a signal or an early OCaml failure. Restrict cleanup to
 # our freshly created workspace, unique image and observed generation.
 reclaim() {
     local row generation name
-    row=$(masc-firecracker list "${scope[@]}") || return 1
+    local -a selection=(--workspace "$workspace" --keeper "$1")
+    row=$(masc-firecracker list "${selection[@]}") || return 1
     if [[ "$row" != '[]' ]]; then
         generation=$(jq -er --arg ref "$ref" \
             'select(length == 1) | .[0] | select(.configuration.image.reference == $ref) | .generation' <<< "$row") || return 1
         name=$(jq -er '.[0].id' <<< "$row") || return 1
-        masc-firecracker delete "${scope[@]}" --force --generation "$generation" "$name" || return 1
+        masc-firecracker delete "${selection[@]}" --force --generation "$generation" "$name" || return 1
     fi
-    masc-firecracker volume delete "${scope[@]}"
+    masc-firecracker volume delete "${selection[@]}"
 }
 finish() {
     local result=$?
-    if ((result != 0)) && ! reclaim; then
+    local failed=false
+    if ((result != 0)); then
+        reclaim firecracker-proof || failed=true
+        if [[ "$created_network_dir" == true ]]; then
+            reclaim firecracker-peer || failed=true
+        fi
+    fi
+    if [[ "$failed" == true ]]; then
         printf 'Check the disposable workspace before removing it: %s (%s)\n' "$workspace" "$scratch" >&2
         exit "$result"
     fi
     if [[ "$created_network_dir" == true ]]; then
-        rm -f -- "$network_file"
+        rm -f -- "$network_file" "$peer_file"
         rmdir -- "$network_dir"
     fi
     rm -rf -- "$scratch"
@@ -74,6 +83,8 @@ for stage in leave-guest recover network; do
         mkdir "$network_dir"
         created_network_dir=true
         printf 'tap = "%s"\naddress = "%s/30"\ngateway = "%s"\n' "$3" "$5" "$4" > "$network_file"
+        cp -- "$network_file" "$peer_file"
+        install -m 0600 scripts/firecracker/keeper.toml "$base/.masc/config/keepers/firecracker-peer.toml"
         args=("$4" "$5")
     fi
     printf '%s\n' "$base" > "$base/.firecracker-smoke"
@@ -88,6 +99,7 @@ for stage in leave-guest recover network; do
         printf '%s\n' 'Firecracker PASS detached guest inspection and lifecycle log'
     fi
 done
-masc-firecracker list "${scope[@]}" | jq -e 'length == 0'
-disk="$store/volumes/$workspace/firecracker-proof.ext4"
-test ! -e "$disk"
+masc-firecracker list --workspace "$workspace" | jq -e 'length == 0'
+for keeper in firecracker-proof firecracker-peer; do
+    test ! -e "$store/volumes/$workspace/$keeper.ext4"
+done

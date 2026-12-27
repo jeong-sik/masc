@@ -157,12 +157,8 @@ let exercise ~base_path ~fs ~net ~clock ~stage =
   let turn () = Turn.create ~config ~meta ~image ~network_mode:meta.network_mode () in
   let start runtime =
     Turn.microvm_remote_endpoint ~timeout_sec runtime |> require "start" in
-  let stop () =
-    Turn.teardown_keeper_sandbox_by_name ~timeout_sec ~config ~keeper_name
-      ~backend:Keeper_sandbox.Micro_vm ~microvm_backend:backend () |> require "stop" in
-  let remove () =
-    Turn.remove_keeper_volumes_by_name ~timeout_sec ~base_path ~keeper_name
-      ~backend:Keeper_sandbox.Micro_vm ~microvm_backend:backend () in
+  let stop = stop_guest ~config ~keeper_name in
+  let remove = remove_disk ~base_path ~keeper_name in
   let cleanup () = stop (); require "remove work disk" (remove ()) in
   let attach () = Turn.microvm_attached_endpoint ~timeout_sec ~config ~meta () in
   let runtime = turn () in

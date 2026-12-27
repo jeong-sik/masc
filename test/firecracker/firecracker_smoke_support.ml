@@ -6,6 +6,7 @@ module Profile = Keeper_types_profile_sandbox
 
 let timeout_sec = 30.
 let keeper_name = "firecracker-proof"
+let peer_name = "firecracker-peer"
 let backend = Keeper_microvm_backend.Firecracker
 let require label = function
   | Ok result -> result
@@ -13,6 +14,16 @@ let require label = function
 
 let expect label holds = if not holds then failwith label
 let report label = Printf.printf "Firecracker PASS %s\n%!" label
+
+let stop_guest ~config ~keeper_name () =
+  Turn.teardown_keeper_sandbox_by_name ~timeout_sec ~config ~keeper_name
+    ~backend:Keeper_sandbox.Micro_vm ~microvm_backend:backend () |> require "stop"
+;;
+
+let remove_disk ~base_path ~keeper_name () =
+  Turn.remove_keeper_volumes_by_name ~timeout_sec ~base_path ~keeper_name
+    ~backend:Keeper_sandbox.Micro_vm ~microvm_backend:backend ()
+;;
 
 let host_socket endpoint =
   match Remote.transport endpoint with

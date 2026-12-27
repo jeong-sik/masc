@@ -64,7 +64,7 @@ let check_direct guest ~host ~port =
     (post guest Direct ~host ~port = answer ^ "\n000:200")
 ;;
 
-let check_tap ~net ~start ~stop ~gateway ~address =
+let check_tap ~net ~start ~stop ~config ~peer ~gateway ~address =
   with_echo ~net ~host:gateway @@ fun port ->
   Masc_test_deps.with_saved_value "MASC_KEEPER_MICROVM_DNS" gateway @@ fun () ->
   let boot () = start Profile.Network_inherit in
@@ -89,7 +89,23 @@ let check_tap ~net ~start ~stop ~gateway ~address =
   let first = boot () in
   check first;
   expect "a warm TAP changed generation" (Remote.same_endpoint first (boot ()));
+  let closed () = require "peer in none" (peer Profile.Network_none) in
+  let other = closed () in
+  ignore (command other ["sh"; "-ec"; "printf peer > before-tap"]);
+  expect "two Keepers acquired the same TAP" (Result.is_error (peer Profile.Network_inherit));
+  expect "a busy TAP retired the other Keeper's closed guest"
+    (Remote.same_endpoint other (closed ()));
+  check_closed_network other;
+  check first;
   stop ();
+  let admitted = require "peer acquired the released TAP" (peer Profile.Network_inherit) in
+  check admitted;
+  expect "TAP handover lost the peer's work disk"
+    (fst (command admitted ["cat"; "before-tap"]) = "peer");
+  stop_guest ~config ~keeper_name:peer_name ();
+  require "remove peer disk"
+    (remove_disk ~base_path:config.Workspace.base_path ~keeper_name:peer_name ());
+  report "busy TAP preserved both guests, another Keeper acquired it only after stop";
   let fresh = boot () in
   expect "TAP reboot reused a stopped generation" (not (Remote.same_endpoint first fresh));
   check fresh;
@@ -220,7 +236,7 @@ let policy ~net ~clock ~(config : Workspace.config) ~(meta : Keeper_meta_contrac
   let update = set_policy ~base_path ~port in
   update ~allow:true;
   let proxy upstream use = with_proxy ~base_path ~keeper_name ~net ~clock ~slot upstream use in
-  let peer = with_proxy ~base_path ~keeper_name:"firecracker-peer" ~net ~clock
+  let peer = with_proxy ~base_path ~keeper_name:peer_name ~net ~clock
       ~slot:(Atomic.make None) Public_only in
   let attach () = Turn.microvm_attached_endpoint ~timeout_sec ~config ~meta () in
   let turn = Turn.create ~config ~meta ~image ~network_mode:meta.network_mode () in
@@ -273,12 +289,13 @@ let policy ~net ~clock ~(config : Workspace.config) ~(meta : Keeper_meta_contrac
 ;;
 
 let exercise ~net ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~image ~stop tap =
-  let start network_mode =
-    let meta = { meta with network_mode } in
+  let endpoint name network_mode =
+    let meta = { meta with name; network_mode } in
     let turn = Turn.create ~config ~meta ~image ~network_mode () in
-    Turn.microvm_remote_endpoint ~timeout_sec turn |> require (Profile.network_mode_to_string network_mode)
-  in
-  Option.iter (fun {gateway; address} -> check_tap ~net ~start ~stop ~gateway ~address) tap;
+    Turn.microvm_remote_endpoint ~timeout_sec turn in
+  let start mode = endpoint meta.name mode |> require (Profile.network_mode_to_string mode) in
+  Option.iter (fun {gateway; address} ->
+    check_tap ~net ~start ~stop ~config ~peer:(endpoint peer_name) ~gateway ~address) tap;
   policy ~net ~clock ~config ~meta ~image ~start ~stop;
   let closed = start Profile.Network_none in
   check_closed_network closed;

@@ -25,6 +25,7 @@ let said = function
   | Error Not_yet -> "not yet"
   | Error (Took_too_long seconds) -> Printf.sprintf "ended after %.0f s" seconds
   | Error (Broke_off why) -> "broke off: " ^ why
+  | Error Maker_changed -> "maker changed"
   | Error (Another_build (_ : string)) -> "another build"
 
 let later ~sw act =
@@ -79,6 +80,31 @@ let a_question_outlives_an_engine_that_ends ~sw _ played engine =
   let next = ask ~sw engine "e3" in
   answers played (last played).id (markup "다음");
   check "the next question has a new one" "다음" (next ())
+
+let comparisons_use_the_engine_that_drew_the_pages ~sw _ played engine =
+  let question = Protocol.differ ~before:[page] ~after:[page] ~marks:None in
+  let until = Engine.after engine 10. in
+  let name = match Engine.name engine ~until with
+    | Ok name -> name
+    | Error trouble -> Alcotest.fail (Engine.words_of trouble) in
+  let compare name = later ~sw (fun () ->
+      let drawn_by = { Engine.engine = name; browser = "Chromium/1" } in
+      Result.map (fun (_ : Protocol.difference) -> "compared") (Engine.ask ~drawn_by engine ~until question)) in
+  let here = compare name in
+  check "an older engine's request cannot join the current one" "maker changed" (compare "previous" ());
+  texts "only the current engine's facts were sent" [ "differ" ] (marks played);
+  answers played (last played).id (`Assoc [ "changes", `List []; "same", `List [] ]);
+  check "the current question is still answered" "compared" (here ());
+  let same_build = compare name in
+  ends played; settle ();
+  answers played (last played).id (`Assoc [ "changes", `List []; "same", `List [] ]);
+  check "a restart with the same engine can retry" "compared" (same_build ());
+  let replaced = compare name in
+  played.engine <- "engine-2";
+  ends played;
+  check "an upgrade requires fresh measurements" "maker changed" (replaced ());
+  Alcotest.(check (list int)) "no stale retry went to the new engine" [ 1; 1; 2; 2 ]
+    (List.rev_map (fun (request : asked) -> request.run) played.heard)
 
 let a_drawing_that_hangs_ends_the_engine ~sw clock played engine =
   let hangs = draw ~sw engine "390" in
@@ -205,6 +231,7 @@ let () =
       test "one outlives an engine that ends" a_question_outlives_an_engine_that_ends;
       test "another build is told" another_build_is_told ];
     "drawings", [
+      test "a comparison belongs to its engine" comparisons_use_the_engine_that_drew_the_pages;
       test "one that hangs ends the engine" a_drawing_that_hangs_ends_the_engine;
       test "each is of the browser that made it" a_drawing_is_of_the_browser_that_made_it;
       test "a slow browser does not need installing" a_slow_browser_does_not_need_installing;

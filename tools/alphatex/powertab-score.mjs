@@ -133,17 +133,34 @@ function addTrack(model, score, track, masters, warn) {
   }
 }
 
+function budget(settings) {
+  let room = settings.importer.maxDecodingBufferSize
+  return ({ masters = 0, bars = 0, beats = 0, notes = 0 }) => {
+    room -= masters * minMaster + bars * minBar + beats * minBeat + notes * minNote
+    if (room < 0) throw new Error('GP 사본의 악보 크기가 기보 엔진의 읽기 한도를 넘습니다.')
+  }
+}
+
+// The browser needs the same meter decision as the installed command.
+// Check timing without building, exporting or reopening a second GP score.
+export function powerTabFirstBar(engine, document) {
+  try {
+    powerTabTiming(document, undefined, () => {}, budget(new engine.Settings()))
+    return null
+  } catch (error) {
+    if (error.code !== 'PTB_FIRST_BAR') throw error
+    const { code, message, usedTicks, fullTicks } = error
+    return { code, message, usedTicks, fullTicks }
+  }
+}
+
 // Keep the PowerTab bytes and the decoded document entirely outside the
 // GP editor. Only hand out the bytes that passed the second reader.
 export function powerTabScore(engine, document, { firstBar } = {}) {
   const warnings = new Map()
   const warn = (key, value) => { if (!warnings.has(key)) warnings.set(key, value) }
   const settings = new engine.Settings()
-  let room = settings.importer.maxDecodingBufferSize
-  function reserve({ masters = 0, bars = 0, beats = 0, notes = 0 }) {
-    room -= masters * minMaster + bars * minBar + beats * minBeat + notes * minNote
-    if (room < 0) throw new Error('GP 사본의 악보 크기가 기보 엔진의 읽기 한도를 넘습니다.')
-  }
+  const reserve = budget(settings)
   const timing = powerTabTiming(document, firstBar, warn, reserve)
   const tracks = powerTabParts(timing, reserve, warn)
   const info = headings(document, warn)

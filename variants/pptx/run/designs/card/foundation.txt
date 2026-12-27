@@ -1,0 +1,16 @@
+foundation four-oclock "read at a third of its size in a list of links"
+colour
+  paper  = oklch(0.93 0.035 85)
+  ink    = oklch(0.24 0.05 40)
+  crust  = oklch(0.62 0.14 55)        because bread is what is sold
+  dawn   = oklch(0.8 0.1 30)
+  blue   = oklch(0.62 0.09 250)
+type
+  title.face = "Black Han Sans", sans-serif
+  text.face  = "Gothic A1", sans-serif
+scale
+  title.size = 104px
+  text.size  = 34px
+space
+  edge = 72px
+keep contrast(ink, paper) >= 7

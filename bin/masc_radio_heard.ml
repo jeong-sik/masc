@@ -1,5 +1,6 @@
-(* What a station hears of the programmes of others. The station starts this
-   program and asks it one line at a time (Radio_heard.Wire). *)
+(* What a station hears of the programmes of others: masc-addon-worker
+   radio-heard. The station starts it and asks it one line at a time
+   (Radio_heard.Wire). *)
 
 open Cmdliner
 module Fetch = Radio_heard.Fetch
@@ -55,7 +56,7 @@ let command =
   let masc = program "masc" "Has the recordings transcribed." in
   let base_path = folder "base-path" "Workspace whose server transcribes." in
   let port = Arg.(value & opt (some int) None & info [ "port" ] ~docv:"PORT" ~doc:"Port of that server.") in
-  Cmd.v (Cmd.info "masc-radio-heard" ~doc:"Listen to the podcasts that a radio station's settings name.")
+  Cmd.v (Cmd.info "radio-heard" ~doc:"Listen to the podcasts that a radio station's settings name.")
     Term.(const run $ settings $ state $ ffmpeg $ masc $ base_path $ port)
 
-let () = exit (Cmd.eval' command)
+let main arguments = Cmd.eval' ~argv:(Array.of_list ("radio-heard" :: arguments)) command

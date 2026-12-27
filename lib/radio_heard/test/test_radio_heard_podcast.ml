@@ -53,10 +53,28 @@ let test_an_older_one_does_not_stand_in () =
   refused "nothing is out" [ item ~guid:"next" ~date:"Wed, 23 Dec 2026 06:00:00 GMT" "Next" ];
   refused "no episode" []
 
+(* The parser takes the square of the attributes of an element, and of the
+   elements around it that name a namespace. *)
+let test_a_feed_the_parser_would_not_finish () =
+  let times count text = String.concat "" (List.init count text) in
+  let beside extra = [ item ~guid:"new" ~date:tuesday "New" ^ extra ] in
+  let attributes count = "<note" ^ times count (Printf.sprintf " a%d=\"=>\"") ^ "/>" in
+  is_guid "new" (beside (attributes 100));
+  refused "101 attributes" (beside (attributes 101));
+  refused "32,000 attributes" (beside (attributes 32_000));
+  (* rss and channel are around them. *)
+  let inside count =
+    times count (Printf.sprintf "<b xmlns:n%d=\"urn:n\">") ^ times count (fun (_ : int) -> "</b>") in
+  is_guid "new" (beside (inside 98));
+  refused "101 levels" (beside (inside 99));
+  refused "200,000 levels" (beside (inside 200_000));
+  is_guid "new" (beside ("<!-- " ^ String.make 200 '=' ^ " --><![CDATA[" ^ String.make 200 '=' ^ "]]>"))
+
 let () =
   let case name act = Alcotest.test_case name `Quick act in
   Alcotest.run "radio heard podcast"
     [ ( "the newest episode",
         [ case "the latest date" test_the_latest_date;
           case "what it says" test_what_an_episode_says;
-          case "an older one does not stand in" test_an_older_one_does_not_stand_in ] ) ]
+          case "an older one does not stand in" test_an_older_one_does_not_stand_in;
+          case "of a feed the parser would not finish" test_a_feed_the_parser_would_not_finish ] ) ]

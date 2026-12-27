@@ -93,18 +93,7 @@ val render_voice :
 
 type transcribe_error =
   | Transcribe_unreachable of unreachable
-  | Transcribe_not_sent of string
-      (** The server that was found is no longer the workspace's. The recording
-          was not sent to it, or it refused the session without reading it. *)
-  | Transcribe_refused of { status : int; sentence : string }
-      (** The server refused the caller or the size of the recording before it
-          asked a transcription service. *)
-  | Transcribe_unanswered of string
-      (** No answer came. The recording may have been sent. *)
-  | Transcribe_failed of Masc.Voice_transcription_failure.t
-  | Transcribe_http_status of int
-  | Transcribe_unreadable
-      (** A success answer without a transcript. *)
+  | Transcribe_failed of Masc_cli_transcription.error
 
 val transcribe_voice :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server ->

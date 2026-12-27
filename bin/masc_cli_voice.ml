@@ -112,47 +112,17 @@ let voice_render_cmd =
   Cmd.v (Cmd.info "voice-render" ~doc:"Render text on stdin with the workspace TTS and write audio to stdout.")
     Term.(const voice_render_exit $ Masc_cli_workspace.base_path $ Masc_cli_workspace.port $ agent $ status_fd)
 
-type transcribe_failure =
-  { code : string
-  ; reason : string
-  ; recording : Voice_transcription_exit.t
-  }
-
 let transcribe_failure (error : Masc_cli_runtime_config_remote.transcribe_error) =
   match error with
   | Transcribe_unreachable why ->
     let code, reason = unreachable_failure why in
-    { code; reason; recording = Not_sent }
-  | Transcribe_not_sent reason -> { code = "not_sent"; reason; recording = Not_sent }
-  | Transcribe_refused { status; sentence } ->
-    { code = Printf.sprintf "refused_%d" status; reason = sentence; recording = Not_sent }
-  | Transcribe_unanswered reason ->
-    { code = "request_failed"; reason; recording = May_have_been_sent }
-  | Transcribe_failed failure ->
-    { code = Masc.Voice_transcription_failure.code failure
-    ; reason =
-        "The workspace could not transcribe the recording: "
-        ^ Masc.Voice_transcription_failure.message failure
-    ; recording =
-        (match failure with
-         | Empty_audio | Invalid_hints _ | Not_set_up _ -> Not_sent
-         | Services_failed _ -> May_have_been_sent)
-    }
-  | Transcribe_http_status status ->
-    { code = Printf.sprintf "http_%d" status
-    ; reason = Printf.sprintf "The workspace could not transcribe the recording (HTTP %d)" status
-    ; recording = May_have_been_sent
-    }
-  | Transcribe_unreadable ->
-    { code = "invalid_answer"
-    ; reason = "The workspace did not return a transcript"
-    ; recording = May_have_been_sent
-    }
+    { Masc_cli_transcription.code; reason; recording = Not_sent }
+  | Transcribe_failed error -> Masc_cli_transcription.ending error
 
 (* What the command is about to send. An [Error] is found before anything is. *)
 let recording_to_send ~path ~languages ~names =
   let open Result.Syntax in
-  let refused code reason = { code; reason; recording = Not_sent } in
+  let refused code reason = { Masc_cli_transcription.code; reason; recording = Not_sent } in
   let* hints =
     Voice_transcription_hints.make ~languages ~names
     |> Result.map_error (refused "invalid_hints")
@@ -186,7 +156,7 @@ let voice_transcribe_exit base_path port path languages names status_fd =
     |> Result.map_error transcribe_failure
   in
   match result with
-  | Error { code; reason; recording } ->
+  | Error { Masc_cli_transcription.code; reason; recording } ->
     prerr_endline reason;
     (match recording with
      | Not_sent -> ()

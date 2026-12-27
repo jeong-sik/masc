@@ -4,7 +4,7 @@
 
 let usage = "usage: masc-addon-worker webhook | camera | operator-quiz | signal-triggers | trpg-table | \
              candle-appraiser | vst-phrase | music-studio | music-diagnostic | design-studio | signal-hub | \
-             signal-send | radio-settings [options]"
+             signal-send | radio-settings | radio-heard [options]"
 
 let () =
   match List.tl (Array.to_list Sys.argv) with
@@ -58,4 +58,6 @@ let () =
        (match Radio_station.Inspect.run request stdout with
         | Ok () -> ()
         | Error message -> prerr_endline message; exit 1))
+  (* A radio station starts this one beside itself. *)
+  | "radio-heard" :: arguments -> exit (Masc_radio_heard.main arguments)
   | _ -> prerr_endline usage; exit 2

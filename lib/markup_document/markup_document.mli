@@ -32,7 +32,9 @@ val parse_xml : string -> (t list, string) result
 (** Strict XML parsing: any parser recovery is an error, never authoritative
     document metadata. So is a character number that is not an XML character.
     External entities are not resolved. The source is read as UTF-8, whatever
-    encoding its declaration names. *)
+    encoding its declaration names. An element with more than a hundred
+    attributes or inside more than a hundred others is an error too: the parser
+    would take minutes over a document made of them. *)
 
 val text_content : t -> string
 val attribute : string -> t -> string option

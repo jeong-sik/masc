@@ -59,6 +59,10 @@ let run env ~folder ~seconds ~most ~why command content =
       match Eio_unix.Process.spawn_unix ~sw (Eio.Stdenv.process_mgr env) ~fds command with
       | exception Eio.Io (Eio.Process.E (Eio.Process.Executable_not_found _), _) ->
         Error (`Not_begun (List.hd command ^ " is not on this computer"))
+      (* A file that is there and cannot be run. Eio fails with what the new
+         process said when it could not become the program. *)
+      | exception Failure reason ->
+        Error (`Not_begun (Printf.sprintf "%s cannot be run (%s)" (List.hd command) reason))
       | program ->
         Eio.Resource.close into_said;
         Eio.Resource.close into_reason;

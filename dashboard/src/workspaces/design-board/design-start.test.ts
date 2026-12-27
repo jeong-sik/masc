@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
+import { selectWorkspace } from '../../core/auth'
 import { html } from '../../lib/html'
 import { designBoardPath, keeperPath } from '../../routes/paths'
 import { resetRouterForTests } from '../../routes/router'
@@ -164,19 +165,28 @@ it('can still send when the Goal links are unavailable and reuses the request af
   expect(keeper().value).toBe('')
 })
 
-it('preserves the brief while folded but keeps it out of the next session', async () => {
+it.each(['account', 'workspace'])('keeps a folded brief out of the next %s', async change => {
   await start()
+  await screen.findByRole('option', { name: /주말 리그/ })
   write(brief)
+  choose(goal(), goalId)
   choose(keeper(), 'court')
   await press('요청 접기')
   await press('새 디자인 요청')
   expect(text().value).toBe(brief)
   await act(async () => {
-    authSession.value = makeSignedInSession({ accountId: 'another' })
-    bumpSessionEpoch()
+    if (change === 'workspace') {
+      expect(selectWorkspace('second-studio')).toBe(true)
+    } else {
+      authSession.value = makeSignedInSession({ accountId: 'another' })
+      bumpSessionEpoch()
+    }
   })
   await press('새 디자인 요청')
+  await screen.findByRole('option', { name: 'court' })
+  await screen.findByRole('option', { name: /주말 리그/ })
   expect(text().value).toBe('')
+  expect(goal().value).toBe('')
   expect(keeper().value).toBe('')
   expect(messages).toHaveLength(0)
 })

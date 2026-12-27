@@ -56,7 +56,7 @@ class MusicPlayer extends AudioWorkletProcessor {
       if (core.playing) sounding.add(this)
       else sounding.delete(this)
       if (ended !== null) this.say({ kind: 'ended', song: ended })
-      const silent = !core.playing && !core.busy && isSilent(left) && isSilent(right)
+      const silent = !core.playing && !core.busy && !core.ringing && isSilent(left) && isSilent(right)
       if (silent && !this.silent) this.say({ kind: 'silent' })
       this.silent = silent
       if (core.playing && currentFrame - this.reported >= REPORT) {

@@ -12,6 +12,8 @@ import {
   type Timeline,
 } from '../../../../tools/music-rules/music-rules.mjs'
 import type { Arithmetic } from './arithmetic'
+import { MasterBus, type Mastering } from './mastering'
+import { OUTPUT_GAIN } from './protocol'
 import { backingTime, mixBacking, type BackingAudio } from './backing'
 import { FULL_SPEED, MESSAGE, type Line, type Practice, type Song } from './song'
 
@@ -20,6 +22,7 @@ export type Order =
   | { readonly kind: 'instrument'; readonly font: string; readonly bank: number; readonly program: number }
   | { readonly kind: 'backing'; readonly audio: BackingAudio | null }
   | { readonly kind: 'backingGain'; readonly gain: number }
+  | { readonly kind: 'mastering'; readonly settings: Mastering | null }
   /** Plays the song from a frame on. */
   | { readonly kind: 'play'; readonly song: Song; readonly from: number }
   /** Goes on with this song in the place of the one that plays. */
@@ -160,9 +163,14 @@ export class PlayerCore {
   private turns: { readonly order: Playing; readonly work: Generator<void, void> } | null = null
   private now: Now | null = null
   private backing: BackingAudio | null = null
+  private master: MasterBus | null = null
 
-  constructor(private readonly arithmetic: Arithmetic, rate: number) {
+  constructor(private readonly arithmetic: Arithmetic, private readonly rate: number) {
     this.rules = accepted(musicRules.player(rate))
+  }
+
+  get ringing(): boolean {
+    return this.master?.ringing ?? false
   }
 
   get playing(): boolean {
@@ -190,6 +198,10 @@ export class PlayerCore {
 
   tell(order: Order): void {
     switch (order.kind) {
+      case 'mastering':
+        if (order.settings?.enabled) this.master ??= new MasterBus(this.rate, 1 / OUTPUT_GAIN)
+        this.master?.configure(order.settings)
+        return
       case 'backing':
         this.backing = order.audio
         return
@@ -204,6 +216,7 @@ export class PlayerCore {
         // A seek replaces the running timeline. Silence it before budgeting
         // preparation work so the next block cannot replay its old position.
         this.now = null
+        this.master?.reset()
         this.arithmetic.follow(this.rules.stop())
         this.turns = null
         this.next = order
@@ -218,6 +231,7 @@ export class PlayerCore {
         return
       }
       case 'stop':
+        this.master?.reset()
         this.turns = null
         this.next = null
         if (this.now === null) return
@@ -279,6 +293,7 @@ export class PlayerCore {
       }
     }
     this.sound(left, right, done, frames)
+    this.master?.process(left, right)
     if (now === null || now.timeline.place().length > 0) return null
     this.now = null
     this.arithmetic.follow(this.rules.release())

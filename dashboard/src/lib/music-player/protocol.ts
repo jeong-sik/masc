@@ -3,6 +3,10 @@ import type { Order, Where } from './core'
 
 export const PLAYER = 'masc-music-player'
 
+// A band usually peaks at 0.05 to 0.15 in the synthesizer. The worklet
+// leaves room for this gain and a WAV can preserve this playback level.
+export const OUTPUT_GAIN = 4
+
 /** What a new player is made with. */
 export interface Setup {
   /** The arithmetic (tools/sound) as WebAssembly. */

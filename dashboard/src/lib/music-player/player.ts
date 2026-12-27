@@ -4,7 +4,8 @@ import program from 'virtual:masc-sound'
 import workletUrl from './worklet.ts?worker&url'
 import { backingPath, checkBacking, type Backing } from './backing'
 import type { Progress, Where } from './core'
-import { PLAYER, type Setup, type ToAudio, type ToPage } from './protocol'
+import { OUTPUT_GAIN, PLAYER, type Setup, type ToAudio, type ToPage } from './protocol'
+import { checkedMastering, type Mastering } from './mastering'
 import { readSmf } from './smf'
 import { instrumentsOf, playbackTiming, songOf, type FrameBasis, type Instrument, type Song, type TempoMap, type Wish } from './song'
 
@@ -46,12 +47,6 @@ interface Shared {
 /** One for the page. It rests while no player needs it, and the listener's click wakes it. */
 let shared: Shared | null = null
 
-/**
- * The arithmetic is as loud as FluidSynth, which leaves room for hundreds of notes at once. Songs
- * of a band peak at 0.05 to 0.15 there, and here at 0.2 to 0.6.
- */
-const LEVEL = 4
-
 function room() {
   if (shared !== null) return shared
   if (typeof AudioWorkletNode === 'undefined') {
@@ -66,7 +61,7 @@ function room() {
     throw error
   })
   const level = context.createGain()
-  level.gain.value = LEVEL
+  level.gain.value = OUTPUT_GAIN
   level.connect(context.destination)
   shared = { context, level, module, awake: new Set() }
   return shared
@@ -125,7 +120,8 @@ export class MusicPlayer {
   private backing: Backing | null = null
   private backingId = 0
   private backingNode: AudioWorkletNode | null = null
-  private backingGain = 1 / LEVEL
+  private backingGain = 1 / OUTPUT_GAIN
+  private master: Mastering | null = null
   /** Where the next song begins, unless it goes on in the place of one that plays. */
   private start: Start | null = null
   private sounding = false
@@ -144,6 +140,15 @@ export class MusicPlayer {
     private readonly fontWith: (instrument: Instrument) => Promise<FontFile>,
   ) {}
 
+  setMastering(settings: Mastering | null): void {
+    const next = settings === null ? null : checkedMastering(settings)
+    this.master = next
+    const line = this.line
+    void line?.then(({ node }) => {
+      if (this.line === line && next === this.master) this.post(node, { kind: 'mastering', settings: next })
+    }, () => undefined)
+  }
+
   /** Only the local audio thread gets the recording. The next play or change
    * builds the time mapping from the same MIDI and tempo map as the notes. */
   setBacking(input: Omit<Backing, 'id'> | null): void {
@@ -159,7 +164,7 @@ export class MusicPlayer {
     if (!Number.isFinite(volume) || volume < 0 || volume > 1) throw new Error('반주 음량을 확인하세요.')
     // The shared output gain compensates for the synthesizer's headroom.
     // A recording is already at its own level.
-    this.backingGain = volume / LEVEL
+    this.backingGain = volume / OUTPUT_GAIN
     if (this.backingNode && this.backing) this.post(this.backingNode, { kind: 'backingGain', gain: this.backingGain })
   }
 
@@ -209,6 +214,7 @@ export class MusicPlayer {
   /** Nothing is heard from this player any more. */
   close(): void {
     this.backing = null
+    this.master = null
     this.disconnect()
   }
 
@@ -300,6 +306,7 @@ export class MusicPlayer {
       const node = new AudioWorkletNode(context, PLAYER, { numberOfInputs: 0, outputChannelCount: [2], processorOptions: setup })
       node.port.onmessage = ({ data }: MessageEvent<ToPage>) => this.hear(data)
       node.onprocessorerror = () => this.fail(new Error('소리 스레드가 멈췄습니다.'))
+      if (this.master) this.post(node, { kind: 'mastering', settings: this.master })
       node.connect(level)
       return { node, instruments: new Map(), fonts: new Set() }
     } catch (error) {

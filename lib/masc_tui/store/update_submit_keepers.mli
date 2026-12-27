@@ -4,6 +4,9 @@
 open Masc_tui_core
 module Form = Update_submit_form
 
+val create_group : Form.t -> Form.sent
+(** Creates an empty Keeper group. The server refuses an existing ID. *)
+
 val change_lifecycle : Form.t -> keeper:string -> Form.sent
 (** Starts, pauses, resumes, stops or resets, as the form names it. Stopping
     and resetting also need the Keeper's name typed. *)

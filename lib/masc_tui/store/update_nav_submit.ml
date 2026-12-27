@@ -59,6 +59,7 @@ let submit (form : Form.t) =
       Accounts.remove_key form ~provider_account_id
   | Nav.Ma_provider_verify_form { provider_account_id; integration_id } ->
       Accounts.check form ~provider_account_id ~integration_id
+  | Nav.Keeper_group_create_form -> Keepers.create_group form
   | Nav.Ma_keeper_create_form -> Accounts.create_keeper form
   | Nav.Ma_keeper_assign_form { keeper_id } ->
       Accounts.connect_model form ~keeper_id

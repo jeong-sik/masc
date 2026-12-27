@@ -66,6 +66,7 @@ let ack_matches_modal ~for_modal (modal : Model.inline_modal_state) =
        | Nav.Ma_provider_key_replace_form _
        | Nav.Ma_provider_key_remove_confirm _
        | Nav.Ma_provider_verify_form _
+       | Nav.Keeper_group_create_form
        | Nav.Ma_keeper_create_form
        | Nav.Ma_keeper_assign_form _
        | Nav.Ma_keeper_turn_form _ ) as expected), actual ->

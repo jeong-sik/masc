@@ -1037,27 +1037,6 @@ let test_media_viewer_follows_artifact_dive_target () =
   Alcotest.(check int) "filtered-empty Copy_public_url emits 0 cmds" 0
     (List.length cmds_url_empty)
 
-let board_post id : Wire_board.board_post =
-  {
-    id;
-    title = "Title " ^ id;
-    body = "body " ^ id ^ " https://example.com/" ^ id;
-    author = "alpha-1";
-    hearth = Some "ops";
-    post_kind = Some Wire_board.Human_post;
-    visibility = Some Wire_board.Vis_public;
-    created_at_unix = 100.0;
-    updated_at_unix = None;
-    score = 1;
-    comment_count = 0;
-    author_karma = Observed.known ~observed_at:t0 10;
-    line = None;
-    extras = None;
-    pinned = false;
-    typed_media = [];
-    attachments = [];
-  }
-
 let test_board_closes_during_reply () =
   let open_post = { (board_post "topic") with updated_at_unix = Some 101. } in
   let closed =

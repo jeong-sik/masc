@@ -42,4 +42,11 @@ val mine :
 (** For a live editor on a private line, across all channels. Includes
     only missing editions and current, unsettled research. Read inside
     the same transaction as the resolved station and heartbeat. No
-    assignment, notification or acknowledgement is written. *)
+    assignment, notification or acknowledgement is written. Only the
+    general station report includes this list. Omit it from discussions
+    and the reserve view. *)
+
+val assignments :
+  Radio_store_database.t -> Radio_station.Config.t -> actor:string option -> outputs:string list ->
+  current:bool -> at:float -> (Yojson.Safe.t list, string) result
+(** The short private desk report. Read no plans or later programmes. *)

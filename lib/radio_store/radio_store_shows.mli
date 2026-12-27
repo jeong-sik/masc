@@ -25,6 +25,12 @@ val desks :
     An already observed handover prevents a clock rollback from paging
     a previous team. *)
 
+val next_desk :
+  Radio_store_database.t -> Radio_station.Config.t -> Radio_station.Config.channel ->
+  outputs:string list -> now:float -> (Radio_store_commissions.desk option, string) result
+(** Read only the very next occurrence, even when its editor is absent.
+    Do not resolve later assignments just to display or recheck this one. *)
+
 type working = private {
   show : t;
   notes : Radio_store_briefs.notes;

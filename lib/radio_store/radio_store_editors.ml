@@ -66,12 +66,13 @@ let tomorrow db (station : Config.t) (channel : Config.channel) ~outputs ~at ~he
        Some { day; binding; slots })
   | Some _ | None -> Ok None
 
-let music db station (channel : Config.channel) ~outputs ~at =
-  if not channel.air.ch_enabled ||
-     not (List.exists (fun (show : Config.programme Radio_schedule_laws.show) ->
-       Option.is_some show.sh_about.music_editor) channel.air.ch_shows)
-  then Ok []
-  else Shows.desks db station channel ~outputs ~now:at
+let has_music_desk (channel : Config.channel) =
+  channel.air.ch_enabled &&
+  List.exists (fun (show : Config.programme Radio_schedule_laws.show) ->
+    Option.is_some show.sh_about.music_editor) channel.air.ch_shows
+
+let next_desk db station channel ~outputs ~at =
+  if has_music_desk channel then Shows.next_desk db station channel ~outputs ~now:at else Ok None
 
 let request writer (station : Config.t) job ~outputs ~current ~at ~heartbeat =
   let db = Database.reading writer in
@@ -93,7 +94,8 @@ let request writer (station : Config.t) job ~outputs ~current ~at ~heartbeat =
       Masc_result_list.iter ask station.channels
     | Music_research ->
       let lineup channel =
-        let+ desks = music db station channel ~outputs ~at in
+        let+ desks =
+          if has_music_desk channel then Shows.desks db station channel ~outputs ~now:at else Ok [] in
         channel.id, desks in
       let* channels = Masc_result_list.map lineup station.channels in
       Commissions.ask_editors writer channels ~returns ~at
@@ -115,8 +117,7 @@ let check db (ctx : Clock.context) (notice : Signal.kept) ~outputs ~current ~hea
          | Some p when String.equal p.binding binding -> Commissions.plan_still_asked db p.day p.slots fields
          | None | Some _ -> Ok false)
       | Music_research ->
-        let* desks = music db station channel ~outputs ~at in
-        let first = List.nth_opt desks 0 |> Option.join in
+        let* first = next_desk db station channel ~outputs ~at in
         Commissions.still_asks db first ~binding fields
       | Idle | Station_fill | Prepare_script | Pre_break | Pre_break_reminder | Panel_timeout
       | Panel_unavailable | Reserve_needed | Another_reason -> Ok false in
@@ -178,8 +179,8 @@ let pending db station (ch : Config.channel) ~outputs ~at ~heartbeat ~reader =
       else None
 
 let assigned_music db station ch ~outputs ~at ~reader =
-  let* desks = music db station ch ~outputs ~at in
-  match List.nth_opt desks 0 |> Option.join with
+  let* next = next_desk db station ch ~outputs ~at in
+  match next with
   | None -> Ok None
   | Some desk ->
     let+ progress = Commissions.progress db desk ~active:(String.equal reader desk.editor) in
@@ -192,7 +193,7 @@ let assigned_music db station ch ~outputs ~at ~reader =
 
 type work = { plans : Yojson.Safe.t list; research : Yojson.Safe.t list }
 
-let mine db (station : Config.t) ~actor ~outputs ~current ~at ~heartbeat =
+let work db (station : Config.t) ~actor ~outputs ~current ~at ~heartbeat ~include_plans =
   let empty = { plans = []; research = [] } in
   let* live = Mode.on_air db in
   if not (Laws.planning live current) then Ok empty
@@ -205,8 +206,16 @@ let mine db (station : Config.t) ~actor ~outputs ~current ~at ~heartbeat =
     | Some (reader, _) ->
       let* _ = heartbeat_at at heartbeat in
       let for_me ch =
-        let* plan = pending db station ch ~outputs ~at ~heartbeat ~reader in
+        let* plan =
+          if include_plans then pending db station ch ~outputs ~at ~heartbeat ~reader else Ok None in
         let+ assignment = assigned_music db station ch ~outputs ~at ~reader in
         plan, assignment in
       let+ work = Masc_result_list.map for_me station.channels in
       { plans = List.filter_map fst work; research = List.filter_map snd work }
+
+let mine db station ~actor ~outputs ~current ~at ~heartbeat =
+  work db station ~actor ~outputs ~current ~at ~heartbeat ~include_plans:true
+
+let assignments db station ~actor ~outputs ~current ~at =
+  let+ work = work db station ~actor ~outputs ~current ~at ~heartbeat:None ~include_plans:false in
+  work.research

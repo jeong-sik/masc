@@ -85,12 +85,15 @@ type check_owner =
 
 type desks = { calendar : check_owner; music : check_owner }
 
-val awaits_receipt :
-  t -> config:Radio_station.Config.t -> desks:desks -> heartbeat:float option ->
-  Radio_store.Database.t -> Radio_store.Signal.kept -> at:float -> (bool, string) result
-(** In the caller's read transaction, inspect a waiting notice for
-    this station. A pause alone does not retire the assignment.
-    Neither the sender's deadline nor the next recipient changes. *)
+val unconfirmed :
+  t -> sender:Radio_calls.Dispatch.t -> config:Radio_station.Config.t -> desks:desks ->
+  heartbeat:float option -> Radio_store.Database.t -> at:float ->
+  other:(Radio_store.Database.t -> Radio_store.Signal.kept -> (bool, string) result) ->
+  (int, string) result
+(** Count mismatched receipts of the station's sender in the caller's
+    read transaction. Look up each waiting newsroom notice at its own
+    desk. [other] checks the non-newsroom assignments in that same
+    snapshot. Neither path may move a deadline or contact a replacement. *)
 
 val reserve :
   t -> config:Radio_station.Config.t -> desks:desks -> heartbeat:float option -> Radio_calls.Line.inspect

@@ -50,22 +50,20 @@ let select_env key =
   |> Option.value ~default:(key, "")
 
 let account_scope (provider : Runtime_schema.provider) =
-  let native home scope = Option.bind home (fun home ->
-    match Runtime_account_home.of_string home with
-    | Ok home -> Some (scope home) | Error _ -> None) in
+  let scope_of_home client scope =
+    Runtime_official_account.resolve_home ~client ~declaration:provider.account_home
+    |> Result.to_option
+    |> Option.map scope in
   match provider.api_format with
   | Codex_app_server_runtime ->
-      native (Runtime_official_account.resolve_home ~client:Codex ~declaration:provider.account_home
-        |> Result.to_option)
-        (fun home -> Runtime_quota_window.scope_of_codex_home (Some home))
+      scope_of_home Codex (fun home -> Runtime_quota_window.scope_of_codex_home (Some home))
   | Claude_code_runtime ->
       let key_file =
         match provider.credentials with
         | Some (Runtime_schema.File path) -> Some path
         | None | Some (Runtime_schema.Env _ | Runtime_schema.Inline _) -> None
       in
-      native (Runtime_official_account.resolve_home ~client:Claude_code ~declaration:provider.account_home
-        |> Result.to_option)
+      scope_of_home Claude_code
         (fun home -> Runtime_account_access.claude_quota_scope_of_location ~home ~key_file)
   | Acp_runtime ->
       (match provider.credentials with

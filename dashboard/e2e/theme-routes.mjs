@@ -270,6 +270,25 @@ const additionalViews = [
   },
 ]
 
+async function checkHarness(page, main, screenshot) {
+  const name = '모델 판정 바로잡기'
+  await main.getByRole('button', { name }).click(wait)
+  const dialog = page.getByRole('dialog', { name })
+  await dialog.getByText(/관리자 판정 · 반려/).waitFor(wait)
+  const submit = dialog.getByRole('button', { name: '판정 기록' })
+  await dialog.getByRole('radio', { name: '승인' }).check(wait)
+  assert(await submit.isDisabled(wait))
+  await dialog.getByRole('textbox', { name: /판정 이유/ }).fill('일지 뒷장에 같은 날짜의 자료가 있습니다.', wait)
+  assert(await submit.isEnabled(wait))
+  await dialog.locator('details').evaluate(node => { node.open = true })
+  assert(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), 'Submission identity overflows the dialog')
+  await dialog.locator('details').evaluate(node => { node.open = false })
+  await dialog.evaluate(node => { node.scrollTop = 0 })
+  await screenshot('-harness')
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ ...wait, state: 'hidden' })
+}
+
 async function checkView(page, choose, view, result, captureTheme, screenshot) {
   const { workspace, path, selector } = view
   assert(selector, 'A manifest entry needs a content selector for ' + path)
@@ -317,6 +336,10 @@ async function checkView(page, choose, view, result, captureTheme, screenshot) {
   }
   delete result.current
   assert.equal(colours.size, PICTURE_THEMES.length, 'Content colours must change with each theme')
+  if (path === ROUTE.workTasks) {
+    await checkHarness(page, main, screenshot)
+    assert.equal(await target.inputValue(wait), 'todo')
+  }
   if (board) {
     await board.checkDestination(() => screenshot('-draft'))
     await board.openDetail()

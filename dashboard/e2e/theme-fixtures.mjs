@@ -98,6 +98,18 @@ async function query(url, init) {
         publish: { __typename: 'GraphqlHivePublishOff', offReason: 'SETTINGS' },
         usage: { __typename: 'GraphqlHiveUsageOff', offReason: 'SETTINGS' },
       } })
+    case 'HarnessCorrectionsQuery':
+      return data({ harnessCorrections: {
+        unreadableRecordCount: 0,
+        recent: [{
+          verdict: {
+            taskId: 'task-31', taskTitle: '관측 일지의 빠진 날짜 확인', agentName: 'dawn',
+            evaluatorRuntime: 'reviewer', timestamp: 1770000000, decision: 'REJECT',
+            reason: '빠진 날짜의 관측 자료를 찾지 못했습니다.', notesHash: 'a'.repeat(64),
+          },
+          latestReadableLabel: { decision: 'REJECT', timestamp: 1770000300 },
+        }],
+      } })
     case 'TaskSourcesPlanningQuery':
     case inboxGoals.params.name:
     case 'WorkflowsTabQuery':

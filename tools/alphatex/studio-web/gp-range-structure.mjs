@@ -98,7 +98,7 @@ function voiceNotes(voice, index) {
   if (voice.isEmpty) return []
   return [[index, voice.beats.map(beat => [
     beat.duration, beat.dots, beat.tupletNumerator, beat.tupletDenominator, beat.graceType,
-    beat.text, beat.lyrics?.slice(), beat.notes.map(n => [
+    beat.notes.map(n => [
       n.string, n.fret, n.realValue, n.percussionArticulation, n.isTieOrigin, n.isTieDestination,
       n.isHammerPullOrigin, n.slideInType, n.slideOutType, n.isSlurOrigin, n.isSlurDestination,
     ]),
@@ -107,7 +107,7 @@ function voiceNotes(voice, index) {
 
 function notation(score, bar) {
   return [bar.timeSignatureNumerator, bar.timeSignatureDenominator, bar.isFreeTime, bar.tripletFeel,
-    bar.repeatCount, bar.alternateEndings, bar.section?.marker, bar.section?.text,
+    bar.repeatCount, bar.alternateEndings,
     score.tracks.map(track => track.staves.map(staff => {
       const measure = staff.bars[bar.index]
       if (!measure) throw new Error('각 보표에 같은 수의 마디가 있어야 구간을 편집할 수 있습니다.')
@@ -116,9 +116,25 @@ function notation(score, bar) {
     }))]
 }
 
+function labels(score, bar) {
+  const result = { section: bar.section ? [bar.section.marker, bar.section.text] : [],
+    text: [], lyrics: [], chords: [], timers: [] }
+  for (const track of score.tracks) for (const staff of track.staves) {
+    for (const voice of staff.bars[bar.index].voices) for (const beat of voice.beats) {
+      const at = [track.index, staff.index, voice.index, beat.index]
+      if (beat.text) result.text.push([...at, beat.text])
+      if (beat.lyrics?.length) result.lyrics.push([...at, beat.lyrics.slice()])
+      if (beat.chordId) result.chords.push([...at, beat.chordId])
+      if (beat.showTimer) result.timers.push(at)
+    }
+  }
+  return result
+}
+
 export function rememberBars(score, start, end) {
   return score.masterBars.slice(start, end).map(bar => ({
     index: bar.index, notes: notation(score, bar), start: bar.isRepeatStart,
+    labels: labels(score, bar),
     implicit: bar.repeatGroup.opening === bar && bar.repeatGroup.isClosed && !bar.isRepeatStart,
     opening: bar.isRepeatEnd || bar.alternateEndings ? bar.repeatGroup.opening.index : null,
   }))
@@ -141,6 +157,11 @@ export function checkWritten(masters, plan) {
       const actual = score.masterBars[i]
       if (!equal(entry.notes, notation(score, actual)))
         throw new Error((i + 1) + '마디의 기보가 달라져 편집을 취소했습니다.')
+      const marks = labels(score, actual)
+      for (const [key, expected] of Object.entries(entry.labels)) {
+        if (!equal(entry.omit?.has(key) ? [] : expected, marks[key]))
+          throw new Error((i + 1) + '마디의 구간·가사·연주 지시나 도표가 달라져 편집을 취소했습니다.')
+      }
       const anchor = plan[actual.repeatGroup.opening.index]
       if (actual.isRepeatStart !== (entry.start || entry.implicit && i > 0)
         || entry.opening !== null && (anchor.index !== entry.opening || anchor.copy !== entry.copy))

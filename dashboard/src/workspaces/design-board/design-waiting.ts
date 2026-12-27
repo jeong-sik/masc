@@ -133,7 +133,7 @@ export function DesignWaiting({ board }: { board: Board }) {
           ${starting ? '요청 접기' : '새 디자인 요청'}
         </button>
       </header>
-      ${starting && html`<${DesignStart} board=${board} owners=${designs.map(one => one.owner)} />`}
+      ${starting && html`<${DesignStart} board=${board} designs=${designs} />`}
       ${hasItems && html`
         <div className="db-waiting-controls">
           <input

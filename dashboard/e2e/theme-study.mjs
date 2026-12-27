@@ -119,7 +119,15 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     const location = page.url()
     const bar = page.locator('.study-bar').filter({ has: page.locator('button.btn-primary') })
     const start = bar.locator('button.btn-primary')
-    const panel = page.locator('.study-panel')
+    const overlay = page.locator('.study-overlay[data-state="open"]')
+    const panel = overlay.locator('.study-panel')
+    const openRound = async () => {
+      await start.click()
+      // The dialog mounts transparent. Its controls can be in the DOM
+      // before the opening frame and both opacity transitions finish.
+      await waitForColours(overlay)
+      await waitForColours(panel)
+    }
     const press = name => panel.getByRole('button', { name, exact: typeof name === 'string' }).click()
     announce()
     await start.waitFor()
@@ -136,7 +144,7 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     for (const theme of ['dark', ...PICTURE_THEMES, 'palette']) {
       const palette = theme === 'palette' ? await useGalleryPalette(page) : null
       if (!palette && theme !== 'dark') await choose(theme)
-      await start.click()
+      await openRound()
       const picked = panel.getByRole('button', { name: /지금 Wiki/ })
       if (theme === 'dark') {
         const alternative = '수정한 뒤의 문장일 것 같아요.'
@@ -153,8 +161,8 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
         assert(await draft.evaluate(el => document.activeElement === el), 'A worker change interrupted the draft')
         await press('나중에 계속')
         await panel.waitFor({ state: 'detached' })
-        await start.click()
-        await settings.waitFor()
+        await openRound()
+        await settings.click({ trial: true })
         assert.equal(await draft.inputValue(), alternative)
         await fits(panel)
         await capture(page, size + '-study-disabled')

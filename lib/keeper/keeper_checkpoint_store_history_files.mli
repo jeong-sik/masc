@@ -63,6 +63,9 @@ type history_cleared =
   ; left : string list
   }
 
+val clear_history_files :
+  session_dir:string -> snapshot_ids:string list -> history_cleared
+
 val delete_all_agent_core_history_files :
   session_dir:string -> (history_cleared, string) result
 

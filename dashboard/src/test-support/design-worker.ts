@@ -136,6 +136,12 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
         }
       case 'design':
         return { pins: [], releases: [], readers: [], ...designOf(action.design), lang: 'ko' }
+      case 'inspect': {
+        const one = designOf(action.design)
+        const shot = one.drafts.find(({ n }) => n === action.draft)?.shots.find(item => item.frame === action.frame)
+        if (!shot || shot.picture !== action.picture) throw new Refused('이 화면의 측정값이 없습니다.')
+        return { path: [] }
+      }
       case 'pin': {
         const one = designOf(action.design)
         const { draft, frame, x, y, say } = action as unknown as Pin

@@ -236,11 +236,26 @@ const PieceShape: WireSchema<Piece> = Schema.Struct({
   base64: Schema.NonEmptyString, next: Offset,
 })
 
+// Only these two patterns and measured hex colours can reach a swatch.
+const Paint = Schema.String.pipe(Schema.pattern(/^(?:#[0-9a-f]{6}(?:[0-9a-f]{2})?|gradient|picture)$/i))
+const Length = Schema.Finite.pipe(Schema.nonNegative())
+const ElementShape = Schema.Struct({
+  mark: Schema.NonEmptyString, tag: Schema.NonEmptyString, label: Schema.String, part: Schema.optional(Schema.NonEmptyString),
+  x: Schema.Finite, y: Schema.Finite, width: Length, height: Length, fill: Schema.optional(Paint),
+  font: Schema.optional(Schema.Struct({
+    family: Schema.NonEmptyString, size: Length, weight: Length, style: Schema.optional(Schema.NonEmptyString),
+    ink: Schema.optional(Paint),
+  })),
+})
+export type MeasuredElement = typeof ElementShape.Type
+const Inspection = Schema.Struct({ path: Schema.Array(ElementShape) })
+
 /** What the worker answers when a reading or an act is confirmed. */
 export interface Results {
   readonly board: FrontPage
   readonly design: DesignPage
   readonly picture: Piece
+  readonly inspect: typeof Inspection.Type
   readonly pin: Pin
   readonly unpin: null
   readonly reader: Pick<DesignPage, 'readers'>
@@ -250,6 +265,7 @@ export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results
   board: Schema.decodeUnknownSync(FrontShape),
   design: Schema.decodeUnknownSync(DesignShape),
   picture: Schema.decodeUnknownSync(PieceShape),
+  inspect: Schema.decodeUnknownSync(Inspection),
   pin: Schema.decodeUnknownSync(PinShape),
   unpin: () => null,
   reader: Schema.decodeUnknownSync(Schema.Struct({ readers: Schema.Array(Schema.String) })),

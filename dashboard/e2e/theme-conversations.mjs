@@ -228,6 +228,7 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
       samguk: '[data-role=assistant]:has([data-testid=chat-reply-evidence])' }[id]
     if (destination) {
       const go = chat.locator('.kp-chat-jump')
+      if (mobile) assert((await go.boundingBox()).height >= 44)
       await go.focus()
       await go.press('Enter')
       const target = chat.locator('[data-chat-landmark]')
@@ -248,6 +249,8 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
     const small = await readChat(chat)
     console.info('Small phone chat', JSON.stringify(small))
     assert(!small.overflow && !small.outside && !small.overlap)
+    assert(small.field[1] >= 44 && (await chat.locator('.kp-chat-jump').boundingBox()).height >= 44)
+    await kept()
     await capture(page, 'small-conversation-lodge')
     await page.setViewportSize(viewport)
   }

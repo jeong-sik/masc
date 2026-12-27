@@ -67,6 +67,10 @@ val away : clock:Models_words.clock -> Wire_models.t -> service -> (tone * Say.t
 (** Why no account of the service answers right now, and after that a shorter way to
     say it. [None] when one does, when nobody knows, and when none is on. *)
 
+val roomiest : clock:Models_words.clock -> service -> (account * Say.t * float) option
+(** Of its accounts that can answer right now, the one with the most left, with the
+    limit it comes to first and how much of that is used. [None] while no provider says. *)
+
 val returns : Wire_models.t -> float list
 (** Every time at which something can be called again or an allowance is filled
     again: the settings say something else from then on. *)

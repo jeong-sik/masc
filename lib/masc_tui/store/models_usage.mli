@@ -15,6 +15,11 @@ type t =
 val of_account : now:float -> account -> t list
 (** Without a line the provider says nothing of. *)
 
+val tightest : now:float -> account -> (Say.t * float) option
+(** The limit it comes to first, and how much of that is used. One that has been filled
+    again since the provider spoke of it is left out: nobody knows how much of it is
+    used by now. *)
+
 val percent : float -> int
 
 val is_nearly_full : float -> bool

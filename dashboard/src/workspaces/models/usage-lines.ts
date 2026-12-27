@@ -4,8 +4,9 @@ import { resolveCopy } from '../../lib/copy'
 import { daysAhead } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { OWN_LIMIT_WORDS } from '../runtime/own-limit-words'
-import type { ModelUsage } from './model-types'
+import type { ModelService, ModelUsage } from './model-types'
 import { useModels } from './models-view'
+import { toneOf } from './standing-words'
 import { clockWords, say } from './words'
 
 const MINUTES_IN_HOUR = 60
@@ -65,6 +66,30 @@ export function heardWords(usage: readonly ModelUsage[], now: number): readonly 
   })
 }
 
+const percentOf = (usedFraction: number): number => Math.round(usedFraction * 100)
+const usedWords = (usedFraction: number): string => say(`${percentOf(usedFraction)}% 씀`, `${percentOf(usedFraction)}% used`)
+
+/** The limit an account comes to first. One that has been filled again since the provider spoke of it is left out: nobody knows how much of it is used by now. */
+function tightest(usage: readonly ModelUsage[], now: number): { readonly limit: ModelUsage; readonly used: number } | null {
+  const known = usage.flatMap((limit) =>
+    typeof limit.usedFraction === 'number' && (typeof limit.resetsAt !== 'number' || limit.resetsAt > now) ? [{ limit, used: limit.usedFraction }] : [])
+  return known.sort((one, other) => other.used - one.used)[0] ?? null
+}
+
+/** How much is left on a service: said of the account with the most, among those that can answer right now. `null` while no provider says. */
+export function roomWords({ accounts, undecided }: ModelService, now: number): string | null {
+  const [roomiest] = accounts
+    .filter(({ enabled, place, standing }) => enabled && (undecided || typeof place === 'number') && ['ok', 'off'].includes(toneOf(true, standing)))
+    .flatMap(({ label, usage }) => {
+      const first = tightest(usage, now)
+      return first ? [{ label, ...first }] : []
+    })
+    .sort((one, other) => one.used - other.used)
+  if (!roomiest) return null
+  const { label, limit, used } = roomiest
+  return `${accounts.length > 1 ? `${say(`「${label}」`, `“${label}”`)} ` : ''}${windowName(limit)} ${usedWords(used)}`
+}
+
 function moneyWords(amount: number, currency: string | null | undefined): string {
   return `${amount.toLocaleString(undefined, { maximumFractionDigits: 2 })}${currency ? ` ${currency}` : ''}`
 }
@@ -80,7 +105,6 @@ function UsageLine({ usage }: { readonly usage: ModelUsage }) {
       `${moneyWords(remaining, usage.currency)} left`,
     )}</span></li>`
   }
-  const percent = Math.round(usedFraction * 100)
   const back = typeof usage.resetsAt === 'number' && usage.resetsAt > now ? clockWords(usage.resetsAt, now) : null
   return html`
     <li
@@ -88,8 +112,8 @@ function UsageLine({ usage }: { readonly usage: ModelUsage }) {
       title=${back ? say(`${back.ko}에 다시 찹니다`, `Resets ${back.en}`) : undefined}
     >
       <span>${name}</span>
-      <span className="mdl-bar" aria-hidden="true"><span style=${{ inlineSize: `${Math.min(100, percent)}%` }} /></span>
-      <span className="mdl-usage-part tnum">${say(`${percent}% 씀`, `${percent}% used`)}</span>
+      <span className="mdl-bar" aria-hidden="true"><span style=${{ inlineSize: `${Math.min(100, percentOf(usedFraction))}%` }} /></span>
+      <span className="mdl-usage-part tnum">${usedWords(usedFraction)}</span>
       <span className="mdl-usage-back tnum">${back && say(back.ko, back.en)}</span>
     </li>
   `

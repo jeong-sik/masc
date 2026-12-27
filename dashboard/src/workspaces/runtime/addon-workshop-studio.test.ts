@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { AddonWorkshop, workshopDecisions } from './addon-workshop'
+import { AddonWorkshop, workshopDecisions, workshopReply } from './addon-workshop'
 import { briefSchema, followKind, journalSchema } from './addon-workshop-contract'
 import {
   brief, catalog, closed, controls, coverage, delivery, fixed, instance, options, progress, revision, run, schema, scope,
@@ -211,6 +211,38 @@ it('compares the active request with its own deadline and drops a stale warning 
   view.rerender(show([request], []))
   expect(times()).toEqual([])
   expect(post).not.toHaveBeenCalled()
+})
+
+it('reads the worker’s consent boundary and the three starting actions without interpreting the opinion', () => {
+  const item = { ...progress, kind: 'waiting', ask_id: 'decision', written_reply: 'save_and_pause', can_compare: true,
+    delivery: { ...delivery, upload: 'pending' } }
+  const record = (workshop: unknown) => ({ ...run, fields: { ...run.fields, publication: null, workshop } })
+  const button = (choiceId: string) => ({ choiceId, label: choiceId, description: null })
+  const q = { questionId: 'visibility', header: '보관', prompt: '다음 단계', mode: 'single' as const, freeTextHint: null,
+    choices: ['private', 'compare', 'public'].map(button) }
+  const ask = { declaration_id: 'install-1', title: '그림', ask_id: 'decision', asked_at: 1, keeper: null, context: null, questions: [q] }
+  const current = (workshop: unknown) => workshopRuns('studio', [record(workshop)])[0]!
+  expect(workshopReply(ask, current(item))).toBe('directions')
+  expect(workshopReply(ask, current({ ...item, written_reply: undefined }))).toBeUndefined()
+  expect(workshopReply(ask, current({ ...item, can_compare: false }))).toBeUndefined()
+  expect(workshopReply(ask, current({ ...item, ask_id: 'stale' }))).toBeUndefined()
+  expect(workshopReply({ ...ask, keeper: { name: 'someone', called: true } }, current(item))).toBeUndefined()
+  const plans = { recommended: { label: '하늘', approach: '지도를 그린다', move: '경로를 잇는다' },
+    alternative: { label: '땅', approach: '착륙점을 찾는다', move: '깃털을 놓는다' }, reason: '각도', choice: null, original_move: '순서대로 넘긴다' }
+  const other = { ...item, step: 'intake', ask_id: undefined, plan_id: 'decision', plans,
+    original: { run: 'source', attempt: 1, title: '원안' }, brief: { schema: briefSchema, revision, mode: 'propose' },
+    delivery: { ...item.delivery, page: false, gate: 'pending', review: 'pending' } }
+  const planAsk = { ...ask, questions: [{ ...q, questionId: 'approach', choices: ['recommended', 'alternative'].map(button) }] }
+  expect(workshopReply(planAsk, current(other))).toBe('choose')
+  expect(current(other).progress.plans?.originalMove).toBe('순서대로 넘긴다')
+  expect(current({ ...other, plans: { ...plans, recommended: { ...plans.recommended, move: undefined } } }).progress.askId).toBeUndefined()
+  const original = { ...run, subject_id: 'source', fields: { ...run.fields, run: 'source', workshop: { ...progress, comparison_run: 'r1',
+    preview: { schema: 'masc.lane.workshop.preview.v1', revision: 'c'.repeat(64) } } } }
+  const link = (rows: typeof original[]) => workshopDecisions('install-1', [planAsk], workshopRuns('studio', [record(other), ...rows]))
+    .get('decision')?.original?.id
+  expect(link([original])).toBe('source')
+  expect(link([original, original])).toBeUndefined()
+  expect(link([{ ...original, fields: { ...original.fields, workshop: { ...original.fields.workshop, comparison_run: 'different' } } }])).toBeUndefined()
 })
 
 it('ties the plan to its own pending card and drops the link after the decision', () => {

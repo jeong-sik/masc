@@ -1,6 +1,6 @@
 /** A worker opts into the question form through a closed action variant. No
  * installation names, prompt text or event-name guesses select a workflow. */
-import { followKind, journalAt, offersBrief, offersControls, readBrief, readControls, readPlans, sameAction, sameBrief, type Brief, type Controls, type Plans } from './addon-workshop-contract'
+import { followKind, journalAt, offersBrief, offersControls, readBrief, readControls, readOriginal, readPlans, sameAction, sameBrief, type Brief, type Controls, type Original, type Plans } from './addon-workshop-contract'
 import { isRecord } from '../../lib/type-guards'
 import { hostRequest, modelWaits, type ModelWait } from './addon-host-wait'
 import type { LaneAddonInstanceRow } from './types'
@@ -144,6 +144,9 @@ export interface Progress {
   readonly suggested?: boolean
   readonly brief?: Brief
   readonly plans?: Plans
+  readonly original?: Original
+  readonly comparisonRun?: string
+  readonly saveAndPause?: boolean
   readonly askId?: string
   readonly views?: number
   readonly rounds?: readonly Round[]
@@ -291,6 +294,8 @@ function progressOf(fields: Json): (Progress & Pick<WorkshopRun, 'scope'>) | nul
   const scope = reportedScope(fields)
   const brief = readBrief(raw.brief)
   const local = { step, kind, failed: failure !== null, brief,
+    original: readOriginal(raw.original), comparisonRun: line(raw.comparison_run) ?? undefined,
+    saveAndPause: raw.written_reply === 'save_and_pause',
     preview: count === undefined || views ? preview : undefined, views, scope, rounds: readRounds(raw.rounds),
     deliveryUnreadable: 'delivery' in raw && !delivery,
     discord: milestone && discord ? { milestone, delivery: discord } : null }
@@ -313,7 +318,8 @@ function progressOf(fields: Json): (Progress & Pick<WorkshopRun, 'scope'>) | nul
   const suggested = isRecord(raw.journal) && raw.journal.suggested === true
   const offered = matchingDelivery && (raw.brief === undefined || brief)
     ? readControls(raw.controls) : undefined
-  const controls = offered && (journal === undefined || journal === offered.sequence) ? offered : undefined
+  const controls = offered && (journal === undefined || journal === offered.sequence)
+    ? { ...offered, ...(local.saveAndPause && raw.can_compare === true && { canCompare: true }) } : undefined
   const request = kind === 'waiting' && !askId && !planId && !awaiting ? hostRequest(raw.host_request) : undefined
   return { ...local, hostRequest: request, headline: failure ?? headline, delivery, ...(askId || planId ? { askId: askId ?? planId! } : {}), controls, journal, suggested, plans, awaiting,
     detail: failure && !delivery ? `${detail} · ${headline}` : detail,

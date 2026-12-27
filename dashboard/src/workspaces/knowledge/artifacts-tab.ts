@@ -302,11 +302,15 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
 
   const loadList = useCallback(async (reason: FetchReason) => {
     if (!canAccessMemberWorkspace(authSession.peek())) {
-      setSelectedId(null)
-      setLoadedDoc(null)
+      if (mountedRef.current) {
+        setSelectedId(null)
+        setLoadedDoc(null)
+      }
       return
     }
-    void loadChecks()
+    // The shared list can already have a new reader when the tab that
+    // published closes. Check marks belong only to this instance.
+    if (mountedRef.current) void loadChecks()
     await readPublishedArtifactsList(reason)
   }, [loadChecks])
 
@@ -1027,9 +1031,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   }, [])
 
   const refreshPublishedList = useCallback(() => {
-    if (!isEpochCurrent(epoch)) return
-    if (mountedRef.current) void loadList('manual')
-    else resourceCache.invalidateKey(PUBLISHED_ARTIFACTS_LIST_KEY)
+    if (isEpochCurrent(epoch)) void loadList('manual')
   }, [epoch, loadList])
 
   const handleEditorPublished = useCallback((newRev: number) => {

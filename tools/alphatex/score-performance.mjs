@@ -41,7 +41,7 @@ const keyOf = note => note.calculateRealValue(true, true)
 // methods the pinned alphaTab keeps private. What moves a string is kept in
 // parts, in semitones, that add up: its own bends and slides, the whammy bar,
 // beat vibrato.
-function performance(alphaTab, score, settings, captureTab) {
+function performance(alphaTab, score, settings, captureTab, onTickLookup) {
   const legatoSlide = alphaTab.model.SlideOutType.Legato
   const isSlideTarget = note => !note.isTieDestination && note.slideOrigin?.slideOutType === legatoSlide
 
@@ -137,6 +137,7 @@ function performance(alphaTab, score, settings, captureTab) {
     finishTrack(track, tick) { end = Math.max(end, at(tick)) },
   })
   generator.generate()
+  onTickLookup?.(generator.tickLookup, shift)
   // Grace notes before the first beat sound in the first bar.
   const bars = generator.tickLookup.masterBars.map((bar, index) =>
     ({ tick: index ? at(bar.start) : 0, end: at(bar.end), index: bar.masterBar.index }))
@@ -316,11 +317,11 @@ function automate(played, score, mix) {
 
 // The score with its MIDI source document, and its bars in the order they play.
 export function scorePerformance(alphaTab, { score, settings }, {
-  tracks, notation, onTabAttack, preserveSilentTracks = false, mix = [],
+  tracks, notation, onTabAttack, onTickLookup, preserveSilentTracks = false, mix = [],
 } = {}) {
   const sounds = selected(tracks, score.tracks.length)
   const isDrums = track => track.staves.some(staff => staff.isPercussion)
-  const played = performance(alphaTab, score, settings, !!onTabAttack)
+  const played = performance(alphaTab, score, settings, !!onTabAttack, onTickLookup)
   returnToSound(played, score, alphaTab.model.AutomationType)
   automate(played, score, mix)
   const parts = played.tracks.map((track, index) => {

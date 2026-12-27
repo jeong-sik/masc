@@ -234,6 +234,21 @@ function WikiTabContentBody(props: WikiTabContentProps) {
   })
 
   const [newPageOpen, setCreatingNew] = useState(() => !props.entityId && newPageDraft !== null)
+  // The save may finish after the editor was reopened. Follow the move
+  // before React commits a different detail and removes the focused editor.
+  const draftAddress = newPageDraft?.slug.trim() ?? null
+  const [previousAddress, setPreviousAddress] = useState(draftAddress)
+  if (previousAddress !== draftAddress) {
+    setPreviousAddress(draftAddress)
+    if (draftAddress === null && previousAddress && draftsBySlug.has(previousAddress)) {
+      if (newPageOpen) {
+        setCreatingNew(false)
+        setSelectedSlug(previousAddress)
+      } else if (!openSlugs.includes(previousAddress)) {
+        setOpenSlugs([...openSlugs, previousAddress])
+      }
+    }
+  }
   // A save sent before the screen was left can end the new page's draft while this one shows it.
   const creatingNew = newPageOpen && newPageDraft !== null
   const [slashMenuOpen, setSlashMenuOpen] = useState(false)
@@ -266,21 +281,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
   const draftsBySlugRef = useRef(draftsBySlug)
   draftsBySlugRef.current = draftsBySlug
   const newPageDraftRef = useRef(newPageDraft)
-  // A save can finish after the editor has been unmounted and reopened.
-  // Follow the new draft into its saved page only if that tab is still open.
-  useLayoutEffect(() => {
-    const previous = newPageDraftRef.current
-    newPageDraftRef.current = newPageDraft
-    if (!previous || newPageDraft) return
-    const slug = previous.slug.trim()
-    if (!draftsBySlug.has(slug)) return
-    if (newPageOpen) {
-      setCreatingNew(false)
-      setSelectedSlug(slug)
-    } else {
-      setOpenSlugs((prev) => (prev.includes(slug) ? prev : [...prev, slug]))
-    }
-  }, [newPageDraft, draftsBySlug, newPageOpen])
+  newPageDraftRef.current = newPageDraft
 
   const activeDraft: WikiDraftState | null = creatingNew
     ? newPageDraft

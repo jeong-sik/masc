@@ -10,7 +10,7 @@
     const open = el("open");
     if (!dialog?.showModal || !open) return null;
 
-    let target, setting, mode, reading = false;
+    let target, mode, reading = false;
     let read, facts, checking, narration;
     let nextLine = 0;
     const current = () => dialog.open && target && target.id === channel();
@@ -262,9 +262,6 @@
       put("panel-label", t("Guest", "패널"));
       put("next", t("Next line", "한 줄씩 보기"));
       put("config-label", t("Paid calls", "유료 통화 설정"));
-      put("config", setting === "ready" ? t("Settings file read", "설정 파일 읽음")
-        : setting === "configuration" ? t("Check openai-live.toml and its permissions", "openai-live.toml 내용과 파일 권한 확인 필요")
-        : t("No openai-live.toml file", "openai-live.toml 없음"));
       put("mic-label", t("Microphone", "마이크"));
       put("mic", navigator.mediaDevices?.getUserMedia ? t("Supported, permission untested", "기능 지원 · 권한 미확인")
         : t("Unavailable", "기능 미지원"));
@@ -273,11 +270,15 @@
     }
     return {
       configure(state, next) {
-        if (!next || target?.id !== next.id || setting !== state) dismiss(true);
+        const enabled = next && ["preview", "ready", "configuration"].includes(state);
+        if (!enabled || target?.id !== next.id) dismiss(true);
         target = next;
-        setting = state;
-        open.hidden = !next || !["preview", "ready", "configuration"].includes(state);
+        open.hidden = !enabled;
         open.textContent = t("Free preview", "무료 체험");
+        // A poll may discover a new paid configuration while someone is typing.
+        if (enabled) put("config", state === "ready" ? t("Settings file read", "설정 파일 읽음")
+          : state === "configuration" ? t("Check openai-live.toml and its permissions", "openai-live.toml 내용과 파일 권한 확인 필요")
+          : t("No openai-live.toml file", "openai-live.toml 없음"));
       },
       busy: () => Boolean(narration),
       active: () => dialog.open,

@@ -106,6 +106,10 @@ test("choose either aired song, edit, decline replacement, then move the draft w
   assert.equal(get("query").value, "Duo · Two");
   get("last").click();
   assert.equal(get("query").value, "One");
+  f.configure("ready");
+  assert.ok(f.preview.active());
+  assert.equal(get("query").value, "One");
+  assert.equal(get("note").value.trim(), "저녁 산책");
   f.accept(false);
   get("apply").click();
   assert.ok(f.preview.active());

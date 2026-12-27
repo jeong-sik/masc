@@ -74,7 +74,7 @@ let record_as_default (workspace : Workspace_root.t) ~base_path =
          (Printf.sprintf "%s holds no .masc/config; pass --base-path to later commands" path))
 
 let refuse_logged message =
-  Log.legacy_stderr ~level:Log.Error ~module_name:"Server" ("[FATAL] " ^ message);
+  Log.Server.error "[FATAL] %s" message;
   exit 1
 
 let announce_wait_for_previous_owner ~base_path owner =
@@ -84,11 +84,10 @@ let announce_wait_for_previous_owner ~base_path owner =
       Printf.sprintf "PID %d" pid
     | Takeover.Owner_unnamed -> "an unnamed process"
   in
-  Log.legacy_stderr ~level:Log.Info ~module_name:"Server"
-    (Printf.sprintf
-       "Waiting for the previous owner of %s (the lease records %s) to exit. \
-        Nothing is signalled from here; stopping this process ends the wait."
-       base_path recorded)
+  Log.Server.info
+    "Waiting for the previous owner of %s (the lease records %s) to exit. \
+     Nothing is signalled from here; stopping this process ends the wait."
+    base_path recorded
 
 let acquire_lease ~previous_owner base_path =
   let lease_root = (Host_config.host ()).base_path_lease_root in

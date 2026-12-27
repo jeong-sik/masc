@@ -1166,68 +1166,6 @@ let handle_read_resource_eio ~sender state id params =
         let config = (Mcp_server.workspace_config state) in
         let registry = state.Mcp_server.session_registry in
 
-        let read_messages_json ~since_seq ~limit =
-          run_blocking_resource_io (fun () ->
-            let msgs_path = Workspace.messages_dir config in
-            if limit <= 0 || not (Sys.file_exists msgs_path) then `List []
-            else
-              let extract_seq name =
-                match String.index_opt name '_' with
-                | None -> 0
-                | Some idx ->
-                  Safe_ops.int_of_string_with_default
-                    ~default:0
-                    (String.sub name 0 idx)
-              in
-              let files =
-                try
-                  Sys.readdir msgs_path
-                  |> Array.to_list
-                  (* Both legacy and current message files end in .json.
-                     An atomic write can also leave a staged sibling in this listing. *)
-                  |> List.filter (fun name -> Filename.check_suffix name ".json")
-                  |> List.sort (fun a b -> compare (extract_seq b) (extract_seq a))
-                with
-                | Sys_error detail ->
-                  Log.legacy_traceln ~level:Log.Warn ~module_name:"MCP"
-                    (Printf.sprintf "[WARN] Failed to list messages dir %s: %s" msgs_path detail);
-                  []
-              in
-              let count = ref 0 in
-              let msgs = ref [] in
-              List.iter
-                (fun name ->
-                   if !count < limit
-                   then (
-                     let path = Filename.concat msgs_path name in
-                     match Workspace.read_json config path with
-                     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-                     | exception ((Sys_error _ | Unix.Unix_error _ | Yojson.Json_error _) as exn) ->
-                       Log.legacy_traceln
-                         ~level:Log.Warn
-                         ~module_name:"MCP"
-                         (Printf.sprintf
-                            "[WARN] Failed to read message resource %s: %s"
-                            path
-                            (Printexc.to_string exn))
-                     | json ->
-                       (match Masc_domain.message_of_yojson json with
-                        | Ok msg when msg.Masc_domain.seq > since_seq ->
-                          msgs := Masc_domain.message_to_yojson msg :: !msgs;
-                          incr count
-                        | Ok _ -> ()
-                        | Error detail ->
-                          Log.legacy_traceln
-                            ~level:Log.Warn
-                            ~module_name:"MCP"
-                            (Printf.sprintf
-                               "[WARN] Failed to decode message resource %s: %s"
-                               path
-                               detail))))
-                files;
-              `List (List.rev !msgs))
-        in
-
         (* Newest first. *)
         let recent_events read ~limit =
           run_blocking_resource_io (fun () ->
@@ -1470,14 +1408,15 @@ let handle_read_resource_eio ~sender state id params =
               in
               (* JSON is a newest-first snapshot even with a lower bound.
                  Only committed posts count towards the filtered window. *)
-              let json =
-                if posted_only uri then
-                  run_blocking_resource_io (fun () ->
-                    let posts = Workspace.get_messages_matching config ~since_seq ~limit
-                        ~keep:Workspace.is_posted_message in
-                    `List (List.map Masc_domain.message_to_yojson posts))
-                else read_messages_json ~since_seq ~limit
+              let messages =
+                run_blocking_resource_io (fun () ->
+                  if posted_only uri
+                  then
+                    Workspace.get_messages_matching config ~since_seq ~limit
+                      ~keep:Workspace.is_posted_message
+                  else Workspace.get_messages_raw config ~since_seq ~limit)
               in
+              let json = `List (List.map Masc_domain.message_to_yojson messages) in
               Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
           | Events_markdown ->
               let* limit =

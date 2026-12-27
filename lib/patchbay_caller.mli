@@ -1,10 +1,10 @@
-(** Who writes patches, from the caller the gate let through, and whom a patch
-    acts as once it is saved.
+(** Who can read or write a patch, and whom the patch acts as.
+    GraphQL and the person's MCP tools both use
+    {!Lane_addon_visibility.reader_of_request} to identify the reader. *)
 
-    GraphQL and the person's MCP tools judge their request by the same
-    permission, then read the caller with this function, so a patch gets the
-    same owner whichever way it is saved. Who sees which add-ons while they
-    read or save one is {!Lane_addon_visibility.reader_of_request}. *)
+(** The Patchbay catalog and the person's patch list omit whole documents
+    with model seats unless the reader has operator access. *)
+val can_read : access:Lane_addon_sources.access -> Patchbay_toml.patch_doc -> bool
 
 (** The writer of a patch. A person's account id names the patches they own:
     an operator, who holds [CanAdmin], is [Operator], everyone else

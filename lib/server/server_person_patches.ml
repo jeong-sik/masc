@@ -95,10 +95,14 @@ let refused_json (refused : T.refused_patch) =
 ;;
 
 let list ~base_path ~trusted who =
+  let reader = Lane_addon_visibility.reader_of_request who in
   let patches, refused =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
         let scan = T.scan_dir ~config_root:(config_root base_path) in
-        ( List.map (patch_json ~base_path ~trusted ~writer:(writer_of who)) scan.T.active_patches
+        let visible =
+          List.filter (Patchbay_caller.can_read ~access:reader.access) scan.T.active_patches
+        in
+        ( List.map (patch_json ~base_path ~trusted ~writer:(writer_of who)) visible
         , List.map refused_json scan.T.refused_patches ))
   in
   R.json R.Ok_200 [ "patches", `List patches; "refused_patches", `List refused ]

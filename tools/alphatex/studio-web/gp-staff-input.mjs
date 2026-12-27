@@ -1,3 +1,5 @@
+import { needsNotationEdit, writeNotation } from './gp-export-notation.mjs'
+
 // GP requires a string and fret even on a piano. A hidden TAB or a piano
 // sound alone tells us nothing about how the part was originally entered.
 export const inputPath = 'Content/MascStudioPitched.json'
@@ -25,12 +27,17 @@ export function encodedInput(rows) {
   return encoder.encode(JSON.stringify(rows))
 }
 
-export function studioGp(engine, zip, score) {
+export function studioGp(engine, zip, score, xml = globalThis) {
   const bytes = exportableScore(engine, score)
   const rows = pitchedStaves(score)
-  if (!rows.length) return bytes
+  const edit = needsNotationEdit(score, rows)
+  if (!rows.length && !edit) return bytes
   // These bytes came from the exporter above, never from a user-supplied ZIP.
-  return zip.zipSync({ ...zip.unzipSync(bytes), [inputPath]: [encodedInput(rows), { level: 0 }] })
+  const entries = zip.unzipSync(bytes)
+  const path = 'Content/score.gpif'
+  if (edit) entries[path] = writeNotation(entries[path], score, rows, xml)
+  if (rows.length) entries[inputPath] = [encodedInput(rows), { level: 0 }]
+  return zip.zipSync(entries)
 }
 
 export function readStudioScore(engine, zip, bytes, settings) {

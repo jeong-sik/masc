@@ -17,8 +17,8 @@ async function gpModules(base) {
 
 // Keep a handle to the host before mounting. The editor returns its cleanup
 // synchronously, but opens the initial project in a separate operation.
-function openGp(app) {
-  const { base, engine, zip, mountStudio, describePerformance, scorePerformance, importMidiSource, midiSourcePattern } = app
+function openGp(modules) {
+  const { base, engine, zip, mountStudio, describePerformance, scorePerformance, importMidiSource, midiSourcePattern } = modules
   const tex = new engine.importer.AlphaTexImporter()
   tex.initFromString(String.raw`\track "Guitar" \instrument 25 :4 0.1 0.1 r r | 0.1 r r r`, new engine.Settings())
   const bytes = new engine.exporter.Gp7Exporter().export(tex.readScore())
@@ -30,15 +30,15 @@ function openGp(app) {
   const song = { id: 'original', revision: 'a', kind: 'gp', title: 'Study', parts: [], midi, source,
     ...describePerformance({ kind: 'gp', trackNames: ['Guitar'], bars }, midi) }
   const host = document.createElement('div')
-  app.host = host
+  modules.host = host
   host.className = 'gp-test-host'
   host.style.cssText = 'position:fixed;inset:0;z-index:var(--z-overlay);overflow:auto'
   document.body.append(host)
   const results = { imports: 0 }
-  app.close = mountStudio(host, {
+  const close = mountStudio(host, {
     project: song.id, signal: new AbortController().signal, notationEngine: engine,
     loadScoreArchive: async () => zip, scoreFontUrl: base + 'Bravura.woff2',
-    score: load, encode, remember(id) { app.opened = id }, recall() {},
+    score: load, encode, remember(id) { modules.opened = id }, recall() {},
     createPlayer(listener) {
       return {
         async play(make, wish) {
@@ -110,8 +110,7 @@ function openGp(app) {
       return { id: 'copy', title: 'Copy' }
     },
   })
-  app.results = results
-  app.blackHead = String.fromCodePoint(engine.model.MusicFontSymbol.NoteheadBlack)
+  return { host, close, results, blackHead: String.fromCodePoint(engine.model.MusicFontSymbol.NoteheadBlack) }
 }
 
 async function download(page, button, extension) {
@@ -292,19 +291,20 @@ async function checkWriting(page, studio, dialog, pick, action, control, directo
 }
 
 export async function checkGpEditor(page, url, directory, size) {
-  const app = await page.evaluateHandle(gpModules, url)
+  const modules = await page.evaluateHandle(gpModules, url)
+  let app
   const studio = page.locator('.gp-test-host')
   const pick = name => studio.locator('[data-gp="' + name + '"]')
   const action = name => studio.locator('[data-gp-action="' + name + '"]')
   const control = name => studio.locator('[data-gp-field="' + name + '"]')
   try {
-    await app.evaluate(openGp)
+    app = await modules.evaluateHandle(openGp)
     await page.waitForFunction(({ host, opened }) => {
       const message = host.querySelector('[data-el=message]').textContent
       if (opened === 'original' && host.querySelector('[data-el=score] svg')) return true
       if (message) throw new Error('Opening Study.gp: ' + message)
       return false
-    }, app)
+    }, modules)
     await studio.locator('[data-el=gpEditor]').click()
     const dialog = studio.locator('.ms-gp-editor[open]')
     await dialog.locator('[data-gp=paper] svg').first().waitFor()
@@ -375,9 +375,11 @@ export async function checkGpEditor(page, url, directory, size) {
     console.info(size, 'GP marks, undo, repeat playback, independent GP copy and SVG/PNG downloads passed')
   } finally {
     try {
-      await app.evaluate(({ host, close }) => {
-        try { close?.() } finally { host?.remove() }
-      })
-    } finally { await app.dispose() }
+      if (app) await app.evaluate(({ close }) => close())
+    } finally {
+      await modules.evaluate(({ host }) => host?.remove())
+      await app?.dispose()
+      await modules.dispose()
+    }
   }
 }

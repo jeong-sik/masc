@@ -162,21 +162,17 @@ let runtime_synced_result ~keeper_name (updated : keeper_meta) runtime_sync =
    restart. *)
 type deferral_blocker =
   | No_running_lane
-  | Policy_lane_without_egress_proxy
+  | Egress_proxy_change_required
 
 let deferral_blocker ~base_path (updated : keeper_meta) =
   match Keeper_registry.get ~base_path updated.name with
   | None -> Some No_running_lane
   | Some entry ->
-    (match updated.network_mode with
-     | Keeper_types_profile_sandbox.Network_none
-     | Keeper_types_profile_sandbox.Network_inherit -> None
-     | Keeper_types_profile_sandbox.Network_policy ->
-       let backend = Keeper_meta_contract.microvm_backend_for_profile
-           ~sandbox_profile:updated.sandbox_profile updated.microvm_backend in
-       (match backend, Atomic.get entry.egress_proxy with
-        | Some backend, Some endpoint when Keeper_egress_lane.matches backend endpoint -> None
-        | (Some _ | None), (Some _ | None) -> Some Policy_lane_without_egress_proxy))
+    let backend = Keeper_meta_contract.microvm_backend_for_profile
+        ~sandbox_profile:updated.sandbox_profile updated.microvm_backend in
+    if Keeper_egress_lane.matches ~backend ~mode:updated.network_mode (Atomic.get entry.egress_proxy)
+    then None
+    else Some Egress_proxy_change_required
 ;;
 
 let deferral_blocker_message ~keeper_name = function
@@ -186,13 +182,11 @@ let deferral_blocker_message ~keeper_name = function
        keeper's slot and no keepalive lane is running, so none was started. \
        Call masc_keeper_up again when the keeper is idle."
       keeper_name
-  | Policy_lane_without_egress_proxy ->
+  | Egress_proxy_change_required ->
     Printf.sprintf
       "keeper %s configuration was saved and published, but a turn holds the \
-       keeper's slot, so the keepalive lane was not restarted. The running \
-       lane has no compatible egress proxy for network_mode=policy: it takes \
-       effect only when the lane restarts. Call masc_keeper_up again when the \
-       keeper is idle."
+       keeper's slot. The running lane must restart to open, replace or \
+       close its egress proxy. Call masc_keeper_up again when the keeper is idle."
       keeper_name
 ;;
 

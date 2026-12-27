@@ -62,26 +62,29 @@ let request_line_read_timeout_s = 10.0
 let socket_name_bytes = 16
 let auth_bytes = 24
 
-let matches (backend : Keeper_microvm_backend.t) endpoint =
-  match backend, endpoint.address with
-  | Firecracker, Vsock _ -> true
-  | Firecracker, Tcp _ -> false
-  | (Apple_container | Microsandbox | Nerdctl_kata), Tcp _ -> true
-  | (Apple_container | Microsandbox | Nerdctl_kata), Vsock _ -> false
+let matches ~(backend : Keeper_microvm_backend.t option)
+    ~(mode : Keeper_types_profile_sandbox.network_mode) endpoint =
+  match mode, endpoint with
+  | (Network_none | Network_inherit), None -> true
+  | (Network_none | Network_inherit), Some _ | Network_policy, None -> false
+  | Network_policy, Some bound ->
+    match Option.bind backend Keeper_microvm_backend.policy_transport, bound.address with
+    | Some Guest_vsock, Vsock _ | Some Host_gateway, Tcp _ -> true
+    | Some Guest_vsock, Tcp _ | Some Host_gateway, Vsock _ | None, _ -> false
 ;;
 
-let with_listener ~net ~(backend : Keeper_microvm_backend.t) ~slot serve =
+let with_listener ~net ~(transport : Keeper_microvm_backend.policy_transport) ~slot serve =
   Eio.Switch.run @@ fun sw ->
   let socket, address =
-    match backend with
-    | Firecracker ->
+    match transport with
+    | Guest_vsock ->
       (* Firecracker connects to this private path through its own v_PORT
          link. Never reuse a path still named by a previous guest. Eio
          unlinks the Unix socket when this switch closes. *)
       let path = Filename.concat (Runtime_process_folder.temp_dir ())
           (Random_id.prefixed ~prefix:"fc-" ~bytes:socket_name_bytes) in
       Eio.Net.listen ~sw ~backlog:listen_backlog net (`Unix path), Vsock path
-    | Apple_container | Microsandbox | Nerdctl_kata ->
+    | Host_gateway ->
       (* Host-only guests reach the gateway, not the host loopback. *)
       let socket = Eio.Net.listen ~sw ~backlog:listen_backlog ~reuse_addr:true
           net (`Tcp (Eio.Net.Ipaddr.V4.any, 0)) in

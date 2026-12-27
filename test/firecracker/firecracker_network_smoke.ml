@@ -114,7 +114,10 @@ let with_proxy ~base_path ~net ~clock ~slot upstream use =
     | Public_only -> Proxy.serve
     | Loopback_fixture -> Proxy.For_testing.serve_allowing_private_ips in
   let events = Queue.create () in
-  Egress.with_listener ~net ~backend ~slot @@ fun endpoint socket ->
+  let transport = match Keeper_microvm_backend.policy_transport backend with
+    | Some transport -> transport
+    | None -> failwith "missing Firecracker policy transport" in
+  Egress.with_listener ~net ~transport ~slot @@ fun endpoint socket ->
   let path = match endpoint.address, Eio.Net.listening_addr socket with
     | Vsock path, `Unix actual when path = actual -> path
     | (Tcp _ | Vsock _), (`Unix _ | `Tcp _) -> failwith "expected a private vsock proxy" in

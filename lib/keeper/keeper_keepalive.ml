@@ -353,11 +353,11 @@ let fork_egress_proxy
       ~(stop : unit Eio.Promise.t)
   : unit
   =
-  match network_mode, backend with
+  match network_mode, Option.bind backend Keeper_microvm_backend.policy_transport with
   | (Keeper_types_profile_sandbox.Network_none | Keeper_types_profile_sandbox.Network_inherit), _ -> ()
   | Keeper_types_profile_sandbox.Network_policy, None ->
-    Log.Keeper.error "egress proxy not started keeper=%s: no microVM backend" keeper_name
-  | Keeper_types_profile_sandbox.Network_policy, Some backend ->
+    Log.Keeper.error "egress proxy not started keeper=%s: no supported policy transport" keeper_name
+  | Keeper_types_profile_sandbox.Network_policy, Some transport ->
     let on_unreadable detail =
       Log.Keeper.warn ~keeper_name
         "egress allowlist unreadable, serving the last rules that parsed: %s" detail
@@ -382,7 +382,7 @@ let fork_egress_proxy
      | Ok (rule_count, rules), Some net ->
        Eio.Fiber.fork ~sw (fun () ->
          try
-           Keeper_egress_lane.with_listener ~net ~backend ~slot:reg.egress_proxy
+           Keeper_egress_lane.with_listener ~net ~transport ~slot:reg.egress_proxy
            @@ fun endpoint socket ->
            let route = match endpoint.address with
              | Tcp port -> Printf.sprintf "port=%d" port

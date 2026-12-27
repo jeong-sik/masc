@@ -47,11 +47,17 @@ type endpoint =
     private Unix socket to which Firecracker forwards guest connections.
     The credential belongs to this listener only. *)
 
-val matches : Keeper_microvm_backend.t -> endpoint -> bool
+val matches
+  :  backend:Keeper_microvm_backend.t option
+  -> mode:Keeper_types_profile_sandbox.network_mode
+  -> endpoint option
+  -> bool
+(** A change can wait for the next turn only if the existing lane already
+    has exactly the listener that turn needs. *)
 
 val with_listener
   :  net:[> 'tag Eio.Net.ty] Eio.Net.t
-  -> backend:Keeper_microvm_backend.t
+  -> transport:Keeper_microvm_backend.policy_transport
   -> slot:endpoint option Atomic.t
   -> (endpoint -> 'tag Eio.Net.listening_socket_ty Eio.Resource.t -> 'a)
   -> 'a

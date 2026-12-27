@@ -95,8 +95,15 @@ val of_design : Store.db -> string -> (t list, string) result
 val newest : Store.db -> most:int -> (t list, string) result
 (** Of all designs, the newest first. *)
 
+(** {1 What people took} *)
+
 val newest_taken : Store.db -> most:int -> (t list, string) result
-(** Those in which a person took a draft, the last choice first. *)
+(** The rounds in which a person took a draft, the last choice first. *)
 
 val taken : t -> (int * answer) option
 (** The draft that a person took, and what they said. *)
+
+type choice = { round : int; who : string option; at : float }
+
+val choice : Store.db -> design:string -> int -> (choice option, string) result
+(** The last time that somebody took this draft. *)

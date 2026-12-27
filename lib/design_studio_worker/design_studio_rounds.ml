@@ -238,3 +238,16 @@ let finish store (round : t) ending ~now =
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (design, round) DO NOTHING"
         [ Store.text round.design; Store.number round.round; Store.text answer; Store.number_or_null draft;
           facets because; Store.text words; Store.text_or_null who; Store.real at ])
+
+(* -- What people took. -- *)
+
+type choice = { round : int; who : string option; at : float }
+
+let choice db ~design n =
+  Store.first db "SELECT round, who, at FROM picks WHERE design = ? AND answer = ? AND draft = ? \
+                  ORDER BY round DESC LIMIT 1"
+    [ Store.text design; Store.text (said_text (This n)); Store.number n ] (fun row ->
+      let* round = Store.number_at row 0 in
+      let* who = Store.text_or_null_at row 1 in
+      let+ at = Store.real_at row 2 in
+      { round; who; at })

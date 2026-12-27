@@ -11,8 +11,8 @@ val whole : Kit.t -> keeper:string -> Designs.t -> Drafts.t -> (Reply.answer, Re
 (** What there is already. The texts are cut where the answer ends, and each says
     how to read on. *)
 
-val text : Kit.t -> Designs.t -> Drafts.t -> Tools.what -> from:int -> (Reply.answer, Reply.refusal) result
+val text : Kit.t -> Kit.seen -> Tools.what -> from:int -> (Reply.answer, Reply.refusal) result
 (** One of its texts, from this byte on. *)
 
-val element : Kit.t -> Designs.t -> Drafts.t -> string -> from:int -> (Reply.answer, Reply.refusal) result
+val element : Kit.t -> Kit.seen -> string -> from:int -> (Reply.answer, Reply.refusal) result
 (** The markup of the element with this mark, and where it lies. *)

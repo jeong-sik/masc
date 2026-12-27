@@ -17,7 +17,8 @@ let at_draft = checked (draft_or "must be a draft, such as slow-bread/4") addres
 (* A foundation says "foundation" and its name before anything else, so it has
    a blank in it, and an address has none. *)
 let given_foundation =
-  let otherwise = "must be the text of a foundation, or the draft whose foundation this one wears, such as slow-bread/4" in
+  let otherwise = "must be the text of a foundation, or the draft or release whose foundation this one wears, such as \
+                   slow-bread/4 or slow-bread@1.0.0" in
   checked (fun text ->
       if String.exists (function ' ' | '\t' | '\n' | '\r' -> true | _ -> false) text then Ok (Written text)
       else match Address.of_text text with
@@ -58,7 +59,8 @@ let draw = closed (
         let+ design = need "design" of_a_design
         and+ page = need "page" (told "HTML with one <style>" text)
         and+ brief = may "brief" (told "For a new design: what was asked for, in the words of whoever asked" text)
-        and+ foundation = may "foundation" (told "Its text, or the draft whose foundation this one wears" given_foundation)
+        and+ foundation = may "foundation" (told "Its text, or the draft or release whose foundation this one wears"
+                                              given_foundation)
         and+ parts = may "parts" (told "Markup by the name of its tag, such as bread-day" parts)
         and+ pictures = may "pictures" (told "Files of the shared folder; the page has them as asset:NAME" picture_files)
         and+ frames = may "frames" (told "Widths, such as 390 or 1440 dark, or sizes, such as 1080x1350" (many ~least:1 text))
@@ -95,7 +97,7 @@ let edit = closed (
           let+ draft = need "draft" (told "The one to change, such as slow-bread/4. It stays as it is" at_draft)
           and+ page = may "page" (many page_edit)
           and+ lines = may "foundation" (told "Lines that change it: name = value, drop name, or keep and a promise" text)
-          and+ take = may "take" (told "Whole facets of other drafts" (Foundation.by_facet at_draft))
+          and+ take = may "take" (told "Whole facets of other drafts, or of releases" (Foundation.by_facet at_draft))
           and+ note = note and+ see = see "Frames to see" in
           let given = Option.value ~default:[] in
           { draft; page = given page; lines; take = given take; note; see = given see })))

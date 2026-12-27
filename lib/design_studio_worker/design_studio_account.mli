@@ -17,8 +17,9 @@ val state : Kit.t -> Designs.t -> Drafts.t -> string
 
 type t
 
-val of_draft : Kit.t -> Designs.t -> Drafts.t -> fetch:bool -> t
-(** It is drawn now if it was not yet, as {!Drawings.make} has it. *)
+val of_draft : Kit.t -> Kit.seen -> fetch:bool -> t
+(** It is drawn now if it was not yet, as {!Drawings.make} has it. What is
+    otherwise since the draft before is told of a draft, and not of a release. *)
 
 val drawn : t -> (Protocol.drawn, Drawings.trouble) result
 

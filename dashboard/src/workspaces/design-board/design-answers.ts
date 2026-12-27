@@ -332,6 +332,10 @@ export type MeasuredElement = typeof ElementShape.Type
 const Inspection = Schema.Struct({ path: Schema.Array(ElementShape) })
 
 const Lines = Schema.Array(Schema.String)
+const CaseResult = Schema.Union(
+  Schema.Struct({ kind: Schema.Literal('measured'), lines: Lines, picture: Sha }),
+  Schema.Struct({ kind: Schema.Literal('missing', 'failed'), lines: Lines }),
+)
 const Difference = Schema.Union(
   Schema.Struct({ changes: Lines, same: Lines }),
   Schema.Struct({ asked: Lines, followed: Lines, unasked: Lines, same: Lines }),
@@ -409,6 +413,7 @@ export interface Results {
   readonly foundation: FoundationView
   readonly mix_preview: MixPreview
   readonly mix_apply: MixApplied
+  readonly check_case: typeof CaseResult.Type
   readonly pin: Pin
   readonly unpin: null
   readonly reader: Pick<DesignPage, 'readers'>
@@ -423,6 +428,7 @@ export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results
   foundation: Schema.decodeUnknownSync(FoundationShape),
   mix_preview: Schema.decodeUnknownSync(MixPreviewShape),
   mix_apply: Schema.decodeUnknownSync(MixAppliedShape),
+  check_case: Schema.decodeUnknownSync(CaseResult),
   pin: Schema.decodeUnknownSync(PinShape),
   unpin: () => null,
   reader: Schema.decodeUnknownSync(Schema.Struct({ readers: Schema.Array(Schema.String) })),

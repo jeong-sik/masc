@@ -8,12 +8,7 @@
     Static inventory entries retain the declared backend for each
     projection, including the public names that differ from it. *)
 
-(** {1 Audience / surface} *)
-
-type audience =
-  | External_mcp_client
-  | Spawned_managed_agent
-  | Keeper_agent
+(** {1 Surface} *)
 
 type surface =
   | Public_mcp
@@ -24,7 +19,7 @@ val surface_to_string : surface -> string
 (** Stable ["public_mcp"] / ["spawned_agent_mcp"] / ... names used
     in JSON snapshots and dashboard payloads. *)
 
-(** {1 Projections + capabilities} *)
+(** {1 Projections} *)
 
 type projection = {
   surface : surface;
@@ -34,34 +29,16 @@ type projection = {
   backend_tool_name : string;
 }
 
-type capability_def = {
-  capability_id : string;
-  audiences : audience list;
-  supports_audit_evidence : bool;
-  supports_direct_user_discovery : bool;
-  projections : projection list;
-}
-
 type capability_seed = {
   capability_id : string;
-  audiences : audience list;
-  supports_audit_evidence : bool;
-  supports_direct_user_discovery : bool;
   projection : projection;
 }
-
-(** {1 Seed / capability builders} *)
 
 val all_projection_seeds_from :
   Masc_domain.tool_schema list -> capability_seed list
 (** Combine public and keeper seeds into one flat list keyed off
     [public_tool_source_schemas] (the canonical public schema list
     owned by [Tool_help_registry]). *)
-
-val all_capabilities_from :
-  Masc_domain.tool_schema list -> capability_def list
-(** Group {!all_projection_seeds_from} by [capability_id]. Duplicate
-    surface/name projections are rejected. *)
 
 (** {1 Public surface accessors} *)
 

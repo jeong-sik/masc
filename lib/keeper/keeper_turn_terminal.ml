@@ -1,12 +1,6 @@
-(** Structured terminal-reason surface for keeper turn ledgers.
-
-    - [code: string] field removed; [disposition] is the SSOT.
-    - [severity_of_code / summary_of_code / next_action_of_code]
-      substring classifiers deleted; severity / summary / next_action
-      are now derived via exhaustive matches on
-      [Keeper_turn_disposition.t].
-    - [normalize_code] retained as a producer-side string preprocessor
-      until producers are themselves typed (out of scope for this RFC). *)
+(** Structured terminal-reason surface for keeper turn ledgers. Severity,
+    summary and next action are exhaustive matches on
+    [Keeper_turn_disposition.t]. *)
 
 type severity = Keeper_turn_disposition.severity =
   | Ok

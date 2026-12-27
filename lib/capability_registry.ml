@@ -10,11 +10,6 @@ open Masc_domain
 module StringSet = Set_util.StringSet
 module StringMap = Set_util.StringMap
 
-type audience =
-  | External_mcp_client
-  | Spawned_managed_agent
-  | Keeper_agent
-
 type surface =
   | Public_mcp
   | Spawned_agent_mcp
@@ -28,19 +23,8 @@ type projection = {
   backend_tool_name : string;
 }
 
-type capability_def = {
-  capability_id : string;
-  audiences : audience list;
-  supports_audit_evidence : bool;
-  supports_direct_user_discovery : bool;
-  projections : projection list;
-}
-
 type capability_seed = {
   capability_id : string;
-  audiences : audience list;
-  supports_audit_evidence : bool;
-  supports_direct_user_discovery : bool;
   projection : projection;
 }
 
@@ -88,17 +72,10 @@ let require_unique_projections ~label projections =
          label
          (keys |> List.sort_uniq String.compare |> String.concat ", "))
 
-let make_seed ?capability_id
-    ?(audiences = [ External_mcp_client ]) ?(supports_audit_evidence = false)
-    ?(supports_direct_user_discovery = true) ~surface ?backend_tool_name
+let make_seed ~capability_id ~surface ~backend_tool_name
     (schema : Masc_domain.tool_schema) : capability_seed =
-  let backend_tool_name = Option.value ~default:schema.name backend_tool_name in
   {
-    capability_id =
-      Option.value ~default:backend_tool_name capability_id;
-    audiences;
-    supports_audit_evidence;
-    supports_direct_user_discovery;
+    capability_id;
     projection =
       {
         surface;
@@ -119,19 +96,12 @@ let public_projection_seeds_from (public_tool_source_schemas : Masc_domain.tool_
   in
   let make_public_seed schema =
     let name = schema.Masc_domain.name in
-    let spawned = StringSet.mem name spawned_agent_public_tool_names in
-    let audiences =
-      if spawned then [ External_mcp_client; Spawned_managed_agent ]
-      else [ External_mcp_client ]
+    let seed surface =
+      make_seed ~capability_id:name ~surface ~backend_tool_name:name schema
     in
-    let seed ~surface ~supports_direct_user_discovery =
-      make_seed ~audiences ~supports_audit_evidence:spawned
-        ~supports_direct_user_discovery ~surface schema
-    in
-    let public = seed ~surface:Public_mcp ~supports_direct_user_discovery:true in
-    if spawned then
-      [ public; seed ~surface:Spawned_agent_mcp ~supports_direct_user_discovery:false ]
-    else [ public ]
+    if StringSet.mem name spawned_agent_public_tool_names then
+      [ seed Public_mcp; seed Spawned_agent_mcp ]
+    else [ seed Public_mcp ]
   in
   public_schemas |> List.concat_map make_public_seed
 
@@ -147,9 +117,6 @@ let keeper_projection_seeds : capability_seed list =
                   }
                 in
                 make_seed ~capability_id:descriptor.capability_id
-                  ~audiences:[ Keeper_agent ]
-                  ~supports_audit_evidence:true
-                  ~supports_direct_user_discovery:false
                   ~surface:Keeper
                   ~backend_tool_name:descriptor.internal_name
                   schema))
@@ -158,47 +125,6 @@ let all_projection_seeds_from (public_tool_source_schemas : Masc_domain.tool_sch
     capability_seed list =
   public_projection_seeds_from public_tool_source_schemas
   @ keeper_projection_seeds
-
-let all_capabilities_from (public_tool_source_schemas : Masc_domain.tool_schema list) :
-    capability_def list =
-  let seeds = all_projection_seeds_from public_tool_source_schemas in
-  let tbl, ordered_ids =
-    List.fold_left
-      (fun (tbl, ordered_ids) (seed : capability_seed) ->
-        match StringMap.find_opt seed.capability_id tbl with
-        | None ->
-            let def =
-              {
-                capability_id = seed.capability_id;
-                audiences = Json_util.dedupe_keep_order seed.audiences;
-                supports_audit_evidence = seed.supports_audit_evidence;
-                supports_direct_user_discovery = seed.supports_direct_user_discovery;
-                projections = [ seed.projection ];
-              }
-            in
-            ( StringMap.add seed.capability_id def tbl,
-              seed.capability_id :: ordered_ids )
-        | Some existing ->
-            let def =
-              {
-                capability_id = existing.capability_id;
-                audiences =
-                  Json_util.dedupe_keep_order (existing.audiences @ seed.audiences);
-                supports_audit_evidence =
-                  existing.supports_audit_evidence || seed.supports_audit_evidence;
-                supports_direct_user_discovery =
-                  existing.supports_direct_user_discovery
-                  || seed.supports_direct_user_discovery;
-                projections =
-                  require_unique_projections
-                    ~label:("capability " ^ seed.capability_id)
-                    (existing.projections @ [ seed.projection ]);
-              }
-            in
-            (StringMap.add seed.capability_id def tbl, ordered_ids))
-      (StringMap.empty, []) seeds
-  in
-  List.rev ordered_ids |> List.filter_map (fun id -> StringMap.find_opt id tbl)
 
 (* All registered tools pass through here unchanged. The public MCP surface
    is filtered at the profile level:

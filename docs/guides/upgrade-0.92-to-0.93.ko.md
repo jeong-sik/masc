@@ -217,6 +217,9 @@ diff -U0 -F '^[a-z]' schema-v0.92.0.graphql schema-v0.93.0.graphql | grep -E '^(
 칸입니다. `emitted`가 세던 기록은 이제 남기지 않고, `rescheduled`는 늘 0이었습니다. 예약이 몇 번 나갔는지는
 `dispatch_succeeded`에 있습니다.
 
+**값이 하나뿐이던 두 칸이 HTTP 답에서 없어집니다.** `GET /health`의 `paths`에 있던 `startup_abort_eligible`은
+`startup_rejected`와 늘 같았습니다. 저장소 가지 목록의 `is_remote`는 늘 `false`였습니다.
+
 ## Keeper와 Add-on의 읽기 권한
 
 ### 앱과 토큰

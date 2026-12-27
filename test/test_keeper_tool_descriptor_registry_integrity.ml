@@ -154,12 +154,17 @@ let test_transport_aliases_name_exact_visible_projection () =
 ;;
 
 let test_semantic_capability_has_at_most_one_keeper_model_projection () =
-  Capability_registry.all_capabilities_from Masc.Config.raw_all_tool_schemas
-  |> List.iter (fun (capability : Capability_registry.capability_def) ->
+  let seeds = Capability_registry.all_projection_seeds_from Masc.Config.raw_all_tool_schemas in
+  seeds
+  |> List.map (fun (seed : Capability_registry.capability_seed) -> seed.capability_id)
+  |> List.sort_uniq String.compare
+  |> List.iter (fun capability_id ->
     let descriptors =
-      capability.projections
-      |> List.filter_map (fun (projection : Capability_registry.projection) ->
-        Resolution.descriptor_for_tool_name projection.tool_name)
+      seeds
+      |> List.filter_map (fun (seed : Capability_registry.capability_seed) ->
+        if String.equal seed.capability_id capability_id
+        then Resolution.descriptor_for_tool_name seed.projection.tool_name
+        else None)
       |> List.sort_uniq
            (fun (left : Descriptor.t) (right : Descriptor.t) ->
               String.compare left.id right.id)
@@ -173,7 +178,7 @@ let test_semantic_capability_has_at_most_one_keeper_model_projection () =
     then
       Alcotest.failf
         "semantic capability %S has multiple Keeper model projections: %s"
-        capability.capability_id
+        capability_id
         (String.concat ", " model_names))
 ;;
 

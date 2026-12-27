@@ -3,9 +3,8 @@ open Masc_tui_protocol
 open Test_protocol_net_fixture
 
 let test_round2_wire_regressions () =
-  (* R2-P1-1: Secret schema rows accept safe unset/redacted default_value display strings
-     as None, while STILL strictly rejecting real leaked secret strings on both
-     current_value and default_value. *)
+  (* R2-P1-1: a secret row has no default ([null]), and text in its
+     current_value or default_value refuses the row. *)
   let make_secret_schema ~cur_json ~def_json =
     parse_json
       (Printf.sprintf
@@ -27,17 +26,13 @@ let test_round2_wire_regressions () =
   let safe_cur =
     {|{ "kind": "secret_state", "configured": false, "masked": "", "source": "unset" }|}
   in
-  List.iter
-    (fun def_json ->
-      let sc =
-        expect_ok ("safe secret default " ^ def_json)
-          (Wire_config.decode_config_schema
-             (make_secret_schema ~cur_json:safe_cur ~def_json))
-      in
-      let f = List.hd (List.hd sc.sections).fields in
-      Alcotest.(check bool) ("secret default_value is None for " ^ def_json)
-        true (Option.is_none f.default_value))
-    [ "null"; {|""|}; {|"(unset)"|}; {|"[REDACTED]"|} ];
+  let sc =
+    expect_ok "secret without a default"
+      (Wire_config.decode_config_schema
+         (make_secret_schema ~cur_json:safe_cur ~def_json:"null"))
+  in
+  Alcotest.(check bool) "secret default_value is None" true
+    (Option.is_none (List.hd (List.hd sc.sections).fields).default_value);
   let err_def =
     expect_err "reject real leaked secret in default_value"
       (Wire_config.decode_config_schema

@@ -38,23 +38,12 @@ let masc_publish ?caller_scope event =
     the phase-derived names (\[stopped\] / \[crashed\] / \[dead\] /
     \[running\]).
 
-    Issue #8575: the previous docstring listed only five names, so
-    operators silently missed the cleanup and recovery events
-    (\[reconciled\] / \[supervisor_cleaned\] / \[admission_denied\]) — exactly the events that signal supervisor
-    recovery actions where observability matters most. A subscriber that
-    wants the full stream takes both groups.  A sync test asserting every literal emitted by
-    [Keeper_supervisor] / [Keeper_keepalive] lives in the SSOT was cited
-    here as [test_types.ml :: lifecycle_events_ssot]; neither the file
-    nor the test exists (#22071). *)
-(* #8856 / #8605 family: [event] is now the unified
-   [Keeper_lifecycle_events.lifecycle_event] variant -- typos at the
-   16 supervisor/keepalive call sites fail to compile. JSON wire
-   format ("event" + optional "phase" field) is preserved
-   bit-identically:
+    A subscriber that wants the full stream takes both groups: the
+    cleanup and recovery events are custom verbs. *)
+(* On the wire:
      - Custom_event { verb; phase = None }  -> event=verb, phase=null
      - Custom_event { verb; phase = Some p } -> event=verb, phase=p
-     - Phase_event p                          -> event=p, phase=p
-   The legacy ?phase optional argument is folded into the variant. *)
+     - Phase_event p                          -> event=p, phase=p *)
 let publish_keeper_lifecycle
     ~(event : Keeper_lifecycle_events.lifecycle_event)
     ~keeper_name ~detail () =

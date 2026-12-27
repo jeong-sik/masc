@@ -19,10 +19,8 @@ let check_invariant label (t : T.t) =
     (D.equal expected t.disposition)
 ;;
 
-(* Cover every public constructor + assorted wire shapes (canonical
-   app codes, legacy persisted wires, core-error wires, and unmapped
-   strings) so the invariant survives PR-4's removal of the
-   [normalize_code] producer-side preprocessor. *)
+(* Every public constructor and assorted wire shapes: canonical app codes,
+   persisted wires, core-error wires and unmapped strings. *)
 let constructor_cases : (string * T.t) list =
   [ "success", T.success ()
   ; "of_code/runtime_stop_not_final/completed", T.of_code "completed"

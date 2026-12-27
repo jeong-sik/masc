@@ -187,23 +187,20 @@ let test_fail_closed_validation () =
 let test_glm_catalog_disjoint_and_parity () =
   let cases =
     [ ( Catalog.Glm_auth_error
-      , Glm.Glm_auth_error
       , [ "1000"; "1001"; "1002"; "1003"; "1004"; "1100"; "1110"; "1111"; "1112"; "1120"; "1220" ] )
-    ; Catalog.Glm_rate_limited, Glm.Glm_rate_limited, [ "1302"; "1303"; "1305"; "1312" ]
+    ; Catalog.Glm_rate_limited, [ "1302"; "1303"; "1305"; "1312" ]
     ; ( Catalog.Glm_quota_exceeded
-      , Glm.Glm_quota_exceeded
       , [ "1113"; "1308"; "1309"; "1310"; "1311"; "1313"; "1314"
         ; "1316"; "1317"; "1318"; "1319"; "1320"; "1321"
         ] )
-    ; Catalog.Glm_server_error, Glm.Glm_server_error, [ "1230"; "1234"; "500" ]
+    ; Catalog.Glm_server_error, [ "1230"; "1234"; "500" ]
     ; ( Catalog.Glm_invalid_request
-      , Glm.Glm_invalid_request
       , [ "1300"; "1301"; "1200"; "1210"; "1211"; "1212"; "1213"; "1214"; "1215"; "1231" ] )
-    ; Catalog.Glm_context_overflow, Glm.Glm_context_overflow, [ "1261" ]
+    ; Catalog.Glm_context_overflow, [ "1261" ]
     ]
   in
   List.iter
-    (fun (expected_cat, expected_glm, codes) ->
+    (fun (expected, codes) ->
        check bool "GLM class list is non-empty" true (codes <> []);
        List.iter
          (fun code ->
@@ -211,12 +208,12 @@ let test_glm_catalog_disjoint_and_parity () =
               bool
               (Printf.sprintf "Vendor_error_catalog.classify_glm_code %s" code)
               true
-              (Catalog.classify_glm_code code = Some expected_cat);
+              (Catalog.classify_glm_code code = Some expected);
             check
               bool
               (Printf.sprintf "Backend_glm.classify_glm_error %s" code)
               true
-              (Glm.classify_glm_error ~code = Some expected_glm);
+              (Glm.classify_glm_error ~code = Some expected);
             (* GLM codes remain isolated to Backend_glm and never leak into
                provider-neutral HTTP or structured tables. *)
             check

@@ -19,10 +19,10 @@
 open Types
 
 (** Semantic classification of a Glm API error from its documented code. *)
-type glm_error_class =
-  | Glm_quota_exceeded
-  | Glm_rate_limited
+type glm_error_class = Vendor_error_catalog.glm_code_class =
   | Glm_auth_error
+  | Glm_rate_limited
+  | Glm_quota_exceeded
   | Glm_server_error
   | Glm_invalid_request
   | Glm_context_overflow

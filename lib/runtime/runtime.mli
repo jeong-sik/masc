@@ -334,15 +334,8 @@ val quota_scope_of_runtime_id : string -> Runtime_quota_window.scope option
     the runtime id is unknown. *)
 
 val top_p_of_runtime_id : string -> float option
-(** Request [top_p] from the materialized AGENT_CORE provider config for runtime [id],
-    or [None] when the runtime is not configured or no explicit value is
-    declared.  This projects the Provider_config SSOT used for dispatch. *)
-
-(** Request [top_k] from the materialized AGENT_CORE provider config for runtime [id],
-    or [None] when absent. *)
-
-(** Request [min_p] from the materialized AGENT_CORE provider config for runtime [id],
-    or [None] when absent. *)
+(** The [top_p] the model of runtime [id] declares, or [None] when the runtime is
+    not configured or its model declares none. *)
 
 val pricing_of_runtime_id : string -> float option * float option
 (** [(price_input, price_output)] per-million-token USD rates declared on the

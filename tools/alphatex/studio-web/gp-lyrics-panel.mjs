@@ -5,6 +5,11 @@ import { makeOption } from './gp-option.mjs'
 const sessions = new WeakMap()
 const pageSize = 12
 
+export function pendingLyrics(host, tree) {
+  const parts = sessions.get(host)
+  return !!parts && tree.order.some(id => parts.get(tree.parts.get(id))?.drafts.size)
+}
+
 export function lyricTools({ host, tree, score, pos, apply }) {
   const area = document.createElement('fieldset')
   area.innerHTML = `<legend>트랙 가사 · 첫 보표 1성부</legend>
@@ -16,6 +21,7 @@ export function lyricTools({ host, tree, score, pos, apply }) {
       [메모]는 악보에 표시하지 않습니다.</small>
     <button type="button" data-gp-action="printedLyrics">악보에 보이는 음절로 편집</button>
     <button type="button" data-gp-action="resetLyrics">원문 불러오기</button>
+    <button type="button" data-gp-action="recoverLyrics" hidden>가사가 바뀌기 전의 초안 열기</button>
     <div data-gp-lyrics="preview">
       <p role="status" aria-live="polite"></p>
       <ol aria-label="마디와 박별 가사 미리보기"></ol>
@@ -33,13 +39,11 @@ export function lyricTools({ host, tree, score, pos, apply }) {
   preview.parentElement.style.width = '100%'
   preview.style.overflowWrap = 'anywhere'
   const prev = action('lyricsPrev'), next = action('lyricsNext')
-  const prior = sessions.get(host)
-  const sameTrack = prior?.track === pos.track && prior.id === tree.order[pos.track]
-  const session = sameTrack && prior.score === score ? prior : {
-    track: pos.track, id: tree.order[pos.track], tree, score, verse: sameTrack ? prior.verse : 0,
-    drafts: sameTrack ? new Map([...prior.drafts].filter(([index]) => sameVerse(prior, tree, score, index))) : new Map(),
-  }
-  sessions.set(host, session)
+  const parts = sessions.get(host) ?? new WeakMap()
+  const key = tree.parts.get(tree.order[pos.track])
+  const session = parts.get(key) ?? { verse: 0, drafts: new Map() }
+  parts.set(key, session)
+  sessions.set(host, parts)
   for (let i = 0; i < verseCount; i++) verse.append(makeOption((i + 1) + '절', i))
   verse.value = String(session.verse)
   start.max = String(score.masterBars.length)
@@ -64,7 +68,11 @@ export function lyricTools({ host, tree, score, pos, apply }) {
 
   function update(edited) {
     const input = values()
-    if (edited) session.drafts.set(input.verse, input)
+    if (edited) {
+      action('recoverLyrics').hidden = true
+      if (input.start === source.start && input.text === source.text) session.drafts.delete(input.verse)
+      else session.drafts.set(input.verse, { input, source })
+    }
     action('clearLyrics').disabled = !source.occupied
     action('printedLyrics').hidden = !source.printed.text ||
       source.printed.text === source.text && source.printed.start === source.start
@@ -93,22 +101,34 @@ export function lyricTools({ host, tree, score, pos, apply }) {
   function choose() {
     session.verse = Number(verse.value)
     source = readVerse(tree, score, pos, session.verse)
-    load(session.drafts.get(session.verse) ?? source, false)
+    const draft = session.drafts.get(session.verse)
+    const current = draft && sameVerse(draft.source, source)
+    action('recoverLyrics').hidden = !draft || current
+    load(current ? draft.input : source, false)
   }
   verse.onchange = choose
   start.oninput = text.oninput = () => update(true)
   action('lyricCursor').onclick = () => load({ text: text.value, start: pos.bar }, true)
   action('printedLyrics').onclick = () => load(source.printed, true)
+  action('recoverLyrics').onclick = () => load(session.drafts.get(session.verse).input, true)
   action('resetLyrics').onclick = () => {
     session.drafts.delete(session.verse)
+    action('recoverLyrics').hidden = true
     load(source, false)
   }
   prev.onclick = () => page(offset - pageSize)
   next.onclick = () => page(offset + pageSize)
+  function commit(input, move) {
+    const prior = session.drafts.get(input.verse)
+    session.drafts.delete(input.verse)
+    let accepted = false
+    try { accepted = apply(setLyrics(pos, input), move) !== false }
+    finally { if (!accepted && prior) session.drafts.set(input.verse, prior) }
+  }
   action('applyLyrics').onclick = () => {
     const first = rows.find(row => row.after)
-    apply(setLyrics(pos, values()), first ? { ...first.pos, note: 0 } : {})
+    commit(values(), first ? { ...first.pos, note: 0 } : {})
   }
-  action('clearLyrics').onclick = () => apply(setLyrics(pos, { verse: session.verse, start: 0, text: null }))
+  action('clearLyrics').onclick = () => commit({ verse: session.verse, start: 0, text: null }, {})
   choose()
 }

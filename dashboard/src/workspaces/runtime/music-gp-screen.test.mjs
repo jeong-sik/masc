@@ -100,7 +100,7 @@ it('does not let a new part inherit visibility from a discarded part with the sa
   const visible = () => screenView(engine, archive.current, 0, 'score-tab', { ...options, chosen }).tracks
   expect(visible()).toEqual([0, 2])
   archive.edit(removeTrack({ track: 2 }))
-  archive.edit(copyTrack({ track: 0 }, { name: 'Replacement', empty: true }))
+  archive.edit(copyTrack({ track: 0, staff: 0, bar: 0, voice: 0, beat: 0, note: 0 }, { name: 'Replacement', empty: true }))
   expect(archive.current.tree.order[2]).toBe(tree.order[2])
   expect(visible()).toEqual([0])
   archive.undo()

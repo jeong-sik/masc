@@ -8,6 +8,7 @@ import { beatCount, playedSelection, selectedBars, writtenTools } from './gp-sel
 import { exportMusicXml } from './musicxml-export.mjs'
 import { gpInspector, inspectorTabs } from './gp-inspector.mjs'
 import { showDiagrams } from './gp-scale-panel.mjs'
+import { pendingLyrics } from './gp-lyrics-panel.mjs'
 import { previewSurface, writtenPosition } from './gp-preview.mjs'
 import { noteAt } from './gp-pitches.mjs'
 import { mixer } from './gp-mixer.mjs'
@@ -355,7 +356,12 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     closed()
   }
   function leave() {
-    if (pending || archive.dirty && !window.confirm('저장하지 않은 GP 기보 편집을 닫을까요?')) return
+    if (pending) return
+    const drafts = pendingLyrics(ui.tools, archive.current.tree)
+    if (drafts || archive.dirty) {
+      const details = drafts ? '배치하지 않은 가사 초안과 저장하지 않은 편집을 닫을까요?' : '저장하지 않은 GP 기보 편집을 닫을까요?'
+      if (!window.confirm(details)) return
+    }
     dispose()
   }
   for (const [key, title] of Object.entries({ compose: '작곡', mix: '믹서', practice: '연습', view: '보기', ...inspectorTabs, range: '구간', passage: '박 · 성부' })) {
@@ -495,5 +501,6 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       sourceOnly && '원본 기보만 편집합니다. Studio에서 추가한 파트와 믹스는 기존 프로젝트에 남습니다.'].filter(Boolean).join(' ')
     report('마디나 음표를 선택하세요. TAB에서 ↑↓로 줄을 고르고 숫자로 프렛을 입력합니다.')
   } catch (error) { dispose(); throw error }
-  return { destroy: dispose, repaint: surface.repaint, dirty: () => archive.dirty || pending }
+  return { destroy: dispose, repaint: surface.repaint,
+    dirty: () => archive.dirty || pending || pendingLyrics(ui.tools, archive.current.tree) }
 }

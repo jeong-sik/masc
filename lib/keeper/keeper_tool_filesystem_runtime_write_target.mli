@@ -11,8 +11,7 @@
     to its end.
     [with_confined_write_parent] opens the root of a confined path and its
     deepest existing parent directory, then calls its continuation with them,
-    the missing parent components and the leaf; it is built from
-    [with_deepest_existing_parent] and [split_leaf_components].
+    the missing parent components and the leaf.
     [with_open_directory_components] opens a chain of directories below a
     parent and calls [on_missing] when one of them does not exist. *)
 
@@ -32,8 +31,6 @@ val with_open_directory_components :
   on_missing:(unit -> 'a) ->
   ([< `Close | `Dir > `Dir ] as 'b) Eio.Path.t ->
   string list -> ('b Eio.Path.t -> 'a) -> 'a
-
-val split_leaf_components : 'a list -> ('a list * 'a) option
 
 val with_confined_write_parent :
   Keeper_alerting_path.confined_path ->

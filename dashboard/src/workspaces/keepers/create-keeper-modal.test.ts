@@ -403,7 +403,7 @@ describe('Keeper creation asks where its commands run', () => {
   })
 
   it('sends an explicit Firecracker policy and blocks a conflicting runtime change', async () => {
-    schema([instructions, profile, image, backend, network])
+    schema([instructions, profile, image, backend, { ...network, policy_backends: ['firecracker'] }])
     const { view, create, onCreated, enterRole } = form()
     fireEvent.change(await view.findByRole('combobox', { name: '실행 환경' }), { target: { value: 'microvm' } })
     enterRole()
@@ -416,10 +416,12 @@ describe('Keeper creation asks where its commands run', () => {
     fireEvent.change(runtime, { target: { value: '' } })
     create()
     expect(postConfigPatchApi).not.toHaveBeenCalled()
-    fireEvent.change(runtime, { target: { value: 'nerdctl_kata' } })
-    expect(access.value).toBe('policy')
-    create()
-    expect(postConfigPatchApi).not.toHaveBeenCalled()
+    for (const value of ['apple_container', 'nerdctl_kata']) {
+      fireEvent.change(runtime, { target: { value } })
+      expect(access.value).toBe('policy')
+      create()
+      expect(postConfigPatchApi).not.toHaveBeenCalled()
+    }
     fireEvent.change(runtime, { target: { value: 'firecracker' } })
     create()
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith('keeper-alpha'))

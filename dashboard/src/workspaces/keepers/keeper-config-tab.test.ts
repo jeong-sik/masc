@@ -1296,9 +1296,9 @@ describe('KeeperConfigTab categories', () => {
     ]))
   })
 
-  it('hides policy if the server offers Firecracker without a proxy', async () => {
+  it.each([{ proxies: [] }, { proxies: ['apple_container'] }])('hides policy for Firecracker when the server lists $proxies', async ({ proxies }) => {
     const profile = { ...keeperField('sandbox_profile', 'enum', 'microvm'), enum_values: ['microvm'] }
-    const network = { ...keeperField('network_mode', 'enum', 'none'), policy_backends: [], enum_values: ['none', 'inherit', 'policy'] }
+    const network = { ...keeperField('network_mode', 'enum', 'none'), policy_backends: proxies, enum_values: ['none', 'inherit', 'policy'] }
     const microvm = { ...keeperField('microvm_backend', 'enum', 'firecracker'), enum_values: ['firecracker'] }
     stubConfigApi({ readSchema: () => envelope({
       ...CONTEXT_AND_ACTIVATION_SCHEMA,
@@ -1335,10 +1335,12 @@ describe('KeeperConfigTab categories', () => {
     await waitFor(() => expect(api.patchBodies[0]?.changes).toEqual([expected]))
   })
 
-  it('requires a compatible network when changing from Firecracker to Kata', async () => {
-    const runtime = 'nerdctl_kata'
+  it.each([
+    { runtime: 'nerdctl_kata', proxies: ['firecracker', 'apple_container'] },
+    { runtime: 'apple_container', proxies: ['firecracker'] },
+  ])('requires a compatible network when switching from Firecracker to $runtime without a proxy', async ({ runtime, proxies }) => {
     const profile = { ...keeperField('sandbox_profile', 'enum', 'microvm'), enum_values: ['docker', 'microvm', 'remote_ssh'] }
-    const network = { ...keeperField('network_mode', 'enum', 'policy'), policy_backends: ['firecracker', 'apple_container'], enum_values: ['none', 'inherit', 'policy'] }
+    const network = { ...keeperField('network_mode', 'enum', 'policy'), policy_backends: proxies, enum_values: ['none', 'inherit', 'policy'] }
     const microvm = { ...keeperField('microvm_backend', 'enum', 'firecracker'), enum_values: ['firecracker', runtime] }
     const image = keeperField('sandbox_image', 'string', 'base')
     const api = stubConfigApi({ readSchema: () => envelope({

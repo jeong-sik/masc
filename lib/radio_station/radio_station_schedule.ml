@@ -29,6 +29,10 @@ let first_instant zone clock =
 
 let boundary zone ~day ~hour = first_instant zone ((day * day_seconds) + (hour * hour_seconds))
 
+let broadcast_day zone now =
+  let day = Iana_zone.local_day zone now in
+  boundary zone ~day ~hour:0, boundary zone ~day ~hour:hours_a_day
+
 let at zone (channel : Config.channel) now =
   (* Clocks can go back over the turn of an hour, as St John's did at 00:01.
      The hour that had begun then goes on. *)

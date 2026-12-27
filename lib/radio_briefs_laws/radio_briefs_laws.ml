@@ -284,3 +284,23 @@ let open_to_edit now past newsroom actor host =
 
 let unavailable known songs =
   filter (fun id -> negb (known id)) songs
+
+(** val planning : bool -> bool -> bool **)
+
+let planning live fresh =
+  (&&) live fresh
+
+(** val production_day : bool -> bool -> bool -> bool **)
+
+let production_day live fresh editor =
+  (&&) (planning live fresh) editor
+
+(** val still_ahead : int -> int -> bool -> bool -> bool **)
+
+let still_ahead begun first heartbeat observed =
+  (&&) ((&&) ((<) begun first) (negb heartbeat)) (negb observed)
+
+(** val in_day : int -> int -> int -> int -> bool **)
+
+let in_day first past start finish =
+  (&&) ((&&) ((<=) first start) ((<) start finish)) ((<=) finish past)

@@ -25,6 +25,9 @@ val boundary : Iana_zone.t -> day:int -> hour:int -> int
 (** The first instant whose local clock shows this hour of the day or later.
     Hour 24 is the next day's midnight. *)
 
+val broadcast_day : Iana_zone.t -> int -> int * int
+(** The opening and following local midnight, in Unix seconds. *)
+
 val at : Iana_zone.t -> Radio_station_config.channel -> int -> on_air
 
 val previous : Iana_zone.t -> Radio_station_config.channel -> before:int -> occurrence option

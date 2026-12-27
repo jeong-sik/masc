@@ -13,6 +13,10 @@ val at :
 (** The hosted show that starts exactly then. [current] means the
     settings still load. A substitute's booking is part of the identity. *)
 
+val editor_line :
+  Radio_station.Config.t -> outputs:string list -> string option -> ((string * string) option, string) result
+(** The assigned newsroom member and their installed private desk. *)
+
 val desks :
   Radio_store_database.t -> Radio_station.Config.t -> Radio_station.Config.channel ->
   outputs:string list -> now:float -> (Radio_store_commissions.desk option list, string) result

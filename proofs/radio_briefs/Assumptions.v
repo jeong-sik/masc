@@ -23,3 +23,7 @@ Print Assumptions only_the_next_desk_is_active.
 Print Assumptions only_the_team_edits_a_show_that_has_not_ended.
 Print Assumptions unavailable_names_exactly_the_missing_songs.
 Print Assumptions a_list_is_ready_only_as_a_whole.
+Print Assumptions a_day_requires_a_live_editor.
+Print Assumptions an_observed_day_cannot_be_reopened.
+Print Assumptions a_plan_contains_only_real_occurrences.
+Print Assumptions a_missing_hour_cannot_move_a_programme_into_tomorrow.

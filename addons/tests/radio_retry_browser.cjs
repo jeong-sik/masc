@@ -62,6 +62,74 @@ async function measure(page, phase) {
   return layout
 }
 
+// Lose a request before it reaches the station. A late station response
+// changes the display language, then the programme changes while Space is down.
+async function checkTransitions(browser, origin) {
+  const context = await browser.newContext({ locale: 'en-US', serviceWorkers: 'block' })
+  const station = Promise.withResolvers()
+  const attempts = []
+  const errors = []
+  let reading = false
+  try {
+    const page = await context.newPage()
+    page.on('pageerror', error => errors.push(String(error)))
+    await context.route('**/*', async route => {
+      const req = route.request()
+      const url = new URL(req.url())
+      if (url.origin !== origin) return route.abort()
+      switch (url.pathname) {
+        case '/station':
+          await station.promise
+          return route.continue()
+        case '/events': return route.fulfill({ status: 204 })
+        case '/discover': return route.fulfill({ json: { items: [] } })
+        case '/on-air': {
+          const response = await route.fetch()
+          const data = await response.json()
+          if (reading) data.show = { ...data.show, format: 'reading' }
+          return route.fulfill({ response, json: data })
+        }
+        case '/request':
+          attempts.push(req.postDataJSON())
+          return route.abort('failed')
+        default: return route.continue()
+      }
+    })
+    const retry = page.locator('#request-retry:visible[aria-disabled=false]')
+    const send = async lang => {
+      await page.locator('#request-form[lang=' + lang + '] #request-submit:enabled').waitFor()
+      await page.fill('#req-query', '첫 신청')
+      await page.click('#request-submit')
+      await retry.waitFor()
+    }
+    await page.goto(origin + '/?ch=cinema', { waitUntil: 'domcontentloaded' })
+    await send('en')
+    station.resolve()
+    await page.locator('#request-form[lang=ko]').waitFor()
+    const stillPending = await retry.isVisible()
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await send('ko')
+    const sameAnonymous = attempts[0].submission_id === attempts[1].submission_id
+      && attempts[0].listener === attempts[1].listener
+    reading = true
+    const lookup = page.getByRole('button', { name: '접수증만 확인', exact: true })
+    await lookup.focus()
+    await page.keyboard.down('Space')
+    reading = false
+    await page.getByRole('button', { name: '같은 신청 다시 시도', exact: true }).waitFor()
+    await page.keyboard.up('Space')
+    await retry.waitFor()
+    const result = { stillPending, sameAnonymous, submissions: attempts.length,
+      focused: await page.evaluate(() => document.activeElement.id) }
+    console.error('Pending request across language and reading changes', result)
+    assert.deepEqual(errors, [])
+    return result
+  } finally {
+    station.resolve()
+    await context.close()
+  }
+}
+
 async function exercise(browser, { origin, width, height, track }) {
   const viewport = { width, height }
   const context = await browser.newContext({
@@ -143,12 +211,16 @@ async function exercise(browser, { origin, width, height, track }) {
     heldPage = await open()
     await fill(first)
     await fill(heldPage, '첫 줄  둘째 줄')
+    // The receiver stores a single composed spelling for these visible strings.
+    for (const field of ['#req-query', '#req-listener', '#req-note']) {
+      await heldPage.fill(field, (await heldPage.inputValue(field)).normalize('NFD'))
+    }
     await Promise.all([first.click('#request-submit'), heldPage.click('#request-submit')])
     await retry(first).waitFor()
     assert.equal(requests.length, 2)
     const old = requests[0].id
     assert.match(old, /^[a-f0-9]{32}$/)
-    assert.equal(requests[1].id, old)
+    assert.equal(requests[1].id, old, 'Equivalent Korean spellings must reserve one request')
     assert.deepEqual(await pending(first), [old])
     const sending = await measure(heldPage, 'pending')
     assert(sending.disabled)
@@ -204,7 +276,7 @@ async function exercise(browser, { origin, width, height, track }) {
     late.resolve()
     await ready(heldPage)
     const delayed = requests.find(r => r.held)
-    assert.equal(await heldPage.inputValue('#req-query'), delayed.receipt.repeated ? '신청곡' : '')
+    assert.equal(await heldPage.inputValue('#req-query'), delayed.receipt.repeated ? '신청곡'.normalize('NFD') : '')
     assert.deepEqual(await pending(first), [next])
     await other.bringToFront()
     await other.locator('#req-feedback[aria-busy=false]').waitFor()
@@ -282,7 +354,12 @@ async function run() {
   const browser = await chromium.launch()
   const ids = []
   try {
-    for (const screen of JSON.parse(cases)) ids.push(await exercise(browser, screen))
+    const screens = JSON.parse(cases)
+    const transition = await checkTransitions(browser, screens[0].origin)
+    for (const screen of screens) ids.push(await exercise(browser, screen))
+    assert.deepEqual(transition, {
+      stillPending: true, sameAnonymous: true, submissions: 2, focused: 'req-feedback',
+    })
     console.log(JSON.stringify(ids))
   } finally { await browser.close() }
 }

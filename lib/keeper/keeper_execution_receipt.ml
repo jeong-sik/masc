@@ -620,7 +620,7 @@ let append_notifying_commit ?ts (config : Workspace.config) (receipt : t) ~on_co
   let store =
     Keeper_types_support.keeper_execution_receipt_store config receipt.keeper_name
   in
-  let disposition, reason = operator_disposition receipt in
+  let ((disposition, reason) as resolved_disposition) = operator_disposition receipt in
   let receipt_json =
     to_json_with_operator_disposition
       receipt
@@ -676,10 +676,14 @@ let append_notifying_commit ?ts (config : Workspace.config) (receipt : t) ~on_co
           receipt.keeper_name
           disposition_label
           reason_label
-          (Printexc.to_string exn)))
+          (Printexc.to_string exn)));
+  resolved_disposition
 ;;
 
-let append config receipt = append_notifying_commit config receipt ~on_committed:ignore
+let append config receipt =
+  ignore
+    (append_notifying_commit config receipt ~on_committed:ignore
+     : operator_disposition_kind * operator_disposition_reason)
 
 (* The Keeper's newest receipt row that is JSON: the store's kept fact, which
    reads no file once it is held. Both readers below take it, so they answer

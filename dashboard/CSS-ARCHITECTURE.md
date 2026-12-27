@@ -107,12 +107,13 @@ document independent.
 Run `gh workflow run linux-x64-probe.yml --ref <branch> -f target=dashboard-looks`
 on a ref containing the probe. Each manual run builds that ref and launches
 one browser with local fixtures. Chromium is the default. Add
-`-f dashboard_browser=firefox` or `-f dashboard_browser=webkit` for the other
-engines. Chromium and WebKit run headless. The manual WebKit job has
+`-f dashboard_browser=firefox` or `-f dashboard_browser=webkit` on Ubuntu.
+Use `-f dashboard_browser=webkit-macos` for the same WebKit scenarios on
+a GitHub-hosted macOS runner. Chromium and WebKit run headless. Each WebKit job has
 60 minutes for the full route sweep. The others have 30 minutes.
 On Ubuntu the probe gives Firefox a virtual display with software rendering
 for WebGL 2. Firefox uses a touch viewport for the phone layout. Playwright's
-[WebKit build](https://playwright.dev/docs/browsers#webkit) runs on Linux.
+[WebKit build](https://playwright.dev/docs/browsers#webkit) runs on both hosts.
 Check Safari and physical devices separately. All three engines check print
 layout. Only Chromium also writes a PDF.
 
@@ -126,8 +127,8 @@ new query, then changes the colour scheme. All engines require a native
 contrast event on the original query before the UI checks continue.
 
 Chromium uploads the desktop and phone captures under `dashboard-looks-<commit>`.
-The other runs append `-firefox` or `-webkit`. Each archive includes
-`browser.json` and the saved choices under `desktop-saved.json` and
+The other runs append `-firefox`, `-webkit` or `-webkit-macos`. Each archive includes
+the engine, platform and architecture in `browser.json` and the choices in `desktop-saved.json` and
 `phone-saved.json`. The picker has to restore the chosen option and the
 rendered colours after reloading without a theme in the URL.
 The six colour choices have matching Lanes captures such as

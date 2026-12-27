@@ -8,9 +8,10 @@ import { designDraftLink, designStoryLink } from '../../routes/paths'
 import { navigate } from '../../routes/router'
 import type { Draft, DraftPromise, MixApplied } from './design-answers'
 import type { Board } from './design-board'
-import { whyNoPicture } from './design-frames'
 import { DesignCases } from './design-cases'
 import { DesignDifference } from './design-difference'
+import { whyNoPicture } from './design-frames'
+import { ImplementationEditor, ImplementationLink } from './design-implementation'
 import { DesignAlone, DesignFrames, DesignHelpToggle, DesignPinToggle, DesignThumbs, DesignZoom } from './design-look'
 import { DesignMix } from './design-mix'
 import { Note } from './design-note'
@@ -68,7 +69,7 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
   const { sheets, frames, frame, setFrame, tall, stand, pinning } = useSheets(
     board, lot, drafts.length - 1, n => ({ name: `시안 ${n}`, number: n }), image, initialFrame,
   )
-  const [open, setOpen] = useState<'findings' | 'reference' | 'revision' | 'mix' | null>(null)
+  const [open, setOpen] = useState<'findings' | 'reference' | 'revision' | 'mix' | 'implementation' | null>(null)
   const displayed = draft.shots.find(shot => shot.frame === frame)
   const previous = before?.shots.find(shot => shot.frame === frame)
   const missing = whyNoPicture(draft)
@@ -100,6 +101,11 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
         ${reference?.link && html`<a href=${reference.link.href} target="_blank" rel="noopener noreferrer">
           원본 열기 · ${reference.link.host}
         </a>`}
+        ${draft.implementation && html`<${ImplementationLink} value=${draft.implementation} />`}
+        <button type="button" className="db-key db-soft" aria-expanded=${open === 'implementation'}
+          disabled=${pinning.pointed !== null} onClick=${() => setOpen(open === 'implementation' ? null : 'implementation')}>
+          ${draft.implementation ? '링크 편집' : '구현 링크 추가'}
+        </button>
       </div>
       ${missing !== null && html`<p>${missing}</p>`}
       ${draft.note !== '' && html`<${Note} key=${draft.n} text=${draft.note} />`}
@@ -110,6 +116,9 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
     <//>
     <footer className="db-beam">
       <${DesignWord} pinning=${pinning} />
+      ${pinning.pointed === null && open === 'implementation' && html`
+        <${ImplementationEditor} board=${board} design=${design.design} draft=${draft}
+          onClose=${() => setOpen(current => current === 'implementation' ? null : current)} />`}
       ${pinning.pointed === null && open === 'reference' && html`
         <${ReferenceEditor} reference=${reference}
           onUse=${(value: Reference | null) => { setOpen(null); onUse(value, frame) }} />`}

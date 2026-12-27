@@ -95,6 +95,55 @@ async function ask() {
   await waitFor(() => expect(sending().disabled).toBe(false))
 }
 
+const implementation = () => screen.queryByRole('link', { name: /구현 화면/ })
+
+it('shares a link on just the named draft without fetching, pinning or sending it', async () => {
+  openDraft()
+  await press('구현 링크 추가')
+  for (const invalid of ['//example.org', 'https://someone@example.org/', 'javascript:void(0)', 'https://']) {
+    enter('구현 화면 주소', invalid)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '링크 저장' }).disabled).toBe(true)
+  }
+  enter('구현 화면 주소', original)
+  await press('링크 저장')
+  await waitFor(() => expect(implementation()?.getAttribute('href')).toBe(original))
+  expect(implementation()?.getAttribute('rel')).toContain('noreferrer')
+  cleanup()
+  openDraft(1)
+  await screen.findByRole('button', { name: '구현 링크 추가' })
+  expect(implementation()).toBeNull()
+  cleanup()
+  openDraft()
+  await press('링크 편집')
+  const changed = 'https://example.org/weekly'
+  enter('구현 화면 주소', changed)
+  await press('링크 저장')
+  await waitFor(() => expect(implementation()?.getAttribute('href')).toBe(changed))
+  await press('링크 편집')
+  await press('연결 해제')
+  await waitFor(() => expect(implementation()).toBeNull())
+  expect(studio.calls.filter(one => !['design', 'picture', 'board'].includes(String(one.kind)))).toEqual([
+    { kind: 'implementation', design, draft: 2, url: original },
+    { kind: 'implementation', design, draft: 2, url: changed, previous: original },
+    { kind: 'unlink_implementation', design, draft: 2, previous: changed },
+  ])
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).startsWith('https://example.org/'))).toBe(false)
+  expect([messages, uploads, studio.answers]).toEqual([[], [], []])
+})
+
+it('does not overwrite a link another operator just saved', async () => {
+  openDraft()
+  await press('구현 링크 추가')
+  enter('구현 화면 주소', 'https://example.org/mine')
+  await studio.fetch('/api/v1/lane-addons/operator', { body: JSON.stringify({
+    expected_incarnation: '1', arguments: { action: { kind: 'implementation', design, draft: 2, url: original } },
+  }) })
+  await press('링크 저장')
+  await screen.findByText(/최신 주소를 확인/)
+  expect(implementation()?.getAttribute('href')).toBe(original)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '링크 저장' }).disabled).toBe(true)
+})
+
 it('compares a local image without an upload or a draft, and keeps the original link on this board', async () => {
   openDraft()
   const reference = await bringReference()

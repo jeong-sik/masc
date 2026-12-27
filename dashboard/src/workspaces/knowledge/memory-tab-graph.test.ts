@@ -194,6 +194,30 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(reading.getByText('현재 참여 2명 · alpha, beta')).toBeTruthy()
   })
 
+  it('asks how the sorting went with every reading, also one that finds the same memories', async () => {
+    stubWorldFlowCanvas()
+    const world = { schema_version: 1, instance_id: 'test', generated_at_unix: 1000, data: {
+      source: 'world_memory_db', ledger_state: 'available',
+      claims: [{ claim_id: 'stable', claim: 'Active shared text' }], edges: [],
+    } }
+    let classification: Record<string, string> = { kind: 'host_failed', detail: 'the ledger is locked' }
+    globalThis.fetch = vi.fn<typeof fetch>(async input => {
+      const url = new URL(String(input), window.location.origin)
+      if (isWorldMemoryGraphql(input)) return jsonResponse(worldMemoryGraphqlBody(world))
+      if (url.pathname === '/api/v1/dashboard/workspace-memory-curator') return jsonResponse({ owner: {
+        pending: false, set_aside: 0, activity: { kind: 'waiting' },
+        last_pass: { ended_at: '2026-12-28T00:01:00Z', outcome: { kind: 'ended', classification } },
+      } })
+      return jsonResponse({ ...world, data: { range: { window: url.searchParams.get('window') } } })
+    })
+    await renderDive(container)
+    const view = within(container)
+    await view.findByText(/the ledger is locked/)
+    classification = { kind: 'drained' }
+    rereadMountedViews()
+    await vi.waitFor(() => expect(view.queryByText(/the ledger is locked/)).toBeNull())
+  })
+
   it('ranks recorded support changes on an existing claim and opens the exact legacy record', async () => {
     const envelope = { schema_version: 1, instance_id: 'test', generated_at_unix: 1000 }
     const change = (id: string, claim: string, seq: number) => ({
@@ -382,6 +406,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
         source: 'world_memory_db', ledger_state: 'available', claims: [{ ...origin, revision: currentRevision }, neighbor],
         edges: [{ from_fact_id: origin.claim_id, to_fact_id: neighbor.claim_id, kind: 'refines', created_seq: 50 }],
       } }))
+      if (url.pathname === '/api/v1/dashboard/workspace-memory-curator') return jsonResponse({ owner: null })
       const period = url.searchParams.get('window')
       if (period) return jsonResponse({ ...envelope, data: { source: 'world_memory_db', range: { window: period } } })
       historyReads += 1
@@ -1723,7 +1748,11 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       expect(treeRow('Atlas-only claim')).toBeUndefined()
       expect(treeRow('Unrelated claim')).toBeDefined()
     })
-    expect([...requestedPaths].sort()).toEqual(['/api/v1/memory/diff?scope=world', '/graphql?operationName=MemoryTabWorldMemoryQuery'])
+    expect([...requestedPaths].sort()).toEqual([
+      '/api/v1/dashboard/workspace-memory-curator',
+      '/api/v1/memory/diff?scope=world',
+      '/graphql?operationName=MemoryTabWorldMemoryQuery',
+    ])
   })
 
   it.each([null, 3])('aligns World flow chart brushing by bucket key for Temporal Diff with end count %s', async endTotal => {

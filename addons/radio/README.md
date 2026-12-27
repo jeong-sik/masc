@@ -833,9 +833,14 @@ The preview never opens the microphone or sends a Live offer.
 - **Device** reports whether the private settings file is missing, unreadable
   or parsed. **Check audio** sends a generated signal through the browser's
   audio stream and reads it back without a speaker or network connection.
-  **Check connection** creates two WebRTC peers in the same tab. macOS may
-  ask for local network access during address discovery. Success requires a
-  data round trip and incoming silent audio packets in both directions.
+  **Check connection** creates two WebRTC peers in the same tab. They share
+  addresses as the browser discovers them. A temporary disconnect leaves
+  the check running until its original deadline. After reconnecting, a new
+  data round trip and new silent audio packets in both directions must arrive.
+  On Mac, if no address appears or the first connection fails, check the
+  browser under **System Settings → Privacy & Security → Local Network**.
+  The check cannot read that permission or change it. Retry after checking
+  the setting. The browser audio check works without the network.
   Stopping the check, switching panels or leaving the page releases the
   connections. Neither check tests microphone permission, speaker output,
   external routing or account access.

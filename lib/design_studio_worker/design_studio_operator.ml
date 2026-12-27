@@ -22,11 +22,15 @@ open Result.Syntax
 
 (* -- What can be asked. -- *)
 
+type comparison_side = { draft : int; render : string }
+
 type reading =
   | Front of { from : int }
   | Design of { design : string; from : int }
   | Picture of { sha : string; from : int }
   | Inspect of { design : string; place : Pins.place; picture : string }
+
+  | Compare of { design : string; frame : string; before : comparison_side; after : comparison_side }
 
 type act =
   | Pin of { design : string; place : Pins.place; picture : string option; say : string }
@@ -46,12 +50,16 @@ let kinds = Argument_shape.(
         if blank_at_an_end name then Error "must be the name of a Keeper, without blanks around it" else Ok name) text in
     let place = let+ draft = need "draft" from_one and+ frame = need "frame" text and+ x = need "x" count
       and+ y = need "y" count in
-      { Pins.draft; frame; x; y } in [
+      { Pins.draft; frame; x; y } in
+    let side = closed (let+ draft = need "draft" from_one and+ render = need "render" Words.sha in { draft; render }) in [
       "board", reads (let+ from = from "offset" in Front { from });
       "design", reads (let+ design = design and+ from = from "offset" in Design { design; from });
       "picture", reads (let+ sha = need "sha" Words.sha and+ from = from "from" in Picture { sha; from });
       "inspect", reads (let+ design = design and+ place = place and+ picture = need "picture" Words.sha in
                         Inspect { design; place; picture });
+      "compare", reads (let+ design = design and+ frame = need "frame" text
+                        and+ before = need "before" side and+ after = need "after" side in
+                        Compare { design; frame; before; after });
       "pin", does (let+ design = design and+ place = place and+ picture = may "picture" Words.sha
                    and+ say = need "say" text in Pin { design; place; picture; say });
       "unpin", does (let+ design = design and+ id = need "id" from_one in Unpin { design; id });
@@ -152,6 +160,44 @@ let inspect (kit : Kit.t) name ({ draft; frame; x; y } : Pins.place) picture =
        prerr_endline ("Design Studio could not read a measured element: " ^ Engine.words_of trouble);
        refused Unavailable "요소 속성을 읽지 못했습니다.")
 
+let compare_drawings (kit : Kit.t) name frame before after =
+  let* design = design_called kit name in
+  let load side =
+    let* draft = found kit (fun db -> Drafts.find db ~design:name side.draft) ~none:"그런 시안이 없습니다." in
+    let shot (made : Drawings.made) =
+      List.find_opt (fun (shown : Protocol.shown) ->
+          String.equal shown.frame frame && String.equal (Places.render shown) side.render) made.drawn.shown in
+    match Drawings.latest kit.drawings { draft; brief = design.brief } with
+    | Some made ->
+      (match shot made with
+       | Some shown -> Ok (draft, made, shown)
+       | None -> refused Missing "비교할 화면이 바뀌었습니다. 시안을 다시 읽어 주세요.")
+    | None -> refused Missing "비교할 화면의 측정값이 없습니다." in
+  let* before, old, first = load before in
+  let* after, recent, second = load after in
+  if old.maker <> recent.maker then refused Invalid "같은 엔진과 브라우저에서 그린 화면끼리 비교할 수 있습니다."
+  else
+    let* change =
+      if after.parent = Some before.n then was_read (Store.read kit.store (fun db -> Drafts.change db ~design:name after.n))
+      else Ok None in
+    let marks = Option.bind change (fun (change : Drafts.change) -> change.marks) in
+    let texts lines = `List (List.map (fun line -> `String line) lines) in
+    match Engine.ask ~drawn_by:recent.maker kit.engine ~until:kit.until
+            (Protocol.differ ~before:[ first.facts ] ~after:[ second.facts ] ~marks) with
+    | Error trouble ->
+      prerr_endline ("Design Studio could not compare the drawings: " ^ Engine.words_of trouble);
+      refused Unavailable "두 화면의 차이를 읽지 못했습니다."
+    | Ok difference ->
+      let groups = match change with
+        | None ->
+          [ "changes", texts (List.map (fun (line : Protocol.changed) -> line.line) difference.changed);
+            "same", texts difference.same ]
+        | Some change ->
+          let report = Design_studio_judge.since ~before:old.drawn ~after:recent.drawn ~edited:change.edited difference in
+          [ "asked", texts report.asked; "followed", texts report.followed;
+            "unasked", texts report.unasked; "same", texts report.same ] in
+      Ok (`Assoc groups)
+
 (* -- Words at a place of a picture. -- *)
 
 (* The board shows up to twenty of them in one answer, and the host takes none
@@ -206,6 +252,7 @@ let read kit = function
     was_read (Board.design kit design ~from)
   | Picture { sha; from } -> piece kit sha ~from
   | Inspect { design; place; picture } -> inspect kit design place picture
+  | Compare { design; frame; before; after } -> compare_drawings kit design frame before after
 
 let act kit = function
   | Pin { design; place; picture; say } -> pin kit design place picture say

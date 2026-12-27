@@ -7,12 +7,18 @@ import { isRecord } from '../../lib/type-guards'
 import { WireParseError } from '../../lib/wire-schema'
 import { readers, type Piece, type Results, type Word } from './design-answers'
 
+interface ComparisonSide {
+  readonly draft: number
+  readonly render: string
+}
+
 /** What can be read, by the worker's name for it. */
 export interface Readings {
   readonly board: { readonly offset?: number }
   readonly design: { readonly design: string; readonly offset?: number }
   readonly picture: { readonly sha: string; readonly from?: number }
   readonly inspect: { readonly design: string; readonly picture: string } & Omit<Word, 'say'>
+  readonly compare: { readonly design: string; readonly frame: string; readonly before: ComparisonSide; readonly after: ComparisonSide }
 }
 
 /** What a person can do there. */

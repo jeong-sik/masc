@@ -13,6 +13,7 @@ export interface Shot {
   /** The page as a person sees it, by the SHA-256 of its bytes. `glance` is the page folded for a model. */
   readonly picture: string
   readonly glance: string
+  readonly render?: string
 }
 
 export interface DraftPromise {
@@ -154,7 +155,7 @@ const FacetWord = Schema.Literal(...FACETS)
 const Offset = Schema.optional(FromOne)
 
 const ShotShape: WireSchema<Shot> = Schema.Struct({
-  frame: Schema.NonEmptyString, width: Schema.Positive, height: Schema.Positive, picture: Sha, glance: Sha,
+  frame: Schema.NonEmptyString, width: Schema.Positive, height: Schema.Positive, picture: Sha, glance: Sha, render: Schema.optional(Sha),
 })
 
 const DraftShape: WireSchema<Draft> = Schema.Struct({
@@ -257,12 +258,19 @@ const ElementShape = Schema.Struct({
 export type MeasuredElement = typeof ElementShape.Type
 const Inspection = Schema.Struct({ path: Schema.Array(ElementShape) })
 
+const Lines = Schema.Array(Schema.String)
+const Difference = Schema.Union(
+  Schema.Struct({ changes: Lines, same: Lines }),
+  Schema.Struct({ asked: Lines, followed: Lines, unasked: Lines, same: Lines }),
+)
+
 /** What the worker answers when a reading or an act is confirmed. */
 export interface Results {
   readonly board: FrontPage
   readonly design: DesignPage
   readonly picture: Piece
   readonly inspect: typeof Inspection.Type
+  readonly compare: typeof Difference.Type
   readonly pin: Pin
   readonly unpin: null
   readonly reader: Pick<DesignPage, 'readers'>
@@ -273,6 +281,7 @@ export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results
   design: Schema.decodeUnknownSync(DesignShape),
   picture: Schema.decodeUnknownSync(PieceShape),
   inspect: Schema.decodeUnknownSync(Inspection),
+  compare: Schema.decodeUnknownSync(Difference),
   pin: Schema.decodeUnknownSync(PinShape),
   unpin: () => null,
   reader: Schema.decodeUnknownSync(Schema.Struct({ readers: Schema.Array(Schema.String) })),

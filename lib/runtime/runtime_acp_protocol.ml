@@ -6,16 +6,9 @@ open Runtime_acp_profile
 
 let resolve_mode_for_posture ~driver ~(posture : Runtime_native_tools.posture) ~configured_mode =
   let profile = profile_of_driver driver in
-  let desired_opt =
-    match configured_mode with
-    | None -> None
-    | Some raw ->
-      let trimmed = String.trim raw in
-      if trimmed = "" then None else Some trimmed
-  in
   match posture with
   | Runtime_native_tools.Native_none ->
-    (match desired_opt with
+    (match configured_mode with
      | Some m when not (String.equal m profile.mode_for_native_none) ->
        Log.Runtime_agent.warn
          "clamping configured ACP mode %S to %S for %s under Native_none posture"
@@ -25,7 +18,7 @@ let resolve_mode_for_posture ~driver ~(posture : Runtime_native_tools.posture) ~
      | Some _ | None -> ());
     profile.mode_for_native_none
   | Runtime_native_tools.Native_read ->
-    (match desired_opt with
+    (match configured_mode with
      | Some m
        when String.equal m profile.mode_for_native_none
             || String.equal m profile.mode_for_native_read -> m
@@ -38,7 +31,7 @@ let resolve_mode_for_posture ~driver ~(posture : Runtime_native_tools.posture) ~
        profile.mode_for_native_read
      | None -> profile.mode_for_native_read)
   | Runtime_native_tools.Native_full ->
-    Option.value desired_opt ~default:profile.mode_for_native_full
+    Option.value configured_mode ~default:profile.mode_for_native_full
 ;;
 
 (* ── Named protocol constants ─────────────────────────────────────────────── *)

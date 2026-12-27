@@ -10,7 +10,7 @@ val resolve_mode_for_posture
     - [Native_read] permits [configured_mode] only when it matches the driver's
       declared [mode_for_native_none] or [mode_for_native_read]; any other
       value is clamped to [mode_for_native_read].
-    - [Native_full] accepts any non-empty [configured_mode], defaulting to
+    - [Native_full] accepts any [configured_mode], defaulting to
       [mode_for_native_full]. *)
 
 (** {1 Configuration & wire types} *)

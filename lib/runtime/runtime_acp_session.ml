@@ -135,27 +135,23 @@ let preferred_wire_value_of_effort ~driver (effort : Llm_provider.Reasoning_effo
 let resolve_model_option_value ~driver ~(requested : Runtime_acp_driver.model_selection) ~(option : Runtime_acp_protocol.config_option) =
   match requested with
   | Runtime_acp_driver.Keep_cli_default -> None
-  | Runtime_acp_driver.Explicit_model raw ->
-    let trimmed = String.trim raw in
-    if trimmed = ""
-    then None
-    else (
-      let candidate =
-        match option.Runtime_acp_protocol.available_values with
-        | [] -> Some trimmed
-        | available when List.mem trimmed available -> Some trimmed
-        | available ->
-          Log.Runtime_agent.warn
-            "skipping unsupported ACP config option %s=%S for %s (available: [%s])"
-            option.Runtime_acp_protocol.id
-            trimmed
-            (driver_to_string driver)
-            (String.concat ", " available);
-          None
-      in
-      match candidate with
-      | Some value when not (String.equal value option.Runtime_acp_protocol.current_value) -> Some value
-      | Some _ | None -> None)
+  | Runtime_acp_driver.Explicit_model model ->
+    let candidate =
+      match option.Runtime_acp_protocol.available_values with
+      | [] -> Some model
+      | available when List.mem model available -> Some model
+      | available ->
+        Log.Runtime_agent.warn
+          "skipping unsupported ACP config option %s=%S for %s (available: [%s])"
+          option.Runtime_acp_protocol.id
+          model
+          (driver_to_string driver)
+          (String.concat ", " available);
+        None
+    in
+    (match candidate with
+     | Some value when not (String.equal value option.Runtime_acp_protocol.current_value) -> Some value
+     | Some _ | None -> None)
 ;;
 
 (* Clamp a typed {!Llm_provider.Reasoning_effort.t} against the CLI's advertised

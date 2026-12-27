@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<d4cae848c5f791f09c151a09b3aded5e>>
- * @relayHash e347d4f1d101c640de371025fac4c202
+ * @generated SignedSource<<ea2e1d5d3570345409ca9f88f188329e>>
+ * @relayHash 3546cd68e4a9759ba2cdd83774bdb312
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 4b7081fa7949768972081017e8c37fa354027a28f6beed759825e7b0a6871741
+// @relayRequestID bc2fea583fa2e8b236fe193d1db248e54ef90b1b30b14e76c031ffa5f2a2790e
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -31,7 +31,7 @@ export type BoardCommentWriteMutation$data = {
       readonly post: {
         readonly replyCount: number;
       } | null | undefined;
-      readonly " $fragmentSpreads": FragmentRefs<"BoardComment_comment">;
+      readonly " $fragmentSpreads": FragmentRefs<"BoardAuthorKarma_entry" | "BoardComment_comment">;
     };
   } | {
     readonly __typename: "BoardWriteFailed";
@@ -97,28 +97,42 @@ v7 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "detail",
+  "name": "authorKarma",
   "storageKey": null
 },
 v8 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "unreadableKarmaSources",
+  "storageKey": null
+},
+v9 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "detail",
+  "storageKey": null
+},
+v10 = {
   "kind": "InlineFragment",
   "selections": [
-    (v7/*:: as any*/)
+    (v9/*:: as any*/)
   ],
   "type": "BoardWriteFailed",
   "abstractKey": null
 },
-v9 = {
+v11 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "id",
   "storageKey": null
 },
-v10 = [
-  (v9/*:: as any*/)
+v12 = [
+  (v11/*:: as any*/)
 ],
-v11 = {
+v13 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
@@ -170,6 +184,23 @@ return {
                     "storageKey": null
                   },
                   {
+                    "kind": "InlineDataFragmentSpread",
+                    "name": "BoardAuthorKarma_entry",
+                    "selections": [
+                      {
+                        "kind": "InlineFragment",
+                        "selections": [
+                          (v7/*:: as any*/),
+                          (v8/*:: as any*/)
+                        ],
+                        "type": "BoardEntry",
+                        "abstractKey": "__isBoardEntry"
+                      }
+                    ],
+                    "args": null,
+                    "argumentDefinitions": []
+                  },
+                  {
                     "args": null,
                     "kind": "FragmentSpread",
                     "name": "BoardComment_comment"
@@ -181,7 +212,7 @@ return {
             "type": "BoardCommentAdded",
             "abstractKey": null
           },
-          (v8/*:: as any*/)
+          (v10/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -229,11 +260,11 @@ return {
                     "plural": false,
                     "selections": [
                       (v6/*:: as any*/),
-                      (v9/*:: as any*/)
+                      (v11/*:: as any*/)
                     ],
                     "storageKey": null
                   },
-                  (v9/*:: as any*/),
+                  (v11/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -241,7 +272,7 @@ return {
                     "kind": "LinkedField",
                     "name": "parent",
                     "plural": false,
-                    "selections": (v10/*:: as any*/),
+                    "selections": (v12/*:: as any*/),
                     "storageKey": null
                   },
                   {
@@ -325,7 +356,7 @@ return {
                       {
                         "kind": "InlineFragment",
                         "selections": [
-                          (v11/*:: as any*/),
+                          (v13/*:: as any*/),
                           {
                             "alias": null,
                             "args": null,
@@ -396,15 +427,15 @@ return {
                       {
                         "kind": "InlineFragment",
                         "selections": [
-                          (v11/*:: as any*/),
-                          (v7/*:: as any*/)
+                          (v13/*:: as any*/),
+                          (v9/*:: as any*/)
                         ],
                         "type": "AttachmentUnavailable",
                         "abstractKey": null
                       },
                       {
                         "kind": "InlineFragment",
-                        "selections": (v10/*:: as any*/),
+                        "selections": (v12/*:: as any*/),
                         "type": "Node",
                         "abstractKey": "__isNode"
                       }
@@ -414,6 +445,8 @@ return {
                   {
                     "kind": "InlineFragment",
                     "selections": [
+                      (v7/*:: as any*/),
+                      (v8/*:: as any*/),
                       {
                         "alias": null,
                         "args": null,
@@ -499,23 +532,23 @@ return {
             "type": "BoardCommentAdded",
             "abstractKey": null
           },
-          (v8/*:: as any*/)
+          (v10/*:: as any*/)
         ],
         "storageKey": null
       }
     ]
   },
   "params": {
-    "cacheID": "e347d4f1d101c640de371025fac4c202",
-    "id": "4b7081fa7949768972081017e8c37fa354027a28f6beed759825e7b0a6871741",
+    "cacheID": "3546cd68e4a9759ba2cdd83774bdb312",
+    "id": "bc2fea583fa2e8b236fe193d1db248e54ef90b1b30b14e76c031ffa5f2a2790e",
     "metadata": {},
     "name": "BoardCommentWriteMutation",
     "operationKind": "mutation",
-    "text": "mutation BoardCommentWriteMutation(\n  $input: AddBoardCommentInput!\n) {\n  addBoardComment(input: $input) {\n    __typename\n    ... on BoardCommentAdded {\n      comment {\n        commentId\n        createdAt\n        post {\n          replyCount\n          id\n        }\n        ...BoardComment_comment\n        id\n      }\n    }\n    ... on BoardWriteFailed {\n      detail\n    }\n  }\n}\n\nfragment AttachmentNodes_attachments on AttachmentResult {\n  __isAttachmentResult: __typename\n  __typename\n  ... on Attachment {\n    attachmentId\n    sha256\n    url\n    mimeType\n    kind\n    bytes\n    width\n    height\n    filename\n    origin\n  }\n  ... on AttachmentUnavailable {\n    attachmentId\n    detail\n  }\n}\n\nfragment BoardAudience_audience on BoardAudience {\n  __isBoardAudience: __typename\n  __typename\n  ... on BoardAudienceTargets {\n    targets\n  }\n  ... on BoardAudienceBroadcast {\n    broadcast\n  }\n}\n\nfragment BoardComment_comment on BoardComment {\n  id\n  commentId\n  parent {\n    id\n  }\n  author\n  content\n  createdAtIso\n  audience {\n    __typename\n    ...BoardAudience_audience\n  }\n  attachments {\n    __typename\n    ...AttachmentNodes_attachments\n    ... on Node {\n      __isNode: __typename\n      id\n    }\n  }\n  ...BoardReactions_entry\n  ...BoardVotes_entry\n}\n\nfragment BoardReactions_entry on BoardEntry {\n  __isBoardEntry: __typename\n  id\n  reactions {\n    emoji\n    count\n    reacted\n  }\n  supportedReactionEmojis\n}\n\nfragment BoardVotes_entry on BoardEntry {\n  __isBoardEntry: __typename\n  id\n  votes\n  currentVote\n}\n"
+    "text": "mutation BoardCommentWriteMutation(\n  $input: AddBoardCommentInput!\n) {\n  addBoardComment(input: $input) {\n    __typename\n    ... on BoardCommentAdded {\n      comment {\n        commentId\n        createdAt\n        post {\n          replyCount\n          id\n        }\n        ...BoardAuthorKarma_entry\n        ...BoardComment_comment\n        id\n      }\n    }\n    ... on BoardWriteFailed {\n      detail\n    }\n  }\n}\n\nfragment AttachmentNodes_attachments on AttachmentResult {\n  __isAttachmentResult: __typename\n  __typename\n  ... on Attachment {\n    attachmentId\n    sha256\n    url\n    mimeType\n    kind\n    bytes\n    width\n    height\n    filename\n    origin\n  }\n  ... on AttachmentUnavailable {\n    attachmentId\n    detail\n  }\n}\n\nfragment BoardAudience_audience on BoardAudience {\n  __isBoardAudience: __typename\n  __typename\n  ... on BoardAudienceTargets {\n    targets\n  }\n  ... on BoardAudienceBroadcast {\n    broadcast\n  }\n}\n\nfragment BoardAuthorKarma_entry on BoardEntry {\n  __isBoardEntry: __typename\n  authorKarma\n  unreadableKarmaSources\n}\n\nfragment BoardComment_comment on BoardComment {\n  id\n  commentId\n  parent {\n    id\n  }\n  author\n  content\n  createdAtIso\n  audience {\n    __typename\n    ...BoardAudience_audience\n  }\n  attachments {\n    __typename\n    ...AttachmentNodes_attachments\n    ... on Node {\n      __isNode: __typename\n      id\n    }\n  }\n  ...BoardReactions_entry\n  ...BoardVotes_entry\n}\n\nfragment BoardReactions_entry on BoardEntry {\n  __isBoardEntry: __typename\n  id\n  reactions {\n    emoji\n    count\n    reacted\n  }\n  supportedReactionEmojis\n}\n\nfragment BoardVotes_entry on BoardEntry {\n  __isBoardEntry: __typename\n  id\n  votes\n  currentVote\n}\n"
   }
 };
 })();
 
-(node as any).hash = "605b2861aadf5bc1966bc4f901dc487e";
+(node as any).hash = "9a29033d1ded2b88d9d4534580b1d940";
 
 export default node;

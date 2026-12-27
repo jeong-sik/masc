@@ -24,10 +24,8 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: stuck }
-          - { os: ubuntu-24.04, what: lift-picture }
-          - { os: macos-26, what: lift-picture }
-          - { os: ubuntu-24.04, what: lift }
+          - { os: ubuntu-24.04, what: phones }
+          - { os: macos-26, what: phones }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

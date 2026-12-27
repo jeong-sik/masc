@@ -59,12 +59,12 @@ let check patches =
   in
   (* A wrong input into a tool run is still a wiring error, even if the
      other jack takes a different kind of filter. *)
-  let check_effect effect =
+  let check_effect kind =
     let selects (filter, (law : (_, _) Laws.cable)) =
       match law.cable_from with
       | Laws.From_elsewhere -> Some law
       | Laws.From_tool_input _ ->
-          if Patchbay_signal.selects_effect filter effect then Some law else None
+          if Patchbay_signal.selects_effect filter kind then Some law else None
     in
     Laws.check equal_wired_keeper equal_law_judge judges (List.filter_map selects paths)
   in

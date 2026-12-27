@@ -1447,7 +1447,9 @@ to = "keeper:Foo.in.inbox"
     absent "unpaired request does not name an answer" (read `Answer);
     write (guard_header ^ asks ^ answers ^ "review = \"\"\n");
     Alcotest.(check bool) "a repair takes effect" true
-      (match read `Message with Ok (Carried _) -> true | Ok (Not_wired | Turned_off _) | Error () -> false);
+      (match read `Message with
+       | Ok (Carried _) -> true
+       | Ok (Not_wired | Filtered _ | Turned_off _) | Error () -> false);
     write "[patch";
     unread "damaged after a good read" (read `Answer);
     Unix.unlink file;

@@ -68,7 +68,7 @@ it('goes to the order that was made', async () => {
 
 it('makes an order of what was typed in one line, and has every Keeper use it in the same save', async () => {
   act(() => { server.held.value = server.now = at('r1', { orders: [makeOrder('main', [terra])], keepers: [makeKeeper('planner', 'main', { followsDefault: true }), makeKeeper('writer', 'main')] }) })
-  await press(screen.getByRole('button', { name: '새 순서' }))
+  await press(screen.getByRole('button', { name: '모든 Keeper의 모델 정하기' }))
   const form = within(screen.getByTestId('models-new-order'))
   const search = form.getByRole('combobox')
   const enter = async (typed: string) => {
@@ -79,7 +79,7 @@ it('makes an order of what was typed in one line, and has every Keeper use it in
   await enter('terra 96k')
   await enter('nova low 160k')
   server.saves(at('r2'))
-  await press(form.getByRole('button', { name: '만들고 모든 Keeper에 적용' }))
+  await press(form.getByRole('button', { name: '모든 Keeper에 적용' }))
   expect(server.sent.map(({ changes }) => changes)).toMatchObject([[
     { change: 'describe_model', service: 'codex', model: 'nova', max_context: 160_000 },
     { change: 'set_order', order: 'sol', max_context: 96_000, steps: [{ model: 'sol', effort: 'high' }, { model: 'terra' }, { service: 'codex', model: 'nova', effort: 'low' }] },

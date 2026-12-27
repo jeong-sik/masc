@@ -25,12 +25,16 @@ let title view (choice : Models_choice.t) =
         | Error _ -> 0
       in
       at owner count
-  | New_order [] -> Say.make ~ko:"새 순서의 첫 모델" ~en:"First model of the new order"
-  | New_order (_ :: _ as chosen) ->
+  | New_order { for_everybody; chosen } ->
       let nth = List.length chosen + 1 in
-      Say.make
-        ~ko:(Printf.sprintf "새 순서의 %d번 모델" nth)
-        ~en:(Printf.sprintf "Model %d of the new order" nth)
+      if for_everybody then
+        Say.make
+          ~ko:(Printf.sprintf "모든 Keeper가 쓸 순서의 %d번 모델" nth)
+          ~en:(Printf.sprintf "Model %d for all Keepers" nth)
+      else
+        Say.make
+          ~ko:(Printf.sprintf "새 순서의 %d번 모델" nth)
+          ~en:(Printf.sprintf "Model %d of the new order" nth)
   | Everywhere { model; _ } ->
       Say.make
         ~ko:(Printf.sprintf "%s 모델을 모두 바꾸기" model)
@@ -43,14 +47,14 @@ let title view (choice : Models_choice.t) =
 (* The models a new order has so far. *)
 let chosen view (choice : Models_choice.t) =
   match choice.purpose with
-  | New_order (_ :: _ as chosen) ->
+  | New_order { chosen = _ :: _ as chosen; _ } ->
       let model index ({ call; _ } : Models_choice.chosen) =
         Say.concat ~sep:" "
           [ Say.literal (string_of_int (index + 1)); Models_words.model call.spec ]
       in
       let says = Say.concat ~sep:" → " (List.mapi model chosen) in
       Window.sentences view ~most:2 [ { urgent = false; says } ]
-  | New_order [] | Change _ | Add _ | Everywhere _ | Describe _ -> []
+  | New_order { chosen = []; _ } | Change _ | Add _ | Everywhere _ | Describe _ -> []
 
 (* How far the question of this account has come. *)
 let listing view : Models_items.listing option -> string = function
@@ -419,6 +423,7 @@ let window ~rows view (choice : Models_choice.t) : Window.t =
             match Models_choice.ready choice with
             | Some (first, next) ->
                 ( Models_reach.ready view.settings ~first ~next
+                    ~for_everybody:(Models_choice.for_everybody choice)
                   |> List.map (fun says : Models_sentence.t -> { urgent = false; says })
                   |> Window.sentences view ~most:explanation_lines
                 , None )

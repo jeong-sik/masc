@@ -581,10 +581,10 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
 
 1. **Models**: which model answers each Keeper, and which account pays. One
    sentence on top says whether every Keeper can be answered now. Below it:
-   - **Orders**: the models to try, first to last. The dot tells whether a model
-     can answer, and the one that answers now is marked. A resting model says when
-     it returns. Orders that no Keeper and no patch uses are folded into one line,
-     and `d` on it removes all of them.
+   - **Orders**: the models to try, first to last, with the Keepers that use them.
+     The dot tells whether a model can answer, and the one that answers now is
+     marked. A resting model says when it returns. Orders that no Keeper and no
+     patch uses are folded into one line, and `d` on it removes all of them.
    - **Shared model accounts**: each service with its accounts in the order they
      are called, their 5-hour and weekly use, when a resting account returns, and
      how long ago an account that needs you refused.
@@ -607,10 +607,11 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    | `Enter` | Change the selected model, or open the settings of the order, account or job |
    | `+` | Add a model after the last one |
    | `<` / `>` | Move the model or the account earlier / later |
-   | `e` | Replace this model everywhere it is used |
+   | `e` | Replace the selected model everywhere it is used, or choose the one to replace |
    | `d` | Take the model out, disconnect the account, or remove the order. Before an account goes, the models that only it answers are listed |
    | `x` | Stop sending the values set on this model, such as a temperature |
-   | `n` | Make a new order |
+   | `*` | Set the models for all Keepers: they are called in the order they are added with `+` |
+   | `n` | Make a new order, and leave the Keepers on theirs |
    | `w` | Move Keepers to another order |
    | `a` | Connect a model account |
    | `l` | Sign in to the account again, or see the command that does it, or replace its key |

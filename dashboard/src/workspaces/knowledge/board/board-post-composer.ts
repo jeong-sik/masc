@@ -109,7 +109,7 @@ export function BoardPostComposer(props: {
   }
 
   return html`
-    <form ref=${form} className="kn-section kn-inset" onSubmit=${send}>
+    <form ref=${form} aria-label="새 게시글 작성" className="kn-section kn-inset" onSubmit=${send}>
       <h2 className="kn-section-title">새 게시글 작성</h2>
       <input
         type="text"

@@ -52,8 +52,8 @@ const patchbay = {
 
 export const searchTerm = '오늘'
 export const boardSearch = {
-  match: fakePost('today', { title: searchTerm + '의 관측', body: '새벽에 본 하늘' }),
-  other: fakePost('yesterday', { title: '어제의 기록', body: '저녁 산책' }),
+  match: fakePost('today', { title: searchTerm + '의 관측', body: '새벽에 본 하늘', hearth: 'sky' }),
+  other: fakePost('yesterday', { title: '어제의 기록', body: '저녁 산책', hearth: 'walks' }),
 }
 const boardReads = new Map([boardList, boardPost, boardFeed].map(({ params }) => [params.name, params.text]))
 

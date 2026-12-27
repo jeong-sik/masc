@@ -10,7 +10,7 @@ import { setMark } from '../../../../tools/alphatex/studio-web/gp-marks.mjs'
 import { setAutomation, setBeatText, setMeasure } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
 import { editMix } from '../../../../tools/alphatex/studio-web/gp-mix-edit.mjs'
 import { markNotation } from '../../../../tools/alphatex/studio-web/gp-notation.mjs'
-import { notationTools } from '../../../../tools/alphatex/studio-web/gp-notation-panel.mjs'
+import { gpInspector } from '../../../../tools/alphatex/studio-web/gp-inspector.mjs'
 import { editMeasure } from '../../../../tools/alphatex/studio-web/gp-rhythm.mjs'
 import { append, attr, child, children, field, gpPlace, one, textOf } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
 
@@ -161,12 +161,10 @@ it('drives the notation controls through the GP edit callback', () => {
   const a = guitar(':8 0.1 0.1')
   const host = document.createElement('section')
   function show() {
-    const { score, tree } = a.current
-    host.replaceChildren()
-    notationTools({ host, score, tree, engine, pos: at, place: gpPlace(tree, score, at), apply(change) {
+    gpInspector(host, 'notation', a.current, at, change => {
       a.edit(change)
       show()
-    } })
+    }, { engine, zip })
   }
   show()
   const choose = (key, value) => {

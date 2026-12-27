@@ -1,9 +1,10 @@
 import { beatIn, isBeatRange, passageName } from './gp-beat-selection.mjs'
 import { barreOptions, beamOptions, markNotation, notationFields, stemOptions } from './gp-notation.mjs'
+import { makeOption } from './gp-option.mjs'
 import { writtenInstrument } from './gp-transpose-instrument.mjs'
 
 function menu(node, options, current) {
-  for (const [id, title] of Object.entries(options)) node.add(new Option(title, id))
+  for (const [id, title] of Object.entries(options)) node.append(makeOption(title, id))
   node.value = current
 }
 function clock(value) {

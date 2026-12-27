@@ -1,8 +1,9 @@
-// Fills the folder of fonts from Google Fonts. The name of a family is all that
-// is asked for outside: its files come whole, stay in the folder, and are cut
-// down on this machine, so what a sheet says is told to nobody.
-import { families, type Family } from './faces.ts'
-import { type FontFolder, same, type Style, styleFor, type Unfetched } from './fonts.ts'
+// Fills the folder of fonts from Google Fonts, and with a few free families that
+// are not there from the places where their makers keep them. The name of a family
+// is all that is asked for outside: its files come whole, stay in the folder, and
+// are cut down on this machine, so what a sheet says is told to nobody.
+import { families, type Family, type Open, type Pinned } from './faces.ts'
+import { digest, type FontFolder, same, type Style, styleFor, type Unfetched } from './fonts.ts'
 import { reason } from './reason.ts'
 import { type Font, glyphOf, openFont } from './sfnt.ts'
 import type { Wanted } from './wanted.ts'
@@ -37,7 +38,44 @@ function unusable(problem: unknown): never {
   throw new Error(`the font folder cannot be used, ${reason(problem)}`)
 }
 
+/** The files of a family, wherever they come from, and the text that goes along with them. */
+interface Source { readonly licence: string | undefined; file(style: Style): Promise<Buffer> }
+
 interface Listing { readonly manifest: { readonly files: readonly { filename: string; contents: string }[]; readonly fileRefs: readonly { filename: string; url: string }[] } }
+async function atGoogle(family: Family, ending: AbortSignal | undefined): Promise<Source> {
+  const { manifest } = JSON.parse((await get(LISTED + encodeURIComponent(family.family), ending)).toString('utf8').replace(/^\)\]\}'\n?/, '')) as Listing
+  return {
+    licence: manifest.files.find(f => /^(OFL|LICENSE|UFL)\.txt$/i.test(f.filename))?.contents,
+    async file(style) {
+      const styled = manifest.fileRefs.flatMap(ref => { const s = styleOf(ref.filename, family); return s && same(s, style) ? [ref] : [] })
+      // Of the files that draw one style, the variable one has all of its axes.
+      const ref = styled.find(r => r.filename.includes('-VariableFont_')) ?? styled[0]
+      if (!ref) throw new Error(`the font service has no file for weight ${style.weight}${style.italic ? ' italic' : ''}`)
+      if (!ref.url.startsWith(FILES)) throw new Error(`the font service names a file that is not its own: ${ref.url.slice(0, 100)}`)
+      return get(ref.url, ending)
+    },
+  }
+}
+
+/** The file that was there when its licence was read, and no other. */
+async function exact({ from, sha256 }: Pinned, ending: AbortSignal | undefined): Promise<Buffer> {
+  const data = await get(from, ending)
+  if (digest(data) !== sha256) throw new Error(`${new URL(from).host} sent another file than the one that is known here, so it is not used`)
+  return data
+}
+
+const BETWEEN_LICENCES = `\n${'-'.repeat(72)}\n\n`
+async function atItsMaker({ files, licence }: Open, ending: AbortSignal | undefined): Promise<Source> {
+  const texts = await Promise.all(licence.map(one => exact(one, ending)))
+  return {
+    licence: texts.join(BETWEEN_LICENCES),
+    async file({ weight }) {
+      const pinned = files.find(f => f.weight === weight)
+      if (!pinned) throw new Error(`no file is known here for weight ${weight}`)
+      return exact(pinned, ending)
+    },
+  }
+}
 
 export interface Fetcher {
   /** Brings the fonts that are not in the folder yet, and tells which did not come. */
@@ -80,17 +118,11 @@ export function openFetcher(folder: FontFolder, ending?: AbortSignal): Fetcher {
     }
     const cached = there.flatMap(({ font }) => font ? [font] : [])
     if (cached.length === there.length) return cached
-    const { manifest } = JSON.parse((await get(LISTED + encodeURIComponent(family.family), ending)).toString('utf8').replace(/^\)\]\}'\n?/, '')) as Listing
-    const licence = manifest.files.find(f => /^(OFL|LICENSE|UFL)\.txt$/i.test(f.filename))?.contents
+    const source = await (family.open ? atItsMaker(family.open, ending) : atGoogle(family, ending))
     return Promise.all(there.map(async ({ style, font }) => {
       if (font) return font
-      const styled = manifest.fileRefs.flatMap(ref => { const s = styleOf(ref.filename, family); return s && same(s, style) ? [ref] : [] })
-      // Of the files that draw one style, the variable one has all of its axes.
-      const ref = styled.find(r => r.filename.includes('-VariableFont_')) ?? styled[0]
-      if (!ref) throw new Error(`the font service has no file for weight ${style.weight}${style.italic ? ' italic' : ''}`)
-      if (!ref.url.startsWith(FILES)) throw new Error(`the font service names a file that is not its own: ${ref.url.slice(0, 100)}`)
-      const fresh = openFont(await get(ref.url, ending))
-      await folder.add(family, style, fresh, licence).catch(unusable)
+      const fresh = openFont(await source.file(style))
+      await folder.add(family, style, fresh, source.licence).catch(unusable)
       return fresh
     }))
   }

@@ -29,32 +29,37 @@ out of a grid; give its column `minmax(0, 1fr)`.
 
 ## Faces
 
-Take the face from how things are written in the place that you draw. These are all in Google Fonts, and any
-other family there works as well.
+Take the face from how things are written in the place that you draw. Each of these comes by its name alone, and so
+does any other family of Google Fonts.
 
 | Written like | Families | |
 |---|---|---|
 | Plain print and screens | Noto Sans KR, IBM Plex Sans KR, Gothic A1 (100 to 900, Plex to 700), Asta Sans (300 to 800), Nanum Gothic (400 700 800), Gowun Dodum | every syllable |
+| Screens of Korean apps and services | Pretendard, SUIT (both 100 to 900), Wanted Sans (400 to 900), SUITE for their titles (300 to 900) | every syllable |
 | Books and letters | Noto Serif KR (200 to 900), Nanum Myeongjo (400 700 800), Gowun Batang (400 700) | every syllable |
 | Old book titles, engraving | Song Myung, Diphylleia, Hahmlet (100 to 900) | titles |
 | Signs cut from sheet or painted by brush | Do Hyeon, Jua, Yeon Sung, Kirang Haerang | titles |
 | Posters, heavy print | Black Han Sans, Gasoek One, Bagel Fat One | titles |
-| A machine or a meter | Orbit, Gugi, Nanum Gothic Coding (fixed width, 400 700) | Coding also for text |
+| A machine or a meter | Orbit, Gugi, Nanum Gothic Coding, D2Coding (both of fixed width, 400 700) | the last two also for text |
 | A hand | Nanum Pen Script, Nanum Brush Script, Gaegu (300 400 700), Hi Melody, Gamja Flower | short words |
 
 - The faces for titles have about 2,400 to 2,800 syllables and mostly one weight. The report names a letter that a
   face does not have; then change the word or the face.
 - The first family that has a letter draws it. `"Fraunces", "Noto Serif KR", serif` gives Latin letters and digits to the
   first and Hangul to the second. Start with the Latin letters that the Korean face brings along.
-- Pretendard and SUIT are not in Google Fonts. To use them (or any other brand font), place `.woff2`, `.ttf`, or `.otf`
-  files in the shared folder and pass them in `design_draw`'s `fonts` argument:
-  `fonts: [{"family": "Pretendard", "file": "PretendardVariable.woff2"}]` (add `"weight"` such as `"400"` or `"45 920"`
-  and `"italic": true` when sending static weights). Up to 16 faces per draft, at most 20 MB per file.
-- Custom families resolve before Google Fonts. Valid `.woff2` files are preserved directly; `.ttf` and `.otf` files are
+- Pretendard is what the screens of many Korean products are set in, so a screen in it looks at home among them. In
+  D2Coding a syllable is exactly as wide as two Latin letters, so columns of code stay in line also with Hangul in them.
+- Pretendard, SUIT, SUITE, Wanted Sans, D2Coding and Spoqa Han Sans Neo (100 300 400 500 700, about 2,600 syllables) are
+  not in Google Fonts. masc brings them from their makers, so write their names and no link or `@font-face`.
+- To use a font that does not come by its name, such as that of a brand, place `.woff2`, `.ttf`, or `.otf` files in the
+  shared folder and pass them in `design_draw`'s `fonts` argument: `fonts: [{"family": "Rye Brand", "file": "RyeBrand.woff2"}]`
+  (add `"weight"` such as `"400"` or `"45 920"` and `"italic": true` when sending static weights). Up to 16 faces per
+  draft, at most 20 MB per file.
+- Custom families resolve before those that come by their name. Valid `.woff2` files are preserved directly; `.ttf` and `.otf` files are
   subsetted to the page's letters and packed to WOFF2. The report records each custom family's load status and the
   browser-used family so you can tell `loaded`, `partial_fallback` (missing non-Hangul glyphs), `partial_hangul_fallback`
   (e.g. a Latin-only brand font falling back to a Korean font for Hangul), and `corrupt` (unreadable bytes falling back
-  completely) apart. Without `fonts`, Pretendard and SUIT are not loaded and the next family in the CSS stack draws instead.
+  completely) apart. Without `fonts`, such a family is not loaded and the next one in the CSS stack draws instead.
 
 How wide letters come out at weight 400, in em of the size that you write. Seven syllables in Noto Sans KR at 48px
 take 7 x 0.91 x 48 = 306px, so they stand on one line of a phone.
@@ -68,7 +73,9 @@ take 7 x 0.91 x 48 = 306px, so they stand on one line of a phone.
 | Nanum Gothic | 0.91 | 0.59 | Do Hyeon | 0.87 | 0.58 |
 | Gowun Dodum | 0.94 | 0.54 | Jua | 0.90 | 0.62 |
 | Noto Serif KR | 0.92 | 0.52 | Yeon Sung | 0.75 | 0.47 |
-| Nanum Myeongjo | 0.91 | 0.51 | | | |
+| Nanum Myeongjo | 0.91 | 0.51 | D2Coding | 0.98 | 0.49 |
+| Pretendard | 0.89 | 0.60 | SUIT | 0.90 | 0.58 |
+| Wanted Sans | 0.89 | 0.61 | SUITE | 0.89 | 0.60 |
 
 ## Words
 

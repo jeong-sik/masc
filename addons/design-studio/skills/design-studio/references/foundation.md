@@ -56,7 +56,7 @@ keep area(glaze) <= 4%                                             because cobal
 | `alpha(ink, 8%)` | Ink that lets 92% through |
 | `over(ground, a, b)` | The colour with better contrast on the ground, which must be opaque |
 | `clear(colour, ground, 4.5)` | Lighten or darken the colour just enough to reach the given contrast. The ground must be opaque |
-| `"Gowun Batang", serif` | Families in the order of choice, the generic one without quotes. Any family of Google Fonts |
+| `"Gowun Batang", serif` | Families in the order of choice, the generic one without quotes. Any family of Google Fonts, and Pretendard (also JP and Std), SUIT, SUITE, Wanted Sans, D2Coding and Spoqa Han Sans Neo |
 | `curve(0.2, 0, 0, 1)` | An easing |
 | `shadow(0, 2px, 12px, alpha(ink, 12%))` | Across, down, blur, colour |
 

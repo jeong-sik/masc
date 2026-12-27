@@ -75,6 +75,10 @@ The only things that leave the machine are names of fonts: `design_draw`,
 fonts of a page from Google Fonts when they are not here yet. Reading and looking
 never fetch anything.
 
+A few free families that Google Fonts does not have, such as Pretendard, come
+from the repositories of their makers on GitHub. masc knows each file by its
+SHA-256 and refuses another one.
+
 masc hands one call at a time to an installation, so a call waits ten seconds at
 most for the program that draws. A drawing that takes longer goes on after the
 answer, and `design_look` shows it later. The program starts when a Keeper reads

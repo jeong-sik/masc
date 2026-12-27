@@ -241,12 +241,8 @@ let test_purge_checks_the_source_even_with_the_same_result =
   check (list string) "no backup" [] (backups config)
 ;;
 
-let test_reviewed_purge_preserves_the_source_on_backup_conflict =
-  with_keeper
-  @@ fun ~config ~trace_id ->
-  write_head config trace_id sound;
+let apply_with_conflicting_backup config trace_id =
   let id = preview_id config in
-  let source = Fs_compat.load_file (canonical config trace_id) in
   let session_dir = session_dir config trace_id in
   let snapshot = match Store.load_agent_core_exact_snapshot ~session_dir ~session_id:trace_id with
     | Ok snapshot -> snapshot
@@ -264,8 +260,36 @@ let test_reviewed_purge_preserves_the_source_on_backup_conflict =
    | Error (Purge_backup_failed _) -> ()
    | Error error -> fail (Checkpoints.purge_error_to_string error)
    | Ok _ -> fail "a conflicting backup must prevent installation");
-  check string "original retained" source (Fs_compat.load_file (canonical config trace_id));
   check string "backup retained" "different existing backup" (Fs_compat.load_file conflicting)
+;;
+
+let test_reviewed_purge_preserves_the_source_on_backup_conflict =
+  with_keeper
+  @@ fun ~config ~trace_id ->
+  write_head config trace_id sound;
+  let source = Fs_compat.load_file (canonical config trace_id) in
+  apply_with_conflicting_backup config trace_id;
+  check string "original retained" source (Fs_compat.load_file (canonical config trace_id))
+;;
+
+let test_backup_conflict_after_the_recovery_line =
+  with_keeper
+  @@ fun ~config ~trace_id ->
+  write_head ~boundary:Agent_core.Checkpoint_objects.Turn_continues config trace_id broken;
+  start_log config trace_id;
+  let after =
+    match Checkpoints.purge_current config ~keeper_name ~request:Preview with
+    | Ok plan -> plan.report.messages_after
+    | Error error -> fail (Checkpoints.purge_error_to_string error)
+  in
+  let before = List.length broken in
+  apply_with_conflicting_backup config trace_id;
+  let source = head config trace_id in
+  check int "the open turn was sealed" 0 source.open_messages;
+  check int "no message was removed" before source.closed_messages;
+  check string "the log still names the closed messages"
+    (Printf.sprintf "started at 0\nreset recovered %d to %d, naming %d" before after before)
+    (log_text config)
 ;;
 
 let test_archive_replaced_after_preparation =
@@ -598,6 +622,8 @@ let () =
             test_archive_replaced_after_preparation
         ; test_case "backup conflict preserves both original and backup" `Quick
             test_reviewed_purge_preserves_the_source_on_backup_conflict
+        ; test_case "a failed recovery keeps the closed messages and their reset line" `Quick
+            test_backup_conflict_after_the_recovery_line
         ; test_case "a purge against a turn log it cannot read replaces nothing" `Quick
             test_a_purge_against_an_unreadable_turn_log_replaces_nothing
         ; test_case "a rewrite writes no line" `Quick test_a_rewrite_writes_no_line

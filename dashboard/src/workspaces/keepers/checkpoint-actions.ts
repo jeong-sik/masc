@@ -102,7 +102,7 @@ export function KeeperCheckpointActions(props: Props) {
     canAdminOperatorKeeper(ownership, session) && canManageWorkspaceContent(session)
   const allowed = canClean(authSession.value)
   const available = inventory !== null && inventory.keeper === keeper
-    && inventory.trace_id.trim() !== '' && inventory.current_status === 'available'
+    && inventory.trace_id.trim() !== '' && inventory.current_status === 'available' && inventory.current !== null
   const revision = inventory?.current?.snapshot_id ?? inventory?.trace_id ?? 'none'
   const cancel = () => setState({ kind: 'idle' })
 

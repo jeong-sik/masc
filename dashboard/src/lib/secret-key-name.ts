@@ -13,15 +13,38 @@ const SAFE_METADATA_SUFFIXES = [
   '_source', '_header', '_prefix', '_set', '_present', '_configured',
 ] as const
 
+const AUTHORIZATION_HEADERS = new Set(['proxy-authorization', 'authorization'])
+/** Matches Secret_patterns.sensitive_header_names in the server and TUI. */
+const SENSITIVE_HEADER_NAMES = [
+  'x-goog-api-key', 'x-auth-token', 'x-api-key', 'api-key',
+  ...AUTHORIZATION_HEADERS, 'set-cookie', 'cookie',
+]
+const SENSITIVE_HEADER = new RegExp(
+  String.raw`\b(?:${SENSITIVE_HEADER_NAMES.join('|')})[ \t]*:[^\r\n]+`, 'gi',
+)
+
+export function hasSensitiveHeaderValue(text: string): boolean {
+  if (!text.includes(':')) return false
+  for (const field of text.match(SENSITIVE_HEADER) ?? []) {
+    const colon = field.indexOf(':')
+    const name = field.slice(0, colon).trim().toLowerCase()
+    const value = field.slice(colon + 1).trim()
+    if (!value || value === '[REDACTED]') continue
+    if (AUTHORIZATION_HEADERS.has(name) && value.toLowerCase() === 'bearer') continue
+    return true
+  }
+  return false
+}
+
 /** The names OCaml `Secret_patterns.is_sensitive_key` answers true for. */
 const EXACT_SENSITIVE_KEYS = new Set([
+  ...SENSITIVE_HEADER_NAMES,
   'access_key', 'access_key_id', 'access_token', 'api_key', 'api_secret',
-  'api_token', 'apikey', 'auth_token', 'authorization', 'bearer_token',
-  'client_secret', 'cookie', 'credential', 'credentials', 'id_token',
-  'passphrase', 'password', 'passwd', 'private_key', 'proxy-authorization',
+  'api_token', 'apikey', 'auth_token', 'bearer_token',
+  'client_secret', 'credential', 'credentials', 'id_token',
+  'passphrase', 'password', 'passwd', 'private_key',
   'refresh_token', 'secret', 'secret_access_key', 'secret_key',
-  'secretaccesskey', 'session_token', 'set-cookie', 'token',
-  'x-api-key', 'x-auth-token', 'x-goog-api-key',
+  'secretaccesskey', 'session_token', 'token',
   'www-authenticate', 'proxy-authenticate', 'authentication-info',
   'proxy-authentication-info',
 ])

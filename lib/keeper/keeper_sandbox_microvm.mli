@@ -110,7 +110,7 @@ type policy_proxy =
 val apple_policy_environment : policy_proxy -> (string * string) list
 
 val network_args_for :
-  Keeper_microvm_backend.t ->
+  Keeper_microvm_backend.container ->
   dns:string option ->
   keeper_name:string ->
   policy_proxy:policy_proxy option ->
@@ -170,17 +170,18 @@ val image_present_result_for :
 (** The gate's answer for one probe outcome. [name] is the Keeper's catalog
     name, when declared. A missing image gives the recovery steps the
     selected backend supports: [masc sandbox-image] builds into [container]'s
-    and [nerdctl]'s store, a build reaches [msb]'s through [msb load], and on
-    every backend [masc sandbox-image promote] records a tag that store has. *)
+    and [nerdctl]'s store. [msb load] imports an archive. [masc-firecracker
+    image import] installs a kernel and root filesystem. On every backend
+    [masc sandbox-image promote] records a reference that store has. *)
 
 type json_shape =
   | Json_array
       (** One array of records: [container image list --format json],
           [container image inspect], [msb image list --format json],
-          [nerdctl image inspect --mode native]. *)
+          [nerdctl image inspect --mode native], [masc-firecracker image list]. *)
   | Json_object
-      (** One bare object: [msb image inspect --format json], which answers a
-          record rather than the array of one Docker's grammar returns. *)
+      (** One bare object: [msb image inspect --format json] or
+          [masc-firecracker image inspect]. *)
   | Json_lines
       (** One JSON object per line: [nerdctl images] with a Go template. *)
 
@@ -191,12 +192,13 @@ val image_listing_shape_for : Keeper_microvm_backend.t -> json_shape
 
 val image_listing_argv_for : Keeper_microvm_backend.t -> string list
 (** The listing that proves this runtime's image store was readable.
-    [image list --format json] for [container] and [msb]; [images] with a Go
+    [image list] for [masc-firecracker], [image list --format json] for
+    [container] and [msb], [images] with a Go
     template for [nerdctl], which has no [image list] subcommand. *)
 
 val image_inspect_shape_for : Keeper_microvm_backend.t -> json_shape
-(** Which shape this runtime answers a single-image inspect in. [msb] answers
-    an object where the other two answer an array of one; reading its answer
+(** Which shape this runtime answers a single-image inspect in. [msb] and
+    [masc-firecracker] answer an object. Reading that answer
     with the array check reports [Image_probe_failed] for an image that is
     present, which is the inverse of what the probe is for. *)
 
@@ -240,14 +242,14 @@ type constraint_refusal =
   }
 
 val constraint_refusals_message :
-  Keeper_microvm_backend.t -> constraint_refusal list -> string
+  'a Keeper_microvm_backend.runtime -> constraint_refusal list -> string
 (** One [microvm_constraint_unexpressible:] line naming the runtime and every
     guarantee it could not spell, with each runtime's own reason. No cap and
     no "and N more": a boot refusal an operator has to guess the rest of is
     the reason the guarantee was silently dropped before. *)
 
 val turn_start_argv_for :
-  Keeper_microvm_backend.t ->
+  Keeper_microvm_backend.container ->
   container_name:string ->
   label_args:string list ->
   uid:int ->
@@ -282,7 +284,7 @@ val turn_start_argv_for :
     can tell which runtime it came from without reading the keeper's TOML. *)
 
 val exec_argv_for :
-  Keeper_microvm_backend.t ->
+  Keeper_microvm_backend.container ->
   container_name:string ->
   uid:int ->
   gid:int ->
@@ -957,7 +959,7 @@ val first_handoff_build_cleanup_script : keeper_work_root:string -> string
     a guest this process has already handed to a turn. *)
 
 val build_scan_argv_for
-  :  Keeper_microvm_backend.t
+  :  Keeper_microvm_backend.container
   -> container_name:string
   -> keeper_work_root:string
   -> uid:int
@@ -1014,7 +1016,7 @@ val build_argv_values_budget_bytes : int
     string against MAX_ARG_STRLEN (128 KiB). *)
 
 val build_link_apply_requests_for
-  :  Keeper_microvm_backend.t
+  :  Keeper_microvm_backend.container
   -> container_name:string
   -> keeper_work_root:string
   -> uid:int
@@ -1047,13 +1049,13 @@ val build_target_mkdir_requests : container_name:string -> targets:string list -
     at [/usr/bin/python3] or [/usr/local/bin/python3]. *)
 
 val work_volume_search_argv_for :
-  Keeper_microvm_backend.t -> container_name:string -> string list option
+  Keeper_microvm_backend.container -> container_name:string -> string list option
 (** For nerdctl, add search permission on the root-owned work volume before
     using its keeper directory. Run only after confirming the guest mount.
     Other backends need no permission change. *)
 
 val keeper_work_root_mkdir_argv_for :
-  Keeper_microvm_backend.t -> container_name:string -> keeper_name:string -> string list
+  Keeper_microvm_backend.container -> container_name:string -> keeper_name:string -> string list
 (** Create {!keeper_work_root} inside the guest, in one exec. The host
     does not access the working tree directly. Apple uses an ext4 disk and
     nerdctl a runtime-managed directory. The volume
@@ -1062,7 +1064,7 @@ val keeper_work_root_mkdir_argv_for :
     applies only to a new directory. Idempotent. *)
 
 val keeper_work_root_write_probe_argv_for
-  :  Keeper_microvm_backend.t
+  :  Keeper_microvm_backend.container
   -> container_name:string
   -> uid:int
   -> gid:int
@@ -1076,7 +1078,7 @@ val keeper_work_root_write_probe_argv_for
     but absence of that output does not establish a permissions problem. *)
 
 val work_volume_mounted_probe_argv_for
-  :  Keeper_microvm_backend.t
+  :  Keeper_microvm_backend.container
   -> container_name:string
   -> string list
 (** Boot invariant: read [/proc/mounts] as root inside the guest.
@@ -1125,7 +1127,7 @@ val running_of_inspect_json_for
   -> (bool, string) result
 (** Whether the guest this backend describes is running.
 
-    Each backend owns its own parse: [container inspect] must answer exactly
+    [container inspect] and [masc-firecracker inspect] must answer exactly
     one object with duplicate-free row/status keys and state [running] or
     [stopped]. Other states are unknown, not stopped.
     [msb inspect --format json] answers a flat

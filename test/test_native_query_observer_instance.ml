@@ -108,9 +108,55 @@ let test_admitted_streams_attest_and_release () =
     check bool (path ^ " exposes the advertised byte deadline") true
       (List.mem Server_mcp_transport_http_headers.observer_idle_timeout_header exposed)) paths);
   check int "an ended model query has no source subscription" 0
-    (Sse.external_subscriber_count_with_prefix "model-metrics:");
+    (Sse.external_subscriber_count_with_prefix
+       (Server_change_stream.subscription_prefix Server_model_metrics_stream.stream_path));
   check int "an ended tool query has no source subscription" 0
-    (Sse.external_subscriber_count_with_prefix "tool-series:")
+    (Sse.external_subscriber_count_with_prefix
+       (Server_change_stream.subscription_prefix Server_tool_metrics_series_stream.stream_path))
+;;
+
+let test_a_metrics_stream_sends_each_changed_answer () =
+  with_workspace (fun ~state ~clock ~router ~fx ->
+    let config = Mcp_server.workspace_config state in
+    let output = Buffer.create 2048 in
+    let status, _, drain =
+      request ~output router Server_tool_metrics_series_stream.stream_path
+        (Masc_test_rbac_fixture.admin_headers fx @ [ Sse_wire.instance_header, original ])
+    in
+    check int "the stream is admitted" 200 status;
+    let frames () =
+      Buffer.contents output
+      |> String.split_on_char '\n'
+      |> List.filter (String.starts_with ~prefix:"data: ")
+    in
+    let rec wait_for count =
+      ignore (drain () : bool);
+      if List.length (frames ()) < count then (
+        Eio.Fiber.yield ();
+        wait_for count)
+    in
+    let calls frame =
+      String.sub frame 6 (String.length frame - 6)
+      |> Yojson.Safe.from_string
+      |> Yojson.Safe.Util.member "total"
+      |> Yojson.Safe.Util.member "call_count"
+      |> Yojson.Safe.Util.to_int
+    in
+    Fun.protect ~finally:Tool_metrics_store.reset_for_testing (fun () ->
+      Eio.Time.with_timeout_exn clock 10. (fun () -> wait_for 1);
+      (match
+         Tool_metrics_store.insert ~masc_root:(Workspace.masc_dir config) ~result_bytes:0
+           ~failure_class:None
+           { record_id = "one-call"; ts = Unix.gettimeofday () -. 1.0; tool_name = "read"
+           ; disposition = "completed"; duration_ms = 2.0
+           }
+       with
+       | Ok () -> ()
+       | Error detail -> fail detail);
+      Workspace_dataset_event.announce_dashboard_observation ~scope:`Workspace `Tool_metrics;
+      Eio.Time.with_timeout_exn clock 10. (fun () -> wait_for 2);
+      check (list int) "the first answer, then the answer with the new call" [ 0; 1 ]
+        (List.map calls (frames ()))))
 ;;
 
 (* The fleet stream names no Keeper, so it takes any member and asks for no
@@ -202,5 +248,6 @@ let () = run "native query original observer instance" [Server_connector_change_
   test_case "private catalog reader and workspace-bound POST" `Quick test_connector_instance;
   test_case "all three actual routes require the original instance" `Quick test_all_routes_require_original_instance;
   test_case "admitted streams attest and release" `Quick test_admitted_streams_attest_and_release;
+  test_case "a metrics stream sends each changed answer" `Quick test_a_metrics_stream_sends_each_changed_answer;
   test_case "the fleet stream sends a scan" `Quick test_the_fleet_stream_sends_a_scan;
   test_case "the fleet stream follows a removed manifest" `Quick test_the_fleet_stream_follows_a_removed_manifest]]

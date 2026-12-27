@@ -84,12 +84,10 @@ val observe_cost_24h_usd_now :
     readers and returns [(observed_at, observation)] sampled when the shared
     scan starts. *)
 
-val is_invalidation : Masc.Sse.external_event -> bool
-(** Select the existing typed [Model_metrics] input. Workspace authority is
-    admitted by {!Masc.Sse.subscribe_external} before the initial read. *)
+val topics : Sse_event.Types.dashboard_observation_topic list
+(** The changes an open stream reads its answer again after. *)
 
 val add_routes :
   sw:Eio.Switch.t -> clock:float Eio.Time.clock_ty Eio.Resource.t ->
   Http_server_eio.Router.t -> Http_server_eio.Router.t
-(** Requires the original observation's [Sse_wire.instance_header]. Success
-    attests that exact instance. *)
+(** The stream of {!Server_change_stream.add_route} at {!stream_path}. *)

@@ -1,4 +1,5 @@
 let stream_path = "/api/v1/models/metrics/stream"
+let topics = [ `Model_metrics ]
 let max_window_minutes = 7 * 24 * 60
 let max_cached_windows = Model_inference_metrics_kept.max_cached_windows
 let max_cached_staleness_s = Model_inference_metrics_kept.max_cached_staleness_s
@@ -313,93 +314,29 @@ let observe_cost_24h_usd_now ?(name = __FUNCTION__) ~base_path () =
   finish_cost_24h_observation ~base_path ~cache_was_absent shared
 ;;
 
-let observation_dataset = Workspace_dataset_event.dataset_name
-    (Workspace_dataset_event.Dashboard_observation { topic = `Model_metrics; scope = `Workspace })
-
-let is_invalidation (event : Sse.external_event) =
-  if Safe_ops.json_string_opt "type" event.ext_payload <> Some Workspace_dataset_event.event_type
-     || Safe_ops.json_string_opt "dataset" event.ext_payload <> Some observation_dataset
-  then false
-  else match Sse_event.dashboard_observation_changed_payload_of_json event.ext_payload with
-    | Error _ -> false
-    | Ok payload -> payload.topic = `Model_metrics
-;;
-
-let serve ~sw ~clock ~base_path ~request ~may_read reqd =
-  let response =
-    Httpun.Response.create ~headers:(Server_observer_instance.response_headers ()) `OK
+(* Each connection folds only the rows written since its previous answer. *)
+let reader ~(config : Workspace.config) request =
+  let base_path = config.base_path in
+  let now = Time_compat.now () in
+  let kept =
+    ref
+      ( now
+      , Model_inference_metrics_kept.load_shared ~base_path
+          ~window_minutes:request.window_minutes ~now
+          ~fallback:Model_inference_metrics_kept.empty )
   in
-  let output = Server_sse_response.respond ~sw ~clock
-      ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
-      ~flush_headers_immediately:true reqd response in
-  Server_sse_response.serve ~sw output (fun () ->
-    Eio.Switch.run (fun stream_sw ->
-      let initial_now = Time_compat.now () in
-      let kept =
-        ref
-          ( initial_now
-          , Model_inference_metrics_kept.load_shared
-              ~base_path ~window_minutes:request.window_minutes
-              ~now:initial_now ~fallback:Model_inference_metrics_kept.empty )
-      in
-      let changes = Change_signal.create () in
-      let active = Atomic.make true in
-      let id = "model-metrics:" ^ Random_id.uuid_v7 () in
-      let callback event =
-        if Atomic.get active && is_invalidation event then Change_signal.announce changes in
-      Server_bootstrap_http.with_cleanups_on_release ~sw:stream_sw
-        [ (fun () -> Atomic.set active false; Sse.unsubscribe_external id) ];
-      (* Subscribe before the first pool read. A concurrent committed source
-         retains one trailing read, including while the first answer is sent. *)
-      Sse.subscribe_external ~id ~may_read ~callback
-        ~is_alive:(fun () -> Atomic.get active) ();
-      let send frame =
-        match Server_sse_response.send output frame with
-        | Written -> true
-        | Closed | Stalled -> false in
-      let rec deliver () =
-        if not (Server_sse_response.is_closed output) then (
-          let next_at, next, result =
-            read_cached_snapshot_now ~name:__FUNCTION__ ~fallback:(!kept)
-              ~base_path ~request ()
-          in
-          kept := (next_at, next);
-          match result with
-          | Error detail -> ignore (send (Sse_wire.format_event_yojson (`Assoc ["error", `String detail])))
-          | Ok snapshot ->
-              if send (frame_text snapshot) && not snapshot.retry_read then wait snapshot.next_change_at)
-      and wait deadline =
-        (* With no deadline only a change or the end wakes the stream. *)
-        let due () = match deadline with
-          | None -> Eio.Fiber.await_cancel ()
-          | Some at -> Eio.Time.sleep clock (max 0.0 (at -. Time_compat.now ())) in
-        let action = Eio.Fiber.first
-            (fun () -> Server_sse_response.await_closed output; `Closed)
-            (fun () -> Eio.Fiber.first
-              (fun () -> Change_signal.await changes; `Changed)
-              (fun () -> due (); `Deadline)) in
-        match action with
-        | `Closed -> ()
-        | `Changed | `Deadline -> deliver ()
-      in
-      deliver ()))
+  fun () ->
+    let observed_at, next, result =
+      read_cached_snapshot_now ~name:__FUNCTION__ ~fallback:(!kept) ~base_path ~request ()
+    in
+    kept := (observed_at, next);
+    match result with
+    | Error detail -> Server_change_stream.Refused detail
+    | Ok snapshot when snapshot.retry_read -> Last (frame_text snapshot)
+    | Ok snapshot ->
+      Until_change { frame = frame_text snapshot; next_change_at = snapshot.next_change_at }
 ;;
 
 let add_routes ~sw ~clock router =
-  router |> Server_route.get Server_route.Read_auth stream_path (fun state req reqd ->
-    Http_server_eio.Response.with_scoped_headers
-      (Http_server_eio.Response.scoped_headers () @ Server_auth.public_read_cors_headers req) (fun () ->
-    match request req with
-    | Error detail -> Http_server_eio.Response.json_value ~status:`Bad_request
-        (`Assoc ["error", `String detail]) reqd
-    | Ok request ->
-        (match Server_observer_instance.admit req with
-         | Error refusal -> Server_observer_instance.refuse refusal reqd
-         | Ok () ->
-             (match Server_keeper_event_readers.current () with
-             | None -> Server_auth_gate_wrappers.respond_request_authority_missing reqd
-             | Some admission ->
-               serve ~sw ~clock
-                 ~base_path:(Mcp_server.workspace_config state).base_path ~request
-                 ~may_read:(Server_keeper_event_readers.may_read admission) reqd))))
+  Server_change_stream.add_route ~sw ~clock ~path:stream_path ~topics ~request ~reader router
 ;;

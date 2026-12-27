@@ -1433,14 +1433,15 @@ The saved `my_aircheck.reflection` stays private to that author. It never queues
 speech, edits a script, or becomes a booking note. Earlier script feedback and
 the author's after-show observation remain separate. The clock records the
 start sequence at both ends of an assignment, so resuming the same programme
-after a clock reset isolates the resumed portion. Older observations without
-sequence boundaries are omitted if the assignment is ambiguous.
+after a clock reset isolates the resumed portion. A line must start after the
+opening sequence and at or before the closing sequence. If either boundary
+is missing, the report omits `my_aircheck` and `reflect` rejects the note
+with `stale_self_review`. Zero is a valid opening sequence.
 
 `clock.identity_source` is `airtime` when the worker recorded the programme
-key on duty. For older shifts, `booking` means the report reconstructs the
-scheduled identity from the stored assignment. It excludes segments without
-a matching key. In particular, very old recordings without programme keys
-and old continuous schedules can have incomplete coverage.
+key on duty. A booked shift can also end without a microphone observation.
+In that case `booking` means the shared report uses the programme key of
+the stored assignment. Both sources exclude segments without a matching key.
 
 - Compare the booking in `slot` with `presenter_starts` for each actual speaker.
   Counts include relief and presenter-read news. A desk bulletin does not

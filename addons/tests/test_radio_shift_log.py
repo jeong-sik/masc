@@ -1,5 +1,6 @@
 """Only started playout supports a programme report."""
 
+from collections.abc import Iterator
 from contextlib import contextmanager, redirect_stdout
 import io
 import json
@@ -96,12 +97,14 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         request["caller"] = {"kind": "keeper", "name": actor}
         return (await self.worker.call("lane_call", request))["structuredContent"]
 
-    def observed_host(self):
-        # A clock assignment is evidence additional to a booking.
-        self.store.db.execute(
-            "INSERT INTO shift_airtime(shift_id,channel,observed_at,programme_key) VALUES (?,?,?,?)",
-            (self.shift["id"], "cinema", self.start, self.key),
-        )
+    @contextmanager
+    def observed_host(self, *, offset: int = 0) -> Iterator[None]:
+        sid = self.shift["id"]
+        now = self.start + offset
+        self.store.transition_shift(sid, ShiftStatus.ON_AIR, now=now)
+        self.store.record_shift_programme(sid, self.key, now)
+        yield
+        self.store.transition_shift(sid, ShiftStatus.COMPLETED, now=self.end)
 
     async def reflect(self, segment, *, actor="host-b", revision=0, change="다음에는 그 발소리를 물어본다.", **kw):
         return await self.report(actor, action="reflect", reflection_revision=revision, self_review={
@@ -110,11 +113,11 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         }, **kw)
 
     async def test_completed_host_can_reflect_after_the_last_mic_without_a_new_draft(self):
-        self.observed_host()
-        line = self.piece(7100, text="어디서 발걸음이 멎었나요?")
-        self.piece(7120, text="another host", speaker="host-a")
-        self.piece(7130, text="cut", status=SegmentStatus.SKIPPED)
-        self.piece(None, text="not aired", status=SegmentStatus.QUEUED)
+        with self.observed_host():
+            line = self.piece(7100, text="어디서 발걸음이 멎었나요?")
+            self.piece(7120, text="another host", speaker="host-a")
+            self.piece(7130, text="cut", status=SegmentStatus.SKIPPED)
+            self.piece(None, text="not aired", status=SegmentStatus.QUEUED)
         # The live recent-lines window is already closed.
         self.store.record_channel_closure("cinema", self.end)
         view = (await self.report("host-b"))["my_aircheck"]
@@ -147,11 +150,12 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         old = self.piece(5)
         self.assertNotIn("my_aircheck", await self.report("host-b"))
         self.assertEqual((await self.reflect(old))["code"], "stale_self_review")
-        self.observed_host()
-        current = [self.piece(t) for t in (20, 40, 60)]
-        other = self.piece(70, speaker="host-a")
-        guest = self.piece(80, guest=True)
-        for segment in (old, other, guest, self.piece(7199)):
+        with self.observed_host():
+            current = [self.piece(t) for t in (20, 40, 60)]
+            other = self.piece(70, speaker="host-a")
+            guest = self.piece(80, guest=True)
+            unfinished = self.piece(7199)
+        for segment in (old, other, guest, unfinished):
             self.assertEqual((await self.reflect(segment))["code"], "stale_self_review")
         for actor in ("host-a", "editor", "guest-c"):
             self.assertEqual((await self.reflect(current[0], actor=actor))["code"], "forbidden")
@@ -172,8 +176,8 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_active_host_alone_finds_the_previous_report_on_the_same_channel(self):
         # Another slot follows immediately. There is no final script to carry a note.
-        self.observed_host()
-        final = self.piece(7170)
+        with self.observed_host():
+            final = self.piece(7170)
         self.air.config.station_path.write_text(self.air.config.station_path.read_text() + """
   [[channels.shows]]
   start_hour = 18
@@ -228,13 +232,10 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_late_observation_cannot_claim_an_older_entry_or_another_programme(self):
         old = self.piece(1)
-        self.store.db.execute(
-            "INSERT INTO shift_airtime(shift_id,channel,observed_at,programme_key) VALUES (?,?,?,?)",
-            (self.shift["id"], "cinema", self.start + 30, self.key),
-        )
-        eligible = self.piece(60)
-        self.key = "different"
-        self.piece(120)
+        with self.observed_host(offset=30):
+            eligible = self.piece(60)
+            self.key = "different"
+            self.piece(120)
         self.assertEqual((await self.reflect(old))["code"], "stale_self_review")
         view = await self.reflect(eligible)
         self.assertEqual([x["voice_segment_id"] for x in view["lines"]], [eligible])
@@ -274,8 +275,11 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.reflect(wrong))["code"], "stale_self_review")
         self.assertEqual((await self.reflect(kept))["reflection_revision"], 1)
 
-    async def test_an_ambiguous_legacy_assignment_has_no_private_aircheck(self):
-        self.observed_host()
+    async def test_an_assignment_without_start_numbers_has_no_private_aircheck(self):
+        self.store.db.execute(
+            "INSERT INTO shift_airtime(shift_id,channel,observed_at,programme_key) VALUES (?,?,?,?)",
+            (self.shift["id"], "cinema", self.start, self.key),
+        )
         line = self.piece(600)
         self.store.db.execute(
             "INSERT INTO shift_airtime(shift_id,channel,observed_at,programme_key) VALUES (?,?,?,?)",
@@ -285,8 +289,8 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.reflect(line))["code"], "stale_self_review")
 
     async def test_reflection_rechecks_the_completed_assignment_under_the_write_lock(self):
-        self.observed_host()
-        line = self.piece(600)
+        with self.observed_host():
+            line = self.piece(600)
         transaction = self.store.transaction
 
         @contextmanager

@@ -69,7 +69,7 @@ let check_comments store =
       ~observe_refusal:(Board_comments_source.observe_guard_refusal store observation)
       ~refusal:Board_comments_source.refusal
   | Comments_unobserved | Comments_publishing _ | Comments_refused _
-  | Comments_unsettled _ | Comments_recovered _ -> unavailable
+  | Comments_unsettled _ -> unavailable
 
 let prepare ?(confirm_current = false) store target =
   let missing () = Board_core.with_lock store (fun () -> absent store target) in

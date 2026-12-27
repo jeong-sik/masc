@@ -719,7 +719,7 @@ let refused_sources =
           match store.Board.comments_source with
           | Board.Comments_readable _ -> true
           | Board.Comments_unobserved | Board.Comments_publishing _
-          | Board.Comments_recovered _ | Board.Comments_refused _
+          | Board.Comments_refused _
           | Board.Comments_unsettled _ -> false)
     }
   ; { name = "votes"
@@ -1046,7 +1046,7 @@ let accepted what = function
 let comments_readable store =
   match store.Board.comments_source with
   | Board.Comments_readable _ -> true
-  | Board.Comments_unobserved | Board.Comments_publishing _ | Board.Comments_recovered _
+  | Board.Comments_unobserved | Board.Comments_publishing _
   | Board.Comments_refused _ | Board.Comments_unsettled _ -> false
 ;;
 

@@ -54,7 +54,7 @@ let diagnostic_to_string = function
   | Comments_raised_diagnostic { stage; exception_; _ } ->
     stage_name stage ^ ": " ^ Printexc.to_string exception_
 
-let failure_to_board_error failure = Io_error (match failure with
+let rec failure_message = function
   | Comments_not_observed -> "comments source has not been explicitly loaded"
   | Comments_rows_rejected errors ->
     List.map (function
@@ -66,19 +66,24 @@ let failure_to_board_error failure = Io_error (match failure with
   | Comments_source_binding_mismatch -> "comments source belongs to another captured workspace"
   | Comments_snapshot_stale -> "captured comments snapshot is stale"
   | Comments_publication_pending -> "comments append has unfinished model publication"
-  | Comments_reload_required -> "comments storage recovery requires a full model reload"
   | Comments_workspace_refused rejection -> Board_workspace_binding.rejection_to_string rejection
-  | Comments_raised { exception_; _ } -> Printexc.to_string exception_)
+  | Comments_raised { exception_; _ } -> Printexc.to_string exception_
+  | Comments_write_unknown failure ->
+    Printf.sprintf
+      "an earlier write of the comments has an unknown outcome (%s), so comments stay refused. Restart the \
+       server to reload the Board from the file."
+      (failure_message failure)
+
+let failure_to_board_error failure = Io_error (failure_message failure)
 
 let history = function
   | Comments_unobserved -> No_comments_observation
   | Comments_readable receipt | Comments_publishing receipt -> Comments_observed receipt.observation
-  | Comments_recovered receipt -> Comments_observed receipt.fence
   | Comments_refused { last_observed; _ } -> last_observed
   | Comments_unsettled { pending; _ } -> Comments_observed pending.expected
 
 let refuse store ~seen failure diagnostics = match store.comments_source with
-  | Comments_unsettled _ | Comments_publishing _ | Comments_recovered _ -> ()
+  | Comments_unsettled _ | Comments_publishing _ -> ()
   | Comments_unobserved | Comments_readable _ | Comments_refused _ ->
     store.comments_source <- Comments_refused {
       last_observed = history store.comments_source; failure; diagnostics; seen }
@@ -90,7 +95,7 @@ let refuse_present store ~seen failure diagnostics =
       if Fs_compat.Private_jsonl_cursor.is_missing observation.snapshot.cursor
       then Comments_present_without_snapshot else previous in
   match store.comments_source with
-  | Comments_unsettled _ | Comments_publishing _ | Comments_recovered _ -> ()
+  | Comments_unsettled _ | Comments_publishing _ -> ()
   | Comments_unobserved | Comments_readable _ | Comments_refused _ ->
     store.comments_source <- Comments_refused { last_observed; failure; diagnostics; seen }
 
@@ -100,8 +105,8 @@ let expected store = match store.comments_source with
     then Ok (observation, rows) else Error Comments_source_binding_mismatch
   | Comments_unobserved -> Error Comments_not_observed
   | Comments_publishing _ -> Error Comments_publication_pending
-  | Comments_recovered _ -> Error Comments_reload_required
-  | Comments_refused { failure; _ } | Comments_unsettled { failure; _ } -> Error failure
+  | Comments_refused { failure; _ } -> Error failure
+  | Comments_unsettled { failure; _ } -> Error (Comments_write_unknown failure)
 
 let require_readable store = expected store |> Result.map (fun _ -> ())
   |> Result.map_error failure_to_board_error
@@ -168,11 +173,9 @@ let read_display_prefix store path =
 
 let read store = match store.comments_source with
   | Comments_unsettled { failure; _ } ->
-    Unavailable { failure; diagnostics = []; seen = Source_file.Unread }
+    Unavailable { failure = Comments_write_unknown failure; diagnostics = []; seen = Source_file.Unread }
   | Comments_publishing _ ->
     Unavailable { failure = Comments_publication_pending; diagnostics = []; seen = Source_file.Unread }
-  | Comments_recovered _ ->
-    Unavailable { failure = Comments_reload_required; diagnostics = []; seen = Source_file.Unread }
   | Comments_unobserved | Comments_readable _ | Comments_refused _ ->
     let diagnostics = ref [] and stage = ref Read_comments and saw_present = ref false in
     let seen = ref Source_file.Unread in
@@ -266,7 +269,7 @@ let read store = match store.comments_source with
       unavailable (Comments_raised { exception_; backtrace })
 
 let publish_read store outcome = match store.comments_source with
-  | Comments_unsettled _ | Comments_publishing _ | Comments_recovered _ -> ()
+  | Comments_unsettled _ | Comments_publishing _ -> ()
   | Comments_unobserved | Comments_readable _ | Comments_refused _ ->
     match outcome with
     | Complete { observation; rows; diagnostics; _ } ->
@@ -292,10 +295,10 @@ let fail_read store outcome ~stage exception_ backtrace =
      (Comments_unobserved | Comments_readable _ | Comments_refused _) ->
      store.comments_source <- Comments_refused { last_observed = Comments_observed observation;
        failure; diagnostics; seen }
-   | (Complete _ | Partial _), (Comments_unsettled _ | Comments_publishing _ | Comments_recovered _)
+   | (Complete _ | Partial _), (Comments_unsettled _ | Comments_publishing _)
    | (Unavailable _ | Display_only _),
      (Comments_unobserved | Comments_readable _ | Comments_refused _
-      | Comments_unsettled _ | Comments_publishing _ | Comments_recovered _) ->
+      | Comments_unsettled _ | Comments_publishing _) ->
      refuse store ~seen failure diagnostics);
   Unavailable { failure; diagnostics; seen }
 
@@ -310,12 +313,12 @@ let cause_of_failure = function
   | Comments_raised { exception_; _ } -> Board_source_file.exception_cause exception_
   | Comments_not_observed | Comments_rows_rejected _ | Comments_missing
   | Comments_source_binding_mismatch | Comments_snapshot_stale | Comments_publication_pending
-  | Comments_reload_required -> Board_source_file.Lasts_while_unchanged
+  | Comments_write_unknown _ -> Board_source_file.Lasts_while_unchanged
 
 let refusal store = match store.comments_source with
   | Comments_refused { failure; seen; _ } ->
     Board_source_file.refusal_for (cause_of_failure failure) ~seen
-  | Comments_unobserved | Comments_readable _ | Comments_publishing _ | Comments_recovered _
+  | Comments_unobserved | Comments_readable _ | Comments_publishing _
   | Comments_unsettled _ -> Board_source_file.Not_refused
 
 let observe_guard_refusal store observation failure =
@@ -325,7 +328,7 @@ let observe_guard_refusal store observation failure =
       && Board_source_file.contradicts_observation failure.guard_error ->
     refuse store ~seen:Source_file.Unread (Comments_transaction_failed failure.guard_error) [Comments_guard_diagnostic failure]
   | Comments_readable _ | Comments_unobserved | Comments_publishing _
-  | Comments_refused _ | Comments_unsettled _ | Comments_recovered _ -> ()
+  | Comments_refused _ | Comments_unsettled _ -> ()
 
 let not_written failure diagnostics = Not_written { failure; diagnostics }
 
@@ -369,7 +372,7 @@ let write store ~(before : comments_source_observation) ~kind ~content ~rows per
     (match store.comments_source with
      | Comments_readable receipt -> store.comments_source <- Comments_readable {
          receipt with diagnostics = receipt.diagnostics @ diagnostics }
-     | Comments_unobserved | Comments_publishing _ | Comments_recovered _
+     | Comments_unobserved | Comments_publishing _
      | Comments_refused _ | Comments_unsettled _ -> ());
     not_written (Comments_transaction_failed failure.guard_error) diagnostics in
   let cleanup failures = List.map (fun failure -> Comments_guard_diagnostic failure) failures in
@@ -452,7 +455,7 @@ let publish_append store receipt = match store.comments_source with
     store.comments_source <- Comments_readable receipt;
     Written { value = (); diagnostics = receipt.diagnostics }
   | Comments_publishing _ | Comments_unobserved | Comments_readable _
-  | Comments_refused _ | Comments_unsettled _ | Comments_recovered _ -> not_written Comments_snapshot_stale []
+  | Comments_refused _ | Comments_unsettled _ -> not_written Comments_snapshot_stale []
 
 (* As for posts, the host that writes the file encodes and copies the rows. *)
 let rewrite store comments = match expected store with
@@ -474,67 +477,3 @@ let rewrite store comments = match expected store with
         | Written { diagnostics; _ } -> Written { value = (); diagnostics }
         | Not_written { failure; diagnostics } -> Not_written { failure; diagnostics }
         | Unknown { failure; diagnostics } -> Unknown { failure; diagnostics }
-
-let settle store = match store.comments_source with
-  | Comments_publishing _ -> not_written Comments_publication_pending []
-  | Comments_recovered receipt -> Written { value = Some receipt; diagnostics = [] }
-  | Comments_unobserved | Comments_readable _ | Comments_refused _ -> Written { value = None; diagnostics = [] }
-  | Comments_unsettled { pending; failure = prior_failure; _ } ->
-    let diagnostics = ref [] in
-    let inconclusive failure =
-      store.comments_source <- Comments_unsettled { pending; failure = prior_failure; diagnostics = !diagnostics };
-      Unknown { failure; diagnostics = !diagnostics } in
-    let transaction_failed error =
-      diagnostics := !diagnostics @ [Comments_file_diagnostic error];
-      inconclusive (Comments_transaction_failed error) in
-    try
-      match revalidate store pending.expected with
-      | Error rejection -> diagnostics := [Comments_workspace_diagnostic rejection];
-        inconclusive (Comments_workspace_refused rejection)
-      | Ok () ->
-        let path = Board_paths.comments_path store in
-        if not (String.equal path pending.expected.source_path)
-        then inconclusive Comments_source_binding_mismatch
-        else match Fs_compat.private_jsonl_read_success_receipt (Board_source_io.read store.comments_source_io path) with
-          | Error error -> transaction_failed error
-          | Ok observed ->
-            diagnostics := receipt_diagnostics observed.settlement_error;
-            match reserved_diagnostics !diagnostics with
-            | Some (exception_, backtrace) -> inconclusive (Comments_raised { exception_; backtrace })
-            | None ->
-              if Fs_compat.Private_jsonl_cursor.is_missing observed.value.cursor
-                 && not (Fs_compat.Private_jsonl_cursor.is_missing pending.expected.snapshot.cursor)
-              then inconclusive Comments_missing
-              else
-                let observed_snapshot = Fs_compat.snapshot_of_read observed.value in
-                match Fs_compat.private_jsonl_cursor_success_receipt
-                  (Board_source_io.rewrite store.comments_source_io path ~expected:observed_snapshot observed.value.bytes) with
-                | Error error -> transaction_failed error
-                | Ok proof ->
-                  diagnostics := !diagnostics @ receipt_diagnostics proof.settlement_error;
-                  let fence : comments_source_observation = { pending.expected with
-                    snapshot = { observed_snapshot with cursor = proof.value } } in
-                  (* An inode number can be reused. Do not call the original
-                     expectation superseded if its exact snapshot reappears. *)
-                  if Fs_compat.Private_jsonl_cursor.equal fence.snapshot.cursor pending.expected.snapshot.cursor
-                     && Content.equal fence.snapshot.content pending.expected.snapshot.content
-                  then inconclusive Comments_snapshot_stale
-                  else (
-                    let receipt = { interrupted = pending; prior_failure; fence; diagnostics = !diagnostics } in
-                    store.comments_source <- Comments_recovered receipt;
-                    Written { value = Some receipt;
-                      diagnostics = !diagnostics })
-    with exception_ ->
-      let backtrace = Printexc.get_raw_backtrace () in
-      diagnostics := !diagnostics @ [Comments_raised_diagnostic { stage = Write_comments; exception_; backtrace }];
-      inconclusive (Comments_raised { exception_; backtrace })
-
-let acknowledge_recovery store receipt = match store.comments_source with
-  | Comments_recovered current when current == receipt ->
-    store.comments_source <- Comments_refused { last_observed = Comments_observed receipt.fence;
-      failure = Comments_reload_required; diagnostics = receipt.diagnostics;
-      seen = Source_file.Unread };
-    Ok ()
-  | Comments_unobserved | Comments_readable _ | Comments_refused _
-  | Comments_unsettled _ | Comments_publishing _ | Comments_recovered _ ->
-    Error (failure_to_board_error Comments_snapshot_stale)

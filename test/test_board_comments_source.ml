@@ -164,7 +164,7 @@ let test_contended_read_is_tried_again base_path =
        failure = Board.Comments_transaction_failed
            (Fs_compat.Stable_lock_contended { lock_path = Board.comments_path stale ^ ".lock" }) }
    | Board.Comments_unobserved | Board.Comments_readable _ | Board.Comments_publishing _
-   | Board.Comments_recovered _ | Board.Comments_unsettled _ ->
+   | Board.Comments_unsettled _ ->
      Alcotest.fail "the stale append did not refuse the comments source");
   (match Board.reobserve stale with
    | [] -> ()
@@ -296,7 +296,7 @@ let test_restart_keeps_complete_prefix_before_torn_tail base_path =
   Board_dispatch.reset_for_test ();
   Board.reset_global_for_test ()
 
-let test_unknown_rewrite_requires_explicit_recovery_and_reload base_path =
+let test_unknown_rewrite_refuses_until_restart base_path =
   let seed_store, post = seed base_path in
   (* A row already on disk is the read piece of the store below; its own
      append adds the second piece the uncertain rewrite is issued against. *)
@@ -322,20 +322,10 @@ let test_unknown_rewrite_requires_explicit_recovery_and_reload base_path =
   Alcotest.(check bool) "ordinary reload cannot settle" true
     (Result.is_error (Rows.load_persisted_comments store));
   require_io_error (readable store);
-  let receipt = Board.with_persist_lock store (fun () -> require (Board.settle_comments_source store)) in
-  (match receipt with
-   | Some receipt ->
-     Alcotest.(check string) "recovery returns the interrupted intended bytes"
-       (content_string pending.intended_content)
-       (content_string receipt.interrupted.intended_content);
-     Alcotest.(check bool) "reload cannot acknowledge a completed recovery" true
-       (Result.is_error (Rows.load_persisted_comments store));
-     Board.with_persist_lock store (fun () -> require (Board.acknowledge_comments_recovery store receipt))
-   | None -> Alcotest.fail "an unsettled write requires an actual recovery receipt");
-  require_io_error (readable store);
-  load_sources store;
-  require (readable store);
-  Alcotest.(check bool) "full reload retains the durable row" true (has_comment store comment)
+  require_io_error (append store post "comments stay refused until a restart");
+  let restarted = new_store base_path in
+  require (readable restarted);
+  Alcotest.(check bool) "a restart retains the durable row" true (has_comment restarted comment)
 
 let test_reserved_cleanup_finishes_known_append_publication base_path =
   let _, post = seed base_path in
@@ -367,57 +357,6 @@ let test_reserved_cleanup_finishes_known_append_publication base_path =
     | _ -> Alcotest.fail "known append must finish its one model publication" in
   let restarted = new_store base_path in
   Alcotest.(check bool) "the same published row survives restart" true (has_comment restarted comment)
-
-let test_completed_recovery_survives_reserved_close base_path =
-  let _, post = seed base_path in
-  let fail_parent = ref false and fail_recovery = ref false and fail_close = ref false in
-  let lock_path = ref None and io_calls = ref 0 in
-  let io : Fs_compat.private_jsonl_transaction_io_for_testing =
-    { before_sync_parent = (fun _ ->
-        incr io_calls;
-        if !fail_parent then (fail_parent := false; raise (Failure "initial unknown comments rewrite"));
-        if !fail_recovery then (fail_recovery := false; fail_close := true))
-    ; close_fd = (fun fd ->
-        incr io_calls;
-        let stat = Unix.fstat fd in
-        let target = Option.map Unix.lstat !lock_path in
-        Unix.close fd;
-        match !fail_close, target with
-        | true, Some lock when stat.Unix.st_dev = lock.Unix.st_dev
-                               && stat.Unix.st_ino = lock.Unix.st_ino ->
-          fail_close := false; raise Eio.Time.Timeout
-        | false, (None | Some _) | true, None | true, Some _ -> ()) } in
-  let store = Board.create_store_with_comments_io_for_testing ~base_path ~io () in
-  load_sources store;
-  lock_path := Some (Fs_compat.private_jsonl_lock_path (Board.comments_path store));
-  let comment = require (append store post "row whose recovery receipt must survive") in
-  ignore (require (Board.vote_comment store ~reader:Masc_board_handlers.Board_access.Operator ~voter:"recovery-receipt-voter"
-    ~comment_id:(Board.Comment_id.to_string comment.id) ~direction:Board.Up));
-  fail_parent := true;
-  require_io_error (rewrite_comments store);
-  fail_recovery := true;
-  (match Board.with_persist_lock store (fun () -> Board.settle_comments_source store) with
-   | _ -> Alcotest.fail "the recovery's reserved close must escape unchanged"
-   | exception Eio.Time.Timeout -> ());
-  let retained = match store.comments_source with
-    | Board.Comments_recovered receipt -> receipt
-    | _ -> Alcotest.fail "completed body must retain its whole recovery receipt" in
-  require_io_error (readable store);
-  Alcotest.(check bool) "ordinary reload cannot discard an unreceived receipt" true
-    (Result.is_error (Rows.load_persisted_comments store));
-  let before = !io_calls in
-  let recovered = Board.with_persist_lock store (fun () -> require (Board.settle_comments_source store)) in
-  Alcotest.(check int) "retrieving the same completed receipt performs no IO" before !io_calls;
-  (match recovered with
-   | Some receipt ->
-     Alcotest.(check bool) "the exact original receipt remains owned" true (receipt == retained);
-     Alcotest.(check bool) "actual cleanup diagnostics remain attached" true (receipt.diagnostics <> []);
-     Board.with_persist_lock store (fun () -> require (Board.acknowledge_comments_recovery store receipt))
-   | None -> Alcotest.fail "completed recovery receipt was lost");
-  require_io_error (readable store);
-  load_sources store;
-  require (readable store);
-  Alcotest.(check bool) "explicit reload retains the durable comment" true (has_comment store comment)
 
 let test_unfinished_publication_cannot_adopt_foreign_rows base_path =
   let store, post = seed base_path in
@@ -714,12 +653,10 @@ let () = Alcotest.run "board comments source"
        (with_fixture test_present_loss_and_transient_obstruction);
      Alcotest.test_case "torn-tail restart retains display prefix and refusal" `Quick
        (with_fixture test_restart_keeps_complete_prefix_before_torn_tail);
-     Alcotest.test_case "unknown rewrite requires recovery and reload" `Quick
-       (with_fixture test_unknown_rewrite_requires_explicit_recovery_and_reload);
+     Alcotest.test_case "unknown rewrite refuses until a restart" `Quick
+       (with_fixture test_unknown_rewrite_refuses_until_restart);
      Alcotest.test_case "known append publishes before reserved cleanup escapes" `Quick
        (with_fixture test_reserved_cleanup_finishes_known_append_publication);
-     Alcotest.test_case "completed recovery receipt survives reserved close" `Quick
-       (with_fixture test_completed_recovery_survives_reserved_close);
      Alcotest.test_case "unfinished publication retains exact cleanup receipt" `Quick
        (with_fixture test_unfinished_publication_cannot_adopt_foreign_rows);
      Alcotest.test_case "append adds one piece and rewrite reuses rows (T3-T5)" `Quick

@@ -1100,9 +1100,11 @@ type comments_source_failure =
   | Comments_source_binding_mismatch
   | Comments_snapshot_stale
   | Comments_publication_pending
-  | Comments_reload_required
   | Comments_workspace_refused of Board_workspace_binding.rejection
   | Comments_raised of { exception_ : exn; backtrace : Printexc.raw_backtrace }
+  | Comments_write_unknown of comments_source_failure
+  (** An earlier write failed this way and may have reached the file. Only a
+      restart reads the file again. *)
 
 type comments_write_kind = Comments_append | Comments_rewrite
 
@@ -1111,15 +1113,6 @@ type comments_unsettled_write = {
   kind : comments_write_kind;
   intended_content : Fs_compat.Private_jsonl_content.t;
 }
-
-type comments_recovery_receipt = {
-  interrupted : comments_unsettled_write;
-  prior_failure : comments_source_failure;
-  fence : comments_source_observation;
-  diagnostics : comments_source_diagnostic list;
-}
-(** Explicit storage recovery superseded an interrupted attempt. This is not
-    a verdict that the original operation was written or not written. *)
 
 type comments_publication = {
   observation : comments_source_observation;
@@ -1134,10 +1127,6 @@ type comments_source_state =
   | Comments_unobserved
   | Comments_readable of comments_publication
   | Comments_publishing of comments_publication
-  | Comments_recovered of comments_recovery_receipt
-  (** Completed recovery, retained before finishing can raise. Repeated settle
-      returns this same receipt without IO or replaying historical exceptions;
-      acknowledge it explicitly before a full model reload. *)
   | Comments_refused of {
       last_observed : comments_source_history;
       failure : comments_source_failure;

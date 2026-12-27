@@ -264,6 +264,46 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
             # model step on.
             self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
 
+    def test_init_writes_the_addon_packages_the_dashboard_offers(self):
+        # The Dashboard offers a carried Add-on package when its folder is in
+        # the workspace. A workspace made after the installer ran had none, and
+        # no page said which command writes them.
+        assert BINARY is not None
+        with tempfile.TemporaryDirectory(prefix='masc-init-packages-') as tmp:
+            root = Path(tmp).resolve()
+            env = {'PATH': '/usr/bin:/bin', 'HOME': str(root),
+                   'XDG_CONFIG_HOME': str(root / 'user-config')}
+            def run(base, *args):
+                return subprocess.run([BINARY, *args, '--base-path', str(base)], env=env, text=True,
+                                      capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+            base = root / 'workspace'
+            packages = base / '.masc/packages'
+            initialized = run(base, 'init')
+            self.assertEqual(initialized.returncode, 0, initialized.stderr)
+            # The command of the installers has nothing left to write.
+            again = run(base, 'carried-addon-setup', '--declared')
+            self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+            told = [line for line in again.stdout.splitlines() if str(packages) in line]
+            self.assertTrue(told, again.stdout)
+            self.assertEqual([line for line in told if not line.endswith(' already installed')], [])
+
+            # A folder that somebody changed by hand is named and stays as it
+            # is. `masc setup` ends when init fails, so init does not fail.
+            manifest = next(packages.glob('webhook-*')) / 'lane.toml'
+            by_hand = manifest.read_text() + '\n# changed by hand\n'
+            manifest.write_text(by_hand)
+            second = run(base, 'init')
+            self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+            self.assertIn(str(manifest.parent), second.stderr)
+            self.assertEqual(manifest.read_text(), by_hand)
+
+            # Only the configuration was asked for.
+            bare = root / 'config-only'
+            configured = run(bare, 'init', '--config-only')
+            self.assertEqual(configured.returncode, 0, configured.stderr)
+            self.assertTrue((bare / '.masc/config/runtime.toml').is_file())
+            self.assertFalse((bare / '.masc/packages').exists())
+
     def test_recorded_workspace_survives_a_different_working_directory(self):
         assert BINARY is not None
         for spelling in ('.', 'workspace', 'workspace-link'):

@@ -157,9 +157,6 @@ let require_schema db =
 (* Two processes can find the file without a schema. The second one waits for
    the first one's transaction and finds every table there. *)
 let create_schema db =
-  (* SQLite keeps this in the file's header only when it is set before the
-     first table. *)
-  let* () = Sql.exec db ~operation:"set auto_vacuum" "PRAGMA auto_vacuum=INCREMENTAL" in
   let* () =
     Sqlite_file.set_journal db journal
     |> Result.map_error (fun error ->

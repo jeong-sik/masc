@@ -46,8 +46,12 @@ type edited = {
   touched : string list;
 }
 
-val edit : sheet:string -> parts:Words.part list -> edit list -> edited question
-(** Without an edit the texts come back, and each mark stands for itself. *)
+val edit :
+  sheet:string -> parts:Words.part list -> decided:(Foundation.t * string list) option -> edit list -> edited question
+(** Without an edit the texts come back, and each mark stands for itself.
+    [decided] is the foundation of the page, with its names in order. By it a
+    refusal finds the text that an edit writes with a value, such as 18px, and
+    the page with the name of that value. *)
 
 (** {1 Drawings} *)
 

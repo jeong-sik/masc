@@ -539,7 +539,7 @@ let rec provider_command root args =
       if kind = "mkdir" && Sys.file_exists (file "build-mkdir-fails") then exit 19;
       if not applied_before_failure then fixture_apply_build_input root kind input)
     else if List.mem "--probe" rest then (
-      print_string (Exec_ssh_protocol.render_probe {name="masc-exec-shim"; version="3.0.0"; capabilities=[Exec_ssh_protocol.effect_box_capability]; release=None; boot_id=None});
+      print_string (Exec_ssh_protocol.render_probe {name="masc-exec-shim"; version="3.0.0"; capabilities=[Exec_ssh_protocol.effect_box_capability]; release=None; source_identity=None; boot_id=None});
       flush stdout)
     else if List.mem "masc-mount-probe" rest then (
       print_string "mounted\n";

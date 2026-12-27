@@ -1,10 +1,10 @@
 val release : string
 (** The MASC release this shim was built from, for example ["0.33.0"]. Comes
     from [dune-project] through the generating rule in this directory, so a
-    build never carries a version somebody forgot to stamp. The server
-    compares it with its own {!Build_version.current} and names a difference
-    [remote_shim_outdated]: the 2026-09-05 skew was a shim one
-    release behind, and nothing on the wire said so.
+    build never carries a version somebody forgot to stamp. It is for a person
+    to read: every build between two releases has the number of the last one,
+    so what the server compares is the source the shim was built from
+    ({!Source_identity}).
 
     The protocol major stays in the probe's [version] field; this is a
     separate field, so {!Exec_ssh_protocol.major_of_probe} is untouched. *)

@@ -1754,6 +1754,9 @@ let test_probe_identity () =
     p.Exec_ssh_protocol.capabilities;
   check bool "the real shim advertises the interactive input contract" true
     (Exec_ssh_protocol.supports_interactive_stdin p);
+  check (option string) "it names the source it was built from"
+    (Option.map Source_identity.to_string Source_identity.current)
+    (Option.map Source_identity.to_string p.Exec_ssh_protocol.source_identity);
   match Exec_ssh_protocol.parse_probe (Exec_ssh_protocol.render_probe p) with
   | Error e -> fail e
   | Ok p' ->

@@ -103,6 +103,7 @@ let stub_main () =
            ; version = string_of_int major ^ ".0.0"
            ; capabilities = capabilities @ box
            ; release = None
+           ; source_identity = None
            ; boot_id = None
            } ^ "\n");
     exit 0);
@@ -452,39 +453,42 @@ let test_openssh_command_stays_one_word () =
       (Keeper_sandbox_remote.lane_prefix (Keeper_sandbox_remote.transport state))
 ;;
 
-(* A shim from another release is repaired where the transport keeps it: on
-   the remote host for OpenSSH, in this host's shim directory for a microVM
+(* This test build's source, which the server compares a shim's with, and one
+   this build is not: no git object name is all one digit. *)
+let this_source =
+  match Source_identity.current with
+  | Some identity -> identity
+  | None -> failwith "this test build has no source identity"
+;;
+
+let source_of digit = { this_source with Source_identity.commit = String.make 40 digit }
+
+(* A shim that is not this server's is repaired where the transport keeps it:
+   on the remote host for OpenSSH, in this host's shim directory for a microVM
    guest, in the container for Docker. One sentence for all three told the
    operator of a microVM to run the SSH bootstrap. *)
 let test_the_outdated_shim_repair_is_the_transports () =
   let base_path = temp_dir () in
   let bootstrap = "masc-exec-ssh-bootstrap" in
-  let asset = "the masc-exec-shim-linux-ARCH asset of " ^ Build_version.current in
+  let host_shim =
+    Filename.concat (Config_dir_resolver.microvm_shim_dir ~base_path) "masc-exec-shim"
+  in
+  let names transport parts repair =
+    List.iter (fun part -> check bool (transport ^ ": " ^ part) true (contains part repair)) parts
+  in
   (match Keeper_sandbox_ssh.create ~base_path ~keeper_name:"keeper-a" ~endpoint:build_box () with
    | Error error -> fail error
    | Ok state ->
-     check string "OpenSSH: the bootstrap, for this endpoint"
-       (Printf.sprintf "reinstall it with %s --endpoint build-box --shim <%s>" bootstrap asset)
+     names "OpenSSH: the bootstrap for this endpoint, and this host's own shim"
+       [ bootstrap ^ " --endpoint build-box"; host_shim ]
        (Keeper_sandbox_remote.outdated_shim_repair state));
   let microvm =
     Keeper_sandbox_remote.outdated_shim_repair (make_state ~base_path ~cli:"container")
   in
-  let host_shim =
-    Filename.concat (Config_dir_resolver.microvm_shim_dir ~base_path) "masc-exec-shim"
-  in
-  check bool "microVM: the host's copy, by its path" true
-    (contains (Printf.sprintf "replace %s with %s" host_shim asset) microvm);
-  check bool "microVM: and the hash beside it" true (contains ".sha256" microvm);
+  names "microVM: the host's copy and the hash beside it" [ host_shim; ".sha256" ] microvm;
   check bool "microVM: not the SSH bootstrap" false (contains bootstrap microvm);
-  let docker =
-    Keeper_sandbox_remote.outdated_shim_repair (make_docker_state ~base_path ~cli:"docker")
-  in
-  check string "Docker: the path the server execs, and no claim about who placed it"
-    (Printf.sprintf
-       "replace the shim container %s runs at %s with %s; whatever started that \
-        container put it there"
-       guest_name shim_path asset)
-    docker
+  names "Docker: the path the server execs in that container" [ guest_name; shim_path ]
+    (Keeper_sandbox_remote.outdated_shim_repair (make_docker_state ~base_path ~cli:"docker"))
 ;;
 
 let run_request runner ?(env = [| "LANG=C" |]) ?(cwd = None) () =
@@ -908,7 +912,7 @@ let test_observe_support_is_what_the_shim_advertises () =
   check bool "a probe that fails" false (supported "cli-not-found")
 ;;
 
-(* The stub's shim names no release, which the server reports as outdated. The
+(* The stub's shim names no source, which the server reports as outdated. The
    line it logs for a microVM guest is the one an operator reads, so it is
    read here as logged: the host path of this workspace, not the bootstrap. *)
 let test_the_outdated_shim_warning_names_the_microvm_repair () =
@@ -975,6 +979,7 @@ let test_an_effect_command_waits_for_a_shim_with_the_box () =
          ; version = string_of_int Exec_ssh_protocol.protocol_version ^ ".0.0"
          ; capabilities
          ; release = Some "0.83.17"
+         ; source_identity = None
          ; boot_id = None
          })
   in
@@ -1098,7 +1103,10 @@ let changing_probe_fixture () =
   base_path, response_path, keeper_state ~base_path ~cli
 ;;
 
-let test_release_warning_follows_endpoint_changes () =
+(* A server built from a checkout has the release number of the last release,
+   and so has that release's shim: the number does not say that the two were
+   built from different sources. *)
+let test_the_outdated_warning_follows_the_shims_source () =
   with_eio @@ fun () ->
   let base_path, response_path, state = changing_probe_fixture () in
   let first = state "keeper-a" and second = state "keeper-b" in
@@ -1113,16 +1121,17 @@ let test_release_warning_follows_endpoint_changes () =
       contains "remote_shim_outdated" entry.message && contains host_shim entry.message)
     |> List.length |> check int label count
   in
-  let probe ?(capabilities = []) keeper boot_id release =
+  let probe ?(capabilities = []) ?(release = Build_version.current) keeper boot_id source_identity =
     save response_path (Exec_ssh_protocol.render_probe
-      { name = "masc-exec-shim"; version = "3.0.0"; capabilities; release; boot_id });
+      { name = "masc-exec-shim"; version = "3.0.0"; capabilities; release = Some release
+      ; source_identity; boot_id });
     match Keeper_sandbox_remote.For_testing.run_probe keeper with
     | Ok _ -> ()
     | Error error -> fail error
   in
-  let old = Some "old" in
+  let old = Some (source_of '0') in
   probe first boot old;
-  warnings "first mismatch" 1;
+  warnings "the server's release from another source" 1;
   probe ~capabilities:[ "observe" ] second boot old;
   warnings "another Keeper shares the warning" 1;
   check bool "the new capability is visible to the first Keeper" true
@@ -1134,16 +1143,18 @@ let test_release_warning_follows_endpoint_changes () =
   probe first None old;
   warnings "failure and missing boot ID retain the baseline" 1;
   probe second reboot old;
-  warnings "a confirmed reboot reports persistent skew" 2;
-  probe first reboot (Some "another");
-  warnings "changed release" 3;
+  warnings "a confirmed reboot reports a shim that stayed" 2;
+  probe first reboot (Some (source_of '1'));
+  warnings "another shim that is not this server's" 3;
   probe first reboot None;
   probe second reboot None;
-  warnings "lost stamp reported once" 4;
-  probe second reboot (Some Build_version.current);
-  warnings "healthy release" 4;
+  warnings "a shim that names no source is reported once" 4;
+  probe ~release:"0.0.1" first reboot None;
+  warnings "one from another release, which names none either" 5;
+  probe second reboot Source_identity.current;
+  warnings "this server's own shim" 5;
   probe first reboot None;
-  warnings "recurrence after repair" 5
+  warnings "recurrence after repair" 6
 ;;
 
 let test_fresh_probe_and_boot_comparison () =
@@ -1155,7 +1166,7 @@ let test_fresh_probe_and_boot_comparison () =
   let answer boot_id =
     save response_path (Exec_ssh_protocol.render_probe
       { name = "masc-exec-shim"; version = "3.0.0"; capabilities = [];
-        release = None; boot_id }) in
+        release = None; source_identity = None; boot_id }) in
   let ask () = Keeper_sandbox_remote.For_testing.run_probe state in
   let observed expected_change expected_id =
     match (Keeper_sandbox_remote.report state).probe with
@@ -1197,7 +1208,7 @@ let delayed_probe_fixture ~base_path ~fail_first ~fail_second =
   let release_first = path "release-first" in
   let probe boot_id = Exec_ssh_protocol.render_probe
       { name = "masc-exec-shim"; version = "3.0.0"; capabilities = [];
-        release = None; boot_id = Some boot_id } in
+        release = None; source_identity = None; boot_id = Some boot_id } in
   save (path "boot-a") (probe boot_a);
   save (path "boot-b") (probe boot_b);
   let first_response = if fail_first then "echo first-offline >&2; exit 255"
@@ -1408,11 +1419,11 @@ let test_cancelled_probe_owner_releases_ownership () =
 ;;
 
 (* The tool's JSON names the operator action from the failure's class. *)
-(* The shim names the release it came from, so the keeper reading
-   its own lane sees whether the endpoint runs this server's shim. A shim from
-   this release asks nothing of anyone. An unequal reported release and a
-   release that cannot be compared are distinct provenance observations. *)
-let test_the_lane_status_names_a_shim_from_another_release () =
+(* The shim names the source it was built from, so the keeper reading its own
+   lane sees whether the endpoint runs this server's shim. This server's shim
+   asks nothing of anyone. A shim from another source and one that names no
+   source are distinct observations. *)
+let test_the_lane_status_names_a_shim_from_another_source () =
   let report probe =
     Keeper_tool_lane_status.json_of_report
       { Keeper_sandbox_remote.lane = "remote_ssh"
@@ -1422,38 +1433,34 @@ let test_the_lane_status_names_a_shim_from_another_release () =
       }
   in
   let field name json = Yojson.Safe.Util.member name json in
-  let answered release =
+  let answered source_identity =
     report
       (Keeper_sandbox_remote.Probe_answered
-         { major = Exec_ssh_protocol.V3; capabilities = []; release; observed_at = 100.0
+         { major = Exec_ssh_protocol.V3; capabilities = []; release = Some Build_version.current
+         ; source_identity; observed_at = 100.0
          ; boot = { boot_id = None; change = Boot_unreported; last_changed_at = None } })
   in
-  let same = answered (Some Build_version.current) in
-  check bool "a shim from this release asks nothing" true
-    (field "operator_action" same = `Null);
-  check string "the probe names the shim's release" Build_version.current
-    (Yojson.Safe.Util.to_string (field "shim_release" (field "probe" same)));
-  check string "and the server's own" Build_version.current
-    (Yojson.Safe.Util.to_string (field "server_release" (field "probe" same)));
+  let source name json = field name (field "probe" json) in
+  let named identity = `String (Source_identity.to_string identity) in
+  let same = answered (Some this_source) in
+  check bool "this server's own shim asks nothing" true (field "operator_action" same = `Null);
+  check bool "the probe names the shim's source" true (source "shim_source" same = named this_source);
+  check bool "and the server's own" true (source "server_source" same = named this_source);
   check (float 0.0) "and when it answered, so an old reading reads as old" 100.0
     (Yojson.Safe.Util.to_float (field "observed_at_unix" (field "probe" same)));
-  let older = answered (Some "0.1.0") in
-  check bool "another release is the operator's" true
-    (contains "different release"
-       (Yojson.Safe.Util.to_string (field "operator_action" older)));
-  let unstamped = answered None in
-  check bool "an unreported release has provenance guidance" true
-    (match field "operator_action" unstamped with `String _ -> true | _ -> false);
-  check bool "unknown provenance is distinct from a known mismatch" false
-    (field "operator_action" unstamped = field "operator_action" older);
-  check bool "an unreported release still answered" true
-    (field "state" (field "probe" unstamped) = `String "answered");
+  let other = answered (Some (source_of '0')) in
+  check bool "another source is the operator's, whatever the release says" true
+    (match field "operator_action" other with `String _ -> true | _ -> false);
+  check bool "and is named" true (source "shim_source" other = named (source_of '0'));
+  let unnamed = answered None in
+  check bool "a shim that names no source has guidance of its own" true
+    (match field "operator_action" unnamed with `String _ -> true | _ -> false);
+  check bool "not that of a known difference" false
+    (field "operator_action" unnamed = field "operator_action" other);
+  check bool "it still answered" true (field "state" (field "probe" unnamed) = `String "answered");
   check int "the negotiated protocol is preserved" 3
-    (Yojson.Safe.Util.to_int (field "protocol_major" (field "probe" unstamped)));
-  check (float 0.0) "unknown provenance retains its observation time" 100.0
-    (Yojson.Safe.Util.to_float (field "observed_at_unix" (field "probe" unstamped)));
-  check bool "and its release reads as null" true
-    (field "shim_release" (field "probe" unstamped) = `Null)
+    (Yojson.Safe.Util.to_int (field "protocol_major" (field "probe" unnamed)));
+  check bool "and its source reads as null" true (source "shim_source" unnamed = `Null)
 
 let test_the_lane_status_names_who_acts () =
   let at = 1.0 in
@@ -1469,7 +1476,8 @@ let test_the_lane_status_names_who_acts () =
             { at = 101.0; failure = Transport_failed
             ; detail = "remote_ssh_version_error: trailer carries v=2, this build speaks v3" }))
       (Keeper_sandbox_remote.Probe_answered
-         { major = Exec_ssh_protocol.V3; capabilities = []; release = None; observed_at = 100.0
+         { major = Exec_ssh_protocol.V3; capabilities = []; release = None
+         ; source_identity = None; observed_at = 100.0
          ; boot = { boot_id = None; change = Boot_unreported; last_changed_at = None } })
   in
   check string "failure class" "transport_failed"
@@ -1483,7 +1491,7 @@ let test_the_lane_status_names_who_acts () =
       (Some (Keeper_sandbox_remote.Dispatch_failed { at; failure; detail = "timeout" }))
       (Keeper_sandbox_remote.Probe_answered
          { major = Exec_ssh_protocol.V3; capabilities = []; release = Some Build_version.current
-         ; observed_at = 0.5
+         ; source_identity = Some this_source; observed_at = 0.5
          ; boot = { boot_id = None; change = Boot_unreported; last_changed_at = None } })
     |> field "operator_action"
     |> Yojson.Safe.Util.to_string
@@ -1522,7 +1530,8 @@ let test_the_lane_status_names_who_acts () =
   let reconnected = report
       (Some (Keeper_sandbox_remote.Dispatch_failed { at = 1.0; failure = Transport_failed; detail = "lost" }))
       (Keeper_sandbox_remote.Probe_answered
-        { major = Exec_ssh_protocol.V3; capabilities = []; release = Some Build_version.current; observed_at = 2.0
+        { major = Exec_ssh_protocol.V3; capabilities = []; release = Some Build_version.current
+        ; source_identity = Some this_source; observed_at = 2.0
         ; boot = { boot_id = None; change = Boot_unreported; last_changed_at = None } }) in
   check bool "a successful probe does not settle an uncertain dispatch" true
     (contains "effect may have happened" (Yojson.Safe.Util.to_string (field "operator_action" reconnected)));
@@ -2281,8 +2290,8 @@ let () =
               test_a_full_endpoint_withholds_a_request_at_its_deadline
           ; test_case "transport + probe argv" `Quick test_transport_and_probe_argv
           ; test_case "latest probe and boot comparison" `Quick test_fresh_probe_and_boot_comparison
-          ; test_case "release warning follows endpoint changes" `Quick
-              test_release_warning_follows_endpoint_changes
+          ; test_case "the outdated warning follows the shim's source" `Quick
+              test_the_outdated_warning_follows_the_shims_source
           ; test_case "shared endpoint probes cannot reorder boots" `Quick test_concurrent_probes_do_not_reorder_boots
           ; test_case "concurrent failed probes share one result" `Quick test_concurrent_failed_probes_are_shared
           ; test_case "forced preflights share only a new probe" `Quick test_forced_preflights_share_only_a_new_probe
@@ -2328,8 +2337,8 @@ let () =
               test_the_lane_report_is_what_the_last_dispatch_said
           ; test_case "the lane status names who acts" `Quick
               test_the_lane_status_names_who_acts
-          ; test_case "the lane status names a shim from another release" `Quick
-              test_the_lane_status_names_a_shim_from_another_release
+          ; test_case "the lane status names a shim from another source" `Quick
+              test_the_lane_status_names_a_shim_from_another_source
           ; test_case "SSH observation reads the dispatch cache" `Quick
               test_openssh_observation_reads_the_dispatch_cache
           ; test_case "check box requests belong to no Keeper" `Quick

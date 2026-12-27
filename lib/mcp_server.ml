@@ -1003,6 +1003,9 @@ let create_state_eio ~sw ~proc_mgr ~fs ~clock ~mono_clock ~net ~base_path =
       | Error error ->
         Log.Keeper.warn "microvm shim initialization unavailable: %s"
           (Keeper_microvm_shim_readiness.error_message error)));
+  (* Before any SSH machine is asked for its shim, so the first answer is
+     already the one placed here. *)
+  Keeper_ssh_machine_shims.place ~base_path:config.base_path;
   Keeper_supervisor.set_global_switch sw;
   let masc_root = Workspace.masc_dir config in
   let publication_recovery_initialized,

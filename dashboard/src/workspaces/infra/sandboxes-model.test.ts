@@ -10,6 +10,7 @@ import {
   guestSpecWord,
   microVmSegments,
   networkWord,
+  poolShimWord,
   presenceWord,
   reachabilityWord,
   scopeWord,
@@ -27,6 +28,7 @@ const BASE_SNAPSHOT: FleetSnapshot = {
   shimParity: { __typename: 'SandboxShimMatched', buildIdentity: 'sha-1' },
   microvmGuests: [],
   sshPools: [],
+  sshShimsNotPlaced: [],
   sshUnboundKeepers: [],
   dockerKeepers: [],
   volumeGcReportJson: null,
@@ -58,6 +60,7 @@ function makePool(overrides: Partial<FleetSnapshot['sshPools'][number]> = {}): F
     note: null,
     maxSessions: 4,
     reachability: { __typename: 'SandboxSshProbePending', pending: true },
+    shimProbe: { __typename: 'SandboxShimProbeNotAsked', notAsked: true },
     keeperSessions: [],
     ...overrides,
   }
@@ -188,6 +191,30 @@ describe('reachabilityWord', () => {
     })
     expect(fleet.pools.map((pool) => reachabilityWord(pool).text)).toEqual(['1.4ms', '32ms', '연결 불가'])
     expect(reachabilityWord(fleet.pools[2]!).raw).toBe('Connection refused')
+  })
+})
+
+describe('poolShimWord', () => {
+  type ShimProbe = FleetSnapshot['sshPools'][number]['shimProbe']
+  const wordOf = (shimProbe: ShimProbe) => poolShimWord(fleetOf({ sshPools: [makePool({ shimProbe })] }).pools[0]!)
+  const answered = (shimParity: FleetSnapshot['shimParity']): ShimProbe => ({ __typename: 'SandboxShimProbeAnswered', shimParity })
+
+  it('warns of a shim that is not the server\'s own, and names both builds', () => {
+    const other = wordOf(answered({ __typename: 'SandboxShimMismatch', shimIdentity: 'old/clean', serverIdentity: 'new/clean' }))
+    expect(other.tone).toBe('warn')
+    expect(other.raw).toContain('old/clean')
+    expect(other.raw).toContain('new/clean')
+    expect(wordOf(answered({ __typename: 'SandboxShimUndeclared', undeclared: true })).tone).toBe('warn')
+    expect(wordOf(answered({ __typename: 'SandboxShimMatched', buildIdentity: 'new/clean' })).tone).toBe('ok')
+  })
+
+  it('tells a server that was not asked from one that did not answer', () => {
+    const notAsked = wordOf({ __typename: 'SandboxShimProbeNotAsked', notAsked: true })
+    const failed = wordOf({ __typename: 'SandboxShimProbeFailed', detail: 'Permission denied' })
+    expect(notAsked.tone).toBe('muted')
+    expect(failed).toMatchObject({ tone: 'warn', raw: 'Permission denied' })
+    expect(failed.text).not.toBe(notAsked.text)
+    expect(wordOf({ __typename: '%other' })).toEqual({ text: '%other', tone: 'warn', raw: '%other' })
   })
 })
 

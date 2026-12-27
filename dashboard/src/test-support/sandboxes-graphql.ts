@@ -101,6 +101,22 @@ function reachabilityFromLegacy(raw: unknown): Record<string, unknown> {
   }
 }
 
+/** A pool that says nothing of its shim is one the server has not asked. */
+function shimProbeFromLegacy(raw: unknown): Record<string, unknown> {
+  const rec = asRec(raw)
+  const status = typeof rec?.status === 'string' ? rec.status : 'not_asked'
+  switch (status) {
+    case 'answered':
+      return { __typename: 'SandboxShimProbeAnswered', shimParity: shimParityFromLegacy(rec?.shim_parity) }
+    case 'failed':
+      return { __typename: 'SandboxShimProbeFailed', detail: typeof rec?.detail === 'string' ? rec.detail : '' }
+    case 'not_asked':
+      return { __typename: 'SandboxShimProbeNotAsked', notAsked: true }
+    default:
+      return { __typename: status }
+  }
+}
+
 export const ZERO_TOOL_METRICS = {
   __typename: 'SandboxToolMeasurement',
   coverage: 'ALL_RECORDED',
@@ -143,6 +159,7 @@ export function sandboxesFleetFromLegacy(
   const probe = asRec(raw.probe_state) ?? {}
   const guests = Array.isArray(raw.microvm_guests) ? raw.microvm_guests : []
   const pools = Array.isArray(raw.ssh_pools) ? raw.ssh_pools : []
+  const shimsNotPlaced = Array.isArray(raw.ssh_shims_not_placed) ? raw.ssh_shims_not_placed : []
   const unbound = Array.isArray(raw.ssh_unbound_keepers) ? raw.ssh_unbound_keepers : []
   const docker = Array.isArray(raw.docker_keepers) ? raw.docker_keepers : []
   const unobserved = Array.isArray(raw.unobserved_reasons) ? raw.unobserved_reasons : []
@@ -185,10 +202,18 @@ export function sandboxesFleetFromLegacy(
             note: typeof rec.note === 'string' ? rec.note : null,
             maxSessions: typeof rec.max_sessions === 'number' ? rec.max_sessions : 0,
             reachability: reachabilityFromLegacy(rec.reachability),
+            shimProbe: shimProbeFromLegacy(rec.shim_probe),
             keeperSessions: sessions.map((s) => {
               const sr = asRec(s) ?? {}
               return { keeper: typeof sr.keeper === 'string' ? sr.keeper : '' }
             }),
+          }
+        }),
+        sshShimsNotPlaced: shimsNotPlaced.map((s) => {
+          const rec = asRec(s) ?? {}
+          return {
+            folder: typeof rec.folder === 'string' ? rec.folder : '',
+            reason: typeof rec.reason === 'string' ? rec.reason : '',
           }
         }),
         sshUnboundKeepers: unbound.map((u) => {

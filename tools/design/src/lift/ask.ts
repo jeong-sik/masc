@@ -6,10 +6,10 @@ import type { Statement } from './places.ts'
 
 /** The kinds of value that a text is tried as, each with one that nobody writes. */
 const KINDS = {
-  colour: ['<color>', 'oklab(0 9 9)'], number: ['<number>', '-98765'], length: ['<length>', '-98765px'],
+  colour: ['<color>', 'oklab(0 9 9)'], kept: ['<color>', 'oklab(0 9 9)'], number: ['<number>', '-98765'], length: ['<length>', '-98765px'],
   share: ['<percentage>', '-98765%'], time: ['<time>', '-98765s'],
 } as const
-/** What a text comes to as each kind of value that it is: a length in px, a time in seconds, a colour in OKLab. */
+/** What a text comes to as each kind of value that it is: a length in px, a time in seconds, a colour in OKLab, and once more as the browser keeps it. */
 export type Come = Readonly<Partial<Record<keyof typeof KINDS, string>>>
 export const kinds = Object.keys(KINDS)
 /** By the text of any term, what the browser says of it. */

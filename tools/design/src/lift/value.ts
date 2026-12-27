@@ -1,6 +1,6 @@
 // What a text of CSS without names comes to as a value that a foundation can
 // hold, and how a foundation writes it.
-import { type Colour, cut, fromHex, toHex } from '../colour.ts'
+import { type Colour, cut, fromHex, fromRgb, toHex } from '../colour.ts'
 import { plain } from '../css.ts'
 import { Refusal, refuse, type Span, type Unit, type Value } from '../expression.ts'
 import { deep, parted, type Term, termsOf } from '../syntax.ts'
@@ -32,16 +32,18 @@ function colourOf(text: string | undefined): Colour | undefined {
   return { l, c: c < GREY ? 0 : c, h: c < GREY ? 0 : ((Math.atan2(y, x) * 180) / Math.PI + TURN) % TURN, a }
 }
 
-/** Whether a colour is written as one of the old ones, which a screen shows in steps of 8 bits. */
+/** Whether a colour is written as one of the old ones, which a browser keeps in 8 bits. */
 export const isOld = (text: string): boolean => !/^(?:oklch|oklab|lch|lab|color|color-mix|light-dark)\(|^\w+\(\s*from\b/i.test(text)
 
-const BITS = 255
-/** The shortest share with the same 8 bits. A browser keeps no more of an old colour, and says 0.902 where its author wrote .9. */
-const shortest = (part: number): number => [2, 3].map(digits => Number(part.toFixed(digits))).find(one => Math.round(one * BITS) === Math.round(part * BITS)) ?? part
+const BITS = 255, OLD = /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/
 /** The colour that a text comes to, as a screen shows it. */
-function paintOf(text: string, come: Come): Colour | undefined {
+function paintOf(come: Come): Colour | undefined {
   const read = colourOf(come.colour), colour = read && cut(read)
-  return !colour || (colour === read && !isOld(text)) ? colour : { ...(fromHex(toHex(solid(colour))) ?? colour), a: isOld(text) ? shortest(colour.a) : colour.a }
+  if (!colour) return undefined
+  // Through OKLab and back an old one can end a step beside its own 8 bits.
+  const [old, red, green, blue, a = '1'] = OLD.exec(come.kept ?? '') ?? []
+  if (old) return fromRgb([Number(red) / BITS, Number(green) / BITS, Number(blue) / BITS], Number(a))
+  return colour === read ? colour : { ...(fromHex(toHex(solid(colour))) ?? colour), a: colour.a }
 }
 /** Whether a text has a colour in it that looks another way on a screen of sRGB. */
 export const isVivid = (text: string, comes: Comes): boolean => withParts(text).some(part => { const colour = colourOf(comes(part).colour); return colour !== undefined && apart(colour, cut(colour)) >= ALIKE })
@@ -124,7 +126,7 @@ function shadowOf(terms: readonly Term[], text: string, comes: Comes): Value | u
   if (terms.length === 1 && terms[0]?.kind === 'word') return undefined
   const lengths: Span[] = [], colours: Colour[] = []
   for (const term of terms) {
-    const own = text.slice(term.from, term.to), come = comes(own), colour = paintOf(own, come), length = come.length === undefined ? undefined : numberOf([term], come)
+    const own = text.slice(term.from, term.to), come = comes(own), colour = paintOf(come), length = come.length === undefined ? undefined : numberOf([term], come)
     if (colour) colours.push(colour)
     else if (length) lengths.push(length.wide === 0 ? number(0, 'px') : length.unit === 'px' ? length : refuse(MEASURED))
     else return refuse(FALLS)
@@ -152,7 +154,7 @@ export function valueOf(sort: Sort, text: string, comes: Comes): Value | undefin
   const terms = termsOf(text), [first] = terms
   if (!first) return undefined
   switch (KIND[sort]) {
-    case 'colour': { const colour = terms.length === 1 ? paintOf(text, comes(text)) : undefined; return colour && { kind: 'colour', colour } }
+    case 'colour': { const colour = terms.length === 1 ? paintOf(comes(text)) : undefined; return colour && { kind: 'colour', colour } }
     case 'face': return faceOf(terms)
     case 'curve': return curveOf(terms)
     case 'shadow': return shadowOf(terms, text, comes)

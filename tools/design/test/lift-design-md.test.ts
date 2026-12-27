@@ -31,6 +31,7 @@ colors:
   ink: "#2a211b"
   glaze: "#2f4a7a"
   glaze-wash: "#d9e0ec"
+  celadon: "#00ffcc"
   edge: "{colors.ink}"
 typography:
   title:
@@ -69,7 +70,8 @@ components:
 
 test('a DESIGN.md gives its values, and what its words say of each of them', PATIENT, async () => {
   const { is, because, about, foundation, told } = await read(KILN)
-  assert.deepEqual(['glaze', 'title.size', 'title.weight', 'text.size', 'radius', 'space.md'].map(is), ['#2f4a7a', '40px', '700', '17px', '6px', '16px'])
+  // Without any red, celadon is one that comes back with some when a browser says it in another space.
+  assert.deepEqual(['glaze', 'celadon', 'title.size', 'title.weight', 'text.size', 'radius', 'space.md'].map(is), ['#2f4a7a', '#00ffcc', '40px', '700', '17px', '6px', '16px'])
   assert.match(foundation, /^ +edge += ink$/m)
   assert.match(foundation, /^ +text\.face += title\.face$/m)
   assert.equal(about, 'Kiln: A shop for bowls.')

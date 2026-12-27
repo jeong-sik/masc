@@ -237,10 +237,16 @@ type skill_history = {
   path : string;
 }
 
+type skill_replacement = {
+  history : skill_history;
+  written_revision : string;
+}
+
 type skill_write_status =
   | Skill_unchanged
-  | Skill_saved_published of skill_history
-  | Skill_saved_unpublished of skill_history
+  | Skill_saved_published of skill_replacement
+  | Skill_saved_unpublished of skill_replacement
+  | Skill_save_unconfirmed of skill_history
   | Skill_created_published
   | Skill_created_shadowed
   | Skill_created_unpublished
@@ -394,10 +400,22 @@ let decode_skill_editor_preview json =
   in
   decode_skill_preview_obj prev_obj
 
-let history_for_reference history json =
+let history_for_reference ~stale status json =
   match reference_of_json json with
-  | Ok reference -> reference.identity = history.previous.identity
-  | Error _ -> false
+  | Error _ -> None
+  | Ok reference ->
+      let previous_read history = stale && reference = history.previous in
+      (match status with
+       | Skill_saved_published { history; written_revision }
+       | Skill_saved_unpublished { history; written_revision } ->
+           if previous_read history ||
+              (reference.identity = history.previous.identity &&
+               String.equal reference.content_revision written_revision)
+           then Some history else None
+       | Skill_save_unconfirmed history ->
+           if previous_read history then Some history else None
+       | Skill_unchanged | Skill_created_published | Skill_created_shadowed
+       | Skill_created_unpublished | Skill_deleted_published | Skill_deleted_unpublished -> None)
 
 let decode_history body (previous : Skills_graphql_t.skill_reference) =
   let* revision = required_string_field body "previous_content_revision" in
@@ -415,6 +433,19 @@ let decode_history body (previous : Skills_graphql_t.skill_reference) =
      || not (String.equal (Filename.basename path) (revision ^ ".md"))
   then Error "Skill history did not identify the previous revision"
   else Ok { previous; root; path }
+
+(* A failed replacement can still confirm that the previous text was archived. *)
+let decode_skill_save_failure ~requested json =
+  let* _, body = unwrap_v2_or_raw json in
+  let* ok = required_bool_field body "ok" in
+  let* code = required_string_field body "code" in
+  if ok || not (String.equal code "write_failed") then Error "not a Skill replacement failure"
+  else
+    let* previous = reference_of_json requested in
+    let* history = decode_history body previous in
+    let* audit_status = optional_nonblank_string body "audit_status" in
+    Ok { status = Skill_save_unconfirmed history; snapshot_revision = None;
+         reason = None; recovery_id = None; audit_status; preview = None }
 
 let written_document body =
   let* obj = required_object_field body "preview" in
@@ -464,10 +495,10 @@ let decode_skill_editor_outcome ~request json =
             mismatch ()
         | "saved_and_published" ->
             let* history = decode_history body previous in
-            published preview (Skill_saved_published history)
+            published preview (Skill_saved_published { history; written_revision = accepted.content_revision })
         | "saved_but_unpublished" ->
             let* history = decode_history body previous in
-            unpublished preview (Skill_saved_unpublished history)
+            unpublished preview (Skill_saved_unpublished { history; written_revision = accepted.content_revision })
         | other -> unexpected other)
   | Delete_skill requested ->
       let* expected = reference_of_json requested in

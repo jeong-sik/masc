@@ -471,7 +471,11 @@ let post t ~epoch (req : Cmd.post_request) =
       say (Reply_skill_editor_preview { reference; reference_json; result })
   | Post_skill_editor_save { reference; reference_json; modal_submission_id; _ } ->
       let request = Wire_skills.Save_skill reference_json in
-      let result = read (Wire_skills.decode_skill_editor_outcome ~request) in
+      let refusal = function
+        | 500 -> Some (Wire_skills.decode_skill_save_failure ~requested:reference_json)
+        | _ -> None
+      in
+      let result = read_refusals (Wire_skills.decode_skill_editor_outcome ~request) ~refusal in
       say (Reply_skill_editor_outcome { modal_submission_id; action = `Save; reference; result })
   | Post_skills_refresh ->
       say (Reply_skills_refreshed (read Wire_skills.decode_skill_refresh_receipt))

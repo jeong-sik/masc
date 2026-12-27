@@ -690,10 +690,28 @@ let test_wave4_layer3_wire_codecs () =
   let applied = expect_ok "applied" (decode update (document "saved_and_published")) in
   let unpublished = expect_ok "not live" (decode update (document "saved_but_unpublished")) in
   (match applied.status, unpublished.status with
-   | Skill_saved_published archive, Skill_saved_unpublished pending ->
+   | Skill_saved_published applied_change, Skill_saved_unpublished pending ->
        Alcotest.(check bool) "both recover the overwritten document" true
-         (archive = pending && Wire_skills.history_for_reference archive loaded.reference_json)
+         (applied_change = pending &&
+          Wire_skills.history_for_reference ~stale:true applied.status loaded.reference_json =
+          Some applied_change.history)
    | _ -> Alcotest.fail "the write result lost the publication distinction");
+  let failure code previous =
+    Wire_skills.decode_skill_save_failure ~requested:loaded.reference_json
+      (`Assoc [ "ok", `Bool false; "code", `String code;
+                "previous_content_revision", `String previous;
+                "previous_body_root", `String "source";
+                "previous_body_path", `String (".masc-skill-history/" ^ previous ^ ".md") ])
+  in
+  let unknown = expect_ok "previous text survived" (failure "write_failed" "rev-1") in
+  Alcotest.(check bool) "a failed replacement only confirms the archive" true
+    (match unknown.status with
+     | Skill_save_unconfirmed { root = Source_root; previous; _ } ->
+         String.equal previous.content_revision "rev-1" && Option.is_none unknown.snapshot_revision
+     | _ -> false);
+  Alcotest.(check bool) "another error or file cannot supply recovery metadata" true
+    (Result.is_error (failure "write_failed" "rev-other") &&
+     Result.is_error (failure "previous_body_not_saved" "rev-1"));
   List.iter
     (fun (request, reply) ->
       Alcotest.(check bool) "no confirmation for another action, source or revision" true

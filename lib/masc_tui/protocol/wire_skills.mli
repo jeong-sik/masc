@@ -86,10 +86,16 @@ type skill_history = {
   path : string;
 }
 
+type skill_replacement = {
+  history : skill_history;
+  written_revision : string;
+}
+
 type skill_write_status =
   | Skill_unchanged
-  | Skill_saved_published of skill_history
-  | Skill_saved_unpublished of skill_history
+  | Skill_saved_published of skill_replacement
+  | Skill_saved_unpublished of skill_replacement
+  | Skill_save_unconfirmed of skill_history
   | Skill_created_published
   | Skill_created_shadowed
   | Skill_created_unpublished
@@ -137,7 +143,11 @@ val decode_skill_editor_loaded :
 val decode_skill_editor_preview :
   Yojson.Safe.t -> (skill_editor_preview, string) result
 
-val history_for_reference : skill_history -> Yojson.Safe.t -> bool
+val history_for_reference :
+  stale:bool -> skill_write_status -> Yojson.Safe.t -> skill_history option
+
+val decode_skill_save_failure :
+  requested:Yojson.Safe.t -> Yojson.Safe.t -> (skill_editor_outcome, string) result
 
 val decode_skill_editor_outcome :
   request:skill_write_request -> Yojson.Safe.t -> (skill_editor_outcome, string) result

@@ -19,8 +19,12 @@ none of the drafts. So the first draft shows the thing as it is, and the others 
    step for the person: `hand_off`, and `take_over` once they say that they are done. Never ask for a password.
 2. `BrowserInteract` with `set_viewport`, 1440 by 900 or 390 by 844. Bring the screen to the state that is to
    change, such as the open menu or the full list, and wait until nothing on it loads or moves.
-3. Look at it: `BrowserRead` with `mode` `screenshot`. If it shows real people, their names, messages or numbers,
-   do not take it. Have it shown with test data first.
+3. Look at it: `BrowserRead` with `mode` `screenshot`.
+   - If it shows real people, their names, messages or numbers, do not take it. Have it shown with test data first.
+   - If a list on it has no rows, look whether a filter, a search, a tab or a date leaves everything out, and change that
+     until there are as many as on an ordinary day. Without rows a list looks the same in every draft, and nobody can
+     say which one reads better. If none come, ask the person for the screen with rows in it, or for a screenshot of
+     that. Do not make rows up, neither in the draft nor in the app itself.
 4. Read `scripts/take-page.js` of this skill, and send all of it as the `source` of one step, word for word:
    `"action": "workflow", "maxChars": 1, "steps": [{"method": "evaluate", "source": "..."}]`, with `clientId`, `tabId` and
    `expectedUrl`. It saves the page as it stands now, with its styles, its pictures and what is typed into its fields.
@@ -37,7 +41,7 @@ none of the drafts. So the first draft shows the thing as it is, and the others 
 | `design_import` says that the file is too large | Write `room = 0` for `room = 400000` in the script. Grey fields then stand for the pictures. For those that matter send the files in `pictures`, and write `asset:NAME` there |
 | A part is missing or grey, and it matters | `about` says why: another origin, a frame, a shadow root, too large. What stood beside a shadow root may have moved, since what it drew is gone. A list that was scrolled begins at its top again. Draw such parts after the screenshot |
 | `about` counts names with their value of now in place | Those lines keep the colours of the theme that you took. Look at the import in the other theme too, and mend what stands out |
-| Letters look different | Font files stay behind. Give its file: `design_draw` with `from` that draft and `fonts`; see `references/hangul.md`. If there is none, name the family in the foundation, or the nearest one that you have |
+| `about` names a font file, or letters look different | Font files stay behind. The families of Google Fonts, Pretendard, SUIT and a few others come by their names all the same: `references/hangul.md` says which. For any other, such as that of a brand, the next family of its list draws until you give its file: `design_draw` with `from` that draft and `fonts`. If there is no file, write the nearest family that comes by its name into the foundation |
 | At the other width it looks wrong | A script lays it out for one width. Take it at each width, as a design of its own |
 | You change the space between the rows of a list, and none of them moves | A script gave each row a place of its own, and it stands there still: `position: absolute` with a `translateY`. Change those places, or put the rows into a plain list |
 

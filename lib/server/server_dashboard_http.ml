@@ -2,8 +2,8 @@
 
 include Server_dashboard_http_runtime_info
 
-let scoped_gate_http_json ~base_path ~keepers ~decides ~principal =
-  Dashboard_gate.scoped_json ~base_path ~keepers ~decides ~principal
+let scoped_gate_http_json ~base_path ~keepers ~decision_route ~principal =
+  Dashboard_gate.scoped_json ~base_path ~keepers ~decision_route ~principal
     ~limit:Keeper_approval.Audit.recent_resolved_history_limit
     ~window_minutes:Keeper_approval.Audit.recent_resolved_default_window_minutes
 ;;

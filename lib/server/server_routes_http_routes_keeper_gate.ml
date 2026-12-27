@@ -302,7 +302,7 @@ let read_gate view state request reqd =
     let can_resolve =
       Access.is_admin_session caller && Result.is_ok (Auth_gate.holds caller Masc_domain.CanAdmin)
     in
-    let decides keeper = Option.is_some (Keeper_access.gate_decider ~state:authz ~caller ~keeper) in
+    let decision_route = Keeper_approval_reviewer.route ~state:authz ~caller in
     let scoped names =
       (* Resolve the reader before crossing into the executor. *)
       let keepers =
@@ -312,7 +312,7 @@ let read_gate view state request reqd =
       Http.Response.json_value_of_work ~request
         ~extra_headers:(("cache-control", "private, no-store") :: admitted_cors_headers request)
         (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-           `OK, scoped_gate_http_json ~base_path ~keepers ~decides ~principal))
+           `OK, scoped_gate_http_json ~base_path ~keepers ~decision_route ~principal))
         reqd
     in
     let timeline read =

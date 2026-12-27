@@ -186,3 +186,5 @@ type pursuit =
 | Check_receipt
 
 val pursue : bool -> bool -> bool -> state option -> pursuit
+
+val fresh_break : bool -> bool -> bool

@@ -857,5 +857,9 @@ let pursue waiting after_song same = function
       | Out_of_attempts -> Leave_alone
       | Closed -> Leave_alone)
    | Delivered -> Check_receipt)
-| None ->
-  if (&&) waiting (negb after_song) then Leave_alone else Call_once
+| None -> if (&&) waiting (negb after_song) then Leave_alone else Call_once
+
+(** val fresh_break : bool -> bool -> bool **)
+
+let fresh_break after_song same_anchor =
+  (&&) after_song (negb same_anchor)

@@ -24,8 +24,8 @@ let palette query m =
 let open_form m =
   match palette "새 Keeper 그룹" m with
   | _, None -> Alcotest.fail "missing group command in the empty fleet"
-  | menu, Some selected ->
-      let next, commands = enter { menu with palette = { menu.palette with selected } } in
+  | menu, Some _ ->
+      let next, commands = enter menu in
       (match next.nav.overlay, next.inline_modal, commands with
        | Some (Nav.Inline_action Nav.Keeper_group_create_form), Some _, [] -> next
        | _ -> Alcotest.fail "selecting the command must open an empty form")
@@ -53,6 +53,8 @@ let test_discovery () =
       let _, index = palette "create keeper group" (initial session) in
       Alcotest.(check bool) "session may discover group creation" visible (Option.is_some index))
     [ Rbac.admin_session, true; Rbac.worker_session, false; Rbac.admin_pat, false ];
+  let _, unrelated = palette "기억 읽기" (initial Rbac.admin_session) in
+  Alcotest.(check (option int)) "hide unrelated commands" None unrelated;
   let opened = open_form (initial Rbac.admin_session) in
   let empty, cmds = enter (paste "  " opened) in
   Alcotest.(check bool) "missing ID stays editable and sends nothing" true
@@ -61,9 +63,18 @@ let test_discovery () =
      | Some modal -> Option.is_some modal.error && Modal_form.is_editable empty modal
      | None -> false)
 
+let reads_schema target =
+  List.exists (function
+      | Cmd.Http_get { req = Cmd.Get_config_schema requested; _ } ->
+          Config_store.equal_config_target requested target
+      | _ -> false)
+
 let test_retry () =
+  let target = Wire_config.Target_keeper "alpha" in
+  let base = initial Rbac.admin_session in
   let draft =
-    initial Rbac.admin_session |> open_form |> paste " news-desk " |> tab |> tab
+    { base with config = Config_store.set_target target base.config }
+    |> open_form |> paste " news-desk " |> tab |> tab
     |> paste "아침\n저녁" |> tab |> paste "  첫 줄" |> press (char_key ~ctrl:true "j")
     |> paste "다음 줄  " |> tab |> paste " goal-1 \n\ngoal-2"
   in
@@ -77,8 +88,15 @@ let test_retry () =
   Alcotest.(check bool) "no duplicate request" true (List.is_empty repeated);
   let refused = Ok (Wire_keeper_group.Refused "unknown goal") in
   let failure = Error (Msg.Transport Health.Stream_eof) in
-  List.iter (fun result ->
-      let next, _ = deliver result pending in
+  List.iter (fun (result, uncertain) ->
+      let next, cmds = deliver result pending in
+      Alcotest.(check bool) "check membership choices when the write may have landed"
+        uncertain (reads_schema target cmds);
+      Alcotest.(check bool) "no automatic retry or false success" true
+        (not (List.exists (function Cmd.Http_post _ -> true | _ -> false) cmds) &&
+         match next.toast with
+         | Some { level = Model.Toast_error; _ } -> true
+         | _ -> false);
       Alcotest.(check bool) "retry keeps the draft editable with a reason" true
         (match next.inline_modal with
          | Some modal -> Modal_form.is_editable next modal && Option.is_some modal.error
@@ -91,7 +109,34 @@ let test_retry () =
           Alcotest.(check bool) "the earlier reply cannot unlock or close this form" true
             (after.inline_modal = retry.inline_modal))
         [ refused; failure; Ok Wire_keeper_group.Created ])
-    [ refused; failure; Error (Msg.Decode_error "unexpected reply") ]
+    [ refused, false; Error (Msg.Transport Health.Connect_refused), false;
+      failure, true; Error (Msg.Transport Health.Timeout), true;
+      Error (Msg.Decode_error "unexpected reply"), true ]
+
+let apply_group_choices target (saved : Model.t) =
+  let field : Wire_config.schema_field =
+    { table = "keeper"; key = "group"; full_key = "keeper.group"; label = "Group";
+      env = None; description = None; kind = Wire_config.Field_enum [ "existing"; "local" ];
+      value = Wire_config.Val_null; default_value = None; provenance = Wire_config.Prov_project;
+      value_state = Wire_config.Optional_unset; shipped_value = None;
+      reload_scope = Wire_config.Next_turn; secret = false; writable = true }
+  in
+  let keeper = match target with
+    | Wire_config.Target_keeper name -> Some name
+    | Wire_config.Target_keeper_create | Wire_config.Target_runtime -> None
+  in
+  let schema : Wire_config.config_schema =
+    { target; keeper; file_exists = Option.is_some keeper; file_sha256 = "same-file";
+      sections = [ { id = "keepers"; category = Wire_config.Cat_keepers_companies;
+                     title = "Keepers"; fields = [ field ] } ] }
+  in
+  let reply = Msg.Reply_config_schema { target; meta = []; result = Ok schema } in
+  let next = step (Msg.Http_reply { epoch = saved.epoch; reply }) saved in
+  Alcotest.(check bool) "the group is offered alongside the staged choice" true
+    (match Observed.to_option next.config.schema with
+     | Some { sections = [ { fields = [ { kind = Wire_config.Field_enum ids; _ } ]; _ } ]; _ } ->
+         List.mem "local" ids && next.config.dirty_fields = saved.config.dirty_fields
+     | Some _ | None -> false)
 
 let test_membership_choices () =
   let base = initial Rbac.admin_session in
@@ -106,7 +151,7 @@ let test_membership_choices () =
   List.iter (fun (target, refresh) ->
       let config = Config_store.set_target target after_late.config in
       let op = Wire_config.Set_scalar { table = "keeper"; key = "group"; value = "existing" } in
-      let config = { config with dirty_fields = Config_store.String_map.singleton "keeper.group" op } in
+      let config = Config_store.stage_patch ~full_key:"keeper.group" op config in
       let saved, cmds = deliver (Ok Wire_keeper_group.Created) { after_late with config } in
       Alcotest.(check bool) "close this draft and keep the selected workspace and filter" true
         (Option.is_none saved.inline_modal && Option.is_none saved.nav.overlay
@@ -114,11 +159,9 @@ let test_membership_choices () =
          && String.equal saved.fleet.filter_query fleet.filter_query);
       Alcotest.(check bool) "preserve unsaved settings" true
         (saved.config.dirty_fields = config.dirty_fields);
-      let reread = List.exists (function
-          | Cmd.Http_get { req = Cmd.Get_config_schema requested; _ } ->
-              Config_store.equal_config_target requested target
-          | _ -> false) cmds in
-      Alcotest.(check bool) "refresh only Keeper membership choices" refresh reread)
+      Alcotest.(check bool) "refresh only Keeper membership choices" refresh
+        (reads_schema target cmds);
+      if refresh then apply_group_choices target saved)
     [ Wire_config.Target_keeper "alpha", true; Wire_config.Target_keeper_create, true;
       Wire_config.Target_runtime, false ]
 

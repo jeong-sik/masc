@@ -1,9 +1,27 @@
 open Alcotest
 module Group = Masc_tui_protocol.Wire_keeper_group
+module Schema = Masc.Config_schema_projection
+module Wire = Masc_tui_protocol.Wire_config
 
 let creation : Group.creation =
   { id = "news-desk"; name = "저녁 편집부"; description = "기사와 출처";
     instructions = "Check the \"source\".\nKeep the original."; goals = [] }
+
+let group_choices ~base_path =
+  let schema =
+    match Schema.read ~base_path ~target:Schema.Target_keeper_create () with
+    | Error _ -> fail "could not read the new Keeper settings"
+    | Ok data ->
+        match Wire.decode_config_schema (Schema.schema_data_to_json data) with
+        | Error detail -> fail detail
+        | Ok schema -> schema
+  in
+  let fields =
+    List.concat_map (fun (section : Wire.schema_section) -> section.fields) schema.sections
+  in
+  match List.find_opt (fun (f : Wire.schema_field) -> String.equal f.full_key "keeper.group") fields with
+  | Some { kind = Wire.Field_enum ids; _ } -> ids
+  | Some _ | None -> fail "the first empty group must be selectable"
 
 let test_create_only () =
   Eio_main.run @@ fun env ->
@@ -30,6 +48,7 @@ let test_create_only () =
     | Ok Created -> fail "a refused group was stored"
     | Error detail -> fail detail
   in
+  refused { creation with id = "invalid group" };
   refused { creation with goals = [ "missing-goal" ] };
   (match stored () with
    | Missing_group _ -> ()
@@ -38,6 +57,8 @@ let test_create_only () =
    | Ok Group.Created -> ()
    | Ok (Refused reason) | Error reason -> fail reason);
   refused { creation with name = "Replacement"; instructions = "" };
+  check bool "a Keeper can join the empty group" true
+    (List.mem creation.id (group_choices ~base_path:config.base_path));
   match stored () with
   | Member group ->
       check string "existing name survived" creation.name group.name;

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<23495ba712df912e4a2e87939aa99d9a>>
+ * @generated SignedSource<<cc821fe2d320aef8b5b3aa1e7b02804e>>
  * @lightSyntaxTransform
  */
 
@@ -14,6 +14,10 @@ export type BoardPost_post$data = {
     readonly " $fragmentSpreads": FragmentRefs<"AttachmentNodes_attachments">;
   }>;
   readonly body: string;
+  readonly closed: {
+    readonly closedBy: string;
+    readonly summary: string | null | undefined;
+  } | null | undefined;
   readonly id: string;
   readonly media: ReadonlyArray<{
     readonly " $fragmentSpreads": FragmentRefs<"BoardTypedMedia_media">;
@@ -58,6 +62,31 @@ const node: ReaderFragment = {
       "args": null,
       "kind": "ScalarField",
       "name": "body",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "concreteType": "BoardPostCloseState",
+      "kind": "LinkedField",
+      "name": "closed",
+      "plural": false,
+      "selections": [
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "closedBy",
+          "storageKey": null
+        },
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "summary",
+          "storageKey": null
+        }
+      ],
       "storageKey": null
     },
     {
@@ -133,6 +162,6 @@ const node: ReaderFragment = {
   "abstractKey": null
 };
 
-(node as any).hash = "4c87d5ac0a8310bbd3fd401e093d7197";
+(node as any).hash = "5fc5b2ae60e373eba5f706d996a23b6f";
 
 export default node;

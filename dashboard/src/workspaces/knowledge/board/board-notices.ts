@@ -23,10 +23,10 @@ function readNotice(data: unknown): { readonly postId: string | null } | null {
   return { postId: typeof postId === 'string' ? postId : null }
 }
 
-/** A local vote receipt can arrive beside its notice, or without one. */
+/** A write receipt can arrive beside its notice, or without one. */
 export function useBoardNotices(onChange: (posts: ChangedPosts) => void): () => void {
   const tell = useEffectEvent(onChange)
-  const localVote = useRef<(() => void) | null>(null)
+  const localChange = useRef<(() => void) | null>(null)
   useEffect(() => {
     let posts: Set<string> | null = new Set()
     let timer: ReturnType<typeof setTimeout> | null = null
@@ -42,7 +42,7 @@ export function useBoardNotices(onChange: (posts: ChangedPosts) => void): () => 
       else posts?.add(postId)
       timer ??= setTimeout(tellNow, GATHER_MS)
     }
-    localVote.current = () => gather(null)
+    localChange.current = () => gather(null)
     const stopFrames = subscribeObserverFrames(({ data }) => {
       const notice = readNotice(data)
       if (notice !== null) gather(notice.postId)
@@ -53,11 +53,11 @@ export function useBoardNotices(onChange: (posts: ChangedPosts) => void): () => 
       tellNow()
     })
     return () => {
-      localVote.current = null
+      localChange.current = null
       if (timer !== null) clearTimeout(timer)
       stopFrames()
       stopReconnect()
     }
   }, [])
-  return useCallback(() => localVote.current?.(), [])
+  return useCallback(() => localChange.current?.(), [])
 }

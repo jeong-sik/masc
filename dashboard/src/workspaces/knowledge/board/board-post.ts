@@ -20,6 +20,7 @@ import { BoardComments } from './board-comments'
 import { BoardPostWrite } from './board-entry-write'
 import { BOARD_COMMENT_PAGE } from './board-filters'
 import { BoardPostChain, type BoardPostInChain } from './board-post-chain'
+import { BoardPostClosure } from './board-post-closure'
 import { BoardPostHead } from './board-post-head'
 import { BoardPostDeletion, BoardPostModeration } from './board-post-moderation'
 import { BoardReactions } from './board-reactions'
@@ -51,6 +52,7 @@ const postFragment = graphql`
     id
     postId
     author
+    authorRevision
     ...BoardAuthorKarma_entry
     body
     closed {
@@ -94,7 +96,7 @@ interface BoardPostProps {
   /** The lists a deleted post leaves. */
   readonly connections: readonly string[]
   readonly onOpen: (post: BoardPostInChain) => void
-  readonly onVote: () => void
+  readonly onChange: () => void
   readonly onWritten: (commentId: string) => void
   readonly onGone: () => void
 }
@@ -128,7 +130,7 @@ function BoardPost(props: BoardPostProps & {
   } : null
   const [asking, setAsking] = useState(false)
   const askButton = useRef<HTMLButtonElement>(null)
-  const scope = useMemo(() => ({ postId: post.postId, onVote: props.onVote }), [post.postId, props.onVote])
+  const scope = useMemo(() => ({ postId: post.postId, onChange: props.onChange }), [post.postId, props.onChange])
   return html`<${BoardPostWrite.Provider} value=${scope}>
     <${BoardPostHead} post=${post} karma=${karma} actions=${(author: string) => html`
       <div className="kn-actions">
@@ -162,6 +164,10 @@ function BoardPost(props: BoardPostProps & {
         ${post.closed.summary && html`<${MarkdownContent} class="kn-body-sm" text=${post.closed.summary} />`}
       </div>
     `}
+    ${canWrite && session.kind === 'signed_in' && session.accountId === post.author
+      && post.authorRevision && post.closed !== undefined && html`
+        <${BoardPostClosure} id=${post.id} revision=${post.authorRevision} closed=${post.closed !== null} />
+      `}
     <${BoardPostChain} post=${post} onOpen=${props.onOpen} />
     <article>
       <${MarkdownContent} text=${post.body} document />

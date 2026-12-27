@@ -50,10 +50,11 @@
    사용 중인 `runtime.toml`에서 `[fusion]`과 하위 표를 모두 뺍니다.
    `[fusion.presets.trio]`나 `[[fusion.presets.quorum.judges]]`도 포함합니다.
    하나라도 남으면 설치 전 검사에서 멈춥니다.
-3. 전역 프리셋을 참조하거나 모델 자리에 `instructions`가 빠진 패치를 확인합니다.
-   [패널과 심판의 배선](patchbay-walkthrough.md#패널-심의와-심판-배선하기)에 따라 새 형식으로 다시 만듭니다.
+3. **멈춘 상태에서** 전역 프리셋을 참조하거나 모델 자리에 `instructions`가 빠진 패치를 찾습니다.
+   [trio 예시](../../config/patch-templates/fusion-trio.toml)를 참고해 해당 `patches/<id>.toml`을 직접 고칩니다.
    패치 ID와 패널 이름은 유지합니다. 모델 순서의 이름을 바꿨으면 그 이름을 쓰는 자리의 `order`도 바꿉니다.
-   패치를 켜기 전에 각 입력과 결과를 받을 곳을 확인합니다.
+   입력과 결과를 받을 곳은 기존 패치에서 확인합니다.
+4. **새 서버를 켠 뒤** 대시보드에서 [패널과 심판의 배선](patchbay-walkthrough.md#패널-심의와-심판-배선하기)을 확인합니다.
 
 **0.92.0으로 돌아갈 때** 백업에서 `fusion` 표와 하위 표만 현재 `runtime.toml`에 복원합니다.
 구버전은 모델 자리의 `instructions`를 거절합니다.
@@ -92,7 +93,9 @@ grep -rnE \
 
 **iMessage의 상태와 설정을 구분합니다** (#63514).
 `GateConnectorImessageStatus.selfChatGuid`를 요청하면 쿼리 전체가 거절됩니다.
-상태는 `selfChat { state reason }`으로 읽습니다. `KNOWN`은 대화가 확인됐고, `ABSENT`는 없다는 뜻입니다.
+상태는 `selfChat { state reason }`으로 읽습니다.
+`KNOWN`은 대화 ID를 직접 설정했거나 `chat.db`에서 찾았다는 뜻입니다.
+`ABSENT`는 조회했지만 대화를 찾지 못했다는 뜻입니다.
 `NOT_LOOKED_UP`이면 아직 조회하지 않았습니다. `UNREADABLE`이면 `reason`을 확인합니다.
 `GET /api/v1/gate/connector/status?name=imessage`에서는 `self_chat_guid` 대신 `self_chat`을 읽습니다.
 이 응답의 상태 이름은 소문자입니다. 설정을 읽는 `GateConnectorImessageConfig.selfChatGuid`는 남아 있습니다.

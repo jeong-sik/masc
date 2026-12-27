@@ -47,7 +47,7 @@ then
     printf 'image needs iproute2\n' >&2
     exit 1
 fi
-install -d -m 0755 "$tree/masc-work" "$tree/masc-build" "$tree/run" "$tree/proc" \
+install -d -m 0755 "$tree/masc-work" "$tree/masc-build" "$tree/etc/masc-github" "$tree/run" "$tree/proc" \
     "$tree/dev" "$tree/sys" "$tree/tmp"
 install -m 0755 "$(dirname -- "$0")/masc-init" "$tree/sbin/masc-init"
 # Replace the OCI runtime's resolver link with a regular mount point.

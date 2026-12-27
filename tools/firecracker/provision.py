@@ -58,12 +58,12 @@ def _format(target: Path, *, size: int, source: Path) -> None:
         os.fsync(disk.fileno())
 
 
-def _work_path(plan: BootPlan, store: Path) -> Path:
+def work_path(plan: BootPlan, store: Path) -> Path:
     return store / "volumes" / plan.workspace / (plan.keeper + ".ext4")
 
 
 def check_work_drive(plan: BootPlan, store: Path) -> bool:
-    disk = _work_path(plan, store)
+    disk = work_path(plan, store)
     try:
         _check_private_dir(disk.parent.parent)
         _check_private_dir(disk.parent)
@@ -79,7 +79,7 @@ def check_work_drive(plan: BootPlan, store: Path) -> bool:
 
 
 def _work_drive(plan: BootPlan, store: Path) -> Path:
-    disk = _work_path(plan, store)
+    disk = work_path(plan, store)
     if not check_work_drive(plan, store):
         parent = disk.parent
         for path in (parent.parent, parent):

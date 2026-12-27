@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { arithmeticOf } from './arithmetic'
 import { exportWave } from './export-wave'
+import { fontWith as workspaceFont } from './instruments'
 import { arithmeticProgram, type FontFile } from './player'
+import type { Instrument } from './song'
 import { Ear } from './test-support/ear'
 import { midiFile, note, said, smallFont, tempo } from './test-support/files'
 import { waveRenderer, type WaveReply, type WaveRequest } from './wave-render'
@@ -90,15 +92,16 @@ async function audio(blob: Blob) {
 
 it('renders the complete performance with a measured common stereo gain, preserving both source buffers and rests', async () => {
   const midi = source(), font = file(), original = midi.slice(), cached = font.bytes.slice()
-  const fontWith = vi.fn(async () => font)
+  const fontWith = vi.fn(async (_instrument: Instrument, _signal: AbortSignal) => font)
+  const caller = signal()
   const progress: number[] = []
-  const blob = await exportWave(midi, fontWith, signal(), { onProgress: ratio => progress.push(ratio) })
+  const blob = await exportWave(midi, fontWith, caller, { onProgress: ratio => progress.push(ratio) })
   const { frames, sample } = await audio(blob)
   expect(frames).toBe(DIVISION)
   expect(sample(2204)).toEqual([0, 0])
   expect(sample(2205)).toEqual([Math.round(MAXIMUM), Math.round(-MAXIMUM / 2)])
   expect(sample(frames - 1)).toEqual([0, 0])
-  expect(fontWith).toHaveBeenCalledWith({ bank: 0, program: 0 })
+  expect(fontWith).toHaveBeenCalledWith({ bank: 0, program: 0 }, caller)
   expect(passes.map(pass => pass.struck.map(hit => hit.at))).toEqual([[2205], [2205]])
   expect(passes.map(pass => pass.samples)).toEqual([[256], [256]])
   expect(progress[0]).toBe(0)
@@ -199,6 +202,30 @@ it('aborts before startup and during instrument loading without transferring a l
   expect(worker.terminated).toBe(1)
   expect(worker.commands.map(request => request.kind)).toEqual(['score'])
   expect(arithmeticOf).not.toHaveBeenCalled()
+})
+
+it('cancels only the export request while live playback is also loading an instrument', async () => {
+  const controller = new AbortController()
+  const respond: Array<(answer: Response) => void> = []
+  const request = vi.fn((_url: string, init: RequestInit) => new Promise<Response>((resolve, reject) => {
+    respond.push(resolve)
+    init.signal?.addEventListener('abort', () => reject(new DOMException('cancelled', 'AbortError')), { once: true })
+  }))
+  vi.stubGlobal('fetch', request)
+  const playing = workspaceFont({ bank: 0, program: 7 })
+  const job = exportWave(source(), workspaceFont, controller.signal)
+  await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+  const [url, init] = request.mock.calls[1]!
+  expect(url).toBe('/api/v1/music/instruments/0/0')
+  expect(init.signal?.aborted).toBe(false)
+  controller.abort()
+  await expect(job).rejects.toMatchObject({ name: 'AbortError' })
+  expect(init.signal?.aborted).toBe(true)
+  expect(LocalWorker.jobs[0]!.terminated).toBe(1)
+  expect(request.mock.calls[0]![1].signal?.aborted).toBe(false)
+  const cached = file().bytes
+  respond[0]!(new Response(new Uint8Array(cached)))
+  await expect(playing).resolves.toEqual({ id: '0:7', bytes: cached })
 })
 
 it('ignores queued progress and the finished file after cancellation', async () => {

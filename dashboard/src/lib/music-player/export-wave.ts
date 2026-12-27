@@ -10,7 +10,7 @@ export interface WaveOptions {
   readonly onProgress?: (ratio: number) => void
 }
 
-type FontWith = (instrument: Instrument) => Promise<FontFile>
+type FontWith = (instrument: Instrument, signal: AbortSignal) => Promise<FontFile>
 
 /** The source is the editor's current MIDI mix. No practice audio, click or
  * loop state enters the worker. Its only instrument source is the player's. */
@@ -40,7 +40,7 @@ export function exportWave(bytes: Uint8Array, fontWith: FontWith, signal: AbortS
       const fonts = new Map<string, Uint8Array>(), ids: string[] = []
       const transfer: Transferable[] = []
       for (const instrument of instruments) {
-        const font = await fontWith(instrument)
+        const font = await fontWith(instrument, signal)
         // The live player may still be using the same cached bytes.
         if (!worker) return
         if (!font.id || !font.bytes.byteLength) throw new Error('비어 있는 악기 음원은 사용할 수 없습니다.')

@@ -2,9 +2,9 @@
  * A list query whose question changes while its screen is open: the order of the rows, the post that is picked.
  *
  * `fetchRelayQuery` puts each answer in the Relay store, and the screen draws the store through `queryRef`, a
- * `store-only` reference. So a read that is out hides nothing, and neither does one that fails to bring the same
- * rows again. A question that cannot be read has no rows, not those of the question before it. One read is out at a
- * time, whether it brings the first answer to a question, the same rows again or the next page. It has a deadline
+ * `store-only` reference. Rows stay through a pending read or a temporary failure. A missing or denied read
+ * withdraws the answer and marks its cached copy stale. One read is out at a time, whether it brings
+ * the first answer to a question, the same rows again or the next page. It has a deadline
  * and ends with the screen, and a screen that is gone reads nothing more.
  *
  * - `ask` goes in the event that changes the question. What the store already holds is drawn at once and read
@@ -17,7 +17,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useRelayEnvironment, type PreloadedQuery } from 'react-relay'
-import { createOperationDescriptor, getRequest, type GraphQLTaggedNode, type OperationType } from 'relay-runtime'
+import { createOperationDescriptor, getRequest, type Environment, type GraphQLTaggedNode, type OperationType } from 'relay-runtime'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import type { Result } from '../lib/result'
 import { markViewSynced } from './observer'
@@ -34,6 +34,11 @@ interface ListQuery extends OperationType {
 export type RereadCause = 'notice' | 'press'
 
 type ReadPage = (count: number, options: FetchRelayQueryOptions) => Promise<Result<unknown, ApiError>>
+
+/** The server has no such answer for this reader, including on a later page. */
+function answerWithdrawn(failure: ApiError): boolean {
+  return accessLost(failure) || failure.kind === 'not_found'
+}
 
 export interface LiveQuery<Q extends ListQuery> {
   /**
@@ -86,9 +91,13 @@ function observedStanding({ out, failure, drawnSince }: Standing): Observed<null
   return { kind: 'value', data: null, stale: out === 'again', updatedAt: drawnSince, refreshError: failure ?? undefined }
 }
 
-export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mostRows, refusal }: {
+export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mostRows, refusal, onMissing, onDenied }: {
   /** The longest list the server gives in one answer. */
   readonly mostRows: number
+  /** The owning view drops every answer that requires the same permission. */
+  readonly onDenied: () => void
+  /** Forget the view's cached answer and any preview of the missing question. */
+  readonly onMissing: (environment: Environment, variables: Q['variables']) => void
   readonly refusal?: FetchRelayQueryOptions<Q['response']>['refusal']
 }): LiveQuery<Q> {
   const environment = useRelayEnvironment()
@@ -114,6 +123,18 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
     }
   }, [stopReading])
 
+  const withdraw = useCallback((failure: ApiError) => {
+    const question = asked.current
+    reading.current = null
+    readBehind.current = null
+    rows.current = 0
+    if (question !== null) question.answered = false
+    show(null)
+    setStanding({ out: null, failure, drawnSince: null })
+    if (accessLost(failure)) onDenied()
+    else if (question !== null) onMissing(environment, question.variables)
+  }, [environment, onDenied, onMissing, show])
+
   /** Reads the question asked last in place of the read that is out. */
   const read = useCallback(async (leastRows: number): Promise<void> => {
     stopReading()
@@ -138,17 +159,16 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
         markViewSynced()
         question.answered = true
         show(question.variables)
-      } else if (accessLost(answer.error)) {
-        // This session may read none of it any more.
-        question.answered = false
-        show(null)
+      } else if (answerWithdrawn(answer.error)) {
+        withdraw(answer.error)
+        return
       }
       setStanding((now) => answer.ok
         ? { out: null, failure: null, drawnSince: Date.now() }
         : { out: null, failure: answer.error, drawnSince: question.answered ? now.drawnSince : null })
     } while (mine.again)
     reading.current = null
-  }, [environment, mostRows, query, refusal, show, stopReading])
+  }, [environment, mostRows, query, refusal, show, stopReading, withdraw])
 
   const reread = useCallback(async (cause: RereadCause): Promise<void> => {
     if (cause === 'notice' && reading.current !== null) {
@@ -198,10 +218,14 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
       environment, signal: mine.abort.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS,
     })
     if (reading.current !== mine) return null
+    if (!answer.ok && answerWithdrawn(answer.error)) {
+      withdraw(answer.error)
+      return null
+    }
     reading.current = null
     if (mine.again) void read(answer.ok ? mine.rows : 0)
     return answer.ok ? null : answer.error
-  }, [environment, read, stopReading])
+  }, [environment, read, stopReading, withdraw])
 
   const observation = useMemo(() => observedStanding(standing), [standing])
   return {

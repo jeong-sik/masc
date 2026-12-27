@@ -58,6 +58,19 @@ function hold(operation: string): () => Promise<void> {
 }
 
 const failing = () => Response.json({ error: 'the Board is away' }, { status: 503 })
+const denied = () => Response.json({ error: 'read refused' }, { status: 403 })
+
+/** The session is still signed in after the Board refused this read. */
+function keepReader(reader: ReturnType<typeof makeSignedInSession>) {
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input, 'http://dashboard.test')
+    if (url.pathname === '/api/v1/auth/whoami') {
+      return Response.json({ principal: { kind: 'human', id: reader.accountId }, role: reader.role })
+    }
+    return board.fetch(input, init)
+  })
+}
+
 const never = () => new Promise<Response>(() => {})
 const pane = (name: '게시글 목록' | '게시글 상세') => within(screen.getByLabelText(name))
 const list = () => pane('게시글 목록')
@@ -266,28 +279,31 @@ describe('the list', () => {
     expect(list().getByText('Title of p-1')).toBeTruthy()
   })
 
-  it('drops both posts and Hearths when the same account can no longer read the list', async () => {
+  it.each(['BoardListQuery', 'BoardFeedPageQuery'])('drops posts and Hearths when the same reader is refused on %s', async (operation) => {
     const reader = makeSignedInSession({ role: 'admin' })
     authSession.value = reader
-    openBoard([fakePost('p-1', { hearth: 'lab' })])
-    await screen.findByText('Body of p-1')
+    openBoard(many(60, { hearth: 'lab' }))
+    await screen.findByText('Body of p-0')
     expect(within(hearths()).getByRole('option', { name: /#lab/ })).toBeTruthy()
-    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(input instanceof Request ? input.url : input, 'http://dashboard.test')
-      if (url.pathname === '/api/v1/auth/whoami') {
-        return Response.json({ principal: { kind: 'human', id: reader.accountId }, role: reader.role })
-      }
-      return board.fetch(input, init)
-    })
-    board.instead.set('BoardListQuery', () => Response.json({ error: 'no list access' }, { status: 403 }))
-    announce('p-2')
-    await waitFor(() => expect(list().queryByText('Title of p-1')).toBeNull())
-    expect(list().queryByLabelText('Hearth')).toBeNull()
+    keepReader(reader)
+    board.instead.set(operation, denied)
+    if (operation === 'BoardListQuery') announce('p-2')
+    else press(list().getByRole('button', { name: '글 더 불러오기' }))
+    const retry = await screen.findByRole('button', { name: '다시 시도' })
+    expect(screen.queryByText('Title of p-0')).toBeNull()
+    expect(screen.queryByText('Body of p-0')).toBeNull()
+    expect(screen.queryByLabelText('Hearth')).toBeNull()
+    expect(screen.queryByRole('textbox')).toBeNull()
 
-    board.instead.delete('BoardListQuery')
-    readAgain()
-    await list().findByText('Title of p-1')
+    board.instead.delete(operation)
+    const release = hold('BoardListQuery')
+    press(retry)
+    expect(list().queryByText('Title of p-0')).toBeNull()
+    expect(list().queryByLabelText('Hearth')).toBeNull()
+    await release()
+    await list().findByText('Title of p-0')
     expect(within(hearths()).getByRole('option', { name: /#lab/ })).toBeTruthy()
+    await post().findByText('Body of p-0')
   })
 
   it('shows no post of the last filter under one that cannot be read, and still leads to the other Hearths', async () => {
@@ -721,6 +737,73 @@ describe('the comments', () => {
     await waitFor(() => expect(board.variablesOf('BoardPostQuery').at(-1)).toMatchObject({ count: 80 }))
     expect(post().getByText('Says c-79')).toBeTruthy()
     expect(post().queryByText('Says c-80')).toBeNull()
+  })
+
+  it('withdraws the thread when the next page has no post, then reads its replacement from the beginning', async () => {
+    openBoard([fakePost('p-1', { comments: thread(41) })])
+    await screen.findByText('Says c-39')
+    board.posts.pop()
+    press(post().getByRole('button', { name: /댓글 더 불러오기/ }))
+    const retry = await post().findByRole('button', { name: '다시 시도' })
+    expect(post().queryByText('Says c-39')).toBeNull()
+    expect(post().queryByText('Body of p-1')).toBeNull()
+    expect(post().queryByRole('textbox')).toBeNull()
+    board.instead.set('BoardPostQuery', failing)
+    press(retry)
+    await waitFor(() => expect(post().getByRole('alert').textContent).toContain('the Board is away'))
+    expect(post().queryByText('Title of p-1')).toBeNull()
+    expect(post().queryByText('Body of p-1')).toBeNull()
+    board.instead.delete('BoardPostQuery')
+    board.posts.push(fakePost('p-1', { comments: [fakeComment('restored')] }))
+    press(post().getByRole('button', { name: '다시 시도' }))
+    await post().findByText('Says restored')
+    expect(post().queryByText('Says c-39')).toBeNull()
+    expect(board.variablesOf('BoardPostQuery').at(-1)).toMatchObject({ postId: 'p-1', count: 40 })
+  })
+
+  it('keeps a draft on a page outage but withdraws the thread when the next page is refused', async () => {
+    const reader = makeSignedInSession({ role: 'admin' })
+    authSession.value = reader
+    openBoard([fakePost('p-1', { comments: thread(41) }), fakePost('p-2')])
+    await screen.findByText('Says c-39')
+    press(list().getByText('Title of p-2'))
+    await post().findByText('Body of p-2')
+    press(list().getByText('Title of p-1'))
+    await post().findByText('Says c-39')
+    keepReader(reader)
+    write(post().getByRole('textbox'), 'working reply')
+    const more = () => press(post().getByRole('button', { name: /댓글 더 불러오기/ }))
+    board.instead.set('BoardCommentsPageQuery', failing)
+    more()
+    await post().findByRole('alert')
+    expect(post().getByText('Says c-39')).toBeTruthy()
+    expect(draft()).toBe('working reply')
+
+    board.instead.set('BoardCommentsPageQuery', () => Response.json({
+      data: { node: null },
+      errors: [{ message: 'Board read denied', extensions: { code: 'FORBIDDEN' } }],
+    }))
+    more()
+    const retry = await screen.findByRole('button', { name: '다시 시도' })
+    expect(document.activeElement).toBe(retry)
+    expect(screen.queryByText('Title of p-2')).toBeNull()
+    expect(screen.queryByText('Body of p-1')).toBeNull()
+    expect(screen.queryByText('Says c-39')).toBeNull()
+    expect(screen.queryByRole('textbox')).toBeNull()
+
+    // Neither the refused thread nor the other one may use its earlier answer on retry.
+    const release = hold('BoardPostQuery')
+    press(retry)
+    const other = await list().findByText('Title of p-2')
+    expect(post().queryByText('Says c-39')).toBeNull()
+    press(other)
+    expect(post().queryByText('Body of p-2')).toBeNull()
+    expect(post().queryByRole('textbox')).toBeNull()
+    await release()
+    await post().findByText('Body of p-2')
+    press(list().getByText('Title of p-1'))
+    await post().findByText('Says c-39')
+    expect(draft()).toBe('')
   })
 
   it('stay loaded while another post is open', async () => {

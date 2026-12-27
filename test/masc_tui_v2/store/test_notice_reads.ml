@@ -2060,6 +2060,7 @@ let comment id : Wire_board.board_comment =
     id;
     parent_id = None;
     author = "beta";
+    author_karma = Observed.unreported;
     body = "comment " ^ id;
     audience_label = None;
     created_at_unix = 110.0;

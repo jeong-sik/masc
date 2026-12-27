@@ -11,7 +11,7 @@ import { tCommon } from '../../lib/copy'
 import { useEffect, useRef } from 'react'
 import { isLoopbackHostname } from '../../api/core'
 import {
-  fetchPublishedArtifact,
+  fetchPublishedArtifactGql,
   fetchWorkspacePublishedArtifact,
   setPublishedArtifactShared,
 } from '../../api/published-artifacts'
@@ -20,7 +20,7 @@ import { currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl } from '../../
 import { uuidV7 } from '../../lib/uuid'
 import { pushShellToast } from '../../shell/shell-state'
 import { readWorkspacePrecondition } from '../work/types'
-import { artifactReaderPath, shareSnapshot } from './artifact-share-state'
+import { artifactReaderPath, documentShare, shareSnapshot } from './artifact-share-state'
 import type { ArtifactRevisionRef, ArtifactShareSnapshot, ArtifactShareState } from './types'
 
 export type ArtifactShareOutcome =
@@ -96,10 +96,11 @@ export async function changeArtifactShare(
 
 async function readArtifactShare(id: string): Promise<ArtifactShareState> {
   try {
-    const doc = await fetchPublishedArtifact(id, undefined)
-    return doc.shared === undefined || doc.share_version === undefined
-      ? 'unknown'
-      : shareSnapshot(id, doc.shared, doc.share_version, doc.share_url)
+    // A POST may have committed despite a lost reply. This read must not
+    // join a request made before the POST, even when both ask for latest.
+    const result = await fetchPublishedArtifactGql(id, undefined, { noStore: true })
+    if (!result.ok || result.value.publishedArtifact?.artifactId !== id) return 'unknown'
+    return documentShare(id, result.value)
   } catch {
     return 'unknown'
   }
@@ -118,10 +119,15 @@ function outcomeNotice(
     }
     return { message: turningOn ? NEWER_REVISION_ON : NEWER_REVISION_OFF, tone: 'warning' }
   }
-  if (outcome.current.shared) {
-    return { message: `외부 공유가 켜져 있습니다. ${REACH_OF_A_SHARE}`, tone: 'success' }
+  if (outcome.current.shared !== turningOn) {
+    return { message: '요청을 적용한 뒤 공유 상태가 다시 바뀌었습니다.', tone: 'warning' }
   }
-  return { message: '외부 공유가 꺼져 있습니다.', tone: 'success' }
+  if (outcome.kind === 'unchanged') {
+    return { message: '이미 요청한 상태여서 공유 설정을 바꾸지 않았습니다.', tone: 'success' }
+  }
+  return turningOn
+    ? { message: `공유 켜기 요청을 적용했습니다. ${REACH_OF_A_SHARE}`, tone: 'success' }
+    : { message: '공유 끄기 요청을 적용했습니다.', tone: 'success' }
 }
 
 export function ArtifactShareControl(props: {
@@ -165,6 +171,7 @@ export function ArtifactShareControl(props: {
     const turningOn = !share.shared
     const epoch = currentSessionEpoch()
     const sameSession = () => isEpochCurrent(epoch)
+    const noticeFor = (message: string) => mounted.current ? message : `${props.artifactId} · ${message}`
     inFlight.current = true
     setBusy(true)
     let reread = false
@@ -173,21 +180,21 @@ export function ArtifactShareControl(props: {
       if (!sameSession()) return
       if (outcome.kind === 'newer_revision') {
         reread = true
-        pushShellToast(NEWER_REVISION_ON, 'warning')
+        pushShellToast(noticeFor(NEWER_REVISION_ON), 'warning')
         return
       }
       reread = outcome.kind === 'conflict'
       props.onShare(props.artifactId, outcome.current)
       const notice = outcomeNotice(outcome, turningOn)
-      pushShellToast(notice.message, notice.tone)
+      pushShellToast(noticeFor(notice.message), notice.tone)
     } catch (error) {
       if (!sameSession()) return
       if (error instanceof ShareNotSent) {
-        pushShellToast(error.message, 'error')
+        pushShellToast(noticeFor(error.message), 'error')
       } else {
         // A transport error names the request and its status. The reader gets what to expect next.
         console.warn('[artifact-share] the change could not be confirmed', error)
-        pushShellToast(CHANGE_UNCONFIRMED, 'error')
+        pushShellToast(noticeFor(CHANGE_UNCONFIRMED), 'error')
       }
       // The request may have reached the server, so show what it holds now.
       const now = await readArtifactShare(props.artifactId)

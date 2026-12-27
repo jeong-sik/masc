@@ -90,7 +90,7 @@ import { VirtualList, type VirtualListHandle } from '../../components/primitives
 import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/shell-state'
 import { ReadState } from '../../components/common/read-state'
 import { ArtifactShareControl } from './artifact-share'
-import { latestShare, shareSnapshot } from './artifact-share-state'
+import { documentShare, latestShare } from './artifact-share-state'
 import { DocumentTabs, UnsavedRowMark, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
 import { forgetArtifactEdits, keepArtifactEdits, unsavedArtifactEdits } from './artifact-unsaved-edits'
 import { ArtifactDraftEditor, type DraftDirtyBlockMap } from './unified-doc-editor'
@@ -388,10 +388,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       }
     }
     if (signal?.aborted) return
-    const shareVersion = asSafeInt(res.value.shareVersion)
-    const incoming: ArtifactShareState = typeof res.value.shared === 'boolean' && shareVersion !== null && shareVersion >= 0
-      ? shareSnapshot(id, res.value.shared, shareVersion, res.value.shareUrl)
-      : 'unknown'
+    const incoming = documentShare(id, res.value)
     // A read already in flight cannot settle an uncertain change. A later
     // read or the control's recheck can, even at the previous version.
     const predatesAnswer = before !== shareAnswerCount.current

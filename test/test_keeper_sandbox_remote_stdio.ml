@@ -509,6 +509,28 @@ let test_mismatched_peer_receipts_are_not_authoritative () =
          fail "mismatched version or mode granted execution evidence"))
     ["wrong-major";"wrong-mode"]
 
+(* The guest sees EOF on the zero-length block. A real socket EOF here
+   would cause Firecracker to discard the trailer the test sends next. *)
+let vsock_input peer =
+  let module Input = struct
+    type t = unit
+    let read_methods = []
+    let left = ref 0
+    let ended = ref false
+    let single_read () buffer =
+      if !ended then raise End_of_file;
+      if !left = 0 then (
+        let header = match read_exact peer Exec_ssh_protocol.Relay.vsock_input_header_bytes with
+          | header -> header
+          | exception End_of_file -> fail "socket EOF instead of stdin end marker" in
+        left := String.get_uint16_be header 0);
+      if !left = 0 then (ended := true; raise End_of_file);
+      match Eio.Flow.single_read peer (Cstruct.sub buffer 0 (min !left (Cstruct.length buffer))) with
+      | count -> left := !left - count; count
+      | exception End_of_file -> fail "socket EOF inside an input block"
+  end in
+  Eio.Resource.T ((), Eio.Flow.Pi.source (module Input))
+
 (* Scripted guest peer: exercises the real host/MCP ownership path without
    claiming that this local listener enforced a VM sandbox. *)
 let test_guest_mcp_uses_socket_without_process_runtime connection () =
@@ -531,7 +553,7 @@ let test_guest_mcp_uses_socket_without_process_runtime connection () =
   let prepared = match Request.prepare ~timeout_sec:10. endpoint
       ~argv:["declared-mcp-service"] ~env:[||] ~cwd:None with
     | Ok prepared -> prepared | Error _ -> fail "guest preparation failed" in
-  let admitted = ref false and half_closed = ref false and probes = ref 0 and calls = ref 0 in
+  let admitted = ref false and input_ended = ref false and probes = ref 0 and calls = ref 0 in
   let listening = Eio.Net.listen ~sw ~backlog:4 net (`Unix socket) in
   let answer peer =
     (match connection with
@@ -550,16 +572,23 @@ let test_guest_mcp_uses_socket_without_process_runtime connection () =
       incr probes;
       send (Relay.Stdout {|{"name":"masc-exec-shim","version":"3.0.0","capabilities":["interactive_stdin","request_acceptance_frame","effect_box"]}|});
       send (Relay.Exit (Relay.Exited 0))
-    | Some Relay.Interactive_run ->
+    | Some ((Relay.Interactive_run | Relay.Vsock_interactive_run) as kind) ->
+      let input = match connection with
+        | Keeper_guest_socket.Published_socket ->
+          check bool "raw published socket" true (kind = Relay.Interactive_run);
+          (peer :> Eio.Flow.source_ty Eio.Resource.t)
+        | Keeper_guest_socket.Firecracker_vsock ->
+          check bool "framed Firecracker input" true (kind = Relay.Vsock_interactive_run);
+          vsock_input peer in
       check bool "owner admitted before payload frame" true !admitted;
-      let header = read_exact peer 8 in
-      let frame = header ^ read_exact peer (Int64.to_int (String.get_int64_be header 0)) in
+      let header = read_exact input 8 in
+      let frame = header ^ read_exact input (Int64.to_int (String.get_int64_be header 0)) in
       let request = match Exec_ssh_protocol.decode_request frame with
         | Ok (request, "") -> request
         | Ok _ | Error _ -> fail "invalid interactive frame" in
       check bool "typed interactive contract" true (request.stdin = Exec_ssh_protocol.Interactive);
       send (Relay.Stderr (Exec_ssh_protocol.render_acceptance_frame request.v));
-      let lines = Eio.Buf_read.of_flow ~max_size:65536 peer in
+      let lines = Eio.Buf_read.of_flow ~max_size:65536 input in
       let rec rpc () =
         if !calls < 2 then (
           let json = Yojson.Safe.from_string (Eio.Buf_read.line lines) in
@@ -588,7 +617,7 @@ let test_guest_mcp_uses_socket_without_process_runtime connection () =
       rpc ();
       (match Eio.Buf_read.line lines with
        | _ -> fail "callback returned without closing input"
-       | exception End_of_file -> half_closed := true);
+       | exception End_of_file -> input_ended := true);
       send (Relay.Stdout "tail\000");
       let trailer : Exec_ssh_protocol.trailer =
         {v=request.v;exit=Some 7;signal=None;timed_out=false;shim_error=None;observed_syscalls=[]} in
@@ -632,7 +661,7 @@ let test_guest_mcp_uses_socket_without_process_runtime connection () =
      check bool "one settled receipt" true (!receipts=[completion.execution]));
   check int "one control probe" 1 !probes;
   check int "two dependent calls" 2 !calls;
-  check bool "input closed before final result" true !half_closed;
+  check bool "input closed before final result" true !input_ended;
   check string "unread tail retained" "tail\000" (Buffer.contents tail);
   check (list string) "no local carrier process" [] (log fixture)
 

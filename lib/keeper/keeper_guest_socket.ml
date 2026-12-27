@@ -416,6 +416,28 @@ let validate_interactive_frame frame =
       Error (Invalid_request "the guest stdio port requires a V3 Interactive request")
 ;;
 
+(* The Firecracker host socket turns send EOF into a shutdown of both
+   directions (firecracker's vsock/csm/connection.rs). Frame only the
+   interactive input, so its end can precede the final output and Exit.
+   The caller still writes ordinary bytes. *)
+let vsock_input_header length =
+  let header = Cstruct.create Relay.vsock_input_header_bytes in
+  Cstruct.BE.set_uint16 header 0 length;
+  header
+;;
+
+let write_input connection flow buffers =
+  match connection with
+  | Published_socket -> Eio.Flow.single_write flow buffers
+  | Firecracker_vsock ->
+    match List.find_opt (fun bytes -> not (Cstruct.is_empty bytes)) buffers with
+    | None -> 0
+    | Some bytes ->
+      let length = min (Cstruct.length bytes) Relay.vsock_input_max_bytes in
+      Eio.Flow.write flow [ vsock_input_header length; Cstruct.sub bytes 0 length ];
+      length
+;;
+
 let with_stdio ~net ~clock ?(connection = Published_socket)
     ~expected ~socket ~connect_budget_sec ~budget_sec ~frame
     ~on_dispatch ~on_request_write ~on_stderr_chunk ~on_stdout_tail callback =
@@ -461,7 +483,7 @@ let with_stdio ~net ~clock ?(connection = Published_socket)
         let module Output = struct
           type t = unit
           let single_write () buffers =
-            match Eio.Flow.single_write flow buffers with
+            match write_input connection flow buffers with
             | count -> count
             | exception (Eio.Io _ as exn) -> fail_transport (Write_failed (Printexc.to_string exn))
           let copy () ~src = Eio.Flow.Pi.simple_copy ~single_write () ~src
@@ -469,9 +491,11 @@ let with_stdio ~net ~clock ?(connection = Published_socket)
         let output = Eio.Resource.T ((), Eio.Flow.Pi.sink (module Output)) in
         let terminal, resolve_terminal = Eio.Promise.create () in
         let returned, resolve_returned = Eio.Promise.create () in
+        let end_input_error = ref None in
         let rec decode () =
           match next_chunk flow buffer inbox with
-          | Error Stream_ended -> fail_transport Ended_before_exit
+          | Error Stream_ended ->
+            fail_transport (Option.value !end_input_error ~default:Ended_before_exit)
           | Error (Stream_failed detail) -> fail_transport (Read_failed detail)
           | Error (Undecodable error) -> fail_transport (Invalid_chunk error)
           | Ok (Relay.Hello _) -> fail_transport Unexpected_hello
@@ -494,6 +518,33 @@ let with_stdio ~net ~clock ?(connection = Published_socket)
           in
           drain ()
         in
+        let start_request () =
+          let kind request = String.make 1 (Relay.request_kind_byte request) in
+          match connection with
+          | Published_socket -> Eio.Flow.copy_string (kind Relay.Interactive_run ^ frame) output
+          | Firecracker_vsock ->
+            (match Eio.Flow.copy_string (kind Relay.Vsock_interactive_run) flow with
+             | () -> Eio.Flow.copy_string frame output
+             | exception (Eio.Io _ as exn) ->
+               fail_transport (Write_failed (Printexc.to_string exn)))
+        in
+        let finish_input () =
+          match Eio.Promise.peek terminal, connection with
+          | Some _, (Published_socket | Firecracker_vsock) -> ()
+          | None, Published_socket ->
+            (match Eio.Flow.shutdown flow `Send with
+             | () -> ()
+             | exception (Eio.Io _ as exn) ->
+               fail_transport (Shutdown_failed (Printexc.to_string exn)))
+          | None, Firecracker_vsock ->
+            (* A guest that has exited may close before this write while
+               the decoder is still delivering its output. Only a complete
+               Exit can settle that race as a successful exchange. *)
+            match Eio.Flow.write flow [ vsock_input_header 0 ] with
+            | () -> ()
+            | exception (Eio.Io _ as exn) ->
+              end_input_error := Some (Shutdown_failed (Printexc.to_string exn))
+        in
         let use () =
           let remaining = deadline -. Eio.Time.now clock in
           if remaining <= 0. then
@@ -501,17 +552,11 @@ let with_stdio ~net ~clock ?(connection = Published_socket)
               { attempts; last = "the budget ran out before request writing" }));
           write_started := true;
           invoke on_request_write;
-          Eio.Flow.copy_string
-            (String.make 1 (Relay.request_kind_byte Relay.Interactive_run) ^ frame) output;
+          start_request ();
           let value = invoke (fun () -> callback ~input ~output) in
-          (match Eio.Promise.peek terminal with
-           | Some _ -> ()
-           | None ->
-             match Eio.Flow.shutdown flow `Send with
-             | () -> ()
-             | exception (Eio.Io _ as exn) ->
-               fail_transport (Shutdown_failed (Printexc.to_string exn)));
-          drain_tail ();
+          (match connection with
+           | Published_socket -> finish_input (); drain_tail ()
+           | Firecracker_vsock -> Eio.Fiber.both finish_input drain_tail);
           Eio.Promise.resolve resolve_returned value
         in
         (* Either failure cancels its sibling. In particular, a reader must

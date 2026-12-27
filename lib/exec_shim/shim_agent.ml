@@ -269,6 +269,55 @@ end
    back-pressure a slow reader puts on [container exec] today. *)
 let pending_high_water = 4 * Relay.max_payload_bytes
 
+(* Firecracker translates EOF at the host socket into a shutdown of both
+   directions. A zero-length input block closes only the shim's stdin. Keep
+   the two header bytes separate from the relay's reusable payload buffer,
+   since a header can arrive over two polls with output in between. *)
+module Input = struct
+  type progress = Header of int | Payload of int
+  type t = Raw | Blocks of { header : bytes; mutable progress : progress }
+  type event = Received of int | Need_more | End_input | Disconnected
+
+  let create = function
+    | Relay.Run | Relay.Probe | Relay.Interactive_run -> Raw
+    | Relay.Vsock_interactive_run ->
+      Blocks { header = Bytes.create Relay.vsock_input_header_bytes; progress = Header 0 }
+  ;;
+
+  let can_read input ~room =
+    match input with
+    | Blocks { progress = Header _; _ } -> true
+    | Raw | Blocks { progress = Payload _; _ } -> room > 0
+  ;;
+
+  let read input conn buffer ~room =
+    match input with
+    | Raw ->
+      (match Unix.read conn buffer 0 room with
+       | 0 -> End_input
+       | count -> Received count)
+    | Blocks block ->
+      match block.progress with
+      | Header offset ->
+        let size = Bytes.length block.header in
+        (match Unix.read conn block.header offset (size - offset) with
+         | 0 -> Disconnected
+         | count when offset + count < size ->
+           block.progress <- Header (offset + count);
+           Need_more
+         | _ ->
+           match Bytes.get_uint16_be block.header 0 with
+           | 0 -> End_input
+           | size -> block.progress <- Payload size; Need_more)
+      | Payload left ->
+        match Unix.read conn buffer 0 (min room left) with
+        | 0 -> Disconnected
+        | count ->
+          block.progress <- (if count = left then Header 0 else Payload (left - count));
+          Received count
+  ;;
+end
+
 type output =
   { fd : Unix.file_descr
   ; chunk : string -> Relay.chunk
@@ -299,6 +348,7 @@ let exit_of_status ~host_signal_number = function
 (* Keep both stream directions nonblocking through terminal delivery. The
    interactive EOF contract is cancellation, not a finite input flush. *)
 let pump ~kind ~conn ~pid ~stdin_w ~outputs ~host_signal_number =
+  let input = Input.create kind in
   let to_child = Pending.create () in
   let to_host = Pending.create () in
   let child_stdin = ref (Some stdin_w) in
@@ -327,7 +377,7 @@ let pump ~kind ~conn ~pid ~stdin_w ~outputs ~host_signal_number =
   let host_send_closed () =
     host_sending := false;
     match kind with
-    | Relay.Interactive_run -> close_child_stdin ()
+    | Relay.Interactive_run | Relay.Vsock_interactive_run -> close_child_stdin ()
     | Relay.Run | Relay.Probe ->
       if Pending.is_empty to_child then close_child_stdin ()
   in
@@ -340,6 +390,7 @@ let pump ~kind ~conn ~pid ~stdin_w ~outputs ~host_signal_number =
            I must cancel even when the input queue cannot accept a read. *)
         (match kind with
          | Relay.Interactive_run -> host_send_closed ()
+         | Relay.Vsock_interactive_run -> host_gone ()
          | Relay.Run | Relay.Probe -> ())
       | Shim_stream.Connected -> ()
   in
@@ -401,8 +452,9 @@ let pump ~kind ~conn ~pid ~stdin_w ~outputs ~host_signal_number =
        | Some _ | None -> ());
       if not !finished then begin
         let output_room () = pending_high_water - Pending.length to_host - 5 in
+        let room = min (Bytes.length buffer) (pending_high_water - Pending.length to_child) in
         let reads =
-          (if !host_sending && Pending.length to_child < pending_high_water
+          (if !host_sending && Input.can_read input ~room
            then [ conn ] else [])
           @ (if not !host_reading || output_room () > 0
              then List.map (fun output -> output.fd) !open_outputs else [])
@@ -427,10 +479,11 @@ let pump ~kind ~conn ~pid ~stdin_w ~outputs ~host_signal_number =
            Observe it before forwarding any further queued interactive input. *)
         poll_peer ();
         if !host_sending && List.memq conn readable then begin
-          let room = min (Bytes.length buffer) (pending_high_water - Pending.length to_child) in
-          match Unix.read conn buffer 0 room with
-          | 0 -> host_send_closed ()
-          | read ->
+          match Input.read input conn buffer ~room with
+          | Input.End_input -> host_send_closed ()
+          | Input.Disconnected -> host_gone ()
+          | Input.Need_more -> ()
+          | Input.Received read ->
             if Option.is_some !child_stdin then
               Pending.push to_child (Bytes.sub_string buffer 0 read)
           | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.EINTR), _, _) -> ()
@@ -514,7 +567,7 @@ let relay ~conn ~program ~env ~host_signal_number =
   | () ->
     (match read_kind conn with
      | None -> ()
-     | Some ((Relay.Run | Relay.Interactive_run) as kind) ->
+     | Some ((Relay.Run | Relay.Interactive_run | Relay.Vsock_interactive_run) as kind) ->
        run_child ~kind ~conn ~program ~argv:[| program |] ~env ~host_signal_number
      | Some Relay.Probe ->
        run_child ~kind:Relay.Probe ~conn ~program ~argv:[| program; "--probe" |]

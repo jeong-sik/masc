@@ -170,7 +170,7 @@ val with_stdio :
 (** Own a duplex connection to a v2 guest relay. Validate [frame] before any
     connection, and validate the actual hello with {!refusal} and [expected]
     before [on_dispatch]. Only after that callback accepts does
-    [on_request_write] run, immediately before attempting the first [I] and
+    [on_request_write] run, immediately before attempting the [I] or [V] and
     frame bytes. An attempted write can be partial; no subsequent failure
     proves it was unsent. Connections are retried only before an accepted
     hello, never after dispatch or request writing begins.
@@ -181,9 +181,9 @@ val with_stdio :
     truncation. The callback must serialize writes and finish every user of
     both flows before returning.
 
-    On normal return, half-close the socket's send side, deliberately asking
-    the interactive relay to cancel its shim. Drain remaining stdout through
-    [on_stdout_tail] and stderr through [on_stderr_chunk] until an actual
+    On normal return, cancel the shim's stdin by half-closing the published
+    socket or sending a zero-length Firecracker input block. Drain remaining
+    stdout through [on_stdout_tail] and stderr through [on_stderr_chunk] until an actual
     [Exit] chunk, then close the connection. The return value and the actual
     shim exit are separate facts. EOF without [Exit] is incomplete transport.
 

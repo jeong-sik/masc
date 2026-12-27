@@ -104,6 +104,34 @@ let signal_number db number =
     | [] -> Ok None in
   Option.to_result found ~none:"no such signal"
 
+(* Keep the queued copy across dismissal. At the exact deadline the line
+   must consult the desk and retire it, even if a second pump saw it too. *)
+let retry_dismissed env db line ~check (notice : Signal.kept) =
+  let module Line = Radio_calls.Line in
+  let now () = notice.next_attempt_at in
+  let eligible () = Radio_store.Signals.eligible db notice.id ~early:false ~now:(now ()) in
+  let try_once () =
+    let stop, _ = Eio.Promise.create () in
+    let* result = Line.inspected (Eio.Stdenv.clock env) db line ~now
+        ~connections:(fun () -> 2) ~check ~stop notice in
+    match result with
+    | Line.Not_now -> Ok ()
+    | Line.Too_late -> Error "the deadline expired without consulting the desk"
+    | Line.Called _ -> Error "a dismissed bulletin reached the receiver" in
+  let* due = eligible () in
+  if not due then Error "the dismissed bulletin never reached its retry"
+  else
+    Eio.Switch.run (fun sw -> Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
+      let* () = try_once () in
+      let* retired = Radio_return_case.find db notice.id in
+      let* queued = eligible () in
+      if queued || retired.stopped <> Some Signal.superseded then
+        Error "the desk did not retire the dismissed bulletin"
+      else
+        let* () = try_once () in
+        let* after = Radio_return_case.find db notice.id in
+        if after = retired then Ok () else Error "a stale reservation changed a retired call"))
+
 (* A bulletin gets another event's receipt. After reconnecting, read the
    same call with both lineups without changing its retry schedule. *)
 let receipt_watch db ~workspace ~port ~until ~dismiss =
@@ -136,8 +164,8 @@ default_host = "%s"
       ~other:(fun _ _ -> Error "submission left the newsroom")) in
   Eio_main.run (fun env ->
     let sender = Dispatch.create () in
-    let send = Return.run env db { Radio_calls.Line.workspace; port; installation = "radio" }
-        sender ~until in
+    let line = { Radio_calls.Line.workspace; port; installation = "radio" } in
+    let send = Return.run env db line sender ~until in
     Dispatch.controller_ready sender ~generation:1;
     let* () = match send ~generation:1 (Return.Deliver notice.id) with
       | Ok () -> Error "a mismatched receipt was accepted"
@@ -156,17 +184,27 @@ default_host = "%s"
     let* again = count sender config in
     let* restarted = count (Dispatch.create ()) config in
     let* after = Return.find db notice.id in
-    let* () = if dismiss then
+    let* remaining = if dismiss then
       let* changed = Database.transaction db (fun w ->
         Story.decide w story.id Story.Laws.Dismissed ~by:"rin" ~at ()) in
-      if changed then Ok () else Error "the presenter could not dismiss the bulletin"
+      if not changed then Error "the presenter could not dismiss the bulletin"
+      else
+        let* remaining = count sender config in
+        let* queued = Return.find db notice.id in
+        if queued <> after then Error "dismissal or the count changed the queued call"
+        else
+          let check = Desk.reserve newsroom ~config ~desks ~heartbeat:None in
+          let+ () = retry_dismissed env db line ~check queued in
+          remaining
     else
       let* () = Database.transaction db (fun w ->
         Radio_store.Signals.put_off w notice.id ~until:0.) in
-      send ~generation:2 (Return.Deliver notice.id) in
-    let+ remaining = count sender config in
+      let* () = send ~generation:2 (Return.Deliver notice.id) in
+      count sender config in
+    let+ final = count sender config in
     `Assoc [ "id", `String notice.id; "current", `Int current; "reassigned", `Int reassigned;
              "again", `Int again; "restarted", `Int restarted; "remaining", `Int remaining;
+             "final", `Int final; "before_retry", `Int after.signal.sg_attempts;
              "unchanged", `Bool (before = after); "woken", `Bool around.woken;
              "acknowledged", `Bool (Option.is_some before.receipt);
              "retry_at", `Float before.next_attempt_at ])

@@ -418,22 +418,25 @@ class CallsInOcaml(unittest.TestCase):
             self.assertFalse(report["woken"])
             self.assertFalse(report["acknowledged"])
             self.assertEqual(report["retry_at"], until)
-            self.assertEqual((report["restarted"], report["remaining"]), (0, 0))
+            self.assertEqual(report["before_retry"], 1)
+            self.assertEqual((report["restarted"], report["remaining"], report["final"]), (0, 0, 0))
             deliveries = [json.loads(body)["delivery_id"] for _, _, _, body in server.calls]
             self.assertEqual(deliveries, [report["id"]] * (1 if dismiss else 2))
         [saved] = self.done([["signal", report["id"]]])
         assert isinstance(saved, dict)
-        self.assertEqual(saved["attempts"], 1)
         if dismiss:
             self.assertIsNone(saved["receipt"])
+            # Both stores count the terminal refusal. It sends no HTTP request.
+            self.assertEqual((saved["stopped"], saved["attempts"]), ("superseded", 2))
             self.assertEqual(saved["next"], until)
         else:
+            self.assertEqual((saved["stopped"], saved["attempts"]), (None, 1))
             self.assertEqual(saved["receipt"], patchbay_signal.event_id(STATION, "cue", report["id"]))
 
     def test_a_mismatched_receipt_is_counted_until_the_controller_accepts_the_notice(self) -> None:
         self.check_newsroom_receipt(dismiss=False)
 
-    def test_dismissing_the_story_ends_the_watch_without_retrying_or_editing_the_call(self) -> None:
+    def test_dismissing_the_story_ends_the_watch_and_retires_the_due_call_without_resending(self) -> None:
         self.check_newsroom_receipt(dismiss=True)
 
     def test_only_a_committed_reservation_publishes_its_new_time(self) -> None:

@@ -1,0 +1,158 @@
+// Exercise the actual receiver, dialog and submit handler. Only the network
+// and audio hardware are outside this process.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const vm = require("node:vm");
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+const source = file => readFileSync(join(__dirname, "../../radio/site", file), "utf8");
+
+function receiver(availability = "ready") {
+  const elements = new Map();
+  const requests = [], calls = [], events = {}, pageEvents = {};
+  let tuned = true;
+  function element(id) {
+    const handlers = {};
+    return {
+      id, dataset: {}, children: [], hidden: false, disabled: false, value: "", style: {},
+      classList: { add() {}, remove() {}, toggle() {} },
+      set textContent(text) { this.children = []; this.text = text; },
+      get textContent() { return this.text || ""; },
+      appendChild(child) { this.children.push(child); }, append(...children) { this.children.push(...children); },
+      setAttribute() {}, getAttribute() { return null; }, removeAttribute() {},
+      addEventListener(name, listener) { handlers[name] = listener; },
+      emit(name) { return handlers[name]({ preventDefault() {} }); },
+      click() { if (!this.disabled && !this.hidden) return this.emit("click"); },
+      showModal() { this.open = true; }, close() { this.open = false; }, focus() { this.focused = true; },
+    };
+  }
+  const get = id => {
+    if (!elements.has(id)) elements.set(id, element(id));
+    return elements.get(id);
+  };
+  const env = vm.createContext({
+    document: {
+      hidden: false, getElementById: get, createElement: element, querySelectorAll: () => [],
+      addEventListener(name, listener) { (events[name] ||= []).push(listener); },
+    },
+    addEventListener(name, listener) { (pageEvents[name] ||= []).push(listener); },
+    isSecureContext: true, AudioContext: class {}, RTCPeerConnection: class {},
+    navigator: { language: "ko", mediaDevices: { getUserMedia() { assert.fail("physical microphone"); } } },
+    crypto: {}, RadioLiveTools: {},
+    RadioLiveAudio: {
+      open(options) {
+        calls.push(options);
+        options.onStatus("connected");
+        return {
+          stop() { options.onEnd({ problem: null, incomplete: false }); },
+          mute(value) { options.muted = value; },
+        };
+      },
+    },
+    RadioPlayer: {
+      isTuned() { return tuned; }, toggleTune() { tuned = !tuned; return tuned; },
+      sync() {}, stop() {},
+    },
+    location: { search: "?ch=main", href: "http://127.0.0.1/?ch=main" },
+    history: { replaceState() {} }, URL, URLSearchParams, AbortController,
+    setTimeout, clearTimeout, setInterval() {}, confirm: () => true,
+    async fetch(path, request) {
+      const url = new URL(path, "http://127.0.0.1");
+      const ch = url.searchParams.get("ch");
+      let result = {};
+      if (url.pathname === "/station") result = {
+        station: { name: "Test", language: "ko" }, selected_channel: ch, schedule: [],
+        channels: [{ id: "main", name: "Main" }, { id: "cinema", name: "Cinema" }],
+        capabilities: { live_voice: availability },
+      };
+      if (url.pathname === "/on-air") result = {
+        channel: { id: ch, name: ch }, state: "live", show: { title: "One" },
+        playing: { id: "sound", kind: "voice", duration: 30, elapsed: 1 }, up_next: [],
+      };
+      if (url.pathname === "/request") {
+        requests.push(JSON.parse(request.body));
+        result = { accepted: true, request_id: "id", channel: ch };
+      }
+      return { ok: true, status: 200, json: async () => result };
+    },
+  });
+  env.window = env;
+  for (const script of ["live_room.js", "app.js"]) vm.runInContext(source(script), env, { filename: script });
+  return { get, calls, requests, env, events, isTuned: () => tuned };
+}
+
+test("only the human submit sends the reviewed draft, without the former track identifiers", async () => {
+  const { get, calls, requests, isTuned, env } = receiver();
+  await settle();
+  get("req-query").value = "Old";
+  get("req-video").value = "video";
+  get("req-track-id").value = "catalog";
+  get("live-open").click();
+  assert.equal(calls.length, 0);
+  get("live-start").click();
+  assert.equal(isTuned(), false);
+  assert.equal(calls[0].mode, "listener");
+  get("live-mute").click();
+  assert.equal(calls[0].muted, true);
+  calls[0].onDraft({ channel: "main", query: "First choice", note: "Story" });
+  env.confirm = () => false;
+  get("live-apply").click();
+  assert.equal(get("req-query").value, "Old");
+  env.confirm = () => true;
+  get("live-apply").click();
+  assert.equal(isTuned(), true);
+  assert.equal(get("req-query").value, "First choice");
+  assert.equal(get("req-query").focused, true);
+  assert.deepEqual(requests, []);
+  get("req-query").value = "Second choice";
+  await get("request-form").emit("submit");
+  assert.deepEqual(requests, [{ channel: "main", listener: "청취자", query: "Second choice", note: "Story" }]);
+});
+
+test("a channel change drops a voice draft even when already in the request form", async () => {
+  const { get, calls, requests } = receiver();
+  await settle();
+  get("live-open").click();
+  get("live-start").click();
+  calls[0].onDraft({ channel: "main", query: "Main song", note: "Private" });
+  get("live-apply").click();
+  get("channels").children[1].click();
+  await settle();
+  await get("request-form").emit("submit");
+  assert.deepEqual(requests, []);
+  assert.equal(get("req-note").value, "");
+  get("live-open").click();
+  get("live-start").click();
+  assert.equal(calls[1].channel, "cinema");
+  get("live-stop").click();
+});
+
+test("a private rehearsal needs an opening and ends when hidden, with no request", async () => {
+  const { get, events, env, calls, requests } = receiver();
+  await settle();
+  get("live-open").click();
+  get("live-studio").click();
+  get("live-start").click();
+  assert.equal(calls.length, 0);
+  get("live-opening").value = "How did that feel?";
+  get("live-start").click();
+  assert.equal(calls[0].mode, "studio");
+  assert.equal(calls[0].opening, "How did that feel?");
+  calls[0].onDraft({ channel: "main", query: "x", note: "" });
+  assert.equal(get("live-draft").hidden, true);
+  env.document.hidden = true;
+  events.visibilitychange.forEach(f => f());
+  assert.equal(get("live-stop").hidden, true);
+  assert.deepEqual(requests, []);
+});
+
+test("a page without a local offer cannot start a call", async () => {
+  const { get, calls } = receiver(null);
+  await settle();
+  assert.equal(get("live-open").hidden, true);
+  get("live-open").click();
+  get("live-start").click();
+  assert.equal(calls.length, 0);
+});

@@ -1683,7 +1683,7 @@ let test_file_save_http_authority () =
             in
             let status, body = admin_reads folder notes in
             check_workspace_http_status "the playground is not a repository" 404 status body;
-            let status, body = admin_writes folder notes (`String current) in
+            let status, body = admin_writes folder notes (`String (Agent_core_sha256.to_hex current)) in
             check_workspace_http_status "the stored row cannot take a save" 404 status body;
             check string "the selected workspace is unavailable" "workspace_unavailable"
               Yojson.Safe.Util.(body |> member "code" |> to_string);

@@ -1,0 +1,76 @@
+.music-studio .ms-midi-score {
+  width:min(95vw,82rem); height:min(92dvh,60rem); max-width:none; max-height:none;
+  padding:0; border:1px solid var(--line-2); border-radius:10px; margin:auto;
+  background:var(--bg-0); color:var(--fg-1); font-size:13px; box-shadow:var(--shadow-2);
+  container-type:inline-size; overscroll-behavior:contain;
+}
+.ms-midi-score[open] { display:grid; grid-template-rows:auto auto minmax(10rem,1fr) auto }
+.ms-midi-score::backdrop { background:color-mix(in srgb,var(--bg-0) 70%,transparent) }
+.ms-midi-score :is(header,footer,.ms-midi-title,.ms-midi-scope,.ms-midi-flags) {
+  display:flex; align-items:center; flex-wrap:wrap; gap:6px;
+}
+.ms-midi-score :is(header,footer,.ms-midi-title,.ms-midi-scope) { padding:9px 12px; background:var(--bg-2) }
+.ms-midi-score :is(header,h3,footer,.ms-midi-scope,.ms-midi-title,fieldset) { min-width:0; margin:0 }
+.ms-midi-score :is(header h3,footer > div,.ms-midi-scope strong) { flex:1; overflow-wrap:anywhere }
+.ms-midi-score .ms-midi-title { background:var(--bg-1); overflow-wrap:anywhere; border-block:1px solid var(--line-1) }
+.ms-midi-score :is(.ms-midi-title strong,select,[data-midi=count]) { min-width:0; max-width:100% }
+.ms-midi-score :is(label,fieldset) { font-size:13px; color:var(--fg-1) }
+.ms-midi-score label { display:flex; align-items:center; gap:6px }
+.ms-midi-score [hidden] { display:none }
+.ms-midi-score input[type=checkbox] { margin:0; width:16px; height:16px; accent-color:var(--focus) }
+.ms-midi-score input[type=number] { width:5rem }
+.ms-midi-score fieldset {
+  display:grid; gap:8px; border-radius:8px; padding:10px; border:1px solid var(--line-2);
+}
+.ms-midi-score legend { font-weight:650; color:var(--brass-1); padding-inline:4px }
+.ms-midi-score :is(fieldset,[data-midi=strings]) > label {
+  display:grid; grid-template-columns:5rem minmax(0,1fr);
+}
+.ms-midi-score [data-midi=strings] > label { margin-bottom:8px }
+.ms-midi-score .ms-midi-flags { gap:12px }
+.ms-midi-score :is(p,small,[data-midi=info]) { margin:0; color:var(--fg-2); line-height:1.55; font-size:12px }
+.ms-midi-score .ms-midi-body { display:flex; min-width:0; min-height:0 }
+.ms-midi-settings {
+  flex:0 0 min(39%,27rem); min-width:0; overflow:auto; padding:0 10px 12px;
+  border-inline-end:1px solid var(--line-2); background:var(--bg-1); overscroll-behavior:contain;
+}
+.ms-midi-settings > :not(:first-child) { margin-top:10px }
+.ms-midi-settings > .ms-midi-scope { margin-inline:-10px }
+.ms-midi-line {
+  display:grid; grid-template-columns:auto minmax(0,1fr) minmax(6rem,32%);
+  align-items:center; gap:8px; margin-bottom:5px;
+}
+.ms-midi-line button { display:grid; text-align:start; white-space:normal; min-width:0; overflow-wrap:anywhere }
+.ms-midi-line button[aria-pressed=true] { background:var(--brass-soft); color:var(--brass-1); border-color:var(--brass-border) }
+.ms-midi-preview { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0 }
+.ms-midi-preview .ms-score { flex:1; min-height:0; min-width:0; position:relative; overflow:auto; overscroll-behavior:contain }
+.ms-midi-preview summary { cursor:pointer }
+.ms-midi-preview [data-midi=focus][aria-pressed=true] { background:var(--brass-soft); color:var(--brass-1); border-color:var(--brass-border) }
+.ms-midi-preview > details { padding:7px 12px; max-height:30%; overflow:auto; background:var(--bg-1) }
+.ms-midi-recovery { display:flex; flex:1; min-height:0; overflow:auto; text-align:center; padding:12px }
+.ms-midi-recovery > div { margin:auto; min-width:0; overflow-wrap:anywhere }
+.ms-midi-recovery button { margin-bottom:10px; white-space:normal }
+.ms-midi-recovery summary { color:var(--fg-2); padding:6px }
+.ms-midi-preview [data-midi=changed] {
+  white-space:pre-wrap; font-variant-numeric:tabular-nums; line-height:1.6; padding-block:8px;
+}
+.ms-midi-score footer { border-block-start:1px solid var(--line-2) }
+.ms-midi-score [data-midi=status][role=alert] { color:var(--warn-fg) }
+.ms-midi-score [data-midi=playing] { color:var(--brass-1) }
+@container (max-width: 50rem) {
+  .ms-midi-score :is(header,footer,.ms-midi-title,.ms-midi-scope) { padding:5px 8px; gap:5px }
+  .ms-midi-score .ms-midi-title { max-height:6rem; overflow:auto }
+  .ms-midi-score .ms-midi-body { flex-direction:column }
+  .ms-midi-score .ms-midi-settings { flex:0 0 38%; border-inline-end:none; border-bottom:1px solid var(--line-2) }
+  .ms-midi-score .ms-midi-line { grid-template-columns:auto minmax(0,1fr) minmax(7rem,39%) }
+  .ms-midi-score .ms-midi-preview > .ms-midi-scope { flex-wrap:nowrap; overflow:auto }
+  .ms-midi-score .ms-midi-scope > button { flex:none }
+  .ms-midi-score .ms-midi-scope > strong { text-overflow:ellipsis; overflow:hidden; white-space:nowrap }
+  .ms-midi-score footer > div { flex-basis:100%; max-height:5rem; overflow:auto }
+  .ms-midi-score header { flex-wrap:nowrap; overflow:auto }
+  .ms-midi-score header h3 { flex-basis:5rem; font-size:13px }
+  .ms-midi-score header button { flex:none }
+}
+@media (max-height: 34rem) {
+  .ms-midi-score[open] { grid-template-rows:auto auto minmax(26rem,1fr) auto }
+}

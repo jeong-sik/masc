@@ -4,13 +4,14 @@ import { useEffect, useRef, useState } from 'react'
 import './design-story.css'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
-import { designBoardPath, designDraftLink, designQuestionLink } from '../../routes/paths'
+import { designBoardPath, designDraftLink, designQuestionLink, type DesignDraftLinkOptions } from '../../routes/paths'
 import { formatBytes } from '../settings/settings-number-format'
 import type { Draft, Facet, Release, Round } from './design-answers'
 import type { Board } from './design-board'
 import { faceOf, frameLike, framesOf, shotOf, whyNoPicture } from './design-frames'
 import { FACET_NAMES, Reasons, saidIn } from './design-hand'
 import { Leaf, useNear, useTable } from './design-leaf'
+import { frameLabel } from './design-look'
 import { sayingOf } from './design-marks'
 import type { Shelf } from './design-pictures'
 import { glassOf } from './design-pinning'
@@ -44,12 +45,29 @@ function facesIn(round: Round) {
 const placeOf = (design: string, address: string) =>
   (address.startsWith(`${design}/`) ? `시안 ${address.slice(design.length + 1)}` : address)
 
+/** Branching lineage around one draft: its parent, sibling drafts from the same parent, and direct child drafts. */
+export interface DraftLineage {
+  readonly parent: Draft | undefined
+  readonly siblings: readonly Draft[]
+  readonly children: readonly Draft[]
+}
+
+export function lineageOf(drafts: readonly Draft[], draft: Draft): DraftLineage {
+  const parent = draft.from === null ? undefined : drafts.find(({ n }) => n === draft.from)
+  const siblings = draft.from === null
+    ? []
+    : drafts.filter(one => one.n !== draft.n && one.from === draft.from).sort((a, b) => b.n - a.n)
+  const children = drafts.filter(one => one.from === draft.n).sort((a, b) => b.n - a.n)
+  return { parent, siblings, children }
+}
+
 function Drawn({ board, design: { design, drafts }, draft }: { board: Board; design: Design; draft: Draft }) {
   const { installationId, shelf, pins } = board
-  const from = drafts.find(({ n }) => n === draft.from)
+  const { parent: from, siblings, children } = lineageOf(drafts, draft)
   const missing = whyNoPicture(draft)
   const words = pins.of(design).filter(word => word.draft === draft.n && word.way.kind === 'kept')
-  const link = (n: number) => `#${designDraftLink(installationId, design, n)}`
+  const link = (n: number, options?: DesignDraftLinkOptions) => `#${designDraftLink(installationId, design, n, options)}`
+  const latestSibling = siblings[0]
   return html`
     <li className="db-drawn">
       <a className="db-leaves db-loose" href=${link(draft.n)} aria-label=${`시안 ${draft.n} 보기`}>
@@ -60,10 +78,26 @@ function Drawn({ board, design: { design, drafts }, draft }: { board: Board; des
         ${missing !== null && html`<p>${missing}</p>`}
         ${draft.note !== '' && html`<p>${draft.note}</p>`}
         ${draft.from !== null && html`
-          <a className="db-from" href=${link(draft.from)}>
-            ${from !== undefined && html`<span className="db-leaves db-loose"><${Leaf} shelf=${shelf} shot=${faceOf(from)} /></span>`}
-            시안 ${draft.from}에서 고침
-          </a>`}
+          <div className="db-lineage">
+            <a className="db-from" href=${link(draft.from)}>
+              ${from !== undefined && html`<span className="db-leaves db-loose"><${Leaf} shelf=${shelf} shot=${faceOf(from)} /></span>`}
+              시안 ${draft.from}에서 고침
+            </a>
+            <a className="db-branch-link" href=${link(draft.n, { compare: draft.from })} aria-label=${`시안 ${draft.n} · 시안 ${draft.from} 비교`}>
+              앞 시안과 비교
+            </a>
+          </div>`}
+        ${latestSibling !== undefined && html`
+          <div className="db-lineage db-branch">
+            <span className="db-branch-badge">같은 바탕 갈래 · 형제 ${siblings.length}개</span>
+            <a className="db-branch-link" href=${link(draft.n, { compare: latestSibling.n })}>
+              형제 시안 ${latestSibling.n} 비교
+            </a>
+          </div>`}
+        ${children.length > 1 && html`
+          <div className="db-lineage db-branch">
+            <span className="db-branch-badge">여기서 갈래 ${children.length}개</span>
+          </div>`}
         ${draft.wears !== null && html`<p>바탕은 ${placeOf(design, draft.wears)}에서</p>`}
         ${(Object.entries(draft.took) as [Facet, string][]).map(([facet, address]) => html`
           <p key=${facet} className="db-from">
@@ -71,9 +105,22 @@ function Drawn({ board, design: { design, drafts }, draft }: { board: Board; des
           </p>`)}
         ${words.length > 0 && html`
           <ul className="db-remarks" aria-label="그림에 남긴 말">
-            ${words.map(({ key, say }) => {
+            ${words.map(({ key, frame, say }) => {
               const glass = glassOf(say)
-              return html`<li key=${key} className=${`db-remark ${glass === undefined ? 'db-quote' : 'kp-pill'}`} data-glass=${glass}><i aria-hidden="true" />${say}</li>`
+              const label = frameLabel(frame)
+              return html`
+                <li key=${key} className=${glass === undefined ? 'db-remark-quote-item' : undefined}>
+                  <a
+                    className=${`db-remark ${glass === undefined ? 'db-quote' : 'kp-pill'}`}
+                    data-glass=${glass}
+                    href=${link(draft.n, { frame })}
+                    aria-label=${`시안 ${draft.n} ${label} 화면 메모 보기: ${say}`}
+                  >
+                    <i aria-hidden="true" />
+                    <span>${say}</span>
+                    <small className="db-remark-frame">${label}</small>
+                  </a>
+                </li>`
             })}
           </ul>`}
         <p className="db-quiet">${draft.who} · ${formatRelativeTime(draft.at)}</p>

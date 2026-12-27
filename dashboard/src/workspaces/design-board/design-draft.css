@@ -165,6 +165,16 @@
   height: 20px;
 }
 
+.db-revision select {
+  min-height: 44px;
+  max-width: min(60cqi, 22em);
+  padding-inline: var(--sp-3);
+  color: var(--db-ink);
+  background-color: var(--db-soft);
+  border-radius: 4px;
+  font-size: var(--fs-16);
+}
+
 @container db-room (width < 720px) {
   .db-bar:has(.db-revision-actions) > .db-thumbs {
     /* Both thumbnails, the gap and their focus rings. */

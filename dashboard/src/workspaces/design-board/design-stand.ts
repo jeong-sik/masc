@@ -1,9 +1,66 @@
 /** Which drafts stand before the person, and what brings another one there. */
 
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { isEditableTarget, isUnmodifiedKeyDown } from '../../lib/keyboard'
+import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
-import { asDrawn, lyingWhile, paneFor, scaleFor, seatsFor, swapped, type Held, type Lying } from './design-lie'
+import {
+  asDrawn, lyingWhile, paneFor, scaleFor, seatsFor, swapped, zoomIn, zoomOut,
+  type Held, type Lying, type ZoomMode,
+} from './design-lie'
+
+export type ViewMode = 'beside' | 'alone' | 'overlay'
+
+export type StageHotkey =
+  | { readonly kind: 'step'; readonly by: 1 | -1 }
+  | { readonly kind: 'bring'; readonly index: number }
+  | { readonly kind: 'noop' }
+  | { readonly kind: 'trade' }
+  | { readonly kind: 'cycle-view' }
+  | { readonly kind: 'toggle-pins' }
+  | { readonly kind: 'zoom-fit' }
+  | { readonly kind: 'zoom-in' }
+  | { readonly kind: 'zoom-out' }
+  | { readonly kind: 'toggle-help' }
+  | { readonly kind: 'close-help' }
+
+const DEFAULT_WIPE = 50
+const DEFAULT_OPACITY = 100
+const PAN_EPSILON = 0.5
+
+const clampPercent = (value: number) => Math.max(0, Math.min(100, Math.round(value)))
+
+function isInsideContentEditable(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('[contenteditable]:not([contenteditable="false"])') !== null
+}
+
+/** Classifies a keyboard event on the design stage, returning `null` when it belongs to typing or another widget. */
+export function stageHotkeyOf(event: KeyboardEvent, count: number, helpOpen = false): StageHotkey | null {
+  const { target } = event
+  if (event.defaultPrevented || isImeComposing(event)) return null
+  if (event.altKey || event.ctrlKey || event.metaKey) return null
+  if (isEditableTarget(target) || isInsideContentEditable(target) || hasOpenModalDialog()) return null
+
+  if (helpOpen && event.key === 'Escape') return { kind: 'close-help' }
+  if (event.key === '?') return { kind: 'toggle-help' }
+  if (event.key === '+' || event.key === '=' || event.code === 'NumpadAdd') return { kind: 'zoom-in' }
+  if ((!event.shiftKey && event.key === '-') || event.code === 'NumpadSubtract') return { kind: 'zoom-out' }
+  if (!event.shiftKey && event.key === '0') return { kind: 'zoom-fit' }
+  if (event.key === 'v' || event.key === 'V' || (!event.shiftKey && event.code === 'KeyV')) return { kind: 'cycle-view' }
+  if (event.key === 'h' || event.key === 'H' || (!event.shiftKey && event.code === 'KeyH')) return { kind: 'toggle-pins' }
+
+  if (event.shiftKey) return null
+  // They move the pin in the person's hand.
+  if (event.key.startsWith('Arrow') && target instanceof Element && target.closest('[data-in-hand]') !== null) return null
+  const digit = /^[1-9]$/.test(event.key) ? Number(event.key) : 0
+  // On a button or link the space bar activates it.
+  const pressing = target instanceof Element && target.closest('button, a') !== null
+  if (event.key === 'ArrowRight') return { kind: 'step', by: 1 }
+  if (event.key === 'ArrowLeft') return { kind: 'step', by: -1 }
+  if (digit > count) return { kind: 'noop' }
+  if (digit > 0) return { kind: 'bring', index: digit - 1 }
+  if (event.code === 'Space' && !pressing) return { kind: 'trade' }
+  return null
+}
 
 export interface Stand {
   readonly stage: RefObject<HTMLDivElement | null>
@@ -14,8 +71,24 @@ export interface Stand {
   readonly seats: number
   /** Whether more than one could stand here. */
   readonly roomy: boolean
+  /** Whether two drafts can be stacked in overlay comparison mode. */
+  readonly canOverlay: boolean
+  readonly view: ViewMode
   readonly pane: number
+  /** Width of one pane slot on the stage, expanding when zoomed beyond `pane`. */
+  readonly slot: number
   readonly scale: number
+  readonly zoom: ZoomMode
+  /** True when the zoomed drawing exceeds the available pane width and 2D scroll panning is active. */
+  readonly panning: boolean
+  /** `[compareIndex, primaryIndex]` while overlay mode is active, otherwise `null`. */
+  readonly overlayPair: readonly [number, number] | null
+  /** Curtain-wipe split percentage (`0` to `100`). */
+  readonly wipe: number
+  /** Onion-skin opacity percentage (`0` to `100`). */
+  readonly opacity: number
+  readonly pinsHidden: boolean
+  readonly helpOpen: boolean
   /** The draft in each place, as the screen shows it now. */
   readonly lying: Lying
   /** The drafts that stand, from the left. */
@@ -23,6 +96,17 @@ export interface Stand {
   readonly held: boolean
   /** One draft at a time, or as many as there is room for. */
   alone(alone: boolean): void
+  setView(view: ViewMode): void
+  cycleView(): void
+  setZoom(zoom: ZoomMode): void
+  zoomIn(): void
+  zoomOut(): void
+  setWipe(percent: number): void
+  setOpacity(percent: number): void
+  swapOverlay(): void
+  togglePins(): void
+  toggleHelp(): void
+  closeHelp(): void
   bring(draft: number): void
   /** Shows a draft in the place of a standing one, until `letGo`. */
   look(draft: number): void
@@ -46,7 +130,12 @@ export function useStand({ count, page, tall, chosen }: {
 }): Stand {
   const stage = useRef<HTMLDivElement>(null)
   const [{ outer, width, height }, setSize] = useState({ outer: 0, width: 0, height: 0 })
-  const [single, setSingle] = useState(false)
+  const [viewChoice, setViewChoice] = useState<ViewMode>('beside')
+  const [zoom, setZoom] = useState<ZoomMode>('fit')
+  const [wipe, setWipeState] = useState(DEFAULT_WIPE)
+  const [opacity, setOpacityState] = useState(DEFAULT_OPACITY)
+  const [pinsHidden, setPinsHidden] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
   const [lying, setLying] = useState<Lying>(() => asDrawn(count))
   // A question that opens again has the marked draft in front: that is the one that would be handed in.
   const [{ at, before }, setFront] = useState(() => {
@@ -57,16 +146,28 @@ export function useStand({ count, page, tall, chosen }: {
 
   // By the width with the scroll bar, which only comes with the second draft.
   const room = outer === 0 ? 1 : seatsFor(outer, page, count)
-  const seats = single ? 1 : room
+  const canOverlay = count >= 2
+  const view: ViewMode = viewChoice === 'overlay' && canOverlay ? 'overlay'
+    : viewChoice === 'alone' || room === 1 ? 'alone' : 'beside'
+  const seats = view === 'beside' ? room : 1
   const pane = paneFor(width, page, seats)
-  const scale = scaleFor(pane, page)
-  const row = seats === 1 ? asDrawn(count) : lying
+  const fitScale = scaleFor(pane, page, 'fit')
+  const scale = scaleFor(pane, page, zoom)
+  const drawnWidth = page * scale
+  const panning = zoom !== 'fit'
+    && (seats === 1 ? width > 0 && drawnWidth > width + PAN_EPSILON : pane > 0 && drawnWidth > pane + PAN_EPSILON)
+  const slot = panning ? Math.max(pane, drawnWidth) : pane
+  const row = view === 'alone' ? asDrawn(count) : lying
   const now = lyingWhile(row, held)
-  const stands = (draft: number) => (seats === 1 ? draft === at : lying.indexOf(draft) < seats)
+  const overlayPair: readonly [number, number] | null = view === 'overlay' && now.length >= 2 ? [now[0]!, now[1]!] : null
+  const activeSlots = view === 'overlay' ? 2 : seats
+  const stands = (draft: number) => (view === 'alone' ? draft === at : lying.indexOf(draft) < activeSlots)
   /** The place that another draft takes: the last one whose draft is not the chosen one. */
-  const giving = seats > 1 && lying[seats - 1] === chosen ? seats - 2 : seats - 1
+  const giving = activeSlots > 1 && lying[activeSlots - 1] === chosen ? activeSlots - 2 : activeSlots - 1
 
-  const scrollTo = (draft: number) => { stage.current?.scrollTo({ left: draft * width, behavior: 'instant' }) }
+  const scrollTo = (draft: number) => {
+    stage.current?.scrollTo?.({ left: panning ? 0 : draft * width, behavior: 'instant' })
+  }
   const goTo = (draft: number) => {
     if (draft !== at) setFront({ at: draft, before: at })
     scrollTo(draft)
@@ -86,15 +187,23 @@ export function useStand({ count, page, tall, chosen }: {
     return () => watcher.disconnect()
   }, [])
 
-  // Whoever stood goes on standing when there is room for more of them, or for fewer.
-  const had = useRef(seats)
+  // Whoever stood goes on standing when there is room for more of them, or for fewer, or when zoom panning toggles.
+  const had = useRef<{ readonly view: ViewMode; readonly seats: number }>({ view, seats })
   useLayoutEffect(() => {
-    const before = had.current
-    had.current = seats
-    const main = before === 1 ? at : chosen !== null && lying.indexOf(chosen) < before ? chosen : lying[0]!
-    if (seats === 1) goTo(main)
-    else setLying(was => (was.indexOf(main) < seats ? was : swapped(was, was.indexOf(main), 0)))
-  }, [seats, width])
+    const previous = had.current
+    had.current = { view, seats }
+    const previousVisible = previous.view === 'overlay' ? 2 : previous.seats
+    const main = previous.view === 'alone'
+      ? at
+      : chosen !== null && lying.indexOf(chosen) < previousVisible ? chosen : lying[0] ?? 0
+    if (view === 'alone') {
+      goTo(main)
+    } else {
+      const visible = view === 'overlay' ? 2 : seats
+      setLying(was => (was.indexOf(main) < visible ? was : swapped(was, was.indexOf(main), 0)))
+      stage.current?.scrollTo?.({ left: 0, behavior: 'instant' })
+    }
+  }, [view, seats, width, panning])
 
   // Another frame, or the same one at another size, begins where the person was on the page.
   const top = useRef(0)
@@ -104,48 +213,72 @@ export function useStand({ count, page, tall, chosen }: {
     const was = drawn.current
     drawn.current = tall * scale
     const head = node?.querySelector<HTMLElement>('.db-lying')?.offsetTop
-    if (node === null || head === undefined || was === drawn.current || top.current <= head) return
+    if (node === null || head === undefined || was <= 0 || was === drawn.current || top.current <= head) return
     node.scrollTop = head + (top.current - head) * (drawn.current / was)
   }, [tall, scale])
 
   const bring = (draft: number) => {
-    if (seats === 1) goTo(draft)
+    if (view === 'alone') goTo(draft)
     else if (!stands(draft)) setLying(was => swapped(was, was.indexOf(draft), giving))
   }
   const look = (draft: number) => {
-    setHeld(stands(draft) ? null : { kind: 'draft', draft, place: seats === 1 ? at : giving })
+    setHeld(stands(draft) ? null : { kind: 'draft', draft, place: view === 'alone' ? at : giving })
   }
   const trade = (seam = Math.max(0, giving - 1)) => {
-    if (seats === 1) look(before)
+    if (view === 'alone') look(before)
+    else if (view === 'overlay') setHeld({ kind: 'seam', place: 0 })
     else setHeld({ kind: 'seam', place: seam })
   }
   const letGo = () => setHeld(null)
   const step = (by: 1 | -1) => {
-    if (seats === 1) { goTo(Math.max(0, Math.min(count - 1, at + by))); return }
+    if (view === 'alone') { goTo(Math.max(0, Math.min(count - 1, at + by))); return }
     for (let next = 1; next < count; next++) {
       const draft = (((lying[giving]! + by * next) % count) + count) % count
       if (!stands(draft)) { bring(draft); return }
     }
   }
+  const cycleView = () => {
+    if (room > 1) {
+      setViewChoice(view === 'beside' ? 'alone' : view === 'alone' ? 'overlay' : 'beside')
+    } else if (canOverlay) {
+      setViewChoice(view === 'overlay' ? 'alone' : 'overlay')
+    }
+  }
+  const stepZoomIn = () => setZoom(current => zoomIn(current, fitScale))
+  const stepZoomOut = () => setZoom(current => zoomOut(current, fitScale))
+  const setWipe = (percent: number) => setWipeState(clampPercent(percent))
+  const setOpacity = (percent: number) => setOpacityState(clampPercent(percent))
+  const swapOverlay = () => { if (count >= 2) setLying(was => swapped(was, 0, 1)) }
+  const togglePins = () => setPinsHidden(hidden => !hidden)
+  const toggleHelp = () => setHelpOpen(open => !open)
+  const closeHelp = () => setHelpOpen(false)
 
-  const keys = useRef({ step, bring, trade, letGo })
-  keys.current = { step, bring, trade, letGo }
+  const keys = useRef({
+    step, bring, trade, letGo, cycleView, togglePins, setZoom, stepZoomIn, stepZoomOut, toggleHelp, closeHelp, helpOpen,
+  })
+  keys.current = {
+    step, bring, trade, letGo, cycleView, togglePins, setZoom, stepZoomIn, stepZoomOut, toggleHelp, closeHelp, helpOpen,
+  }
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
       const { target } = event
       const here = target === document.body || (target instanceof Element && stage.current?.closest('.db-room')?.contains(target))
-      if (!here || !isUnmodifiedKeyDown(event) || isEditableTarget(target) || hasOpenModalDialog()) return
-      // They move the pin in the person's hand.
-      if (event.key.startsWith('Arrow') && target instanceof Element && target.closest('[data-in-hand]') !== null) return
-      const digit = /^[1-9]$/.test(event.key) ? Number(event.key) : 0
-      // On a button the space bar presses it.
-      const pressing = target instanceof Element && target.closest('button, a') !== null
-      if (event.key === 'ArrowRight') keys.current.step(1)
-      else if (event.key === 'ArrowLeft') keys.current.step(-1)
-      else if (digit > count) { /* There is no such draft. */ }
-      else if (digit > 0) keys.current.bring(digit - 1)
-      else if (event.code === 'Space' && !pressing) { if (!event.repeat) keys.current.trade() }
-      else return
+      if (!here) return
+      const action = stageHotkeyOf(event, count, keys.current.helpOpen)
+      if (action === null) return
+      switch (action.kind) {
+        case 'step': keys.current.step(action.by); break
+        case 'bring': keys.current.bring(action.index); break
+        case 'noop': break
+        case 'trade': if (!event.repeat) keys.current.trade(); break
+        case 'cycle-view': keys.current.cycleView(); break
+        case 'toggle-pins': keys.current.togglePins(); break
+        case 'zoom-fit': keys.current.setZoom('fit'); break
+        case 'zoom-in': keys.current.stepZoomIn(); break
+        case 'zoom-out': keys.current.stepZoomOut(); break
+        case 'toggle-help': keys.current.toggleHelp(); break
+        case 'close-help': keys.current.closeHelp(); break
+      }
       event.preventDefault()
     }
     const up = (event: KeyboardEvent) => { if (event.code === 'Space') keys.current.letGo() }
@@ -163,15 +296,28 @@ export function useStand({ count, page, tall, chosen }: {
   }, [count])
 
   return {
-    stage, width, height, seats, roomy: room > 1, pane, scale, lying: now,
-    standing: seats === 1 ? [now[at]!] : now.slice(0, seats),
+    stage, width, height, seats, roomy: room > 1, canOverlay, view, pane, slot, scale, zoom, panning,
+    overlayPair, wipe, opacity, pinsHidden, helpOpen, lying: now,
+    standing: overlayPair !== null ? overlayPair : seats === 1 ? [now[at]!] : now.slice(0, seats),
     held: held !== null,
-    alone: setSingle, bring, look, trade, letGo,
+    alone: isAlone => setViewChoice(isAlone ? 'alone' : 'beside'),
+    setView: setViewChoice,
+    cycleView,
+    setZoom,
+    zoomIn: stepZoomIn,
+    zoomOut: stepZoomOut,
+    setWipe,
+    setOpacity,
+    swapOverlay,
+    togglePins,
+    toggleHelp,
+    closeHelp,
+    bring, look, trade, letGo,
     onScroll() {
       const node = stage.current
       if (node === null) return
       top.current = node.scrollTop
-      if (seats !== 1 || width === 0) return
+      if (view !== 'alone' || panning || width === 0) return
       const next = Math.max(0, Math.min(count - 1, Math.round(node.scrollLeft / width)))
       if (next !== at) setFront({ at: next, before: at })
     },

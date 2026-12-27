@@ -1,0 +1,57 @@
+(** The private script shelf. The trusted port supplies [actor] and
+    [grant]. A verified grant opens one revision, never a collection. *)
+
+module Script = Radio_store_script
+type request
+
+val request :
+  grant:string option -> Yojson.Safe.t -> (request, Radio_store_command.trouble) result
+(** Reject a delivery id without the identical host-verified grant. *)
+
+type inputs = {
+  current : Script.kept -> (bool, string) result;
+  (** A draft on the current programme for the authorized speaker. *)
+  usable : Script.kept -> (bool, string) result;
+  (** A delivered revision may be read now. Check the current programme,
+      invitation or queue clearance, including withdrawal and expiry. *)
+  refusal : Script.kept -> string option;
+  (** Most recent recording refusal for this exact revision only. *)
+}
+
+type detail = {
+  kept : Script.kept;
+  invited : bool; (** Verified invitation to an editor other than the author. *)
+  latest : bool; (** No earlier-version cursor. *)
+}
+
+type context = {
+  inputs : inputs;
+  previous : Script.kept -> Script.version -> string -> (Yojson.Safe.t option, string) result;
+  (** Recheck any referenced exchange against the guest's present consent. *)
+  more : detail -> (Radio_store_fields.fields, string) result;
+  (** Current material for this reader. Cannot replace any recorded field. *)
+}
+
+val read :
+  Radio_store_database.t ->
+  load:(Radio_store_database.t ->
+        (Radio_station.Config.t * context, Radio_store_command.trouble) result) ->
+  installation:string -> actor:string option -> fits:(Yojson.Safe.t -> bool) ->
+  request -> (Yojson.Safe.t, Radio_store_command.trouble) result
+(** The authenticated reader, current roster, delivery, history and
+    additional material share one read transaction. [load] supplies
+    the effective roster including temporary channels. *)
+
+val pending :
+  Radio_store_database.t -> channel:string -> host:string ->
+  current:(Script.kept -> (bool, string) result) -> refusal:(Script.kept -> string option) ->
+  (Yojson.Safe.t option, string) result
+(** Inside the authenticated presenter's status read. Only their first
+    current host draft, excluding guest replies and news. *)
+
+val summary :
+  Radio_store_database.t -> refusal:(Script.kept -> string option) -> Script.kept ->
+  (Yojson.Safe.t, string) result
+(** Return a single summary after an authorized operation. *)
+
+val correction : Script.correction -> Yojson.Safe.t

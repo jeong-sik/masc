@@ -411,6 +411,7 @@ export interface Results {
   readonly board: FrontPage
   readonly design: DesignPage
   readonly picture: Piece
+  readonly page: Piece
   readonly inspect: typeof Inspection.Type
   readonly compare: typeof Difference.Type
   readonly foundation: FoundationView
@@ -426,6 +427,7 @@ export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results
   board: Schema.decodeUnknownSync(FrontShape),
   design: Schema.decodeUnknownSync(DesignShape),
   picture: Schema.decodeUnknownSync(PieceShape),
+  page: Schema.decodeUnknownSync(PieceShape),
   inspect: Schema.decodeUnknownSync(Inspection),
   compare: Schema.decodeUnknownSync(Difference),
   foundation: Schema.decodeUnknownSync(FoundationShape),

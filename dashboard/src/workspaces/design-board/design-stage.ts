@@ -5,8 +5,9 @@ import './design-stage.css'
 import { html } from '../../lib/html'
 import type { Shot } from './design-answers'
 import { scaleFor } from './design-lie'
+import { Near } from './design-near'
 import { usePinch } from './design-pinch'
-import type { Shelf } from './design-pictures'
+import type { DraftPage, Shelf } from './design-pictures'
 import { DesignPins, EarlierWords, holding, placeOn, type Pinning } from './design-pinning'
 import type { Left } from './design-pins'
 import { ReferencePicture, type ReferenceImage } from './design-reference'
@@ -34,6 +35,8 @@ export interface DraftSheet {
   readonly number: number
   /** Its page in the frame on display. */
   readonly shot: Shot | undefined
+  /** The page itself, when it is the one that this picture was taken of. */
+  readonly page: DraftPage | undefined
   /** What was said of the draft that it was made from, and the page of that one in the same frame. */
   readonly before: { readonly words: readonly Left[]; readonly shot: Shot } | undefined
 }
@@ -44,11 +47,13 @@ export type Sheet = DraftSheet | {
   readonly name: string
   readonly number: string
   readonly shot: ReferenceImage
+  readonly page: undefined
   readonly before: undefined
 }
 
-function Page({ shelf, shot, name, onTouch }: {
-  shelf: Shelf; shot: Shot; name: string; onTouch: (event: MouseEvent<HTMLElement>) => void
+function Page({ shelf, shot, page, scale, name, onTouch }: {
+  shelf: Shelf; shot: Shot; page: DraftPage | undefined; scale: number; name: string
+  onTouch: (event: MouseEvent<HTMLElement>) => void
 }) {
   const picture = shelf.picture(shot.picture).value
   switch (picture.kind) {
@@ -56,7 +61,8 @@ function Page({ shelf, shot, name, onTouch }: {
       return html`
         <img
           className="db-page" src=${picture.url} alt=${`${name} 시안`} decoding="sync" draggable=${false} onClick=${onTouch}
-        />`
+        />
+        ${page && html`<${Near} key=${shot.picture} shelf=${shelf} page=${page} shot=${shot} scale=${scale} />`}`
     case 'coming':
       return html`
         <div className="db-page db-coming" role="img" aria-label=${`${name} 시안을 가져오는 중`}>
@@ -98,7 +104,10 @@ function OverlayLayer({ shelf, sheet, scale, wipe, opacity }: {
     height = sheet.shot.height
     const picture = shelf.picture(sheet.shot.picture).value
     if (picture.kind === 'here') {
-      content = html`<img className="db-page" src=${picture.url} alt="" decoding="sync" draggable=${false} />`
+      content = html`
+        <img className="db-page" src=${picture.url} alt="" decoding="sync" draggable=${false} />
+        ${sheet.page && html`
+          <${Near} key=${sheet.shot.picture} shelf=${shelf} page=${sheet.page} shot=${sheet.shot} scale=${scale} />`}`
     }
   }
   return html`
@@ -161,7 +170,7 @@ function Pane({ shelf, sheet, paneWidth, left, inert, stand, pinning, overlay, c
   shelf: Shelf; sheet: Sheet; paneWidth: number; left: number; inert: boolean
   stand: Stand; pinning: Pinning; overlay?: Sheet | undefined; children: ReactNode
 }) {
-  const { draft, name, shot, before } = sheet
+  const { draft, name, shot, page, before } = sheet
   const [held, hold] = useState<string | null>(null)
   const { pane, zoom, height } = stand
   const scale = shot === undefined ? 1 : scaleFor(pane, shot.width, zoom)
@@ -177,7 +186,7 @@ function Pane({ shelf, sheet, paneWidth, left, inert, stand, pinning, overlay, c
           <div className="db-sheet" style=${{ ...drawn, top: Math.min(0, height - UNDER_THE_END - drawn.height) }}>
             ${draft === null ? html`<${ReferencePicture} image=${shot} />` : html`
             <${Page}
-              shelf=${shelf} shot=${shot} name=${name}
+              shelf=${shelf} shot=${shot} page=${page} scale=${scale} name=${name}
               onTouch=${({ currentTarget, clientX, clientY }: MouseEvent<HTMLElement>) => {
                 const at = placeOn(shot, currentTarget.getBoundingClientRect(), clientX, clientY)
                 if (at !== null) pinning.point({ kind: 'place', place: { draft, ...at } })

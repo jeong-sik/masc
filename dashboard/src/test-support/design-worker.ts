@@ -1,4 +1,4 @@
-import type { Answer, Card, Draft, Facet, Pin, Release, Round, Shot } from '../workspaces/design-board/design-answers'
+import type { Answer, Card, Draft, Facet, Piece, Pin, Release, Round, Shot } from '../workspaces/design-board/design-answers'
 import { laneAddonsRelayData } from './lane-addons-graphql'
 
 /** A design as the stand-in keeps it. Drafts are newest first, as the worker lists them. */
@@ -127,6 +127,18 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
     return one
   }
 
+  function pieceOf(sha: unknown, start: unknown, orElse: string): Piece {
+    const file = files.get(String(sha))
+    if (file === undefined) throw new Refused(orElse)
+    const from = Number(start ?? 0)
+    const part = file.bytes.subarray(from, from + piece)
+    const next = from + part.length
+    return {
+      sha: String(sha), type: file.type, bytes: file.bytes.length, from, base64: base64(part),
+      ...(next < file.bytes.length ? { next } : {}),
+    }
+  }
+
   function work(action: Readonly<Record<string, unknown>>): unknown {
     switch (action.kind) {
       case 'board':
@@ -164,16 +176,10 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
         one.readers = enabled ? [...others, keeper] : others
         return { readers: one.readers }
       }
-      case 'picture': {
-        const file = files.get(String(action.sha))
-        if (file === undefined) throw new Refused('그런 그림이 없습니다.')
-        const from = Number(action.from ?? 0)
-        const part = file.bytes.subarray(from, from + piece)
-        const next = from + part.length
-        return {
-          sha: action.sha, type: file.type, bytes: file.bytes.length, from, base64: base64(part),
-          ...(next < file.bytes.length ? { next } : {}),
-        }
+      case 'picture': return pieceOf(action.sha, action.from, '그런 그림이 없습니다.')
+      case 'page': {
+        const draft = designOf(action.design).drafts.find(({ n }) => n === action.draft)
+        return pieceOf(draft?.page, action.from, '지금은 이 시안의 페이지가 없습니다.')
       }
       default:
         throw new Refused(`모르는 일입니다: ${String(action.kind)}`)

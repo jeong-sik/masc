@@ -75,3 +75,21 @@ export function zoomBy(current: ZoomMode, by: number, fitScale: number): ZoomMod
   if (scale < fitScale) return Math.max(scale, next)
   return next > fitScale ? next : 'fit'
 }
+
+/** The part of a page that one window shows, in rows of the page, and how far the page is scrolled in it. */
+export interface Part { readonly from: number; readonly to: number; readonly scroll: number }
+
+/** A page in windows of this height, one below the other. The last one is scrolled to the end, and shows what the one above it does not. */
+export function partsOf(page: number, window: number): readonly Part[] {
+  return Array.from({ length: Math.ceil(page / window) }, (_, index) => {
+    const from = index * window
+    return { from, to: Math.min(page, from + window), scroll: Math.max(0, Math.min(from, page - window)) }
+  })
+}
+
+/** Which part each window shows. One that is still wanted stays, and the windows that nobody needs any more take what is new. */
+export function shared(had: readonly number[], wanted: readonly number[]): readonly number[] {
+  const come = wanted.filter(part => !had.includes(part))
+  if (come.length === 0) return had
+  return [...had.map(part => (wanted.includes(part) ? part : come.shift() ?? part)), ...come]
+}

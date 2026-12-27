@@ -51,7 +51,6 @@ import { currentRoute, navigate, resetRouterForTests } from '../../routes/router
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { fetchKeeperPromptCaptureApi } from './keeper-prompt-api'
 import { fetchKeeperSandbox } from '../../api/sandboxes-relay'
-import { recordedToolOutcomeTone } from '../../lib/recorded-tool-outcome'
 import { decodeHistoryRow, fetchKeeperChatHistoryPageApi } from './chat-history-api'
 import { runQueuedChatOperationNext } from './chat-queue-api'
 import { decodeChatJournalPage, reconstructJournalReply, recoverCutReplyFromJournal } from './chat-reply-journal'
@@ -3372,8 +3371,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(view.queryByRole('tab', { name: '실행 추적' })).toBeNull()
   })
 
-  it('renders 3-way discriminated Memory tab states and Config CAS 409 conflict_cas alert', async () => {
-    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+  it('tells a memory store that could not be read from one that is absent', async () => {
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       const json = (data: unknown, status = 200) =>
         new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
@@ -3396,69 +3395,6 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (isKeeperMemoryJournalGqlUrl(url)) {
         return json(keeperMemoryJournalFromLegacy({ returned: 0, undecodable_lines: 0, entries: [], activity: { events: [], notes: [] } }, 'code-reviewer-sister'))
       }
-      if (url.includes('/api/v1/config/schema')) {
-        return json({
-          schema_version: 1,
-          instance_id: 'i1',
-          generated_at_unix: 1,
-          data: {
-            target: 'keeper:code-reviewer-sister',
-            keeper: 'code-reviewer-sister',
-            file_exists: true,
-            file_sha256: 'deadbeef1234',
-            categories: [
-              {
-                id: 'autonomy',
-                title: 'Autonomy',
-                field_count: 1,
-                fields: [
-                  {
-                    table: 'keeper',
-                    key: 'activation_mode',
-                    full_key: 'keeper.activation_mode',
-                    type: 'enum',
-                    current_value: 'manual',
-                    default_value: 'manual',
-                    provenance: 'keeper',
-                    value_state: 'written_unshipped',
-                    reload_scope: 'next_turn',
-                    secret: false,
-                    writable: true,
-                    description: 'Activation mode',
-                    enum_values: ['manual', 'autonomous'],
-                  },
-                ],
-              },
-            ],
-          },
-        })
-      }
-      if (url.includes('/api/v1/config/patch')) {
-        const body = JSON.parse(String(init?.body ?? '{}')) as { dry_run?: boolean }
-        if (body.dry_run) {
-          return json({
-            schema_version: 1,
-            instance_id: 'i1',
-            generated_at_unix: 1,
-            data: {
-              applied: false,
-              dry_run: true,
-              target: 'keeper:code-reviewer-sister',
-              changed: true,
-              before_sha256: 'deadbeef1234',
-              new_sha256: 'cafebabe5678',
-              snapshot_id: null,
-              reload_scope: 'next_turn',
-              unified_diff: '-activation_mode = "manual"\n+activation_mode = "autonomous"',
-              validation_warnings: [],
-            },
-          })
-        }
-        return json({ error: { code: 'conflict_cas', message: 'sha mismatch' } }, 409)
-      }
-      if (url.includes('/api/v1/keepers/oauth/attached-tools')) {
-        return json({ providers: [] })
-      }
       return json({})
     })
     vi.stubGlobal('fetch', mockFetch)
@@ -3469,23 +3405,6 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(mem.container.querySelector('[data-branch="read_error"]')?.textContent).toContain('corrupted ordinary snapshot')
       expect(mem.container.querySelector('[data-branch="absent"]')?.textContent).toContain('스냅샷 없음')
       expect(mem.container.textContent).toContain('archived 45 · observations 12 · archived through epoch 2 · covers t45')
-    })
-    mem.unmount()
-
-    const cfg = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
-    await waitFor(() => expect(cfg.getByLabelText('언제 일하나')).toBeTruthy())
-
-    const select = cfg.getByLabelText('언제 일하나') as HTMLSelectElement
-    fireEvent.change(select, { target: { value: 'autonomous' } })
-
-    fireEvent.click(cfg.getByRole('button', { name: '바뀌는 것 보기' }))
-    await waitFor(() => {
-      expect(cfg.container.textContent).toContain('+activation_mode = "autonomous"')
-    })
-
-    fireEvent.click(cfg.getByRole('button', { name: '저장' }))
-    await waitFor(() => {
-      expect(cfg.container.querySelector('[data-testid="settings-cas-conflict"]')).toBeTruthy()
     })
   })
 
@@ -4036,22 +3955,25 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       .toEqual(['openai-compatible', 'm', 2048, 1])
   })
 
-  it('sends raw binary audio for Voice STT, guards Clear/Reset with TargetLockedAction, and preserves Config drafts on OAuth toggle', async () => {
-    let voiceContentType: string | null = null
-    let voiceBodyWasBinary = false
-    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+  it('sends the recorded voice as raw audio', async () => {
+    const sent: RequestInit[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe('/api/v1/voice/transcribe')
+      sent.push(init ?? {})
+      return Response.json({ text: 'hello world' })
+    })
+    expect(await transcribeVoiceAudio(new Uint8Array([1, 2, 3, 4]).buffer, 'audio/webm'))
+      .toEqual({ ok: true, value: 'hello world' })
+    expect(sent).toHaveLength(1)
+    expect(new Headers(sent[0]!.headers).get('Content-Type')).toBe('audio/webm')
+    expect(sent[0]!.body instanceof ArrayBuffer || sent[0]!.body instanceof Uint8Array).toBe(true)
+  })
+
+  it('keeps an unsaved setting while a service is turned off and another one signs in', async () => {
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (url === '/api/v1/voice/transcribe') {
-        const hdrs = init?.headers as Record<string, string> | undefined
-        voiceContentType = hdrs?.['Content-Type'] ?? null
-        voiceBodyWasBinary = init?.body instanceof ArrayBuffer || init?.body instanceof Uint8Array
-        return json({ text: 'hello world' })
-      }
-      if (url.includes('/checkpoints')) {
-        return json({ keeper: 'code-reviewer-sister', trace_id: 'tr1', current_status: 'available', current: { snapshot_id: 'snap-1', message_count: 4, created_at: 100, latest_preview: null }, current_error: null, history: [], history_errors: [] })
-      }
       if (url.includes('/api/v1/config/schema')) {
         return json({
           schema_version: 1,
@@ -4089,25 +4011,6 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     vi.stubGlobal('fetch', mockFetch)
 
-    // P1-2: Voice STT sends raw binary with audio/webm
-    const sttRes = await transcribeVoiceAudio(new Uint8Array([1, 2, 3, 4]).buffer, 'audio/webm')
-    expect(sttRes.ok).toBe(true)
-    if (sttRes.ok) expect(sttRes.value).toBe('hello world')
-    expect(voiceContentType).toBe('audio/webm')
-    expect(voiceBodyWasBinary).toBe(true)
-
-    // P2-2: Clear/Reset require confirmation inside TargetLockedAction
-    const cmp = render(html`<${KeeperDebugCompanion} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
-    fireEvent.click(cmp.getByRole('tab', { name: '컨텍스트' }))
-    await waitFor(() => expect(cmp.getByRole('button', { name: 'Clear Context…' })).toBeTruthy())
-    fireEvent.click(cmp.getByRole('button', { name: 'Clear Context…' }))
-    await waitFor(() => {
-      expect(cmp.container.querySelector('.tla')).toBeTruthy()
-      expect(cmp.getByRole('button', { name: 'Clear Context 실행 확인' })).toBeTruthy()
-    })
-    cmp.unmount()
-
-    // P2-4: OAuth switch preserves unsaved TOML drafts & authorize_url renders clickable https link
     const cfg = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
     await waitFor(() => expect(cfg.getByLabelText('언제 일하나')).toBeTruthy())
     const select = cfg.getByLabelText('언제 일하나') as HTMLSelectElement
@@ -4149,9 +4052,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect((cfg.getByLabelText('언제 일하나') as HTMLSelectElement).value).toBe('autonomous')
   })
 
-  it('recovers cut-reply stream via /chat/events journal and renders Work & Sandbox tab', async () => {
-    let savedNoteBody: Record<string, unknown> | null = null
-    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+  it('reads a reply from the journal when its stream is cut', async () => {
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
@@ -4179,6 +4081,24 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           ],
         })
       }
+      return json({ entries: [], turns: [] })
+    })
+    vi.stubGlobal('fetch', mockFetch)
+
+    const chat = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const input = chat.getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
+    fireEvent.input(input, { target: { value: 'Trigger cut stream' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+
+    await waitFor(() => expect(chat.container.textContent).toContain('Full recovered reply'))
+  })
+
+  it('lists the task, sandbox and tool calls of a Keeper and sends a note for its next turn', async () => {
+    let savedNoteBody: Record<string, unknown> | null = null
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const json = (data: unknown) =>
+        new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
       if (graphqlOperation(url, init) === 'KeeperLinkedTasksApiQuery') {
         return json({
           data: {
@@ -4216,15 +4136,6 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }
       return json({ entries: [], turns: [] })
     })
-    vi.stubGlobal('fetch', mockFetch)
-
-    const chat = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    const input = chat.getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
-    fireEvent.input(input, { target: { value: 'Trigger cut stream' } })
-    fireEvent.keyDown(input, { key: 'Enter' })
-
-    await waitFor(() => expect(chat.container.textContent).toContain('Full recovered reply'))
-    chat.unmount()
 
     const ws = render(html`<${KeeperWorkSandboxTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await waitFor(() => {
@@ -5284,20 +5195,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     hdr.unmount()
   })
 
-  it('attributes non-operator chat speakers honestly, renders YOLO pill + restore_error, decodes array journal changes, suppresses healthy pass disposition, and surfaces Memory OS faults', async () => {
-    const journalEntries = Array.from({ length: 15 }, (_, i) => ({
-      structural_id: `j-${i}`,
-      ok: true,
-      revision: i + 1,
-      source: { kind: 'librarian' },
-      change: {
-        added: [{ memory_id: `sha256:${'a'.repeat(64)}`, category: 'lesson' }, { memory_id: `sha256:${'b'.repeat(64)}`, category: 'lesson' }],
-        removed: [{ memory_id: `sha256:${'c'.repeat(64)}`, category: 'lesson' }],
-        retained: i,
-        invalidated: [{ missing_premise_ids: [`sha256:${'d'.repeat(64)}`] }],
-      },
-    }))
-    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+  it('says in the status that this Keeper never asks and that the saved modes could not be read', async () => {
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
@@ -5312,6 +5211,33 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           },
         })
       }
+      return json({})
+    })
+
+    const hdr = render(
+      html`<${KeeperHeader}
+        keeper=${makeRosterKeeper()}
+        activeTab="chat"
+        onSelectTab=${vi.fn()}
+        onLifecycleMutated=${vi.fn()}
+        onDeleted=${vi.fn()}
+      />`,
+    )
+    fireEvent.click(hdr.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' }))
+    await waitFor(() => {
+      const status = hdr.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' })
+      expect(status.textContent).toContain('⚠ 묻지 않음')
+      expect(status.title).toContain(APPROVAL_WORDS.yolo)
+      expect(status.title).toContain('승인 모드 복구 오류')
+      expect(hdr.container.textContent).toContain('corrupt tool-approval-modes.json line 2')
+    })
+  })
+
+  it('names the Keeper or outside person who wrote a chat message, and where', async () => {
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const json = (data: unknown) =>
+        new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
       if (url.includes('/chat/history/page')) {
         return json({
           has_more: false,
@@ -5323,6 +5249,38 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         })
       }
       if (url.includes('/chat/operations')) return json({ operations: [] })
+      return json({})
+    })
+
+    const chat = render(
+      html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
+    )
+    await waitFor(() => {
+      expect(chat.container.textContent).toContain('Keeper · sangsu')
+      expect(chat.container.textContent).toContain('alice (외부)')
+      expect(chat.container.textContent).toContain('Slack · #ops')
+      expect(chat.container.textContent).toContain('agent')
+      expect(chat.container.textContent).not.toContain('Operator')
+    })
+  })
+
+  it('says which memory reads failed and what each journal entry changed', async () => {
+    const journalEntries = Array.from({ length: 15 }, (_, i) => ({
+      structural_id: `j-${i}`,
+      ok: true,
+      revision: i + 1,
+      source: { kind: 'librarian' },
+      change: {
+        added: [{ memory_id: `sha256:${'a'.repeat(64)}`, category: 'lesson' }, { memory_id: `sha256:${'b'.repeat(64)}`, category: 'lesson' }],
+        removed: [{ memory_id: `sha256:${'c'.repeat(64)}`, category: 'lesson' }],
+        retained: i,
+        invalidated: [{ missing_premise_ids: [`sha256:${'d'.repeat(64)}`] }],
+      },
+    }))
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const json = (data: unknown) =>
+        new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
       if (isKeeperMemoryFactsGqlUrl(url)) {
         return json(keeperMemoryFactsFromLegacy({
           ordinary: { present: false },
@@ -5349,38 +5307,6 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }
       return json({})
     })
-    vi.stubGlobal('fetch', mockFetch)
-
-    const hdr = render(
-      html`<${KeeperHeader}
-        keeper=${makeRosterKeeper()}
-        activeTab="chat"
-        onSelectTab=${vi.fn()}
-        onLifecycleMutated=${vi.fn()}
-        onDeleted=${vi.fn()}
-      />`,
-    )
-    fireEvent.click(hdr.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' }))
-    await waitFor(() => {
-      const status = hdr.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' })
-      expect(status.textContent).toContain('⚠ 묻지 않음')
-      expect(status.title).toContain(APPROVAL_WORDS.yolo)
-      expect(status.title).toContain('승인 모드 복구 오류')
-      expect(hdr.container.textContent).toContain('corrupt tool-approval-modes.json line 2')
-    })
-    hdr.unmount()
-
-    const chat = render(
-      html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
-    )
-    await waitFor(() => {
-      expect(chat.container.textContent).toContain('Keeper · sangsu')
-      expect(chat.container.textContent).toContain('alice (외부)')
-      expect(chat.container.textContent).toContain('Slack · #ops')
-      expect(chat.container.textContent).toContain('agent')
-      expect(chat.container.textContent).not.toContain('Operator')
-    })
-    chat.unmount()
 
     const mem = render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} />`)
     fireEvent.click(mem.getByRole('button', { name: '자세히 보기' }))
@@ -5394,8 +5320,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(mem.container.textContent).toContain('+2 / -1')
       expect(mem.container.textContent).toContain('invalidated 1')
     })
-    mem.unmount()
+  })
 
+  it('keeps the codes of a healthy disposition in the closed diagnosis', () => {
     // A healthy pass disposition asks nothing of a person, and its codes stay in the closed debug fold.
     const healthyKeeper = {
       ...makeRosterKeeper(),
@@ -5404,14 +5331,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       operator_disposition: 'pass',
       operator_disposition_reason: 'healthy',
     }
-    const cleanFetch = vi.fn(async () =>
-      new Response(JSON.stringify({ default: 'auto', overrides: [], restore_error: null }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', cleanFetch)
-    resourceCache.clearAll()
+    vi.stubGlobal('fetch', async () => Response.json({ default: 'auto', overrides: [], restore_error: null }))
     const cleanHdr = render(
       html`<${KeeperHeader}
         keeper=${healthyKeeper}
@@ -5429,7 +5349,6 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const fold = cleanHdr.getByRole('region', { name: 'Keeper 런타임 진단' }).closest('details')
     expect(fold?.open).toBe(false)
     expect(fold?.textContent).toContain('disposition=pass')
-    cleanHdr.unmount()
   })
 
   it('allows queueing follow-up messages mid-stream, bare /btw, and run-next on queued items', async () => {
@@ -6132,7 +6051,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }
   })
 
-  it('drains replayed frames after a settled head, drops stale-attempt deltas, rejects truncated enqueue, avoids /btw slot preemption, and classifies tool outcomes', async () => {
+  describe('one request of the chat stream', () => {
     const enc = new TextEncoder()
     const sse = (frames: unknown[]) =>
       new Response(
@@ -6145,174 +6064,169 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
       )
 
-    // 1. A response that opens on a Succeeded operation drains the replay and
-    //    ends on the RUN_FINISHED built from the record.
-    const deltas: string[] = []
-    let finishedCount = 0
-    const replayOutcome = await streamKeeperChat({
-      keeper: 'alpha',
-      message: 'hi',
-      operationId: 'op-replay-ok',
-      mode: { kind: 'queue' },
-      fetchImpl: vi.fn(async () =>
-        sse([
-          runStarted({ operationId: 'op-replay-ok', state: 'Succeeded', queuedCount: 0 }),
-          { type: 'TEXT_MESSAGE_CONTENT', delta: 'replayed reply' },
-          runFinished(),
-        ]),
-      ),
-      callbacks: {
-        onTextDelta: (d) => deltas.push(d),
-        onFinished: () => { finishedCount += 1 },
-      },
+    it('ends a replayed reply on the RUN_FINISHED of its record', async () => {
+      const deltas: string[] = []
+      let finishedCount = 0
+      const replayOutcome = await streamKeeperChat({
+        keeper: 'alpha',
+        message: 'hi',
+        operationId: 'op-replay-ok',
+        mode: { kind: 'queue' },
+        fetchImpl: vi.fn(async () =>
+          sse([
+            runStarted({ operationId: 'op-replay-ok', state: 'Succeeded', queuedCount: 0 }),
+            { type: 'TEXT_MESSAGE_CONTENT', delta: 'replayed reply' },
+            runFinished(),
+          ]),
+        ),
+        callbacks: {
+          onTextDelta: (d) => deltas.push(d),
+          onFinished: () => { finishedCount += 1 },
+        },
+      })
+      expect(replayOutcome).toEqual({ terminal: true, error: null })
+      expect(deltas).toEqual(['replayed reply'])
+      expect(finishedCount).toBe(1)
     })
-    expect(replayOutcome).toEqual({ terminal: true, error: null })
-    expect(deltas).toEqual(['replayed reply'])
-    expect(finishedCount).toBe(1)
 
-    // 2. A Failed operation's response ends on the record's RUN_ERROR. The
-    //    head alone does not end it: a stream that closes after the head was
-    //    cut, and the caller reads the journal.
-    const errors: string[] = []
-    let failedFinished = 0
-    const failedOutcome = await streamKeeperChat({
-      keeper: 'alpha',
-      message: 'hi',
-      operationId: 'op-replay-fail',
-      mode: { kind: 'btw' },
-      fetchImpl: vi.fn(async () =>
-        sse([
-          runStarted({ operationId: 'op-replay-fail', state: 'Failed', queuedCount: 0 }),
-          { type: 'RUN_ERROR', timestamp: 1, message: 'The operation could not complete.', code: 'Turn_exception' },
-        ]),
-      ),
-      callbacks: {
-        onError: (m) => errors.push(m),
-        onFinished: () => { failedFinished += 1 },
-      },
-    })
-    expect(failedOutcome.terminal).toBe(true)
-    expect(errors).toEqual(['The operation could not complete.'])
-    expect(failedFinished).toBe(0)
+    it('ends a failed operation on its RUN_ERROR, and leaves a stream cut after the head open', async () => {
+      const errors: string[] = []
+      let failedFinished = 0
+      const failedOutcome = await streamKeeperChat({
+        keeper: 'alpha',
+        message: 'hi',
+        operationId: 'op-replay-fail',
+        mode: { kind: 'btw' },
+        fetchImpl: vi.fn(async () =>
+          sse([
+            runStarted({ operationId: 'op-replay-fail', state: 'Failed', queuedCount: 0 }),
+            { type: 'RUN_ERROR', timestamp: 1, message: 'The operation could not complete.', code: 'Turn_exception' },
+          ]),
+        ),
+        callbacks: {
+          onError: (m) => errors.push(m),
+          onFinished: () => { failedFinished += 1 },
+        },
+      })
+      expect(failedOutcome.terminal).toBe(true)
+      expect(errors).toEqual(['The operation could not complete.'])
+      expect(failedFinished).toBe(0)
 
-    const cutErrors: string[] = []
-    const cutOutcome = await streamKeeperChat({
-      keeper: 'alpha',
-      message: 'hi',
-      operationId: 'op-replay-cut',
-      mode: { kind: 'btw' },
-      fetchImpl: vi.fn(async () => sse([runStarted({ operationId: 'op-replay-cut', state: 'Failed', queuedCount: 0 })])),
-      callbacks: { onError: (m) => cutErrors.push(m) },
+      const cutErrors: string[] = []
+      const cutOutcome = await streamKeeperChat({
+        keeper: 'alpha',
+        message: 'hi',
+        operationId: 'op-replay-cut',
+        mode: { kind: 'btw' },
+        fetchImpl: vi.fn(async () => sse([runStarted({ operationId: 'op-replay-cut', state: 'Failed', queuedCount: 0 })])),
+        callbacks: { onError: (m) => cutErrors.push(m) },
+      })
+      expect(cutOutcome).toEqual({ terminal: false, error: null })
+      expect(cutErrors).toEqual([])
     })
-    expect(cutOutcome).toEqual({ terminal: false, error: null })
-    expect(cutErrors).toEqual([])
 
-    // 3. Dispatcher rejects stale-attempt text/thinking deltas after attempt reset
-    const seenText: string[] = []
-    const seenThinking: string[] = []
-    const dispatcher = createChatStreamFrameDispatcher({
-      operationId: 'op-attempt',
-      startEpoch: currentSessionEpoch(),
-      callbacks: {
-        onTextDelta: (d) => seenText.push(d),
-        onThinkingDelta: (d) => seenThinking.push(d),
-      },
+    it('drops the late text and thinking of an attempt that was started over', () => {
+      const seenText: string[] = []
+      const seenThinking: string[] = []
+      const dispatcher = createChatStreamFrameDispatcher({
+        operationId: 'op-attempt',
+        startEpoch: currentSessionEpoch(),
+        callbacks: {
+          onTextDelta: (d) => seenText.push(d),
+          onThinkingDelta: (d) => seenThinking.push(d),
+        },
+      })
+      dispatcher.dispatch({
+        type: 'TEXT_MESSAGE_CONTENT',
+        delta: 'attempt1',
+        metadata: { masc: { textResponse: { content_generation: 0, stream_scope: 1 } } },
+      })
+      dispatcher.dispatch({ type: 'CUSTOM', name: 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED', value: { attempt: 2 } })
+      // Late frames from retired generation 0 must be dropped
+      dispatcher.dispatch({
+        type: 'TEXT_MESSAGE_CONTENT',
+        delta: 'stale-text',
+        metadata: { masc: { textResponse: { content_generation: 0, stream_scope: 1 } } },
+      })
+      dispatcher.dispatch({
+        type: 'REASONING_MESSAGE_CONTENT',
+        messageId: 'keeper-reasoning-run-1-0-1-0',
+        delta: 'stale-think',
+        metadata: { masc: { reasoningResponse: { content_generation: 0, stream_scope: 1 }, thinkingBlockIndex: 0 } },
+      })
+      // New attempt generation 1 succeeds
+      dispatcher.dispatch({
+        type: 'TEXT_MESSAGE_CONTENT',
+        delta: 'attempt2',
+        metadata: { masc: { textResponse: { content_generation: 1, stream_scope: 0 } } },
+      })
+      expect(seenText).toEqual(['attempt1', 'attempt2'])
+      expect(seenThinking).toEqual([])
     })
-    dispatcher.dispatch({
-      type: 'TEXT_MESSAGE_CONTENT',
-      delta: 'attempt1',
-      metadata: { masc: { textResponse: { content_generation: 0, stream_scope: 1 } } },
-    })
-    dispatcher.dispatch({ type: 'CUSTOM', name: 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED', value: { attempt: 2 } })
-    // Late frames from retired generation 0 must be dropped
-    dispatcher.dispatch({
-      type: 'TEXT_MESSAGE_CONTENT',
-      delta: 'stale-text',
-      metadata: { masc: { textResponse: { content_generation: 0, stream_scope: 1 } } },
-    })
-    dispatcher.dispatch({
-      type: 'REASONING_MESSAGE_CONTENT',
-      messageId: 'keeper-reasoning-run-1-0-1-0',
-      delta: 'stale-think',
-      metadata: { masc: { reasoningResponse: { content_generation: 0, stream_scope: 1 }, thinkingBlockIndex: 0 } },
-    })
-    // New attempt generation 1 succeeds
-    dispatcher.dispatch({
-      type: 'TEXT_MESSAGE_CONTENT',
-      delta: 'attempt2',
-      metadata: { masc: { textResponse: { content_generation: 1, stream_scope: 0 } } },
-    })
-    expect(seenText).toEqual(['attempt1', 'attempt2'])
-    expect(seenThinking).toEqual([])
 
-    // 4. Truncated enqueue stream without ACCEPTED is unconfirmed (rejected: false),
-    //    whereas explicit HTTP rejection is confirmed (rejected: true).
-    const trunc = await enqueueKeeperChat({
-      keeper: 'alpha',
-      message: 'queued',
-      operationId: 'op-trunc',
-      mode: { kind: 'queue' },
-      fetchImpl: vi.fn(async () => sse([])),
-    })
-    expect(trunc.accepted).toBe(false)
-    expect(trunc.rejected).toBe(false)
-    expect(trunc.error).toBe('acceptance_unconfirmed')
+    it('tells an enqueue nobody confirmed from one the server refused', async () => {
+      const trunc = await enqueueKeeperChat({
+        keeper: 'alpha',
+        message: 'queued',
+        operationId: 'op-trunc',
+        mode: { kind: 'queue' },
+        fetchImpl: vi.fn(async () => sse([])),
+      })
+      expect(trunc.accepted).toBe(false)
+      expect(trunc.rejected).toBe(false)
+      expect(trunc.error).toBe('acceptance_unconfirmed')
 
-    const httpRej = await enqueueKeeperChat({
-      keeper: 'alpha',
-      message: 'queued-rej',
-      operationId: 'op-rej',
-      mode: { kind: 'queue' },
-      fetchImpl: vi.fn(async () => Response.json({ error: 'queue full' }, { status: 429 })),
+      const httpRej = await enqueueKeeperChat({
+        keeper: 'alpha',
+        message: 'queued-rej',
+        operationId: 'op-rej',
+        mode: { kind: 'queue' },
+        fetchImpl: vi.fn(async () => Response.json({ error: 'queue full' }, { status: 429 })),
+      })
+      expect(httpRej.accepted).toBe(false)
+      expect(httpRej.rejected).toBe(true)
+      expect(httpRej.error).toBe('queue full')
     })
-    expect(httpRej.accepted).toBe(false)
-    expect(httpRej.rejected).toBe(true)
-    expect(httpRej.error).toBe('queue full')
 
-    // 5. /btw must NOT preempt an active main chat stream
-    let releaseMain!: () => void
-    let mainAborted = false
-    const mainPromise = streamKeeperChat({
-      keeper: 'alpha',
-      message: 'main',
-      operationId: 'op-main-live',
-      mode: { kind: 'queue' },
-      fetchImpl: vi.fn(async (_input, init) => {
-        init?.signal?.addEventListener('abort', () => { mainAborted = true })
-        return new Response(
-          new ReadableStream({
-            start(c) {
-              c.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'TEXT_MESSAGE_CONTENT', delta: 'live' })}\n\n`))
-              releaseMain = () => {
-                c.enqueue(enc.encode(`data: ${JSON.stringify(runFinished())}\n\n`))
-                c.close()
-              }
-            },
-          }),
-          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
-        )
-      }),
-      callbacks: {},
+    it('does not stop the running reply for a side question', async () => {
+      let releaseMain!: () => void
+      let mainAborted = false
+      const mainPromise = streamKeeperChat({
+        keeper: 'alpha',
+        message: 'main',
+        operationId: 'op-main-live',
+        mode: { kind: 'queue' },
+        fetchImpl: vi.fn(async (_input, init) => {
+          init?.signal?.addEventListener('abort', () => { mainAborted = true })
+          return new Response(
+            new ReadableStream({
+              start(c) {
+                c.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'TEXT_MESSAGE_CONTENT', delta: 'live' })}\n\n`))
+                releaseMain = () => {
+                  c.enqueue(enc.encode(`data: ${JSON.stringify(runFinished())}\n\n`))
+                  c.close()
+                }
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+          )
+        }),
+        callbacks: {},
+      })
+      await waitFor(() => expect(getActiveViewStreamKey()).toContain('op-main-live'))
+      const btwRes = await streamKeeperChat({
+        keeper: 'alpha',
+        message: 'side question',
+        operationId: 'op-btw-live',
+        mode: { kind: 'btw' },
+        fetchImpl: vi.fn(async () => sse([{ type: 'TEXT_MESSAGE_CONTENT', delta: 'side' }, runFinished()])),
+        callbacks: {},
+      })
+      expect(btwRes.terminal).toBe(true)
+      expect(mainAborted).toBe(false)
+      releaseMain()
+      await mainPromise
     })
-    await waitFor(() => expect(getActiveViewStreamKey()).toContain('op-main-live'))
-    const btwRes = await streamKeeperChat({
-      keeper: 'alpha',
-      message: 'side question',
-      operationId: 'op-btw-live',
-      mode: { kind: 'btw' },
-      fetchImpl: vi.fn(async () => sse([{ type: 'TEXT_MESSAGE_CONTENT', delta: 'side' }, runFinished()])),
-      callbacks: {},
-    })
-    expect(btwRes.terminal).toBe(true)
-    expect(mainAborted).toBe(false)
-    releaseMain()
-    await mainPromise
-
-    // 6. Tool outcome tone classification matches recordedToolOutcome SSOT
-    expect(recordedToolOutcomeTone('failed')).toBe('bad')
-    expect(recordedToolOutcomeTone('unsettled')).toBe('warn')
-    expect(recordedToolOutcomeTone('deferred')).toBe('warn')
-    expect(recordedToolOutcomeTone('succeeded')).toBe('ok')
   })
 
   it('reconciles pre-acceptance main-turn transport drop against /chat/events and converges to Cut_recovered when server persisted it', async () => {

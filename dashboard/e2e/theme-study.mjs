@@ -166,9 +166,16 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
         assert.equal(await draft.inputValue(), alternative)
         await fits(panel)
         await capture(page, size + '-study-disabled')
+        const continued = '다시 읽어 보니 문제를 낼 때의 문장 같아요.'
+        await draft.fill(continued)
         study = address
         announce()
         await settings.waitFor({ state: 'detached' })
+        // The link also disappears while a read is stale. Wait until the
+        // shell can reopen this question from a fresh response.
+        await bar.locator('button.btn-primary:enabled').waitFor()
+        assert.equal(await draft.inputValue(), continued)
+        assert(await draft.evaluate(el => document.activeElement === el), 'Restarting a quiz interrupted the draft')
         // The whole option, including the margin around its label, takes the choice.
         await panel.locator('.wk-ask-choice-card').filter({ hasText: reading.choices[0].label }).click({ position: { x: 5, y: 10 } })
       }

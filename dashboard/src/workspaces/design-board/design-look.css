@@ -26,8 +26,10 @@
 /* Many of them are drawn narrower, so that nobody takes the ones in view for all there are. */
 .db-thumbs {
   --db-gap: 9px;
+  --db-narrowest: 27px;
   display: flex;
-  flex: 1 1 0;
+  /* Room for two at their narrowest, with their focus rings: the row breaks before the buttons beside them take that, too. */
+  flex: 1 1 calc(2 * var(--db-narrowest) + var(--db-gap) + 10px);
   gap: var(--db-gap);
   min-width: 0;
   overflow: auto hidden;
@@ -40,7 +42,7 @@
   display: grid;
   flex: 1 1 0;
   gap: 6px;
-  min-width: 27px;
+  min-width: var(--db-narrowest);
   max-width: 44px;
   justify-items: center;
   border-radius: 3px;

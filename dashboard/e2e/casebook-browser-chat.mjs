@@ -99,6 +99,70 @@ try {
   assert.equal(requests.limited, 0)
   assert.deepEqual(errors, [])
   trace({ stage, browser: browser.version(), ...requests, replyMatches: true, pageErrors: errors.length })
+  process.stdout.write('first reply\n')
+  stage = 'receive-schedules'
+  const { target, control, wanted, other } = JSON.parse((await lines.next()).value)
+  assert.notEqual(target.schedule_id, control.schedule_id)
+  const panel = page.getByRole('region', { name: '예약 메모', exact: true })
+  const open = panel.getByRole('button', { name: '예약 메모 보기', exact: true })
+  const writes = []
+  const reads = []
+  page.on('request', request => {
+    if (request.method() !== 'POST' || new URL(request.url()).pathname !== '/mcp') return
+    const rpc = request.postDataJSON()
+    if (rpc.method !== 'tools/call') return
+    const { name, arguments: args } = rpc.params
+    if (name === 'masc_schedule_note_add') writes.push(args)
+    if (name === 'masc_schedule_notes_list') reads.push(args)
+  })
+  page.on('response', response => {
+    if (new URL(response.url()).pathname === '/mcp') trace({ stage, mcpStatus: response.status() })
+  })
+  const address = ({ schedule_id, expected_schedule_instance_id }) =>
+    origin + '/dashboard/#/work/schedules/' + encodeURIComponent(schedule_id)
+    + '?' + new URLSearchParams({ keeper, history: '1', instance: expected_schedule_instance_id })
+  const seeOnly = async (record, body) => {
+    const prior = reads.length
+    await open.click()
+    await panel.getByText(body, { exact: true }).waitFor()
+    assert.equal(await panel.getByRole('article').count(), 1)
+    assert.equal(await panel.getByText(body === wanted ? other : wanted, { exact: true }).count(), 0)
+    assert.ok(reads.length > prior)
+    assert.deepEqual(reads.at(-1), record)
+  }
+  stage = 'open-live-schedule'
+  await page.goto(address(target), { waitUntil: 'domcontentloaded' })
+  await open.click()
+  await panel.getByText('남긴 메모가 없습니다.', { exact: true }).waitFor()
+  assert.deepEqual(reads.at(-1), target)
+  stage = 'write-note'
+  const input = panel.getByRole('textbox', { name: '새 메모', exact: true })
+  const save = panel.getByRole('button', { name: '메모 남기기', exact: true })
+  await input.fill('   ')
+  assert.ok(await save.isDisabled())
+  assert.equal(writes.length, 0)
+  await input.fill('  ' + wanted + '  ')
+  await save.click()
+  await panel.getByText('메모를 남겼습니다.', { exact: true }).waitFor()
+  await panel.getByText(wanted, { exact: true }).waitFor()
+  assert.deepEqual(writes, [{ ...target, body: wanted }])
+  assert.equal(await input.inputValue(), '')
+  trace({ stage, writes: writes.length, confirmed: true, cleared: true, emptyBlocked: true })
+  stage = 'reopen-after-reload'
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await seeOnly(target, wanted)
+  stage = 'cancelled-control'
+  await page.goto(address(control), { waitUntil: 'domcontentloaded' })
+  await seeOnly(control, other)
+  stage = 'return-to-original'
+  await page.goto(address(target), { waitUntil: 'domcontentloaded' })
+  await seeOnly(target, wanted)
+  assert.equal(writes.length, 1)
+  assert.equal(requests.limited, 0)
+  assert.deepEqual(errors, [])
+  trace({ stage, reloaded: true, controls: 1, mixed: false, reads: reads.length,
+    writes: writes.length, limited: requests.limited, pageErrors: errors.length })
+  process.stdout.write('reloaded and isolated\n')
 } catch (error) {
   trace({ stage, failed: error.name, ...requests, errors: errors.slice(0, 3) })
   process.exitCode = 1

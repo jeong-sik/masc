@@ -153,7 +153,7 @@ class NoteRead:
              'function': {'name': name, 'arguments': json.dumps(args)}}]}, 'tool_calls')
 
 
-def check_scheduled_notes(url, credential, keeper, model, server):
+def check_scheduled_notes(url, credential, keeper, model, server, driver):
     from lib.mcp_http_wire import response_for
 
     def write(name, body):
@@ -188,7 +188,7 @@ def check_scheduled_notes(url, credential, keeper, model, server):
             raise SmokeError('MCP did not confirm the exact note and target')
         print('NOTE_PROOF append=confirmed', flush=True)
 
-    other, wanted = 'other-' + uuid.uuid4().hex, 'read-' + uuid.uuid4().hex
+    other, wanted = 'other-' + uuid.uuid4().hex, '오늘 점검할 문서 ' + uuid.uuid4().hex
     second = write('masc_schedule_create', dict(keeper_name=keeper, due_in_sec=3600,
                    message='Isolated cancellation control', recurrence_kind='one_shot'))
     append(second, other)
@@ -206,14 +206,17 @@ def check_scheduled_notes(url, credential, keeper, model, server):
     print('NOTE_PROOF with_reason=cancelled', flush=True)
     instruction = ('Read the note on this schedule by calling masc_schedule_notes_list with the '
                    'schedule_id and expected_schedule_instance_id from this wake. Report the note.')
-    row = write('masc_schedule_create', dict(keeper_name=keeper, due_in_sec=15, urgency='immediate',
+    row = write('masc_schedule_create', dict(keeper_name=keeper, due_in_sec=60, urgency='immediate',
                 message=instruction, delivery='queue', recurrence_kind='one_shot'))
     if row['schedule_id'] == second['schedule_id']:
         raise SmokeError('control id reused')
-    append(row, wanted)
     probe = NoteRead(row, instruction, wanted, other)
     with model.lock:
         model.scheduled_read = probe
+    addressed = dict(target=identity(row), control=identity(second), wanted=wanted, other=other)
+    output, _ = driver.communicate(json.dumps(addressed) + '\n', timeout=120)
+    if driver.returncode or output.strip() != 'reloaded and isolated':
+        raise SmokeError('the browser did not verify the written note and the control')
 
     def observed(remaining):
         if model.error:
@@ -1084,8 +1087,9 @@ def run(args):
                                                ssh_endpoint)
                         return
                     if driver is not None:
-                        driver.communicate('send\n', timeout=265)
-                        if driver.returncode:
+                        driver.stdin.write('send\n')
+                        driver.stdin.flush()
+                        if not select([driver.stdout], [], [], 265)[0] or driver.stdout.readline().strip() != 'first reply':
                             raise SmokeError('the browser failed to read the first answer')
                     else:
                         chat_request(url + '/api/v1/keepers/chat/stream', credential,
@@ -1153,7 +1157,7 @@ def run(args):
                             'model_projected': 'tool-proof-model-projected.json',
                             'raw_guest_after_recreation': 'volume-recreated-proof.json'}
                     if driver is not None:
-                        receipt['schedule_notes'] = check_scheduled_notes(url, credential, keeper, fixture, server)
+                        receipt['schedule_notes'] = check_scheduled_notes(url, credential, keeper, fixture, server, driver)
                     (output / 'receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
                     if driver is None:
                         print(json.dumps(receipt))

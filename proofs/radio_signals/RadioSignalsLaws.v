@@ -738,3 +738,42 @@ Proof.
     + intros [other [Same [D E]]]. inversion Same; subst. lia.
   - split; [discriminate|intros [sent [H _]]; discriminate H].
 Qed.
+
+(** Once the call has its own delivery record, only a superseded call
+    may be replaced. A reminder always names the actual receipt. A
+    pre-break wait still needs its first post-song call. *)
+Inductive pursuit := Call_once | Leave_alone | Check_receipt.
+
+Definition pursue (waiting after_song same : bool) (known : option state) : pursuit :=
+  match known with
+  | None => if waiting && negb after_song then Leave_alone else Call_once
+  | Some Delivered => Check_receipt
+  | Some (Stopped Superseded) => if same then Leave_alone else Call_once
+  | Some _ => Leave_alone
+  end.
+
+Theorem only_a_superseded_call_can_be_replaced :
+  forall waiting after_song same known,
+    pursue waiting after_song same (Some known) = Call_once ->
+    known = Stopped Superseded /\ same = false.
+Proof.
+  intros waiting after_song same [|why|] H; try discriminate H.
+  destruct why; try discriminate H.
+  destruct same; [discriminate H|]. split; reflexivity.
+Qed.
+
+Theorem checking_a_receipt_requires_delivery :
+  forall waiting after_song same known,
+    pursue waiting after_song same known = Check_receipt ->
+    known = Some Delivered.
+Proof.
+  intros waiting after_song same [[|why|]|] H.
+  - discriminate H.
+  - destruct why; try discriminate H. destruct same; discriminate H.
+  - reflexivity.
+  - unfold pursue in H. destruct (waiting && negb after_song); discriminate H.
+Qed.
+
+Theorem the_first_gap_after_a_song_needs_a_call :
+  forall waiting same, pursue waiting true same None = Call_once.
+Proof. intros [] same; reflexivity. Qed.

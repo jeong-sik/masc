@@ -267,6 +267,8 @@ let subject_text = function
   | Subject.Registration id ->
     {|{"type":"registration","id":|} ^ literal (Registration_id.to_string id) ^ "}"
   | Subject.Policy id -> {|{"type":"policy","id":|} ^ literal (Policy_id.to_string id) ^ "}"
+  | Subject.Permission_set id ->
+    {|{"type":"permission_set","id":|} ^ literal (Permission_set_id.to_string id) ^ "}"
   | Subject.Keeper_conversation { owner; conversation_id } ->
     {|{"type":"keeper_conversation","owner":|}
     ^ literal (User_id.to_string owner)
@@ -364,6 +366,10 @@ let subject_of_json = function
       (Result.to_option (Registration_id.of_string id))
   | `Assoc [ ("type", `String "policy"); ("id", `String id) ] ->
     Option.map (fun id -> Subject.Policy id) (Result.to_option (Policy_id.of_string id))
+  | `Assoc [ ("type", `String "permission_set"); ("id", `String id) ] ->
+    Option.map
+      (fun id -> Subject.Permission_set id)
+      (Result.to_option (Permission_set_id.of_string id))
   | `Assoc
       [ ("type", `String "keeper_conversation")
       ; ("owner", `String owner)

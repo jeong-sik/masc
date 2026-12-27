@@ -101,19 +101,19 @@ let changes_connector_paths = function
       (* A code grant belongs to its owner's registration. Unlinking or
          replacing it can hide every guest without writing a guest record. *)
       | K.Slack_guest | K.Slack_link -> true
-      (* Whether the owner of a patch acts. A cancel lifts a hold, and so does
-         the end of an Admin assignment that is written again after its first
-         try was given up. A deletion ends the guests of the person's Keepers
-         too. *)
-      | K.Principal | K.Revocation_cancel | K.Admin_assignment -> true
+      (* Whether the owner of a patch acts. A cancel lifts a hold, and so do
+         the end of an Admin assignment and a permission set that are written
+         again after their first try was given up. A deletion ends the guests of
+         the person's Keepers too. *)
+      | K.Principal | K.Revocation_cancel | K.Admin_assignment
+      | K.Permission_set_attachment ->
+          true
       (* A Keeper is on record before its first guest, and keeps its owner. *)
       | K.Keeper | K.Operator_keeper -> false
       (* A person who joins owns no patch yet. *)
       | K.Admission -> false
       (* Who may read the list, not what it holds. *)
-      | K.Invite | K.Registration | K.Session | K.Pat | K.Permission_set
-      | K.Permission_set_attachment ->
-          false
+      | K.Invite | K.Registration | K.Session | K.Pat | K.Permission_set -> false
       (* Provider accounts and Runtimes. *)
       | K.Provider_account | K.Purge | K.Runtime | K.Runtime_grant
       | K.Permission_revocation

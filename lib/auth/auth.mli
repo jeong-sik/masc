@@ -51,7 +51,10 @@ val narrowing_of_principal :
   Authz_state.t -> Authz_types.Principal.t -> permission_narrowing
 (** The narrowing in force for [principal] in [state]: {!Unnarrowed} for a
     service, an Admin (by stored assignment, even over a PAT), a Player, or
-    an unattached Member; {!Narrowed_by} for a Member holding a set. *)
+    an unattached Member; {!Narrowed_by} for a Member holding a set. A set
+    whose revision was given up before it reached the log
+    ({!Authz_state.is_held}) keeps no permission until an Admin revises it
+    again. *)
 
 val check_permission :
   role:agent_role ->

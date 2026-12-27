@@ -85,6 +85,7 @@ module Subject = struct
     | Invite of Invite_id.t
     | Registration of Registration_id.t
     | Policy of Policy_id.t
+    | Permission_set of Permission_set_id.t
     | Keeper_conversation of
         { owner : User_id.t
         ; conversation_id : Conversation_id.t
@@ -105,6 +106,7 @@ module Subject = struct
     | Invite x, Invite y -> Invite_id.equal x y
     | Registration x, Registration y -> Registration_id.equal x y
     | Policy x, Policy y -> Policy_id.equal x y
+    | Permission_set x, Permission_set y -> Permission_set_id.equal x y
     | Keeper_conversation x, Keeper_conversation y ->
       User_id.equal x.owner y.owner && Conversation_id.equal x.conversation_id y.conversation_id
     | Slack_link x, Slack_link y -> Slack_link_id.equal x y
@@ -120,6 +122,7 @@ module Subject = struct
         | Invite _
         | Registration _
         | Policy _
+        | Permission_set _
         | Keeper_conversation _
         | Slack_link _
         | Slack_guest_grant _ )
@@ -134,6 +137,7 @@ module Subject = struct
         | Invite _
         | Registration _
         | Policy _
+        | Permission_set _
         | Keeper_conversation _
         | Slack_link _
         | Slack_guest_grant _ ) ) -> false
@@ -151,6 +155,7 @@ module Subject = struct
     | Invite id -> "invite:" ^ Invite_id.to_string id
     | Registration id -> "registration:" ^ Registration_id.to_string id
     | Policy id -> "policy:" ^ Policy_id.to_string id
+    | Permission_set id -> "permission_set:" ^ Permission_set_id.to_string id
     | Keeper_conversation { owner; conversation_id } ->
       "keeper_conversation:" ^ User_id.to_string owner ^ "/" ^ Conversation_id.to_string conversation_id
     | Slack_link id -> "slack_link:" ^ Slack_link_id.to_string id

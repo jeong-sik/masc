@@ -1,6 +1,6 @@
 (* This is what the permission set records of the authorization
-   log add up to: the sets and who holds which. Nothing here decides a request
-   yet; a later layer narrows a person's role by the set they hold. *)
+   log add up to: the sets and who holds which. {!Auth} narrows a person's role
+   by the set they hold, and {!Authz_keeper_turn} what their Keepers run on. *)
 
 (** The permission sets and attachments that the records of [authz.jsonl] add
     up to (RFC a-person-is-narrowed-inside-their-role 2.2 and 2.4).

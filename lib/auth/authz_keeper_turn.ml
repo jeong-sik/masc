@@ -98,7 +98,7 @@ let grant_of (state : Authz_state.t) principal runtime_id =
     -> D.Absent
 ;;
 
-(* The permission-set scope of [principal] while their stored role is Member
+(* The permission set of [principal], with its scope, while their stored role is Member
    (RFC a-person-is-narrowed-inside-their-role 2.2 and 2.3). An Admin holding a
    dormant set, a Player, a service, and an unattached Member are unnarrowed. *)
 let initiator_permission_set (state : Authz_state.t) = function
@@ -113,7 +113,10 @@ let initiator_permission_set (state : Authz_state.t) = function
       | Some permission_set_id ->
         (match Authz_permission_set_state.find state.permission_sets permission_set_id with
          | Some { Authz_permission_set_state.definition; created_at_ms = _; revised_at_ms = _ } ->
-           D.Found (Some (Authz_permission_set_event.authorization_scope definition.scope))
+           D.Found
+             (Some
+                ( permission_set_id
+                , Authz_permission_set_event.authorization_scope definition.scope ))
          | None -> D.Unreadable))
 ;;
 

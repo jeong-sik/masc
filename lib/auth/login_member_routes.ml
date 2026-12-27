@@ -13,8 +13,9 @@ let status_name = function
 ;;
 
 (* Each kind of reduction of a principal is its own change in the store
-   (Revoke for the end of an Admin assignment, Disable, Delete), and a change
-   made again closes the holds of that change only, so the list names them. *)
+   (Revoke for the end of an Admin assignment, Disable, Delete, Policy_revoke
+   for the attachment of a permission set), and a change made again closes the
+   holds of that change only, so the list names them. *)
 let held state user_id =
   let subject = Authz_records.Subject.Principal (Authz_types.Principal.Human user_id) in
   List.sort_uniq
@@ -336,34 +337,27 @@ let permission_rows ~role ~narrowing =
     Masc_domain.all_of_permission
 ;;
 
-let permission_set_json state ~invite_role ~role user_id =
+(* What the set cuts is read off [narrowing], which the requests of the person
+   are judged with. An Admin and a Player are not narrowed by a set they hold. *)
+let permission_set_json state ~role ~narrowing user_id =
   match Authz_permission_set_state.held_by state.S.permission_sets user_id with
   | None -> `Null
   | Some permission_set_id ->
-    let applied =
-      match invite_role with
-      | Authz_invite_event.Member -> true
-      | Authz_invite_event.Admin | Authz_invite_event.Player -> false
-    in
-    let name, narrowed =
+    let name =
       match Authz_permission_set_state.find state.S.permission_sets permission_set_id with
       | Some { Authz_permission_set_state.definition; created_at_ms = _; revised_at_ms = _ } ->
-        let cut =
-          if applied
-          then
-            List.filter
-              (fun permission ->
-                not
-                  (Authz_permission_set_event.Permissions.mem
-                     permission
-                     definition.permissions))
-              (Masc_domain.permissions_for_role role)
-          else []
-        in
-        Authz_permission_set_event.Name.to_string definition.name, cut
-      | None ->
-        let cut = if applied then Masc_domain.permissions_for_role role else [] in
-        Authz_types.Permission_set_id.to_string permission_set_id, cut
+        Authz_permission_set_event.Name.to_string definition.name
+      | None -> Authz_types.Permission_set_id.to_string permission_set_id
+    in
+    let applied, narrowed =
+      match narrowing with
+      | Auth.Unnarrowed -> false, []
+      | Auth.Narrowed_by { permissions; name = _; permission_set_id = _ } ->
+        ( true
+        , List.filter
+            (fun permission ->
+              not (Authz_permission_set_event.Permissions.mem permission permissions))
+            (Masc_domain.permissions_for_role role) )
     in
     `Assoc
       [ "permission_set_id", `String (Authz_types.Permission_set_id.to_string permission_set_id)
@@ -467,7 +461,7 @@ let access (t : R.t) request ~user_id ~tool =
            ; "status", `String (status_name principal.status)
            ; "held", `List (List.map (fun label -> `String label) held)
            ; "acts", `Bool acts
-           ; "permission_set", permission_set_json state ~invite_role ~role user_id
+           ; "permission_set", permission_set_json state ~role ~narrowing user_id
            ; "permissions", `List (permission_rows ~role ~narrowing)
            ; "runtimes", `List (runtime_rows state user_id)
            ; "keepers", `List (keeper_rows state user_id)

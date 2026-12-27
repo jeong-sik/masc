@@ -80,7 +80,8 @@ let of_state_refusal = function
   | S.Revocation_pending (Authz_records.Subject.Slack_link _) -> Unlink_pending
   | S.Author_inactive (_ : Authz_types.User_id.t) | S.Revocation_pending
       (Grant _ | Credential _ | Principal _ | Runtime _ | Session _ | Pat _ | Service_credential _
-      | Player_credential _ | Invite _ | Registration _ | Policy _ | Keeper_conversation _ | Slack_guest_grant _) ->
+      | Player_credential _ | Invite _ | Registration _ | Policy _ | Permission_set _
+      | Keeper_conversation _ | Slack_guest_grant _) ->
     Not_allowed
   | S.Before_bootstrap (_ : Authz_record.Kind.t) | S.Accounts_off (_ : Authz_record.Kind.t) -> Unavailable
   | S.Slack_link_unreadable _

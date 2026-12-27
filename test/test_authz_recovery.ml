@@ -347,6 +347,52 @@ let lost_time_as_an_admin () =
       (Authz_state.acts (state (start t ~base_path)) user_id))
 ;;
 
+(* A permission set takes away what the role gives. A log that went back to
+   before a person was given one does not start, and that person does nothing
+   until the set is attached again. *)
+let lost_attachment () =
+  F.with_fixture_eio (fun t ->
+    let base_path = t.base_path
+    and admin = t.admin_user_id
+    and user_id = t.worker_user_id in
+    let written result = must Authz_write.error_to_string result in
+    let set =
+      written
+        (Authz_permission_set.create
+           t.zone
+           ~admin
+           ~draw:t.login_routes.Login_routes.draw
+           { Authz_permission_set_event.name =
+               must
+                 Authz_permission_set_event.Name.error_to_string
+                 (Authz_permission_set_event.Name.of_string "read only")
+           ; permissions = Authz_permission_set_event.Permissions.of_list [ Masc_domain.CanReadState ]
+           ; scope =
+               { Authz_permission_set_event.runtimes = Authz_types.Runtime_scope.all
+               ; allowed_effects = Authz_types.Effect_scope.all
+               }
+           })
+    in
+    let backup = read_file t.log_path in
+    written (Authz_permission_set.attach t.zone ~admin ~user_id set);
+    write_file t.log_path backup;
+    check_stays_down t ~base_path;
+    let found = disagreement t ~base_path in
+    let (_ : string) = recover ~accepted:(head_of found) found in
+    let zone = start t ~base_path in
+    Alcotest.(check bool)
+      "the person who was narrowed does not act"
+      false
+      (Authz_state.acts (state zone) user_id);
+    written (Authz_permission_set.attach zone ~admin ~user_id set);
+    Alcotest.(check bool) "they act again" true (Authz_state.acts (state zone) user_id);
+    Alcotest.(check bool)
+      "inside the set"
+      true
+      (Option.is_some
+         (Authz_permission_set_state.held_by (state zone).Authz_state.permission_sets user_id)))
+;;
+
 (* A revocation that was written to the store and never reached the log. *)
 let give_up (t : F.t) reductions =
   let previous_record_hash = R.head_hash (Z.snapshot t.zone).Z.head in
@@ -510,6 +556,7 @@ let () =
       , [ case "the store is lost" lost_store
         ; case "a backup came back" restored_backup
         ; case "a time as an Admin was lost" lost_time_as_an_admin
+        ; case "a permission set was lost" lost_attachment
         ; case "blocks that ended" blocks_that_ended_before_the_store_was_lost
         ] )
     ; ( "no store helps"

@@ -813,7 +813,9 @@ let owner_of_issuer = function
    owner meant to end. Nor the block of a Slack guest grant whose revocation
    was given up (the same decision), for the same reason: the owner of its
    Keeper, or an Admin for an Operator Keeper, closes it by revoking
-   again. *)
+   again. Nor the block of a permission set whose revision was given up: the
+   set keeps no permission while it is blocked, and an Admin closes it by
+   revising the set again. *)
 let owner_behind state = function
   | Authz_records.Subject.Invite invite_id ->
     Option.map
@@ -845,7 +847,7 @@ let owner_behind state = function
   | Authz_records.Subject.Keeper_conversation _
   | Authz_records.Subject.Slack_link _
   | Authz_records.Subject.Slack_guest_grant _ -> None
-  | Authz_records.Subject.Policy _ -> None
+  | Authz_records.Subject.Policy _ | Authz_records.Subject.Permission_set _ -> None
 ;;
 
 (* The Admin who granted a human principal its Admin assignment stands behind
@@ -870,7 +872,8 @@ let granted_by state subject canceller =
   | Authz_records.Subject.Keeper_conversation _
   | Authz_records.Subject.Slack_link _
   | Authz_records.Subject.Slack_guest_grant _
-  | Authz_records.Subject.Policy _ -> false
+  | Authz_records.Subject.Policy _
+  | Authz_records.Subject.Permission_set _ -> false
 ;;
 
 (* An eligible Admin lifts one block (design 8.3). The canceller is never the
@@ -1327,6 +1330,7 @@ let permission_revocation state (record : R.t) =
            | Authz_records.Subject.Invite _
            | Authz_records.Subject.Registration _
            | Authz_records.Subject.Policy _
+           | Authz_records.Subject.Permission_set _
            | Authz_records.Subject.Keeper_conversation _
            | Authz_records.Subject.Slack_link _
            | Authz_records.Subject.Slack_guest_grant _ ) as other ->
@@ -1423,10 +1427,27 @@ let candidate state user_id : Authz_permission_set_state.candidate =
     else Authz_permission_set_state.Member
 ;;
 
-(* A permission set and its attachments decide no request yet (RFC
-   a-person-is-narrowed-inside-their-role, L2), so neither record takes an
-   intent. The layer that narrows a person by their set decides whether an
-   attachment or a narrower revision is a reduction (design 8.1). *)
+(* A permission set narrows the people who hold it (RFC
+   a-person-is-narrowed-inside-their-role 2.2), so a log that lost an attachment
+   or a revision would give back what an Admin took away. Both are a
+   [Policy_revoke] intent: an attachment on the person it narrows, a revision on
+   the set. A revision has one whatever it allows, because an Admin who goes on
+   with the set as it was closes the block of a given-up revision with one more
+   revision. A set that is made, deleted or detached has none: cut back to
+   before it, nobody may do more. *)
+let policy_revoked subject = Some (C.Authz { event = C.Policy_revoke; subject })
+
+(* Nobody holds a deleted set or revises it, so nobody could close its blocks. *)
+let forget_set_blocks state permission_set_id =
+  let subject = Authz_records.Subject.Permission_set permission_set_id in
+  { state with
+    revocation_pending =
+      List.filter
+        (fun (held : held) -> not (Authz_records.Subject.equal held.subject subject))
+        state.revocation_pending
+  }
+;;
+
 let permission_set state (record : R.t) =
   match Authz_permission_set_event.of_body record.R.body with
   | Error error -> Error (Permission_set_unreadable error)
@@ -1440,7 +1461,21 @@ let permission_set state (record : R.t) =
          event
      with
      | Error refusal -> Error (Permission_set refusal)
-     | Ok permission_sets -> Ok { state = { state with permission_sets }; high_water = None })
+     | Ok permission_sets ->
+       let state = { state with permission_sets } in
+       (match event with
+        | Authz_permission_set_event.Created
+            { permission_set_id = (_ : Authz_types.Permission_set_id.t)
+            ; definition = (_ : Authz_permission_set_event.definition)
+            } -> Ok { state; high_water = None }
+        | Authz_permission_set_event.Revised
+            { permission_set_id; definition = (_ : Authz_permission_set_event.definition) } ->
+          Ok
+            { state
+            ; high_water = policy_revoked (Authz_records.Subject.Permission_set permission_set_id)
+            }
+        | Authz_permission_set_event.Deleted { permission_set_id } ->
+          Ok { state = forget_set_blocks state permission_set_id; high_water = None }))
 ;;
 
 let permission_set_attachment state (record : R.t) =
@@ -1456,7 +1491,16 @@ let permission_set_attachment state (record : R.t) =
          event
      with
      | Error refusal -> Error (Permission_set refusal)
-     | Ok permission_sets -> Ok { state = { state with permission_sets }; high_water = None })
+     | Ok permission_sets ->
+       let high_water =
+         match event with
+         | Authz_permission_set_attachment_event.Attached
+             { user_id; permission_set_id = (_ : Authz_types.Permission_set_id.t) } ->
+           policy_revoked (Authz_records.Subject.Principal (Authz_types.Principal.Human user_id))
+         | Authz_permission_set_attachment_event.Detached { user_id = (_ : Authz_types.User_id.t) } ->
+           None
+       in
+       Ok { state = { state with permission_sets }; high_water })
 ;;
 
 (* Every kind but a mode event is matched with the mode, so the branch of a

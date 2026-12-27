@@ -257,6 +257,8 @@ let knows (state : Authz_state.t) = function
     Option.is_some (Authz_provider_account_state.find state.provider_accounts id)
   | Subject.Runtime id -> Option.is_some (Authz_runtime_state.find state.runtimes id)
   | Subject.Grant id -> Authz_runtime_grant_state.mem state.runtime_grants id
+  | Subject.Permission_set id ->
+    Option.is_some (Authz_permission_set_state.find state.permission_sets id)
   | Subject.Slack_link id -> Authz_slack_link_state.mem state.slack_links id
   | Subject.Slack_guest_grant id ->
     Option.is_some (Authz_slack_guest_state.find state.slack_guests id)

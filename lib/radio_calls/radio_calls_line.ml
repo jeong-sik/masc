@@ -46,7 +46,7 @@ let answered ~event (reply : Masc_http_client.response) =
 let ask t ~output ~key ~completed ({ body; event } : Letter.t) =
   let signature = Digestif.SHA256.(to_hex (hmac_string ~key body)) in
   match
-    Masc_http_client.request ~completed ~max_body_bytes:most ~method_:`POST
+    Masc_http_client.request_with_completion ~completed ~max_body_bytes:most ~method_:`POST
       ~url:(Printf.sprintf "http://127.0.0.1:%d/api/v1/lane-webhooks/%s/%s" t.port t.installation output)
       ~headers:[ "Content-Type", "application/json"; "X-MASC-Signature", "sha256=" ^ signature ] ~body ()
   with

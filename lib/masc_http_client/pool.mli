@@ -177,7 +177,6 @@ val request :
   ?max_body_bytes:int ->
   ?resolved_addresses:Eio.Net.Ipaddr.v4v6 list ->
   ?path_encoding:[ `Default | `Unreserved ] ->
-  ?completed:response Eio.Promise.u ->
   method_:http_method ->
   url:string ->
   ?headers:(string * string) list ->
@@ -189,12 +188,6 @@ val request :
     [max_idle_per_host]), issues the request, releases the connection
     back to the pool for keep-alive reuse, and returns the typed
     response.
-
-    [completed] is an optional fresh resolver for this request alone.
-    It receives the complete, size-checked and decoded response before
-    the body scope closes, even if an enclosing wait is then cancelled.
-    It is never resolved with a partial body or a failed read. Inspect it
-    after the request unwinds. Cancellation still propagates.
 
     [max_body_bytes] optionally bounds received response bytes. An oversized
     fixed length is refused before reading; other bodies are checked before
@@ -228,6 +221,22 @@ val request :
     Notably absent: silent retry. If a reused connection fails, the
     caller sees [Error] with the underlying reason. Caller decides
     whether to retry. *)
+
+val request_with_completion :
+  t ->
+  completed:response Eio.Promise.u ->
+  max_body_bytes:int ->
+  method_:http_method ->
+  url:string ->
+  headers:(string * string) list ->
+  ?body:string ->
+  unit ->
+  (response, request_error) result
+(** Like {!request}, with an external deadline and a fresh resolver
+    for this attempt. The complete size-checked and decoded response
+    reaches [completed] before the body scope closes. Neither a failed
+    read nor a partial body resolves it. Cancellation still propagates.
+    Inspect the promise after the request unwinds. *)
 
 (** {2 Idle-timeout request with streaming progress}
 

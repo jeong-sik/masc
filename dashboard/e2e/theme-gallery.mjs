@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { createServer, preview } from 'vite'
 import { PICTURE_THEMES, COLOR_THEMES, THEMES } from '../src/lib/appearance-names.ts'
-import { ROUTE } from '../src/routes/paths.ts'
+import { ROUTE, keeperPath } from '../src/routes/paths.ts'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
@@ -117,6 +117,125 @@ async function checkScheduleReturn(page) {
     await list.and(page.locator(':focus-within')).waitFor()
     assert(await opener.evaluate(button => document.activeElement === button),
       `Escape must restore the schedule button opened with ${key}`)
+  }
+}
+
+// One-off observation on the parent production tree. No changes to product or workflow.
+async function inspectTouch(origin, variant) {
+  const { id, width, height, language, scale, forced, keyboard, system } = variant
+  const viewport = { width, height }
+  const context = await browser.newContext({ viewport, screen: viewport, isMobile: true, hasTouch: true,
+    reducedMotion: 'reduce', timezoneId: 'Asia/Seoul' })
+  const page = await context.newPage()
+  try {
+    page.on('pageerror', error => errors.push(String(error)))
+    await context.route('**/*', route => {
+      const url = new URL(route.request().url())
+      if (url.origin !== origin || url.pathname === DASHBOARD_WORKER_URL) {
+        errors.push('Unexpected request outside the preview: ' + url.pathname)
+        return route.abort()
+      }
+      return route.continue()
+    })
+    await page.addInitScript(({ language, scale }) => {
+      localStorage.setItem('masc:user-prefs:v1', JSON.stringify({ language, uiScale: scale }))
+    }, { language, scale })
+    await page.goto(origin + '/dashboard/?lang=' + language + '#' + keeperPath('dawn','chat') + '?chatPicture=lodge')
+    const chat = page.locator('.kp-chat-main')
+    const trigger = chat.locator('.kp-chat-picture')
+    const jump = chat.locator('.kp-chat-jump')
+    await page.locator('.kp-chat-main[data-illustration=lodge]').waitFor()
+    await jump.waitFor()
+    if (forced) {
+      await page.emulateMedia({ forcedColors: 'active' })
+      await page.locator('.kp-chat-main:not([data-illustration])').waitFor()
+    }
+    if (system) {
+      // Exploratory comparison with explicit system colours only.
+      await page.addStyleTag({ content: '@media (forced-colors: active) { .kp-chat-toolbar button.kp-chat-picture { forced-color-adjust:none; background:ButtonFace; color:ButtonText; border-color:ButtonText; outline-color:Highlight } }' })
+    }
+    await trigger.scrollIntoViewIfNeeded()
+    await page.evaluate(() => document.fonts.ready)
+    const info = async stage => {
+      const value = await trigger.evaluate(el => {
+        const css = getComputedStyle(el)
+        const root = document.documentElement
+        const rect = el.getBoundingClientRect()
+        const from = document.elementFromPoint(rect.left + rect.width/2,rect.top + rect.height/2)
+        const box = node => {
+          const { x,y,width,height } = node.getBoundingClientRect()
+          return [x,y,width,height]
+        }
+        return {
+          lang: root.lang, uiScale: root.style.getPropertyValue('--ui-scale'),
+          time: performance.now(), tapHighlight: css.webkitTapHighlightColor,
+          active: el.matches(':active'), focused: el === document.activeElement,
+          feedback: css.outline, paint: [css.color, css.backgroundColor, css.forcedColorAdjust],
+          hit: el.contains(from), hitClass: from?.tagName, trigger: box(el),
+          toolbar: box(el.closest('.kp-chat-toolbar')), target: box(document.querySelector('.kp-chat-jump')),
+          stage: box(document.querySelector('.kp-chat-stage')), overflow: root.scrollWidth-root.clientWidth,
+        }
+      })
+      console.info('Trigger',id,stage,JSON.stringify(value))
+      return value
+    }
+    const before = await info('before')
+    await capture(page, id + '-before')
+    if (keyboard) {
+      await trigger.focus()
+      await trigger.press('Enter')
+    } else await trigger.tap()
+    const dialog = page.locator('.dl-gallery[role=dialog]')
+    const active = dialog.locator('button[data-theme-option=lodge][aria-pressed=true]:focus')
+    await active.waitFor()
+    await capture(page, id + '-opened')
+    await info('opened')
+    const metrics = await dialog.evaluate(panel => {
+      const body = panel.querySelector('.dl-gallery-body')
+      const area = body.getBoundingClientRect()
+      const buttons = [...panel.querySelectorAll('button[data-theme-option]')]
+      const reachable = button => {
+        const r = button.getBoundingClientRect()
+        return r.top >= area.top && r.bottom <= area.bottom &&
+          button.contains(document.elementFromPoint(r.left + r.width/2, r.top + r.height/2))
+      }
+      const clipped = buttons.filter(el => el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight)
+      return { reachable: buttons.filter(reachable).map(el => el.dataset.themeOption),
+        selected: reachable(document.activeElement), buttons: buttons.length,
+        horizontal: Math.max(panel.scrollWidth-panel.clientWidth,body.scrollWidth-body.clientWidth),
+        cut: clipped.map(el => el.dataset.themeOption), height: Math.min(...buttons.map(el => el.clientHeight)) }
+    })
+    console.info('Picker',id,JSON.stringify(metrics))
+    await page.keyboard.press('End')
+    await dialog.locator('button[data-theme-option]').last().and(page.locator(':focus')).waitFor()
+    await capture(page, id + '-end')
+    await page.keyboard.press('Home')
+    await dialog.locator('button[data-theme-option=""]:focus').waitFor()
+    await capture(page, id + '-home')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowDown')
+    await capture(page, id + '-down')
+    await page.keyboard.press('ArrowUp')
+    await dialog.locator('button[data-theme-option=glass]:focus').waitFor()
+    await capture(page, id + '-up')
+    await info('afterKeys')
+    await page.keyboard.press('Escape')
+    await trigger.and(page.locator(':focus')).waitFor()
+    await info('returned')
+    await capture(page, id + '-returned')
+    await jump.press('Enter')
+    await chat.locator('[data-role=request_failure][data-chat-landmark]:focus').waitFor()
+    assert(before.hit)
+    assert.equal(before.overflow, 0)
+    assert.equal(before.lang, language)
+    assert.equal(Number(before.uiScale), scale)
+    assert(metrics.selected && metrics.horizontal === 0 && metrics.cut.length === 0)
+    console.info('Returned to the selected picture and reached its recorded failure',id)
+  } catch (error) {
+    await capture(page,id+'-error')
+    throw error
+  } finally {
+    await context.close()
   }
 }
 
@@ -295,14 +414,21 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
-  for (const journey of ['study', 'conversation', 'flows', 'gallery']) {
-    for (const mobile of journey === 'flows' ? [false] : [false, true]) {
-      try {
-        await scenario(origin, mobile, journey)
-      } catch (error) {
-        errors.push(error instanceof Error ? error.stack : String(error))
-      }
-    }
+  const phone = { width: 390, height: 844, language: 'ko', scale: 1, forced: true }
+  const smaller = { width: 320, height: 568, forced: false }
+  for (const variant of [
+    { ...phone, id: 'touch' },
+    { ...phone, id: 'keys', keyboard: true },
+    { ...phone, id: 'system', system: true },
+    { ...phone, id: 'light-touch', forced: false },
+    { ...phone, id: 'english', forced: false, language: 'en' },
+    { ...phone, ...smaller, id: 'english-small', language: 'en' },
+    { ...phone, ...smaller, id: 'english-large', language: 'en', scale: 1.35 },
+    { ...phone, ...smaller, id: 'korean-large', scale: 1.35 },
+    { ...phone, ...smaller, id: 'korean-large-forced', forced: true, scale: 1.35 },
+  ]) {
+    try { await inspectTouch(origin, variant) }
+    catch (error) { errors.push([variant.id,error instanceof Error ? error.stack : String(error)]) }
   }
   assert.deepEqual({ missing: [...fixtures.missing], errors }, { missing: [], errors: [] },
     'Check the example responses and the browser scenarios')

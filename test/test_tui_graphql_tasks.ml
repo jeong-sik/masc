@@ -189,10 +189,12 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
         (Masc_domain.Claimed
            { assignee = "keeper-c"; claimed_at = "2026-12-01T00:01:00Z" })
     ; make_task ~id:"t-prog" ~title:"Running item" ~priority:2
+        ~contract:{ stated with required_evidence = [] }
         ~created_at:"2026-12-01T00:00:03Z"
         (Masc_domain.InProgress
            { assignee = "keeper-p"; started_at = "2026-12-01T00:02:00Z" })
     ; make_task ~id:"t-verify" ~title:"Awaiting item" ~priority:1
+        ~contract:{ stated with completion_contract = [] }
         ~created_at:"2026-12-01T00:00:04Z"
         (Masc_domain.AwaitingVerification
            {
@@ -296,13 +298,28 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
    | Some { delivery = Wire_tasks.Delivered; _ } | None ->
        Alcotest.fail "expected Awaiting_delivery for t-claim");
   let r_prog = find "t-prog" in
+  (match r_prog.contract with
+   | None -> Alcotest.fail "Rejection erased the completion criteria"
+   | Some read ->
+       Alcotest.(check (list string)) "criteria on a returned task"
+         stated.completion_contract read.completion_contract;
+       Alcotest.(check (list string)) "review evidence is not an author request"
+         [] read.required_evidence);
   (match r_prog.unanswered_rejection with
    | Some { committed_at; delivery = Wire_tasks.Delivered } ->
        Alcotest.(check string) "delivered rej at"
          "2026-12-01T00:02:40Z" committed_at
    | Some { delivery = Wire_tasks.Awaiting_delivery; _ } | None ->
        Alcotest.fail "expected Delivered for t-prog");
-  (match (find "t-verify").status with
+  let r_verify = find "t-verify" in
+  (match r_verify.contract with
+   | None -> Alcotest.fail "Evidence-only task lost its requirements"
+   | Some read ->
+       Alcotest.(check (list string)) "verification adds no criteria"
+         [] read.completion_contract;
+       Alcotest.(check (list string)) "evidence on the submitted task"
+         stated.required_evidence read.required_evidence);
+  (match r_verify.status with
    | Wire_tasks.AwaitingVerification
        { assignee; started_at; submitted_at; verification_id } ->
        Alcotest.(check string) "verify assignee" "keeper-v" assignee;

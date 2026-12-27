@@ -1,8 +1,7 @@
 // Guitar Pro originals stay intact. A copy uses their existing expanded
 // MIDI performance and keeps the added Studio parts independently editable.
 import { model } from '@coderline/alphatab'
-import { playScore } from './score-midi.mjs'
-import { scoreSource } from './studio-web/score-formats.mjs'
+import { playImportedScore } from './studio-import.mjs'
 import { isBarStart, meterSegments } from './meter-bars.mjs'
 import { describePerformance } from './studio-performance.mjs'
 import { checkedSheet, emptySheet, keepStaves, standardFrets } from './studio-sheet.mjs'
@@ -47,9 +46,9 @@ function fromTab(track, staff, attacks) {
   return { id: track.id, instrument, positions }
 }
 
-export function editableGuitarPro({ info, original, midi, sheet, parts }, projection) {
+export async function editableGuitarPro({ info, original, midi, sheet, parts }, projection) {
   const attacks = new Map()
-  const { score } = playScore(scoreSource(info.sourceName, original), {
+  const { score } = await playImportedScore(info.sourceName, original, {
     onTabAttack(note, position) { attacks.set(attack(note), position) },
   })
   // Guitar Pro groups the channels of a staff. The MIDI editor addresses

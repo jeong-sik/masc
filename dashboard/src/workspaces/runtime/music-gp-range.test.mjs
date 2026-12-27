@@ -2,14 +2,20 @@
 import { expect, it } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
+import { tunings } from '../../../../tools/alphatex/studio-sheet.mjs'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { copyWritten, deleteWritten, moveWritten, pasteWritten } from '../../../../tools/alphatex/studio-web/gp-range.mjs'
 import { setAutomation, setBeatText, setMeasure, tempoAt } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
-import { editBeat } from '../../../../tools/alphatex/studio-web/gp-rhythm.mjs'
+import { editBeat, editMeasure } from '../../../../tools/alphatex/studio-web/gp-rhythm.mjs'
+import { harmonyOf } from '../../../../tools/alphatex/studio-web/gp-harmony-edit.mjs'
 import { editPitch, noteAt, tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
 import { copyTrack } from '../../../../tools/alphatex/studio-web/gp-track-copy.mjs'
+import { removeTrack } from '../../../../tools/alphatex/studio-web/gp-track-order.mjs'
 import { setTrack } from '../../../../tools/alphatex/studio-web/gp-track.mjs'
+import { retuneStaff } from '../../../../tools/alphatex/studio-web/gp-transpose.mjs'
 import { setMark } from '../../../../tools/alphatex/studio-web/gp-marks.mjs'
+import { editMix } from '../../../../tools/alphatex/studio-web/gp-mix-edit.mjs'
+import { stripAt } from '../../../../tools/alphatex/score-mix.mjs'
 import { append, child, children, field, gpPlace, one, textOf } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
 
 const at = (bar, track = 0) => ({ track, staff: 0, bar, voice: 0, beat: 0, note: 0 })
@@ -57,6 +63,39 @@ it('keeps all tracks, voice slots and lyrics at copy time across edits, undo and
   editor.edit(pasteWritten(block, 0))
   editor.edit(editPitch(at(0), 'move', { string: 1, fret: 9 }))
   expect(frets(editor)[0]).toEqual([9, 2, 0, 7, 2, 3, 1, 2])
+})
+
+it('pastes a filtered ensemble twice without changing the clipboard, and undoes both at once', () => {
+  const editor = start()
+  editor.edit(setMeasure(at(1), { label: 'B', section: '중간' }))
+  editor.edit(setBeatText(at(1), 'soft', '음'))
+  editor.edit(setAutomation(at(1), 'Tempo', 0.5, 90, false, '2'))
+  editor.edit(editMix(null, { kind: 'pan', bar: 1, track: 0, position: 0.25, value: 96, linear: false }))
+  const clip = copyWritten(editor.current, 1, 1)
+  const original = frets(editor)
+  editor.edit(pasteWritten(clip, 4, { times: 2, exclude: ['text', 'section', 'master', 'track'] }))
+  expect(frets(editor)).toEqual([[0, 1, 2, 3, 1, 1], [3, 2, 1, 0, 2, 2]])
+  const filtered = reopen(editor).current
+  for (const i of [4, 5]) {
+    expect(noteAt(filtered.score, at(i)).beat.text).toBeFalsy()
+    expect(noteAt(filtered.score, at(i)).beat.lyrics).toEqual(['음'])
+    expect(filtered.score.masterBars[i].section).toBeFalsy()
+    expect(tempoAt(filtered.tree, i, 0.5).bpm).toBe('')
+  }
+  expect(filtered.mix).toHaveLength(1)
+  editor.undo()
+  expect(frets(editor)).toEqual(original)
+  const before = editor.current
+  for (const options of [{ times: 0 }, { times: 1.5 }, { exclude: ['unknown'] }])
+    expect(() => editor.edit(pasteWritten(clip, 4, options))).toThrow()
+  expect(editor.current).toBe(before)
+  expect(editor.canRedo).toBe(true)
+  editor.edit(pasteWritten(clip, 4))
+  const full = reopen(editor).current
+  expect(noteAt(full.score, at(4)).beat.text).toBe('soft')
+  expect(full.score.masterBars[4].section.text).toBe('중간')
+  expect(tempoAt(full.tree, 4, 0.5).bpm).toBe('90')
+  expect(full.mix.some(p => p.bar === 4 && p.position === 0.25 && p.value === 96)).toBe(true)
 })
 
 it('moves across either edge in original coordinates and undoes a whole deletion in one step', () => {
@@ -108,8 +147,46 @@ it('rejects other sessions, forged clips, changed instruments and invalid ranges
   editor.edit(setTrack(at(0), { program: 31 }))
   expect(() => editor.edit(pasteWritten(block, 0))).toThrow(/트랙/)
   editor.undo()
+  editor.edit(retuneStaff(at(0), { tuning: tunings['Drop D'], capo: 0, keep: 'frets' }))
+  const tuned = editor.current
+  expect(() => editor.edit(pasteWritten(block, 0))).toThrow(/조율/)
+  expect(editor.current).toBe(tuned)
+  editor.undo()
+  editor.edit(setTrack(at(0), { name: 'Guitar' }))
   editor.edit(pasteWritten(block, 4))
   expect(frets(editor)[1]).toEqual([3, 2, 1, 0, 2, 1])
+})
+
+it('never pastes music and mixer changes into a replacement that reuses the part number and instrument', () => {
+  const editor = start(), third = at(1, 2), name = 'Guitar'
+  editor.edit(copyTrack(at(0), { name, empty: false }))
+  editor.edit(editPitch(third, 'move', { string: 1, fret: 7 }))
+  const pan = { kind: 'pan', bar: 1, track: 2, position: 0.25, value: 96, linear: false }
+  editor.edit(editMix(null, pan))
+  const original = editor.current.tree, id = original.order[2]
+  const block = copyWritten(editor.current, 1, 1)
+  editor.edit(removeTrack(third))
+  editor.edit(copyTrack(at(0), { name, empty: true }))
+  editor.edit(editMeasure(0, 'insert'))
+  editor.undo()
+  const replacement = editor.current
+  expect(replacement.tree.order).toEqual(original.order)
+  expect(replacement.tree.parts.get(id)).not.toBe(original.parts.get(id))
+  for (const options of [{}, { times: 2, exclude: ['track'] }])
+    expect(() => editor.edit(pasteWritten(block, 0, options))).toThrow(/교체/)
+  expect(editor.current).toBe(replacement)
+  expect(editor.canRedo).toBe(true)
+  const saved = reopen(editor).current
+  expect(saved.score.tracks[2].staves[0].bars.every(bar => bar.isEmpty)).toBe(true)
+  expect(saved.mix).toEqual([])
+  editor.undo()
+  editor.undo()
+  expect(editor.current.tree.parts.get(id)).toBe(original.parts.get(id))
+  editor.edit(editMeasure(2, 'duplicate'))
+  editor.edit(pasteWritten(block, 5))
+  const restored = reopen(editor).current
+  expect(noteAt(restored.score, at(5, 2)).fret).toBe(7)
+  expect(restored.mix).toContainEqual({ ...pan, bar: 5 })
 })
 
 it('rejects a cut or insertion through a tie but can move and copy both ends together', () => {
@@ -138,6 +215,7 @@ it('retains complete first and second endings and protects a partial repeat', ()
   const initial = editor.current
   expect(() => copyWritten(initial, 0, 1)).toThrow(/반복/)
   expect(() => editor.edit(deleteWritten(1, 2))).toThrow(/반복/)
+  for (const index of [0, 1, 2]) expect(() => editor.edit(editMeasure(index, 'remove'))).toThrow(/반복/)
   expect(editor.current).toBe(initial)
   const repeat = copyWritten(initial, 0, 2)
   editor.edit(pasteWritten(repeat, 4))
@@ -147,6 +225,82 @@ it('retains complete first and second endings and protects a partial repeat', ()
   expect(saved.performance().bars.map(bar => bar.index)).toEqual([0, 1, 0, 2, 3, 4, 5, 4, 6])
   editor.edit(deleteWritten(0, 2))
   expect(reopen(editor).performance().bars.map(bar => bar.index)).toEqual([0, 1, 2, 1, 3])
+})
+
+it('duplicates music at either repeat sign without cloning the route or the section', () => {
+  const editor = start()
+  editor.edit(setMeasure(at(0), { start: true, label: 'A', target: 'Segno' }))
+  editor.edit(setMeasure(at(1), { times: 2 }))
+  for (const [index, operation, order] of [
+    [0, 'insert', [0, 1, 2, 0, 1, 2, 3, 4]],
+    [0, 'duplicate', [0, 1, 2, 0, 1, 2, 3, 4]],
+    [1, 'duplicate', [0, 1, 0, 1, 2, 3, 4]],
+  ]) {
+    editor.edit(editMeasure(index, operation))
+    const saved = reopen(editor), { score, tree } = saved.current
+    expect(saved.performance().bars.map(bar => bar.index)).toEqual(order)
+    const added = score.masterBars[index + 1]
+    expect(added.isRepeatStart || added.isRepeatEnd || added.section).toBeFalsy()
+    expect(textOf(one(tree.masters[0], 'Directions'), 'Target')).toBe('Segno')
+    expect(one(tree.masters[index + 1], 'Directions')).toBeUndefined()
+    for (const [track, part] of score.tracks.entries()) {
+      if (operation === 'insert') expect(part.staves[0].bars[1].isEmpty).toBe(true)
+      else expect(noteAt(score, at(index + 1, track)).fret).toBe(noteAt(score, at(index, track)).fret)
+    }
+    editor.undo()
+  }
+  const self = start()
+  self.edit(setMeasure(at(1), { start: true, times: 2 }))
+  self.edit(editMeasure(1, 'remove'))
+  expect(reopen(self).performance().bars.map(bar => bar.index)).toEqual([0, 1, 2])
+})
+
+it('protects a navigation target and rejects a damaged surviving measure before publishing an edit', () => {
+  const editor = start()
+  editor.edit(setMeasure(at(1), { target: 'Segno' }))
+  editor.edit(setMeasure(at(3), { jump: 'DaSegno' }))
+  const before = editor.current
+  expect(() => editor.edit(editMeasure(1, 'remove'))).toThrow(/목적지/)
+  for (const op of ['insert', 'duplicate', 'remove']) {
+    expect(() => editor.edit((tree, score) => {
+      const last = tree.masters.at(-1)
+      const verify = editMeasure(0, op)(tree, score)
+      field(last, 'Time', '3/4')
+      return verify
+    })).toThrow(/기보/)
+    expect(editor.current).toBe(before)
+  }
+})
+
+it('restores the original mix at the copied downbeat and persists the second part, tempo and harmony independently', () => {
+  const editor = start()
+  const choice = { tonic: 'C', scale: 'dorian', label: '후렴', chord: 'Cm7' }
+  const pan = { kind: 'pan', bar: 1, track: 1, position: 0.25, value: 96, linear: false }
+  const initial = stripAt(editor.current.score.tracks[1], 'pan')
+  expect(initial).not.toBe(pan.value)
+  editor.setHarmony({ first: 1, last: 1 }, choice)
+  editor.edit(editMix(null, pan))
+  editor.edit(setAutomation(at(1), 'Tempo', 0.5, 90, false, '2'))
+  editor.edit(tree => { addSync(tree, 1, 44100) })
+  editor.edit(editMeasure(1, 'duplicate'))
+  const choices = harmonyOf(editor.current.tree)
+  const saved = openGpArchive(editor.current.bytes, { engine, zip, harmony: choices })
+  expect([...harmonyOf(saved.current.tree)]).toEqual([[1, choice], [2, choice]])
+  const { mix, tree } = saved.current
+  expect(mix.filter(p => p.position === pan.position)).toEqual([pan, { ...pan, bar: 2 }])
+  expect(mix.find(p => p.bar === 2 && p.position === 0)).toMatchObject({ track: 1, kind: 'pan', value: initial })
+  for (const i of [1, 2]) expect(tempoAt(tree, i, 0.5).bpm).toBe('90')
+  const points = children(one(one(tree.root, 'MasterTrack'), 'Automations'), 'Automation')
+  expect(points.filter(p => textOf(p, 'Type') === 'SyncPoint').map(p => textOf(p, 'Bar'))).toEqual(['1'])
+  editor.undo()
+  expect(editor.current.mix).toEqual([pan])
+  expect([...harmonyOf(editor.current.tree)]).toEqual([[1, choice]])
+  editor.redo()
+  expect(reopen(editor).current.mix).toEqual(mix)
+  editor.undo()
+  editor.edit(editMeasure(1, 'remove'))
+  expect(reopen(editor).current.mix).toEqual([{ ...pan, position: 0 }])
+  expect(harmonyOf(editor.current.tree).size).toBe(0)
 })
 
 it('moves tempo, pedal and sync points by written measure and restores the tempo at the join', () => {
@@ -201,6 +355,8 @@ it('retains local techniques and unknown GPIF properties but protects connected 
     field(head, 'OtherEditorData', 'keep')
   })
   expect(() => copyWritten(editor.current, 1, 1)).toThrow(/슬라이드/)
+  for (const [bar, operation] of [[1, 'insert'], [1, 'duplicate'], [2, 'duplicate'], [2, 'remove']])
+    expect(() => editor.edit(editMeasure(bar, operation))).toThrow(/슬라이드/)
   const block = copyWritten(editor.current, 1, 2)
   editor.edit(pasteWritten(block, 0))
   const { tree, score } = reopen(editor).current
@@ -247,12 +403,70 @@ it('copies both staves of a part and keeps a lower-staff simile next to its sour
     field(lower.measure, 'SimileMark', 'Simple')
   })
   expect(() => copyWritten(editor.current, 2, 2)).toThrow(/마디 반복/)
+  const original = editor.current
+  for (const op of ['insert', 'duplicate', 'remove'])
+    expect(() => editor.edit(editMeasure(1, op))).toThrow(/마디 반복/)
+  expect(editor.current).toBe(original)
   const block = copyWritten(editor.current, 1, 2)
   expect(() => editor.edit(pasteWritten(block, 2))).toThrow(/마디 반복/)
   editor.edit(pasteWritten(block, 0))
   const { staves } = reopen(editor).current.score.tracks[0]
   expect(staves.map(staff => staff.bars[0].voices[0].beats[0].notes[0].fret)).toEqual([1, 2])
   expect(staves[1].bars[1].simileMark).toBe(engine.model.SimileMark.Simple)
+})
+
+it('protects both originals and both signs of a double simile in another part', () => {
+  const editor = start()
+  editor.edit((tree, score) => {
+    for (const [bar, name] of [[2, 'FirstOfDouble'], [3, 'SecondOfDouble']])
+      field(gpPlace(tree, score, at(bar, 1), 'bar').measure, 'SimileMark', name)
+  })
+  const before = editor.current
+  for (const index of [0, 1, 2]) expect(() => editor.edit(editMeasure(index, 'insert'))).toThrow(/마디 반복/)
+  for (const index of [0, 1, 2, 3]) {
+    expect(() => editor.edit(editMeasure(index, 'remove'))).toThrow(/마디 반복/)
+    expect(() => editor.edit(editMeasure(index, 'duplicate'))).toThrow(/마디 반복/)
+  }
+  expect(editor.current).toBe(before)
+  editor.edit(editMeasure(3, 'insert'))
+  const bars = reopen(editor).current.score.tracks[1].staves[0].bars
+  const { None, FirstOfDouble, SecondOfDouble } = engine.model.SimileMark
+  expect(bars.map(b => b.simileMark)).toEqual([None, None, FirstOfDouble, SecondOfDouble, None])
+  expect(bars.at(-1).isEmpty).toBe(true)
+})
+
+it('keeps a legato across two bars of the second voice, including when editing a different instrument', () => {
+  const editor = start()
+  const first = { ...at(0, 1), voice: 1 }, last = { ...at(1, 1), voice: 1 }
+  for (const pos of [first, last]) {
+    editor.edit(editBeat(pos, 'insert', { duration: 'Whole' }))
+    editor.edit(editPitch(pos, 'add', { string: 1, fret: 0 }))
+  }
+  editor.edit((tree, score) => {
+    for (const pos of [first, last]) {
+      const link = child(gpPlace(tree, score, pos, 'beat').pulse, 'Legato')
+      link.setAttribute('origin', String(pos === first))
+      link.setAttribute('destination', String(pos === last))
+    }
+  })
+  expect(noteAt(editor.current.score, last).beat.isLegatoDestination).toBe(true)
+  editor.edit(editMeasure(1, 'insert'))
+  editor.undo()
+  const before = editor.current
+  for (const edit of [editMeasure(0, 'insert'), editMeasure(0, 'duplicate'), editMeasure(1, 'duplicate'),
+    editMeasure(0, 'remove'), editMeasure(1, 'remove'), deleteWritten(1, 1), moveWritten(3, 3, 1)])
+    expect(() => editor.edit(edit)).toThrow(/레가토/)
+  expect(() => copyWritten(before, 0, 0)).toThrow(/레가토/)
+  expect(editor.current).toBe(before)
+  expect(editor.canRedo).toBe(true)
+  editor.edit(pasteWritten(copyWritten(before, 0, 1), 4))
+  const { score } = reopen(editor).current
+  for (const bar of [0, 4]) {
+    const startBeat = noteAt(score, { ...first, bar }).beat
+    const endBeat = noteAt(score, { ...last, bar: bar + 1 }).beat
+    expect(startBeat.nextBeat).toBe(endBeat)
+    expect(endBeat.isLegatoDestination).toBe(true)
+  }
 })
 
 it('carries the selected track sound and restores the original initial instrument independently', () => {

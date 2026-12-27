@@ -8,7 +8,7 @@ import { describePerformance } from '../../../../tools/alphatex/studio-performan
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { writtenCoach } from '../../../../tools/alphatex/studio-web/gp-coach.mjs'
 import { setMeasure } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
-import { checkRecipient } from '../../../../tools/alphatex/studio-web/score-chat.mjs'
+import { checkRecipient, questionBody } from '../../../../tools/alphatex/studio-web/score-chat.mjs'
 
 const pos = { track: 1, staff: 0, voice: 0, bar: 0, beat: 0, note: 0 }
 const current = { score: { tracks: [{ index: 0 }, { index: 1 }], masterBars: [{}, {}, {}] } }
@@ -45,6 +45,197 @@ function setup() {
   return { coach, panel, field, ready, submit, update, receive, question, grants, list, set, command, access }
 }
 
+const span = (bar, beat, anchor = bar, anchorBeat = beat) => ({ ...pos, track: 0, bar, beat, anchor, anchorBeat })
+
+function passage(body, edit) {
+  const archive = openGpArchive(String.raw`\track "Lead" \instrument 25 ` + body, { engine, zip })
+  edit?.(archive)
+  archive.saved(archive.current.id)
+  const { bars, bytes } = archive.performance()
+  const project = { ...original, parts: [], ...describePerformance({ kind: 'gp', bars }, importMidiSource(bytes)) }
+  const played = archive.performance({ part: 0 })
+  return { current: archive.current, project, pos: span(0, 0), performance: vi.fn(() => played) }
+}
+
+it('sends only the saved swung beat and detaches the previous beat before its answer arrives', async () => {
+  const state = passage(':8 0.1 0.2 :4 0.3 r r', editor => editor.edit(setMeasure(span(0, 0), { feel: 'Triplet8th' })))
+  const { project } = state, [part] = project.tracks
+  expect(part.notes.map(note => note.tick)).toEqual([0, 640, 960])
+  const { coach, panel, field, update, submit, ready, receive, question } = setup()
+  const pending = Promise.withResolvers()
+  receive.mockReturnValueOnce(pending.promise)
+  update(state)
+  coach.ask('첫 박')
+  await ready()
+  submit()
+  await vi.waitFor(() => expect(receive).toHaveBeenCalledOnce())
+  expect(receive.mock.calls[0][0].target).toMatchObject({ start_tick: 0, end_tick: 640 })
+  const { signal, onAccepted } = question.mock.calls[0][1]
+
+  update({ ...state, pos: { ...span(0, 1), anchor: undefined },
+    reference: { id: 'other', title: '비교 곡', notes: part.notes } })
+  expect(signal.aborted).toBe(true)
+  onAccepted()
+  pending.resolve('늦은 답변')
+  await question.mock.results[0].value
+  expect(field('log').children).toHaveLength(0)
+  expect(field('scope').textContent).toContain('1마디 2번째 박')
+  expect(panel.previousElementSibling.textContent).toContain('다른 보표와 성부')
+  coach.ask('둘째 박')
+  await ready()
+  submit()
+  await vi.waitFor(() => expect(field('log').querySelector('[data-follow]')).toBeTruthy())
+  const target = { project_id: project.id, revision: project.revision, part_id: part.id, start_tick: 640, end_tick: 960 }
+  const request = receive.mock.calls[1][0]
+  expect(request).toEqual({ target, keeper: 'teacher', requestId: expect.any(String), text: '둘째 박' })
+  const body = questionBody(request)
+  expect(body.message).toBe('둘째 박')
+  expect(body.surface_context.fields).toEqual({ music_read_notes: target })
+  expect(field('log').children).toHaveLength(1)
+})
+
+it('uses the same pickup endpoints and draft in either drag direction', async () => {
+  const state = passage(String.raw`\ac :8 0.1 0.2 | :8 0.2 r 0.3 r :2 r`)
+  const { coach, field, update, submit, ready, receive } = setup()
+  update({ ...state, pos: span(0, 1, 1, 1) })
+  coach.ask('못갖춘마디에서 어떻게 이어 갈까요?')
+  await ready()
+  expect(field('scope').textContent).toContain('1마디 2번째 박 – 2마디 2번째 박')
+  update({ ...state, pos: span(1, 1, 0, 1) })
+  expect(field('send').disabled).toBe(false)
+  submit()
+  await vi.waitFor(() => expect(receive).toHaveBeenCalledOnce())
+  expect(receive.mock.calls[0][0].target).toMatchObject({ start_tick: ticksPerQuarter / 2, end_tick: 2 * ticksPerQuarter })
+})
+
+it('keeps a leading grace and its main note in distinct performed intervals', async () => {
+  const state = passage(':4 0.1{gr} 0.2 r r r')
+  const attack = state.project.tracks[0].notes[1].tick
+  expect(attack).toBeGreaterThan(0)
+  const { coach, update, submit, ready, receive } = setup()
+  for (const [beat, start_tick, end_tick] of [[0, 0, attack], [1, attack, attack + ticksPerQuarter]]) {
+    update({ ...state, pos: span(0, beat) })
+    coach.ask(beat ? '본음' : '꾸밈음')
+    await ready()
+    submit()
+    await vi.waitFor(() => expect(receive).toHaveBeenCalledTimes(beat + 1))
+    expect(receive.mock.calls[beat][0].target).toMatchObject({ start_tick, end_tick })
+  }
+})
+
+it('separates a whole measure and both voices even when they have identical playback ticks', async () => {
+  const state = passage(String.raw`\voice :1 0.1 \voice :1 0.2`)
+  const whole = { ...state, pos: { ...pos, track: 0 } }
+  const { coach, field, update, submit, ready, receive } = setup()
+  update(whole)
+  coach.ask('마디 질문')
+  await ready()
+  submit()
+  await vi.waitFor(() => expect(field('log').querySelector('[data-follow]')).toBeTruthy())
+  field('log').querySelector('[data-follow]').click()
+  expect(field('quote').hidden).toBe(false)
+  coach.ask('마디 초안')
+  expect(state.performance).not.toHaveBeenCalled()
+  update(state)
+  expect(field('log').children).toHaveLength(0)
+  expect(field('quote').hidden).toBe(true)
+  expect(field('input').value).toBe('')
+  coach.ask('박 질문')
+  await ready()
+  submit()
+  await vi.waitFor(() => expect(receive).toHaveBeenCalledTimes(2))
+  expect(receive.mock.calls[1][0]).not.toHaveProperty('previous')
+  expect(receive.mock.calls[1][0].target).toEqual(receive.mock.calls[0][0].target)
+  coach.ask('첫 성부 초안')
+  update({ ...state, pos: { ...state.pos, voice: 1 } })
+  expect(field('scope').textContent).toContain('성부 2')
+  expect(field('input').value).toBe('')
+  expect(field('log').children).toHaveLength(0)
+  coach.ask('둘째 성부')
+  await ready()
+  submit()
+  await vi.waitFor(() => expect(receive).toHaveBeenCalledTimes(3))
+  expect(receive.mock.calls[2][0].target).toEqual(receive.mock.calls[0][0].target)
+  update(state)
+  expect(field('input').value).toBe('첫 성부 초안')
+  update(whole)
+  expect(field('input').value).toBe('마디 초안')
+  expect(field('log').querySelector('[data-follow]').dataset.follow).toBe(receive.mock.calls[0][0].requestId)
+})
+
+it('aborts the preflight when hidden and restores drafts without rendering hidden positions', async () => {
+  const state = passage(':4 0.1 0.2 0.3 r')
+  const { coach, field, panel, list, command, update, submit, ready, question, receive } = setup()
+  const roster = Promise.withResolvers()
+  list.mockReturnValueOnce(roster.promise)
+  update(state)
+  coach.ask('첫 박 초안')
+  await vi.waitFor(() => expect(list).toHaveBeenCalledOnce())
+  update({ ...state, visible: false })
+  expect(list.mock.calls[0][2].aborted).toBe(true)
+  update(state)
+  await ready()
+  roster.resolve({ items: ['other'], next_offset: null })
+  await roster.promise
+  expect(field('keeper').value).toBe('teacher')
+  update({ ...state, pos: span(0, 1) })
+  coach.ask('둘째 박 검토')
+  await ready()
+  const pending = Promise.withResolvers()
+  command.mockReturnValueOnce(pending.promise)
+  submit()
+  await vi.waitFor(() => expect(command).toHaveBeenCalledOnce())
+  state.performance.mockClear()
+  update({ ...state, pos: span(0, 1), visible: false })
+  expect(question.mock.calls[0][1].signal.aborted).toBe(true)
+  pending.resolve({ revision: state.project.revision })
+  await expect(question.mock.results[0].value).rejects.toMatchObject({ name: 'AbortError' })
+  update({ ...state, pos: span(0, 2), visible: false })
+  expect(panel.hidden).toBe(true)
+  expect(state.performance).not.toHaveBeenCalled()
+  submit()
+  expect(receive).not.toHaveBeenCalled()
+  update(state)
+  expect(field('input').value).toBe('첫 박 초안')
+  await ready()
+  submit()
+  await vi.waitFor(() => expect(receive).toHaveBeenCalledOnce())
+  expect(receive.mock.calls[0][0].target).toMatchObject({ start_tick: 0, end_tick: ticksPerQuarter })
+})
+
+it('does not expand a missing beat or a different saved clock into a readable measure', async () => {
+  const state = passage(':4 0.1 r r r | :4 0.2 r r r')
+  const { project } = state
+  const { coach, panel, field, update, submit, ready, question } = setup()
+  update(state)
+  coach.ask('저장한 첫 박')
+  await ready()
+  const played = state.performance()
+  const missing = { ...played, lookup: { ...played.lookup, table: {
+    masterBars: played.lookup.table.masterBars,
+    getRelativeBeatPlaybackRange: beat => beat.index === 0 && beat.voice.bar.index === 0
+      ? played.lookup.table.getRelativeBeatPlaybackRange(beat) : undefined,
+  } } }
+  const different = passage(':8 0.1 0.2 :4 r r r | :4 0.2 r r r')
+  for (const change of [
+    { dirty: true }, { performance: undefined },
+    { project: { ...project, ppq: ticksPerQuarter / 2 } },
+    { project: { ...project, bars: [project.bars[0], { ...project.bars[1], index: 0 }] } },
+    { pos: span(0, 1, 0, 8) }, { pos: span(1, 6, 0, 1) }, { pos: span(0, 0, 0, '1') },
+    { pos: span(1, 0, 0, 0), performance: () => missing },
+    { performance: different.performance },
+    { project: { ...project, parts: [{ id: project.tracks[0].id, name: '추가 파트' }] } },
+    { project: { ...project, tracks: [...project.tracks, { ...project.tracks[0], index: 1 }] } },
+    { project: null },
+  ]) {
+    update({ ...state, ...change })
+    expect(panel.hidden).toBe(true)
+    expect(field('send').disabled).toBe(true)
+    submit()
+  }
+  expect(question).not.toHaveBeenCalled()
+})
+
 it('reads the first complete performance passage on a repeated GP track after selecting written bars backwards', async () => {
   const editor = openGpArchive(String.raw`\track "Test" \instrument 25 :4 0.1 r r r | 0.1 r r r | 0.1 r r r
     \track "Low" \instrument 33 :4 0.4 r r r | 0.4 r r r | 0.4 r r r`, { engine, zip })
@@ -52,10 +243,10 @@ it('reads the first complete performance passage on a repeated GP track after se
   editor.edit(setMeasure({ ...pos, bar: 1 }, { times: 2 }))
   editor.saved(editor.current.id)
   const performance = editor.performance()
-  const { tracks } = describePerformance({ kind: 'gp' }, importMidiSource(performance.bytes))
+  const { tracks, ppq } = describePerformance({ kind: 'gp' }, importMidiSource(performance.bytes))
   const bass = tracks.find(track => track.index === 1)
   const guitar = tracks.find(track => track.index === 0)
-  const project = { ...original, bars: performance.bars, tracks: [bass, guitar] }
+  const project = { ...original, ppq, bars: performance.bars, tracks: [bass, guitar] }
   const { coach, field, ready, submit, update, receive, question, command } = setup()
   const select = (bar, anchor) => update({ project, current: editor.current, dirty: editor.dirty, pos: { ...pos, bar, anchor } })
   select(1, 2)
@@ -81,6 +272,15 @@ it('reads the first complete performance passage on a repeated GP track after se
   await vi.waitFor(() => expect(receive).toHaveBeenLastCalledWith(expect.objectContaining({
     text: first, target: { project_id: project.id, revision: project.revision, part_id: bass.id,
       start_tick: 3 * length, end_tick: 5 * length },
+  })))
+  update({ project, current: editor.current, pos: { ...pos, bar: 1, beat: 1, anchor: 2, anchorBeat: 0 },
+    performance: () => editor.performance({ part: 1 }) })
+  coach.ask('두 번째 연주의 쉼표부터')
+  await ready()
+  submit()
+  await vi.waitFor(() => expect(receive).toHaveBeenLastCalledWith(expect.objectContaining({
+    target: { project_id: project.id, revision: project.revision, part_id: bass.id,
+      start_tick: 3 * length + ppq, end_tick: 4 * length + ppq },
   })))
 })
 

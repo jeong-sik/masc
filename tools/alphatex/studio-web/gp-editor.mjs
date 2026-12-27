@@ -3,30 +3,47 @@ import { openGpPrint } from './gp-print.mjs'
 import { downloadBlob } from './score-download.mjs'
 import { openWaveExport } from './wave-export.mjs'
 import { exportAsciiTab } from './ascii-tab.mjs'
-import { beatCount, playedSelection, selectedBars, writtenTools } from './gp-selection.mjs'
+import { beatCount, selectedBars, writtenTools } from './gp-selection.mjs'
 import { exportMusicXml } from './musicxml-export.mjs'
 import { gpInspector, inspectorTabs } from './gp-inspector.mjs'
+import { showDiagrams } from './gp-scale-panel.mjs'
+import { pendingLyrics } from './gp-lyrics-panel.mjs'
+import { pendingDiagrams } from './gp-diagram-drafts.mjs'
+import { pendingPerformance } from './gp-performance-panel.mjs'
+import { pendingDrumMix } from './gp-drum-mix.mjs'
+import { pendingInterpretation } from './gp-interpretation-panel.mjs'
 import { previewSurface, writtenPosition } from './gp-preview.mjs'
 import { noteAt } from './gp-pitches.mjs'
-import { plainly } from './note-midi.mjs'
+import { mixer } from './gp-mixer.mjs'
+import { dryMaster } from './gp-master-panel.mjs'
+import { workspacePanels } from './gp-workspace.mjs'
+import { trackOverview } from './gp-overview.mjs'
+import { editingPalette } from './gp-palette.mjs'
+import { scorePlayback } from './gp-playback.mjs'
 import { shell, locate } from './gp-editor-ui.mjs'
 import { writtenEntry } from './gp-entry.mjs'
+import { scoreScreen } from './gp-screen.mjs'
+import { adjacentBeat, fromPlayedBeats, isBeatRange, passageName, withBeatAnchor } from './gp-beat-selection.mjs'
+import { passageTools } from './gp-passage-tools.mjs'
+import { moveToString } from './gp-transpose.mjs'
 import { writtenCommands } from './gp-command-list.mjs'
 import { commandPalette } from './gp-command-palette.mjs'
 import { copyHarmonyFields, projectHarmony } from './gp-harmony.mjs'
 import { harmonyOf } from './gp-harmony-edit.mjs'
 import { compositionTools } from './gp-compose-panel.mjs'
 
-export function showGpEditor(host, { bridge, zip, bytes, title, profile, position, sourceOnly, project, saved, closed }) {
+export function showGpEditor(host, { bridge, zip, bytes, title, profile, position, sourceOnly, project, saved, closed, clipboard = {} }) {
   const engine = bridge.notationEngine
   const archive = openGpArchive(bytes, { engine, zip, harmony: projectHarmony(project) })
   let linked = archive.converted ? null : project, composer
   const { ui, dialog } = shell(host)
-  let pos, page = 'effects', player, printing, waveExport, playing = null, pending = false, disposed = false
+  const lower = { compose: ui.compose, mix: ui.mix, practice: ui.practice }
+  let soundDesk, mastering = dryMaster()
+  let pos, page = 'effects', printing, waveExport, pending = false, disposed = false
   if (bridge.renderWave) {
     const item = document.createElement('option')
     item.value = 'wav'
-    item.textContent = 'WAV 오디오'
+    item.textContent = bridge.encodeAudio ? '오디오 파일' : 'WAV 오디오'
     ui.format.append(item)
   }
   const active = () => !disposed && !bridge.signal.aborted
@@ -35,9 +52,17 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     ui.message.textContent = text
     ui.message.classList.toggle('is-error', error)
   }
-  const surface = previewSurface(ui.paper, bridge.drawScore, select)
+  const surface = previewSurface(ui.paper, bridge.drawScore, select, {
+    mode: () => ui.unit.value, string: () => entry.state().string,
+    moveString: (start, string) => apply(moveToString(start, string), { inputString: string }),
+    plan: (position, profile) => screen.plan(position, profile),
+  })
   const positions = new Map()
+  // A revision id belongs to the edit that produced it, including after
+  // undo/redo. Only sound changes keep the running clock and selection.
+  const liveEdits = new Set()
   const selection = writtenTools({ archive, position: () => pos, select, report, fail, apply, refresh: inspect })
+  const passage = passageTools({ archive, clipboard, position: () => pos, select, apply, refresh: inspect, report, fail, mode })
   const entry = writtenEntry({
     archive, position: () => pos, profile: () => ui.profile.value, select, apply, report, fail,
     changed({ string, fret, digits }) {
@@ -49,50 +74,54 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     },
   })
   const focusPaper = () => ui.paper.focus({ preventScroll: true })
-  const palette = commandPalette(host, {
-    commands: () => writtenCommands({ current: archive.current, pos, ui, select, apply, selection }),
-    focus: focusPaper, commit: entry.commit, fail,
+  const screen = scoreScreen(ui, dialog, {
+    engine, current: () => archive.current, position: () => pos, fail, commit: entry.commit,
+    reading(on) { panels.reading(on) },
+    redraw: (move = {}) => select({ inputString: entry.state().string, ...move }, true),
   })
-  const rememberCursor = () => positions.set(archive.current.id, { ...pos, inputString: entry.state().string })
-  const spanLabel = () => {
-    const { first, last } = selectedBars(pos)
-    return (first === last ? String(first + 1) : (first + 1) + '–' + (last + 1)) + '마디'
+  const palette = commandPalette(host, {
+    commands: () => writtenCommands({ current: archive.current, pos, ui, select, apply, selection, passage }),
+    focus: focusPaper, commit: entry.commit, fail, keysChanged: tabKeys,
+  })
+  const rememberCursor = () => positions.set(archive.current.id, { ...pos, inputString: entry.state().string, unit: ui.unit.value })
+  const repeatLabel = () => isBeatRange(pos) ? '선택 박 반복' : pos?.anchor !== pos?.bar ? '구간 반복' : '마디 반복'
+  const commitInput = () => !pending && entry.commit()
+  const panels = workspacePanels(dialog, ui, {
+    commit: commitInput, exitFocus: screen.exitFocus,
+    changed(visible) {
+      if (!visible) {
+        soundDesk?.detach()
+        composer?.stop()
+        updateComposer()
+      } else if (pos) inspect()
+    },
+  })
+  function openPanel(key) {
+    const tab = [...ui.tabs.children].find(node => node.dataset.panel === key)
+    if (!tab) throw new Error('기보 도구를 찾을 수 없습니다.')
+    tab.click()
   }
-  const stop = () => {
-    composer?.stop()
-    player?.stop()
-    playing = null
-    surface.play(undefined)
-    ui.play.textContent = '처음부터 재생'
-    ui.repeat.textContent = pos && pos.anchor !== pos.bar ? '구간 반복' : '마디 반복'
-  }
+  const mix = (change, move) => commit(() => archive.edit(change), move, true)
+  const actions = { engine, select, apply, mix, openPanel, commit: commitInput,
+    string: () => entry.state().string, focus: focusPaper, fail }
+  const tools = editingPalette(ui.palette, actions)
+  const overview = trackOverview(ui.overview, actions)
+  const rehearsal = scorePlayback(ui, {
+    bridge, archive, active, commit: commitInput, stopPreview: () => composer?.stop(),
+    mastering: () => mastering, repeatLabel, rangeOf: writtenRange, fail,
+    highlight(index, tick, lookup) {
+      surface.play(index, tick, lookup)
+      overview.play(index)
+    },
+  })
+  const stop = rehearsal.stop
   function fail(error) {
     if (!active()) return
     stop()
     report(error.message, true)
   }
-  function writtenRange({ bars }) {
-    return playedSelection(selectedBars(pos), bars)
-  }
-  function playback(repeat) {
-    if (pending || !entry.commit()) return
-    const toggling = playing && playing.repeat === repeat
-    stop()
-    if (toggling) return
-    try {
-      const performance = archive.performance({ listen: true })
-      const range = repeat ? writtenRange(performance) : null
-      player ??= bridge.createPlayer({
-        began() {}, loading() {}, ended: stop, failed: fail,
-        place(tick) {
-          if (active() && playing) surface.play(playing.bars.findLast(b => b.tick <= tick)?.index)
-        },
-      })
-      playing = { repeat, bars: performance.bars }
-      player.play(() => performance.bytes, { ...plainly, repeat: range }, range?.startTick ?? 0)
-      const control = repeat ? ui.repeat : ui.play
-      control.textContent = '정지'
-    } catch (error) { fail(error) }
+  function writtenRange(performance) {
+    return fromPlayedBeats(performance, pos)
   }
   function refresh() {
     ui.title.textContent = archive.current.score.title || title
@@ -101,54 +130,113 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     ui.redo.disabled = !archive.canRedo || pending
     ui.save.disabled = ui.download.disabled = ui.print.disabled = ui.close.disabled = ui.commands.disabled = pending
     ui.tools.inert = pending
+    ui.overview.inert = ui.palette.inert = ui.transport.inert = pending
+    ui.showInspector.disabled = ui.showOverview.disabled = ui.showPalette.disabled = pending
+    ui.scales.inert = pending
+    ui.zoom.disabled = ui.focus.disabled = pending
     ui.compose.inert = pending
+    ui.mix.inert = ui.practice.inert = pending
+    dialog.setAttribute('aria-busy', String(pending))
   }
   function updateComposer() {
-    composer?.update({ position: pos, project: linked, busy: pending, visible: page === 'compose' })
+    composer?.update({ position: pos, project: linked, busy: pending, visible: page === 'compose' && !ui.inspector.hidden })
   }
   function inspect() {
     for (const node of ui.tabs.children) node.setAttribute('aria-pressed', String(node.dataset.panel === page))
-    ui.span.setAttribute('aria-pressed', String(pos.bar !== pos.anchor))
-    ui.span.textContent = pos.bar === pos.anchor ? '구간 선택' : spanLabel()
-    if (!playing?.repeat) ui.repeat.textContent = pos.bar !== pos.anchor ? '구간 반복' : '마디 반복'
+    ui.span.setAttribute('aria-pressed', String(pos.bar !== pos.anchor || isBeatRange(pos)))
+    ui.span.textContent = pos.bar === pos.anchor && !isBeatRange(pos) ? '구간 선택' : passageName(pos)
+    tools.update(archive.current, pos)
+    overview.update(archive.current, pos)
+    rehearsal.update(archive.current, pos)
     beatCount(ui.meter, archive.current.score, pos)
-    ui.tools.hidden = page === 'compose'
-    ui.compose.hidden = !ui.tools.hidden
+    ui.tools.hidden = Object.hasOwn(lower, page)
+    for (const [id, section] of Object.entries(lower)) section.hidden = id !== page
     if (page === 'compose') composer ??= compositionTools(ui.compose, {
       bridge, zip, archive, active, apply, pause: stop, report, fail,
       setHarmony: (span, choice) => commit(() => archive.setHarmony(span, choice)),
     })
     updateComposer()
-    if (page === 'compose') return
+    if (page === 'mix') soundDesk ??= mixer(ui.mix, {
+      engine, select, report, fail, signal: bridge.signal, settings: () => mastering,
+      apply: mix,
+      master(next) {
+        rehearsal.setMastering(next)
+        mastering = next
+      },
+    })
+    soundDesk?.update(archive.current, pos, page === 'mix' && !ui.inspector.hidden)
+    if (ui.tools.hidden) return
     if (page === 'range') return selection.draw(ui.tools)
-    gpInspector(ui.tools, page, archive.current, pos, apply, { engine, zip, stringCursor: entry.state().string })
+    if (page === 'view') return screen.draw(ui.tools)
+    if (page === 'passage') return passage.draw(ui.tools)
+    gpInspector(ui.tools, page, archive.current, pos, apply, { engine, zip, stringCursor: entry.state().string, live: mix })
   }
   function select(change = {}, redraw = false) {
     if (pending) return
     const { score } = archive.current
     const previous = pos
-    pos = locate(ui, score, { ...pos, ...change, anchor: change.anchor ?? change.bar ?? previous?.anchor })
+    if (change.unit) ui.unit.value = change.unit
+    const cursor = locate(ui, score, { ...pos, ...change, anchor: change.anchor ?? change.bar ?? previous?.anchor }, screen.tracks)
+    const tab = score.tracks[cursor.track].staves[cursor.staff]
+    const stringMode = ui.unit.querySelector('[value=string]')
+    stringMode.disabled = !tab.isStringed || !tab.showTablature || tab.isPercussion || ui.profile.value === 'score'
+    if (stringMode.disabled && ui.unit.value === 'string') ui.unit.value = 'bars'
+    ui.paper.dataset.unit = ui.unit.value
+    pos = withBeatAnchor(score, cursor, previous, change, ui.unit.value)
     entry.cancel(true, change.inputString)
-    if (playing?.repeat && (pos.bar !== previous.bar || pos.anchor !== previous.anchor)) stop()
-    if (page !== 'compose' && change.anchor !== undefined && pos.anchor !== pos.bar && !redraw) page = 'range'
+    if (previous && (pos.bar !== previous.bar || pos.anchor !== previous.anchor || pos.anchorBeat !== previous.anchorBeat ||
+        isBeatRange(pos) && ['track', 'staff', 'voice', 'beat'].some(key => pos[key] !== previous[key]))) {
+      rehearsal.moved()
+    }
+    if (!Object.hasOwn(lower, page) && change.anchor !== undefined && !redraw) {
+      if (isBeatRange(pos)) page = 'passage'
+      else if (pos.anchor !== pos.bar) page = 'range'
+    }
+    showDiagrams(ui.scales, archive.current, pos, move => {
+      if (pending || !entry.commit()) return
+      screen.exitFocus()
+      panels.revealInspector()
+      page = 'scale'
+      select(move)
+      ui.tools.scrollTop = 0
+    })
     if (redraw || pos.track !== previous?.track || pos.staff !== previous?.staff) surface.paint(score, pos, ui.profile.value)
     surface.highlight(pos, true)
     refresh()
     inspect()
   }
-  function apply(change, move = {}) {
-    return commit(() => archive.edit(change), move)
+  function mode(unit, move = {}) {
+    if (unit === 'beats' && !Object.hasOwn(lower, page)) page = 'passage'
+    select({ unit, bar: pos.bar, beat: pos.beat, ...move })
+    focusPaper()
   }
-  function commit(write, move = {}) {
+  function apply(change, move = {}, afterWrite) {
+    return commit(() => {
+      archive.edit(change)
+      afterWrite?.()
+    }, move)
+  }
+  function commit(write, move = {}, liveMix = false) {
     if (pending) return false
+    const before = archive.current
     try {
-      stop()
+      if (!liveMix) stop()
       rememberCursor()
       write()
+      if (liveMix && archive.current !== before) liveEdits.add(archive.current.id)
       report('기보에 반영했습니다.')
       select(move, true)
+      if (liveMix) {
+        try { rehearsal.change() }
+        catch (error) { fail(error) }
+      }
       return true
-    } catch (error) { fail(error); inspect(); return false }
+    } catch (error) {
+      if (liveMix && archive.current === before) report(error.message, true)
+      else fail(error)
+      inspect()
+      return false
+    }
   }
   function history(step) {
     if (pending) return
@@ -157,16 +245,21 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       return
     }
     try {
-      stop()
+      const previous = archive.current.id
       rememberCursor()
       archive[step]()
+      if (previous === archive.current.id) return
+      const live = liveEdits.has(step === 'undo' ? previous : archive.current.id)
+      if (!live) stop()
       select(positions.get(archive.current.id) ?? {}, true)
+      if (live) rehearsal.change()
       report(step === 'undo' ? '실행을 취소했습니다.' : '다시 실행했습니다.')
     } catch (error) { fail(error) }
   }
   const name = () => (archive.current.score.title.trim() || title || 'Score').replace(/[\\/]/gu, '-')
   async function save() {
     if (pending || !entry.commit()) return
+    soundDesk?.detach()
     pending = true
     refresh()
     updateComposer()
@@ -195,11 +288,12 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       switch (extension) {
         case 'wav':
           stop()
+          soundDesk?.detach()
           waveExport = openWaveExport(host, {
-            bridge, title: name(),
+            bridge, title: name(), mastering,
             tracks: current.score.tracks.map(({ name }, id) => ({ name, id })),
-            ranges: [{ label: spanLabel() + ' · 첫 연주', ticks: writtenRange }],
-            performance: part => archive.performance({ listen: true, part }),
+            ranges: [{ label: passageName(pos) + ' · 첫 연주', ticks: writtenRange }],
+            performance: rehearsal.prepare,
             closed() { waveExport = null; if (active()) ui.download.focus() },
           })
           return
@@ -227,24 +321,60 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     entry.cancel()
     palette.destroy()
     composer?.destroy()
+    soundDesk?.destroy()
+    panels.destroy()
+    tools.destroy?.()
+    overview.destroy()
+    rehearsal.destroy()
     waveExport?.destroy()
     printing?.destroy()
     surface.destroy()
-    player?.close()
     dialog.remove()
     closed()
   }
+  function hasDrafts() {
+    const { tree } = archive.current
+    return pendingLyrics(ui.tools, tree) || pendingDiagrams(ui.tools, tree) ||
+      pendingPerformance(ui.tools, tree) || pendingDrumMix(ui.tools, tree) || pendingInterpretation(ui.tools, tree)
+  }
   function leave() {
-    if (pending || archive.dirty && !window.confirm('저장하지 않은 GP 기보 편집을 닫을까요?')) return
+    if (pending) return
+    const drafts = hasDrafts()
+    if (drafts || archive.dirty) {
+      const details = drafts ? '적용하지 않은 초안과 저장하지 않은 편집을 버리고 닫을까요?' : '저장하지 않은 GP 기보 편집을 닫을까요?'
+      if (!window.confirm(details)) return
+    }
     dispose()
   }
-  for (const [key, title] of Object.entries({ compose: '작곡', ...inspectorTabs, range: '구간' })) {
+  function tabKeys(keys) {
+    for (const tab of ui.tabs.children) {
+      const key = keys.get('panel.' + tab.dataset.panel)?.toUpperCase().replace('SHIFT+', 'Shift+')
+      if (key) tab.setAttribute('aria-keyshortcuts', key)
+      else tab.removeAttribute('aria-keyshortcuts')
+      tab.title = key ? tab.textContent + ' · ' + key : tab.textContent
+    }
+  }
+  for (const [key, title] of Object.entries({ compose: '작곡', mix: '믹서', practice: '연습', view: '보기', ...inspectorTabs, range: '구간', passage: '박 · 성부' })) {
     const button = document.createElement('button')
     button.dataset.panel = key
     button.textContent = title
-    button.onclick = () => { page = key; inspect(); (key === 'compose' ? ui.compose : ui.tools).scrollTop = 0 }
+    button.onclick = () => {
+      screen.exitFocus()
+      panels.revealInspector()
+      page = key
+      inspect()
+      const panel = lower[key] ?? ui.tools
+      panel.scrollTop = 0
+      if (key === 'performance') {
+        const duration = ui.tools.querySelector('[data-gp-field=performanceDuration]:enabled')
+        const target = duration ?? ui.tools.querySelector('[data-gp-field=performanceScope]')
+        target?.focus({ preventScroll: true })
+        duration?.select()
+      }
+    }
     ui.tabs.append(button)
   }
+  tabKeys(palette.keys)
   for (const [i, key] of ['track', 'staff', 'bar', 'voice', 'beat', 'note'].entries()) {
     ui[key].onchange = () => {
       const next = { [key]: Number(ui[key].value) - Number(key === 'bar') }
@@ -255,25 +385,32 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   ui.profile.value = ['score', 'tab'].includes(profile) ? profile : 'score-tab'
   ui.entry.onclick = focusPaper
   ui.commands.onclick = palette.open
-  const confirming = new Set([ui.save, ui.play, ui.repeat, ui.print, ui.download, ui.commands])
+  const confirming = new Set([ui.save, ui.play, ui.repeat, ui.print, ui.download, ui.commands,
+    ui.showInspector, ui.showPalette, ui.showOverview, ui.focus, ui.zoom])
   ui.paper.onblur = event => {
-    if (!confirming.has(event.relatedTarget)) entry.cancel(false)
+    const target = event.relatedTarget
+    if (confirming.has(target) || [ui.transport, ui.palette, ui.overview].some(node => node.contains(target))) return
+    entry.cancel(false)
   }
   ui.profile.onchange = () => select({}, true)
   ui.before.onclick = e => select({ bar: pos.bar - 1, beat: 0, note: 0, anchor: e.shiftKey ? pos.anchor : undefined })
   ui.after.onclick = e => select({ bar: pos.bar + 1, beat: 0, note: 0, anchor: e.shiftKey ? pos.anchor : undefined })
-  ui.span.onclick = ui.meter.onclick = () => { page = 'range'; ui.tools.scrollTop = 0; inspect() }
-  ui.play.onclick = () => playback(false)
-  ui.repeat.onclick = () => playback(true)
+  ui.unit.onchange = () => mode(ui.unit.value)
+  ui.span.onclick = () => openPanel(isBeatRange(pos) ? 'passage' : 'range')
+  ui.meter.onclick = () => openPanel('range')
+  ui.play.onclick = () => rehearsal.toggle(false)
+  ui.repeat.onclick = () => rehearsal.toggle(true)
   ui.undo.onclick = () => history('undo')
   ui.redo.onclick = () => history('redo')
   ui.save.onclick = save
   ui.print.onclick = () => {
     if (pending || printing || !entry.commit()) return
     stop()
+    soundDesk?.detach()
     try {
       printing = openGpPrint(host, {
-        bridge, score: archive.current.score, track: pos.track, profile: ui.profile.value, title: name(),
+        bridge, tree: archive.current.tree, score: archive.current.score, track: pos.track,
+        tracks: screen.tracks(), profile: ui.profile.value, title: name(),
         selection: pos.bar === pos.anchor ? null : selectedBars(pos),
         closed() { printing = null; if (active()) ui.print.focus() },
       })
@@ -287,14 +424,14 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     else report('')
   }
   ui.close.onclick = leave
-  dialog.oncancel = event => { event.preventDefault(); leave() }
+  dialog.oncancel = event => { event.preventDefault(); if (!screen.exitFocus()) leave() }
   dialog.onclose = dispose
   dialog.onkeydown = event => {
     event.stopPropagation()
     if (pending || event.isComposing) return
     const key = event.key.toLowerCase()
     if (ui.compose.contains(event.target) && event.target.closest('input,textarea,select,[contenteditable]')) return
-    if (event.target === ui.paper && (entry.handle(event) || palette.handle(event))) return
+    if (event.target === ui.paper && (screen.handle(event) || entry.handle(event) || palette.handle(event))) return
     if (key === 'p' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault()
       ui.print.click()
@@ -306,12 +443,32 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       return
     }
     if (event.target.closest('input,textarea,select')) return
-    if (event.target === ui.paper && (event.metaKey || event.ctrlKey) && !event.altKey) {
+    const trackCell = ui.overview.contains(event.target) && event.target.closest('[data-overview=cell]')
+    if ((event.target === ui.paper || trackCell) && (event.metaKey || event.ctrlKey) && !event.altKey) {
+      if (event.shiftKey && key === 'v') {
+        event.preventDefault()
+        if (event.repeat || !entry.commit()) return
+        openPanel('range')
+        selection.showPaste(ui.tools)
+        return
+      }
+      if (/^[1-4]$/.test(key)) {
+        event.preventDefault()
+        if (!event.repeat && entry.commit()) select({ voice: Number(key) - 1, beat: 0, note: 0 })
+        return
+      }
+      const beats = isBeatRange(pos) && !event.shiftKey
+      const part = beats && { c: 'copyBeats', x: 'cutBeats', v: 'pasteBeats', d: 'doubleBeats' }[key]
+      if (part) {
+        event.preventDefault()
+        if (!event.repeat && entry.commit()) passage.command(part)
+        return
+      }
       const action = { c: 'copyBars', x: 'cutBars', v: 'pasteBars', d: 'doubleBars' }[key]
       if (action || key === 'a') {
         event.preventDefault()
-        if (event.repeat) return
-        if (key === 'a') select({ anchor: 0, bar: archive.current.score.masterBars.length - 1, beat: 0, note: 0 })
+        if (event.repeat || !entry.commit()) return
+        if (key === 'a') select({ unit: 'bars', anchor: 0, bar: archive.current.score.masterBars.length - 1, beat: 0, note: 0 })
         else selection.command(action)
         return
       }
@@ -323,6 +480,11 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       event.preventDefault()
       const delta = event.key === 'ArrowRight' ? 1 : -1
       if (event.shiftKey) {
+        if (isBeatRange(pos)) {
+          const next = adjacentBeat(archive.current.score, pos, delta)
+          if (next) select(next)
+          return
+        }
         select({ anchor: pos.anchor, bar: pos.bar + delta, beat: 0, note: 0 })
         return
       }
@@ -330,18 +492,20 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
         archive.current.score.tracks[pos.track].staves[pos.staff].bars[pos.bar].voices[pos.voice]?.beats[pos.beat]
       const other = delta > 0 ? beat?.nextBeat : beat?.previousBeat
       if (other) select({ bar: other.voice.bar.index, voice: other.voice.index, beat: other.index, note: 0 })
-    } else if (event.code === 'Space' && !event.target.closest('button')) {
+    } else if (event.code === 'Space' && !event.target.closest('button,summary')) {
       event.preventDefault()
-      if (!event.repeat) playback(false)
+      if (!event.repeat) rehearsal.space()
     }
   }
   try {
     dialog.showModal()
+    panels.layout()
     select(writtenPosition(archive.current.score, position), true)
     focusPaper()
     ui.caution.textContent = [archive.converted && '기존 형식을 GP로 옮겼습니다. 원본의 세부 표기를 확인하세요.',
       sourceOnly && '원본 기보만 편집합니다. Studio에서 추가한 파트와 믹스는 기존 프로젝트에 남습니다.'].filter(Boolean).join(' ')
     report('마디나 음표를 선택하세요. TAB에서 ↑↓로 줄을 고르고 숫자로 프렛을 입력합니다.')
   } catch (error) { dispose(); throw error }
-  return { destroy: dispose, repaint: surface.repaint, dirty: () => archive.dirty || pending }
+  return { destroy: dispose, repaint: surface.repaint,
+    dirty: () => archive.dirty || pending || hasDrafts() }
 }

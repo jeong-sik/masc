@@ -37,8 +37,8 @@ export function scoreCoach(host, bridge) {
   const available = !!(bridge.access?.list && bridge.arrangements?.question && bridge.revision)
   const conversation = sectionConversation(bridge, draw)
   const draftFor = questionDrafts()
-  let target, project, dirty, busy, read, rosterError, parent, destroyed = false
-  const enabled = () => !!(available && target && ui.keeper.value && !dirty && !busy && !read &&
+  let target, project, selectionKey, dirty, busy, read, rosterError, parent, destroyed = false
+  const enabled = () => !!(available && target && ui.keeper.value && !host.hidden && !dirty && !busy && !read &&
     !conversation.listening() && !destroyed && bridge.active())
 
   function hint(pending) {
@@ -126,14 +126,14 @@ export function scoreCoach(host, bridge) {
   }
 
   function choose() {
-    const draft = draftFor(target, ui.keeper.value, ui.input.value)
+    const draft = draftFor(target, ui.keeper.value, ui.input.value, selectionKey)
     if (ui.input.value !== draft) ui.input.value = draft
-    conversation.select(target, ui.keeper.value)
+    conversation.select(target, ui.keeper.value, selectionKey)
     draw()
   }
 
   async function refresh() {
-    if (!available || !project || destroyed || conversation.listening()) return
+    if (!available || !project || host.hidden || destroyed || conversation.listening()) return
     read?.abort()
     const controller = new AbortController()
     read = controller
@@ -196,30 +196,35 @@ export function scoreCoach(host, bridge) {
   host.ontoggle = () => { if (host.open) void refresh() }
 
   return {
-    update({ song, track, range, dirty: edited, busy: working }) {
+    update({ song, track, range, selection, dirty: edited, busy: working, visible = true }) {
       const next = noteTarget(song, track, range)
       const switched = project !== song?.id
-      const moved = switched || next?.part_id !== target?.part_id ||
+      const moved = switched || selection?.key !== selectionKey || next?.part_id !== target?.part_id ||
         next?.start_tick !== target?.start_tick || next?.end_tick !== target?.end_tick
       const newVersion = switched || next?.revision !== target?.revision
-      const changed = moved || newVersion || dirty !== edited || busy !== working
-      host.hidden = !song || !track
-      if (switched) {
+      const wasHidden = host.hidden
+      host.hidden = !visible || !song || !track
+      const changed = moved || newVersion || dirty !== edited || busy !== working || wasHidden !== host.hidden
+      if (switched || host.hidden) {
         read?.abort()
         read = null
+      }
+      if (switched) {
         ui.keeper.replaceChildren()
         rosterError = ''
         host.open = false
       }
       project = song?.id
       target = next
+      selectionKey = selection?.key
       dirty = edited
       busy = working
-      if (dirty) conversation.disconnect()
-      const label = target ? track.name + ' · ' + (range.firstBar === range.lastBar ? range.firstBar
-        : range.firstBar + '–' + range.lastBar) + '마디' : ''
+      if (dirty || busy || host.hidden) conversation.disconnect()
+      const label = target ? track.name + ' · ' + (selection?.label ??
+        (range.firstBar === range.lastBar ? range.firstBar : range.firstBar + '–' + range.lastBar) + '마디') : ''
       if (ui.scope.textContent !== label) ui.scope.textContent = label
       if (changed) choose()
+      if (wasHidden && !host.hidden && host.open) void refresh()
     },
     ask,
     destroy() {

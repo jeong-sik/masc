@@ -4,8 +4,8 @@ import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { gpInspector } from '../../../../tools/alphatex/studio-web/gp-inspector.mjs'
-import { noteAt } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
-import { transposeWritten } from '../../../../tools/alphatex/studio-web/gp-transpose.mjs'
+import { noteAt, tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
+import { moveToString, transposeWritten } from '../../../../tools/alphatex/studio-web/gp-transpose.mjs'
 
 const pos = { track: 0, staff: 0, bar: 0, voice: 0, beat: 0, note: 0 }
 const open = source => openGpArchive(source, { engine, zip })
@@ -41,6 +41,44 @@ it('previews without spending an edit and applies the selected measures only', (
   expect([0, 1, 2].map(bar => note(editor, bar).fret)).toEqual([1, 1, 3])
   editor.undo()
   expect(note(editor, 0).fret).toBe(3)
+})
+
+it('places the selected passage in the requested fret range while preserving pitch', () => {
+  const { editor, field, button, change, apply } = mount(':4 0.1 r r r | :4 0.1 r r r')
+  change('firstFret', 4)
+  change('lastFret', 7)
+  change('openStrings', 'no')
+  button('fingerPreview').click()
+  expect(editor.dirty).toBe(false)
+  expect(field('lastFret').form.querySelector('output').hidden).toBe(false)
+  button('finger').click()
+  expect(apply).toHaveBeenCalledOnce()
+  expect(note(editor, 0)).toMatchObject({ string: 5, fret: 5, realValue: 64 })
+  expect(note(editor, 1)).toMatchObject({ string: 6, fret: 0, realValue: 64 })
+  editor.undo()
+  expect(note(editor, 0).fret).toBe(0)
+  change('lastFret', 4)
+  button('finger').click()
+  expect(field('lastFret').form.querySelector('output.is-error').hidden).toBe(false)
+  expect(editor.canRedo).toBe(true)
+  change('capo', 1)
+  expect(button('finger').disabled).toBe(true)
+})
+
+it('moves a tied pair to a new string as one edit and refuses to displace a chord member', () => {
+  const a = open(':4 0.1 0.1 r r')
+  a.edit(tieForward(pos))
+  a.edit(moveToString(pos, 2))
+  const copy = open(a.current.bytes)
+  const start = noteAt(copy.current.score, pos)
+  expect(start).toMatchObject({ string: 5, fret: 5, realValue: 64 })
+  expect(start.tieDestination).toBe(noteAt(copy.current.score, { ...pos, beat: 1 }))
+  a.undo()
+  expect(note(a, 0).fret).toBe(0)
+  const b = open(':4 (0.1 0.2) r r r')
+  const before = b.current
+  expect(() => b.edit(moveToString(pos, 2))).toThrow(/다른 줄/)
+  expect(b.current).toBe(before)
 })
 
 it('loads a matching preset, resets pending input and accepts notes or MIDI numbers for individual strings', () => {

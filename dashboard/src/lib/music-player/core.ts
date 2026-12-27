@@ -12,7 +12,10 @@ import {
   type Timeline,
 } from '../../../../tools/music-rules/music-rules.mjs'
 import type { Arithmetic } from './arithmetic'
+import { MasterBus, type Mastering } from './mastering'
+import { OUTPUT_GAIN } from './protocol'
 import { backingTime, mixBacking, type BackingAudio } from './backing'
+import { PulseCursor, type ReportPulse } from './pulse'
 import { FULL_SPEED, MESSAGE, type Line, type Practice, type Song } from './song'
 
 export type Order =
@@ -20,6 +23,7 @@ export type Order =
   | { readonly kind: 'instrument'; readonly font: string; readonly bank: number; readonly program: number }
   | { readonly kind: 'backing'; readonly audio: BackingAudio | null }
   | { readonly kind: 'backingGain'; readonly gain: number }
+  | { readonly kind: 'mastering'; readonly settings: Mastering | null }
   /** Plays the song from a frame on. */
   | { readonly kind: 'play'; readonly song: Song; readonly from: number }
   /** Goes on with this song in the place of the one that plays. */
@@ -47,7 +51,7 @@ interface Training {
 }
 
 type Loading = Extract<Order, { kind: 'font' | 'instrument' }>
-type Playing = Extract<Order, { kind: 'play' | 'change' }>
+type Playing = Extract<Order, { kind: 'play' | 'change' }> & { readonly restartPulse?: boolean }
 
 /** The line of the song in the answers of the rules. The other one counts it in. */
 const SONG = 1
@@ -160,9 +164,16 @@ export class PlayerCore {
   private turns: { readonly order: Playing; readonly work: Generator<void, void> } | null = null
   private now: Now | null = null
   private backing: BackingAudio | null = null
+  private master: MasterBus | null = null
+  private readonly pulses: PulseCursor | null
 
-  constructor(private readonly arithmetic: Arithmetic, rate: number) {
+  constructor(private readonly arithmetic: Arithmetic, private readonly rate: number, reportPulse?: ReportPulse) {
     this.rules = accepted(musicRules.player(rate))
+    this.pulses = reportPulse ? new PulseCursor(reportPulse) : null
+  }
+
+  get ringing(): boolean {
+    return this.master?.ringing ?? false
   }
 
   get playing(): boolean {
@@ -190,6 +201,10 @@ export class PlayerCore {
 
   tell(order: Order): void {
     switch (order.kind) {
+      case 'mastering':
+        if (order.settings?.enabled) this.master ??= new MasterBus(this.rate, 1 / OUTPUT_GAIN)
+        this.master?.configure(order.settings)
+        return
       case 'backing':
         this.backing = order.audio
         return
@@ -204,6 +219,8 @@ export class PlayerCore {
         // A seek replaces the running timeline. Silence it before budgeting
         // preparation work so the next block cannot replay its old position.
         this.now = null
+        this.pulses?.reset()
+        this.master?.reset()
         this.arithmetic.follow(this.rules.stop())
         this.turns = null
         this.next = order
@@ -214,10 +231,16 @@ export class PlayerCore {
         if (waiting?.kind === 'play') {
           this.turns = null
           this.next = { ...waiting, song: order.song }
+        } else if (order.song.line.pulses && this.next && (!this.next.song.line.pulses || this.next.restartPulse)) {
+          // The page already cleared its indicator. Carry that boundary
+          // through superseded changes until this song actually takes over.
+          this.next = { ...order, restartPulse: true }
         } else this.next = order
         return
       }
       case 'stop':
+        this.master?.reset()
+        this.pulses?.reset()
         this.turns = null
         this.next = null
         if (this.now === null) return
@@ -241,6 +264,7 @@ export class PlayerCore {
     if (now !== null) {
       const { timeline, training } = now
       const audio = this.backing
+      const pulses = now.song.line.pulses ? this.pulses : null
       const path = audio && audio.gain > 0 && now.song.backing?.id === audio.id ? now.song.backing : null
       const songEnd = now.song.repeat?.upto ?? now.song.line.end
       let start = 0
@@ -250,7 +274,7 @@ export class PlayerCore {
         let position: number | null = null
         const speed = training?.progress.speed ?? now.song.speed
         const advancing = training && speed !== training.plan.target
-        if (advancing || path) {
+        if (advancing || path || pulses) {
           const place = timeline.place()
           if (place.length === 0) break
           const [lane, whole, part] = place
@@ -259,6 +283,10 @@ export class PlayerCore {
           const end = lane === SONG ? songEnd : now.song.countIn.end
           const until = Math.ceil(((end - whole) * FULL_SPEED - part) / speed)
           length = Math.min(length, until)
+          if (pulses) {
+            pulses.read(now.song.id, lane === SONG ? now.song.line : now.song.countIn, whole, part, speed, start, length)
+            if (length === until) pulses.reset()
+          }
           if (lane === SONG) {
             position = whole + part / FULL_SPEED
             completed = !!advancing && length === until
@@ -279,6 +307,7 @@ export class PlayerCore {
       }
     }
     this.sound(left, right, done, frames)
+    this.master?.process(left, right)
     if (now === null || now.timeline.place().length > 0) return null
     this.now = null
     this.arithmetic.follow(this.rules.release())
@@ -332,7 +361,8 @@ export class PlayerCore {
     const order = this.next
     if (order === null) return false
     this.next = null
-    this.turns = { order, work: order.kind === 'play' ? this.begin(order.song, order.from) : this.goOnWith(order.song) }
+    this.turns = { order, work: order.kind === 'play' ? this.begin(order.song, order.from)
+      : this.goOnWith(order.song, order.restartPulse) }
     return true
   }
 
@@ -389,7 +419,7 @@ export class PlayerCore {
   }
 
   /** The song that plays is heard until this one is ready, so the place moves on meanwhile. */
-  private *goOnWith(song: Song): Generator<void, void> {
+  private *goOnWith(song: Song, restartPulse = false): Generator<void, void> {
     const playing = this.now
     // It ended before the page knew.
     if (playing === null) return
@@ -427,6 +457,9 @@ export class PlayerCore {
     const speed = training?.progress.speed ?? song.speed
     if (speed === preparedSpeed) change.follow()
     else accepted(playing.timeline.change({ ...asked, speed })).follow()
+    // Preparation can take several blocks. Resetting any earlier lets the
+    // still sounding song consume the first pulse of the new display.
+    if (!song.line.pulses || restartPulse) this.pulses?.reset()
     this.now = { timeline: playing.timeline, song, again, training }
   }
 }

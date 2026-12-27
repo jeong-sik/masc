@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { FontFile, Listener } from './player'
+import type { FontFile, Listener, Pulse } from './player'
+import type { ToPage } from './protocol'
 import type { Instrument, Wish } from './song'
 import type { Ear } from './test-support/ear'
-import { midiFile, note, said, smallFont, tempo, type Said } from './test-support/files'
+import { meter, midiFile, note, said, smallFont, tempo, type Said } from './test-support/files'
 import { Speakers } from './test-support/speakers'
 
 const thread = vi.hoisted(() => ({ ears: [] as Ear[], broken: false }))
@@ -24,6 +25,9 @@ vi.mock('./arithmetic', async () => {
 const TICKS = 480
 const FRAMES_IN_TICK = 50
 const SECOND = 48_000
+const GP_QUARTER = 960
+const SMPTE_1000 = 0xe728 // 25 frames of 40 ticks
+const SMPTE_2000 = 0xe750
 const plain: Wish = { repeat: null, speed: 100, metronome: false, countIn: false }
 const FONT = smallFont([0, 0], [0, 7], [128, 0])
 const song = (...events: Said[][]) => midiFile(TICKS, 1920, events.flat())
@@ -31,6 +35,7 @@ const scale = song(note(0, 400, 60), note(480, 400, 62), note(960, 400, 64), not
 
 class Heard implements Listener {
   readonly ticks: number[] = []
+  readonly pulses: Pulse[] = []
   readonly passes: Array<readonly [speed: number, pass: number]> = []
   readonly loads: number[] = []
   readonly failures: Array<readonly [why: string, playing: boolean]> = []
@@ -41,6 +46,9 @@ class Heard implements Listener {
   }
   place(tick: number) {
     this.ticks.push(tick)
+  }
+  pulse(value: Pulse) {
+    this.pulses.push(value)
   }
   practice({ speed, pass }: { speed: number; pass: number }) {
     this.passes.push([speed, pass])
@@ -64,6 +72,15 @@ function player(fontWith: (instrument: Instrument) => Promise<FontFile> = async 
   return { heard, player: new MusicPlayer(heard, fontWith) }
 }
 
+function delayedInstrument() {
+  let release = (_file: FontFile): void => undefined
+  const waiting = new Promise<FontFile>(resolve => { release = resolve })
+  const file = { id: 'small', bytes: FONT }
+  return { ...player(({ program }) => program === 7 ? waiting : Promise.resolve(file)), arrive: () => release(file) }
+}
+
+const port = () => [...speakers.contexts[0]!.nodes][0]!.port
+
 /** The keys that were struck, on the player that was made as the `which`th. */
 const keys = (which = 0) => thread.ears[which]!.struck.map(({ key }) => key)
 
@@ -85,6 +102,124 @@ const begun = (heard: Heard, times = 1) => vi.waitFor(() => expect(heard.begins)
 const failed = (heard: Heard) => vi.waitFor(() => expect(heard.failures).toHaveLength(1), PATIENCE)
 
 describe('the player of a page', () => {
+  it('shows a muted two-bar lead and a meter change only as each beat reaches the device', async () => {
+    const { heard, player: one } = player()
+    const file = song([meter(0, 2, 5), meter(120, 1, 5)], note(0, 10, 60))
+    speakers.latency = 1024
+    one.play(as(file), { ...plain, metronome: true, visualMetronome: true,
+      countIn: true, countInBars: 2, clickVolume: 0 }, 0)
+    await begun(heard)
+    await speakers.pass(1024)
+    speakers.picture()
+    expect(heard.pulses).toEqual([])
+    await speakers.pass(1024)
+    speakers.picture()
+    expect(heard.pulses).toEqual([{ counting: true, beat: 1, beats: 2, bar: 1, bars: 2 }])
+    expect(heard.ticks).toEqual([])
+    await speakers.pass(18_432)
+    speakers.picture()
+    expect(heard.pulses).toEqual([
+      { counting: true, beat: 1, beats: 2, bar: 1, bars: 2 },
+      { counting: true, beat: 2, beats: 2, bar: 1, bars: 2 },
+      { counting: true, beat: 1, beats: 2, bar: 2, bars: 2 },
+      { counting: true, beat: 2, beats: 2, bar: 2, bars: 2 },
+      { counting: false, beat: 1, beats: 2 },
+      { counting: false, beat: 2, beats: 2 },
+      { counting: false, beat: 1, beats: 1 },
+    ])
+    expect(heard.loads).toEqual([1, 0])
+    expect(keys()).toEqual([60])
+    expect(heard.failures).toEqual([])
+    one.close()
+  })
+
+  it('drops late visual beats after disabling, seeking and stopping, then shows the resumed beat', async () => {
+    const { heard, player: one } = player()
+    const file = as(song([])), visual = { ...plain, visualMetronome: true }
+    speakers.hold()
+    one.play(file, visual, 0)
+    await begun(heard)
+    await speakers.pass(3000)
+    const sent = vi.spyOn(port(), 'postMessage')
+    const changed = () => vi.waitFor(() => expect(sent).toHaveBeenCalledWith(expect.objectContaining({ kind: 'change' }), []), PATIENCE)
+    one.change(file, plain)
+    await changed()
+    speakers.arrive()
+    expect(heard.pulses).toEqual([])
+    // Enable again before the audio thread applies the intervening change.
+    sent.mockClear()
+    one.change(file, visual)
+    await changed()
+    await speakers.pass(3000)
+    expect(heard.pulses).toEqual([{ counting: false, beat: 1, beats: 4 }])
+    speakers.hold()
+    await speakers.pass(SECOND / 2)
+    one.move(file, visual, 2 * TICKS + 50)
+    await begun(heard, 2)
+    speakers.arrive()
+    await speakers.pass(3000)
+    expect(heard.pulses.map(value => value.beat)).toEqual([1, 3])
+    speakers.hold()
+    await speakers.pass(SECOND / 2)
+    one.stop()
+    speakers.arrive()
+    await speakers.pass(3000)
+    expect(heard.pulses.map(value => value.beat)).toEqual([1, 3])
+    one.play(file, visual, 3 * TICKS + 50)
+    await begun(heard, 3)
+    await speakers.pass(3000)
+    expect(heard.pulses.map(value => value.beat)).toEqual([1, 3, 4])
+    expect(heard.loads).toEqual([])
+    expect(keys()).toEqual([])
+    expect(heard.failures).toEqual([])
+    one.close()
+  })
+
+  it.each([false, true])('finishes a short final beat without waiting for a hidden display (hidden: %s)', async hidden => {
+    const { heard, player: one } = player()
+    const visibility = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    try {
+      speakers.latency = 2048
+      one.play(as(midiFile(TICKS, 8, [])), { ...plain, visualMetronome: true }, 0)
+      await begun(heard)
+      await speakers.pass(1024)
+      expect(heard.pulses).toEqual([])
+      expect(heard.ends).toBe(0)
+      if (hidden) {
+        visibility.mockReturnValue(true)
+        document.dispatchEvent(new Event('visibilitychange'))
+      } else await speakers.pass(3000)
+      expect(heard.pulses).toEqual(hidden ? [] : [{ counting: false, beat: 1, beats: 4 }])
+      expect(heard.ends).toBe(1)
+      expect(speakers.awake).toBe(false)
+    } finally {
+      visibility.mockRestore()
+      one.close()
+    }
+  })
+
+  it('sets the master before startup and can bypass it while the sound thread is already running', async () => {
+    const { heard, player: one } = player()
+    const settings = { enabled: true, gain: -6, bass: 0, mid: 0, treble: 0, drive: 0, reverb: 0, compression: 0 }
+    const channels = [new Float32Array(64).fill(0.25), new Float32Array(64).fill(-0.125)]
+    one.setBacking({ clip: { sampleRate: 16, channels }, points: [{ tick: 0, seconds: 0 }] })
+    one.setMastering(settings)
+    settings.gain = -9
+    let peak = 0
+    speakers.hear = (output, level) => { peak = output[0]![0]! * level }
+    one.play(as(scale), plain, 0)
+    await begun(heard)
+    await speakers.pass(SECOND / 4)
+    expect(peak).toBeCloseTo(0.25 * 10 ** (-6 / 20), 5)
+    expect(() => one.setMastering({ ...settings, drive: -1 })).toThrow()
+    one.setMastering(null)
+    await speakers.pass(SECOND / 4)
+    expect(peak).toBeCloseTo(0.25, 5)
+    expect(heard.begins).toBe(1)
+    expect(heard.failures).toEqual([])
+    one.close()
+  })
+
   it('transfers a copy of local audio, scales it separately and follows the audible score position', async () => {
     const { heard, player: one } = player()
     const channels = [new Float32Array(64).fill(0.5), new Float32Array(64).fill(-0.5)]
@@ -194,10 +329,12 @@ describe('the player of a page', () => {
     one.play(as(scale), plain, 0)
     await begun(heard)
     await speakers.pass(12_000)
+    speakers.picture()
     const first = heard.ticks.at(-1)!
     one.change(as(scale), { ...plain, speed: 200, countIn: true })
     await begun(heard, 2)
     await speakers.pass(6000)
+    speakers.picture()
     // At 200% one tick takes 25 frames. It continues from the heard tick
     // even though the same frame in the new clock would be twice as far.
     const fast = heard.ticks.at(-1)!
@@ -206,6 +343,7 @@ describe('the player of a page', () => {
     one.change(as(scale), { ...plain, fixedBpm: 60 })
     await begun(heard, 3)
     await speakers.pass(6000)
+    speakers.picture()
     const slow = heard.ticks.at(-1)!
     expect(slow - fast).toBeGreaterThan(20)
     expect(slow - fast).toBeLessThanOrEqual(62)
@@ -214,6 +352,115 @@ describe('the player of a page', () => {
     await speakers.pass(6000)
     expect(heard.ticks.at(-1)!).toBeGreaterThan(slow)
     expect(keys()).not.toContain(33)
+  })
+
+  it.each([
+    { edit: 'undo GP tempo', oldClock: GP_QUARTER, oldTempos: [tempo(0, 1_000_000)],
+      newClock: GP_QUARTER, newTempos: [], tick: 960, from: 24_000 },
+    { edit: 'move a tempo boundary', oldClock: TICKS, oldTempos: [tempo(480, 1_000_000)],
+      newClock: TICKS, newTempos: [tempo(240, 1_000_000)], tick: 720, from: 60_000 },
+    { edit: 'change PPQ', oldClock: TICKS, oldTempos: [],
+      newClock: GP_QUARTER, newTempos: [], tick: 960, from: 24_000 },
+    { edit: 'change SMPTE division', oldClock: SMPTE_1000, oldTempos: [],
+      newClock: SMPTE_2000, newTempos: [], tick: 1000, from: 24_000 },
+    { edit: 'switch to SMPTE', oldClock: TICKS, oldTempos: [],
+      newClock: SMPTE_1000, newTempos: [], tick: 960, from: 46_080 },
+  ])('keeps the tick audible at one second across $edit', async ({ oldClock, oldTempos, newClock, newTempos, tick, from }) => {
+    const { heard, player: one } = player()
+    const hit = note(tick + 80, 20, 60)
+    one.play(as(midiFile(oldClock, 3840, [...oldTempos, ...hit])), plain, 0)
+    await begun(heard)
+    await speakers.pass(SECOND)
+    // The device has just reached one second. Its next report is queued
+    // but not audible, and the page has yet to draw either report.
+    const channel = port(), sent = vi.spyOn(channel, 'postMessage')
+    for (const at of [SECOND, SECOND + 1024]) {
+      channel.onmessage?.({ data: { kind: 'place', at, where: { song: 1, frame: at } } satisfies ToPage })
+    }
+    one.change(as(midiFile(newClock, 3840, [...newTempos, ...hit])), { ...plain, countIn: true })
+    await begun(heard, 2)
+    expect(sent).toHaveBeenCalledWith(expect.objectContaining({ kind: 'play', from }), [])
+    await speakers.pass(SECOND / 4)
+    expect(keys()).toEqual([60])
+    expect(heard.ticks.at(-1)).toBeGreaterThan(tick)
+    expect(heard.failures).toEqual([])
+  })
+
+  it.each([
+    { edit: 'redundant tempo markers', clock: TICKS, wish: plain,
+      changes: [tempo(80, 500_000), tempo(160, 750_000), tempo(160, 500_000)] },
+    { edit: 'fixed BPM matching the previous tempo', clock: TICKS, wish: { ...plain, fixedBpm: 120 },
+      changes: [tempo(0, 1_000_000), tempo(120, 250_000)] },
+    { edit: 'tempo on a seconds clock', clock: SMPTE_1000, wish: plain,
+      changes: [tempo(0, 1_000_000), tempo(120, 250_000)] },
+  ])('changes notes in place for $edit', async ({ clock, wish, changes }) => {
+    const { heard, player: one } = player()
+    one.play(as(midiFile(clock, 1920, note(400, 20, 60))), plain, 0)
+    await begun(heard)
+    await speakers.pass(SECOND / 4)
+    const sent = vi.spyOn(port(), 'postMessage')
+    one.change(as(midiFile(clock, 1920, [...changes, ...note(400, 20, 72)])), wish)
+    await vi.waitFor(() => expect(sent).toHaveBeenCalledWith(expect.objectContaining({ kind: 'change' }), []), PATIENCE)
+    await speakers.pass(SECOND / 2)
+    expect(keys()).toEqual([72])
+    expect(heard.begins).toBe(1)
+    expect(heard.failures).toEqual([])
+  })
+
+  it('finishes counting while an instrument loads and reuses the backing clip with the new clock', async () => {
+    const { heard, player: one, arrive } = delayedInstrument()
+    const counted = { ...plain, countIn: true }
+    const clip = { sampleRate: 16, channels: [new Float32Array(64).fill(0.25)] }
+    one.setBacking({ clip, points: [{ tick: 0, seconds: 0 }] })
+    one.play(as(song(note(0, 20, 60))), counted, 0)
+    await begun(heard)
+    await speakers.pass(SECOND / 2)
+    const sent = vi.spyOn(port(), 'postMessage')
+    one.change(as(song([tempo(0, 1_000_000), said(0, 0xc0, 7)], note(540, 20, 72))), counted)
+    await vi.waitFor(() => expect(heard.loads.at(-1)).toBe(1), PATIENCE)
+    speakers.hold()
+    await speakers.pass(2 * SECOND)
+    speakers.arrive()
+    expect(heard.ticks).toEqual([])
+    arrive()
+    await begun(heard, 2)
+    await speakers.pass(SECOND / 4)
+    speakers.picture()
+    expect(keys()).toEqual([33, 33, 33, 33, 60, 72])
+    expect(sent).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'backing' }), expect.anything())
+    expect(one.backingTime).toBeCloseTo(heard.ticks.at(-1)! * 100 / SECOND, 2)
+    expect(heard.failures).toEqual([])
+  })
+
+  it('does not restart an audible count-in when replacing the tempo clock', async () => {
+    const { heard, player: one } = player()
+    const counted = { ...plain, countIn: true }
+    one.play(as(song(note(0, 20, 60))), counted, 0)
+    await begun(heard)
+    await speakers.pass(SECOND / 4)
+    expect(keys()).toEqual([33])
+    one.change(as(song([tempo(0, 1_000_000)], note(0, 20, 72))), counted)
+    await begun(heard, 2)
+    await speakers.pass(SECOND / 4)
+    expect(keys()).toEqual([33, 72])
+    expect(heard.failures).toEqual([])
+  })
+
+  it('discards a slower clock still waiting for its instrument when the edit is undone', async () => {
+    const { heard, player: one, arrive } = delayedInstrument()
+    one.play(as(song(note(600, 20, 60))), plain, 0)
+    await begun(heard)
+    await speakers.pass(SECOND / 4)
+    const sent = vi.spyOn(port(), 'postMessage')
+    one.change(as(song([tempo(0, 1_000_000), said(0, 0xc0, 7)], note(600, 20, 72))), plain)
+    await vi.waitFor(() => expect(heard.loads.at(-1)).toBe(1), PATIENCE)
+    one.change(as(song(note(600, 20, 71))), plain)
+    await vi.waitFor(() => expect(sent).toHaveBeenCalledWith(expect.objectContaining({ kind: 'change' }), []), PATIENCE)
+    arrive()
+    await speakers.pass(SECOND)
+    expect(keys()).toEqual([71])
+    expect(heard.begins).toBe(1)
+    expect(heard.failures).toEqual([])
   })
 
   it.each([

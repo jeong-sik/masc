@@ -989,7 +989,8 @@ enabled = true
                 let next () =
                   let name, (frame : Sse_wire.frame) = Eio.Stream.take events in
                   name, Yojson.Safe.from_string frame.data in
-                next, result, instance in
+                let unread () = Eio.Stream.length events in
+                next, unread, result, instance in
               let expect_event next event_type =
                 let name, json = next () in
                 check (option string) "the expected SSE event" (Some event_type) name;
@@ -1003,7 +1004,8 @@ enabled = true
               Fun.protect ~finally:Server_auth.clear_server_state (fun () ->
                 Masc_test_deps.with_server_switch (fun client_sw ->
                   Masc_http_client.with_scoped_pool ~sw:client_sw ~env (fun () ->
-                    let player_next, player_finished, player_instance = subscribe ~client_sw player in
+                    let player_next, player_unread, player_finished, player_instance =
+                      subscribe ~client_sw player in
                     let absent = expect_event player_next "machine_frame" in
                     check string "a missing worker has no frame" "no_machine"
                       (string_member "state" absent);
@@ -1013,7 +1015,7 @@ enabled = true
                         Server_machine_spectator.For_testing.with_step
                           (fun ~config:_ ~machine:_ -> incr automatic_steps; Ok ())
                           (fun () ->
-                            let operator_next, _operator_finished, operator_instance =
+                            let operator_next, _, _, operator_instance =
                               subscribe ~expected_instance:player_instance ~client_sw operator in
                             check string "both viewers read the same server run" player_instance operator_instance;
                             let before = count () in
@@ -1039,7 +1041,8 @@ enabled = true
                               (frame_identity (await_frame operator_next) = frame_identity frame);
                             check int "opening two viewers does not advance MSX" before (count ());
                             check int "viewers start no spectator ticker" 0 !automatic_steps;
-                            (match Masc.Machine_addon_host.call_shared ~config
+                            let step () =
+                              match Masc.Machine_addon_host.call_shared ~config
                                      ~principal:Lane_addon_call_context.Operator
                                      ~name:"masc_msx_step"
                                      ~arguments:(`Assoc ["frames", `Int 1]) with
@@ -1049,7 +1052,8 @@ enabled = true
                                  | Host_refusal (Lane_addon_call_context.Rejected detail
                                    | Unavailable detail | Activity_disabled detail
                                    | Activity_unobserved detail)) ->
-                                 fail ("the operator's explicit step failed: " ^ detail));
+                                 fail ("the operator's explicit step failed: " ^ detail) in
+                            step ();
                             let moved = await_frame operator_next in
                             check bool "a subsequent published frame reaches the viewer" true
                               (int_member "change_count" moved > before);
@@ -1063,10 +1067,12 @@ enabled = true
                              with
                              | Ok () -> ()
                              | Error err -> fail (Authz_write.error_to_string err));
-                            Masc.Workspace_dataset_event.announce Masc.Workspace_dataset_event.Play_seats;
-                            (* A revoked viewer is owed no further frame, not even a
-                               last one that says why. *)
+                            step ();
+                            check bool "a viewer who may still watch gets the next frame" true
+                              (int_member "change_count" (await_frame operator_next)
+                               > int_member "change_count" moved);
                             expect_eof player_finished;
+                            check int "a revoked viewer's stream ends instead" 0 (player_unread ());
                             check int "an explicit step still starts no spectator ticker" 0 !automatic_steps;
                             detach ();
                             check string "detaching removes the last live frame" "no_machine"

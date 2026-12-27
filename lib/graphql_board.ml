@@ -34,6 +34,7 @@ type current_vote =
    lazy parts are shared by the rows read together, so a query that selects
    none of them does not wait for the Board's write lock. *)
 type entry = {
+  en_author_karma : int option Lazy.t;
   en_votes : int;
   en_current_vote : current_vote option Lazy.t;
       (** [None] when the votes cannot be read. *)
@@ -57,11 +58,18 @@ type attachment =
   | Attached of Attachment_store.meta
   | Not_read of { attachment_id : string; detail : string }
 
+(* One reader's view, shared by the posts in a page and their threads. *)
+type shared = {
+  sh_auth : authorized;
+  sh_karma : int Id_map.t option Lazy.t;
+  sh_predecessors : (post_id:string -> Board.post list) Lazy.t;
+}
+
 (* The comments of one post, oldest first, and who reads them. The rows of the
    post and of its comments share it, so one answer reads the comments, and the
    reader's marks on them, once. *)
 type thread = {
-  th_auth : authorized;
+  th_shared : shared;
   th_post : (post_row option, Gql_field_error.t) result Lazy.t;
   th_comments : (Board.comment list, Gql_field_error.t) result Lazy.t;
   th_by_id : (Board.comment Id_map.t, Gql_field_error.t) result Lazy.t;
@@ -70,7 +78,6 @@ type thread = {
 
 and post_row = {
   pr_post : Board.post;
-  pr_author_karma : int Lazy.t;
   pr_entry : entry;
   pr_attachments : attachment list Lazy.t;
   pr_predecessors : post_row list Lazy.t;
@@ -176,8 +183,14 @@ let current_vote_of = function
   | Some Board.Down -> Voted_down
   | None -> Not_voted
 
-let entry_of marks target ~votes =
+let entry_of shared marks target ~author ~votes =
   {
+    en_author_karma =
+      lazy
+        (Lazy.force shared.sh_karma
+        |> Option.map (fun totals ->
+               Id_map.find_opt (Board.Agent_id.to_string author) totals
+               |> Option.value ~default:0));
     en_votes = votes;
     en_current_vote =
       lazy (Option.map current_vote_of (Lazy.force marks.mk_votes target));
@@ -198,9 +211,9 @@ let read_comments (auth : authorized) ~post_id =
                (Board_tool_format.board_error_to_string
                   (Board.board_error_of_read_error error))))
 
-let thread_with auth ~post comments =
+let thread_with shared ~post comments =
   {
-    th_auth = auth;
+    th_shared = shared;
     th_post = post;
     th_comments = comments;
     th_by_id =
@@ -212,22 +225,16 @@ let thread_with auth ~post comments =
     th_marks =
       lazy
         (let+ comments = Lazy.force comments in
-         marks_on auth (List.map comment_target comments));
+         marks_on shared.sh_auth (List.map comment_target comments));
   }
-
-(* What the posts of one answer have in common, each read once. *)
-type shared = {
-  sh_auth : authorized;
-  sh_karma : (string * int) list Lazy.t;
-  sh_predecessors : (post_id:string -> Board.post list) Lazy.t;
-}
 
 let share (auth : authorized) =
   {
     sh_auth = auth;
     sh_karma =
       on_demand ~name:"Graphql_board.karma" (fun () ->
-          Board_dispatch.get_all_karma ~reader:auth.reader ());
+          Board_dispatch.read_karma ~reader:auth.reader ()
+          |> Option.map (fun totals -> Id_map.of_seq (List.to_seq totals)));
     sh_predecessors =
       on_demand ~name:"Graphql_board.predecessors" (fun () ->
           Board_dispatch.predecessors ~reader:auth.reader ());
@@ -252,13 +259,8 @@ let rec post_row shared ~marks ~behind ~comments (post : Board.post) =
     lazy
       {
         pr_post = post;
-        pr_author_karma =
-          lazy
-            (Lazy.force shared.sh_karma
-            |> List.assoc_opt (Board.Agent_id.to_string post.author)
-            |> Option.value ~default:0);
         pr_entry =
-          entry_of marks (post_target post)
+          entry_of shared marks (post_target post) ~author:post.author
             ~votes:(post.votes_up - post.votes_down);
         pr_attachments = attachments_of ~auth post.attachment_ids;
         pr_predecessors =
@@ -266,7 +268,7 @@ let rec post_row shared ~marks ~behind ~comments (post : Board.post) =
             (post_rows shared ~marks:(Lazy.force behind)
                (posts_behind shared post));
         pr_thread =
-          thread_with auth comments
+          thread_with shared comments
             ~post:(lazy (Ok (Some (Lazy.force row))));
       }
   in
@@ -280,15 +282,16 @@ and post_rows shared ~marks posts =
         ~comments:(read_comments shared.sh_auth ~post_id:(post_id_of post)))
     posts
 
-let row_with_comments auth post ~comments =
-  let shared = share auth in
+let row_with_comments shared post ~comments =
   post_row shared post ~comments
-    ~marks:(marks_on auth [ post_target post ])
+    ~marks:(marks_on shared.sh_auth [ post_target post ])
     ~behind:(marks_behind shared [ post ])
 
-let row_of_post auth post =
-  row_with_comments auth post
-    ~comments:(read_comments auth ~post_id:(post_id_of post))
+let post_in shared post =
+  row_with_comments shared post
+    ~comments:(read_comments shared.sh_auth ~post_id:(post_id_of post))
+
+let row_of_post auth post = post_in (share auth) post
 
 (* [comments], [comment], [parent], [ancestors] and the [BoardComment] Node all
    make their row here. *)
@@ -296,9 +299,10 @@ let comment_row thread ~marks (comment : Board.comment) =
   {
     cr_comment = comment;
     cr_entry =
-      entry_of marks (comment_target comment)
+      entry_of thread.th_shared marks (comment_target comment) ~author:comment.author
         ~votes:(comment.votes_up - comment.votes_down);
-    cr_attachments = attachments_of ~auth:thread.th_auth comment.attachment_ids;
+    cr_attachments =
+      attachments_of ~auth:thread.th_shared.sh_auth comment.attachment_ids;
     cr_thread = thread;
   }
 
@@ -318,11 +322,11 @@ let predecessors_of (row : post_row) =
   match Lazy.force row.pr_predecessors with
   | [] -> Ok []
   | rows ->
-      let+ () = row.pr_thread.th_auth.charge (List.length rows) in
+      let+ () = row.pr_thread.th_shared.sh_auth.charge (List.length rows) in
       rows
 
 let comment_of (row : post_row) comment_id =
-  let* () = row.pr_thread.th_auth.charge 1 in
+  let* () = row.pr_thread.th_shared.sh_auth.charge 1 in
   let* by_id = Lazy.force row.pr_thread.th_by_id in
   row_in_thread row.pr_thread (Id_map.find_opt comment_id by_id)
 
@@ -342,7 +346,7 @@ let ancestors_of (row : comment_row) =
   match row.cr_comment.parent_id with
   | None -> Ok []
   | Some _ ->
-      let* () = row.cr_thread.th_auth.charge 1 in
+      let* () = row.cr_thread.th_shared.sh_auth.charge 1 in
       let* by_id = Lazy.force row.cr_thread.th_by_id in
       let rec above found comment =
         match replied_to by_id comment with
@@ -369,7 +373,7 @@ let comments_page (row : post_row) ~first ~after ~last ~before =
   in
   let* () = page_size "first" first in
   let* () = page_size "last" last in
-  let* () = row.pr_thread.th_auth.charge most in
+  let* () = row.pr_thread.th_shared.sh_auth.charge most in
   let* comments = Lazy.force row.pr_thread.th_comments in
   let* page =
     Relay.slice_by_key ~codec:Graphql_board_cursor.comment_codec
@@ -433,14 +437,17 @@ let posts_page (auth : authorized) ~first ~after ~sort_by ~hearth ~query
 
 (* The lookup refuses posts that were not all read, as [boardPost] does: a
    post missing from them is not known to be absent. *)
-let load_post (auth : authorized) post_id =
+let load_post_in shared post_id =
+  let auth = shared.sh_auth in
   let post_id = Board.Post_id.to_string post_id in
   match
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
         Board_dispatch.read_post_for_evidence ~reader:auth.reader ~post_id)
   with
   | Error error -> loaded_of_board_error (Board.board_error_of_read_error error)
-  | Ok post -> Graphql_node_ref.Found (row_of_post auth post)
+  | Ok post -> Graphql_node_ref.Found (post_in shared post)
+
+let load_post auth post_id = load_post_in (share auth) post_id
 
 (* Null as well when the caller may not read the later post. *)
 let successor_of (row : post_row) =
@@ -450,13 +457,14 @@ let successor_of (row : post_row) =
   with
   | None -> Ok None
   | Some post_id ->
-      let auth = row.pr_thread.th_auth in
-      let* () = auth.charge 1 in
-      Graphql_node_ref.answer_one (load_post auth post_id)
+      let shared = row.pr_thread.th_shared in
+      let* () = shared.sh_auth.charge 1 in
+      Graphql_node_ref.answer_one (load_post_in shared post_id)
 
 let row_of_comment auth ~post (comment : Board.comment) =
+  let shared = share auth in
   let thread =
-    thread_with auth ~post:(lazy (post (load_post auth comment.post_id)))
+    thread_with shared ~post:(lazy (post (load_post_in shared comment.post_id)))
       (read_comments auth ~post_id:(Board.Post_id.to_string comment.post_id))
   in
   comment_row thread comment ~marks:(marks_on auth [ comment_target comment ])
@@ -858,6 +866,7 @@ let make_bundle ~authorize ~page_info_typ =
         [ Schema.abstract_field "id"
             ~typ:(Schema.non_null Schema.guid)
             ~args:Arg.[]
+        ; Schema.abstract_field "authorKarma" ~typ:Schema.int ~args:Arg.[]
         ; Schema.abstract_field "votes"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
@@ -873,7 +882,12 @@ let make_bundle ~authorize ~page_info_typ =
   in
   (* The fields of [BoardEntry] besides [id], for a post and a comment. *)
   let entry_fields entry_of_row =
-    [ Schema.field "votes"
+    [ Schema.field "authorKarma"
+        ~doc:"Upvotes this author received on posts and comments visible to this reader. Null if the sources are incomplete."
+        ~typ:Schema.int
+        ~args:Arg.[]
+        ~resolve:(fun _ row -> Lazy.force (entry_of_row row).en_author_karma)
+    ; Schema.field "votes"
         ~typ:(Schema.non_null Schema.int)
         ~args:Arg.[]
         ~resolve:(fun _ row -> (entry_of_row row).en_votes)
@@ -979,10 +993,6 @@ let make_bundle ~authorize ~page_info_typ =
                   ~args:Arg.[]
                   ~resolve:(fun _ (r : post_row) ->
                     Board.Agent_id.to_string r.pr_post.author)
-              ; Schema.field "authorKarma"
-                  ~typ:(Schema.non_null Schema.int)
-                  ~args:Arg.[]
-                  ~resolve:(fun _ (r : post_row) -> Lazy.force r.pr_author_karma)
               ; Schema.field "title"
                   ~typ:(Schema.non_null Schema.string)
                   ~args:Arg.[]
@@ -1230,7 +1240,7 @@ let make_bundle ~authorize ~page_info_typ =
         with
         | Ok (post, comments) ->
             post_result_as_post
-              (row_with_comments auth post
+              (row_with_comments (share auth) post
                  ~comments:(Lazy.from_val (Ok comments)))
         | Error (Board.Io_error _ as error) ->
             post_result_as_unavailable

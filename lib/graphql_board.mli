@@ -46,8 +46,8 @@ type 'ctx bundle = {
   sub_board_typ : ('ctx, Board.sub_board option) Gql_field_error.Schema.typ;
   attachment_typ : ('ctx, Attachment_store.meta option) Gql_field_error.Schema.typ;
   entry_typ : ('ctx, [ `BoardEntry ]) Gql_field_error.Schema.abstract_typ;
-      (** The interface of [BoardPost] and [BoardComment]: what readers do with
-          both, voting and reacting. *)
+      (** Posts and comments share the author's credits visible to this
+          reader, the entry's votes and reactions. *)
   post_as_entry :
     post_row -> ('ctx, [ `BoardEntry ]) Gql_field_error.Schema.abstract_value;
   comment_as_entry :

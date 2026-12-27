@@ -343,11 +343,11 @@ let audience_fields =
   "audience { __typename ... on BoardAudienceTargets { targets } }"
 
 let entry_fields =
-  "votes currentVote reactions { emoji count reacted } supportedReactionEmojis"
+  "authorKarma votes currentVote reactions { emoji count reacted } supportedReactionEmojis"
 
 (* Every field of [BoardPost] but [comment]. *)
 let post_fields =
-  "id postId author authorKarma title body flair { name emoji label } postKind \
+  "id postId author title body flair { name emoji label } postKind \
    visibility "
   ^ audience_fields
   ^ " origin { turnRef } hearth pinned createdAt createdAtIso updatedAt \
@@ -571,6 +571,65 @@ let test_unread_marks_are_null () =
 let comment_node_ref comment_id =
   Graphql_node_ref.Board
     (Graphql_node_ref.Comment (ok (Board.Comment_id.of_string comment_id)))
+
+let test_author_karma_for_each_reader () =
+  with_board_workspace @@ fun ~base_path ~config ->
+  let reader = Board_access.Operator in
+  let post_id = create_post ~author:"alice" ~title:"Plan" "everyone" in
+  let parent = add_comment ~reader ~post_id ~author:"bob" "first" in
+  let reply =
+    add_comment ~reader ~post_id ~parent_id:parent ~author:"alice" "second"
+  in
+  let direct =
+    create_post ~author:"alice" ~visibility:Board.Direct ~title:"Private"
+      "for @bob only"
+  in
+  let private_reply = add_comment ~reader ~post_id:direct ~author:"bob" "private" in
+  let vote comment_id direction =
+    ignore (ok (Board_dispatch.vote_comment ~reader ~voter:"alice"
+                  ~comment_id ~direction) : int)
+  in
+  ignore (ok (Board_dispatch.vote ~reader ~post_id ~voter:"bob"
+                ~direction:Board.Up) : int);
+  vote parent Board.Up;
+  vote private_reply Board.Up;
+  let check label actor ~bob ~alice ~score =
+    let board_reader = member_reader actor in
+    let response =
+      read_node ~config ~caller:(a_worker ()) ~board_reader ~on:"BoardComment"
+        ~fields:"authorKarma votes post { authorKarma } parent { votes authorKarma }"
+        (comment_node_ref reply)
+    in
+    Alcotest.(check (list string)) label [] (error_messages response);
+    let row = node_of response in
+    let check_karma name expected row =
+      Alcotest.(check (option int)) (label ^ " " ^ name) expected
+        Yojson.Safe.Util.(row |> member "authorKarma" |> to_int_option)
+    in
+    check_karma "reply author" alice row;
+    check_karma "post author" alice (Yojson.Safe.Util.member "post" row);
+    let root = Yojson.Safe.Util.member "parent" row in
+    check_karma "comment-only author" bob root;
+    Option.iter (fun expected ->
+        Alcotest.(check int) "votes on this comment alone" expected
+          (number "votes" root)) score;
+    let post =
+      read_post_root ~config ~board_reader ~fields:
+        "comments(first: 2) { edges { node { authorKarma } } }" post_id
+    in
+    match nodes (Yojson.Safe.Util.member "comments" post) with
+    | [ first; second ] ->
+        check_karma "parent in the thread" bob first;
+        check_karma "reply in the thread" alice second
+    | _ -> Alcotest.fail "the open post has two comments"
+  in
+  check "recipient" "bob" ~bob:(Some 2) ~alice:(Some 1) ~score:(Some 1);
+  check "outsider" "charlie" ~bob:(Some 1) ~alice:(Some 1) ~score:(Some 1);
+  vote parent Board.Down;
+  check "changed vote" "charlie" ~bob:(Some 0) ~alice:(Some 1) ~score:(Some (-1));
+  check "private credit remains" "bob" ~bob:(Some 1) ~alice:(Some 1) ~score:(Some (-1));
+  while_damaged ~base_path Board.vote_log_path (fun () ->
+      check "incomplete votes" "bob" ~bob:None ~alice:None ~score:None)
 
 (* Every field of [BoardComment]. *)
 let comment_fields =
@@ -1768,6 +1827,8 @@ let () =
             test_post_node_is_the_listed_post
         ; quick "a BoardComment Node is the thread's comment"
             test_comment_node_is_the_thread_comment
+        ; quick "karma follows the reader even for a comment-only author"
+            test_author_karma_for_each_reader
         ; quick "a BoardSubBoard Node is the listed sub-board"
             test_sub_board_node_is_the_listed_sub_board
         ; quick "an Attachment Node is the post's attachment"

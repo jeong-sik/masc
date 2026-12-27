@@ -157,6 +157,7 @@ type BoardComment implements BoardEntry & Node {
   createdAt: Float!
   createdAtIso: String!
   attachments: [AttachmentResult!]!
+  authorKarma: Int
   votes: Int!
   currentVote: BoardCurrentVote
   reactions: [BoardReactionSummary!]
@@ -185,6 +186,7 @@ enum BoardCurrentVote {
 
 interface BoardEntry {
   id: ID!
+  authorKarma: Int
   votes: Int!
   currentVote: BoardCurrentVote
   reactions: [BoardReactionSummary!]
@@ -212,7 +214,6 @@ type BoardPost implements BoardEntry & Node {
   id: ID!
   postId: String!
   author: String!
-  authorKarma: Int!
   title: String!
   body: String!
   flair: BoardFlair
@@ -236,6 +237,7 @@ type BoardPost implements BoardEntry & Node {
   replyCount: Int!
   comments(after: String, before: String, first: Int, last: Int): BoardCommentConnection!
   comment(id: String!): BoardComment
+  authorKarma: Int
   votes: Int!
   currentVote: BoardCurrentVote
   reactions: [BoardReactionSummary!]

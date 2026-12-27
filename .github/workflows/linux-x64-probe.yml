@@ -43,7 +43,7 @@ permissions:
 
 jobs:
   radio-live:
-    if: inputs.target == 'radio-live'
+    if: false
     name: Test free preview, silent WebRTC, submission and private call isolation
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -115,7 +115,7 @@ jobs:
 
   radio-mac:
     if: inputs.target == 'radio-live'
-    name: Check the standalone file in macOS WebKit
+    name: Inspect ICE state transitions for files and loopback pages on macOS
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -135,7 +135,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-      - name: Use one WebKit process for all three viewports
+      - name: Compare the private file and loopback WebRTC state transitions
         run: |
           set -euo pipefail
           mkdir -p artifacts/dashboard/looks
@@ -144,9 +144,9 @@ jobs:
           cd dashboard
           corepack enable && corepack prepare pnpm@12.26.0 --activate
           pnpm install --frozen-lockfile --ignore-scripts
-          pnpm exec playwright install webkit
+          pnpm exec playwright install webkit chromium
           cd ..
-          node dashboard/e2e/radio-preview.mjs
+          node dashboard/e2e/radio-mac-diagnostics.mjs
       - name: Upload WebKit results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

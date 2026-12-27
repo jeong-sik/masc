@@ -51,7 +51,7 @@ interface Training {
 }
 
 type Loading = Extract<Order, { kind: 'font' | 'instrument' }>
-type Playing = Extract<Order, { kind: 'play' | 'change' }>
+type Playing = Extract<Order, { kind: 'play' | 'change' }> & { readonly restartPulse?: boolean }
 
 /** The line of the song in the answers of the rules. The other one counts it in. */
 const SONG = 1
@@ -228,12 +228,13 @@ export class PlayerCore {
       case 'change': {
         // A song that was to play and is changed before anyone heard it plays as the changed one.
         const waiting = this.next ?? this.turns?.order
-        // Off and on can both arrive between two audio blocks. The page
-        // cleared its indicator even if the intervening song never played.
-        if (waiting && !waiting.song.line.pulses && order.song.line.pulses) this.pulses?.reset()
         if (waiting?.kind === 'play') {
           this.turns = null
           this.next = { ...waiting, song: order.song }
+        } else if (order.song.line.pulses && this.next && (!this.next.song.line.pulses || this.next.restartPulse)) {
+          // The page already cleared its indicator. Carry that boundary
+          // through superseded changes until this song actually takes over.
+          this.next = { ...order, restartPulse: true }
         } else this.next = order
         return
       }
@@ -360,7 +361,8 @@ export class PlayerCore {
     const order = this.next
     if (order === null) return false
     this.next = null
-    this.turns = { order, work: order.kind === 'play' ? this.begin(order.song, order.from) : this.goOnWith(order.song) }
+    this.turns = { order, work: order.kind === 'play' ? this.begin(order.song, order.from)
+      : this.goOnWith(order.song, order.restartPulse) }
     return true
   }
 
@@ -417,7 +419,7 @@ export class PlayerCore {
   }
 
   /** The song that plays is heard until this one is ready, so the place moves on meanwhile. */
-  private *goOnWith(song: Song): Generator<void, void> {
+  private *goOnWith(song: Song, restartPulse = false): Generator<void, void> {
     const playing = this.now
     // It ended before the page knew.
     if (playing === null) return
@@ -455,7 +457,9 @@ export class PlayerCore {
     const speed = training?.progress.speed ?? song.speed
     if (speed === preparedSpeed) change.follow()
     else accepted(playing.timeline.change({ ...asked, speed })).follow()
-    if (!song.line.pulses) this.pulses?.reset()
+    // Preparation can take several blocks. Resetting any earlier lets the
+    // still sounding song consume the first pulse of the new display.
+    if (!song.line.pulses || restartPulse) this.pulses?.reset()
     this.now = { timeline: playing.timeline, song, again, training }
   }
 }

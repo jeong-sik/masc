@@ -32,6 +32,7 @@ export function ImplementationEditor({ board, design, draft, onClose }: {
   const [input, setInput] = useState(previous ?? '')
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const form = useRef<HTMLFormElement>(null)
   const pending = useRef(false)
   const changed = previous !== draft.implementation
   const link = publicLink(input.trim())
@@ -52,6 +53,9 @@ export function ImplementationEditor({ board, design, draft, onClose }: {
       // The write may have arrived even if its reply was lost. Do not show
       // a link as saved or removed until the next read confirms its value.
       await board.store.readDesign(design)
+      // The board needs the new link even if this form has closed. A later
+      // editor for the same draft owns its own input and close action.
+      if (form.current === null) return
       const read = board.store.design(design).peek()
       const current = read.kind === 'known' && !troubleIn(read) && read.whole
         ? read.value.drafts.find(item => item.n === draft.n) : undefined
@@ -64,7 +68,7 @@ export function ImplementationEditor({ board, design, draft, onClose }: {
   }
 
   return html`
-    <form className="db-hand db-reference" aria-label="구현 링크 편집" onSubmit=${(event: FormEvent) => {
+    <form ref=${form} className="db-hand db-reference" aria-label="구현 링크 편집" onSubmit=${(event: FormEvent) => {
       event.preventDefault()
       if (canSave) void save(link.href)
     }}>

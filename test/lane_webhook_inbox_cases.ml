@@ -7,9 +7,11 @@ open Masc
 module S = Lane_webhook_ingress_store
 module C = Lane_webhook_config
 module D = Keeper_durable_store
+module Panels = Keeper_fork_store
 
 let ok = function Ok value -> value | Error detail -> fail detail
 let stored = function Ok value -> value | Error error -> fail (S.error_to_string error)
+let panel_ok = function Ok value -> value | Error error -> fail (Panels.describe error)
 let fields json = Yojson.Safe.Util.to_assoc json
 
 let with_inbox f =
@@ -361,17 +363,22 @@ let the_daily_pass_keeps_the_saved_days () = with_inbox (fun ~base_path:_ config
   check (list string) "nothing is saved" [today] (pass []))
 
 (* A Keeper can be away for longer than a webhook is kept. The daily pass
-   leaves the webhooks that wait in a queue, and removes them once the turn that
-   took their rows has ended. A queue that cannot be read does not say what
-   waits in it, so everything given to that Keeper stays. *)
-let the_daily_pass_waits_for_the_keepers () = with_inbox (fun ~base_path config ->
+   leaves the webhooks that wait in a queue and the one an open radio panel
+   reads, and removes them once the turn or the panel has ended. A queue that
+   cannot be read does not say what waits in it, so everything given to that
+   Keeper stays. An inbox from before [settled_observations_at] is searched in
+   another way, for the same webhooks. *)
+let the_daily_pass_waits_for_the_keepers ~settled_index () = with_inbox (fun ~base_path config ->
   let module Queue = Keeper_event_queue_persistence in
   let now = Time_compat.now () in
   let observed_at = now -. Masc_time_constants.days_to_seconds 2 in
-  let give keeper_name =
+  let grant keeper_name =
     let row, _ = stored (admit ~observed_at config (S.Sender Unnamed)) in
     let event = ok (S.envelope row) in
     ok (S.grant_keeper ~config ~keeper:keeper_name ~principal_at_selection:"principal" event);
+    row, event in
+  let give keeper_name =
+    let row, event = grant keeper_name in
     let stimulus =
       Patchbay_keeper_delivery.keeper_event_stimulus ~now ~wake:Patchbay_first_class.Wake_carry
         ~operator_authority:true ~outcome:None event in
@@ -383,19 +390,41 @@ let the_daily_pass_waits_for_the_keepers () = with_inbox (fun ~base_path config 
   let end_turn keeper_name =
     let selections = ok (Queue.pending_selections_result ~base_path ~keeper_name) in
     ok (Queue.ack_all_pending_result ~base_path ~keeper_name ~selections ()) in
+  let panels =
+    panel_ok (Panels.open_store ~directory:(Common.masc_dir_from_base_path ~base_path)) in
+  let invite keeper =
+    let row, _ = grant keeper in
+    let invitation : Keeper_fork.input =
+      { keeper; trace = "lifetime"; parent = "turn"; task = None; basis = None;
+        persona = "persona"; route = "lane"; subject = "Talk on the show"; context = "context";
+        source = Panel { installation = "studio"; output = "panel"; event = row.event_id;
+                         channel_id = "main"; thread = "show"; ask = "ask"; revision = "context" } } in
+    match panel_ok (Panels.submit panels ~now invitation) with
+    | Panels.Created panel -> row.event_id, panel
+    | Panels.Existing _ -> fail "a new webhook had a panel before" in
+  let end_panel panel =
+    let ended = panel_ok (Panels.change panels ~now panel Panels.Cancel) in
+    match Panels.receipt ended with
+    | Some receipt ->
+        ignore (panel_ok (Panels.change panels ~now ended (Panels.Acknowledge receipt)) : Panels.row)
+    | None -> fail "the ended panel has no receipt" in
   let waiting = give "away" and taken = give "present" and unknown = give "damaged" in
+  let on_air, panel = invite "guest" in
   hand_over config;
   end_turn "present";
+  if not settled_index then sql (S.database_path config) "DROP INDEX settled_observations_at";
   let queue_file = List.fold_left Filename.concat (Common.keepers_runtime_dir_of_base ~base_path)
       ["damaged"; Queue.snapshot_filename] in
   Out_channel.with_open_text queue_file (fun out -> output_string out "{not a queue");
   let pass () =
     Server_bootstrap_maintenance.prune_webhook_inbox config;
     List.filter (fun event_id -> Option.is_some (stored_body config event_id))
-      [waiting; taken; unknown] in
-  check (list string) "only the webhook whose turn has ended is removed" [waiting; unknown] (pass ());
+      [waiting; taken; unknown; on_air] in
+  check (list string) "only the webhook whose turn has ended is removed" [waiting; unknown; on_air]
+    (pass ());
   end_turn "away";
-  check (list string) "the next one follows its turn" [unknown] (pass ()))
+  end_panel panel;
+  check (list string) "the next ones follow their turn and their panel" [unknown] (pass ()))
 
 (* A webhook can be handed over while a prune reads the queues, after the queue
    that it goes to was read. *)
@@ -657,7 +686,9 @@ let cases = [
   test_case "the daily pass keeps a webhook for the saved days" `Quick
     the_daily_pass_keeps_the_saved_days;
   test_case "the daily pass keeps a webhook that a Keeper has not read" `Quick
-    the_daily_pass_waits_for_the_keepers;
+    (the_daily_pass_waits_for_the_keepers ~settled_index:true);
+  test_case "the daily pass keeps it in an inbox without the settled index too" `Quick
+    (the_daily_pass_waits_for_the_keepers ~settled_index:false);
   test_case "a webhook handed over during a prune is not removed by it" `Quick
     a_late_handover_survives_the_prune;
   test_case "settled_observations_at is used on fresh inboxes and avoided via chunk fallback on existing ones" `Quick

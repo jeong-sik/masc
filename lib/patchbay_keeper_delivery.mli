@@ -131,7 +131,10 @@ val unread_webhooks :
     Keeper's queue, and those of the radio panels that are not settled. The
     Keepers whose queue could not be read are named instead, each with a
     warning in the log. [Error] when the queues could not be listed or the
-    panels not read. *)
+    panels not read.
+
+    A call that waits for an approval is not among them: the stored request
+    has its arguments as text to show, not the webhook as a value. *)
 
 val keeper_receiver : string -> string Patchbay_loop_laws.Recipients.receiver
 (** Whose Keeper the name is, for a patch that is being saved

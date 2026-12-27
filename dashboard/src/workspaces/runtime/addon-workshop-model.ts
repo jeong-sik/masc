@@ -2,6 +2,8 @@
  * installation names, prompt text or event-name guesses select a workflow. */
 import { followKind, journalAt, offersBrief, offersControls, readBrief, readControls, readPlans, sameAction, sameBrief, type Brief, type Controls, type Plans } from './addon-workshop-contract'
 import { isRecord } from '../../lib/type-guards'
+import { hostRequest, modelWaits, type ModelWait } from './addon-host-wait'
+import type { LaneAddonInstanceRow } from './types'
 
 type Json = Record<string, unknown>
 type Scope = 'external_review_only' | 'external_review_and_submit'
@@ -134,6 +136,8 @@ function readRounds(value: unknown): readonly Round[] | undefined {
 }
 
 export interface Progress {
+  readonly hostRequest?: ReturnType<typeof hostRequest>
+  readonly modelWait?: ModelWait
   readonly awaiting?: { port: string; since: number }
   readonly controls?: Controls
   readonly journal?: number
@@ -310,12 +314,13 @@ function progressOf(fields: Json): (Progress & Pick<WorkshopRun, 'scope'>) | nul
   const offered = matchingDelivery && (raw.brief === undefined || brief)
     ? readControls(raw.controls) : undefined
   const controls = offered && (journal === undefined || journal === offered.sequence) ? offered : undefined
-  return { ...local, headline: failure ?? headline, delivery, ...(askId || planId ? { askId: askId ?? planId! } : {}), controls, journal, suggested, plans, awaiting,
+  const request = kind === 'waiting' && !askId && !planId && !awaiting ? hostRequest(raw.host_request) : undefined
+  return { ...local, hostRequest: request, headline: failure ?? headline, delivery, ...(askId || planId ? { askId: askId ?? planId! } : {}), controls, journal, suggested, plans, awaiting,
     detail: failure && !delivery ? `${detail} · ${headline}` : detail,
     href: url !== delivery?.job && url !== delivery?.serviceRun ? url : null }
 }
 
-export function workshopRuns(instance: string, rows: readonly Json[]): WorkshopRun[] {
+export function workshopRuns(instance: string, rows: readonly Json[], host?: LaneAddonInstanceRow): WorkshopRun[] {
   const runs = new Map<string, WorkshopRun>()
   const ambiguous = new Set<string>()
   for (const row of rows) {
@@ -335,7 +340,19 @@ export function workshopRuns(instance: string, rows: readonly Json[]): WorkshopR
       runs.set(id, { id, topic, scope: progress.scope, observedAt: row.observed_at, progress })
     }
   }
-  return [...runs.values()].sort((a, b) => b.observedAt - a.observedAt)
+  const sorted = [...runs.values()].sort((a, b) => b.observedAt - a.observedAt)
+  if (!host || host.instance_id !== instance || host.incarnation !== instance) return sorted
+  const waits = modelWaits(host, sorted.flatMap(({ progress }) => progress.hostRequest ? [progress.hostRequest.id] : []))
+  return sorted.map(run => {
+    const { hostRequest: request } = run.progress
+    if (!request) return run
+    const match = waits.get(request.id)
+    if (!match) return run
+    const { label, until } = match
+    const { deadline } = request
+    const atRisk = until !== null && deadline !== null && until >= deadline
+    return { ...run, progress: { ...run.progress, modelWait: { label, until, deadline, atRisk } } }
+  })
 }
 
 export interface QuestionRequest {

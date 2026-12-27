@@ -145,6 +145,9 @@ button.lw-link { color: var(--fg-2); font: inherit; background: none; padding: 0
   font-size: var(--fs-12);
 }
 .lw-progress:is([data-state="repair"],[data-state="blocked"],[data-state="failed"]) .lw-status { color: var(--warn-fg); }
+.lw-host-wait { display: grid; gap: var(--sp-1); justify-items: start; min-width: 0; color: var(--fg-2); }
+.lw-host-wait time { color: var(--fg-1); font-variant-numeric: tabular-nums; }
+.lw-host-wait a { margin-top: var(--sp-1); }
 .lw-steps { display: flex; list-style: none; padding: var(--sp-2) 0; gap: 0; }
 .lw-steps li {
   flex: 1;

@@ -8,13 +8,14 @@ import { scaleFor } from './design-lie'
 import type { Shelf } from './design-pictures'
 import { DesignPins, EarlierWords, holding, placeOn, type Pinning } from './design-pinning'
 import type { Left } from './design-pins'
+import { ReferencePicture, type ReferenceImage } from './design-reference'
 import type { Stand } from './design-stand'
 
 /** Under the end of a page there is room for the clip, so that nothing of the page stays behind it. */
 const UNDER_THE_END = 88
 
 /** One draft on the stage. */
-export interface Sheet {
+export interface DraftSheet {
   readonly draft: number
   /** How it is called here, and the number that stands for that where there is little room. */
   readonly name: string
@@ -23,6 +24,15 @@ export interface Sheet {
   readonly shot: Shot | undefined
   /** What was said of the draft that it was made from, and the page of that one in the same frame. */
   readonly before: { readonly words: readonly Left[]; readonly shot: Shot } | undefined
+}
+
+/** Only studio drawings have a number, an earlier drawing and a place to leave words. */
+export type Sheet = DraftSheet | {
+  readonly draft: null
+  readonly name: string
+  readonly number: string
+  readonly shot: ReferenceImage
+  readonly before: undefined
 }
 
 function Page({ shelf, shot, name, onTouch }: {
@@ -60,9 +70,10 @@ function Earlier({ shelf, shot, scale }: { shelf: Shelf; shot: Shot; scale: numb
 }
 
 /** One draft in its place. A page that is shorter than the others stays at its end while they scroll on. */
-function Pane({ shelf, sheet: { draft, name, shot, before }, place, stand, pinning, children }: {
+function Pane({ shelf, sheet, place, stand, pinning, children }: {
   shelf: Shelf; sheet: Sheet; place: number; stand: Stand; pinning: Pinning; children: ReactNode
 }) {
+  const { draft, name, shot, before } = sheet
   const [held, hold] = useState<string | null>(null)
   const { seats, pane, width, height } = stand
   const scale = shot === undefined ? 1 : scaleFor(pane, shot.width)
@@ -78,6 +89,7 @@ function Pane({ shelf, sheet: { draft, name, shot, before }, place, stand, pinni
         ? html`<p className="db-sheet db-none">이 폭으로 그린 그림이 없습니다.</p>`
         : html`
           <div className="db-sheet" style=${{ ...drawn, top: Math.min(0, height - UNDER_THE_END - drawn.height) }}>
+            ${draft === null ? html`<${ReferencePicture} image=${shot} />` : html`
             <${Page}
               shelf=${shelf} shot=${shot} name=${name}
               onTouch=${({ currentTarget, clientX, clientY }: MouseEvent<HTMLElement>) => {
@@ -88,7 +100,7 @@ function Pane({ shelf, sheet: { draft, name, shot, before }, place, stand, pinni
             ${before !== undefined && html`
               ${before.words.some(({ key }) => key === held) && html`<${Earlier} shelf=${shelf} shot=${before.shot} scale=${scale} />`}
               <${EarlierWords} words=${before.words} shot=${shot} scale=${scale} onHold=${hold} />`}
-            <${DesignPins} pinning=${pinning} draft=${draft} shot=${shot} scale=${scale} />
+            <${DesignPins} pinning=${pinning} draft=${draft} shot=${shot} scale=${scale} />`}
           </div>`}
       <div className="db-foot">${children}</div>
     </figure>`
@@ -107,7 +119,7 @@ function Seam({ stand, place, names }: { stand: Stand; place: number; names: str
 }
 
 /** Puts a pin in the middle of what is in view of a draft, for whoever does not point with a finger. */
-function Cushion({ stand, sheet, pinning }: { stand: Stand; sheet: Sheet; pinning: Pinning }) {
+function Cushion({ stand, sheet, pinning }: { stand: Stand; sheet: DraftSheet; pinning: Pinning }) {
   const { draft, shot } = sheet
   if (shot === undefined) return null
   const put = () => {
@@ -139,13 +151,17 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, childre
   const { seats, width, scale } = stand
   const seams = Array.from({ length: seats - 1 }, (_, place) => place)
   const stops = seats === 1 ? sheets.map((_, place) => place) : []
-  const front = sheets[stand.standing[0]!]
+  const front = stand.standing.map(index => sheets[index]).find((sheet): sheet is DraftSheet =>
+    sheet !== undefined && sheet.draft !== null)
 
   // What was pointed at on a draft that has gone, or in another frame, is out of sight.
   const { pointed, point } = pinning
   const at = pointed?.kind === 'place' ? pointed.place : pointed?.word
   const seen = at === undefined || stand.held
-    || stand.standing.some(index => sheets[index]?.draft === at.draft && sheets[index]?.shot?.frame === at.frame)
+    || stand.standing.some(index => {
+      const sheet = sheets[index]
+      return sheet?.draft === at.draft && sheet.shot?.frame === at.frame
+    })
   useEffect(() => { if (!seen) point(null) }, [seen])
   // The pin that had the focus is gone when its word was left.
   const pointing = pointed !== null
@@ -164,7 +180,7 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, childre
             ${stops.map(place => html`<i key=${`stop-${place}`} className="db-stop" style=${{ width, left: place * width }} />`)}
             ${sheets.map((sheet, index) => html`
               <${Pane}
-                key=${sheet.draft} shelf=${shelf} sheet=${sheet} place=${stand.lying.indexOf(index)} stand=${stand} pinning=${pinning}
+                key=${sheet.draft ?? 'reference'} shelf=${shelf} sheet=${sheet} place=${stand.lying.indexOf(index)} stand=${stand} pinning=${pinning}
               >${foot(index)}<//>`)}
           </div>
         </div>

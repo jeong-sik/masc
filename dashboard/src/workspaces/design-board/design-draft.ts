@@ -10,6 +10,7 @@ import type { Board } from './design-board'
 import { whyNoPicture } from './design-frames'
 import { DesignAlone, DesignFrames, DesignThumbs } from './design-look'
 import { DesignWord } from './design-pinning'
+import { ReferenceEditor, referenceOf, type Reference, type ReferenceImage } from './design-reference'
 import { useSheets } from './design-sheets'
 import { DesignStage } from './design-stage'
 import { troubleIn, type Design } from './design-store'
@@ -43,8 +44,14 @@ function versionName(design: Design, draft: number): string {
   return [`시안 ${draft}`, ...versions].join(' · ')
 }
 
-function Beside({ board, design, draft, before, compare }: {
-  board: Board; design: Design; draft: Draft; before: Draft | undefined; compare: (n: number | null) => void
+type Comparison = number | 'reference' | null
+
+function Beside({ board, design, draft, before, compare, reference, image, onUse, initialFrame }: {
+  board: Board; design: Design; draft: Draft; before: Draft | undefined
+  compare: (choice: Comparison, frame: string) => void
+  reference: Reference | null; image: ReferenceImage | undefined
+  onUse: (value: Reference | null, frame: string) => void
+  initialFrame: string | undefined
 }) {
   const { installationId, shelf } = board
   const alternatives = design.drafts.filter(one => one.n !== draft.n && (one.shots.length > 0 || one.n === before?.n))
@@ -53,14 +60,14 @@ function Beside({ board, design, draft, before, compare }: {
     design: design.design, order: drafts.map(({ n }) => n), shown: Object.fromEntries(drafts.map(({ n, shots }) => [n, shots])),
   }
   const { sheets, frames, frame, setFrame, tall, stand, pinning } = useSheets(
-    board, lot, drafts.length - 1, n => ({ name: `시안 ${n}`, number: n }),
+    board, lot, drafts.length - 1, n => ({ name: `시안 ${n}`, number: n }), image, initialFrame,
   )
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState<'findings' | 'reference' | null>(null)
   const missing = whyNoPicture(draft)
   const picked = (n: number) => design.rounds.some(({ answer }) => answer?.answer === 'this' && answer.draft === n)
   const foot = (index: number) => {
     const { draft: n, name } = sheets[index]!
-    return picked(n)
+    return n !== null && picked(n)
       ? html`<i className="db-band" aria-hidden="true" /><span className="db-clip" data-shut="true"><small>${name}</small>이것</span>`
       : html`<span className="db-clip">${name}</span>`
   }
@@ -68,15 +75,23 @@ function Beside({ board, design, draft, before, compare }: {
     <${DesignStage} shelf=${shelf} sheets=${sheets} tall=${tall} stand=${stand} pinning=${pinning} foot=${foot}>
       <div className="db-versions">
         <h1>${versionName(design, draft.n)}</h1>
-        ${alternatives.length > 0 && html`
+        ${(alternatives.length > 0 || reference?.image) && html`
           <label>비교
-            <select aria-label="비교할 버전" value=${before?.n ?? ''}
-              onChange=${({ currentTarget }: ChangeEvent<HTMLSelectElement>) =>
-                compare(currentTarget.value === '' ? null : Number(currentTarget.value))}>
+            <select aria-label="비교할 버전" disabled=${pinning.pointed !== null} value=${image ? 'reference' : before?.n ?? ''}
+              onChange=${({ currentTarget: { value } }: ChangeEvent<HTMLSelectElement>) =>
+                compare(value === 'reference' ? value : value === '' ? null : Number(value), frame)}>
               <option value="">이 시안만 보기</option>
+              ${reference?.image && html`<option value="reference">참고 화면</option>`}
               ${alternatives.map(one => html`<option key=${one.n} value=${one.n}>${versionName(design, one.n)}</option>`)}
             </select>
           </label>`}
+        <button type="button" className="db-key db-soft" aria-expanded=${open === 'reference'} disabled=${pinning.pointed !== null}
+          onClick=${() => setOpen(open === 'reference' ? null : 'reference')}>
+          ${open === 'reference' ? '취소' : reference ? '참고 화면 변경' : '화면 가져오기'}
+        </button>
+        ${reference?.link && html`<a href=${reference.link.href} target="_blank" rel="noopener noreferrer">
+          원본 열기 · ${reference.link.host}
+        </a>`}
       </div>
       ${missing !== null && html`<p>${missing}</p>`}
       ${draft.note !== '' && html`<p>${draft.note}</p>`}
@@ -84,17 +99,21 @@ function Beside({ board, design, draft, before, compare }: {
     <//>
     <footer className="db-beam">
       <${DesignWord} pinning=${pinning} />
-      ${missing === null && pinning.pointed === null && open && html`<${Findings} draft=${draft} />`}
+      ${pinning.pointed === null && open === 'reference' && html`
+        <${ReferenceEditor} reference=${reference}
+          onUse=${(value: Reference | null) => { setOpen(null); onUse(value, frame) }} />`}
+      ${missing === null && pinning.pointed === null && open === 'findings' && html`<${Findings} draft=${draft} />`}
       <div className="db-bar">
         <a className="db-sign db-back" href=${`#${designStoryLink(installationId, design.design)}`} aria-label="내력으로 돌아가기" title="내력">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
         </a>
-        ${drafts.length > 1 && html`<${DesignThumbs} shelf=${shelf} sheets=${sheets} stand=${stand} chosen=${null} />`}
+        ${sheets.length > 1 && html`<${DesignThumbs} shelf=${shelf} sheets=${sheets} stand=${stand} chosen=${null} />`}
         <${DesignFrames} frames=${frames} frame=${frame} onFrame=${setFrame} />
         <${DesignAlone} stand=${stand} />
         ${missing === null && html`
-          <button type="button" className="db-key db-soft" aria-expanded=${open} onClick=${() => setOpen(!open)}>
-            ${open ? '접기' : '자세히'}
+          <button type="button" className="db-key db-soft" aria-expanded=${open === 'findings'}
+            onClick=${() => setOpen(open === 'findings' ? null : 'findings')}>
+            ${open === 'findings' ? '접기' : '자세히'}
           </button>`}
       </div>
     </footer>`
@@ -102,17 +121,27 @@ function Beside({ board, design, draft, before, compare }: {
 
 export function DesignDraft({ board, design: name, draft: number }: { board: Board; design: string; draft: number }) {
   const { store, installationId } = board
-  const [compared, compare] = useState<number | null>()
+  const stored = referenceOf(board, name)
+  const reference = stored.value
+  const [selection, setSelection] = useState<{ compared: Comparison; frame: string }>()
+  const compare = (compared: Comparison, frame: string) => setSelection({ compared, frame })
+  const onUse = (next: Reference | null, frame: string) => {
+    stored.value = next
+    if (next?.image) compare('reference', frame)
+    else if (selection?.compared === 'reference') compare(null, frame)
+  }
   useEffect(() => store.watchDesign(name), [store, name])
   const known = store.design(name).value
   const drafts = known.kind === 'known' ? known.value.drafts : []
   const draft = drafts.find(({ n }) => n === number)
-  const other = compared === undefined ? draft?.from : compared
+  const other = selection === undefined ? draft?.from : selection.compared
+  const image = other === 'reference' ? reference?.image ?? undefined : undefined
   const before = drafts.find(one => one.n === other && one.n !== number)
   const trouble = troubleIn(known)
-  if (known.kind === 'known' && draft !== undefined && (other === null || before || known.whole || trouble !== undefined)) {
+  if (known.kind === 'known' && draft !== undefined && (other === null || image || before || known.whole || trouble !== undefined)) {
     // Each set of sheets has its own scroll stops, held seam and keyboard positions.
-    return html`<${Beside} key=${before?.n ?? 'alone'} board=${board} design=${known.value}
+    return html`<${Beside} key=${image ? 'reference' : before?.n ?? 'alone'} board=${board} design=${known.value}
+      reference=${reference} image=${image} onUse=${onUse} initialFrame=${selection?.frame}
       draft=${draft} before=${before} compare=${compare} />`
   }
   const say = trouble ?? (known.kind === 'known' && known.whole ? '그런 시안이 없습니다.' : null)

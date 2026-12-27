@@ -63,6 +63,14 @@ async function ensemble(page, app, dialog, pick, action, control, directory, siz
   assert.equal(await pick('bar').inputValue(), '1')
   assert.equal(await pick('note').locator('option').count(), 1)
   assert.equal(await view('track-1').isChecked(), true)
+  await dialog.locator('[data-panel=text]').click()
+  await control('lyricText').fill('가 나')
+  await pick('track').selectOption({ value: '1' })
+  assert.equal(await control('lyricText').inputValue(), '')
+  await pick('track').selectOption({ value: '0' })
+  assert.equal(await control('lyricText').inputValue(), '가 나')
+  await action('resetLyrics').click()
+  await dialog.locator('[data-panel=view]').click()
   await pick('focus').click()
   assert.equal(await pick('tools').isVisible(), false)
   await page.keyboard.press('Escape')
@@ -97,7 +105,6 @@ async function appendix(page, studio, pick, download, directory, size) {
   }, file.toString('utf8'))
   assert.equal(label, 'F major')
   await output('close').click()
-
 }
 
 export async function checkEngraving(page, app, studio, dialog, pick, action, control, download, directory, size) {

@@ -1,12 +1,15 @@
 """Loopback entry point for an independently supervised public Radio receiver.
 
 The Lane remains the only producer and writer. Requests use its public HTTP
-port. The listener can join a station break during a lost connection.
+port. The listener can join a station break during a lost connection. With
+--packages, a receiver whose code a publish changed replaces itself with the
+published one.
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
+from collections.abc import Iterable, Mapping
 from http import HTTPStatus
 from contextlib import suppress
 from itertools import count
@@ -14,6 +17,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import socket
 import sys
 import time
 from urllib.parse import urlsplit
@@ -27,8 +31,9 @@ if not (HERE / "protocol.py").is_file():
 
 from host_priority import hold_clock_priority
 from receiver_breaks import Continuity, Reserve
-from receiver_version import (FORWARDS, SITE_HEADER, loaded_code, offered_page, report_headers,
-                              site_digest)
+from receiver_version import (FORWARDS, SITE_HEADER, code_digest, loaded_code, offered_package,
+                              offered_page, package_code, report_headers, site_digest)
+from stdio_decider import end_process
 from web import (MAX_JSON_BODY, STATIC_FILES, _apply_security_headers, _parse_range,
                  _read_static_safe)
 
@@ -50,8 +55,20 @@ SNAPSHOT_SECONDS = 8.0
 # Every release holds its own copy of the page, so the page need not wait.
 SITE_SECONDS = 2.0
 STREAM_WRITE_TIMEOUT = 15.0
+# How often the receiver asks the station for its schedule and package.
+POLL_SECONDS = 5.0
 # Taking a published page must not hold up the next schedule poll.
 FOLLOW_SECONDS = 5.0
+# A receiver that replaces itself leaves its listening socket open for the next
+# one under this name, so a new connection waits instead of being refused.
+LISTEN_FD = "MASC_RADIO_RECEIVER_LISTEN_FD"
+# A receiver that stops lets what listeners are downloading finish for this
+# long. An event stream never finishes; the browser opens it again.
+STOP_SECONDS = 3.0
+# Loading a receiver takes a few seconds, and many more on a busy machine.
+CHECK_SECONDS = 60.0
+# A receiver that could not be started in time says nothing about its code.
+CHECK_AGAIN_SECONDS = 300.0
 # Bounds only the short schedule and snapshot requests. Streams and listener
 # requests use their own pool, so held SSE or audio cannot queue them.
 CONNECTOR_LIMIT = 64
@@ -85,8 +102,98 @@ def _load_site() -> dict[str, bytes]:
     return files
 
 
+def _command(script: Path) -> list[str]:
+    """This process's own command line, with another receiver to run."""
+    words = [str(script) if word == sys.argv[0] else word for word in sys.orig_argv[1:]]
+    # Bytecode written into a package would change the digest that names it.
+    return [sys.executable, *([] if sys.dont_write_bytecode else ["-B"]), *words]
+
+
+class Successor:
+    """The published receiver that takes over from this one.
+
+    The station names the package it runs from. A package whose receiver code
+    is the same as this process's changes nothing. Any other is started once
+    with --check, and only a receiver that loads there takes over.
+    """
+
+    def __init__(self, packages: Path, code: Mapping[str, bytes], command=_command, clock=time.monotonic):
+        self.packages = packages
+        self.modules: Iterable[str] = tuple(code)
+        self.code = code_digest(code)
+        self.command = command
+        self.clock = clock
+        # The last package that was looked at, and whether its receiver may
+        # take over. None: this machine could not tell, so it is asked again.
+        self.package: str | None = None
+        self.answer: bool | None = None
+        self.asked_at = 0.0
+        # The receiver to run once this one has stopped.
+        self.script: Path | None = None
+
+    @property
+    def checked_package(self) -> str | None:
+        return self.package if self.answer is True else None
+
+    async def prepare(self, package: str) -> None:
+        if self.script is not None:
+            return
+        if package != self.package or (self.answer is None and self.clock() - self.asked_at >= CHECK_AGAIN_SECONDS):
+            answer = await self._loads(package)
+            self.package, self.answer, self.asked_at = package, answer, self.clock()
+
+    async def _loads(self, package: str) -> bool | None:
+        root = self.packages / package
+        script = root / "public_receiver.py"
+        try:
+            if root.is_symlink() or not script.is_file():
+                LOG.warning("Keeping this receiver; the station's package %s is not in %s",
+                            package[:12], self.packages)
+                return False
+            published = await asyncio.to_thread(package_code, root, self.modules)
+            if code_digest(published) == self.code:
+                return False
+            child = await asyncio.create_subprocess_exec(
+                *self.command(script), "--check",
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+            )
+        except OSError as exc:
+            LOG.warning("Keeping this receiver for now; the one in package %s could not start: %s", package[:12], exc)
+            return None
+        try:
+            async with asyncio.timeout(CHECK_SECONDS):
+                status = await child.wait()
+        except TimeoutError:
+            LOG.warning("Keeping this receiver for now; the one in package %s did not load within %g s",
+                        package[:12], CHECK_SECONDS)
+            return None
+        finally:
+            await end_process(child)
+        if status != 0:
+            LOG.warning("Keeping this receiver; the one in package %s does not load (exit %d)",
+                        package[:12], status)
+            return False
+        return True
+
+    def hand_over(self, package: str) -> None:
+        # Schedule polling continues while aiohttp drains event streams.
+        # Another GracefulExit there would interrupt the pending exec.
+        if self.script is not None:
+            return
+        LOG.info("Handing over to the receiver in package %s", package[:12])
+        self.script = self.packages / package / "public_receiver.py"
+        asyncio.get_running_loop().call_soon(_stop)
+
+
+SUCCESSOR = web.AppKey("radio.receiver.successor", Successor)
+
+
+def _stop():
+    raise web.GracefulExit
+
+
 def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpeg: str | None = None,
-                   serve_site: bool = False):
+                   serve_site: bool = False, packages: Path | None = None):
     public = urlsplit(origin)
     if (not public.hostname or public.username is not None or public.password is not None
             or public.scheme not in ("http", "https") or public.path not in ("", "/")
@@ -100,8 +207,11 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
     site = _load_site() if serve_site else {}
     # The worker shows whether this receiver runs what the last publish
     # shipped. Every package module is imported by now.
-    versions = report_headers(site_digest(site) if serve_site else FORWARDS,
-                              loaded_code(HERE, list(sys.modules.values())))
+    code = loaded_code(HERE, list(sys.modules.values()))
+    versions = report_headers(site_digest(site) if serve_site else FORWARDS, code)
+    successor = Successor(packages, code) if packages is not None else None
+    # The package the station runs from, while it answers.
+    station_package: str | None = None
 
     # Each page file, at one route the station serves it from.
     routes = {name: path for path, (name, _) in STATIC_FILES.items()}
@@ -184,6 +294,8 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
     )
     app[BREAKS_CHECKED] = asyncio.Event()
     app[SCHEDULE_CHECKED] = asyncio.Event()
+    if successor:
+        app[SUCCESSOR] = successor
     snapshots: ClientSession
     relays: ClientSession
     fallback = Continuity()
@@ -208,11 +320,15 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
     async def refresh():
         # The public schedule also warms channels with no listeners. Disabled
         # channels disappear, and a station in rehearsal must stay off air.
+        nonlocal station_package
         offered = None
 
         async def station(ch=None):
-            nonlocal offered
+            nonlocal offered, station_package
             seq = next(observations)
+            # A request already in flight when the check finishes can still
+            # name a release that the station has since withdrawn.
+            checked = successor.checked_package if successor else None
             requested_at = clock()
             async with snapshots.get(
                 upstream + "/station", params={"ch": ch} if ch else None,
@@ -221,14 +337,20 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
                 if res.status != 200:
                     # A default lookup with no enabled channels returns 400.
                     # An unknown listener-supplied channel cannot revoke others.
-                    if ch is None and 400 <= res.status < 500:
-                        fallback.withdraw(seq)
+                    if ch is None:
+                        station_package = None
+                        if 400 <= res.status < 500:
+                            fallback.withdraw(seq)
                     return None
                 state = await res.json()
+                selected = state["selected_channel"]
                 fallback.observe_station(state, seq, requested_at=requested_at, received_at=clock())
                 if ch is None:
                     offered = offered_page(res.headers)
-                return state["selected_channel"]
+                    station_package = offered_package(res.headers)
+                    if successor and checked is not None and station_package == checked:
+                        successor.hand_over(checked)
+                return selected
 
         try:
             first = await station()
@@ -240,16 +362,20 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
             if site and offered is not None and offered not in (versions[SITE_HEADER], settled):
                 await follow(offered)
         except DISCONNECT:
-            pass
+            station_package = None
         except (ValueError, KeyError, TypeError, RecursionError, AttributeError):
             LOG.warning("No usable station schedule")
         finally:
             app[SCHEDULE_CHECKED].set()
 
+    async def check_receiver():
+        if successor and station_package is not None:
+            await successor.prepare(station_package)
+
     async def run(update):
         while True:
             await update()
-            await asyncio.sleep(5)
+            await asyncio.sleep(POLL_SECONDS)
 
     def client(limit: int) -> ClientSession:
         return ClientSession(
@@ -265,7 +391,8 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
         async with client(CONNECTOR_LIMIT) as snapshots, client(0) as relays:
             # Serving the producer and noticing a signoff must not wait for
             # a full FFmpeg pass through the station's master recordings.
-            jobs = [asyncio.create_task(run(update)) for update in (refresh, load_library)]
+            # Neither may they wait for another receiver to load.
+            jobs = [asyncio.create_task(run(update)) for update in (refresh, load_library, check_receiver)]
             try:
                 yield
             finally:
@@ -448,6 +575,12 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
     return app
 
 
+def _listen(port: int) -> socket.socket:
+    """Take the socket the receiver before this one left open, or open one."""
+    left = os.environ.pop(LISTEN_FD, None)
+    return socket.create_server(("127.0.0.1", port)) if left is None else socket.socket(fileno=int(left))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--origin", required=True)
@@ -458,7 +591,12 @@ def main(argv=None):
                         help="Hold a copy of the listener page: load this release's page at startup, "
                              "take the page the station publishes while connected, and serve the copy "
                              "online and during a disconnect")
+    parser.add_argument("--packages", type=Path,
+                        help="Published radio packages (<base>/.masc/packages/.<installation>.published). "
+                             "When a publish changes the receiver's code, this process replaces itself with "
+                             "the receiver in the package the station runs from")
     parser.add_argument("--ffmpeg", type=str, help="Path to ffmpeg binary")
+    parser.add_argument("--check", action="store_true", help="Load this receiver, then exit without listening")
     args = parser.parse_args(argv)
     if args.listen_port == args.public_port or not 0 < args.listen_port < 65536:
         parser.error("Choose a separate listener port")
@@ -466,13 +604,25 @@ def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     app = build_receiver(
         origin=args.origin, port=args.public_port, data=args.data_dir, ffmpeg=args.ffmpeg, serve_site=args.serve_site,
+        packages=args.packages,
     )
+    if args.check:
+        return
 
     async def on_time(_app):
         hold_clock_priority()
 
     app.on_startup.append(on_time)
-    web.run_app(app, host="127.0.0.1", port=args.listen_port, access_log=None, handler_cancellation=True)
+    listening = _listen(args.listen_port)
+    # The server closes its socket when it stops. A second handle keeps the
+    # port open until the next receiver accepts on it.
+    held = listening.dup()
+    web.run_app(app, sock=listening, access_log=None, handler_cancellation=True, shutdown_timeout=STOP_SECONDS)
+    successor = app.get(SUCCESSOR)
+    if successor and successor.script:
+        os.set_inheritable(held.fileno(), True)
+        os.environ[LISTEN_FD] = str(held.fileno())
+        os.execv(sys.executable, _command(successor.script))
 
 
 if __name__ == "__main__":

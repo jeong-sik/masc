@@ -1,0 +1,189 @@
+// Stay in the gallery context. Only its sample account can see the sample
+// model settings, and no worker receives the request to run a quiz.
+import assert from 'node:assert/strict'
+import { ROUTE, entityPath } from '../src/routes/paths.ts'
+import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
+import { laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
+import { gqlScheduleRequestFromRest, gqlScheduledAutomationPageData } from '../src/test-support/gate-graphql.ts'
+import { makeAccount, makeJob, makeOrder, makeService, makeSettings, makeStep } from '../src/test-support/model-settings.ts'
+import { checkButton, waitForColours } from './theme-inspection.mjs'
+
+const modelSave = '/api/v1/runtime/models'
+const scheduleSave = '/api/v1/tools/masc_schedule_lane_act_create'
+const manual = '/api/v1/lane-addons/actions'
+const declaration = '/api/v1/lane-addons/declaration'
+const impact = '/api/v1/lane-addons/impact'
+
+function studyRack(id, { instance_id, ...study }) {
+  const binding = { sources: [], timezone: 'Asia/Seoul', language: 'ko', records: [
+    { kind: 'wiki', source_id: 'Wiki' }, { kind: 'artifacts', source_id: 'Artifact', visibilities: ['shared'] },
+  ] }
+  const worker = {
+    instance_id, incarnation: 'gallery', configuration: { id, revision: 'first' },
+    addon_id: 'operator-quiz', run_id: 'practice', title: '아침 퀴즈', revision: 'first',
+    runtime_presence: 'live', stopping: false, observation_seq: 1, rows_count: 0,
+    action_schema: null, phase: { kind: 'attached' }, visibility: { kind: 'operator' }, binding,
+    package: {
+      ui_category: 'memory_judgment', outputs: {}, exported_tools: [], contributions: ['derive', 'act'],
+      refresh_policy: 'source_changes', model_access: 'host_sampling',
+      exact_outputs: { author: { description: '운영자에게 낼 문제를 만듭니다.' }, grade: { description: '운영자의 답을 채점합니다.' } },
+      presentation: { description: 'Wiki와 Artifact에서 달라진 내용을 풀고 출처를 확인합니다.', study, readings: [] },
+    },
+  }
+  const row = {
+    id, instance_id, source_path: 'preview/' + id + '.toml', source_revision: 'source', desired_revision: 'first',
+    applied_revision: 'first', enabled: true, run_id: worker.run_id, title: worker.title, ui_category: worker.package.ui_category,
+    application: { kind: 'applied', instance_id }, package: worker.package, binding, visibility: worker.visibility,
+  }
+  return { row, data: laneAddonsRelayData({
+    configuration: { directory: 'preview', complete: true, issues: [], declarations: [row] },
+    instances: [worker], rows: [], coverage: [{ source_id: instance_id, incarnation: worker.incarnation, complete: true }],
+  }) }
+}
+
+function sample(installation, address) {
+  const { row, data } = studyRack(installation, address)
+  const jobs = ['author', 'grade'].map(key => installation + '/' + key)
+  const order = makeOrder('study', [makeStep('example', 'morning')])
+  const requests = []
+  const schedules = []
+  const names = [modelSave, scheduleSave, manual, declaration, impact, '/graphql']
+  const models = makeSettings({
+    services: [makeService('example', [makeAccount('a', 0)])], defaultOrder: order.name,
+    orders: [order], jobs: jobs.map(job => makeJob(job, [], { lacks: 'TABLE' })),
+  })
+  let settings = models
+  const handle = async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const reply = json => route.fulfill({ json })
+    if (url.pathname === '/graphql') {
+      const read = parseGraphqlRequest(request.url(), { body: request.postData() })
+      if (read?.op === 'LaneAddonsRelayQuery') return reply(data)
+      if (read?.op === 'modelsScreenQuery') return reply({ data: { modelSettings: settings } })
+      if (read?.op === 'ScheduledAutomationPageQuery' && read.vars.payloadTarget === 'lane:' + installation) {
+        return reply({ data: gqlScheduledAutomationPageData(schedules, {
+          activeOnlySelector: read.vars.activeOnly, payloadTargetSelector: read.vars.payloadTarget,
+        }) })
+      }
+    }
+    if (url.pathname === declaration && url.searchParams.get('source_path') === row.source_path) {
+      return reply({
+        file_name: installation + '.toml', source_path: row.source_path, installation_id: installation,
+        source_text: 'id = "' + installation + '"\npackage = "operator-quiz"\n',
+        source_revision: row.source_revision, desired_revision: row.desired_revision,
+        validation: { valid: true, messages: [] }, enabled: true, run_id: row.run_id, binding: row.binding, webhook_ports: [],
+      })
+    }
+    if (url.pathname === impact && url.searchParams.get('installation_id') === installation) {
+      return reply({ installation_id: installation, source_revision: row.source_revision,
+        desired_revision: row.desired_revision, complete: true, items: [] })
+    }
+    if (request.method() !== 'POST' || ![modelSave, scheduleSave, manual].includes(url.pathname)) return route.fallback()
+    const body = request.postDataJSON()
+    requests.push({ path: url.pathname, body })
+    if (url.pathname === modelSave) {
+      settings = { ...models, revision: 'r2', jobs: body.changes.map(change =>
+        makeJob(change.job, order.steps, { answersNow: order.answersNow })) }
+      return reply({ revision: settings.revision, undo: null, warnings: [], keys_left: [] })
+    }
+    if (url.pathname === scheduleSave) {
+      const schedule_id = 'morning'
+      const due = new Date()
+      due.setUTCHours(24, 0, 0, 0) // The next 09:00 in Asia/Seoul.
+      schedules.push(gqlScheduleRequestFromRest({
+        schedule_id, schedule_instance_id: 'practice-request', status: 'scheduled',
+        due_at_iso: due.toISOString(), next_due_at_iso: due.toISOString(), next_due_at: due.getTime() / 1000,
+        requested_by: { kind: 'human_operator', id: 'example' },
+        recurrence: { kind: body.recurrence_kind, hour: body.recurrence_hour, minute: body.recurrence_minute,
+          second: body.recurrence_second, timezone: body.recurrence_timezone },
+        payload_target: 'lane:' + body.installation_id, payload: { kind: 'masc.lane_act', body },
+      }))
+      return reply({ ok: true, data: { schedule_id } })
+    }
+    return route.fulfill({ status: 400, json: { error: 'Unexpected manual round' } })
+  }
+  return { names, handle, jobs, requests, revision: models.revision }
+}
+
+async function inspectFields(fields, size) {
+  await waitForColours(fields)
+  const bounds = await fields.evaluate(section => {
+    const pane = section.closest('.md-detail')
+    if (!pane) throw new Error('Missing installation pane')
+    const frame = pane.getBoundingClientRect()
+    const clipped = []
+    for (const node of section.querySelectorAll('button, input, select, summary')) {
+      const rect = node.getBoundingClientRect()
+      if (rect.width && (rect.left < Math.max(0, frame.left) || rect.right > Math.min(innerWidth, frame.right))) {
+        clipped.push(node.getAttribute('aria-label') ?? node.innerText)
+      }
+    }
+    return { width: innerWidth, pane: frame.width, overflow: section.scrollWidth - section.clientWidth, clipped }
+  })
+  console.info('quiz setup', size, JSON.stringify(bounds))
+  assert.deepEqual(bounds.clipped, [])
+  assert(bounds.overflow <= 0, JSON.stringify(bounds))
+}
+
+const center = locator => locator.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+
+export async function checkStudySetup({ page, size, installation, address, capture, notify }) {
+  const { names, handle, jobs, requests, revision } = sample(installation, address)
+  const origin = new URL(page.url()).origin
+  const local = url => url.origin === origin && names.includes(url.pathname)
+  await page.route(local, handle)
+  try {
+    notify({ dataset: 'lane_addon_declarations' })
+    await page.evaluate(path => { location.hash = path }, entityPath(ROUTE.lanesAddons, installation))
+    const round = page.getByRole('region', { name: 'World 학습' })
+    const schedule = page.getByTestId('addon-schedules-card')
+    const connect = round.getByRole('button', { name: '미설정 작업 2개 함께 연결' })
+    await connect.waitFor()
+    assert(await connect.isDisabled())
+    await round.getByRole('combobox', { name: '복사할 모델 순서' }).selectOption('study')
+    await round.getByText('example / morning', { exact: true }).waitFor()
+    await checkButton(connect)
+    await inspectFields(round, size)
+    await center(round.getByRole('group', { name: '연결할 모델 선택' }))
+    await capture(page, size + '-quiz-setup')
+    assert.deepEqual(requests, [])
+    await connect.click()
+    await round.getByText('응답 가능 2개', { exact: true }).waitFor()
+    const expected = { path: modelSave, body: { expected_revision: revision,
+      changes: jobs.map(job => ({ change: 'set_job', job, enabled: true, steps: [{ service: 'example', model: 'morning' }] })),
+    } }
+    assert.deepEqual(requests, [expected])
+    await round.getByRole('button', { name: '출제·채점 모델', expanded: true }).click()
+    await round.getByRole('button', { name: '직접 설명하기' }).click()
+    await round.getByLabel('문제 수').fill('4')
+    await round.getByLabel('처음 읽을 기간 (시간)').fill('48')
+    await schedule.getByTestId('addon-schedules-empty').waitFor()
+    const start = schedule.getByRole('button', { name: '출제 예약하기' })
+    await center(start)
+    await capture(page, size + '-quiz-round')
+    await start.click()
+    const form = schedule.getByTestId('addon-schedule-form')
+    await form.getByRole('button', { name: '매일', exact: true }).click()
+    await round.getByRole('button', { name: '오답 다시 풀기' }).click()
+    await checkButton(form.getByRole('button', { name: '직접 설명하기', pressed: true }))
+    assert.equal(await form.getByLabel('문제 수').inputValue(), '4')
+    assert.equal(await form.getByLabel('처음 읽을 기간 (시간)').inputValue(), '48')
+    await inspectFields(form, size)
+    await center(form.locator('.wk-when'))
+    await capture(page, size + '-quiz-timetable')
+    assert.deepEqual(requests, [expected])
+    await form.getByRole('button', { name: '예약 등록' }).click()
+    const saved = schedule.getByTestId('addon-schedule-row')
+    await saved.getByRole('button', { name: 'morning 수정' }).waitFor()
+    assert.deepEqual(requests, [expected, { path: scheduleSave, body: {
+      installation_id: installation, action: { kind: 'compose', mode: 'explain', questions: 4, initial_window_hours: 48 },
+      recurrence_kind: 'daily', recurrence_timezone: 'Asia/Seoul', recurrence_hour: 9, recurrence_minute: 0, recurrence_second: 0,
+    } }])
+    await center(saved)
+    await capture(page, size + '-quiz-saved')
+    console.info(size, 'quiz setup', { models: jobs.length, saves: requests.length, scheduled: await saved.count() })
+  } finally {
+    await page.unroute(local, handle)
+  }
+}

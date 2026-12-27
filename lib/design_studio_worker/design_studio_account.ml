@@ -107,8 +107,12 @@ let state (kit : Kit.t) (design : Designs.t) draft =
   | Not_drawn trouble -> "not drawn: " ^ fst (not_drawn (Kit.address draft) trouble)
   | Drawn drawn ->
     let own = List.filter (fun (judged : Judge.judged) -> not judged.bound.house) (Judge.promises drawn) in
-    let kept = List.filter (fun (judged : Judge.judged) -> judged.verdict = Judge.Kept) own in
-    Printf.sprintf "%d of %d promises kept, %d to fix" (List.length kept) (List.length own) (Judge.faults drawn)
+    let count verdict = List.length (List.filter (fun (judged : Judge.judged) -> judged.verdict = verdict) own) in
+    let unmeasured = match count Judge.Not_measured with
+      | 0 -> ""
+      | some -> Printf.sprintf ", %d not measured" some in
+    Printf.sprintf "%d of %d promises kept%s, %d to fix" (count Judge.Kept) (List.length own) unmeasured
+      (Judge.faults drawn)
 
 (* -- What is otherwise. -- *)
 

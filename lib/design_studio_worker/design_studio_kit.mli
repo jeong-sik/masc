@@ -71,6 +71,10 @@ val seen : t -> keeper:string -> Tools.at_draft -> (seen, Reply.refusal) result
 val address : Drafts.t -> string
 val words : t -> Drafts.t -> (Words.t, Reply.refusal) result
 
+val page : t -> Words.t -> (string option, Reply.refusal) result
+(** [None] as long as there is no page. The engine draws a specimen of the
+    foundation then, and says so itself. *)
+
 val worn : t -> keeper:string -> Tools.at_draft -> (string * Foundation.t, Reply.refusal) result
 (** The foundation of a draft that is seen, and the address of that draft. *)
 

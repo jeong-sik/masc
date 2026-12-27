@@ -68,6 +68,21 @@ let every_keeper_gives_out_what_was_chosen ~sw folder =
     "and to go on from", "design_edit", edit ~draft:"slow-bread/2" [ swap "바쁜" "느린" ] ];
   texts "and one went out" [ "slow-bread@1.0.0" ] (out run)
 
+(* Whoever builds with its names needs no page for that. *)
+let a_foundation_goes_out_before_its_page ~sw folder =
+  let run = start ~sw folder in
+  texts "it is drawn without one" [ "glance of  at 390" ]
+    (does run "design_draw" (List.remove_assoc "page" first)).pictures;
+  ignore (does run "design_release" (release []) : told);
+  texts "and it is out" [ "slow-bread@1.0.0" ] (out run);
+  let goes_on more = (does run "design_draw" (("design", string "slow-bread") :: more)).pictures in
+  let with_a_page = [ "glance of " ^ page ^ " at 390" ] in
+  texts "a page goes on from it" with_a_page (goes_on [ "from", `Int 1; "page", string page ]);
+  texts "and stays when only its foundation is sent" with_a_page
+    (goes_on [ "from", `Int 2; "foundation", string "ink = #333" ]);
+  Alcotest.(check bool) "nothing new is no draft" true
+    (call run "design_draw" [ "design", string "slow-bread"; "from", `Int 3 ]).refused
+
 (* What is refused uses no version, so the next one is the first. *)
 let refused_and_then_out run what =
   let told = call run "design_release" (release []) in
@@ -154,6 +169,7 @@ let () =
       test "is the same release again" the_same_draft_is_the_same_release;
       test "says who chose it" it_says_who_chose_it;
       test "goes out by every Keeper once somebody chose it" every_keeper_gives_out_what_was_chosen;
+      test "goes out before it has a page" a_foundation_goes_out_before_its_page;
       test "goes out with its font" nothing_goes_out_without_its_font;
       test "goes out when its files can be read" what_cannot_be_read_does_not_go_out;
       test "skips the first reservation after a lost commit" a_lost_first_commit_never_reuses_its_number;

@@ -140,6 +140,12 @@ let words kit (draft : Drafts.t) =
   Result.map_error (fun why -> Reply.Down (Printf.sprintf "%s cannot be read: %s." (address draft) why))
     (Words.get kit.kept draft.words)
 
+(* The engine, too, takes a blank page for none. *)
+let page kit (words : Words.t) =
+  let+ text = Result.map_error (fun why -> Reply.Down (Printf.sprintf "The page %s." why))
+      (Bytes.get kit.kept words.sheet) in
+  if String.equal (String.trim text) "" then None else Some text
+
 let worn kit ~keeper at =
   let* { draft; address; design = _ } = seen kit ~keeper at in
   let* words = words kit draft in

@@ -58,22 +58,28 @@ let parts = checked (fun parts ->
     Result.map (fun () -> parts) (Masc_result_list.iter read parts)) (by_name any_text)
 
 let draw = closed (
-    let+ asked, sent = known_by (
-        let+ design = need "design" of_a_design
-        and+ page = need "page" (told "HTML with one <style>" text)
-        and+ brief = may "brief" (told "For a new design: what was asked for, in the words of whoever asked" text)
-        and+ foundation = may "foundation" (told "Its text, or the draft or release whose foundation this one wears"
-                                              given_foundation)
-        and+ parts = may "parts" (told "Markup by the name of its tag, such as bread-day" parts)
-        and+ pictures = may "pictures" (told "Files of the shared folder; the page has them as asset:NAME" picture_files)
-        and+ frames = may "frames" (told "Widths, such as 390 or 1440 dark, or sizes, such as 1080x1350" (many ~least:1 text))
-        and+ lang = may "lang" Words.lang
-        and+ from = may "from" (told "The draft that this one goes on from. Foundation, parts, pictures and frames \
-                                      that you leave out are as in that one" from_one)
-        and+ note = note
-        and+ see = see "Frames to see. The first one unless you say; none with []" in
-        { design; page; brief; foundation; parts; pictures; frames; lang; from; note; see }) in
-    Draw (asked, sent))
+    that (function
+        | { page = None; foundation = None; from = None; _ }, (_ : (string * Yojson.Safe.t) list) ->
+          Error "Give a page, or a foundation to see alone"
+        | asked, sent -> Ok (Draw (asked, sent)))
+      (known_by (
+          let+ design = need "design" of_a_design
+          and+ page = may "page" (told "HTML with one <style>. Leave it out to see a foundation alone, as long as \
+                                        there is no page" text)
+          and+ brief = may "brief" (told "For a new design: what was asked for, in the words of whoever asked" text)
+          and+ foundation = may "foundation" (told "Its text, or the draft or release whose foundation this one wears"
+                                                given_foundation)
+          and+ parts = may "parts" (told "Markup by the name of its tag, such as bread-day" parts)
+          and+ pictures = may "pictures" (told "Files of the shared folder; the page has them as asset:NAME"
+                                            picture_files)
+          and+ frames = may "frames" (told "Widths, such as 390 or 1440 dark, or sizes, such as 1080x1350"
+                                        (many ~least:1 text))
+          and+ lang = may "lang" Words.lang
+          and+ from = may "from" (told "The draft that this one goes on from. Page, foundation, parts, pictures and \
+                                        frames that you leave out are as in that one" from_one)
+          and+ note = note
+          and+ see = see "Frames to see. The first one unless you say; none with []" in
+          { design; page; brief; foundation; parts; pictures; frames; lang; from; note; see })))
 
 let where = one_of (List.map (fun where -> Protocol.where_text where, where) [ Protocol.Before; After; First; Last ])
 
@@ -213,7 +219,8 @@ let release = closed (
 let all = [
   { name = draw_name; keeps = true; takes = draw;
     says = "Keep a page as a new draft of a design, draw it, and read what is broken.\n\
-            The answer shows a picture. Call design_read without arguments first: it says how to write a page." };
+            The answer shows a picture. Send a foundation without a page to see it in use. Call design_read without \
+            arguments first: it says how to write a page." };
   { name = edit_name; keeps = true; takes = edit;
     says = "Change a draft of a design, and read what that did to the drawing.\n\
             By exact edits of its page, by lines of its foundation, or with facets of other drafts. It becomes a \

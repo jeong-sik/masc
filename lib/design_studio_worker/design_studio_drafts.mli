@@ -9,7 +9,7 @@ module Store = Design_studio_store
 (** What was done to the draft that this one came from. *)
 type change = {
   marks : (string * string) list option;
-      (** The elements that are in both, before and after. [None] when the page was typed anew. *)
+      (** The elements that are in both, before and after. [None] when no edit says which they are. *)
   edited : string list;  (** Names of the foundation, marks of elements, and [<page>] for all of it. *)
   stayed : string list;  (** Names under a taken facet that kept their value. *)
 }

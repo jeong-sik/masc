@@ -148,7 +148,7 @@ keep area(accent) <= 5%                      because 빨강은 문 하나다
 
 | 파일 | 쓰임 |
 |---|---|
-| `page.html` | 글꼴과 그림이 안에 든 한 장. 어디서 열어도 같다 |
+| `page.html` | 글꼴과 그림이 안에 든 한 장. 어디서 열어도 같다. 아직 페이지가 없으면 토대의 견본인 `specimen.html` 이 나간다 |
 | `sheet.html`, `parts/`, 그림 | 원본. 부품은 웹 컴포넌트와 React 로도 나간다. Vue 와 Svelte 는 웹 컴포넌트를 태그 그대로 쓴다 |
 | `foundation.txt`, `foundation.css` | 토대의 글과, 관계가 살아 있는 CSS (`calc(var(--text-size) * 3.2)`) |
 | `tokens.json`, `tailwind.css` | DTCG 2025.10 과 Tailwind v4. 이 형식이 담지 못한 것은 목록으로 적는다 |
@@ -168,11 +168,11 @@ Figma 파일은 읽지 않는다. 지금 약관이 경쟁 제품에 쓰는 것�
 
 ## 3. Keeper 의 도구
 
-도구를 쓰기 전에 배울 것이 없어야 한다. 처음에는 평범한 HTML 한 장이면 된다. 토대는 나중에 붙여도 된다.
+도구를 쓰기 전에 배울 것이 없어야 한다. 처음에는 평범한 HTML 한 장이면 된다. 토대는 나중에 붙여도 된다. 토대만 먼저 보내도 된다. 그러면 토대를 쓰는 모습을 견본으로 그려 준다. 견본은 그릴 때마다 토대의 줄에서 새로 만들고 저장하지 않는다. 사람이 색과 글자부터 고를 수 있다.
 
 | 도구 | 받는 것 | 답 |
 |---|---|---|
-| `design_draw` | `design`, `page`, 있으면 `brief foundation parts pictures frames from note see` | 번호, 흠과 잰 수, 그림 한 장 |
+| `design_draw` | `design`, `page` 와 `foundation` 가운데 하나 이상, 있으면 `brief parts pictures frames from note see` | 번호, 흠과 잰 수, 그림 한 장 |
 | `design_edit` | `draft`, 그리고 `page`(정확한 글 바꾸기, 넣기, 옮기기, 빼기), `foundation`(바꿀 줄), `take`(`{"colour":"slow-bread/2"}`) 가운데 하나 이상 | 새 번호, 깨진 약속, D2 의 네 갈래 |
 | `design_read` | 없으면 새로 고른 시안과 새 판, 쓰는 법, 내가 들어갈 수 있는 디자인. `of` 에 디자인, 시안, 요소(`slow-bread/4#e12`), 릴리스(`slow-bread@1.0.0`) | 글. 릴리스는 파일로도 준다 |
 | `design_look` | `of` 하나 또는 여럿, `frame at scale state stress moments cases` | 그림 한 장과 설명 |

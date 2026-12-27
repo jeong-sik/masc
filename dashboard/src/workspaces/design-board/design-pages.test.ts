@@ -134,6 +134,7 @@ it('distinguishes case outcomes for the selected frame', async () => {
   fireEvent.click(await screen.findByRole('button', { name: '자세히' }))
   fireEvent.click(screen.getByRole('button', { name: '포인터 올림' }))
   await screen.findByText('검사 완료')
+  await screen.findByRole('img', { name: '포인터 올림' })
   fireEvent.click(screen.getByRole('button', { name: '초점' }))
   await screen.findByText('검사 결과 없음')
   fireEvent.click(screen.getByRole('button', { name: '누름' }))
@@ -142,34 +143,35 @@ it('distinguishes case outcomes for the selected frame', async () => {
   expect(received[0]).toMatchObject({ design: 'slow-bread', frame: '390', side: { draft: 2, render: '5'.repeat(64) } })
 })
 
-it('keeps a late case result out of a different draft', async () => {
+it('keeps a late case result out of a different frame', async () => {
   const picture = '2'.repeat(64)
-  const rendered = (n: number) => [{ frame: '390', width: 390, height: 900, picture, glance: picture, render: String(n).repeat(64) }]
   const design: KeptDesign = {
     ...bread,
-    drafts: [aDraft(3, rendered(3)), aDraft(2, rendered(2), { from: 1 })], rounds: [],
+    drafts: [aDraft(2, [
+      { frame: '390', width: 390, height: 900, picture, glance: picture, render: '5'.repeat(64) },
+      { frame: '1440', width: 1440, height: 900, picture, glance: picture, render: '6'.repeat(64) },
+    ])], rounds: [],
   }
   let finishOld: ((response: Response) => void) | undefined
   between = (_, body) => {
-    const action = (body.arguments as { action?: { kind: string; side?: { draft: number } } } | undefined)?.action
+    const action = (body.arguments as { action?: { kind: string; frame?: string } } | undefined)?.action
     if (action?.kind !== 'check_case') return undefined
-    if (action.side?.draft === 2) return new Promise<Response>(resolve => { finishOld = resolve })
+    if (action.frame === '390') return new Promise<Response>(resolve => { finishOld = resolve })
     return Promise.resolve(Response.json({
-      status: 'confirmed', result: { kind: 'missing', lines: ['현재 시안에는 초점을 받을 요소가 없습니다.'] },
+      status: 'confirmed', result: { kind: 'missing', lines: ['현재 화면에는 초점을 받을 요소가 없습니다.'] },
     }))
   }
   openAt(designDraftLink(board, 'slow-bread', 2), design)
   fireEvent.click(await screen.findByRole('button', { name: '자세히' }))
   fireEvent.click(screen.getByRole('button', { name: '초점' }))
   await waitFor(() => expect(finishOld).toBeDefined())
-  fireEvent.change(screen.getByRole('combobox', { name: '비교할 버전' }), { target: { value: '3' } })
-  fireEvent.click(await screen.findByRole('button', { name: '자세히' }))
+  fireEvent.click(screen.getByRole('button', { name: '넓은 화면 1440' }))
   fireEvent.click(screen.getByRole('button', { name: '초점' }))
-  await screen.findByText('현재 시안에는 초점을 받을 요소가 없습니다.')
   await act(async () => finishOld?.(Response.json({
-    status: 'confirmed', result: { kind: 'measured', lines: ['이전 시안의 검사 결과'], picture },
+    status: 'confirmed', result: { kind: 'measured', lines: ['이전 화면의 검사 결과'], picture },
   })))
-  expect(screen.queryByText('이전 시안의 검사 결과')).toBeNull()
+  await screen.findByText('현재 화면에는 초점을 받을 요소가 없습니다.')
+  expect(screen.queryByText('이전 화면의 검사 결과')).toBeNull()
 })
 
 it('finds a question on a later page of the design', async () => {

@@ -30,7 +30,7 @@ const STATUS: Readonly<Record<Outcome['kind'], string>> = {
 function CasePicture({ shelf, sha, label }: { shelf: Shelf; sha: string; label: string }) {
   useEffect(() => shelf.want([sha]), [shelf, sha])
   const picture = shelf.picture(sha).value
-  if (picture.kind === 'here') return html`<img src=${picture.url} alt=${label} style="max-width:100%;height:auto" />`
+  if (picture.kind === 'here') return html`<img src=${picture.url} alt=${label} style=${{ maxWidth: '100%', height: 'auto' }} />`
   return picture.kind === 'failed'
     ? html`<p role="alert">${picture.say}</p>`
     : html`<p role="status">그림을 읽고 있습니다.</p>`

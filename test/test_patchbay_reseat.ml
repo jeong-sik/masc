@@ -188,8 +188,8 @@ keeper = "host"
         Alcotest.(check string) "cable at the new Keeper" expected cable.id;
         patch, cable
   in
-  let _ = carried "receive" (Path.message_path ~keeper_name:"alice" active) in
-  let patch, cable = carried "send" (Path.answer_path ~keeper_name:"alice" active) in
+  let _ = carried "receive" (Path.message_path ~keeper_name:"alice" ~writer:Guest active) in
+  let patch, cable = carried "send" (Path.answer_path ~keeper_name:"alice" ~writer:Guest active) in
   match Path.answer_reviewer patch cable with
   | Error _ | Ok Patchbay_walks.Not_reviewed -> Alcotest.fail "missing reviewer"
   | Ok (Patchbay_walks.Reviewed_by reviewer) ->

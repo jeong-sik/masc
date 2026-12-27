@@ -124,7 +124,8 @@ test("only the human submit sends the reviewed draft, without the former track i
   assert.equal(requests.length, 1);
   const { submission_id, ...payload } = requests[0];
   assert.match(submission_id, /^[a-f0-9]{32}$/);
-  assert.deepEqual(payload, { channel: "main", listener: "청취자", query: "Second choice", note: "Story" });
+  assert.equal(get("req-listener").placeholder, "청취자");
+  assert.deepEqual(payload, { channel: "main", listener: "", query: "Second choice", note: "Story" });
   assert.equal(get("req-query").value, "");
   assert.equal(get("req-note").value, "");
 });

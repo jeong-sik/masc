@@ -1734,7 +1734,9 @@
     const listener = $("req-listener").value.trim();
     const payload = {
       channel: activeChannel,
-      listener: listener || requestText("Listener", "청취자"),
+      // The station supplies the anonymous name. A late locale response
+      // may change the placeholder, never the contents of a pending request.
+      listener,
       query: chosen?.query || entered,
       note: $("req-note").value.trim(),
     };
@@ -1743,8 +1745,14 @@
     // A catalogue choice keeps its identity when the station retitles it.
     // Keep sending the display fields for the server's missing-track path.
     const { channel, track_id, query, video, note } = payload;
-    const key = JSON.stringify({ channel, listener: payload.listener, note: note.replace(/[\r\n\t ]+/g, " "),
-      ...(track_id ? { track_id } : { query, video }) });
+    // Both station implementations compare plain text in NFC. Leave the
+    // listener's draft and opaque catalogue IDs in their original form.
+    const key = JSON.stringify({
+      channel,
+      listener: listener.normalize("NFC"),
+      note: note.replace(/[\r\n\t ]+/g, " ").normalize("NFC"),
+      ...(track_id ? { track_id } : { query: query.normalize("NFC"), video }),
+    });
     return { entered, chosen, listener, payload, key };
   }
 

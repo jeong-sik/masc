@@ -3,7 +3,7 @@
 import { useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
 import { graphql, useMutation } from 'react-relay'
 import type { BoardPostComposerCreateMutation } from '../../../__generated__/BoardPostComposerCreateMutation.graphql'
-import { AttachmentComposer, type AttachmentComposerProps } from '../../../components/attachments'
+import { AttachmentComposer } from '../../../components/attachments'
 import { currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
 import { html } from '../../../lib/html'
 import { isImeComposing } from '../../../lib/keyboard'
@@ -59,11 +59,6 @@ export function BoardPostComposer(props: {
   const { title, destination: { hearth }, body } = resume(draft)
   const change = (part: Partial<Draft>) => setDraft((now) => ({ ...resume(now), ...part }))
   const choose = (value: string) => change({ destination: { source: 'author', hearth: value } })
-  // Dropping a file can start a draft before either text field is touched.
-  const changeFiles: AttachmentComposerProps['onChange'] = (update) => {
-    if (form.current) setDraft(resume)
-    files.setItems(update)
-  }
   const empty = title.trim() === '' || body.trim() === ''
 
   const send = (event: FormEvent | KeyboardEvent) => {
@@ -149,7 +144,8 @@ export function BoardPostComposer(props: {
       <p className="kn-body-sm">이 작업공간의 구성원 모두가 읽을 수 있습니다. @로 지목해도 읽는 사람은 제한되지 않습니다.</p>
       <${AttachmentComposer}
         items=${files.items}
-        onChange=${changeFiles}
+        onFilesAdded=${() => setDraft(resume)}
+        onChange=${files.setItems}
         disabled=${sending}
         triggerLabel="이미지 · 파일 첨부"
         onError=${setFailure}

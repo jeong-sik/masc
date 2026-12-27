@@ -115,6 +115,9 @@ export function revokeComposerPreviews(items: readonly ComposerAttachmentItem[])
 
 export interface AttachmentComposerProps {
   readonly items: readonly ComposerAttachmentItem[]
+  /** One user action can add several files. Progress, retries and completion
+   * change those files without starting another draft. */
+  readonly onFilesAdded?: () => void
   readonly onChange: (updater: (prev: readonly ComposerAttachmentItem[]) => readonly ComposerAttachmentItem[]) => void
   readonly disabled?: boolean
   readonly maxItems?: number
@@ -132,6 +135,7 @@ export interface AttachmentComposerProps {
 
 export function AttachmentComposer({
   items,
+  onFilesAdded,
   onChange,
   disabled = false,
   maxItems = MAX_COMPOSER_ATTACHMENTS,
@@ -308,6 +312,7 @@ export function AttachmentComposer({
     }
     if (accepted.length === 0) return
 
+    onFilesAdded?.()
     onChange((prev) => [...prev, ...accepted])
 
     for (const item of accepted) {
@@ -325,7 +330,7 @@ export function AttachmentComposer({
       }
       startUpload(item)
     }
-  }, [disabled, maxItems, onChange, onError, startUpload])
+  }, [disabled, maxItems, onChange, onError, onFilesAdded, startUpload])
 
   const handleRetry = useCallback((item: PickedAttachmentItem) => {
     if (disabled) return

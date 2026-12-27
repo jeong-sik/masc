@@ -919,6 +919,35 @@ describe('files', () => {
     ]))
   })
 
+  it('keeps the original destination when the last text is erased while an upload is pending', async () => {
+    openBoard([fakePost('p-1', { hearth: 'ops' }), fakePost('p-2', { hearth: 'lab' })])
+    await screen.findByText('Body of p-1')
+    pick('ops')
+    press(list().getByRole('button', { name: /새 글/ }))
+    write(list().getByPlaceholderText('제목'), 'First title')
+    press(list().getByRole('button', { name: /닫기$/ }))
+    pick('lab')
+    press(list().getByRole('button', { name: /새 글/ }))
+
+    let finish = () => {}
+    const pending = new Promise<Response>((resolve) => { finish = () => resolve(uploaded()) })
+    uploads(() => pending)
+    fireEvent.change(list().getByTestId('attachment-file-input'), { target: { files: [image] } })
+    await waitFor(() => expect(list().getByTestId('attachment-chip').getAttribute('data-status')).toBe('uploading'))
+    write(list().getByPlaceholderText('제목'), '')
+    await act(async () => { finish() })
+    await waitFor(() => expect(list().getByTestId('attachment-chip').getAttribute('data-status')).toBe('ready'))
+    expect(list().getByLabelText<HTMLInputElement>('게시 위치').value).toBe('ops')
+
+    write(list().getByPlaceholderText('제목'), 'Second title')
+    write(list().getByPlaceholderText(/Markdown/), 'With the file')
+    press(send())
+    await waitFor(() => expect(board.variablesOf(creation)).toMatchObject([
+      { input: { hearth: 'ops', attachmentIds: [attachmentId] } },
+    ]))
+    await waitFor(() => expect(list().queryByPlaceholderText('제목')).toBeNull())
+  })
+
   it('keeps the draft visible after removing a failed upload and sends it without the file', async () => {
     await composeWithImage(() => Response.json({ ok: false, error: 'no room' }, { status: 507 }))
     await list().findByRole('button', { name: 'shot.png 재시도' })

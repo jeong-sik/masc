@@ -1,7 +1,7 @@
 // From dashboard/: agent-check -- pnpm exec tsx e2e/theme-gallery.mjs
 // One Chromium process. Each viewport has its own storage, media and session.
 import assert from 'node:assert/strict'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { createServer, preview } from 'vite'
@@ -9,6 +9,7 @@ import { PICTURE_THEMES, COLOR_THEMES } from '../src/lib/appearance-names.ts'
 import { ROUTE } from '../src/routes/paths.ts'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+import { REFRESH_MIN_BUSY_MS } from '../src/components/primitives/refresh-button.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkCustomPalettes } from './theme-palette-check.mjs'
@@ -113,6 +114,89 @@ async function checkScheduleReturn(page) {
     await list.and(page.locator(':focus-within')).waitFor()
     assert(await opener.evaluate(button => document.activeElement === button),
       `Escape must restore the schedule button opened with ${key}`)
+  }
+}
+
+// Measurement only. Reuse the same installed Chromium and fixture server.
+async function measurePulse(origin, width, height, mobile) {
+  const viewport = { width, height }
+  const context = await browser.newContext({ viewport, screen: viewport, isMobile: mobile,
+    hasTouch: mobile, reducedMotion: 'reduce', timezoneId: 'Asia/Seoul' })
+  const page = await context.newPage()
+  page.on('pageerror', error => errors.push(String(error)))
+  page.setDefaultTimeout(12000)
+  const row = { width, height, minimum: REFRESH_MIN_BUSY_MS, statuses: [], passed: false }
+  const requestIsWorld = r => graphqlOperation(r.url(), { body: r.postData() }) === 'PulseDataWorldMemoryQuery'
+  let unavailable = true
+  try {
+    await context.route('**/*', route => {
+      const request = route.request()
+      const url = new URL(request.url())
+      if (url.origin !== origin || url.pathname === DASHBOARD_WORKER_URL) return route.abort()
+      if (unavailable && requestIsWorld(request)) {
+        return route.fulfill({ status: 503, json: { error: 'retry fixture' } })
+      }
+      return route.continue()
+    })
+    page.on('response', response => {
+      if (requestIsWorld(response.request())) row.statuses.push(response.status())
+    })
+    row.step = 'loading'
+    await page.goto(origin + '/dashboard/#' + ROUTE.pulse, { waitUntil: 'domcontentloaded' })
+    const button = page.locator('.pulse-header [data-testid=read-again] button')
+    await button.waitFor()
+    await page.locator('.pulse-kpi-value[data-absent=false]').first().waitFor()
+    row.step = 'failed-read'
+    assert.ok(row.statuses.includes(503))
+    await capture(page, 'pulse-' + width + '-retry')
+    row.before = await button.evaluate(node => {
+      const { left, width, height, right } = node.getBoundingClientRect()
+      return { left, width, height, right, overflow: document.documentElement.scrollWidth - innerWidth }
+    })
+    assert.equal(row.before.overflow, 0)
+    assert.ok(row.before.left >= 0 && row.before.right <= width)
+    row.step = 'immediate-answer'
+    unavailable = false
+    const accepted = page.waitForResponse(r => requestIsWorld(r.request()) && r.status() === 200)
+    await button.evaluate(node => {
+      // HTMLElement.click does not move focus. Record the lifetime of the
+      // exact clicked node and measure the page at the busy paint.
+      const evidence = window.pulseRetry = { pressed: performance.now(), focus: document.activeElement === node }
+      const observer = new MutationObserver(() => {
+        const connected = node.isConnected
+        if (!evidence.busy && connected && node.getAttribute('aria-busy') === 'true') {
+          const { left, width, height, right } = node.getBoundingClientRect()
+          evidence.busy = { left, width, height, right, at: performance.now(), overflow: document.documentElement.scrollWidth - innerWidth }
+        }
+        if (!connected) {
+          evidence.removed = performance.now()
+          observer.disconnect()
+        }
+      })
+      observer.observe(document.body, { subtree: true, attributes: true, childList: true })
+      node.click()
+    })
+    await accepted
+    row.resultAt = await page.evaluate(() => performance.now() - window.pulseRetry.pressed)
+    await page.waitForFunction(() => window.pulseRetry.removed !== undefined)
+    row.trace = await page.evaluate(() => window.pulseRetry)
+    assert.equal(row.trace.focus, false)
+    assert.ok(row.trace.busy)
+    assert.equal(row.trace.busy.width, row.before.width)
+    assert.equal(row.trace.busy.overflow, 0)
+    row.elapsed = row.trace.removed - row.trace.pressed
+    assert.ok(row.elapsed >= row.minimum)
+    assert.equal(await button.count(), 0)
+    await capture(page, 'pulse-' + width + '-done')
+    row.passed = true
+  } catch (error) {
+    row.error = String(error)
+    row.trace ??= await page.evaluate(() => window.pulseRetry).catch(() => undefined)
+    errors.push(String(error))
+    await capture(page, 'pulse-' + width + '-failure').catch(() => {})
+  } finally {
+    await writeFile(join(directory, 'pulse-' + width + '.json'), JSON.stringify(row, null, 2))
+    await context.close()
   }
 }
 
@@ -268,6 +352,9 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
+  for (const [width, height, mobile] of [[320, 784, true], [390, 844, true], [1440, 900, false]]) {
+    await measurePulse(origin, width, height, mobile)
+  }
   for (const mobile of [false, true]) {
     try {
       await scenario(origin, mobile)

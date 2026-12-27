@@ -484,7 +484,6 @@ type pending_emission =
   ; preset_slug : string
   ; subject_key : string
   ; port : emit_port
-  ; fusion_run_id : string
   ; evidence_revision_digest : string
   ; ended_at : float
   }
@@ -502,7 +501,6 @@ let pending_of_receipt
   ; preset_slug = receipt.preset_slug
   ; subject_key = receipt.subject_key
   ; port
-  ; fusion_run_id = receipt.request_id
   ; evidence_revision_digest
   ; ended_at
   }

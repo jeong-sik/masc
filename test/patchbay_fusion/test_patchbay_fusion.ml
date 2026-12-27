@@ -559,7 +559,6 @@ let test_recover_dispatched_without_evidence () =
     Alcotest.(check int) "exactly 1 pending" 1 (List.length pending);
     let (item : FR.pending_emission) = List.hd pending in
     Alcotest.(check string) "request_id" r.FR.request_id item.FR.request_id;
-    Alcotest.(check string) "fusion_run_id" r.FR.request_id item.FR.fusion_run_id;
     Alcotest.(check bool)
       "port is Emit_degraded"
       true

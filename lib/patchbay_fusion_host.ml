@@ -108,20 +108,6 @@ let ending_of_outcome :
            as failure) ->
           Degraded (ES.Judge_failed_terminal failure))
 
-let owed (receipt : FR.receipt) ~port ~evidence_revision_digest ~ended_at :
-    FR.pending_emission =
-  {
-    request_id = receipt.request_id;
-    patch_id = receipt.patch_id;
-    cable_id = receipt.cable_id;
-    preset_slug = receipt.preset_slug;
-    subject_key = receipt.subject_key;
-    port;
-    fusion_run_id = receipt.request_id;
-    evidence_revision_digest;
-    ended_at;
-  }
-
 (* The same request always publishes the same event id, so a signal sent again
    names the row a Keeper's queue already took for it. *)
 let finished_envelope (owed : FR.pending_emission) =
@@ -138,7 +124,7 @@ let finished_envelope (owed : FR.pending_emission) =
               (match owed.port with
               | FR.Emit_settled -> Patchbay_producer.Settled
               | FR.Emit_degraded -> Patchbay_producer.Degraded);
-            run_id = owed.fusion_run_id;
+            run_id = owed.request_id;
             evidence_digest = owed.evidence_revision_digest;
           }))
 
@@ -149,7 +135,7 @@ let finished_envelope (owed : FR.pending_emission) =
 let publish ~masc_dir ~(emit : emit) (owed : FR.pending_emission) =
   let* envelope = finished_envelope owed in
   let* outcome =
-    ES.read_delivery_text ~masc_dir ~run_id:owed.fusion_run_id
+    ES.read_delivery_text ~masc_dir ~run_id:owed.request_id
       ~expected_digest:owed.evidence_revision_digest
   in
   let* () = emit ~patch_id:owed.patch_id ~happened_at:owed.ended_at ~outcome envelope in
@@ -172,7 +158,7 @@ let publish_receipt ~masc_dir ~emit ~request_id =
        ; _
        } as receipt) ->
       publish ~masc_dir ~emit
-        (owed receipt ~port ~evidence_revision_digest ~ended_at)
+        (FR.pending_of_receipt ~receipt ~port ~evidence_revision_digest ~ended_at)
 
 let report ~request_id = function
   | Ok () -> ()

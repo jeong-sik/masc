@@ -181,9 +181,8 @@ val record_degraded :
 val mark_emitted :
   masc_dir:string -> request_id:string -> (receipt, string) result
 
-(** Downstream signal awaiting emission after crash recovery. By contract
-    (RFC §2.4.4), [fusion_run_id] always equals [request_id]
-    (["patchbay-fusion:<64-hex>"]). *)
+(** Downstream signal awaiting emission. [request_id]
+    (["patchbay-fusion:<64-hex>"]) names the run too (RFC §2.4.4). *)
 type pending_emission =
   { request_id : string
   ; patch_id : string
@@ -191,10 +190,17 @@ type pending_emission =
   ; preset_slug : string
   ; subject_key : string
   ; port : emit_port
-  ; fusion_run_id : string
   ; evidence_revision_digest : string
   ; ended_at : float  (** The receipt's [ended_at]. *)
   }
+
+val pending_of_receipt :
+  receipt:receipt ->
+  port:emit_port ->
+  evidence_revision_digest:string ->
+  ended_at:float ->
+  pending_emission
+(** The signal a receipt owes with what its [Terminal_pending_emit] names. *)
 
 type recovered =
   { owed : pending_emission list

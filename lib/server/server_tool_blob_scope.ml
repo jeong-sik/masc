@@ -387,7 +387,7 @@ let scope =
       ]
   ; record_kind_is_receipt =
       (fun name ->
-         Option.is_some (Keeper_tool_call_log.record_kind_of_string name))
+         Option.is_some (Keeper_tool_call_row.record_kind_of_string name))
   ; official_envelope_recognizer =
       (fun fields ->
          List.sort String.compare (List.map fst fields) = [ "message"; "schema" ]

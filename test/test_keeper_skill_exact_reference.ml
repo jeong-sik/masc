@@ -718,7 +718,7 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
     Fs_compat.remove_tree log_root);
   Keeper_tool_call_log.init ~base_path:log_root ();
   let fixture_config = config (source_row ~id:"only" ~path:"skills") in
-  let frozen_body = "FROZEN_SKILL_BODY" ^ String.make Keeper_tool_call_log.max_output_len 'x' in
+  let frozen_body = "FROZEN_SKILL_BODY" ^ String.make Keeper_tool_call_row.max_output_len 'x' in
   let captured_snapshot = snapshot fixture_config
       [ [ "guide", document ~name:"guide" ~description:"exact" frozen_body ] ] in
   let source_id = (List.hd fixture_config.sources).id in

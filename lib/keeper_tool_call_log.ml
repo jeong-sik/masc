@@ -6,12 +6,10 @@
     Unlike {!Tool_metrics_persist} (aggregated counts), this module stores
     the actual I/O for debugging and dashboard inspection.
 
-    Output is truncated to {!max_output_len} bytes to prevent disk
+    Output is truncated to {!Keeper_tool_call_row.max_output_len} bytes to prevent disk
     explosion from large tool results (e.g. full file reads).
 
     @since 2.249.0 — Keeper observability *)
-
-let max_output_len = 4000
 
 module Invocation_key = struct
   type t = Agent_core.Tool_contract.Invocation.t
@@ -251,27 +249,6 @@ let clear_retained_artifacts ~invocation () =
     Invocation_table.remove pending_mcp_images invocation;
     Invocation_table.remove pending_retained_artifacts invocation)
 
-let made_attachments_key = "made_attachments"
-
-let made_attachments_of_row row =
-  let id = function
-    | `String raw -> Attachment_store.parse_id raw
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
-      Error (made_attachments_key ^ " holds an entry that is not an attachment id")
-  in
-  match row with
-  | `Assoc fields ->
-    (match List.assoc_opt made_attachments_key fields with
-     | None -> Ok []
-     | Some (`List items) ->
-       List.fold_right
-         (fun item acc -> Result.bind acc (fun ids -> Result.map (fun id -> id :: ids) (id item)))
-         items (Ok [])
-     | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _) ->
-       Error (made_attachments_key ^ " is not a list"))
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-    Error "a tool call row is not an object"
-
 (* The attachments the call stored, as its producer named them. The hook
    writes them into the row, so a reader never guesses them from the text. *)
 let set_made_attachments ~invocation ids =
@@ -319,17 +296,6 @@ let runtime_observability_contract_json_for_call =
 
 let action_radius_json_for_call =
   Keeper_tool_call_log_context.action_radius_json_for_call
-;;
-
-;;
-
-let route_evidence_json_of_tool_io ~tool_name ~input ~output_text ~execution_evidence =
-  Keeper_tool_call_log_route_evidence.route_evidence_json_of_tool_io
-    ~max_output_len
-    ~tool_name
-    ~input
-    ~output_text
-    ~execution_evidence
 ;;
 
 let execution_evidence_metadata_key = "masc.execution_evidence"
@@ -393,18 +359,6 @@ type store_state =
   }
 
 let store_state = Atomic.make { store = None; configured = None }
-type record_kind =
-  | Tool_call
-  | Lifecycle_event
-[@@deriving enumerate]
-
-let record_kind_to_string = function
-  | Tool_call -> "tool_call"
-  | Lifecycle_event -> "lifecycle_event"
-;;
-
-let record_kind_of_string s = List.find_opt (fun v -> String.equal (record_kind_to_string v) s) all_of_record_kind
-;;
 
 type append_entry =
   { store : Dated_jsonl.t
@@ -847,76 +801,6 @@ let start_flush_fiber ~sw ~clock =
           (Printexc.to_string exn))
 ;;
 
-(** [blob_aware_output_json safe_output] wraps a tool-output string for
-    persistence as the [output] field. When [safe_output] is the quoted
-    [masc:blob ...] marker produced by
-    [Tool_output.encode_for_agent_core], the wire format escapes the inner
-    preview JSON a second time (the marker's quoting + JSON string), which
-    can make the telemetry record illegible and inflate disk usage.
-
-    We decode the marker and emit a structured object instead:
-      {"_blob": {"sha256":"...", "bytes":N, "mime":"...", "preview":"..."}}
-
-    Non-marker outputs keep the historical [String _] shape so that
-    older readers (dashboard, jq scripts) keep working. The dashboard
-    consumers are updated in the same change to accept either shape. *)
-let blob_aware_output_json (output : string) : Yojson.Safe.t =
-  match Tool_output.decode_from_agent_core output with
-  | Tool_output.Decoded reference ->
-    Tool_output.normalized_artifact_ref_to_json reference
-  | Tool_output.Not_marker | Tool_output.Invalid_marker _ -> `String output
-;;
-
-let preview_input_strings (input : Yojson.Safe.t) : Yojson.Safe.t =
-  (* Per-leaf marker-aware truncation. Previously
-     [String.sub (Yojson.Safe.to_string input) 0 (max - suffix)] chopped
-     through a [masc:blob ...] marker embedded in a nested JSON string
-     value and stranded sha256/bytes/mime halfway, corrupting the
-     content-addressed reference. *)
-  Observability_redact.preview_json_strings ~max_len:max_output_len input
-;;
-
-let bound_input_json (input : Yojson.Safe.t) : Yojson.Safe.t =
-  let s = Yojson.Safe.to_string input in
-  if String.length s > max_output_len
-  then `String (Observability_redact.redact_preview ~max_len:max_output_len s)
-  else input
-;;
-
-(* Decided on the raw input. [bound_input_json] turns an oversized object into a
-   preview string, after which a reserved [_blob] key beside large fields can
-   no longer be read off the row. *)
-type input_form =
-  | Arguments_input
-  | Artifact_reference_input
-
-let input_form_key = "input_form"
-
-let input_form_to_string = function
-  | Arguments_input -> "arguments"
-  | Artifact_reference_input -> "artifact_reference"
-;;
-
-let input_form_of_string = function
-  | "arguments" -> Some Arguments_input
-  | "artifact_reference" -> Some Artifact_reference_input
-  | _ -> None
-;;
-
-let input_form_field input =
-  let form =
-    match Tool_output.normalized_artifact_ref_of_json input with
-    | Tool_output.Not_normalized_artifact_ref -> Arguments_input
-    | Tool_output.Decoded_normalized_artifact_ref _
-    | Tool_output.Invalid_normalized_artifact_ref _ -> Artifact_reference_input
-  in
-  input_form_key, `String (input_form_to_string form)
-;;
-
-let recorded_input_form row =
-  Option.bind (Safe_ops.json_string_opt input_form_key row) input_form_of_string
-;;
-
 (* The pool builds the row and the caller appends it. A caller cancelled
    between the two still gets its row written: when the caller's fiber built
    the row itself, no cancellation could arrive there. *)
@@ -929,12 +813,12 @@ let to_the_end write =
 let log_call
       ~keeper_name
       ~tool_name
-      ~(input : Yojson.Safe.t)
-      ~(output_text : string)
-      ~(duration_ms : float)
-      ~(wire_outcome : Tool_result.tool_call_outcome)
-      ?(record_kind = Tool_call)
-      ?(model : string = "")
+      ~input
+      ~output_text
+      ~duration_ms
+      ~wire_outcome
+      ?(record_kind = Keeper_tool_call_row.Tool_call)
+      ?(model = "")
       ?agent_name
       ?turn_kind
       ?lane
@@ -978,485 +862,93 @@ let log_call
       ?on_committed
       ()
   =
-  let board_action_evidence =
-    let evidence = match board_action_evidence with
-      | Some value -> Some value
-      | None -> Option.bind typed_result (fun result ->
-          Board_tool_evidence.of_metadata (Tool_result.metadata result)) in
-    Option.map (Board_tool_evidence.for_tool ~tool_name) evidence
+  let call : Keeper_tool_call_row.call =
+    { keeper_name
+    ; tool_name
+    ; input
+    ; output_text
+    ; duration_ms
+    ; wire_outcome
+    ; record_kind
+    ; model
+    ; agent_name
+    ; turn_kind
+    ; lane
+    ; tool_choice
+    ; thinking_enabled
+    ; prompt_fingerprint
+    ; execution_id
+    ; tool_observation
+    ; physical_execution_id
+    ; tool_use_id
+    ; planned_index
+    ; batch_index
+    ; batch_size
+    ; execution_mode
+    ; typed_result
+    ; disposition
+    ; file_change_evidence
+    ; file_target
+    ; board_action_evidence
+    ; execution_evidence
+    ; artifact_refs
+    ; mcp_view
+    ; mcp_images
+    ; made_attachments
+    ; trace_id
+    ; session_id
+    ; turn
+    ; keeper_turn_id
+    ; task_id
+    ; sandbox_profile
+    ; endpoint
+    ; sandbox_root
+    ; sandbox_roots
+    ; network_mode
+    ; runtime_profile
+    ; answer_source_ids
+    ; result_bytes
+    ; truncated_to
+    ; input_fingerprint
+    ; output_fingerprint
+    }
   in
-  let requires_commit =
-    Option.is_some on_committed
-    || Option.is_some tool_observation || artifact_refs <> [] || Option.is_some mcp_view || mcp_images <> []
-    || made_attachments <> []
-    || Option.exists (fun result -> Tool_result.retained_artifacts result <> []) typed_result
-    || (match board_action_evidence with Some (Ok _) -> true | Some (Error _) | None -> false)
+  let must_commit =
+    Option.is_some on_committed || Keeper_tool_call_row.names_what_must_last call
   in
   match (Atomic.get store_state).store with
-    | None ->
-      record_unavailable_coverage_gap ~keeper_name ~tool_name ?trace_id ();
-      if requires_commit then raise Commit_required_but_store_unavailable
-    | Some (store, canonical_masc_root, base_path) ->
-      let ts = Time_compat.now () in
-      let committed =
-      to_the_end @@ fun () ->
-      (* The row is a function of the call: masking, bounding and repairing
-         its texts reads no state that changes. It is written out here too,
-         so the append has only the file left to touch. *)
-      let row = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-      (* No ambient turn-context fallback. Both production
-         callers (keeper_hooks_agent_core, mcp_server_eio_call_tool) pass their
-         run identity explicitly; filling [None] from a keeper-name-keyed
-         global could attach an unrelated concurrent run's identity. A
-         [None] field now persists as absent, which is honest. *)
-      let model_field =
-        if model = ""
-        then []
-        else [ "model", `String (Boundary_redaction.to_string Boundary_redaction.runtime_model_label) ]
-      in
-      let runtime_profile_field =
-        match runtime_profile with
-        | Some value when String.trim value <> "" -> [ "runtime_profile", `String value ]
-        | _ -> []
-      in
-      let result_bytes_field =
-        match result_bytes with
-        | Some n -> [ "result_bytes", `Int n ]
-        | None -> []
-      in
-      (* task-627: the loop guard's cross-cycle seed reads these two fields
-         off the row. They are computed from the raw input and output at the
-         call boundary — the row's own input/output are redacted and
-         truncated, so recomputing from them would answer a different
-         identity. A row without them cannot match a live call and the seed
-         skips it. *)
-      let input_fingerprint_field =
-        match input_fingerprint with
-        | Some value -> [ "input_fingerprint", `String value ]
-        | None -> []
-      in
-      let output_fingerprint_field =
-        match output_fingerprint with
-        | Some value -> [ "output_fingerprint", `String value ]
-        | None -> []
-      in
-      (* The dated log itself clamps [output_text] to [max_output_len].  Derive
-         the observation truncation marker here when callers supplied exact
-         producer bytes but no stricter upstream clamp.  This keeps direct and
-         composed invocations on the same metric contract. *)
-      let truncated_to =
-        match truncated_to, result_bytes with
-        | None, Some n when n > max_output_len -> Some max_output_len
-        | explicit, _ -> explicit
-      in
-      let truncated_to_field =
-        match truncated_to with
-        | Some n -> [ "truncated_to", `Int n ]
-        | None -> []
-      in
-      (* Top level, beside keeper, because that is where every reader looks:
-         the dashboard's turn-actor resolver checks entry.agent_name first and
-         never descends into runtime_contract, and the OCaml readers use
-         json_string_opt "agent_name" on the entry. The parameter was accepted
-         and then dropped, so a caller that passed one had no way to tell. *)
-      let agent_name_field =
-        match agent_name with
-        | Some value when String.trim value <> "" -> [ "agent_name", `String value ]
-        | Some _ | None -> []
-      in
-      let lane_field =
-        match lane with
-        | Some value -> [ "lane", `String value ]
-        | None -> []
-      in
-      (* Names the turn that made the call: a submitted operation's turn or
-         the keeper's own autonomous cycle. Both produce identical rows
-         otherwise, so a reader joining calls to a submission had to guess
-         from timestamps (#28977). *)
-      let turn_kind_field =
-        match turn_kind with
-        | Some value ->
-          [ "turn_kind", `String (Turn_record.turn_kind_to_string value) ]
-        | None -> []
-      in
-      let tool_choice_field =
-        match tool_choice with
-        | Some value -> [ "tool_choice", `String value ]
-        | None -> []
-      in
-      let thinking_enabled_field =
-        match thinking_enabled with
-        | Some value -> [ "thinking_enabled", `Bool value ]
-        | None -> []
-      in
-      let prompt_fingerprint_field =
-        match prompt_fingerprint with
-        | Some value -> [ "prompt_fingerprint", `String value ]
-        | None -> []
-      in
-      let trace_id_field =
-        match trace_id with
-        | Some value -> [ "trace_id", `String value ]
-        | None -> []
-      in
-      (* Canonical per-execution join key, minted once at
-         the dispatch boundary and shared with the trajectory row. *)
-      let execution_id_field =
-        match execution_id with
-        | Some value ->
-          [ "execution_id", `String (Ids.Execution_id.to_string value) ]
-        | None -> []
-      in
-      let physical_execution_id_field =
-        match physical_execution_id with
-        | Some value -> [ "physical_execution_id", Ids.Execution_id.to_yojson value ]
-        | None -> []
-      in
-      (* Provider call id — the key the agent_core-event rows
-         carry, joining this store to agent_core:tool_called/agent_core:tool_completed. *)
-      let tool_use_id_field =
-        match tool_use_id with
-        | Some value -> [ "tool_use_id", `String value ]
-        | None -> []
-      in
-      let planned_index_field =
-        match planned_index with
-        | Some value -> [ "planned_index", `Int value ]
-        | None -> []
-      in
-      let batch_index_field =
-        match batch_index with
-        | Some value -> [ "batch_index", `Int value ]
-        | None -> []
-      in
-      let batch_size_field =
-        match batch_size with
-        | Some value -> [ "batch_size", `Int value ]
-        | None -> []
-      in
-      let execution_mode_field =
-        match execution_mode with
-        | Some value ->
-          [ ( "execution_mode"
-            , Agent_core.Tool_contract.execution_mode_to_yojson value ) ]
-        | None -> []
-      in
-      (* The typed class rides on the row so a failed call can be split by
-         what failed (dependency, policy, runtime, workflow, operator) without
-         reading its prose; absent on completed and deferred rows. *)
-      let failure_class_field result =
-        match Tool_result.failure_class result with
-        | Some class_ ->
-          [ "failure_class", `String (Tool_result.tool_failure_class_to_string class_) ]
-        | None -> []
-      in
-      let artifact_ref_fields =
-        let typed_refs =
-          match typed_result with
-          | Some result -> Tool_result.retained_artifacts result
-              @ Tool_output.normalized_artifact_refs_in_json (Tool_result.data result)
-          | None -> []
+  | None ->
+    record_unavailable_coverage_gap ~keeper_name ~tool_name ?trace_id ();
+    if must_commit then raise Commit_required_but_store_unavailable
+  | Some (store, canonical_masc_root, base_path) ->
+    let ts = Time_compat.now () in
+    let committed =
+      to_the_end (fun () ->
+        (* The row is written out on the pool as well, so the append has only
+           the file left to touch. Output can hold bytes that are not UTF-8,
+           from a cut or from a program, and a reader would skip the whole row
+           for them, so they are repaired here. *)
+        let row =
+          Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+            Keeper_tool_call_row.to_json ~ts call
+            |> Inference_utils.sanitize_json_utf8
+            |> Dated_jsonl.row)
         in
-        (* A result that went to the model inline is logged as its envelope
-           text, and [truncate_json_document] rewrites that text when it is
-           longer than [max_output_len]. The manifest is read from the text
-           before the cut, so the row names it whatever the length. *)
-        let output_manifest_refs =
-          match Tool_output.decode_structured_reference output_text with
-          | Tool_output.Result_envelope_manifest reference -> [ reference ]
-          | Tool_output.No_structured_reference
-          | Tool_output.Invalid_structured_handle _
-          | Tool_output.Structured_handle _
-          | Tool_output.Invalid_result_envelope_manifest _ -> []
+        let entry =
+          { store; base_path; canonical_masc_root; keeper_name; tool_name; trace_id; row }
         in
-        let refs =
-          List.fold_left
-            (fun (seen, acc) reference ->
-              let normalized = Tool_output.with_preview reference "" in
-              let json = Tool_output.normalized_artifact_ref_to_json normalized in
-              let key = Yojson.Safe.to_string json in
-              if Set_util.StringSet.mem key seen
-              then seen, acc
-              else Set_util.StringSet.add key seen, (key, json) :: acc)
-            (Set_util.StringSet.empty, [])
-            (artifact_refs @ output_manifest_refs @ typed_refs)
-          |> snd
-          |> List.sort (fun (k1, _) (k2, _) -> String.compare k1 k2)
-          |> List.map snd
-        in
-        if refs = [] then [] else [ "artifact_refs", `List refs ]
-      in
-      (* The blob collector follows these normalized references as long as
-         the execution row lives. Only this invocation's host carrier can
-         populate the viewer field. Never infer it from output text, model
-         artifacts, remote JSON or private receipts. *)
-      let mcp_fields =
-        let encode reference =
-          Tool_output.normalized_artifact_ref_to_json (Tool_output.with_preview reference "") in
-        if record_kind <> Tool_call || Option.is_none execution_id then []
-        else
-          let images = match mcp_images with
-            | _ when wire_outcome <> Tool_result.Ok -> []
-            | [] -> [] | images -> [ "mcp_images", `List (List.map encode images) ] in
-          match mcp_view with
-          | Some view when wire_outcome = Tool_result.Ok
-              || (wire_outcome = Tool_result.Error && Keeper_mcp_view.mask_only view) ->
-              ("mcp_view", Keeper_mcp_view.to_json view) :: images
-          | Some _ | None -> images in
-      let typed_result_fields =
-        match typed_result with
-        | Some result ->
-          [ "disposition", `String (Tool_result.string_of_disposition result) ]
-          @ failure_class_field result
-        | None ->
-          (* The ordinary hook carries disposition and producer-owned artifact
-             references separately, without synthesising a full typed payload
-             from the model-facing output text. *)
-          (match disposition with
-           | Some d ->
-             (* This shape carries the class itself as the [Failed] payload.
-                [failure_class_field] reads a full [result], which this path
-                does not have. *)
-             let failure_class_of_shape =
-               match d with
-               | Tool_result.Failed class_ ->
-                 [ ( "failure_class"
-                   , `String (Tool_result.tool_failure_class_to_string class_) )
-                 ]
-               | Tool_result.Completed () | Tool_result.Deferred () -> []
-             in
-             [ "disposition", `String (Tool_result.string_of_disposition d) ]
-             @ failure_class_of_shape
-           | None -> [])
-      in
-      let wire_outcome_field =
-        [ ( "wire_outcome"
-          , `String (Tool_result.string_of_tool_call_outcome wire_outcome) )
-        ]
-      in
-      let board_action_evidence_field =
-        match board_action_evidence with
-        | None -> []
-        | Some (Ok fact) -> [ "board_action_evidence", Board_tool_evidence.to_yojson fact ]
-        | Some (Error _) ->
-          [ "board_action_evidence", `Assoc
-              [ "schema", `String Board_tool_evidence.schema; "kind", `String "invalid" ] ]
-      in
-      let file_change_evidence_field =
-        match file_change_evidence with
-        | Some evidence ->
-          [ ( "file_change_evidence"
-            , Keeper_file_change_evidence.to_yojson evidence ) ]
-        | None -> []
-      in
-      let file_target_field =
-        match file_target with
-        | Some target -> [ "file_target", Keeper_file_target.to_yojson target ]
-        | None -> []
-      in
-      let made_attachments_field =
-        match made_attachments with
-        | [] -> []
-        | made ->
-          [ ( made_attachments_key
-            , `List
-                (List.map
-                   (fun sha256 -> `String (Attachment_store.id_of_sha256 sha256))
-                   made) )
-          ]
-      in
-      (* Secret-bearing keys are masked before anything reads the evidence. It
-         is stored with the same per-leaf bound as [input] (a receipt's detail
-         can quote the payload's stderr); route evidence reads the masked
-         object, which keeps its shape. *)
-      let redacted_execution_evidence =
-        Option.map Observability_redact.redact_input_json execution_evidence
-      in
-      let execution_evidence_field =
-        match redacted_execution_evidence with
-        | Some evidence ->
-          [ "execution_evidence", bound_input_json (preview_input_strings evidence) ]
-        | None -> []
-      in
-      let session_id_field =
-        match session_id with
-        | Some value -> [ "session_id", `String value ]
-        | None -> []
-      in
-      let turn_field =
-        match turn with
-        | Some value -> [ "turn", `Int value ]
-        | None -> []
-      in
-      let keeper_turn_id_field =
-        match keeper_turn_id with
-        | Some value -> [ "keeper_turn_id", `Int value ]
-        | None -> []
-      in
-      let task_id_field =
-        match task_id with
-        | Some value -> [ "task_id", `String value ]
-        | None -> []
-      in
-      let sandbox_profile_field =
-        match sandbox_profile with
-        | Some value -> [ "sandbox_profile", `String value ]
-        | None -> []
-      in
-      let network_mode_field =
-        match network_mode with
-        | Some value ->
-            [ "network_mode", `String (Keeper_types_profile_sandbox.network_mode_to_string value) ]
-        | None -> []
-      in
-      let input_fields =
-        input |> Observability_redact.redact_input_json |> preview_input_strings
-      in
-      let safe_input = bound_input_json input_fields in
-      let display = Keeper_mcp_view.observed_text ~recorded:output_text mcp_view in
-      let safe_output =
-        Observability_redact.truncate_json_document
-          ~max_len:max_output_len display
-      in
-      let output_json = blob_aware_output_json safe_output in
-      let runtime_contract =
-        Keeper_runtime_contract.runtime_observability_contract_json_from_fields
-          ~keeper_name
-          ?trace_id
-          ?session_id
-          ?keeper_turn_id
-          ?task_id
-          ?sandbox_profile
-          ?sandbox_root
-          ?sandbox_roots
-          ?network_mode
-          ?runtime_profile
-          ()
-      in
-      let execution_completed =
-        match typed_result, disposition, wire_outcome with
-        | Some (Tool_result.Completed _), _, _
-        | None, Some (Tool_result.Completed ()), _
-        | None, None, Tool_result.Ok ->
-          Some true
-        | Some (Tool_result.Deferred _ | Tool_result.Failed _), _, _
-        | None, Some (Tool_result.Deferred () | Tool_result.Failed _), _
-        | None, None, Tool_result.Error ->
-          Some false
-        | None, None, Tool_result.Unknown -> None
-      in
-      let action_radius_field =
-        match execution_completed, endpoint with
-        | None, None -> []
-        | None, Some _ | Some _, (Some _ | None) ->
-          let error =
-            if execution_completed = Some false then Some safe_output else None
-          in
-          (* The endpoint and target identify the requested scope even when
-             the whole argument object is too large or the call did not settle. *)
-          let radius_input = if Option.is_some endpoint then input_fields else safe_input in
-          [ ( "action_radius"
-            , Keeper_runtime_contract.action_radius_json
-                ~tool_name
-                ~input:radius_input
-                ~duration_ms
-                ?error
-                ?sandbox_target:sandbox_profile
-                ?endpoint
-                () )
-          ]
-      in
-      let route_evidence_field =
-        match
-          route_evidence_json_of_tool_io
-            ~tool_name
-            ~input:safe_input
-            ~output_text:display
-            ~execution_evidence:redacted_execution_evidence
-        with
-        | Some evidence -> [ "route_evidence", evidence ]
-        | None -> []
-      in
-      (* The tool's name stays before the long fields: a reader that wants the
-         rows of some tools parses the others no further than their name. *)
-      let json =
-        `Assoc
-          ([ "ts", `Float ts
-           ; "record_kind", `String (record_kind_to_string record_kind)
-           ; "keeper", `String keeper_name
-           ; "tool", `String tool_name
-           ; "input", safe_input
-           ; input_form_field input
-           ; "output", output_json
-           ; "duration_ms", `Float duration_ms
-           ; "runtime_contract", runtime_contract
-           ]
-           @ action_radius_field
-           @ route_evidence_field
-           @ agent_name_field
-           @ model_field
-           @ runtime_profile_field
-           @ turn_kind_field
-           @ lane_field
-           @ tool_choice_field
-           @ thinking_enabled_field
-           @ prompt_fingerprint_field
-           @ execution_id_field
-           @ (match tool_observation with
-              | None -> []
-              | Some observation ->
-                [ "tool_observation", Tool_observation.to_yojson observation ])
-           @ physical_execution_id_field
-           @ tool_use_id_field
-           @ planned_index_field
-           @ batch_index_field
-           @ batch_size_field
-           @ execution_mode_field
-           @ wire_outcome_field
-           @ typed_result_fields
-           @ board_action_evidence_field
-           @ artifact_ref_fields
-           @ mcp_fields
-           @ file_change_evidence_field
-           @ file_target_field
-           @ made_attachments_field
-           @ execution_evidence_field
-           @ trace_id_field
-           @ (match record_kind, List.sort_uniq String.compare answer_source_ids with
-              | Tool_call, (_ :: _ as sources) ->
-                  ["answer_source_ids", `List (List.map (fun id -> `String id) sources)]
-              | Tool_call, [] | Lifecycle_event, _ -> [])
-           @ session_id_field
-           @ turn_field
-           @ keeper_turn_id_field
-           @ task_id_field
-           @ sandbox_profile_field
-           @ network_mode_field
-           @ result_bytes_field
-           @ truncated_to_field
-           @ input_fingerprint_field
-           @ output_fingerprint_field)
-      in
-      (* Sanitize UTF-8 before persisting.  Tool output may contain invalid
-         byte sequences (truncated UTF-8, binary output from subprocess
-         captures) that would corrupt the JSONL file and cause downstream
-         readers — including the dashboard — to silently skip entire rows. *)
-      Dated_jsonl.row (Inference_utils.sanitize_json_utf8 json))
-      in
-      let entry = { store; base_path; canonical_masc_root; keeper_name; tool_name; trace_id; row } in
-      if requires_commit
-      then Some (append_to_store_result ~committed:(ref false) entry)
-      else (
-        append_or_enqueue entry;
-        None)
-      in
-      (* Whoever is told of the commit may wait for a reader, and a stopped
-         turn does not wait with it. *)
-      (match committed with
-       | None -> ()
-       | Some (Ok ()) ->
-         Option.iter (fun notify -> notify ()) on_committed
-       | Some (Error exn) -> raise exn)
+        if must_commit
+        then Some (append_to_store_result ~committed:(ref false) entry)
+        else (
+          append_or_enqueue entry;
+          None))
+    in
+    (* Whoever is told of the commit may wait for a reader, and a stopped turn
+       does not wait with it. *)
+    (match committed with
+     | None -> ()
+     | Some (Ok ()) -> Option.iter (fun notify -> notify ()) on_committed
+     | Some (Error exn) -> raise exn)
 ;;
 
 let keeper_matches name json =

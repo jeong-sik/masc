@@ -322,7 +322,7 @@ let test_action_provenance_survives_task_switch () =
   let row ?task ?trace turn =
     `Assoc (["keeper", `String "me"; "keeper_turn_id", `Int turn;
              "tool", `String "read_file"; "input", `Assoc ["path", `String "file"];
-             Masc.Keeper_tool_call_log.input_form_field (`Assoc ["path", `String "file"]);
+             Masc.Keeper_tool_call_row.input_form_field (`Assoc ["path", `String "file"]);
              "disposition", `String "failed"; "wire_outcome", `String "error";
              "output", `String "unavailable"]
             @ (match task with None -> [] | Some id -> ["task_id", `String id])
@@ -364,7 +364,7 @@ let test_action_occurrences_keep_source_order () =
   let row ?trace turn tool =
     `Assoc (["keeper", `String "me"; "keeper_turn_id", `Int turn;
       "task_id", `String "task-A"; "tool", `String tool; "input", `Assoc [];
-      Masc.Keeper_tool_call_log.input_form_field (`Assoc []);
+      Masc.Keeper_tool_call_row.input_form_field (`Assoc []);
       "disposition", `String "failed"; "wire_outcome", `String "error"]
       @ (match trace with None -> [] | Some id -> ["trace_id", `String id])) in
   let project ~clipped rows = Actions.turns_of_rows ~keeper_name:"me" ~max_turns:10

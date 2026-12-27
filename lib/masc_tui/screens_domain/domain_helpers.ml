@@ -418,28 +418,23 @@ let draw_observed_placeholder ~grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?b
 let format_age = Format_val.format_age_short
 
 let format_local_datetime ~tz_offset_sec ts =
-  match Wire_common.parse_rfc3339_unix ts with
-  | Error _ -> ts
-  | Ok unix_ts ->
-      let shifted = unix_ts +. Float.of_int tz_offset_sec in
-      let utc_fmt = Wire_common.format_unix_rfc3339 shifted in
-      let base =
-        if String.length utc_fmt = 20 && Char.equal utc_fmt.[19] 'Z' then
-          String.sub utc_fmt 0 10 ^ " " ^ String.sub utc_fmt 11 8
-        else utc_fmt
+  match Wire_common.on_local_clock ~tz_offset_sec ts with
+  | None -> ts
+  | Some (date, time) ->
+      let zone =
+        if tz_offset_sec = 0 then "UTC"
+        else
+          let minutes = Int.abs tz_offset_sec / 60 in
+          Printf.sprintf "%c%02d:%02d"
+            (if tz_offset_sec > 0 then '+' else '-')
+            (minutes / 60) (minutes mod 60)
       in
-      if tz_offset_sec = 0 then base ^ " UTC"
-      else
-        let sign = if tz_offset_sec > 0 then '+' else '-' in
-        let abs_s = Int.abs tz_offset_sec in
-        let oh = abs_s / 3600 in
-        let om = (abs_s mod 3600) / 60 in
-        Printf.sprintf "%s %c%02d:%02d" base sign oh om
+      String.concat " " [ date; time; zone ]
 
 let format_unix_at format at_unix =
-  if Float.is_finite at_unix && at_unix > 0.0 then
-    format (Wire_common.format_unix_rfc3339 at_unix)
-  else Glyph.to_utf8 Glyph.Missing_absent
+  match Time_codec.rfc3339_of_unix_checked at_unix with
+  | Ok written when at_unix > 0.0 -> format written
+  | Ok _ | Error _ -> Glyph.to_utf8 Glyph.Missing_absent
 
 let short_hash = Text_util.short_hash
 

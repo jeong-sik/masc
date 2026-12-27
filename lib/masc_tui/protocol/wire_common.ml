@@ -114,150 +114,19 @@ let unwrap_v2_or_raw json =
       else Ok (None, json)
   | bad -> field_type_error "response" "an object" bad
 
-(* Pure civil date <-> days since 1970-01-01 (Howard Hinnant's algorithm). *)
-let days_from_civil ~year ~month ~day =
-  let y = if month <= 2 then year - 1 else year in
-  let era = (if y >= 0 then y else y - 399) / 400 in
-  let yoe = y - (era * 400) in
-  let m_adj = if month > 2 then month - 3 else month + 9 in
-  let doy = ((153 * m_adj) + 2) / 5 + day - 1 in
-  let doe = (yoe * 365) + (yoe / 4) - (yoe / 100) + doy in
-  (era * 146097) + doe - 719468
-
-let civil_from_days z =
-  let z = z + 719468 in
-  let era = (if z >= 0 then z else z - 146096) / 146097 in
-  let doe = z - (era * 146097) in
-  let yoe =
-    (doe - (doe / 1460) + (doe / 36524) - (doe / 146096)) / 365
-  in
-  let y = yoe + (era * 400) in
-  let doy = doe - ((365 * yoe) + (yoe / 4) - (yoe / 100)) in
-  let mp = ((5 * doy) + 2) / 153 in
-  let day = doy - (((153 * mp) + 2) / 5) + 1 in
-  let month = if mp < 10 then mp + 3 else mp - 9 in
-  let year = if month <= 2 then y + 1 else y in
-  (year, month, day)
-
-let is_leap_year y = (y mod 4 = 0 && y mod 100 <> 0) || y mod 400 = 0
-
-let days_in_month ~year ~month =
-  match month with
-  | 1 | 3 | 5 | 7 | 8 | 10 | 12 -> 31
-  | 4 | 6 | 9 | 11 -> 30
-  | 2 -> if is_leap_year year then 29 else 28
-  | _ -> 0
-
-let[@inline] parse_2_digits s off =
-  let d0 = Char.code (String.unsafe_get s off) - 48 in
-  let d1 = Char.code (String.unsafe_get s (off + 1)) - 48 in
-  if d0 >= 0 && d0 <= 9 && d1 >= 0 && d1 <= 9 then (d0 * 10) + d1 else -1
-
-let[@inline] parse_4_digits s off =
-  let hi = parse_2_digits s off in
-  let lo = parse_2_digits s (off + 2) in
-  if hi >= 0 && lo >= 0 then (hi * 100) + lo else -1
-
-let[@inline] is_trim_ws = function
-  | ' ' | '\t' | '\n' | '\r' | '\012' -> true
-  | _ -> false
-
 let parse_rfc3339_unix raw =
-  let raw_len = String.length raw in
-  let rec trim_left i =
-    if i < raw_len && is_trim_ws (String.unsafe_get raw i) then trim_left (i + 1)
-    else i
-  in
-  let rec trim_right i start =
-    if i > start && is_trim_ws (String.unsafe_get raw (i - 1)) then
-      trim_right (i - 1) start
-    else i
-  in
-  let start = trim_left 0 in
-  let stop = trim_right raw_len start in
-  let n = stop - start in
-  if n < 20 then Error (Printf.sprintf "invalid RFC3339 timestamp %S" raw)
-  else
-    let sep = String.unsafe_get raw (start + 10) in
-    if
-      String.unsafe_get raw (start + 4) <> '-'
-      || String.unsafe_get raw (start + 7) <> '-'
-      || (sep <> 'T' && sep <> 't' && sep <> ' ')
-      || String.unsafe_get raw (start + 13) <> ':'
-      || String.unsafe_get raw (start + 16) <> ':'
-    then Error (Printf.sprintf "invalid RFC3339 timestamp %S" raw)
-    else
-      let year = parse_4_digits raw start in
-      let month = parse_2_digits raw (start + 5) in
-      let day = parse_2_digits raw (start + 8) in
-      let hour = parse_2_digits raw (start + 11) in
-      let minute = parse_2_digits raw (start + 14) in
-      let second = parse_2_digits raw (start + 17) in
-      if year < 0 || month < 0 || day < 0 || hour < 0 || minute < 0 || second < 0
-      then Error (Printf.sprintf "invalid RFC3339 digits in %S" raw)
-      else if
-        month < 1 || month > 12 || day < 1
-        || day > days_in_month ~year ~month
-        || hour > 23 || minute > 59 || second > 60
-      then Error (Printf.sprintf "out-of-range RFC3339 timestamp %S" raw)
-      else
-        let rec scan_frac idx frac scale =
-          if idx < stop then
-            let d = Char.code (String.unsafe_get raw idx) - 48 in
-            if d >= 0 && d <= 9 then
-              scan_frac (idx + 1) (frac +. (float_of_int d *. scale)) (scale *. 0.1)
-            else (idx, frac)
-          else (idx, frac)
-        in
-        let p = start + 19 in
-        let idx, frac, frac_ok =
-          if p < stop && String.unsafe_get raw p = '.' then
-            let next_i, f = scan_frac (p + 1) 0.0 0.1 in
-            (next_i, f, next_i > p + 1)
-          else (p, 0.0, true)
-        in
-        if not frac_ok then
-          Error (Printf.sprintf "invalid fractional seconds in %S" raw)
-        else
-          let finish tz =
-            let days = days_from_civil ~year ~month ~day in
-            Ok
-              ((Float.of_int days *. 86400.0)
-              +. Float.of_int ((hour * 3600) + (minute * 60) + second - tz)
-              +. frac)
-          in
-          if idx = stop - 1
-             && let c = String.unsafe_get raw idx in c = 'Z' || c = 'z'
-          then finish 0
-          else if
-            idx + 6 = stop
-            && (let c = String.unsafe_get raw idx in c = '+' || c = '-')
-            && String.unsafe_get raw (idx + 3) = ':'
-          then
-            let sign = if String.unsafe_get raw idx = '+' then 1 else -1 in
-            let th = parse_2_digits raw (idx + 1) in
-            let tm = parse_2_digits raw (idx + 4) in
-            if th >= 0 && th <= 23 && tm >= 0 && tm <= 59 then
-              finish (sign * ((th * 3600) + (tm * 60)))
-            else Error (Printf.sprintf "invalid timezone offset in %S" raw)
-          else Error (Printf.sprintf "missing or invalid timezone in %S" raw)
+  Time_codec.parse_rfc3339 ~strict:false (String.trim raw)
+  |> Result.map_error (fun Time_codec.Invalid_rfc3339 ->
+         Printf.sprintf "invalid RFC3339 timestamp %S" raw)
 
-let format_unix_rfc3339 ts =
-  if not (Float.is_finite ts) then "1970-01-01T00:00:00Z"
-  else
-    let whole = Int64.of_float (Float.floor ts) in
-    let day_secs = 86400L in
-    let days64 =
-      if whole >= 0L then Int64.div whole day_secs
-      else Int64.div (Int64.sub whole (Int64.sub day_secs 1L)) day_secs
-    in
-    let rem = Int64.to_int (Int64.sub whole (Int64.mul days64 day_secs)) in
-    let year, month, day = civil_from_days (Int64.to_int days64) in
-    let hour = rem / 3600 in
-    let minute = (rem mod 3600) / 60 in
-    let second = rem mod 60 in
-    Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02dZ" year month day hour minute
-      second
+let on_local_clock ~tz_offset_sec raw =
+  let open Option.Syntax in
+  let* at = Result.to_option (parse_rfc3339_unix raw) in
+  let+ written =
+    Result.to_option
+      (Time_codec.rfc3339_of_unix_checked (at +. Float.of_int tz_offset_sec))
+  in
+  (String.sub written 0 10, String.sub written 11 8)
 
 let decode_timestamp_unix json key =
   match required_member json key with
@@ -267,22 +136,13 @@ let decode_timestamp_unix json key =
   | Ok (`String s) -> parse_rfc3339_unix s
   | Ok bad -> field_type_error key "a unix timestamp or RFC3339 string" bad
 
-let is_blank_string s =
-  let len = String.length s in
-  let rec loop i =
-    if i >= len then true
-    else if is_trim_ws (String.unsafe_get s i) then loop (i + 1)
-    else false
-  in
-  loop 0
-
 let decode_optional_timestamp_unix json key =
   match assoc_member_opt key json with
   | None | Some `Null -> Ok None
   | Some (`Float f) when Float.is_finite f -> Ok (Some f)
   | Some (`Int i) -> Ok (Some (Float.of_int i))
   | Some (`String s) ->
-      if is_blank_string s then Ok None
+      if String.equal (String.trim s) "" then Ok None
       else
         let* ts = parse_rfc3339_unix s in
         Ok (Some ts)

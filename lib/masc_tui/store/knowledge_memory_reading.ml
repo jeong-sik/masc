@@ -170,7 +170,7 @@ let reading_sanitize_single_line = Text_util.sanitize_single_line
 
 let memory_date at =
   match Memory_instant.utc_seconds at with
-  | Some whole -> Wire_common.format_unix_rfc3339 whole
+  | Some whole -> Time_codec.rfc3339_of_unix whole
   | None -> Glyph.to_utf8 Glyph.Missing_absent
 
 let memory_change_time ~rev ~at =

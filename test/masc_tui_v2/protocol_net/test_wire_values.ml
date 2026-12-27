@@ -20,10 +20,18 @@ let test_wire_common () =
   Alcotest.(check string) "data" {|{"x":42}|} (Yojson.Safe.to_string data);
   (* RFC3339 roundtrip *)
   let ts = expect_ok "rfc3339" (Wire_common.parse_rfc3339_unix "2026-11-21T18:04:28Z") in
-  Alcotest.(check string) "rfc3339 format" "2026-11-21T18:04:28Z"
-    (Wire_common.format_unix_rfc3339 ts);
   let ts_tz = expect_ok "rfc3339 +09:00" (Wire_common.parse_rfc3339_unix "2026-11-22T03:04:28+09:00") in
   Alcotest.(check (float 0.001)) "tz matches UTC" ts ts_tz;
+  let clock tz_offset_sec raw = Wire_common.on_local_clock ~tz_offset_sec raw in
+  Alcotest.(check (option (pair string string)))
+    "the local date can be the next one"
+    (Some ("2026-11-22", "03:04:28"))
+    (clock (9 * 3600) " 2026-11-21T18:04:28.750Z ");
+  Alcotest.(check (option (pair string string)))
+    "no day is made up for one the month lacks" None (clock 0 "2026-02-29T00:00:00Z");
+  Alcotest.(check (option (pair string string)))
+    "a clock past year 9999 has no four-digit date" None
+    (clock 3600 "9999-12-31T23:30:00Z");
   (* Public unauthenticated /health — NO paths, NO fabricated workspace identity *)
   let public_health_json =
     parse_json

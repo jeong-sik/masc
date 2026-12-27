@@ -269,7 +269,7 @@ let render_incidents_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             ~heading:
               (Printf.sprintf "%s%s · %s" (origin pen incident)
                  (summary pen incident)
-                 (Wire_common.format_unix_rfc3339 incident.occurred_at_unix));
+                 (Drawer.occurred_at incident));
           rule over_logs ~label:(say pen ~ko:"연관 로그" ~en:"Related Logs");
           draw_logs pen ~rect:logs ~scroll:(Int.max 0 (scroll - detail_end)) related
       | Drawer.Raw { rect; lines } ->

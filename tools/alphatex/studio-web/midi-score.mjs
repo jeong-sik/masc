@@ -90,9 +90,12 @@ export function openMidiScore(host, { bridge, current, edit, closed }) {
   function showFirstMeasure() {
     const { paper } = ui
     const box = preview.first
-    // Keep a user's scroll in a long score. Only follow the opening bar
-    // while a small screen or the timing report moves that bar out of view.
-    if (!box || !paper.clientHeight || Math.abs(paper.scrollTop - preview.opening) > 1) return
+    if (!box || !paper.clientHeight) return
+    // A larger viewport can clamp the previous automatic scroll, even to
+    // zero. Only a move away from that reachable position belongs to the reader.
+    const limit = Math.max(0, paper.scrollHeight - paper.clientHeight)
+    const expected = Math.min(preview.opening, limit)
+    if (Math.abs(paper.scrollTop - expected) > 1) return
     const fits = box.y + box.h <= paper.clientHeight
     paper.scrollTop = fits ? 0 : Math.max(0, box.y - Math.max(0, (paper.clientHeight - box.h) / 2))
     preview.opening = paper.scrollTop

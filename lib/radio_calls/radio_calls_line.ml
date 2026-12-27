@@ -82,6 +82,14 @@ let give_up db (kept : Signal.kept) =
 type check =
   Database.writing -> Signal.kept -> at:float -> (Laws.instruction, string) result
 
+type review = {
+  action : Laws.instruction;
+  publish : unit -> unit;
+}
+
+type inspect =
+  Database.writing -> Signal.kept -> at:float -> (review, string) result
+
 type start =
   | Goes of Signal.kept * Letter.t * float option
   | Ends of ended
@@ -118,22 +126,26 @@ let recheck db t (known : Signal.kept) ~action ~at =
 
 let start db t (seen : Signal.kept) ~check ~now =
   Database.transaction db (fun db ->
-    let read = Database.reading db in
-    let* known = Signal.find read seen.id in
-    let* on_air = Radio_store.Mode.on_air read in
+    let unchanged_effect start = start, Fun.id in
+    let* known = Signal.find (Database.reading db) seen.id in
+    let* on_air = Radio_store.Mode.on_air (Database.reading db) in
     let at = now () in
     match known with
     | Some kept when unchanged seen kept && (on_air || not (Kinds.live_only kept.signal.sg_call.cl_kind)) ->
       (match useless_from kept with
-       | Some instant when instant <= at -> Result.map (fun ended -> Ends ended) (give_up db kept)
+       | Some instant when instant <= at ->
+         let+ ended = give_up db kept in
+         unchanged_effect (Ends ended)
        | Some _ | None ->
          match check with
-         | None -> reserve db t kept
-         | Some _ when kept.next_attempt_at > at -> Ok (Ends Not_now)
-         | Some check ->
-           let* action = check db kept ~at in
-           recheck db t kept ~action ~at)
-    | Some _ | None -> Ok (Ends Not_now))
+         | None -> Result.map unchanged_effect (reserve db t kept)
+         | Some _ when kept.next_attempt_at > at -> Ok (unchanged_effect (Ends Not_now))
+         | Some inspect ->
+           let* { action; publish } = inspect db kept ~at in
+           let+ start = recheck db t kept ~action ~at in
+           start, publish)
+    | Some _ | None -> Ok (unchanged_effect (Ends Not_now)))
+
 let record db (kept : Signal.kept) ~event ~reconnected ~at outcome =
   Database.transaction db (fun db ->
     let failed failure = Result.map (fun () -> false) (Signals.failed db kept.id failure ~at) in
@@ -194,8 +206,9 @@ let transmit clock t (kept : Signal.kept) letter ~until ~now ~stop =
       let answer, trouble = answered ~event:letter.event reply in
       Answer (answer, trouble)
 
-let deliver clock db t ~now ~connections ?check ?stop (kept : Signal.kept) =
-  let* start = start db t kept ~check ~now in
+let send clock db t ~now ~connections ~check ~stop (kept : Signal.kept) =
+  let* start, publish = start db t kept ~check ~now in
+  publish ();
   match start with
   | Ends ended -> Ok ended
   | Goes (kept, letter, until) ->
@@ -216,3 +229,13 @@ let deliver clock db t ~now ~connections ?check ?stop (kept : Signal.kept) =
     | Deadline -> Database.transaction db (fun db -> give_up db kept)
     | Timed_out -> finish Laws.A_nothing "MASC did not answer the radio call before its timeout"
     | Answer (answer, trouble) -> finish answer trouble
+
+let plain (check : check) db kept ~at =
+  let+ action = check db kept ~at in
+  { action; publish = Fun.id }
+
+let deliver clock db t ~now ~connections ?check ?stop kept =
+  send clock db t ~now ~connections ~check:(Option.map plain check) ~stop kept
+
+let inspected clock db t ~now ~connections ~check ~stop kept =
+  send clock db t ~now ~connections ~check:(Some check) ~stop:(Some stop) kept

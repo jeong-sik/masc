@@ -62,7 +62,9 @@ val assess :
   at:float -> (assessment, string) result
 (** Inspect the live row in the same transaction as a sender's reservation.
     [config] is the resolved lineup for this transaction, including any
-    temporary channels. A different station connection is refused. *)
+    temporary channels. A different station connection is refused.
+    Propagate [Error] out of the transaction. A replacement may have
+    stopped the previous notice before creating its successor. *)
 
 val decision : assessment -> decision
 (** Only [Send] permits this news notice to leave. A damaged notice is

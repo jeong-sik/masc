@@ -46,3 +46,20 @@ val deliver :
     A preempted or expired preparation will not retry. A receipt already
     obtained is recorded even if cancellation wins the database lock.
     Runs in {!Masc_http_client.with_scoped_pool}. *)
+
+type review = {
+  action : Radio_calls_laws.instruction;
+  publish : unit -> unit;
+}
+
+type inspect =
+  Radio_store.Database.writing -> Radio_store.Signal.kept -> at:float -> (review, string) result
+(** The publication belongs to this reservation alone. It must be
+    nonblocking and must not raise. It runs once after a successful
+    commit, including a committed postponement, never on rollback. *)
+
+val plain : check -> inspect
+
+val inspected :
+  _ Eio.Time.clock -> Radio_store.Database.t -> t -> now:(unit -> float) -> connections:(unit -> int) ->
+  check:inspect -> stop:unit Eio.Promise.t -> Radio_store.Signal.kept -> (ended, string) result

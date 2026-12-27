@@ -376,7 +376,8 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   ui.profile.value = ['score', 'tab'].includes(profile) ? profile : 'score-tab'
   ui.entry.onclick = focusPaper
   ui.commands.onclick = palette.open
-  const confirming = new Set([ui.save, ui.play, ui.repeat, ui.print, ui.download, ui.commands])
+  const confirming = new Set([ui.save, ui.play, ui.repeat, ui.print, ui.download, ui.commands,
+    ui.showInspector, ui.showPalette, ui.showOverview, ui.focus])
   ui.paper.onblur = event => {
     const target = event.relatedTarget
     if (confirming.has(target) || [ui.transport, ui.palette, ui.overview].some(node => node.contains(target))) return
@@ -433,7 +434,8 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       return
     }
     if (event.target.closest('input,textarea,select')) return
-    if (event.target === ui.paper && (event.metaKey || event.ctrlKey) && !event.altKey) {
+    const trackCell = ui.overview.contains(event.target) && event.target.closest('[data-overview=cell]')
+    if ((event.target === ui.paper || trackCell) && (event.metaKey || event.ctrlKey) && !event.altKey) {
       if (event.shiftKey && key === 'v') {
         event.preventDefault()
         if (event.repeat || !entry.commit()) return

@@ -14,7 +14,7 @@
 .ms-gp-score-area > .ms-gp-page { flex:1 1 0 }
 .ms-gp-score-area > .ms-gp-palette { flex:0 0 10.75rem; min-height:0; min-width:0 }
 .ms-gp-score-area:has(> .is-horizontal) { flex-direction:column }
-.ms-gp-score-area > .ms-gp-palette.is-horizontal { flex:0 0 auto; max-height:min(6rem,34%) }
+.ms-gp-score-area > .ms-gp-palette.is-horizontal { flex:0 0 auto; min-height:38px; max-height:min(6rem,34%) }
 .ms-gp-workspace > .ms-gp-overview {
   flex:0 0 var(--gp-overview-height,22%); min-width:0; min-height:0; overflow:hidden;
   box-sizing:border-box;

@@ -14,6 +14,7 @@ import { panelDivider } from './gp-divider.mjs'
 import { writtenPractice } from './gp-practice.mjs'
 import { shell, locate } from './gp-editor-ui.mjs'
 import { writtenEntry } from './gp-entry.mjs'
+import { scoreScreen } from './gp-screen.mjs'
 import { adjacentBeat, fromPlayedBeats, isBeatRange, passageName, withBeatAnchor } from './gp-beat-selection.mjs'
 import { passageTools } from './gp-passage-tools.mjs'
 import { moveToString } from './gp-transpose.mjs'
@@ -47,6 +48,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   const surface = previewSurface(ui.paper, bridge.drawScore, select, {
     mode: () => ui.unit.value, string: () => entry.state().string,
     moveString: (start, string) => apply(moveToString(start, string), { inputString: string }),
+    plan: (position, profile) => screen.plan(position, profile),
   })
   const positions = new Map()
   const selection = writtenTools({ archive, position: () => pos, select, report, fail, apply, refresh: inspect })
@@ -62,6 +64,16 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     },
   })
   const focusPaper = () => ui.paper.focus({ preventScroll: true })
+  const screen = scoreScreen(ui, dialog, {
+    engine, current: () => archive.current, position: () => pos, fail, commit: entry.commit,
+    reading(on) {
+      if (on) {
+        soundDesk?.detach()
+        composer?.stop()
+      } else inspect()
+    },
+    redraw: (move = {}) => select({ inputString: entry.state().string, ...move }, true),
+  })
   const palette = commandPalette(host, {
     commands: () => writtenCommands({ current: archive.current, pos, ui, select, apply, selection, passage }),
     focus: focusPaper, commit: entry.commit, fail,
@@ -133,6 +145,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     ui.redo.disabled = !archive.canRedo || pending
     ui.save.disabled = ui.download.disabled = ui.print.disabled = ui.close.disabled = ui.commands.disabled = pending
     ui.tools.inert = pending
+    ui.zoom.disabled = ui.focus.disabled = pending
     ui.compose.inert = pending
     ui.mix.inert = ui.practice.inert = pending
     dialog.setAttribute('aria-busy', String(pending))
@@ -164,6 +177,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     soundDesk?.update(archive.current, pos, page === 'mix')
     if (ui.tools.hidden) return
     if (page === 'range') return selection.draw(ui.tools)
+    if (page === 'view') return screen.draw(ui.tools)
     if (page === 'passage') return passage.draw(ui.tools)
     gpInspector(ui.tools, page, archive.current, pos, apply, { engine, zip, stringCursor: entry.state().string })
   }
@@ -316,11 +330,11 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     if (pending || archive.dirty && !window.confirm('저장하지 않은 GP 기보 편집을 닫을까요?')) return
     dispose()
   }
-  for (const [key, title] of Object.entries({ compose: '작곡', mix: '믹서', practice: '연습', ...inspectorTabs, range: '구간', passage: '박 · 성부' })) {
+  for (const [key, title] of Object.entries({ compose: '작곡', mix: '믹서', practice: '연습', view: '보기', ...inspectorTabs, range: '구간', passage: '박 · 성부' })) {
     const button = document.createElement('button')
     button.dataset.panel = key
     button.textContent = title
-    button.onclick = () => { page = key; inspect(); (lower[key] ?? ui.tools).scrollTop = 0 }
+    button.onclick = () => { screen.exitFocus(); page = key; inspect(); (lower[key] ?? ui.tools).scrollTop = 0 }
     ui.tabs.append(button)
   }
   for (const [i, key] of ['track', 'staff', 'bar', 'voice', 'beat', 'note'].entries()) {
@@ -341,8 +355,8 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   ui.before.onclick = e => select({ bar: pos.bar - 1, beat: 0, note: 0, anchor: e.shiftKey ? pos.anchor : undefined })
   ui.after.onclick = e => select({ bar: pos.bar + 1, beat: 0, note: 0, anchor: e.shiftKey ? pos.anchor : undefined })
   ui.unit.onchange = () => mode(ui.unit.value)
-  ui.span.onclick = () => { page = isBeatRange(pos) ? 'passage' : 'range'; ui.tools.scrollTop = 0; inspect() }
-  ui.meter.onclick = () => { page = 'range'; ui.tools.scrollTop = 0; inspect() }
+  ui.span.onclick = () => { screen.exitFocus(); page = isBeatRange(pos) ? 'passage' : 'range'; ui.tools.scrollTop = 0; inspect() }
+  ui.meter.onclick = () => { screen.exitFocus(); page = 'range'; ui.tools.scrollTop = 0; inspect() }
   ui.play.onclick = () => playback(false)
   ui.repeat.onclick = () => playback(true)
   ui.undo.onclick = () => history('undo')
@@ -354,7 +368,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     soundDesk?.detach()
     try {
       printing = openGpPrint(host, {
-        bridge, score: archive.current.score, track: pos.track, profile: ui.profile.value, title: name(),
+        bridge, score: archive.current.score, track: pos.track, tracks: screen.tracks(), profile: ui.profile.value, title: name(),
         selection: pos.bar === pos.anchor ? null : selectedBars(pos),
         closed() { printing = null; if (active()) ui.print.focus() },
       })
@@ -368,14 +382,14 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     else report('')
   }
   ui.close.onclick = leave
-  dialog.oncancel = event => { event.preventDefault(); leave() }
+  dialog.oncancel = event => { event.preventDefault(); if (!screen.exitFocus()) leave() }
   dialog.onclose = dispose
   dialog.onkeydown = event => {
     event.stopPropagation()
     if (pending || event.isComposing) return
     const key = event.key.toLowerCase()
     if (ui.compose.contains(event.target) && event.target.closest('input,textarea,select,[contenteditable]')) return
-    if (event.target === ui.paper && (entry.handle(event) || palette.handle(event))) return
+    if (event.target === ui.paper && (screen.handle(event) || entry.handle(event) || palette.handle(event))) return
     if (key === 'p' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault()
       ui.print.click()
@@ -391,6 +405,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       if (event.shiftKey && key === 'v') {
         event.preventDefault()
         if (event.repeat || !entry.commit()) return
+        screen.exitFocus()
         page = 'range'
         inspect()
         selection.showPaste(ui.tools)

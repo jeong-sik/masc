@@ -49,7 +49,7 @@ export function screenView(engine, current, index, profile, options) {
   }
 }
 
-export function scoreScreen(ui, dialog, { engine, current, position, redraw, fail, commit }) {
+export function scoreScreen(ui, dialog, { engine, current, position, redraw, fail, commit, reading }) {
   let state = defaults()
   const zoom = ui.zoom
   zoom.replaceChildren(...zooms.map(value => option(value, value + '%')))
@@ -73,6 +73,7 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
   zoom.value = String(state.zoom)
   function focus(on) {
     dialog.classList.toggle('is-reading', on)
+    reading(on)
     ui.focus.setAttribute('aria-pressed', String(on))
     ui.focus.textContent = on ? '도구 표시' : '악보만'
     ui.paper.focus({ preventScroll: true })

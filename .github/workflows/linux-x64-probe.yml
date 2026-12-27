@@ -16,6 +16,7 @@ on:
           - ego-runtime-macos-arm64
           - installable-runtime-macos-arm64
           - dashboard-looks
+          - radio-python
 
       candidate_sha:
         description: Candidate source SHA (required for exec shim and Ego/installable runtime; optional for macOS runtime)
@@ -41,6 +42,72 @@ permissions:
   contents: read
 
 jobs:
+  radio-python:
+    if: inputs.target == 'radio-python'
+    name: Compare radio Python diagnostics before and after the receipt changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: before
+          ref: 49cadd7237a161d52e24259c3a49adff14dc722c
+          sparse-checkout: addons
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: candidate
+          sparse-checkout: addons
+          fetch-depth: 2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Install the locked radio dependencies and the repository's Python checks
+        run: |
+          set -euo pipefail
+          cmp before/addons/tests/radio_ci_requirements.txt candidate/addons/tests/radio_ci_requirements.txt
+          git -C candidate diff --exit-code HEAD^ HEAD -- addons pyrightconfig.json
+          git -C candidate rev-parse HEAD^
+          python3 -m venv "$RUNNER_TEMP/receiver"
+          source "$RUNNER_TEMP/receiver/bin/activate"
+          python -m pip install --quiet --no-deps --only-binary=:all: --require-hashes -r candidate/addons/tests/radio_ci_requirements.txt
+          python -m pip install --quiet --only-binary=:all: ruff==0.14.8 pyright==1.1.407
+          python --version
+          ruff --version
+          pyright --version
+      - name: Check the three paths from the listener PR with its runtime import paths
+        run: |
+          set -euo pipefail
+          source "$RUNNER_TEMP/receiver/bin/activate"
+          export PYTHONPYCACHEPREFIX="$RUNNER_TEMP/cache"
+          dest="$GITHUB_WORKSPACE/reports"
+          mkdir "$dest"
+          packages=$(python -c 'import site; print(site.getsitepackages()[0])')
+          files=(addons/radio/live_voice.py addons/radio/web.py addons/tests/test_radio_web.py)
+          for tree in before candidate; do
+            pushd "$tree"
+            git rev-parse HEAD
+            printf '%s\n' "$PWD/addons/radio" "$PWD/addons" "$PWD/addons/tests" > "$packages/station.pth"
+            lint=0
+            types=0
+            ruff check --no-cache "${files[@]}" 2>&1 | tee "$dest/$tree-ruff.txt" || lint=$?
+            pyright --outputjson --threads 1 "${files[@]}" > "$dest/$tree.json" || types=$?
+            jq '.summary' "$dest/$tree.json"
+            jq -r '.generalDiagnostics[] | [.file, (.range.start.line + 1), .severity, .rule, .message] | @tsv' "$dest/$tree.json"
+            echo "$tree ruff=$lint pyright=$types"
+            popd
+          done
+          (( lint == 0 && types == 0 ))
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: radio-diagnostics-${{ github.sha }}
+          path: reports/
+          if-no-files-found: error
+
   dashboard-looks:
     if: inputs.target == 'dashboard-looks'
     name: Exercise dashboard themes in Chromium

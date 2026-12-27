@@ -50,7 +50,15 @@
         leave('a picture of another origin, out of sight or too large, with a grey field in its place')
         address = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${wide}" height="${high}"><rect width="100%" height="100%" fill="gray"/></svg>`)
       }
-      if (tag === 'canvas') Object.assign(to.style, { backgroundImage: `url("${address}")`, backgroundSize: '100% 100%', backgroundOrigin: 'content-box', backgroundRepeat: 'no-repeat' })
+      if (tag === 'canvas') {
+        const style = getComputedStyle(from)
+        to.replaceChildren()
+        // Without scripts a browser draws a canvas as plain inline fallback, not as a box of its own size.
+        Object.assign(to.style, {
+          ...(from.getClientRects().length ? { ...(style.display === 'inline' ? { display: 'inline-block' } : {}), width: style.width, height: style.height } : {}),
+          backgroundImage: `url("${address}")`, backgroundPosition: '0 0', backgroundSize: '100% 100%', backgroundOrigin: 'content-box', backgroundRepeat: 'no-repeat'
+        })
+      }
       else {
         for (const name of ['src', 'sizes', 'loading']) to.removeAttribute(name)
         to.setAttribute('srcset', `${address} ${density}x`)

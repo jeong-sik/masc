@@ -19,6 +19,9 @@ val editions : t -> (string * string) list
 
 type reader = Operator | Member of string
 
+val admitted : Radio_station.Config.t -> reader -> bool
+(** The reader may inspect the editor and the monthly forecast. *)
+
 val status :
   t -> Radio_station.Config.t -> at:float -> reader:reader -> channel:string ->
   ((string * Yojson.Safe.t) list, string) result

@@ -11,4 +11,5 @@ Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "radio_reel_laws.ml"
   accepts evergreen permitted covers due playable
-  in_month fits_day inside_rest stronger scheduled current page.
+  in_month fits_day inside_rest stronger scheduled current page
+  empty_supply include_kind ready.

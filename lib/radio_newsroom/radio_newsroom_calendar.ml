@@ -188,6 +188,32 @@ let status t (ctx : Clock.context) ~current ~reader =
       Preview.status preview ctx.station ~at:ctx.at ~reader ~channel:ctx.place.channel.id
     | None | Some _ -> Ok []
 
+type overview = { ready : bool; calendar : Yojson.Safe.t }
+
+let overview t (ctx : Clock.context) ~current ~reader ~outputs =
+  let station = ctx.station and channel = ctx.place.channel.id in
+  let view = Reel.view t.library station in
+  let* supply = Reel.supply view ~channel ~at:ctx.at in
+  let* ready, error, inventory = match supply with
+    | Unpublished -> Ok (false, false, [])
+    | Interrupted_supply -> Ok (false, true, [])
+    | Available { ready; eligible; expires_at } ->
+      let+ today = Radio_store.Date.at station.zone (Radio_store.Instant.second ctx.at) in
+      let expires = Option.fold ~none:`Null ~some:(fun at -> `Float at) expires_at in
+      ready, false, [ "month", `String (Radio_store.Date.month_to_string today);
+                      "eligible", eligible; "expires_at", expires ] in
+  let* notes =
+    if not (current && Preview.admitted station reader) then Ok []
+    else
+      let* recipient = Shows.editor_line station ~outputs station.calendar_editor in
+      let+ pages = status t ctx ~current ~reader in
+      let editor = Option.fold ~none:`Null ~some:(fun name -> `String name) station.calendar_editor in
+      ("editor", editor) :: ("editor_wired", `Bool (Option.is_some recipient)) :: pages in
+  if not (Reel.current view) then Error "the station library changed during the report"
+  else
+    let calendar = `Assoc ([ "ready", `Bool ready; "update_error", `Bool error ] @ inventory @ notes) in
+    Ok { ready; calendar }
+
 let page t (ctx : Clock.context) ~current ~reader ~month ~offset ~limit ~edition =
   match Atomic.get t.latest with
   | Some { preview; _ } when current && Preview.checked_at preview <= ctx.at ->

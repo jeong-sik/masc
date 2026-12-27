@@ -1,4 +1,3 @@
-module Address = Design_studio_address
 module Bytes = Design_studio_bytes
 module Kit = Design_studio_kit
 module Reply = Design_studio_reply
@@ -51,20 +50,20 @@ let detect_media bytes =
     else if is_otf_flavor magic && has_sfnt_directory bytes then Some "font/otf"
     else None
 
-let font (kit : Kit.t) { Tools.family; file; weight; italic } =
-  let* content = Shared.file kit file in
+let font (kit : Kit.t) ~files { Tools.family; file; weight; italic } =
+  let* content = Shared.handed_over kit ~files file in
   if String.length content > max_font_bytes then
     Error
       (Reply.Wrong
-         (Printf.sprintf "%s is larger than %d MB, the limit for a font file." (Address.quoted file)
+         (Printf.sprintf "%s is larger than %d MB, the limit for a font file." (Shared.named file)
             (max_font_bytes / (1024 * 1024))))
   else
     match detect_media content with
-    | None -> Error (Reply.Wrong (Address.quoted file ^ " is not a valid WOFF2, TTF or OTF font file."))
+    | None -> Error (Reply.Wrong (Shared.named file ^ " is not a valid WOFF2, TTF or OTF font file."))
     | Some media ->
       let+ bytes = Kit.down (Bytes.put kit.kept content) in
       { Words.family; media; bytes; weight; italic }
 
-let given kit = function
+let given kit ~files = function
   | None -> Ok None
-  | Some files -> Result.map Option.some (Masc_result_list.map (font kit) files)
+  | Some fonts -> Result.map Option.some (Masc_result_list.map (font kit ~files) fonts)

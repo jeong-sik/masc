@@ -20,7 +20,7 @@ let create kit ~guide ~max_reply_bytes =
   { kit; questions = Question.create (kit ()).Kit.store; guide; max_reply_bytes }
 
 let for_a_keeper kit ~guide ~keeper ~files = function
-  | Tools.Draw (asked, sent) -> Make.draw kit ~keeper (asked, sent)
+  | Tools.Draw (asked, sent) -> Make.draw kit ~keeper ~files (asked, sent)
   | Edit (asked, sent) -> Make.edit kit ~keeper (asked, sent)
   | Read asked -> Read.answer kit ~guide ~keeper asked
   | Look asked -> Look.answer kit ~keeper asked

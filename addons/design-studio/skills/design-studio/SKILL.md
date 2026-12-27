@@ -33,7 +33,8 @@ know the screen that they use, and see at once when whoever drew the new one nev
    and its colours, letters and sizes have names in a foundation. Hold its picture against the screen, and read
    what did not come along. The next family of its list draws for a font that does not come by its name, such as
    that of a brand, until you give its file: `design_draw` with `from` that draft and `fonts`. Which ones come by
-   their name stands in `references/hangul.md`.
+   their name stands in `references/hangul.md`. A picture that the page only points to stands empty. Save its file and
+   send it in `pictures` in the same way, then write `asset:NAME` in its place with `design_edit`.
 4. Go on from that draft with `design_edit`: what nobody asked you to change stays. Put it before the person
    together with the new ones, so that they see what they would give up.
 
@@ -41,7 +42,14 @@ know the screen that they use, and see at once when whoever drew the new one nev
 or the id of an attachment; the whole `text`; or a `file` in the shared folder. Do not write out as `text` what is a
 file already: `keeper_artifact_transfer` with `export` gives you the `artifact` of one in your workspace. It can have
 1 MiB, and a picture 32 MiB. Look at the size of a page first, since a larger one is refused only after somebody has
-approved the call. `from` says what it is:
+approved the call.
+
+Pictures and fonts for `design_draw` come in the same two ways, as `artifact` or as `file`:
+`"pictures": [{"name": "loaf.webp", "artifact": "<sha256>"}]`. One call takes 32 MiB of pictures and 32 MiB of fonts.
+The pictures that you send take the place of all that the draft in `from` had, and so do the fonts: send the old ones
+along.
+
+`from` of `design_import` says what the file is:
 
 | `from` | What it is |
 |---|---|
@@ -189,7 +197,8 @@ was measured and what you saw.
 - Prices, opening hours, addresses, telephone numbers, quotations, numbers of customers: what the
   brief does not say, the page does not say. Ask for it in your message, and draw the page so that it
   holds without it.
-- A picture says things too. A bottle that you draw says that the oil is sold in such a bottle.
+- A picture says things too. A bottle that you draw says that the oil is sold in such a bottle. Where there is a
+  photograph or a logo of the real thing, send that file in `pictures`.
 - Rows for a table or a chart that nobody gave are samples. Say so in `note` and to the person, and choose
   awkward ones: the longest name, a zero, five digits.
 - The words of the brief are mostly the best words for the page.

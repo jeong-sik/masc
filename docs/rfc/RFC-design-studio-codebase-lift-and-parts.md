@@ -117,7 +117,7 @@ Design Studio는 내보내기(`design_release`와 `carry.ts`)까지 끝냈다. �
 | `from` | 필수 | `"page" \| "css" \| "tokens" \| "tailwind" \| "design.md" \| "picture" \| "release_tar"` |
 | `text` | 셋 중 하나 | UTF-8 원문 (`picture`와 `release_tar`에는 불가) |
 | `artifact` | 셋 중 하나 | masc가 보관하는 파일의 SHA-256이나 첨부 ID. masc가 부른 Keeper의 권한을 확인하고 내용을 함께 보낸다. 그림은 32 MiB, 나머지는 1 MiB까지 |
-| `file` | 셋 중 하나 | 공유 폴더 상대 경로. `Design_studio_shared.file`(`design_studio_shared.ml:26-38`)로 읽는다 |
+| `file` | 셋 중 하나 | 공유 폴더 상대 경로. `Design_studio_shared.handed_over`(`design_studio_shared.ml:27-52`)로 읽는다 |
 | `companion_text` / `companion_file` | 선택 (`tailwind` 짝 입력) | `from = "tailwind"`에서 `var(--...)` 참조를 풀기 위해 함께 넘기는 `foundation.css` 원문 또는 공유 폴더 경로 |
 | `brief` | 새 디자인일 때 필수. `picture`에는 불필요 | 의뢰 원문. 기존 디자인이면 `Make.brief_stays` 규칙 적용 |
 | `frames` | 선택 | 생략 시 `Make.usual_frames`(`["390", "1440"]`) 또는 디자인 기본 프레임 |
@@ -183,7 +183,7 @@ Design Studio는 내보내기(`design_release`와 `carry.ts`)까지 끝냈다. �
 |---|---|---|
 | 외부 네트워크 유출 | `still()`이 `<link>`, `@import`, `url()`, `src`, `srcset`, `<base>` 외부 주소를 제거한다. Chromium은 `--host-resolver-rules=MAP * ~NOTFOUND`, `--proxy-server=http://127.0.0.1:9`, `Fetch.failRequest`로 이중 차단한다 | `tools/design/src/still.ts:63-125`, `tools/design/src/eyes/browser.ts:49`, `tools/design/src/eyes/look.ts:170` |
 | 임의 스크립트 실행 | `still()`이 `<script>`, `<noscript>`, `<template>`, `on*`, `javascript:`, SVG `<animate>`를 제거한다. Chromium은 `Emulation.setScriptExecutionDisabled(true)`와 CSP `script-src 'none'`을 건다 | `tools/design/src/still.ts:20,112`, `tools/design/src/eyes/browser.ts:191`, `tools/design/src/eyes/look.ts:127`, `tools/design/src/compose.ts:62` |
-| 심볼릭 링크·경로 탈출 | 공유 폴더 파일은 `Design_studio_shared.file`이 `Fs_compat.load_single_link_regular_file_beneath`로 읽어 심볼릭 링크(`EINVAL`/`ELOOP`)와 `..` 경로를 거부한다. tar 항목은 `ustar` 일반 파일(`"0"`)과 `^[\w-][\w.-]*(\/[\w-][\w.-]*)*$`만 허용한다 | `lib/design_studio_worker/design_studio_shared.ml:9-38`, `lib/design_studio_worker/design_studio_carried.ml:21-41`, `tools/design/src/carry/tar.ts:13` |
+| 심볼릭 링크·경로 탈출 | 공유 폴더 파일은 `Design_studio_shared.handed_over`가 `Fs_compat.load_single_link_regular_file_beneath`로 읽어 심볼릭 링크(`EINVAL`/`ELOOP`)와 `..` 경로를 거부한다. tar 항목은 `ustar` 일반 파일(`"0"`)과 `^[\w-][\w.-]*(\/[\w-][\w.-]*)*$`만 허용한다 | `lib/design_studio_worker/design_studio_shared.ml:8-52`, `lib/design_studio_worker/design_studio_carried.ml:21-41`, `tools/design/src/carry/tar.ts:13` |
 | 거대 입력·압축 폭탄 | 글로 된 입력은 `text`든 `file`이든 최대 1 MiB(엔진이 페이지를 한 줄로 돌려주고, 작업자는 한 줄을 4 MiB까지 읽는다), `release_tar` 최대 32 MiB(`addons/design-studio/lane.toml:42-43` 호스트 파일 한도와 일치), tar 파일 수 최대 256개, DOM 확장 `MOST_NODES = 200_000`·`MOST_LETTERS = 20_000_000`, Chromium 감시 `work: 60s`·`megabytes: 3_000`·`seconds: 300s`를 넘기면 즉시 `too_heavy`로 끊는다 | `tools/design/src/expand.ts:43`, `tools/design/src/serve/limits.ts:20`, `addons/design-studio/lane.toml:42-43` |
 | 글꼴 오프라인 원칙 | `lift` 단계에서는 네트워크를 열지 않는다. 추출된 글꼴이 로컬에 없으면 `lost`와 `unfetched`에 남기고, 사용자가 원하면 이후 `FetchFonts`(`data/fonts.json` 과 `data/open-fonts.json` 에 있는 이름) 경로만 탄다 | `tools/design/src/protocol.ts:103`, `lib/design_studio_worker/design_studio_drawings.ml:111-114` |
 

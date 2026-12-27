@@ -8,7 +8,7 @@ import type { Eyes } from './browser.ts'
 import type { Bytes } from './bytes.ts'
 import { Refusal } from '../expression.ts'
 import type { Fetcher } from '../fetch.ts'
-import { type FontFolder, withCustomWhole } from '../fonts.ts'
+import { besides, type FontFolder, withCustomWhole } from '../fonts.ts'
 import { nameOf } from '../frames.ts'
 import { lift } from '../lift/lift.ts'
 import { outline } from '../outline.ts'
@@ -73,7 +73,7 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
       const wanted = wantedBy([html, ...parts.map(p => p.html)], foundation?.values ?? new Map())
       const customNames = new Set(customFonts.map(f => f.family.toLowerCase()))
       const filtered = customNames.size
-        ? { ...wanted, stacks: wanted.stacks.map(stack => stack.filter(name => !customNames.has(name.toLowerCase()))).filter(stack => stack.length) }
+        ? { ...wanted, stacks: wanted.stacks.map(stack => besides(stack, customNames)).filter(stack => stack.length) }
         : wanted
       return { missing: await fetcher.bring(filtered) }
     },

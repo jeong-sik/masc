@@ -29,9 +29,9 @@ know the screen that they use, and see at once when whoever drew the new one nev
    before you draw, and ask for the page as a file or for a screenshot. Do not make up what you could not see.
 3. Bring its page in: `design_import` with `"from": "page"`. The draft that comes of it is the screen as it is,
    and its colours, letters and sizes have names in a foundation. Hold its picture against the screen, and read
-   what did not come along. The next family of the list draws for a font that Google Fonts does not have, such as
-   Pretendard, until you give its file: `design_draw` with `from` that draft and `fonts`; see
-   `references/hangul.md`.
+   what did not come along. The next family of its list draws for a font that does not come by its name, such as
+   that of a brand, until you give its file: `design_draw` with `from` that draft and `fonts`. Which ones come by
+   their name stands in `references/hangul.md`.
 4. Go on from that draft with `design_edit`: what nobody asked you to change stays. Put it before the person
    together with the new ones, so that they see what they would give up.
 

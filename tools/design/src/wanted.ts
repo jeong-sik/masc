@@ -8,7 +8,7 @@ import { counterLetters, type Sources, treesOf } from './letters.ts'
 import type { Values } from './values.ts'
 
 export interface Wanted {
-  /** Lists of families that Google Fonts serves, each in the order that it is tried. */
+  /** Lists of families that can be had by their name, each in the order that it is tried. */
   readonly stacks: readonly (readonly string[])[]
   readonly weights: readonly number[]
   readonly italic: boolean

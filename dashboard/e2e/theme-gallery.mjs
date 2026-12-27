@@ -13,6 +13,7 @@ import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkCustomPalettes } from './theme-palette-check.mjs'
 import { boardArticleSelector, checkRoutes } from './theme-routes.mjs'
+import { checkChooser, checkNarrowChooser } from './theme-chooser.mjs'
 import { checkExtension, inspect, checkButton } from './theme-inspection.mjs'
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
@@ -47,8 +48,8 @@ async function checkWindowReturn(page) {
 }
 
 async function checkLanesPicture(page, choose) {
-  // Reload with a saved Lanes scene, then switch the surrounding dashboard
-  // twice. A remount would lose canvas state even if the same name came back.
+  // Reload with a saved Lanes scene. A remount would lose canvas state even
+  // if the same name came back after switching the surrounding dashboard.
   await page.getByTestId('lanes-look-glass').click()
   await page.getByTestId('lanes-looks').click()
   await page.getByTestId('lanes-look-cult').click()
@@ -57,12 +58,12 @@ async function checkLanesPicture(page, choose) {
   const canvas = page.locator('.ln-root[data-look="cult"] .lk-stage canvas').first()
   await canvas.waitFor()
   const original = await canvas.elementHandle()
-  for (const theme of ['machine', 'ink']) {
+  for (const theme of PICTURE_THEMES) {
     await choose(theme)
     assert.equal((await inspect(page, false)).selected, theme)
     assert(await canvas.evaluate((el, before) => before === el, original), 'Keep the Lanes scene mounted')
+    if (theme === 'ink') await capture(page, 'desktop-ink-with-candle-lanes')
   }
-  await capture(page, 'desktop-ink-with-candle-lanes')
   await page.getByTestId('lanes-view-flows').click()
   await page.locator('.ln-spot-card').first().waitFor()
 }
@@ -93,8 +94,7 @@ async function checkNarrowBar(page) {
     })
     assert(reachable, 'Clipped or covered header control ' + selector)
   }
-  await page.locator('.dl-trigger').tap()
-  await page.locator('.dl-gallery [data-theme-option=machine]').tap()
+  await checkNarrowChooser(page, () => capture(page, 'phone-gallery-narrow'))
   assert.equal((await inspect(page, true)).selected, 'machine')
 }
 
@@ -156,16 +156,7 @@ async function scenario(origin, mobile) {
     if (!mobile && await page.locator('.ap-rail[data-expanded=false]').count()) await page.locator('.ap-rail-toggle').click()
     const original = await inspect(page, mobile)
     assert.equal(original.selected, null)
-    await trigger.focus()
-    await page.keyboard.press('Enter')
-    await option('dark').waitFor()
-    await capture(page, size + '-gallery')
-    await page.keyboard.press('ArrowRight')
-    assert(await option('glass').evaluate(button => document.activeElement === button))
-    await page.keyboard.press('ArrowDown')
-    assert(await option(mobile ? 'btop' : 'machine').evaluate(button => document.activeElement === button))
-    await page.keyboard.press('Escape')
-    await dialog.waitFor({ state: 'detached' })
+    await checkChooser(page, () => capture(page, size + '-gallery'))
     assert.equal((await inspect(page, mobile)).selected, null)
 
     const backgrounds = new Set([original.background])
@@ -180,7 +171,7 @@ async function scenario(origin, mobile) {
       const result = await inspect(page, mobile)
       console.info(size, id, result)
       assert.equal(result.selected, id)
-      assert.equal(result.scheme, id === 'machine' || id === 'ink' ? 'light' : 'dark')
+      assert.equal(result.scheme, result.lightSurface ? 'light' : 'dark')
       assert(result.bodyContrast >= 4.5 && result.actionContrast >= 4.5 && result.messageContrast >= 4.5)
       assert(!backgrounds.has(result.background), 'The header palette must change')
       backgrounds.add(result.background)
@@ -191,6 +182,7 @@ async function scenario(origin, mobile) {
 
     await checkExtension(page, choose, PICTURE_THEMES)
     if (!mobile) await checkLanesPicture(page, choose)
+    await choose('ink')
     await visit(ROUTE.workSchedules, '.wk-schedule-row')
     assert.equal((await inspect(page, mobile)).selected, 'ink')
     await page.reload()

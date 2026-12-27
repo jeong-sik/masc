@@ -24,6 +24,23 @@
   outline-offset: -2px;
 }
 
+/* Forced colours can turn a transparent tap highlight into a solid block
+   over the newly opened dialog. Only the touch opener paints its system
+   colours explicitly. Keep the system focus ring and pressed outline. */
+@media (forced-colors: active) and (any-pointer: coarse) {
+  .kp-chat-toolbar .kp-chat-picture {
+    forced-color-adjust: none;
+    color: ButtonText;
+    background: ButtonFace;
+    border-color: ButtonText;
+    box-shadow: none;
+  }
+
+  .kp-chat-toolbar .kp-chat-picture:active {
+    outline-color: Highlight;
+  }
+}
+
 .kp-chat-bookmark {
   flex: none;
   fill: currentColor;
@@ -264,6 +281,14 @@
   color: var(--fg-2);
   font-size: var(--fs-13);
   font-weight: 600;
+}
+
+.kp-chat-caption {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  width: 100%;
+  min-width: 0;
 }
 
 .kp-chat-samples .up-swatch-label {

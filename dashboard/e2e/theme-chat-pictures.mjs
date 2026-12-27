@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { PICTURE_IDS } from '../src/lib/picture-names.ts'
 import { waitForColours } from './theme-inspection.mjs'
 
-const gallery = page => page.getByRole('dialog', { name: '대화 그림' })
+const gallery = page => page.getByRole('dialog').filter({ has: page.locator('.kp-chat-samples') })
 const tile = (dialog, id) => dialog.locator(`button[data-theme-option="${id}"]`)
 
 const pictureFromHash = hash => new URLSearchParams(hash.split('?')[1]).get('chatPicture') ?? ''
@@ -11,7 +11,7 @@ export const linkedPicture = page => pictureFromHash(new URL(page.url()).hash)
 
 // The dashboard may provide a picture too. Reopening the gallery should
 // distinguish that case from a picture in the address, even with the same art.
-async function openGallery(page, opener, mobile) {
+export async function openPictureGallery(page, opener, mobile) {
   const selected = linkedPicture(page)
   if (mobile) await opener.tap()
   else await opener.click()
@@ -21,7 +21,7 @@ async function openGallery(page, opener, mobile) {
 }
 
 export async function choosePicture(page, opener, id, mobile = false) {
-  const dialog = await openGallery(page, opener, mobile)
+  const dialog = await openPictureGallery(page, opener, mobile)
   const option = tile(dialog, id)
   const available = await option.locator('[data-available=true]').count() > 0
   const sample = option.locator('.kp-chat-sample')
@@ -44,7 +44,7 @@ export async function choosePicture(page, opener, id, mobile = false) {
 
 export async function checkPictureGallery({ page, opener, mobile, name, capture, contrast = false }) {
   const address = page.url()
-  const dialog = await openGallery(page, opener, mobile)
+  const dialog = await openPictureGallery(page, opener, mobile)
   await waitForColours(dialog)
   const state = await dialog.evaluate(async root => {
     await document.fonts.ready
@@ -109,7 +109,7 @@ export async function checkToolBookmark(page, opener, mobile) {
   await page.keyboard.press('Escape')
   await call.waitFor({ state: 'detached' })
   await shortcut.waitFor({ state: 'detached' })
-  const dialog = await openGallery(page, opener, mobile)
+  const dialog = await openPictureGallery(page, opener, mobile)
   const picture = tile(dialog, 'btop')
   assert.equal(await picture.getAttribute('aria-pressed'), 'true')
   assert.equal(await picture.locator('[data-available=true]').count(), 0)

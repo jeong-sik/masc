@@ -6,6 +6,7 @@ import { PICTURE_THEMES } from '../src/lib/appearance-names.ts'
 import { keeperPath, ROUTE } from '../src/routes/paths.ts'
 import { waitForColours } from './theme-inspection.mjs'
 import { checkPictureGallery, checkToolBookmark, choosePicture, linkedPicture } from './theme-chat-pictures.mjs'
+import { checkScaledPictures } from './theme-scaled-pictures.mjs'
 import { inspectCheckpointCleanup } from './checkpoint-inspection.mjs'
 
 async function readChat(chat) {
@@ -331,5 +332,6 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
     assert(small.row && small.input)
     assert.equal(await input.inputValue(), '나만의 초안')
     await capture(page, 'small-personal-lodge')
+    await checkScaledPictures(page, visit, capture)
   }
 }

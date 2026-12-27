@@ -72,17 +72,19 @@ function ChatPicturePicker({ requested, onSelect, describe }: ChatPictureChoice 
       group.push(html`
         <button key=${id} type="button" data-theme-option=${id} className="up-theme-swatch"
           ref=${selected ? selectedRef : undefined} aria-pressed=${selected} onClick=${() => choose(id)}>
-          ${!hidden && html`<span className="kp-chat-sample" data-illustration=${id} aria-hidden="true" />`}
-          <span className="up-swatch-label">${resolveCopy(PICTURE_NAMES[id])}${selected && check}</span>
-          ${topic && html`
-            <span className="kp-chat-topic" data-available=${topic.available}>
-              ${topic.available && html`<${Bookmark} />`}
-              ${topic.label}
-              <span className="sr-only">${topic.available
-                ? available
-                : resolveCopy({ ko: '표시한 기록 없음', en: 'No matching record shown' })}</span>
-            </span>
-          `}
+          ${!hidden && html`<span className="kp-chat-sample dl-thumbnail" data-illustration=${id} aria-hidden="true" />`}
+          <span className="kp-chat-caption">
+            <span className="up-swatch-label">${resolveCopy(PICTURE_NAMES[id])}${selected && check}</span>
+            ${topic && html`
+              <span className="kp-chat-topic" data-available=${topic.available}>
+                ${topic.available && html`<${Bookmark} />`}
+                ${topic.label}
+                <span className="sr-only">${topic.available
+                  ? available
+                  : resolveCopy({ ko: '표시한 기록 없음', en: 'No matching record shown' })}</span>
+              </span>
+            `}
+          </span>
         </button>
       `)
     }

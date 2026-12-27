@@ -23,7 +23,7 @@ const THEME_SWATCH: Readonly<Record<Exclude<ColorTheme, 'dark'>, { readonly bg: 
 
 function preview(theme: ThemePreset): ReactElement {
   if (theme === 'dark' || isPictureTheme(theme)) {
-    return html`<span className="dl-print" aria-hidden="true"></span>`
+    return html`<span className="dl-print dl-thumbnail" aria-hidden="true"></span>`
   }
   const swatch = THEME_SWATCH[theme]
   return html`

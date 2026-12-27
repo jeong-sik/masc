@@ -237,7 +237,6 @@ type provider_retry =
   | Request_rejected
 
 type failure_class =
-  | Runtime_exhausted
   | Config_invalid
   | Authorization_refused
   | Provider_runtime_failure of provider_retry
@@ -363,7 +362,6 @@ let failure_class_of_masc_internal_error (error : Keeper_internal_error.masc_int
     else Effect_review_required reason
   in
   match error with
-  | Runtime_exhausted _ -> Runtime_exhausted
   | Incomplete_tool_transcript _ -> Transcript_corruption
   | Provider_attempt_effect_fenced { effect_disposition; cause; _ } ->
     fenced effect_disposition cause Provider_attempt_effect_fenced
@@ -374,9 +372,7 @@ let failure_class_of_masc_internal_error (error : Keeper_internal_error.masc_int
   | Terminal_effect_failed _ -> Effect_review_required Terminal_effect_failed
   | Host_stopped_turn _
   | Internal_unhandled_exception _
-  | Internal_bridge_exception _
-  | Internal_contract_rejected _ -> Internal_error
-  | Resumable_cli_session _
+  | Internal_bridge_exception _ -> Internal_error
   | Receipt_persistence_failed _
   | Gate_replay_repair_required _
   | Provider_paths_waiting _ -> No_failure_policy

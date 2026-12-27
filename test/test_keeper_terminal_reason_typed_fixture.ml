@@ -74,13 +74,6 @@ let corpus : (string * Tr.t) list =
   ; "non_executable_phase:paused", Tr.Phase_not_executable Keeper_state_machine.Paused
   ; "registry_phase_missing", Tr.Registry_phase_missing
     (* What [kind_of_masc_internal_error] emits, one per constructor. *)
-  ; ( "runtime_exhausted"
-    , masc (KIE.Runtime_exhausted { runtime_id = "lane"; reason = KIE.All_providers_failed })
-    )
-  ; ( "resumable_cli_session"
-    , masc
-        (KIE.Resumable_cli_session
-           { runtime_id = "codex"; detail = "exited"; exit_code = Some 1 }) )
   ; ( "accept_rejected"
     , masc
         (KIE.Accept_rejected
@@ -97,8 +90,6 @@ let corpus : (string * Tr.t) list =
            { site = "runner"; exn_repr = "Failure(\"x\")"; transport_error_kind = None }) )
   ; ( "internal_bridge_exception"
     , masc (KIE.Internal_bridge_exception { caller = "bridge"; exn_repr = "Not_found" }) )
-  ; ( "internal_contract_rejected"
-    , masc (KIE.Internal_contract_rejected { reason = "contract" }) )
   ; ( "incomplete_tool_transcript"
     , masc
         (KIE.Incomplete_tool_transcript

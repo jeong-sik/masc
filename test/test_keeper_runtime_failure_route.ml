@@ -463,18 +463,13 @@ let test_masc_internal_terminal_classes () =
   (match
      route_of_masc_error
        (internal_err
-          (Keeper_internal_error.Internal_contract_rejected { reason = "empty" }))
+          (Keeper_internal_error.Internal_bridge_exception
+             { caller = "bridge"; exn_repr = "Not_found" }))
    with
    | KFR.Exhausted_visible_alive { terminal = KFR.Internal_opaque } -> ()
    | other ->
-     Alcotest.failf "internal contract rejection should remain opaque, got %s"
-       (KFR.route_kind_label other));
-  check_masc_route
-    "session conflict rotates"
-    (KFR.Rotate_now { rotate = KFR.Runtime_exhausted })
-    (internal_err
-       (Keeper_internal_error.Runtime_exhausted
-          { runtime_id = "r"; reason = Keeper_internal_error.Session_conflict }))
+     Alcotest.failf "a bridge exception should remain opaque, got %s"
+       (KFR.route_kind_label other))
 
 let test_non_provider_families_judge () =
   let raw_internal = Agent_core.Error.Internal "boom" in
@@ -551,11 +546,8 @@ let test_response_observed_per_class () =
     ; rotate KFR.Auth_failed
     ; rotate KFR.Authorization_refused
     ; rotate KFR.Model_unavailable
-    ; rotate KFR.Resumable_cli_session
-    ; rotate KFR.Candidates_filtered
     ; rotate KFR.Admission
     ; rotate KFR.Refusal_body_not_received
-    ; rotate KFR.Runtime_exhausted
     ; rotate KFR.Request_refused
     ; rotate KFR.Provider_wire_defect
     ; rotate KFR.Server_error_not_transient
@@ -775,9 +767,6 @@ let test_route_resumes_on_same_path_per_class () =
     ; "", rotate KFR.Auth_failed
     ; "", rotate KFR.Authorization_refused
     ; "", rotate KFR.Model_unavailable
-    ; "", rotate KFR.Resumable_cli_session
-    ; "", rotate KFR.Candidates_filtered
-    ; "", rotate KFR.Runtime_exhausted
     ; "", rotate KFR.No_progress_empty
     ; "", rotate KFR.No_progress_thinking_only
     ; "", rotate KFR.No_progress_truncated

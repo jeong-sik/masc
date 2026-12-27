@@ -994,10 +994,6 @@ let test_reject_reason_describes_thinking_only_response () =
     false
     (Masc.Keeper_error_classify.should_warn_keeper_cycle_failed err);
   Alcotest.(check bool)
-    "no-progress accept rejection is not runtime exhaustion"
-    false
-    (Masc.Keeper_error_classify.is_runtime_exhausted_error err);
-  Alcotest.(check bool)
     "thinking-only without tool can try next candidate"
     true
     (Masc.Keeper_turn_driver.For_testing.accept_no_progress_should_try_next err);
@@ -1357,94 +1353,6 @@ let test_carrier_only_stream_remains_observable_without_lifecycle_gate () =
     []
     recorded;
   Alcotest.(check int) "diagnostic downstream receives carrier stream" 6 downstream_count
-
-(* Candidate exhaustion must retain its typed runtime-exhausted identity so a
-   DNS/network failure remains observable without relying on free-text error
-   matching. *)
-let test_dns_failure_exhaustion_classifies_as_runtime_exhausted () =
-  let mapped =
-    Keeper_internal_error.core_error_of_masc_internal_error
-      (Keeper_internal_error.Runtime_exhausted
-         { runtime_id = "runtime.dns-test"
-         ; reason = Keeper_internal_error.Dns_failure
-         })
-  in
-  Alcotest.(check bool)
-    "DNS exhaustion is a runtime-exhausted error"
-    true
-    (Masc.Keeper_error_classify.is_runtime_exhausted_error mapped);
-  match Keeper_internal_error.classify_masc_internal_error mapped with
-  | Some (Keeper_internal_error.Runtime_exhausted { runtime_id; reason }) ->
-    Alcotest.(check string) "runtime_id preserved" "runtime.dns-test" runtime_id;
-    Alcotest.(check bool)
-      "reason is Dns_failure"
-      true
-      (reason = Keeper_internal_error.Dns_failure)
-  | Some other ->
-    Alcotest.failf "expected Runtime_exhausted, got %s"
-      (Keeper_internal_error.kind_of_masc_internal_error other)
-  | None ->
-    Alcotest.failf "expected typed keeper error, got %s"
-      (Agent_core.Error.to_string mapped)
-
-let test_no_candidates_exhaustion_classifies_as_no_providers_available () =
-  let mapped =
-    Keeper_internal_error.core_error_of_masc_internal_error
-      (Keeper_internal_error.Runtime_exhausted
-         { runtime_id = "runtime.no-candidates"
-         ; reason = Keeper_internal_error.No_providers_available
-         })
-  in
-  match Keeper_internal_error.classify_masc_internal_error mapped with
-  | Some (Keeper_internal_error.Runtime_exhausted { reason; _ }) ->
-    Alcotest.(check bool)
-      "no last_err maps to No_providers_available"
-      true
-      (reason = Keeper_internal_error.No_providers_available)
-  | Some other ->
-    Alcotest.failf "expected Runtime_exhausted, got %s"
-      (Keeper_internal_error.kind_of_masc_internal_error other)
-  | None ->
-    Alcotest.failf "expected typed keeper error, got %s"
-      (Agent_core.Error.to_string mapped)
-
-let test_session_conflict_exhaustion_preserves_typed_terminal_reason () =
-  let mapped =
-    Keeper_internal_error.core_error_of_masc_internal_error
-      (Keeper_internal_error.Runtime_exhausted
-         { runtime_id = "runtime.session-conflict"
-         ; reason = Keeper_internal_error.Session_conflict
-         })
-  in
-  match Keeper_internal_error.classify_masc_internal_error mapped with
-  | Some (Keeper_internal_error.Runtime_exhausted { reason; _ }) ->
-    Alcotest.(check bool)
-      "reason is Session_conflict"
-      true
-      (reason = Keeper_internal_error.Session_conflict);
-    Alcotest.(check string)
-      "session conflict has a stable observation label"
-      "session_conflict"
-      (Keeper_internal_error.runtime_exhaustion_reason_to_label reason)
-  | Some other ->
-    Alcotest.failf "expected Runtime_exhausted, got %s"
-      (Keeper_internal_error.kind_of_masc_internal_error other)
-  | None ->
-    Alcotest.failf "expected typed keeper error, got %s"
-      (Agent_core.Error.to_string mapped)
-
-let test_runtime_exhaustion_label_caps_free_text_detail () =
-  let detail = String.make 260 'x' ^ "\nwith newline\tand spacing" in
-  let label =
-    Keeper_internal_error.runtime_exhaustion_reason_to_label
-      (Keeper_internal_error.Other_detail detail)
-  in
-  Alcotest.(check bool)
-    "label detail is byte-capped"
-    true
-    (String.length label <= 212);
-  Alcotest.(check bool) "label has no newline" false (contains ~needle:"\n" label);
-  Alcotest.(check bool) "label is marked truncated" true (contains ~needle:"..." label)
 
 (* Use the same registry probe as [run_named], with a clock that advances only
    when the fixture asks it to. No watchdog sleep or provider request runs. *)
@@ -2132,18 +2040,6 @@ let () =
             `Quick
             test_carrier_only_stream_remains_observable_without_lifecycle_gate;
           Alcotest.test_case
-            "DNS failure exhaustion classifies as Runtime_exhausted (KLV-DNS)"
-            `Quick
-            test_dns_failure_exhaustion_classifies_as_runtime_exhausted;
-          Alcotest.test_case
-            "no-candidates exhaustion classifies as No_providers_available"
-            `Quick
-            test_no_candidates_exhaustion_classifies_as_no_providers_available;
-          Alcotest.test_case
-            "session conflict preserves typed terminal exhaustion"
-            `Quick
-            test_session_conflict_exhaustion_preserves_typed_terminal_reason;
-          Alcotest.test_case
             "admitted continuation requires its checkpoint before dispatch"
             `Quick
             test_admitted_continuation_requires_checkpoint;
@@ -2151,10 +2047,6 @@ let () =
             "dispatch accepts runtime without serialized-request cap"
             `Quick
             test_dispatch_accepts_runtime_without_serialized_request_cap;
-          Alcotest.test_case
-            "runtime exhaustion labels cap free-text detail"
-            `Quick
-            test_runtime_exhaustion_label_caps_free_text_detail;
           Alcotest.test_case
             "keeper tool slot callbacks are always wired"
             `Quick

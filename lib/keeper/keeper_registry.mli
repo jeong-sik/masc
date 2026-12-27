@@ -305,10 +305,6 @@ val set_turn_decision_stage :
   observation_token:Keeper_turn_observation_token.t option ->
   base_path:string -> string -> decision_stage_active -> unit
 
-(** Mark runtime exhaustion on the live turn. *)
-val mark_turn_runtime_exhausted : observation_token:Keeper_turn_observation_token.t option ->
-  base_path:string -> string -> unit
-
 (** Mark runtime success on the live turn. *)
 val mark_turn_runtime_done : observation_token:Keeper_turn_observation_token.t option ->
   base_path:string -> string -> unit

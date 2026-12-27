@@ -7,10 +7,6 @@
     The originating-runtime field is a plain [string]. The operator
     dashboard ([dashboard/src]) parses [kind] / [runtime_id] off the wire. *)
 
-(* The originating runtime id is a plain string. Each variant serialises it
-   under the ["runtime_id"] key the dashboard parses. *)
-let runtime_id_to_string (s : string) = s
-
 let incomplete_tool_transcript_kind = "incomplete_tool_transcript"
 let provider_attempt_effect_fenced_kind = "provider_attempt_effect_fenced"
 let tool_correction_lost_kind = "tool_correction_lost"
@@ -33,55 +29,6 @@ let vendor_session_activity_of_string = function
   | "no_activity_observed" -> Some No_activity_observed
   | "activity_observed" -> Some Activity_observed
   | _ -> None
-
-type provider_rejection = {
-  provider_label : string;
-  reason : string;
-}
-
-type runtime_exhaustion_reason =
-  | Connection_refused
-  | Dns_failure
-  | No_providers_available
-  | All_providers_failed
-  | Candidates_filtered_after_cycles
-  | Session_conflict
-  | Other_detail of string
-
-let runtime_exhaustion_label_payload_max_bytes = 200
-
-let runtime_exhaustion_label_payload detail =
-  let collapsed =
-    detail |> String_util.query_tokens |> String.concat " " |> String.trim
-  in
-  String_util.utf8_safe
-    ~max_bytes:(runtime_exhaustion_label_payload_max_bytes + 3)
-    ~suffix:"..."
-    collapsed
-  |> String_util.to_string
-
-(** Human-readable label for {!summary_of_masc_internal_error} and log
-    lines. Distinct from {!runtime_exhaustion_reason_to_json}'s wire tags:
-    this carries the [detail]/[message] payload inline so an operator does
-    not need to cross-reference the JSON-encoded event. *)
-let runtime_exhaustion_reason_to_label = function
-  | Connection_refused -> "connection_refused"
-  | Dns_failure -> "dns_failure"
-  | No_providers_available -> "no_providers_available"
-  | All_providers_failed -> "all_providers_failed"
-  | Candidates_filtered_after_cycles -> "candidates_filtered_after_cycles"
-  | Session_conflict -> "session_conflict"
-  | Other_detail detail ->
-    Printf.sprintf "other(%s)" (runtime_exhaustion_label_payload detail)
-
-let runtime_exhaustion_reason_to_json = function
-  | Connection_refused -> `String "connection_refused"
-  | Dns_failure -> `String "dns_failure"
-  | No_providers_available -> `String "no_providers_available"
-  | All_providers_failed -> `String "all_providers_failed"
-  | Candidates_filtered_after_cycles -> `String "candidates_filtered_after_cycles"
-  | Session_conflict -> `String "session_conflict"
-  | Other_detail msg -> `Assoc [ "tag", `String "other_detail"; "message", `String msg ]
 
 type accept_rejection_kind =
   | Accept_no_usable_progress
@@ -211,15 +158,6 @@ type fenced_cause =
   | Fenced_core of Keeper_request_failure_core.t
 
 and masc_internal_error =
-  | Runtime_exhausted of {
-      runtime_id : string;
-      reason : runtime_exhaustion_reason;
-    }
-  | Resumable_cli_session of {
-      runtime_id : string;
-      detail : string;
-      exit_code : int option;
-    }
   | Accept_rejected of {
       scope : string;
       model : string option;
@@ -246,9 +184,6 @@ and masc_internal_error =
   | Internal_bridge_exception of {
       caller : string;
       exn_repr : string;
-    }
-  | Internal_contract_rejected of {
-      reason : string;
     }
   | Incomplete_tool_transcript of {
       reason : transcript_quarantine_reason;
@@ -329,23 +264,6 @@ let rec fenced_cause_to_json = function
       ]
 
 and masc_internal_error_to_json = function
-  | Runtime_exhausted { runtime_id; reason } ->
-    let runtime_id = runtime_id_to_string runtime_id in
-    `Assoc
-      [
-        ("kind", `String "runtime_exhausted");
-        ("runtime_id", `String runtime_id);
-        ("reason", runtime_exhaustion_reason_to_json reason);
-      ]
-  | Resumable_cli_session { runtime_id; detail; exit_code } ->
-    let runtime_id = runtime_id_to_string runtime_id in
-    `Assoc
-      [
-        ("kind", `String "resumable_cli_session");
-        ("runtime_id", `String runtime_id);
-        ("detail", `String detail);
-        ("exit_code", Json_encode.int_opt exit_code);
-      ]
   | Accept_rejected
       {
         scope;
@@ -384,12 +302,6 @@ and masc_internal_error_to_json = function
         ("kind", `String "internal_bridge_exception");
         ("caller", `String caller);
         ("exn_repr", `String exn_repr);
-      ]
-  | Internal_contract_rejected { reason } ->
-    `Assoc
-      [
-        ("kind", `String "internal_contract_rejected");
-        ("reason", `String reason);
       ]
   | Incomplete_tool_transcript { reason; detail; tool_use_ids } ->
     `Assoc
@@ -430,13 +342,13 @@ and masc_internal_error_to_json = function
   | Host_stopped_turn { runtime_id; stop } ->
     `Assoc
       [ "kind", `String host_stopped_turn_kind
-      ; "runtime_id", `String (runtime_id_to_string runtime_id)
+      ; "runtime_id", `String runtime_id
       ; "stop", `String (host_turn_stop_to_string stop)
       ]
   | Runtime_connection_closed { runtime_id; detail; turn_accepted } ->
     `Assoc
       [ "kind", `String runtime_connection_closed_kind
-      ; "runtime_id", `String (runtime_id_to_string runtime_id)
+      ; "runtime_id", `String runtime_id
       ; "detail", `String detail
       ; "turn_accepted", `Bool turn_accepted
       ]
@@ -457,7 +369,7 @@ and masc_internal_error_to_json = function
   | Provider_paths_waiting { runtime_id; release_at } ->
     `Assoc
       [ "kind", `String provider_paths_waiting_kind
-      ; "runtime_id", `String (runtime_id_to_string runtime_id)
+      ; "runtime_id", `String runtime_id
       ; "release_at", `Float release_at
       ]
 
@@ -571,12 +483,6 @@ let summary_of_masc_internal_error = function
          reason_kind
          response_shape
          (short_accept_rejection_reason reason))
-  | Runtime_exhausted { runtime_id; reason } ->
-    Some
-      (Printf.sprintf
-         "Runtime %s exhausted all candidates; reason=%s"
-         (nonempty_or_unknown runtime_id)
-         (runtime_exhaustion_reason_to_label reason))
   | Terminal_effect_failed { effect_disposition; detail; _ } ->
     Some
       (Printf.sprintf
@@ -596,10 +502,8 @@ let summary_of_masc_internal_error = function
      the pane a sentence and take the value away. *)
   | Host_stopped_turn _
   | Runtime_connection_closed _
-  | Resumable_cli_session _
   | Internal_unhandled_exception _
   | Internal_bridge_exception _
-  | Internal_contract_rejected _
   | Incomplete_tool_transcript _
   | Provider_attempt_effect_fenced _
   | Tool_correction_lost _
@@ -607,12 +511,9 @@ let summary_of_masc_internal_error = function
   | Gate_replay_repair_required _ -> None
 
 type wire_kind =
-  | Wire_runtime_exhausted
-  | Wire_resumable_cli_session
   | Wire_accept_rejected
   | Wire_internal_unhandled_exception
   | Wire_internal_bridge_exception
-  | Wire_internal_contract_rejected
   | Wire_incomplete_tool_transcript
   | Wire_terminal_effect_failed
   | Wire_provider_attempt_effect_fenced
@@ -624,12 +525,9 @@ type wire_kind =
   | Wire_provider_paths_waiting
 
 let wire_kind_of_masc_internal_error = function
-  | Runtime_exhausted _ -> Wire_runtime_exhausted
-  | Resumable_cli_session _ -> Wire_resumable_cli_session
   | Accept_rejected _ -> Wire_accept_rejected
   | Internal_unhandled_exception _ -> Wire_internal_unhandled_exception
   | Internal_bridge_exception _ -> Wire_internal_bridge_exception
-  | Internal_contract_rejected _ -> Wire_internal_contract_rejected
   | Incomplete_tool_transcript _ -> Wire_incomplete_tool_transcript
   | Terminal_effect_failed _ -> Wire_terminal_effect_failed
   | Provider_attempt_effect_fenced _ -> Wire_provider_attempt_effect_fenced
@@ -641,12 +539,9 @@ let wire_kind_of_masc_internal_error = function
   | Provider_paths_waiting _ -> Wire_provider_paths_waiting
 
 let wire_kind_to_string = function
-  | Wire_runtime_exhausted -> "runtime_exhausted"
-  | Wire_resumable_cli_session -> "resumable_cli_session"
   | Wire_accept_rejected -> accept_rejected_kind
   | Wire_internal_unhandled_exception -> "internal_unhandled_exception"
   | Wire_internal_bridge_exception -> "internal_bridge_exception"
-  | Wire_internal_contract_rejected -> "internal_contract_rejected"
   | Wire_incomplete_tool_transcript -> incomplete_tool_transcript_kind
   | Wire_terminal_effect_failed -> terminal_effect_failed_kind
   | Wire_provider_attempt_effect_fenced -> provider_attempt_effect_fenced_kind
@@ -688,11 +583,8 @@ let fenced_cause_empty_no_progress = function
          { reason_kind; response_shape; _ }) ->
     Some (accept_rejection_is_empty_no_progress ~reason_kind ~response_shape)
   | Fenced_masc
-      (Runtime_exhausted _
-      | Resumable_cli_session _
-      | Internal_unhandled_exception _
+      (Internal_unhandled_exception _
       | Internal_bridge_exception _
-      | Internal_contract_rejected _
       | Incomplete_tool_transcript _
       | Terminal_effect_failed _
       | Host_stopped_turn _
@@ -715,12 +607,9 @@ let fenced_attempt_summary = function
          "effect_disposition=%s; %s"
          (Keeper_provider_attempt_effect_core.to_string effect_disposition)
          (fenced_cause_label cause))
-  | Runtime_exhausted _
-  | Resumable_cli_session _
   | Accept_rejected _
   | Internal_unhandled_exception _
   | Internal_bridge_exception _
-  | Internal_contract_rejected _
   | Incomplete_tool_transcript _
   | Terminal_effect_failed _
   | Host_stopped_turn _
@@ -731,21 +620,17 @@ let fenced_attempt_summary = function
 ;;
 
 let runtime_id_of_masc_internal_error = function
-  | Runtime_exhausted { runtime_id; _ }
-  | Resumable_cli_session { runtime_id; _ }
   | Provider_attempt_effect_fenced { runtime_id; _ }
   | Tool_correction_lost { runtime_id; _ }
   | Host_stopped_turn { runtime_id; _ }
   | Runtime_connection_closed { runtime_id; _ }
   | Provider_paths_waiting { runtime_id; _ } ->
-      let runtime_id = runtime_id_to_string runtime_id in
       if String.equal (String.trim runtime_id) "" then "unknown"
       else runtime_id
   | Accept_rejected { scope; _ } ->
       nonempty_or_unknown scope
   | Internal_unhandled_exception _
   | Internal_bridge_exception _
-  | Internal_contract_rejected _
   | Incomplete_tool_transcript _
   | Terminal_effect_failed _
   | Receipt_persistence_failed _
@@ -819,11 +704,8 @@ let accept_no_progress_retry_kind = function
               | Agent_core.Types.UnmatchedToolCalls | Agent_core.Types.Unknown _ ) )
       ; _
       }
-  | Runtime_exhausted _
-  | Resumable_cli_session _
   | Internal_unhandled_exception _
   | Internal_bridge_exception _
-  | Internal_contract_rejected _
   | Incomplete_tool_transcript _
   | Terminal_effect_failed _
   | Provider_attempt_effect_fenced _
@@ -937,28 +819,9 @@ let rec parse_fenced_cause_json (json : Yojson.Safe.t) : fenced_cause option =
 
 and parse_masc_internal_error_json (json : Yojson.Safe.t) :
     masc_internal_error option =
-  let int_opt_of_assoc key = function
-    | `Assoc fields -> (
-        match List.assoc_opt key fields with
-        | Some (`Int value) -> Some value
-        | Some (`Intlit value) -> int_of_string_opt value
-        | _ -> None)
-    | _ -> None
-  in
   match json with
   | `Assoc fields -> (
       match List.assoc_opt "kind" fields with
-      | Some (`String "resumable_cli_session") -> (
-          match string_opt_of_assoc "runtime_id" json, string_opt_of_assoc "detail" json with
-          | Some runtime_id, Some detail ->
-            Some
-              (Resumable_cli_session
-                 {
-                   runtime_id;
-                   detail;
-                   exit_code = int_opt_of_assoc "exit_code" json;
-                 })
-          | _ -> None)
       | Some (`String "accept_rejected") -> (
           match string_opt_of_assoc "scope" json, string_opt_of_assoc "reason" json with
           | Some scope, Some reason ->
@@ -1004,10 +867,6 @@ and parse_masc_internal_error_json (json : Yojson.Safe.t) :
           with
           | Some caller, Some exn_repr ->
             Some (Internal_bridge_exception { caller; exn_repr })
-          | _ -> None)
-      | Some (`String "internal_contract_rejected") -> (
-          match string_opt_of_assoc "reason" json with
-          | Some reason -> Some (Internal_contract_rejected { reason })
           | _ -> None)
       | Some (`String "incomplete_tool_transcript") -> (
           match

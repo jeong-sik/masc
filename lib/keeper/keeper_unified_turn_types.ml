@@ -190,50 +190,7 @@ let turn_event_bus_manifest_decision ~(coverage : Turn_fsm_laws.ToolBus.coverage
     ]
 ;;
 
-let runtime_exhaustion_reason_code
-      (reason : Keeper_internal_error.runtime_exhaustion_reason)
-  =
-  match reason with
-  | Keeper_internal_error.Connection_refused -> "runtime_exhausted_connection_refused"
-  | Keeper_internal_error.Dns_failure -> "runtime_exhausted_dns_failure"
-  | Keeper_internal_error.No_providers_available -> "runtime_exhausted_no_providers_available"
-  | Keeper_internal_error.All_providers_failed -> "runtime_exhausted_all_providers_failed"
-  | Keeper_internal_error.Candidates_filtered_after_cycles ->
-    "runtime_exhausted_candidates_filtered"
-  | Keeper_internal_error.Session_conflict -> "runtime_exhausted_session_conflict"
-  | Keeper_internal_error.Other_detail _ -> "runtime_exhausted_provider_failure"
-;;
-
-let registry_reason_of_internal_reason
-    (reason : Keeper_internal_error.runtime_exhaustion_reason)
-  : Keeper_meta_contract.runtime_exhaustion_reason
-  =
-  match reason with
-  | Keeper_internal_error.Connection_refused -> Keeper_meta_contract.Connection_refused
-  | Keeper_internal_error.Dns_failure -> Keeper_meta_contract.Dns_failure
-  | Keeper_internal_error.No_providers_available ->
-    Keeper_meta_contract.No_providers_available
-  | Keeper_internal_error.All_providers_failed ->
-    Keeper_meta_contract.All_providers_failed
-  | Keeper_internal_error.Candidates_filtered_after_cycles ->
-    Keeper_meta_contract.Candidates_filtered_after_cycles
-  | Keeper_internal_error.Session_conflict ->
-    Keeper_meta_contract.Session_conflict
-  | Keeper_internal_error.Other_detail detail ->
-    Keeper_meta_contract.Other_detail detail
-;;
-
 let registry_failure_reason_of_internal_error ~detail = function
-  | Keeper_internal_error.Runtime_exhausted { reason; runtime_id } ->
-    Some
-      (Keeper_registry.Provider_runtime_error
-         { code = runtime_exhaustion_reason_code reason
-         ; detail
-         ; runtime_id = Some (runtime_id)
-         ; agent_core_timeout = None
-         ; reason = Some (registry_reason_of_internal_reason reason)
-         ; fenced_empty_turn_runtime = None
-         })
   (* A fenced empty assistant turn keeps its typed cause in the record: the
      status bridge cannot re-derive "empty turn" from the prose [detail] (a
      preview written for logs), so the write path marks it while the typed
@@ -255,25 +212,20 @@ let registry_failure_reason_of_internal_error ~detail = function
             ; detail
             ; runtime_id = None
             ; agent_core_timeout = None
-            ; reason = None
             ; fenced_empty_turn_runtime =
                 Some (Keeper_internal_error.runtime_id_of_masc_internal_error err)
             })
     else None
-  | Keeper_internal_error.Resumable_cli_session _
-      | Keeper_internal_error.Accept_rejected _
-      (* Typed [Internal_*] variants are not runtime-exhaustion reasons; they
-         map to opaque internal-error events upstream. *)
-      | Keeper_internal_error.Internal_unhandled_exception _
-      | Keeper_internal_error.Internal_bridge_exception _
-      | Keeper_internal_error.Internal_contract_rejected _
-      | Keeper_internal_error.Incomplete_tool_transcript _
-      | Keeper_internal_error.Terminal_effect_failed _
-      | Keeper_internal_error.Host_stopped_turn _
-      | Keeper_internal_error.Runtime_connection_closed _
-      | Keeper_internal_error.Receipt_persistence_failed _
-      | Keeper_internal_error.Gate_replay_repair_required _
-      | Keeper_internal_error.Provider_paths_waiting _ ->
+  | Keeper_internal_error.Accept_rejected _
+  | Keeper_internal_error.Internal_unhandled_exception _
+  | Keeper_internal_error.Internal_bridge_exception _
+  | Keeper_internal_error.Incomplete_tool_transcript _
+  | Keeper_internal_error.Terminal_effect_failed _
+  | Keeper_internal_error.Host_stopped_turn _
+  | Keeper_internal_error.Runtime_connection_closed _
+  | Keeper_internal_error.Receipt_persistence_failed _
+  | Keeper_internal_error.Gate_replay_repair_required _
+  | Keeper_internal_error.Provider_paths_waiting _ ->
     None
 ;;
 
@@ -433,24 +385,10 @@ let registry_failure_reason_of_terminal_reason
              (match c with
               | Keeper_turn_terminal_code.Agent_core_error { timeout; _ } -> timeout
               | Keeper_turn_terminal_code.Healthy | Keeper_turn_terminal_code.Fiber_unresolved
-              | Keeper_turn_terminal_code.Operator_interrupt
-              | Keeper_turn_terminal_code.Provider_runtime_error _ -> None)
-         ; reason = None
+              | Keeper_turn_terminal_code.Operator_interrupt -> None)
            (* No typed error was in hand on this path, so there is nothing
               to vouch for an empty turn: the marker stays [None] and the
               row keeps the fallback reading. *)
-         ; fenced_empty_turn_runtime = None
-         })
-  | Keeper_turn_disposition.Runtime_attempts_exhausted ->
-    Some
-      (Keeper_registry.Provider_runtime_error
-         { code =
-             Keeper_turn_disposition.to_wire
-               Keeper_turn_disposition.Runtime_attempts_exhausted
-         ; detail
-         ; runtime_id = failed_runtime_id
-         ; agent_core_timeout = None
-         ; reason = None
          ; fenced_empty_turn_runtime = None
          })
   | Keeper_turn_disposition.Success

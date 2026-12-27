@@ -11,9 +11,8 @@ module Status_blocker = Masc.Keeper_status_bridge_blocker
    - [to_wire] is total (every disposition produces a string).
    - [of_wire] is best-effort. Recognised app strings round-trip.
      Recognised runtime wires round-trip via projection.
-     Parametrised runtime payloads (Provider_runtime_error of string,
-     Agent_core_error of { wire; timeout }) and
-     unrecognised legacy wires deserialise to [Unknown { raw_error }];
+     The parametrised runtime payload (Agent_core_error of { wire; timeout })
+     and unrecognised legacy wires deserialise to [Unknown { raw_error }];
      no round-trip is possible because the wire is flat: no prefix
      names the constructor a payload came from. *)
 let round_trippable : (string * D.t) list =
@@ -46,10 +45,7 @@ let test_round_trip_recognised () =
    loses the constructor identity. *)
 let test_round_trip_lossy_payloads () =
   let cases =
-    [ ( "Provider_error/Provider_runtime payload"
-      , D.Provider_error (Code.Provider_runtime_error "p_500")
-      , "p_500" )
-    ; ( "Provider_error/Sdk payload"
+    [ ( "Provider_error/Sdk payload"
       , D.Provider_error
           (Code.of_core_error ~wire:"api_error_overloaded" ~timeout:None)
       , "api_error_overloaded" )
@@ -73,10 +69,6 @@ let test_round_trip_lossy_payloads () =
 
 let runtime_codes_to_projection : (string * Code.t * D.t) list =
   [ "Healthy", Code.Healthy, D.Success
-
-  ; ( "Provider_runtime"
-    , Code.Provider_runtime_error "p"
-    , D.Provider_error (Code.Provider_runtime_error "p") )
   ; "Fiber", Code.Fiber_unresolved, D.Provider_error Code.Fiber_unresolved
   ; ( "Sdk"
     , Code.of_core_error ~wire:"api_error_server:502" ~timeout:None
@@ -271,10 +263,10 @@ let test_registry_failure_reason_preserves_typed_configuration_error () =
   let secret = "invalid-config-must-not-reach-operator" in
   let marker_shaped_detail =
     Keeper_internal_error.core_error_of_masc_internal_error
-      (Keeper_internal_error.Resumable_cli_session
+      (Keeper_internal_error.Runtime_connection_closed
          { runtime_id = "runtime.marker-injection"
          ; detail = secret
-         ; exit_code = None
+         ; turn_accepted = false
          })
     |> Agent_core.Error.to_string
   in
@@ -288,10 +280,10 @@ let test_registry_failure_reason_preserves_typed_configuration_error () =
      back as an internal error. *)
   let marker_shaped_field =
     Keeper_internal_error.core_error_of_masc_internal_error
-      (Keeper_internal_error.Resumable_cli_session
+      (Keeper_internal_error.Runtime_connection_closed
          { runtime_id = "runtime.field-injection"
          ; detail = "field-name"
-         ; exit_code = None
+         ; turn_accepted = false
          })
     |> Agent_core.Error.to_string
   in

@@ -101,11 +101,6 @@ let provider_error_to_http_error = function
 
 let core_error_to_runtime_outcome err =
   match Keeper_internal_error.classify_masc_internal_error err with
-  | Some (Keeper_internal_error.Resumable_cli_session { detail; _ }) ->
-    Some
-      (Runtime_attempt_fsm.Call_err
-         (Llm_provider.Http_error.NetworkError
-            { message = detail; kind = Llm_provider.Http_error.Unknown }))
   (* A closed runtime connection rotates the way agent-core's
      [ProviderUnavailable] does. The typed cause must not decide which
      runtime is tried next, so the attempt outcome is built from that
@@ -120,11 +115,9 @@ let core_error_to_runtime_outcome err =
             (Llm_provider.Error.ProviderUnavailable
                { provider = runtime_id; detail })))
   | None
-  | Some (Keeper_internal_error.Runtime_exhausted _)
   | Some (Keeper_internal_error.Accept_rejected _)
   | Some (Keeper_internal_error.Internal_unhandled_exception _)
   | Some (Keeper_internal_error.Internal_bridge_exception _)
-  | Some (Keeper_internal_error.Internal_contract_rejected _)
   | Some (Keeper_internal_error.Incomplete_tool_transcript _)
   | Some (Keeper_internal_error.Terminal_effect_failed _)
   | Some (Keeper_internal_error.Provider_attempt_effect_fenced _)

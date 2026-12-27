@@ -13,7 +13,6 @@ module Reg = Masc.Keeper_registry
 let provider_runtime_surface_exn
       ?(detail = "provider runtime failed")
       ?(runtime_id = Some "r")
-      ~reason
       ~code
       ()
   =
@@ -24,7 +23,6 @@ let provider_runtime_surface_exn
       ; runtime_id
       ; agent_core_timeout = None
       ; fenced_empty_turn_runtime = None
-      ; reason
       }
   in
   match (KSB.runtime_blocker_surface_of_failure_reason
@@ -34,41 +32,12 @@ let provider_runtime_surface_exn
     fail "runtime_blocker_surface_of_failure_reason returned None for Provider_runtime_error"
 ;;
 
-(* This used to assert the fall-through: a Provider_runtime_error carrying a
-   typed exhaustion reason still came out labelled "provider_runtime_error",
-   even with a code that spelled the exhaustion out. That is what made the
-   status bridge's runtime_exhausted arm unreachable (#30447) — the registry
-   wraps exhaustion in this constructor and the reason was being dropped. *)
-let test_typed_provider_reason_reaches_runtime_exhausted () =
-  let surface =
-    provider_runtime_surface_exn
-      ~reason:(Some Connection_refused)
-      ~code:"runtime_exhausted_connection_refused"
-      ()
-  in
-  check string
-    "a typed exhaustion reason is not flattened into the provider catch-all"
-    "runtime_exhausted"
-    (KSB.runtime_blocker_class_to_string surface.KSB.blocker_class)
-;;
-
-let test_reason_none_provider_error_falls_through () =
-  let surface =
-    provider_runtime_surface_exn ~reason:None ~code:"provider_error"
-      ()
-  in
-  check string
-    "reason=None provider error -> provider_runtime_error catch-all"
-    "provider_runtime_error"
-    (KSB.runtime_blocker_class_to_string surface.KSB.blocker_class)
-;;
-
 (* A typed provider code that is not a timeout retains the boundary's
    code and detail in the operator summary. *)
 let test_typed_provider_code_summary_is_the_record () =
   let code = "provider_error_reported:rpc_error" in
   let detail = "The provider reported that the RPC request failed." in
-  let surface = provider_runtime_surface_exn ~reason:None ~code ~detail () in
+  let surface = provider_runtime_surface_exn ~code ~detail () in
   check string "class" "provider_runtime_error" (KSB.runtime_blocker_class_to_string surface.KSB.blocker_class);
   check string "the summary names the runtime that failed"
     (Printf.sprintf "Provider runtime error from r (%s): %s" code detail)
@@ -81,7 +50,7 @@ let test_typed_provider_code_summary_without_runtime () =
   let code = "provider_error_reported:rpc_error" in
   let detail = "The provider reported that the RPC request failed." in
   let surface =
-    provider_runtime_surface_exn ~runtime_id:None ~reason:None ~code ~detail ()
+    provider_runtime_surface_exn ~runtime_id:None ~code ~detail ()
   in
   check string "the summary without a runtime is code and detail"
     (Printf.sprintf "Provider runtime error (%s): %s" code detail)
@@ -91,7 +60,6 @@ let test_typed_provider_code_summary_without_runtime () =
 let test_provider_timeout_catch_all_stays_provider_runtime_error () =
   let surface =
     provider_runtime_surface_exn
-      ~reason:None
       ~code:"provider_error_timeout:http_operation"
       ~detail:
         "Provider 'unknown' timeout phase=http_operation: HTTP operation exceeded wall-clock timeout"
@@ -106,7 +74,6 @@ let test_provider_timeout_catch_all_stays_provider_runtime_error () =
 let test_provider_timeout_detail_without_code_does_not_map_to_turn_timeout () =
   let surface =
     provider_runtime_surface_exn
-      ~reason:None
       ~code:"provider_error"
       ~detail:
         "Provider 'unknown' timeout phase=http_operation: HTTP operation exceeded wall-clock timeout"
@@ -133,7 +100,6 @@ let test_masc_accept_rejected_provider_record_does_not_reparse_detail () =
   in
   let surface =
     provider_runtime_surface_exn
-      ~reason:None
       ~code:"accept_rejected"
       ~detail:(Agent_core.Error.to_string accept_error)
       ()
@@ -264,7 +230,7 @@ let test_who_ends_each_class () =
     [ "turn_failures"; "provider_runtime_error" ]
     KSB.Owner_next_attempt;
   check_owner "a person"
-    [ "heartbeat_failures"; "runtime_exhausted"; "effect_review_required"
+    [ "heartbeat_failures"; "effect_review_required"
     ; "turn_configuration_error"; "fiber_unresolved"; "exception"; "sandbox_lane_failed" ]
     KSB.Owner_person;
   List.iter
@@ -291,8 +257,7 @@ let test_no_blocker_is_clear () =
 ;;
 
 (* The newest receipt keeps a retryable fault red when only a person ends
-   it, or when it says the runtime is spent: a turn that stopped with every
-   attempt spent reaches the registry as a plain provider error. *)
+   it. *)
 let test_the_receipt_keeps_a_retryable_fault_red () =
   let provider = Some (surface KSB.Blocked_by_provider_runtime_error) in
   List.iter
@@ -303,8 +268,6 @@ let test_the_receipt_keeps_a_retryable_fault_red () =
     ; ( "fallback to the next runtime"
       , (Rcpt.Disp_fail_open_next_runtime, Rcpt.Reason_runtime_fallback)
       , retrying_json )
-    ; ( "spent runtime", (Rcpt.Disp_fail_open_next_runtime, Rcpt.Reason_runtime_exhausted)
-      , blocked_json )
     ; ( "operator action", (Rcpt.Disp_operator_action_required, Rcpt.Reason_config_invalid)
       , blocked_json )
     ; ( "effect review"
@@ -342,7 +305,6 @@ let test_surface_and_blocker_attention_agree_on_active_keepers () =
     [ None
     ; Some (Rcpt.Disp_retry_later, Rcpt.Reason_provider_runtime_error)
     ; Some (Rcpt.Disp_fail_open_next_runtime, Rcpt.Reason_degraded_retry)
-    ; Some (Rcpt.Disp_fail_open_next_runtime, Rcpt.Reason_runtime_exhausted)
     ; Some (Rcpt.Disp_operator_action_required, Rcpt.Reason_provider_runtime_error)
     ; Some (Rcpt.Disp_effect_review_required, Rcpt.Reason_provider_attempt_effect_fenced)
     ; Some (Rcpt.Disp_unknown, Rcpt.Reason_unmapped_runtime_state)
@@ -412,14 +374,13 @@ let test_a_fault_keeps_its_words_from_an_outsider () =
     | Some blocker -> blocker
     | None -> fail "the fault blocks nothing"
   in
-  let provider ?agent_core_timeout ?reason ?fenced_empty_turn_runtime () =
+  let provider ?agent_core_timeout ?fenced_empty_turn_runtime () =
     blocked_by
       (Reg.Provider_runtime_error
          { code = said
          ; detail = said
          ; runtime_id = Some said
          ; agent_core_timeout
-         ; reason
          ; fenced_empty_turn_runtime
          })
   in
@@ -449,7 +410,6 @@ let test_a_fault_keeps_its_words_from_an_outsider () =
          (KSB.runtime_blocker_class_to_string blocker.KSB.blocker_class)
          (KSB.runtime_blocker_class_to_string outside.KSB.blocker_class))
     [ "failed turns", blocked_by (Reg.Turn_consecutive_failures 3)
-    ; "spent runtime", provider ~reason:Connection_refused ()
     ; "empty turn", provider ~fenced_empty_turn_runtime:said ()
     ; "provider timeout", provider ~agent_core_timeout:timeout ()
     ; "provider error", provider ()
@@ -476,11 +436,7 @@ let () =
   Alcotest.run
     "runtime_blocker_classification"
     [ ( "provider_runtime_record"
-      , [ test_case "typed reason reaches runtime_exhausted" `Quick
-            test_typed_provider_reason_reaches_runtime_exhausted
-        ; test_case "reason=None provider error falls through" `Quick
-            test_reason_none_provider_error_falls_through
-        ; test_case "a typed provider code is summarised as its own record" `Quick
+      , [ test_case "a typed provider code is summarised as its own record" `Quick
             test_typed_provider_code_summary_is_the_record
         ; test_case "a typed provider code without runtime omits from" `Quick
             test_typed_provider_code_summary_without_runtime

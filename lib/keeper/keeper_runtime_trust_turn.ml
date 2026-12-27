@@ -98,7 +98,7 @@ let issue_to_wire = function
 let effect_review (terminal : Terminal.t) =
   match terminal.disposition with
   | Effect_review_required { reason; _ } -> Some reason
-  | Success | Checkpoint | External_cancel | Input_required | Runtime_attempts_exhausted
+  | Success | Checkpoint | External_cancel | Input_required
   | Provider_error _ | Unknown _ -> None
 ;;
 

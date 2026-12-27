@@ -11,20 +11,16 @@ module Completion_contract_result = Keeper_completion_contract_result_label
    label, id, count and time, and leaves out what a turn, a tool, a provider or
    a store said in its own words. *)
 
-(* The provider-runtime class keeps its blocker label in the typed payload
-   instead of collapsing to a single "provider_error" literal. A class with no
-   disposition of its own keeps its label in [Unknown]: replacing it with
-   "unknown_error" made every such blocker look alike on the alert and in the
-   operator broadcast (#25797). [Unknown] carries no typed authority; what it
-   carries is the label a reader needs to see. *)
+(* An unresolved fiber has a typed code. A class with no disposition of its own
+   keeps its label in [Unknown]: replacing it with "unknown_error" made every
+   such blocker look alike on the alert and in the operator broadcast (#25797).
+   [Unknown] carries no typed authority; what it carries is the label a reader
+   needs to see. *)
 let disposition_of_runtime_blocker_class
       (blocker_class : Keeper_status_bridge.runtime_blocker_class)
   =
   let label = Keeper_status_bridge.runtime_blocker_class_to_string blocker_class in
   match blocker_class with
-  | Keeper_status_bridge.Blocked_by_runtime_exhaustion ->
-    Keeper_turn_disposition.Provider_error
-      (Keeper_turn_terminal_code.Provider_runtime_error label)
   | Keeper_status_bridge.Blocked_by_unresolved_fiber ->
     Keeper_turn_disposition.Provider_error Keeper_turn_terminal_code.Fiber_unresolved
   | Keeper_status_bridge.Blocked_by_heartbeat_failures
@@ -63,13 +59,11 @@ let terminal_without_words (terminal : Keeper_turn_terminal.t) =
     say ~summary:"keeper turn failed" (disposition_of_runtime_blocker_class blocker_class)
   in
   match terminal.disposition with
-  | Success | Checkpoint | External_cancel | Input_required | Runtime_attempts_exhausted
+  | Success | Checkpoint | External_cancel | Input_required
   | Provider_error (Healthy | Fiber_unresolved | Operator_interrupt) -> say terminal.disposition
   | Effect_review_required { reason; code = _ } ->
     let code = Keeper_terminal_reason.effect_review_reason_to_wire reason in
     say (Keeper_turn_disposition.Effect_review_required { reason; code })
-  | Provider_error (Provider_runtime_error _) ->
-    failed Keeper_status_bridge.Blocked_by_provider_runtime_error
   | Provider_error (Agent_core_error _) | Unknown _ ->
     failed Keeper_status_bridge.Blocked_by_turn_failures
 

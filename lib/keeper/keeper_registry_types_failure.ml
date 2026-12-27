@@ -42,12 +42,6 @@ type failure_reason =
               construction path where the original agent-core error was in
               hand. Lets consumers classify timeouts without re-parsing
               [code]. [None] on rehydrated or non-agent-core paths. *)
-      ; reason : Keeper_meta_contract.runtime_exhaustion_reason option
-          (** Typed runtime-exhaustion reason, [Some] only on the
-              runtime-exhausted construction path
-              ([keeper_unified_turn_types.registry_failure_reason_of_internal_error]).
-              Lets consumers read the typed reason instead of reparsing
-              [code]. [None] for non-exhaustion provider/runtime errors. *)
       ; fenced_empty_turn_runtime : string option
           (** Runtime id of a fenced provider attempt whose cause is the
               typed empty assistant turn

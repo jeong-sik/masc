@@ -34,7 +34,6 @@ let runtime_blocker_reason_to_wire
   | Blocked_by_unresolved_fiber -> "critical_block"
   | Blocked_by_heartbeat_failures
   | Blocked_by_turn_failures
-  | Blocked_by_runtime_exhaustion
   | Blocked_by_provider_runtime_error
   | Blocked_by_effect_review
   | Blocked_by_turn_configuration_error

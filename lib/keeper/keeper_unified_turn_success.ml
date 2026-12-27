@@ -436,7 +436,6 @@ let terminal_reason_of_result (result : Keeper_agent_run.run_result) =
   | ( Keeper_turn_disposition.Checkpoint
     | Keeper_turn_disposition.External_cancel
     | Keeper_turn_disposition.Input_required
-    | Keeper_turn_disposition.Runtime_attempts_exhausted
     | Keeper_turn_disposition.Effect_review_required _
     | Keeper_turn_disposition.Provider_error _
     | Keeper_turn_disposition.Unknown _ ) as disposition ->

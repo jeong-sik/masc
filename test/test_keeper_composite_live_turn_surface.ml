@@ -453,8 +453,7 @@ let test_late_predecessor_cannot_finish_successor () =
     Keeper_registry.set_turn_selected_runtime ~observation_token ~base_path:base name
       (Some { Keeper_registry.sr_runtime_id = "predecessor-runtime"; sr_model = Some "predecessor-model" });
     Keeper_registry.mark_turn_provider_attempt_started ~observation_token ~base_path:base name;
-    Keeper_registry.mark_turn_runtime_done ~observation_token ~base_path:base name;
-    Keeper_registry.mark_turn_runtime_exhausted ~observation_token ~base_path:base name)
+    Keeper_registry.mark_turn_runtime_done ~observation_token ~base_path:base name)
     [Some a; None];
   Keeper_registry.record_turn_tool_inflight ~observation_token:a
     ~base_path:base name ~count:(fun () -> 0);

@@ -3744,7 +3744,6 @@ enum KeeperReceiptDispositionKind {
 
 enum KeeperReceiptDispositionReason {
   HEALTHY
-  RUNTIME_EXHAUSTED
   CONFIG_INVALID
   AUTHORIZATION_REFUSED
   DEGRADED_RETRY

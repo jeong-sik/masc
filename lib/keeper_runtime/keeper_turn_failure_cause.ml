@@ -175,9 +175,7 @@ let of_provider_refusal : Keeper_provider_refusal.t -> t = function
 ;;
 
 let rec of_masc_internal_error : Keeper_internal_error.masc_internal_error -> t = function
-  | Keeper_internal_error.Runtime_exhausted _
   | Keeper_internal_error.Provider_paths_waiting _ -> Runtime_exhausted
-  | Keeper_internal_error.Resumable_cli_session _
   | Keeper_internal_error.Runtime_connection_closed _ -> Provider_unavailable
   | Keeper_internal_error.Accept_rejected _ -> Response_unreadable
   | Keeper_internal_error.Terminal_effect_failed _ -> Tool_or_agent
@@ -186,7 +184,6 @@ let rec of_masc_internal_error : Keeper_internal_error.masc_internal_error -> t 
   | Keeper_internal_error.Tool_correction_lost { cause; _ } -> of_fenced_cause cause
   | Keeper_internal_error.Internal_unhandled_exception _
   | Keeper_internal_error.Internal_bridge_exception _
-  | Keeper_internal_error.Internal_contract_rejected _
   | Keeper_internal_error.Incomplete_tool_transcript _
   | Keeper_internal_error.Receipt_persistence_failed _
   | Keeper_internal_error.Gate_replay_repair_required _ -> Internal

@@ -37,27 +37,6 @@ type vendor_session_activity =
 val vendor_session_activity_to_string : vendor_session_activity -> string
 val vendor_session_activity_of_string : string -> vendor_session_activity option
 
-type provider_rejection = {
-  provider_label : string;
-  reason : string;
-}
-
-type runtime_exhaustion_reason =
-  | Connection_refused
-  | Dns_failure
-  | No_providers_available
-  | All_providers_failed
-  | Candidates_filtered_after_cycles
-  | Session_conflict
-  | Other_detail of string
-
-val runtime_exhaustion_reason_to_label : runtime_exhaustion_reason -> string
-(** Human-readable label carrying the [detail]/[message] payload inline,
-    for {!summary_of_masc_internal_error} and log lines. Distinct from
-    {!runtime_exhaustion_reason_to_json}'s bare wire tags. *)
-
-val runtime_exhaustion_reason_to_json : runtime_exhaustion_reason -> Yojson.Safe.t
-
 type accept_rejection_kind =
   | Accept_no_usable_progress
   | Accept_predicate_rejected
@@ -115,15 +94,6 @@ type fenced_cause =
   | Fenced_core of Keeper_request_failure_core.t
 
 and masc_internal_error =
-  | Runtime_exhausted of {
-      runtime_id : string;
-      reason : runtime_exhaustion_reason;
-    }
-  | Resumable_cli_session of {
-      runtime_id : string;
-      detail : string;
-      exit_code : int option;
-    }
   | Accept_rejected of {
       scope : string;
       model : string option;
@@ -145,7 +115,6 @@ and masc_internal_error =
       caller : string;
       exn_repr : string;
     }
-  | Internal_contract_rejected of { reason : string }
   | Incomplete_tool_transcript of {
       reason : transcript_quarantine_reason;
       detail : string;
@@ -233,12 +202,9 @@ val summary_of_masc_internal_error : masc_internal_error -> string option
     failure class ([Keeper_terminal_reason.failure_class]) matches this type,
     so a new constructor is a compile obligation there. *)
 type wire_kind =
-  | Wire_runtime_exhausted
-  | Wire_resumable_cli_session
   | Wire_accept_rejected
   | Wire_internal_unhandled_exception
   | Wire_internal_bridge_exception
-  | Wire_internal_contract_rejected
   | Wire_incomplete_tool_transcript
   | Wire_terminal_effect_failed
   | Wire_provider_attempt_effect_fenced

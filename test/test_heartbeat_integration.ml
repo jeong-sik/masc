@@ -541,7 +541,7 @@ let test_crash_turn_failures () =
 
 (** A healthy heartbeat must not erase provider/tool turn failures.
     Regression for live 2026-05-16 evidence where a keepalive heartbeat
-    cleared a runtime_exhausted turn failure before the next real successful
+    cleared a turn failure before the next real successful
     turn. *)
 let test_fresh_presence_preserves_turn_failures () =
   Eio_main.run @@ fun env ->

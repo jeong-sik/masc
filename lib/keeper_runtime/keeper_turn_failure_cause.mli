@@ -17,8 +17,8 @@ type t =
   | Account_busy
       (** Another turn holds the shared account's call slot or seats. *)
   | Runtime_exhausted
-      (** The lane used up its runtime candidates, or every provider path is
-          waiting. *)
+      (** No runtime of the lane could be called: every candidate is inside a
+          wait its provider stated. *)
   | Provider_unavailable
       (** The provider or its local client could not serve: overload, a server
           error, no capacity, a client that would not start or whose

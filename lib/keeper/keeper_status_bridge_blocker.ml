@@ -15,7 +15,6 @@ open Keeper_types_profile
 type runtime_blocker_class =
   | Blocked_by_heartbeat_failures
   | Blocked_by_turn_failures
-  | Blocked_by_runtime_exhaustion
   | Blocked_by_provider_runtime_error
   | Blocked_by_effect_review
   | Blocked_by_turn_configuration_error
@@ -28,7 +27,6 @@ type runtime_blocker_class =
 let runtime_blocker_class_to_string = function
   | Blocked_by_heartbeat_failures -> "heartbeat_failures"
   | Blocked_by_turn_failures -> "turn_failures"
-  | Blocked_by_runtime_exhaustion -> "runtime_exhausted"
   | Blocked_by_provider_runtime_error -> "provider_runtime_error"
   | Blocked_by_effect_review -> Keeper_turn_disposition.effect_review_kind
   | Blocked_by_turn_configuration_error -> "turn_configuration_error"
@@ -261,22 +259,6 @@ let runtime_blocker_surface_of_failure_reason
       ; summary = lazy (turn_failures_summary ~count (latest_receipt ()))
       ; diagnostic = None
       }
-  (* The registry wraps runtime exhaustion in [Provider_runtime_error] with the
-     typed reason alongside it ([keeper_unified_turn_types.ml:100-112]). Reading
-     the code and dropping the reason is what made the status bridge's
-     [runtime_exhausted] arm unreachable: every exhaustion arrived labelled
-     "provider_runtime_error" (#30447). *)
-  | Keeper_registry.Provider_runtime_error { reason = Some _; code; detail; _ } ->
-    Some
-      { blocker_class = Blocked_by_runtime_exhaustion
-      ; headline = "Runtime attempts exhausted; inspect the attempt chain before retry."
-      ; summary = lazy (
-          Printf.sprintf
-            "Runtime attempts exhausted (%s): %s; inspect the attempt chain before retry."
-            code
-            detail)
-      ; diagnostic = None
-      }
   | Keeper_registry.Provider_runtime_error
       { code; detail; agent_core_timeout = None
       ; fenced_empty_turn_runtime = Some runtime_id; _ } ->
@@ -432,7 +414,7 @@ type fault_owner =
 (* Who ends a blocker. A person who interrupted a turn stopped it on purpose,
    so nothing is wrong. A stalled stream, a refused credit or a run of failed
    turns ends one attempt, and the Keeper's next wake tries again. The other
-   classes stay until a person acts: a spent runtime, a broken configuration,
+   classes stay until a person acts: an effect to review, a broken configuration,
    a fiber or exception the runtime could not settle, a heartbeat the
    supervisor must restart, an execution lane whose endpoint stopped
    answering. *)
@@ -442,47 +424,18 @@ let owner_of_class = function
   | Blocked_by_provider_runtime_error -> Owner_next_attempt
   | Blocked_by_effect_review
   | Blocked_by_heartbeat_failures
-  | Blocked_by_runtime_exhaustion
   | Blocked_by_turn_configuration_error
   | Blocked_by_unresolved_fiber
   | Blocked_by_sandbox_lane
   | Blocked_by_exception -> Owner_person
 ;;
 
-(* A spent runtime reaches the registry as a typed exhaustion only on the
-   typed-error path. A turn that stopped with every attempt spent records an
-   untyped provider error, while its receipt names the exhaustion on both
-   paths. *)
-let reason_spends_the_runtime = function
-  | Keeper_execution_receipt.Reason_runtime_exhausted -> true
-  | Keeper_execution_receipt.Reason_healthy
-  | Keeper_execution_receipt.Reason_config_invalid
-  | Keeper_execution_receipt.Reason_authorization_refused
-  | Keeper_execution_receipt.Reason_degraded_retry
-  | Keeper_execution_receipt.Reason_runtime_fallback
-  | Keeper_execution_receipt.Reason_transient_runtime_retry
-  | Keeper_execution_receipt.Reason_provider_runtime_error
-  | Keeper_execution_receipt.Reason_internal_error
-  | Keeper_execution_receipt.Reason_input_required
-  | Keeper_execution_receipt.Reason_cancelled
-  | Keeper_execution_receipt.Reason_phase_skipped
-  | Keeper_execution_receipt.Reason_transcript_corruption
-  | Keeper_execution_receipt.Reason_official_client_session_refused
-  | Keeper_execution_receipt.Reason_provider_attempt_effect_fenced
-  | Keeper_execution_receipt.Reason_tool_correction_lost
-  | Keeper_execution_receipt.Reason_accept_rejected
-  | Keeper_execution_receipt.Reason_terminal_effect_failed
-  | Keeper_execution_receipt.Reason_unmapped_runtime_state -> false
-;;
-
 (* The newest receipt keeps a fault red that its class alone would leave to
-   the next attempt: a disposition only a person resolves, or a spent
-   runtime. *)
-let receipt_waits_on_person = function
-  | None -> false
-  | Some (kind, reason) ->
-    Keeper_execution_receipt.needs_operator_broadcast kind
-    || reason_spends_the_runtime reason
+   the next attempt, when only a person resolves its disposition. *)
+let receipt_waits_on_person disposition =
+  Option.exists
+    (fun (kind, _reason) -> Keeper_execution_receipt.needs_operator_broadcast kind)
+    disposition
 ;;
 
 (* A fault the next attempt clears says [retrying] only while the Keeper

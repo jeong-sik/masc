@@ -383,7 +383,6 @@ let run (ctx : ctx)
           ~observation_token
           ~config
           ~keeper_name:meta.name
-          err
     in
     let attempt_result, turn_state =
       do_run

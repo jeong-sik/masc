@@ -343,7 +343,6 @@ let test_the_last_failure_is_cleared () =
           ; runtime_id = Some "kimi_code.kimi-for-coding"
           ; agent_core_timeout = None
           ; fenced_empty_turn_runtime = None
-          ; reason = None
           }));
   check
     "a heartbeat failure is recorded before the turn succeeds"

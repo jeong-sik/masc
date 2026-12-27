@@ -68,6 +68,7 @@ type action =
   | Create_new
   | Refresh
   | Copy_selected
+  | Copy_board_post_number
   | Open_external
   | Toggle_zoom
   | Cycle_memory_view
@@ -205,6 +206,7 @@ val all_scopes : scope list
 val question_key : string
 val review_key : string
 val goal_measurement_key : string
+val board_number_key : string
 
 val normalize_key_event : Input.key_event -> Input.key_event
 val replay_ime_event : Input.key_event -> Input.key_event

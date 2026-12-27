@@ -54,6 +54,7 @@ type action =
   | Create_new
   | Refresh
   | Copy_selected
+  | Copy_board_post_number
   | Open_external
   | Toggle_zoom
   | Cycle_memory_view
@@ -283,6 +284,7 @@ let action_tag = function
   | Open_addon_question -> 83
   | Open_study_review -> 84
   | Record_goal_measurement -> 85
+  | Copy_board_post_number -> 86
 
 let equal_action a b =
   if not (Int.equal (action_tag a) (action_tag b)) then false
@@ -336,6 +338,7 @@ let equal_action a b =
     | Create_new, Create_new
     | Refresh, Refresh
     | Copy_selected, Copy_selected
+    | Copy_board_post_number, Copy_board_post_number
     | Open_external, Open_external
     | Toggle_zoom, Toggle_zoom
     | Cycle_memory_view, Cycle_memory_view
@@ -417,6 +420,7 @@ let equal_action a b =
       | Create_new
       | Refresh
       | Copy_selected
+      | Copy_board_post_number
       | Open_external
       | Toggle_zoom
       | Cycle_memory_view
@@ -596,6 +600,8 @@ let question_key = Printf.sprintf "F%d" question_function
 let review_key = Printf.sprintf "F%d" review_function
 let goal_measurement_char = 'T'
 let goal_measurement_key = String.make 1 goal_measurement_char
+let board_number_char = '#'
+let board_number_key = String.make 1 board_number_char
 
 let bind ~scope ~tier ~category ~action ~key_display ~hint_label ~help_desc
     ?slash_twin ?(footer_priority = 0) chord =
@@ -1096,6 +1102,12 @@ let bindings : binding list =
         ~help_desc:(Say.make ~ko:"[목표] 선택한 목표를 차단하고 a로 차단 해제"
                       ~en:"[Goals] Mark the selected goal as blocked. Press a to unblock it.")
         ~footer_priority:0 (bare_char 'B');
+      bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
+        ~action:Copy_board_post_number ~key_display:board_number_key
+        ~hint_label:(Say.make ~ko:"글 번호 복사" ~en:"Copy post number")
+        ~help_desc:(Say.make ~ko:"[게시판] 후속 글이나 목표 근거에 쓸 글 번호를 복사"
+                      ~en:"[Board] Copy the post number for a successor or goal evidence.")
+        ~footer_priority:0 (bare_char board_number_char);
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Record_goal_measurement ~key_display:goal_measurement_key
         ~hint_label:(Say.make ~ko:"측정 기록" ~en:"Record value")
@@ -1924,6 +1936,7 @@ let compact_help_group ~lang (grp : help_group) : help_group =
         | Link_task_goal
         | Block_goal
         | Record_goal_measurement
+        | Copy_board_post_number
         | Keeper_wake_or_online
         | Keeper_stop_armed
         | Open_account
@@ -1981,6 +1994,7 @@ let palette_commands ~lang =
           | Ask_code_question _
           | Block_goal
           | Record_goal_measurement
+          | Copy_board_post_number
           | Keeper_wake_or_online
           | Keeper_stop_armed ->
               false

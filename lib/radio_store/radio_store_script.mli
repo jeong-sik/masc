@@ -149,7 +149,9 @@ val for_delivery :
 (** The current script for the last pending invitation or answer, on
     its original line. Match the editor's recorded event even after a
     second invitation for the same revision. Check in the reservation
-    transaction. The caller still checks programme and audio clearance. *)
+    transaction. The caller still checks the programme, the guest's
+    question and audio clearance. A queue notice alone does not say
+    that the recording has survived expiry or cancellation. *)
 
 val brought_to_the_editor : Radio_store_database.t -> event:string -> (kept option, string) result
 (** The script whose last version this event brought. *)

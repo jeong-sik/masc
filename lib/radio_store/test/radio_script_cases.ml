@@ -1,0 +1,135 @@
+module Copy = Radio_store.Copy
+module Database = Radio_store.Database
+module Db = Addon_database
+module Script = Radio_store.Script
+module Signal = Radio_store.Signal
+module Signals = Radio_store.Signals
+
+let ok = function Ok value -> value | Error reason -> Alcotest.fail reason
+let write db act = ok (Database.transaction db act)
+let installation = "station"
+let draft = "draft"
+let presenter () = ok (Copy.of_string {|{"text":"Back to the studio"}|})
+
+let latest db =
+  match ok (Script.last_message db draft) with
+  | None -> Alcotest.fail "missing script notice"
+  | Some sent -> sent.signal
+
+let event (notice : Signal.kept) =
+  ok (Signal.event ~installation ~output:notice.binding notice.id)
+
+let submit db ~author copy =
+  let script = write db (fun writing ->
+    Script.add writing ~id:draft ~channel:"main" ~author ~programme:"show" ~context:[] copy ~at:100.) in
+  let id = write db (fun writing -> Script.invite_the_editor writing ~installation script ~at:101. ()) in
+  let invitation = latest db in
+  Alcotest.(check string) "the editor's invitation" id invitation.id;
+  invitation
+
+(* The sender reads inside the reservation transaction. A valid notice must
+   return the script to check next, including its exact revision. *)
+let check_delivery ?(installation = installation) db label notice expected =
+  let found = write db (fun writing ->
+    Script.for_delivery (Database.reading writing) ~installation notice) in
+  let identity (kept : Script.kept) = kept.script.sc_id, kept.version.revision in
+  Alcotest.(check (option (pair string int))) label expected (Option.map identity found)
+
+let change db sql values =
+  Alcotest.(check int) "one stored record" 1
+    (write db (fun writing -> Database.change writing sql values))
+
+let reinvitation db =
+  let first = submit db ~author:"rin" (presenter ()) in
+  check_delivery db "the first invitation" first (Some (draft, 1));
+  check_delivery ~installation:"another" db "another installation" first None;
+  Alcotest.(check bool) "claim" true (write db (fun writing -> Signals.claim writing first));
+  Alcotest.(check bool) "receipt" true (write db (fun writing ->
+    Signals.delivered writing first.id ~receipt:(event first) ~at:102.));
+  check_delivery db "already delivered" first None;
+  let id = write db (fun writing ->
+    Script.invite_again writing ~installation draft ~revision:1 ~message:first.id ~at:103.) in
+  let next = latest db in
+  Alcotest.(check string) "replacement is last" id next.id;
+  Alcotest.(check bool) "different invitation" false (String.equal first.id next.id);
+  check_delivery db "same revision, earlier invitation" first None;
+  check_delivery db "same revision, current invitation" next (Some (draft, 1));
+  (* A pending signal alone cannot stand in for the editor's reservation. *)
+  change db "UPDATE radio_script_versions SET review_event_id = ? WHERE script_id = ? AND revision = 1"
+    [ Db.text (event first); Db.text draft ];
+  check_delivery db "only the old event is reserved" next None
+
+let retry db =
+  let first = submit db ~author:"rin" (presenter ()) in
+  let claim notice = Alcotest.(check bool) "claimed" true
+      (write db (fun writing -> Signals.claim writing notice)) in
+  claim first;
+  let lost = Signals.Lost { reconnected = false; never_left = None } in
+  write db (fun writing -> Signals.failed writing first.id lost ~at:102.);
+  let retry = latest db in
+  Alcotest.(check string) "retry keeps the invitation" first.id retry.id;
+  check_delivery db "a missing receipt allows a retry" retry (Some (draft, 1));
+  claim retry;
+  let at = retry.next_attempt_at in
+  write db (fun writing -> Signals.failed writing retry.id (Signals.Refused "declined") ~at);
+  check_delivery db "a refusal ends this invitation" (latest db) None;
+  let _id = write db (fun writing ->
+    Script.invite_again writing ~installation draft ~revision:1 ~message:retry.id ~at:(at +. 1.)) in
+  let next = latest db in
+  check_delivery db "a separate invitation after refusal" next (Some (draft, 1));
+  Alcotest.(check bool) "withdrawn" true
+    (write db (fun writing -> Script.withdraw writing draft ~reason:"cancelled" ~at:(at +. 2.)));
+  check_delivery db "a withdrawn script recalls its invitation" next None
+
+let send_back db invitation =
+  let verdict = Script.Wants_changes { other_song = false; feedback = "Shorter"; suggestion = None } in
+  let returned = write db (fun writing ->
+    Script.decide writing draft ~revision:1 verdict ~by:"editor" ~event:(event invitation) ~at:102.) in
+  check_delivery db "already decided" invitation None;
+  write db (fun writing -> Script.tell_the_author writing returned ~queued:false ~at:103.);
+  latest db
+
+let revision db =
+  let changes = send_back db (submit db ~author:"rin" (presenter ())) in
+  Alcotest.(check string) "the presenter's script line" (ok (Radio_station.Text.port "script" "rin"))
+    changes.binding;
+  check_delivery db "the author needs to revise" changes (Some (draft, 1));
+  let copy = ok (Copy.of_string {|{"text":"Back"}|}) in
+  let revised = write db (fun writing -> Script.revise writing draft ~revision:1 copy ~at:104.) in
+  check_delivery db "already revised, no newer notice yet" changes None;
+  let _id = write db (fun writing -> Script.invite_the_editor writing ~installation revised ~at:105. ()) in
+  let review = latest db in
+  check_delivery db "the second revision" review (Some (draft, 2));
+  let _approved = write db (fun writing ->
+    Script.decide writing draft ~revision:2 (Script.Accepts { feedback = None })
+      ~by:"editor" ~event:(event review) ~at:106.) in
+  change db
+    "INSERT INTO segments(id, kind, status, speaker, text, duration, created_at) \
+     VALUES ('voice', 'voice', 'queued', 'rin', 'Back', 2, 107)" [];
+  let queued = write db (fun writing -> Script.queue writing draft ~revision:2 ~voice:"voice" ()) in
+  write db (fun writing -> Script.tell_the_author writing queued ~queued:true ~at:108.);
+  check_delivery db "the queue notice is for the recorded revision" (latest db) (Some (draft, 2))
+
+let guest db =
+  let reply = Copy.Answers {
+    words = Some "Good evening"; reflection = None;
+    about = { ask = "question"; in_thread = "discussion"; callout = None; aside = None;
+              shared = false; sources = [] } } in
+  let changes = send_back db (submit db ~author:"guest" reply) in
+  let line prefix = ok (Radio_station.Text.port prefix "guest") in
+  Alcotest.(check string) "a guest's panel line" (line "panel") changes.binding;
+  check_delivery db "the guest receives feedback" changes (Some (draft, 1));
+  (* Re-read the altered row each time. Checking a stale in-memory candidate
+     alone would only exercise the comparison with the last message. *)
+  let route binding back =
+    change db "UPDATE signals SET binding = ?, return_binding = ? WHERE id = ?"
+      [ Db.text binding; Db.text_or_null back; Db.text changes.id ] in
+  route (line "script") None;
+  check_delivery db "a guest's script line cannot substitute" (latest db) None;
+  route changes.binding (Some (line "script"));
+  check_delivery db "no answer over a return line" (latest db) None;
+  route changes.binding None;
+  check_delivery db "restoring the original line" (latest db) (Some (draft, 1));
+  let other = ok (Signal.id ~binding:changes.binding Signal.Laws.Script_changes ~key:"other") in
+  change db "UPDATE signals SET id = ? WHERE id = ?" [ Db.text other; Db.text changes.id ];
+  check_delivery db "another message on the same line" (latest db) None

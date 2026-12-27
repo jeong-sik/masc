@@ -7,6 +7,13 @@
 
     §3.2 of docs/rfc/RFC-a-volume-without-a-known-owner-is-not-guessed.md. *)
 
+val applies_to :
+  profile:Keeper_types_profile_sandbox.sandbox_profile ->
+  backend:Keeper_microvm_backend.t option ->
+  bool
+(** Only Apple Container guests use this record. A status read and an
+    operator asking again must agree even when the Keeper has changed runtime. *)
+
 type t =
   { run : Keeper_microvm_volume_copying.run
   ; run_helper : string list -> Unix.process_status * string * string

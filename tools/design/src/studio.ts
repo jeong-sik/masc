@@ -30,7 +30,7 @@ import { type Asked, inState, type Nothing, type Stage, type States } from './st
 import { type Stray, strays } from './stray.ts'
 import { type Other, type Stressed, type Unchanged, under } from './stress.ts'
 import { type Shared, usualIn } from './usual.ts'
-import { screenOf, type Values } from './values.ts'
+import { madeFor, type Values } from './values.ts'
 
 export interface Job extends Page {
   readonly lang: string
@@ -198,7 +198,7 @@ const heldIn = ({ foundation, specimen }: Job): readonly Keep[] => (foundation?.
 /** Where it is found what the lines of a specimen need. At the ends of its screens they need the same whichever frame is drawn, so one that is looked at alone shows them as all others do. */
 const settledAt = ({ foundation, frames, specimen }: Job): readonly Frame[] => {
   if (!specimen || !foundation) return []
-  const { narrow, wide } = screenOf(foundation.values)
+  const { narrow, wide } = madeFor(foundation.values)
   return [...new Map([...[narrow, wide].flatMap(width => readFrame(`${Math.round(width)}`) ?? []), ...frames].map(frame => [nameOf(frame), frame])).values()]
 }
 /** The axes that a sheet moves by their own names. */

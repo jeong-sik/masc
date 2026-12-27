@@ -19,7 +19,7 @@ const CODE = '`([^`]+)`', WHICH = `(?:, which is ${CODE})?`, END = '(?:\\.|, bec
 /** Its name, how it is made and what that comes to, the same for the dark or what it comes to there by itself, and why. */
 const LINE = new RegExp(`^- ${CODE} is ${CODE}${WHICH}(?:, and in the dark ${CODE}${WHICH}|, and ${CODE} in the dark)?${END}`)
 const PROMISE = new RegExp(`^- ${CODE}${END}`)
-const ABOUT = /^Version \S+, for whoever builds with it next\.(?: (.+))?$/, SCREENS = /16px on a screen ([\d.]+)px wide, 18px on one ([\d.]+)px wide/
+const ABOUT = /^Version \S+, for whoever builds with it next\.(?: (.+))?$/, SCREENS = /16px on a screen ([\d.]+)px wide, 18px on one ([\d.]+)px wide|All of it is for one width, ([\d.]+)px/
 const READING = 'How to read what was decided', PROMISES = 'Promises'
 /** What these two say in every such file. */
 const isUsual = (row: string) => row.startsWith(OPENING) || row.endsWith('A change that breaks one undoes a decision.')
@@ -55,7 +55,8 @@ function linesOf(rows: readonly string[]) {
     const facet = HEADINGS.find(([name]) => name === heading)?.[1][0], isRead = facet !== undefined || heading === READING || heading === PROMISES
     if (title !== undefined) { if (!isRead) sections.push(title); return facet ?? '' }
     about ??= heading ? undefined : ABOUT.exec(row)?.[1]
-    const [, narrow, wide] = (heading === READING ? SCREENS.exec(row) : undefined) ?? []
+    const [, narrow, wide, only] = (heading === READING ? SCREENS.exec(row) : undefined) ?? []
+    if (only !== undefined) return `${SCREEN} = ${only}px`
     if (narrow !== undefined) return Number(narrow) === USUAL_SCREEN.narrow && Number(wide) === USUAL_SCREEN.wide ? '' : `${SCREEN} = ${narrow}px..${wide}px`
     const [, promise, reason] = (heading === PROMISES ? PROMISE.exec(row) : undefined) ?? [], line = promise !== undefined ? `keep ${promise}${why(reason)}` : facet && sentenceOf(row)
     if (line === undefined && isRead && row.trim() && !isUsual(row)) odd.push(cut(row.trim(), SHORT))

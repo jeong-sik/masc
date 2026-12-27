@@ -1,8 +1,8 @@
 (** The remote endpoint a microvm guest is reached through: the check that a
     keeper runs a microvm profile, and the builder of the endpoint. The
     backend decides the delivery ({!Keeper_microvm_backend.request_delivery}):
-    the agent socket of an Apple guest, or the shim exec prefix of the other
-    runtimes.
+    the published socket of an Apple guest, a verified Firecracker vsock
+    generation, or the shim exec prefix of a container runtime.
 
     [Keeper_turn_sandbox_runtime] includes this module. *)
 
@@ -18,4 +18,5 @@ val build_microvm_endpoint :
   gid:int ->
   container_name:string ->
   identity_environment:(string * string) list ->
+  ?timeout_sec:float -> unit ->
   (Keeper_sandbox_remote.t, string) result

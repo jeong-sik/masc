@@ -330,7 +330,13 @@ val get_image_derivative :
     [thumbs/<aa>/] for [?max_px=] (quantized via {!quantize_thumb_px})
     and/or [?format=png]. On [Video] attachments with [Force_png], delegates to
     {!get_video_poster}. Rejects non-image/non-video attachments with
-    {!Not_an_image}. *)
+    {!Not_an_image}.
+
+    A new Linux server often has none of the programs that scale pictures
+    (sips, or ImageMagick's [magick] and [convert]). There a picture that
+    already has the asked format comes back as it is, larger than [max_px], and
+    is not cached. One that would need another format, and one that an
+    installed program could not make, is {!Transform_failed}. *)
 
 val get_video_poster :
   ?blocking:blocking_runner ->
@@ -357,7 +363,8 @@ val resize_png_to_cache_path :
     edge and cache the resized PNG atomically at caller-owned [cache_path]
     (for example inside [<renditions>/<aa>/<source_sha256>/<renderer_key>/]).
     Returns [png_bytes] unchanged without writing [cache_path] when its
-    dimensions are already within the quantized bound. *)
+    dimensions are already within the quantized bound, and when no program
+    that scales pictures is installed ({!get_image_derivative}). *)
 
 type promote_error =
   | Not_readable of Agent_core_sha256.t

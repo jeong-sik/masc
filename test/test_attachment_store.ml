@@ -1109,6 +1109,64 @@ let test_converters_work_in_a_folder_of_our_own () =
        ~cache_path:(Filename.concat (A.root_dir store) "page.png") ~png_bytes:png)
 ;;
 
+(* A new Linux server has neither sips nor ImageMagick. Every picture that a
+   Keeper's tool took was an error there, and the chat showed no picture at
+   all. The picture itself is handed out until such a program is installed. *)
+let test_a_picture_that_nothing_can_scale_is_shown_whole () =
+  with_temp_base_path @@ fun base_path ->
+  let bin = Filename.concat base_path "bin" in
+  Unix.mkdir bin 0o700;
+  let install name lines =
+    let program = Filename.concat bin name in
+    Fs_compat.save_file program (String.concat "\n" ("#!/bin/sh" :: lines @ [ "" ]));
+    Unix.chmod program 0o700
+  in
+  let store = A.create ~base_path in
+  let kept bytes =
+    A.put ~origin:A.User_upload ~created_by:"u" ~retention:A.Durable store ~bytes
+    |> Result.get_ok
+  in
+  let png = make_png ~width:240 ~height:180 ~seed:7 in
+  let png_meta = kept png in
+  let gif_meta = kept valid_1x1_gif in
+  let page = Filename.concat (A.root_dir store) "page.png" in
+  let smaller target_format =
+    A.get_image_derivative ~max_px:160 ~target_format store ~meta:png_meta ~raw_bytes:png
+  in
+  let scaled_page () = A.resize_png_to_cache_path ~max_px:160 store ~cache_path:page ~png_bytes:png in
+  let gives label expected = function
+    | Ok bytes -> Alcotest.(check bool) label true (String.equal expected bytes)
+    | Error err -> Alcotest.failf "%s: %s" label (A.derivative_error_to_string err)
+  in
+  let is_refused label = function
+    | Error (A.Transform_failed _) -> ()
+    | Error (A.Not_an_image _ | A.Invalid_max_px _ as err) ->
+      Alcotest.failf "%s: %s" label (A.derivative_error_to_string err)
+    | Ok _ -> Alcotest.failf "%s: a picture came" label
+  in
+  let previous_path = Option.value (Sys.getenv_opt "PATH") ~default:"" in
+  Unix.putenv "PATH" bin;
+  Fun.protect ~finally:(fun () -> Unix.putenv "PATH" previous_path) @@ fun () ->
+  gives "the picture itself" png (Result.map snd (smaller A.Native_format));
+  gives "a PNG for whoever asks for one" png (Result.map snd (smaller A.Force_png));
+  gives "the page itself" png (scaled_page ());
+  is_refused "a GIF as a PNG"
+    (A.get_image_derivative ~target_format:A.Force_png store ~meta:gif_meta
+       ~raw_bytes:valid_1x1_gif);
+  (* A program that is there and fails is a fault, and the server says so. *)
+  install "convert" [ "exit 3" ];
+  is_refused "a picture that convert could not scale" (smaller A.Native_format);
+  is_refused "a page that convert could not scale" (scaled_page ());
+  (* Nothing of the time without a program is kept. *)
+  let small = Filename.concat base_path "small.png" in
+  Fs_compat.save_file small (make_png ~width:16 ~height:12 ~seed:3);
+  install "convert"
+    [ "for last in \"$@\"; do :; done"; "exec /bin/cp " ^ Filename.quote small ^ " \"$last\"" ];
+  let made = In_channel.with_open_bin small In_channel.input_all in
+  gives "a smaller picture" made (Result.map snd (smaller A.Native_format));
+  gives "a smaller page" made (scaled_page ())
+;;
+
 let test_derivatives () =
   with_temp_base_path (fun base_path ->
     let store = A.create ~base_path in
@@ -1825,6 +1883,8 @@ let () =
         ; Alcotest.test_case "reference scan keeps only boundary-checked att ids" `Quick test_reference_scan_boundaries
         ; Alcotest.test_case "image derivatives and non-image refusal" `Quick test_derivatives
         ; Alcotest.test_case "converters work in a folder of our own" `Quick test_converters_work_in_a_folder_of_our_own
+        ; Alcotest.test_case "a picture that nothing can scale is shown whole" `Quick
+            test_a_picture_that_nothing_can_scale_is_shown_whole
         ; Alcotest.test_case "GIF still preview fallback preserves its canvas" `Quick test_gif_still_frame_fallback
         ; Alcotest.test_case "WebP still preview fallback preserves its canvas" `Quick test_webp_still_frame_fallback
         ; Alcotest.test_case "video MIME aliases, 50MiB limit, and ffmpeg poster frame" `Quick test_video_aliases_limits_and_poster

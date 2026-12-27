@@ -206,24 +206,17 @@ let dispatch ~keeper_caller (ctx : 'a context) ~name ~args : Tool_result.result 
 
    Everything the surface knows about a tool that does not depend on the
    request lives here: which schema advertises it, whether the Operator_remote
-   profile carries it, and how it is registered. Splitting these across
+   profile carries it, and whether it only reads. Splitting these across
    separate matches meant adding a tool touched three places and could touch
    only two; one exhaustive function means one row, and omitting it does not
-   compile.
+   compile. The catalog says who sees the tool.
 
    [remote = None] is local-only. Mcp_server_eio_tool_profile gates the remote
-   profile on these names, so widening the set is a deliberate edit here.
-
-   [allow_direct_call_when_hidden] is a hidden tool the operator profile still
-   reaches directly; false for the two that must go through the profile and
-   nothing else. This used to be recovered with List.mem over four string
-   lists, so a tool got its policy by being absent from them. *)
+   profile on these names, so widening the set is a deliberate edit here. *)
 type tool_def =
   { schema : tool_schema
   ; remote : tool_schema option
   ; read_only : bool
-  ; hidden : bool
-  ; allow_direct_call_when_hidden : bool
   }
 
 let tool_def : Operator_name.t -> tool_def = function
@@ -231,36 +224,26 @@ let tool_def : Operator_name.t -> tool_def = function
     { schema = snapshot_schemas.local
     ; remote = Some snapshot_schemas.remote
     ; read_only = true
-    ; hidden = false
-    ; allow_direct_call_when_hidden = false
     }
   | Operator_name.Operator_digest ->
     { schema = digest_schemas.local
     ; remote = Some digest_schemas.remote
     ; read_only = true
-    ; hidden = false
-    ; allow_direct_call_when_hidden = false
     }
   | Operator_name.Operator_confirm ->
     { schema = confirm_schema
     ; remote = Some confirm_schema
     ; read_only = false
-    ; hidden = false
-    ; allow_direct_call_when_hidden = false
     }
   | Operator_name.Operator_action ->
     { schema = action_schemas.local
     ; remote = Some action_schemas.remote
     ; read_only = false
-    ; hidden = true
-    ; allow_direct_call_when_hidden = true
     }
   | Operator_name.Operator_task_recovery_resolve ->
     { schema = task_recovery_schema
     ; remote = Some task_recovery_schema
     ; read_only = false
-    ; hidden = true
-    ; allow_direct_call_when_hidden = false
     }
 ;;
 
@@ -297,9 +280,8 @@ let () =
            ~input_schema:s.input_schema
            ~handler_binding:Tag_dispatch
            ~is_read_only:def.read_only
-           ~visibility:
-             (if def.hidden then Tool_catalog.Hidden else Tool_catalog.Default)
-           ~allow_direct_call_when_hidden:def.allow_direct_call_when_hidden
+           ~visibility:existing.visibility
+           ~allow_direct_call_when_hidden:existing.allow_direct_call_when_hidden
            ?reason:existing.reason
            ()))
     Operator_name.all

@@ -2119,9 +2119,15 @@ type notes_page =
   { values : Schedule_domain.schedule_note list
   ; total_count : int
   ; matched_count : int option
-  ; has_more_older : bool
-  ; next_before_note_id : string option
+  ; older : string option
+      (* The oldest note of the page when older ones remain: the anchor of the
+         preceding page. *)
   }
+
+let oldest_note_id = function
+  | (first : Schedule_domain.schedule_note) :: _ -> Some first.note_id
+  | [] -> None
+;;
 
 (* The anchor is looked up among all notes of the schedule, then the filter
    applies to the notes before it. A page cursor is always a note id the
@@ -2135,20 +2141,13 @@ let make_notes_page ~limit ~before_note_id ~contains all_notes =
   in
   let eligible = List.filter matches before_anchor in
   let count = List.length eligible in
-  let has_more_older = count > limit in
   let values = List.filteri (fun i _ -> i >= count - limit) eligible in
-  let next_before_note_id =
-    match has_more_older, values with
-    | true, (first : Schedule_domain.schedule_note) :: _ -> Some first.note_id
-    | true, [] | false, _ -> None
-  in
   Ok
     { values
     ; total_count = List.length all_notes
     ; matched_count =
         Option.map (fun _ -> List.length (List.filter matches all_notes)) contains
-    ; has_more_older
-    ; next_before_note_id
+    ; older = (if count > limit then oldest_note_id values else None)
     }
 ;;
 
@@ -2162,8 +2161,8 @@ let notes_page_json ~schedule_id ~limit page =
      @ (match page.matched_count with
         | Some matched -> [ "matched_count", `Int matched ]
         | None -> [])
-     @ [ "has_more_older", `Bool page.has_more_older
-       ; "next_before_note_id", Json_encode.string_opt page.next_before_note_id
+     @ [ "has_more_older", `Bool (Option.is_some page.older)
+       ; "next_before_note_id", Json_encode.string_opt page.older
        ; "notes", `List (List.map Schedule_domain.schedule_note_to_yojson page.values)
        ])
 ;;
@@ -2183,12 +2182,7 @@ let fit_notes_page ~ceiling ~schedule_id ~limit page =
   let count = List.length page.values in
   let newest kept =
     let values = List.filteri (fun i _ -> i >= count - kept) page.values in
-    let next_before_note_id =
-      match values with
-      | (first : Schedule_domain.schedule_note) :: _ -> Some first.note_id
-      | [] -> None
-    in
-    { page with values; has_more_older = true; next_before_note_id }
+    { page with values; older = oldest_note_id values }
   in
   let fits_whole candidate =
     String.length (Yojson.Safe.to_string (notes_page_json ~schedule_id ~limit candidate))

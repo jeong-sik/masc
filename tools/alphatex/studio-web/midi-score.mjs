@@ -23,7 +23,7 @@ export function openMidiScore(host, { bridge, current, edit, closed }) {
   const { ui, dialog } = midiScoreLayout(host)
   const view = host.ownerDocument.defaultView, engine = bridge.notationEngine
   let disposed = false, revision = 0, pending, width
-  let source, file, controls, preview
+  let source, controls, preview
   const active = () => !disposed && !bridge.signal.aborted
 
   function status(message, error = false) {
@@ -124,50 +124,63 @@ export function openMidiScore(host, { bridge, current, edit, closed }) {
     ui.title.textContent = ui.info.textContent = ''
     ui.lines.replaceChildren()
   }
-  function load(song) {
+  function load(song, frameClock) {
+    clear()
     source = song
     ui.title.textContent = song.title
-    const timing = file?.frameClock ? ' · 프레임 시각을 일정한 박으로 변환' : ''
+    const timing = frameClock ? ' · 프레임 시각을 일정한 박으로 변환' : ''
     ui.info.textContent = '4분음표당 ' + song.ppq + '틱' + timing
     ui.settings.hidden = false
     controls = scoreControls(ui, source, convert)
     controls.update()
   }
-  function choosePattern() {
-    clear()
-    ui.title.textContent = file.title
-    if (ui.pattern.value === '' && file.patterns.length > 1)
-      return status('서로 독립된 패턴입니다. 채보할 패턴을 하나 선택하세요.')
-    try { load(file.read(Number(ui.pattern.value))) }
-    catch (error) { failure(error) }
-  }
-
-  function reset() {
-    clear()
-    file = undefined
-    ui.pattern.parentElement.hidden = true
+  // Decode before replacing the controls. The file picker cannot restore
+  // the previous local file, and the controls own its track choices.
+  function replaceInput(file) {
+    const choose = file && file.patterns.length > 1
+    if (!choose) load(file ? file.read(0) : current(), file?.frameClock)
+    ui.pattern.onchange = null
+    ui.pattern.parentElement.hidden = !choose
     ui.pattern.replaceChildren()
+    if (!choose) return
+    choice(ui.pattern, '', '선택')
+    file.patterns.forEach((name, i) => choice(ui.pattern, i, (i + 1) + ' · ' + name))
+    let selected = ''
+    function choosePattern() {
+      const value = ui.pattern.value
+      try {
+        if (value === '') {
+          clear()
+          ui.title.textContent = file.title
+          status('서로 독립된 패턴입니다. 채보할 패턴을 하나 선택하세요.')
+        } else load(file.read(Number(value)), file.frameClock)
+        selected = value
+      } catch (error) {
+        ui.pattern.value = selected
+        failure(error)
+      }
+    }
+    ui.pattern.onchange = choosePattern
+    choosePattern()
   }
   async function read(input) {
     if (!active() || !input) return
-    reset()
+    invalidate()
     const stamp = revision
     status('MIDI 파일을 읽고 있습니다.')
+    let buffer
     try {
-      const buffer = await input.arrayBuffer()
-      if (!active() || stamp !== revision) return
-      file = midiScoreFile(new Uint8Array(buffer), input.name)
-      if (file.patterns.length > 1) {
-        ui.pattern.parentElement.hidden = false
-        choice(ui.pattern, '', '선택')
-        file.patterns.forEach((name, i) => choice(ui.pattern, i, (i + 1) + ' · ' + name))
-      }
-      choosePattern()
-    } catch (error) { if (active() && stamp === revision) failure(error) }
+      buffer = await input.arrayBuffer()
+    } catch (error) {
+      if (active() && stamp === revision) failure(error)
+      return
+    }
+    if (!active() || stamp !== revision) return
+    try { replaceInput(midiScoreFile(new Uint8Array(buffer), input.name)) }
+    catch (error) { failure(error) }
   }
   function project() {
-    reset()
-    try { load(current()) } catch (error) { failure(error) }
+    try { replaceInput() } catch (error) { failure(error) }
   }
 
   ui.project.hidden = !current
@@ -178,7 +191,6 @@ export function openMidiScore(host, { bridge, current, edit, closed }) {
     ui.file.value = ''
     void read(input)
   }
-  ui.pattern.onchange = choosePattern
   function repaint() {
     try { draw() } catch (error) { failure(error) }
   }

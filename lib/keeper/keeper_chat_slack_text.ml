@@ -91,7 +91,7 @@ let escape_keeping_mentions ?(allow_subteam = false) ~mentionable ~escape text =
   let mentions =
     List.filter_map
       (fun id ->
-         if Keeper_surface_post.valid_slack_user_id id
+         if Slack_wire_text.is_user_id id
          then Some (mention_of_user_id id)
          else None)
       mentionable

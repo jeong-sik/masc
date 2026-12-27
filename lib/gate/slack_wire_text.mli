@@ -43,6 +43,10 @@ type piece =
       (** A [<!…>] escape this module does not name, or a date without its
           fallback, exactly as written. *)
 
+val is_user_id : string -> bool
+(** Whether the text is a Slack user id: [U…] or [W…], at least two upper-case
+    ASCII letters and digits. *)
+
 val escape : string -> string
 (** Plain text as Slack writes it: [&], [<] and [>] as entities, nothing else
     changed, so it holds no escape. [render ~user (escape s) = s] for every

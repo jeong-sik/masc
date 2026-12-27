@@ -55,12 +55,6 @@ let is_ascii_upper_or_digit = function
   | 'A' .. 'Z' | '0' .. '9' -> true
   | _ -> false
 
-let valid_slack_user_id value =
-  let length = String.length value in
-  length >= 2
-  && (value.[0] = 'U' || value.[0] = 'W')
-  && String.for_all is_ascii_upper_or_digit value
-
 let valid_slack_subteam_id value =
   let length = String.length value in
   length >= 2
@@ -109,7 +103,7 @@ let user_mentions_of_args ~surface args =
         (match
            List.find_opt
              (fun value ->
-                not (valid_slack_user_id value || valid_slack_subteam_id value))
+                not (Slack_wire_text.is_user_id value || valid_slack_subteam_id value))
              values
          with
          | None -> Ok values
@@ -392,7 +386,7 @@ let roster ~target messages =
 
 let add_valid_slack_user acc id =
   let trimmed = String.trim id in
-  if valid_slack_user_id trimmed then Roster_set.add trimmed acc else acc
+  if Slack_wire_text.is_user_id trimmed then Roster_set.add trimmed acc else acc
 
 let max_observed_channels = 256
 

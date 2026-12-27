@@ -33,10 +33,6 @@ type post_target =
 val discord_label : string
 val slack_label : string
 
-val valid_slack_user_id : string -> bool
-(** Whether [value] is a Slack user id ([U...]/[W...] of ASCII uppercase
-    letters and digits, length >= 2). *)
-
 val valid_slack_subteam_id : string -> bool
 (** Whether [value] is a Slack user-group/subteam id ([S...] of ASCII uppercase
     letters and digits, length >= 2). *)

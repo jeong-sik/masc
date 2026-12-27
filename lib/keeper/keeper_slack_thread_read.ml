@@ -160,7 +160,7 @@ let observed_user_ids (page : Rest.conversations_replies_ok) =
   let seen = Hashtbl.create 16 in
   let add acc id =
     let trimmed = String.trim id in
-    if Keeper_surface_post.valid_slack_user_id trimmed
+    if Slack_wire_text.is_user_id trimmed
        && not (Hashtbl.mem seen trimmed)
     then (
       Hashtbl.replace seen trimmed ();

@@ -625,7 +625,7 @@ module String_set = Set.Make (String)
 
 let add_valid_slack_user acc id =
   let trimmed = String.trim id in
-  if Keeper_surface_post.valid_slack_user_id trimmed then String_set.add trimmed acc else acc
+  if Slack_wire_text.is_user_id trimmed then String_set.add trimmed acc else acc
 
 let slack_attention_user_ids ~channel_id events =
   List.fold_left

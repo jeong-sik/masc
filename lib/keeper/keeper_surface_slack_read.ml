@@ -117,7 +117,7 @@ let slack_writer_lookup ~base_dir ~token ~authorize =
   in
   let user_name_of ~team_id ~user_id =
     let user_id = String.trim user_id in
-    if not (Keeper_surface_post.valid_slack_user_id user_id) then None
+    if not (Slack_wire_text.is_user_id user_id) then None
     else
       let profile = Result.to_option (lookup_user_info ~user_id) in
       let display = Slack_user_directory.display_of_profile ~team_id ~user_id profile in

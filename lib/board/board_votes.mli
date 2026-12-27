@@ -298,9 +298,11 @@ val extract_flair : string -> (string * string * string) option
 (** Extract the first known [\[flair:<name>\]] tag from post content,
     returning [(name, emoji, label)] when it matches {!available_flairs}. *)
 
-val get_karma_by_post : store -> (string * (string * int) list) list
-(** Cached recipient -> parent post -> earned delta, sharing the lifetime and
-    invalidation of [get_all_karma]. Comment votes resolve to their parent. *)
+val karma_rollup_locked :
+  store -> (string * int) list * (string * (string * int) list) list
+(** Totals and credits per parent post, including its comments. The caller
+    holds the store lock through the read of the sources and the check of
+    which parent posts the reader may see. *)
 
 val reload_reactions : store -> (int, board_error) result
 (** Explicit reaction model/source reload under persistence then state. A

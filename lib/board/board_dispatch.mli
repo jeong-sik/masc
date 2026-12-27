@@ -593,6 +593,10 @@ val get_karma_ledger : reader:Board_access.reader ->
 
 val get_all_karma : reader:Board_access.reader -> unit -> (string * int) list
 
+val read_karma : reader:Board_access.reader -> unit -> (string * int) list option
+(** Totals on posts this reader can read. [None] when posts, comments or
+    votes were not read in full. Only a complete read can mean no credits. *)
+
 (** {1 Aggregates} *)
 
 val list_hearths : reader:Board_access.reader -> unit -> (string * int) list

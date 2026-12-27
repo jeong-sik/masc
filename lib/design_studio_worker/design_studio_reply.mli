@@ -38,6 +38,9 @@ val lines : string list -> answer
 val some : string list -> string
 (** The first of these names, and how many more there are. *)
 
+val longest_line : int
+(** Of a list, in bytes. *)
+
 val clipped : string -> string
 (** For a line of a list. *)
 

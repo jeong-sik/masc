@@ -289,7 +289,17 @@ let an_upgrade_during_a_comparison ~sw folder =
     [ 1, "differ"; 2, "draw"; 2, "draw"; 2, "differ" ] (requests ());
   numbers "the drafts were not edited" [ 2; 1 ] (kept run)
 
-let last_line text = List.hd (List.rev (String.split_on_char '\n' text))
+let lines = String.split_on_char '\n'
+
+(* The call that an answer ends with, when there is more to read. *)
+let further text =
+  let last = List.hd (List.rev (lines text)) in
+  match String_util.find_substring last "design_read {" with
+  | None -> None
+  | Some at ->
+    match Yojson.Safe.from_string (String.sub last (at + 12) (String.length last - at - 12)) with
+    | `Assoc arguments -> Some (last, arguments)
+    | _ -> Alcotest.fail "a call without arguments"
 
 (* The text of a draft, put together from as many answers as it takes. *)
 let rec read_on run arguments ~from =
@@ -298,17 +308,15 @@ let rec read_on run arguments ~from =
   Alcotest.(check bool) "of a length that every client takes" true (String.length text <= Reply.most);
   Alcotest.(check bool) "with whole letters" true (String.is_valid_utf_8 text);
   let body = String.sub text (String.index text '\n' + 1) (String.length text - String.index text '\n' - 1) in
-  let last = last_line text in
-  match String_util.find_substring last "design_read {" with
+  match further text with
   | None -> body
-  | Some at ->
-    let next = Yojson.Safe.from_string (String.sub last (at + 12) (String.length last - at - 12)) in
-    let further = match get "from" next with `Int further -> further | _ -> Alcotest.fail "from nowhere" in
+  | Some (last, next) ->
+    let further = match get "from" (`Assoc next) with `Int further -> further | _ -> Alcotest.fail "from nowhere" in
     let shown = String.sub body 0 (String.length body - String.length last - 1) in
     (* The line break that it was cut at goes without saying. *)
     let shown = if further - from > String.length shown then shown ^ "\n" else shown in
     Alcotest.(check int) "it goes on where it stopped" (further - from) (String.length shown);
-    shown ^ read_on run (match next with `Assoc arguments -> arguments | _ -> []) ~from:further
+    shown ^ read_on run next ~from:further
 
 let a_long_text_is_read_to_its_end ~sw folder =
   let run = start ~sw folder in
@@ -325,6 +333,47 @@ let a_long_text_is_read_to_its_end ~sw folder =
       has whole note;
       has whole (Printf.sprintf "design_read {\"of\":\"%s\",\"what\":\"page\",\"from\":" address);
       has whole "ink = #000") [ lines; one_line ]
+
+let the_places_of_some_words_are_found ~sw folder =
+  let run = start ~sw folder in
+  let row n = Printf.sprintf "<p>%d번째 줄, 천천히 구운 빵</p>" n in
+  let rows = List.init 700 row in
+  let one_line = String.concat " " (List.init 3000 (fun n -> if n = 1500 then "호밀빵" else "느린빵")) in
+  let text = String.concat "\n" (rows @ [ one_line ]) in
+  ignore (does run "design_draw" (("page", string text) :: List.remove_assoc "page" first) : told);
+  let page more = ("of", string "slow-bread/1") :: ("what", string "page") :: more in
+  let read arguments =
+    let { text; _ } = does run "design_read" arguments in
+    Alcotest.(check bool) "of a length that every client takes" true (String.length text <= Reply.most);
+    text in
+  let find words = page [ "find", string words ] in
+  (match lines (read (find "699번째")) with
+   | [ _; line ] ->
+     has line (row 699);
+     (match Scanf.sscanf_opt line "from %d:" Fun.id with
+      | Some from -> has (read (page [ "from", `Int from ])) (":\n" ^ row 699)
+      | None -> Alcotest.fail "from nowhere")
+   | _ -> Alcotest.fail "more than its line");
+  let around = read (find "호밀빵") in
+  has around "느린빵 호밀빵 느린빵";
+  Alcotest.(check bool) "of a long line only what is near" true (String.length around < 1_000);
+  Alcotest.(check int) "words that are not there have no line" 1 (List.length (lines (read (find "식빵"))));
+  (* What stands behind the place, on every line that was found. *)
+  let said line = match String_util.find_substring line ": " with
+    | Some at -> String.sub line (at + 2) (String.length line - at - 2)
+    | None -> line in
+  let rec all arguments =
+    let text = read arguments in
+    let found = List.map said (List.tl (lines text)) in
+    match further text with
+    | None -> found
+    | Some (_, next) -> List.take (List.length found - 1) found @ all next in
+  texts "each line once, in as many answers as it takes" rows (all (find "천천히"));
+  Alcotest.(check bool) "only a text of a draft is searched" true
+    (call run "design_read" [ "of", string "slow-bread"; "what", string "brief"; "find", string "빵집" ]).refused;
+  List.iter (fun nothing ->
+      Alcotest.(check bool) "a search for nothing is refused" true (call run "design_read" (find nothing)).refused)
+    [ ""; "  " ]
 
 let a_picture_without_room_is_named ~sw folder =
   let run = start ~sw folder ~max_reply_bytes:4_000 in
@@ -407,6 +456,7 @@ let () =
       test "another engine draws what it compares" another_engine_draws_what_it_compares;
       test "an upgrade during comparison leaves both drafts available" an_upgrade_during_a_comparison;
       test "a long text is read to its end" a_long_text_is_read_to_its_end;
+      test "the places of some words are found" the_places_of_some_words_are_found;
       test "a picture without room is named" a_picture_without_room_is_named;
       test "declares observation effects" declares_observation_effects;
       test "a closed design is not told of" a_closed_design_is_not_told_of;

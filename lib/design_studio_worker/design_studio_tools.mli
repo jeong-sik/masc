@@ -50,6 +50,7 @@ type what = Brief | Answers | Pins | Releases | Page | Foundation_text | Parts |
 
 type piece =
   | Text of what
+  | Found of { what : what; find : string }  (** The places where this text says these words. *)
   | File of string  (** Of a release. *)
 
 type read = { subject : Address.t option; piece : piece option; from : int }
@@ -107,7 +108,7 @@ val show_name : string
 val release_name : string
 val import_name : string
 
-val to_read : ?what:what -> ?file:string -> ?from:int -> string -> string
+val to_read : ?what:what -> ?find:string -> ?file:string -> ?from:int -> string -> string
 (** Of an address. *)
 
 val to_read_on : ?what:what -> from:int -> unit -> string

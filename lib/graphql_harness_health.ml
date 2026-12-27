@@ -322,10 +322,10 @@ let verdict_row (item : Eval_calibration.verdict_record) =
   {
     hvr_timestamp = item.timestamp;
     hvr_task_id = item.task_id;
-    hvr_task_title = item.task_title;
+    hvr_task_title = Harness_note.mask_for_review item.task_title;
     hvr_agent_name = item.agent_name;
     hvr_decision;
-    hvr_reason;
+    hvr_reason = Harness_note.mask_for_review hvr_reason;
     hvr_evaluator_runtime = item.evaluator_runtime;
     hvr_notes_hash = (item.notes_hash :> string);
   }

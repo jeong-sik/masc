@@ -401,7 +401,7 @@ let test_harness_submission_preview () =
   let store = Masc.Lane_addon_store.of_config config in
   let judge ~retain verification_id evidence_refs =
     let req : Review.review_request =
-      { task_title = "Review the date"; task_description = "private description"
+      { task_title = "Review the date DB_PASSWORD=titlefixture"; task_description = "private description"
       ; task_id = "task-preview"; agent_name = "writer"
       ; completion_notes = "private envelope " ^ verification_id
       ; evidence_refs; evidence_images = [] }
@@ -426,7 +426,7 @@ let test_harness_submission_preview () =
       | Ok () -> ()
       | Error _ -> Alcotest.fail "could not retain the submitted evidence");
     let result : Review.review_result =
-      { verdict = Some (Review.Approve "private model rationale")
+      { verdict = Some (Review.Approve "Dates agree\nDB_PASSWORD=reasonfixture")
       ; evaluator_runtime = "judge"; generator_runtime = None; evaluator_execution = None
       ; gate = Review.Structured_tool; fallback_reason = None
       ; retryable_runtimes = []; model_absent_runtimes = [] }
@@ -489,8 +489,18 @@ let test_harness_submission_preview () =
   in
   let read_sharing expected =
     let snapshot = exec_ok ~config ~allow_mutations:false
-      {|{ harnessCorrections { recent { latestReadableLabel { sharesSubmittedNote } } } }|} in
+      {|{ harnessCorrections { recent {
+        verdict { taskTitle reason }
+        latestReadableLabel { sharesSubmittedNote }
+      } } }|} in
     let rows = snapshot |> member "data" |> member "harnessCorrections" |> member "recent" |> to_list in
+    let visible = Yojson.Safe.to_string snapshot in
+    List.iter (fun text ->
+      Alcotest.(check bool) "ordinary verdict text remains readable" true
+        (String_util.contains_substring visible text)) [ "Review the date"; "Dates agree" ];
+    List.iter (fun text ->
+      Alcotest.(check bool) "the list omits named values" false
+        (String_util.contains_substring visible text)) [ "titlefixture"; "reasonfixture" ];
     let sharing = List.filter_map (fun row ->
       match member "latestReadableLabel" row with
       | `Null -> None
@@ -498,7 +508,7 @@ let test_harness_submission_preview () =
     in
     Alcotest.(check (list bool)) "latest sharing choice" [ expected ] sharing;
     Alcotest.(check bool) "the list alone contains no note" false
-      (String_util.contains_substring (Yojson.Safe.to_string snapshot) "첫째 줄")
+      (String_util.contains_substring visible "첫째 줄")
   in
   let correct shared_note =
     Cal.record_human_label ~base_path ~shared_note ~notes_hash:original

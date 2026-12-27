@@ -1,33 +1,34 @@
 name: Keeper review wake request
 
 # First half of the review wake. It runs a pull request's own copy of this
-# file, so it holds no secret and no token: it only waits for a burst of
-# events to settle. "Keeper review wake" runs from the main branch when this
-# job succeeds and sends the signed request.
+# file, so it holds no secret and no token, and its job does nothing. When it
+# ends, "Keeper review wake" runs from the main branch, waits for the burst of
+# events to settle and sends the signed request.
 #
 # A pull request needs a review or a re-review when it is opened or reopened
 # ready, marked ready, gets new commits while ready, or has a reviewer
-# requested. Turning it into a draft or closing it skips the job, and that
-# skipped run still takes the group below, so a wake still waiting for the
-# same pull request is cancelled and never sent.
+# requested. Turning it into a draft or closing it skips the job, and a skipped
+# run makes the second half drop the wake that still waits.
 on:
   pull_request:
     types: [opened, reopened, ready_for_review, synchronize, review_requested, converted_to_draft, closed]
 
 permissions: {}
 
-# One wake per burst. Opening a pull request, requesting its reviewers and the
-# first pushes arrive within seconds of each other. Each event cancels the
-# waiting run of the same pull request, so only the newest one succeeds.
+# One event at a time, so the second half gets them in the order they happened.
+# The burst does not settle here, because a newer event would then cancel a job
+# of this pull request. That job stays on the head as a cancelled check, and
+# GitHub calls a head with one FAILURE. A run cancelled while it waits for the
+# one before it has no job yet and leaves no check.
 concurrency:
-  group: keeper-review-wake-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: keeper-review-wake-request-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
 
 jobs:
-  settle:
+  wake-request:
     if: github.event.pull_request.draft == false && github.event.pull_request.state == 'open'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - name: Let the burst settle
-        run: sleep 60
+      - name: Hand over to "Keeper review wake"
+        run: echo "Keeper review wake sends the request once the events settle."

@@ -1,6 +1,8 @@
+@import './backing-wave.css';
+
 .ms-transport .ms-backing { position:static }
 .ms-transport .ms-backing > div {
-  width:min(28rem,calc(100% - 12px)); max-height:60dvh; overflow:auto; box-sizing:border-box;
+  width:min(36rem,calc(100% - 12px)); max-height:72dvh; overflow:auto; box-sizing:border-box;
   grid-template-columns:minmax(0,1fr); color:var(--fg-2); font-size:12px; line-height:1.5;
 }
 .ms-backing section { display:grid; grid-template-columns:minmax(0,1fr); gap:8px }
@@ -8,6 +10,10 @@
 .music-studio .ms-backing form label { display:grid; gap:3px; color:var(--fg-2) }
 .music-studio .ms-backing input { width:100%; font-variant-numeric:tabular-nums; accent-color:var(--brass-1) }
 .ms-backing .ms-backing-row { display:flex; gap:8px; align-items:center }
+.ms-backing .ms-backing-actions { display:flex; gap:5px; align-items:center; flex-wrap:wrap }
+.ms-backing :is([data-backing=sound],[data-backing=gp]) { padding-top:8px; border-top:1px solid var(--selection-border) }
+.ms-backing form :is(label,select,input) { min-width:0; max-width:100%; box-sizing:border-box }
+.ms-backing [data-backing=file] { min-width:0; flex:1 }
 .music-studio .ms-backing-row label { min-width:0; flex:1; color:var(--fg-2); white-space:nowrap }
 .ms-backing-row input { flex:1 }
 .ms-backing output { overflow-wrap:anywhere; font-variant-numeric:tabular-nums }

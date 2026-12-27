@@ -111,8 +111,8 @@ let first = [ "design", string "slow-bread"; "brief", string "동네 빵집 첫 
 let edit ?(draft = "slow-bread/1") more = ("draft", string draft) :: more
 let swap old new_ = "page", `List [ `Assoc [ "old", string old; "new", string new_ ] ]
 
-let does run tool arguments =
-  let told = call run tool arguments in
+let does ?keeper run tool arguments =
+  let told = call ?keeper run tool arguments in
   if told.refused then Alcotest.fail told.text;
   told
 

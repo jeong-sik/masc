@@ -61,7 +61,8 @@ let choices asked = String.concat "\n" (List.concat_map choice asked)
 (* An element is named as other calls take it. *)
 let pin ({ design; place = { draft; frame; x; y }; say; there; id = _; at = _ } : Pins.t) =
   let on = match there with
-    | Some { mark = Some mark; words } -> [ Address.element design draft mark; Address.one_line words ]
+    | Some { mark = Some mark; words } ->
+      [ Address.element (Address.draft design draft) mark; Address.one_line words ]
     | Some { mark = None; words } -> [ Address.draft design draft; words ]
     | None -> [ Address.draft design draft ] in
   Printf.sprintf "%s, at %s (%d, %d): %s" (String.concat ", " on) frame x y (Address.one_line say)

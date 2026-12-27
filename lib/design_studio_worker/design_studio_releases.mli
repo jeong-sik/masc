@@ -27,6 +27,8 @@ type t = {
 
 val kind_text : Laws.release_kind -> string
 
+val address : t -> string
+
 (** {1 The next one} *)
 
 type plan = {

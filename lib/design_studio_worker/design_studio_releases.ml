@@ -23,6 +23,8 @@ type t = {
   at : float;
 }
 
+let address { design; version; _ } = Address.release design version
+
 (* -- What stands in a row. -- *)
 
 let kind_text = function

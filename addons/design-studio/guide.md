@@ -46,7 +46,8 @@ var(--title-size). A page without one is drawn too, but cannot be mixed with oth
   from. No reason is better than one made up.
 - `keep` is a promise, measured on every drawing: contrast(A, B) area(A) hues faces weights sizes smallest
   line lead edges boxes nest screens radius shadows motion. Three to five are enough.
-- The words below are shared: designs that use them can wear each other's colours and letters.
+- The words below are shared: designs that use them can wear each other's colours and letters. What went
+  out of a design, such as ferry-ticket@1.0.0, is open to you: give it as `foundation`, or in `take`.
   colour  paper paper.alt ink ink.soft rule accent accent.ink
   type    title.face text.face title.weight head.weight text.weight title.lead text.lead title.track
   scale   title.size head.size lead.size text.size note.size

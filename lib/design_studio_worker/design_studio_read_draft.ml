@@ -9,6 +9,7 @@ module Kit = Design_studio_kit
 module Pins = Design_studio_pins
 module Places = Design_studio_places
 module Protocol = Design_studio_protocol
+module Releases = Design_studio_releases
 module Reply = Design_studio_reply
 module Report = Design_studio_report
 module Said = Design_studio_said
@@ -45,13 +46,12 @@ let not_drawn address trouble =
 let no_foundation = "It has no foundation: the page decides everything in its own styles."
 let no_parts = "It has no parts."
 
-let text kit (design : Designs.t) draft what ~from =
-  let address = Kit.address draft in
+let text kit ({ design; draft; address } as seen : Kit.seen) what ~from =
   let* words = Kit.words kit draft in
   let show title text =
     Reply.one_text (title ^ " of " ^ address) text ~from ~call:(fun from -> Tools.to_read address ~what ~from) in
   let drawn read =
-    let account = Account.of_draft kit design draft ~fetch:false in
+    let account = Account.of_draft kit seen ~fetch:false in
     match Account.drawn account with
     | Ok drawn -> read account drawn
     | Error trouble -> not_drawn address trouble in
@@ -78,9 +78,13 @@ let whole (kit : Kit.t) ~keeper (design : Designs.t) (draft : Drafts.t) =
   let long title what text =
     Reply.Long { title = Some title; text; from = 0; call = (fun from -> Tools.to_read address ~what ~from) } in
   let* words = Kit.words kit draft in
-  let* wearing = Kit.wearing kit ~keeper address in
-  let* pins = Kit.records kit (fun db -> Pins.of_design db design.name) in
-  let pins = Places.of_all kit design (List.filter (fun (pin : Pins.t) -> pin.place.draft = draft.n) pins) in
+  let* went_out, pins = Kit.records kit (fun db ->
+      let* releases = Releases.of_design db design.name in
+      let of_it (release : Releases.t) = if release.draft = draft.n then Some (Releases.address release) else None in
+      let+ pins = Pins.of_design db design.name in
+      List.filter_map of_it releases, List.filter (fun (pin : Pins.t) -> pin.place.draft = draft.n) pins) in
+  let pins = Places.of_all kit design pins in
+  let* wearing = Kit.wearing kit ~keeper (address :: went_out) in
   let* page = kept kit words.sheet "The page" in
   let+ parts = markup_of kit words.parts in
   let report = match Drawings.state kit.drawings { draft; brief = design.brief } with
@@ -100,6 +104,7 @@ let whole (kit : Kit.t) ~keeper (design : Designs.t) (draft : Drafts.t) =
     Printf.sprintf "%s, in %s, at %s" (String.concat ", " (address :: Account.origin draft)) words.lang
       (String.concat ", " draft.frames)
     :: (if String.equal draft.note "" then [] else [ "Its note: " ^ Address.one_line draft.note ])
+    @ named "It went out as" went_out
     @ named "Drafts that wear its foundation" (List.map Kit.address wearing)
     @ named "Its pictures" (List.map (fun (picture : Words.picture) -> picture.called) words.pictures) in
   let to_the_pins = Tools.to_read design.name ~what:Tools.Pins in
@@ -131,8 +136,8 @@ let lies (kit : Kit.t) (design : Designs.t) draft mark =
   | Drawings.Drawn drawn -> List.concat_map at drawn.shown
   | Being_drawn | Not_drawn _ | Never_drawn -> []
 
-let element kit design (draft : Drafts.t) mark ~from =
-  let address = Address.element draft.design draft.n mark in
+let element kit ({ design; draft; address } : Kit.seen) mark ~from =
+  let address = Address.element address mark in
   let* words = Kit.words kit draft in
   let* markup, part = Kit.ask kit (Protocol.element ~sheet:words.sheet ~parts:words.parts mark) in
   let place = match part with Some part -> "the part " ^ part | None -> "the page" in

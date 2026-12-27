@@ -35,7 +35,7 @@ let also_from (kit : Kit.t) (draft : Drafts.t) = match draft.parent with
 
 let answer (kit : Kit.t) design (draft : Drafts.t) ~is_kept ~see ~remarks =
   let address = Kit.address draft in
-  let account = Account.of_draft kit design draft ~fetch:true in
+  let account = Account.of_draft kit { design; draft; address } ~fetch:true in
   let from, others = also_from kit draft in
   let first = Printf.sprintf "%s %s%s" address is_kept from in
   let first, pictures, unseen = match Account.drawn account with

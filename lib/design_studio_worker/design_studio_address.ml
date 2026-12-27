@@ -10,9 +10,9 @@ type t =
   | Element of string * which * string
 
 let draft design n = Printf.sprintf "%s/%d" design n
-let element design n mark = draft design n ^ "#" ^ mark
 let version { Laws.major; minor; patch } = Printf.sprintf "%d.%d.%d" major minor patch
 let release design number = design ^ "@" ^ version number
+let element draft mark = draft ^ "#" ^ mark
 
 let most_quoted = 80
 

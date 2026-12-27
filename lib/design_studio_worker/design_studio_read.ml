@@ -117,13 +117,14 @@ let answer kit ~guide ~keeper { Tools.subject; what; from } = match subject, wha
     pins kit design ~from
   | Some (Design name), Some ((Page | Foundation_text | Parts | Report | Outline) as what) ->
     wrong (Printf.sprintf "Say of which draft you want the %s. %s lists them." (Tools.what_text what) (Tools.to_read name))
-  | Some (Draft (design, which)), what ->
+  | Some (Draft (design, which)), None ->
     let* design, draft = Kit.draft kit ~keeper { design; which } in
-    (match what with
-     | Some what -> Read_draft.text kit design draft what ~from
-     | None when from = 0 -> Read_draft.whole kit ~keeper design draft
-     | None -> wrong "from goes on in one text. Name the text with what.")
+    if from = 0 then Read_draft.whole kit ~keeper design draft
+    else wrong "from goes on in one text. Name the text with what."
+  | Some (Draft (design, which)), Some what ->
+    let* seen = Kit.seen kit ~keeper { design; which } in
+    Read_draft.text kit seen what ~from
   | Some (Element (design, which, mark)), None ->
-    let* design, draft = Kit.draft kit ~keeper { design; which } in
-    Read_draft.element kit design draft mark ~from
+    let* seen = Kit.seen kit ~keeper { design; which } in
+    Read_draft.element kit seen mark ~from
   | Some (Element _), Some _ -> wrong "An element has one text. Leave what out."

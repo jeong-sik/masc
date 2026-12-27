@@ -1,6 +1,6 @@
 (* masc.design_studio_worker, what goes out: a version is given once, it tells
-   those who use the last one what the new one asks of them, and a release says
-   who had chosen its draft by then. *)
+   those who use the last one what the new one asks of them, a release says who
+   had chosen its draft by then, and it is open to every Keeper. *)
 
 open Design_studio_worker
 open Design_studio_played
@@ -98,6 +98,24 @@ let a_plan_can_be_too_late ~sw folder =
   is "it says that nobody chose it" true (keeps run 1 second = None);
   texts "nothing was kept" [ "1.0.0 first, draft 2, chosen by nobody" ] (all run)
 
+let it_is_open_to_every_keeper ~sw folder =
+  let run = two_drafts ~sw folder in
+  check "it is out" "1.0.0 first, draft 1, chosen by nobody" (goes_out run 1);
+  let keeper = "sign-painter" and release = string "slow-bread@1.0.0" in
+  texts "it is seen" [ "glance of " ^ page ^ " at 390" ]
+    (does run ~keeper "design_look" [ "of", `List [ release ] ]).pictures;
+  has (does run ~keeper "design_read" [ "of", release; "what", string "page" ]).text page;
+  let sign = [ "design", string "shop-sign"; "brief", string "빵집 간판"; "page", string "<p>빵</p>" ] in
+  ignore (does run ~keeper "design_draw" (("foundation", release) :: sign) : told);
+  texts "and worn" [ "shop-sign/1" ]
+    (List.map Kit.address (read run (fun db -> Drafts.wearing db "slow-bread@1.0.0")));
+  let goes_on = edit ~draft:"slow-bread@1.0.0" [ swap "느린" "빠른" ] in
+  List.iter (fun (what, tool, arguments) -> is what true (call run ~keeper tool arguments).refused) [
+    "its draft stays closed", "design_read", [ "of", string "slow-bread/1"; "what", string "page" ];
+    "to the eye, too", "design_look", [ "of", `List [ string "slow-bread/1" ] ];
+    "and nobody goes on from it", "design_edit", goes_on ];
+  is "but whoever comes in" false (call run "design_edit" goes_on).refused
+
 (* What counts as the same never goes out. *)
 let the_same_is_all_of_it ~sw:_ (_ : string) =
   let picture bytes = { Words.called = "loaf.webp"; media = "image/webp"; bytes } in
@@ -120,4 +138,5 @@ let () =
       test "goes up when nobody knows the last one" nobody_knows_the_last_one;
       test "is another one when somebody chooses later" somebody_chooses_it_later;
       test "is not kept when it is no longer right" a_plan_can_be_too_late;
+      test "is open to every Keeper" it_is_open_to_every_keeper;
       test "is the same for the same alone" the_same_is_all_of_it ] ]

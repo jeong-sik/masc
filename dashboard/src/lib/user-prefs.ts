@@ -25,7 +25,8 @@ export type { ThemePreset }
 type ConcreteThemePreset = Exclude<ThemePreset, 'system'>
 type ThemeId = 'dark' | 'light'
 type ContrastId = 'normal' | 'high'
-export type AccentId = 'brass' | 'steel' | 'jade' | 'rose' | 'iris'
+export const ACCENT_IDS = ['brass', 'steel', 'jade', 'rose', 'iris'] as const
+export type AccentId = typeof ACCENT_IDS[number]
 export type ContrastPref = 'auto' | 'normal' | 'high'
 export type DensityPref = 'compact' | 'normal' | 'comfortable'
 export type ChatLayoutPref = 'cozy' | 'compact'
@@ -63,14 +64,6 @@ export interface UserPrefs {
   readonly echoCancellation: boolean
   readonly autoGainControl: boolean
 }
-
-export const ACCENT_IDS: readonly AccentId[] = [
-  'brass',
-  'steel',
-  'jade',
-  'rose',
-  'iris',
-] as const
 
 export const CONTRAST_PREFS: readonly ContrastPref[] = ['auto', 'normal', 'high'] as const
 export const DENSITY_PREFS: readonly DensityPref[] = ['compact', 'normal', 'comfortable'] as const
@@ -267,10 +260,11 @@ const systemReducedMotion = signal(false)
 /** The OS can request less motion independently of the saved dashboard choice. */
 export const reducedMotion = computed(() => systemReducedMotion.value || userPrefs.value.reduceMotion === 'on')
 
-export const concreteTheme = computed<ConcreteThemePreset>(() => {
-  const preset = selectedChoice(userPrefs.value).base
+export function resolveThemePreset(preset: ThemePreset): ConcreteThemePreset {
   return preset === 'system' ? (systemLight.value ? 'light' : 'dark') : preset
-})
+}
+
+export const concreteTheme = computed(() => resolveThemePreset(selectedChoice(userPrefs.value).base))
 
 export const activeTheme = computed<ThemeId>(() => THEMES[concreteTheme.value].scheme)
 

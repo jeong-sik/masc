@@ -1,5 +1,6 @@
 /* The rack sits on a pink desk. Light hits the top edge of each key. */
 :root[data-dashboard-look="machine"] {
+  --theme-accent: oklch(0.474 0.181 33);
   --bg-0: oklch(0.929 0.038 5);
   --bg-1: oklch(0.974 0.014 89);
   --bg-2: oklch(0.947 0.019 85);
@@ -59,7 +60,6 @@
 }
 
 :root[data-dashboard-look="machine"][data-accent="brass"] {
-  --brass-1: oklch(0.474 0.181 33);
   --brass-2: oklch(0.421 0.162 32);
   --brass-3: oklch(0.366 0.132 30);
   --focus: oklch(0.414 0.177 264);

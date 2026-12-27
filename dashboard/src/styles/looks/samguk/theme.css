@@ -1,5 +1,6 @@
 /* An indigo map case with bronze edging and a vermilion standard. */
 :root[data-dashboard-look="samguk"] {
+  --theme-accent: var(--cta-bg);
   --bg-0: oklch(0.225 0.060 282);
   --bg-1: oklch(0.247 0.066 278);
   --bg-2: oklch(0.276 0.071 276);
@@ -62,7 +63,6 @@
 }
 
 :root[data-dashboard-look="samguk"][data-accent="brass"] {
-  --brass-1: var(--cta-bg);
   --brass-2: oklch(0.818 0.146 71);
   --brass-3: oklch(0.772 0.130 64);
   --focus: oklch(0.865 0.121 166);

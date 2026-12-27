@@ -3,6 +3,7 @@ module Clock = Radio_store.Clock
 module Command = Radio_store.Command
 module Config = Radio_station.Config
 module Database = Radio_store.Database
+module Date = Radio_store.Date
 module Kinds = Radio_signals_laws
 module Laws = Radio_recipients_laws
 module Mode = Radio_store.Mode
@@ -198,9 +199,10 @@ let overview t (ctx : Clock.context) ~current ~reader ~outputs =
     | Unpublished -> Ok (false, false, [])
     | Interrupted_supply -> Ok (false, true, [])
     | Available { ready; eligible; expires_at } ->
-      let+ today = Radio_store.Date.at station.zone (Radio_store.Instant.second ctx.at) in
+      let+ today = Date.at station.zone (Radio_store.Instant.second ctx.at) in
+      let month = Date.month_to_string (Date.year today) (Date.month today) in
       let expires = Option.fold ~none:`Null ~some:(fun at -> `Float at) expires_at in
-      ready, false, [ "month", `String (Radio_store.Date.month_to_string today);
+      ready, false, [ "month", `String month;
                       "eligible", eligible; "expires_at", expires ] in
   let* notes =
     if not (current && Preview.admitted station reader) then Ok []

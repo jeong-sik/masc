@@ -82,7 +82,8 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
   }
   function initial(id, choices, parts, keys) {
     const tree = bindHarmony(xmlOf(files[path], parts), choices)
-    return { ...snapshot(original, tree, id, trackViews(files, path), files), measureKeys: keys ?? measureKeys(tree)() }
+    return { ...snapshot(original, tree, id, trackViews(files, path), files), gpif: files[path],
+      measureKeys: keys ?? measureKeys(tree)() }
   }
   let state = initial(0, harmony)
   if (input && (input.masterBars.length !== state.score.masterBars.length || input.tracks.length !== state.score.tracks.length))
@@ -104,6 +105,9 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
       if (rows) packed[name] = extra[name] = encoder.encode(JSON.stringify(rows))
       else delete packed[name]
     }
+    // An untouched GPIF (including undo) still has its exported fingerings.
+    // Reopen it with the same keyboard addresses as the saved file.
+    if (detail.input) packed[inputPath] = extra[inputPath] = detail.input
     const total = Object.values(packed).reduce((n, file) => n + file.byteLength, 0)
     if (total > limit) throw new Error('편집한 악보가 다시 열 수 있는 크기를 넘습니다.')
     for (const [name, data] of Object.entries(extra)) packed[name] = [data, { level: 0 }]
@@ -112,8 +116,8 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
     const pack = () => zip.zipSync(packed, { mtime: detail.modified })
     const next = snapshot(pack(), tree, id, views, extra)
     if (previous && refreshTimers(tree, next.score, engine, previous))
-      return candidate(bytesOf(tree.doc), { ...detail, parts: tree.parts, diagrams: scaleRows(tree) })
-    const pitched = writePitched(engine, zip, next)
+      return candidate(bytesOf(tree.doc), { ...detail, input: undefined, parts: tree.parts, diagrams: scaleRows(tree) })
+    const pitched = detail.input ? null : writePitched(engine, zip, next)
     if (pitched) {
       if (total - xml.length + pitched.xml.length + pitched.input.length > limit)
         throw new Error('GP 운지를 포함한 악보가 읽기 한도를 넘습니다.')
@@ -123,12 +127,12 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
       next.bytes = pack()
       pitched.verify(next.bytes)
     }
-    return { ...next, measureKeys: detail.measureKeys, modified: detail.modified }
+    return { ...next, gpif: packed[path], measureKeys: detail.measureKeys, modified: detail.modified }
   }
   function checkpoint() {
-    return { id: state.id, compressed: state.bytes === original ? null : zip.deflateSync(bytesOf(state.tree.doc)),
+    return { id: state.id, compressed: state.bytes === original ? null : zip.deflateSync(state.gpif),
       parts: state.tree.parts, views: state.views, choices: harmonyOf(state.tree), mix: state.mix, measureKeys: state.measureKeys,
-      diagrams: scaleRows(state.tree), expression: state.expression, modified: state.modified }
+      diagrams: scaleRows(state.tree), expression: state.expression, modified: state.modified, input: state.input }
   }
   function commit(next) {
     before.push(checkpoint())
@@ -174,7 +178,12 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
       const views = trackViews(state.views, path)
       const keys = measureKeys(draft, state.measureKeys)
       const check = change(draft, state.score, views, archiveId, engine)
-      const next = candidate(bytesOf(draft.doc), { id: serial + 1, modified: Date.now(), views, measureKeys: keys(),
+      // A stylesheet or part flag can change without touching the GPIF.
+      // Retain its original declaration, CDATA and whitespace in that case.
+      const unchanged = draft.doc.isEqualNode(state.tree.doc)
+      const xml = unchanged ? state.gpif : bytesOf(draft.doc)
+      const next = candidate(xml, { id: serial + 1, modified: Date.now(), views, measureKeys: keys(),
+        input: unchanged ? state.input : undefined,
         choices: harmonyOf(draft), mix: mixOf(draft), diagrams: scaleRows(draft), expression: expressionRows(draft) }, state)
       check?.(next)
       commit(next)

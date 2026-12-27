@@ -1,3 +1,3 @@
 ### Added
 
-- The OCaml radio sender can check a news alert and reserve its line in one transaction. Changes of presenter, postponed alerts and their diagnostics are published only after commit.
+- The OCaml news desk can check an alert inside the sender's reservation transaction. The sender can publish changes of presenter, postponed alerts and diagnostics after commit. The live worker still uses its existing sender.

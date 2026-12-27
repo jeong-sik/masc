@@ -12,13 +12,15 @@ type t = {
   wake : (unit Eio.Promise.t * unit Eio.Promise.u) Atomic.t;
 }
 
-type station = {
+type 'a controls = {
   connected : unit -> bool;
   generation : unit -> int;
   early : unit -> bool;
-  check : Line.check;
+  check : 'a;
   urgent : Database.t -> Signal.kept -> at:float -> (bool, string) result;
 }
+
+type station = Line.check controls
 
 type flight = {
   item : Signal.kept;
@@ -45,11 +47,21 @@ let guard work =
   | exception ((Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as exn) -> raise exn
   | exception exn -> Error (Printexc.to_string exn)
 
-let check station db item ~at =
-  if not (station.connected ()) then Ok Laws.Keep_waiting
+let check (station : Line.inspect controls) ~warn db item ~at =
+  let leave = Ok { Line.action = Laws.Keep_waiting; publish = Fun.id } in
+  if not (station.connected ()) then leave
   else
     let* due = Signals.eligible (Database.reading db) item.Signal.id ~early:(station.early ()) ~now:at in
-    if due then station.check db item ~at else Ok Laws.Keep_waiting
+    if not due then leave
+    else
+      let+ review = station.check db item ~at in
+      (* Failure to announce a change must not consume an already
+         committed attempt without sending it. *)
+      let publish () =
+        match guard (fun () -> review.publish (); Ok ()) with
+        | Ok () -> ()
+        | Error _ -> warn "could not publish the committed radio call decision" in
+      { review with publish }
 
 (* One person can be both the next presenter and the current guest.
    Give a live, still valid request the line. Never cancel a preparation
@@ -97,7 +109,7 @@ let send t ~sw ~clock ~now db line station busy ~warn item =
   let stop, cancel = Eio.Promise.create () in
   let flight = { item; stop; cancel } in
   let run () =
-    Line.deliver clock db line ~now ~connections:station.generation ~check:(check station) ~stop item in
+    Line.inspected clock db line ~now ~connections:station.generation ~check:(check station ~warn) ~stop item in
   Hashtbl.add busy destination flight;
   Eio.Fiber.fork ~sw (fun () ->
     (* The line stays occupied through transport cancellation and cleanup. *)
@@ -125,7 +137,7 @@ let pump t ~sw ~clock ~now db line station busy ~warn =
     List.iter (send t ~sw ~clock ~now db line station busy ~warn) selected;
     Ok ()
 
-let run env t db line station ~warn =
+let run_reviewed env t db line station ~warn =
   let clock = Eio.Stdenv.clock env and mono = Eio.Stdenv.mono_clock env in
   let now () = Eio.Time.now clock in
   let work () =
@@ -147,3 +159,6 @@ let run env t db line station ~warn =
   if Atomic.compare_and_set t.running false true then
     Fun.protect ~finally:(fun () -> Atomic.set t.running false) work
   else Error "this radio sender is already serving the station"
+
+let run env t db line (station : station) ~warn =
+  run_reviewed env t db line { station with check = Line.plain station.check } ~warn

@@ -243,6 +243,41 @@ it('maps MIDI guitar channels to the top two strings only after all releases', a
   expect(view.apply).toHaveBeenCalledOnce()
 })
 
+it('keeps a channel filter across GP tracks and stops receiving when the next staff has no strings', async () => {
+  const device = keyboard()
+  const view = panel(guitar(String.raw`:4 r r r r \track "Keys" \staff{score} \tuning piano \instrument acousticgrandpiano :4 r r r r`))
+  await device.connect(view)
+  const channel = view.midi('route')
+  const piano = { ...at, track: 1 }
+  const press = (ch, pitch) => {
+    device.send(0x90 | ch, pitch, 75)
+    device.send(0x80 | ch, pitch, 0)
+  }
+  choose(channel, '3')
+  view.update({ position: piano })
+  expect(channel.value).toBe('3')
+  view.input('step').click()
+  press(0, 62)
+  expect(view.player.play).not.toHaveBeenCalled()
+  press(2, 64)
+  expect(beat(view.archive, piano).notes.map(n => n.realValue)).toEqual([64])
+  view.update({ position: at })
+  expect(channel.value).toBe('3')
+  choose(channel, 'high')
+  view.update({ position: { ...piano, beat: 1 } })
+  expect(channel.value).toBe('')
+  expect(view.midi('status').textContent).toContain('다시 고르세요')
+  view.input('step').click()
+  press(0, 67)
+  press(2, 69)
+  expect(view.apply).toHaveBeenCalledOnce()
+  expect(view.player.play).toHaveBeenCalledOnce()
+  choose(channel, '0')
+  press(0, 67)
+  expect(beat(view.archive, { ...piano, beat: 1 }).notes.map(n => n.realValue)).toEqual([67])
+  expect(device.device.open).toHaveBeenCalledOnce()
+})
+
 it('cancels pending MIDI attacks on cursor, revision, track, transport, busy and visibility changes', async () => {
   const device = keyboard()
   const view = panel(guitar(String.raw`:4 r r r r \track "Second" \instrument 25 :4 r r r r`))

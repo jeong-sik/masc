@@ -55,7 +55,7 @@ function openGp(modules) {
         stop() {}, change() {}, move() {}, close() {},
       }
     },
-    drawScore(target, score, index, profile, visit, fragment) {
+    drawScore(target, score, index, profile, visit, fragment, view) {
       const settings = new engine.Settings()
       settings.core.engine = 'svg'
       settings.core.useWorkers = false
@@ -65,6 +65,7 @@ function openGp(modules) {
       settings.display.scale = 0.9
       settings.display.stretchForce = 0.9
       if (visit) settings.display.justifyLastSystem = true
+      view?.configure(settings)
       const palette = getComputedStyle(target)
       const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
       for (const [role, variable] of Object.entries({
@@ -92,7 +93,7 @@ function openGp(modules) {
       renderer.partialRenderFinished.on(draw)
       renderer.renderFinished.on(draw)
       try {
-        renderer.renderScore(score, [index])
+        renderer.renderScore(score, view?.tracks ?? [index])
         for (const bar of score.masterBars) {
           const bounds = renderer.boundsLookup.findMasterBarByIndex(bar.index)
           if (!bounds) continue

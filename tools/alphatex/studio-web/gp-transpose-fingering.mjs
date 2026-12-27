@@ -14,6 +14,8 @@ export function problem({ pos }, reason) {
 
 function target(row, staff, instrument, step, keep) {
   const { source } = row
+  const degrees = typeof step === 'function' ? step : null
+  if (degrees) step = degrees(source.realValue, row.pos)
   if (source.isStringed) {
     const string = staff.tuning.length + 1 - source.string
     if (!instrument || !Number.isInteger(instrument.tuning[string - 1]) || source.fret < 0)
@@ -26,7 +28,7 @@ function target(row, staff, instrument, step, keep) {
   const base = source.realValueWithoutHarmonic + step
   const pitch = source.realValue + step
   const written = base + staff.transpositionPitch
-  const trill = source.isTrill ? source.trillValue + step : null
+  const trill = source.isTrill ? source.trillValue + (degrees ? degrees(source.trillValue, row.pos) : step) : null
   for (const n of [base, pitch, written, trill]) {
     if (n !== null && (!Number.isInteger(n) || n < 0 || n > 127)) problem(row, 'MIDI 음역을 벗어납니다.')
   }

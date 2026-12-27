@@ -28,8 +28,8 @@ export const aDraft = (n: number, shots: readonly Shot[], more: Partial<Draft> =
 
 export const aRound = (design: string, round: number, shown: Round['shown'], order: readonly number[], more: Partial<Round> = {}): Round => ({
   design, round, ask: `${design}:${round}`, question: '어느 쪽이 가게 앞 같으세요?',
-  decides: { what: 'look', say: '모습을 골라 주세요. 색과 글자, 모양을 보면 됩니다.' }, order, differ: ['colour', 'type'], shown,
-  who: 'bakery', at: 1_798_000_000, answer: null, withdrawn: null, ...more,
+  decides: { what: 'look', say: '모습을 골라 주세요. 색과 글자, 모양을 보면 됩니다.' }, because: null,
+  order, differ: ['colour', 'type'], shown, who: 'bakery', at: 1_798_000_000, answer: null, withdrawn: null, ...more,
 })
 
 class Refused extends Error {}

@@ -39,7 +39,7 @@ type read = { subject : Address.t option; piece : piece option; from : int }
 type look = { subjects : Address.t list; frame : string option; at : string option; scale : int; how : Protocol.how }
 
 type show =
-  | Ask of { design : string; drafts : int list; question : string; decides : Decides.t }
+  | Ask of { design : string; drafts : int list; question : string; decides : Decides.t; because : string option }
   | Take_back of { design : string; round : int; because : string }
 
 type release = { draft : at_draft; note : string }

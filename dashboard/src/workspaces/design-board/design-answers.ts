@@ -72,6 +72,8 @@ export interface Round {
   readonly question: string
   /** `null` when it was asked before a round had such a word. */
   readonly decides: Decides | null
+  /** Why the Keeper asks, in its own words. `null` when it did not say. */
+  readonly because: string | null
   /** The drafts as they lie before the person, in the order the lot gave them. */
   readonly order: readonly number[]
   /** The facets in which these drafts are not the same. */
@@ -264,6 +266,7 @@ const RoundShape: WireSchema<Round> = Schema.Struct({
   ask: Schema.NonEmptyString,
   question: Schema.String,
   decides: Schema.NullOr(Schema.Struct({ what: Schema.Literal(...DECIDES), say: Schema.NonEmptyString })),
+  because: Schema.NullOr(Schema.NonEmptyString),
   order: Schema.NonEmptyArray(FromOne),
   differ: Schema.Array(FacetWord),
   shown: Schema.Record({ key: Schema.String, value: Schema.Array(ShotShape) }),

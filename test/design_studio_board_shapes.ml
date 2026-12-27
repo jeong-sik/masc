@@ -72,7 +72,7 @@ let round = closed (that (function
     | _, _, Some _, Some _ -> Error "it was answered and withdrawn")
     (let+ _ = need "design" text and+ n = need "round" from_one and+ _ = need "ask" text
      and+ _ = need "question" any_text and+ _ = need "decides" (or_null above)
-     and+ order = need "order" (many ~least:1 from_one)
+     and+ _ = need "because" (or_null text) and+ order = need "order" (many ~least:1 from_one)
      and+ _ = need "differ" (many Foundation.facet) and+ _ = need "shown" (by_name (many shot))
      and+ _ = need "who" any_text and+ _ = need "at" number and+ answer = need "answer" (or_null answer)
      and+ withdrawn = need "withdrawn" (or_null any_text) in

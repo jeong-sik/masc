@@ -17,8 +17,9 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "addons/radio"))
+sys.path[:0] = [str(ROOT / "addons/radio"), str(ROOT / "addons/tests")]
 import clock_model  # noqa: E402
+from radio_fixture import MULTI_CHANNEL_TOML  # noqa: E402
 import recording_decider  # noqa: E402
 
 
@@ -72,6 +73,101 @@ class PublishTests(unittest.TestCase):
         result = subprocess.run([*self.command, *args], cwd=self.base, env=self.env, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         return result.stderr
+
+    def upgrade(self, *args, refused=False) -> str:
+        """What an upgrade says, on the stream that says it."""
+        result = subprocess.run([sys.executable, "-B", str(self.repo / "scripts/install-radio.py"), "upgrade",
+                                 "--base-path", str(self.base), *args],
+                                cwd=self.base, env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode != 0, refused, result.stderr)
+        return result.stderr if refused else result.stdout
+
+    def release(self, line: str) -> None:
+        """Merge a change to the worker."""
+        worker = self.repo / "addons/radio/worker.py"
+        worker.write_text(worker.read_text(encoding="utf-8") + f"\n# {line}\n", encoding="utf-8")
+        self.git("commit", "-qam", line)
+        self.git("push", "-q", "origin", "main")
+
+    def test_an_upgrade_changes_the_code_and_keeps_options_webhooks_and_cables(self):
+        self.assertIn("No radio is installed", self.upgrade())
+        self.assertFalse(self.declaration.exists())
+        data = self.base / "station"
+        data.mkdir(mode=0o700)
+        (data / "station.toml").write_text(MULTI_CHANNEL_TOML, encoding="utf-8")
+        (data / "station.toml").chmod(0o600)
+        programs = ["--decide", self.program("masc-radio-decide", clock_model.names_line()),
+                    "--recording", self.program("masc-radio-recording", recording_decider.names_line())]
+        self.install("--data-dir", str(data), "--web-port", "19424", "--no-youtube", "--steer", *programs)
+        # The operator took a cable out and wrote why.
+        cables = self.patch.read_text(encoding="utf-8")
+        kept = cables[:cables.rindex("[[cables]]")] + "# This presenter reads the page.\n"
+        self.patch.write_text(kept, encoding="utf-8")
+        before = tomllib.loads(self.declaration.read_text(encoding="utf-8"))
+        old = Path(before["manifest_path"])
+        self.assertTrue([w for w in before["webhooks"] if w["id"].startswith("return-")])
+        self.git("fetch", "-q", "origin")
+        self.assertIn("already", self.upgrade(*programs))
+
+        self.release("A newer worker")
+        self.release("What main holds by the time the build is done")
+        # MASC is built and installed from a detached commit.
+        self.git("switch", "-q", "--detach", "HEAD~1")
+        self.assertIn("Published the radio of " + self.git("rev-parse", "HEAD")[:11], self.upgrade(*programs))
+
+        after = tomllib.loads(self.declaration.read_text(encoding="utf-8"))
+        new = Path(after.pop("manifest_path"))
+        del before["manifest_path"]
+        self.assertEqual(after, before)
+        self.assertEqual(self.patch.read_text(encoding="utf-8"), kept)
+        commands = [tomllib.loads(path.read_text(encoding="utf-8"))["command"] for path in (old, new)]
+        self.assertEqual(commands[0], commands[1])
+        self.assertIn("# A newer worker", (new.parent / "worker.py").read_text(encoding="utf-8"))
+        self.assertIn("already", self.upgrade(*programs))
+
+    def test_an_upgrade_that_could_lose_something_leaves_the_station_alone(self):
+        decide = ["--decide", self.program("masc-radio-decide", clock_model.names_line())]
+        first = self.git("rev-parse", "HEAD")
+        self.release("What the station runs")
+        self.install(*decide)
+        live = self.declaration.read_bytes()
+
+        self.assertIn("--decide", self.upgrade(refused=True))
+        self.git("switch", "-q", "--detach", first)
+        self.assertIn("changes that this checkout lacks", self.upgrade(*decide, refused=True))
+        self.git("switch", "-qc", "unmerged", "main")
+        worker = self.repo / "addons/radio/worker.py"
+        worker.write_bytes(worker.read_bytes() + b"\n# unmerged\n")
+        self.git("commit", "-qam", "Unmerged")
+        self.assertIn("not merged", self.upgrade(*decide, refused=True))
+        self.git("switch", "-q", "main")
+        self.release("A newer worker")
+
+        # A webhook that this station does not offer would be gone after the upgrade.
+        declared = live.decode() + '\n[[webhooks]]\nid = "mine"\n'
+        self.declaration.write_text(declared, encoding="utf-8")
+        self.assertIn("mine", self.upgrade(*decide, refused=True))
+        self.assertEqual(self.declaration.read_text(encoding="utf-8"), declared)
+        self.declaration.write_bytes(live)
+
+        # A package from before the record cannot say whether it is older.
+        record = Path(tomllib.loads(live.decode())["manifest_path"]).with_name("source.json")
+        written = record.read_bytes()
+        record.unlink()
+        self.assertIn("which commit it came from", self.upgrade(*decide, refused=True))
+        record.write_bytes(written)
+        self.assertEqual(self.declaration.read_bytes(), live)
+        self.assertIn("Published", self.upgrade(*decide))
+
+        # A station service would stay on the package that the controller leaves.
+        self.git("switch", "-q", "main")
+        socket_dir = self.base / "link"
+        socket_dir.mkdir(mode=0o700)
+        self.install(*decide, "--station-socket", str(socket_dir / "air.sock"))
+        linked = self.declaration.read_bytes()
+        self.release("One more worker")
+        self.assertIn("separate service", self.upgrade(*decide, refused=True))
+        self.assertEqual(self.declaration.read_bytes(), linked)
 
     def test_an_update_keeps_the_separate_station_until_the_clock_returns_explicitly(self):
         socket_dir = self.base / "link"

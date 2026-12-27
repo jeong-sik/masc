@@ -283,7 +283,8 @@ class LocalBuildInstall(unittest.TestCase):
             self.assertEqual(record.read_text().splitlines(), [
                 "build", "--root", str(checkout), "./bin/main_eio.exe", "./bin/masc_tui.exe",
                 "./bin/deployment_preflight_helper.exe", "./bin/masc_exec_ssh_bootstrap.exe",
-                "./bin/masc_addon_worker.exe"])
+                "./bin/masc_addon_worker.exe", "./bin/masc_radio_decide.exe",
+                "./bin/masc_radio_recording.exe"])
 
     # A machine whose package runs as a host process uses its worker from the
     # build of the server that reads its screens.

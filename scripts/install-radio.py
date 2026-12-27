@@ -5,6 +5,9 @@ Reads an external station data directory (never storing personal station files
 inside the MASC repository), stages an immutable package digest under
 `<base>/.masc/packages/.<installation>.published/<digest>/`, creates owner-only webhook
 signing keys, and writes the Lane Add-on declaration and Patchbay patch TOMLs.
+
+`install-radio.py upgrade` puts this checkout's radio in the place of an
+installed one, which keeps its options, webhooks and cables.
 """
 
 from __future__ import annotations
@@ -290,8 +293,21 @@ def _package_digest(staging: Path) -> str:
     return h.hexdigest()
 
 
-def _release_source(staging: Path, manifest_source: bytes, package_files: tuple[str, ...]) -> str:
-    """Admit the exact inputs published by main, including the installer itself."""
+def _contains(descendant: str, commit: str) -> bool:
+    """Whether a commit of this checkout holds another. One that git does not know is not held."""
+    return subprocess.run(
+        ["git", "--no-replace-objects", "-C", str(REPO_ROOT), "merge-base", "--is-ancestor", commit, descendant],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    ).returncode == 0
+
+
+def _release_source(staging: Path, manifest_source: bytes, package_files: tuple[str, ...],
+                    *, upgrade: bool = False) -> str:
+    """Admit the exact inputs published by main, including the installer itself.
+
+    An upgrade goes with a MASC install, which builds a detached commit that
+    main may already have passed. It needs a merged commit, not the newest.
+    """
     def git(*args: str) -> str:
         try:
             return subprocess.run(
@@ -301,11 +317,14 @@ def _release_source(staging: Path, manifest_source: bytes, package_files: tuple[
         except (OSError, subprocess.CalledProcessError) as exc:
             raise ValueError("Cannot verify origin/main for radio publication. Use --dry-run to preview.") from exc
 
-    # rev-parse names a detached HEAD "HEAD"; symbolic-ref would fail there.
-    if git("rev-parse", "--symbolic-full-name", "HEAD") != "refs/heads/main":
-        raise ValueError("Publish radio only from main. Use --dry-run in development worktrees.")
     head = git("rev-parse", "--verify", "HEAD")
-    if git("ls-remote", "--exit-code", "origin", "refs/heads/main") != f"{head}\trefs/heads/main":
+    if upgrade:
+        if not _contains("refs/remotes/origin/main", head):
+            raise ValueError(f"This checkout ({head[:build_version.SHORT_COMMIT]}) is not merged into origin/main.")
+    # rev-parse names a detached HEAD "HEAD"; symbolic-ref would fail there.
+    elif git("rev-parse", "--symbolic-full-name", "HEAD") != "refs/heads/main":
+        raise ValueError("Publish radio only from main. Use --dry-run in development worktrees.")
+    elif git("ls-remote", "--exit-code", "origin", "refs/heads/main") != f"{head}\trefs/heads/main":
         raise ValueError("The radio publisher must be at the current origin/main commit.")
     # The list comes from the index; a file removed only from the index would
     # otherwise leave the package without a file main still holds.
@@ -779,7 +798,7 @@ def _keep_clock_owner(declaration: Path, station_socket: Path | None, *, embedde
         )
 
 
-def _publish_pair(declaration: Path, patch: Path, next_declaration: str, next_patch: str,
+def _publish_pair(declaration: Path, patch: Path, next_declaration: str, next_patch: str | None,
                   *, dry_run: bool, publish: str | None, prepare) -> tuple[str, bool]:
     # The preview binds both the current and proposed pair, including the
     # immutable manifest path. A stale plan must never overwrite a newer one.
@@ -1223,7 +1242,7 @@ def _carry_program(name: str, source: str, package: Path):
         raise ValueError(f"{name} names other keys than this package. Pass the one built from this commit: {source}")
 
 
-def install_radio(args) -> dict:
+def install_radio(args, *, upgrade: bool = False) -> dict:
     installation = slug(args.installation, "installation")
     keep_releases = _validate_keep_releases(getattr(args, "keep_releases", DEFAULT_KEEP_RELEASES))
     masc_port = _validate_port(args.masc_port, "masc-port")
@@ -1413,11 +1432,15 @@ def install_radio(args) -> dict:
 
         with _publication_lock(config_dir, dry_run=args.dry_run):
             _keep_clock_owner(decl_path, station_socket, embedded_clock=args.embedded_clock)
-            release = None if args.dry_run else _release_source(staging, manifest_source, package_files)
+            release = None if args.dry_run else _release_source(staging, manifest_source, package_files,
+                                                                 upgrade=upgrade)
             # Resolve the operator's current routing under the publication lock.
             installed = _installed_text(patch_path)
-            preserve_patch = installed is not None and not getattr(args, "replace_patch", False)
-            if preserve_patch:
+            preserve_patch = upgrade or (installed is not None and not getattr(args, "replace_patch", False))
+            if upgrade:
+                # The cables are the operator's, down to a station that has none.
+                patch_toml = installed
+            elif preserve_patch:
                 if getattr(args, "steer", False):
                     patch_toml = _add_return_cables(installed, patch_toml)
                     preserve_patch = patch_toml == installed
@@ -1427,7 +1450,7 @@ def install_radio(args) -> dict:
             # The next install must be able to read every file it inspects.
             for kind, content in (("declaration", declaration_toml), ("manifest", manifest_text),
                                   ("patch", patch_toml)):
-                if len(content.encode("utf-8")) > MAX_CONFIG_BYTES:
+                if content is not None and len(content.encode("utf-8")) > MAX_CONFIG_BYTES:
                     raise ValueError(f"Radio {kind} exceeds the {MAX_CONFIG_BYTES} byte configuration limit")
             publish_id, changed = _publish_pair(
                 decl_path, patch_path, declaration_toml, patch_toml,
@@ -1464,12 +1487,86 @@ def install_radio(args) -> dict:
         "patch_preserved": preserve_patch,
         "channels": [ch.id for ch in station.channels],
         "webhooks": bindings,
+        "manifest_toml": manifest_text,
         "declaration_toml": declaration_toml,
         "patch_toml": patch_toml,
     }
     if gc_summary is not None:
         result["gc"] = gc_summary
     return result
+
+
+def _options(command: list[str]) -> list[str]:
+    """What _render_manifest put after the words of the template."""
+    return command[min(command.index(first) for first in ("--station-socket", "--base-path") if first in command):]
+
+
+def upgrade_radio(args) -> str:
+    """Publish this checkout's radio with the options and wiring of the installed one."""
+    installation = slug(args.installation, "installation")
+    workspace = workspace_root(Path(args.base_path).resolve(strict=True))
+    declaration = _resolve_config_dir(workspace, None) / "lane-addons" / f"{installation}.toml"
+    text = _installed_text(declaration)
+    if text is None:
+        return "No radio is installed."
+    readable, manifest = _active_manifest_path(declaration)
+    if (not readable or manifest is None
+            or _release_name_for_path(manifest, workspace / "packages" / f".{installation}.published") is None):
+        raise ValueError(f"{declaration} names no package that this script published.")
+    installed = build_version.Package.read(manifest.parent)
+    if installed is None or installed.commit is None:
+        raise ValueError("The installed radio does not say which commit it came from. Publish it once with its options.")
+    if not _contains("HEAD", installed.commit):
+        raise ValueError(f"The installed radio has changes that this checkout lacks "
+                         f"({installed.commit[:build_version.SHORT_COMMIT]}).")
+
+    command = tomllib.loads(read_private_file(manifest).decode("utf-8"))["command"]
+    try:
+        options = build_parser().parse_args(["--python", command[0], *_options(command)])
+    except SystemExit as exc:
+        raise ValueError("The installed radio runs with an option that this script does not know.") from exc
+    if options.station_socket is not None:
+        # The link accepts a controller of the station's own package only.
+        raise ValueError("Its station runs as a separate service, which MASC cannot move to a new package with it.")
+    # The package names its own copies of the programs.
+    for name in ("decide", "recording"):
+        if getattr(options, name) is not None:
+            if getattr(args, name) is None:
+                raise ValueError(f"The installed radio runs masc-radio-{name}. Pass this build's with --{name}.")
+            setattr(options, name, getattr(args, name))
+
+    station = StationConfig.load(options.data_dir / "station.toml" if options.data_dir else None)
+    webhooks = tomllib.loads(text).get("webhooks", [])
+    # Return lines leave no option behind, only their webhooks.
+    for steer in (False, True):
+        offered = tomllib.loads(_render_outputs_and_cables(installation, station, steer=steer)[1])["webhooks"]
+        if all(webhook in offered for webhook in webhooks):
+            options.steer = steer
+            break
+    else:
+        lost = [webhook.get("id") for webhook in webhooks if webhook not in offered]
+        raise ValueError(f"The upgrade would drop these webhooks of the installed radio: {lost}.")
+
+    options.dry_run = True
+    plan = install_radio(options, upgrade=True)
+    planned = tomllib.loads(plan["manifest_toml"])["command"]
+    if [planned[0], *_options(planned)] != [command[0], *_options(command)]:
+        raise ValueError("The upgrade would change the options of the installed radio.")
+    if not plan["changed"]:
+        return f"The installed radio is this one already ({plan['digest'][:12]})."
+    options.dry_run, options.publish = False, plan["publish_id"]
+    result = install_radio(options, upgrade=True)
+    return (f"Published the radio of {result['source_commit'][:build_version.SHORT_COMMIT]} "
+            f"({result['digest'][:12]}). A running MASC starts it now.")
+
+
+def build_upgrade_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="install-radio.py upgrade", description=upgrade_radio.__doc__)
+    parser.add_argument("--base-path", type=Path, required=True, help="MASC workspace base path")
+    parser.add_argument("--installation", default="radio", help="Lane Add-on installation slug")
+    parser.add_argument("--decide", type=str, help="masc-radio-decide built from this checkout")
+    parser.add_argument("--recording", type=str, help="masc-radio-recording built from this checkout")
+    return parser
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1536,12 +1633,18 @@ def main():
         preset_path = REPO_ROOT / "config" / "patch-templates" / "preset-broadcast-station" / "patch.toml"
         print(preset_path.read_text(encoding="utf-8"), end="")
         return
+    if sys.argv[1:2] == ["upgrade"]:
+        try:
+            print(upgrade_radio(build_upgrade_parser().parse_args(sys.argv[2:])))
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"The installed radio stays as it is. {exc}") from exc
+        return
     args = build_parser().parse_args()
     try:
         result = install_radio(args)
     except (OSError, ValueError) as exc:
         raise SystemExit(f"Radio installation refused. {exc}") from exc
-    summary = {k: v for k, v in result.items() if k not in ("declaration_toml", "patch_toml")}
+    summary = {k: v for k, v in result.items() if k not in ("manifest_toml", "declaration_toml", "patch_toml")}
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 
 

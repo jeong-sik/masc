@@ -3,14 +3,14 @@ rfc: "an-installed-radio-station-follows-the-masc-install"
 title: "masc 를 설치하면 깔려 있는 방송국이 따라 올라간다"
 status: Draft
 created: 2026-12-14
-updated: 2026-12-24
+updated: 2026-12-27
 author: claude
 related: ["every-add-on-worker-runs-in-ocaml-and-calls-the-extracted-proofs"]
 ---
 
 # RFC: masc 를 설치하면 깔려 있는 방송국이 따라 올라간다
 
-> 2026-12-24: `install-radio.py upgrade`(4.1)와 활성 링크(4.2)는 만들지 않는다. 컨트롤러는 `RFC-every-add-on-worker-runs-in-ocaml-and-calls-the-extracted-proofs` §3.1 대로 masc 가 싣는다. 방송국 서비스와 공개 수신기가 스스로 갈아타는 부분(4.3, 4.4)은 남는다. 무엇을 보고 새 판인지 알지는 그 RFC 의 8층에서 정한다.
+> 2026-12-27 운영자: masc 를 새로 깔면 라디오도 따라와야 한다. 4.1 을 만들었고 `install-local-build.sh` 가 부른다. 12-24 에는 컨트롤러가 OCaml 이 되어 masc 에 실릴 때(`RFC-every-add-on-worker-runs-in-ocaml-and-calls-the-extracted-proofs` 8층)까지 기다리기로 했었다. 그때까지는 이 길로 따라가고, 8층이 라디오를 실으면 `upgrade` 를 지운다. 따로 도는 방송국 서비스가 갈아타는 부분(4.2, 4.3)은 아직 없다. 공개 수신기는 `RFC-the-public-radio-receiver-follows-each-publish-and-shows-in-masc` 층 3 이 맡는다.
 >
 > 2026-12-27: 깔린 방송국이 이 masc 의 라디오와 같은 판인지는 카드에 보인다. 게시기가 라디오 소스의 이름을 패키지에 적고(`source.json`), masc 는 자기가 빌드된 소스의 이름을 작업자에게 넘긴다(`MASC_RADIO_SOURCE`). 두 이름은 `scripts/lib/radio-source-id.sh` 하나가 만든다. 보이기만 하고 아무것도 바꾸지 않는다.
 
@@ -25,8 +25,7 @@ MASC 쪽 Radio 컨트롤러가 10분 동안 1분마다 떴다가 죽었다.
 이 RFC 는 세 가지를 바꾼다.
 
 - `scripts/install-local-build.sh` 가 끝날 때 Radio 설치기의 `upgrade` 를 부른다.
-- `upgrade` 는 설치된 옵션을 지금 manifest 에서 읽고, 새 패키지를 검사한 뒤 게시한다.
-  사람이 옵션을 적지 않는다. 처음 설치하는 전체 설치기도 같은 검사와 활성화 단계를 거친다.
+- `upgrade` 는 설치된 옵션을 지금 manifest 에서 읽어 새 패키지를 게시한다. 사람이 옵션을 적지 않는다.
 - 방송국 서비스는 자기 패키지가 활성 패키지와 다르면 안전한 순간에 끝난다.
   서비스 관리자가 그 자리에 활성 패키지로 다시 띄운다.
 
@@ -84,11 +83,11 @@ MASC 쪽 Radio 컨트롤러가 10분 동안 1분마다 떴다가 죽었다.
 | 주체 | 하는 것 | 하지 않는 것 |
 |---|---|---|
 | `install-local-build.sh` | 바이너리를 설치한 뒤 `install-radio.py upgrade` 를 한 번 부르고 결과를 출력한다 | Radio 설치 여부를 판단하지 않는다. 결과 때문에 설치를 실패시키지 않는다 |
-| `install-radio.py upgrade` | 설치를 찾고, 옵션을 manifest 에서 읽고, 4.2 의 활성화를 부른다 | 옵션을 묻지 않는다. 연결을 바꾸지 않는다. 방송 프로세스를 멈추거나 띄우지 않는다. 방송 DB 를 열지 않는다 |
-| `install-radio.py`(전체 설치) | 옵션과 연결을 새로 그린 뒤 4.2 의 활성화를 부른다 | 활성화를 건너뛰고 선언만 쓰지 않는다 |
+| `install-radio.py upgrade` | 설치를 찾고, 옵션을 manifest 에서 읽고, 전체 설치와 같은 게시를 부른다 | 옵션을 묻지 않는다. 연결을 바꾸지 않는다. 방송 프로세스를 멈추거나 띄우지 않는다. 방송 DB 를 열지 않는다 |
+| `install-radio.py`(전체 설치) | 옵션을 새로 그려 게시한다 | 이 RFC 로 바뀌는 것이 없다 |
 | MASC 서버 | 바뀐 `manifest_path` 로 컨트롤러를 다시 띄운다 | 이 RFC 로 바뀌는 코드가 없다 |
 | 방송국 서비스 | 활성 링크가 자기 패키지와 다르면 안전한 순간에 저장을 마치고 끝난다. 기다리는 이유를 `<state>/switch.json` 에 쓴다 | 새 프로세스를 띄우지 않는다. 연결 설정을 읽거나 쓰지 않는다 |
-| 공개 수신기 | 방송국이 활성 패키지로 돈 뒤, 자기 패키지가 다르면 끝난다 | 방송국보다 먼저 갈아타지 않는다 |
+| 공개 수신기 | 방송국이 새 패키지로 돈 뒤 스스로 그 판이 된다(4.4) | 방송국보다 먼저 갈아타지 않는다 |
 | 서비스 관리자 | 끝난 서비스를 활성 링크 경로로 다시 띄운다 | masc 코드 밖이다 |
 | 연결(웹훅·패치) | 그대로 남는다 | 업그레이드로 바뀌지 않는다. 바꾸려면 처음 설치처럼 전체 설치기를 쓴다 |
 
@@ -103,44 +102,33 @@ MASC 쪽 Radio 컨트롤러가 10분 동안 1분마다 떴다가 죽었다.
 
 ## 4. 제안
 
-이 장은 바뀐 뒤의 모습을 적는다. `upgrade` 서브커맨드, `current` 링크, `<digest>.source`, `--check`, `--supervised`,
-`<state>/switch.json` 은 지금 코드에 없고 5장의 PR 이 만든다. 지금 코드에 있는 것은 1.2 에만 적는다.
+4.1 은 지금 코드에 있다. 4.2 와 4.3 의 `current` 링크, `<digest>.source`, `--check`, `--supervised`,
+`<state>/switch.json` 은 지금 코드에 없다.
 
 ### 4.1 `install-radio.py upgrade`
 
-`upgrade --base-path <base> [--config-dir <dir>] [--installation <id>]` 는 게시 잠금 안에서
-아래 순서로 움직이고 결과 하나를 낸다. 미리보기 ID 는 받지 않는다.
-한 번의 실행 안에서 읽고 바꾸며, 아래 거절 조건이 오래된 계획을 막는다.
+`upgrade --base-path <base> [--installation <id>] [--decide <p>] [--recording <p>]` 는 아래 순서로 움직인다.
 
-1. 선언이 없거나, 선언의 `manifest_path` 가 `packages/.<id>.published/<digest>/lane.toml` 꼴이 아니면
-   `Not_installed` 로 끝난다. 이 설치기가 게시한 방송국만 올린다.
-   `--config-dir` 을 바꿔 설치한 운영자는 같은 값을 준다. `install-local-build.sh` 는 기본값만 쓴다.
-2. 옵션을 읽는다. 옛 `command` 의 0번 칸이 `--python`, 1–6번 칸이 옛 템플릿이다.
-   나머지를 설치기 자신의 인자 파서로 읽는다. 읽지 못하면 `Refused Options_unreadable` 다.
-   읽은 옵션을 옛 템플릿에 다시 그려 옛 `command` 와 칸마다 비교한다.
-   다르면 역시 `Options_unreadable` 다. 옵션이 빠지거나 바뀌는 일을 여기서 막는다.
-   옵션 검사가 지금 파일 시스템에서 실패하면 `Refused Options_invalid` 다.
-   예: `brew upgrade` 뒤 사라진 `--ffmpeg` 경로.
-3. 출처를 확인한다. `origin/main` 을 받아 와서, HEAD 가 그 조상이 아니면 `Refused Not_merged` 다.
-   받아 오지 못하면 `Refused Source_unverifiable` 이다.
-   가지 이름은 묻지 않는다. `install-local-build.sh --from origin/main` 의 배포 worktree 는 HEAD 가 떨어져 있다.
-   지금처럼 게시 파일이 HEAD 의 내용과 같은지 확인한다.
-4. 되돌림을 막는다. 활성 패키지는 선언의 `manifest_path` 가 가리키는 패키지다.
-   그 출처 commit 은 `packages/.<id>.published/<digest>.source` 에 적혀 있다.
-   그 commit 이 HEAD 의 조상이 아니면 `Refused Would_downgrade` 다. `--allow-downgrade` 를 줄 때만 지나간다.
-   기록이 없으면 `Refused Source_unrecorded` 다. 4.5 의 첫 전환에서 한 번만 `--accept-unrecorded-source` 로 지나간다.
-5. 새 manifest 를 만든다. 새 템플릿에 2번의 옵션을 그리고, 출력 목록은 옛 manifest 것을 그대로 쓴다.
-   새 템플릿이 고정 출력을 더하거나 빼면 `Refused Wiring_would_change` 다.
-6. 패키지 digest 가 활성 패키지와 같으면 `Unchanged` 다. 이때도 4.2 의 맞추기를 한다.
-7. 다르면 4.2 의 활성화를 부른다. 선언에서는 `manifest_path` 한 줄만 바꾸고 나머지 바이트와 패치는 쓰지 않는다.
-   끝나면 `Published <digest>` 다.
+1. 선언이 없으면 「No radio is installed」로 끝난다. 선언의 `manifest_path` 가
+   `packages/.<id>.published/<digest>/` 안이 아니면 거절한다. 이 설치기가 게시한 방송국만 올린다.
+2. 되돌림을 막는다. 패키지의 `source.json` 에 적힌 commit 이 지금 HEAD 에 들어 있어야 한다.
+   기록이 없거나 HEAD 에 없는 commit 이면 거절한다.
+3. 옵션을 옛 manifest 의 `command` 에서 읽는다. 설치기 자신의 인자 파서로 읽고, 모르는 옵션이 있으면 거절한다.
+   판정 프로그램 둘(`--decide`, `--recording`)만 이번 빌드의 것으로 바꾼다.
+   방송국이 쓰는 프로그램을 받지 못했으면 거절한다.
+   방송국을 서비스로 따로 돌리면(`--station-socket`) 거절한다. 링크는 같은 패키지의 컨트롤러만 받는데,
+   그 서비스는 4.3 이 생길 때까지 스스로 갈아타지 못한다.
+4. 새 manifest 를 그려 옵션 부분을 옛것과 칸마다 비교한다. 하나라도 다르면 거절한다.
+5. 웹훅은 옛 선언의 것을 그대로 둔다. 새 방송국이 내지 않는 웹훅이 있으면 이름을 적고 거절한다.
+   패치는 읽기만 하고, 운영자가 지운 케이블이나 패치를 다시 만들지 않는다.
+6. 패키지 digest 가 같으면 「already」로 끝난다. 다르면 게시한다.
+   이때 HEAD 는 `origin/main` 에 들어 있어야 한다. 맨 끝일 필요는 없다.
+   `install-local-build.sh --from origin/main` 의 배포 worktree 는 HEAD 가 떨어져 있고,
+   빌드하는 동안 main 이 더 나아갈 수 있기 때문이다. 게시 파일이 HEAD 의 내용과 같은지는 지금처럼 확인한다.
 
-결과는 닫힌 합이다. `Not_installed | Unchanged | Published of digest | Refused of reason`.
-reason 도 닫힌 합이다. `Options_unreadable | Options_invalid | Not_merged | Source_unverifiable | Would_downgrade | Source_unrecorded | Wiring_would_change | Check_failed | Declaration_refused | Io_failed`.
-`Io_failed` 는 링크·기록·스테이징의 파일 시스템 오류를 담는다. 게시 잠금은 기다린다.
-`upgrade` 는 어떤 결과든 종료 코드 0 으로 끝나고 결과를 한 줄로 출력한다.
-`install-local-build.sh` 는 `set -e` 아래서 부르므로 이 약속이 필요하다.
-`Published` 일 때는 「방송국은 다음 안전한 순간에 갈아탄다」와 확인 명령(`radio-ctl.py status`)을 출력한다.
+거절하면 방송국은 그대로 돌고, 종료 코드 1 과 이유 한 줄을 낸다.
+`install-local-build.sh` 는 그 이유와 다시 부를 명령을 경고로 적고 설치를 계속한다.
+설정 폴더와 이름은 기본값(`radio`)만 본다.
 
 ### 4.2 활성화와 활성 링크
 
@@ -204,54 +192,37 @@ README 에 두 예를 적는다.
 
 ### 4.4 공개 수신기
 
-방송국은 `/station` 응답에 자기 패키지 digest 를 싣는다. digest 는 내용의 해시라 공개해도 된다.
-수신기는 아래가 모두 참일 때만 끝난다.
-
-- 수신기가 `.<id>.published/<digest>/` 에서 돈다. 소스 체크아웃에서 도는 수신기는 끝나지 않는다.
-- 방송국이 알려 준 digest 가 `current` 의 digest 와 같다. 방송국이 이미 갈아탄 뒤라는 뜻이다.
-- 그 digest 가 수신기 자기 digest 와 다르다.
-- `--supervised` 로 시작했다.
-
-방송국이 아직 옛 패키지로 돌면 수신기는 기다린다. 그래서 수신기가 먼저 끝나 되풀이하는 일이 없다.
+`RFC-the-public-radio-receiver-follows-each-publish-and-shows-in-masc` §4.3 에 적는다.
+수신기는 `current` 링크 없이, 방송국이 알려 준 패키지 이름을 보고 같은 프로세스에서 갈아탄다.
 
 ### 4.5 한 번 하는 운영자 작업
 
-5장의 PR 셋이 모두 병합되고 그 main 으로 설치한 뒤, 운영자는 아래를 차례로 한 번 한다.
-그 전에는 `upgrade` 와 `--supervised` 가 없어서 이 단계를 돌릴 수 없다.
+방송국이 masc 안에서 돌면 할 일이 없다. 방송국을 서비스로 따로 돌리면, 4.2 와 4.3 이 병합된 뒤 아래를 한 번 한다.
 
-1. 병합된 main 에서 `install-radio.py upgrade --accept-unrecorded-source` 를 돌린다.
-   출처 기록과 `current` 링크가 생긴다.
+1. 옵션을 모두 적어 전체 설치를 한 번 한다. `current` 링크가 생긴다.
 2. `readlink <base>/.masc/packages/.radio.published/current` 로 활성 패키지를 확인한다.
 3. 서비스 관리자 설정을 바꾼다.
    - 방송국: `"$PYTHON" -B .radio.published/current/station_service.py --state-dir <state> --supervised`
-   - 수신기: `"$PYTHON" -B .radio.published/current/public_receiver.py ... --supervised`
    - `$PYTHON` 은 워커와 같은 Python 이다. 패키지 파일은 0600 이라 직접 실행하지 않는다.
-4. 두 서비스를 한 번 다시 띄운다. 12-14 처럼 방송국을 먼저, 수신기를 나중에 한다.
+4. 방송국 서비스를 한 번 다시 띄운다.
 
 그 뒤로는 `install-local-build.sh --from origin/main` 한 번으로 방송국이 따라 올라간다.
 
 ## 5. 순서
 
-PR 셋의 native stack 으로 올린다.
-
-1. `install-radio.py upgrade`, `current` 링크, 출처 기록, `--check`, README 와 README.ko.
-   전체 설치기도 같은 활성화를 쓰게 고친다.
-   시험: 옵션 왕복 비교가 빠진 옵션을 잡는다, 선언의 나머지와 패치가 바이트 그대로다,
-   되돌림이 거절된다, `--check` 뒤 방송 DB 파일·스키마와 패키지 digest 가 그대로다,
-   `Unchanged` 가 빠진 출처 기록을 채우고 어긋난 링크를 선언 쪽으로 옮긴다.
-2. 방송국과 수신기의 갈아탐 대기, 안전한 순간, `--supervised`, 종료 코드 75, README 와 README.ko.
-   시험: `--supervised` 가 신원을 바꾸지 않는다, 수신기가 방송국보다 먼저 끝나지 않는다,
-   쉬는 채널과 길이를 모르는 항목에서 기다림이 끝난다, 시작 시간 추정은 지금 프로세스가 잰 값이다.
-3. `install-local-build.sh` 가 `upgrade` 를 부른다.
+1. `install-radio.py upgrade` 와 `install-local-build.sh` 가 그것을 부르는 단계, README. PR 하나(2026-12-27).
+   시험: 옵션·웹훅·패치가 그대로다, 되돌림과 병합되지 않은 판과 사라질 웹훅이 거절된다,
+   설치기가 실패를 경고로만 적는다.
+2. 따로 도는 방송국 서비스의 `current` 링크, `--check`, 안전한 순간, `--supervised`, 종료 코드 75, README.
+   방송국을 서비스로 따로 돌리는 곳이 생길 때 한다.
 
 ## 6. 위험과 나중에 볼 것
 
 - 게시부터 방송국 전환까지는 컨트롤러가 붙지 못한다. 방송은 계속되지만 Keeper 의 Radio 도구 호출은 실패한다.
   보통은 몇 분 안에 모든 채널이 안전한 순간을 맞는다. 짧은 항목만 이어지는 채널이 있으면 더 길어진다.
 - 새 방송국이 검사는 통과했지만 시작에 실패하면 서비스 관리자가 재시도만 한다.
-  자동으로 옛 패키지로 되돌리지 않는다. 되돌리려면 옛 commit 에서 `upgrade --allow-downgrade` 를 돌린다.
+  자동으로 옛 패키지로 되돌리지 않는다. 되돌리려면 그 변경을 main 에서 되돌리고 다시 설치한다.
   그 전에 changelog 의 Upgrade notes 를 본다. 저장 형식이 바뀐 판은 되돌리기에 조건이 붙는다.
-  1번 PR 보다 앞선 commit 의 설치기는 `current` 링크를 모르므로 그 commit 으로는 되돌리지 않는다.
 - 방송국 재시작마다 20~30초 동안 공개 수신기가 청취를 이어 준다.
 - 릴리스로 설치하는 사람에게 Radio 를 주려면 릴리스에 Add-on 소스를 실어야 한다. 따로 RFC 로 쓴다.
 
@@ -260,3 +231,4 @@ PR 셋의 native stack 으로 올린다.
 - 2026-12-14 운영자: 반드시 올라가야 하는 것은 설치할 때 알아서 깔리면 된다. 설치 때 고르는 화면은 범위 밖이다.
 - 2026-12-14 운영자: 웹훅은 업그레이드와 별개다.
 - 2026-12-14 운영자: 경계를 분명하게 쓴다.
+- 2026-12-27 운영자: 라디오가 OCaml 이 되기를 기다리지 않고, masc 를 깔면 지금 라디오가 따라오게 한다.

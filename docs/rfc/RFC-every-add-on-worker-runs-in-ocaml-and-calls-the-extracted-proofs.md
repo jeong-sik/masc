@@ -185,7 +185,7 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
 
 15층에서 복사하는 길을 닫는다(§4). 실린 패키지와 `id` 가 같은 패키지를 `manifest_path` 로 적은 선언은 읽을 때 거절하고, 고칠 줄을 알려 준다. DOS·MSX 의 컨테이너 manifest 는 실린 것과 `id` 가 같지만 거절하지 않는다. 서버가 싣는 것은 둘의 host 판뿐이고, 컨테이너 판은 그 사본이 아니다. radio 는 실리는 순간부터 걸린다. 그래서 8층을 까는 설치는 선언을 먼저 고친다.
 
-`RFC-an-installed-radio-station-follows-the-masc-install` 의 `install-radio.py upgrade` 는 만들지 않는다. 컨트롤러는 여기서 정한 대로 masc 를 따라간다. masc 밖에서 도는 방송국 서비스와 공개 수신기가 안전한 순간에 스스로 갈아타는 부분은 그 RFC 에 남는다. 무엇을 보고 새 판인지 알지는 8층에서 다시 정한다.
+`RFC-an-installed-radio-station-follows-the-masc-install` 의 `install-radio.py upgrade` 는 8층이 라디오를 실을 때까지만 쓴다(2026-12-27 운영자). 8층이 이것을 지우고, 컨트롤러는 여기서 정한 대로 masc 를 따라간다. masc 밖에서 도는 방송국 서비스와 공개 수신기가 안전한 순간에 스스로 갈아타는 부분은 그 RFC 에 남는다. 무엇을 보고 새 판인지 알지는 8층에서 다시 정한다.
 
 ### 3.2 Studio 의 화면과 명령도 패키지에 담는다
 

@@ -10,7 +10,8 @@ let unavailable = "news_unavailable"
 
 type microphone = { host : string; starts : int; ends : int; items : string list option }
 type notice = Review of string list | Silence of string
-type t = Other | To_presenter of string * microphone | To_editor of string * string * notice
+type owner = Outside | Planning | Calendar | Reserve | Submission
+type t = Other of owner | To_presenter of string * microphone | To_editor of string * string * notice
 
 let invalid field = Error ("invalid newsroom field: " ^ field)
 
@@ -32,11 +33,14 @@ let items (payload : Signal.payload) =
   | Some (`List (_ :: _ as ids)) -> Masc_result_list.map item ids
   | Some (`List [] | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _) | None -> invalid "items"
 
-let to_editor payload =
+let to_editor (alert : Signal.kept) =
+  let payload = alert.payload in
   let* reason = text payload "reason" in
-  match reason with
-  | "calendar_review" | "day_plan" | "music_research" -> Ok Other
-  | _ ->
+  match alert.signal.sg_call.cl_reason with
+  | Day_plan | Music_research -> Ok (Other Planning)
+  | Another_reason when String.equal reason "calendar_review" -> Ok (Other Calendar)
+  | Idle | Station_fill | Prepare_script | Pre_break | Pre_break_reminder | Panel_timeout
+  | Panel_unavailable | Reserve_needed | Another_reason ->
     let* channel = text payload "channel" in
     let* recipient = text payload "recipient" in
     let* edition = text payload "edition" in
@@ -47,7 +51,8 @@ let to_editor payload =
     To_editor (channel, recipient, notice)
 
 let read (alert : Signal.kept) =
-  if alert.signal.sg_call.cl_kind <> Radio_signals_laws.Newsroom_brief then Ok Other
+  if alert.signal.sg_call.cl_kind <> Radio_signals_laws.Newsroom_brief then Ok (Other Outside)
+  else if Option.is_some alert.back then invalid "return_binding"
   else
     let payload = alert.payload in
     let* () = match Json.repeated (List.map fst payload) with
@@ -55,7 +60,7 @@ let read (alert : Signal.kept) =
       | Some field -> invalid field in
     match List.assoc_opt "source" payload with
     | None -> (* A newsroom item posted directly by its author. *)
-      Result.map (fun _ -> Other) (text payload "item_id")
+      Result.map (fun _ -> Other Submission) (text payload "item_id")
     | Some (`String source) when String.equal source wire ->
       let* channel = text payload "channel" in
       let* host = text payload "host" in
@@ -67,6 +72,6 @@ let read (alert : Signal.kept) =
         | None | Some `Null -> Ok None
         | Some _ -> Result.map Option.some (items payload) in
       To_presenter (channel, { host; starts; ends; items })
-    | Some (`String source) when String.equal source editorial -> to_editor payload
-    | Some (`String "music") -> Ok Other
+    | Some (`String source) when String.equal source editorial -> to_editor alert
+    | Some (`String "music") -> Ok (Other Reserve)
     | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) -> invalid "source"

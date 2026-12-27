@@ -8,7 +8,8 @@ val unavailable : string
 
 type microphone = { host : string; starts : int; ends : int; items : string list option }
 type notice = Review of string list | Silence of string
-type t = Other | To_presenter of string * microphone | To_editor of string * string * notice
+type owner = Outside | Planning | Calendar | Reserve | Submission
+type t = Other of owner | To_presenter of string * microphone | To_editor of string * string * notice
 
 val read : Radio_store.Signal.kept -> (t, string) result
 (** A malformed notice is neither another desk's letter nor an empty edition. *)

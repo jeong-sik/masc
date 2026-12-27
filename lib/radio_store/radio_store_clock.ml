@@ -70,16 +70,18 @@ let rec any check = function
     let* yes = check item in
     if yes then Ok true else any check rest
 
+let inspect db station (channel : Config.channel) ~at =
+  let* place = Presenters.now db station channel ~at in
+  let* programme = Presenters.key place in
+  let+ playing = Piece.playing db ~channel:channel.id in
+  { station; place; programme; playing; at }
+
 let context db base ~channel ~at =
   let* station = Channels.on_air db base in
   let* ch = Option.to_result ~none:("Unknown channel: " ^ channel)
       (List.find_opt (fun (ch : Config.channel) -> String.equal ch.id channel) station.channels) in
   if not ch.air.ch_enabled then Error ("Disabled channel: " ^ channel)
-  else
-    let* place = Presenters.now db station ch ~at in
-    let* programme = Presenters.key place in
-    let+ playing = Piece.playing db ~channel in
-    { station; place; programme; playing; at }
+  else inspect db station ch ~at
 
 let pause db ~channel (station : Config.t) =
   let* stopped = Talk.stopped_at db ~channel in

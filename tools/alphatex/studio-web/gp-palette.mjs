@@ -125,26 +125,32 @@ export function editingPalette(host, api) {
   function update(current, pos) {
     if (destroyed) return
     const groups = paletteActions(current, pos, api)
+    const selected = pos.selected !== false
     part = current.tree.parts.get(current.tree.order[pos.track])
     if (!sections.length) mount(groups)
     const focused = doc.activeElement, fresh = new Map()
     for (const [index, group] of groups.entries()) {
       const { section, scope } = sections[index]
-      const name = group.label + (group.scope ? ' · ' + group.scope : '')
-      section.setAttribute('aria-label', name)
-      section.classList.toggle('is-range', group.multiple)
-      scope.textContent = group.scope
+      const target = selected ? group.scope : ''
+      const name = group.label + (target ? ' · ' + target : '')
+      if (section.getAttribute('aria-label') !== name) section.setAttribute('aria-label', name)
+      section.classList.toggle('is-range', selected && group.multiple)
+      if (scope.textContent !== target) scope.textContent = target
       for (const item of group.items) {
         const button = buttons.get(item.id)
         fresh.set(button, item)
-        button.title = item.label + (item.reason ? ' · ' + item.reason : '')
-        button.setAttribute('aria-label', item.label)
-        button.disabled = !!item.reason
-        if (item.on === undefined) button.removeAttribute('aria-pressed')
-        else button.setAttribute('aria-pressed', String(item.on))
+        const reason = selected ? item.reason : '악보 선택 필요'
+        const title = item.label + (reason ? ' · ' + reason : '')
+        if (button.title !== title) button.title = title
+        if (button.getAttribute('aria-label') !== item.label) button.setAttribute('aria-label', item.label)
+        if (button.disabled !== !!reason) button.disabled = !!reason
+        if (!selected || item.on === undefined) button.removeAttribute('aria-pressed')
+        else if (button.getAttribute('aria-pressed') !== String(item.on))
+          button.setAttribute('aria-pressed', String(item.on))
       }
     }
     actions = fresh
+    if (!selected) return
     if (!tab || tab.disabled) {
       const all = [...buttons.values()], start = all.indexOf(tab) + 1
       visit(all.slice(start).find(button => !button.disabled) ?? all.findLast(button => !button.disabled))

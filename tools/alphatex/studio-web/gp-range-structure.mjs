@@ -34,13 +34,24 @@ function linkedNotes(score, first, last) {
   }
 }
 
+// GPIF and alphaTab use the same names. Each sign points to a played
+// measure in its own staff. The two halves also depend on each other.
+export function simileReference(index, mark) {
+  switch (mark) {
+    case '':
+    case 'None': return null
+    case 'Simple': return { source: index - 1 }
+    case 'FirstOfDouble': return { source: index - 2, partner: index + 1, partnerMark: 'SecondOfDouble' }
+    case 'SecondOfDouble': return { source: index - 2, partner: index - 1, partnerMark: 'FirstOfDouble' }
+    default: throw new Error((index + 1) + '마디의 앞 마디 반복 기호를 읽을 수 없습니다.')
+  }
+}
+
 function simileLinks(tree, split) {
   for (const [index, master] of tree.masters.entries()) {
     for (const id of refs(master, 'Bars')) {
-      const mark = textOf(tree.row('Bars', id), 'SimileMark')
-      if (mark === 'Simple' && split(index, index - 1)
-        || mark === 'FirstOfDouble' && (split(index, index - 2) || split(index, index + 1))
-        || mark === 'SecondOfDouble' && (split(index, index - 2) || split(index, index - 1)))
+      const link = simileReference(index, textOf(tree.row('Bars', id), 'SimileMark'))
+      if (link && (split(index, link.source) || link.partner !== undefined && split(index, link.partner)))
         throw new Error('마디 반복 기호와 원래 연주할 마디를 함께 선택하세요.')
     }
   }

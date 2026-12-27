@@ -2,8 +2,9 @@ import { expect, it } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import { gpPrintLayout, gpPrintPage } from '../../../../tools/alphatex/studio-web/gp-print-layout.mjs'
 
-function scoreOf(count) {
-  const bars = note => Array(count).fill(':4 ' + note + ' r r r').join(' | ')
+function scoreOf(count, rests = []) {
+  const bars = note => Array.from({ length: count }, (_, index) =>
+    rests.includes(index + 1) ? ':1 r' : ':4 ' + note + ' r r r').join(' | ')
   const input = new engine.importer.AlphaTexImporter()
   input.initFromString('\\track "Guitar" \\instrument 25 ' + bars('3.1') +
     ' \\track "Keys" \\staff{score} \\tuning piano \\instrument acousticgrandpiano ' + bars('c4'), new engine.Settings())
@@ -49,6 +50,42 @@ it('applies forced and protected bar lines to both staves and makes no edit to t
     expect(glyphPositions(row, engine.model.MusicFontSymbol.NoteheadBlack)).toHaveLength(bars * 2)
   }
   expect(snapshot(score)).toEqual(before)
+})
+
+it('prints an excerpt only when it includes the originals of every selected one-bar repeat', () => {
+  const score = scoreOf(6, [3, 4]), staff = score.tracks[0].staves[0]
+  for (const bar of [2, 3]) staff.bars[bar].simileMark = engine.model.SimileMark.Simple
+  score.stylesheet.perTrackMultiBarRest = new Set([0])
+  const before = snapshot(score)
+  for (const first of [3, 4]) expect(() => print(score, { first, last: 5 })).toThrow(/원래 마디/)
+  const { pages } = print(score, { first: 2, last: 4 })
+  expect(systems(pages)).toEqual([[2, 4]])
+  expect(glyphPositions(pages[0], engine.model.MusicFontSymbol.Repeat1Bar)).toHaveLength(2)
+  expect(systems(print(score, { first: 3, last: 4, tracks: [1] }).pages)).toEqual([[3, 4]])
+  expect(systems(print(score, { first: 2, last: 2 }).pages)).toEqual([[2, 2]])
+  expect(snapshot(score)).toEqual(before)
+})
+
+it('keeps a double simile on a lower staff whole in the selected excerpt and in the rendered system', () => {
+  const score = scoreOf(6), lower = scoreOf(6, [4, 5]).tracks[1].staves[0]
+  score.tracks[1].addStaff(lower)
+  const { FirstOfDouble, SecondOfDouble, None } = engine.model.SimileMark
+  lower.bars[3].simileMark = FirstOfDouble
+  lower.bars[4].simileMark = SecondOfDouble
+  const before = snapshot(score)
+  const excerpt = { first: 2, last: 5, tracks: [0, 1] }
+  for (const part of [{ last: 4 }, { first: 5 }, { breakAfter: '4' }])
+    expect(() => print(score, { ...excerpt, ...part })).toThrow(/두 마디 반복/)
+  expect(() => print(score, { ...excerpt, first: 3 })).toThrow(/원래 마디/)
+  const { pages } = print(score, { ...excerpt, layout: '1', breakAfter: '1', keepAfter: '1' })
+  expect(systems(pages)).toEqual([[2, 2], [3, 3], [4, 5]])
+  expect(glyphPositions(groups(pages).at(-1), engine.model.MusicFontSymbol.Repeat2Bars)).toHaveLength(1)
+  expect(systems(print(score, { first: 4, last: 4, tracks: [0] }).pages)).toEqual([[4, 4]])
+  expect(systems(print(score, { first: 2, last: 3, tracks: [1] }).pages)).toEqual([[2, 3]])
+  expect(snapshot(score)).toEqual(before)
+  lower.bars[4].simileMark = None
+  expect(() => print(score, excerpt)).toThrow(/두 마디 반복/)
+  expect(systems(print(score, { first: 5, last: 6, tracks: [1] }).pages)).toEqual([[5, 6]])
 })
 
 it('preserves excerpt boundaries in the score layout and moves an automatic break off a protected bar', () => {

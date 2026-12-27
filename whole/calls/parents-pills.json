@@ -15,5 +15,45 @@
    ],
    "note": "방향 셋: (1) 다음 한 번, 점심 1알이 화면의 절반이고 버튼은 하나 (2) 여섯 알을 한 줄로 세우고 먹은 만큼 비우기 (3) 자녀에게 간 소식을 맨 위에. 할 일이 바로 보이는 1을 그리고, 2의 빈자리를 가져왔다."
   }
+ },
+ {
+  "tool": "design_edit",
+  "arguments": {
+   "draft": "parents-pills/1",
+   "page": [
+    {
+     "old": "  h1, h2, p { margin: 0; }",
+     "new": "  h1, h2, p { margin: 0; }\n  main { display: flex; flex-direction: column; min-height: 100vh; }"
+    },
+    {
+     "old": "  .now { background: var(--now); color: var(--now-ink); padding: var(--gap-wide) var(--edge); }\n  .now .dose { padding: 0; }",
+     "new": "  .now { flex: 1 0 auto; display: flex; flex-direction: column; background: var(--now); color: var(--now-ink); padding: var(--gap-wide) var(--edge); }\n  .now .dose { flex: 1 0 auto; padding: 0; }\n  .evening { padding-bottom: calc(var(--gap-wide) + var(--gap)); }"
+    }
+   ],
+   "foundation": "scale\n  title.size  = text.size * 2.8\n  count.size  = text.size * 5.6             because 몇 알인지가 먼저 보여야 한다\nshape\n  pill.big    = 160px..190px\n  pill.small  = 52px",
+   "note": "아래 빈자리를 점심 칸에 주었다. 점심 1알과 알약이 커지고, 버튼은 엄지 가까이 내려간다. 순서와 말은 그대로다.",
+   "see": [
+    "390"
+   ]
+  }
+ },
+ {
+  "tool": "design_look",
+  "arguments": {
+   "of": [
+    "parents-pills/2"
+   ],
+   "cases": [
+    {
+     "state": "pressed"
+    },
+    {
+     "state": "focus"
+    },
+    {
+     "stress": "large"
+    }
+   ]
+  }
  }
 ]

@@ -8,10 +8,12 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { begin, drawn, end, goesOut, newest, part, patiently, summed } from './play.ts'
+import { begin, call, drawn, end, goesOut, newest, part, patiently, summed } from './play.ts'
 
 const { values: { out = '' } } = parseArgs({ options: { out: { type: 'string' } }, strict: false }) as { values: { out?: string } }
 const pages = join(resolve(out), 'pages'), folder = join(import.meta.dirname, 'calls')
+/** What an answer says of a drawing that takes longer than it waits. */
+const LATE = /Its drawing is still being made/
 interface Call { readonly tool: string; readonly arguments: object }
 
 mkdirSync(pages, { recursive: true })
@@ -19,7 +21,14 @@ await begin()
 for (const file of readdirSync(folder).filter(name => name.endsWith('.json')).sort()) {
   const design = basename(file, '.json'), calls = JSON.parse(readFileSync(join(folder, file), 'utf8')) as readonly Call[]
   await part(design, async () => {
-    for (const [i, { tool, arguments: args }] of calls.entries()) await patiently(`${design}-${i + 1}`, design, tool, args)
+    for (const [i, { tool, arguments: args }] of calls.entries()) {
+      const { text } = await patiently(`${design}-${i + 1}`, design, tool, args)
+      if (!LATE.test(text)) continue
+      // Then a Keeper does what the answer says: it looks, and reads what came of it.
+      const n = await newest(design)
+      await drawn(`${design}-${i + 1}`, design, design, n)
+      await call(`${design}-${i + 1}-report`, design, 'design_read', { of: `${design}/${n}`, what: 'report' })
+    }
     for (let n = 1, last = await newest(design); n <= last; n++) {
       await drawn(`${design}-${n}`, design, design, n)
       const { files } = await goesOut(`${design}-out-${n}`, design, { draft: `${design}/${n}` })

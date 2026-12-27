@@ -15,5 +15,26 @@
    "lang": "ko",
    "note": "세 방향: (1) 세 악기가 바다 하나. 장구 가죽은 해, 대금은 수평선, 거문고 여섯 줄은 물마루이고 '마'가 물결에 들린다. (2) 정간보 칸에 일시부터. (3) 실물 비례로 나란히 누운 세 악기. 이 시안은 (1)."
   }
+ },
+ {
+  "tool": "design_edit",
+  "arguments": {
+   "draft": "mulmaru-poster/1",
+   "foundation": "screen = 1123px..1124px",
+   "note": "screen 줄만 고침. 폭이 1123px 하나뿐인 A3 포스터라 가장 좁은 화면을 1123px 로 둔다. 방향은 1번 그대로: 세 악기가 바다 하나.",
+   "see": [
+    "1123x1588"
+   ]
+  }
+ },
+ {
+  "tool": "design_look",
+  "arguments": {
+   "of": [
+    "mulmaru-poster/2"
+   ],
+   "frame": "1123x1588",
+   "scale": 2
+  }
  }
 ]

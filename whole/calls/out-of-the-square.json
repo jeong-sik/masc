@@ -16,5 +16,77 @@
    "lang": "ko",
    "note": "방향 셋: ①받침이 네모 밖으로 나온 제목이 먼저, 글은 그 아래 두 단 ②연도가 먼저인 연표 ③자판이 차례인 글. ①을 그림: 제목이 곧 글의 증거. 빨강은 받침만."
   }
+ },
+ {
+  "tool": "design_edit",
+  "arguments": {
+   "draft": "out-of-the-square/1",
+   "foundation": "measure = 29em",
+   "page": [
+    {
+     "old": ".typeset { font-family",
+     "new": ".pair .sq { stroke: var(--ink-soft); stroke-width: 1.5; }\n.nb { white-space: nowrap; }\n.hanja { font-family: var(--text-face); white-space: nowrap; }\n.typeset { font-family"
+    },
+    {
+     "old": ".vowels { width: 51.82%; }",
+     "new": ".vowels { width: 55.99%; }"
+    },
+    {
+     "old": "‘가’의 ㄱ과 ‘고’의 ㄱ과 ‘각’의 ㄱ은",
+     "new": "<span class=\"nb\">‘가’의</span> ㄱ과 <span class=\"nb\">‘고’의</span> ㄱ과 <span class=\"nb\">‘각’의</span> ㄱ은"
+    },
+    {
+     "old": "‘빨랫줄 글꼴’이라고도",
+     "new": "<span class=\"nb\">‘빨랫줄 글꼴’이라고도</span>"
+    },
+    {
+     "old": "‘똠’도",
+     "new": "<span class=\"nb\">‘똠’도</span>"
+    },
+    {
+     "old": "『샘이깊은물』의",
+     "new": "<span class=\"nb\">『샘이깊은물』의</span>"
+    },
+    {
+     "old": "初中終三聲 合而成字",
+     "new": "<span class=\"hanja\">初中終三聲 合而成字</span>"
+    },
+    {
+     "old": "<svg viewBox=\"0 0 398 86\"",
+     "new": "<svg viewBox=\"0 0 430 86\""
+    },
+    {
+     "old": "<use href=\"#v-a\" transform=\"translate(-16 0)\"/><use href=\"#v-eo\" transform=\"translate(42 0)\"/><use href=\"#v-o\" transform=\"translate(162 0)\"/><use href=\"#v-eu\" transform=\"translate(290 0)\"/>",
+     "new": "<use href=\"#v-a\" transform=\"translate(-8 0)\"/><use href=\"#v-eo\" transform=\"translate(58 0)\"/><use href=\"#v-o\" transform=\"translate(186 0)\"/><use href=\"#v-eu\" transform=\"translate(322 0)\"/>"
+    }
+   ],
+   "see": [
+    "1280",
+    "390"
+   ],
+   "note": "글줄을 38자 안으로, 견줌 그림의 네모에 윤곽선, 안 보이던 한자를 본문 글꼴로, 홀소리 사이를 넓힘, 따옴표 뒤 조사가 떨어지지 않게."
+  }
+ },
+ {
+  "tool": "design_look",
+  "arguments": {
+   "of": [
+    "out-of-the-square/2"
+   ],
+   "frame": "1280",
+   "at": "e3",
+   "scale": 2
+  }
+ },
+ {
+  "tool": "design_look",
+  "arguments": {
+   "of": [
+    "out-of-the-square/2"
+   ],
+   "frame": "1280",
+   "at": "e24",
+   "scale": 2
+  }
  }
 ]

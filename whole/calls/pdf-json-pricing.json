@@ -17,5 +17,182 @@
    "lang": "en",
    "note": "Took: per-page cost as huge stacked digits, then cost by volume. Left: volume axis as the whole page; the price list as a PDF beside its own JSON. Rate limits not given, shown as open."
   }
+ },
+ {
+  "tool": "design_edit",
+  "arguments": {
+   "draft": "pdf-json-pricing/1",
+   "note": "Chart starts at the page edge and its words stay above 15px; phone sets payment beside rate limit; unknown figures say 'To confirm'.",
+   "see": [
+    "1280",
+    "390"
+   ],
+   "page": [
+    {
+     "old": ".open { display: inline-block; padding-bottom: 2px; border-bottom: 2px dotted var(--ink-soft); color: var(--ink-soft); }",
+     "new": ".open { color: var(--ink-soft); font-weight: var(--text-weight); text-decoration: underline dotted; text-decoration-thickness: 2px; text-underline-offset: 5px; }"
+    },
+    {
+     "old": ".chart text { font-size: 17px;",
+     "new": ".chart text { font-size: var(--text-size);"
+    },
+    {
+     "old": ".steps { display: none; }",
+     "new": ".steps { display: none; }\n@media (max-width: 1200px) { .chart text { font-size: calc(var(--text-size) * 1.1); } }"
+    },
+    {
+     "old": ".plans tbody tr { display: grid; gap: var(--gap); padding: var(--gap-wide) 0; }",
+     "new": ".plans tbody tr { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: var(--gap); padding: var(--gap-wide) 0; }"
+    },
+    {
+     "old": ".plans tbody th, .plans tbody td { display: block; padding: 0; }",
+     "new": ".plans tbody th, .plans tbody td { display: block; padding: 0; }\n  .plans tbody th, .plans tbody td:nth-of-type(1), .plans tbody td:last-child { grid-column: 1 / -1; }"
+    },
+    {
+     "old": "<span class=\"sub\">for up to 500 pages a month</span>",
+     "new": "<span class=\"sub\">for each of your 500 pages</span>"
+    },
+    {
+     "old": "<td data-label=\"Rate limit\"><span class=\"open\">Not set yet</span></td>\n        <td><a class=\"go\" href=\"#hobby\">",
+     "new": "<td data-label=\"Rate limit\"><span class=\"open\">To confirm</span></td>\n        <td><a class=\"go\" href=\"#hobby\">"
+    },
+    {
+     "old": "<td data-label=\"Rate limit\"><span class=\"open\">Not set yet</span></td>\n        <td><a class=\"go\" href=\"#team\">",
+     "new": "<td data-label=\"Rate limit\"><span class=\"open\">To confirm</span></td>\n        <td><a class=\"go\" href=\"#team\">"
+    },
+    {
+     "old": "<td data-label=\"Rate limit\"><span class=\"open\">Not set yet</span></td>\n        <td><a class=\"go\" href=\"#scale\">",
+     "new": "<td data-label=\"Rate limit\"><span class=\"open\">To confirm</span></td>\n        <td><a class=\"go\" href=\"#scale\">"
+    },
+    {
+     "old": "First 250,000: not set yet",
+     "new": "First 250,000: to confirm"
+    },
+    {
+     "old": "Team is $49 however much you send, so each page gets cheaper until you reach 20,000.",
+     "new": "Team is $49 whether you send 1,000 pages or 20,000, so the cost per page falls as you send more."
+    },
+    {
+     "old": "Between 20,000 and 250,000 the price is not set yet.",
+     "new": "Between 20,000 and 250,000 the price is still to be confirmed."
+    },
+    {
+     "old": "<rect x=\"693\" y=\"50\" width=\"301\" height=\"280\" fill=\"url(#hatch)\"/>",
+     "new": "<rect x=\"655\" y=\"50\" width=\"345\" height=\"280\" fill=\"url(#hatch)\"/>"
+    },
+    {
+     "old": "<rect x=\"766\" y=\"150\" width=\"156\" height=\"40\" fill=\"var(--paper)\"/>",
+     "new": "<rect x=\"749\" y=\"150\" width=\"157\" height=\"40\" fill=\"var(--paper)\"/>"
+    },
+    {
+     "old": "<text class=\"s\" x=\"844\" y=\"176\" text-anchor=\"middle\">Price not set yet</text>",
+     "new": "<text class=\"s\" x=\"827.5\" y=\"176\" text-anchor=\"middle\">Price to confirm</text>"
+    },
+    {
+     "old": "M60 330H1160",
+     "new": "M0 330H1184"
+    },
+    {
+     "old": "M335 93V330M527 191V330M610 233V330M693 276V330M994 294V330",
+     "new": "M245 93V330M465 191V330M560 233V330M655 276V330M1000 294V330"
+    },
+    {
+     "old": "M60 330H252",
+     "new": "M0 330H150"
+    },
+    {
+     "old": "<text class=\"b\" x=\"60\" y=\"286\">",
+     "new": "<text class=\"b\" x=\"0\" y=\"286\">"
+    },
+    {
+     "old": "<text x=\"60\" y=\"312\">",
+     "new": "<text x=\"0\" y=\"312\">"
+    },
+    {
+     "old": "M252 51L693 276",
+     "new": "M150 51L655 276"
+    },
+    {
+     "old": "<circle cx=\"335\" cy=\"93\" r=\"6\"/><circle cx=\"527\" cy=\"191\" r=\"6\"/><circle cx=\"610\" cy=\"233\" r=\"6\"/><circle cx=\"693\" cy=\"276\" r=\"6\"/>",
+     "new": "<circle cx=\"245\" cy=\"93\" r=\"6\"/><circle cx=\"465\" cy=\"191\" r=\"6\"/><circle cx=\"560\" cy=\"233\" r=\"6\"/><circle cx=\"655\" cy=\"276\" r=\"6\"/>"
+    },
+    {
+     "old": "<text class=\"b\" x=\"272\" y=\"44\">",
+     "new": "<text class=\"b\" x=\"170\" y=\"44\">"
+    },
+    {
+     "old": "<text x=\"347\" y=\"86\">",
+     "new": "<text x=\"257\" y=\"86\">"
+    },
+    {
+     "old": "<text x=\"539\" y=\"184\">",
+     "new": "<text x=\"477\" y=\"184\">"
+    },
+    {
+     "old": "<text x=\"622\" y=\"226\">",
+     "new": "<text x=\"572\" y=\"226\">"
+    },
+    {
+     "old": "<rect x=\"592\" y=\"288\" width=\"92\" height=\"27\" fill=\"var(--marker)\"/>",
+     "new": "<rect x=\"563\" y=\"289\" width=\"88\" height=\"27\" fill=\"var(--marker)\"/>"
+    },
+    {
+     "old": "<text class=\"b\" x=\"638\" y=\"307\" text-anchor=\"middle\">",
+     "new": "<text class=\"b\" x=\"607\" y=\"308\" text-anchor=\"middle\">"
+    },
+    {
+     "old": "M994 294H1160",
+     "new": "M1000 294H1184"
+    },
+    {
+     "old": "<circle cx=\"994\" cy=\"294\" r=\"6\" fill=\"var(--ink)\"/>",
+     "new": "<circle cx=\"1000\" cy=\"294\" r=\"6\" fill=\"var(--ink)\"/>"
+    },
+    {
+     "old": "<text class=\"b\" x=\"1008\" y=\"238\">",
+     "new": "<text class=\"b\" x=\"1014\" y=\"238\">"
+    },
+    {
+     "old": "<rect x=\"1004\" y=\"250\" width=\"82\" height=\"27\" fill=\"var(--marker)\"/>",
+     "new": "<rect x=\"1010\" y=\"250\" width=\"82\" height=\"27\" fill=\"var(--marker)\"/>"
+    },
+    {
+     "old": "<text class=\"b\" x=\"1045\" y=\"269\" text-anchor=\"middle\">",
+     "new": "<text class=\"b\" x=\"1051\" y=\"269\" text-anchor=\"middle\">"
+    },
+    {
+     "old": "<text x=\"252\" y=\"358\">500</text><text x=\"335\" y=\"358\">1,000</text><text x=\"527\" y=\"358\">5,000</text><text x=\"610\" y=\"358\">10,000</text><text x=\"693\" y=\"358\">20,000</text><text x=\"994\" y=\"358\">250,000</text>",
+     "new": "<text x=\"150\" y=\"358\">500</text><text x=\"245\" y=\"358\">1,000</text><text x=\"465\" y=\"358\">5,000</text><text x=\"560\" y=\"358\">10,000</text><text x=\"655\" y=\"358\">20,000</text><text x=\"1000\" y=\"358\">250,000</text>"
+    },
+    {
+     "old": "<text class=\"s\" x=\"1160\" y=\"358\" text-anchor=\"end\">",
+     "new": "<text class=\"s\" x=\"1184\" y=\"358\" text-anchor=\"end\">"
+    },
+    {
+     "old": "<td><span class=\"open\">Not set yet</span></td>",
+     "new": "<td><span class=\"open\">To confirm</span></td>"
+    }
+   ]
+  }
+ },
+ {
+  "tool": "design_look",
+  "arguments": {
+   "of": [
+    "pdf-json-pricing/2"
+   ],
+   "frame": "1280",
+   "cases": [
+    {
+     "state": "hover"
+    },
+    {
+     "state": "focus"
+    },
+    {
+     "stress": "large"
+    }
+   ]
+  }
  }
 ]

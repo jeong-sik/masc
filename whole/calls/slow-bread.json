@@ -17,5 +17,94 @@
    "lang": "ko",
    "note": "일주일이 축: 빈 나흘 위에 이름, 사흘 위에 빵 60개씩, 전날 18시 자리에 예약 마감. 남겨 둔 방향: ② 오늘 예약하면 받는 빵 하나만 크게 ③ 60칸 예약 장부. 예약 방법은 몰라서 비움."
   }
+ },
+ {
+  "tool": "design_edit",
+  "arguments": {
+   "draft": "slow-bread/1",
+   "page": [
+    {
+     "old": "  .table { grid-row: 2 / 4; }",
+     "new": "  .table { grid-row: 2 / 4; }\n  .few { display: none; }\n  .wide { display: block; }"
+    },
+    {
+     "old": "    display: flex;\n    flex-direction: column;\n    justify-content: space-between;\n    padding-bottom: var(--gap-wide);\n  }",
+     "new": "    display: grid;\n    padding-bottom: var(--gap-wide);\n  }\n  h1 {\n    grid-area: 1 / 1;\n    align-self: end;\n    font-size: calc(var(--title-size) * 1.7);\n    line-height: 0.9;\n  }\n  h1 span { display: block; width: fit-content; }\n  .lead {\n    grid-area: 1 / 1;\n    align-self: end;\n    max-width: none;\n    margin: 0 var(--gap) 0 calc(var(--title-size) * 1.62);\n  }\n  .lead span { display: inline; }"
+    },
+    {
+     "old": "  .stack { grid-column: var(--c); grid-row: 1; margin-top: var(--gap-section); }",
+     "new": "  .stack {\n    grid-column: var(--c);\n    grid-row: 1;\n    width: calc(100% - 12px);\n    max-width: none;\n    margin-top: var(--gap-section);\n  }"
+    },
+    {
+     "old": "padding-top: 104px;",
+     "new": "padding-top: 92px;"
+    },
+    {
+     "old": "margin-bottom: var(--gap-section);",
+     "new": "margin-bottom: var(--gap);"
+    },
+    {
+     "old": ".ear { fill: none; stroke: var(--crust-under); stroke-width: 1.3; stroke-linecap: round; }",
+     "new": ".wide { display: none; }"
+    },
+    {
+     "old": ".cut { fill: var(--crumb); }",
+     "new": ".cut { fill: none; stroke: var(--crumb); stroke-width: 2.4; stroke-linecap: round; }"
+    },
+    {
+     "old": "      <path class=\"under\" d=\"M-17 2C-17 -7 -9 -11 1 -11C11 -11 17.5 -6 17.5 2C17.5 9.500 10 13 0 13C-10 13 -17 9.500 -17 2Z\"/>\n      <path class=\"body\" d=\"M-17 0C-17 -8 -9 -12 1 -12C11 -12 17.500 -7 17.500 0C17.500 7 10 10.500 0 10.500C-10 10.500 -17 7 -17 0Z\"/>\n      <path class=\"cut\" d=\"M-11.500 3.500C-7 -4.500 3 -8 11.500 -5.500C6 -3 -3 0.500 -11.500 3.500Z\"/>\n      <path class=\"ear\" d=\"M-11.500 3.500C-3 0.500 6 -3 11.500 -5.500\"/>",
+     "new": "      <path class=\"under\" d=\"M-17.500 6C-17.500 -4 -11 -11 0 -11C11 -11 17.500 -4 17.500 6C17.500 10 15.500 11.500 12 11.500H-12C-15.500 11.500 -17.500 10 -17.500 6Z\"/>\n      <path class=\"body\" d=\"M-17.500 4.500C-17.500 -4.500 -11 -11 0 -11C11 -11 17.500 -4.500 17.500 4.500C17.500 7.500 15.500 8.500 12 8.500H-12C-15.500 8.500 -17.500 7.500 -17.500 4.500Z\"/>\n      <path class=\"cut\" d=\"M-10 1L-6.500 -5.500M-2 1L2 -7M6.500 1L9.500 -4.500\"/>"
+    },
+    {
+     "old": "      <use href=\"#loaf\" transform=\"translate(19 14.500) rotate(-5)\"/>\n      <use href=\"#loaf\" transform=\"translate(59.500 15) rotate(3)\"/>\n      <use href=\"#loaf\" transform=\"translate(100 14) rotate(-2) scale(0.970 1)\"/>\n      <use href=\"#loaf\" transform=\"translate(140.500 14.500) rotate(6)\"/>",
+     "new": "      <use href=\"#loaf\" transform=\"translate(19 17.500)\"/>\n      <use href=\"#loaf\" transform=\"translate(59.500 17.500) scale(0.960 1)\"/>\n      <use href=\"#loaf\" transform=\"translate(100 17.500) scale(1.030 1)\"/>\n      <use href=\"#loaf\" transform=\"translate(140.500 17.500)\"/>"
+    },
+    {
+     "old": "      <use href=\"#loaf\" transform=\"translate(19.500 14.500) rotate(4) scale(0.980 1.020)\"/>\n      <use href=\"#loaf\" transform=\"translate(60 14) rotate(-7)\"/>\n      <use href=\"#loaf\" transform=\"translate(100.500 15) rotate(2)\"/>\n      <use href=\"#loaf\" transform=\"translate(140 14.500) rotate(-4) scale(1 0.960)\"/>",
+     "new": "      <use href=\"#loaf\" transform=\"translate(19.500 17.500) scale(1.030 1)\"/>\n      <use href=\"#loaf\" transform=\"translate(60 17.500)\"/>\n      <use href=\"#loaf\" transform=\"translate(100.500 17.500) scale(0.950 1)\"/>\n      <use href=\"#loaf\" transform=\"translate(140 17.500) scale(1.020 1)\"/>"
+    },
+    {
+     "old": "      <use href=\"#loaf\" transform=\"translate(19 15) rotate(-1)\"/>\n      <use href=\"#loaf\" transform=\"translate(59.500 14.500) rotate(5) scale(0.960 1)\"/>\n      <use href=\"#loaf\" transform=\"translate(100 14.500) rotate(-6)\"/>\n      <use href=\"#loaf\" transform=\"translate(140.500 14) rotate(1)\"/>",
+     "new": "      <use href=\"#loaf\" transform=\"translate(19 17.500) scale(0.960 1)\"/>\n      <use href=\"#loaf\" transform=\"translate(59.500 17.500) scale(1.020 1)\"/>\n      <use href=\"#loaf\" transform=\"translate(100 17.500)\"/>\n      <use href=\"#loaf\" transform=\"translate(140.500 17.500) scale(0.970 1)\"/>"
+    },
+    {
+     "old": "    <symbol id=\"sixty\" viewBox=\"0 0 160 435\">",
+     "new": "    <g id=\"wide-a\">\n      <use href=\"#loaf\" transform=\"translate(26.500 17.900) scale(1.400)\"/>\n      <use href=\"#loaf\" transform=\"translate(80 17.900) scale(1.340 1.400)\"/>\n      <use href=\"#loaf\" transform=\"translate(133.500 17.900) scale(1.430 1.400)\"/>\n    </g>\n    <g id=\"wide-b\">\n      <use href=\"#loaf\" transform=\"translate(26.500 17.900) scale(1.350 1.400)\"/>\n      <use href=\"#loaf\" transform=\"translate(80 17.900) scale(1.430 1.400)\"/>\n      <use href=\"#loaf\" transform=\"translate(133.500 17.900) scale(1.380 1.400)\"/>\n    </g>\n    <symbol id=\"sixty-wide\" viewBox=\"0 0 160 680\">\n      <use href=\"#wide-a\" y=\"0\"/>\n      <use href=\"#wide-b\" y=\"34\"/>\n      <use href=\"#wide-a\" y=\"68\"/>\n      <use href=\"#wide-b\" y=\"102\"/>\n      <use href=\"#wide-a\" y=\"136\"/>\n      <use href=\"#wide-b\" y=\"170\"/>\n      <use href=\"#wide-a\" y=\"204\"/>\n      <use href=\"#wide-b\" y=\"238\"/>\n      <use href=\"#wide-a\" y=\"272\"/>\n      <use href=\"#wide-b\" y=\"306\"/>\n      <use href=\"#wide-a\" y=\"340\"/>\n      <use href=\"#wide-b\" y=\"374\"/>\n      <use href=\"#wide-a\" y=\"408\"/>\n      <use href=\"#wide-b\" y=\"442\"/>\n      <use href=\"#wide-a\" y=\"476\"/>\n      <use href=\"#wide-b\" y=\"510\"/>\n      <use href=\"#wide-a\" y=\"544\"/>\n      <use href=\"#wide-b\" y=\"578\"/>\n      <use href=\"#wide-a\" y=\"612\"/>\n      <use href=\"#wide-b\" y=\"646\"/>\n    </symbol>\n    <symbol id=\"sixty\" viewBox=\"0 0 160 435\">"
+    },
+    {
+     "old": "<h1>느린빵</h1>",
+     "new": "<h1><span>느린</span><span>빵</span></h1>"
+    },
+    {
+     "old": "<svg class=\"stack\" viewBox=\"0 0 160 435\" role=\"img\" aria-label=\"목요일에 굽는 빵 60개\">",
+     "new": "<svg class=\"stack wide\" viewBox=\"0 0 160 680\" role=\"img\" aria-label=\"목요일에 굽는 빵 60개\"><use href=\"#sixty-wide\" width=\"160\" height=\"680\"/></svg>\n      <svg class=\"stack few\" viewBox=\"0 0 160 435\" role=\"img\" aria-label=\"목요일에 굽는 빵 60개\">"
+    },
+    {
+     "old": "<svg class=\"stack\" viewBox=\"0 0 160 435\" role=\"img\" aria-label=\"금요일에 굽는 빵 60개\">",
+     "new": "<svg class=\"stack wide\" viewBox=\"0 0 160 680\" role=\"img\" aria-label=\"금요일에 굽는 빵 60개\"><use href=\"#sixty-wide\" width=\"160\" height=\"680\"/></svg>\n      <svg class=\"stack few\" viewBox=\"0 0 160 435\" role=\"img\" aria-label=\"금요일에 굽는 빵 60개\">"
+    },
+    {
+     "old": "<svg class=\"stack\" viewBox=\"0 0 160 435\" role=\"img\" aria-label=\"토요일에 굽는 빵 60개\">",
+     "new": "<svg class=\"stack wide\" viewBox=\"0 0 160 680\" role=\"img\" aria-label=\"토요일에 굽는 빵 60개\"><use href=\"#sixty-wide\" width=\"160\" height=\"680\"/></svg>\n      <svg class=\"stack few\" viewBox=\"0 0 160 435\" role=\"img\" aria-label=\"토요일에 굽는 빵 60개\">"
+    }
+   ],
+   "foundation": "drop gap.tight",
+   "note": "1280에서 비어 있던 아래 절반을 없앰: 빵을 3개씩 20줄로 키워 높이 쌓고, 이름은 두 줄로 크게. 커피콩처럼 보이던 빵은 바닥이 평평하고 칼집이 셋인 덩어리로.",
+   "see": [
+    "1280",
+    "390"
+   ]
+  }
+ },
+ {
+  "tool": "design_look",
+  "arguments": {
+   "of": [
+    "slow-bread/2"
+   ],
+   "frame": "1280",
+   "at": "e27",
+   "scale": 2
+  }
  }
 ]

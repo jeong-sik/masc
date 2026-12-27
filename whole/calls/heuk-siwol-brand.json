@@ -18,5 +18,71 @@
     "1280"
    ]
   }
+ },
+ {
+  "tool": "design_edit",
+  "arguments": {
+   "draft": "heuk-siwol-brand/1",
+   "page": [
+    {
+     "old": "      <path d=\"M0 14h5.4V62l-1.4 26L3 142h-1.4L.8 88 0 62z\"/>\n      <path d=\"M5.2 6h5.4V88l-1.4 26L8.2 170h-1.4L6 114 5.2 88z\"/>\n      <path d=\"M10.4 2h5.4V52l-1.4 26L13.4 178h-1.4L11.2 78 10.4 52z\"/>\n      <path d=\"M15.6 4h5.4V110l-1.4 26L18.6 182h-1.4L16.4 136 15.6 110z\"/>\n      <path d=\"M20.8 1h5.4V76l-1.4 26L23.8 174h-1.4L21.6 102 20.8 76z\"/>\n      <path d=\"M26 3h5.4V122l-1.4 26L29 184h-1.4L26.8 148 26 122z\"/>\n      <path d=\"M31.2 0h5.4V58l-1.4 26L34.2 168h-1.4L32 84 31.2 58z\"/>\n      <path d=\"M36.4 5h5.4V96l-1.4 26L39.4 180h-1.4L37.2 122 36.4 96z\"/>\n      <path d=\"M41.6 4h5.4V70l-1.4 26L44.6 160h-1.4L42.4 96 41.6 70z\"/>\n      <path d=\"M46.8 11h5.2V48l-1.4 26L49.8 133h-1.4L47.6 74 46.8 48z\"/>",
+     "new": "      <path fill-rule=\"evenodd\" d=\"M1 10L6 5L12 6L17 2L25 3L31 0L38 3L45 2L51 8L52 60L51 120L51.4 158L49 166L47.5 150L46.5 122L45.5 152L45 176L42 181L40.5 160L39.6 104L38.6 150L38 172L34 184L31 178L30.2 140L29.4 84L28.4 142L28 180L24 183L20.5 174L20 132L19 108L18 146L17.4 170L13 178L10.5 168L10 138L9 92L8 134L7 160L4 168L1.4 152L.6 96L0 50zM14.2 66L15.3 112L14.7 138L13.5 104zM24.6 104L25.6 140L25 160L23.8 136zM34.8 58L35.9 108L35.2 134L34 100zM43.4 40L44.3 78L43.8 98L42.8 72z\"/>"
+    },
+    {
+     "old": ".scene { display: grid; grid-template-columns: 1fr 1fr;",
+     "new": ".scene { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);"
+    },
+    {
+     "old": ".pair { display: grid; grid-template-columns: 1fr 1fr;",
+     "new": ".pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);"
+    },
+    {
+     "old": ".stage { display: flex; align-items: center; justify-content: center; }",
+     "new": ".stage { display: flex; align-items: center; justify-content: flex-start; }"
+    },
+    {
+     "old": ".dark { background: var(--clay); color: var(--slip); }",
+     "new": ".dark { background: var(--clay); color: var(--slip); justify-content: center; }"
+    },
+    {
+     "old": ".colours { display: grid; grid-template-columns: 500px 312px 132px 108px 36px; }",
+     "new": ".colours { display: grid; grid-template-columns: minmax(0, 1fr) 336px 132px 124px 36px; }"
+    },
+    {
+     "old": ".colnames { display: grid; grid-template-columns: 500px 312px 132px 108px 100px; margin-top: 14px; }",
+     "new": ".colnames { display: grid; grid-template-columns: minmax(0, 1fr) 336px 132px 80px 80px; margin-top: 14px; }"
+    },
+    {
+     "old": ".colnames p { padding-right: 12px; }",
+     "new": ".colnames p { padding-right: 12px; }\n.colnames p:last-child { padding-right: 0; text-align: right; }"
+    },
+    {
+     "old": "width=\"168\" height=\"168\" viewBox=\"0 0 260 260\"",
+     "new": "width=\"168\" height=\"177\" viewBox=\"0 0 260 274\""
+    },
+    {
+     "old": "x=\"130\" y=\"248\"",
+     "new": "x=\"130\" y=\"262\""
+    },
+    {
+     "old": "높이 48px부터는 붓결을 메운 표",
+     "new": "높이 48px 이하는 붓결을 메운 표"
+    }
+   ],
+   "note": "간판 칸이 상자와 명함에 밀려 좁고 아래가 비어 반반으로 고정. 고드름 같던 1을 마른 붓 자국으로 다시 그림. 색 띠와 로고를 본문 양 끝에 맞춤.",
+   "see": [
+    "1280"
+   ]
+  }
+ },
+ {
+  "tool": "design_look",
+  "arguments": {
+   "of": [
+    "heuk-siwol-brand/2"
+   ],
+   "frame": "1280",
+   "scale": 2
+  }
  }
 ]

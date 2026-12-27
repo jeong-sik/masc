@@ -17,5 +17,55 @@
    ],
    "note": "Taken: the fall fills the first screen, words stand in the room the diesel left. Left: one person's drums as the whole page; the price first, cent by cent."
   }
+ },
+ {
+  "tool": "design_edit",
+  "arguments": {
+   "draft": "island-diesel/1",
+   "foundation": "litre = 100px   because the whole fall, down to 2026, then stands in one 1280x800 screen",
+   "page": [
+    {
+     "old": "letter-spacing: var(--title-track); font-variant-numeric: tabular-nums;",
+     "new": "letter-spacing: var(--title-track); white-space: nowrap;"
+    },
+    {
+     "old": ".num small { font-size: var(--text-size); font-weight: var(--text-weight); letter-spacing: 0; }",
+     "new": ".num small { font-size: var(--text-size); font-weight: var(--text-weight); letter-spacing: 0; }\n.bar .note { display: block; margin-top: 2px; }"
+    },
+    {
+     "old": ".yr { grid-column: 1; grid-row: 1; font-variant-numeric: tabular-nums; }",
+     "new": ".yr { grid-column: 1; grid-row: 1; }"
+    },
+    {
+     "old": "padding: var(--gap-tight) var(--gap);",
+     "new": "padding: var(--gap-tight) var(--gap-tight) var(--gap-tight) 10px;"
+    },
+    {
+     "old": ".words { align-content: start; padding-top: 48px; }",
+     "new": ".words { align-content: start; padding-top: 40px; }"
+    },
+    {
+     "old": ".saved { grid-column: 6 / -1; margin-top: 28px; }",
+     "new": ".saved { grid-column: 6 / -1; margin-top: 20px; }"
+    },
+    {
+     "old": ".years { height: 940px; align-items: end; }",
+     "new": ".years { height: 820px; align-items: end; }"
+    },
+    {
+     "old": "/* one person's share */",
+     "new": "/* what does the work now: three things on one ground */\n.how { padding: var(--gap-section) var(--edge) 0; }\n.things { display: grid; gap: var(--gap-wide); margin-top: var(--gap-wide); }\n.things li { display: grid; grid-template-columns: 96px 1fr; column-gap: 20px; align-items: end; }\n.things svg { border-bottom: 3px solid var(--ink); fill: var(--ink); }\n.things .cut { fill: none; stroke: var(--paper); stroke-width: 4; }\nh3 { margin: 0; font-family: var(--title-face); font-weight: var(--head-weight); font-size: var(--lead-size); line-height: 1.3; }\n@media (min-width: 1180px) {\n  .things { grid-template-columns: repeat(3, 1fr); gap: 0; }\n  .things li { display: block; }\n  .things svg { height: 220px; }\n  .things div { padding: var(--gap) var(--edge) 0 0; }\n}\n\n/* one person's share */"
+    },
+    {
+     "old": "<section class=\"share\">",
+     "new": "<section class=\"how\">\n  <h2>Three things do the work of the diesel that is gone.</h2>\n  <ol class=\"things\">\n    <li>\n      <svg viewBox=\"0 0 220 220\" preserveAspectRatio=\"xMinYMax meet\" aria-hidden=\"true\">\n        <defs><path id=\"blade\" d=\"M-3 -3C-5 -20 -3 -42 -1 -68H1.5C6 -42 8 -20 3 -3Z\"/></defs>\n        <path d=\"M67 220L70.5 78H75.5L79 220Z\"/>\n        <g transform=\"translate(73 76)\">\n          <use href=\"#blade\" transform=\"rotate(15)\"/>\n          <use href=\"#blade\" transform=\"rotate(135)\"/>\n          <use href=\"#blade\" transform=\"rotate(255)\"/>\n          <circle r=\"6\"/>\n        </g>\n      </svg>\n      <div><h3>Wind</h3><p>makes power day and night, whenever it blows.</p></div>\n    </li>\n    <li>\n      <svg viewBox=\"0 0 220 220\" preserveAspectRatio=\"xMinYMax meet\" aria-hidden=\"true\">\n        <path d=\"M34 108H214L180 192H0Z\"/>\n        <path class=\"cut\" d=\"M79 108L45 192M124 108L90 192M169 108L135 192M17 150H197\"/>\n        <path d=\"M36 192H42V220H36ZM144 192H150V220H144Z\"/>\n      </svg>\n      <div><h3>Solar</h3><p>makes power while there is daylight.</p></div>\n    </li>\n    <li>\n      <svg viewBox=\"0 0 220 220\" preserveAspectRatio=\"xMinYMax meet\" aria-hidden=\"true\">\n        <path d=\"M26 106H62V120H26ZM142 106H178V120H142Z\"/>\n        <rect x=\"0\" y=\"118\" width=\"204\" height=\"102\" rx=\"5\"/>\n        <path class=\"cut\" d=\"M30 160H58M44 146V174M146 160H174\"/>\n      </svg>\n      <div><h3>A battery</h3><p>keeps what is left over for calm and dark hours.</p></div>\n    </li>\n  </ol>\n</section>\n\n<section class=\"share\">"
+    }
+   ],
+   "see": [
+    "1280",
+    "390"
+   ],
+   "note": "Whole fall in one 1280x800 screen; proportional figures, so 1.4 fits its bar on a phone; a section says how the diesel was replaced."
+  }
  }
 ]

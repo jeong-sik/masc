@@ -15,5 +15,76 @@
    "lang": "ko",
    "note": "1안: 아무도 안 맡은 장애가 먼저, 아래는 서비스 14개×당번 7일 표 하나. 남긴 방향: 2) 지난밤 시간축에 3건을 긋기, 3) 당번 인수인계 장부. 내용은 모두 예시 데이터."
   }
+ },
+ {
+  "tool": "design_edit",
+  "arguments": {
+   "draft": "night-duty/1",
+   "page": [
+    {
+     "old": "grid-template-columns: 184px minmax(0, 1fr) auto; column-gap: var(--gap-wide); align-items: center;",
+     "new": "grid-template-columns: 176px minmax(0, 1fr) auto; column-gap: var(--gap-wide); align-items: baseline;"
+    },
+    {
+     "old": ".act { display: flex; gap: var(--gap); }",
+     "new": ".act { display: flex; gap: var(--gap); align-self: center; }"
+    },
+    {
+     "old": ".nights .state { color: var(--ink-soft); }",
+     "new": ".nights .state { color: var(--ink-soft); font-size: var(--text-size); }\n.svc { flex: none; width: calc(204px - var(--gap)); display: flex; align-items: baseline; gap: var(--gap); white-space: nowrap; }"
+    },
+    {
+     "old": ".duty .tonight th { padding-left: 8px; }\n.duty tbody th { padding-left: 8px; }\n.duty thead th:first-child { padding-left: 8px; }",
+     "new": ".duty .tonight th { box-shadow: -8px 0 0 var(--paper-alt); }"
+    },
+    {
+     "old": "<p>10건 중 4건이 실패합니다. 02:58에 시작했고, 아직 맡은 사람이 없습니다.</p>",
+     "new": "<p>아직 맡은 사람이 없습니다. 02:58부터 10건 중 4건이 실패합니다.</p>"
+    },
+    {
+     "old": "새 글만 검색에 안 나옵니다. 아침까지 두어도 됩니다.",
+     "new": "새 글만 검색에 안 나옵니다. 김서연 님이 00:52에 맡았고, 아침까지 두어도 됩니다."
+    },
+    {
+     "old": "<div class=\"top\"><h2>최근 7일 장애 21건</h2><p>서비스 14개 중 11개 정상. 한 칸은",
+     "new": "<div class=\"top\"><div class=\"svc\"><h2>서비스 14개</h2><p>11개 정상</p></div><h2>최근 7일 장애 21건</h2><p>진행 중 3건 포함. 한 칸은"
+    }
+   ],
+   "note": "서비스 14개를 제 열 위의 제목으로 올림. 장애 글과 표의 왼쪽 선을 맞춤. 맡은 사람 없음을 먼저 말하고, 검색 장애에 맡은 사람을 적음. 내용은 모두 예시 데이터.",
+   "see": [
+    "1440"
+   ]
+  }
+ },
+ {
+  "tool": "design_look",
+  "arguments": {
+   "of": [
+    "night-duty/2"
+   ],
+   "cases": [
+    {
+     "state": "focus"
+    },
+    {
+     "stress": "long"
+    },
+    {
+     "stress": "empty"
+    },
+    {
+     "stress": "many"
+    }
+   ]
+  }
+ },
+ {
+  "tool": "design_look",
+  "arguments": {
+   "of": [
+    "night-duty/2"
+   ],
+   "frame": "1280"
+  }
  }
 ]

@@ -92,6 +92,9 @@ val classify_image_probe_for :
   inspect:Unix.process_status * string * string ->
   listing:(Unix.process_status * string * string) option ->
   image_probe_outcome
+(** Firecracker reports the exact kernel/rootfs reference on success.
+    Exit 1 means an absent pair. No inventory is needed to distinguish it
+    from an unreadable store, which uses a different exit status. *)
 
 val image_present_for :
   Keeper_microvm_backend.t ->

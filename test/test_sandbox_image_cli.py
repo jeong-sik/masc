@@ -10,6 +10,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 BINARY = str(Path(sys.argv.pop(1)).resolve())
@@ -124,8 +125,16 @@ class SandboxImageCatalogCliTest(unittest.TestCase):
     def install_fake_stores(self, root, *commands):
         """Each command answers `image inspect` with TEST_INSPECT_EXIT: 0 holds the tag, 1 does not."""
         capture = root / 'capture.py'
-        capture.write_text('''import os, sys
+        capture.write_text('''import json, os, pathlib, sys
 args = sys.argv[2:]
+if pathlib.Path(sys.argv[1]).name == 'masc-firecracker':
+    if len(args) != 3 or args[:2] != ['image', 'inspect']:
+        sys.exit(2)
+    if args[2] == 'guest:malformed':
+        print('{}')
+    else:
+        print(json.dumps({'reference': 'guest:installed'}))
+    sys.exit(int(os.environ['TEST_INSPECT_EXIT']))
 if args[:2] == ['image', 'inspect']:
     sys.exit(int(os.environ['TEST_INSPECT_EXIT']))
 sys.exit(0)
@@ -191,6 +200,29 @@ sys.exit(0)
                                 'base', '--privileged:x')
             self.assertNotEqual(flag.returncode, 0, 'a flag-shaped reference was promoted')
             self.assertIn('is not repository:tag', flag.stderr)
+
+    def test_firecracker_promotes_only_an_exact_installed_pair(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.install_fake_stores(root, 'masc-firecracker')
+            base = root / 'workspace'
+            config = base / '.masc' / 'config'
+            config.mkdir(parents=True)
+            catalog = config / 'sandbox-image-builds.toml'
+
+            def promote(tag: str, code: int = 0) -> subprocess.CompletedProcess[str]:
+                return self.run_cli(root, base, 'promote', 'base', tag, '--runtime', 'firecracker',
+                                    inspect_exit=code)
+
+            first = promote('guest:installed')
+            self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+            selected = tomllib.loads(catalog.read_text())
+            self.assertEqual(selected['images']['base']['firecracker']['reference'], 'guest:installed')
+            for tag, code in (('guest:absent', 1), ('guest:corrupt', 2),
+                              ('guest:wrong', 0), ('guest:malformed', 0)):
+                with self.subTest(tag=tag):
+                    self.assertNotEqual(promote(tag, code).returncode, 0)
+                    self.assertEqual(tomllib.loads(catalog.read_text()), selected)
 
     def test_promote_asks_each_microvm_runtime_its_own_store(self):
         with tempfile.TemporaryDirectory() as directory:

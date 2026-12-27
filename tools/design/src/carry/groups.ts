@@ -1,6 +1,6 @@
-// The groups of a PDF, written so that every viewer puts what is in them in the
-// same place. A group is what a browser draws as one, such as all that is under
-// an opacity or is cut to a box.
+// The groups of a PDF, written so that every viewer shows the same of them, in
+// the same place. A group is what a browser draws as one, such as all that is
+// under an opacity or is cut to a box.
 //
 // The format gives a group a space of its own. There a gradient or a pattern
 // lies (8.7.3.1), and there the reach of a mask is told, which is what a soft
@@ -9,6 +9,13 @@
 // from the top, and a page has 72 from the bottom, so in those viewers a
 // gradient became one flat colour and a soft shadow a full dark box. A group
 // that is written in the space of the page has only one place in either reading.
+//
+// What lies under a mask Skia draws twice: with the mask, and before that with
+// one that is turned round and hides all that lies inside of the box of the mask
+// (SkPDFDevice::finishContentEntry). The box is as large as the group, so nothing
+// of that is to be seen. But Evince does not turn a mask round and shows all of
+// it, so gradient letters became a full box there, and Preview shows a thin line
+// along its edge. It is left out.
 import { type Matrix, matrixOf, SAME, times } from './matrix.ts'
 import { isDictionary, isReference, type Pdf, put, readerOf, type Value, type Written } from './pdf.ts'
 
@@ -16,6 +23,9 @@ import { isDictionary, isReference, type Pdf, put, readerOf, type Value, type Wr
 const DIGITS = 8
 /** Numbers as a PDF has them, which knows no 1e-7. */
 export const inPdf = (numbers: readonly number[]): string => numbers.map(n => n.toFixed(DIGITS).replace(/\.?0+$/, '')).join(' ')
+
+/** A box from the corner of a group, as Skia draws it: in black, with a state that says how much of it is seen. */
+const BOX = /^0 0 0 RG 0 0 0 rg\n(\/\S+) gs\n0 0 (\S+ \S+) re\nf\n$/
 
 /** What has to stand in the place of the groups of a page, and of what draws them. */
 export function inPageSpace(pdf: Pdf): Map<number, Written> {
@@ -32,14 +42,23 @@ export function inPageSpace(pdf: Pdf): Map<number, Written> {
     return next++
   }
 
+  /** Where something ends that is drawn outside of a box as large as its group, so that nothing of it is seen: a name, `Do`, and the state that takes the mask away. */
+  const unseen = (body: string, from: number, resources: Value | undefined, state: string): number | undefined => {
+    const mask = under(resources, '/ExtGState', state, '/SMask'), box = under(mask, '/G'), [, opaque = '', size] = BOX.exec(pdf.body(box)) ?? []
+    if (under(mask, '/TR') === undefined || numbers(under(box, '/BBox')).join(' ') !== `0 0 ${size}` || pdf.follow(under(box, '/Resources', '/ExtGState', opaque, '/ca')) !== 1) return undefined
+    const words = readerOf(body, from), [, draws, without, sets] = [words.next(), words.next(), words.next(), words.next()]
+    return draws === 'Do' && sets === 'gs' && under(resources, '/ExtGState', String(without), '/SMask') === '/None' ? words.at : undefined
+  }
+
   /** What a stream draws, each of its groups drawn from the space of the page. */
   const through = (body: string, resources: Value | undefined, from: Matrix): string => {
-    const words = readerOf(body), saved: Matrix[] = []
-    let to = from, out = '', kept = 0, behind = 0, given: Value[] = []
+    const saved: Matrix[] = []
+    let words = readerOf(body), to = from, out = '', kept = 0, behind = 0, given: Value[] = []
     for (let word = words.next(); word !== undefined; word = words.next()) {
       if (typeof word !== 'string' || word === '' || word.startsWith('/')) { given.push(word); continue }
-      const name = String(given.at(-1))
-      if (word === 'q') saved.push(to)
+      const name = String(given.at(-1)), end = word === 'gs' ? unseen(body, words.at, resources, name) : undefined
+      if (end !== undefined) { out += body.slice(kept, behind); kept = end; words = readerOf(body, end) }
+      else if (word === 'q') saved.push(to)
       else if (word === 'Q') to = saved.pop() ?? to
       else if (word === 'cm') to = times(matrixOf(given.filter(n => typeof n === 'number')), to)
       else if (word === 'Do' || word === 'gs') {

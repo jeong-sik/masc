@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { deflateSync } from 'node:zlib'
+import { alongLines } from '../src/carry/fades.ts'
 import { finish } from '../src/carry/finish.ts'
 import { inPageSpace } from '../src/carry/groups.ts'
 import { isReference, type Pdf, put, readPdf, rewrite } from '../src/carry/pdf.ts'
@@ -74,6 +75,74 @@ test('a group lies where it lay, for those too who take its patterns for some of
   assert.deepEqual(stands(...tile), [1, 0, 0, -1, 5, 9])
   // How far each of them reaches there. Such a viewer fills all of a soft shadow whose mask reaches somewhere else.
   assert.deepEqual([stands(...shown, '/BBox'), stands(...mask, '/BBox')], [[48, 39, 72, 63], [0, 51, 24, 75]])
+})
+
+type Block = readonly (string | Block)[]
+/** What a program of a PDF leaves of these numbers. It reckons with a stack, and a block waits for the word behind it (7.10.5). */
+function leaves(program: string, ...stack: number[]): readonly number[] {
+  const words = program.match(/[{}]|[^\s{}]+/g) ?? [], pop = () => stack.pop() ?? NaN, two = (reckon: (a: number, b: number) => number | boolean) => () => { const b = pop(), a = pop(); stack.push(Number(reckon(a, b))) }
+  const block = (): Block => { const all: (string | Block)[] = []; for (let word = words.shift(); word !== undefined && word !== '}'; word = words.shift()) all.push(word === '{' ? block() : word); return all }
+  const DO: Readonly<Record<string, () => unknown>> = {
+    pop, dup: () => stack.push(stack.at(-1) ?? NaN), exch: () => stack.push(...stack.splice(-2).reverse()), roll: () => { const by = pop(), all = stack.splice(-pop()); stack.push(...all.splice(-by), ...all) },
+    add: two((a, b) => a + b), sub: two((a, b) => a - b), mul: two((a, b) => a * b), div: two((a, b) => a / b), lt: two((a, b) => a < b), le: two((a, b) => a <= b), gt: two((a, b) => a > b), and: two((a, b) => a && b),
+    sqrt: () => stack.push(Math.sqrt(pop())), abs: () => stack.push(Math.abs(pop())),
+  }
+  const run = (all: string | Block | undefined): void => {
+    if (typeof all !== 'object') return
+    for (const [i, word] of all.entries()) {
+      if (typeof word !== 'string') continue
+      if (word === 'if') { if (pop()) run(all[i - 1]) }
+      else if (word === 'ifelse') run(all[i - (pop() ? 2 : 1)])
+      else if (DO[word]) DO[word]()
+      else stack.push(Number(word))
+    }
+  }
+  run(block()[0])
+  return stack
+}
+
+/** As Skia writes the colours of a light that is gone at .7 of its way: each with how much of it is seen, and at the end without that. */
+const FADES = `dup 0 le {pop .273 .1965 .0764 .2784 0} if
+dup dup 0 gt exch 1 le and {
+dup .7 le {
+0 sub dup -.39 mul .273 add exch dup -.2807 mul .1965 add exch dup -.1091 mul .0764 add exch -.3977 mul .2784 add 
+}{
+.7 sub pop 0 0 0 0 
+} ifelse
+0} if
+0 gt {0 0 0 0} if
+dup abs 0.00001 lt{ pop pop pop pop 0 0 0 }{ dup 3 1 roll div 4 1 roll dup 3 1 roll div 4 1 roll div 3 1 roll} ifelse
+}`
+
+test('a gradient that fades has the same colour everywhere, and no viewer has to ask for each place', () => {
+  const drawnBy = (finds: string) => {
+    const file = pageOf('/Pattern cs\n/P7 scn\n0 0 75 75 re\nf\n', [PICTURE, PICTURE, '<</Type /Pattern\n/PatternType 2\n/Matrix [60 0 0 -40 30 50]\n/Shading <</Domain [-1 1 -1 1]\n/Function 10 0 R\n/ShadingType 1\n/ColorSpace /DeviceRGB>>>>', PICTURE, '<<>>', stream('/FunctionType 4\n/Domain [-1 1 -1 1]\n/Range [0 1 0 1 0 1]', `{${finds}\n${FADES}`)])
+    return readPdf(rewrite(file, alongLines(readPdf(file))))
+  }
+  for (const finds of ['pop', 'dup mul exch dup mul add sqrt']) {
+    const pdf = drawnBy(finds), shading = pdf.under(pdf.page, '/Resources', '/Pattern', '/P7', '/Shading'), at = pdf.numbers(pdf.under(shading, '/Coords')), program = pdf.body(pdf.under(shading, '/Function'))
+    /** A line has two ends, and a circle around another one two centres, each with a radius. */
+    const along = (x: number, y: number) => { const [a = 0, b = 0, c = 0, d = 0, , r = 0] = at; return at.length === 4 ? ((x - a) * (c - a) + (y - b) * (d - b)) / ((c - a) ** 2 + (d - b) ** 2) : (Math.hypot(x - a, y - b) - c) / (r - c) }
+    for (const [x, y] of [[-0.4, 0.3], [0, 0], [0.1, 0.2], [0.5, -0.4], [0.69, 0.05], [0.9, 0.9]] as const) {
+      const [is, was] = [leaves(program, Math.min(1, Math.max(0, along(x, y)))), leaves(`{${finds}\n${FADES}`, x, y)]
+      assert.ok(is.length === 3 && is.every((n, i) => Math.abs(n - was[i]!) < 1e-9), `${finds} at ${x}, ${y}: ${is.join(' ')} for ${was.join(' ')}`)
+    }
+    assert.deepEqual([pdf.follow(pdf.under(shading, '/ShadingType')), pdf.numbers(pdf.under(shading, '/Function', '/Domain')), seen(pdf)], [at.length === 4 ? 2 : 3, [0, 1], []])
+  }
+  // One that is seen in depth has no such line, so it stays a program and can be told.
+  assert.deepEqual(seen(drawnBy('dup .186 mul 2 index -.107 mul 1.05 add add 3 1 roll 2 index div 3 1 roll exch div exch\npop')), [['program', 0, 0, 100, 100, 0]])
+})
+
+test('what lies under a mask is drawn once, and outside of its box only where there is something', () => {
+  const state = (mask: string) => `<</SMask ${mask}>>`, timesWith = (box: string) => {
+    const file = pageOf('.24 0 0 -.24 0 75 cm\n/X6 Do\n', [
+      PICTURE, stream(`/Subtype /Form\n/BBox [0 0 90 60]\n/Resources <</XObject <</X5 5 0 R>>\n/ExtGState <</G10 10 0 R\n/G11 11 0 R\n/G12 12 0 R>>>>\n`, '/G10 gs\n/X5 Do\n/G11 gs\n/G12 gs\n/X5 Do\n/G11 gs\n'), PICTURE, PICTURE, '<<>>',
+      state('<</S /Alpha\n/G 13 0 R\n/TR 14 0 R>>'), state('/None'), state('<</S /Alpha\n/G 13 0 R>>'),
+      stream('/Subtype /Form\n/BBox [0 0 90 60]\n/Resources <</ExtGState <</G3 15 0 R>>>>\n', `0 0 0 RG 0 0 0 rg\n/G3 gs\n${box} re\nf\n`), stream('/FunctionType 4\n/Domain [0 1]\n/Range [0 1]', '{1 exch sub}'), '<</ca 1>>',
+    ])
+    return seen(readPdf(rewrite(file, inPageSpace(readPdf(file))))).length
+  }
+  assert.deepEqual([timesWith('0 0 90 60'), timesWith('0 0 45 60')], [1, 2])
 })
 
 test('a page for print is as large as its sheet and the same on every day, and does not tell who made it', () => {

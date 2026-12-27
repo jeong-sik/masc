@@ -1,5 +1,6 @@
 // The last things that are done to a PDF, after the browser has written it.
 import type { Pixels } from '../eyes/png.ts'
+import { alongLines } from './fades.ts'
 import { inPageSpace, inPdf } from './groups.ts'
 import { isReference, put, readPdf, rewrite } from './pdf.ts'
 
@@ -49,9 +50,9 @@ function inOneSpace(file: Buffer): Buffer {
   return same
 }
 
-/** The same page on paper of exactly its size, with its groups where every viewer finds them, and the same bytes for the same page. */
+/** The same page on paper of exactly its size, written as every viewer reads it, and the same bytes for the same page. */
 export function finish(written: Buffer, { width, height, titled, bleed }: Sheet): Buffer {
-  const file = inOneSpace(written), pdf = readPdf(file), { under, words } = pdf, now = inPageSpace(pdf), about = under(pdf.trailer, '/Info'), contents = under(pdf.page, '/Contents')
+  const plain = inOneSpace(written), file = rewrite(plain, alongLines(readPdf(plain))), pdf = readPdf(file), { under, words } = pdf, now = inPageSpace(pdf), about = under(pdf.trailer, '/Info'), contents = under(pdf.page, '/Contents')
   // The day and the program tell of the machine, and the day is never the same twice.
   const told = titled ? /\/(?:CreationDate|ModDate) \([^()]*\)\s*/g : /\/(?:CreationDate|ModDate|Title) \([^()]*\)\s*/g
   if (isReference(about)) now.set(about.object, { words: put(words(about).replace(told, ''), '/Creator', '(Design Studio)') })

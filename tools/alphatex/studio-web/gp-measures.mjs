@@ -124,6 +124,21 @@ function automation(parent, type, at, ratio) {
   return children(one(parent, 'Automations'), 'Automation').find(node => textOf(node, 'Type') === type
     && Number(textOf(node, 'Bar')) === at && Number(textOf(node, 'Position')) === ratio)
 }
+
+// GP readers link successive pedals in document order. Insert at the
+// written position even when the player entered the release first.
+function insertAutomation(parent, type, bar, ratio) {
+  const list = child(parent, 'Automations')
+  const next = children(list, 'Automation').find(node => {
+    if (textOf(node, 'Type') !== type) return false
+    const index = Number(textOf(node, 'Bar'))
+    return index > bar || index === bar && Number(textOf(node, 'Position')) > ratio
+  })
+  const node = append(list, 'Automation')
+  if (next) list.insertBefore(node, next)
+  return node
+}
+
 export const tempoUnits = { 1: '8분음표', 2: '4분음표', 3: '점4분음표', 4: '2분음표', 5: '점2분음표' }
 
 export function tempoAt(tree, index, ratio = 0) {
@@ -153,7 +168,7 @@ export function setAutomation(pos, type, ratio, value, linear, unit) {
       return
     }
     const original = tempoAt(tree, pos.bar, ratio)
-    const node = prior ?? append(child(parent, 'Automations'), 'Automation')
+    const node = prior ?? insertAutomation(parent, type, pos.bar, ratio)
     field(node, 'Type', type)
     if (!prior || linear !== undefined) field(node, 'Linear', String(linear ?? false))
     field(node, 'Bar', pos.bar)

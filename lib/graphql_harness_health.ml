@@ -220,29 +220,12 @@ let validate_harness_health_window ~since ~until =
           | None, None | None, Some _ | Some _, None | Some _, Some _ ->
               Ok (since, until)))
 
-(* [Eval_calibration.read_window] defaults missing [since] to ["2020-01-01"]
-   and missing [until] to ["2099-12-31"]. Expand the omitted side whenever a
-   validated one-sided bound falls outside that default span so the window
-   never silently inverts. *)
-let effective_harness_health_window ~since ~until =
-  match (since, until) with
-  | None, Some u when String.compare u "2020-01-01" < 0 ->
-      (Some "0000-01-01", Some u)
-  | Some s, None when String.compare s "2099-12-31" > 0 ->
-      (Some s, Some "9999-12-31")
-  | None, None | None, Some _ | Some _, None | Some _, Some _ -> (since, until)
-
 let newest_by_hash hash_of records =
   List.fold_left
     (fun newest record -> StringMap.add (hash_of record) record newest)
     StringMap.empty records
 
-let load_harness_calibration_stats ?since ?until ~base_path () :
-    harness_calibration_stats =
-  let window =
-    Eval_calibration.read_window ?since ?until ~base_path
-      ~max_rows:harness_calibration_scan_rows ()
-  in
+let harness_calibration_stats (window : Eval_calibration.window) : harness_calibration_stats =
   let ( approve_count,
         reject_count,
         verdicts_with_generator,
@@ -341,16 +324,14 @@ let compare_harness_verdict_key
        | order -> order)
   | order -> order
 
-let load_harness_health_snapshot ?since ?until ~base_path () :
-    harness_health_snapshot =
-  let since, until = effective_harness_health_window ~since ~until in
-  let calibration =
-    load_harness_calibration_stats ?since ?until ~base_path ()
+let load_harness_health_snapshot ?since ?until ~base_path () =
+  let open Result.Syntax in
+  let* history =
+    Eval_calibration.read_history ?since ?until ~base_path
+      ~max_rows:harness_calibration_scan_rows ()
   in
-  let recent_window =
-    Eval_calibration.read_window ?since ?until ~base_path
-      ~max_rows:harness_max_signal_scan ()
-  in
+  let calibration = harness_calibration_stats (Eval_calibration.window history) in
+  let recent_window = Eval_calibration.window ~max_rows:harness_max_signal_scan history in
   let sorted_recent =
     List.sort
       (fun (left : Eval_calibration.verdict_record)
@@ -401,7 +382,7 @@ let load_harness_health_snapshot ?since ?until ~base_path () :
         })
       trimmed_recent
   in
-  {
+  Ok {
     hhs_generated_at = now;
     hhs_scope_note = harness_scope_note;
     hhs_overview = overview;

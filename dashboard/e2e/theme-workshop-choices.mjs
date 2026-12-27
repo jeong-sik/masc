@@ -56,6 +56,8 @@ export async function checkWorkshopChoices({ page, capture, size, origin }) {
         id, plans[id].label, plans[id].move + ' ' + plans[id].approach,
       ])),
   ]
+  // A newer worker has the question while the old observation is still visible.
+  asks[0].answer_instance_id = 'replacement'
   const posted = []
   await page.route(url => url.origin === origin && isLaneAddonsRelayUrl(url.href),
     route => route.fulfill({ json: laneAddonsRelayData(rack) }))
@@ -88,6 +90,12 @@ export async function checkWorkshopChoices({ page, capture, size, origin }) {
   await page.goto(origin + '/dashboard/#' + entityPath(ROUTE.lanesAddons, instance.instance_id))
   const visibility = page.locator('.lw-answer[data-reply="directions"]')
   const byName = (zone, name) => zone.getByRole('button', { name, exact: true })
+  const changed = page.getByTestId('lane-addon-ask').filter({ hasText: '질문을 받을 워커가 바뀌었습니다' })
+  await changed.waitFor()
+  assert(await changed.getByRole('textbox').isDisabled())
+  assert.equal(await visibility.count(), 0)
+  asks[0].answer_instance_id = instance.instance_id
+  await byName(changed, '다시 확인').click()
   await byName(visibility, '다른 방향 보기').click()
   await byName(visibility, '기획 비용에 동의하고 두 안 받기').waitFor()
   assert.deepEqual(posted, [])
@@ -137,5 +145,5 @@ export async function checkWorkshopChoices({ page, capture, size, origin }) {
   assert.deepEqual(posted[1].answers, [{ question_id: 'approach', response: { kind: 'chose', choice_ids: ['alternative'] } }])
   assert.deepEqual(actions, [])
   assert.equal(posted.length, 2)
-  console.info('workshop decisions', size, 'compare, private, public, written opinion only, saved feedback, stale original refused, explicit plan selected, no direct action')
+  console.info('workshop decisions', size, 'replacement blocked, compare, private, public, written opinion only, saved feedback, stale original refused, explicit plan selected, no direct action')
 }

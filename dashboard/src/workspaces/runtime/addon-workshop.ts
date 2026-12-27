@@ -11,7 +11,7 @@ import { requestKey, useQuestionRequest, useWriting, type Draft, type QuestionTa
 import { LibraryPanel, libraryOf, matches, type Library } from './addon-library'
 import './addon-workshop.css'
 import { OriginalPreview, WorkshopDeliverySteps, WorkshopLinks, WorkshopPreviews } from './addon-workshop-preview'
-import type { LaneAddonAskRow } from './types'
+import type { LaneAddonAskRow, LaneAddonInstanceRow } from './types'
 import { addonAskKey } from './addon-asks-read'
 import { configurationOf } from './addon-rack'
 import { Connections, type ConnectionTarget } from './addon-setup'
@@ -57,8 +57,18 @@ interface Decision {
 }
 type Decisions = ReadonlyMap<string, Decision>
 
+type AnswerWorker = Pick<LaneAddonInstanceRow, 'instance_id' | 'addon_id'>
+
+/** Questions and observations can refresh on either side of a worker replacement. */
+export function matchesAnswerWorker(ask: LaneAddonAskRow, worker?: AnswerWorker): boolean {
+  return (ask.addon_id === undefined || ask.addon_id === worker?.addon_id)
+    && (ask.answer_instance_id === undefined || ask.answer_instance_id === worker?.instance_id)
+}
+
 /** Bind a live card only to one explicitly identified run of this installation. Two runs may have identical titles. */
-export function workshopDecisions(installation: string, asks: readonly LaneAddonAskRow[], runs: readonly WorkshopRun[]): Decisions {
+export function workshopDecisions(
+  installation: string, asks: readonly LaneAddonAskRow[], runs: readonly WorkshopRun[], worker?: AnswerWorker,
+): Decisions {
   const matches = new Map<string, WorkshopRun | null>()
   for (const run of runs) {
     const key = run.progress.askId
@@ -66,6 +76,7 @@ export function workshopDecisions(installation: string, asks: readonly LaneAddon
   }
   const decisions = new Map<string, Decision>()
   for (const ask of asks) {
+    if (!matchesAnswerWorker(ask, worker)) continue
     const run = matches.get(ask.ask_id)
     if (run?.progress.plans?.choice === null) {
       const [q] = ask.questions
@@ -78,7 +89,8 @@ export function workshopDecisions(installation: string, asks: readonly LaneAddon
       // observations must identify one another, on this installation.
       const originalId = run.progress.original?.run
       const original = originalId && originalId !== run.id && run.progress.plans?.originalMove && run.progress.plans.choice === null
-        ? runs.find(item => item.id === originalId && item.progress.comparisonRun === run.id && item.progress.preview
+        ? runs.find(item => item.id === originalId && item.progress.comparisonRun === run.id
+          && (item.progress.preview || (item.progress.opinionSaved && item.progress.journal))
           && !item.progress.deliveryConflict && !item.progress.deliveryUnreadable)
         : undefined
       decisions.set(ask.ask_id, { run, original, reply: workshopReply(ask, run), anchor: 'lw-ask-' + encodeURIComponent(askKey) })

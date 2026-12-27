@@ -118,7 +118,7 @@ import { AddonPage } from './addon-page'
 import { AddonRowActions } from './addon-row-actions'
 import { catalogOf } from './addon-workshop-contract'
 import { libraryOf } from './addon-library'
-import { AddonWorkshop, DecisionPreview, observedWorkshop, workshopDecisions } from './addon-workshop'
+import { AddonWorkshop, DecisionPreview, matchesAnswerWorker, observedWorkshop, workshopDecisions } from './addon-workshop'
 import { AddonHostStatus } from './addon-host-status'
 import { AddonOverview, AddonSection, purposeOf } from './addon-overview'
 import { AddonSetup } from './addon-setup'
@@ -1198,7 +1198,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ? selectedInstance : undefined)
     : []
   const decisions = selectionMatches && workshopVisible && selectedInstance && selectedModule?.installationId && !rackError
-    ? workshopDecisions(selectedModule.installationId, scopedAsks.visible, observedRuns)
+    ? workshopDecisions(selectedModule.installationId, scopedAsks.visible, observedRuns, selectedInstance)
     : undefined
 
   const renderReadyPackageRow = (entry: CatalogPackage) => html`
@@ -1600,7 +1600,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
           <${StudyInvite} key=${key} ask=${ask} disabled=${!canAdminAddons || asksObs.stale} />
         `
         const decision = decisions?.get(ask.ask_id)
-        const preview = decision && selectedInstance && offer && html`
+        const replacing = decisions && selectedInstance && !matchesAnswerWorker(ask, selectedInstance)
+        const preview = replacing ? html`
+          <p role="status">질문을 받을 워커가 바뀌었습니다. 작업실을 다시 확인한 뒤 답해 주세요.
+            <button type="button" className="lw-link" onClick=${() => void loadAddons('manual')}>다시 확인</button>
+          </p>` : decision && selectedInstance && offer && html`
           <${DecisionPreview} key=${JSON.stringify([epoch, selectedInstance.incarnation, decision.run.id])} run=${decision.run} original=${decision.original}
             target=${{ epoch, instance: selectedInstance, offer, catalog: workshopCatalog, library: libraryOf(selectedInstance.instance_id, rows),
               enabled: canUseAddons && workshopUnavailable === null && observedWorkshop(selectedInstance.instance_id, payload?.coverage),
@@ -1609,7 +1613,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           <${AddonAskCard}
             key=${key} anchor=${decision?.anchor} preview=${preview} reply=${decision?.reply}
             ask=${ask}
-            canAnswer=${canAdminAddons}
+            canAnswer=${canAdminAddons && !replacing}
             ownScreen=${boardOfAsk(ask)}
             onRecorded=${(notice: string | null) => {
               if (mountedRef.current && isEpochCurrent(epoch)) setBanner(notice === null ? null : { kind: 'err', text: notice })

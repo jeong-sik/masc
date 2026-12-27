@@ -242,6 +242,19 @@ it('reads the worker’s consent boundary and the three starting actions without
   const link = (rows: typeof original[]) => workshopDecisions('install-1', [planAsk], workshopRuns('studio', [record(other), ...rows]))
     .get('decision')?.original?.id
   expect(link([original])).toBe('source')
+  const observed = workshopRuns('studio', [record(other), original])
+  const bound = (addon_id: string, answer_instance_id: string) =>
+    workshopDecisions('install-1', [{ ...planAsk, addon_id, answer_instance_id }], observed, instance)
+  expect(bound(instance.addon_id, instance.instance_id).get('decision')?.original?.id).toBe('source')
+  expect(bound(instance.addon_id, 'replacement').size).toBe(0)
+  expect(bound('other', instance.instance_id).size).toBe(0)
+  const feedback = { ...original, fields: { ...original.fields, workshop: { ...progress,
+    comparison_run: 'r1', opinion_saved: true } } }
+  const linked = workshopDecisions('install-1', [planAsk], workshopRuns('studio', [record(other), feedback]))
+    .get('decision')?.original
+  expect(linked?.progress.preview).toBeUndefined()
+  expect(linked?.progress.opinionSaved).toBe(true)
+  expect(linked?.progress.saveAndPause).toBe(false)
   expect(link([original, original])).toBeUndefined()
   expect(link([{ ...original, fields: { ...original.fields, workshop: { ...original.fields.workshop, comparison_run: 'different' } } }])).toBeUndefined()
 })

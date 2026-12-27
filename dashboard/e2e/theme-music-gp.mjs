@@ -32,6 +32,7 @@ async function openGp(base) {
   document.body.append(host)
   const results = { imports: 0 }
   const transport = {}
+  const comparisons = { projects: [], opened: [] }
   const close = mountStudio(host, {
     project: song.id, signal: new AbortController().signal, notationEngine: engine,
     loadScoreArchive: async () => zip, scoreFontUrl: base + 'Bravura.woff2',
@@ -101,8 +102,13 @@ async function openGp(base) {
       } finally { renderer.destroy() }
     },
     async command(request) {
-      if (request.op === 'list') return { projects: [song] }
-      if (request.op === 'open') return song
+      if (request.op === 'list') return { projects: [song, ...comparisons.projects.map(({ id, title, kind }) => ({ id, title, kind }))] }
+      if (request.op === 'open') {
+        const match = comparisons.projects.find(item => item.id === request.id)
+        if (!match) return song
+        comparisons.opened.push(match.id)
+        return match
+      }
       if (request.op !== 'import') throw new Error('Unexpected command ' + request.op)
       if (request.gpCopy !== true) throw new Error('Missing project copy title')
       const saved = load(Uint8Array.from(atob(request.data), ch => ch.charCodeAt(0)))
@@ -114,7 +120,7 @@ async function openGp(base) {
       return { id: 'copy', title: 'Copy' }
     },
   })
-  return { host, close, results, transport, blackHead: String.fromCodePoint(engine.model.MusicFontSymbol.NoteheadBlack) }
+  return { host, close, results, transport, comparisons, blackHead: String.fromCodePoint(engine.model.MusicFontSymbol.NoteheadBlack) }
 }
 
 async function download(page, button, extension) {

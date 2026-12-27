@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { expect, it } from 'vitest'
+import { expect, it, onTestFinished } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
@@ -89,7 +89,10 @@ it('reports an unreadable master instead of treating its written key as sounding
 
 it('uses the same concert staff at different zooms and restores the written view without an edit', () => {
   const editor = ensemble(), snapshot = editor.current
-  const { dialog, ui } = shell(document.createElement('div'))
+  const host = document.createElement('div')
+  document.body.append(host)
+  onTestFinished(() => host.remove())
+  const { dialog, ui } = shell(host)
   let view
   function draw() {
     view = screen.plan(pos, ui.profile.value)
@@ -98,7 +101,11 @@ it('uses the same concert staff at different zooms and restores the written view
   const errors = []
   const screen = scoreScreen(ui, dialog, { engine, current: () => editor.current, position: () => pos,
     fail: error => errors.push(error.message), commit: () => true, redraw: draw })
-  const toggle = () => ui.tools.querySelector('[data-view=concert]').click()
+  const toggle = () => {
+    const input = ui.tools.querySelector('[data-view=concert]')
+    expect(input.isConnected).toBe(true)
+    input.click()
+  }
   const first = () => view.score.tracks[0].staves[0].bars[0].voices[0].beats[0].notes[0]
   draw()
   expect(first().displayValueWithoutBend).toBe(62)

@@ -8,6 +8,7 @@ import { setMark } from '../../../../tools/alphatex/studio-web/gp-marks.mjs'
 import { setMeasure } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
 import { editPitch, noteAt, tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
 import { editBeat } from '../../../../tools/alphatex/studio-web/gp-rhythm.mjs'
+import { studioGp } from '../../../../tools/alphatex/studio-web/gp-staff-input.mjs'
 import { setTrack } from '../../../../tools/alphatex/studio-web/gp-track.mjs'
 import { writeTrackTranspose } from '../../../../tools/alphatex/studio-web/gp-track-transpose.mjs'
 import { append, attr, children, field, gpPlace, one, property, refs, setProperty, textOf } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
@@ -78,7 +79,9 @@ it('writes every staff, chord and voice while separating shared GPIF rows from t
     '\\track "Lower" ' + piano + ':1 c3 | :1 c3', new engine.Settings())
   const model = input.readScore()
   model.tracks[0].addStaff(model.tracks.pop().staves[0])
-  const editor = open(new engine.exporter.Gp7Exporter().export(model))
+  // Keep both grand staff rows addressable by pitch after GP export.
+  const editor = open(studioGp(engine, zip, model))
+  expect(editor.current.score.tracks[0].staves.map(staff => staff.isStringed)).toEqual([false, false])
   editor.edit((tree, score) => {
     const shared = (track, bar) => place({ tree, score }, { track, bar })
     tree.setLinks(shared(1, 0).line, 'Beats', refs(shared(0, 0).line, 'Beats'))

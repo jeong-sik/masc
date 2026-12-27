@@ -171,6 +171,18 @@ test('the fonts of a drawn page can lie in files with the same measures', () => 
   assert.deepEqual(found.map(f => f.rule('there.woff2')), rules.map(r => r.replace(/url\([^)]*\)/, 'url("there.woff2")')))
 })
 
+test('a foundation goes out before there is a page, in the same files, and none of them names one that is not there', async () => {
+  const whole = await carried()
+  // The second one has parts already, one of which is no element that a page could take.
+  for (const parts of [[], [...release.parts, { name: 'a-line', html: '<tr><td><day-row></day-row></td></tr>' }]]) {
+    const alone = await carried({ sheet: undefined, parts })
+    for (const name of ['foundation.txt', 'foundation.css', 'ground.css', 'tailwind.css', 'tokens.json', 'tokens.dark.json']) assert.ok(whole.held.get(name)?.equals(alone.held.get(name) ?? Buffer.alloc(0)), name)
+    assert.equal(alone.text('specimen.html'), release.page)
+    for (const file of ['page.html', 'sheet.html', 'Page.tsx', '<Page']) assert.deepEqual([...alone.held].filter(([, data]) => data.includes(file)).map(([name]) => name), [], file)
+    assert.equal([...alone.held.keys()].filter(name => name.endsWith('.tsx')).length, parts.length)
+  }
+})
+
 test('a font that is not in the folder leaves no rule behind that asks for it', async () => {
   const { lost, text } = await carried()
   assert.doesNotMatch(text('foundation.css'), /@font-face/)

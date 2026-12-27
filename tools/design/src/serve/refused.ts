@@ -12,3 +12,6 @@ export class Refused extends Error implements No {
   }
 }
 export function refuse(why: Why, ...say: readonly string[]): never { throw new Refused(why, say) }
+
+/** For whoever takes the elements of a specimen for those of a page. */
+export const NO_PAGE = 'there is no page yet, only what the lines of its foundation decide, drawn by itself; change those lines, or send a page'

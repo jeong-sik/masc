@@ -187,3 +187,28 @@ let looks is_it most pages =
   match find (fun page -> is_it page.lk_job) pages with
   | Some page -> Has page
   | None -> if (<) (running pages) most then Starts else Busy
+
+type reader =
+| Counts_only
+| Booth
+| Editorial
+
+(** val readership : bool -> bool -> bool -> bool -> reader **)
+
+let readership operator current member presenting =
+  if (||) operator ((&&) current member)
+  then Editorial
+  else if (&&) current presenting then Booth else Counts_only
+
+(** val may_check : reader -> bool -> bool -> bool -> bool **)
+
+let may_check who current enabled readable =
+  match who with
+  | Counts_only -> false
+  | Booth -> (&&) ((&&) current enabled) readable
+  | Editorial -> (&&) ((&&) current enabled) readable
+
+(** val display_until : bool -> bool -> int -> int -> int option **)
+
+let display_until same free stop expires =
+  if (&&) same free then Some (Stdlib.Int.min stop expires) else None

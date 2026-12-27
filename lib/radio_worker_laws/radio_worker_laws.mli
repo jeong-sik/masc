@@ -11,6 +11,7 @@ type desk =
 | Listeners
 | Shifts
 | Request_reply
+| Newsroom
 
 type admission =
 | Invalid_caller

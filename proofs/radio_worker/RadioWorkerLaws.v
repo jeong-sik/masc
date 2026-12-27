@@ -4,7 +4,7 @@
 From Stdlib Require Import Bool.
 
 Inductive caller := Operator | Keeper | Unverified.
-Inductive desk := Settings | Voices | Configure | Listeners | Shifts | Request_reply.
+Inductive desk := Settings | Voices | Configure | Listeners | Shifts | Request_reply | Newsroom.
 Inductive admission :=
 | Invalid_caller
 | Busy
@@ -16,7 +16,7 @@ Inductive admission :=
 Definition private_desk (d : desk) : bool :=
   match d with
   | Settings | Voices | Configure => true
-  | Listeners | Shifts | Request_reply => false
+  | Listeners | Shifts | Request_reply | Newsroom => false
   end.
 
 (** None of these tools consumes a webhook delivery. None may proceed
@@ -76,7 +76,7 @@ Definition after_call (d : desk) (what : edit) : observation :=
   match d with
   | Settings | Voices => after_edit what
   | Configure => match what with Save => Reload | No_edit | Preview => Observe end
-  | Listeners => Reads_only
+  | Listeners | Newsroom => Reads_only
   | Shifts | Request_reply => Observe
   end.
 
@@ -86,7 +86,7 @@ Proof. destruct d, what; cbn; split; intros; try reflexivity; intuition discrimi
 
 Theorem reads_do_not_hide_mutations :
   forall d what, after_call d what = Reads_only <->
-    d = Listeners \/ ((d = Settings \/ d = Voices) /\ what = No_edit).
+    d = Listeners \/ d = Newsroom \/ ((d = Settings \/ d = Voices) /\ what = No_edit).
 Proof. destruct d, what; cbn; split; intros; intuition discriminate. Qed.
 
 (** Only a save that reached its effect can have changed the settings.

@@ -11,6 +11,7 @@ type desk =
 | Listeners
 | Shifts
 | Request_reply
+| Newsroom
 
 type admission =
 | Invalid_caller
@@ -29,6 +30,7 @@ let private_desk = function
 | Listeners -> false
 | Shifts -> false
 | Request_reply -> false
+| Newsroom -> false
 
 (** val offered : bool -> bool -> bool -> desk option -> admission **)
 
@@ -81,6 +83,7 @@ let after_call d what =
   | Listeners -> Reads_only
   | Shifts -> Observe
   | Request_reply -> Observe
+  | Newsroom -> Reads_only
 
 (** val refresh : observation -> bool -> bool **)
 

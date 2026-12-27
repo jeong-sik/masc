@@ -41,7 +41,6 @@ let test_core_samples_always_present () =
         (Option.is_some (find name samples)))
     [ "masc_console_sink_dropped_total"
     ; "masc_console_sink_queue_depth"
-    ; "masc_keeper_transition_audit_queue_depth"
     ];
   match find "masc_console_sink_dropped_total" samples with
   | None -> fail "unreachable"

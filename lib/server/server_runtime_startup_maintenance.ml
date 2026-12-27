@@ -128,10 +128,10 @@ let pruned_store ~masc_root location =
       Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
     | Store.Root
         Store.Root.(
-          ( Transition_audit | Audit_approvals | Verdicts | Audit | Telemetry | Events
+          ( Audit_approvals | Verdicts | Audit | Telemetry | Events
           | Activity_events | Tool_calls | Agent_core_events | Costs | Provider_usage_history
           | Wire_capture | Schedule_signals | Telemetry_coverage_gaps ))
-    | Store.Reaction_ledger | Store.Decision_audit -> ()
+    | Store.Reaction_ledger -> ()
     (* [Store.keeper_store] names every location [Store.keeper] made, so a
        per-keeper store never reaches this match. *)
     | Store.Keeper (_ : Store.Keeper.t) -> ())

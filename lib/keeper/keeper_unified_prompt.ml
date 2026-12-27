@@ -2010,7 +2010,7 @@ let prepare_prompt
      [Keeper_run_context.prepare_run_context] built, so a second read of the
      constitution ledger cannot disagree with the first (#38354). *)
   (* User message: structured world observation — reactive triggers + resource state only.
-     Runtime telemetry remains on decision_audit and independent observation paths.
+     Runtime telemetry stays on its own observation paths.
 
      The body is an ordered fold of typed context layers (Keeper_context_layers).
      [content_of] below is an exhaustive match on [layer_id], so adding a

@@ -833,12 +833,8 @@ let collect_raw_snapshot_with_pending_reader
   in
   let calls = recent_calls config ~keeper_name:meta.name in
   let recent_transition_rows =
-    match
-      Keeper_transition_audit.recent_transitions_json
-        ~keeper_name:meta.name ~limit:6
-    with
-    | `List items -> items
-    | _ -> []
+    Keeper_transition_audit.recent_transitions ~keeper_name:meta.name ~limit:6
+    |> List.map Keeper_transition_audit.to_json
   in
   let observations, recent_approval_audit_rows =
     collect_raw_observations

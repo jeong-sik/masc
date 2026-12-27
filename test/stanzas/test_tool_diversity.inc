@@ -1,4 +1,4 @@
-; Tool diversity: Shannon entropy + QCheck PBT
+; The allowed tools a Keeper barely calls
 
 (test
  (name test_tool_diversity)

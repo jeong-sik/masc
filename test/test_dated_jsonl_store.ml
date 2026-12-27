@@ -12,7 +12,6 @@ let location_at root = function
   | Store.Root store -> Store.at root store
   | Store.Keeper store -> Store.keeper root ~keeper store
   | Store.Reaction_ledger -> Store.reaction_ledger root ~keeper ~generation
-  | Store.Decision_audit -> Store.decision_audit root ~keeper_dirname:keeper
 ;;
 
 let location = location_at root
@@ -21,7 +20,6 @@ let location = location_at root
    disk, so a rename has to show up here as a changed line. A new store does
    not compile until its directory is added. *)
 let expected_dir = function
-  | Store.Root Transition_audit -> "/ws/.masc/transition-audit"
   | Store.Root Audit_approvals -> "/ws/.masc/audit-approvals"
   | Store.Root Verdicts -> "/ws/.masc/verdicts"
   | Store.Root Audit -> "/ws/.masc/audit"
@@ -46,7 +44,6 @@ let expected_dir = function
   | Store.Keeper Memory_recall_artifacts ->
     "/ws/.masc/keepers/alice/memory-recall-artifacts"
   | Store.Reaction_ledger -> "/ws/.masc/keepers/alice/reaction-ledger/v7"
-  | Store.Decision_audit -> "/ws/.masc/decision_audit/alice"
 ;;
 
 let test_every_store_has_its_directory () =
@@ -141,7 +138,6 @@ type expected_rule =
   | Never
 
 let expected_rule = function
-  | Store.Root Transition_audit -> Window
   | Store.Root Audit_approvals -> Window
   | Store.Root Verdicts -> Never
   | Store.Root Audit -> Window
@@ -164,7 +160,6 @@ let expected_rule = function
   | Store.Keeper Prompt_captures -> Window
   | Store.Keeper Memory_recall_artifacts -> Window
   | Store.Reaction_ledger -> Window
-  | Store.Decision_audit -> Window
 ;;
 
 let test_every_store_has_its_rule () =
@@ -314,12 +309,6 @@ let test_every_keeper_directory_on_disk_is_pruned () =
            [ "v6"; "v7" ])
       keepers
   in
-  let decisions =
-    List.map
-      (fun keeper_dirname ->
-         write_day_file (Store.decision_audit root ~keeper_dirname) ~age_days:400)
-      keepers
-  in
   let stray =
     Filename.concat
       (Filename.dirname
@@ -330,10 +319,10 @@ let test_every_keeper_directory_on_disk_is_pruned () =
   let pruned =
     prune_declared_stores root ~operator_window_days:30
   in
-  check int "every old file counted" 8 pruned;
+  check int "every old file counted" 6 pruned;
   List.iter
     (fun path -> check bool path false (Sys.file_exists path))
-    (metrics @ ledgers @ decisions);
+    (metrics @ ledgers);
   check bool "stray file untouched" true (Sys.file_exists stray)
 ;;
 
@@ -344,22 +333,16 @@ let test_a_broken_keeper_link_does_not_stop_the_pass () =
   with_workspace
   @@ fun root ->
   let metrics = write_day_file (Store.keeper root ~keeper:"alice" Metrics) ~age_days:400 in
-  let decision =
-    write_day_file (Store.decision_audit root ~keeper_dirname:"alice") ~age_days:400
-  in
   let keepers_dir =
     Filename.dirname
       (Filename.dirname (Store.dir (Store.keeper root ~keeper:"alice" Metrics)))
   in
-  let decision_dir = Filename.dirname (Store.dir (Store.decision_audit root ~keeper_dirname:"alice")) in
   Unix.symlink (Filename.concat keepers_dir "gone") (Filename.concat keepers_dir "ghost");
-  Unix.symlink (Filename.concat decision_dir "gone") (Filename.concat decision_dir "ghost");
   let pruned =
     prune_declared_stores root ~operator_window_days:30
   in
-  check int "both old files counted" 2 pruned;
-  check bool "keeper store pruned" false (Sys.file_exists metrics);
-  check bool "decision audit pruned" false (Sys.file_exists decision)
+  check int "the old file counted" 1 pruned;
+  check bool "keeper store pruned" false (Sys.file_exists metrics)
 ;;
 
 let test_a_missing_store_counts_nothing () =

@@ -148,9 +148,7 @@ If you are watching dashboard freshness:
 ### Crash and force-kill
 
 - There is no dedicated `*_shutdown_snapshot` or `*_sigkill_snapshot` event.
-- A Keeper crash is recorded as a lifecycle event and as a phase transition in the transition audit, not via a special shutdown snapshot.
-- The transition audit uses an in-memory queue drained every `0.5s`.
-- A hard `SIGKILL` can bypass cleanup and can lose queued-but-not-yet-flushed audit records.
+- A Keeper crash is recorded as a lifecycle event and in the server log, not via a special shutdown snapshot.
 
 ### Operator interpretation
 
@@ -158,7 +156,6 @@ If you are watching dashboard freshness:
 - Abrupt termination should be diagnosed from:
   - `agent_core:masc:keeper:lifecycle` / crash detail
   - registry crash state
-  - `transition-audit/` durable records: the `outcome` of a `fiber_terminated` event is the reason of the crash
   - missing follow-up snapshot traffic
 
 ## Event Inventory by Family

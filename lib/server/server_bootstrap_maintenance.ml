@@ -678,10 +678,6 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
     ~base_path:(Mcp_server.workspace_config state).base_path
     ();
   Keeper_tool_call_log.start_flush_fiber ~sw ~clock;
-  (* Transition-audit forensics writes leave the keeper hot path: recorders
-     enqueue and this fiber drains (2026-06-10 fleet-freeze fix — the inline
-     append serialized all keepers on one store mutex). *)
-  Keeper_transition_audit.start_flush_fiber ~sw ~clock;
   (* Seed recent turn pulses for all configured keepers from their decision logs (RFC-0511 S1b) *)
   Keeper_turn_pulse.seed_all_from_decision_logs
     ~config:(Mcp_server.workspace_config state)

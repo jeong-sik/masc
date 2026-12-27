@@ -6,7 +6,7 @@ let watched_stores ~masc_root =
   let module Root = Dated_jsonl.Store.Root in
   let dated =
     List.map Root.relative_path
-      [ Root.Tool_calls; Agent_core_events; Telemetry; Transition_audit ]
+      [ Root.Tool_calls; Agent_core_events; Telemetry ]
   in
   List.map
     (fun relative -> Filename.basename relative, Filename.concat masc_root relative)
@@ -349,9 +349,6 @@ let samples ?masc_bus () =
           (Float.of_int (Llm_provider.Diag.delivery_failure_count ()))
       ; counter Otel_metric_store.metric_console_sink_dropped (Float.of_int (Console_sink.dropped_count ()))
       ; gauge Otel_metric_store.metric_console_sink_queue_depth (Float.of_int (Console_sink.queue_depth ()))
-      ; gauge
-          Otel_metric_store.metric_transition_audit_queue_depth
-          (Float.of_int (Keeper_transition_audit.queue_depth ()))
       ]
     ; fd_samples ()
     ; bus_samples ?masc_bus ()

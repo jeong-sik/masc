@@ -92,7 +92,6 @@ type t =
   | LocalDiscoveryFailures
   | ThinkingPersistFailures
   | CheckpointFailures
-  | DecisionAuditRingOverflows
   | HitlSummaryOutcomes
   | MemoryLaneUnitFailures
   | MemoryLaneSubmitted

@@ -71,9 +71,6 @@ val metric_console_sink_dropped : string
 
 val metric_console_sink_queue_depth : string
 
-(** Keeper transition-audit drain queue depth. Unlabeled. *)
-val metric_transition_audit_queue_depth : string
-
 (** Active fd-bearing operations. Labels: [kind]. *)
 val metric_fd_active_operations : string
 

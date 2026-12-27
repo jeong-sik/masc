@@ -558,8 +558,7 @@ let run_keeper_cycle
                (* Yield before CPU-bound prompt construction so the Eio scheduler
          can service HTTP handlers between keeper turn setups. *)
                Eio.Fiber.yield ();
-               (* 2. Build unified prompt — diversity entropy recorded in decision_audit
-         (keeper_keepalive.ml), not injected into prompt (#6814). *)
+               (* 2. Build unified prompt. *)
                (* Resolve the claimed task and goal titles here (the
                   turn runner owns config), so the prompt can render what the
                   keeper holds and why it woke. Task absence, a dangling id,

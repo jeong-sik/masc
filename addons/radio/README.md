@@ -831,11 +831,14 @@ The preview never opens the microphone or sends a Live offer.
   for its language, reusing one voice if that is all the browser offers.
   Listening pauses this tab's radio. Hiding the tab stops the voices.
 - **Device** reports whether the private settings file is missing, unreadable
-  or parsed. Select **Check silent connection** to create two WebRTC peers
-  inside this tab. Success requires a data round trip and incoming silent
-  audio packets in both directions. Stopping the check, switching panels
-  or leaving the page releases the connections. The check cannot test
-  microphone permission, speaker output, external routing or account access.
+  or parsed. **Check audio** sends a generated signal through the browser's
+  audio stream and reads it back without a speaker or network connection.
+  **Check connection** creates two WebRTC peers in the same tab. macOS may
+  ask for local network access during address discovery. Success requires a
+  data round trip and incoming silent audio packets in both directions.
+  Stopping the check, switching panels or leaving the page releases the
+  connections. Neither check tests microphone permission, speaker output,
+  external routing or account access.
 
 ### Enable paid calls
 

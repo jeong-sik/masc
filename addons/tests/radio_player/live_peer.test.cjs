@@ -12,11 +12,20 @@ function deferred() {
   return { promise, resolve };
 }
 
-function fixture({ resume, gathering, reject } = {}) {
+function fixture({ resume, gathering, reject, audioOnly = false } = {}) {
   const peers = [], tracks = [], timers = new Map();
   const stop = new AbortController();
   let closed = false, disconnected = false;
   const outputs = new Set();
+  let level = 0;
+  const analyser = {
+    fftSize: 128,
+    getFloatTimeDomainData(samples) { samples.fill(level); },
+  };
+  const input = {
+    connect(target) { this.target = target; },
+    disconnect() { this.closed = true; },
+  };
   const silence = {
     offset: { value: 1 }, start() { this.started = true; },
     connect(output) { outputs.add(output.stream); },
@@ -26,6 +35,11 @@ function fixture({ resume, gathering, reject } = {}) {
     async resume() { await resume; }
     async close() { closed = true; }
     createConstantSource() { return silence; }
+    createMediaStreamSource(stream) {
+      input.stream = stream;
+      return input;
+    }
+    createAnalyser() { return analyser; }
     createMediaStreamDestination() {
       const track = { kind: "audio", stop() { this.ended = true; } };
       tracks.push(track);
@@ -87,9 +101,37 @@ function fixture({ resume, gathering, reject } = {}) {
     for (const track of tracks) assert.ok(track.ended);
     assert.equal(timers.size, 0);
   }
-  const result = window.RadioLivePeer.check(stop.signal);
-  return { peers, tracks, outputs, silence, timers, result, stop, echo, fire, cleaned };
+  const inspect = audioOnly ? window.RadioLivePeer.checkAudio : window.RadioLivePeer.check;
+  const result = inspect(stop.signal);
+  return { peers, tracks, outputs, silence, timers, result, stop, echo, fire, cleaned,
+    input, analyser, receive() { level = silence.offset.value; } };
 }
+
+test("the browser-only check receives its generated stream through an analyser with no peer or speaker", async () => {
+  const f = fixture({ audioOnly: true });
+  await settle();
+  assert.equal(f.input.target, f.analyser);
+  assert.ok(f.outputs.has(f.input.stream));
+  assert.equal(f.peers.length, 0);
+  assert.notEqual(f.silence.offset.value, 0);
+  f.receive();
+  f.fire();
+  assert.equal(await f.result, "passed");
+  assert.ok(f.input.closed);
+  f.cleaned();
+});
+
+test("an empty or cancelled audio stream never passes", async () => {
+  for (const cancel of [true, false]) {
+    const f = fixture({ audioOnly: true });
+    await settle();
+    if (cancel) f.stop.abort();
+    else f.fire(true);
+    assert.equal(await f.result, cancel ? "cancelled" : "timeout");
+    assert.ok(f.input.closed);
+    f.cleaned();
+  }
+});
 
 test("the check requires two inbound audio reports and a data round trip", async () => {
   const f = fixture();
@@ -124,6 +166,22 @@ test("audio in both directions without a reply cannot pass the check", async () 
   f.fire(true);
   assert.equal(await f.result, "timeout");
   f.cleaned();
+});
+
+test("distinguish an unfinished address search from echoed data with missing audio", async () => {
+  const ice = fixture({ gathering: true });
+  await settle();
+  ice.fire();
+  assert.equal(await ice.result, "gathering");
+  ice.cleaned();
+  const silent = fixture();
+  await settle();
+  silent.peers[0].packets = 2;
+  silent.echo();
+  await settle();
+  silent.fire(true);
+  assert.equal(await silent.result, "media");
+  silent.cleaned();
 });
 
 test("an abort while resuming audio cannot open a connection later", async () => {

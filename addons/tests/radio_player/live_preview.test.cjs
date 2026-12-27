@@ -32,6 +32,7 @@ function fixture() {
     RadioPlayer: { outputLevel: () => volume },
     RadioLivePeer: {
       check(signal) { return new Promise(resolve => checks.push({ signal, resolve })); },
+      checkAudio(signal) { return new Promise(resolve => checks.push({ signal, resolve, audio: true })); },
     },
     SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
     speechSynthesis: {
@@ -249,4 +250,27 @@ test("only the current run can report success, and changing views cancels a pend
   get("device").click();
   assert.ok(get("run").disabled);
   assert.equal(state(), "unsupported");
+  const sound = get("audio").click();
+  assert.equal(f.checks[3].audio, true);
+  f.checks[3].resolve("passed");
+  await sound;
+  assert.equal(get("audio-result").dataset.state, "passed");
+  assert.equal(state(), "unsupported");
+});
+
+test("a network failure leaves the separate local audio result intact", async () => {
+  const f = fixture(), get = f.get;
+  get("open").click();
+  get("device").click();
+  const audio = get("audio").click();
+  assert.ok(get("run").disabled);
+  f.checks[0].resolve("passed");
+  await audio;
+  const network = get("run").click();
+  assert.ok(get("audio").disabled);
+  f.checks[1].resolve("gathering");
+  await network;
+  assert.equal(get("audio-result").dataset.state, "passed");
+  assert.equal(get("result").dataset.state, "gathering");
+  assert.equal(get("audio").disabled, false);
 });

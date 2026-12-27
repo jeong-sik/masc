@@ -6,21 +6,23 @@ from shutil import which
 import stat
 import subprocess
 from tempfile import TemporaryDirectory
+from typing import TypeAlias
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from boot_plan import BootPlan, Volume, volume_bytes
+from boot_plan import BootPlan, Refusal, Volume, volume_bytes
 from fc_store import verify_ext_image
 
 # Empty ext4 metadata and the journal need space in addition to the file data.
 _MIB = 1024 * 1024
 _BOOT_METADATA_BYTES = 16 * _MIB
 _OWNER_FILE = ".masc-volume-owner"
+VolumeOwner: TypeAlias = BootPlan | Volume
 
 
 def _mkfs() -> str:
     program = which("mke2fs")
     if program is None or not os.path.isabs(program):
-        raise ValueError("put e2fsprogs mke2fs on an absolute PATH entry")
+        raise Refusal("put e2fsprogs mke2fs on an absolute PATH entry")
     return program
 
 
@@ -32,7 +34,7 @@ def _check_private_dir(path: Path) -> None:
     info = path.lstat()
     if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
             or stat.S_IMODE(info.st_mode) != 0o700):
-        raise ValueError("volume storage must be an owned private directory")
+        raise Refusal("volume storage must be an owned private directory")
 
 
 def _write(path: Path, data: bytes, mode: int = 0o400) -> None:
@@ -56,31 +58,31 @@ def _format(target: Path, *, size: int, source: Path, fs_id: UUID | None = None)
         check=False,
     )
     if result.returncode:
-        raise ValueError(f"mke2fs failed with status {result.returncode}")
+        raise Refusal(f"mke2fs failed with status {result.returncode}")
     with target.open("rb") as disk:
         os.fsync(disk.fileno())
 
 
-def work_path(plan: BootPlan | Volume, store: Path) -> Path:
+def work_path(plan: VolumeOwner, store: Path) -> Path:
     return store / "volumes" / plan.workspace / (plan.keeper + ".ext4")
 
 
-def _volume_id(plan: BootPlan | Volume) -> UUID:
+def _volume_id(plan: VolumeOwner) -> UUID:
     return uuid5(NAMESPACE_URL, "urn:masc:firecracker:work:" + plan.volume_owner)
 
 
-def verify_work_file(plan: BootPlan | Volume, disk: Path, fd: int) -> None:
+def verify_work_file(plan: VolumeOwner, disk: Path, fd: int) -> None:
     info = os.fstat(fd)
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
             or info.st_mode & 0o077 or info.st_nlink != 1
             or not os.path.samestat(info, disk.lstat())):
-        raise ValueError("work volume must be a private, unshared regular file")
+        raise Refusal("work volume must be a private, unshared regular file")
     verify_ext_image(fd, expected_uuid=_volume_id(plan))
     if isinstance(plan, BootPlan) and info.st_size != volume_bytes(plan.work_size):
-        raise ValueError("work volume size differs from the requested capacity, disk preserved")
+        raise Refusal("work volume size differs from the requested capacity, disk preserved")
 
 
-def check_work_drive(plan: BootPlan | Volume, store: Path) -> bool:
+def check_work_drive(plan: VolumeOwner, store: Path) -> bool:
     disk = work_path(plan, store)
     try:
         _check_private_dir(disk.parent.parent)
@@ -89,7 +91,7 @@ def check_work_drive(plan: BootPlan | Volume, store: Path) -> bool:
     except FileNotFoundError:
         return False
     if not stat.S_ISREG(info.st_mode):
-        raise ValueError("work volume is not a regular file")
+        raise Refusal("work volume is not a regular file")
     fd = os.open(disk, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     try:
         verify_work_file(plan, disk, fd)
@@ -121,7 +123,7 @@ def _work_drive(plan: BootPlan, store: Path) -> Path:
         finally:
             os.close(directory)
         if not check_work_drive(plan, store):
-            raise ValueError("work volume disappeared during creation")
+            raise Refusal("work volume disappeared during creation")
     return disk
 
 

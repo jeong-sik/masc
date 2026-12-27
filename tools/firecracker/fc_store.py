@@ -17,14 +17,14 @@ import stat
 import tempfile
 from uuid import UUID
 
-from boot_plan import mapping, text
+from boot_plan import Refusal, mapping, text
 
 
 def directory(path: Path, *, shared_parent: bool = False) -> Path:
     info = path.lstat()
     forbidden = 0o022 if shared_parent else 0o077
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & forbidden:
-        raise ValueError("unsafe Firecracker directory ownership or permissions")
+        raise Refusal("unsafe Firecracker directory ownership or permissions")
     return path
 
 
@@ -35,9 +35,12 @@ def private(path: Path) -> Path:
 
 def open_store() -> Path:
     # HOME and XDG settings can differ between an operator and a MASC server.
-    home = Path(pwd.getpwuid(os.geteuid()).pw_dir)
+    try:
+        home = Path(pwd.getpwuid(os.geteuid()).pw_dir)
+    except KeyError as error:
+        raise Refusal("the MASC user needs a local account") from error
     if not home.is_absolute():
-        raise ValueError("the login account needs an absolute home directory")
+        raise Refusal("the login account needs an absolute home directory")
     parent = directory(home, shared_parent=True)
     for component in (".local", "share", "masc"):
         parent = parent / component
@@ -51,7 +54,7 @@ def owned_file(path: Path, *, immutable: bool = False) -> Path:
     forbidden = 0o277 if immutable else 0o077
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
             or info.st_nlink != 1 or info.st_mode & forbidden or info.st_size == 0):
-        raise ValueError("unsafe or empty Firecracker file")
+        raise Refusal("unsafe or empty Firecracker file")
     return path
 
 
@@ -77,7 +80,7 @@ def decode(raw: str) -> Mapping[str, object]:
     def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
         result = dict(pairs)
         if len(result) != len(pairs):
-            raise ValueError("duplicate JSON key")
+            raise Refusal("duplicate JSON key")
         return result
 
     data: object = json.loads(raw, object_pairs_hook=unique)
@@ -104,7 +107,7 @@ def key(value: str) -> str:
 def reference(value: str) -> str:
     # The host accepts the same repository:tag grammar as the MASC catalog.
     if not re.fullmatch(r"[A-Za-z0-9._/:][A-Za-z0-9._/:-]*:[A-Za-z0-9._-]+", value):
-        raise ValueError("expected an image repository:tag")
+        raise Refusal("expected an image repository:tag")
     return value
 
 
@@ -119,7 +122,7 @@ def _image(folder: Path) -> Image:
     manifest = owned_file(directory(folder) / "image.json")
     tag = reference(text(decode(manifest.read_text()), "reference"))
     if folder.name != key(tag):
-        raise ValueError("image reference conflicts with its location")
+        raise Refusal("image reference conflicts with its location")
     return Image(tag, owned_file(folder / "kernel", immutable=True),
                  owned_file(folder / "rootfs.ext4", immutable=True))
 
@@ -142,7 +145,7 @@ def _copy(source: Path, target: Path) -> None:
     with os.fdopen(fd, "rb") as src:
         before = os.fstat(src.fileno())
         if not stat.S_ISREG(before.st_mode) or before.st_size == 0:
-            raise ValueError("expected a nonempty regular image file")
+            raise Refusal("expected a nonempty regular image file")
         # Set read-only permissions at creation. Only this descriptor can write.
         writable = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400)
         with os.fdopen(writable, "wb") as out:
@@ -151,7 +154,7 @@ def _copy(source: Path, target: Path) -> None:
             os.fsync(out.fileno())
             current = os.fstat(src.fileno())
             if before.st_ctime_ns != current.st_ctime_ns or out.tell() != before.st_size:
-                raise ValueError("image source changed during import")
+                raise Refusal("image source changed during import")
 
 
 def verify_ext_image(fd: int, *, expected_uuid: UUID | None = None) -> None:
@@ -161,9 +164,9 @@ def verify_ext_image(fd: int, *, expected_uuid: UUID | None = None) -> None:
     magic_offset = 0x38
     uuid_offset = 0x68
     if os.pread(fd, 2, superblock + magic_offset) != b"\x53\xef":
-        raise ValueError("not an ext filesystem image")
+        raise Refusal("not an ext filesystem image")
     if expected_uuid is not None and os.pread(fd, 16, superblock + uuid_offset) != expected_uuid.bytes:
-        raise ValueError("work disk UUID does not belong to this workspace and Keeper")
+        raise Refusal("work disk UUID does not belong to this workspace and Keeper")
 
 
 def import_image(store: Path, tag: str, kernel: Path, rootfs: Path) -> Image:
@@ -177,7 +180,7 @@ def import_image(store: Path, tag: str, kernel: Path, rootfs: Path) -> Image:
         write_json(folder / "image.json", {"reference": tag})
         with locked(dest.parent):
             if image_at(store, tag) is not None:
-                raise ValueError("image reference already exists, import a new tag")
+                raise Refusal("image reference already exists, import a new tag")
             folder.rename(dest)
             sync_directory(dest.parent)
     return _image(dest)

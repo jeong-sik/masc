@@ -12,7 +12,7 @@ import re
 import secrets
 import shutil
 
-from boot_plan import BootPlan, Volume, label_map, mapping, positive, text
+from boot_plan import BootPlan, Refusal, Volume, label_map, mapping, positive, text
 import fc_process as vm
 from fc_store import (
     decode, directory, image_at, key, locked, owned_file, private, reference, sync_directory,
@@ -25,6 +25,7 @@ _OWNER = "masc.mcp.owner_pid"
 _WORKSPACE = "masc.mcp.base_path_hash"
 _KEEPER = "masc.mcp.keeper"
 _MIB = 1024 * 1024
+_GENERATION_BYTES = 16
 
 
 def _process(raw: object) -> vm.Process:
@@ -52,7 +53,8 @@ class Guest:
     def run_dir(self, store: Path) -> Path:
         # Include the volume identity. A misplaced generation cannot name a
         # different Keeper's run directory. Leave room for Unix socket names.
-        return store / "r" / key(key(self.volume.volume_owner) + self.generation)[:32]
+        coordinate = self.volume.volume_owner + "\0" + self.generation
+        return store / "r" / key(coordinate)[:2 * _GENERATION_BYTES]
 
     def save(self, slot: Path) -> None:
         write_json(slot / _CURRENT, {
@@ -87,7 +89,7 @@ def _load(slot: Path) -> Guest | None:
         return None
     data = decode(source.read_text())
     if "child" not in data:
-        raise ValueError("guest manifest missing process binding")
+        raise Refusal("guest manifest missing process binding")
     guest = Guest(
         text(data, "name"), text(data, "generation"), label_map(data.get("labels")),
         reference(text(data, "image")), positive(data, "cpus"), positive(data, "memory_mib"),
@@ -95,9 +97,10 @@ def _load(slot: Path) -> Guest | None:
         _process(data.get("owner")), _process(data["child"]) if data["child"] is not None else None,
     )
     if (key(guest.volume.volume_owner) != slot.name or guest.labels[_WORKSPACE] != slot.parent.name
-            or not re.fullmatch("[0-9a-f]{32}", guest.generation)
+            or len(guest.generation) != 2 * _GENERATION_BYTES
+            or not re.fullmatch("[0-9a-f]+", guest.generation)
             or int(guest.labels[_OWNER]) != guest.owner.pid):
-        raise ValueError("guest record does not match its work volume or server")
+        raise Refusal("guest record does not match its work volume or server")
     return guest
 
 
@@ -108,7 +111,7 @@ def _require_owner(guest: Guest, owner_pid: int | None) -> None:
         return
     with vm.pinned(guest.owner) as server:
         if server is not None:
-            raise ValueError("another live MASC server owns this work disk")
+            raise Refusal("another live MASC server owns this work disk")
 
 
 def _event(run: Path, name: str) -> None:
@@ -117,7 +120,7 @@ def _event(run: Path, name: str) -> None:
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
     with os.fdopen(os.open(run / "lifecycle.log", flags, 0o600), "a") as stream:
         if os.fstat(stream.fileno()).st_nlink != 1:
-            raise ValueError("the guest lifecycle log is shared")
+            raise Refusal("the guest lifecycle log is shared")
         print("Firecracker host:", name, file=stream)
 
 
@@ -130,11 +133,11 @@ def _observe(store: Path, guest: Guest) -> Iterator[int | None]:
             if guest.child is not None and check_work_drive(guest.volume, store):
                 with vm.disk_lock(work_path(guest.volume, store)) as lease:
                     if lease is None:
-                        raise ValueError("recorded process exited but work disk is still in use")
+                        raise Refusal("recorded process exited but work disk is still in use")
         else:
             directory(run)
             if guest.child is None or vm.api_state(run / "api", guest.generation, guest.child.pid) != vm.State.RUNNING:
-                raise ValueError("cannot confirm the recorded Firecracker instance is running")
+                raise Refusal("cannot confirm the recorded Firecracker instance is running")
         yield fd
 
 
@@ -161,9 +164,9 @@ def _remove(slot: Path, run: Path) -> None:
 def ensure(store: Path, plan: BootPlan, command: tuple[str, ...]) -> dict[str, object]:
     image = image_at(store, plan.image)
     if image is None:
-        raise ValueError("Firecracker image missing, run masc-firecracker image import")
+        raise Refusal("Firecracker image missing, run masc-firecracker image import")
     owner = vm.identity(int(plan.labels[_OWNER]))
-    new = Guest(plan.name, secrets.token_hex(16), plan.labels, plan.image, plan.vcpu_count,
+    new = Guest(plan.name, secrets.token_hex(_GENERATION_BYTES), plan.labels, plan.image, plan.vcpu_count,
                 plan.memory_mib, plan.identity_revision, plan.fingerprint, owner, None)
     run = new.run_dir(store)
     vm.check_socket_path(run / "v")
@@ -175,7 +178,7 @@ def ensure(store: Path, plan: BootPlan, command: tuple[str, ...]) -> dict[str, o
         if old is not None:
             _require_owner(old, owner.pid)
             if old.child is not None and not exists:
-                raise ValueError("the recorded work volume is missing, refusing an empty replacement")
+                raise Refusal("the recorded work volume is missing, refusing an empty replacement")
             previous = old.run_dir(store)
             with _observe(store, old) as fd:
                 if fd is not None:
@@ -230,7 +233,7 @@ def _records(store: Path, workspace: str | None, name: str | None) -> Iterator[t
 def _select(store: Path, workspace: str | None, name: str) -> tuple[Path, Guest] | None:
     matches = tuple(_records(store, workspace, name))
     if len(matches) > 1:
-        raise ValueError("ambiguous guest name, specify --workspace")
+        raise Refusal("ambiguous guest name, specify --workspace")
     return matches[0] if matches else None
 
 
@@ -238,7 +241,7 @@ def inspect_guests(store: Path, workspace: str | None, name: str | None) -> list
     def read(slot: Path, guest: Guest) -> dict[str, object]:
         with locked(slot, shared=True):
             if guest != _load(slot):
-                raise ValueError("guest changed while reading inventory")
+                raise Refusal("guest changed while reading inventory")
             with _observe(store, guest) as fd:
                 return guest.row(store, running=fd is not None)
 
@@ -256,7 +259,7 @@ def stop(store: Path, workspace: str | None, name: str, generation: str | None,
     slot, guest = match
     with locked(slot):
         if guest != _load(slot) or (generation is not None and generation != guest.generation):
-            raise ValueError("guest generation changed, preserving the new guest")
+            raise Refusal("guest generation changed, preserving the new guest")
         _require_owner(guest, owner_pid)
         run = guest.run_dir(store)
         with _observe(store, guest) as fd:
@@ -270,13 +273,13 @@ def delete_volume(store: Path, volume: Volume) -> None:
     slot = _slot(store, volume)
     with locked(slot):
         if _load(slot) is not None:
-            raise ValueError("remove the Keeper guest before deleting its work disk")
+            raise Refusal("remove the Keeper guest before deleting its work disk")
         if not check_work_drive(volume, store):
             return
         disk = work_path(volume, store)
         with vm.disk_lock(disk) as fd:
             if fd is None:
-                raise ValueError("work disk is still in use")
+                raise Refusal("work disk is still in use")
             verify_work_file(volume, disk, fd)
             disk.unlink()
             sync_directory(disk.parent)
@@ -285,10 +288,10 @@ def delete_volume(store: Path, volume: Volume) -> None:
 def logs(store: Path, workspace: str | None, name: str, tail: int) -> str:
     match = _select(store, workspace, name)
     if match is None:
-        raise ValueError("no such Firecracker guest")
+        raise Refusal("no such Firecracker guest")
     slot, guest = match
     with locked(slot, shared=True):
         if guest != _load(slot):
-            raise ValueError("guest changed while reading logs")
+            raise Refusal("guest changed while reading logs")
         with owned_file(directory(guest.run_dir(store)) / "lifecycle.log").open() as stream:
             return "".join(deque(stream, maxlen=tail))

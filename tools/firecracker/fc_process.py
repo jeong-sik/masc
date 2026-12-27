@@ -21,7 +21,7 @@ import sys
 from time import monotonic
 from typing import NoReturn
 
-from boot_plan import text
+from boot_plan import Refusal, text
 from fc_store import decode
 from provision import check_dependencies
 
@@ -39,7 +39,7 @@ _DISK_FD = 3  # first descriptor after sanitized stdin/stdout/stderr
 def check_socket_path(path: Path) -> None:
     # Reserve the Firecracker "_<u32 port>" suffix and the terminating NUL.
     if len(os.fsencode(path)) + len("_4294967295") >= _LINUX_SOCKET_BYTES:
-        raise ValueError("login home path is too long for a Firecracker vsock socket")
+        raise Refusal("login home path is too long for a Firecracker vsock socket")
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +54,7 @@ def identity(pid: int) -> Process:
     fields = (Path("/proc") / str(pid) / "stat").read_bytes().rpartition(b") ")[2].split()
     start_time_index = 22 - 3  # starttime from field 3 onward, in clock ticks
     if len(fields) <= start_time_index:
-        raise ValueError("cannot read Linux process start time")
+        raise Refusal("cannot read Linux process start time")
     boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
     return Process(pid, int(fields[start_time_index]), boot)
 
@@ -64,7 +64,7 @@ def exited(fd: int, timeout: float = 0) -> bool:
     poller.register(fd, select.POLLIN)
     events = poller.poll(max(0, round(timeout * 1000)))
     if any(event & select.POLLNVAL for _, event in events):
-        raise ValueError("invalid process descriptor")
+        raise Refusal("invalid process descriptor")
     return bool(events)
 
 
@@ -73,6 +73,8 @@ def pinned(expected: Process | None) -> Iterator[int | None]:
     if expected is None:
         yield None
         return
+    if sys.platform != "linux" or not hasattr(os, "pidfd_open"):
+        raise Refusal("Firecracker process control requires Linux pidfds")
     try:
         fd = os.pidfd_open(expected.pid)
     except ProcessLookupError:
@@ -90,10 +92,10 @@ def pinned(expected: Process | None) -> Iterator[int | None]:
 
 def check_pidfds() -> None:
     if sys.platform != "linux" or not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
-        raise ValueError("Linux with pidfd_open and pidfd_send_signal is required")
+        raise Refusal("Linux with pidfd_open and pidfd_send_signal is required")
     with pinned(identity(os.getpid())) as fd:
         if fd is None:
-            raise ValueError("cannot identify the local process")
+            raise Refusal("cannot identify the local process")
         signal.pidfd_send_signal(fd, 0)
 
 
@@ -104,22 +106,25 @@ _KVM_API_VERSION = 12
 
 def check_host() -> tuple[str, ...]:
     if sys.platform != "linux" or platform.machine() not in ("x86_64", "aarch64"):
-        raise ValueError("Firecracker requires Linux x86_64 or aarch64 with KVM")
+        raise Refusal("Firecracker requires Linux x86_64 or aarch64 with KVM")
     if os.geteuid() == 0 or os.getegid() == 0:
-        raise ValueError("run MASC as an unprivileged user with read/write access to /dev/kvm")
+        raise Refusal("run MASC as an unprivileged user with read/write access to /dev/kvm")
     check_pidfds()
     check_dependencies()
     binary = shutil.which("firecracker")
     if binary is None or not Path(binary).is_absolute():
-        raise ValueError("put firecracker on an absolute PATH entry")
+        raise Refusal("put firecracker on an absolute PATH entry")
     info = Path(binary).stat()
     if (not stat.S_ISREG(info.st_mode) or info.st_uid not in (0, os.geteuid())
             or info.st_mode & (0o022 | stat.S_ISUID | stat.S_ISGID)):
-        raise ValueError("untrusted Firecracker executable ownership or permissions")
-    with Path("/dev/kvm").open("r+b", buffering=0) as kvm:
-        if (not stat.S_ISCHR(os.fstat(kvm.fileno()).st_mode)
-                or fcntl.ioctl(kvm, _KVM_GET_API_VERSION) != _KVM_API_VERSION):
-            raise ValueError("the host does not expose the stable KVM API")
+        raise Refusal("untrusted Firecracker executable ownership or permissions")
+    try:
+        with Path("/dev/kvm").open("r+b", buffering=0) as kvm:
+            if (not stat.S_ISCHR(os.fstat(kvm.fileno()).st_mode)
+                    or fcntl.ioctl(kvm, _KVM_GET_API_VERSION) != _KVM_API_VERSION):
+                raise Refusal("the host does not expose the stable KVM API")
+    except OSError as error:
+        raise Refusal("cannot use KVM, check that the device exists and permits read/write") from error
     return (binary,)
 
 
@@ -137,16 +142,16 @@ def api_state(api: Path, generation: str, expected_pid: int) -> State:
         cred = peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, _CREDENTIAL.size)
         pid, uid, _ = _CREDENTIAL.unpack(cred)
         if pid != expected_pid or uid != os.geteuid():
-            raise ValueError("Firecracker API peer is not the recorded process")
+            raise Refusal("Firecracker API peer is not the recorded process")
         peer.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
         with http.client.HTTPResponse(peer) as response:
             response.begin()
             if (response.status != http.client.OK or response.length is None
                     or not 0 < response.length <= _MAX_INFO_BYTES):
-                raise ValueError("invalid Firecracker instance response")
+                raise Refusal("invalid Firecracker instance response")
             body = decode(response.read().decode())
     if text(body, "id") != generation:
-        raise ValueError("Firecracker instance ID mismatch")
+        raise Refusal("Firecracker instance ID mismatch")
     return State(text(body, "state"))
 
 
@@ -158,7 +163,7 @@ def verify_absent(api: Path) -> None:
             peer.connect(str(api))
         except (FileNotFoundError, ConnectionRefusedError):
             return
-        raise ValueError("an unexpected process is still serving the guest API")
+        raise Refusal("an unexpected process is still serving the guest API")
 
 
 def terminate(fd: int, *, force: bool) -> None:
@@ -170,7 +175,7 @@ def terminate(fd: int, *, force: bool) -> None:
             signal.pidfd_send_signal(fd, signal.SIGKILL)
             if exited(fd, _STOP_TIMEOUT):
                 return
-        raise ValueError("Firecracker has not stopped")
+        raise Refusal("Firecracker has not stopped")
     except ProcessLookupError:
         if not exited(fd):
             raise
@@ -194,7 +199,7 @@ def disk_lock(disk: Path) -> Iterator[int | None]:
 def verify_disk_in_use(disk: Path) -> None:
     with disk_lock(disk) as fd:
         if fd is not None:
-            raise ValueError("running Firecracker does not hold the requested disk")
+            raise Refusal("running Firecracker does not hold the requested disk")
 
 
 def _child(read: int, write: int, disk_fd: int, argv: tuple[str, ...], run: Path) -> NoReturn:
@@ -227,15 +232,15 @@ def _await_api(fd: int, pid: int, run: Path, generation: str) -> None:
         if state == State.RUNNING:
             return
         if state == State.PAUSED:
-            raise ValueError("Firecracker paused during startup")
+            raise Refusal("Firecracker paused during startup")
         if exited(fd, _API_POLL_SECONDS):
             result = os.waitid(os.P_PIDFD, fd, os.WEXITED | os.WNOWAIT)
             detail = result.si_status if result is not None else "unknown"
-            raise ValueError(
+            raise Refusal(
                 f"Firecracker exited before the API was running (status {detail}). "
                 "Check the kernel, rootfs, TAP and KVM permissions."
             )
-    raise ValueError("Firecracker API did not reach Running")
+    raise Refusal("Firecracker API did not reach Running")
 
 
 def launch(command: tuple[str, ...], run: Path, generation: str, disk: Path,
@@ -248,7 +253,7 @@ def launch(command: tuple[str, ...], run: Path, generation: str, disk: Path,
             "--config-file", str(run / "machine.json"))
     with disk_lock(disk) as disk_fd:
         if disk_fd is None:
-            raise ValueError("work disk is already in use")
+            raise Refusal("work disk is already in use")
         read, write = os.pipe()
         try:
             pid = os.fork()
@@ -265,7 +270,7 @@ def launch(command: tuple[str, ...], run: Path, generation: str, disk: Path,
             process = identity(pid)
             with pinned(process) as fd:
                 if fd is None:
-                    raise ValueError("Firecracker launcher exited")
+                    raise Refusal("Firecracker launcher exited")
                 publish(process)
                 try:
                     gate.write(b"\x01")

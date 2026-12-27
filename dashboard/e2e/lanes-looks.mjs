@@ -310,6 +310,32 @@ async function watchTurns(page, engine, id) {
   }
 }
 
+async function checkLodge(page, engine) {
+  await page.setViewportSize({width:1220,height:730})
+  await page.evaluate(()=>window.probe.show('lodge',12,5))
+  const scenes=[]
+  for(const id of [null, 'flow-4', 'flow-2', null]) {
+    const m=await page.evaluate(id=>window.probe.undelivered(id),id)
+    assert.deepEqual(m.errors,[])
+    assert.equal(m.overflow,0)
+    const first=m.boxes.filter(b=>b.thing.kind==='flow').sort((a,b)=>a.box.y-b.box.y)[0]
+    const seat=m.boxes.find(b=>b.thing.kind==='keeper')
+    const {x,y,width,height}=first.box
+    if(scenes.length) {
+      assert.deepEqual(first.box,scenes[0].position)
+      assert.deepEqual(seat.box,scenes[0].keeper)
+    }
+    await page.mouse.click(x+width/2,y+height/2)
+    const opened=await page.evaluate(()=>window.probe.measure().opening.at(-1))
+    assert.deepEqual(opened,{kind:'flow',id:id??'flow-0'})
+    await page.mouse.move(0,0)
+    await page.evaluate(()=>window.probe.settle())
+    if(engine==='chromium')await page.screenshot({path:join(out,'lodge-signal-'+scenes.length+'.png')})
+    scenes.push({id,position:first.box,keeper:seat.box,opened})
+  }
+  record({label:engine+'-lodge-priority',scenes})
+}
+
 async function instrumentChoice(root) {
   await root.evaluate(node => {
     window.observedTexts = new WeakMap()
@@ -1111,6 +1137,8 @@ async function run(engine, url, tab) {
   const browser = engine === chromium ? chrome : await engine.launch()
   try {
     const ids = await isolated(browser, url, page => page.evaluate(() => window.probe.ids))
+    try { await isolated(browser,url,page=>checkLodge(page,engine.name())) }
+    catch (error) { report.failures.push(engine.name()+' Lodge priority: '+error.message); console.error(error) }
     try { await isolated(browser, new URL('?transfer&ambient&gap', tab), page => checkObservedTime(page,engine.name())) }
     catch (error) { report.failures.push(engine.name() + ' held turn: ' + error.message); console.error(error) }
     try { await isolated(browser, new URL('?transfer&ambient', tab), page => chooseDirectly(page,engine.name())) }
@@ -1209,6 +1237,7 @@ try {
   // This second app receives no workspace, route, shell, auth, API, generated document or settings file.
   await cp('src/flow-views', join(isolatedRoot, 'src/flow-views'), { recursive: true })
   await cp('src/assets/fonts', join(isolatedRoot, 'src/assets/fonts'), { recursive: true })
+  await cp('src/assets/illustrations', join(isolatedRoot,'src/assets/illustrations'), {recursive:true})
   for (const name of ['keeper-portrait', 'keeper-activity', 'flow-view-ids', 'type-guards']) {
     await cp('src/lib/' + name + '.ts', join(isolatedRoot, 'src/lib/' + name + '.ts'))
   }

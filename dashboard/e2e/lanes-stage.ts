@@ -180,6 +180,13 @@ async function rename(title: string, delivered?: number | null) {
   } while (!errors.length && (requests.length === before || preparing))
   return { target, box: drawing?.box(target) ?? null, errors, frames: requests.slice(before) }
 }
+async function undelivered(id: string | null) {
+  const s = facts.peek()
+  facts.value = { ...s, flows: s.flows?.map(f => ({...f, name:'편집부 소식', lost: id===f.id
+    ? {at:NOW-60, what:'새 기사', why:'받는 곳이 닫혀 있습니다'} : null})) ?? null }
+  await settle()
+  return measure()
+}
 async function observation(active: boolean, unread: boolean) {
   const scene = facts.peek()
   facts.value = { ...scene, keepers: scene.keepers.map((k, i) => {
@@ -195,4 +202,4 @@ async function advanceClock() {
   await settle()
   return frameTimes.length - before
 }
-Object.assign(window, { probe: { ids: Object.keys(LOOKS), entries: Object.entries(LOOKS).map(([id,item]) => ({id, name:item.name})), show, measure, settle, reveal, refreshAsk, rename, observation, advanceClock, slots: DAY_SLOTS } })
+Object.assign(window, { probe: { ids: Object.keys(LOOKS), entries: Object.entries(LOOKS).map(([id,item]) => ({id, name:item.name})), show, measure, settle, reveal, refreshAsk, rename, undelivered, observation, advanceClock, slots: DAY_SLOTS } })

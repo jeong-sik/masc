@@ -1,6 +1,6 @@
 (** Signals that a Keeper's questions to the operator changed: one was asked,
     answered or withdrawn. Signal-only: consumers read [Query.keeperAsks]
-    again. A broadcast exception is logged;
+    again. A broadcast exception is counted and logged;
     {!Eio.Cancel.Cancelled} propagates. *)
 
 val asks_changed_event : string

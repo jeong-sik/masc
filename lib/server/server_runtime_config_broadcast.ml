@@ -1,17 +1,7 @@
 let announce () =
-  match
+  Sse_announcement.send ~event:Runtime_config_changed_event.event_type (fun () ->
     Sse.broadcast_to ~about:Sse_about.Workspace Sse.Observers
-      (Runtime_config_changed_event.json ~ts_unix:(Time_compat.now ()))
-  with
-  | () -> ()
-  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-  | exception exn ->
-    Otel_metric_store.inc_counter
-      Keeper_metrics.(to_string SseBroadcastFailures)
-      ~labels:[ "site", Runtime_config_changed_event.event_type ]
-      ();
-    Log.Server.warn "server_runtime_config_broadcast: %s failed: %s"
-      Runtime_config_changed_event.event_type (Printexc.to_string exn)
+      (Runtime_config_changed_event.json ~ts_unix:(Time_compat.now ())))
 ;;
 
 let logged ~failed ~otherwise work =

@@ -1,7 +1,9 @@
 (** SSE broadcast helper for keeper chat persistence events.
 
-    Mirrors [Keeper_registry_broadcast]: a pure side-effect wrapper
-    around [Sse.broadcast] with a failure counter + WARN log. *)
+    Mirrors [Keeper_registry_broadcast]. *)
+
+let chat_appended_event = "keeper_chat_appended"
+let chat_operation_event = "keeper_chat_operation_event"
 
 let audio_clip_to_json (clip : Keeper_chat_types.audio_clip) =
   let base =
@@ -30,13 +32,13 @@ let audio_clip_to_json (clip : Keeper_chat_types.audio_clip) =
   with_optional base
 
 let chat_appended ~keeper_name ?connector ?server_name ?channel_name ?audio () =
-  try
+  Sse_announcement.send ~event:chat_appended_event ~keeper_name (fun () ->
     let sanitize_opt = function
       | None -> None
       | Some raw -> Keeper_connector_names.sanitize_display_name raw
     in
     let fields =
-      [ ("type", `String "keeper_chat_appended");
+      [ ("type", `String chat_appended_event);
         ("name", `String keeper_name);
         ("ts_unix", `Float (Time_compat.now ()));
       ]
@@ -63,26 +65,15 @@ let chat_appended ~keeper_name ?connector ?server_name ?channel_name ?audio () =
     in
     Option.iter
       (fun about -> Sse.broadcast ~about (`Assoc fields))
-      (Keeper_event_topic.of_keeper_name keeper_name)
-  with
-  | Eio.Cancel.Cancelled _ as e -> raise e
-  | exn ->
-    Otel_metric_store.inc_counter
-      Keeper_metrics.(to_string SseBroadcastFailures)
-      ~labels:[ ("keeper", keeper_name); ("site", "chat_appended") ]
-      ();
-    Log.Keeper.warn
-      "keeper_chat_broadcast: chat_appended name=%s failed: %s"
-      keeper_name
-      (Printexc.to_string exn)
-
+      (Keeper_event_topic.of_keeper_name keeper_name))
+;;
 
 let operation_event_to_json ~keeper_name ~operation_id ~position ~event =
   let position_fields =
     Option.fold ~none:[] ~some:Chat_frame_position.to_observer_fields position
   in
   `Assoc
-    ([ "type", `String "keeper_chat_operation_event"
+    ([ "type", `String chat_operation_event
      ; "name", `String keeper_name
      ; "operation_id", `String operation_id
      ; "ag_ui_event", Ag_ui.event_to_json event
@@ -92,22 +83,10 @@ let operation_event_to_json ~keeper_name ~operation_id ~position ~event =
 ;;
 
 let operation_event ~keeper_name ~operation_id ~position ~event =
-  try
+  Sse_announcement.send ~event:chat_operation_event ~keeper_name (fun () ->
     Option.iter
       (fun about ->
         Sse.broadcast_to ~about Sse.Observers
           (operation_event_to_json ~keeper_name ~operation_id ~position ~event))
-      (Keeper_event_topic.of_keeper_name keeper_name)
-  with
-  | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | exn ->
-    Otel_metric_store.inc_counter
-      Keeper_metrics.(to_string SseBroadcastFailures)
-      ~labels:[ "keeper", keeper_name; "site", "chat_operation_event" ]
-      ();
-    Log.Keeper.warn
-      "keeper_chat_broadcast: operation_event name=%s operation_id=%s failed: %s"
-      keeper_name
-      operation_id
-      (Printexc.to_string exn)
+      (Keeper_event_topic.of_keeper_name keeper_name))
 ;;

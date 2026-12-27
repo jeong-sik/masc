@@ -486,23 +486,10 @@ let with_wiki_lock ~tool_name ~start_time ctx f : Tool_result.result =
        runtime_err ~tool_name ~start_time
          (sprintf "Wiki lock error: %s" (File_lock_eio.durable_lock_error_to_string error)))
 
-(* It does not wait for a slow reader, so a writer sends it with the wiki lock
-   held. *)
 let announce_page_saved ~page ~revision =
-  match
-    Sse.broadcast_to ~about:Sse_about.Workspace Sse.Observers
-      (`Assoc
-        [ "type", `String "tui_v2_dataset_changed"
-        ; "dataset", `String "wiki"
-        ; "slug", `String page
-        ; "revision", `Int revision
-        ; "ts_unix", `Float (Time_compat.now ())
-        ])
-  with
-  | () -> ()
-  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-  | exception exn ->
-    Log.Server.warn "wiki dataset broadcast skipped: %s" (Printexc.to_string exn)
+  Tui_dataset_event.announce ~dataset:"wiki"
+    ~fields:[ "slug", `String page; "revision", `Int revision ]
+    ()
 
 (* Page, then one log line, then the index, then the notice, all under the
    wiki lock. The page is already on disk when the log and the index are

@@ -149,7 +149,7 @@ let run_background_probe ~base_path =
     match Hashtbl.find_opt cache_tbl base_path with
     | Some entry -> entry.snapshot <- Some (finished_at, Ok snap)
     | None -> ());
-  Env.announce_v2_dataset ~dataset:"infra_sandboxes" ()
+  Tui_dataset_event.announce ~dataset:"infra_sandboxes" ()
 ;;
 
 let record_probe_failure ~base_path exn =
@@ -168,7 +168,7 @@ let record_probe_failure ~base_path exn =
       in
       entry.snapshot <- Some (now, snapshot))
       (Hashtbl.find_opt cache_tbl base_path));
-  Env.announce_v2_dataset ~dataset:"infra_sandboxes" ()
+  Tui_dataset_event.announce ~dataset:"infra_sandboxes" ()
 ;;
 
 let trigger_probe ~sw ~base_path =

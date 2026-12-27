@@ -53,22 +53,3 @@ let error_json ?field ?(extra = []) ~code message =
 ;;
 
 let sha256_hex text = Agent_core_sha256.hex text
-
-let announce_v2_dataset ~dataset ?(extra = []) () =
-  match
-    Sse.broadcast_to ~about:Sse_about.Workspace Sse.Observers
-      (`Assoc
-        ([ "type", `String "tui_v2_dataset_changed"
-         ; "dataset", `String dataset
-         ]
-         @ extra
-         @ [ "ts_unix", `Float (Time_compat.now ()) ]))
-  with
-  | () -> ()
-  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-  | exception exn ->
-    Log.Server.warn
-      "tui_v2_dataset_changed (%s) broadcast skipped: %s"
-      dataset
-      (Printexc.to_string exn)
-;;

@@ -6,4 +6,5 @@ val approval_rules_changed_event : string
 val approval_rules_changed : unit -> unit
 (** Broadcast a signal-only [approval_rules_changed] event: the standing
     approval rules changed. Consumers ask [Query.dashboardGate] again. A
-    broadcast exception is logged; {!Eio.Cancel.Cancelled} propagates. *)
+    broadcast exception is counted and logged; {!Eio.Cancel.Cancelled}
+    propagates. *)

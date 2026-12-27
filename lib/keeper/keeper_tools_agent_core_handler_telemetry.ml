@@ -13,6 +13,8 @@ let public_board_occurrence_fields fields =
     | _ -> false) fields
   @ [ "tool_io_redacted", `Bool true ]
 
+let tool_call_event = "keeper_tool_call"
+
 let keeper_tool_call_event_json
       ~keeper_name
       ~keeper_turn_id
@@ -29,7 +31,7 @@ let keeper_tool_call_event_json
     else error_text, extra_fields
   in
   let fields =
-    [ "type", `String "keeper_tool_call"
+    [ "type", `String tool_call_event
     ; "name", `String keeper_name
     ; "keeper_turn_id", Json_encode.int_opt keeper_turn_id
     ; "tool_name", `String tool_name
@@ -88,11 +90,10 @@ let broadcast_keeper_tool_call_event
       ~disposition
       ?error_text
       ?(extra_fields = [])
-      ~site
       ~ts
       ()
   =
-  try
+  Sse_announcement.send ~event:tool_call_event ~keeper_name (fun () ->
     Option.iter
       (fun about ->
         Sse.broadcast ~about
@@ -106,20 +107,7 @@ let broadcast_keeper_tool_call_event
              ~extra_fields
              ~ts
              ()))
-      (Keeper_event_topic.of_keeper_name keeper_name)
-  with
-  | Eio.Cancel.Cancelled _ as e -> raise e
-  | exn ->
-    Otel_metric_store.inc_counter
-      Keeper_metrics.(to_string SseBroadcastFailures)
-      ~labels:[ "keeper", keeper_name ]
-      ();
-    Log.Keeper.warn
-      "keeper tool-call SSE broadcast failed: keeper=%s tool=%s site=%s err=%s"
-      keeper_name
-      tool_name
-      site
-      (Printexc.to_string exn)
+      (Keeper_event_topic.of_keeper_name keeper_name))
 ;;
 
 let append_tool_exec_decision_log ~config ~keeper_name ~site entry =
@@ -208,7 +196,7 @@ let publish ~origin ~config ~keeper_name ~keeper_turn_id ~input ~output
       tool_io_preview_fields ~tool_name ~input ~output () @ invocation_fields
     in
     broadcast_keeper_tool_call_event ~keeper_name ~keeper_turn_id ~tool_name ~duration_ms
-      ~disposition:result ?error_text ~extra_fields ~site ~ts ());
+      ~disposition:result ?error_text ~extra_fields ~ts ());
   report "decision" (fun () ->
     let result_bytes = Tool_result.with_message result String.length in
     append_tool_exec_decision_log ~config ~keeper_name ~site

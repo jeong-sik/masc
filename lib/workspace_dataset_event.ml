@@ -306,19 +306,11 @@ let broadcast_dataset ~broadcast fields dataset =
            @ [ "ts_unix", `Float (Time_compat.now ()) ])))
     (about dataset)
 
-let report_failure dataset exn =
-  let name = dataset_name dataset in
-  Otel_metric_store.inc_counter
-    Keeper_metrics.(to_string SseBroadcastFailures)
-    ~labels:[ "site", event_type ^ ":" ^ name ]
-    ();
-  Log.Keeper.warn "workspace_dataset_event: %s %s failed: %s" event_type name
-    (Printexc.to_string exn)
+let event_name dataset = event_type ^ ":" ^ dataset_name dataset
 
 let send ~broadcast fields dataset =
-  match broadcast_dataset ~broadcast fields dataset with
-  | () -> ()
-  | exception exn -> report_failure dataset exn
+  Sse_announcement.send_from_writer ~event:(event_name dataset) (fun () ->
+    broadcast_dataset ~broadcast fields dataset)
 
 let to_observers ~about json = Sse.broadcast_to ~about Sse.Observers json
 
@@ -337,7 +329,7 @@ let try_announce dataset =
   | () -> Ok ()
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
   | exception exn ->
-    report_failure dataset exn;
+    Sse_announcement.report_failure ~event:(event_name dataset) exn;
     Error exn
 
 let announce_lane_addon ~instance_id ~visibility =

@@ -137,35 +137,13 @@ let emit_in_turn_liveness_pulse ~(ctx : _ context) ~(meta : keeper_meta) =
          "in-turn elapsed gauges failed for %s: %s"
          meta.name
          (Printexc.to_string exn));
-    (try
-       let json =
-         `Assoc
-           [ "type", `String "keeper_heartbeat"
-           ; "name", `String meta.name
-           ; "ts_unix", `Float now_ts
-           ; "phase", `String "turn_running"
-           ; "in_turn", `Bool true
-           ; "in_flight_elapsed_ms",
-             `Float (in_flight_elapsed_ms ~now_ts ~started_at:obs.started_at)
-           ; "since_last_progress_ms",
-             `Float (since_last_progress_ms ~now_ts ~last_progress_at:obs.last_progress_at)
-           ]
-       in
-       Option.iter
-         (fun about ->
-           Sse.broadcast ~about json;
-           Sse.broadcast_presence ~about json)
-         (Keeper_event_topic.of_keeper_name meta.name)
-     with
-     | Eio.Cancel.Cancelled _ as e -> raise e
-     | exn ->
-       Otel_metric_store.inc_counter
-         Keeper_metrics.(to_string SseBroadcastFailures)
-         ~labels:[ "keeper", meta.name ]
-         ();
-       Log.Keeper.error
-         "in-turn heartbeat SSE broadcast failed: %s"
-         (Printexc.to_string exn))
+    Keeper_heartbeat_broadcast.send ~keeper_name:meta.name ~ts_unix:now_ts
+      [ "phase", `String "turn_running"
+      ; "in_turn", `Bool true
+      ; "in_flight_elapsed_ms", `Float (in_flight_elapsed_ms ~now_ts ~started_at:obs.started_at)
+      ; ( "since_last_progress_ms"
+        , `Float (since_last_progress_ms ~now_ts ~last_progress_at:obs.last_progress_at) )
+      ]
   | _ -> ()
 ;;
 

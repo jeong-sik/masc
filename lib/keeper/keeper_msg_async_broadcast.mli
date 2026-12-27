@@ -1,6 +1,6 @@
 (** Signals that the open background runs of a Keeper changed: a record was
     written to or removed from the active inventory. Signal-only: consumers
-    ask [Query.asyncRequests] again. A broadcast exception is logged;
+    ask [Query.asyncRequests] again. A broadcast exception is counted and logged;
     {!Eio.Cancel.Cancelled} propagates. *)
 
 val requests_changed_event : string

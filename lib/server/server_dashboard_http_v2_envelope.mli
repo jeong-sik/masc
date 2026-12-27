@@ -31,13 +31,3 @@ val error_json :
 
 val sha256_hex : string -> string
 (** Lowercase 64-character SHA-256 hex digest of raw bytes. *)
-
-val announce_v2_dataset :
-  dataset:string ->
-  ?extra:(string * Yojson.Safe.t) list ->
-  unit ->
-  unit
-(** Broadcast a lightweight zero-row invalidation token over the observer SSE
-    channel without raising or yielding. Uses
-    [tui_v2_dataset_changed] so existing [workspace_dataset_changed] readers
-    remain unaffected while v2 clients revalidate incrementally. *)

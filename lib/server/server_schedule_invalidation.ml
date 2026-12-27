@@ -16,13 +16,6 @@ let start ~sw ~mono_clock =
 (* The runner's holds are not store writes: they live in memory. It runs on
    its own fiber, so it publishes directly. *)
 let announce ~base_path =
-  try publish ~base_path with
-  | Eio.Cancel.Cancelled _ as e -> raise e
-  | exn ->
-    Otel_metric_store.inc_counter
-      Keeper_metrics.(to_string SseBroadcastFailures)
-      ~labels:[ "site", Schedule_invalidation_event.event_type ]
-      ();
-    Log.Server.warn "schedules: publishing %s for %s failed: %s"
-      Schedule_invalidation_event.event_type base_path (Printexc.to_string exn)
+  Sse_announcement.send ~event:Schedule_invalidation_event.event_type (fun () ->
+    publish ~base_path)
 ;;

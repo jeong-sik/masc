@@ -1,21 +1,10 @@
-let announce (base_path, keeper_name) =
-  match
+let announce (_base_path, keeper_name) =
+  Sse_announcement.send ~event:Keeper_event_queue_changed_event.event_type ~keeper_name (fun () ->
     Option.iter
       (fun about ->
         Sse.broadcast_to ~about Sse.Observers
           (Keeper_event_queue_changed_event.to_json ~keeper_name))
-      (Keeper_event_topic.of_keeper_name keeper_name)
-  with
-  | () -> ()
-  | exception (Eio.Cancel.Cancelled _ as e) -> raise e
-  | exception exn ->
-    Otel_metric_store.inc_counter
-      Keeper_metrics.(to_string SseBroadcastFailures)
-      ~labels:[ "site", Keeper_event_queue_changed_event.event_type ]
-      ();
-    Log.Server.warn "keeper event queue: broadcast %s for %s in %s failed: %s"
-      Keeper_event_queue_changed_event.event_type keeper_name base_path
-      (Printexc.to_string exn)
+      (Keeper_event_topic.of_keeper_name keeper_name))
 ;;
 
 (* Both stores call the observer on the writer -- the event queue under the

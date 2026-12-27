@@ -901,24 +901,8 @@ let rec dispatch_event_with_audit_internal
               ]
             ();
           notify_state_change_observer ~base_path:entry.base_path;
-          (* Broadcast phase transition to SSE subscribers *)
-          (try
-             Option.iter
-               (fun about ->
-                 Sse.broadcast ~about
-                   (`Assoc
-                       [ "type", `String "keeper_phase_changed"
-                       ; "name", `String name
-                       ; ( "prev_phase"
-                         , `String (Keeper_state_machine.phase_to_string tr.prev_phase) )
-                       ; "new_phase", `String (Keeper_state_machine.phase_to_string tr.new_phase)
-                       ; "event", `String (Keeper_state_machine.event_to_string event)
-                       ; "ts_unix", `Float now
-                       ]))
-               (Keeper_event_topic.of_keeper_name name)
-           with
-           | Eio.Cancel.Cancelled _ as e -> raise e
-           | exn -> record_phase_broadcast_failure ~name exn);
+          Keeper_registry_broadcast.phase_changed ~name ~prev_phase:tr.prev_phase
+            ~new_phase:tr.new_phase ~event ~ts_unix:now;
           List.iter
             (execute_entry_action_observability ~name ~phase:tr.new_phase ~ts_unix:now)
             tr.entry_actions;

@@ -45,7 +45,6 @@ val key_cache_n : string
 val key_prompt_n : string
 
 (** Callback name labels used as Otel_metric_store + log identifiers. *)
-val callback_label_after_turn_sse_broadcast : string
 val callback_label_post_tool_log_write : string
 val callback_label_on_tool_executed : string
 val callback_label_on_error : string

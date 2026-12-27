@@ -78,18 +78,21 @@ let bounded run ~clock ~timeout_s ~part ~when_cut action =
   logged run ~part ~when_cut (fun () ->
     Eio.Time.with_timeout_exn clock timeout_s action)
 
+let shutdown_event = "notifications/shutdown"
+
 let notify_clients run ~clock =
   let started_at = Unix.gettimeofday () in
-  Sse.broadcast ~about:Sse.About.Workspace
-    (`Assoc
-      [ "jsonrpc", `String "2.0"
-      ; "method", `String "notifications/shutdown"
-      ; ( "params"
-        , `Assoc
-            [ "reason", `String run.signal_name
-            ; "message", `String "Server is shutting down, please reconnect"
-            ] )
-      ]);
+  Masc.Sse_announcement.send ~event:shutdown_event (fun () ->
+    Sse.broadcast ~about:Sse.About.Workspace
+      (`Assoc
+        [ "jsonrpc", `String "2.0"
+        ; "method", `String shutdown_event
+        ; ( "params"
+          , `Assoc
+              [ "reason", `String run.signal_name
+              ; "message", `String "Server is shutting down, please reconnect"
+              ] )
+        ]));
   (* Each subscriptions/listen stream gets its cancellation and completion
      result now, while its sender can still write them; the delay below lets
      them go out before the switch is cancelled. A listen opened from here on

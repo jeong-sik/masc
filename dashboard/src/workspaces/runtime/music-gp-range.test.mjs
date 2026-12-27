@@ -2,6 +2,7 @@
 import { expect, it } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
+import { tunings } from '../../../../tools/alphatex/studio-sheet.mjs'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { copyWritten, deleteWritten, moveWritten, pasteWritten } from '../../../../tools/alphatex/studio-web/gp-range.mjs'
 import { setAutomation, setBeatText, setMeasure, tempoAt } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
@@ -9,7 +10,9 @@ import { editBeat, editMeasure } from '../../../../tools/alphatex/studio-web/gp-
 import { harmonyOf } from '../../../../tools/alphatex/studio-web/gp-harmony-edit.mjs'
 import { editPitch, noteAt, tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
 import { copyTrack } from '../../../../tools/alphatex/studio-web/gp-track-copy.mjs'
+import { removeTrack } from '../../../../tools/alphatex/studio-web/gp-track-order.mjs'
 import { setTrack } from '../../../../tools/alphatex/studio-web/gp-track.mjs'
+import { retuneStaff } from '../../../../tools/alphatex/studio-web/gp-transpose.mjs'
 import { setMark } from '../../../../tools/alphatex/studio-web/gp-marks.mjs'
 import { editMix } from '../../../../tools/alphatex/studio-web/gp-mix-edit.mjs'
 import { stripAt } from '../../../../tools/alphatex/score-mix.mjs'
@@ -144,8 +147,46 @@ it('rejects other sessions, forged clips, changed instruments and invalid ranges
   editor.edit(setTrack(at(0), { program: 31 }))
   expect(() => editor.edit(pasteWritten(block, 0))).toThrow(/트랙/)
   editor.undo()
+  editor.edit(retuneStaff(at(0), { tuning: tunings['Drop D'], capo: 0, keep: 'frets' }))
+  const tuned = editor.current
+  expect(() => editor.edit(pasteWritten(block, 0))).toThrow(/조율/)
+  expect(editor.current).toBe(tuned)
+  editor.undo()
+  editor.edit(setTrack(at(0), { name: 'Guitar' }))
   editor.edit(pasteWritten(block, 4))
   expect(frets(editor)[1]).toEqual([3, 2, 1, 0, 2, 1])
+})
+
+it('never pastes music and mixer changes into a replacement that reuses the part number and instrument', () => {
+  const editor = start(), third = at(1, 2), name = 'Guitar'
+  editor.edit(copyTrack(at(0), { name, empty: false }))
+  editor.edit(editPitch(third, 'move', { string: 1, fret: 7 }))
+  const pan = { kind: 'pan', bar: 1, track: 2, position: 0.25, value: 96, linear: false }
+  editor.edit(editMix(null, pan))
+  const original = editor.current.tree, id = original.order[2]
+  const block = copyWritten(editor.current, 1, 1)
+  editor.edit(removeTrack(third))
+  editor.edit(copyTrack(at(0), { name, empty: true }))
+  editor.edit(editMeasure(0, 'insert'))
+  editor.undo()
+  const replacement = editor.current
+  expect(replacement.tree.order).toEqual(original.order)
+  expect(replacement.tree.parts.get(id)).not.toBe(original.parts.get(id))
+  for (const options of [{}, { times: 2, exclude: ['track'] }])
+    expect(() => editor.edit(pasteWritten(block, 0, options))).toThrow(/교체/)
+  expect(editor.current).toBe(replacement)
+  expect(editor.canRedo).toBe(true)
+  const saved = reopen(editor).current
+  expect(saved.score.tracks[2].staves[0].bars.every(bar => bar.isEmpty)).toBe(true)
+  expect(saved.mix).toEqual([])
+  editor.undo()
+  editor.undo()
+  expect(editor.current.tree.parts.get(id)).toBe(original.parts.get(id))
+  editor.edit(editMeasure(2, 'duplicate'))
+  editor.edit(pasteWritten(block, 5))
+  const restored = reopen(editor).current
+  expect(noteAt(restored.score, at(5, 2)).fret).toBe(7)
+  expect(restored.mix).toContainEqual({ ...pan, bar: 5 })
 })
 
 it('rejects a cut or insertion through a tie but can move and copy both ends together', () => {

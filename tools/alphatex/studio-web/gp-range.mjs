@@ -9,6 +9,7 @@ import { pasteCopies } from './gp-paste-options.mjs'
 import { checkInstruments, checkWritten, insertion, instruments, rememberBars, selection } from './gp-range-structure.mjs'
 
 const clips = new WeakMap()
+const partIdentities = tree => tree.order.map(id => tree.parts.get(id))
 
 // The GP reader chains each voice to the same numbered slot in the
 // following measure, including through empty measures. Change the width
@@ -55,7 +56,7 @@ export function copyWritten({ archiveId, tree, score }, first, last, { cut = fal
   transfer(tree, snapshot, snapshot.masters)
   const block = Object.freeze({ first, last, length: end - first })
   clips.set(block, {
-    archiveId, tree: snapshot, tempo: score.tempo, instruments: instruments(tree, score),
+    archiveId, tree: snapshot, tempo: score.tempo, instruments: instruments(tree, score), parts: partIdentities(tree),
     written: rememberBars(score, first, end), events, mix: copyMixSpan(tree, score, first, end),
   })
   return block
@@ -121,8 +122,16 @@ export function pasteWritten(block, before, options = {}) {
     checkInstruments(tree, score, clip.instruments)
     insertion(tree, score, before)
     const copies = pasteCopies(clip, options, new engine.Settings().importer.maxDecodingBufferSize)
-    return arrange(tree, score, [span(0, before), ...copies.map(c => span(block.first, block.last + 1, c)),
+    const check = arrange(tree, score, [span(0, before), ...copies.map(c => span(block.first, block.last + 1, c)),
       span(before, tree.masters.length)])
+    return next => {
+      // The isolated XML draft gets temporary identities. The reopened
+      // candidate inherits the editor's actual parts, including undo.
+      const parts = partIdentities(next.tree)
+      if (parts.length !== clip.parts.length || parts.some((part, i) => part !== clip.parts[i]))
+        throw new Error('복사한 뒤 트랙이 교체되었습니다. 구간을 다시 복사하세요.')
+      check(next)
+    }
   }
 }
 

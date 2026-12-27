@@ -1021,8 +1021,7 @@ let backoff_ms ~attempts =
 
 (* Safety-net timeout: if the gateway stays in Awaiting_hello longer than
    this, the next Heartbeat_tick will escape to Reconnect_pending.  This
-   prevents a permanent stall when Open_wss was dropped by the I/O layer
-   (stale conn_ref) or the server never sends Hello. *)
+   prevents a permanent stall when the server never sends Hello. *)
 let awaiting_hello_timeout_seconds = 30.0
 
 (* ── Transition function ────────────────────────────────────────
@@ -1347,11 +1346,8 @@ let handle_wss_closed t ~now_mono ~code ~reason =
         in
         ( t'
         , [ Close_wss { code; reason }
-            (* Emit Close_wss so the I/O layer clears conn_ref even when
-               the close originated from a server Close frame (where the
-               socket is already shutting down). Without this, conn_ref
-               stays Some and blocks the next Open_wss, permanently
-               stalling in Awaiting_hello. *)
+            (* The I/O layer lets go of a connection only on Close_wss, also
+               when the server's own Close frame ended it. *)
           ; Schedule_backoff { delay_ms }
           ; Log
               { level = `Warn
@@ -1369,8 +1365,7 @@ let handle_connect_failed t ~now_mono ~reason =
   | Awaiting_hello | Identifying | Resuming ->
       (* The socket never came up. Drive the same backoff reconnect as a
          non-fatal Wss_closed, reusing [backoff_ms] / [make_reconnect_pending].
-         No Close_wss: there is no open connection to tear down (conn_ref was
-         never set by the I/O layer's Open_wss handler). *)
+         No Close_wss: there is no open connection to tear down. *)
       let resume_context = capture_resume_context t in
       let resumable = Option.is_some resume_context in
       let delay_ms = backoff_ms ~attempts:t.reconnect_attempts in

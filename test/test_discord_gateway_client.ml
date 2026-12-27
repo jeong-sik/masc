@@ -20,31 +20,6 @@ let dummy_frame : State.frame =
   ; d = `Assoc [ ("heartbeat_interval", `Int 41_250) ]
   }
 
-let check_continue label input expected =
-  check bool label expected
-    (Client.For_testing.reader_should_continue_after_input input)
-
-let test_reader_stops_after_close_input () =
-  check_continue "close input stops reader"
-    (State.Wss_closed { code = 1000; reason = "remote close" })
-    false
-
-let test_reader_continues_after_non_close_inputs () =
-  let cases =
-    [ "connect", State.Connect_requested
-    ; "frame", State.Frame_received dummy_frame
-    ; "parse_error", State.Frame_parse_error "bad json"
-    ; "heartbeat_tick", State.Heartbeat_tick
-    ; "heartbeat_ack_timeout", State.Heartbeat_ack_timeout
-    ; "hello_timeout", State.Hello_timeout
-    ; "backoff_elapsed", State.Backoff_elapsed
-    ; "status_change", State.Status_change State.Online
-    ]
-  in
-  List.iter
-    (fun (label, input) -> check_continue label input true)
-    cases
-
 let test_ingress_isolates_lanes_and_preserves_lane_fifo () =
   Eio_main.run (fun _env ->
     Eio.Switch.run (fun sw ->
@@ -367,7 +342,7 @@ type socket =
 
 let fake_gateway () =
   let connections = Eio.Stream.create 1 in
-  let transport : socket Client.For_testing.transport =
+  let transport : socket Gateway_socket.transport =
     { connect = (fun ~sw ~url:_ ->
         let closed, close = Eio.Promise.create () in
         let socket =
@@ -626,13 +601,6 @@ let () =
             test_step_keeps_an_unchanged_policy
         ; test_case "the policy is re-read on every step" `Quick
             test_step_rereads_the_policy_each_time
-        ] )
-    ; ( "reader_policy"
-      , [
-          test_case "stops after WSS close input" `Quick
-            test_reader_stops_after_close_input
-        ; test_case "continues after non-close inputs" `Quick
-            test_reader_continues_after_non_close_inputs
         ] )
     ; ( "dispatch"
       , [ test_case

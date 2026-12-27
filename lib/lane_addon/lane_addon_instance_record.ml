@@ -118,9 +118,10 @@ let persist ?(attaching = false) m e =
     match Lane_addon_instance.offload (fun () -> write ~store:m.Lane_addon_instance.store ~instance_id:e.Lane_addon_instance.instance_id json) with
     | Ok () ->
         commit ~unconfirmed:Fun.id;
-        (* A retry cannot supply a result until the binding points to it.
-           Restore the address before notifying either set of readers. *)
-        if Option.is_some !committed && e.Lane_addon_instance.observation_failed
+        (* The first publication identifies a replacement for open package
+           questions. A retry also restores any withdrawn result address. *)
+        let first_publication = seq = 1 && Option.is_none e.Lane_addon_instance.package.presentation.study in
+        if Option.is_some !committed && (first_publication || e.Lane_addon_instance.observation_failed)
            && not e.Lane_addon_instance.stopping && e.Lane_addon_instance.state = Lifecycle.Attached then (
           e.Lane_addon_instance.observation_failed <- false;
           Lane_addon_instance.notify_question_target e);

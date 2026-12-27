@@ -2297,7 +2297,7 @@ let test_a_question_waits_for_the_operator_and_the_answer_starts_a_cycle () =
      | _ -> fail "an open question must wait");
     (match Lane_addon_host_cycle.installation_questions ~config ~reader:(question_reader Lane_addon_sources.Operator_configuration) with
      | Ok [ {declaration_id = "quiz"; rows = [ ("q1", (asked, Keeper_ask.Open)) ];
-             target = Some (Lane_addon_host_cycle.Package "quiz-package")} ] ->
+             target = Some (Lane_addon_host_cycle.Package {addon_id = "quiz-package"; _})} ] ->
        check string "asked by the installation" "Host request fixture" asked.Lane_addon_asks.title
      | Ok _ | Error _ -> fail "the question must be listed open under its declaration");
     check bool "the answer is recorded" true (Result.is_ok (answer config "q1"));
@@ -2309,23 +2309,71 @@ let test_a_question_waits_for_the_operator_and_the_answer_starts_a_cycle () =
                                                ; "response", `Assoc [ "kind", `String "chose"; "choice_ids", `List [ `String "facts" ] ] ] ]);
     check bool "the Keeper question log is untouched" false (Sys.file_exists (Filename.concat root ".masc/keeper_ask")))
 
+let watch_question_targets refreshes _clock _config =
+  let id = Printf.sprintf "question-target-%d" (Unix.getpid ()) in
+  let waiting = Workspace_dataset_event.Dashboard_observation
+      {topic = `Installation_asks; scope = `Workspace} in
+  Sse.subscribe_external ~id ~may_read:(fun _ -> true)
+    ~callback:(fun (event : Sse.external_event) ->
+      match event.ext_payload with
+      | `Assoc fields ->
+          if Workspace_dataset_event.of_fields fields = Ok waiting then incr refreshes
+      | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> ()) ();
+  fun () -> Sse.unsubscribe_external id
+
+let test_package_question_survives_a_worker_replacement () =
+  let refreshes = ref 0 in
+  with_installation ~owner_setup:(watch_question_targets refreshes)
+    ~manifest:asking_manifest ~listing:[ask "still-open"] (fun clock config worker _ _ ->
+      let active () =
+        match Lane_addon_instance.entries (Lane_addon_instance.manager config) with
+        | [entry] when entry.seq > 0 -> Some entry.instance_id
+        | [_] | [] | _ :: _ :: _ -> None in
+      let target reader =
+        match Lane_addon_host_cycle.installation_questions ~config ~reader |> unwrap with
+        | [{declaration_id = "quiz"; rows = ["still-open", (_, Keeper_ask.Open)]; target}] -> target
+        | _ -> fail "expected the same open decision" in
+      let package reader =
+        match target reader with
+        | Some (Lane_addon_host_cycle.Package {addon_id = "quiz-package"; answer_instance_id}) ->
+            answer_instance_id
+        | _ -> fail "missing package link" in
+      let shared = question_reader (Lane_addon_sources.Keeper "helper") in
+      await clock (fun () -> cycles config >= 1 && Option.is_some (active ()));
+      let first = active () in
+      check (option string) "the serving instance" first (package operator_reader);
+      check (option string) "a shared reader sees only the link" None (package shared);
+      let directory = Lane_addon_declaration_files.configuration_directory config in
+      let configure text =
+        write (Filename.concat directory "quiz.toml") text;
+        ignore (reconcile config directory) in
+      configure ("enabled=false
+" ^ declaration);
+      await clock (fun () -> Lane_addon_inventory.live_instances ~config = []);
+      check bool "retiring the worker does not retire the question" true
+        (Option.is_none (target operator_reader));
+      let release, resume = Eio.Promise.create () in
+      let reading = ref false in
+      worker.observe_rows := (fun () -> reading := true; Eio.Promise.await release; []);
+      configure declaration;
+      await clock (fun () -> !reading);
+      check (option string) "a connection alone cannot release the old request" None (package operator_reader);
+      let before = !refreshes in
+      Eio.Promise.resolve resume ();
+      await clock (fun () -> Option.is_some (active ()));
+      check bool "the first publication refreshes open questions" true (!refreshes > before);
+      let next = active () in
+      check bool "another worker is serving" true (first <> next);
+      check (option string) "the question followed that worker" next (package operator_reader);
+      check (option string) "the replacement remains private" None (package shared))
+
 let test_study_is_scoped_to_the_granted_installation () =
   let manifest = asking_manifest ^ {|[interface]
 presentation='''{"study":{"questions_lane":"answers","measures_lane":"all","review_lane":"again",
   "scorecard_lane":"score","topics_lane":"subjects","sessions_lane":"games"}}'''
 |} in
   let refreshes = ref 0 in
-  let owner_setup _clock _config =
-    let id = Printf.sprintf "study-address-%d" (Unix.getpid ()) in
-    let waiting = Workspace_dataset_event.Dashboard_observation
-        {topic = `Installation_asks; scope = `Workspace} in
-    Sse.subscribe_external ~id ~may_read:(fun _ -> true)
-      ~callback:(fun (event : Sse.external_event) ->
-        match event.ext_payload with
-        | `Assoc fields ->
-            if Workspace_dataset_event.of_fields fields = Ok waiting then incr refreshes
-        | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> ()) ();
-    fun () -> Sse.unsubscribe_external id in
+  let owner_setup = watch_question_targets refreshes in
   with_installation ~owner_setup ~manifest ~declaration:wiki_granted ~listing:[ask "first"]
     (fun clock config worker _ _ ->
       await clock (fun () -> cycles config >= 1);
@@ -2547,7 +2595,7 @@ let test_a_question_is_for_a_keeper_that_called () =
        | Ok _ -> ()
        | Error _ -> fail "the call must reach the worker");
       let asked () = match Lane_addon_host_cycle.installation_questions ~config ~reader:(question_reader Lane_addon_sources.Operator_configuration) with
-        | Ok [ {declaration_id = "quiz"; rows; target = Some (Lane_addon_host_cycle.Package "quiz-package")} ] ->
+        | Ok [ {declaration_id = "quiz"; rows; target = Some (Lane_addon_host_cycle.Package {addon_id = "quiz-package"; _})} ] ->
           List.map (fun (id, ((ask : Lane_addon_asks.ask), _)) ->
               id, Option.map (fun ({ keeper; called } : Lane_addon_asks.asked_for) -> Keeper_id.Keeper_name.to_string keeper, called)
                     ask.asked_for) rows
@@ -3035,6 +3083,8 @@ let () =
     ; ( "asks"
       , [ test_case "a question waits for the operator and the answer starts a cycle" `Quick
             test_a_question_waits_for_the_operator_and_the_answer_starts_a_cycle
+        ; test_case "a package question follows the first publication of a replacement" `Quick
+            test_package_question_survives_a_worker_replacement
         ; test_case "study belongs to the operator and targets the active worker" `Quick
             test_study_is_scoped_to_the_granted_installation
         ; test_case "an answer clears an open ask while a different host request runs" `Quick

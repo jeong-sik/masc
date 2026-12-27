@@ -940,7 +940,11 @@ let installation_ask_json ?target ~declaration_id (ask_id, ((ask : Lane_addon_as
        | Some (Lane_addon_host_cycle.Study address) -> ["study", study_json address]
        | Some Study_waiting -> ["study", `Assoc ["state", `String "waiting_for_worker"]]
        | Some Study_disabled -> ["study", `Assoc ["state", `String "disabled"]]
-       | Some (Package addon_id) -> ["addon_id", `String addon_id])
+       | Some (Package {addon_id; answer_instance_id}) ->
+           ("addon_id", `String addon_id) ::
+           (match answer_instance_id with
+            | None -> []
+            | Some id -> ["answer_instance_id", `String id]))
 
 let asks_payload ~config ~reader ~include_resolved =
   let* questions = Lane_addon_host_cycle.installation_questions ~config ~reader in

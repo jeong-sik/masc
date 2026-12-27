@@ -465,7 +465,11 @@ let answer_installation_question ~config ~declaration_id ~ask_id ~submissions ~r
     result)
 
 type study_address = string * Lane_addon_presentation.study
-type question_target = Study of study_address | Study_waiting | Study_disabled | Package of string
+type question_target =
+  | Study of study_address
+  | Study_waiting
+  | Study_disabled
+  | Package of { addon_id : string; answer_instance_id : string option }
 type question_group = {
   declaration_id : string;
   rows : Lane_addon_asks.row list;
@@ -512,7 +516,14 @@ let question_group ~(reader : Lane_addon_visibility.reader) ~studies live declar
         match study_of_worker entry, reader.access with
         | Some address, Lane_addon_sources.Operator_configuration -> Some (Study address)
         | Some _, (Keeper _ | Unauthenticated) -> None
-        | None, (Operator_configuration | Keeper _ | Unauthenticated) -> Some (Package entry.package.id)
+        | None, access ->
+            (* The package link is public on a shared question. An operator
+               may also need to distinguish a replacement from a worker that
+               has started but has not yet published its first observation. *)
+            let answer_instance_id = match access with
+              | Operator_configuration when entry.seq > 0 -> Some entry.instance_id
+              | Operator_configuration | Keeper _ | Unauthenticated -> None in
+            Some (Package {addon_id = entry.package.id; answer_instance_id})
   in
   {declaration_id; rows; target}
 

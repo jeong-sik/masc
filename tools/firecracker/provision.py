@@ -1,0 +1,141 @@
+"""Prepare Firecracker block devices without mounting guest storage on the host."""
+
+import os
+from pathlib import Path
+from shutil import which
+import stat
+import subprocess
+from tempfile import TemporaryDirectory
+
+from boot_plan import BootPlan, volume_bytes
+
+# Empty ext4 metadata and the journal need space in addition to the file data.
+_MIB = 1024 * 1024
+_BOOT_METADATA_BYTES = 16 * _MIB
+_OWNER_FILE = ".masc-volume-owner"
+
+
+def _mkfs() -> str:
+    program = which("mke2fs")
+    if program is None or not os.path.isabs(program):
+        raise ValueError("put e2fsprogs mke2fs on an absolute PATH entry")
+    return program
+
+
+def check_dependencies() -> None:
+    _mkfs()
+
+
+def _private_dir(path: Path) -> None:
+    path.mkdir(mode=0o700, exist_ok=True)
+    info = path.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+            or stat.S_IMODE(info.st_mode) != 0o700):
+        raise ValueError("volume storage must be an owned private directory")
+
+
+def _write(path: Path, data: bytes, mode: int = 0o400) -> None:
+    with path.open("xb") as stream:
+        stream.write(data)
+        os.fchmod(stream.fileno(), mode)
+
+
+def _format(target: Path, *, size: int, source: Path) -> None:
+    with target.open("xb") as disk:
+        os.fchmod(disk.fileno(), 0o600)
+        disk.truncate(size)
+    # Every format targets a new sparse file. Never format an existing volume,
+    # even if it is unreadable or the guest could not mount it.
+    result = subprocess.run(
+        [_mkfs(), "-q", "-F", "-t", "ext4", "-m", "0", "-E",
+         "root_owner=0:0,lazy_itable_init=1,lazy_journal_init=1",
+         "-d", str(source), str(target)],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if result.returncode:
+        raise ValueError(f"mke2fs failed with status {result.returncode}")
+    with target.open("rb") as disk:
+        os.fsync(disk.fileno())
+
+
+def _work_drive(plan: BootPlan, store: Path) -> Path:
+    volumes = store / "volumes"
+    parent = volumes / plan.workspace
+    _private_dir(volumes)
+    _private_dir(parent)
+    disk = parent / (plan.keeper + ".ext4")
+    size = volume_bytes(plan.work_size)
+    try:
+        info = disk.lstat()
+    except FileNotFoundError:
+        with TemporaryDirectory(dir=parent) as tmp:
+            source = Path(tmp) / "tree"
+            source.mkdir()
+            source.chmod(0o755)
+            _write(source / _OWNER_FILE, (plan.volume_owner + "\n").encode())
+            (source / plan.keeper).mkdir(mode=0o700)
+            new = Path(tmp) / "new.ext4"
+            _format(new, size=size, source=source)
+            # Atomic publication without ever replacing another disk.
+            os.link(new, disk)
+        directory = os.open(parent, os.O_DIRECTORY | os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+        info = disk.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_mode & 0o077 or info.st_nlink != 1):
+        raise ValueError("work volume must be a private, unshared regular file")
+    if info.st_size != size:
+        raise ValueError("work volume size differs from the requested capacity; disk preserved")
+    return disk
+
+
+def _provision_drive(plan: BootPlan, run_dir: Path) -> Path:
+    disk = run_dir / "provision.ext4"
+    with TemporaryDirectory(dir=run_dir) as tmp:
+        source = Path(tmp) / "tree"
+        source.mkdir()
+        source.chmod(0o755)
+        (source / "identity").mkdir(mode=0o700)
+        _write(source / _OWNER_FILE, (plan.volume_owner + "\n").encode())
+        for leaf, content in plan.payload.items():
+            _write(source / leaf, content, 0o500 if leaf == "masc-exec-shim" else 0o400)
+        # Leave room for allocation groups and inode tables. Round up to MiB.
+        total = sum(map(len, plan.payload.values()))
+        size = _BOOT_METADATA_BYTES + ((2 * total + _MIB - 1) // _MIB) * _MIB
+        _format(disk, size=size, source=source)
+    return disk
+
+
+def _drive(name: str, path: Path, *, root: bool, readonly: bool) -> dict[str, object]:
+    return {
+        "drive_id": name, "path_on_host": str(path), "is_root_device": root,
+        "is_read_only": readonly, "cache_type": "Writeback",
+    }
+
+
+def prepare(plan: BootPlan, store: Path, run_dir: Path, kernel: Path,
+            rootfs: Path, vsock: Path) -> dict[str, object]:
+    work = _work_drive(plan, store)
+    provision = _provision_drive(plan, run_dir)
+    # The guest checks the work volume owner before accepting a connection.
+    # The two non-root drives are attached in the order used by /sbin/masc-init.
+    config: dict[str, object] = {
+        "boot-source": {
+            "kernel_image_path": str(kernel),
+            "boot_args": "console=ttyS0 reboot=k panic=1 rootwait rootfstype=ext4 init=/sbin/masc-init",
+        },
+        "machine-config": {"vcpu_count": plan.vcpu_count, "mem_size_mib": plan.memory_mib},
+        "drives": [
+            _drive("rootfs", rootfs, root=True, readonly=True),
+            _drive("work", work, root=False, readonly=False),
+            _drive("provision", provision, root=False, readonly=True),
+        ],
+        "vsock": {"guest_cid": 3, "uds_path": str(vsock)},
+    }
+    if plan.tap is not None:
+        config["network-interfaces"] = [{"iface_id": "eth0", "host_dev_name": plan.tap.name}]
+    return config

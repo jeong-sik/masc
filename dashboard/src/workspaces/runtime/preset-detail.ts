@@ -37,6 +37,7 @@ import type {
   PresetDetailQuery,
   PresetDetailQuery$data,
 } from '../../__generated__/PresetDetailQuery.graphql'
+import { TimeAgo } from '../../components/common/time-ago'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { stepBody } from '../models/changes'
 import { Chip } from './prompt-chip'
@@ -305,11 +306,18 @@ const preStyle = {
   overflowY: 'auto',
 } as const
 
-function Section({ title, count, children }: { title: string; count: number; children: unknown }) {
+function Section({ title, count, children, note }: {
+  title: string
+  count: number
+  children: unknown
+  /** Said whether the section holds something or not. */
+  note?: unknown
+}) {
   return html`
     <section className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
       <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)' }}>${title} (${count})</h4>
       ${count === 0 ? html`<div className="dtable-absent">없습니다.</div>` : children}
+      ${note}
     </section>
   `
 }
@@ -350,12 +358,7 @@ function Overrides({ preset, catalog }: { preset: PresetSnapshot; catalog: Prese
   const prompts = useFragment(overridesFragment, catalog)?.prompts
   const held = new Set(preset.prompt_overrides.map(o => o.key))
   const cleared = prompts?.filter(p => p.source === 'OVERRIDE' && !held.has(p.key)) ?? []
-  return html`
-    <${Section} title="고친 공유 프롬프트" count=${preset.prompt_overrides.length}>
-      ${preset.prompt_overrides.map(o => html`
-        <${Override} key=${o.key} override=${o} prompt=${prompts && (prompts.find(p => p.key === o.key) ?? null)} />
-      `)}
-    </${Section}>
+  const lost = html`
     ${prompts === undefined && html`
       <div role="status" data-testid="preset-clears-unknown" style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>
         지금 쓰는 공유 프롬프트를 아직 읽지 못해서, 복원하면 어떤 글이 기본 글로 돌아가는지 알 수 없습니다.
@@ -366,6 +369,13 @@ function Overrides({ preset, catalog }: { preset: PresetSnapshot; catalog: Prese
         복원하면 지금 쓰는 고친 글 ${cleared.length}개를 지우고 기본 글로 돌아갑니다: <span className="mono">${cleared.map(p => p.key).join(', ')}</span>
       </div>
     `}
+  `
+  return html`
+    <${Section} title="고친 공유 프롬프트" count=${preset.prompt_overrides.length} note=${lost}>
+      ${preset.prompt_overrides.map(o => html`
+        <${Override} key=${o.key} override=${o} prompt=${prompts && (prompts.find(p => p.key === o.key) ?? null)} />
+      `)}
+    </${Section}>
   `
 }
 
@@ -420,6 +430,7 @@ function Body({ show, catalog }: { show: PresetShow; catalog: PresetDetailOverri
       `)}
     </${Section}>
     <${Overrides} preset=${preset} catalog=${catalog} />
+    <div style=${{ ...noteStyle, overflowWrap: 'anywhere' }}>저장한 곳: <span className="mono">${show.directory}</span></div>
   `
 }
 
@@ -445,7 +456,7 @@ function JobsBackToDefault({ jobs }: { jobs: PresetShow['jobs_back_to_default'] 
           <ul style=${{ margin: 0, paddingLeft: 'var(--sp-5)' }}>
             ${jobs.map(back => html`
               <li key=${back.job} style=${back.on_now && back.lacks === null ? undefined : { color: 'var(--warn-fg)' }}>
-                <span className="mono">${back.job}</span>: ${wordsOnceRestored(back)}
+                ${resolveCopy(jobWords(back.job).name)}: ${wordsOnceRestored(back)}
               </li>
             `)}
           </ul>
@@ -499,9 +510,8 @@ export function PresetDetail({ name, catalog, promptDrafts, canEdit, busy, onRes
           <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap', alignItems: 'center' }}>
             ${savedSettingsChip(show)}
             <${DefaultPromptsLine} defaults=${show.default_prompts} />
-            <span style=${noteStyle}>${show.preset.created_at}</span>
+            <span style=${noteStyle}><${TimeAgo} timestamp=${show.preset.created_at} /> 저장</span>
           </div>
-          <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', overflowWrap: 'anywhere' }}>${show.directory}</div>
         `}
         ${obs.kind === 'failed' && html`<div role="alert" className="ap-error">프리셋을 읽지 못했습니다: ${obs.error.message}</div>`}
         ${obs.kind === 'loading' && html`<div className="dtable-absent">프리셋 불러오는 중…</div>`}

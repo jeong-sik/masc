@@ -60,14 +60,15 @@ function RuntimeLine({ runtime }: { runtime: RuntimeOutcome }) {
   }
 }
 
+/** Whether the texts MASC ships, which a prompt nobody changed uses, are still those of the day it was saved. */
 export function DefaultPromptsLine({ defaults }: { defaults: DefaultPrompts }) {
   switch (defaults.status) {
     case 'unknown':
-      return html`<${Chip} tone="neutral" title="이 프리셋은 저장할 때 기본 텍스트의 해시를 남기지 않았습니다">기본 텍스트 기록 없음</${Chip}>`
+      return html`<${Chip} tone="neutral" title="이 프리셋은 저장할 때 MASC의 기본 글을 적어 두지 않았습니다">기본 글이 바뀌었는지 모름</${Chip}>`
     case 'matches':
-      return html`<${Chip} tone="ok" title="저장한 뒤 기본 프롬프트 텍스트가 바뀌지 않았습니다">기본 텍스트 그대로</${Chip}>`
+      return null
     case 'differs':
-      return html`<${Chip} tone="warn" title=${defaults.changes.map(c => c.key).join(', ')}>기본 텍스트 ${defaults.changes.length}개 바뀜</${Chip}>`
+      return html`<${Chip} tone="warn" title=${defaults.changes.map(c => c.key).join(', ')}>저장한 뒤 MASC의 기본 글 ${defaults.changes.length}개가 바뀜</${Chip}>`
   }
 }
 
@@ -103,7 +104,7 @@ export function RestoreReportView({ report, onDismiss }: { report: RestoreReport
         <strong style=${{ fontSize: 'var(--fs-13)' }}>모델 순서 · 내부 작업</strong>
         <${RuntimeLine} runtime=${report.runtime} />
       </div>
-      <div><${DefaultPromptsLine} defaults=${report.default_prompts} /></div>
+      ${report.default_prompts.status !== 'matches' && html`<div><${DefaultPromptsLine} defaults=${report.default_prompts} /></div>`}
     </div>
   `
 }

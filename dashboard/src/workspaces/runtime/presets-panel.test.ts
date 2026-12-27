@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { graphqlOperation } from '../../test-support/graphql-request'
+import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,6 +11,7 @@ import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-gener
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import { renderInShell } from '../../test-support/relay-shell'
+import { jobWords } from '../models/words'
 import { PresetsTab } from './presets-tab'
 import { PromptsTab } from './prompts-tab'
 import { decodePresetShow } from './presets-wire'
@@ -18,6 +20,8 @@ import { committedRuntime, listing, manifest, restored, show } from './presets-w
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 }
+
+const jobName = (id: string) => resolveCopy(jobWords(id).name)
 
 async function flushUi(ms = 25): Promise<void> {
   await new Promise(resolve => setTimeout(resolve, ms))
@@ -524,10 +528,10 @@ describe('Settings → presets', () => {
     expect(container.querySelector('[data-testid="preset-restore-confirm"]')?.textContent).toContain('_autosave')
     const jobs = [...container.querySelectorAll('[data-testid="preset-jobs-back-to-default"] li')].map(li => li.textContent?.trim())
     expect(jobs).toEqual([
-      'hitl_auto_judge: 기본 순서를 따릅니다.',
-      'candle_appraiser: 지금 꺼져 있고, 복원하면 다시 켜집니다.',
-      'librarian_memory: 출력 길이 한도가 없어 돌지 않습니다.',
-      'verifier_exact: 기본 순서에 이 일을 할 수 있는 계정이 없어 돌지 않습니다.',
+      `${jobName('hitl_auto_judge')}: 기본 순서를 따릅니다.`,
+      `${jobName('candle_appraiser')}: 지금 꺼져 있고, 복원하면 다시 켜집니다.`,
+      `${jobName('librarian_memory')}: 출력 길이 한도가 없어 돌지 않습니다.`,
+      `${jobName('verifier_exact')}: 기본 순서에 이 일을 할 수 있는 계정이 없어 돌지 않습니다.`,
     ])
     expect(server.posts).toEqual([])
     const catalogReads = server.reads('PromptsTabCatalogQuery')

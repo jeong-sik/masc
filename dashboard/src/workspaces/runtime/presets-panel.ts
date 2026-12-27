@@ -42,6 +42,7 @@ import { useUnnamedReads } from '../../core/followed-reads'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { resolveCopy } from '../../lib/copy'
 import { err, ok, type Result } from '../../lib/result'
+import { TimeAgo } from '../../components/common/time-ago'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives'
 import { pushShellToast } from '../../shell/shell-state'
@@ -337,6 +338,33 @@ export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
       <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
         지금 쓰는 모델 순서와 지시문을 이름을 붙여 저장해 두고, 나중에 한 번에 되돌립니다. 내부 작업 설정과 고친 공유 프롬프트도 함께 저장합니다.
       </div>
+      ${canEdit && html`
+        <form
+          data-testid="preset-save-form"
+          style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}
+          onSubmit=${(e: SyntheticEvent) => { e.preventDefault(); if (nameOk) void save({ name: trimmed, description }, false) }}
+        >
+          <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
+            <input aria-label="새 프리셋 이름" placeholder="이름 (영문)" value=${name} disabled=${busy}
+              onInput=${(e: SyntheticEvent) => { setName((e.currentTarget as HTMLInputElement).value); dismissTaken(epoch) }}
+              style=${{ ...fieldStyle, minWidth: 0, flex: '1 1 8rem' }} />
+            <input aria-label="새 프리셋 설명" placeholder="설명 (선택)" value=${description} disabled=${busy}
+              onInput=${(e: SyntheticEvent) => { setDescription((e.currentTarget as HTMLInputElement).value); dismissTaken(epoch) }}
+              style=${{ ...fieldStyle, minWidth: 0, flex: '2 1 12rem' }} />
+            <button type="submit" className="btn-primary" data-testid="preset-save" disabled=${busy || !nameOk}>지금 상태 저장</button>
+          </div>
+          ${trimmed !== '' && !nameOk && html`<div style=${{ fontSize: 'var(--fs-11)', color: 'var(--warn-fg)' }}>이름에는 영문, 숫자, 점, 밑줄, 하이픈만 쓸 수 있습니다.</div>`}
+          ${taken !== null && html`
+            <div className="ap-inline-panel ap-inline-panel--err" role="alert" data-testid="preset-taken">
+              <span style=${{ fontSize: 'var(--fs-12)', color: 'var(--err-fg)' }}><span className="mono">${taken.name}</span> 프리셋이 이미 있습니다. 지금 상태로 덮어쓰시겠습니까?</span>
+              <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+                <button type="button" className="btn-primary ap-danger-solid" data-testid="preset-replace" disabled=${busy} onClick=${() => void save(taken, true)}>덮어쓰기</button>
+                <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => dismissTaken(epoch)}>취소</button>
+              </div>
+            </div>
+          `}
+        </form>
+      `}
       <div role="search" aria-label="프리셋 필터" data-testid="preset-filter-bar"
         style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', minWidth: 0 }}>
         <input
@@ -345,7 +373,7 @@ export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
           data-testid="preset-filter-input"
           data-shortcut-search="true"
           aria-label="프리셋 필터"
-          placeholder="프리셋 이름, 설명, 키, Keeper로 필터 (/)"
+          placeholder="이름, 설명, Keeper로 찾기 (/)"
           value=${filterQuery}
           onInput=${(e: SyntheticEvent<HTMLInputElement>) => setFilterQuery(e.currentTarget.value)}
           onKeyDown=${handleFilterKeyDown}
@@ -370,33 +398,6 @@ export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
           >지우기</button>
         `}
       </div>
-      ${canEdit && html`
-        <form
-          data-testid="preset-save-form"
-          style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}
-          onSubmit=${(e: SyntheticEvent) => { e.preventDefault(); if (nameOk) void save({ name: trimmed, description }, false) }}
-        >
-          <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
-            <input aria-label="새 프리셋 이름" placeholder="이름 (A-Z a-z 0-9 . _ -)" value=${name} disabled=${busy}
-              onInput=${(e: SyntheticEvent) => { setName((e.currentTarget as HTMLInputElement).value); dismissTaken(epoch) }}
-              style=${{ ...fieldStyle, minWidth: 0, flex: '1 1 8rem' }} />
-            <input aria-label="새 프리셋 설명" placeholder="설명 (선택)" value=${description} disabled=${busy}
-              onInput=${(e: SyntheticEvent) => { setDescription((e.currentTarget as HTMLInputElement).value); dismissTaken(epoch) }}
-              style=${{ ...fieldStyle, minWidth: 0, flex: '2 1 12rem' }} />
-            <button type="submit" className="btn-primary" data-testid="preset-save" disabled=${busy || !nameOk}>지금 상태 저장</button>
-          </div>
-          ${trimmed !== '' && !nameOk && html`<div style=${{ fontSize: 'var(--fs-11)', color: 'var(--warn-fg)' }}>이름에는 영문, 숫자, 점, 밑줄, 하이픈만 쓸 수 있습니다.</div>`}
-          ${taken !== null && html`
-            <div className="ap-inline-panel ap-inline-panel--err" role="alert" data-testid="preset-taken">
-              <span style=${{ fontSize: 'var(--fs-12)', color: 'var(--err-fg)' }}><span className="mono">${taken.name}</span> 프리셋이 이미 있습니다. 지금 상태로 덮어쓰시겠습니까?</span>
-              <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-                <button type="button" className="btn-primary ap-danger-solid" data-testid="preset-replace" disabled=${busy} onClick=${() => void save(taken, true)}>덮어쓰기</button>
-                <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => dismissTaken(epoch)}>취소</button>
-              </div>
-            </div>
-          `}
-        </form>
-      `}
       ${obs.kind === 'failed' && html`<div role="alert" className="ap-error">프리셋 목록을 읽지 못했습니다: ${obs.error.message}</div>`}
       ${listing !== null && listing.unreadable.length > 0 && html`
         <div role="alert" className="ap-error" data-testid="presets-unreadable">
@@ -433,7 +434,7 @@ export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
                   </span>
                   <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', overflowWrap: 'anywhere' }}>${p.description}</span>
                   <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                    Keeper 모델 ${p.assignment_count} · 내부 작업 ${p.lane_count} · 지시문 ${p.keepers.length} · 공유 프롬프트 ${p.override_count} · ${p.created_at}
+                    Keeper 모델 ${p.assignment_count} · 내부 작업 ${p.lane_count} · 지시문 ${p.keepers.length} · 공유 프롬프트 ${p.override_count} · <${TimeAgo} timestamp=${p.created_at} />
                   </span>
                 </button>
               </div>

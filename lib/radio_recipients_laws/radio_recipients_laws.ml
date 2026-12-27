@@ -65,8 +65,11 @@ let booking invited future assigned allowed original =
 
 let cover awaited same eligible busy closing room =
   route
-    ((&&) ((&&) ((&&) ((&&) ((&&) awaited same) eligible) (negb busy))
-      (negb closing)) room) true
+    ((&&)
+      ((&&) ((&&) ((&&) ((&&) awaited same) eligible) (negb busy))
+        (negb closing))
+      room)
+    true
 
 (** val reply : bool -> bool -> bool -> bool -> bool -> decision **)
 

@@ -615,6 +615,42 @@ let test_an_edit_refuses_if_the_owner_changes_during_lookup =
     check string "the stale edit was not stored" "ownership transferred" stored.body)
 ;;
 
+(* An author saw a particular revision. Replanning a valid audience for a
+   replacement body does not mean the author saw the other tab's edit. *)
+let test_a_revision_is_checked_after_recipient_lookup =
+  let during_lookup = ref (fun () -> ()) in
+  let lookup =
+    Recipient_lookup.make (fun candidate ->
+      if String.equal (spelled candidate) "alice" then (
+        require_no_lock_is_held ();
+        !during_lookup ());
+      declared_from table candidate)
+  in
+  started ~lookup (fun () ->
+    let { Board.post; _ } = creation (write ~visibility:Board.Public "first") in
+    let id = post_id post in
+    let revision (p : Board.post) = Option.map Board.Author_change_id.to_string p.author_change_id in
+    let check_current current =
+      if Option.equal String.equal (revision post) (revision current)
+      then Ok ()
+      else Error (Board.Validation_error "changed")
+    in
+    during_lookup := (fun () ->
+      during_lookup := (fun () -> ());
+      ignore (get (Board_dispatch.update_post ~post_id:id ~editor:"writer"
+                     ~content:"saved-by-other-tab" ())));
+    (match Board_dispatch.update_post_with_unresolved ~post_id:id ~editor:"writer"
+             ~content:"@alice stale-replacement" ~check_current () with
+     | Error (Board.Validation_error "changed") -> ()
+     | Error error -> fail (Board.show_board_error error)
+     | Ok _ -> fail "the stale body replaced the other tab's edit");
+    let reader = Masc_board_handlers.Board_access.Operator in
+    let stored = get (Board_dispatch.get_post ~reader ~post_id:id) in
+    check string "the current text is still the peer's" "saved-by-other-tab" stored.body;
+    check bool "the peer's body reached disk" true (persisted_text_contains "saved-by-other-tab");
+    check bool "no stale body reached disk" false (persisted_text_contains "stale-replacement"))
+;;
+
 (* A failed replan must not overwrite the concurrent change. *)
 let test_an_edit_keeps_the_concurrent_write_if_the_replan_fails =
   let alice_asked = ref 0 in
@@ -950,6 +986,10 @@ let () =
             "an edit refuses if the owner changes during lookup"
             `Quick
             test_an_edit_refuses_if_the_owner_changes_during_lookup
+        ; test_case
+            "an edit checks the reader's revision after resolving recipients"
+            `Quick
+            test_a_revision_is_checked_after_recipient_lookup
         ; test_case
             "an edit keeps the concurrent write if the replan fails"
             `Quick

@@ -40,12 +40,24 @@ let detail_of_error = function
     | Board.Recipient_lookup_failed _ ) as error ->
       Board_tool_format.board_error_to_string error
 
-(* Pinning and deleting go by a right over the Board, and an Admin does not
-   read a Direct post between others. To them it is not there. *)
+(* Even an Admin cannot read a Direct post between others. A write must
+   not disclose whether a hidden post exists. *)
 let require_visible (auth : Graphql_board.authorized) ~post_id =
   Board_dispatch.read_post_for_evidence ~reader:auth.reader ~post_id
   |> Result.map (fun (_ : Board.post) -> ())
   |> Result.map_error Board.board_error_of_read_error
+
+let check_revision ~expected post =
+  if String.equal expected (Graphql_board.author_revision post) then Ok ()
+  else Error (Board.Validation_error "The post changed. Read it again before submitting.")
+
+let edit_post (auth : Graphql_board.authorized) ~post_id ~expected ~title ~body =
+  let* () = require_visible auth ~post_id in
+  if String_util.is_blank title || String_util.is_blank body then
+    Error (Board.Validation_error "A post needs both a title and a body.")
+  else
+    Board_dispatch.update_post_with_unresolved ~post_id ~editor:auth.actor
+      ~content:body ~title ~body ~check_current:(check_revision ~expected) ()
 
 type closure_change =
   | Close of { summary : string; successor : string option }
@@ -61,13 +73,11 @@ let change_closure (auth : Graphql_board.authorized) ~post_id ~expected change =
       Masc_board_handlers.Board_access.authorize_closure
         ~reader:auth.reader ~action ~actor post
     in
-    if not (String.equal expected (Graphql_board.author_revision post)) then
-      Error (Board.Validation_error "The post changed. Read it again before submitting.")
-    else
-      match change, post.closed with
-      | Close _, None | Reopen, Some _ -> Ok ()
-      | Close _, Some _ -> Error (Board.Validation_error "This post is already closed.")
-      | Reopen, None -> Error (Board.Validation_error "This post is already open.")
+    let* () = check_revision ~expected post in
+    match change, post.closed with
+    | Close _, None | Reopen, Some _ -> Ok ()
+    | Close _, Some _ -> Error (Board.Validation_error "This post is already closed.")
+    | Reopen, None -> Error (Board.Validation_error "This post is already open.")
   in
   match change with
   | Reopen -> Board_dispatch.reopen ~authorize ~post_id
@@ -290,6 +300,25 @@ let make_fields ~authorize (board : _ Graphql_board.bundle) =
     Schema.add_type creation_result_typ post_unconfirmed_typ
   in
   let creation_as_failed = Schema.add_type creation_result_typ failed_typ in
+  let edited_typ =
+    Schema.obj "BoardPostEdited"
+      ~fields:
+        [ Schema.field "post"
+            ~typ:(Schema.non_null board.post_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (post, _) -> post)
+        ; Schema.field "unresolvedRecipients"
+            ~doc:"Names mentioned in the saved text that did not identify a recipient."
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (_, names) -> names)
+        ]
+  in
+  let edit_result_typ : (_, [ `EditBoardPostResult ]) Schema.abstract_typ =
+    Schema.union "EditBoardPostResult"
+  in
+  let edit_as_edited = Schema.add_type edit_result_typ edited_typ in
+  let edit_as_failed = Schema.add_type edit_result_typ failed_typ in
   let post_deleted_typ =
     Schema.obj "BoardPostDeleted"
       ~fields:
@@ -355,6 +384,23 @@ let make_fields ~authorize (board : _ Graphql_board.bundle) =
                creation_as_created (Graphql_board.row_of_post auth post)
            | Unconfirmed detail -> creation_as_unconfirmed detail
            | Not_created detail -> creation_as_failed detail))
+  ; mutation "editBoardPost" ~typ:edit_result_typ
+      ~input:
+        (Arg.obj "EditBoardPostInput"
+           ~coerce:(fun body expected id title -> (body, expected, id, title))
+           ~fields:
+             Arg.
+               [ arg "body" ~typ:(non_null string)
+               ; arg "expectedAuthorRevision" ~typ:(non_null string)
+               ; arg "postId" ~typ:(non_null guid)
+               ; arg "title" ~typ:(non_null string)
+               ])
+      (fun auth (body, expected, id, title) ->
+        let+ post_id = read_post_id "postId" id in
+        match edit_post auth ~post_id:(Board.Post_id.to_string post_id)
+                ~expected ~title ~body with
+        | Ok (post, names) -> edit_as_edited (Graphql_board.row_of_post auth post, names)
+        | Error error -> edit_as_failed (detail_of_error error))
   ; mutation "addBoardComment" ~typ:comment_result_typ
       ~input:
         (Arg.obj "AddBoardCommentInput"

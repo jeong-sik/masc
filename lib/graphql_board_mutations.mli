@@ -1,4 +1,4 @@
-(** The writes of the Board: posting, commenting, voting, reacting, closing,
+(** The writes of the Board: posting, editing, commenting, voting, reacting, closing,
     reopening, pinning and deleting.
 
     Each answers with the object it changed, so a client that keeps objects by

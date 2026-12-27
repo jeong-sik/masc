@@ -5,12 +5,11 @@ import { configChoiceWord } from '../../lib/config-choice-words'
 export const KEEPER_ORDER_FIELD = 'runtime.assignments.runtime'
 
 const PROFILE_FIELD = 'keeper.sandbox_profile'
-const NETWORK_FIELD = 'keeper.network_mode'
+export const NETWORK_FIELD = 'keeper.network_mode'
 const MICROVM_FIELD = 'keeper.microvm_backend'
-/** The network that is held to the operator's list, and the one microVM that can hold it, as `network_modes` in
- *  `sandbox_readiness.ml` has it. The server picks that one where none is chosen, or asks for a choice. */
-const HELD_TO_A_LIST = 'policy'
-const HOLDS_TO_A_LIST = 'apple_container'
+export const POLICY_NETWORK = 'policy'
+/** Mirrors the proxy-capable runtimes in Sandbox_readiness.network_modes. */
+const POLICY_BACKENDS: ReadonlySet<string> = new Set(['apple_container', 'firecracker'])
 
 // Retain the operator's text when a list is switched off, including a typed
 // empty list. Only the declaration below goes into a patch.
@@ -68,11 +67,16 @@ export function optionalKeeperScalar(field: ConfigFieldSpec): boolean {
 /** The network each environment can give, as `network_mode_rejection` in `keeper_sandbox_profile_laws.ml` has it. */
 const NETWORK_OF: Readonly<Record<string, readonly string[]>> = {
   docker: ['none', 'inherit'],
-  microvm: ['none', 'inherit', 'policy'],
+  microvm: ['none', 'inherit', POLICY_NETWORK],
   remote_ssh: ['inherit'],
 }
 
-/** Whether a choice can go with the environment chosen on the same form. Everything can while none is chosen. */
+/** The server resolves an omitted backend to Apple Container on macOS. */
+export function networkChoiceFits(profile: string, backend: string, choice: string): boolean {
+  if (choice === POLICY_NETWORK && profile === 'microvm' && backend !== '') return POLICY_BACKENDS.has(backend)
+  return NETWORK_OF[profile]?.includes(choice) ?? true
+}
+
 export function choiceFits(
   field: ConfigFieldSpec, choice: string, fields: readonly ConfigFieldSpec[], drafts: Readonly<Record<string, KeeperFieldDraft>>,
 ): boolean {
@@ -81,16 +85,13 @@ export function choiceFits(
     const other = fields.find(({ full_key }) => full_key === key)
     return (other && keeperValue(other, drafts[key])) ?? ''
   }
-  const profile = chosen(PROFILE_FIELD)
-  const microvm = chosen(MICROVM_FIELD)
-  if (choice === HELD_TO_A_LIST && profile === 'microvm' && microvm !== '' && microvm !== HOLDS_TO_A_LIST) return false
-  return NETWORK_OF[profile]?.includes(choice) ?? true
+  return networkChoiceFits(chosen(PROFILE_FIELD), chosen(MICROVM_FIELD), choice)
 }
 
 /** Whether the Keeper connects only where the operator's list says: as its file has it, or as chosen on the form. */
 export function heldToAList(fields: readonly ConfigFieldSpec[], drafts: Readonly<Record<string, KeeperFieldDraft>>): boolean {
   const network = fields.find(({ full_key }) => full_key === NETWORK_FIELD)
-  return network !== undefined && keeperValue(network, drafts[NETWORK_FIELD]) === HELD_TO_A_LIST
+  return network !== undefined && keeperValue(network, drafts[NETWORK_FIELD]) === POLICY_NETWORK
 }
 
 export interface KeeperFieldProblem {

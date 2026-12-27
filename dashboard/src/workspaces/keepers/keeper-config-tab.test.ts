@@ -1279,10 +1279,28 @@ describe('KeeperConfigTab categories', () => {
     await waitFor(() => expect(api.patchBodies[0]?.changes).toHaveLength(2))
   })
 
-  it.each(['nerdctl_kata', 'firecracker'])('requires a compatible network when changing the runtime to %s', async runtime => {
+  it.each(['firecracker', 'apple_container'])('saves policy on %s and opens the separate allowed hosts editor', async runtime => {
+    const profile = { ...keeperField('sandbox_profile', 'enum', 'microvm'), enum_values: ['microvm'] }
+    const network = { ...keeperField('network_mode', 'enum', 'none'), enum_values: ['none', 'inherit', 'policy'] }
+    const microvm = { ...keeperField('microvm_backend', 'enum', runtime), enum_values: [runtime] }
+    const api = stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_ACTIVATION_SCHEMA,
+      categories: [category('sandbox_infra', [profile, network, microvm])],
+    }) })
+    const { view, apply } = renderAlpha()
+    fireEvent.change(await view.findByLabelText(nameOf(network)), { target: { value: 'policy' } })
+    await view.findByTestId('keeper-allowed-hosts')
+    apply()
+    await waitFor(() => expect(api.patchBodies[0]?.changes).toEqual([
+      { op: 'set_string', table: network.table, key: network.key, full_key: network.full_key, value: 'policy' },
+    ]))
+  })
+
+  it('requires a compatible network when changing from Firecracker to Kata', async () => {
+    const runtime = 'nerdctl_kata'
     const profile = { ...keeperField('sandbox_profile', 'enum', 'microvm'), enum_values: ['docker', 'microvm', 'remote_ssh'] }
     const network = { ...keeperField('network_mode', 'enum', 'policy'), enum_values: ['none', 'inherit', 'policy'] }
-    const microvm = { ...keeperField('microvm_backend', 'enum', 'apple_container'), enum_values: ['apple_container', runtime] }
+    const microvm = { ...keeperField('microvm_backend', 'enum', 'firecracker'), enum_values: ['firecracker', runtime] }
     const image = keeperField('sandbox_image', 'string', 'base')
     const api = stubConfigApi({ readSchema: () => envelope({
       ...CONTEXT_AND_ACTIVATION_SCHEMA,

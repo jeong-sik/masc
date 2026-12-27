@@ -56,7 +56,8 @@ val keeper_memory_search_with_outcome
     and answer ordering. A changed corpus/query is refused as stale. Historical
     scopes do not accept cursors. A verified file-bound match in either current
     or all scope carries [source_path] and [source_sha256] from the same fact.
-    Only emitted ordinary facts get Retrieved events. When the ranking index
+    Only emitted ordinary facts get retrieval events ([Retrieved] for a
+    non-blank query, [Browsed] for an unfiltered browse). When the ranking index
     cannot answer, [ranking_unavailable=true] marks a partial scan over query
     terms. A partial scan preserves known matches and omits [no_match].
 

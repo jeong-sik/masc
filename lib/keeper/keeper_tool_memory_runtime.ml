@@ -1125,13 +1125,18 @@ let keeper_memory_search_with_outcome
     in
     let recorded_at = Time_compat.now () in
     let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
+    let kind =
+      if String.equal query ""
+      then Keeper_memory_os_events.Browsed
+      else Keeper_memory_os_events.Retrieved { query }
+    in
     let events =
       List.map
         (fun memory_id : Keeper_memory_os_events.event ->
            { recorded_at
            ; memory_id
            ; trace_id
-           ; kind = Retrieved { query }
+           ; kind
            ; observed_version = observed_version memory_id
            })
         matched_memory_ids

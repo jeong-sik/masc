@@ -4,7 +4,11 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { previewFetch } from '../fixtures/browser-schedules/requests.ts'
 import { observerHeaders } from '../fixtures/observer/headers.ts'
-import { graphqlOperation, parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
+import boardList from '../src/__generated__/BoardListQuery.graphql.ts'
+import boardFeed from '../src/__generated__/FeedBoardPostsQuery.graphql.ts'
+import inboxGoals from '../src/__generated__/InboxGoalsQuery.graphql.ts'
+import { fakeBoard, fakePost } from '../src/test-support/board-graphql.ts'
+import { graphqlOperation, graphqlText, parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { makeKeepersRosterGqlEnvelope, makeKeepersTurnsGqlEnvelope } from '../src/test-support/keepers-graphql.ts'
 import { makeExample } from '../src/test-support/model-settings.ts'
 import { quietPulseResponse } from '../src/test-support/pulse-graphql.ts'
@@ -45,9 +49,29 @@ const patchbay = {
   walkToolNames: [], walkMemoryNames: [], walkHostKeeperNames: [], aiCoverAvailable: false,
 }
 
-function query(url, init) {
+export const searchTerm = '오늘'
+export const boardSearch = {
+  match: fakePost('today', { title: searchTerm + '의 관측', body: '새벽에 본 하늘' }),
+  other: fakePost('yesterday', { title: '어제의 기록', body: '저녁 산책' }),
+}
+const boardReads = new Map([boardList, boardFeed].map(({ params }) => [params.name, params.text]))
+
+async function query(url, init) {
   const data = fields => Response.json({ data: fields })
   const request = parseGraphqlRequest(url, init)
+  if (request && boardReads.has(request.op)) {
+    // The built app sends document IDs. Execute the same Relay documents
+    // and variables against the schema used by the Board interaction tests.
+    const board = fakeBoard([boardSearch.match, boardSearch.other])
+    const body = JSON.stringify({
+      operationName: request.op,
+      query: graphqlText(url, init) ?? boardReads.get(request.op),
+      variables: request.vars,
+    })
+    const answer = await board.fetch(url, { body })
+    if (board.faults.length) throw new Error(board.faults.join('\n'))
+    return answer
+  }
   switch (request?.op) {
     case 'ShellStateHostDiskQuery':
       return data({ hostDisk: {
@@ -65,7 +89,7 @@ function query(url, init) {
         usage: { __typename: 'GraphqlHiveUsageOff', offReason: 'SETTINGS' },
       } })
     case 'TaskSourcesPlanningQuery':
-    case 'InboxGoalConfirmationsQuery':
+    case inboxGoals.params.name:
     case 'WorkflowsTabQuery':
       return data({ planning: { __typename: 'PlanningSnapshot', goals: [] } })
     case 'PatchbayRelayQuery':
@@ -95,12 +119,6 @@ function query(url, init) {
     case 'KeeperAddonSubscriptionsQuery': return data({ keeperAddonSubscriptions: [] })
     case 'KeeperToolApprovalModesQuery':
       return data({ keeperToolApprovalModes: { defaultMode: 'AUTO', overrides: [], restoreError: null } })
-    case 'BoardTabHearthsQuery': return data({ boardHearths: [] })
-    case 'BoardTabSubBoardsQuery':
-      return data({ boardSubBoards: { __typename: 'BoardSubBoardsReady', subBoards: [] } })
-    case 'FeedBoardPostsQuery':
-    case 'BoardTabPostsQuery':
-      return data({ boardPosts: { hasMore: false, filteredOutCount: 0, signalScanTruncated: false, posts: [] } })
     case 'ScheduledAutomationPageQuery':
     case 'ScheduledAutomationDetailQuery':
       return previewFetch(url, init)

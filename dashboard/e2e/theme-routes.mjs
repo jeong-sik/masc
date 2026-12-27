@@ -6,7 +6,7 @@ import { PICTURE_THEMES } from '../src/lib/appearance-names.ts'
 import { entityPath, patchbayPath, ROUTE } from '../src/routes/paths.ts'
 import { ROUTE_MANIFEST } from '../src/routes/router.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
-import { missingPortraits } from './theme-fixtures.mjs'
+import { boardSearch, missingPortraits, searchTerm } from './theme-fixtures.mjs'
 import { waitForColours } from './theme-inspection.mjs'
 import { documentId } from './theme-route-fixtures.mjs'
 import { checkLegibility } from './theme-legibility.mjs'
@@ -192,9 +192,21 @@ async function checkView(page, choose, view, result, captureTheme, screenshot) {
   const target = main.locator(selector + ':visible').first()
   await target.waitFor(wait)
   const search = [ROUTE.workInbox, ROUTE.knowledgeBoard, ROUTE.knowledgeArtifacts].includes(path)
-  const draft = search ? '오늘' : 'preview'
+  const draft = search ? searchTerm : 'preview'
   const edit = search || path === ROUTE.accountPermissionSets || path === ROUTE.settingsRepositories
-  if (edit) await target.fill(draft, wait)
+  if (path === ROUTE.knowledgeBoard) {
+    const rows = main.locator('button.kn-board-row')
+    const match = rows.filter({ hasText: boardSearch.match.title })
+    const other = rows.filter({ hasText: boardSearch.other.title })
+    await match.waitFor(wait)
+    await other.waitFor(wait)
+    result.board = { before: await rows.count() }
+    await target.fill(draft, wait)
+    await other.waitFor({ ...wait, state: 'detached' })
+    await match.waitFor(wait)
+    result.board.after = await rows.count()
+    assert.equal(result.board.after, 1)
+  } else if (edit) await target.fill(draft, wait)
   if (path === ROUTE.workTasks) await target.selectOption('todo', wait)
   const colours = new Set()
   for (const id of PICTURE_THEMES) {

@@ -10,7 +10,7 @@ import { AlsoChanged } from './also-changed'
 import { ContextDrops } from './context-drop'
 import { ModelPicker } from './model-picker'
 import {
-  canServe, everyStep, followersOf, keepersOf, offerOf, orderNamed, serviceNamed, useOf, type ModelSettings, type StepUse,
+  canServe, everyStep, followersOf, keepersOf, offerOf, serviceNamed, useOf, type ModelSettings, type StepUse,
 } from './model-types'
 import { useModels } from './models-view'
 import { placesOfModel, type ModelPlace } from './parts'
@@ -21,7 +21,7 @@ import {
   ALL_EFFORTS, howItThinks, isDescribedByHand, isUnfinished, takesEffort, withKnownTools, withModel, type ModelRef, type StepDraft, type Thinks,
 } from './step-draft'
 import { DescribeField, foundWords, passedWords } from './step-fields'
-import { accountsLeftWords, counted, effortWords, fusionWords, leftBehindWords, listWords, NO_EFFORT, placeWords, say, seatWords } from './words'
+import { accountsLeftWords, counted, effortWords, leftBehindWords, listWords, NO_EFFORT, placeWords, say, seatWords } from './words'
 
 interface UsedModel extends ModelRef {
   readonly places: readonly ModelPlace[]
@@ -57,8 +57,6 @@ function Places({ used, thinks, keeps }: {
   const orders = [...new Set(used.places.flatMap((place) => (place.in.kind === 'order' ? [place.in.name] : [])))]
   const keepers = orders.flatMap((order) => keepersOf(stored, order)).length
   const jobs = orders.flatMap((order) => followersOf(stored, order)).length
-  const seats = [...new Set(orders.flatMap((order) => orderNamed(stored, order)?.fusionSeats ?? []))]
-  const fusion = fusionWords(seats)
   return html`
     <div className="mdl-labelled">
       <span className="mdl-label">${say(`바뀌는 곳 ${used.places.length}`, `Changes in ${used.places.length}`)}</span>
@@ -77,7 +75,6 @@ function Places({ used, thinks, keeps }: {
       </ul>
       ${keepers > 0 && html`<p className="mdl-hint">${say(`이 순서들을 Keeper ${keepers}명이 씁니다.`, `These orders serve ${counted(keepers, 'Keeper')}.`)}</p>`}
       ${jobs > 0 && html`<p className="mdl-hint">${say(`순서를 따르는 내부 작업 ${jobs}개도 같이 바뀝니다.`, `It changes for ${counted(jobs, 'internal job')} that ${jobs === 1 ? 'follows' : 'follow'} the default order too.`)}</p>`}
-      ${seats.length > 0 && html`<p className="mdl-hint">${say(`이 순서를 쓰는 ${fusion.ko}도 같이 바뀝니다.`, `It changes for ${fusion.en} too.`)}</p>`}
     </div>
   `
 }

@@ -1,23 +1,22 @@
-(* The reason this module exists is comment preservation:
-   editing a value must leave every comment, blank, and unrelated key byte-for-byte
-   unchanged. These tests fix that property for the scalar and multi-line-array
-   edits the fusion settings writer depends on. *)
+(* Editing a value leaves comments, blanks and unrelated keys unchanged. *)
+
+let round_path = "contest.rounds.trio"
 
 let fixture =
   {|# top-of-file note
-[fusion]
-enabled = true
+[contest]
+judge = "organizer"
 
 # panel roster doc line 1
 # panel roster doc line 2
-[fusion.presets.trio]
+[contest.rounds.trio]
 panel = [
   "provider.a",
   "provider.b",
 ]
 # judge doc comment
 judge = "old-judge"
-judge_max_output_tokens = 4096
+entry_limit = 4096
 |}
 
 (* Every case outside the refusal groups edits a file that parses, at a key
@@ -62,7 +61,7 @@ let check_comments_unchanged before after =
 
 let test_scalar_edit_preserves_comments () =
   let out =
-    Editor.edit_table_scalar fixture ~path:"fusion.presets.trio"
+    Editor.edit_table_scalar fixture ~path:round_path
       ~key:"judge" ~value:(Some "new-judge")
   in
   check_comments_unchanged fixture out;
@@ -71,20 +70,20 @@ let test_scalar_edit_preserves_comments () =
   Alcotest.(check bool) "old judge value gone" false
     (has_line out {|judge = "old-judge"|});
   Alcotest.(check bool) "unrelated scalar untouched" true
-    (has_line out "judge_max_output_tokens = 4096");
+    (has_line out "entry_limit = 4096");
   Alcotest.(check bool) "multi-line array untouched" true
     (has_line out {|  "provider.a",|})
 
 let test_scalar_remove () =
   let out =
-    Editor.edit_table_scalar fixture ~path:"fusion.presets.trio"
+    Editor.edit_table_scalar fixture ~path:round_path
       ~key:"judge" ~value:None
   in
   check_comments_unchanged fixture out;
   Alcotest.(check bool) "judge key removed" false
     (has_line out {|judge = "old-judge"|});
   Alcotest.(check bool) "sibling scalar retained" true
-    (has_line out "judge_max_output_tokens = 4096")
+    (has_line out "entry_limit = 4096")
 
 (* The quoted spelling setup writes for a provider id names the same table,
    and the float keeps its decimal point so a float reader takes it back. *)
@@ -138,7 +137,7 @@ let test_a_new_key_goes_after_a_multiline_string () =
 
 let test_multiline_array_edit_preserves_comments () =
   let out =
-    Editor.edit_table_multiline_array fixture ~path:"fusion.presets.trio"
+    Editor.edit_table_multiline_array fixture ~path:round_path
       ~key:"panel" ~values:[ "provider.x"; "provider.y"; "provider.z" ]
   in
   check_comments_unchanged fixture out;
@@ -183,15 +182,17 @@ next_key = 1
   Alcotest.(check bool) "the key after the block survives" true
     (has_line out "next_key = 1")
 
-(* The scalar editor must target the right table: [enabled] exists in [fusion]
-   and must not be touched when editing [fusion.presets.trio]. *)
+(* A parent and a round can both name a judge. *)
 let test_scalar_edit_is_table_scoped () =
   let out =
-    Editor.edit_table_scalar fixture ~path:"fusion.presets.trio"
+    Editor.edit_table_scalar fixture ~path:round_path
       ~key:"judge" ~value:(Some "new-judge")
   in
-  Alcotest.(check bool) "[fusion] scalar untouched" true
-    (has_line out "enabled = true")
+  let doc = Otoml.Parser.from_string out in
+  Alcotest.(check (option string)) "the parent keeps its judge" (Some "organizer")
+    (Otoml.find_opt doc Otoml.get_string [ "contest"; "judge" ]);
+  Alcotest.(check (option string)) "the round gets the requested judge" (Some "new-judge")
+    (Otoml.find_opt doc Otoml.get_string [ "contest"; "rounds"; "trio"; "judge" ])
 
 let test_non_bool_edits_preserve_trailing_comments () =
   let source =
@@ -314,41 +315,41 @@ let test_non_header_lines_are_none () =
 
 let test_is_table_reads_both_sides_by_path () =
   Alcotest.(check bool) "spaced and commented header opens the path" true
-    (Toml_line_editor.is_table ~path:"fusion.presets.trio"
-       {|[ fusion . presets . "trio" ]  # operator note|});
+    (Toml_line_editor.is_table ~path:round_path
+       {|[ contest . rounds . "trio" ]  # operator note|});
   Alcotest.(check bool) "a quoted path names the same table as a bare one" true
     (Toml_line_editor.is_table ~path:{|runtime.lanes."fast"|} "[runtime.lanes.fast]");
   Alcotest.(check bool) "a longer path is another table" false
-    (Toml_line_editor.is_table ~path:"fusion.presets.trio" "[fusion.presets.trio.extra]");
+    (Toml_line_editor.is_table ~path:round_path "[contest.rounds.trio.extra]");
   Alcotest.(check bool) "a name that extends the last segment is another table" false
-    (Toml_line_editor.is_table ~path:"fusion.presets.trio" "[fusion.presets.trio2]")
+    (Toml_line_editor.is_table ~path:round_path "[contest.rounds.trio2]")
 
 (* The edit lands on the table however the operator spelled its header, and
    does not append a second one. *)
 let test_an_edit_finds_a_hand_spelled_header () =
   let hand_spelled =
-    {|[fusion]
+    {|[contest]
 enabled = true
 
-[ fusion . presets . 'trio' ] # kept by hand
+[ contest . rounds . 'trio' ] # kept by hand
 judge = "old-judge"
 
-[fusion.presets.duo]
+[contest.rounds.duo]
 judge = "duo-judge"
 |}
   in
   let out =
-    Editor.edit_table_scalar hand_spelled ~path:"fusion.presets.trio"
+    Editor.edit_table_scalar hand_spelled ~path:round_path
       ~key:"judge" ~value:(Some "new-judge")
   in
   check_comments_unchanged hand_spelled out;
   Alcotest.(check int) "one header for trio" 1
     (List.length
        (List.filter
-          (Toml_line_editor.is_table ~path:"fusion.presets.trio")
+          (Toml_line_editor.is_table ~path:round_path)
           (fst (Toml_line_editor.split_lines out))));
   Alcotest.(check bool) "the hand-spelled header line is kept as written" true
-    (has_line out "[ fusion . presets . 'trio' ] # kept by hand");
+    (has_line out "[ contest . rounds . 'trio' ] # kept by hand");
   Alcotest.(check bool) "judge replaced under it" true (has_line out {|judge = "new-judge"|});
   Alcotest.(check bool) "old value gone" false (has_line out {|judge = "old-judge"|});
   Alcotest.(check bool) "the next table is untouched" true
@@ -816,9 +817,9 @@ let test_a_value_line_renders_each_type () =
 let test_a_header_comment_is_read_by_the_grammar () =
   let comment = Toml_line_editor.header_trailing_comment in
   Alcotest.(check (option string)) "spaces and comment" (Some "  # the note")
-    (comment "[fusion.presets.trio]  # the note");
+    (comment "[contest.rounds.trio]  # the note");
   Alcotest.(check (option string)) "a table array" (Some " #n")
-    (comment "[[fusion.presets.trio.judges]] #n");
+    (comment "[[contest.rounds.trio.judges]] #n");
   Alcotest.(check (option string)) "a # inside a quoted key is part of the key"
     (Some " # real") (comment {|[a."b#c"] # real|});
   Alcotest.(check (option string)) "no comment" None (comment "[a.b]");
@@ -1122,7 +1123,7 @@ let test_a_duplicated_id_addresses_every_match () =
    never produced one, which is why such a key could not round-trip. *)
 let test_a_key_that_is_not_bare_is_quoted () =
   let out =
-    Editor.edit_table_scalar fixture ~path:"fusion.presets.trio"
+    Editor.edit_table_scalar fixture ~path:round_path
       ~key:"edgar.a.poe" ~value:(Some "Yuna")
   in
   Alcotest.(check bool) "the key is written quoted" true
@@ -1134,11 +1135,11 @@ let test_a_key_that_is_not_bare_is_quoted () =
    appended a duplicate instead of replacing the first. *)
 let test_a_quoted_key_is_found_again () =
   let once =
-    Editor.edit_table_scalar fixture ~path:"fusion.presets.trio"
+    Editor.edit_table_scalar fixture ~path:round_path
       ~key:"edgar.a.poe" ~value:(Some "Yuna")
   in
   let twice =
-    Editor.edit_table_scalar once ~path:"fusion.presets.trio"
+    Editor.edit_table_scalar once ~path:round_path
       ~key:"edgar.a.poe" ~value:(Some "Jamie")
   in
   Alcotest.(check bool) "the second edit replaced the first" true
@@ -1150,7 +1151,7 @@ let test_a_quoted_key_is_found_again () =
    reads, for nothing. *)
 let test_a_bare_key_is_left_alone () =
   let out =
-    Editor.edit_table_scalar fixture ~path:"fusion.presets.trio"
+    Editor.edit_table_scalar fixture ~path:round_path
       ~key:"judge" ~value:(Some "new-judge")
   in
   Alcotest.(check bool) "no quotes were added" true
@@ -1160,7 +1161,7 @@ let test_a_bare_key_is_left_alone () =
    line it lands on still parses. *)
 let test_a_key_with_a_quote_is_escaped () =
   let out =
-    Editor.edit_table_scalar fixture ~path:"fusion.presets.trio"
+    Editor.edit_table_scalar fixture ~path:round_path
       ~key:"say \"hi\"" ~value:(Some "Yuna")
   in
   Alcotest.(check bool) "the inner quotes are escaped" true

@@ -32,7 +32,7 @@ The key distinction is:
 | `<resolved-config-root>/keepers/*.toml` | declarative keeper profile defaults | keeper create/up, explicit keeper operations, supervisor reconcile | next supervisor sweep or next keeper create/up | `sweep_dynamic` | running keepers re-sync declarative fields; no standalone file watcher |
 | `<resolved-config-root>/lane-addons/*.toml` | declarative observer installations | independent Lane configuration Pulse | startup, existing maintenance cadence, and owned worker cleanup | `maintenance_dynamic` | malformed declarations preserve their applied installations; complete removal detaches the owned worker and preserves history |
 | `<resolved-config-root>/runtime.toml` | accounts, services, orders and jobs: which model answers, with which account | server bootstrap (`Runtime.init_default_*`); a committed write (CanAdmin): `POST /api/v1/runtime/models`, `POST /api/v1/runtime/models/accounts`, `POST /api/v1/runtime/config/raw` | process restart, a committed write, or **Read again** on the Models screen | `boot_static` | a hand edit is not read by a running server until a restart or **Read again**, which is a write of the current file with no changes; a committed write publishes the text it wrote; a text that does not load is not saved |
-| `<resolved-config-root>/runtime.toml` `[fusion]` | fusion policy | `Patchbay_fusion_host` when a cable starts a deliberation (`Fusion_config_loader.load`) | next deliberation | `request_dynamic` | invalid TOML blocks the fusion policy load |
+| `<resolved-config-root>/patches/<id>.toml` | patch wiring and panel seats | `Patchbay_engine` when it routes an event | next event | `request_dynamic` | the event keeps the panel declarations and cables it received |
 | `<resolved-config-root>/runtime.toml` `[keeper_readers]` | who reads an Operator Keeper besides an Admin session | each judgement of a read (`Runtime.operator_keeper_readers`) | next read after a committed write through the settings screen or the runtime.toml editor | `request_dynamic` | a value other than `"admins"` or `"everyone"` refuses the save |
 | `<resolved-config-root>/candle.toml` | explicit Candle payout policy and portrait accessory prices | each Candle request (`Candle_config.load`) | next request | `request_dynamic` | no file means off; enabling requires the complete [payout policy](guides/candle-payout-policy.md), including nonempty grade amounts and matching criteria, explicit sharing/tie/deduction rounding policies and half_life; item prices in `shop.prices_milli` override explicit slot prices in `shop.slot_prices_milli`; items with neither price stay Unpriced; empty, incomplete, unreadable, malformed, unknown-key or overflowing policies disable Candle with a reason without stopping the server |
 | `<base-path>/.masc/operator/places.toml` | the operator's named places that a dashboard device's position is judged against | each place save, delete and position report (`Operator_context_places_file`) | next request | `request_dynamic` | no file means no places; a file that does not parse, has an unknown key, misses a key, repeats a name or holds an out-of-range value is refused whole and never written over; a refusal names the entry and key but no value; written 0600 by the dashboard; kept outside the config root so a Keeper's Docker sandbox does not mount it |
@@ -136,11 +136,6 @@ Operational meaning:
   TUI `Ctrl+L`, `masc setup`, or the JSON-on-stdin `masc models connect` plumbing
   command. After a hand edit, have the Models screen read the file
   (`r` in the terminal), run `masc setup` once, or restart the server.
-- `[fusion]` is also read from this file by `Fusion_config_loader.load` when a
-  Patchbay cable starts a deliberation. Fusion edits therefore take effect on
-  the next deliberation, and invalid `[fusion]` config fails that deliberation
-  closed.
-- The orders a preset names in `panel` are the exact Fusion fan-out set.
 - `[maintenance]` belongs to the Keeper runtime settings registry like the
   other registry tables: `jsonl_retention_days`, `pulse_interval_sec` and
   `repo_sync_interval_sec` are read once at server start, so an edit takes a

@@ -26,7 +26,7 @@ The UI projects source facts from:
 - Channel/Connector scope and message correlations;
 - Gate pending/resolved records, persisted `auto`/`yolo` mode state, rule
   renewal expiry (`expires_at`), and LLM/operator provenance;
-- Patchbay panel deliberation (`[fusion]`) presets, panel and Judge connections,
+- Patchbay panel presets, model orders, instructions, judge connections,
   and delivery evidence;
 - World and Keeper Memory events, typed edges, consolidation `merged_from`
   provenance, interactive `MemoryGraphView` layouts, and bucket-aligned
@@ -105,11 +105,11 @@ settlement authority is introduced. Board navigation retains its own reader
 permissions. A TurnRecord names the calls of its own turn in the order they were
 made, from the turn's trajectory.
 
-Operators configure multi-model panel deliberation (`[fusion]`) through
-[Patchbay](../guides/patchbay-walkthrough.md).
-A configured preset creates a disabled draft. Check its panel, Judge and output
-connections before saving and enabling it. A Judge determines the outcome of the
-asynchronous run. Answer count, cost and timing do not determine that outcome.
+Operators open a panel preset in [Patchbay](../guides/patchbay-walkthrough.md)
+as a disabled draft. Each panelist and judge has its own instructions and
+optional model order. The patch stores the seats and their cables together.
+The final judge sets how many answers are needed. Only connected seats run.
+The originating patch routes the result, including any failure.
 
 ## 6. Transport isolation
 

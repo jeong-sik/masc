@@ -55,18 +55,6 @@ let remove_order (settings : Wire_models.t) name =
   let order = List.find_opt (fun (o : order) -> String.equal o.name name) settings.orders in
   let is_default = Option.equal String.equal settings.default_order (Some name) in
   match order with
-  | Some { fusion_seats = _ :: _ as seats; _ } ->
-      let seats = Models_fusion.seats seats in
-      tell
-        (Say.make
-           ~ko:
-             (Printf.sprintf
-                "%s에서도 이 순서를 사용합니다. 설정의 「Keeper · 조직」 아래 「패널 심의」에서 먼저 변경하세요."
-                seats.ko)
-           ~en:
-             (Printf.sprintf
-                "Also used by %s. Change it in Settings, under Keepers & Organizations, Panel Deliberation."
-                seats.en))
   | Some _ when List.length settings.orders = 1 ->
       tell
         (Say.make

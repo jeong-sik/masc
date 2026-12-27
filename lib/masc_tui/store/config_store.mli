@@ -194,9 +194,6 @@ val apply_patch_response :
 val apply_patch_error :
   patch:Wire_config.patch_request -> invalid_field:string option -> string -> t -> t
 
-val section_title_say : settings_tree_section -> Say.t
-(** Localized display title for a settings tree section. *)
-
 val tree_sections : t -> settings_tree_section list
 (** The loaded fields in groups, by the server's entity or by table, filtered
     live by [search_query]. *)

@@ -1,74 +1,30 @@
-(** Fusion — preset 과, 심의를 돌리기 전에 하는 구조 검사.
-
-    [\[fusion\]] 이 켜져 있는지, preset 이 있는지만 보는 순수 함수다. 심의할 가치가
-    있는지는 판정하지 않는다. 심의는 Patchbay 케이블이 시작한다. *)
-
-(** 한 패널 그룹 — 공통 설정으로 실행되는 모델 묶음. 한 preset이 이종
-    그룹 여럿을 가질 수 있다. 닫힌 record. *)
+(** The panel groups, first judges and final judge of one Patchbay deliberation. *)
 type panel_group =
   { models : string list
-      (** 자리마다 순서([\[runtime.orders.<이름>\]]) 이름 하나. *)
   ; label : string
-      (** 패널 정체성 라벨. 같은 model을 다른 system_prompt로 여러 그룹에
-          둘 때 패널을 구분한다. ""(기본)이면 정체성=model 그대로 → legacy byte-identical.
-          정체성 derive는 {!panelist_id}. *)
   ; system_prompt : string
-      (** 그룹 패널 모델 system prompt — config에서 필수(코드 default 없음). *)
-  ; web_tools : bool  (** 그룹에 web_search/web_fetch 주입 여부. *)
+  ; web_tools : bool
   ; max_output_tokens : int option
-      (** 그룹 모델당 출력 토큰 예산 override. [None]이면 Runtime_agent 기본값. *)
   ; timeout_s : float option
-      (** 그룹 모델당 응답 데드라인(초). Agent_core 경로는 [body_timeout_s](호출
-          전체 상한)로, official-client 경로는 호출 전체를 그 시간에 취소하는
-          것으로 집행된다. [None]이면 Agent_core 는 런타임/provider 가 이미 선언한
-          값을 쓰고, official-client 호출은 클라이언트의 답, 종료, 호출자 취소,
-          프로토콜 오류에서만 끝난다. *)
   }
 [@@deriving show, eq]
 
-(** JOJ(judge-of-judges)의 1차 심판 한 명. {!panel_group}과 동형이되 모델이
-    단수다(심판은 한 모델이 한 종합을 낸다). 필드는 [j] 접두 — panel_group의 동명 필드와
-    타입 추론 충돌을 피한다. 정체성 derive는 {!panelist_id}([jlabel]/[jmodel]). *)
 type judge_spec =
-  { jmodel : string  (** 순서 이름. *)
-  ; jlabel : string  (** 정체성 라벨. ""면 정체성=jmodel *)
-  ; jsystem_prompt : string  (** 이 1차 심판의 lens — config에서 필수(코드 default 없음). *)
-  ; jweb_tools : bool  (** web_search/web_fetch 주입 여부. *)
+  { jmodel : string
+  ; jlabel : string
+  ; jsystem_prompt : string
+  ; jweb_tools : bool
   ; jmax_output_tokens : int option
-      (** 출력 토큰 예산 override. [None]이면 preset 의 [judge_max_output_tokens]. *)
   ; jtimeout_s : float option
-      (** 이 1차 심판의 응답 데드라인(초). [None]이면 preset 의 [judge_timeout_s]. *)
   }
 [@@deriving show, eq]
 
-(** 패널 preset — 이종 패널 그룹 리스트 + 단일 심판.
-    [judge]는 순서 이름이며, 심의의 결론을 내는 심판이다.
-    자리 배선({!Fusion_seat_graph})이 1차 심판을 이으면 그 종합을 읽는다.
-    legacy flat 문법(panel=[...])은 {!Fusion_config}가 정확히 길이-1 그룹으로
-    desugar한다 — 그 경우 오늘과 byte-identical 동작. *)
 type preset =
   { name : string
-  ; panels : panel_group list  (** 그룹 전체에 모델이 하나 이상 있어야 함. *)
-  ; judge : string
-  ; judge_system_prompt : string
-      (** 심판 모델 system prompt — config에서 필수(코드 default 없음). *)
-  ; judge_max_output_tokens : int option
-      (** [judge] 와, 자기 [jmax_output_tokens] 가 없는 1차 심판의 출력 토큰 예산
-          override. [None]이면 기본값. *)
-  ; judge_timeout_s : float option
-      (** 심판 응답 데드라인(초). [judge] 와, 자기 [jtimeout_s] 가 없는 1차
-          심판에 적용된다. 집행 방식은 {!panel_group}의
-          [timeout_s]와 같다(official-client 는 호출 전체 취소). [None]이면
-          런타임/provider 설정. *)
+  ; panels : panel_group list
+  ; judge : judge_spec
   ; judges : judge_spec list
-      (** JOJ 1차 심판들. 기본 []. 자리 배선({!Fusion_seat_graph})이 이은 것만
-          돈다. *)
   ; min_answered : int
-      (** 심판을 돌리기 위해 응답해야 하는 패널 최소 수 (런타임 quorum). 기본 1.
-          [answered_of] 수가 이 값 미만이면 orchestrator는 심판을 건너뛰고
-          [judge = Error]로 완료한다 (빈 패널 종합 날조 방지).
-          허용 범위는 [1]부터 패널 모델 총합까지; full-panel quorum([총합])도
-          명시적으로 설정할 수 있다. *)
   }
 [@@deriving show, eq]
 
@@ -88,50 +44,20 @@ val valid_timeout_s : float option -> bool
 (** 모든 그룹의 모델을 평탄화 (그룹순 × 그룹내 모델순 보존). *)
 val preset_models : preset -> string list
 
-(** 경로 이름이 적히는 자리의 종류. 설정에서 자리가 있는 곳은 이 셋뿐이다. *)
-type seat_kind =
-  | Panel_member  (** [panels] 그룹의 [models] 하나 (평평한 [panel] 포함) *)
-  | Judge  (** [judge] *)
-  | First_judge  (** [judges] 항목의 [model] (JOJ 1차 심판) *)
-[@@deriving show, eq]
-
-(** 자리가 적히는 TOML 키: ["panel"], ["judge"], ["judges"]. *)
-val seat_kind_key : seat_kind -> string
-
-(** preset 의 모든 자리와 거기 적힌 경로 이름. 패널(그룹순 × 모델순), 심판, 1차
-    심판 순서다. 자리를 세는 곳은 이 함수 하나다. Fusion 설정 편집의 경로 검사와
-    [Runtime] 의 lane 참조 목록이 둘 다 이것을 읽는다. *)
-val preset_seat_routes : preset -> (seat_kind * string) list
-
-(** {!preset_seat_routes} 가 세는 자리마다 [f] 로 경로 이름을 바꾼다. 다른 값은
-    그대로다. *)
-val map_seat_routes : (string -> string) -> preset -> preset
-
-(** 패널 정체성. [label]이 비면 [model] 그대로(legacy byte-identical),
-    있으면 ["label (model)"]. agent 카드명·심판 패널 태그·[panel_answer.model]에
-    쓰이는 유일 식별자. provider 라우팅은 원 model로 build 시점에 따로 한다. *)
+(** The answer key includes the seat label when several panelists use the
+    same model order. *)
 val panelist_id : label:string -> model:string -> string
 
 (** 모든 그룹의 {!panelist_id}를 평탄화 (그룹순 × 그룹내 모델순 = fan-out 순서). *)
 val preset_panelist_ids : preset -> string list
 
-(** 두 패널이 같은 {!panelist_id}를 가지면 그 id를 반환 (없으면 [None]). 중복 정체성은
-    [Async_agent.all] 결과/synthesis에서 패널 구분 불가(모호성)를 부르므로 config 로드
-    시 거부한다. 한 그룹 내 동일 model·라벨 없는 두 그룹의 동일 model·동일 라벨+model을
-    한 invariant로 흡수하고, 서로 다른 라벨의 동일 model은 통과한다. *)
+(** Duplicate answer key, if any. *)
 val preset_duplicate_panelist : preset -> string option
 
-(** 심판 web_tools를 그룹들에서 derive: 어느 그룹이든 web_tools면 [true]. *)
-val judge_web_tools_of : panel_group list -> bool
-
-(** 검증을 통과한 preset (Parse, don't validate). [t = private preset]이라
-    필드는 자유롭게 읽되([preset] 또는 coercion [(vp :> preset)]) 검증 없이 생성할 수
-    없다 → invalid preset이 게이트·orchestrator로 흐를 수 없다. 검증 SSOT는
-    [of_preset] 한 곳이며, 호출처는 재검증하지 않는다. *)
+(** A declaration ready for graph validation. *)
 module Validated_preset : sig
   type t = private preset
 
-  (** 검증 실패 사유 — 닫힌 합. config 계층이 자기 [config_error]로 매핑한다. *)
   type invalid =
     | No_panel_models  (** 그룹 전체에 모델이 하나도 없음 *)
     | Missing_prompt  (** 패널 또는 심판 system prompt 비어있음 *)
@@ -147,38 +73,10 @@ module Validated_preset : sig
         (** [min_answered]가 하한 [min_answered_floor] 미만. *)
     | Min_answered_above_max of int
         (** [min_answered]가 패널 모델 총합을 초과. *)
-  (** 검증 순서: model presence → prompt → judge → 정체성 중복 → max_output_tokens →
-      1차 심판 prompt/정체성/max_output_tokens → min_answered.
-      통과 시 [Ok vp], 첫 위반에서 [Error invalid].
-      config 로드의 검증 순서와 동일. *)
   val of_preset : preset -> (t, invalid) result
 
   (** 검증된 preset을 raw [preset]으로 (read-only coercion). *)
   val preset : t -> preset
 
   val invalid_to_string : invalid -> string
-  (** ["preset <name>"] 뒤에 붙는 서술어 (예: ["has no panel seat"]). 분기에 쓰지
-      않는다. *)
-
-  val pp : Format.formatter -> t -> unit
-  val equal : t -> t -> bool
 end
-
-(** 해석된 [fusion] config. {!Fusion_config}가 runtime.toml에서 생성한다.
-    [presets]는 검증된 preset만 담는다. *)
-type t =
-  { enabled : bool
-  ; presets : Validated_preset.t list
-  }
-[@@deriving show, eq]
-
-(** preset 이름으로 조회. 없으면 [None] (게이트가 [Preset_unknown]으로 변환).
-    검증된 preset을 돌려주므로 호출처는 invariant를 재검증할 필요가 없다. *)
-val find_preset : t -> string -> Validated_preset.t option
-
-(** 심의가 쓸 preset. [\[fusion\]] 이 꺼져 있으면 [Disabled], 그 이름의 preset 이
-    없으면 [Preset_unknown]. *)
-val admit
-  :  policy:t
-  -> preset:string
-  -> (Validated_preset.t, Fusion_types.deny_reason) result

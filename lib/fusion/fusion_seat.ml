@@ -8,9 +8,8 @@ type candidates =
   }
 
 let resolve route =
-  let name = String.trim route in
   let order =
-    List.find_opt (fun lane -> String.equal (Runtime_lane.id lane) name) (Runtime.lanes ())
+    List.find_opt (fun lane -> String.equal (Runtime_lane.id lane) route) (Runtime.lanes ())
   in
   match Option.map Runtime_lane.ordered_candidates order with
   | Some (first :: rest) -> Ok { first; rest }

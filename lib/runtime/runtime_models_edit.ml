@@ -191,7 +191,10 @@ let edit_values ~path values text =
   |> Result.map_error (fun error -> invalid path (Editor.nested_edit_error_message error))
 ;;
 
-let toml_of text = Text.lane_edit_toml text |> Result.map_error (invalid "")
+let toml_of text =
+  Otoml.Parser.from_string_result text
+  |> Result.map_error (fun detail -> invalid "" ("runtime config parse failed: " ^ detail))
+;;
 
 (* What a change states and the file does not say already. *)
 let changed equal now stated =
@@ -241,20 +244,8 @@ let existing_order state id =
 
 let is_order state name = Option.is_some (find_order state name)
 
-(* Every place that names the order, with the document they were read from. *)
-let references state order =
-  let* toml = toml_of state.text in
-  let+ seats =
-    Text.lane_fusion_seats toml ~lane_id:order
-    |> Result.map_error (invalid (Ns.key Ns.Fusion))
-  in
-  toml, Text.lane_references state.config seats ~lane_id:order
-;;
-
-(* A Fusion seat, and a tool that puts a Keeper on an order, take the spaces off
-   the name they are given, so they would not find a new order that has a space
-   at an end. An order that has such a name in the file keeps it, and a turn asks
-   for it as it stands. *)
+(* A tool that assigns a Keeper trims the order name it receives. It would
+   not find a name with a space at either end. *)
 let name_is_free state name =
   if not (String.equal name (String.trim name))
   then
@@ -271,12 +262,11 @@ let name_is_free state name =
 
 let runtime_table = [ Ns.(key Runtime) ]
 
-(* A Fusion seat is the Fusion writer's to change. *)
-let place_of_route : Text.route_reference -> (string list * string) option = function
-  | Keeper_assignment keeper -> Some (Text.assignments_path, keeper)
-  | Default_runtime -> Some (runtime_table, "default")
-  | Spare_lane -> Some (runtime_table, "spare")
-  | Fusion_seat _ -> None
+let route_edit value (route : Text.route_reference) =
+  match route with
+  | Keeper_assignment keeper -> Text.assignments_path, keeper, value
+  | Default_runtime -> runtime_table, "default", value
+  | Spare_lane -> runtime_table, "spare", value
 ;;
 
 let route_config name (config : Schema.config) : Text.route_reference -> Schema.config = function
@@ -290,7 +280,6 @@ let route_config name (config : Schema.config) : Text.route_reference -> Schema.
          | None -> others
          | Some id -> (keeper, id) :: others)
     }
-  | Fusion_seat _ -> config
 ;;
 
 let set_routes routes name state =
@@ -302,12 +291,7 @@ let set_routes routes name state =
   in
   let value = Option.map (fun id -> Editor.String id) name in
   let+ text =
-    edit_values
-      ~path:(Ns.key Ns.Runtime)
-      (List.filter_map
-         (fun route -> Option.map (fun (path, key) -> path, key, value) (place_of_route route))
-         routes)
-      state.text
+    edit_values ~path:(Ns.key Ns.Runtime) (List.map (route_edit value) routes) state.text
   in
   { state with text; config = List.fold_left (route_config name) state.config routes }
 ;;
@@ -398,17 +382,13 @@ let rename_order ~order ~name state =
   then Ok (state, Some [])
   else
     let* () = name_is_free state name in
-    let* toml, references = references state order in
+    let references = Text.order_references state.config ~order in
     let* text =
       match Editor.rename_table state.text ~path ~to_path:(Orders.place_path (Order name)) with
       | Table_renamed text -> Ok text
       | Table_rename_conflict -> Error [ Order_exists name ]
       | Table_rename_refused refusal -> Error (invalid path (Editor.refusal_message refusal))
       | Table_rename_absent -> Error (no_section path "renamed")
-    in
-    let* text =
-      Text.rename_fusion_seats text toml references ~lane_id:order ~new_lane_id:name
-      |> Result.map_error (invalid (Ns.key Ns.Fusion))
     in
     let orders =
       List.map
@@ -432,9 +412,8 @@ let rename_order ~order ~name state =
 
 let remove_order order state =
   let* removed = existing_order state order in
-  let* _, references = references state order in
-  match references with
-  | _ :: _ -> Error [ Order_in_use { order; references } ]
+  match Text.order_references state.config ~order with
+  | _ :: _ as references -> Error [ Order_in_use { order; references } ]
   | [] ->
     let+ text = remove_section state.text ~path:(Orders.place_path (Order order)) in
     let orders =

@@ -23,7 +23,6 @@ export type Refusal =
       readonly keepers: readonly string[]
       readonly isDefault: boolean
       readonly isSpare: boolean
-      readonly fusionSeats: readonly string[]
     }
   | { readonly code: 'order_exists'; readonly order: string }
   /** The settings already have `known`, and a name that differs from it only in upper and lower case is taken for it. */
@@ -96,8 +95,8 @@ function readRefusal(raw: Readonly<Record<string, unknown>>): Refusal | null {
     case 'accounts_undecided':
       return typeof service === 'string' && isStringArray(raw.accounts) ? { code, service, accounts: raw.accounts } : null
     case 'order_in_use':
-      return typeof order === 'string' && isStringArray(raw.keepers) && isStringArray(raw.fusion_seats)
-        ? { code, order, keepers: raw.keepers, isDefault: raw.default === true, isSpare: raw.spare === true, fusionSeats: raw.fusion_seats }
+      return typeof order === 'string' && isStringArray(raw.keepers) && typeof raw.default === 'boolean' && typeof raw.spare === 'boolean'
+        ? { code, order, keepers: raw.keepers, isDefault: raw.default, isSpare: raw.spare }
         : null
     case 'order_exists':
     case 'order_absent':

@@ -79,10 +79,10 @@ type place =
 val can_ring :
   installed:installed_addon list -> place -> Patchbay_first_class.out_jack -> bool
 (** [true] when the jack passes {!Patchbay_first_class.validate_out_jack}
-    with the place's utilities and walks and its {!source} can send. No walk
-    is declared outside a patch.
-    - {!Observer}: {!Patchbay_producer.produces}. Whether a cable starts the
-      Fusion or the walk whose end the jack is, is not asked.
+    with the place's utilities and walks and its {!source} can send.
+    - {!Observer}: {!Patchbay_producer.produces}. A panel or walk must be
+      declared in this patch. This includes the panel's [out.all]. Whether
+      a cable starts the panel or walk is not asked.
     - {!Connector_path} and {!Owner_mention}: always. Whether the Keeper has a
       Slack app, a guest or a turn that answers one is not asked.
     - {!Utility_output}: a cable of the patch that rings brings the utility

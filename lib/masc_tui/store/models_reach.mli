@@ -2,7 +2,6 @@
 
 open Masc_tui_core
 open Masc_tui_protocol
-open Wire_models
 open Wire_models_write
 
 val keepers : int -> Say.t
@@ -21,9 +20,6 @@ val users : walkers:int -> followers:int -> Say.t option
 val step : Wire_models.t -> elsewhere:bool -> owner -> int -> Say.t option
 (** Who calls the step at this place (from 0), and when. [elsewhere] when more
     than this step changes with it. *)
-
-val fusion : order list -> Say.t list
-(** The seats of Fusion that use one of these orders. *)
 
 type places = {
   steps : Models_edit.at list;  (** Every step that calls the model. *)

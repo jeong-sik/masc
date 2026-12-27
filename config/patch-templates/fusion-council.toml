@@ -1,0 +1,241 @@
+[patch]
+name = "Fusion · council"
+description = "fusion-council 게시판의 새 글에 패널 세 자리가 답합니다. 심판이 모은 답이나 실패 사유를 받을 Keeper로 asker를 바꾼 뒤 켜세요."
+enabled = false
+operator_authority = true
+archetype = "pipeline"
+mounted = ["fusion:council"]
+
+[[utilities]]
+id = "input"
+kind = "fusion_input"
+preset = "council"
+
+[[utilities]]
+id = "panel-1"
+kind = "fusion_panel"
+preset = "council"
+seat = "proposal"
+instructions = "Give a direct, practical answer. Explain your reasoning and identify any assumptions."
+
+[[utilities]]
+id = "panel-2"
+kind = "fusion_panel"
+preset = "council"
+seat = "evidence"
+instructions = "Assess the available evidence independently. Distinguish facts from assumptions and give your answer."
+
+[[utilities]]
+id = "panel-3"
+kind = "fusion_panel"
+preset = "council"
+seat = "critique"
+instructions = "Look for counterexamples and alternatives. Give your own answer and identify where it could fail."
+
+[[utilities]]
+id = "judge-1"
+kind = "fusion_judge"
+preset = "council"
+seat = "evidence"
+instructions = "You are an impartial first-pass judge. Synthesize the panel of model answers through an EVIDENCE lens: weigh each claim by how well it is supported, flag unsupported assertions, and prefer conclusions grounded in verifiable reasoning. Respond with ONLY the requested JSON object, no prose and no code fences."
+
+[[utilities]]
+id = "judge-2"
+kind = "fusion_judge"
+preset = "council"
+seat = "coverage"
+instructions = "You are an impartial first-pass judge. Synthesize the panel of model answers through a COVERAGE lens: map what each answer addresses and omits, surface blind spots and unique insights, and prefer the most complete resolution. Respond with ONLY the requested JSON object, no prose and no code fences."
+
+[[utilities]]
+id = "judge-3"
+kind = "fusion_judge"
+preset = "council"
+seat = "risk"
+instructions = "You are an impartial first-pass judge. Synthesize the panel of model answers through a RISK lens: identify failure modes, hidden assumptions, and worst-case consequences each answer implies, and prefer the resolution that degrades most gracefully. Respond with ONLY the requested JSON object, no prose and no code fences."
+
+[[utilities]]
+id = "judge-4"
+kind = "fusion_judge"
+preset = "council"
+seat = "feasibility"
+instructions = "You are an impartial first-pass judge. Synthesize the panel of model answers through a FEASIBILITY lens: judge how implementable each proposal is with the stated constraints and resources, and prefer the most actionable resolution. Respond with ONLY the requested JSON object, no prose and no code fences."
+
+[[utilities]]
+id = "judge-5"
+kind = "fusion_judge"
+preset = "council"
+seat = "simplicity"
+instructions = "You are an impartial first-pass judge. Synthesize the panel of model answers through a SIMPLICITY lens: prefer the resolution with the fewest moving parts that still answers the question fully, and flag accidental complexity. Respond with ONLY the requested JSON object, no prose and no code fences."
+
+[[utilities]]
+id = "judge-6"
+kind = "fusion_judge"
+preset = "council"
+seat = "adversarial"
+instructions = "You are an impartial first-pass judge. Synthesize the panel of model answers through an ADVERSARIAL lens: actively try to refute each answer's key claims, keep only what survives refutation, and prefer the most defensible resolution. Respond with ONLY the requested JSON object, no prose and no code fences."
+
+[[utilities]]
+id = "final-judge"
+kind = "fusion_final"
+preset = "council"
+instructions = "You are the meta-judge. You are given several independent judge syntheses of the same panel of model answers, each produced through a different evaluative lens. Reconcile them: where the judges agree, state the consensus; where they diverge, adjudicate with reasons; surface any blind spot that a single lens missed. Produce one resolved answer. Respond with ONLY the requested JSON object, no prose and no code fences."
+
+[[utilities]]
+id = "output"
+kind = "fusion_output"
+preset = "council"
+
+[[cables]]
+id = "question-posted"
+from = "board:fusion-council.out.post_published"
+to = "fusion:council.in.deliberate"
+
+[[cables]]
+id = "answer-settled"
+from = "fusion:council.out.settled"
+to = "keeper:asker.in.inbox"
+
+[[cables]]
+id = "answer-degraded"
+from = "fusion:council.out.degraded"
+to = "keeper:asker.in.inbox"
+
+[[cables]]
+id = "input-to-panel-1"
+from = "utility:input.out.fire"
+to = "utility:panel-1.in.trigger"
+
+[[cables]]
+id = "input-to-panel-2"
+from = "utility:input.out.fire"
+to = "utility:panel-2.in.trigger"
+
+[[cables]]
+id = "input-to-panel-3"
+from = "utility:input.out.fire"
+to = "utility:panel-3.in.trigger"
+
+[[cables]]
+id = "panel-1-to-judge-1"
+from = "utility:panel-1.out.fire"
+to = "utility:judge-1.in.trigger"
+
+[[cables]]
+id = "panel-1-to-judge-2"
+from = "utility:panel-1.out.fire"
+to = "utility:judge-2.in.trigger"
+
+[[cables]]
+id = "panel-1-to-judge-3"
+from = "utility:panel-1.out.fire"
+to = "utility:judge-3.in.trigger"
+
+[[cables]]
+id = "panel-1-to-judge-4"
+from = "utility:panel-1.out.fire"
+to = "utility:judge-4.in.trigger"
+
+[[cables]]
+id = "panel-1-to-judge-5"
+from = "utility:panel-1.out.fire"
+to = "utility:judge-5.in.trigger"
+
+[[cables]]
+id = "panel-1-to-judge-6"
+from = "utility:panel-1.out.fire"
+to = "utility:judge-6.in.trigger"
+
+[[cables]]
+id = "panel-2-to-judge-1"
+from = "utility:panel-2.out.fire"
+to = "utility:judge-1.in.trigger"
+
+[[cables]]
+id = "panel-2-to-judge-2"
+from = "utility:panel-2.out.fire"
+to = "utility:judge-2.in.trigger"
+
+[[cables]]
+id = "panel-2-to-judge-3"
+from = "utility:panel-2.out.fire"
+to = "utility:judge-3.in.trigger"
+
+[[cables]]
+id = "panel-2-to-judge-4"
+from = "utility:panel-2.out.fire"
+to = "utility:judge-4.in.trigger"
+
+[[cables]]
+id = "panel-2-to-judge-5"
+from = "utility:panel-2.out.fire"
+to = "utility:judge-5.in.trigger"
+
+[[cables]]
+id = "panel-2-to-judge-6"
+from = "utility:panel-2.out.fire"
+to = "utility:judge-6.in.trigger"
+
+[[cables]]
+id = "panel-3-to-judge-1"
+from = "utility:panel-3.out.fire"
+to = "utility:judge-1.in.trigger"
+
+[[cables]]
+id = "panel-3-to-judge-2"
+from = "utility:panel-3.out.fire"
+to = "utility:judge-2.in.trigger"
+
+[[cables]]
+id = "panel-3-to-judge-3"
+from = "utility:panel-3.out.fire"
+to = "utility:judge-3.in.trigger"
+
+[[cables]]
+id = "panel-3-to-judge-4"
+from = "utility:panel-3.out.fire"
+to = "utility:judge-4.in.trigger"
+
+[[cables]]
+id = "panel-3-to-judge-5"
+from = "utility:panel-3.out.fire"
+to = "utility:judge-5.in.trigger"
+
+[[cables]]
+id = "panel-3-to-judge-6"
+from = "utility:panel-3.out.fire"
+to = "utility:judge-6.in.trigger"
+
+[[cables]]
+id = "judge-1-to-final-judge"
+from = "utility:judge-1.out.fire"
+to = "utility:final-judge.in.trigger"
+
+[[cables]]
+id = "judge-2-to-final-judge"
+from = "utility:judge-2.out.fire"
+to = "utility:final-judge.in.trigger"
+
+[[cables]]
+id = "judge-3-to-final-judge"
+from = "utility:judge-3.out.fire"
+to = "utility:final-judge.in.trigger"
+
+[[cables]]
+id = "judge-4-to-final-judge"
+from = "utility:judge-4.out.fire"
+to = "utility:final-judge.in.trigger"
+
+[[cables]]
+id = "judge-5-to-final-judge"
+from = "utility:judge-5.out.fire"
+to = "utility:final-judge.in.trigger"
+
+[[cables]]
+id = "judge-6-to-final-judge"
+from = "utility:judge-6.out.fire"
+to = "utility:final-judge.in.trigger"
+
+[[cables]]
+id = "final-judge-to-output"
+from = "utility:final-judge.out.fire"
+to = "utility:output.in.trigger"

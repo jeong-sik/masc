@@ -41,7 +41,6 @@ export function newOrder(before: ModelSettings, { name, drafts, window, everybod
         steps: drafts.map((draft) => drawStep(described, draft)),
         answersNow: null,
         resumesAt: null,
-        fusionSeats: [],
         goesOnToSpare: false,
         spareUnreached: [],
       }

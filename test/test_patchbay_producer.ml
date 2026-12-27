@@ -3,8 +3,8 @@
     jack that is [produces] is rung by some producer.
 
     The engine decides what rings. One patch draws a cable from every jack
-    below to one listening Keeper, and each producer's envelope is routed
-    through [Patchbay_engine.step_trigger]. *)
+    below to one listening Keeper. A panel result carries the id of that
+    patch into the routing step. *)
 
 module FC = Patchbay_first_class
 module S = Patchbay_signal
@@ -307,12 +307,23 @@ let rosters : Patchbay_engine.group_roster list =
 (* The cables that woke the listener for [producer]'s envelope, each with the
    jack it starts from. *)
 let rung_by producer =
+  let envelope = P.envelope producer in
+  let step =
+    match envelope.source with
+    | FC.Mod_fusion _ -> Patchbay_engine.step_panel_end ~patch_id:patch.id
+    | FC.Mod_walk _ ->
+        Patchbay_engine.step_walk_end ~patch_id:patch.id
+          ~cable_ids:(Patchbay_engine.walk_end_cables ~patch envelope)
+    | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
+    | FC.Mod_verifier | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _
+    | FC.Mod_tool _ | FC.Mod_utility _ -> Patchbay_engine.step_trigger
+  in
   let effects =
-    Patchbay_engine.step_trigger ~patches:[ patch ]
+    step ~patches:[ patch ]
       ~rosters
       ~owner_of_subject:(fun ~subject_key:_ -> None)
       ~eval_gate:(fun ~assuming:_ (_ : S.gate_condition) -> Patchbay_engine.Gate_opens)
-      (P.envelope producer)
+      envelope
   in
   List.map
     (function

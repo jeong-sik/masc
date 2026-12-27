@@ -47,7 +47,8 @@ type receiver =
     }
   | Refresh of { run_id : string; installation_id : string }
       (** A new reading of this add-on. *)
-  | Deliberation of Patchbay_first_class.slug
+  | Deliberation of { patch_id : string; preset : Patchbay_first_class.slug }
+      (** Only cables of the same patch can hear the panel's result. *)
   | Walk of { patch_id : string; walk_id : Patchbay_first_class.slug }
       (** The walk belongs to one patch, including when a Gate or Switch
           relays its output. Reading this graph grants no execution. *)

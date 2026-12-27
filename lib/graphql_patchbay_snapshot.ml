@@ -121,9 +121,6 @@ let load_snapshot ~(config : Workspace_utils.config)
   let access = reader.access in
   let base_path = config.base_path in
   let config_root = Patch_store.config_root_of config in
-  (* The add-ons, Keepers, groups, goals, sub-boards, schedules and Fusion
-     policy the offered jacks are named from, read once for the whole
-     snapshot. *)
   let offer = Offered_jacks.load ~config ~reader in
   let installed = offer.installed in
   let passages = Graphql_cable_passages.load_passages ~config in
@@ -209,12 +206,13 @@ let load_snapshot ~(config : Workspace_utils.config)
   in
   let scan, rules = Patchbay_toml.scan_with_rules ~config_root in
   let patch_docs = scan.active_patches in
+  let visible = Patchbay_caller.can_read ~access in
   let refused_patches = List.map Graphql_refused_files.refused_file_of_patch scan.refused_patches in
   let patches =
     List.map
       (Graphql_patch_view.project_patch ~installed ~all_patches:patch_docs ~passages
          ~loop_of:(Graphql_patch_view.loops_among ~config patch_docs))
-      patch_docs
+      (List.filter visible patch_docs)
   in
   let patch_goal_ids =
     List.fold_left
@@ -225,7 +223,7 @@ let load_snapshot ~(config : Workspace_utils.config)
             List.fold_left
               (fun acc (_, spec) ->
                 match spec with
-                | `Fusion_seat (_ : Patchbay_signal.fusion_seat) -> acc
+                | `Fusion_seat (_ : Patchbay_panel.t) -> acc
                 | `Gate cond -> collect_gate_goal_ids acc cond
                 | `Switch branches ->
                     List.fold_left
@@ -250,9 +248,11 @@ let load_snapshot ~(config : Workspace_utils.config)
       patch_goal_ids groups
   in
   let goal_throughput = { linked_goal_ids = StringSet.elements linked_goal_ids } in
-  let fusion_templates, fusion_refusals = Patchbay_templates.fusion
-      ~reserved:(List.map (fun (template : Graphql_patch_view.template_view) -> template.Graphql_patch_view.template_id) Graphql_patch_view.shipped_template_views)
-      offer.fusion_policy in
+  let templates =
+    List.filter (fun (view : Graphql_patch_view.template_view) ->
+        visible view.template_patch.patch_doc)
+      Graphql_patch_view.shipped_template_views
+  in
   {
     groups;
     refused_groups =
@@ -270,13 +270,8 @@ let load_snapshot ~(config : Workspace_utils.config)
          no path to open for it. *)
       List.filter (fun keeper -> List.mem keeper configured_keepers) guest_keepers
       |> List.filter_map (shut_guest_path_of ~patches:patch_docs);
-    templates =
-      Graphql_patch_view.shipped_template_views
-      @ List.map
-          (fun patch ->
-            Graphql_patch_view.project_template { Patchbay_templates.patch; groups = []; card = None })
-          fusion_templates;
-    refused_templates = Graphql_patch_view.shipped_template_refusals @ List.map Graphql_refused_files.refused_file_of_patch fusion_refusals;
+    templates;
+    refused_templates = Graphql_patch_view.shipped_template_refusals;
     available_tools = offer.tools;
     available_addons = offer.addons;
     out_jacks = offer.out_jacks;

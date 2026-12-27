@@ -39,7 +39,7 @@ import type { PatchbayRelaySavePatchMutation } from '../__generated__/PatchbayRe
 import { fetchRelayQuery } from '../core/relay-environment'
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
-import { splitInJack, splitOutJack, type JackParts } from '../lib/patchbay-address'
+import { isBlank, splitInJack, splitOutJack, type JackParts } from '../lib/patchbay-address'
 import { commitPatchbayMutation, failClosedDecode, getPatchbayEnvironment } from '../api/patchbay-environment'
 import { setKeeperGroup } from '../api/patchbay-relay'
 import { decodeCablePassages, type ReadCablePassages } from './cable-passages'
@@ -72,6 +72,7 @@ import type {
   PatchbayGroupCheck,
   PatchbayGroupMember,
   PatchbayMemberStatus,
+  PatchbayModelSeat,
   PatchbayModuleKind,
   PatchbayOutJack,
   PatchbayPatch,
@@ -322,6 +323,14 @@ const patchbayRelayPatchFragment = graphql`
       kind
       fusionPreset
       fusionMember
+      modelSeat {
+        order
+        instructions
+        webTools
+        maxOutputTokens
+        timeoutS
+        minAnswered
+      }
       gate
       branches {
         branch
@@ -1040,6 +1049,20 @@ function mapAuthority(authority: PatchbayRelayPatch_patch$data['authority']): Pi
   }
 }
 
+type RelayUtility = PatchbayRelayPatch_patch$data['utilities'][number]
+
+/** A partial reply cannot safely be written back as a seat using default values. */
+function mapModelSeat({ id, modelSeat }: RelayUtility): PatchbayModelSeat {
+  if (modelSeat == null) throw new Error(`Missing model at seat ${id}`)
+  const { order, instructions, webTools, maxOutputTokens, timeoutS } = modelSeat
+  if (typeof instructions !== 'string' || isBlank(instructions) || typeof webTools !== 'boolean'
+    || order === undefined || (order !== null && isBlank(order))
+    || maxOutputTokens === undefined || timeoutS === undefined) {
+    throw new Error(`Incomplete model at seat ${id}`)
+  }
+  return { order, instructions, webTools, maxOutputTokens, timeoutS }
+}
+
 function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
   const utilities: PatchbayUtility[] = p.utilities.map((u) => {
     const fields = {
@@ -1049,13 +1072,21 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
     }
     const kind = mapUtilityKind(u.kind)
     switch (kind) {
-      case 'GATE': case 'SWITCH': return { ...fields, kind }
-      case 'FUSION_INPUT': case 'FUSION_FINAL': case 'FUSION_OUTPUT':
-        if (!u.fusionPreset || u.fusionMember != null) throw new Error(`Invalid Fusion binding for ${u.id}`)
+      case 'GATE': case 'SWITCH':
+        if (u.modelSeat != null) throw new Error(`Unexpected model at control ${u.id}`)
+        return { ...fields, kind }
+      case 'FUSION_INPUT': case 'FUSION_OUTPUT':
+        if (!u.fusionPreset || u.fusionMember != null || u.modelSeat != null) throw new Error(`Invalid Fusion binding for ${u.id}`)
         return { ...fields, kind, fusionPreset: u.fusionPreset }
       case 'FUSION_PANEL': case 'FUSION_JUDGE':
         if (!u.fusionPreset || !u.fusionMember) throw new Error(`Missing named Fusion seat for ${u.id}`)
-        return { ...fields, kind, fusionPreset: u.fusionPreset, fusionMember: u.fusionMember }
+        if (u.modelSeat?.minAnswered != null) throw new Error(`Unexpected quorum at seat ${u.id}`)
+        return { ...fields, kind, fusionPreset: u.fusionPreset, fusionMember: u.fusionMember, modelSeat: mapModelSeat(u) }
+      case 'FUSION_FINAL': {
+        const minAnswered = u.modelSeat?.minAnswered
+        if (!u.fusionPreset || u.fusionMember != null || minAnswered == null) throw new Error(`Invalid final judge for ${u.id}`)
+        return { ...fields, kind, fusionPreset: u.fusionPreset, modelSeat: { ...mapModelSeat(u), minAnswered } }
+      }
     }
   })
   const cables: PatchbayCable[] = p.cables.map((c) => ({

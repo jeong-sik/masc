@@ -341,7 +341,10 @@ Definition admission {U} (same : U -> U -> bool) (standing_of : U -> standing)
 
 ### 2.7 보이는 범위
 
-다른 사람의 `Owned` 패치도 지금처럼 읽는다. 패치베이 화면은 모든 패치를 보여 준다.
+다른 사람의 `Owned` 패치도 지금처럼 읽는다.
+모델 지시문이 담긴 패널 자리가 있으면 운영자 세션에서만 패치를 보여 준다.
+패치베이 화면과 `masc_my_patches` 목록에 같은 기준을 쓴다.
+운영자가 발급한 개인 토큰으로도 패널이 든 패치를 볼 수 없다.
 `Owned` 패치는 주인의 Keeper 엔진 이름을 든다.
 엔진 이름은 비밀이 아니다(`lib/auth_preview_keeper.ml` 의 `draw_engine_name` 주석). 누가 그 Keeper 를 읽고 돌리는지는 권한 기록이 정한다.
 외부 구성원의 읽기 범위가 좁혀지면 패치 읽기도 그 범위를 따른다.

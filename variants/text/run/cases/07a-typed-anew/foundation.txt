@@ -1,3 +1,0 @@
-foundation loaf
-colour
-  ground = #ffffff

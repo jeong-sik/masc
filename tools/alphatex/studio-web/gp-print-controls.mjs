@@ -6,7 +6,7 @@ const tokens = {
   TABBER: '채보', COPYRIGHT: '저작권', TRACKS: '파트 이름', PAGE: '현재 쪽', PAGES: '전체 쪽 수',
 }
 
-export function controls(dialog, { tree, score, track, tracks, profile = 'source', title, selection }, arrange) {
+export function controls(dialog, { tree, score, track, tracks, profile = 'source', concert = false, title, selection }, arrange) {
   dialog.innerHTML = `
     <header>
       <h2>GP 기보 인쇄</h2>
@@ -23,6 +23,7 @@ export function controls(dialog, { tree, score, track, tracks, profile = 'source
           <button data-gp-print="all">총보</button>
         </div>
         <div class="ms-print-tracks" data-gp-print="tracks"></div>
+        <label>콘서트 톤 · 실음으로 인쇄<input data-gp-print="concert" type="checkbox"></label>
         <label>공통 보표<select data-gp-print="profile" title="선택한 표기는 이 인쇄본에만 적용합니다.">
           <option value="source">파일 표기</option>
           <option value="score-tab">오선보 + TAB</option>
@@ -150,6 +151,7 @@ export function controls(dialog, { tree, score, track, tracks, profile = 'source
   ui.scaleOption.hidden = !tree?.diagrams?.size
   // The GP editor follows the file's staff flags in its ScoreTab mode.
   ui.profile.value = profile === 'score-tab' ? 'source' : profile
+  ui.concert.checked = concert
   ui.first.max = ui.last.max = ui.last.value = String(score.masterBars.length)
   if (selection) {
     ui.first.value = String(selection.first + 1)
@@ -221,6 +223,7 @@ export function controls(dialog, { tree, score, track, tracks, profile = 'source
     return {
       title: ui.title.value.trim(), profile: ui.profile.value, tracks: parts.flatMap(({ box }, i) => box.checked ? [i] : []),
       profiles: parts.map(({ select }) => select.value || ui.profile.value), trackNames: ui.trackNames.value,
+      concert: ui.concert.checked,
       first: ui.first.valueAsNumber, last: ui.last.valueAsNumber, staff: Number(ui.staff.value),
       paper: ui.paper.value, orientation: ui.orientation.value, margin: ui.margin.valueAsNumber, margins,
       layout: ui.layout.value === 'custom' ? ui.barsPerRow.value : ui.layout.value,

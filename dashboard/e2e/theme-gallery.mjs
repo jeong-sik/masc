@@ -21,6 +21,7 @@ import { checkStudy } from './theme-study.mjs'
 import { checkExtension, inspect, checkButton } from './theme-inspection.mjs'
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
+import { checkVolumeDisk } from './volume-disk-proof.mjs'
 
 const directory = join('..', 'artifacts', 'dashboard', 'looks', new Date().toISOString().replaceAll(':', '-'))
 await mkdir(directory, { recursive: true })
@@ -295,6 +296,11 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
+  try {
+    await checkVolumeDisk(browser, origin, directory)
+  } catch (error) {
+    errors.push(error instanceof Error ? error.stack : String(error))
+  }
   for (const journey of ['study', 'conversation', 'flows', 'gallery']) {
     for (const mobile of journey === 'flows' ? [false] : [false, true]) {
       try {

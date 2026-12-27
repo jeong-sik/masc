@@ -1,1 +1,0 @@
-[{"old": "counter-reset:n;", "new": "counter-reset:n 4;"}, {"old": "text-overflow:ellipsis", "new": "text-overflow:clip"}, {"old": "2px solid #b3261e", "new": "2px solid #0b57d0"}, {"old": "text-emphasis:none", "new": "text-emphasis:dot"}]

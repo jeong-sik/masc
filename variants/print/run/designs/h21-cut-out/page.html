@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>오려 낸 것과 사라지는 것</title>
+<style>
+  body { margin: 0; height: 1350px; position: relative; overflow: hidden; font: 500 26px/1.4 "Gothic A1", sans-serif; color: #14251f; background: linear-gradient(to top, #cfe0d6, #f6efe0) }
+  .box { position: absolute; width: 280px; height: 180px; box-sizing: border-box; padding: 20px }
+  h1 { position: absolute; left: 60px; top: 30px; margin: 0; font: 400 96px/1.1 "Black Han Sans", sans-serif; background: linear-gradient(100deg, #e4572e, #a8326b 45%, #14343b); background-clip: text; color: transparent }
+  /* A border with the colours of a gradient, as people write it: what lies inside is taken away. */
+  .rim { left: 60px; top: 170px }
+  .rim::before { content: ""; position: absolute; inset: 0; border-radius: 28px; padding: 6px; background: conic-gradient(from 90deg, #e4572e, #ffd23f, #2a6f77, #e4572e) border-box; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0) }
+  .old { left: 400px; top: 170px }
+  .old::after { content: ""; position: absolute; inset: 0; border-radius: 28px; border: 10px solid transparent; background: linear-gradient(90deg, #14343b, #e4572e) border-box; -webkit-mask: linear-gradient(#fff 0 0) padding-box, linear-gradient(#fff 0 0); -webkit-mask-composite: xor }
+  .ticket { left: 740px; top: 170px; color: #fff; background: #a8326b; mask: radial-gradient(circle 26px at 0 50%, #0000 97%, #000) intersect, radial-gradient(circle 26px at 100% 50%, #0000 97%, #000) }
+  .star { left: 60px; top: 390px; background: #2a6f77; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2l3 7h7l-6 5 2 8-6-5-6 5 2-8-6-5h7z'/%3E%3C/svg%3E") 50% 50%/auto 100% no-repeat subtract, linear-gradient(#000, #0006) }
+  .both { left: 400px; top: 390px; background: #14343b; mask: radial-gradient(circle at 25% 50%, #000 60px, #0000 61px), radial-gradient(circle at 75% 50%, #000 60px, #0000 61px) }
+  /* What fades: along a line, out from a point, and in several steps. */
+  .away { left: 740px; top: 390px; background: linear-gradient(90deg, #e4572e, #e4572e00) }
+  .sun { left: 60px; top: 610px; background: radial-gradient(circle at 30% 30%, #ff9d2f, #ff9d2f00 70%) }
+  .steps { left: 400px; top: 610px; background: linear-gradient(135deg, #14343b, #2a6f7799 40%, #ffd23f33 70%, #0000) }
+  .halo { left: 740px; top: 610px; background: radial-gradient(ellipse 50% 80% at 50% 100%, #a8326bcc, #a8326b55 50%, #a8326b00) }
+  /* Seen in depth. */
+  .turned { left: 60px; top: 830px; color: #fff; background: linear-gradient(90deg, #14343b, #e4572e 30%, #2a6f77); transform: perspective(500px) rotateY(32deg) }
+  .deep { left: 400px; top: 830px; background: repeating-linear-gradient(90deg, #ffd23f 0 20px, #14343b 20px 40px); transform: perspective(500px) rotateX(28deg) }
+  .leaf { left: 740px; top: 830px; background: linear-gradient(90deg, #e4572e 33%, #ffd23f 33% 66%, #2a6f77 66%); transform: rotate(8deg) }
+  /* The same in each row, or in each column. */
+  .hue { left: 60px; top: 1050px; background: linear-gradient(in oklch 90deg, #e4572e, #2a6f77) }
+  .rows { left: 400px; top: 1050px; background: repeating-linear-gradient(#fff 0 10px, #7fb2c9 10px 12px, #cfe 12px 16px) }
+  .mist { left: 700px; top: 1010px; width: 360px; height: 300px; border-radius: 50%; background: #a8326b; filter: blur(150px) }
+  .last { left: 60px; top: 1260px; width: 960px; height: 60px; padding: 0 20px; line-height: 60px; background: linear-gradient(90deg, #14343b 50%, #e4572e 50%); color: #fff }
+</style></head>
+<body>
+<div class="box mist"></div>
+<h1>오려 낸 것과 사라지는 것</h1>
+<div class="box rim">테두리만 남는다</div><div class="box old">예전 방식의 테두리</div><div class="box ticket">양쪽이 파인 표</div>
+<div class="box star"></div><div class="box both"></div><div class="box away">옆으로 사라진다</div>
+<div class="box sun">가운데에서 번진다</div><div class="box steps">여러 번 나뉜다</div><div class="box halo">아래에서 올라온다</div>
+<div class="box turned">돌아선 바탕</div><div class="box deep"></div><div class="box leaf"></div>
+<div class="box hue">색상환을 따라간다</div><div class="box rows"></div>
+<div class="box last">한 줄짜리 그림이면 된다</div>
+</body></html>

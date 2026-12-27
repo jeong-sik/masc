@@ -15,7 +15,8 @@ import { editBars, scoreSong, writtenEnd } from './score-bars.mjs'
 import { scoreWorkspace } from './score-workspace.mjs'
 import { openMidiScore } from './midi-score.mjs'
 import { currentMidiScore } from './midi-score-source.mjs'
-import { parseAlphaTex, scoreExtensions, scoreSource } from './score-formats.mjs'
+import { isPowerTab, parseAlphaTex, powerTabPreview, scoreExtensions, scoreSource } from './score-formats.mjs'
+import { choosePowerTabBar } from './powertab-dialog.mjs'
 import { readStudioScore } from './gp-staff-input.mjs'
 import { practiceControls } from './practice.mjs'
 import { backingTrack } from './backing-track.mjs'
@@ -32,6 +33,10 @@ import { watchScoreWidth } from './score-width.mjs'
 import { compositionAudition, transitionMidi, passageMidi } from './composition-audition.mjs'
 
 const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+// PTB stays the original for downloads and revision comparison. The
+// notation engine, editor and embedded backing all read its GP copy.
+const notationFile = project => project.gpSource ?? project.source
+const gpArchive = project => project.kind === 'gp' && notationFile(project)?.name.toLowerCase().endsWith('.gp')
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
 const isConflict = (error) => ['conflict', 'conflict_cas'].includes(error?.code)
 function download(file, type) {
@@ -518,7 +523,7 @@ export function mountStudio(host, bridge) {
   const backing = backingTrack(ui, {
     player, adjust, fail, state: () => ({ song, timing, tick, maxTick }),
     archive: async () => {
-      const source = song.source
+      const source = notationFile(song)
       const zip = await bridge.loadScoreArchive()
       return { engine: bridge.notationEngine, zip, source: decode(source.data) }
     },
@@ -1394,9 +1399,9 @@ export function mountStudio(host, bridge) {
     write(ui.name, song.title)
     write(ui.saved, dirty() ? '편집 중' : '저장됨')
     ui.original.hidden = !audio && !song.source
-    ui.exportGp.hidden = song.id.startsWith('native-') || !['phrase', 'midi', 'dawproject'].includes(song.kind)
-    ui.gpEditor.hidden = !bridge.notationEngine || (ui.exportGp.hidden && !score)
-    ui.scoreFromProject.hidden = !canTranscribe || ui.exportGp.hidden
+    ui.exportGp.hidden = song.id.startsWith('native-') || (!song.gpSource && !['phrase', 'midi', 'dawproject'].includes(song.kind))
+    ui.gpEditor.hidden = !bridge.notationEngine || (song.kind === 'gp' ? !score : ui.exportGp.hidden)
+    ui.scoreFromProject.hidden = !canTranscribe || song.kind === 'gp' || ui.exportGp.hidden
     ui.exportWave.hidden = audio || !bridge.renderWave
     ui.cprShow.hidden = song.kind !== 'cubase' || !song.source
     write(ui.export, audio ? 'WAV 내보내기' : 'MIDI 내보내기')
@@ -1519,14 +1524,15 @@ export function mountStudio(host, bridge) {
     scoreCursor = null
     barBoxes.clear()
     ui.score.replaceChildren()
-    if (song.kind === 'gp' && song.source) {
+    const file = notationFile(song)
+    if (song.kind === 'gp' && file) {
       try {
-        const input = scoreSource(song.source.name, decode(song.source.data))
+        const input = scoreSource(file.name, decode(file.data))
         score = typeof input === 'string' ? parseAlphaTex(bridge.notationEngine, input)
-          : scoreArchive && song.source.name.toLowerCase().endsWith('.gp')
+          : scoreArchive && gpArchive(song)
             ? readStudioScore(bridge.notationEngine, scoreArchive, input, new bridge.notationEngine.Settings())
             : bridge.score(input)
-        if (bridge.loadScoreArchive && song.source.name.toLowerCase().endsWith('.gp')) backing.source(score)
+        if (bridge.loadScoreArchive && gpArchive(song)) backing.source(score)
         for (const part of draft.tracks) {
           const mix = score.tracks[part.index]?.playbackInfo
           if (mix?.isMute) mute.add(part.id)
@@ -1825,8 +1831,7 @@ export function mountStudio(host, bridge) {
     const prior = command.op === 'open' && !reload ? bridge.recall(command.id) : null
     const result = prior?.song ?? (command.op === 'save-as' ? await saveProject(command) : await bridge.command(command, signal))
     if (!active() || signal?.aborted) return
-    if (result.kind === 'gp' && result.source?.name.toLowerCase().endsWith('.gp') &&
-        bridge.notationEngine && bridge.loadScoreArchive && !scoreArchive) {
+    if (gpArchive(result) && bridge.notationEngine && bridge.loadScoreArchive && !scoreArchive) {
       // Read Studio's keyboard staff table on the first display as well as
       // in the GP editor. MIDI and audio sessions do not need the ZIP reader.
       scoreArchive = await bridge.loadScoreArchive()
@@ -1956,7 +1961,13 @@ export function mountStudio(host, bridge) {
     ui.textTab.hidden = false
     listen(ui.textTab, () => { if (!busy) readTab('') })
   }
+  const fileLifetime = new AbortController()
   let batch
+  function closeImports() {
+    fileLifetime.abort()
+    batch?.destroy()
+  }
+  bridge.signal.addEventListener('abort', closeImports, { once: true })
   if (bridge.notationEngine && bridge.loadScoreArchive) {
     ui.batch.hidden = false
     listen(ui.batch, () => {
@@ -2056,6 +2067,7 @@ export function mountStudio(host, bridge) {
     const file = ui.file.files[0]
     ui.file.value = ''
     if (!file) return
+    let cancelled = false
     void operation(async () => {
       if (/\.(?:txt|tab)$/iu.test(file.name)) {
         if (!bridge.notationEngine) throw new Error('텍스트 TAB은 악보를 표시할 수 있는 Dashboard에서 여세요.')
@@ -2079,14 +2091,27 @@ export function mountStudio(host, bridge) {
       } else {
         try {
           const bytes = new Uint8Array(await file.arrayBuffer())
-          await open({ op: 'import', name: file.name, data: bridge.encode(bytes) })
+          if (!active()) return
+          const command = { op: 'import', name: file.name }
+          const powerTab = isPowerTab(file.name)
+          if (powerTab) {
+            const question = powerTabPreview(bridge.notationEngine, bytes)
+            if (question) {
+              const firstBar = await choosePowerTabBar(host.firstElementChild, { ...question, path: file.name },
+                { signal: fileLifetime.signal })
+              if (!active()) return
+              if (!firstBar) { cancelled = true; return }
+              command.firstBar = firstBar
+            }
+          }
+          await open({ ...command, data: bridge.encode(bytes) }, powerTab ? { signal: fileLifetime.signal } : undefined)
         } catch (error) {
           if (error.status === 413 && /\.wave?$/i.test(file.name))
             throw new Error('WAV가 서버 업로드 한도를 넘었습니다. TUI의 /music에서 WAV를 연 뒤 이 라이브러리에서 다시 여세요.')
           throw error
         }
       }
-    })
+    }).then(() => { if (cancelled && active()) ui.import.focus({ preventScroll: true }) })
   }
   listen(ui.reload, () => {
     if (discard()) return operation(() => open({ op: 'open', id: song.id }, { reload: true }))
@@ -2179,7 +2204,7 @@ export function mountStudio(host, bridge) {
     const quarters = (at - (written?.tick ?? timingBar.barStart)) / song.ppq
     const [zip, file] = await Promise.all([
       bridge.loadScoreArchive(),
-      source ? song.source : bridge.command({ op: 'export', format: 'gp', ...body() }),
+      source ? notationFile(song) : bridge.command({ op: 'export', format: 'gp', ...body() }),
     ])
     if (!active()) return
     gpEditor = showGpEditor(host.firstElementChild, {
@@ -2394,7 +2419,8 @@ export function mountStudio(host, bridge) {
     inputs.destroy()
     waveExport?.destroy()
     tabImport?.destroy()
-    batch?.destroy()
+    bridge.signal.removeEventListener('abort', closeImports)
+    closeImports()
     gpEditor?.destroy()
     midiScore?.destroy()
     printing.destroy()

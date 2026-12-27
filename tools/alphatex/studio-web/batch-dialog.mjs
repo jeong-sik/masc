@@ -1,6 +1,7 @@
 import { pickScores } from './batch-files.mjs'
 import { downloadBlob } from './score-download.mjs'
 import { batchPanel, showGroups, showResults } from './batch-dialog-view.mjs'
+import { choosePowerTabBar } from './powertab-dialog.mjs'
 
 const empty = () => ({ selected: [], excluded: [], unsupported: [] })
 const message = error => error?.message || '처음부터 다시 시도해 주세요.'
@@ -128,7 +129,11 @@ export function openBatchDialog(host, { run, closed }) {
     progress({ completed: 0, total: files.length, path: '' })
     ui.cancel.focus()
     try {
-      const output = await run({ files, target, signal: owner.signal, progress })
+      const chooseFirstBar = question => choosePowerTabBar(host, question, {
+        signal: owner.signal,
+        stop() { if (current()) cancel() },
+      })
+      const output = await run({ files, target, signal: owner.signal, progress, chooseFirstBar })
       if (!current()) return
       if (output.results.length !== files.length)
         throw new Error('선택한 파일 수와 변환 결과 수가 다릅니다. 다시 시도하세요.')

@@ -1,0 +1,3 @@
+### Fixed
+
+- Include the bundled OCaml radio decider sources (`bin/masc_radio_decide.ml`, `bin/masc_radio_recording.ml`), their transitive Dune libraries, and their Dune/codegen build inputs (`bin/dune`, `scripts/embed-setup.py`) in `scripts/lib/radio-source-id.sh`, fail closed to `None` in `--ocaml` builds whenever any tracked input has uncommitted changes, embed that source ID in both decider binaries via `--source-id` (`masc.radio_source`), and pin staged package files, decider `--source-id` checks, and `source.json` to one verified commit in `scripts/install-radio.py` so stale, dirty, or mismatched binaries and package files cannot be published as `radio_version = "same"`.

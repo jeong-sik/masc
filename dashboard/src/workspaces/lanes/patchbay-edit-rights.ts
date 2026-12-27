@@ -20,6 +20,28 @@ export function storedTarget(listed: PatchbayPatch | null | undefined) {
   return { access, block, operatorAuthority: listed?.operatorAuthority }
 }
 
+/** Every operation on the document uses the revision this edit started on.
+ * The latest listing can withhold an operation but cannot advance that revision. */
+export function patchWriteBase(patch: PatchbayPatch, isNew: boolean) {
+  const source = patch.editBase
+  const base = source?.current
+  const revision = base?.id === patch.id ? base.revision : undefined
+  const creating = isNew && base == null
+  if (!creating && !revision) return null
+  return { source, base, revision, creating }
+}
+
+/** A plan or a previous version belongs to the file whose edit began here.
+ * The same document bytes can be listed under another owner. */
+export function currentPatchEdit(patch: PatchbayPatch, isNew: boolean, listed: PatchbayPatch | null) {
+  const start = patchWriteBase(patch, isNew)
+  if (!start) return null
+  if (start.creating) return listed === null ? start : null
+  if (!start.base || !listed || storedTarget(listed).block !== null || listed.id !== patch.id
+    || listed.revision !== start.revision || !samePatchAuthority(start.base, listed)) return null
+  return start
+}
+
 export interface EditRights {
   readonly access: PatchbayAccess | undefined
   /** A draft of a saved patch whose original is missing from the latest listing. */

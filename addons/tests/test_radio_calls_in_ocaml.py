@@ -431,6 +431,36 @@ class CallsInOcaml(unittest.TestCase):
         self.assertEqual((first[0], second[0]), ("unknown", "arrived"))
         self.assertEqual(server.calls[0], server.calls[1])
 
+    def test_expiry_keeps_the_first_receipt_possible_after_an_unsent_retry(self) -> None:
+        [posted] = self.done([self.signals("next", SignalKind.SHIFT_PREPARE)])
+        assert isinstance(posted, dict)
+        signal_id = posted["id"]
+        assert isinstance(signal_id, str)
+        with answering(Masc(["no name", "kept"])) as server:
+            # The first request reaches the receiver. The next attempt
+            # cannot leave a workspace with no output configured.
+            first, retry, expired = self.done([
+                self.called(server, signal_id, DAWN - 2 * PATIENCE),
+                ["make a call", str(self.folder / "unconfigured"), server.server_port,
+                 signal_id, DAWN - PATIENCE, False],
+                self.called(server, signal_id, float(DAWN)),
+            ])
+            assert isinstance(first, list) and isinstance(retry, list)
+            self.assertEqual((first[0], retry[0], expired), ("unknown", "never left", ["too late", False, None]))
+            self.assertEqual(len(server.calls), 1)
+
+        # Reopen the station after the deadline. Accept the receipt only once.
+        event = patchbay_signal.event_id(STATION, "cue", signal_id)
+        receipt: Request = ["delivered", signal_id, event, DAWN + PATIENCE]
+        pending, watched, accepted, duplicate, final = self.done([
+            ["how many wait"], ["watched", [signal_id]], receipt, receipt, ["signal", signal_id],
+        ])
+        self.assertEqual((pending, watched), (0, {signal_id: "unconfirmed"}))
+        self.assertIs(accepted, True)
+        self.assertIs(duplicate, False)
+        assert isinstance(final, dict)
+        self.assertEqual((final["receipt"], final["stopped"]), (event, None))
+
     def test_a_key_that_others_can_read_signs_nothing(self) -> None:
         key = self.workspace / "secrets" / "lane-webhooks" / STATION / "cue" / "signing"
         key.chmod(0o644)

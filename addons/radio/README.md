@@ -833,7 +833,12 @@ disable new calls. End existing calls in the browser.
    clock, so a buffered player can still be finishing the preceding song.
 3. Dictate a song and a message. Review the draft and move it into the
    ordinary request form. A message alone still needs a song. Only **Send
-   request** submits it. Acceptance does not promise playback.
+   request** submits it. If the station refuses the request you may retry
+   when it reopens. If the receipt is missing, the station may already have
+   saved it. This page keeps the draft and blocks the same request on that
+   channel, including after edits are undone. This check lives in page
+   memory only. Reloading or opening another tab loses it. Confirm with
+   the station before sending again. Acceptance does not promise playback.
 4. For an off-air conversation choose **AI rehearsal**, enter an opening
    remark and start. Two Live sessions hear one another and play into the
    local monitor. The microphone stays closed. Neither speaker can send

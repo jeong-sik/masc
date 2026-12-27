@@ -160,7 +160,8 @@ nothing.
    long page with `scale` 2 shows hardly more than the picture that you have. A silent report does not
    say that the design is good. The picture is compressed, so take places and sizes from the outline:
    `design_read` with `"what": "outline"`. It also says which words take more than one line, as in
-   `"17:50" in 2 lines`.
+   `"17:50" in 2 lines`. Then read the page once as it is read out to somebody who does not see it, with
+   `"what": "heard"`: do its headings alone tell what it is about, and does each button say what it does?
 4. Change it with `design_edit`, not by writing the page anew: a page that is written again loses what you had
    mended before. Then read `broken now` and `also, not asked for` first: there an edit breaks what was right.
 5. Stop after two rounds. They bring most of what there is to gain. Then go on from the best draft,

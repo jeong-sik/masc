@@ -1,5 +1,5 @@
 (** One draft as a Keeper reads it. Nothing is drawn for it, except for the
-    report and the outline, which are made of a drawing. *)
+    report, the outline and what is heard, which are made of a drawing. *)
 
 module Address = Design_studio_address
 module Designs = Design_studio_designs
@@ -16,4 +16,4 @@ val text : Kit.t -> Kit.seen -> ?find:string -> Tools.what -> from:int -> (Reply
 (** One of its texts, from this byte on, or the places where it says these words. *)
 
 val element : Kit.t -> Kit.seen -> Address.element -> from:int -> (Reply.answer, Reply.refusal) result
-(** Its markup, and where it lies. *)
+(** Its markup, where it lies and how it is read out. *)

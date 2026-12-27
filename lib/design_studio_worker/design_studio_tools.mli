@@ -51,7 +51,7 @@ type edit = {
 }
 
 (** The first four belong to a design, and the others to a draft. *)
-type what = Brief | Answers | Pins | Releases | Page | Foundation_text | Parts | Report | Outline | Losses
+type what = Brief | Answers | Pins | Releases | Page | Foundation_text | Parts | Report | Outline | Heard | Losses
 
 type piece =
   | Text of what

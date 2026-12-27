@@ -124,6 +124,6 @@ let drawing folder ?(whole = true) ?(bounds = []) page frames : Yojson.Safe.t =
   let shown frame : Yojson.Safe.t =
     let file what = what, put (Printf.sprintf "%s of %s at %s" what page frame) in
     `Assoc [ "frame", string frame; "width", `Int 390; "height", `Int 865;
-             file "picture"; file "glance"; file "outline"; file "facts" ] in
+             file "picture"; file "glance"; file "outline"; file "heard"; file "facts" ] in
   `Assoc [ "page", put page; "frames", `List (List.map shown frames); "bounds", `List bounds;
            "lacking", `List []; "notes", `List []; "whole", `Bool whole ]

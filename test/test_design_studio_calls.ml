@@ -344,6 +344,40 @@ let further text =
     | `Assoc arguments -> Some (last, arguments)
     | _ -> Alcotest.fail "a call without arguments"
 
+(* What the engine writes down of each frame as it is read out. *)
+let reads_out folder run texts =
+  let knows = run.played.reply and drawn = Bytes.create (Filename.concat folder "drawn") in
+  let with_heard shown : Yojson.Safe.t = match shown, List.assoc_opt (text_of (get "frame" shown)) texts with
+    | `Assoc members, Some text ->
+      `Assoc (("heard", string (ok (Bytes.put drawn text))) :: List.remove_assoc "heard" members)
+    | _ -> Alcotest.fail "a frame that nobody asked for" in
+  run.played.reply <- (fun asked -> match asked.ask, knows asked with
+    | "draw", Answers (`Assoc members as answer) ->
+      let frames = List.map with_heard (list_of (get "frames" answer)) in
+      Answers (`Assoc (("frames", `List frames) :: List.remove_assoc "frames" members))
+    | _, answer -> answer)
+
+(* Many pages are read out alike at every width. *)
+let what_is_heard_alike_is_told_once ~sw folder =
+  let run = start ~sw folder in
+  let narrow = "e1 heading 1 \"느린빵\"" and wide = "e1 heading 1 \"느린빵, 연남동\"" in
+  let row = "e2 row e3 link \"예약하기\" | \"금요일\"" in
+  reads_out folder run [ "390", narrow; "700", narrow; "1440", wide ^ "\n  " ^ row ];
+  ignore (does run "design_draw" (("frames", `List (List.map string [ "390"; "700"; "1440" ])) :: first) : told);
+  let read arguments = lines (does run "design_read" arguments).text in
+  let heard more = read (("of", string "slow-bread/1") :: ("what", string "heard") :: more) in
+  let element mark = read [ "of", string ("slow-bread/1#" ^ mark) ] in
+  let that_say text = List.filter (fun line -> String_util.contains_substring line text) in
+  let times lines = List.map (fun text -> List.length (that_say text lines)) [ narrow; wide; row ] in
+  numbers "each text once" [ 1; 1; 1 ] (times (heard []));
+  let heading = element "e1" in
+  numbers "and each line of an element" [ 1; 1; 0 ] (times heading);
+  let with_their_frames lines =
+    List.iter (fun (text, frames) -> List.iter (has (String.concat " " (that_say text lines))) frames)
+      [ narrow, [ "390"; "700" ]; wide, [ "1440" ] ] in
+  List.iter with_their_frames [ heading; heard [ "find", string "느린빵" ] ];
+  numbers "a link in a row is told with its row" [ 0; 0; 0 ] (times (element "e3"))
+
 (* The text of a draft, put together from as many answers as it takes. *)
 let rec read_on run arguments ~from =
   let { text; refused; _ } = call run "design_read" arguments in
@@ -500,6 +534,7 @@ let () =
       test "a page that was typed anew was asked for" a_page_typed_anew_was_asked_for;
       test "another engine draws what it compares" another_engine_draws_what_it_compares;
       test "an upgrade during comparison leaves both drafts available" an_upgrade_during_a_comparison;
+      test "what is heard alike is told once" what_is_heard_alike_is_told_once;
       test "a long text is read to its end" a_long_text_is_read_to_its_end;
       test "the places of some words are found" the_places_of_some_words_are_found;
       test "a picture without room is named" a_picture_without_room_is_named;

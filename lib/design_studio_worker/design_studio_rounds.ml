@@ -8,7 +8,7 @@ open Result.Syntax
 
 type shot = { frame : string; width : int; height : int; picture : string; glance : string }
 
-let shot ({ frame; width; height; picture; glance; outline = _; facts = _ } : Protocol.shown) =
+let shot ({ frame; width; height; picture; glance; outline = _; heard = _; facts = _ } : Protocol.shown) =
   { frame; width; height; picture; glance }
 
 type said =

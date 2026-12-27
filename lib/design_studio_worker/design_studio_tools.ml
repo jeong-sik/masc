@@ -34,7 +34,7 @@ type edit = {
   see : string list;
 }
 
-type what = Brief | Answers | Pins | Releases | Page | Foundation_text | Parts | Report | Outline | Losses
+type what = Brief | Answers | Pins | Releases | Page | Foundation_text | Parts | Report | Outline | Heard | Losses
 type piece = Text of what | Found of { what : what; find : string } | File of string
 type read = { subject : Address.t option; piece : piece option; from : int }
 type look = { subjects : Address.t list; frame : string option; at : Address.place option; scale : int; how : Protocol.how }
@@ -88,6 +88,7 @@ let what_text = function
   | Parts -> "parts"
   | Report -> "report"
   | Outline -> "outline"
+  | Heard -> "heard"
   | Losses -> "losses"
 
 let optional key value to_json = Option.to_list (Option.map (fun value -> key, to_json value) value)

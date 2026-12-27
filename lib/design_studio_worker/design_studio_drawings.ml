@@ -82,8 +82,8 @@ let of_row ~unread row =
   Ok (Result.to_option made)
 
 let files ({ drawn = { page; shown; _ }; _ } : made) =
-  page :: List.concat_map (fun ({ picture; glance; outline; facts; _ } : Protocol.shown) ->
-      [ picture; glance; outline; facts ]) shown
+  page :: List.concat_map (fun ({ picture; glance; outline; heard; facts; _ } : Protocol.shown) ->
+      [ picture; glance; outline; heard; facts ]) shown
 
 (* A list asks this of twenty drawings, and the facts of a long page alone can
    have 10 MB. *)

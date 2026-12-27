@@ -68,6 +68,7 @@ type shown = {
   picture : string;
   glance : string;  (** The picture at a size that a model reads. *)
   outline : string;
+  heard : string;  (** As it is read out to somebody who does not see it. *)
   facts : string;
 }
 

@@ -5,7 +5,7 @@ module Words = Design_studio_words
 
 include Design_studio_wire
 
-let version = 3
+let version = 6
 
 let string text : Yojson.Safe.t = `String text
 let strings texts : Yojson.Safe.t = `List (List.map string texts)
@@ -105,6 +105,7 @@ type shown = {
   picture : string;
   glance : string;
   outline : string;
+  heard : string;
   facts : string;
 }
 
@@ -135,8 +136,8 @@ let share = Shape.(checked (function
 let shown = Shape.(closed (
     let+ frame = need "frame" text and+ width = need "width" size and+ height = need "height" size
     and+ picture = need "picture" sha and+ glance = need "glance" sha and+ outline = need "outline" sha
-    and+ facts = need "facts" sha in
-    { frame; width; height; picture; glance; outline; facts }))
+    and+ heard = need "heard" sha and+ facts = need "facts" sha in
+    { frame; width; height; picture; glance; outline; heard; facts }))
 
 let reading = Shape.(closed (
     let+ value = need "value" share and+ say = need "say" any_text and+ meant = may "meant" any_text in

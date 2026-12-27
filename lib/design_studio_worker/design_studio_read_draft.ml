@@ -32,12 +32,23 @@ let markup_of kit =
       let+ text = kept kit markup ("The part " ^ part) in
       part, text)
 
-let outline_of (kit : Kit.t) (drawn : Protocol.drawn) =
-  Masc_result_list.map (fun (shown : Protocol.shown) ->
+let outline (shown : Protocol.shown) = shown.outline
+let heard (shown : Protocol.shown) = shown.heard
+
+(* What is the same at several frames is told once, for all of them. *)
+let rec told_once same = function
+  | [] -> []
+  | (said, _) :: _ as all ->
+    let alike, others = List.partition (fun (other, _) -> same said other) all in
+    (String.concat ", " (List.map snd alike), said) :: told_once same others
+
+(* A file is named by what is in it, so files of one name say the same. *)
+let at_each_frame (kit : Kit.t) title file_of (drawn : Protocol.drawn) =
+  let files = List.map (fun (shown : Protocol.shown) -> file_of shown, shown.frame) drawn.shown in
+  Masc_result_list.map (fun (frames, file) ->
       let+ text = Result.map_error (fun why ->
-          Reply.Down (Printf.sprintf "The outline at %s %s. Send the same call again." shown.frame why))
-          (Drawings.file kit.drawings shown.outline) in
-      shown.frame, text) drawn.shown
+          Reply.Down (Printf.sprintf "%s at %s %s. Send the same call again." title frames why)) (Drawings.file kit.drawings file) in
+      frames, text) (told_once String.equal files)
 
 (* Several texts are read as one, each under its name. *)
 let apart = "\n\n"
@@ -79,6 +90,9 @@ let text kit ({ design; draft; address } as seen : Kit.seen) ?find what ~from =
     match Account.drawn account with
     | Ok drawn -> read account drawn
     | Error trouble -> not_drawn address trouble in
+  let at_each_frame title file_of =
+    drawn (fun _ drawn ->
+        Result.bind (at_each_frame kit title file_of drawn) (show_all title ~under:(fun frames -> "at " ^ frames))) in
   match what with
   | Tools.Page ->
     let* page = Kit.page kit words in
@@ -94,9 +108,8 @@ let text kit ({ design; draft; address } as seen : Kit.seen) ?find what ~from =
      | [] -> only [ no_parts ]
      | parts -> Result.bind (markup_of kit parts) (show_all "The parts" ~under:(fun part -> "in " ^ part)))
   | Report -> drawn (fun account (_ : Protocol.drawn) -> show "The report" (Account.whole account))
-  | Outline ->
-    drawn (fun _ drawn ->
-        Result.bind (outline_of kit drawn) (show_all "The outline" ~under:(fun frame -> "at " ^ frame)))
+  | Outline -> at_each_frame "The outline" outline
+  | Heard -> at_each_frame "What is heard" heard
   | Losses ->
     let* import = Kit.records kit (fun db -> Imports.of_draft db ~design:draft.design draft.n) in
     (match import with
@@ -170,19 +183,22 @@ let whole (kit : Kit.t) ~keeper (design : Designs.t) (draft : Drafts.t) =
 
 (* -- An element. -- *)
 
-(* Its line in the outline of each frame, when there is a drawing. One of
-   several that look alike has no line of its own. *)
+(* Its lines in what is written down of each frame, when there is a drawing:
+   where it lies, and how it is read out. One of several that look alike has no
+   line of its own, and neither has what is read out as a part of something. *)
 let lies (kit : Kit.t) (design : Designs.t) draft mark =
-  let begins line = match String.split_on_char ' ' (String.trim line) with
+  let begins line = match String.split_on_char ' ' line with
     | first :: _ -> String.equal first mark
     | [] -> false in
-  let at (shown : Protocol.shown) = match Drawings.file kit.drawings shown.outline with
+  let lines_in file = match Drawings.file kit.drawings file with
     | Error (_ : string) -> []
-    | Ok outline ->
-      List.map (fun line -> Printf.sprintf "at %s: %s" shown.frame (Reply.clipped (String.trim line)))
-        (List.filter begins (String.split_on_char '\n' outline)) in
+    | Ok text -> List.map Reply.clipped (List.filter begins (List.map String.trim (String.split_on_char '\n' text))) in
+  let told how file_of (drawn : Protocol.drawn) =
+    let lines = List.map (fun (shown : Protocol.shown) -> lines_in (file_of shown), shown.frame) drawn.shown in
+    List.concat_map (fun (frames, lines) -> List.map (Printf.sprintf "%s %s: %s" how frames) lines)
+      (told_once (List.equal String.equal) lines) in
   match Drawings.state kit.drawings { draft; brief = design.brief } with
-  | Drawings.Drawn drawn -> List.concat_map at drawn.shown
+  | Drawings.Drawn drawn -> told "at" outline drawn @ told "read out at" heard drawn
   | Being_drawn | Not_drawn _ | Never_drawn -> []
 
 (* The engine reads the text of a part where a page asks for the part. This page

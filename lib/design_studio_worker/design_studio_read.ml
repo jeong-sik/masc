@@ -115,8 +115,8 @@ let answer kit ~guide ~keeper { Tools.subject; piece; from } = match subject, pi
   | None, Some (Text Releases) -> Went_out.everywhere kit ~from
   | (None | Some (Address.Design _ | Element _)), Some (Found _) ->
     wrong "find looks in a text of a draft, such as the page of slow-bread/4."
-  | None, Some (Text ((Brief | Pins | Page | Foundation_text | Parts | Report | Outline | Losses) as what)) ->
-    wrong (Printf.sprintf "Say of which draft you want the %s, such as slow-bread/4." (Tools.what_text what))
+  | None, Some (Text ((Brief | Pins | Page | Foundation_text | Parts | Report | Outline | Heard | Losses) as what)) ->
+    wrong (Printf.sprintf "Say of which draft you want \"%s\", such as slow-bread/4." (Tools.what_text what))
   | Some (Address.Design name), None ->
     let* design, may_enter = Kit.known kit ~keeper name in
     if may_enter then of_design kit design ~from else from_outside kit design
@@ -132,8 +132,8 @@ let answer kit ~guide ~keeper { Tools.subject; piece; from } = match subject, pi
   | Some (Design name), Some (Text Releases) ->
     let* design, (_ : bool) = Kit.known kit ~keeper name in
     Went_out.of_design kit design ~from
-  | Some (Design name), Some (Text ((Page | Foundation_text | Parts | Report | Outline | Losses) as what)) ->
-    wrong (Printf.sprintf "Say of which draft you want the %s. %s lists them." (Tools.what_text what) (Tools.to_read name))
+  | Some (Design name), Some (Text ((Page | Foundation_text | Parts | Report | Outline | Heard | Losses) as what)) ->
+    wrong (Printf.sprintf "Say of which draft you want \"%s\". %s lists them." (Tools.what_text what) (Tools.to_read name))
   | Some (Draft (name, Version version)), None ->
     let* release = release kit ~keeper name version in
     if from = 0 then Went_out.of_release kit release else wrong name_the_text

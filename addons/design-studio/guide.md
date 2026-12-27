@@ -100,6 +100,8 @@ THEN
   what a drawing at rest does not show, where the page has it: state for what is pressed or typed into,
   stress for longer texts and empty lists, moments for what moves. cases puts several states and
   stresses in one picture, beside the drawing at rest.
+- Read it once as it is heard, with design_read and what heard: do its headings alone tell what the page is
+  about, and does each button say what it does? A heading is changed by its tag, and looks as before.
 - After two rounds of repair, go on from the best draft, which need not be the last, or take another
   direction. More rounds polish a weak one.
 - design_show puts one to five drafts before a person, who decides one thing: the look, the build, the

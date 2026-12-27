@@ -153,7 +153,7 @@ let edit = closed (
 (* -- Reading and looking. -- *)
 
 let what = one_of (List.map (fun what -> what_text what, what)
-                     [ Page; Foundation_text; Parts; Report; Outline; Losses; Brief; Answers; Pins; Releases ])
+                     [ Page; Foundation_text; Parts; Report; Outline; Heard; Losses; Brief; Answers; Pins; Releases ])
 
 (* What is longer than a line that is shown would not be seen whole in it. *)
 let words = at_most Design_studio_reply.longest_line
@@ -172,7 +172,8 @@ let read = closed (
                                       element such as slow-bread/4#e12 or slow-bread/4#bread-day/e2" address)
        and+ what = may "what" (told "One text of a draft, or of a design: its brief, the answers of people, its \
                                      releases, or the pins, which are words that they left at places of its pictures. \
-                                     losses is what did not come along with an import. Whole, however long" what)
+                                     heard is the page as it is read out to somebody who does not see it, losses is what \
+                                     did not come along with an import. Whole, however long" what)
        and+ find = may "find" (told "Of that text of a draft only the lines with these words in them, letter for \
                                      letter. Each says where to read on from" words)
        and+ file = may "file" (told "A file of a release, such as DESIGN.md" text)

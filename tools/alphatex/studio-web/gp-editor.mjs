@@ -185,6 +185,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   }
   function commit(write, move = {}, liveMix = false) {
     if (pending) return false
+    const before = archive.current
     try {
       if (!liveMix) stop()
       rememberCursor()
@@ -196,7 +197,12 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
         catch (error) { fail(error) }
       }
       return true
-    } catch (error) { fail(error); inspect(); return false }
+    } catch (error) {
+      if (liveMix && archive.current === before) report(error.message, true)
+      else fail(error)
+      inspect()
+      return false
+    }
   }
   function history(step) {
     if (pending) return

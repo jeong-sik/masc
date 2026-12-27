@@ -24,7 +24,10 @@
   border-inline-start:4px solid; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:start;
 }
 .ms-gp-channel [data-strip-field=Mute][aria-pressed=true] { color:var(--err-fg); border-color:var(--err-fg) }
-.ms-gp-channel label { grid-column:4; display:grid; grid-template-columns:auto minmax(0,1fr) 2.2em; gap:4px; align-items:center }
+.music-studio .ms-gp-channel label {
+  grid-column:4; display:grid; grid-template-columns:max-content minmax(0,1fr) 2.2em;
+  gap:4px; align-items:center; min-width:0; white-space:nowrap;
+}
 .ms-gp-channel output { font-variant-numeric:tabular-nums; text-align:end }
 .music-studio .ms-gp-channel input[type=range],.music-studio .ms-master-knobs input[type=range] {
   width:100%; min-width:0; min-height:21px; margin:0; accent-color:var(--brass-1); padding:0;
@@ -51,7 +54,7 @@
 .ms-master-knobs {
   display:grid; grid-template-columns:repeat(auto-fit,minmax(9rem,1fr)); gap:6px; padding-block:10px;
 }
-.ms-master-knobs label {
+.music-studio .ms-master-knobs label {
   min-width:0; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px; font-size:12px;
   padding:10px 8px; border-radius:5px; border:1px solid var(--line-2); background:var(--bg-2);
 }
@@ -68,7 +71,7 @@
 @container gp-mix (max-width:23rem) {
   .ms-gp-channel { grid-template-columns:minmax(0,1fr) auto auto }
   .ms-gp-channel > button { grid-row:auto }
-  .ms-gp-channel label { grid-column:1 / -1 }
+  .music-studio .ms-gp-channel label { grid-column:1 / -1 }
   .ms-mix-fields :is(label,button) { flex:1 0 auto }
   .ms-mix-fields label { justify-content:space-between }
   .ms-mix-fields [data-curve=program] { max-width:calc(100% - 4rem) }

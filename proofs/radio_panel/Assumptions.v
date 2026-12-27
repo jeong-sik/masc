@@ -24,3 +24,5 @@ Print Assumptions no_withdrawn_question_can_continue.
 Print Assumptions the_last_question_is_required.
 Print Assumptions a_named_reply_is_required.
 Print Assumptions no_dropped_piece_survives.
+Print Assumptions an_open_question_can_continue.
+Print Assumptions an_answered_question_can_continue.

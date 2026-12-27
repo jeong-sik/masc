@@ -890,3 +890,30 @@ Qed.
 Theorem no_dropped_piece_survives : forall same p,
   dropped p = true -> survives same (Some p) = false.
 Proof. intros same p H. unfold survives. rewrite H. destruct same; reflexivity. Qed.
+
+Theorem an_open_question_can_continue :
+  forall first stopped closed e q,
+    stopped < first -> closed < first ->
+    ak_state (ex_ask e) = Open -> question e = Some q ->
+    dropped q = false -> ak_reply (ex_ask e) = None ->
+    continues first stopped closed e true false = true.
+Proof.
+  intros first stopped closed e q A B S Q D R.
+  apply Nat.ltb_lt in A. apply Nat.ltb_lt in B.
+  unfold continues, latest_intact. cbv zeta.
+  rewrite A, B, S, Q, R. unfold survives. rewrite D. reflexivity.
+Qed.
+
+Theorem an_answered_question_can_continue :
+  forall first stopped closed e q r id,
+    stopped < first -> closed < first ->
+    ak_state (ex_ask e) = Answered -> question e = Some q ->
+    ak_reply (ex_ask e) = Some id -> reply e = Some r ->
+    dropped q = false -> dropped r = false ->
+    continues first stopped closed e true true = true.
+Proof.
+  intros first stopped closed e q r id A B S Q N R D E.
+  apply Nat.ltb_lt in A. apply Nat.ltb_lt in B.
+  unfold continues, latest_intact. cbv zeta.
+  rewrite A, B, S, Q, N, R. unfold survives. rewrite D, E. reflexivity.
+Qed.

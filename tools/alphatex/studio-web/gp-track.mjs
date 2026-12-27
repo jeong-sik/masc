@@ -6,8 +6,24 @@ const panSlot = 11, levelSlot = 12
 const midiTags = ['GeneralMidi', 'MidiConnection', 'MIDISettings']
 export const midiConnections = part => midiTags.flatMap(tag => children(part, tag))
 const hex = n => n.toString(16).padStart(2, '0')
-const soundId = sound => ['Path', 'Name', 'Role'].map(tag => textOf(sound, tag)).join(';')
-const soundChanges = part => children(one(part, 'Automations'), 'Automation').filter(a => textOf(a, 'Type') === 'Sound')
+const section = node => node.nodeType === node.CDATA_SECTION_NODE
+function soundField(sound, tag) {
+  const node = one(sound, tag)
+  return node ? Array.from(node.childNodes).find(section)?.data ?? node.textContent.trim() : ''
+}
+export const soundId = sound => ['Path', 'Name', 'Role'].map(tag => soundField(sound, tag)).join(';')
+export const soundChanges = part => children(one(part, 'Automations'), 'Automation')
+  .filter(a => textOf(a, 'Type').trim() === 'Sound')
+
+// alphaTab reads a Sound reference only from a CDATA section. Plain text
+// with the same characters would silently drop the switch on the next load.
+export function soundReference(change) {
+  const values = children(change, 'Value')
+  if (values.length !== 1) return null
+  const nodes = Array.from(values[0].childNodes)
+    .filter(node => node.nodeType !== node.TEXT_NODE || node.textContent.trim())
+  return nodes.length === 1 && section(nodes[0]) ? nodes[0].data : null
+}
 
 export function trackFields({ part, staff }) {
   const { name, color, playbackInfo: info } = staff.track
@@ -53,30 +69,38 @@ function setStrip({ part, staff }, changes) {
   field(strip, 'Parameters', values.join(' '))
 }
 
-function cdata(parent, tag, value) {
+export function cdata(parent, tag, value) {
   child(parent, tag).replaceChildren(parent.ownerDocument.createCDATASection(value))
 }
 
-function newSound(part, program) {
+export function newSound(part, program, { name = 'Track_' + attr(part, 'id') + '_Initial', role = 'Factory', bank = 0 } = {}) {
   const sounds = child(part, 'Sounds')
+  const events = one(part, 'Automations')
+  // Definitions must be available when the GP reader reaches Automations.
+  if (events && !one(sounds, 'Sound')) part.insertBefore(sounds, events)
   const sound = append(sounds, 'Sound')
-  const name = 'Track_' + attr(part, 'id') + '_Initial'
   cdata(sound, 'Name', name)
   cdata(sound, 'Label', name)
   cdata(sound, 'Path', 'Midi/' + program)
-  cdata(sound, 'Role', 'Factory')
+  cdata(sound, 'Role', role)
   const midi = append(sound, 'MIDI')
-  field(midi, 'LSB', 0)
-  field(midi, 'MSB', 0)
+  field(midi, 'LSB', bank & 0x7f)
+  field(midi, 'MSB', bank >> 7)
   field(midi, 'Program', program)
+  return sound
 }
 
 export function programRestriction({ part, staff }) {
   if (staff.track.staves.some(s => s.isPercussion)) return '타악기는 음표마다 지정된 드럼 소리를 사용합니다.'
-  const first = one(one(part, 'Sounds'), 'Sound')
-  // The GP reader places all sound changes of a bar on its first beat.
-  if (soundChanges(part).some(a => Number(textOf(a, 'Bar')) === 0 && (!first || textOf(a, 'Value') !== soundId(first))))
-    return '첫 마디에 다른 음색이 지정돼 있어 시작 악기를 바꿀 수 없습니다.'
+  const sounds = children(one(part, 'Sounds'), 'Sound')
+  const ids = new Set(sounds.map(soundId))
+  if (ids.size !== sounds.length) return '같은 식별자를 쓰는 음색이 있어 시작 악기를 바꿀 수 없습니다.'
+  for (const change of soundChanges(part)) {
+    const key = soundReference(change)
+    if (!key || !ids.has(key)) return '연결된 음색을 찾을 수 없어 시작 악기를 바꿀 수 없습니다.'
+    if (Number(textOf(change, 'Bar')) === 0 && Number(textOf(change, 'Position')) === 0
+      && key !== soundId(sounds[0])) return '첫 박에 다른 음색이 지정돼 있어 시작 악기를 바꿀 수 없습니다.'
+  }
   return ''
 }
 
@@ -97,18 +121,15 @@ function setProgram(place, program) {
   // A sound has a track-local identity. Preserve factory RSE paths, other
   // sound definitions, bank selection and all automation timings.
   const first = sounds[0], key = soundId(first)
-  const same = sounds.filter(sound => soundId(sound) === key)
-  const old = textOf(one(first, 'MIDI'), 'Program')
-  for (const sound of same) {
-    field(child(sound, 'MIDI'), 'Program', program)
-    if (textOf(sound, 'Path') === 'Midi/' + old) cdata(sound, 'Path', 'Midi/' + program)
-  }
+  const old = soundField(one(first, 'MIDI'), 'Program')
+  field(child(first, 'MIDI'), 'Program', program)
+  if (soundField(first, 'Path') === 'Midi/' + old) cdata(first, 'Path', 'Midi/' + program)
   const next = soundId(first)
   if (next === key) return
-  if (sounds.some(sound => !same.includes(sound) && soundId(sound) === next))
+  if (sounds.some(sound => sound !== first && soundId(sound) === next))
     throw new Error('변경할 MIDI 악기의 음색 이름이 다른 자동화와 겹칩니다.')
   for (const change of soundChanges(part)) {
-    if (textOf(change, 'Value') === key) cdata(change, 'Value', next)
+    if (soundReference(change) === key) cdata(change, 'Value', next)
   }
 }
 

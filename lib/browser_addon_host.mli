@@ -100,7 +100,7 @@ val bind_goal_space : t -> goal_id:string -> client_id:Browser_lane.client_id ->
     retains its typed installation identity across worker reattachment; a manual
     installation retains its instance. No browser command, claim, takeover or
     Page read is issued. *)
-val issue : ?goal_space:Browser_goal_space.t -> ?upload_paths:string list -> ?required_actions:Browser_capabilities.operation list ->
+val issue : ?goal_space:Browser_goal_space.t -> ?required_actions:Browser_capabilities.operation list ->
   t -> preference:Browser_selection.preference -> Browser_lane.verb ->
   (receipt, Tool_result.result) result
 (** [goal_space] applies only to initial automatic discovery/open. Its original
@@ -130,7 +130,7 @@ val issue : ?goal_space:Browser_goal_space.t -> ?upload_paths:string list -> ?re
     raw data and effect metadata. Malformed post-dispatch replies have unknown
     effect. *)
 
-(** [upload_paths] must be an exact pending host snapshot batch, not caller
+(** The paths of an upload must be an exact pending host snapshot batch, not caller
     paths, and the selection an explicit live browser. The host prepares worker-owned copies over the original private
     connection, then uses the ordinary exported tool/hooks once. A failed or
     cancelled call is never replayed. *)

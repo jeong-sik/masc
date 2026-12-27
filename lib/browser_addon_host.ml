@@ -590,7 +590,7 @@ let command t ~arguments =
       ~class_:Tool_result.Workflow_rejection ~effect_disposition:Tool_result.Proven_pre_effect detail)
   | Ok (preference,verb,required_actions,upload_id) ->
       dispatch ?upload_id ~required_actions t ~preference verb ~start_time |> Result.map snd
-let issue ?goal_space ?upload_paths ?(required_actions=[]) t ~preference verb =
+let issue ?goal_space ?(required_actions=[]) t ~preference verb =
   let start_time=Tool_timing.start () in
   let fail ?metadata ?(data=`Null) ~class_ ~effect_disposition message =
     Error (Tool_result.make_err ~tool_name:Browser_addon_tool.definition.name ~start_time
@@ -615,12 +615,12 @@ let issue ?goal_space ?upload_paths ?(required_actions=[]) t ~preference verb =
     |Page_context _ -> None in
   (* The grant is staged for the exact route the command goes to: a live
      connection the worker runs, which the selection names. *)
-  let preparation=match upload,upload_paths,preference with
-    | None,None,_ -> Ok None
-    | Some paths,Some supplied,Browser_selection.Exact (Browser_lane.Live_route (Some _) as route)
-        when paths=supplied && Browser_lane.Upload_lease.pending ~paths ->
+  let preparation=match upload,preference with
+    | None,_ -> Ok None
+    | Some paths,Browser_selection.Exact (Browser_lane.Live_route (Some _) as route)
+        when Browser_lane.Upload_lease.pending ~paths ->
         Ok (Some (Uuidm.(to_string (v4_gen (Random.State.make_self_init ()) ())),route))
-    | (None|Some _),(None|Some _),(Browser_selection.Automatic|Exact (Live_route _)) ->
+    | Some _,(Browser_selection.Automatic|Exact (Live_route _)) ->
         Error "upload requires an exact pending host snapshot batch and an explicit live browser" in
   let* upload_id=match preparation with
     | Ok id -> Ok id | Error detail -> fail ~class_:Tool_result.Workflow_rejection

@@ -445,7 +445,7 @@ let handle ?initial_goal_ids ?upload_paths ~config ~access ~principal ~reserved 
             | Error error -> refuse error
             | Ok goal_space ->
             with_host (fun host ->
-            match Host.issue ?goal_space ?upload_paths ~required_actions:request.required_actions host ~preference:request.preference request.verb with
+            match Host.issue ?goal_space ~required_actions:request.required_actions host ~preference:request.preference request.verb with
             | Error result -> result
             | Ok receipt ->
                 (match project ~base_path:config.Workspace.base_path ~keeper_name ~started request receipt with

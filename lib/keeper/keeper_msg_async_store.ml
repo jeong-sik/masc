@@ -45,26 +45,8 @@ let resolve_access_identity ~base_path ~caller =
   Ok (base_path, submitted_by)
 ;;
 
-let max_request_id_len = 128
-
 let is_safe_request_id request_id =
-  let len = String.length request_id in
-  if len = 0
-  then false
-  else if request_id = "." || request_id = ".."
-  then false
-  else if len > max_request_id_len
-  then false
-  else (
-    let rec loop i =
-      if i = len
-      then true
-      else (
-        match request_id.[i] with
-        | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '-' | '.' -> loop (i + 1)
-        | _ -> false)
-    in
-    loop 0)
+  Result.is_ok (Keeper_chat_delivery_identity.Request_id.of_string request_id)
 ;;
 
 let record_path directory ~request_id = Filename.concat directory (request_id ^ ".json")

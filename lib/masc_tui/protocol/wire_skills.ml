@@ -458,6 +458,8 @@ let decode_skill_editor_outcome ~request json =
         match status with
         | "unchanged" ->
             if previous = accepted then published preview Skill_unchanged else mismatch ()
+        | ("saved_and_published" | "saved_but_unpublished") when previous = accepted ->
+            mismatch ()
         | "saved_and_published" ->
             let* history = decode_history body previous in
             published preview (Skill_saved_published history)

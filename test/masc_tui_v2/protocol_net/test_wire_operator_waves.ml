@@ -692,6 +692,8 @@ let test_wave4_layer3_wire_codecs () =
       update, document "created_and_published"; creation, document "saved_and_published";
       creation, document ~source:"elsewhere" "created_and_published";
       update, document "saved"; update, document "unchanged";
+      update, document ~revision:"rev-1" "saved_and_published";
+      update, document ~revision:"rev-1" "saved_but_unpublished";
       update, document ~source:"elsewhere" "saved_and_published";
       update, document ~previous:"rev-9" "saved_but_unpublished" ];
   let refresh =

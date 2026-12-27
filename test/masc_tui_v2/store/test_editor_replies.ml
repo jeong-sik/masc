@@ -61,6 +61,22 @@ let check_reopened kind reply () =
   check_failure reopened (reply (Some current_id) "alpha" (Error error));
   check_success reopened (reply (Some current_id) "alpha" (Ok ()))
 
+let before_save name : Wire_skills.skill_history =
+  { previous = { identity = { source_id = "workspace"; package_id = name; name };
+                 content_revision = "before" };
+    root = Workspace_root;
+    path = ".masc/skill-history/before.md" }
+
+let confirmed action name : Wire_skills.skill_editor_outcome =
+  let status, recovery_id =
+    match action with
+    | `Create -> Wire_skills.Skill_created_published, None
+    | `Save -> Wire_skills.Skill_saved_published (before_save name), None
+    | `Delete -> Wire_skills.Skill_deleted_published, Some "recovery"
+  in
+  { status; snapshot_revision = Some "after"; reason = None;
+    recovery_id; audit_status = Some "audit_call_returned"; preview = None }
+
 let check_skill action kind () =
   let m = initial () in
   let opened, _ = Nav_forms.open_inline_modal m kind in
@@ -76,10 +92,7 @@ let check_skill action kind () =
   let form = { form with fields } in
   let old_id, first = Model.modal_mark_submitting_with_id form opened in
   let id, current = Model.modal_mark_submitting_with_id form first in
-  let outcome : Wire_skills.skill_editor_outcome =
-    { status = "saved"; snapshot_revision = None; reason = None;
-      recovery_id = None; audit_status = None; preview = None }
-  in
+  let outcome = confirmed action "alpha" in
   let reply modal_submission_id reference result =
     Msg.Reply_skill_editor_outcome { modal_submission_id; action; reference; result }
   in
@@ -115,8 +128,73 @@ let loaded_skill ~requested ~reference =
 let success ~action ~reference modal_submission_id =
   Msg.Reply_skill_editor_outcome
     { modal_submission_id; action; reference;
-      result = Ok { status = "saved"; snapshot_revision = None; reason = None;
-                    recovery_id = None; audit_status = None; preview = None } }
+      result = Ok (confirmed action reference) }
+
+let test_skill_decode_failure_keeps_the_draft () =
+  let reference = "alpha" in
+  let kind = Nav.Skill_edit_form { reference } in
+  let opened, _ = Nav_forms.open_inline_modal (initial ()) kind in
+  let form =
+    match opened.inline_modal with
+    | Some modal -> Modal_form.modal_update_active_field (fun _ -> "keep my edit") modal
+    | None -> fail "skill editor missing"
+  in
+  let modal_submission_id, pending = Model.modal_mark_submitting_with_id form opened in
+  let initial_ref =
+    Yojson.Safe.from_string
+      {|{"identity":{"source_id":"workspace","package_id":"alpha","name":"alpha"},"content_revision":"before"}|}
+  in
+  let preview = `Assoc [ "profile", `Assoc [ "reference", initial_ref ]; "diagnostics", `List [] ] in
+  let reject status =
+    let receipt = `Assoc [ "status", `String status; "preview", preview; "snapshot_revision", `String "after" ] in
+    let result =
+      Wire_skills.decode_skill_editor_outcome ~request:(Save_skill initial_ref) receipt
+      |> Result.map_error (fun detail -> Msg.Decode_error detail)
+    in
+    let reply = Msg.Reply_skill_editor_outcome { modal_submission_id; action = `Save; reference; result } in
+    check_failure pending reply;
+    let after, cmds = receive pending reply in
+    check bool "unconfirmed writes do not refresh as success" false (Cmd.reads Get_skills cmds);
+    check bool "no archive was confirmed" true (Option.is_none after.runtime.last_skill_history)
+  in
+  List.iter reject [ "saved"; "created_and_published"; "saved_and_published" ]
+
+let test_skill_publication_feedback () =
+  let reference = "alpha" in
+  let model = loaded_skill ~requested:reference ~reference in
+  let reply outcome =
+    receive model (Msg.Reply_skill_editor_outcome {
+      modal_submission_id = model.modal_submission_seq; action = `Save; reference; result = Ok outcome })
+  in
+  let saved = confirmed `Save reference in
+  let unchanged, cmds = reply { saved with status = Skill_unchanged } in
+  check bool "the unchanged document stays current" true
+    (unchanged.runtime.skill_editor_loaded = model.runtime.skill_editor_loaded
+     && Option.is_none unchanged.runtime.last_skill_history
+     && not (Cmd.reads Get_skills cmds));
+  check bool "no successful write claimed" true
+    (match unchanged.toast with Some { level = Model.Toast_info; _ } -> true | _ -> false);
+  let changed, commands = reply saved in
+  let previous = before_save reference in
+  check bool "a replacement keeps a receipt and requests the current catalog" true
+    (changed.runtime.last_skill_history = Some previous && Cmd.reads Get_skills commands);
+  let unpublished, _ =
+    reply { saved with status = Skill_saved_unpublished previous; snapshot_revision = None;
+                       reason = Some "catalog unavailable" }
+  in
+  check bool "the retained prior read is stale after an unpublished write" true
+    (Observed.is_stale unpublished.runtime.skill_editor_loaded
+     && unpublished.runtime.last_skill_history = Some previous);
+  check bool "an unpublished write warns" true
+    (match unpublished.toast with Some { level = Model.Toast_warning; _ } -> true | _ -> false);
+  let ref_json source =
+    `Assoc [ "identity", `Assoc [ "source_id", `String source; "package_id", `String reference;
+                                  "name", `String reference ]; "content_revision", `String "after" ]
+  in
+  check bool "the new revision can find its source's history" true
+    (Wire_skills.history_for_reference previous (ref_json "workspace"));
+  check bool "another source with the same name cannot claim the receipt" false
+    (Wire_skills.history_for_reference previous (ref_json "elsewhere"))
 
 let test_unrelated_skill_write () =
   let m = loaded_skill ~requested:"alpha" ~reference:"beta" |> with_preview (Some "beta") in
@@ -229,9 +307,9 @@ let test_created_source_takes_precedence () =
       (Runtime_skills_store.skill_editor_loaded_for ~reference final.runtime =
          Some (if expected = [] then loaded else fresh))
   in
-  check_source ~status:"created_and_published" ~first:"workspace" ~second:"late"
+  check_source ~status:Wire_skills.Skill_created_published ~first:"workspace" ~second:"late"
     [ reference, ref_json "workspace" ];
-  check_source ~status:"created_but_shadowed" ~first:"late" ~second:"workspace" []
+  check_source ~status:Wire_skills.Skill_created_shadowed ~first:"late" ~second:"workspace" []
 
 let reference = "alpha"
 let later_revision = `Assoc ["content_revision", `String "later"]
@@ -460,6 +538,8 @@ let () =
     test_case "superseded preview preserves session recovery" `Quick test_superseded_preview_auth;
     test_case "current revision for preview requests" `Quick test_current_preview_request;
     test_case "preview for a new skill" `Quick test_new_skill_preview;
+    test_case "unconfirmed Skill replies retain the submitted draft" `Quick test_skill_decode_failure_keeps_the_draft;
+    test_case "only a changed Skill invalidates the loaded source" `Quick test_skill_publication_feedback;
     test_case "skill create" `Quick (check_skill `Create Nav.Skill_create_form);
     test_case "skill save" `Quick (check_skill `Save (Nav.Skill_edit_form { reference = "alpha" }));
     test_case "skill delete" `Quick (check_skill `Delete (Nav.Skill_delete_confirm { reference = "alpha" }));

@@ -114,3 +114,23 @@ let current roster library today =
 
 let page continuation named same =
   if named then same else negb continuation
+
+type supply = { has_notice : bool; has_music : bool }
+
+(** val empty_supply : supply **)
+
+let empty_supply =
+  { has_notice = false; has_music = false }
+
+(** val include_kind : supply -> kind -> supply **)
+
+let include_kind seen k =
+  match purpose k with
+  | Notice -> { has_notice = true; has_music = seen.has_music }
+  | Booked -> seen
+  | Introduced -> { has_notice = seen.has_notice; has_music = true }
+
+(** val ready : supply -> bool **)
+
+let ready seen =
+  (&&) seen.has_notice seen.has_music

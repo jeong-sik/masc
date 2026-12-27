@@ -124,7 +124,7 @@ module Date = Radio_store.Date
 let calendar_station timezone =
   ok (Config.of_toml (Printf.sprintf {|
 station = { timezone = "%s", timed_minutes = [15], timed_rest_seconds = 7200 }
-participants = { newsroom = ["desk"] }
+participants = { newsroom = ["desk"], calendar_editor = "desk" }
 [[channels]]
 id = "main"
 name = "Main"
@@ -153,7 +153,7 @@ let refused expected = function
   | Error (Failed reason) -> Alcotest.fail reason
   | Ok _ -> Alcotest.fail ("accepted instead of " ^ expected)
 
-let publish_calendar ~folder db station ~at ~first ~past =
+let station_library ?music_end ~folder db station ~at ~first ~past =
   let manifest = Filename.concat folder "station-breaks.json" in
   let masters = Filename.concat folder "station-breaks" in
   let reel = Reel.create ~manifest ~folder:(Filename.concat folder "play") in
@@ -161,25 +161,124 @@ let publish_calendar ~folder db station ~at ~first ~past =
   Alcotest.(check bool) "no calendar before publication" true
     (Option.is_none (ok (Preview.build reel station ~at)));
   Unix.mkdir masters 0o700;
+  let music_dates = match music_end with
+    | None -> []
+    | Some last -> ["ends_at", `String last] in
   let clips = [
     recording masters 10 "bumper" [];
-    recording masters 11 "original" ["music_after", `Float 0.1];
+    recording masters 11 "original" (("music_after", `Float 0.1) :: music_dates);
     recording masters 12 "campaign" [
-      "minute", `Int 15; "starts_at", `String first; "ends_at", `String past];
+      "channels", `List [`String "main"]; "minute", `Int 15;
+      "starts_at", `String first; "ends_at", `String past];
   ] in
-  Yojson.Safe.to_file manifest (`Assoc ["version", `Int 2; "clips", `List clips]);
-  ok (Reel.refresh reel db station);
+  let publish () =
+    Yojson.Safe.to_file manifest (`Assoc ["version", `Int 2; "clips", `List clips]);
+    ok (Reel.refresh reel db station) in
+  let interrupt () =
+    let previous = Reel.view reel station in
+    Out_channel.with_open_bin manifest (fun out -> output_string out "{");
+    Alcotest.(check bool) "suspend the stale inventory before reload" true
+      (Result.is_error (Reel.supply previous ~channel:"main" ~at));
+    Alcotest.(check bool) "reject an incomplete publication" true (Result.is_error (Reel.refresh reel db station)) in
+  reel, publish, interrupt
+
+let publish_calendar ~folder db station ~at ~first ~past =
+  let reel, publish, interrupt = station_library ~folder db station ~at ~first ~past in
+  publish ();
   let build () = match ok (Preview.build reel station ~at) with
     | Some calendar -> calendar | None -> Alcotest.fail "a published calendar disappeared" in
   let status t reader = `Assoc (ok (Preview.status t station ~at ~reader ~channel:"main")) in
-  let interrupt () =
-    Out_channel.with_open_bin manifest (fun out -> output_string out "{");
-    Alcotest.(check bool) "reject an incomplete publication" true (Result.is_error (Reel.refresh reel db station));
-    build () in
-  build (), status, interrupt
+  build (), status, (fun () -> interrupt (); build ())
 
 let field key row = Json.member key row |> Json.to_string
 let shortages row = Json.member "timed_shortages" row |> Json.to_list
+
+let test_supply ~folder db =
+  let module Calendar = Radio_newsroom.Calendar in
+  let station = calendar_station "Asia/Seoul" in
+  let channel = match station.channels with
+    | [channel] -> channel
+    | [] | _ :: _ :: _ -> Alcotest.fail "expected a single station channel" in
+  let day = Date.day (ok (Date.of_string "2026-12-31")) in
+  let at = float_of_int (Radio_station.Schedule.boundary station.zone ~day ~hour:23) +. 900. in
+  let past = at +. 3600. in
+  let music_end = past +. 3600. in
+  let reel, publish, interrupt = station_library ~music_end:"2027-01-01T01:15:00+09:00" ~folder db station ~at
+      ~first:"2026-12-31T23:15:00+09:00" ~past:"2027-01-01T00:15:00+09:00" in
+  let calendar = Calendar.create reel in
+  let outputs = [ok (Radio_station.Text.port "desk" "desk")] in
+  let report ?(current = true) time reader =
+    ok (Database.snapshot db (fun file ->
+      let open Result.Syntax in
+      let* ctx = Radio_store.Clock.inspect file station channel ~at:time in
+      Calendar.overview calendar ctx ~current ~reader ~outputs)) in
+  let absent key row = Alcotest.(check bool) key false (List.mem_assoc key (Json.to_assoc row)) in
+  let flag key expected row = Alcotest.(check bool) key expected (Json.member key row |> Json.to_bool) in
+  let unpublished = report at Preview.Operator in
+  flag "ready" false unpublished.calendar;
+  flag "update_error" false unpublished.calendar;
+  absent "eligible" unpublished.calendar;
+  publish ();
+  let playable = report at Preview.Operator in
+  Alcotest.(check bool) "notice and introduced music" true playable.ready;
+  Alcotest.(check string) "local month at the start" "2026-12" (field "month" playable.calendar);
+  Alcotest.(check (float 0.)) "earliest expiry" past (Json.member "expires_at" playable.calendar |> Json.to_float);
+  let near_end = report (past -. 0.125) Preview.Operator in
+  Alcotest.(check string) "local month after midnight" "2027-01" (field "month" near_end.calendar);
+  absent "campaign" (Json.member "eligible" near_end.calendar);
+  Alcotest.(check (float 0.)) "only the later expiry still applies" music_end
+    (Json.member "expires_at" near_end.calendar |> Json.to_float);
+  let notice_only = report music_end Preview.Operator in
+  flag "ready" false notice_only.calendar;
+  let eligible = Json.member "eligible" notice_only.calendar in
+  Alcotest.(check int) "the notice alone remains" 1 (Json.member "bumper" eligible |> Json.to_int);
+  absent "original" eligible;
+  Alcotest.(check bool) "unbounded material has no expiry" true (Json.member "expires_at" notice_only.calendar = `Null);
+  (* The master still supplies the forecast. Reading the page cannot restore
+     the play copy or treat the booked campaign as an untimed notice. *)
+  let view = Reel.view reel station in
+  (match ok (Reel.supply view ~channel:"night" ~at) with
+   | Available { ready; eligible; expires_at } ->
+     Alcotest.(check bool) "other channels retain the general material" true ready;
+     absent "campaign" eligible;
+     Alcotest.(check (option (float 0.))) "no expiry from a different channel" (Some music_end) expires_at
+   | Unpublished | Interrupted_supply -> Alcotest.fail "expected a published library");
+  let bumper = match List.find_opt (fun (clip : Reel.clip) -> clip.kind = Reel.Laws.Bumper) (Reel.clips view) with
+    | Some clip -> clip
+    | None -> Alcotest.fail "missing approved notice" in
+  let path = Filename.concat (Filename.concat folder "play") (bumper.file :> string) in
+  Sys.rename path (Filename.concat folder "offline");
+  let settings () = Ok ({ station; current = true; outputs } : Calendar.settings) in
+  ignore (ok (Calendar.refresh calendar db ~settings ~now:(fun () -> at)) : bool);
+  let desk = report at (Preview.Member "desk") in
+  Alcotest.(check bool) "the booking cannot fill a gap" false desk.ready;
+  flag "ready" false desk.calendar;
+  flag "editor_wired" true desk.calendar;
+  Alcotest.(check string) "calendar editor" "desk" (field "editor" desk.calendar);
+  let count key row = Alcotest.(check int) key 1 (Json.member key row |> Json.to_int) in
+  let eligible = Json.member "eligible" desk.calendar in
+  absent "bumper" eligible;
+  List.iter (fun key -> count key eligible) ["original"; "campaign"];
+  let december = match Json.member "months" desk.calendar |> Json.to_list with
+    | first :: _ -> first
+    | [] -> Alcotest.fail "missing forecast" in
+  Alcotest.(check string) "first forecast month" "2026-12" (field "month" december);
+  count "bumper" (Json.member "inventory" december);
+  List.iter (fun (public : Calendar.overview) ->
+    List.iter (fun key -> absent key public.calendar) ["editor"; "editor_wired"; "months"; "checked_at"];
+    Alcotest.(check bool) "same public inventory" true (Json.member "eligible" public.calendar = eligible))
+    [report at (Preview.Member "listener"); report ~current:false at Preview.Operator];
+  Alcotest.(check bool) "no implicit repair" false (Sys.file_exists path);
+  ok (Reel.repair reel bumper.file);
+  let repaired = report at Preview.Operator in
+  flag "ready" true repaired.calendar;
+  absent "months" repaired.calendar;
+  Alcotest.(check bool) "stale view rejected" true (Result.is_error (Reel.supply view ~channel:"main" ~at));
+  interrupt ();
+  let interrupted = report at Preview.Operator in
+  flag "update_error" true interrupted.calendar;
+  flag "ready" false interrupted.calendar;
+  List.iter (fun key -> absent key interrupted.calendar) ["eligible"; "months"]
 
 let check_two_slots ~first ~last = function
   | [gap] ->
@@ -283,6 +382,7 @@ let () =
         Alcotest.test_case "unknown offset is not UTC" `Quick
           (chart_rejects "Fri, 25 Dec 2026 09:44:55 -0000") ];
       "calendar", [
+        case "a missing play copy still has a master for future months" test_supply;
         case "the newsroom reads the installed calendar across New Year" test_calendar;
         case "two occurrences of the same minute need two recordings"
           (calendar_at_clock_change ~date:"2026-11-01" ~first:"2026-11-01T01:15:00-04:00"

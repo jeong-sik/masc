@@ -23,3 +23,7 @@ Print Assumptions a_forecast_needs_all_its_original_inputs.
 Print Assumptions continuing_needs_the_same_month_edition.
 Print Assumptions a_stale_edition_cannot_even_open_a_first_page.
 Print Assumptions an_unnamed_first_page_opens.
+Print Assumptions a_booking_never_fills_a_gap.
+Print Assumptions one_kind_cannot_supply_a_station.
+Print Assumptions readiness_requires_both_kinds.
+Print Assumptions either_order_can_supply_the_channel.

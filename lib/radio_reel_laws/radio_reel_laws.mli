@@ -50,3 +50,11 @@ val scheduled : bool -> bool -> bool -> bool
 val current : bool -> bool -> bool -> bool
 
 val page : bool -> bool -> bool -> bool
+
+type supply = { has_notice : bool; has_music : bool }
+
+val empty_supply : supply
+
+val include_kind : supply -> kind -> supply
+
+val ready : supply -> bool

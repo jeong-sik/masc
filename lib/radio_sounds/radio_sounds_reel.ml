@@ -307,10 +307,53 @@ let forecast view =
     if current view then Ok (Some { interrupted = false; stock })
     else Error "the station library changed during the forecast"
 
-let allowed view clip ~channel ~at ~seconds ~continuing =
-  if not (Laws.permitted (suspended view) continuing (unrestricted clip) && cached view.reel clip)
+let playable view clip ~paused ~channel ~at ~seconds ~continuing =
+  if not (Laws.permitted paused continuing (unrestricted clip) && cached view.reel clip)
   then Ok false
   else Calendar.covers view.schedule clip.rule ~channel ~at ~seconds
+
+let allowed view clip ~channel ~at ~seconds ~continuing =
+  playable view clip ~paused:(suspended view) ~channel ~at ~seconds ~continuing
+
+type supply =
+  | Unpublished
+  | Interrupted_supply
+  | Available of { ready : bool; eligible : Yojson.Safe.t; expires_at : float option }
+
+let counts clips =
+  let add known (clip : clip) =
+    let name = kind_name clip.kind in
+    let before = Option.value ~default:0 (List.assoc_opt name known) in
+    (name, before + 1) :: List.remove_assoc name known in
+  `Assoc (List.rev_map (fun (name, n) -> name, `Int n) (List.fold_left add [] clips))
+
+let inventory clips =
+  let add seen clip = Laws.include_kind seen clip.kind in
+  let ready = Laws.ready (List.fold_left add Laws.empty_supply clips) in
+  let earlier known clip = match known, clip.rule.past with
+    | None, bound | bound, None -> bound
+    | Some a, Some b -> Some (Float.min a b) in
+  let expires_at = List.fold_left earlier None clips in
+  Available { ready; eligible = counts clips; expires_at }
+
+(* The forecast may use a master recoverable later. This inventory
+   checks the actual play copy. Check the same publication again after
+   the last file rather than reopening the manifest for each clip. *)
+let supply view ~channel ~at =
+  let* _ = Radio_store.Instant.exact "station supply" at in
+  let changed () = Error "the station library changed during the report" in
+  if not (current view) then changed ()
+  else match view.book.inspection, view.book.revision with
+    | Unchecked, _ -> Error "the station library has not been checked"
+    | Interrupted, _ -> Ok Interrupted_supply
+    | Validated, None -> Ok Unpublished
+    | Validated, Some _ ->
+      let check clip =
+        let+ ok = playable view clip ~paused:false ~channel ~at ~seconds:clip.seconds ~continuing:false in
+        if ok then Some clip else None in
+      let* eligible = Masc_result_list.map check view.book.recordings in
+      let report = inventory (List.filter_map Fun.id eligible) in
+      if current view then Ok report else changed ()
 
 let ready view clip ~channel ~at =
   if not (List.memq clip view.book.recordings) then Ok false

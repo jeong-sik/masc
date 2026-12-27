@@ -239,3 +239,41 @@ Proof. reflexivity. Qed.
 Theorem an_unnamed_first_page_opens :
   forall same, page false false same = true.
 Proof. reflexivity. Qed.
+
+(** Only the recordings that can actually play on this channel at the
+    instant of the read contribute to its supply. A booked campaign
+    cannot fill the place of an untimed announcement. *)
+Record supply := Supply { has_notice : bool; has_music : bool }.
+
+Definition empty_supply := Supply false false.
+
+Definition include_kind (seen : supply) (k : kind) :=
+  match purpose k with
+  | Notice => Supply true (has_music seen)
+  | Introduced => Supply (has_notice seen) true
+  | Booked => seen
+  end.
+
+Definition ready (seen : supply) :=
+  has_notice seen && has_music seen.
+
+Theorem a_booking_never_fills_a_gap :
+  forall seen k, purpose k = Booked -> include_kind seen k = seen.
+Proof. intros seen k H. unfold include_kind. rewrite H. reflexivity. Qed.
+
+Theorem one_kind_cannot_supply_a_station :
+  forall k, ready (include_kind empty_supply k) = false.
+Proof. intros []; reflexivity. Qed.
+
+Theorem readiness_requires_both_kinds :
+  forall seen, ready seen = true <-> has_notice seen = true /\ has_music seen = true.
+Proof. intros. apply andb_true_iff. Qed.
+
+Theorem either_order_can_supply_the_channel :
+  forall notice music,
+    purpose notice = Notice -> purpose music = Introduced ->
+    ready (include_kind (include_kind empty_supply notice) music) = true /\
+    ready (include_kind (include_kind empty_supply music) notice) = true.
+Proof.
+  intros notice music N M. unfold include_kind. rewrite N, M. split; reflexivity.
+Qed.

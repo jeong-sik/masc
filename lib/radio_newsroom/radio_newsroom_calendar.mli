@@ -32,6 +32,15 @@ val status :
   t -> Radio_store.Clock.context -> current:bool -> reader:Radio_sounds.Preview.reader ->
   ((string * Yojson.Safe.t) list, string) result
 
+type overview = private { ready : bool; calendar : Yojson.Safe.t }
+
+val overview :
+  t -> Radio_store.Clock.context -> current:bool -> reader:Radio_sounds.Preview.reader -> outputs:string list ->
+  (overview, string) result
+(** Current playable copies for everyone. The assigned editor and
+    forward calendar only appear for authorized readers with fresh
+    settings. The report never validates, repairs or publishes files. *)
+
 val page :
   t -> Radio_store.Clock.context -> current:bool -> reader:Radio_sounds.Preview.reader ->
   month:string -> offset:int -> limit:int -> edition:string option ->

@@ -145,11 +145,12 @@ export function backingWave(wave, { select, move, trim, report }) {
   function preview(event) {
     if (!drag || drag.id !== event.pointerId) return
     const dx = event.clientX - drag.start
-    if (!drag.moved && Math.abs(dx) < drag.slack) return
+    const atStart = Math.abs(dx) < drag.slack
+    if (!drag.moved && atStart) return
     drag.moved = true
-    const delta = dx / drag.rect.width * drag.view.span
+    const delta = atStart ? 0 : dx / drag.rect.width * drag.view.span
     if (drag.point) {
-      drag.proposal = adjusted(drag.point, drag.point.seconds + delta, view.duration)
+      drag.proposal = atStart ? drag.point.seconds : adjusted(drag.point, drag.point.seconds + delta, view.duration)
       display.preview(view, { ...drag.point, seconds: drag.proposal })
     } else if (drag.view.zoom > 1) pan(drag.view.left - delta)
     else display.preview(view, filePoint(fileTime(timeAt(view, drag.rect, event.clientX), view.duration)))

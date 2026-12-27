@@ -7,7 +7,6 @@ const close = []
 afterEach(() => {
   for (const wave of close.splice(0)) wave.destroy()
   document.body.replaceChildren()
-  vi.restoreAllMocks()
 })
 
 function recording() {
@@ -59,7 +58,9 @@ const value = handle => Number(handle.getAttribute('aria-valuenow'))
 
 it('selects file time in the current window, scrolls detailed peaks, and projects the playback cursor into the same coordinates', () => {
   const { editor, source, wave, cursor, get, select } = fixture()
-  const samples = vi.spyOn(source.clip.channels[0], 'subarray')
+  const channel = source.clip.channels[0]
+  const samples = vi.fn(channel.subarray.bind(channel))
+  channel.subarray = samples
   get('zoomIn').click()
   expect(samples).toHaveBeenCalledWith(0, 4000)
   expect(samples).toHaveBeenCalledWith(4000, 8000)
@@ -71,6 +72,7 @@ it('selects file time in the current window, scrolls detailed peaks, and project
   get('scroll').value = '4'
   get('scroll').dispatchEvent(new Event('input'))
   expect(cursor.getAttribute('visibility')).toBe('hidden')
+  expect(samples).toHaveBeenCalledTimes(2)
   wave.dispatchEvent(new MouseEvent('click', { clientX: 140 }))
   expect(select).toHaveBeenLastCalledWith(5)
   get('fit').click()
@@ -210,7 +212,7 @@ it('uses a callback update as the accepted state and drops any stale proposal af
 
 it('keeps exact file ends and rejects a late release after clearing or destroying the editor', () => {
   const { editor, wave, cursor, bar, source, trim, move, select, get, press, pointer } = fixture()
-  const file = { ...source, duration: 8.0004 }
+  const file = { ...source, clip: { sampleRate: 5000, channels: [new Float32Array(40002)] }, duration: 8.0004 }
   editor.update(file)
   press(get('out'), 'End')
   expect(trim).toHaveBeenLastCalledWith(1, file.duration)
@@ -231,4 +233,22 @@ it('keeps exact file ends and rejects a late release after clearing or destroyin
   expect(move).not.toHaveBeenCalled()
   expect(select).not.toHaveBeenCalled()
   expect(get('zoomIn')).toBeNull()
+})
+
+it('keeps sub-millisecond input when returning to the press location and when an update interrupts the drag', () => {
+  const { source, editor, wave, bar, move, pointer, get } = fixture()
+  source.markers[1].seconds = 3.0004
+  editor.update(source)
+  get('zoomIn').click()
+  pointer(bar(4), 'pointerdown', 140)
+  pointer(wave, 'pointermove', 240)
+  pointer(wave, 'pointerup', 140)
+  expect(value(bar(4))).toBe(3.0004)
+  pointer(bar(4), 'pointerdown', 140)
+  pointer(wave, 'pointermove', 240)
+  editor.update({ ...source, markers: source.markers.filter(point => point.bar !== 4) })
+  pointer(wave, 'pointerup', 240)
+  expect(bar(4)).toBeNull()
+  expect(move).not.toHaveBeenCalled()
+  expect(get('scroll').valueAsNumber).toBe(2)
 })

@@ -352,7 +352,7 @@ let settle_running_without_executor_with_journal_terminal
               close_and_fail ~disposition
                 ~detail:(running_settlement_unacknowledged_detail cause)
             | Some (_, Ok None) ->
-              Keeper_chat_execution_record.requeue_continuation_with_db store.Keeper_chat_operation_store.db operation |> Result.map (fun _ -> interrupted)
+              Keeper_chat_execution_record.requeue_interrupted_with_db store.Keeper_chat_operation_store.db operation |> Result.map (fun _ -> interrupted)
             | Some (_, Error _) ->
               (* Nothing read whether the call ended or what it did, so it is
                  not run again. Requeued, a claim that cannot read the journal
@@ -379,7 +379,7 @@ let settle_running_without_executor_with_journal_terminal
               claim and [begin_direct_input_restart] puts it back in the queue
               instead of failing the operation under a live restart row. *)
            if Receipt_wait_state.requeue_on_restart ~now execution
-           then Keeper_chat_execution_record.requeue_continuation_with_db store.Keeper_chat_operation_store.db operation |> Result.map (fun _ -> interrupted)
+           then Keeper_chat_execution_record.requeue_interrupted_with_db store.Keeper_chat_operation_store.db operation |> Result.map (fun _ -> interrupted)
            else interrupt Keeper_native_call.No_native_call)) (Ok []) running in
     let interrupted = List.rev interrupted in
     let* _reconciled = reconcile_semantic_running store ~now in

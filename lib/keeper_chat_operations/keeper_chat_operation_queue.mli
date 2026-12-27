@@ -20,7 +20,11 @@ val submit
   -> (admission, Keeper_chat_operation_store.error) result
 
 val claim_next : ?may_start:(Operation.t -> bool) -> ?batch:batch_selector -> Keeper_chat_operation_store.t -> now:float -> (Operation.t option, Keeper_chat_operation_store.error) result
-(** [may_start] excludes operations and batch members with an external
+(** The first queued operation that waits for nothing, except that an
+    operation a restart cut off in its run comes before every other: its
+    execution is still open, and no other can open one until it has run.
+
+    [may_start] excludes operations and batch members with an external
     predecessor. Use the same rule for readiness and claim. It must be
     stable for this call, must not yield, and must not reenter this store. *)
 

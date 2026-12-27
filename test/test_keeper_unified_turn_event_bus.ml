@@ -399,8 +399,12 @@ let test_interruption_sources () =
   in
   List.iter (typed F.External)
     [ operator; Eio.Cancel.Cancelled operator; Fun.Finally_raised operator
-    ; multiple [operator; Eio.Cancel.Cancelled operator] ];
-  List.iter (typed F.Supervisor) [shutdown; Eio.Cancel.Cancelled shutdown];
+    ; multiple [operator; Eio.Cancel.Cancelled operator]
+      (* A person's stop counts over the server's, whichever came first. *)
+    ; multiple [operator; shutdown]; multiple [shutdown; operator] ];
+  List.iter (typed F.Supervisor)
+    [ shutdown; Eio.Cancel.Cancelled shutdown
+    ; multiple [shutdown; Eio.Cancel.Cancelled shutdown] ];
   check bool "mixed error remains an error" true
     (F.interruption (multiple [operator; Failure "other"]) = None);
   match F.interruption (Eio.Cancel.Cancelled (Failure "cancel")) with

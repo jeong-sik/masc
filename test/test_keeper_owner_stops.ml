@@ -1048,6 +1048,52 @@ let test_second_stop_during_teardown_still_signals () =
    | _ -> fail "the twice-stopped turn did not settle as cancelled")
 ;;
 
+(* The server stops while a person's stop is still tearing the turn down. The
+   person called the request off, so it ends cancelled. *)
+let test_a_server_stop_keeps_an_operators_cancel () =
+  Eio_main.run @@ fun env ->
+  let clock = env#clock in
+  Eio.Switch.run @@ fun sw ->
+  let started = Eio.Stream.create 1 in
+  let tearing_down, mark_tearing_down = Eio.Promise.create () in
+  let release, allow_release = Eio.Promise.create () in
+  let operation_executor ~sw:_ ~keeper_name:_ ~claim =
+    let operation = match owner_ok (claim ()) with
+      | Some operation -> operation | None -> fail "expected claim" in
+    Eio.Stream.add started operation.Chat_operation.operation_id;
+    Fun.protect Eio.Fiber.await_cancel ~finally:(fun () ->
+      Eio.Cancel.protect (fun () ->
+        Eio.Promise.resolve mark_tearing_down ();
+        Eio.Promise.await release))
+  in
+  let owner = owner_ok (start_owner_with_executor ~sw
+    ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
+    ~operation_executor:(Some operation_executor) ~keeper_name:"operator-then-server"
+    ~initial_meta:(Some (make_meta "operator-then-server")) ()) in
+  let only = operation_id "operator-then-server-only" in
+  ignore (owner_ok (Keeper_owner.submit_operation owner
+    ~operation_id:only ~source:operation_source ~input:(operation_input "wait")));
+  check bool "started" true (Chat_operation.Operation_id.equal only (next_started ~clock started));
+  (match interrupt_turn owner (Observed_turn { interrupt_token = observed_token owner }) with
+   | Keeper_turn_slot.Operation_interrupt_signalled -> () | _ -> fail "the person's stop was not signalled");
+  Eio.Promise.await tearing_down;
+  let stopped, mark_stopped = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+    Eio.Promise.resolve mark_stopped (Keeper_owner.begin_stopping owner));
+  (* The Owner takes its commands in order, so once it answers this one the
+     server's stop has reached the turn. *)
+  ignore (owner_ok (Keeper_owner.exact_operation owner only));
+  check bool "the Owner is stopping" true (Keeper_owner.projection owner).stopping;
+  Eio.Promise.resolve allow_release ();
+  owner_ok (Eio.Promise.await stopped);
+  match (await_terminal owner only 1_000).state with
+  | Chat_operation.Failed { failure; _ } ->
+    check string "the request ends as the person's cancel"
+      (Chat_operation.failure_kind_to_string Chat_operation.Turn_cancelled)
+      (Chat_operation.failure_kind_to_string failure.kind)
+  | state -> fail ("the request did not end cancelled: " ^ Chat_operation.state_to_string state)
+;;
+
 let run_observed_control_with_request_owned_stalled_http ~interactive =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun outer ->
@@ -1320,6 +1366,8 @@ let suites =
             test_chat_stop_after_a_failed_settle_names_nothing_current
       ; test_case "second stop during teardown still signals" `Quick
             test_second_stop_during_teardown_still_signals
+      ; test_case "a server stop keeps an operator's cancel" `Quick
+            test_a_server_stop_keeps_an_operators_cancel
       ; test_case "observed Esc cancels request-owned stalled HTTP" `Quick
             test_observed_stop_cancels_request_owned_stalled_http
       ; test_case "interactive Enter consumes input after cancelling stalled HTTP" `Quick

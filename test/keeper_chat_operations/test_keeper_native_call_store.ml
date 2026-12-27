@@ -197,6 +197,43 @@ let test_active_calls_cover_running_and_requeued_operations () = with_store @@ f
   commit store resumed (Native.Terminal {call_id; disposition=disposition Agent.Retire});
   check (list string) "a closed call is not listed" [] (listed ())
 
+(* A restart puts the operation back in the queue while its execution is still
+   open, and the store holds one open execution at a time. Another request
+   claimed first could not open its own. *)
+let with_a_cut_and_a_later_operation f = with_store @@ fun path store operation ->
+  bind store operation (make_call operation);
+  let later = Operation.Operation_id.of_string "native-later-operation" |> value in
+  submit store later "sent while the first one ran";
+  check bool "a running turn sees the request that waits behind it" true
+    (Keeper_chat_operation_queue.has_claimable_queued store ~now:3. |> ok);
+  with_reopened path store @@ fun reopened ->
+  check int "the restart fails nothing" 0
+    (List.length (Keeper_chat_operation_settlement.settle_running_without_executor
+       ~cause:Keeper_chat_operation_settlement.After_process_restart reopened ~now:4. |> ok));
+  f reopened later
+
+let test_a_cut_operation_keeps_its_place_and_runs_first () =
+  with_a_cut_and_a_later_operation @@ fun store later ->
+  let queue label expected =
+    check (list string) label (List.map Operation.Operation_id.to_string expected)
+      (Keeper_chat_operation_queue.list_queued store ~after_sequence:None ~limit:10 |> ok
+       |> List.map (fun (queued : Operation.t) -> Operation.Operation_id.to_string queued.operation_id)) in
+  queue "the cut request stands where it stood" [operation_id; later];
+  ignore (Keeper_chat_operation_queue.move_queued_to_front store ~now:5. ~operation_id:later |> ok);
+  queue "a person put the other request first" [later; operation_id];
+  check bool "the cut request runs before it all the same" true
+    (Operation.Operation_id.equal (claim store).operation_id operation_id)
+
+let test_cancelling_a_cut_operation_lets_the_next_one_run () =
+  with_a_cut_and_a_later_operation @@ fun store later ->
+  ignore (Keeper_chat_operation_settlement.cancel_queued store ~now:5. ~operation_id |> ok);
+  let next = claim store in
+  check bool "the later request is claimed" true
+    (Operation.Operation_id.equal next.operation_id later);
+  Keeper_chat_native_call.update_direct_native_call store ~now:6. ~operation_id:later
+    ~execution_digest:next.execution_digest
+    (Native.Bind {observed=Native.No_native_call; call=make_call ~id:next_call_id next}) |> ok
+
 let test_active_restart_preserves_seed_and_exact_identity () = with_store @@ fun path store operation ->
   let call = make_call operation in
   bind store operation call;
@@ -1109,6 +1146,10 @@ let () = run "native-call-owner-store" ["input ownership", [
   test_case "completed history keeps every call and original trace after reopen" `Quick test_completed_history_keeps_every_call_after_reopen;
   test_case "history shares native Bind commit and rejects retired reactivation" `Quick test_history_uses_the_native_bind_transaction;
   test_case "active restart preserves exact admission" `Quick test_active_restart_preserves_seed_and_exact_identity;
+  test_case "an operation cut by a restart keeps its place and runs first" `Quick
+    test_a_cut_operation_keeps_its_place_and_runs_first;
+  test_case "cancelling an operation cut by a restart lets the next one run" `Quick
+    test_cancelling_a_cut_operation_lets_the_next_one_run;
   test_case "active calls cover Running and requeued operations" `Quick
     test_active_calls_cover_running_and_requeued_operations;
   test_case "terminal restart keeps its receipt without dispatch" `Quick test_terminal_restart_never_dispatches;

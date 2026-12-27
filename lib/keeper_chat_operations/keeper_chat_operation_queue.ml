@@ -154,8 +154,7 @@ let submit ?priority store ~now ~operation_id ~source ~input =
        | Keeper_chat_operation_store.Native_call_unsettled ) -> Error commit_error)
 ;;
 
-let blocked_queued_scopes ?moving_last ?(released=Scope_set.empty) store ~now ~release_due =
-  let* executions = Keeper_chat_operation_store.semantic_rows store.Keeper_chat_operation_store.db ~active_only:true in
+let blocked_scopes_of ?moving_last ?(released=Scope_set.empty) store ~now ~release_due executions =
   let blocked, due = List.fold_left (fun (blocked, due) (execution : Semantic.t) ->
     match Receipt_wait_state.placement ~now execution with
     | Blocked -> execution.id :: blocked, due
@@ -169,10 +168,40 @@ let blocked_queued_scopes ?moving_last ?(released=Scope_set.empty) store ~now ~r
   Ok (Scope_set.of_list blocked)
 ;;
 
+let blocked_queued_scopes ?moving_last ?released store ~now ~release_due =
+  let* executions = Keeper_chat_operation_store.semantic_rows store.Keeper_chat_operation_store.db ~active_only:true in
+  blocked_scopes_of ?moving_last ?released store ~now ~release_due executions
+;;
+
+(* The queued operation whose execution is still open. A restart leaves one:
+   it puts the operation back in the queue and keeps its native call Active.
+   The store holds one open execution at a time ([semantic_single_running]),
+   so no other operation can open its own before this one has run. *)
+let interrupted_operation store executions =
+  let open_direct (execution : Semantic.t) =
+    if Keeper_chat_execution_record.semantic_is_running execution.phase
+    then Keeper_execution_scope_id.direct_operation_id execution.id
+    else None in
+  match List.find_map open_direct executions with
+  | None -> Ok None
+  | Some operation_id ->
+    let* operation = Keeper_chat_operation_store.operation_or_unknown store.Keeper_chat_operation_store.db operation_id in
+    (match operation.state with
+     | Operation.Queued -> Ok (Some operation)
+     | Running _ | Succeeded _ | Failed _ | Cancelled _ -> Ok None)
+;;
+
 let claimable_queued_with_db ~may_start store ~now ~release_due =
   let db = store.Keeper_chat_operation_store.db in
-  let* blocked = blocked_queued_scopes store ~now ~release_due in
-  with_statement db ~operation:"read claimable original operations"
+  let* executions = Keeper_chat_operation_store.semantic_rows db ~active_only:true in
+  let* blocked = blocked_scopes_of store ~now ~release_due executions in
+  let* interrupted = interrupted_operation store executions in
+  let claimable (operation : Operation.t) =
+    not (Scope_set.mem (Keeper_execution_scope_id.direct_operation operation.operation_id) blocked)
+    && may_start operation in
+  match interrupted with
+  | Some operation -> Ok (if claimable operation then Some operation else None)
+  | None -> with_statement db ~operation:"read claimable original operations"
     ("SELECT " ^ Rows.operation_columns ^ " FROM operations WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM operation_batch_members b WHERE b.operation_id = operations.operation_id AND b.execution_id <> b.operation_id) ORDER BY sequence")
     (fun statement ->
       let rec read () =
@@ -180,10 +209,7 @@ let claimable_queued_with_db ~may_start store ~now ~release_due =
         if rc = Sqlite3.Rc.DONE then Ok None
         else if rc = Sqlite3.Rc.ROW then
           let* operation = Rows.operation statement in
-          if Scope_set.mem
-              (Keeper_execution_scope_id.direct_operation operation.operation_id) blocked
-             || not (may_start operation)
-          then read () else Ok (Some operation)
+          if claimable operation then Ok (Some operation) else read ()
         else Error (Keeper_chat_operation_store.Store_unavailable (Sqlite_file.failure db "read claimable original operations" rc)) in
       read ())
 

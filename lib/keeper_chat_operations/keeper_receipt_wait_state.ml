@@ -199,8 +199,8 @@ let outcome_of_laws = function
    - Cancel: [cancel_queued], which settles the execution in the same
      transaction and so releases its entries.
    - Restart: [settle_running_without_executor ~cause:After_process_restart].
-     A [Running] row with a durable continuation goes back to [Queued]
-     instead; the table is for the row without one. *)
+     A [Running] row with a durable continuation goes back to [Queued] where
+     it stood instead; the table is for the row without one. *)
 let step task event =
   Laws.step (task_to_laws task) (event_to_laws event) |> outcome_of_laws
 ;;

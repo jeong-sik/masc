@@ -526,31 +526,30 @@ let run_autonomous_turn t run =
   | Error _ as error -> error
   | Ok (Keeper_turn_slot.Autonomous_ran value) -> Ok (`Ran value)
   | Ok (Keeper_turn_slot.Autonomous_busy block) -> Ok (`Busy block)
-  | Ok (Keeper_turn_slot.Autonomous_raised (Keeper_owner_signals.Stop_active_child, _)) -> Error Keeper_owner_error.Owner_stopping
-  | Ok (Keeper_turn_slot.Autonomous_raised (exn, _))
-    when Keeper_registry_types.is_operator_interrupt exn ->
-    (* [interrupt] fails the child switch, so [Switch.run] raises this even
-       after the turn body caught it and returned. The chat child turns the
-       same exception into a Turn_cancelled settlement; here it used to
-       escape into the keepalive fiber, and the registry recorded a crash
-       and restarted the Keeper for an operator's message. *)
-    Ok `Interrupted
-  (* A [Cancelled] arriving here came from the server root switch, which is
-     also this fiber's ancestor: [pool.sw] is the switch
-     [bin/masc_server_process.ml] fails on shutdown, and the HTTP listener and
-     its per-connection switches hang off the same root. [Cancel.cancel] walks that tree in one recursion
-     (eio [cancel.ml:134-146]), so by the time the child's outcome gets here
-     this fiber is cancelled too and re-raising is the consistent answer --
-     [Eio.Fiber.check ()] would raise the same way.
-
-     That holds only while every caller shares the root. [cancel_child] skips
-     a protected context ([cancel.ml:145]), so wrapping a call to this
-     function in [Eio.Cancel.protect] would leave the caller running while
-     the owner is cancelled, and this line would then raise a cancellation
-     the caller's own context never produced. Nothing in the types prevents
-     that; this comment is the only thing that does. *)
   | Ok (Keeper_turn_slot.Autonomous_raised (exn, backtrace)) ->
-    Printexc.raise_with_backtrace exn backtrace
+    (match Keeper_owner_signals.deliberate_stop exn with
+     | Some Keeper_owner_signals.Server_stop -> Error Keeper_owner_error.Owner_stopping
+     (* [interrupt] fails the child switch, so [Switch.run] raises this even
+        after the turn body caught it and returned. The chat child turns the
+        same exception into a Turn_cancelled settlement; here it used to
+        escape into the keepalive fiber, and the registry recorded a crash
+        and restarted the Keeper for an operator's message. *)
+     | Some Keeper_owner_signals.Operator_stop -> Ok `Interrupted
+     (* A [Cancelled] arriving here came from the server root switch, which is
+        also this fiber's ancestor: [pool.sw] is the switch
+        [bin/masc_server_process.ml] fails on shutdown, and the HTTP listener and
+        its per-connection switches hang off the same root. [Cancel.cancel] walks that tree in one recursion
+        (eio [cancel.ml:134-146]), so by the time the child's outcome gets here
+        this fiber is cancelled too and re-raising is the consistent answer --
+        [Eio.Fiber.check ()] would raise the same way.
+
+        That holds only while every caller shares the root. [cancel_child] skips
+        a protected context ([cancel.ml:145]), so wrapping a call to this
+        function in [Eio.Cancel.protect] would leave the caller running while
+        the owner is cancelled, and this line would then raise a cancellation
+        the caller's own context never produced. Nothing in the types prevents
+        that; this comment is the only thing that does. *)
+     | None -> Printexc.raise_with_backtrace exn backtrace)
 ;;
 
 (* Maintenance is not interruptible ([Interrupt_maintenance_running]), so an

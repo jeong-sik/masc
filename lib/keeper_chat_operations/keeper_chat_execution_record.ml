@@ -105,23 +105,26 @@ let semantic_error_to_store_error = function
     Keeper_chat_operation_store.Integrity_error (Semantic.error_to_string error)
 ;;
 
+let move_to_tail_with_db db operation =
+  let* sequence = Keeper_chat_operation_store.next_sequence db in
+  let* moved = Reducer.apply operation (Reducer.Move_queued {sequence})
+    |> Result.map_error (Keeper_chat_operation_store.reducer_error operation.Operation.operation_id) in
+  let* () = with_statement db ~operation:"move operation to the tail"
+    "UPDATE operations SET sequence = ? WHERE operation_id = ? AND state = 'queued'"
+    (fun statement ->
+      let* () = bind_int64 db statement ~operation:"bind tail sequence" 1 sequence in
+      let* () = bind_text db statement ~operation:"bind moved operation" 2 (Id.to_string operation.operation_id) in
+      let* () = expect_done db statement ~operation:"move operation to the tail" in
+      if Sqlite3.changes db = 1 then Ok () else Error (Keeper_chat_operation_store.Not_queued operation.operation_id)) in
+  Ok moved
+;;
+
 (* A queued operation whose wait just ended becomes claimable now, so it
    queues behind input that arrived while it waited. A repeated request that
    leaves it in the same readiness keeps its position (#52408). *)
 let reorder_after_release_with_db db operation ~before ~after =
   if Receipt_wait_state.release_at_tail ~before ~after
-  then
-    let* sequence = Keeper_chat_operation_store.next_sequence db in
-    let* moved = Reducer.apply operation (Reducer.Move_queued {sequence})
-      |> Result.map_error (Keeper_chat_operation_store.reducer_error operation.Operation.operation_id) in
-    let* () = with_statement db ~operation:"move released operation"
-      "UPDATE operations SET sequence = ? WHERE operation_id = ? AND state = 'queued'"
-      (fun statement ->
-        let* () = bind_int64 db statement ~operation:"bind released sequence" 1 sequence in
-        let* () = bind_text db statement ~operation:"bind released operation" 2 (Id.to_string operation.operation_id) in
-        let* () = expect_done db statement ~operation:"move released operation" in
-        if Sqlite3.changes db = 1 then Ok () else Error (Keeper_chat_operation_store.Not_queued operation.operation_id)) in
-    Ok moved
+  then move_to_tail_with_db db operation
   else Ok operation
 ;;
 
@@ -240,23 +243,27 @@ let direct_execution_with_db db (operation : Operation.t) =
     Ok (Some execution)
 ;;
 
-(* A requeued continuation already used its turn on the slot. It keeps its
-   identity and frozen input but takes a fresh queue position, so input
-   submitted while it ran is claimed first (#52408). *)
-let requeue_continuation_with_db db operation =
+(* The end of the server ended this run before its turn on the slot was used
+   up. The operation keeps its sequence, so the input that waited behind it
+   still does. *)
+let requeue_interrupted_with_db db operation =
   let* requeued = Reducer.apply operation Reducer.Requeue_continuation
     |> Result.map_error (Keeper_chat_operation_store.reducer_error operation.Operation.operation_id) in
-  let* sequence = Keeper_chat_operation_store.next_sequence db in
-  let* moved = Reducer.apply requeued (Reducer.Move_queued {sequence})
-    |> Result.map_error (Keeper_chat_operation_store.reducer_error operation.operation_id) in
-  let* () = with_statement db ~operation:"requeue checkpointed direct operation"
-    "UPDATE operations SET state = 'queued', started_at = NULL, sequence = ? WHERE operation_id = ? AND state = 'running'"
+  let* () = with_statement db ~operation:"requeue running operation"
+    "UPDATE operations SET state = 'queued', started_at = NULL WHERE operation_id = ? AND state = 'running'"
     (fun statement ->
-      let* () = bind_int64 db statement ~operation:"bind continuation sequence" 1 sequence in
-      let* () = bind_text db statement ~operation:"bind continuation operation" 2 (Id.to_string operation.operation_id) in
-      let* () = expect_done db statement ~operation:"requeue checkpointed direct operation" in
+      let* () = bind_text db statement ~operation:"bind requeued operation" 1 (Id.to_string operation.operation_id) in
+      let* () = expect_done db statement ~operation:"requeue running operation" in
       if Sqlite3.changes db = 1 then Ok () else Error (Keeper_chat_operation_store.Not_running operation.operation_id)) in
-  Ok moved
+  Ok requeued
+;;
+
+(* A continuation gave its turn on the slot up. It keeps its identity and
+   frozen input but takes a fresh queue position, so input submitted while it
+   ran is claimed first (#52408). *)
+let requeue_continuation_with_db db operation =
+  let* requeued = requeue_interrupted_with_db db operation in
+  move_to_tail_with_db db requeued
 ;;
 
 let reorder_released_execution_with_db store ~now operation ~expected next =

@@ -63,12 +63,11 @@ let fail_running (a : Actor.t) ~operation_id { Chat_operation.kind; detail; outc
   |> Result.map (fun (_ : Chat_operation.t) -> ())
 ;;
 
-(* Not an error: the runner ended without settling the native
-   call, so the row stays Running and holds its queue slot until
-   a restart resumes it. Say so instead of stopping quietly. *)
+(* The server's stop ended the run and not the request. The row stays Running
+   with its call open, and the next start puts it back in the queue. *)
 let left_for_restart a ~operation_id ~reported =
-  Log.Keeper.warn ~keeper_name:(Actor.keeper_name a)
-    "keeper_owner: operation %s left Running with an active native call after a reported %s; restart will resume it"
+  Log.Keeper.info ~keeper_name:(Actor.keeper_name a)
+    "keeper_owner: the server stopped the run of operation %s (%s); its native call stays open for the next start"
     (Operation_id.to_string operation_id) reported;
   Ok ()
 ;;

@@ -597,9 +597,13 @@ let prepare ~binding ~front ~runtime_id ~config ~agent_core_checkpoint ~input ~a
      | After_context_injection | After_rejected_response_dropped ->
        terminal_checkpoint_source := Agent_snapshot);
     Ok () in
+  (* A server stop ends this run, not the request: the journal and the call
+     stay open, and the next start goes on from them (RFC
+     restart-resumes-running-chat-operations 4.2). *)
   let execution_store = Agent.execution_store ~runtime ~dir ?resume
       ~first_message:(Keeper_turn_history.front_first_message front)
-      ~on_scope_ready ~on_terminal_disposition () in
+      ~on_scope_ready ~on_terminal_disposition
+      ~host_stop:Keeper_owner_signals.is_server_stop () in
   Ok {config={config with execution_store=Some execution_store;
                          checkpoint_sink=Some checkpoint_sink};
       checkpoint=agent_core_checkpoint; input}

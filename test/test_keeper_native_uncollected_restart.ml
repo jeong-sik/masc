@@ -1,11 +1,14 @@
-(* #52341: the server dies while a Keeper's provider call is in flight. The
-   call's journal keeps its turn and provider attempt open, and the Owner's
+(* #52341: the server goes down while a Keeper's provider call is in flight.
+   The call's journal keeps its turn and provider attempt open, and the Owner's
    checkpoint precedes the request, so the same run cannot continue that turn:
    resuming it failed with "restored checkpoint turn counter differs from the
    owning durable turn". The claim that takes the requeued operation now
    closes that run and opens a new call from the retained checkpoint (RFC
    uncollected-provider-turn-is-not-resumed 4.2, RFC
-   restart-resumes-running-chat-operations 4.4). *)
+   restart-resumes-running-chat-operations 4.4).
+
+   A crash and a graceful stop leave the same record, so the request is
+   answered after either one (4.1, #46505). *)
 open Alcotest
 open Masc
 module Native = Keeper_direct_native_continuation
@@ -17,8 +20,15 @@ let model_id = "native-uncollected-model"
 let runtime_id = "native-uncollected.runtime"
 let goal = "Answer once the server is back."
 let answer = "answered after the restart"
-let crash_exit = 88
-let child_flag = "--native-uncollected-child"
+let cut_exit = 88
+
+type cut =
+  | Crash
+  | Graceful_stop
+
+let child_flag = function
+  | Crash -> "--native-uncollected-crash"
+  | Graceful_stop -> "--native-uncollected-stop"
 let require label = function Ok value -> value | Error _ -> fail (label ^ " failed")
 let operation_id = Keeper_chat_operation.Operation_id.of_string "native-uncollected-operation"
   |> require "operation ID"
@@ -31,7 +41,26 @@ let retained_messages ~session_dir reference =
    |> require "retained checkpoint"
    |> Keeper_checkpoint_store.exact_snapshot_checkpoint).Agent_core.Checkpoint.messages
 
-let run_phase ~child root =
+(* The server's own stop ends the run and leaves the request as a crash would:
+   its row Running with its input, and its call open. *)
+let stop_and_exit root =
+  Registry.begin_stopping_all ~base_path:root |> require "stop the inventory"
+  |> List.iter (require "stop the Owner");
+  (match Registry.operation_of_draining_child ~base_path:root ~keeper_name operation_id
+         |> require "read the stopped operation" with
+   | Some {Keeper_chat_operation.state=Keeper_chat_operation.Running _; input=Some _; _} -> ()
+   | Some _ | None -> fail "the stop ended the request with its run");
+  (match Registry.direct_native_call ~base_path:root ~keeper_name ~operation_id
+         |> require "read the stopped call" with
+   | Keeper_native_call.Active _ -> ()
+   | Keeper_native_call.No_native_call | Keeper_native_call.Terminal_unacknowledged _ ->
+     fail "the stop closed the native call");
+  Unix._exit cut_exit
+
+(* [cut] is how this server goes down during the provider call. The server that
+   comes back after it has none. *)
+let run_phase ~cut root =
+  let child = Option.is_some cut in
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
@@ -50,10 +79,13 @@ let run_phase ~child root =
   let server = Exact_output_fixture.start_server ~sw ~net:env#net ~clock:env#clock
       (Exact_output_fixture.Reply_with (fun _ _ ->
         (* The request reached the provider and no response comes back: the
-           child dies with its provider attempt open. *)
-        if child then Unix._exit crash_exit;
-        incr provider_calls;
-        `OK, final_reply)) in
+           child goes down with its provider attempt open. *)
+        match cut with
+        | Some Crash -> Unix._exit cut_exit
+        | Some Graceful_stop -> Eio.Fiber.await_cancel ()
+        | None ->
+          incr provider_calls;
+          `OK, final_reply)) in
   let provider_cfg = Llm_provider.Provider_config.make
       ~kind:Llm_provider.Provider_config.OpenAI_compat ~provider_id:"fixture"
       ~model_id ~base_url:server.base_url ~request_path:"/v1/chat/completions" () in
@@ -125,7 +157,7 @@ let run_phase ~child root =
       | Error error -> fail (Agent_core.Error.to_string error) in
     let cut, cut_messages = match cut with
       | Some cut -> cut
-      | None -> fail "the child answered before its crash boundary" in
+      | None -> fail "the child answered before it was cut" in
     check string "the new call answers the cut turn" answer
       (Llm_provider.Types.text_of_content result.response.content);
     let call = match read_call () with
@@ -170,6 +202,11 @@ let run_phase ~child root =
       |> Keeper_chat_operation.canonical_json |> require "canonical input" in
     Registry.submit_operation ~base_path:root ~keeper_name ~operation_id
       ~source:(`Assoc ["kind", `String "fixture"]) ~input |> require "submit operation" |> ignore);
+  (match cut with
+   | Some Graceful_stop ->
+     Exact_output_fixture.await_first_request server;
+     stop_and_exit root
+   | Some Crash | None -> ());
   (match Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds
       (fun () -> Eio.Promise.await settled) with
    | Keeper_operation_runner.Operation_succeeded _ when not child -> ()
@@ -183,22 +220,28 @@ let run_phase ~child root =
      |> require "read Owner acceptance"
      |> Keeper_native_call.equal_state Keeper_native_call.No_native_call)
 
-let test_cut_provider_turn_continues_after_restart () =
+let test_cut_provider_turn_continues_after_restart cut () =
   let root = Filename.temp_dir "keeper-native-uncollected-" "" in
   Fun.protect ~finally:(fun () ->
     Eio_main.run (fun env -> Eio.Path.rmtree ~missing_ok:true Eio.Path.(env#fs / root)))
     (fun () ->
       Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
         let process = Eio.Process.spawn ~sw env#process_mgr
-            [Sys.executable_name; child_flag; root] in
+            [Sys.executable_name; child_flag cut; root] in
         match Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds
             (fun () -> Eio.Process.await process) with
-        | `Exited code -> check int "the child dies during its provider call" crash_exit code
+        | `Exited code -> check int "the child goes down during its provider call" cut_exit code
         | `Signaled signal -> failf "child died from signal %d" signal));
-      run_phase ~child:false root)
+      run_phase ~cut:None root)
 
 let () = match Array.to_list Sys.argv with
-  | [_; flag; root] when String.equal flag child_flag -> run_phase ~child:true root
+  | [_; flag; root] when String.equal flag (child_flag Crash) -> run_phase ~cut:(Some Crash) root
+  | [_; flag; root] when String.equal flag (child_flag Graceful_stop) ->
+    run_phase ~cut:(Some Graceful_stop) root
   | _ -> run "native uncollected turn restart"
-      ["restart", [test_case "a turn cut during its provider call continues from the retained checkpoint"
-        `Quick test_cut_provider_turn_continues_after_restart]]
+      ["restart",
+       [ test_case "a crash during a provider call leaves the turn to continue from the retained checkpoint"
+           `Quick (test_cut_provider_turn_continues_after_restart Crash)
+       ; test_case "a graceful stop during a provider call leaves the same"
+           `Quick (test_cut_provider_turn_continues_after_restart Graceful_stop)
+       ]]

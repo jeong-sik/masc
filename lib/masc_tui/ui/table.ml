@@ -184,8 +184,7 @@ let compute_viewport ~total_rows ~viewport_rows ~scroll ~selected =
         (start, visible)
 
 let put_aligned grid ~clip ~x ~y ~w ~align ~style text =
-  if w <= 0 then ()
-  else
+  if w > 0 then
     let fitted = Grapheme.truncate_to_width ~max_width:w text in
     let dx =
       match align with
@@ -195,9 +194,186 @@ let put_aligned grid ~clip ~x ~y ~w ~align ~style text =
     in
     ignore (Cell_grid.put_text ~clip grid ~x:(x + dx) ~y ~style fitted)
 
-let rec find_cell id = function
-  | [] -> None
-  | (k, v) :: rest -> if String.equal k id then Some v else find_cell id rest
+(* What every part of one table is drawn with. *)
+type pen = {
+  grid : Cell_grid.t;
+  rect : Rect.t;
+  theme : Theme.t;
+  caps : Presenter.capabilities;
+  lang : Say.lang;
+}
+
+(* A column that has room, and where it starts. *)
+type placed = {
+  column : column;
+  x : int;
+  w : int;
+}
+
+let place ~gap ~(rect : Rect.t) shown =
+  List.fold_left_map
+    (fun x (column, w) -> (x + w + gap, { column; x; w }))
+    (rect.x + selection_gutter) shown
+  |> snd
+
+let line_of (rect : Rect.t) ~y = Rect.make ~x:rect.x ~y ~w:rect.w ~h:1
+let card (theme : Theme.t) = Color.of_rgb theme.surface_1
+
+let draw_header { grid; rect; theme; caps = _; lang } placed =
+  let line = line_of rect ~y:rect.y in
+  let style =
+    Typography.structure ~bg:(Color.of_rgb theme.surface_2) ~bold:true theme
+  in
+  Cell_grid.fill_rect ~clip:rect grid ~rect:line ~style ();
+  List.iter
+    (fun { column; x; w } ->
+      put_aligned grid ~clip:line ~x ~y:rect.y ~w ~align:column.align ~style
+        (Say.resolve lang column.header))
+    placed
+
+(* The rule under the header also says how many rows are out of sight. *)
+let draw_rule { grid; rect; theme; caps; lang = _ } ~y ~above ~below =
+  let bg = card theme in
+  Card.draw_hairline ~unicode:caps.unicode_blocks ~bg grid ~rect ~y ~theme;
+  let up, down = if caps.unicode_blocks then ("▲", "▼") else ("^", "v") in
+  let cue =
+    match (above > 0, below > 0) with
+    | true, true -> Printf.sprintf " %s%d %s%d " up above down below
+    | true, false -> Printf.sprintf " %s+%d " up above
+    | false, true -> Printf.sprintf " %s+%d " down below
+    | false, false -> ""
+  in
+  let x = Rect.right rect - Grapheme.display_width cue - 1 in
+  if cue <> "" && rect.w >= 24 && x >= rect.x + 2 then
+    ignore
+      (Cell_grid.put_text ~clip:rect grid ~x ~y
+         ~style:(Typography.whisper ~bg theme) cue)
+
+(* How a row stands among the others. *)
+type standing =
+  | Plain
+  | Striped
+  | Chosen
+  | Chosen_out_of_focus  (* The keys go to another panel. *)
+
+let ground (theme : Theme.t) standing =
+  Color.of_rgb
+    (match standing with
+     | Plain -> theme.surface_1
+     | Striped -> theme.surface_0
+     | Chosen -> theme.selection_bg
+     | Chosen_out_of_focus -> theme.surface_2)
+
+let draw_cell { grid; rect; theme; caps; lang = _ } standing ~y
+    { column; x; w } cell =
+  let bg = ground theme standing in
+  let chosen =
+    match standing with
+    | Chosen -> true
+    | Plain | Striped | Chosen_out_of_focus -> false
+  in
+  let put = put_aligned grid ~clip:rect ~y in
+  let unicode = caps.unicode_blocks in
+  match cell with
+  | Text { text; fg; attrs } ->
+      (* The name of the chosen row is the brightest thing on it. *)
+      let ink, attrs =
+        if chosen && column.priority = 0 then
+          (theme.text_bright, Attr.(bold lor attrs))
+        else (theme.text_primary, attrs)
+      in
+      let fg =
+        match fg with
+        | Some given -> given
+        | None -> Color.of_rgb ink
+      in
+      put ~x ~w ~align:column.align ~style:(Style.make ~fg ~bg ~attrs ()) text
+  | Badge { glyph; text; tone } ->
+      (* A badge keeps the color of what it says on a chosen row too. *)
+      let label =
+        match glyph with
+        | None -> text
+        | Some glyph when text = "" -> Glyph.to_utf8 glyph
+        | Some glyph -> Glyph.to_utf8 glyph ^ " " ^ text
+      in
+      put ~x ~w ~align:column.align
+        ~style:(Typography.status ~bg ~bold:true theme tone)
+        label
+  | Sparkline { samples; gradient } ->
+      ignore
+        (Chart.draw_sparkline_run ~clip:rect grid ~x ~y ~width:w ~theme ~bg
+           ~unicode ~gradient samples)
+  | Gauge { ratio; gradient; label } -> (
+      let draw_bar ~width =
+        ignore
+          (Chart.draw_ratio_bar_run ~clip:rect grid ~x ~y ~width ~theme ~bg
+             ~unicode ~gradient ~ratio)
+      in
+      match label with
+      | None -> draw_bar ~width:w
+      | Some label ->
+          let style =
+            if chosen then Typography.anchor ~bg theme
+            else Typography.primary ~bg theme
+          in
+          let bar_w = w - Grapheme.display_width label - 1 in
+          if bar_w >= 3 then begin
+            draw_bar ~width:bar_w;
+            put ~x:(x + bar_w + 1) ~w:(w - bar_w - 1) ~align:Right ~style label
+          end
+          else put ~x ~w ~align:column.align ~style label)
+
+let draw_row ({ grid; rect; theme; caps; lang = _ } as pen) placed standing ~y
+    (row : row) =
+  let line = line_of rect ~y in
+  (match standing with
+   | Plain -> ()
+   | Striped | Chosen | Chosen_out_of_focus ->
+       Cell_grid.fill_rect ~clip:rect grid ~rect:line
+         ~style:(Typography.primary ~bg:(ground theme standing) theme)
+         ());
+  (match standing with
+   | Plain | Striped | Chosen_out_of_focus -> ()
+   | Chosen ->
+       let style =
+         Typography.accent ~bg:(ground theme standing) ~bold:true theme
+       in
+       if caps.unicode_blocks then
+         Cell_grid.put_glyph ~clip:line grid ~x:rect.x ~y ~style Glyph.Left_rail
+       else Cell_grid.put_ascii ~clip:line grid ~x:rect.x ~y ~style '|');
+  List.iter
+    (fun at ->
+      match List.assoc_opt at.column.id row.cells with
+      | None -> ()
+      | Some cell -> draw_cell pen standing ~y at cell)
+    placed
+
+(* A line of the table's own words, where a row would be. *)
+let draw_note { grid; rect; theme; caps = _; lang = _ } ~y text =
+  let room = rect.w - selection_gutter in
+  if room > 0 then
+    ignore
+      (Cell_grid.put_text ~clip:(line_of rect ~y) grid
+         ~x:(rect.x + selection_gutter) ~y
+         ~style:(Typography.whisper ~bg:(card theme) theme)
+         (Grapheme.truncate_to_width ~max_width:room text))
+
+let draw_dropped ({ grid; rect; theme; caps = _; lang } as pen) dropped =
+  let y = Rect.bottom rect - 1 in
+  let count = List.length dropped in
+  let names =
+    dropped
+    |> List.map (fun (column : column) -> Say.resolve lang column.header)
+    |> String.concat ", "
+  in
+  let dot = Glyph.to_utf8 Glyph.Separator_dot in
+  Cell_grid.fill_rect ~clip:rect grid ~rect:(line_of rect ~y)
+    ~style:(Typography.whisper ~bg:(card theme) theme)
+    ();
+  draw_note pen ~y
+    (match lang with
+     | Say.Lang_ko -> Printf.sprintf "%s 외 %d열 숨김: %s" dot count names
+     | Say.Lang_en -> Printf.sprintf "%s +%d hidden cols: %s" dot count names)
 
 let draw_virtual grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(caps : Presenter.capabilities) ~lang ?(scroll = 0) ?selected
@@ -213,264 +389,44 @@ let draw_virtual grid ~(rect : Rect.t) ~(theme : Theme.t)
       selected_visible = false;
     }
   else
-    let {
-      gap;
-      shown = visible_columns;
-      dropped = dropped_columns;
-      header_rows;
-      sep_rows;
-      data_rows = viewport_rows;
-      notice_rows;
-    } =
+    let { gap; shown; dropped; header_rows; sep_rows; data_rows; notice_rows } =
       frame ?col_gap ~header_separator ~rect columns
     in
-    let viewport_start, selected_visible =
-      compute_viewport ~total_rows ~viewport_rows ~scroll ~selected
+    let start, selected_visible =
+      compute_viewport ~total_rows ~viewport_rows:data_rows ~scroll ~selected
     in
-    let surface_card = Color.of_rgb theme.surface_1 in
-    let surface_elev = Color.of_rgb theme.surface_2 in
-    let surface_canvas = Color.of_rgb theme.surface_0 in
-    let surface_sel = Color.of_rgb theme.selection_bg in
-    let text_bright = Color.of_rgb theme.text_bright in
-    let text_primary = Color.of_rgb theme.text_primary in
-    let header_style = Typography.structure ~bg:surface_elev ~bold:true theme in
-    let col_positions =
-      let cx = ref (rect.x + selection_gutter) in
-      Array.of_list
-        (List.map
-           (fun (col, w) ->
-             let x = !cx in
-             cx := x + w + gap;
-             (col, x, w))
-           visible_columns)
-    in
-    let n_vis_cols = Array.length col_positions in
-    if header_rows = 1 then begin
-      let hdr_rect = Rect.make ~x:rect.x ~y:rect.y ~w:rect.w ~h:1 in
-      Cell_grid.fill_rect ~clip:rect grid ~rect:hdr_rect ~style:header_style ();
-      for c = 0 to n_vis_cols - 1 do
-        let col, x, w = Array.unsafe_get col_positions c in
-        let hdr = Say.resolve lang col.header in
-        put_aligned grid ~clip:hdr_rect ~x ~y:rect.y ~w ~align:col.align
-          ~style:header_style hdr
-      done
-    end;
-    if sep_rows = 1 then begin
-      let sep_y = rect.y + header_rows in
-      Card.draw_hairline ~unicode:caps.unicode_blocks ~bg:surface_card grid ~rect
-        ~y:sep_y ~theme;
-      let above = Int.max 0 viewport_start in
-      let below = Int.max 0 (total_rows - viewport_start - viewport_rows) in
-      if (above > 0 || below > 0) && rect.w >= 24 then begin
-        let up_glyph = if caps.unicode_blocks then "▲" else "^" in
-        let dn_glyph = if caps.unicode_blocks then "▼" else "v" in
-        let cue =
-          match (above > 0, below > 0) with
-          | true, true ->
-              Printf.sprintf " %s%d %s%d " up_glyph above dn_glyph below
-          | true, false -> Printf.sprintf " %s+%d " up_glyph above
-          | false, true -> Printf.sprintf " %s+%d " dn_glyph below
-          | false, false -> ""
-        in
-        let cue_w = Grapheme.display_width cue in
-        let cue_x = Rect.right rect - cue_w - 1 in
-        if cue_w > 0 && cue_x >= rect.x + 2 then
-          ignore
-            (Cell_grid.put_text ~clip:rect grid ~x:cue_x ~y:sep_y
-               ~style:(Typography.whisper ~bg:surface_card theme) cue)
-      end
-    end;
+    let pen = { grid; rect; theme; caps; lang } in
+    let placed = place ~gap ~rect shown in
     let body_y = rect.y + header_rows + sep_rows in
-    let base_normal = Typography.primary ~bg:surface_card theme in
-    let base_zebra = Typography.primary ~bg:surface_canvas theme in
-    let base_sel_unfocused = Typography.primary ~bg:surface_elev theme in
-    let base_sel_focused = Typography.primary ~bg:surface_sel theme in
-    let anchor_sel_focused = Typography.anchor ~bg:surface_sel theme in
-    let rail_style = Typography.accent ~bg:surface_sel ~bold:true theme in
-    let normal_st_ok = Typography.status ~bg:surface_card ~bold:true theme Theme.Status_ok in
-    let normal_st_active = Typography.status ~bg:surface_card ~bold:true theme Theme.Status_active in
-    let normal_st_attention = Typography.status ~bg:surface_card ~bold:true theme Theme.Status_attention in
-    let normal_st_critical = Typography.status ~bg:surface_card ~bold:true theme Theme.Status_critical in
-    let normal_st_ai = Typography.status ~bg:surface_card ~bold:true theme Theme.Status_ai in
-    let normal_st_hist = Typography.status ~bg:surface_card ~bold:true theme Theme.Status_historical in
-    let normal_status_style = function
-      | Theme.Status_ok -> normal_st_ok
-      | Theme.Status_active -> normal_st_active
-      | Theme.Status_attention -> normal_st_attention
-      | Theme.Status_critical -> normal_st_critical
-      | Theme.Status_ai -> normal_st_ai
-      | Theme.Status_historical -> normal_st_hist
+    let below = total_rows - start - data_rows in
+    if header_rows = 1 then draw_header pen placed;
+    if sep_rows = 1 then
+      draw_rule pen ~y:(rect.y + header_rows) ~above:start ~below;
+    if data_rows > 0 then
+      Cell_grid.fill_rect ~clip:rect grid
+        ~rect:(Rect.make ~x:rect.x ~y:body_y ~w:rect.w ~h:data_rows)
+        ~style:(Typography.primary ~bg:(card theme) theme)
+        ();
+    let standing index =
+      if Option.equal Int.equal selected (Some index) then
+        if focused then Chosen else Chosen_out_of_focus
+      else if zebra && index land 1 = 1 then Striped
+      else Plain
     in
-    if viewport_rows > 0 then begin
-      let body_rect = Rect.make ~x:rect.x ~y:body_y ~w:rect.w ~h:viewport_rows in
-      Cell_grid.fill_rect ~clip:rect grid ~rect:body_rect ~style:base_normal ()
-    end;
-    let cached_fg = ref Color.Default in
-    let cached_attrs = ref Attr.none in
-    let cached_style = ref base_normal in
-    let has_cached = ref false in
-    for vrow = 0 to viewport_rows - 1 do
-      let idx = viewport_start + vrow in
-      let py = body_y + vrow in
-      if idx < total_rows then begin
-        let row = row_at idx in
-        let is_selected =
-          match selected with Some s -> Int.equal s idx | None -> false
-        in
-        let is_normal_bg =
-          (not is_selected) && not (zebra && idx land 1 = 1)
-        in
-        let bg, base_style, gauge_lbl_style =
-          if is_normal_bg then (surface_card, base_normal, base_normal)
-          else
-            let bg, bs, gs =
-              if is_selected && focused then
-                (surface_sel, base_sel_focused, anchor_sel_focused)
-              else if is_selected then
-                (surface_elev, base_sel_unfocused, base_sel_unfocused)
-              else (surface_canvas, base_zebra, base_zebra)
-            in
-            let row_rect = Rect.make ~x:rect.x ~y:py ~w:rect.w ~h:1 in
-            Cell_grid.fill_rect ~clip:rect grid ~rect:row_rect ~style:bs ();
-            if is_selected && focused then begin
-              if caps.unicode_blocks then
-                Cell_grid.put_glyph ~clip:row_rect grid ~x:rect.x ~y:py
-                  ~style:rail_style Glyph.Left_rail
-              else
-                Cell_grid.put_ascii ~clip:row_rect grid ~x:rect.x ~y:py
-                  ~style:rail_style '|'
-            end;
-            (bg, bs, gs)
-        in
-        for c = 0 to n_vis_cols - 1 do
-          let (col : column), cx, w = Array.unsafe_get col_positions c in
-          match find_cell col.id row.cells with
-          | None -> ()
-          | Some cell -> (
-              match cell with
-              | Text { text; fg; attrs } ->
-                  let style =
-                    if is_selected && focused && col.priority = 0 then
-                      match fg with
-                      | None when attrs = Attr.none -> anchor_sel_focused
-                      | Some explicit ->
-                          Style.make ~fg:explicit ~bg
-                            ~attrs:Attr.(bold lor attrs)
-                            ()
-                      | None ->
-                          Style.make ~fg:text_bright ~bg
-                            ~attrs:Attr.(bold lor attrs)
-                            ()
-                    else
-                      match fg with
-                      | None when attrs = Attr.none -> base_style
-                      | Some explicit ->
-                          if is_normal_bg then
-                            if !has_cached && Color.equal !cached_fg explicit && !cached_attrs = attrs then
-                              !cached_style
-                            else begin
-                              let st = Style.make ~fg:explicit ~bg ~attrs () in
-                              cached_fg := explicit;
-                              cached_attrs := attrs;
-                              cached_style := st;
-                              has_cached := true;
-                              st
-                            end
-                          else Style.make ~fg:explicit ~bg ~attrs ()
-                      | None -> Style.make ~fg:text_primary ~bg ~attrs ()
-                  in
-                  put_aligned grid ~clip:rect ~x:cx ~y:py ~w
-                    ~align:col.align ~style text
-              | Badge { glyph; text; tone } ->
-                  (* Preserve semantic badge hue on both normal and selected rows *)
-                  let style =
-                    if is_normal_bg then normal_status_style tone
-                    else Typography.status ~bg ~bold:true theme tone
-                  in
-                  let label =
-                    match glyph with
-                    | Some g ->
-                        if String.length text = 0 then Glyph.to_utf8 g
-                        else Glyph.to_utf8 g ^ " " ^ text
-                    | None -> text
-                  in
-                  put_aligned grid ~clip:rect ~x:cx ~y:py ~w
-                    ~align:col.align ~style label
-              | Sparkline { samples; gradient } ->
-                  ignore
-                    (Chart.draw_sparkline_run ~clip:rect grid ~x:cx ~y:py
-                       ~width:w ~theme ~bg ~unicode:caps.unicode_blocks
-                       ~gradient samples)
-              | Gauge { ratio; gradient; label } -> (
-                  match label with
-                  | None ->
-                      ignore
-                        (Chart.draw_ratio_bar_run ~clip:rect grid ~x:cx
-                           ~y:py ~width:w ~theme ~bg
-                           ~unicode:caps.unicode_blocks ~gradient ~ratio)
-                  | Some lbl ->
-                      let lw = Grapheme.display_width lbl in
-                      let bar_w = Int.max 0 (w - lw - 1) in
-                      if bar_w >= 3 then begin
-                        ignore
-                          (Chart.draw_ratio_bar_run ~clip:rect grid ~x:cx
-                             ~y:py ~width:bar_w ~theme ~bg
-                             ~unicode:caps.unicode_blocks ~gradient ~ratio);
-                        put_aligned grid ~clip:rect ~x:(cx + bar_w + 1)
-                          ~y:py ~w:(w - bar_w - 1) ~align:Right
-                          ~style:gauge_lbl_style lbl
-                      end
-                      else
-                        put_aligned grid ~clip:rect ~x:cx ~y:py ~w
-                          ~align:col.align ~style:gauge_lbl_style lbl))
-        done;
-        ignore row.id
-      end
+    for index = start to Int.min total_rows (start + data_rows) - 1 do
+      draw_row pen placed (standing index) ~y:(body_y + index - start)
+        (row_at index)
     done;
     (match empty_label with
-     | Some lbl when total_rows = 0 && viewport_rows > 0 ->
-         let avail = Int.max 0 (rect.w - selection_gutter) in
-         if avail > 0 then
-           let empty_rect = Rect.make ~x:rect.x ~y:body_y ~w:rect.w ~h:1 in
-           ignore
-             (Cell_grid.put_text ~clip:empty_rect grid
-                ~x:(rect.x + selection_gutter) ~y:body_y
-                ~style:(Typography.whisper ~bg:surface_card theme)
-                (Grapheme.truncate_to_width ~max_width:avail
-                   (Say.resolve lang lbl)))
+     | Some label when total_rows = 0 && data_rows > 0 ->
+         draw_note pen ~y:body_y (Say.resolve lang label)
      | Some _ | None -> ());
-    if notice_rows = 1 then begin
-      let py = Rect.bottom rect - 1 in
-      let dropped_count = List.length dropped_columns in
-      let names =
-        dropped_columns
-        |> List.map (fun c -> Say.resolve lang c.header)
-        |> String.concat ", "
-      in
-      let msg =
-        match lang with
-        | Say.Lang_ko ->
-            Glyph.to_utf8 Glyph.Separator_dot ^ " 외 "
-            ^ Int.to_string dropped_count ^ "열 숨김: " ^ names
-        | Say.Lang_en ->
-            Glyph.to_utf8 Glyph.Separator_dot ^ " +"
-            ^ Int.to_string dropped_count ^ " hidden cols: " ^ names
-      in
-      let notice_style = Typography.whisper ~bg:surface_card theme in
-      let notice_rect = Rect.make ~x:rect.x ~y:py ~w:rect.w ~h:1 in
-      Cell_grid.fill_rect ~clip:rect grid ~rect:notice_rect ~style:notice_style ();
-      let avail = Int.max 0 (rect.w - selection_gutter) in
-      if avail > 0 then
-        ignore
-          (Cell_grid.put_text ~clip:notice_rect grid
-             ~x:(rect.x + selection_gutter) ~y:py ~style:notice_style
-             (Grapheme.truncate_to_width ~max_width:avail msg))
-    end;
+    if notice_rows = 1 then draw_dropped pen dropped;
     {
-      visible_columns;
-      dropped_columns;
-      viewport_start;
-      viewport_rows;
+      visible_columns = shown;
+      dropped_columns = dropped;
+      viewport_start = start;
+      viewport_rows = data_rows;
       total_rows;
       selected_visible;
     }

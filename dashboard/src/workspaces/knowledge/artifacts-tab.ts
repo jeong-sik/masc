@@ -90,6 +90,7 @@ import { VirtualList, type VirtualListHandle } from '../../components/primitives
 import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/shell-state'
 import { ReadState } from '../../components/common/read-state'
 import { ArtifactShareControl } from './artifact-share'
+import { latestShare, shareSnapshot } from './artifact-share-state'
 import { DocumentTabs, UnsavedRowMark, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
 import { forgetArtifactEdits, keepArtifactEdits, unsavedArtifactEdits } from './artifact-unsaved-edits'
 import { ArtifactDraftEditor, type DraftDirtyBlockMap } from './unified-doc-editor'
@@ -225,6 +226,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const linkedArtifactAbsent = list !== null && listObs.kind === 'value' && !listObs.stale && selectedId !== null
     && selectedId === (props.entityId ?? null) && !artifacts.some((a) => a.id === selectedId)
   const docAbortRef = useRef<AbortController | null>(null)
+  const shareAnswerCount = useRef(0)
   const checksAbortRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
 
@@ -325,6 +327,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
 
   const loadDocument = useCallback(async (id: string, revision: string | null, signal?: AbortSignal) => {
     if (!canAccessMemberWorkspace(authSession.peek())) return
+    const before = shareAnswerCount.current
     setDocError(null)
     const res = await fetchPublishedArtifactGql(id, revision ?? undefined, { signal })
     if (signal?.aborted) return
@@ -335,7 +338,8 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     const docRevision = res.value.selectedRevision
     const artifactId = asNonEmptyString(res.value.publishedArtifact?.artifactId)
     const title = asNonEmptyString(docRevision?.title)
-    if (!docRevision || !artifactId || !title) {
+    if (!docRevision || !artifactId || artifactId !== id || !title) {
+      setDoc(null)
       setDocError('산출물 메타데이터를 해석하지 못했습니다.')
       return
     }
@@ -375,10 +379,17 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     }
     if (signal?.aborted) return
     const shareVersion = asSafeInt(res.value.shareVersion)
-    const share: ArtifactShareState = typeof res.value.shared === 'boolean' && shareVersion !== null
-      ? { shared: res.value.shared, version: shareVersion }
+    const incoming: ArtifactShareState = typeof res.value.shared === 'boolean' && shareVersion !== null && shareVersion >= 0
+      ? shareSnapshot(id, res.value.shared, shareVersion, res.value.shareUrl)
       : 'unknown'
-    setDoc({ artifact, content, revisions, share })
+    // A read already in flight cannot settle an uncertain change. A later
+    // read or the control's recheck can, even at the previous version.
+    const predatesAnswer = before !== shareAnswerCount.current
+    setDoc((previous) => {
+      const held = previous?.artifact.id === id ? previous.share : 'unknown'
+      const share = predatesAnswer && held === 'unknown' ? held : latestShare(held, incoming)
+      return { artifact, content, revisions, share }
+    })
   }, [])
 
   // The artifact and revision on screen now. A change made through the share control can settle after
@@ -398,7 +409,11 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   // The share state is the artifact's, not the revision's. The control reports each answer of the server here,
   // so the document keeps it when the draft editor takes the control's place and gives it back later.
   const adoptShare = useCallback((artifactId: string, share: ArtifactShareState) => {
-    setDoc((current) => (current !== null && current.artifact.id === artifactId ? { ...current, share } : current))
+    if (shownRef.current.id !== artifactId) return
+    shareAnswerCount.current += 1
+    setDoc((current) => current !== null && current.artifact.id === artifactId
+      ? { ...current, share: latestShare(current.share, share) }
+      : current)
   }, [])
 
   useEffect(() => {

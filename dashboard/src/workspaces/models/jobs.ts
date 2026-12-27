@@ -9,6 +9,7 @@ import { flushSync } from 'react-dom'
 import { PopoverMenu, type PopoverMenuItem } from '../../components/primitives/popover-menu'
 import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
+import { navigate } from '../../routes/router'
 import { ShellIcon } from '../../shell/icons'
 import { Chain, StepRefusal } from './chain'
 import { stepKeys } from './chain-edits'
@@ -16,6 +17,7 @@ import type { Edit } from './edit'
 import { InlineField } from './inline-field'
 import { allRun, isAway, isUndone, isUnfilled, isVacant, JobGap, stuckWords, waitsForAnOrder } from './job-gap'
 import { setJob, setSeat, type JobSetting } from './job-edits'
+import { jobPlaces } from './job-places'
 import { callAt, hasJobTable, ownSteps, seatName, type ModelJob, type ModelMediaSeat, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
 import { lengthNote, readLength, type Reading } from './readings'
@@ -68,10 +70,18 @@ function JobMenu({ job, onLength }: { readonly job: ModelJob; readonly onLength:
       id: 'follow', label: say(`「${order}」 순서 따르기`, 'Follow the default order'), ...saves({ kind: 'follow', order }),
     }]),
   ]
+  const { did, settings } = jobPlaces(job.name)
+  const elsewhere: readonly PopoverMenuItem[] = [
+    ...(did === null ? [] : [{ id: 'did', label: say('한 일 보기', 'See what it did'), onSelect: () => navigate(did) }]),
+    ...(settings === null ? [] : [{
+      id: 'settings', label: say(`「${settings.name.ko}」 설정`, `${settings.name.en} settings`), onSelect: () => navigate(settings.path),
+    }]),
+  ]
   const items: readonly PopoverMenuItem[] = [
     ...goesBy,
+    ...elsewhere.map((item, index) => ({ ...item, separatorBefore: index === 0 && goesBy.length > 0 })),
     ...(job.required ? [] : [{
-      id: 'enabled', label: say('끄기', 'Turn off'), separatorBefore: goesBy.length > 0, ...saves({ kind: 'enabled', enabled: false }),
+      id: 'enabled', label: say('끄기', 'Turn off'), separatorBefore: goesBy.length + elsewhere.length > 0, ...saves({ kind: 'enabled', enabled: false }),
     }]),
   ]
   return html`

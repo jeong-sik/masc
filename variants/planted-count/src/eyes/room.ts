@@ -1,5 +1,5 @@
-// The places of a picture with nothing on them: one colour from side to side.
-// A page can keep every promise and leave half of a wide screen empty.
+// The largest place of a picture with nothing on it: one colour from side to
+// side. A page can keep every promise and leave half of a wide screen empty.
 // Only places count that are wide and high enough, since the margin beside a
 // long page can take more room than any of them. The margins of something that
 // stands in the middle do not, however wide they are.
@@ -10,12 +10,9 @@ const SQUARE = 8
 
 export interface Room { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 
-const coloursOf = ({ width, channels, data }: Pixels) => (x: number, y: number): number => { const at = (y * width + x) * channels; return data[at]! << 16 | data[at + 1]! << 8 | data[at + 2]! }
-
-/** The largest place that is at least so wide and high. */
-export function largestRoom(picture: Pixels, least: Pick<Room, 'width' | 'height'>): Room | undefined {
-  const { width, height } = picture, colourAt = coloursOf(picture)
+export function largestRoom({ width, height, channels, data }: Pixels, least: Pick<Room, 'width' | 'height'>): Room | undefined {
   const columns = Math.floor(width / SQUARE), rows = Math.floor(height / SQUARE), colours = new Int32Array(columns * rows)
+  const colourAt = (x: number, y: number) => { const at = (y * width + x) * channels; return data[at]! << 16 | data[at + 1]! << 8 | data[at + 2]! }
   /** The colour of a square that has only one. */
   const only = (column: number, row: number): number => {
     const left = column * SQUARE, top = row * SQUARE, colour = colourAt(left, top)
@@ -53,17 +50,4 @@ export function largestRoom(picture: Pixels, least: Pick<Room, 'width' | 'height
     }
   }
   return best.width ? { x: best.x * SQUARE, y: best.y * SQUARE, width: best.width * SQUARE, height: best.height * SQUARE } : undefined
-}
-
-/** The place below all that stands on a screen, where it is so much higher than the one above. What stands in the middle has its margins there. */
-export function roomBelow(picture: Pixels, more: number): Room | undefined {
-  const { width, height } = picture, colourAt = coloursOf(picture)
-  /** How many rows from this one on have a single colour, and all the same. */
-  const bare = (from: number, step: 1 | -1): number => {
-    const ground = colourAt(0, from)
-    for (let row = 0; row < height; row++) for (let x = 0; x < width; x++) if (colourAt(x, from + row * step) !== ground) return row
-    return height
-  }
-  const below = bare(height - 1, -1)
-  return below - bare(0, 1) >= more ? { x: 0, y: height - below, width, height: below } : undefined
 }

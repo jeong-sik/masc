@@ -42,27 +42,9 @@ test('a page that is too long for twice its size is shown as large as a picture 
   await hello()
   // The second one is longer than a picture can be at all.
   for (const long of [12_000, 20_000]) {
-    const look = { ask: 'look', draft: await draft(`<style>body,p{margin:0}</style><p style="height:${long}px"><b>느린빵</b></p>`), frame: '390', scale: 2 } as const
-    const { say } = await told(look)
+    const { say } = await told({ ask: 'look', draft: await draft(`<style>body,p{margin:0}</style><p style="height:${long}px">느린빵</p>`), frame: '390', scale: 2 })
     assert.match(say[0]!, new RegExp(`^the whole page at 390, 390x${long}px, `))
-    // It says how to get twice the size, and what is small enough has it.
-    assert.match(say.slice(1).join(), /\bat\b/)
-    assert.deepEqual((await told({ ...look, at: 'e2' })).say.map(line => /200%/.test(line)), [true])
   }
-})
-
-test('an element is named by a selector as well as by its mark, and the answer has the marks of all that it finds', { ...drawing, timeout: 300_000 }, async t => {
-  const { hello, ask, told, draft } = await start(t)
-  await hello()
-  const page = '<style>.far { display: none } .day { display: block }</style><b class="far">Rye</b><b class="day">Oats</b><svg width="50" height="50"><path d="M0 0h50v50z"/></svg><b class="day">Wheat</b>'
-  const look = { ask: 'look', draft: await draft(page), frame: '390', scale: 1 } as const, marksIn = (say: readonly string[]) => [...new Set(say.join(' ').match(/\be\d+\b/g))]
-  assert.deepEqual(marksIn((await told({ ...look, at: '.day' })).say), ['e2', 'e4'])
-  // The shape of a drawing has no mark of its own.
-  assert.deepEqual(marksIn((await told({ ...look, at: 'path' })).say), ['e3'])
-  assert.ok(marksIn((await told({ ...look, at: 'svg + .day', stress: 'large' })).say).includes('e4'))
-  const refused: (string | false)[] = []
-  for (const at of ['.far', '.none', '..']) { const none = await ask({ ...look, at }); refused.push('no' in none && none.no.why) }
-  assert.deepEqual(refused, ['no_place', 'no_place', 'no_place'])
 })
 
 const PHONE = { width: 390, height: 844, fixed: false, dark: false }, DESK = { ...PHONE, width: 1440, height: 900 }

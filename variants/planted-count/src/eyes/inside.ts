@@ -193,8 +193,11 @@ export function inside(mark: string, held?: string) {
     return at
   }
 
-  /** Every place where something is written into it, with that. */
-  const marked = () => [...document.body.querySelectorAll(MEANT)].flatMap(e => saidOn(e).map(say => ({ at: placeOf(e), say })))
+  /** Every place where something is written into it, with that. What stands in it is named too, since the browser tells of things that no function here does. */
+  const marked = () => {
+    for (const e of document.body.querySelectorAll(`:is(${MEANT}) [${mark}]`)) placeOf(e)
+    return [...document.body.querySelectorAll(MEANT)].flatMap(e => saidOn(e).map(say => ({ at: placeOf(e), say })))
+  }
 
   return {
     root, width, back, stays, end, screen, tenth, paint, over, hex, style, shown, hidden, isDrawn, isIdle, isKept, ground, under,

@@ -89,9 +89,11 @@ export function colophon(facts: Facts, lang: string, told: ReadonlySet<string>, 
   ].filter(g => g.entries.length)
   // The ends of what grows are those of the screen.
   const widths = values.has('screen') ? ` ${entry('screen', saySpan(screen), read.definitions.find(d => d.name === 'screen')?.because)}` : ''
+  // The name is the title of a sheet that has no other.
+  const [first, next] = styles.title ? ['h2', 'h3'] as const : ['h1', 'h2'] as const
   return `<section class="colophon">
-${written(styles.heading, read.name, rooms, { tag: 'h2' }).html}${widths}
-${groups.map(({ name, entries, note }) => `<div class="facet">${written(styles.heading, name, rooms, { tag: 'h3' }).html}<p>${[...entries, note && `<span class="entry">${note}</span>`].filter(Boolean).join('\n')}</p></div>`).join('\n')}
+${written(styles.heading, read.name, rooms, { tag: first }).html}${widths}
+${groups.map(({ name, entries, note }) => `<div class="facet">${written(styles.heading, name, rooms, { tag: next }).html}<p>${[...entries, note && `<span class="entry">${note}</span>`].filter(Boolean).join('\n')}</p></div>`).join('\n')}
 ${open.length ? `<p>${says.open}: ${open.map(facet => says[facet]).join(', ')}</p>` : ''}
 </section>`
 }

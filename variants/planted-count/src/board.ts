@@ -1,7 +1,7 @@
 // Pictures side by side in one. A long page is cut into columns, so that a
 // reader who sees only so many pixels sees more of the letters.
 import type { Browser } from './eyes/browser.ts'
-import { filling, type Region } from './eyes/look.ts'
+import type { Region } from './eyes/look.ts'
 import { putUp } from './eyes/put-up.ts'
 
 export interface Sized { readonly picture: Buffer; readonly width: number; readonly height: number }
@@ -9,8 +9,6 @@ export interface Cell extends Sized { readonly label: string }
 
 // A model sees a picture of at most this many pixels, and on its longer side.
 const GAP = 24, EDGE = 1568, PIXELS = 1_500_000, LABEL = 44, MOST = 6
-/** A place up to this size has room in a picture at twice its size. */
-export const AT_TWICE = `${Math.floor(EDGE / 2)}x${Math.floor(PIXELS / EDGE / 2)}px`
 
 /** In how many columns a page is shown largest, and at what scale. */
 export function folded(width: number, height: number): { readonly columns: number; readonly scale: number } {
@@ -28,9 +26,8 @@ const escaped = (text: string) => text.replace(/[&<>"]/g, c => `&#${c.charCodeAt
 
 const shoot = (browser: Browser, html: string, width: number, height: number, scale: number): Promise<Sized> => putUp(browser, html, async page => {
   await page.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
-  const clip = { x: 0, y: 0, width: filling(width, scale), height: filling(height, scale), scale }
-  const { data } = await page.call('Page.captureScreenshot', { format: 'webp', quality: 86, captureBeyondViewport: true, clip })
-  return { picture: Buffer.from(String(data), 'base64'), width: Math.round(clip.width * scale), height: Math.round(clip.height * scale) }
+  const { data } = await page.call('Page.captureScreenshot', { format: 'webp', quality: 86, captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale } })
+  return { picture: Buffer.from(String(data), 'base64'), width: Math.round(width * scale), height: Math.round(height * scale) }
 })
 
 /** One page, cut into the columns that show it largest. */

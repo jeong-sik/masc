@@ -97,7 +97,7 @@ test('a page reaches no address and no file, and runs no script', { ...drawing, 
   }
   for (const at of [`http://127.0.0.1:${ear.port}`, `http://localhost:${ear.port}`, `file://${secrets}`]) {
     const { made, red } = await draws(`<!doctype html><html lang="ko"><head>${ways(at)}</head><body><p>안</p>${ways(at)}</body></html>`)
-    const [frame] = made.frames, texts = await Promise.all([made.page, frame!.outline, frame!.facts].map(async name => (await drawn.get(name))!.toString('utf8')))
+    const [frame] = made.frames, texts = await Promise.all([made.page, frame!.outline, frame!.heard, frame!.facts].map(async name => (await drawn.get(name))!.toString('utf8')))
     assert.ok(![...texts, JSON.stringify(made)].some(text => text.includes(WORD)), `a word of the files came through ${at}`)
     assert.ok(!texts[0]!.includes('<title>ran'), `a script ran for ${at}`)
     // The files are red all over, and nothing else on the page is.
@@ -120,17 +120,6 @@ test('reads inline styles from MathML and forms with a control named style', dra
   } finally {
     await page.close()
   }
-})
-
-test('a size within a drawing that is scaled is a unit of the drawing, and is not held against the names of the page', drawing, async t => {
-  const eyes = await startBrowser(browser!)
-  t.after(() => eyes.close())
-  const page = await draw(eyes, `<!doctype html><style>.letter { font-size: 104px } .month { font-size: 17px }</style>
-    <svg viewBox="0 0 400 100"><text class="letter" y="90">가</text><text class="month" y="90" style="font-size: 9px">Jan</text></svg><p class="month">January</p>`)
-  try {
-    // The month is written on the page as well.
-    assert.deepEqual((await page.styles()).filter(s => s.sort === 'size').map(s => s.value), ['17px'])
-  } finally { await page.close() }
 })
 
 test('no page and no frame in it runs a script or calls anybody, and none ends the browser', { ...drawing, timeout: 300_000 }, async t => {

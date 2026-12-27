@@ -3,9 +3,11 @@
 // or looked at can be found. Taste is not among them. The bounds stand in
 // data/eyes.json.
 import data from '../../data/eyes.json' with { type: 'json' }
+import type { Built } from '../built.ts'
 import type { Share } from '../share.ts'
 import type { ShowsSide } from './box-sides.ts'
 import type { Frame } from './look.ts'
+import type { Heard, Stop } from './hear.ts'
 import type { Lettered, Read } from './ink.ts'
 import type { Facts, Meeting, Writing } from './page.ts'
 import type { Figured } from './figures.ts'
@@ -52,6 +54,11 @@ export interface Sight {
   readonly showsSide: ShowsSide
   /** Where each element lies that has a mark, in the order in which they are written. */
   readonly nodes: readonly Placed[]
+  /** What is read out of it, in that order, and where the keyboard stops. */
+  readonly heard: readonly Heard[]
+  readonly stops: readonly Stop[]
+  /** How it is built from parts, where that is known. */
+  readonly built: Built | undefined
   /** The picture has one colour, and no words stand on it. */
   readonly blank: boolean
   readonly frame: Pick<Frame, 'height' | 'fixed'>

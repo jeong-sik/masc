@@ -181,17 +181,6 @@ export const readValue = (text: string): Expression => {
   return reader.done ? value : refuse('something is left over after the value')
 }
 
-/** Whether it says two values where others say one, as in 16px..18px. */
-export function hasRange(expression: Expression | undefined): boolean {
-  if (!expression) return false
-  switch (expression.kind) {
-    case 'value': case 'name': return false
-    case 'sum': return hasRange(expression.left) || hasRange(expression.right)
-    case 'range': return true
-    case 'call': return expression.inputs.some(hasRange)
-  }
-}
-
 /** The names that a value is made of. */
 export function namesIn(expression: Expression | undefined): string[] {
   if (!expression) return []

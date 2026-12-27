@@ -1,5 +1,6 @@
 // Draws a page at the sizes it is meant for, and tells what came out: the
 // picture, and the facts read from the page and from its pixels.
+import type { Built } from '../built.ts'
 import { LOST, MARK, MEANT, OF, OURS } from '../expand.ts'
 import { lengthOf } from '../frames.ts'
 import { sidesIn } from './box-sides.ts'
@@ -8,6 +9,7 @@ import { type Counts, countsOf } from './counts.ts'
 import type { Measured } from './checks.ts'
 import { readCuts, type Used } from './cuts.ts'
 import { FAINT, type Figured, figured, groundAround } from './figures.ts'
+import { hear, type Heard } from './hear.ts'
 import { bothShow, type Lettered, letters, loudOn, paintLetters, showLetters } from './ink.ts'
 import { measure } from './measure.ts'
 import { type Placed, readNodes } from './nodes.ts'
@@ -17,7 +19,7 @@ import { ownColours, PHOTOGRAPH } from './photographs.ts'
 import { type Pixels, readPng } from './png.ts'
 import { type Prints, prints } from './prints.ts'
 import { drawAll, rest, settleAll } from './rest.ts'
-import { largestRoom, type Room, roomBelow } from './room.ts'
+import { largestRoom, type Room } from './room.ts'
 import { FAR, goesLeft, holdLeft, letGo } from './side.ts'
 import { placesOf, strengths, strikesIn, type Struck } from './struck.ts'
 import { readStyles, type Written } from './styles.ts'
@@ -44,6 +46,8 @@ export interface Seen {
   /** The lines of its words, each with what it stands on. */
   readonly lines: readonly Lettered[]
   readonly nodes: readonly Placed[]
+  /** What is read out of it to somebody who does not see it, in that order. */
+  readonly heard: readonly Heard[]
   /** Why each of them looks as it does. */
   readonly worn: Worn
   /** Tells whether two drawings are the same to the pixel, and where not. */
@@ -93,8 +97,6 @@ export const TALLEST = 16_000   // A picture of more rows is not drawn by Chromi
 /** All of a page, also what its own picture leaves out because it is too long. */
 export const allOf = ({ frame, whole, facts }: Pick<Seen, 'frame' | 'whole' | 'facts'>): Region => ({ ...whole, height: lengthOf(frame, facts.height) })
 const HALF = 0.5         // Areas of colour are read from a picture half as wide.
-/** Of 41 drawings of one screen 37 look right, and are emptier below than above by 11 hundredths of it at most. Four look cut short, and are so by 16 to 26. */
-const CUT_SHORT = 1 / 7
 // A drawing from close by, with so much around it in px. The lines of an icon can be half a pixel thin, those of something larger are not.
 const ICON = 48, CLOSER = 4, CLOSE = 2, EDGE = 4
 export const QUALITY = 86
@@ -103,7 +105,7 @@ export const QUALITY = 86
  * As much of a length as fills whole points of a picture. Chromium mixes a point that lies only partly on the page
  * with what is beyond, by another share from picture to picture. The page has no such colour, and no light that flashes there.
  */
-export const filling = (px: number, scale: number): number => Math.max(1, Math.floor(px * scale)) / scale
+const filling = (px: number, scale: number): number => Math.max(1, Math.floor(px * scale)) / scale
 
 function placed(selector: string): Region | null {
   const e = document.querySelector(selector)
@@ -136,18 +138,18 @@ export function asWritten(url: string): string {
   try { return decodeURI(own) } catch { return own }
 }
 
-export async function draw(browser: Browser, html: string): Promise<Drawing> {
+/** `built` says which parts a page is made of, so that what is wrong in one can be told by its name. */
+export async function draw(browser: Browser, html: string, built?: Built): Promise<Drawing> {
   const page: Page = await browser.open()
   const refused: string[] = []
   const shoot = async (clip: Region, scale: number, format: Record<string, unknown>) => {
     const left = await page.run(holdLeft, FAR)
-    const { data } = await page.call('Page.captureScreenshot', {
-      ...format, captureBeyondViewport: true, clip: { x: clip.x + left, y: clip.y, width: filling(clip.width, scale), height: filling(clip.height, scale), scale },
-    })
+    const { data } = await page.call('Page.captureScreenshot', { ...format, captureBeyondViewport: true, clip: { ...clip, x: clip.x + left, scale } })
     if (left) await page.run(letGo)
     return Buffer.from(String(data), 'base64')
   }
-  const points = async (clip: Region, scale: number) => readPng(await shoot(clip, scale, { format: 'png', optimizeForSpeed: true }))
+  const points = async (clip: Region, scale: number) =>
+    readPng(await shoot({ ...clip, width: filling(clip.width, scale), height: filling(clip.height, scale) }, scale, { format: 'png', optimizeForSpeed: true }))
   const lay = async ({ width, height, dark }: Frame) => {
     await page.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
     await page.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] })
@@ -227,15 +229,16 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       await page.run(showLetters)
       // Letters that fade in would otherwise be fading when the picture is taken.
       await page.run(settleAll)
-      // On a page a third of the screen across and two thirds down, or below all that stands on one screen. A poster is seen as a whole.
+      // On a page a third of the screen across and two thirds down. A poster is seen as a whole.
       const room = frame.fixed ? undefined : largestRoom(shot, { width: (frame.width * HALF) / 3, height: (frame.height * HALF * 2) / 3 })
-        ?? (whole.height === frame.height ? roomBelow(shot, frame.height * HALF * CUT_SHORT) : undefined)
       const lines = facts.lines.map(l => letters(l, drawn)), typed = facts.typed.map(t => letters(t, drawn)), meetings = facts.meetings.filter(m => bothShow(m, facts.lines, drawn))
-      const blank = counted.bins.length === 1 && !lines.some(l => l.shown)
+      const blank = counted.bins.length === 1 && !lines.some(l => l.shown), printed = prints(await pixels(whole, 1))
+      // Last of all, so that nothing is drawn while the browser keeps the tree for it.
+      const { heard, stops } = await hear(page)
       return {
-        frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(whole, 1)), tally: own, palette, counts: countsOf(facts, patches(own), frame),
+        frame, whole, facts, lines, nodes, heard, worn, prints: printed, tally: own, palette, counts: countsOf(facts, patches(own), frame),
         room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF },
-        measured: measure({ facts: { ...facts, controls }, lines, typed, meetings, figures, struck, showsSide: sidesIn(bare, HALF), nodes, frame, blank }),
+        measured: measure({ facts: { ...facts, controls }, lines, typed, meetings, figures, struck, showsSide: sidesIn(bare, HALF), nodes, heard, stops, built, frame, blank }),
         unread: unreadOf(facts, lines, worn),
       }
     },

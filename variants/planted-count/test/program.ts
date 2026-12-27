@@ -7,7 +7,6 @@ import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { type Answer, type Answers, type Ask, type Question, PROTOCOL } from '../src/protocol.ts'
 import { findBrowser } from '../src/find-browser.ts'
-import type { FontStore } from '../src/fonts.ts'
 import { linesOf } from '../src/serve/input.ts'
 import { openStore } from '../src/store.ts'
 
@@ -15,8 +14,6 @@ export const sources = fileURLToPath(new URL('../serve.ts', import.meta.url))
 export const browser = await findBrowser(undefined)
 /** Tests that draw are passed over on a machine without a Chromium, and say so. */
 export const drawing = { skip: browser ? false : 'there is no Chromium on this machine' }
-/** For drawings that are set in whatever the machine has. */
-export const noFonts: FontStore = { wear: async () => ({ cuts: [], unfetched: [], lacking: [], unheld: [] }) }
 
 type Asked<A extends Ask> = Extract<Question, { readonly ask: A }>
 

@@ -6,8 +6,7 @@ import { toCss } from '../src/css.ts'
 import { needs, type Order, readFoundation } from '../src/foundation.ts'
 import { ground } from '../src/ground.ts'
 import { unnamed, unused } from '../src/names.ts'
-import { at } from '../src/outline.ts'
-import { screenOf, settle } from '../src/values.ts'
+import { settle } from '../src/values.ts'
 import { orderOf } from '../src/order.ts'
 
 const clay = `
@@ -63,19 +62,6 @@ test('the custom properties reach the narrow and wide values at the two ends of 
   }
   assert.deepEqual([320, 390, 915, 1440, 3000].map(at), [16, 16, 17, 18, 18])
   assert.match(css, /@media \(prefers-color-scheme: dark\)/)
-})
-
-test('a design for one size has one width, and no length that grows', () => {
-  for (const screen of ['1123px..1123px', '1123px']) {
-    const { foundation, values } = settled(`foundation a\nscreen = ${screen}\nscale\n  title.size = 345px`), title = values.get('title.size')!.light
-    assert.match(toCss(foundation, values), /--screen: 1123px;/)
-    assert.ok(title.kind === 'number')
-    assert.equal(at(title, screenOf(values), 1123), 345)
-  }
-  const wrong = (source: string, names: readonly string[]) => { const read = readFoundation(source); assert.ok(read.ok); const values = settle(read.value, names); return values.ok ? [] : values.problems.map(p => p.line) }
-  // What is made of a length that grows has nothing to mend of its own.
-  assert.deepEqual(wrong('foundation a\nscreen = 1123px\nscale\n  text.size = 16px..18px\n  title.size = text.size * 3\nshape\n  lift = shadow(0, 2px..4px, 8px, #000000)', ['screen', 'text.size', 'title.size', 'lift']), [4, 7])
-  assert.deepEqual(wrong('foundation a\nscreen = 1440px..390px', ['screen']), [2])
 })
 
 test('reasons and promises are kept as they were written', () => {

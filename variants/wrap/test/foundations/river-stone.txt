@@ -1,6 +1,0 @@
-foundation river-stone "what the water left of a corner"
-shape
-  radius         = 28px          because nothing that lay in the river has a corner
-  radius.control = 10px
-  strap          = 6px
-  rest           = shadow(0px, 6px, 18px, #1d2a24)   because a stone lies on its shadow

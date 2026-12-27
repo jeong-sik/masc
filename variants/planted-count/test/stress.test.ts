@@ -10,7 +10,7 @@ import { type Job, openHand } from '../src/studio.ts'
 import { tellStress } from '../src/tell-stress.ts'
 import { decided } from './decided.ts'
 import { idsIn } from './ids.ts'
-import { browser as program, drawing, noFonts, start } from './program.ts'
+import { browser as program, drawing, start } from './program.ts'
 
 const PATIENT = { ...drawing, timeout: 300_000 }, FRAME = { width: 600, height: 500, fixed: false, dark: false }
 /** One dark point. */
@@ -75,7 +75,7 @@ const sheetOf = ({ styles, body }: Case): string =>
   `<style>* { box-sizing: border-box } ul { margin: 0 0 20px; padding: 0; list-style: none } input, button { font: inherit } button { padding: 12px 20px } input { padding: 12px; border: 2px solid #222 } ${styles}</style>
   <body style="margin:60px 20px 20px;background:#fff;color:#222;font:18px/1.5 sans-serif">${body}`
 
-const under = (eyes: Browser, html: string, stress: Stress, at?: string, foundation?: Job['foundation']) => openHand(eyes, noFonts)
+const under = (eyes: Browser, html: string, stress: Stress, at?: string, foundation?: Job['foundation']) => openHand(eyes, { wear: async () => ({ cuts: [], unfetched: [], lacking: [] }) })
   .under({ html, lang: 'en', foundation, parts: [], assets: new Map(), frames: [] }, FRAME, { stress, at, scale: 1 })
 async function changed(...asked: Parameters<typeof under>): Promise<Stressed> {
   const came = await under(...asked)

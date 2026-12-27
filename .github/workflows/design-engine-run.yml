@@ -25,8 +25,8 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, what: planted-count }
-          - { os: ubuntu-24.04, what: wrap }
-          - { os: ubuntu-24.04, what: line }
+          - { os: ubuntu-24.04, what: heard }
+          - { os: macos-26, what: heard }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

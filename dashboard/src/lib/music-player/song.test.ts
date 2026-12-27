@@ -61,6 +61,13 @@ describe('the time of a song', () => {
     const map = new TempoMap({ kind: 'second', ticks: 1000 }, [{ tick: 0, quarter: 250_000 }], RATE)
     expect(map.frameAt(1500)).toBe(72_000)
   })
+
+  it('starts a seconds clock without a phantom frame of count-in', () => {
+    const file = midiFile(0xe728, 1000, note(0, 200, 60))
+    const { song } = songIn(file, { countIn: true, metronome: true })
+    expect(song.countIn.end).toBe(0)
+    expect(heard(song.line)).toEqual(heard(songIn(file).song.line))
+  })
 })
 
 describe('a song', () => {

@@ -95,14 +95,26 @@ export class TempoMap {
     const lengthOf = (quarter: number) =>
       clock.kind === 'second' ? rate / clock.ticks : (rate * quarter) / (clock.ticks * MICROSECONDS)
     const stretches: Stretch[] = [{ tick: 0, frame: 0, framesInTick: lengthOf(HALF_A_MILLION) }]
-    for (const { tick, quarter } of tempos) {
+    for (const [index, { tick, quarter }] of tempos.entries()) {
+      // Only the final tempo at a tick can change the slope. Repeated
+      // values and tempo events on a seconds clock add no boundaries.
+      if (tempos[index + 1]?.tick === tick) continue
       const before = stretches.at(-1)!
-      const next = { tick, frame: before.frame + (tick - before.tick) * before.framesInTick, framesInTick: lengthOf(quarter) }
-      // The last tempo of a tick holds.
-      if (before.tick === tick) stretches[stretches.length - 1] = next
+      const framesInTick = lengthOf(quarter)
+      if (framesInTick === before.framesInTick) continue
+      const next = { tick, frame: before.frame + (tick - before.tick) * before.framesInTick, framesInTick }
+      if (tick === 0) stretches[0] = next
       else stretches.push(next)
     }
     this.stretches = stretches
+  }
+
+  /** Both maps start at frame zero, so equal slopes and boundaries identify the same clock. */
+  sameClock(other: TempoMap): boolean {
+    return this.stretches.length === other.stretches.length && this.stretches.every(({ tick, framesInTick }, i) => {
+      const stretch = other.stretches[i]!
+      return tick === stretch.tick && framesInTick === stretch.framesInTick
+    })
   }
 
   frameAt(tick: number): number {
@@ -122,12 +134,6 @@ export class TempoMap {
   }
 }
 
-/** A change of basis requires converting the position back to a tick. */
-export interface FrameBasis {
-  readonly rate: number
-  readonly fixedBpm?: number
-}
-
 /**
  * For faster playback, place the MIDI messages closer together on the frame
  * line. The synthesizer still runs at the device rate and the proved timeline
@@ -141,13 +147,13 @@ export function playbackTiming(smf: Smf, rate: number, wish: Wish) {
       throw new Error('고정 BPM은 10~300의 정수로 입력하고 다른 속도 설정과 따로 쓰세요.')
     }
     const tempos = [{ tick: 0, quarter: 60 * MICROSECONDS / fixedBpm }]
-    return { basis: { rate, fixedBpm }, map: new TempoMap(smf.clock, tempos, rate), speed: FULL_SPEED }
+    return { map: new TempoMap(smf.clock, tempos, rate), speed: FULL_SPEED }
   }
   if (!Number.isInteger(speed) || speed < 1 || speed > MAX_PERCENT || (practice && speed > FULL_SPEED)) {
     throw new Error('재생 빠르기는 1~300%, 단계별 연습은 1~100%의 정수로 입력하세요.')
   }
-  const basis = { rate: speed > FULL_SPEED ? rate * FULL_SPEED / speed : rate }
-  return { basis, map: new TempoMap(smf.clock, smf.tempos, basis.rate), speed: Math.min(FULL_SPEED, speed) }
+  const frameRate = speed > FULL_SPEED ? rate * FULL_SPEED / speed : rate
+  return { map: new TempoMap(smf.clock, smf.tempos, frameRate), speed: Math.min(FULL_SPEED, speed) }
 }
 
 interface Event {
@@ -265,12 +271,12 @@ function metronome(smf: Smf, map: TempoMap, port: number, firstTick?: number): E
 function countIn(smf: Smf, map: TempoMap, port: number, tick: number, fullBar: boolean): Line {
   const meter = lastBy([COMMON_TIME, ...smf.meters], tick, item => item.tick)
   const beat = beatOf(smf.clock, meter)
-  if (beat === null) return lineOf([], 0)
+  if (beat === null) return NO_COUNT_IN
   const length = beat * map.lengthOfTick(tick)
   const since = fullBar ? 0 : ((tick - meter.tick) % beat) / beat
   const beats = since > 0 ? meter.numerator - 1 + since : meter.numerator
   const end = Math.round(beats * length)
-  if (end === 0 && !fullBar) return NOTHING
+  if (end === 0 && !fullBar) return NO_COUNT_IN
   const clicks = Array.from({ length: meter.numerator }, (_, count) => {
     const at = Math.round(count * length)
     const until = Math.min(end, Math.round((count + 1) * length))
@@ -282,13 +288,13 @@ function countIn(smf: Smf, map: TempoMap, port: number, tick: number, fullBar: b
   return lineOf(clicks, end)
 }
 
-const NOTHING: Line = { time: new Int32Array(0), messages: new Uint8Array(0), end: 0 }
+export const NO_COUNT_IN: Line = { time: new Int32Array(0), messages: new Uint8Array(0), end: 0 }
 
 /** Place a count-in on its own clock while warming a selected excerpt. */
 export function excerptClocks(song: Song) {
   return {
-    music: { ...song, countIn: NOTHING },
-    clicks: { ...song, line: song.countIn, countIn: NOTHING },
+    music: { ...song, countIn: NO_COUNT_IN },
+    clicks: { ...song, line: song.countIn, countIn: NO_COUNT_IN },
   }
 }
 
@@ -300,7 +306,7 @@ function linesOf(smf: Smf, map: TempoMap, wish: Clicks, tick: number, excerpt: b
   const clicks = wish.metronome ? metronome(smf, map, port, excerpt ? tick : undefined) : []
   return {
     line: lineOf(clicks.length > 0 ? inOrder([...clicks, ...events]) : events, map.frameAt(smf.end)),
-    countIn: wish.countIn ? countIn(smf, map, port, tick, excerpt) : NOTHING,
+    countIn: wish.countIn ? countIn(smf, map, port, tick, excerpt) : NO_COUNT_IN,
   }
 }
 

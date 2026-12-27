@@ -5,7 +5,7 @@ module Workspace = Masc.Workspace
 module Keeper_sandbox_runtime = Masc.Keeper_sandbox_runtime
 module Keeper_turn_sandbox_runtime = Masc.Keeper_turn_sandbox_runtime
 
-let test_image_change_selects_distinct_persistent_container () =
+let with_docker_selection scenario =
   let script = {|#!/bin/sh
 state_dir="$(dirname "$0")"
 printf '%s\n' "$*" >> "$MASC_KEEPER_TEST_DOCKER_LOG"
@@ -14,6 +14,11 @@ case "$1" in
   image) printf '[]\n'; exit 0 ;;
   inspect)
     for arg do name="$arg"; done
+    retry="$MASC_KEEPER_TEST_DOCKER_LOG.retry"
+    if [ -f "$retry" ]; then
+      mv "$retry" "$retry.observed"
+      printf 'inspection interrupted\n' >&2; exit 1
+    fi
     if [ ! -f "$state_dir/$name" ]; then
       printf 'no such container\n' >&2; exit 1
     fi
@@ -34,7 +39,7 @@ esac
   with_fake_docker script @@ fun () ->
   setup ~sandbox:Keeper_types_profile_sandbox.Docker
   @@ fun ~config ~meta ~playground ->
-  let log_path = Filename.concat config.Workspace.base_path "image-adoption.log" in
+  let log_path = Filename.concat config.Workspace.base_path "docker-adoption.log" in
   with_env "MASC_KEEPER_TEST_DOCKER_LOG" log_path @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE" "" @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS" "false" @@ fun () ->
@@ -55,6 +60,11 @@ esac
       Alcotest.(check bool) "exec targets selected persistent container" true
         (List.mem name argv);
       name in
+  scenario ~runtime ~select ~log_path ~sentinel
+;;
+
+let test_image_change_selects_distinct_persistent_container () =
+  with_docker_selection @@ fun ~runtime ~select ~log_path ~sentinel ->
   let old = runtime "fixture:old" in
   let first = select old in
   let same = select (runtime "fixture:old") in
@@ -79,6 +89,65 @@ esac
   Alcotest.(check bool) "old container is never stopped or removed" false
     (List.exists (fun line -> String.starts_with ~prefix:"rm " line
                           || String.starts_with ~prefix:"stop " line) lines)
+
+let test_reuse_depends_on_effective_limits () =
+  let module Limits = Env_config_sandbox.Hardening in
+  with_env Limits.memory_env "2g" @@ fun () ->
+  with_env Limits.pids_limit_env "32" @@ fun () ->
+  with_env Limits.nofile_limit_env "1024" @@ fun () ->
+  with_env Limits.tmpfs_size_env "256m" @@ fun () ->
+  with_docker_selection @@ fun ~runtime ~select ~log_path ~sentinel ->
+  let fresh () = runtime "fixture:limits" in
+  let first = fresh () in
+  let original = select first in
+  let current () = select (fresh ()) in
+  let equivalent key value =
+    with_env key value @@ fun () ->
+    Alcotest.(check string) "the effective floor is unchanged" original (current ())
+  in
+  equivalent Limits.pids_limit_env "31";
+  equivalent Limits.nofile_limit_env "512";
+  let change (key, value, flag, expected) =
+    let selected =
+      with_env key value @@ fun () ->
+      let name = current () in
+      Alcotest.(check bool) "a changed limit selects a different guest" false (name = original);
+      Alcotest.(check string) "matching turn adopts it" name (current ());
+      Alcotest.(check string) "existing turn keeps its guest" original (select first);
+      let retry = log_path ^ ".retry" in
+      write_file retry flag;
+      Alcotest.(check string) "same guest after a failed cached inspection" original (select first);
+      Alcotest.(check string) "the fixture failed that probe" flag (read_file (retry ^ ".observed"));
+      name
+    in
+    Alcotest.(check string) "restoring the settings reuses the first guest" original (current ());
+    selected, flag, expected
+  in
+  let changes = List.map change
+    [ Limits.memory_env, "512m", "--memory", "512m"
+    ; Limits.pids_limit_env, "96", "--pids-limit", "96"
+    ; Limits.nofile_limit_env, "4096", "--ulimit", "nofile=4096:4096"
+    ; Limits.tmpfs_size_env, "64m", "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=64m"
+    ] in
+  let rec argument flag = function
+    | key :: value :: _ when key = flag -> Some value
+    | _ :: rest -> argument flag rest
+    | [] -> None
+  in
+  let starts = read_file log_path |> String.split_on_char '\n'
+    |> List.filter_map (fun line -> match String.split_on_char ' ' line with
+         | "run" :: args -> Some args
+         | ("stop" | "rm") :: _ -> Alcotest.fail "a previous turn still owns that guest"
+         | _ -> None)
+  in
+  Alcotest.(check int) "one start per effective configuration"
+    (1 + List.length changes) (List.length starts);
+  List.iter (fun (name, flag, expected) ->
+    let observed = List.find_map (fun args ->
+      if argument "--name" args = Some name then argument flag args else None) starts in
+    Alcotest.(check (option string)) flag (Some expected) observed) changes;
+  Alcotest.(check string) "workspace survives limit changes" "preserved workspace" (read_file sentinel)
+;;
 
 (* [docker run] exits 0 and the daemon is then asked about the container it
    made. The fake's [run] creates nothing it can later inspect; with the
@@ -502,6 +571,9 @@ let suites =
     , [ Alcotest.test_case
             "image change preserves old container and adopts matching image"
             `Quick test_image_change_selects_distinct_persistent_container
+      ; Alcotest.test_case
+            "a limit change selects a new guest and leaves the running turn intact"
+            `Quick test_reuse_depends_on_effective_limits
       ; Alcotest.test_case
             "a stall after docker run does not remove the container"
             `Quick test_a_stall_after_docker_run_does_not_remove_the_container

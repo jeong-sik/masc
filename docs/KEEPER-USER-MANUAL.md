@@ -848,7 +848,7 @@ memory budget.
 | `microvm` + `firecracker` | Linux/KVM. The Keeper owns a sparse ext4 work disk. CPU and memory settings use the microVM defaults. | `none` uses vsock alone. `inherit` requires a dedicated TAP and IPv4 settings. |
 | `microvm` + `nerdctl_kata` | One guest per Keeper with the same CPU/memory settings. The work volume uses the host filesystem's capacity. | `none` and `inherit` are supported. |
 | `microvm` + `microsandbox` | MASC refuses boot because the backend cannot express required isolation flags. See the [microVM runbook](MICROVM-REMOTE-RUNBOOK.md#백엔드별-부팅과-작업-볼륨-계약). | `policy` is refused. |
-| `docker` | One persistent container per Keeper. Shared hardening defaults: 2 GiB memory, 128 pids, 245760 nofile, and 256m tmpfs. These are workspace settings, not per-Keeper TOML fields. | `none` and `inherit`; `policy` is refused. Each Keeper has its own container. |
+| `docker` | Each Keeper reuses a container with matching settings. The workspace defaults are 2 GiB of memory, 128 PIDs, 245760 open files per process and a 256 MiB temporary filesystem. | `none` and `inherit` are supported. MASC refuses `policy` on Docker. |
 | `remote_ssh` | The operator manages the endpoint and its CPU/memory limits. The endpoint defaults to 8 concurrent sessions, shared by every Keeper assigned to it. | Use `inherit` and enforce network policy at the endpoint. Keepers on one endpoint share a Unix account, kernel, `/tmp`, and the endpoint's `write_roots`. The Effect box denies direct access to another Keeper's root. |
 
 Budget memory for the guests and containers that can run together and for the
@@ -856,6 +856,22 @@ MASC server. Budget shared SSH capacity on the endpoint host. The SSH session
 limit controls concurrent requests. Sparse volume ceilings describe disk
 capacity. To compare profiles, run the same workload and measure memory
 pressure, swap, and tool execution latency on the machines involved.
+
+### Changing Docker limits
+
+Set `memory`, `pids_limit`, `nofile_limit` and `tmpfs_size` in the workspace's
+`[sandbox]` section of `runtime.toml`. The minimum effective values are 32 PIDs
+and 1024 open files. These settings apply to every Docker Keeper in the workspace.
+
+After MASC loads a change, a new turn uses a container with the requested
+limits. A running turn keeps its container. The mounted workspace files remain
+available across containers. Files in `/tmp` stay with their original container.
+Reverting a setting can bring the previous container back into use.
+
+The first start after upgrading creates a fresh container because earlier
+names do not identify the limits. Allow room for both containers until Keeper
+teardown. Manual starts use the same limits. Earlier manual containers remain
+listed until stopped or their lifetime expires.
 
 ### One Linux Firecracker microVM Keeper
 

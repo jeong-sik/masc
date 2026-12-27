@@ -21,9 +21,9 @@ type t = {
   default_network_override : Keeper_types_profile_sandbox.network_mode option;
   cache :
     ((bool * string * string), Keeper_turn_sandbox_runtime.t) Hashtbl.t;
-  mutable image : (string, Keeper_sandbox_image_resolver.error) result option;
-      (** Resolved on the first guest request and kept for the turn. Written
-          under [mutex]. *)
+  mutable make_runtime :
+    (network_mode:Keeper_types_profile_sandbox.network_mode -> Keeper_turn_sandbox_runtime.t) option;
+      (** Resolved under [mutex] on the first guest request. *)
   mutex : Eio.Mutex.t;
 }
 
@@ -34,7 +34,7 @@ let create ?default_network_override
     meta;
     default_network_override;
     cache = Hashtbl.create 4;
-    image = None;
+    make_runtime = None;
     mutex = Eio.Mutex.create ();
   }
 
@@ -48,19 +48,21 @@ let normalize p =
   Keeper_alerting_path.normalize_path_for_check p
   |> strip_trailing_slashes
 
-(* The catalog is read once per turn, like the meta: a promote that lands
-   mid-turn reaches the next turn, not the rest of this one. Called under the
-   lock. *)
-let turn_image (t : t) =
-  match t.image with
-  | Some image -> image
+(* A second working directory can need a separate runtime in the same turn.
+   Both use the image and resource settings of the first guest request. *)
+let turn_builder (t : t) =
+  match t.make_runtime with
+  | Some build -> build
   | None ->
     let image =
       Keeper_sandbox_image_resolver.for_keeper ~base_path:t.config.Workspace.base_path t.meta
       |> Result.map (fun pinned -> pinned.Keeper_sandbox_image_catalog.reference)
     in
-    t.image <- Some image;
-    image
+    let build =
+      Keeper_turn_sandbox_runtime.prepare_turn ~config:t.config ~meta:t.meta ~image
+    in
+    t.make_runtime <- Some build;
+    build
 
 let in_playground_of_cwd (t : t) ~meta ~cwd =
   let host_root =
@@ -85,7 +87,6 @@ let resolve (t : t) ~cwd =
         Keeper_sandbox.host_root_abs_of_meta ~config:t.config meta
         |> normalize
       in
-      let image = turn_image t in
       let key =
         ( in_playground
         , Keeper_types_profile_sandbox.network_mode_to_string actual_network
@@ -99,20 +100,14 @@ let resolve (t : t) ~cwd =
         | Docker_guest -> None
       in
       let bind runtime =
+        let image = Keeper_turn_sandbox_runtime.image runtime in
         Runtime
           { runtime; guest_profile; network_mode = actual_network; microvm_backend; image }
       in
       match Hashtbl.find_opt t.cache key with
       | Some runtime -> bind runtime
       | None ->
-        let runtime =
-          Keeper_turn_sandbox_runtime.create
-            ~config:t.config
-            ~meta
-            ~image
-            ~network_mode:actual_network
-            ()
-        in
+        let runtime = turn_builder t ~network_mode:actual_network in
         Hashtbl.add t.cache key runtime;
         bind runtime
     in

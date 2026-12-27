@@ -11,6 +11,14 @@ type state =
   | Not_started
   | Running of { container_name : string }
 
+val prepare_turn :
+  config:Workspace.config ->
+  meta:Keeper_meta_contract.keeper_meta ->
+  image:(string, Keeper_sandbox_image_resolver.error) result ->
+  (network_mode:Keeper_types_profile_sandbox.network_mode -> t)
+(** Capture the turn's launch settings once. Each call makes a fresh runtime
+    from these settings, including for a different working directory. *)
+
 val create :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->

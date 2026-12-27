@@ -98,7 +98,6 @@ val docker_network_args :
 (** [Network_policy] is refused here: the Docker egress boundary has not been
     measured, and a mode that is policy on one backend and advice on another
     is worse than one that says no. *)
-val docker_nofile_args : unit -> string list
 val container_masc_dir : string
 val container_masc_config_dir : string
 val docker_user_env_args : unit -> string list

@@ -73,10 +73,10 @@ val resolve :
     derived from [cwd] vs the keeper's playground root for runtime workspace
     reuse only. Memoizes per [(in_playground, network_mode, host_root)] so
     subsequent compatible calls reuse the same guest without crossing
-    sandbox-profile drift. The image is resolved through the host catalog on
-    the first guest request and kept for the factory's life. Registry and
-    catalog changes are observed by the next turn's factory, never midway
-    through the current turn.
+    sandbox-profile drift. The first guest request captures the resolved
+    image and the Docker resource settings for the factory's life. A later
+    request with a different working directory or a retry uses the same
+    launch settings. A new turn sees updates.
 
     [Remote_ssh_profile] is returned when the effective profile is
     [Remote_ssh] (there is no guest runtime to resolve for it; consumers fail

@@ -15,17 +15,17 @@ none of the drafts. So the first draft shows the thing as it is, and the others 
 
 ## Take a screen that runs
 
-1. Open it in a browser space of your own: `masc_browser_act` with `open_space` and `open_tab`. A sign-in or a captcha is a
+1. Open it in a browser space of your own: `BrowserAct` with `open_space` and `open_tab`. A sign-in or a captcha is a
    step for the person: `hand_off`, and `take_over` once they say that they are done. Never ask for a password.
-2. `masc_browser_interact` with `set_viewport`, 1440 by 900 or 390 by 844. Bring the screen to the state that is to
+2. `BrowserInteract` with `set_viewport`, 1440 by 900 or 390 by 844. Bring the screen to the state that is to
    change, such as the open menu or the full list, and wait until nothing on it loads or moves.
-3. Look at it: `masc_browser_read` with `mode` `screenshot`. If it shows real people, their names, messages or numbers,
+3. Look at it: `BrowserRead` with `mode` `screenshot`. If it shows real people, their names, messages or numbers,
    do not take it. Have it shown with test data first.
 4. Read `scripts/take-page.js` of this skill, and send all of it as the `source` of one step, word for word:
    `"action": "workflow", "maxChars": 1, "steps": [{"method": "evaluate", "source": "..."}]`, with `clientId`, `tabId` and
    `expectedUrl`. It saves the page as it stands now, with its styles, its pictures and what is typed into its fields.
    It sends nothing anywhere, and leaves out what stands in fields for passwords. Read `about`: it names what is missing.
-5. `masc_browser_read` with `mode` `downloads`. The row of `page-1440.html` has a `sha256` under `artifact`. If it is still
+5. `BrowserRead` with `mode` `downloads`. The row of `page-1440.html` has a `sha256` under `artifact`. If it is still
    `pending`, read once more.
 6. `design_import` with `"from": "page"` and that `sha256` as `artifact`. masc hands the file over: do not write it out.
 

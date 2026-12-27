@@ -235,17 +235,23 @@ let test_folded_post () =
 
 let test_filtered_post () =
   let first = { listed with title = "pending" } in
-  let second = { (board_post "later") with title = "pending second" } in
+  let second = { (board_post "later") with title = "pending second crate" } in
   let original = { (edition "first") with title = first.title } in
   let before = board () |> feed_reply [first; second] |> thread original in
   let search text m =
-    let typing = List.fold_left (fun m s -> letter s m) (letter "/" m) text in
+    let typing =
+      String.fold_left (fun m c -> letter (String.make 1 c) m) (letter "/" m) text
+    in
     submit typing
   in
-  let searched, reads = search ["s"; "e"; "c"; "o"; "n"; "d"] before in
+  let both, same = search "second" before in
+  check_selection first.id both;
+  Alcotest.(check (list string)) "a body match keeps the open thread" [] (thread_reads same);
+  let searched, reads = search "crate" before in
+  check_selection second.id searched;
   Alcotest.(check (list string)) "finishing a filter asks for the new post"
     [second.id] (thread_reads reads);
-  let pending, _ = search ["p"; "e"; "n"; "d"] before in
+  let pending, _ = search "pend" before in
   let edited = { original with title = "done"; updated_at_unix = Some 110. } in
   let after_feed = feed_reply [{ edited with extras = None }; second] in
   List.iter (fun m ->
@@ -261,7 +267,7 @@ let test_filtered_post () =
     Alcotest.(check string) "the visible result owns the request" "lead" revision)
     [ thread original searched; pending |> after_feed |> thread edited;
       pending |> thread edited |> after_feed ];
-  let empty, _ = search ["z"; "z"] before in
+  let empty, _ = search "zz" before in
   let late = thread original empty in
   Alcotest.(check (option string)) "an empty result stays empty after a late reply" None
     (Knowledge_board_store.board_detail_post_id late.knowledge)

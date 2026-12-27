@@ -9,11 +9,14 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "addons/radio"), str(ROOT / "addons/tests")]
 from build_version import MASC_SOURCE, OBJECT_ID, RECORD, readings  # noqa: E402
+import clock_model  # noqa: E402
+import recording_decider  # noqa: E402
 import test_radio_publication as publication  # noqa: E402
 
 DECIDER_TARGETS = ("bin/masc_radio_decide.exe", "bin/masc_radio_recording.exe")
@@ -103,7 +106,12 @@ class ReadingTests(unittest.TestCase):
 
 class PublishedRecordTests(unittest.TestCase):
     """Use the publisher's own fixture: a private repository, its remote and a workspace."""
-    git, install = publication.PublishTests.git, publication.PublishTests.install
+    git = publication.PublishTests.git
+    install = publication.PublishTests.install
+    refusal = publication.PublishTests.refusal
+    upgrade = publication.PublishTests.upgrade
+    current_source_stamp = publication.PublishTests.current_source_stamp
+    program = publication.PublishTests.program
 
     def setUp(self):
         publication.PublishTests.setUp(self)
@@ -192,6 +200,7 @@ class PublishedRecordTests(unittest.TestCase):
             "lib/radio_recording/radio_recording.ml",
             "lib/radio_recording_laws/radio_recording_laws.ml",
             "lib/radio_recording_wire/radio_recording_wire.ml",
+            "lib/radio_source/dune",
             "lib/json_encode/json_encode.ml",
         )
         step_ts = initial_ts
@@ -208,6 +217,53 @@ class PublishedRecordTests(unittest.TestCase):
                 self.assertEqual((record["source"], record["commit"]), (self.name(), changed))
                 self.assertEqual(new_stamp, f"{record['source']}@{record['changed_at']}")
                 self.assertEqual(readings(package, {MASC_SOURCE: new_stamp})["radio_version"], "same")
+
+    def test_publishing_with_an_older_compatible_decider_never_reports_same(self):
+        old_decide = self.program("masc-radio-decide-old", clock_model.names_line())
+        old_recording = self.program("masc-radio-recording-old", recording_decider.names_line())
+        initial_flags = ("--decide", old_decide, "--recording", old_recording)
+        initial = self.install(*initial_flags)
+        initial_package = Path(initial["manifest_path"]).parent
+        initial_record = json.loads((initial_package / RECORD).read_text())
+        self.assertEqual(readings(initial_package, {MASC_SOURCE: self.stamp()})["radio_version"], "same")
+
+        # Advance the OCaml decider source without changing wire keys.
+        step_ts = initial_record["changed_at"] + 1
+        self.env = {**self.env, "GIT_COMMITTER_DATE": f"@{step_ts} +0000"}
+        self.commit("bin/masc_radio_decide.ml", "Update clock decider logic")
+        new_stamp = self.stamp()
+        self.assertEqual(readings(initial_package, {MASC_SOURCE: new_stamp})["radio_version"], "older")
+
+        # Staging the older compatible decide binary (or a legacy binary without --source-id)
+        # from the newer checkout must be refused rather than stamping HEAD's source ID.
+        fresh_recording = self.program("masc-radio-recording-new", recording_decider.names_line())
+        legacy_decide = self.program("masc-radio-decide-legacy", clock_model.names_line(), source_id="")
+        for label, bad_decide in (("older binary", old_decide), ("legacy binary", legacy_decide)):
+            with self.subTest(case=label):
+                for mode in (["--dry-run"], []):
+                    self.refusal("--decide", bad_decide, "--recording", fresh_recording, *mode)
+                self.upgrade("--decide", bad_decide, "--recording", fresh_recording, refused=True)
+                live_package = Path(tomllib.loads(self.declaration.read_text())["manifest_path"]).parent
+                self.assertEqual(live_package, initial_package)
+                self.assertEqual(readings(live_package, {MASC_SOURCE: new_stamp})["radio_version"], "older")
+
+        # Same check when passing the older compatible recording binary alongside a fresh decide binary.
+        fresh_decide = self.program("masc-radio-decide-new", clock_model.names_line())
+        legacy_recording = self.program("masc-radio-recording-legacy", recording_decider.names_line(), source_id="")
+        for label, bad_recording in (("older recording", old_recording), ("legacy recording", legacy_recording)):
+            with self.subTest(case=label):
+                for mode in (["--dry-run"], []):
+                    self.refusal("--decide", fresh_decide, "--recording", bad_recording, *mode)
+                self.upgrade("--decide", fresh_decide, "--recording", bad_recording, refused=True)
+                live_package = Path(tomllib.loads(self.declaration.read_text())["manifest_path"]).parent
+                self.assertEqual(live_package, initial_package)
+                self.assertEqual(readings(live_package, {MASC_SOURCE: new_stamp})["radio_version"], "older")
+
+        # Rebuilding both deciders from HEAD succeeds and reports "same".
+        self.assertIn("Published", self.upgrade("--decide", fresh_decide, "--recording", fresh_recording))
+        upgraded_package = Path(tomllib.loads(self.declaration.read_text())["manifest_path"]).parent
+        self.assertNotEqual(upgraded_package, initial_package)
+        self.assertEqual(readings(upgraded_package, {MASC_SOURCE: new_stamp})["radio_version"], "same")
 
     def test_an_unrelated_release_commit_cannot_reverse_the_order(self) -> None:
         split = self.git("rev-parse", "HEAD")

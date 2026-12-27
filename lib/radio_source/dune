@@ -1,0 +1,22 @@
+(include_subdirs no)
+
+; Leaf, dependency-free: shared by the MASC server (Lane_addon_radio_source)
+; and the bundled radio decider binaries (bin/masc_radio_decide.exe,
+; bin/masc_radio_recording.exe) so scripts/install-radio.py can verify that
+; staged decider binaries match the checkout's radio source ID.
+(library
+ (name masc_radio_source)
+ (public_name masc.radio_source)
+ (wrapped false)
+ (modules radio_source_generated))
+
+; As for lib/build_commit/dune, the script asks git on every build and
+; the sandbox is off so that git can find the checkout.
+(rule
+ (target radio_source_generated.ml)
+ (deps
+  (sandbox none)
+  (universe))
+ (action
+  (with-stdout-to %{target}
+   (run sh %{dep:../../scripts/lib/radio-source-id.sh} --ocaml))))

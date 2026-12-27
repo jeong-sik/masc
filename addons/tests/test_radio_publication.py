@@ -134,6 +134,42 @@ class PublishTests(unittest.TestCase):
         self.assertIn("# A newer worker", (new.parent / "worker.py").read_text(encoding="utf-8"))
         self.assertIn("already", self.upgrade(*programs))
 
+    def test_a_new_publication_wins_while_an_upgrade_prepares_its_preview(self):
+        # Keep a second valid declaration ready to publish, with its own port.
+        other = self.install("--web-port", "19425")
+        pending = self.base / "new-station.toml"
+        shutil.copy(self.declaration, pending)
+        winner = pending.read_bytes()
+        decide = self.program("masc-radio-decide", clock_model.names_line())
+        current = ["--web-port", "19424", "--decide", decide]
+        plan = self.install(*current, "--dry-run")
+        self.install(*current, "--publish", plan["publish_id"])
+        self.release("Prepare an upgrade from the first port")
+
+        # The new program gives its greeting after the old options were read,
+        # before the upgrade has a preview ID. Publish once at that exact point.
+        with Path(decide).open("a", encoding="utf-8") as stream:
+            move = shlex.join(["mv", str(pending), str(self.declaration)])
+            stream.write(f"if test -f {shlex.quote(str(pending))}; then {move}; fi\n")
+        self.upgrade("--decide", decide, refused=True)
+        self.assertFalse(pending.exists())
+        self.assertEqual(self.declaration.read_bytes(), winner)
+        manifest = Path(tomllib.loads(winner.decode())["manifest_path"])
+        self.assertEqual(manifest, Path(other["manifest_path"]))
+        command = tomllib.loads(manifest.read_text(encoding="utf-8"))["command"]
+        self.assertEqual(command[command.index("--web-port") + 1], "19425")
+
+    def test_an_upgrade_does_not_restore_a_removed_webhook(self):
+        self.install()
+        # Leave every output in the station, but take one webhook out of its declaration.
+        declaration = self.declaration.read_text(encoding="utf-8")
+        first = declaration.index("[[webhooks]]")
+        edited = declaration[:first] + declaration[declaration.index("[[webhooks]]", first + 1):]
+        self.declaration.write_text(edited, encoding="utf-8")
+        self.release("An upgrade with the same outputs")
+        self.assertIn("webhooks", self.upgrade(refused=True))
+        self.assertEqual(self.declaration.read_text(encoding="utf-8"), edited)
+
     def test_an_upgrade_that_could_lose_something_leaves_the_station_alone(self):
         decide = ["--decide", self.program("masc-radio-decide", clock_model.names_line())]
         first = self.git("rev-parse", "HEAD")

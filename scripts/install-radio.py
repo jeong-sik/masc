@@ -446,6 +446,14 @@ def _is_owned_real_dir(path: Path) -> bool:
     )
 
 
+def _declared_manifest(declaration: Path, installed: str) -> Path | None:
+    manifest = tomllib.loads(installed).get("manifest_path")
+    if not isinstance(manifest, str):
+        return None
+    path = Path(manifest)
+    return path if path.is_absolute() else declaration.parent / path
+
+
 def _active_manifest_path(declaration: Path) -> tuple[bool, Path | None]:
     """Return (parse_ok, manifest_path). Fail closed if declaration exists but cannot be parsed."""
     try:
@@ -455,13 +463,10 @@ def _active_manifest_path(declaration: Path) -> tuple[bool, Path | None]:
     if installed is None:
         return True, None
     try:
-        manifest = tomllib.loads(installed).get("manifest_path")
+        path = _declared_manifest(declaration, installed)
     except tomllib.TOMLDecodeError:
         return False, None
-    if not isinstance(manifest, str):
-        return False, None
-    path = Path(manifest)
-    return True, path if path.is_absolute() else declaration.parent / path
+    return path is not None, path
 
 
 def _release_name_for_path(target: Path, releases_dir: Path) -> str | None:
@@ -799,10 +804,18 @@ def _keep_clock_owner(declaration: Path, station_socket: Path | None, *, embedde
 
 
 def _publish_pair(declaration: Path, patch: Path, next_declaration: str, next_patch: str | None,
-                  *, dry_run: bool, publish: str | None, prepare) -> tuple[str, bool]:
+                  *, dry_run: bool, publish: str | None, prepare,
+                  upgrade_from: str | None = None) -> tuple[str, bool]:
     # The preview binds both the current and proposed pair, including the
     # immutable manifest path. A stale plan must never overwrite a newer one.
     old_declaration, old_patch = _installed_text(declaration), _installed_text(patch)
+    # An upgrade takes its options from the station *before* it stages a
+    # preview. The preview ID alone cannot detect a change in that interval.
+    if upgrade_from is not None:
+        if old_declaration != upgrade_from:
+            raise ValueError("The radio installation changed while preparing the upgrade.")
+        if tomllib.loads(upgrade_from).get("webhooks", []) != tomllib.loads(next_declaration).get("webhooks", []):
+            raise ValueError("The upgrade would change the station's webhooks.")
     plan = json.dumps([str(declaration), old_declaration, old_patch, next_declaration, next_patch])
     publish_id = hashlib.sha256(plan.encode()).hexdigest()
     changed = (old_declaration, old_patch) != (next_declaration, next_patch)
@@ -1242,7 +1255,8 @@ def _carry_program(name: str, source: str, package: Path):
         raise ValueError(f"{name} names other keys than this package. Pass the one built from this commit: {source}")
 
 
-def install_radio(args, *, upgrade: bool = False) -> dict:
+def install_radio(args, *, upgrade_from: str | None = None) -> dict:
+    upgrade = upgrade_from is not None
     installation = slug(args.installation, "installation")
     keep_releases = _validate_keep_releases(getattr(args, "keep_releases", DEFAULT_KEEP_RELEASES))
     masc_port = _validate_port(args.masc_port, "masc-port")
@@ -1454,7 +1468,7 @@ def install_radio(args, *, upgrade: bool = False) -> dict:
                     raise ValueError(f"Radio {kind} exceeds the {MAX_CONFIG_BYTES} byte configuration limit")
             publish_id, changed = _publish_pair(
                 decl_path, patch_path, declaration_toml, patch_toml,
-                dry_run=args.dry_run, publish=args.publish, prepare=prepare,
+                dry_run=args.dry_run, publish=args.publish, prepare=prepare, upgrade_from=upgrade_from,
             )
             gc_summary = None
             if not args.dry_run:
@@ -1506,15 +1520,16 @@ def _options(command: list[str]) -> list[str]:
 def upgrade_radio(args) -> str:
     """Publish this checkout's radio with the options and wiring of the installed one."""
     installation = slug(args.installation, "installation")
-    workspace = workspace_root(Path(args.base_path).resolve(strict=True))
+    base = Path(args.base_path).resolve(strict=True)
+    workspace = workspace_root(base)
     declaration = _resolve_config_dir(workspace, None) / "lane-addons" / f"{installation}.toml"
     text = _installed_text(declaration)
     if text is None:
         return "No radio is installed."
     if tomllib.loads(text).get("enabled", True) is not True:
         return "The installed radio is turned off, so it stays as it is."
-    readable, manifest = _active_manifest_path(declaration)
-    if (not readable or manifest is None
+    manifest = _declared_manifest(declaration, text)
+    if (manifest is None
             or _release_name_for_path(manifest, workspace / "packages" / f".{installation}.published") is None):
         raise ValueError(f"{declaration} names no package that this script published.")
     installed = build_version.Package.read(manifest.parent)
@@ -1529,6 +1544,9 @@ def upgrade_radio(args) -> str:
         options = build_parser().parse_args(["--python", command[0], *_options(command)])
     except SystemExit as exc:
         raise ValueError("The installed radio runs with an option that this script does not know.") from exc
+    if (options.base_path.resolve(strict=True) != base or options.installation != installation
+            or options.config_dir is not None):
+        raise ValueError("The installed radio names a different workspace or installation.")
     if options.station_socket is not None:
         # The link accepts a controller of the station's own package only.
         raise ValueError("Its station runs as a separate service, which MASC cannot move to a new package with it.")
@@ -1552,14 +1570,14 @@ def upgrade_radio(args) -> str:
         raise ValueError(f"The upgrade would drop these webhooks of the installed radio: {lost}.")
 
     options.dry_run = True
-    plan = install_radio(options, upgrade=True)
+    plan = install_radio(options, upgrade_from=text)
     planned = tomllib.loads(plan["manifest_toml"])["command"]
     if [planned[0], *_options(planned)] != [command[0], *_options(command)]:
         raise ValueError("The upgrade would change the options of the installed radio.")
     if not plan["changed"]:
         return f"The installed radio is this one already ({plan['digest'][:12]})."
     options.dry_run, options.publish = False, plan["publish_id"]
-    result = install_radio(options, upgrade=True)
+    result = install_radio(options, upgrade_from=text)
     return (f"Published the radio of {result['source_commit'][:build_version.SHORT_COMMIT]} "
             f"({result['digest'][:12]}). A running MASC starts it now.")
 

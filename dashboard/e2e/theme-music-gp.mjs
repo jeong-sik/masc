@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { importer } from '@coderline/alphatab'
+import { checkPassages } from './theme-music-passage.mjs'
 import { resizeDashboard } from './theme-inspection.mjs'
 
 // Exercise real archive editing, renderer bounds and playback expansion with
@@ -503,6 +504,7 @@ export async function checkGpEditor(page, url, directory, size) {
     await dialog.locator('[data-gp=paper] svg').first().waitFor()
     await checkBarSelection(page, app, dialog, pick, action, control, directory, size)
     await checkWriting(page, studio, dialog, pick, action, control, directory, size)
+    await checkPassages(page, app, dialog, pick, action, control, directory, size)
     await checkMixer(page, app, dialog, pick, directory, size)
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'detached' })

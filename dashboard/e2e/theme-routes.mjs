@@ -508,6 +508,7 @@ export async function checkRoutes({ withView, size, directory, capture, errors }
   await mkdir(join(directory, folder), { recursive: true })
   const manifest = ROUTE_MANIFEST.map(route => ({ ...route, selector: targets[route.path] }))
   const results = []
+  let viewport = null
   for (const [index, view] of [...manifest, ...additionalViews].entries()) {
     const { id, path, selector } = view
     const result = { id, path, selector, themes: {} }
@@ -517,6 +518,8 @@ export async function checkRoutes({ withView, size, directory, capture, errors }
     // mounted content across all choices and the return to Lanes.
     try {
       await withView(id, async (page, choose) => {
+        viewport ??= page.viewportSize()
+        assert.deepEqual(page.viewportSize(), viewport, 'All visits in a report use the same viewport')
         const finish = recordFailedReads(page, result)
         let recovered = null
         try {
@@ -541,7 +544,7 @@ export async function checkRoutes({ withView, size, directory, capture, errors }
   const routes = results.slice(0, manifest.length)
   const extras = results.slice(manifest.length)
   const passed = routes.filter(result => !result.error).length
-  const report = { viewport: page.viewportSize(), routes, extras }
+  const report = { viewport, routes, extras }
   await writeFile(join(directory, folder, 'coverage.json'), JSON.stringify(report, null, 2))
   console.info(size, 'manifest routes checked under every picture theme', passed, '/', routes.length)
 }

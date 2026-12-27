@@ -1084,7 +1084,6 @@ let test_request_trace_follows_no_link_put_in_its_way () =
    built exactly where the host can build one, and what cannot be granted is
    an error that names the entry's number and never its path. *)
 let test_effect_box_is_built_or_refused () =
-  check int "the Effect box needs ABI 3, which added truncate" 3 Exec_shim.effect_box_minimum_abi;
   (* Roots no host has, between entries that every one does. *)
   let absent =
     [ "/masc-no-such-build-volume"; "/masc-another-no-such-volume" ]

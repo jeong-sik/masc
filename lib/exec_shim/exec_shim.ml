@@ -58,14 +58,14 @@ external restrict_self_fd : Unix.file_descr -> unit = "ocaml_shim_restrict_self_
    not theirs to open. *)
 external set_nondumpable : unit -> unit = "ocaml_prctl_set_nondumpable"
 
-let observe_supported () = observe_support_abi () >= 1
-
 (* Landlock ABI 3 added LANDLOCK_ACCESS_FS_TRUNCATE. On ABI 1 and 2 a direct
-   truncate(2) passes a ruleset that refuses writes, so one Keeper could
-   empty another Keeper's token file. *)
-let effect_box_minimum_abi = 3
+   truncate(2) passes a ruleset that refuses writes: one Keeper could empty
+   another Keeper's token file, and an observation could empty any file its
+   account may write. *)
+let box_minimum_abi = 3
 
-let effect_box_supported () = effect_support_abi () >= effect_box_minimum_abi
+let observe_supported () = observe_support_abi () >= box_minimum_abi
+let effect_box_supported () = effect_support_abi () >= box_minimum_abi
 
 (* Whether this kernel accepts SECCOMP_FILTER_FLAG_NEW_LISTENER. Observe
    selects the notification filter when supported; the transfer channel
@@ -2046,9 +2046,10 @@ let run () =
                    argv;
                  shim_fail
                    (Printf.sprintf
-                      "%s: this host cannot box a payload (Landlock ABI %d); \
-                       the request asked for %s"
+                      "%s: this host cannot box a payload (Landlock ABI %d, the \
+                       box needs %d); the request asked for %s"
                       observe_unsupported_code (observe_support_abi ())
+                      box_minimum_abi
                       (Exec_ssh_protocol.mode_to_string req.Exec_ssh_protocol.mode))
                | Refuse_effect_unsupported ->
                  trace_request
@@ -2057,9 +2058,10 @@ let run () =
                    argv;
                  shim_fail
                    (Printf.sprintf
-                      "%s: this host cannot box an Effect payload (Landlock ABI %d); \
-                       the request asked for %s"
+                      "%s: this host cannot box an Effect payload (Landlock ABI %d, \
+                       the box needs %d); the request asked for %s"
                       effect_box_unsupported_code (effect_support_abi ())
+                      box_minimum_abi
                       (Exec_ssh_protocol.mode_to_string req.Exec_ssh_protocol.mode))
                | Run_boxed Observe_box ->
                  let env, before_exec, cleanup = boxed ~deny_fs:true in

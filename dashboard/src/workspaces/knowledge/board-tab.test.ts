@@ -588,7 +588,9 @@ describe('an open post', () => {
     expect(post().getByText(second.body)).toBeTruthy()
     expect(draft()).toBe('Keep this here')
     expect(board.variablesOf(operation)).toHaveLength(1)
-    act(() => { bumpSessionEpoch() })
+    await act(async () => { bumpSessionEpoch() })
+    // The new session reads the list and opens its first post afresh.
+    await screen.findByText(first.body)
     expect(shellToasts.value).not.toContain(notice)
     action.run()
     expect(opened).toHaveBeenCalledTimes(1)

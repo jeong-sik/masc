@@ -110,7 +110,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     stop()
     if (toggling) return
     try {
-      const performance = archive.performance()
+      const performance = archive.performance({ listen: true })
       const here = performance.bars.find(row => row.index === pos.bar)
       if (repeat && !here) throw new Error('연주 순서에 없는 마디입니다. 이동 기호를 확인하세요.')
       const range = repeat ? { startTick: here.tick, endTick: here.end } : null

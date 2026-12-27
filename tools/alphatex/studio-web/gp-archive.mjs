@@ -7,6 +7,12 @@ const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
 const xmlOf = bytes => gpTree(new DOMParser().parseFromString(decoder.decode(bytes), 'application/xml'))
 const bytesOf = doc => encoder.encode(new XMLSerializer().serializeToString(doc))
+const viewFiles = ['Content/PartConfiguration', 'Content/LayoutConfiguration']
+function trackViews(files) {
+  const views = {}
+  for (const key of viewFiles) if (Object.hasOwn(files, key)) views[key] = files[key].slice()
+  return Object.seal(views)
+}
 
 function unpack(bytes, zip, limit) {
   const paths = new Set()
@@ -39,27 +45,27 @@ export function openGpArchive(source, { engine, zip }) {
   const path = entries[0]
   const before = [], after = []
   let serial = 0, saved = 0
-  let state = { tree: xmlOf(files[path]), bytes: original, score: read(original), id: serial }
+  const initial = () => ({ tree: xmlOf(files[path]), bytes: original, score: read(original), id: 0,
+    views: trackViews(files) })
+  let state = initial()
   if (input && (input.masterBars.length !== state.score.masterBars.length || input.tracks.length !== state.score.tracks.length))
     throw new Error('GP로 옮기는 동안 마디나 트랙 수가 달라졌습니다. 원본을 확인하세요.')
 
-  function candidate(xml, id) {
+  function candidate(xml, id, views) {
     const tree = xmlOf(xml)
-    const bytes = zip.zipSync({ ...files, [path]: xml })
+    const bytes = zip.zipSync({ ...files, ...views, [path]: xml })
     const score = read(bytes)
     if (score.masterBars.length !== tree.masters.length || score.tracks.length !== tree.order.length)
       throw new Error('다시 연 악보에서 마디나 트랙 수가 달라졌습니다.')
-    return { tree, bytes, score, id }
+    return { tree, bytes, score, id, views }
   }
   function checkpoint() {
-    return { id: state.id, compressed: zip.deflateSync(bytesOf(state.tree.doc)) }
+    return { id: state.id, compressed: zip.deflateSync(bytesOf(state.tree.doc)), views: state.views }
   }
   function restore(source, destination) {
     const entry = source.at(-1)
     if (!entry) return
-    const next = entry.id === 0
-      ? { tree: xmlOf(files[path]), bytes: original, score: read(original), id: 0 }
-      : candidate(zip.inflateSync(entry.compressed), entry.id)
+    const next = entry.id === 0 ? initial() : candidate(zip.inflateSync(entry.compressed), entry.id, entry.views)
     destination.push(checkpoint())
     source.pop()
     state = next
@@ -77,17 +83,26 @@ export function openGpArchive(source, { engine, zip }) {
     // the redo chain until both the GP reader and the edit agree on the file.
     edit(change) {
       const draft = gpTree(state.tree.doc.cloneNode(true))
-      const check = change(draft, state.score)
-      const next = candidate(bytesOf(draft.doc), serial + 1)
+      const views = trackViews(state.views)
+      const check = change(draft, state.score, views)
+      const next = candidate(bytesOf(draft.doc), serial + 1, views)
       check?.(next)
       before.push(checkpoint())
       after.length = 0
       serial = next.id
       state = next
     },
-    performance() {
-      const { midi, bars } = scorePerformance(engine, { score: read(state.bytes), settings: new engine.Settings() },
-        { preserveSilentTracks: true })
+    performance({ listen = false } = {}) {
+      const score = read(state.bytes)
+      let tracks
+      if (listen) {
+        const solo = score.tracks.some(t => t.playbackInfo.isSolo)
+        tracks = score.tracks.flatMap(({ playbackInfo: info }, index) =>
+          !info.isMute && (!solo || info.isSolo) ? [index] : [])
+        if (!tracks.length) throw new Error('들을 트랙의 음소거를 해제하세요.')
+      }
+      const { midi, bars } = scorePerformance(engine, { score, settings: new engine.Settings() },
+        { preserveSilentTracks: true, tracks })
       return { bars, bytes: exportMidiSource(midi) }
     },
   }

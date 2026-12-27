@@ -1407,6 +1407,11 @@ export function mountStudio(host, bridge) {
       try {
         const input = scoreSource(song.source.name, decode(song.source.data))
         score = typeof input === 'string' ? parseAlphaTex(bridge.notationEngine, input) : bridge.score(input)
+        for (const part of draft.tracks) {
+          const mix = score.tracks[part.index]?.playbackInfo
+          if (mix?.isMute) mute.add(part.id)
+          if (mix?.isSolo) solo.add(part.id)
+        }
       } catch (e) {
         fail(e)
       }

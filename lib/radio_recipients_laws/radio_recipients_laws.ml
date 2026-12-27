@@ -1,4 +1,6 @@
 
+(** val negb : bool -> bool **)
+
 let negb = function
 | true -> false
 | false -> true
@@ -13,8 +15,7 @@ type decision =
 let route intended installed =
   if intended then if installed then Deliver else Wait else Retire
 
-(** val prepare :
-    bool -> bool -> bool -> bool -> bool -> bool -> decision **)
+(** val prepare : bool -> bool -> bool -> bool -> bool -> bool -> decision **)
 
 let prepare successor own connected speaking committed queued =
   route ((&&) successor own)

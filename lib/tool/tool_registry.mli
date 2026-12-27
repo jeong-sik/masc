@@ -21,18 +21,17 @@ type call_stats = {
   total_duration_ms : int;
   external_mcp_count : int;
   agent_internal_count : int;
-  last_assignment_id : string option;
 }
 
 (** {1 Recording} *)
 
 val string_of_source : call_source -> string
 val record_call :
-  ?source:call_source -> ?assignment_id:string -> tool_name:string ->
+  ?source:call_source -> tool_name:string ->
   disposition:('completed, 'deferred, 'failed) Tool_result.disposition ->
   duration_ms:int -> unit -> unit
 val record_call_if_known :
-  ?source:call_source -> ?assignment_id:string -> tool_name:string ->
+  ?source:call_source -> tool_name:string ->
   disposition:('completed, 'deferred, 'failed) Tool_result.disposition ->
   duration_ms:int -> unit -> unit
 

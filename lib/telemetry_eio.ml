@@ -58,12 +58,6 @@ type event =
          reconstructs it from [error_message] substrings. *)
       failure_class: Tool_result.tool_failure_class option [@default None];
     }
-  | Tool_assigned of {
-      agent_id: string;
-      profile: string;
-      tool_count: int;
-      assignment_id: string;
-    }
 [@@deriving yojson, show]
 
 (** Timestamped event record for storage *)
@@ -223,7 +217,7 @@ let summarize_tool_usage config : tool_usage_summary =
             update_tool_usage stats_by_tool ~tool_name ~success
               ~timestamp:record.timestamp
         | Agent_session_bound _ | Task_started _ | Task_completed _
-        | Error_occurred _ | Tool_assigned _ -> ()
+        | Error_occurred _ -> ()
       ) records;
       let summary = {
         telemetry_path;

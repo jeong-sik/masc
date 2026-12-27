@@ -23,7 +23,6 @@ let location = location_at root
 let expected_dir = function
   | Store.Root Transition_audit -> "/ws/.masc/transition-audit"
   | Store.Root Audit_approvals -> "/ws/.masc/audit-approvals"
-  | Store.Root Tool_events -> "/ws/.masc/tool-events"
   | Store.Root Verdicts -> "/ws/.masc/verdicts"
   | Store.Root Audit -> "/ws/.masc/audit"
   | Store.Root Telemetry -> "/ws/.masc/telemetry"
@@ -144,7 +143,6 @@ type expected_rule =
 let expected_rule = function
   | Store.Root Transition_audit -> Window
   | Store.Root Audit_approvals -> Window
-  | Store.Root Tool_events -> Window
   | Store.Root Verdicts -> Never
   | Store.Root Audit -> Window
   | Store.Root Telemetry -> Window

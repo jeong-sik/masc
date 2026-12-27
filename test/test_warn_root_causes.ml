@@ -559,45 +559,6 @@ let test_missing_current_task_reconciled_before_transition_hint () =
                check string "description is the registry's capability statement"
                  canonical description)))
 
-let test_tool_bundle_does_not_emit_full_universe_assignment () =
-  ignore (init_registry ());
-  Tool_assignment_telemetry.reset_for_testing ();
-  let dir =
-    Filename.concat
-      (Filename.get_temp_dir_name ())
-      (Printf.sprintf "masc_test_assignment_bundle_%d" (Random.int 1_000_000))
-  in
-  (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-  Fun.protect
-    ~finally:(fun () -> try Unix.rmdir dir with _ -> ())
-    (fun () ->
-      let config = Workspace.default_config dir in
-      let meta = make_meta ~name:"test-assignment-bundle" () in
-      let ctx_snapshot =
-        Keeper_context_runtime.create ~eio:false ~system_prompt:"test"
-      in
-      with_publication_recovery_registry ~registry_root:dir
-      @@ fun publication_recovery_registry ->
-      let publication_recovery =
-        publication_recovery_turn_context
-          ~registry:publication_recovery_registry
-          ~keeper_name:meta.name
-      in
-      let bundle =
-        Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
-          ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
-          ~config ~meta ~publication_recovery ~ctx_snapshot ()
-      in
-      Fun.protect
-        ~finally:bundle.cleanup
-        (fun () ->
-          check
-            (option string)
-            "bundle assembly must not claim an LLM-visible assignment"
-            None
-            (Tool_assignment_telemetry.find_latest_assignment_id
-               ~agent_id:meta.name)))
-
 (* ── Test 2: Atomic agent JSON writes ─────────────────────────── *)
 
 let test_atomic_write_not_empty () =
@@ -719,8 +680,6 @@ let () =
             test_memory_write_runs_beside_another_tool_in_one_provider_turn;
           test_case "missing current task reconciles before transition hint" `Quick
             test_missing_current_task_reconciled_before_transition_hint;
-          test_case "bundle assembly does not emit assignment" `Quick
-            test_tool_bundle_does_not_emit_full_universe_assignment;
           test_case "turn payload carries the full surface" `Quick
             test_keeper_names_do_not_narrow_tool_surface;
         ] );

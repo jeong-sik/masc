@@ -731,10 +731,8 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications ?(
    | None -> ());
 
   (* #10358: classify failure mode at the dispatch boundary so
-     telemetry carries the diagnostic.  Mirrors the vocabulary
-     [Tool_assignment_telemetry.emit_completed] uses below; hoisted
-     here so [track_tool_called] can fan out a paired
-     [Error_occurred] event for the previously-dead ADT variant. *)
+     telemetry carries the diagnostic, and [track_tool_called] can fan out
+     a paired [Error_occurred] event. *)
   let telemetry_error_kind =
     match failure_observation with
     | Some _ -> Telemetry_eio.error_kind_of_string "tool_failure"
@@ -777,45 +775,8 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications ?(
   record_mcp_server_operation_duration result ~duration_ms;
 
   (* Track in-memory call counter for all declared tool names (including hidden). *)
-  (* Tool assignment telemetry: Called → Completed causal chain.
-     Lookup latest assignment for this agent, emit Called at start
-     and Completed after result is known. *)
-  let assignment_id_opt =
-    Tool_assignment_telemetry.find_latest_assignment_id ~agent_id:agent_name
-  in
-  let called_assignment_id_opt =
-    match assignment_id_opt with
-    | Some _ ->
-        let args_hash =
-          Agent_core_sha256.hex (Yojson.Safe.to_string arguments)
-        in
-        Tool_assignment_telemetry.emit_called
-          ~agent_id:agent_name
-          ~tool_name:name
-          ~arguments_hash:args_hash
-          ~source:(Tool_registry.string_of_source source)
-          ()
-    | None -> None
-  in
-  (match called_assignment_id_opt with
-   | Some aid ->
-       let error_kind =
-         if not success then
-           Tool_assignment_telemetry.error_kind_of_string "tool_failure"
-         else None
-       in
-       Tool_assignment_telemetry.emit_completed
-         ~assignment_id:aid
-         ~tool_name:name
-         ~success
-         ~duration_ms:(float_of_int duration_ms)
-         ?error_kind
-         ()
-   | None -> ());
-
-  (* Track in-memory call counter for all declared tool names (including hidden). *)
-  Tool_registry.record_call_if_known ~source ?assignment_id:called_assignment_id_opt
-    ~tool_name:name ~disposition:result ~duration_ms ();
+  Tool_registry.record_call_if_known ~source ~tool_name:name ~disposition:result
+    ~duration_ms ();
 
   let activity_payload =
     activity_tool_called_payload

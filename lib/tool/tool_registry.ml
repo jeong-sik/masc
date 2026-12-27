@@ -31,7 +31,6 @@ type call_stats =
   ; total_duration_ms : int
   ; external_mcp_count : int
   ; agent_internal_count : int
-  ; last_assignment_id : string option
   }
 
 (** Global registry — process-lifetime. Protected by [registry_mu] against
@@ -85,7 +84,6 @@ let get_or_create_stats tool_name =
           ; total_duration_ms = 0
           ; external_mcp_count = 0
           ; agent_internal_count = 0
-          ; last_assignment_id = None
           }
         in
         Hashtbl.replace registry tool_name s;
@@ -94,7 +92,6 @@ let get_or_create_stats tool_name =
 
 let record_call
       ?(source = External_mcp)
-      ?assignment_id
       ~tool_name
       ~disposition
       ~duration_ms
@@ -118,8 +115,6 @@ let record_call
           (match source with External_mcp -> 1 | Agent_internal -> 0)
       ; agent_internal_count = previous.agent_internal_count +
           (match source with Agent_internal -> 1 | External_mcp -> 0)
-      ; last_assignment_id =
-          (match assignment_id with Some _ -> assignment_id | None -> previous.last_assignment_id)
       }
     in
     if not (Atomic.compare_and_set cell previous next) then publish ()
@@ -129,14 +124,13 @@ let record_call
 
 let record_call_if_known
       ?(source = External_mcp)
-      ?assignment_id
       ~tool_name
       ~disposition
       ~duration_ms
       ()
   =
   if is_known_tool tool_name
-  then record_call ~source ?assignment_id ~tool_name ~disposition ~duration_ms ()
+  then record_call ~source ~tool_name ~disposition ~duration_ms ()
 ;;
 
 let find_stats tool_name : call_stats option =

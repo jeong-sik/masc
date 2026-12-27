@@ -41,7 +41,6 @@ let dated_store root =
   | Tool_calls | Wire_capture -> Some (dated_tree root)
   | Transition_audit
   | Audit_approvals
-  | Tool_events
   | Verdicts
   | Audit
   | Telemetry
@@ -268,6 +267,7 @@ let workspace =
     ; no_reference "dated-jsonl-count-cache.json"
       (* Nor these copies of the tool-call rows. *)
     ; no_reference "tool_usage"
+    ; no_reference "tool-events"
     ; no_reference Server_mcp_transport_http_session.sessions_filename
     ; no_reference Host_fd_pressure_poller.state_filename
     ; no_reference Builtin_skill_package.skills_dirname

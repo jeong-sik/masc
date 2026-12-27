@@ -130,16 +130,15 @@ let () =
       , [ test_case "retained observations do not change" `Quick (fun () ->
             Tool_registry.reset ();
             Tool_registry.record_call ~tool_name:"snapshot_tool"
-              ~source:External_mcp ~assignment_id:"first"
+              ~source:External_mcp
               ~disposition:(Tool_result.Completed ()) ~duration_ms:10 ();
             let retained = List.assoc "snapshot_tool" (Tool_registry.get_stats ()) in
             Tool_registry.record_call ~tool_name:"snapshot_tool"
-              ~source:Agent_internal ~assignment_id:"second"
+              ~source:Agent_internal
               ~disposition:(Tool_result.Failed ()) ~duration_ms:20 ();
             let current = List.assoc "snapshot_tool" (Tool_registry.get_stats ()) in
             check int "retained count" 1 retained.call_count;
             check int "retained failures" 0 retained.failure_count;
-            check (option string) "retained assignment" (Some "first") retained.last_assignment_id;
             check int "current count" 2 current.call_count;
             check int "current duration" 30 current.total_duration_ms;
             check int "all dispositions partition calls" current.call_count

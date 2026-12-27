@@ -146,7 +146,12 @@ let test_cancellation_closes_partial_body ~observe = with_runtime (fun env sw ->
     Eio.Promise.resolve start_body ()) in
   let pool = Pool.create ~sw ~env () in
   let received, publish = Eio.Promise.create () in
-  let completed = if observe then Some publish else None in
+  let read () =
+    if observe then
+      Pool.request_with_completion pool ~completed:publish ~max_body_bytes:limit
+        ~method_:`GET ~url ~headers:[] ()
+    else Pool.request pool ~max_body_bytes:limit ~method_:`GET ~url ()
+  in
   let request_scope, give_scope = Eio.Promise.create () in
   let cancelled = ref false in
   let exception Fixture_cancel in
@@ -156,8 +161,7 @@ let test_cancellation_closes_partial_body ~observe = with_runtime (fun env sw ->
         Eio.Cancel.sub (fun context ->
           Eio.Promise.resolve give_scope context;
           try
-            let _result =
-              Pool.request pool ?completed ~max_body_bytes:limit ~method_:`GET ~url () in
+            let _result = read () in
             Alcotest.fail "cancelled partial response became a result"
           with Eio.Cancel.Cancelled Fixture_cancel -> cancelled := true)
       with Eio.Cancel.Cancelled Fixture_cancel when !cancelled -> ())
@@ -187,7 +191,7 @@ let test_completion_under_cancellation ~cancel_parent = with_runtime (fun env sw
   let exception Parent_cancel in
   Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
     let request () =
-      match Masc_http_client.request ~completed ~max_body_bytes:(String.length plain)
+      match Masc_http_client.request_with_completion ~completed ~max_body_bytes:(String.length plain)
               ~method_:`GET ~url ~headers:[ "Accept-Encoding", "gzip" ] () with
       | Ok _ -> Alcotest.fail "request returned before its scope was cancelled"
       | Error error -> Alcotest.fail (Masc_http_client.failure_to_string error)
@@ -385,7 +389,7 @@ let test_gzip_decompressed_body_limit = with_runtime (fun env sw ->
     else fixed_response flow payload) in
   let pool = Pool.create ~sw ~env () in
   let received, publish = Eio.Promise.create () in
-  (match Pool.request pool ~completed:publish ~max_body_bytes:max_bytes ~method_:`GET ~url
+  (match Pool.request_with_completion pool ~completed:publish ~max_body_bytes:max_bytes ~method_:`GET ~url
            ~headers:[ "Accept-Encoding", "gzip" ] () with
    | Ok _ -> Alcotest.fail "oversized decompressed gzip body succeeded"
    | Error (Pool.Body_limit_exceeded { status = 200; limit = l }) ->
@@ -406,10 +410,10 @@ let test_gzip_decompressed_body_limit = with_runtime (fun env sw ->
   Eio.Stream.take completed)
 
 let test_gzip_corrupt_and_bodyless = with_runtime (fun env sw ->
+  let bad = "not-a-valid-gzip-stream" in
   let url, completed, requests = start_server ~sw env (fun index flow ->
     match index with
     | 1 ->
-      let bad = "not-a-valid-gzip-stream" in
       Eio.Flow.copy_string
         (Printf.sprintf
            "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: %d\r\n\r\n%s"
@@ -425,7 +429,8 @@ let test_gzip_corrupt_and_bodyless = with_runtime (fun env sw ->
         flow) in
   let pool = Pool.create ~sw ~env () in
   let received, publish = Eio.Promise.create () in
-  (match Pool.request pool ~completed:publish ~method_:`GET ~url
+  (match Pool.request_with_completion pool ~completed:publish ~max_body_bytes:(String.length bad)
+           ~method_:`GET ~url
            ~headers:[ "Accept-Encoding", "gzip" ] () with
    | Error (Pool.Exchange_failed msg) ->
      Alcotest.(check bool) "mentions gzip decode failure" true

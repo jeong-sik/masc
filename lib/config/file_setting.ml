@@ -61,6 +61,10 @@ let checkpoint_history_retained =
   int "MASC_CHECKPOINT_HISTORY_RETAINED" Maintenance "checkpoint_history_retained"
 ;;
 
+let webhook_retention_days =
+  int "MASC_WEBHOOK_RETENTION_DAYS" Maintenance "webhook_retention_days"
+;;
+
 let cleanup_interval_sec =
   float "MASC_WORKSPACE_CLEANUP_INTERVAL_SEC" Workspace_cleanup "interval_sec"
 ;;

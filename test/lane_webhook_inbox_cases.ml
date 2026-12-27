@@ -7,9 +7,11 @@ open Masc
 module S = Lane_webhook_ingress_store
 module C = Lane_webhook_config
 module D = Keeper_durable_store
+module Panels = Keeper_fork_store
 
 let ok = function Ok value -> value | Error detail -> fail detail
 let stored = function Ok value -> value | Error error -> fail (S.error_to_string error)
+let panel_ok = function Ok value -> value | Error error -> fail (Panels.describe error)
 let fields json = Yojson.Safe.Util.to_assoc json
 
 let with_inbox f =
@@ -28,11 +30,23 @@ let admit ?protocol ?(context = Lane_webhook_wire.Plain) ?(body = {|{"status":"r
     ?(observed_at = 1_700_000_000.) ?(handoff = S.Offer) ?(repeat = S.Same_bytes) config source =
   S.admit ~config ~origin:(origin ?protocol ()) ~observed_at ~source ~repeat ~context ~handoff ~body
 
-let read config event_id =
+(* Every webhook so far has the rows it gets in the queues. *)
+let hand_over config = ok (S.drain ~config ~accept:(fun _ -> Ok ()))
+
+let nothing_unread () = Ok { S.events = []; keepers = [] }
+
+let prune ?(days = 1) ?(unread = nothing_unread) config =
+  stored (S.prune_settled ~config ~retention_days:days ~unread)
+
+let stored_body config event_id =
   match S.owned_body ~config ~access:Lane_addon_sources.Operator_configuration ~event_id with
-  | Ok (Some found) -> found
-  | Ok None -> fail ("no retained arrival " ^ event_id)
+  | Ok found -> found
   | Error unread -> fail (S.body_unread_to_string unread)
+
+let read config event_id =
+  match stored_body config event_id with
+  | Some found -> found
+  | None -> fail ("no retained arrival " ^ event_id)
 
 let receipt config event_id =
   let row, body = read config event_id in
@@ -90,7 +104,7 @@ let kept_deliveries_are_retained_and_never_offered () = with_inbox (fun ~base_pa
   let kept, _ = stored (admit ~handoff:S.Keep config refused) in
   let wanted, _ = stored (admit config (S.Sender (Named "wanted"))) in
   let _, again = stored (admit config refused) in
-  check bool "the retry is known" true (again = S.Already_retained);
+  check bool "the retry is known" true (again = S.Already_retained { attempt = 2 });
   let offered = ref [] in
   S.drain ~config ~accept:(fun row -> offered := row.S.event_id :: !offered; Ok ()) |> ok;
   check (list string) "only the wanted delivery is offered" [wanted.event_id] !offered;
@@ -102,7 +116,7 @@ let named_deliveries_are_retried_once () = with_inbox (fun ~base_path:_ config -
   let first, a = stored (admit config named) in
   let again, b = stored (admit config named) in
   check bool "a retry names the first event" true
-    (a = S.Retained && b = S.Already_retained && String.equal first.event_id again.event_id);
+    (a = S.Retained && b = S.Already_retained { attempt = 2 } && String.equal first.event_id again.event_id);
   check int "the retry is an attempt of that event" 2
     (List.length (S.recent_attempts ~config ~row:first ~limit:10 |> ok));
   check bool "different content under the same ID conflicts" true
@@ -130,7 +144,7 @@ let repeats_by_name_may_have_other_bytes () = with_inbox (fun ~base_path config 
   (* As after a restart, only the file knows the name. *)
   let again, b = arrive (Workspace.default_config base_path) 2 in
   check bool "the second arrival is the first event" true
-    (a = S.Retained && b = S.Already_retained && String.equal first.event_id again.event_id);
+    (a = S.Retained && b = S.Already_retained { attempt = 2 } && String.equal first.event_id again.event_id);
   check int "it is an attempt of that event" 2
     (List.length (S.recent_attempts ~config ~row:first ~limit:10 |> ok));
   check string "the event keeps its first body" {|{"sent":1}|} (snd (read config first.event_id));
@@ -155,7 +169,7 @@ let retry_after_inbox_cut () = with_inbox (fun ~base_path:_ config ->
   let first, a = stored (admit config named) in
   let retry, b = stored (admit config named) in
   check bool "retained and redelivered once in the current inbox" true
-    (a = S.Retained && b = S.Already_retained && first.event_id = retry.event_id);
+    (a = S.Retained && b = S.Already_retained { attempt = 2 } && first.event_id = retry.event_id);
   let previous = S.owned_body ~config ~access:Lane_addon_sources.Operator_configuration
       ~event_id:earlier |> Result.map_error S.body_unread_to_string |> ok in
   check bool "old activity cannot name a new receipt" true (Option.is_none previous))
@@ -262,7 +276,7 @@ let other_formats_are_refused () =
          ~event_id:("webhook:" ^ String.make 64 'a')));
     check bool "nothing in it is handed on" true (Result.is_error (S.drain ~config ~accept:(fun _ -> Ok ())));
     check bool "pruning refuses the earlier format" true
-      (match S.prune_settled ~config ~retention_days:1 with
+      (match S.prune_settled ~config ~retention_days:1 ~unread:nothing_unread with
        | Error (S.Other_format found) -> Int64.equal found version
        | Ok _ | Error (S.Conflicting_delivery | Storage_error _) -> false);
     check string "the file is left as it was" before (bytes ());
@@ -287,7 +301,7 @@ let preflight_reads_every_arrival () = with_inbox (fun ~base_path config ->
 
 let prune_settled_preserves_pending_and_vacuums () = with_inbox (fun ~base_path:_ config ->
   let path = S.database_path config in
-  check int "missing inbox is a no-op" 0 (stored (S.prune_settled ~config ~retention_days:1));
+  check int "missing inbox is a no-op" 0 (prune config);
   check bool "pruning creates no inbox" false (Sys.file_exists path);
   let now = Time_compat.now () in
   let old_at = now -. Masc_time_constants.days_to_seconds 2 in
@@ -308,12 +322,11 @@ let prune_settled_preserves_pending_and_vacuums () = with_inbox (fun ~base_path:
     sql path (Printf.sprintf
       "INSERT INTO keeper_receivers(event,keeper,principal) VALUES('%s','k1','p1')" row.event_id))
     [old_settled; old_pending; old_fresh_retry; fresh_settled];
-  check int "retention_days = 0 is a no-op" 0 (stored (S.prune_settled ~config ~retention_days:0));
-  check int "negative retention_days is a no-op" 0 (stored (S.prune_settled ~config ~retention_days:(-1)));
+  check int "retention_days = 0 is a no-op" 0 (prune ~days:0 config);
+  check int "negative retention_days is a no-op" 0 (prune ~days:(-1) config);
   check (list (option string)) "disabled retention leaves every observation"
     [Some "4"] (query_column path "SELECT count(*) FROM observations");
-  check int "old settled observation and its receiver and redelivery are pruned" 3
-    (stored (S.prune_settled ~config ~retention_days:1));
+  check int "old settled observation and its receiver and redelivery are pruned" 3 (prune config);
   let expected_events =
     List.sort String.compare [old_pending.event_id; old_fresh_retry.event_id; fresh_settled.event_id]
     |> List.map Option.some
@@ -329,6 +342,105 @@ let prune_settled_preserves_pending_and_vacuums () = with_inbox (fun ~base_path:
     (query_column path
        (Printf.sprintf "SELECT accepted FROM observations WHERE event='%s'" old_pending.event_id));
   ignore (read config old_pending.event_id))
+
+(* The daily pass keeps a webhook for the days saved in runtime.toml, and a day
+   when none is saved. *)
+let the_daily_pass_keeps_the_saved_days () = with_inbox (fun ~base_path:_ config ->
+  let arrived days =
+    let observed_at = Time_compat.now () -. Masc_time_constants.days_to_seconds days in
+    let row, _ = stored (admit ~observed_at ~handoff:S.Keep config (S.Sender Unnamed)) in
+    row.event_id in
+  let four_days = arrived 4 in
+  let two_days = arrived 2 in
+  let today = arrived 0 in
+  let pass saved =
+    Masc_test_deps.with_file_owned_values saved (fun () ->
+      Server_bootstrap_maintenance.prune_webhook_inbox config);
+    List.filter (fun event_id ->
+      Option.is_some (stored_body config event_id)) [four_days; two_days; today] in
+  check (list string) "three days are saved" [two_days; today]
+    (pass [File_setting.webhook_retention_days.store_name, "3"]);
+  check (list string) "nothing is saved" [today] (pass []))
+
+(* A Keeper can be away for longer than a webhook is kept. The daily pass
+   leaves the webhooks that wait in a queue and the one an open radio panel
+   reads, and removes them once the turn or the panel has ended. A queue that
+   cannot be read does not say what waits in it, so everything given to that
+   Keeper stays. An inbox from before [settled_observations_at] is searched in
+   another way, for the same webhooks. *)
+let the_daily_pass_waits_for_the_keepers ~settled_index () = with_inbox (fun ~base_path config ->
+  let module Queue = Keeper_event_queue_persistence in
+  let now = Time_compat.now () in
+  let observed_at = now -. Masc_time_constants.days_to_seconds 2 in
+  let grant keeper_name =
+    let row, _ = stored (admit ~observed_at config (S.Sender Unnamed)) in
+    let event = ok (S.envelope row) in
+    ok (S.grant_keeper ~config ~keeper:keeper_name ~principal_at_selection:"principal" event);
+    row, event in
+  let give keeper_name =
+    let row, event = grant keeper_name in
+    let stimulus =
+      Patchbay_keeper_delivery.keeper_event_stimulus ~now ~wake:Patchbay_first_class.Wake_carry
+        ~operator_authority:true ~outcome:None event in
+    (match ok (Queue.enqueue_stimulus_once_result ~already_delivered:(fun () -> Ok false)
+                 ~base_path ~keeper_name stimulus) with
+     | Queue.Enqueued -> ()
+     | Already_present -> fail "a new webhook was in the queue before");
+    row.event_id in
+  let end_turn keeper_name =
+    let selections = ok (Queue.pending_selections_result ~base_path ~keeper_name) in
+    ok (Queue.ack_all_pending_result ~base_path ~keeper_name ~selections ()) in
+  let panels =
+    panel_ok (Panels.open_store ~directory:(Common.masc_dir_from_base_path ~base_path)) in
+  let invite keeper =
+    let row, _ = grant keeper in
+    let invitation : Keeper_fork.input =
+      { keeper; trace = "lifetime"; parent = "turn"; task = None; basis = None;
+        persona = "persona"; route = "lane"; subject = "Talk on the show"; context = "context";
+        source = Panel { installation = "studio"; output = "panel"; event = row.event_id;
+                         channel_id = "main"; thread = "show"; ask = "ask"; revision = "context" } } in
+    match panel_ok (Panels.submit panels ~now invitation) with
+    | Panels.Created panel -> row.event_id, panel
+    | Panels.Existing _ -> fail "a new webhook had a panel before" in
+  let end_panel panel =
+    let ended = panel_ok (Panels.change panels ~now panel Panels.Cancel) in
+    match Panels.receipt ended with
+    | Some receipt ->
+        ignore (panel_ok (Panels.change panels ~now ended (Panels.Acknowledge receipt)) : Panels.row)
+    | None -> fail "the ended panel has no receipt" in
+  let waiting = give "away" and taken = give "present" and unknown = give "damaged" in
+  let on_air, panel = invite "guest" in
+  hand_over config;
+  end_turn "present";
+  if not settled_index then sql (S.database_path config) "DROP INDEX settled_observations_at";
+  let queue_file = List.fold_left Filename.concat (Common.keepers_runtime_dir_of_base ~base_path)
+      ["damaged"; Queue.snapshot_filename] in
+  Out_channel.with_open_text queue_file (fun out -> output_string out "{not a queue");
+  let pass () =
+    Server_bootstrap_maintenance.prune_webhook_inbox config;
+    List.filter (fun event_id -> Option.is_some (stored_body config event_id))
+      [waiting; taken; unknown; on_air] in
+  check (list string) "only the webhook whose turn has ended is removed" [waiting; unknown; on_air]
+    (pass ());
+  end_turn "away";
+  end_panel panel;
+  check (list string) "the next ones follow their turn and their panel" [unknown] (pass ()))
+
+(* A webhook can be handed over while a prune reads the queues, after the queue
+   that it goes to was read. *)
+let a_late_handover_survives_the_prune () = with_inbox (fun ~base_path:_ config ->
+  let observed_at = Time_compat.now () -. Masc_time_constants.days_to_seconds 2 in
+  let arrive handoff =
+    let row, _ = stored (admit ~observed_at ~handoff config (S.Sender Unnamed)) in
+    row.event_id in
+  let settled = arrive S.Keep in
+  let late = arrive S.Offer in
+  let kept event_id = Option.is_some (stored_body config event_id) in
+  let removed = prune config ~unread:(fun () -> hand_over config; nothing_unread ()) in
+  check int "the webhook before it is removed" 1 removed;
+  check (pair bool bool) "the one handed over meanwhile stays" (false, true) (kept settled, kept late);
+  check int "and goes with the next prune" 1 (prune config);
+  check bool "when no Keeper has it left to read" false (kept late))
 
 (* The first write cannot commit while a reader holds the file. A cancelled
    caller waits for its system thread to end, so an arrival that waited inside
@@ -404,6 +516,7 @@ let arrivals_are_stored_while_old_rows_are_pruned () = with_inbox (fun ~base_pat
     | _ -> fail "the inbox gave no count" in
   let old = Printf.sprintf "at<%.1f" (now -. day) in
   arrive "recent";
+  hand_over config;
   fill config ~count:200 ~at:(now -. (2. *. day));
   (* More recent rows than one step looks at, and old ones behind them. *)
   fill config ~count:600 ~at:(now -. (day /. 2.));
@@ -414,8 +527,7 @@ let arrivals_are_stored_while_old_rows_are_pruned () = with_inbox (fun ~base_pat
   Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close reader : bool)) (fun () ->
     read_step "BEGIN; SELECT count(*) FROM observations";
     Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
-      let prune = Eio.Fiber.fork_promise ~sw (fun () ->
-        stored (S.prune_settled ~config ~retention_days:1)) in
+      let prune = Eio.Fiber.fork_promise ~sw (fun () -> prune config) in
       (* Once this file is there, the first step is writing. It cannot commit
          before the reader is done, so the arrival comes in the middle of it. *)
       while not (Sys.file_exists (path ^ "-journal") || Eio.Promise.is_resolved prune) do
@@ -436,6 +548,7 @@ let settled_index_used_on_fresh_and_skipped_on_legacy_dbs () = with_inbox (fun ~
   let day = Masc_time_constants.days_to_seconds 1 in
   let now = Time_compat.now () in
   ignore (stored (admit ~observed_at:now config (S.Sender (Named "fresh"))));
+  hand_over config;
   let has_settled_index () =
     query_column path
       "SELECT name FROM sqlite_master WHERE type='index' AND name='settled_observations_at'"
@@ -458,8 +571,7 @@ let settled_index_used_on_fresh_and_skipped_on_legacy_dbs () = with_inbox (fun ~
   let version_before = query_int path "PRAGMA user_version" in
   fill ~body_expr:"randomblob(32768)" config ~count:32 ~at:(now -. (2. *. day));
   let pages_before = query_int path "PRAGMA page_count" in
-  check int "fallback prune removes expired rows" 32
-    (stored (S.prune_settled ~config ~retention_days:1));
+  check int "fallback prune removes expired rows" 32 (prune config);
   check (list (option string)) "live prune does not create settled_observations_at"
     [] (has_settled_index ());
   check int "user_version stays unchanged" version_before
@@ -470,8 +582,7 @@ let settled_index_used_on_fresh_and_skipped_on_legacy_dbs () = with_inbox (fun ~
     (pages_before - query_int path "PRAGMA page_count" > 64);
   check int "fresh row survives fallback prune" 1
     (query_int path "SELECT count(*) FROM observations");
-  check int "second prune is a no-op" 0
-    (stored (S.prune_settled ~config ~retention_days:1)))
+  check int "second prune is a no-op" 0 (prune config))
 
 (* Row [sequence = last] can have the earliest timestamp due to clock skew.
    Keeping [sequence = last] alive until the final step prevents SQLite from
@@ -494,8 +605,7 @@ let concurrent_expired_keep_arrival_survives_prune () = with_inbox (fun ~base_pa
   Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close reader : bool)) (fun () ->
     read_step "BEGIN; SELECT count(*) FROM observations";
     Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
-      let prune = Eio.Fiber.fork_promise ~sw (fun () ->
-        stored (S.prune_settled ~config ~retention_days:1)) in
+      let prune = Eio.Fiber.fork_promise ~sw (fun () -> prune config) in
       while not (Sys.file_exists (path ^ "-journal") || Eio.Promise.is_resolved prune) do
         Eio.Time.sleep env#clock 0.001
       done;
@@ -533,8 +643,7 @@ let prune_settled_reclaims_more_than_64_freed_pages () = with_inbox (fun ~base_p
   fill ~body_expr:"randomblob(32768)" config ~count:32 ~at:(now -. (2. *. day));
   let pages_before = query_int path "PRAGMA page_count" in
   let bytes_before = (Unix.stat path).Unix.st_size in
-  check int "expired heavy rows are pruned" 32
-    (stored (S.prune_settled ~config ~retention_days:1));
+  check int "expired heavy rows are pruned" 32 (prune config);
   let freelist_after = query_int path "PRAGMA freelist_count" in
   let pages_after = query_int path "PRAGMA page_count" in
   let bytes_after = (Unix.stat path).Unix.st_size in
@@ -546,8 +655,7 @@ let prune_settled_reclaims_more_than_64_freed_pages () = with_inbox (fun ~base_p
   sql path (Printf.sprintf "DELETE FROM observations WHERE at < %.1f" (now -. 60.));
   check bool "manual delete left more than 64 freelist pages" true
     (query_int path "PRAGMA freelist_count" > 64);
-  check int "no expired rows deleted" 0
-    (stored (S.prune_settled ~config ~retention_days:1));
+  check int "no expired rows deleted" 0 (prune config);
   check int "leftover freelist pages are reclaimed on zero-delete prune" 0
     (query_int path "PRAGMA freelist_count");
   check int "fresh kept observation survives" 1
@@ -575,6 +683,14 @@ let cases = [
     arrivals_are_stored_while_old_rows_are_pruned;
   test_case "pruning settled rows preserves pending work and enables incremental auto_vacuum" `Quick
     prune_settled_preserves_pending_and_vacuums;
+  test_case "the daily pass keeps a webhook for the saved days" `Quick
+    the_daily_pass_keeps_the_saved_days;
+  test_case "the daily pass keeps a webhook that a Keeper has not read" `Quick
+    (the_daily_pass_waits_for_the_keepers ~settled_index:true);
+  test_case "the daily pass keeps it in an inbox without the settled index too" `Quick
+    (the_daily_pass_waits_for_the_keepers ~settled_index:false);
+  test_case "a webhook handed over during a prune is not removed by it" `Quick
+    a_late_handover_survives_the_prune;
   test_case "settled_observations_at is used on fresh inboxes and avoided via chunk fallback on existing ones" `Quick
     settled_index_used_on_fresh_and_skipped_on_legacy_dbs;
   test_case "a concurrent expired Keep arrival survives an in-flight indexed prune" `Quick

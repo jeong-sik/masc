@@ -25,7 +25,7 @@ let receive request reqd =
         ~on_body:(fun body ->
           match Ingress.accept_http ~config ~installation_id ~binding_id ~headers:(Httpun.Headers.to_list request.headers) ~body with
           | Ok (Ingress.Event_retained {event_id;acceptance;handoff=_}) ->
-              let status = match acceptance with Lane_webhook_ingress_store.Retained -> "retained" | Already_retained -> "already_retained" in
+              let status = match acceptance with Lane_webhook_ingress_store.Retained -> "retained" | Already_retained _ -> "already_retained" in
               reply request reqd `Accepted (`Assoc ["event_id",`String event_id;"state",`String status])
           | Ok (Ingress.Slack_acknowledged _ | Ingress.Slack_ssl_check) ->
               H.Response.bytes ~status:`OK ~content_type:"text/plain; charset=utf-8"
@@ -117,12 +117,7 @@ let activity scope kind state _actor request reqd =
         let base_path = config.base_path in
         let page = match kind with
           | Traffic ->
-              let feed page =
-                let operator = Server_auth.request_credential_standing () = Server_auth.Operator_credential in
-                page
-                |> Result.map (Lane_webhook_activity.enrich_page ~config ~operator ~readers)
-                |> Result.map (External_activity_message.enrich_page ~base_path)
-              in
+              let feed = Result.map (External_activity_message.enrich_page ~base_path) in
               (match selection with
                | Visibility webhooks -> feed (A.page_with_visibility ~webhooks ~base_path ~readers ~before)
                | From_receipt id -> feed (A.from_receipt ~id ~base_path ~readers ~before)
@@ -541,7 +536,7 @@ let poke_inbound_webhook state _actor request reqd =
               let state_str =
                 match acceptance with
                 | Lane_webhook_ingress_store.Retained -> "retained"
-                | Already_retained -> "already_retained"
+                | Already_retained _ -> "already_retained"
               in
               Server_no_store.json_with_cors ~status:`Accepted request reqd
                 (`Assoc [

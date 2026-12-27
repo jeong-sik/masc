@@ -125,6 +125,17 @@ val deliver_to_keeper :
     with [cable_id]. Nothing is retried and nothing is stored elsewhere.
     [Eio.Cancel.Cancelled] propagates. *)
 
+val unread_webhooks :
+  base_path:string -> unit -> (Lane_webhook_ingress_store.unread, string) result
+(** The webhooks that a Keeper still has to read: those with a row in a
+    Keeper's queue, and those of the radio panels that are not settled. The
+    Keepers whose queue could not be read are named instead, each with a
+    warning in the log. [Error] when the queues could not be listed or the
+    panels not read.
+
+    A call that waits for an approval is not among them: the stored request
+    has its arguments as text to show, not the webhook as a value. *)
+
 val keeper_receiver : string -> string Patchbay_loop_laws.Recipients.receiver
 (** Whose Keeper the name is, for a patch that is being saved
     ({!Patchbay_toml.authorize_write}). Each call reads the accounts. *)

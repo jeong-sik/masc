@@ -20,6 +20,10 @@ val panel_claimed : base_path:string -> keeper:string -> event:string -> (bool, 
 (** Blocking event ownership read. Safe before server installation and
     after shutdown, including when the route is currently disabled. *)
 
+val open_panels : base_path:string -> (string list, string) result
+(** {!Keeper_fork_store.open_panels} of the workspace, read as
+    {!panel_claimed} is. *)
+
 val owner_changed : base_path:string -> unit
 (** Non-yielding readiness hint. Takes the registry's canonical base path. *)
 

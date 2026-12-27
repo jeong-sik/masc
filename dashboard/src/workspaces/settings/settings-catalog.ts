@@ -232,7 +232,7 @@ export const SETTINGS_PAGES = [
     title: { ko: '기록 보관 · 로그 · 지표', en: 'Records, logs & metrics' },
     about: { ko: '기록을 며칠 동안 두고 무엇을 로그에 남길지, 지표를 어디로 보낼지 정합니다.', en: 'Choose how long records are kept, what is logged, and where metrics are sent.' },
     sections: [
-      { id: 'days', title: { ko: '보관하는 기간과 수', en: 'How long and how many' }, holds: ['maintenance.jsonl_retention_days', 'maintenance.runtime_manifest_retention_days', 'maintenance.terminal_schedule_retention_days', 'maintenance.task_archive_retention_days', 'maintenance.checkpoint_history_retained', 'patch_walks.answer_retention_days'] },
+      { id: 'days', title: { ko: '보관하는 기간과 수', en: 'How long and how many' }, holds: ['maintenance.jsonl_retention_days', 'maintenance.runtime_manifest_retention_days', 'maintenance.terminal_schedule_retention_days', 'maintenance.task_archive_retention_days', 'maintenance.checkpoint_history_retained', 'maintenance.webhook_retention_days', 'patch_walks.answer_retention_days'] },
       { id: 'wire', title: { ko: '모델과 주고받은 원문', en: 'Raw exchanges with models' }, holds: ['wire_capture'] },
       { id: 'log', title: { ko: '서버 로그', en: 'Server log' }, holds: ['debug', 'process_memory_log'] },
       { id: 'otel', title: { ko: '지표와 추적 보내기 (OpenTelemetry)', en: 'Sending metrics and traces (OpenTelemetry)' }, holds: ['otel'] },

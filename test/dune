@@ -5886,7 +5886,7 @@
 (test
  (name test_lane_webhook_binding)
  (modules test_lane_webhook_binding lane_webhook_cloudevent_cases lane_webhook_inbox_cases)
- (libraries masc_test_deps digestif))
+ (libraries masc_test_deps masc.patchbay_stage digestif))
 
 (test
  (name test_external_activity)

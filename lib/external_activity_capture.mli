@@ -33,8 +33,8 @@ val chat :
 val webhook :
   base_path:string -> connection:Lane_webhook_binding.connection ->
   key:string -> at:float ->
-  ?receipt_id:string -> ?detail:External_activity.detail_code ->
-  External_activity.webhook -> unit
+  ?receipt_id:string -> ?arrival:External_activity_arrival.t ->
+  ?detail:External_activity.detail_code -> External_activity.webhook -> unit
 
 val decision :
   base_path:string -> keeper:string -> approval_id:string -> tool:string ->

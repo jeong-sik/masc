@@ -33,6 +33,12 @@ let panel_claimed ~base_path ~keeper ~event =
   |> Result.map_error Keeper_fork_store.describe
 ;;
 
+let open_panels ~base_path =
+  let store = Option.map Keeper_fork_runner.store (find ~base_path) in
+  Keeper_fork_store.open_panels store ~directory:(Common.masc_dir_from_base_path ~base_path)
+  |> Result.map_error Keeper_fork_store.describe
+;;
+
 let start ?offer ?changed ?released ~sw ~base_path ~prepare hooks =
   Eio.Switch.check sw;
   let path = key base_path in

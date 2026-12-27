@@ -55,12 +55,15 @@ val keeper : string -> owner option
 
 val observe :
   base_path:string -> owner:owner -> key:string -> at:float ->
-  ?receipt_id:string -> ?detail:detail_code -> ?source:chat_source ->
-  ?uploads:Connector_upload.t list -> ?webhook_run:string -> event -> unit
+  ?receipt_id:string -> ?arrival:External_activity_arrival.t -> ?detail:detail_code ->
+  ?source:chat_source -> ?uploads:Connector_upload.t list -> ?webhook_run:string -> event -> unit
 (** Best effort after admission or an actual transport result. The key is
     hashed with its scope and direction, and retries retain the first row.
     [receipt_id] is accepted only on inbound webhook receipts and names the
     RBAC-protected receipt event ID, never payload bytes or secrets.
+    [arrival] belongs to a row with a [receipt_id]. Unlike the rest of the row
+    it follows a retry, so a page shows as ["delivery"] how often the webhook
+    has come and when it last did.
     [uploads] belongs only on outbound Slack and Discord rows of the
     matching service. It retains typed outcomes and opaque references even
     when a partial send has no readable text.
@@ -163,8 +166,8 @@ val gate_identities : base_path:string -> (owner * string) list -> Yojson.Safe.t
     Older entries with no corresponding observation have no labels. *)
 
 val prune : base_path:string -> retention_days:int -> (int, error) result
-(** Removes [activity] rows older than [retention_days] days (cascading to
-    [message_sources] and [webhook_runs] when present), commits, then runs
+(** Removes [activity] rows older than [retention_days] days, with what the
+    tables beside it keep about them, commits, then runs
     [PRAGMA optimize] and, when [auto_vacuum] is [INCREMENTAL],
     [PRAGMA incremental_vacuum(64)]. Returns [Ok 0] without creating or
     modifying the database when [retention_days <= 0] or the database file

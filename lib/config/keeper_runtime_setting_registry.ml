@@ -1544,6 +1544,11 @@ let all =
       ~consumers:[ "Keeper_turn_checkpoint"; "Keeper_context_core"; "Keeper_official_client_host" ]
       ~category:Maintenance
       "Past checkpoints of a session kept beside the current one; 0 keeps none"
+  ; file_setting File_setting.webhook_retention_days (Integer Number_unit.Days) display_int
+      ~range:(int_range ~min:1 ())
+      ~consumers:[ "Server_bootstrap_maintenance" ]
+      ~category:Maintenance
+      "Days a received webhook stays in the inbox"
   ; file_setting File_setting.cleanup_interval_sec (Float Number_unit.Seconds) display_file_float
       ~range:(float_above 0.0)
       ~consumers:[ "Server_keeper_build_maintenance" ]

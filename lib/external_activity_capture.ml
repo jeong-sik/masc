@@ -17,14 +17,15 @@ type observation = {
   key : string;
   at : float;
   receipt_id : string option;
+  arrival : External_activity_arrival.t option;
   detail : A.detail_code option;
   event : payload;
 }
 
-let write { base_path; owner; key; at; receipt_id; detail; event } =
+let write { base_path; owner; key; at; receipt_id; arrival; detail; event } =
   match event with
   | Traffic { event; source; uploads; webhook_run } ->
-      A.observe ~base_path ~owner ~key ~at ?receipt_id ?detail ?source ~uploads ?webhook_run event
+      A.observe ~base_path ~owner ~key ~at ?receipt_id ?arrival ?detail ?source ~uploads ?webhook_run event
   | Gate_identity { provider_id; remote_name } ->
     (* Auto-resolution may already have published its Gate event. Refresh
        that same projection once its service label is actually readable. *)
@@ -109,7 +110,7 @@ let gate_identity ~base_path ~keeper ~provider_id ~remote_name =
     Option.iter (fun owner ->
       observe (fun () ->
         { base_path; owner; key = approval_id; at = Time_compat.now ();
-          receipt_id = None; detail = None;
+          receipt_id = None; arrival = None; detail = None;
           event = Gate_identity { provider_id; remote_name } })) owner
 
 let decision ~base_path ~keeper ~approval_id ~tool =
@@ -117,7 +118,7 @@ let decision ~base_path ~keeper ~approval_id ~tool =
   fun ~asked_at ~at outcome ->
     Option.iter (fun owner ->
       observe (fun () ->
-        { base_path; owner; key = approval_id; at; receipt_id = None; detail = None;
+        { base_path; owner; key = approval_id; at; receipt_id = None; arrival = None; detail = None;
           event = Settlement { tool; asked_at; outcome } })) owner
 
 let chat ~base_path ~keeper ?room ?key channel =
@@ -127,17 +128,17 @@ let chat ~base_path ~keeper ?room ?key channel =
       observe (fun () ->
         let key = match key with Some id -> id | None -> Random_id.uuid_v7 () in
         { base_path; owner; key; at = Time_compat.now ();
-          receipt_id = None; detail = None;
+          receipt_id = None; arrival = None; detail = None;
           event = Traffic { event = A.Chat { channel; room; interaction }; source; uploads; webhook_run = None } })) owner
 
 let webhook ~base_path ~(connection : Lane_webhook_binding.connection) ~key ~at
-    ?receipt_id ?detail delivery =
+    ?receipt_id ?arrival ?detail delivery =
   observe (fun () ->
     let owner = match connection.identity with
       | Installation -> A.Installation
       | Keeper name -> A.Keeper { name; principal = connection.principal_fingerprint } in
     let installation = connection.installation_id and binding = connection.binding_id in
     let key = Yojson.Safe.to_string (`List [`String installation; `String binding; `String key]) in
-    { base_path; owner; key; at; receipt_id; detail;
+    { base_path; owner; key; at; receipt_id; arrival; detail;
       event = Traffic { event = A.Webhook { installation; binding; delivery }; source = None; uploads = [];
         webhook_run = Some connection.run_id } })

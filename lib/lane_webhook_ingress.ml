@@ -64,7 +64,7 @@ let admission_error ~base_path ~connection ~now = function
 let arrival handoff (acceptance : S.acceptance) : External_activity.webhook =
   match acceptance, handoff with
   | Retained, S.Keep -> Kept
-  | Retained, Offer | Already_retained, (Offer | Keep) -> Received
+  | Retained, Offer | Already_retained _, (Offer | Keep) -> Received
 
 (* A delivery the operator's condition does not ask for is kept as evidence and
    rings no cable. The log names the receipt, never the payload. *)
@@ -81,6 +81,17 @@ let naming ~inbound ~(handoff : S.handoff) (received : Lane_webhook_wire.accepte
       let name = match handoff with Offer -> name | Keep -> name ^ " kept" in
       S.Sender (Lane_webhook_wire.Named name), S.Same_name
   | None -> S.Sender received.delivery, S.Same_bytes
+
+(* The list of deliveries keeps a row longer than the inbox keeps the webhook.
+   A name that comes back after its webhook was removed is another arrival and
+   gets its own row. A repeat has the time of the first arrival, so it adds
+   none and is counted on that row. *)
+let list_arrival ~base_path ~connection ~now (row : S.row) (acceptance : S.acceptance) arrived =
+  let count = match acceptance with Retained -> 1 | Already_retained { attempt } -> attempt in
+  External_activity_capture.webhook ~base_path ~connection
+    ~key:(Printf.sprintf "%s %h" row.event_id row.observed_at)
+    ~at:row.observed_at ~receipt_id:row.event_id
+    ~arrival:{ count; last_at = now; occurrence = Lane_webhook_activity.occurrence row } arrived
 
 let report_kept ~(connection : B.connection) ~event_id = function
   | External_activity.Kept ->
@@ -137,8 +148,7 @@ let accept_resolved_http ~allow_challenge ~resolve ~after_commit ~config ~now ~h
               ~source ~repeat ~context:authenticated.context ~body
             |> Result.map_error (admission_error ~base_path ~connection ~now) in
           let arrived = arrival handoff acceptance in
-          External_activity_capture.webhook ~base_path ~connection
-            ~key:row.event_id ~at:row.observed_at ~receipt_id:row.event_id arrived;
+          list_arrival ~base_path ~connection ~now row acceptance arrived;
           report_kept ~connection ~event_id:row.event_id arrived;
           after_commit row;
           let receipt = {event_id=row.event_id;acceptance;handoff} in
@@ -229,8 +239,7 @@ let poke ~config ~installation_id ~binding_id ~expected_source_revision ~can_tri
       |> Result.map_error (admission_error ~base_path ~connection ~now)
     in
     let arrived = arrival handoff acceptance in
-    External_activity_capture.webhook ~base_path ~connection
-      ~key:row.event_id ~at:row.observed_at ~receipt_id:row.event_id arrived;
+    list_arrival ~base_path ~connection ~now row acceptance arrived;
     report_kept ~connection ~event_id:row.event_id arrived;
     offer ~config row;
     Ok { event_id = row.event_id; acceptance; handoff }

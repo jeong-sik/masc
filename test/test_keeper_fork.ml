@@ -122,12 +122,16 @@ let unknown_dialogue db reopen _ =
 let panel_replay db _ path =
   let directory = Filename.dirname path in
   let claimed store = ok (S.panel_claimed store ~directory ~keeper ~event:"event:one") in
-  check "no occurrence" (not (claimed None));
+  let reading store = ok (S.open_panels store ~directory) in
+  check "no occurrence" (not (claimed None) && reading None = []);
+  ignore (create db (input "a turn's own work"));
   let input = invitation "episode" "one" in
   let pending = create db input in
   check "held while live" (claimed (Some db));
+  check "its webhook is still read" (reading (Some db) = ["event:one"] && reading None = ["event:one"]);
   ignore (ack db (step db pending Cancel));
   check "held on cold replay after join" (claimed None);
+  check "its webhook is read no more" (reading None = []);
   check "another lifetime cannot claim the same source"
     (S.submit db ~now:105. {input with trace="new"} = Error Input_conflict);
   check "recipient owns the occurrence"

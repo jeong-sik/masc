@@ -26,7 +26,11 @@ type row = private {
   origin : origin; source : source; event_id : string; body_digest : string;
   revision : string; previous : string option; receipt : string; observed_at : float;
 }
-type acceptance = Retained | Already_retained
+type acceptance =
+  | Retained
+  | Already_retained of { attempt : int }
+      (** The number of this arrival. The one that was retained is 1. *)
+
 (** Whether a new row waits for {!drain}. [Keep] retains the receipt as
     settled: the connection's [deliver_when] does not hold for its payload. *)
 type handoff = Offer | Keep
@@ -70,13 +74,6 @@ val grant_keeper : config:Workspace.config -> keeper:string -> principal_at_sele
 val authorized_body : config:Workspace.config -> operator:bool -> can_read_keeper:(string -> bool) ->
   event_id:string -> ((row * string) option,string) result
 type attempt = { number : int; at : float }
-val visible_receipts :
-  config:Workspace.config -> operator:bool ->
-  can_read_keeper:(name:string -> principal:string -> bool) -> event_ids:string list ->
-  ((row * attempt) list, string) result
-(** Read metadata for one authorized activity page in a single transaction.
-    Match the frozen principal. Never resolve the receipt body. *)
-
 val recent_attempts : config:Workspace.config -> row:row -> limit:int -> (attempt list,string) result
 (** Latest deliveries first, for an already authorized receipt. The
     immutable observation is attempt 1. *)
@@ -125,19 +122,30 @@ val inspect :
     every row: a live server keeps storing arrivals, and [f] sees those that
     came meanwhile. *)
 
-val prune_settled : config:Workspace.config -> retention_days:int -> (int, error) result
-(** Removes accepted observations (and their [keeper_receivers] and
-    [redeliveries] rows) older than [retention_days] days that have no
-    redelivery within the retention window, then runs [PRAGMA optimize] and,
-    when [auto_vacuum] is [INCREMENTAL], reclaims freed pages in bounded
-    [PRAGMA incremental_vacuum(1024)] chunks that yield to waiting arrivals
-    between chunks. When [settled_observations_at] is present (created on new
-    databases), expired rows are selected directly via that partial index; on
-    existing format-4 databases without it, pruning falls back to bounded
-    sequence chunks without taking a live DDL lock. Pending observations
-    ([accepted = 0]) and their child rows are never removed. It removes only
-    qualifying rows present when it starts, in steps that each commit, so
-    arrivals are stored between them, concurrent arrivals are never removed by
-    an in-flight prune, and an error keeps what earlier steps removed. Returns
-    [Ok 0] without creating or modifying the database when
-    [retention_days <= 0], the file is absent, or the file has version 0. *)
+type unread = { events : string list; keepers : string list }
+(** The webhooks that a Keeper still has to read, and the Keepers for whom
+    that could not be told. *)
+
+val prune_settled :
+  config:Workspace.config -> retention_days:int ->
+  unread:(unit -> (unread, string) result) -> (int, error) result
+(** Removes the webhooks (with their [keeper_receivers] and [redeliveries]
+    rows) that last arrived more than [retention_days] days ago. These stay
+    whatever their age: a webhook that is not handed over yet ([accepted = 0])
+    and the ones that came after it, the [events] of [unread], and every
+    webhook given to one of its [keepers]. [unread] is asked once, after the
+    prune has found the oldest webhook not handed over, so one that is handed
+    over meanwhile stays as well. Nothing is removed when it is an [Error].
+
+    Then runs [PRAGMA optimize] and, when [auto_vacuum] is [INCREMENTAL],
+    reclaims freed pages in bounded [PRAGMA incremental_vacuum(1024)] chunks
+    that yield to waiting arrivals between chunks. When
+    [settled_observations_at] is present (created on new databases), expired
+    rows are selected directly via that partial index; on existing format-4
+    databases without it, pruning falls back to bounded sequence chunks without
+    taking a live DDL lock. It removes only qualifying rows present when it
+    starts, in steps that each commit, so arrivals are stored between them,
+    concurrent arrivals are never removed by an in-flight prune, and an error
+    keeps what earlier steps removed. Returns [Ok 0] without creating or
+    modifying the database when [retention_days <= 0], the file is absent, or
+    the file has version 0. *)

@@ -199,6 +199,17 @@ decoded payload. Append `/body` for the original request bytes. Slack
 form receipts withhold their raw bytes, as described below. Access follows
 the installation or personal owner and the concrete wired recipients.
 
+Once a day, masc removes the receipts that last arrived more than a day ago. A
+receipt that still waits to be routed, or to be read by a Keeper it was delivered
+to, stays until that is done. A tool call that waits for an approval does not
+keep the receipt it names. If the receipt is gone when the call is approved, masc
+refuses a call to a tool that
+[acts on a delivery as its recipient](#act-on-a-delivery-as-its-recipient). To
+keep receipts longer, set `webhook_retention_days` under `[maintenance]` in
+`runtime.toml`. The list of deliveries in the Dashboard keeps its rows for
+`jsonl_retention_days`, 30 by default. They still show the event and how often it
+came, without the payload.
+
 ### Deliver only some events
 
 A sender often reports more than a Keeper should wake for. GitHub sends one
@@ -310,9 +321,13 @@ time, and rings no cable. The same order with another status is a new event.
   occurrence ID or timestamp when the sender supplies one.
 - A retained name can conflict (HTTP 409) after changing the connection's
   identity or output, or the installation's run ID.
-- A repeat is known as long as its first receipt is kept. masc removes a settled
-  receipt when neither it nor a repeat has arrived for `jsonl_retention_days`
-  under `[maintenance]` in `runtime.toml`, 30 by default.
+- A repeat is known as long as its first receipt is kept: a day after the last
+  arrival, or `webhook_retention_days` if you set it. Sent again after that, it
+  is received anew and its Keepers are told again. A Keeper is not told if its
+  row for the event left the queue earlier on the same UTC day, because a turn
+  took it or someone cancelled or moved it. A Keeper that took the event as a
+  radio panel is not told on any day. A walk, a Fusion run, an add-on action and
+  a radio panel that it started before do not start again.
 - Other fields make other names: after you change `event_key`, a repeat of an
   earlier delivery is a new event once. The owner of a personal connection has
   to approve its signing key again after such a change.

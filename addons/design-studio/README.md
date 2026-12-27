@@ -6,6 +6,9 @@ ordinary HTML and CSS. Each version of it is a numbered draft, such as
 drawn in a Chromium on this machine and measured, and the Keeper reads what is
 broken and what its edit did to the rest of the page.
 
+To set it up and choose a first design, read the Korean guide:
+[디자인 스튜디오 사용법](../../docs/guides/design-studio.md).
+
 ## Install in a workspace
 
 masc brings the worker (`masc-addon-worker design-studio`) and the program that

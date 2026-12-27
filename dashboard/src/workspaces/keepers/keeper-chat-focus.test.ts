@@ -176,6 +176,54 @@ it('keeps keyboard focus and scroll when a new destination arrives before the sc
   expect(list.scrollTop).toBe(list.scrollHeight)
 })
 
+it('follows a return across a draft resize but lets the reader interrupt it by one pixel', () => {
+  let resized: () => void
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { resized = callback }
+    observe() {}
+    disconnect() {}
+  })
+  function Feed({ turn }: { turn: number }) {
+    const scroll = useTranscriptScroll()
+    useFollowTail(scroll, { signature: String(turn), rowCount: turn, isLoading: false })
+    return html`
+      <div role="log" tabIndex=${0} ref=${scroll.listRef} onScroll=${scroll.onScroll}>
+        <div ref=${scroll.feedRef}>${turn}</div>
+      </div>
+      ${scroll.latest && html`<button onClick=${scroll.latest.go}>Latest</button>`}
+    `
+  }
+  const view = render(html`<${Feed} turn=${1} />`)
+  const list = screen.getByRole('log')
+  let height = 290
+  let top = 0
+  // The browser clamps writes immediately but delivers the scroll later.
+  Object.defineProperties(list, {
+    scrollHeight: { value: 477 },
+    clientHeight: { get: () => height },
+    scrollTop: { get: () => top, set: (value: number) => { top = Math.min(value, list.scrollHeight - height) } },
+  })
+  fireEvent.scroll(list)
+  fireEvent.click(screen.getByRole('button'))
+  expect(list.scrollTop).toBe(187)
+  height = 193
+  fireEvent.scroll(list)
+  act(() => resized())
+  expect(list.scrollTop).toBe(284)
+  expect(document.activeElement).toBe(list)
+  expect(screen.queryByRole('button')).toBeNull()
+
+  // A different position before the next notification belongs to the reader.
+  list.scrollTop -= 1
+  height -= 10
+  fireEvent.scroll(list)
+  act(() => resized())
+  view.rerender(html`<${Feed} turn=${2} />`)
+  expect(list.scrollTop).toBe(283)
+  fireEvent.click(screen.getByRole('button'))
+  expect(list.scrollTop).toBe(294)
+})
+
 it('takes what is typed once it opens, and Escape gives the keys back to the page', () => {
   open()
   expect(document.activeElement).toBe(box())

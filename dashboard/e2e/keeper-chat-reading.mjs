@@ -63,7 +63,8 @@ export async function checkNarrowComposer(page, capture, name) {
     return bottom > area.top && bottom <= area.bottom
   })
   await endVisible()
-  await draft.fill([original, '확인할 항목', '답변을 읽는 중', '아직 전송하지 않음'].join('\n'))
+  const expanded = [original, '확인할 항목', '답변을 읽는 중', '아직 전송하지 않음'].join('\n')
+  await draft.fill(expanded)
   await endVisible()
   await capture(page, name + '-writing')
   const after = await draft.evaluate(el => ({
@@ -73,6 +74,28 @@ export async function checkNarrowComposer(page, capture, name) {
   console.info('Writing at end', name, JSON.stringify(after))
   assert(after.remaining > 0)
   assert.equal(await back.count(), 0)
+  await draft.fill(original)
+  await endVisible()
+
+  // Return and edit in the same task, before the browser can dispatch scroll.
+  await list.evaluate(log => { log.scrollTop = 0 })
+  await back.evaluate((button, text) => {
+    const field = button.closest('.kp-composer').querySelector('textarea')
+    button.click()
+    field.value = text
+    field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }))
+  }, expanded)
+  await page.waitForFunction(height =>
+    document.querySelector('.kp-chat-main .kp-chat-list').clientHeight === height, after.remaining)
+  await endVisible()
+  const atReturn = await list.evaluate(log => ({
+    top: log.scrollTop, height: log.clientHeight,
+    below: log.getBoundingClientRect().bottom -
+      log.querySelector('.kp-chat-feed').lastElementChild.getBoundingClientRect().bottom,
+  }))
+  console.info('Immediate edit', name, JSON.stringify(atReturn))
+  assert.equal(await back.count(), 0)
+  assert.equal(await draft.inputValue(), expanded)
   await draft.fill(original)
   await endVisible()
   assert(await draft.evaluate((el, previous) => el === previous, field))

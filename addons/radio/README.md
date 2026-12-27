@@ -832,8 +832,8 @@ disable new calls. End existing calls in the browser.
    what is on air or what played before it. The answer follows the station
    clock, so a buffered player can still be finishing the preceding song.
 3. Dictate a song and a message. Review the draft and move it into the
-   ordinary request form. A message alone still needs a song. Only **Send
-   request** submits it. If the station refuses the request you may retry
+   ordinary request form. A message alone still needs a song. Choose **Send
+   request** to submit it. If the station refuses the request you may retry
    when it reopens. If the receipt is missing, the station may already have
    saved it. Use **Retry same request** to recover the receipt or submit
    the request if the station never received it. The form keeps the draft
@@ -853,7 +853,7 @@ to reuse a pending ID. A selection from the station catalogue keeps its
 track ID through a title change. The page does not save the draft text. It keeps a
 non-exportable Web Crypto key and keyed digests paired with pending IDs.
 If the page cannot save an ID it stops before sending. Allow site storage
-and use HTTPS or a loopback address.
+and use HTTPS or a loopback address. This applies to typed and voice drafts.
 
 The station returns the original receipt for a repeated ID. The form explains
 that it found an earlier request and leaves your entries in place. To request
@@ -873,6 +873,14 @@ cannot clear the ID, the same details may return the previous receipt.
 Changing browser profiles, clearing site data, or switching between a private
 and a public address breaks this continuity. Check with the station before
 repeating an unconfirmed request in those cases.
+
+The web receiver sends a random 32-digit lowercase hexadecimal
+`submission_id` with `POST /request`. The listener request and its
+presenter notification commit together. A 201 response includes the
+`request_id` and a `repeated` flag. A replay returns the same `request_id`
+without another notification. A different request using that submission ID
+returns 409 (`submission_mismatch`). With `receipt_only: true` an unknown ID
+returns 404 (`receipt_not_found`) without creating anything.
 
 ### Voice sessions and costs
 

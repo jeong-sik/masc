@@ -288,8 +288,10 @@ scripts/install-local-build.sh --base-path "$HOME/MASC"
 "$HOME/.local/bin/masc" setup --base-path "$HOME/MASC"
 ```
 
-작업 트리의 편집 내용과 섞이지 않게 특정 커밋만 빌드해 설치하려면 `--from` 옵션을 씁니다
-(별도 detached worktree `.worktrees/deploy`에서 빌드합니다).
+기본 작업 폴더의 `main`에 변경이 없으면 설치를 시작할 때의 커밋을
+`.worktrees/deploy`에서 빌드합니다. 그 사이에 `main`을 갱신해도 빌드에는 반영되지 않습니다.
+다른 브랜치나 수정 중인 폴더에서는 그 폴더의 파일을 그대로 빌드합니다.
+설치할 커밋을 직접 고를 때는 `--from`을 씁니다.
 
 ```bash
 git fetch origin main && scripts/install-local-build.sh --from origin/main

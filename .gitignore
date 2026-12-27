@@ -47,6 +47,9 @@ Thumbs.db
 *.sqlite3-wal
 
 # Test artifacts
+# Rocq arithmetic caches written in the checkout root
+/.lia.cache
+/.nia.cache
 *.log
 # Every runner's output, at whatever depth it writes. This was
 # benchmarks/results/ alone, and a pattern with an inner slash is anchored --

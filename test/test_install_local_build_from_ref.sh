@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
-# scripts/install-local-build.sh --from REF builds and installs REF from the
-# deploy worktree <main checkout>/.worktrees/deploy. Each commit of the fixture
-# repository carries a stand-in install script that prints where it runs, the
-# commit checked out there, whether it inherited the install lock and the
-# arguments it was given; the script under test sits uncommitted in the
-# checkout it is run from.
+# Check explicit --from installs with a stand-in installer, then run the
+# real installer through its build step while the main checkout advances.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,8 +14,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 REPO="$FIXTURE_DIR/repo"
 DEPLOY="$REPO/.worktrees/deploy"
-# A branch other than main and no hooks: the fixture's commits are not the
-# operator's, so their hooks do not judge them.
+# The fixture's commits are not the operator's, so their hooks do not judge them.
 git init -q -b fixture "$REPO"
 mkdir -p "$FIXTURE_DIR/no-hooks" "$REPO/.git/info"
 git -C "$REPO" config core.hooksPath "$FIXTURE_DIR/no-hooks"
@@ -90,6 +85,64 @@ out=$(bash "$REPO/.worktrees/other/scripts/install-local-build.sh" --from "$A" 2
     fail "--from from another worktree exited non-zero: $out"
 grep -qF "stub repo=$DEPLOY head=$A held=1" <<<"$out" || fail "--from from another worktree did not use $DEPLOY: $out"
 [ ! -e "$REPO/.worktrees/other/.worktrees/deploy" ] || fail "a deploy worktree was made inside another worktree"
+
+# The build reads an interface, another session pulls main, then the build
+# reads the implementation. Stop at Dune so the fixture installs nothing.
+export SOURCE_REPO="$REPO" BUILD_RECORD="$FIXTURE_DIR/build"
+cat >"$REPO/scripts/dune-local.sh" <<'BUILD'
+#!/usr/bin/env bash
+set -eu
+pwd -P >"$BUILD_RECORD.root"
+cat api.mli >"$BUILD_RECORD.interface"
+if [ -n "${ADVANCE_TO:-}" ]; then
+    git -C "$SOURCE_REPO" merge -q --ff-only "$ADVANCE_TO"
+fi
+cat api.ml >"$BUILD_RECORD.implementation"
+exit 23
+BUILD
+git -C "$REPO" add --chmod=+x scripts/dune-local.sh
+git -C "$REPO" checkout-index --force scripts/dune-local.sh
+echo 'val old : int' >"$REPO/api.mli"
+echo 'let old = 1' >"$REPO/api.ml"
+git -C "$REPO" add scripts/install-local-build.sh api.ml api.mli
+git -C "$REPO" commit -q -m 'build from the first interface'
+initial=$(git -C "$REPO" rev-parse HEAD)
+echo 'val current : int' >"$REPO/api.mli"
+echo 'let current = 2' >"$REPO/api.ml"
+git -C "$REPO" commit -qam 'change the interface and implementation together'
+next=$(git -C "$REPO" rev-parse HEAD)
+git -C "$REPO" checkout -q -b main "$initial"
+
+build_until_dune() {
+    local status=0
+    out=$(run --prefix "$FIXTURE_DIR/prefix" "$@") || status=$?
+    [ "$status" = 23 ] || fail "expected the build's exit status, got $status: $out"
+}
+ADVANCE_TO="$next" build_until_dune
+[ "$(git -C "$REPO" rev-parse HEAD)" = "$next" ] || fail "main did not advance"
+[ "$(git -C "$DEPLOY" rev-parse HEAD)" = "$initial" ] || fail "the build followed main"
+[ "$(<"$BUILD_RECORD.root")" = "$DEPLOY" ] || fail "the build ran in the moving checkout"
+git -C "$REPO" show "$initial:api.mli" | cmp - "$BUILD_RECORD.interface"
+git -C "$REPO" show "$initial:api.ml" | cmp - "$BUILD_RECORD.implementation"
+[ ! -e "$FIXTURE_DIR/prefix" ] || fail "a failed build installed files"
+
+build_until_dune --build-dir "$FIXTURE_DIR/elsewhere"
+[ "$(<"$BUILD_RECORD.root")" = "$REPO" ] || fail "--build-dir changed checkout"
+
+# Local files still belong to a development build, even when the user's
+# default git status hides untracked files.
+git -C "$REPO" config status.showUntrackedFiles no
+echo 'let extra = 3' >"$DEPLOY/extra.ml"
+if out=$(run); then fail "a deploy worktree with an extra source was used"; else rc=$?; fi
+[ "$rc" = 2 ] || fail "a changed deploy worktree reached the build: $out"
+[ "$(git -C "$DEPLOY" rev-parse HEAD)" = "$initial" ] || fail "the deploy worktree moved"
+mv "$DEPLOY/extra.ml" "$REPO/extra.ml"
+build_until_dune
+[ "$(<"$BUILD_RECORD.root")" = "$REPO" ] || fail "an untracked input was dropped"
+git -C "$REPO" add extra.ml
+echo 'let current = 4' >"$REPO/api.ml"
+build_until_dune
+cmp "$REPO/api.ml" "$BUILD_RECORD.implementation"
 
 # A directory at the deploy path that is not a worktree of this repository is
 # not overwritten.

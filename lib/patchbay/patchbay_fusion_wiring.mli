@@ -21,3 +21,7 @@ val plan :
   (Fusion_seat_graph.plan, Fusion_seat_graph.error) result
 (** Resolve the unnamed orders and select the seats connected to the output.
     An explicit order always keeps its own name. *)
+
+val orders_asked : default_order:string option -> t -> string option list
+(** The model order of each seat that {!plan} selects, [None] for a seat that names
+    none and so takes the default one. Nothing when there is no plan. *)

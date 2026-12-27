@@ -431,6 +431,7 @@ let settings : Wire_models.t =
         { seat = Reads_images; step = Some haiku; answers_now = Some (answered_by 0 haiku); picked = None };
         { seat = Makes_images; step = None; answers_now = None; picked = None };
       ];
+    patches = [];
   }
 
 let undecided = { settings with services = settings.services @ [ kimi_code ] }

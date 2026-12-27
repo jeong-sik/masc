@@ -152,3 +152,21 @@ let plan ~default_order { preset; seats; cables } =
             collect (add (key role)) panels judges (Some (spec, minimum)) rest
   in
   collect Ids.empty [] [] None seats
+
+let orders_asked ~default_order wiring =
+  match plan ~default_order wiring with
+  | Error (_ : G.error) -> []
+  | Ok { panels; judge_waves; _ } ->
+      let panel_is_asked label =
+        List.exists (fun (group : P.panel_group) -> String.equal group.label label) panels in
+      let judge_is_asked label =
+        List.exists
+          (List.exists (fun (step : G.judge_step) -> String.equal step.spec.jlabel label))
+          judge_waves in
+      let asked ((_ : string), (role : Seat.role)) =
+        match role with
+        | Input | Output -> None
+        | Panel (label, model) -> if panel_is_asked label then Some model.order else None
+        | First_judge (label, model) -> if judge_is_asked label then Some model.order else None
+        | Final_judge (model, (_ : int)) -> Some model.order in
+      List.filter_map asked wiring.seats

@@ -43,8 +43,8 @@ it.each<[string, Edit, readonly unknown[]]>([
   ['an order is made that nobody is on', newOrder(before, { ...both, everybody: false }), []],
   ['one is made for everybody', newOrder(before, { ...both, everybody: true }), [moved(null, 3)]],
   ['one is made for a Keeper', newOrderFor(before, both, 'writer'), [moved('writer', 1)]],
-  ['an order nobody uses gets another name', renameOrder('unused', 'renamed'), []],
-  ['the default order gets another name', renameOrder('main', 'renamed'), []],
+  ['an order nobody uses gets another name', renameOrder(before, 'unused', 'renamed'), []],
+  ['the default order gets another name', renameOrder(before, 'main', 'renamed'), []],
   ['an order is removed', removeOrder(before, 'unused', null), []],
   ['the Keepers of a removed order move on', removeOrder(before, 'asleep', 'main'), []],
   ['a smaller model is added', addSteps(main, [draft('narrow')]), [dropOf('main')]],
@@ -80,5 +80,5 @@ it.each<[string, Edit, readonly unknown[]]>([
 it('takes an order with another name for the one it was, though the server reads more of it than its models say', () => {
   // The server leaves a step out that it cannot call, and has said 400k with that.
   const larger = { ...before, orders: [makeOrder('main', [wide, narrow], { window: 400_000 })] }
-  expect(contextDrops(larger, renameOrder('main', 'renamed'), true)).toEqual([])
+  expect(contextDrops(larger, renameOrder(larger, 'main', 'renamed'), true)).toEqual([])
 })

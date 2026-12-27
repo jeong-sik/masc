@@ -23,7 +23,7 @@ let answer ~services =
         { "name": "reviewer", "order": null, "followsDefault": false, "next": null,
           "nextAfter": [], "resumesAt": null, "skipped": [], "lastAnswered": null }
       ],
-      "jobs": [], "media": []
+      "jobs": [], "media": [], "patches": []
     }}}|}
     (Yojson.Safe.to_string (`String why))
     services

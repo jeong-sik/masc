@@ -67,6 +67,9 @@ val account_of : Wire_models.t -> string -> Say.t
 val joined : string list -> string
 (** Quoted and next to each other. *)
 
+val some_patches : string -> string list -> Say.t
+(** The first patch by its name, and how many there are besides. *)
+
 val spread_over_accounts : Say.t
 (** Of a service that begins with another account for each Keeper. Two Keepers can
     begin with the same one. *)

@@ -2,15 +2,16 @@
 
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
+import { patchbayPath } from '../../routes/paths'
 import { readAgain } from './blocked'
 import { openConnect } from './connect/opening'
 import { countUndone } from './job-gap'
-import { callAt, haltOf, inShownOrder, isAwaited, isInUse, ownSteps, walksAnOrder, type ModelAccount, type ModelService, type ModelSettings } from './model-types'
+import { callAt, haltOf, inShownOrder, isAwaited, isInUse, ownSteps, patchesAstray, walksAnOrder, type ModelAccount, type ModelService, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
 import { showEverything } from './sought'
 import { askedOf, hasNoProgram, notHereWords, outlookOf, renewalOf, type Renewal } from './standing-words'
 import { allCanAnswer, troublesOf } from './troubles'
-import { accountName, counted, say } from './words'
+import { accountName, counted, patchesWords, say } from './words'
 
 /** The steps the server goes past for their settings. In an order nobody uses, or a job that is off, one is in nobody's way. */
 function countMisfits(settings: ModelSettings): number {
@@ -105,8 +106,12 @@ export function Headline() {
     return first ? [{ service, label, account: first.name }] : []
   })
   const [firstAbsent] = absent
+  // Settings that the server does not run can be without an order that is still there.
+  const astray = halt === null ? patchesAstray(stored) : []
+  const [firstAstray] = astray
+  const strayWords = firstAstray && patchesWords(astray.map(({ name }) => name))
   // With the number a person knows that the links are all there is, and need not look for more further down.
-  const asks = (unassigned ? 1 : 0) + (undone ? countUndone(stored) : 0) + absent.length + waiting.length + misfits
+  const asks = (unassigned ? 1 : 0) + (undone ? countUndone(stored) : 0) + absent.length + waiting.length + misfits + astray.length
   return html`
     <p className="mdl-headline">
       ${troubles.filter(({ about }) => about === 'halt').map(({ tone, says }) => html`<span key=${says} data-tone=${tone}>${says}</span>`)}
@@ -138,6 +143,10 @@ export function Headline() {
           `모델 ${misfits}개는 설정이 맞지 않습니다.${mayChange ? ' 바꾸세요.' : ''}`,
           `The settings of ${counted(misfits, 'model')} do not fit.${mayChange ? ` Change ${misfits === 1 ? 'it' : 'them'}.` : ''}`,
         )}</button>`}
+        ${firstAstray && strayWords && html`<a className="mdl-link" href=${`#${patchbayPath(firstAstray.id)}`}>${say(
+          `${strayWords.ko}에 적힌 순서가 없습니다. 다른 순서를 고르세요.`,
+          `The order written in ${strayWords.en} is gone. Choose another one.`,
+        )}</a>`}
       </span>`}
     </p>
   `

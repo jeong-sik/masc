@@ -3,10 +3,10 @@
 import type { BilingualCopy } from '../../lib/copy'
 import { setOrder, type Change } from './changes'
 import { joined, type Edit } from './edit'
-import { orderNamed, type ModelOrder, type ModelSettings } from './model-types'
+import { orderNamed, patchesNaming, type ModelOrder, type ModelSettings } from './model-types'
 import { describeChanges, drawDescribed, drawStep, offersSaid, withSizes, type StepDraft } from './step-draft'
 import { assignKeepers, everybodyOn, everybodyWords, sendEverybody } from './who-uses-edits'
-import { chainWords, tokenWords } from './words'
+import { chainWords, patchesWords, tokenWords } from './words'
 
 /** What a person writes to make an order. */
 export interface NewOrderForm {
@@ -69,14 +69,34 @@ export function newOrderFor(before: ModelSettings, form: Omit<NewOrderForm, 'eve
   }
 }
 
-export function renameOrder(name: string, to: string): Edit {
+/** What is left to do in the patches that have the old name of an order. */
+export function patchesAfterRename(settings: ModelSettings, order: string): BilingualCopy | null {
+  const names = patchesNaming(settings, order)
+  if (names.length === 0) return null
+  const patches = patchesWords(names)
+  return { ko: `${patches.ko}에서도 이름을 바꾸세요.`, en: `Change the name in ${patches.en} too.` }
+}
+
+/** What is left to do in the patches whose order is gone. Nobody answers them until then. */
+export function patchesAfterRemoval(settings: ModelSettings, order: string): BilingualCopy | null {
+  const names = patchesNaming(settings, order)
+  if (names.length === 0) return null
+  const patches = patchesWords(names)
+  return { ko: `${patches.ko}에서 다른 순서를 고르세요.`, en: `Choose another order in ${patches.en}.` }
+}
+
+const followedBy = (says: BilingualCopy, more: BilingualCopy | null): BilingualCopy =>
+  more === null ? says : { ko: `${says.ko} ${more.ko}`, en: `${says.en} ${more.en}` }
+
+/** Gives an order another name, and everybody who is on it goes by that. */
+export function renameOrder(before: ModelSettings, name: string, to: string): Edit {
   const swap = <T extends string | null | undefined>(order: T): T | string => (order === name ? to : order)
   return {
     target: { kind: 'order_name', order: name },
     // Taken back, the new name is there no more. Somebody can have given another order the old one since.
     also: [{ kind: 'order_name', order: to }],
     title: { ko: `${quoted(name).ko}의 새 이름 「${to}」`, en: `Rename ${quoted(name).en} to “${to}”` },
-    says: { ko: `순서 이름을 바꿨습니다. 새 이름은 「${to}」입니다.`, en: `Renamed the order to “${to}”.` },
+    says: followedBy({ ko: `순서 이름을 바꿨습니다. 새 이름은 「${to}」입니다.`, en: `Renamed the order to “${to}”.` }, patchesAfterRename(before, name)),
     deed: { ko: `${quoted(name).ko}의 이름을 바꾼 것`, en: `renaming ${quoted(name).en}` },
     gone: { ko: '그 사이에 이 순서가 없어졌거나, 새 이름을 다른 순서가 쓰고 있습니다.', en: 'The order is gone, or another one has the new name.' },
     draw: (settings) => orderNamed(settings, name) && !orderNamed(settings, to)
@@ -110,9 +130,9 @@ export function removeOrder(before: ModelSettings, name: string, to: string | nu
       ...(isSpare ? [{ kind: 'spare' } as const] : []),
     ],
     title: { ko: `${quoted(name).ko} 삭제`, en: `Remove ${quoted(name).en}` },
-    says: isSpare
+    says: followedBy(isSpare
       ? { ko: `${quoted(name).ko}를 삭제했습니다. 이제 예비 순서가 없습니다.`, en: `Removed ${quoted(name).en}. There is no spare order now.` }
-      : { ko: `${quoted(name).ko}를 삭제했습니다.`, en: `Removed ${quoted(name).en}.` },
+      : { ko: `${quoted(name).ko}를 삭제했습니다.`, en: `Removed ${quoted(name).en}.` }, patchesAfterRemoval(before, name)),
     deed: { ko: `${quoted(name).ko}를 삭제한 것`, en: `removing ${quoted(name).en}` },
     draw: (settings) => {
       if (!orderNamed(settings, name)) return null

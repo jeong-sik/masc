@@ -5201,6 +5201,13 @@ type ModelOrder {
   spareUnreached: [Int!]!
 }
 
+type ModelPatch {
+  id: String!
+  name: String!
+  orders: [String!]!
+  followsDefault: Boolean!
+}
+
 type ModelPick {
   model: String!
   effort: String
@@ -5253,6 +5260,7 @@ type ModelSettings {
   keepers: [ModelKeeper!]!
   jobs: [ModelJob!]!
   media: [ModelMediaSeat!]!
+  patches: [ModelPatch!]!
 }
 
 type ModelSkip {

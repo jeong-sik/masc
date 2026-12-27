@@ -46,11 +46,22 @@ let order view columns (order : order) =
   let jobs =
     counted (List.length (Models_rows.followers settings order.name)) Models_reach.jobs
   in
+  let patches =
+    counted (List.length (Models_rows.patches settings order.name)) Models_reach.patches
+  in
   let name =
     [ T.gap margin; T.text Bright order.name ]
     @ List.concat_map (fun mark -> [ T.gap 2; T.text Faint mark ]) marks
   in
-  let right = roomiest_right view name [ [ who; jobs; context ]; [ who; context ]; [ who ] ] in
+  let right =
+    roomiest_right view name
+      [
+        [ who; jobs; patches; context ];
+        [ who; patches; context ];
+        [ who; patches ];
+        [ (if Option.is_some who then who else patches) ];
+      ]
+  in
   let stuck = Models_headline.stuck ~clock:view.clock settings order in
   let cut_off = if is settings.spare_order then Models_headline.cut_off settings else None in
   List.concat

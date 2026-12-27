@@ -83,7 +83,8 @@ let answer =
   }],
   "media": [{ "seat": "READS_IMAGES", "step": null, "answersNow": null,
               "picked": { "model": "inkling-2-mini", "effort": null, "account": "backup" } },
-            { "seat": "MAKES_IMAGES", "step": null, "answersNow": null, "picked": null }]
+            { "seat": "MAKES_IMAGES", "step": null, "answersNow": null, "picked": null }],
+  "patches": [{ "name": "review-loop", "orders": ["main"], "followsDefault": false }]
 }}}|}
 
 let read text = Wire_models_read.decode (Yojson.Safe.from_string text)
@@ -210,6 +211,9 @@ let test_what_is_not_said_stays_unsaid () =
   Alcotest.(check bool) "what MASC picked to read images" true
     (List.map (fun (m : media) -> m.picked) settings.media
      = [ Some { model = "inkling-2-mini"; effort = None; account = "backup" }; None ]);
+  Alcotest.(check bool) "the patches with the orders they call" true
+    (settings.patches
+     = [ { name = "review-loop"; orders = [ "main" ]; follows_default = false } ]);
   Alcotest.(check bool) "a service that names no efforts is not one without" true
     ((List.hd service.offers).efforts = None);
   Alcotest.(check bool) "of a model it does not name it says them once" true

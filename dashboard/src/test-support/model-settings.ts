@@ -88,6 +88,7 @@ export function makeSettings(over: Partial<ModelSettings> = {}): ModelSettings {
     keepers: [],
     jobs: [],
     media: [],
+    patches: [],
     ...over,
   }
 }

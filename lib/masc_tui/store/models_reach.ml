@@ -19,6 +19,11 @@ let jobs count =
     ~ko:(Printf.sprintf "내부 작업 %d개" count)
     ~en:(if count = 1 then "1 internal job" else Printf.sprintf "%d internal jobs" count)
 
+let patches count =
+  Say.make
+    ~ko:(Printf.sprintf "패치 %d개" count)
+    ~en:(if count = 1 then "1 patch" else Printf.sprintf "%d patches" count)
+
 let users ~walkers ~followers =
   let who = keepers walkers and what = jobs followers in
   match walkers, followers with

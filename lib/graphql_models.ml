@@ -435,6 +435,15 @@ let types ~standing ~request_value ~job_lack =
             keeper.last_answered)
         ]
   in
+  let patch_type =
+    Schema.obj "ModelPatch"
+      ~fields:
+        [ field "id" (req string) (fun (patch : View.patch) -> patch.patch_id)
+        ; field "name" (req string) (fun (patch : View.patch) -> patch.name)
+        ; field "orders" (all string) (fun (patch : View.patch) -> patch.orders)
+        ; field "followsDefault" (req bool) (fun (patch : View.patch) -> patch.follows_default)
+        ]
+  in
   let revision = Runtime_config_projection.config_source_revision_to_string in
   let settings =
     Schema.obj "ModelSettings"
@@ -461,6 +470,7 @@ let types ~standing ~request_value ~job_lack =
         ; field "keepers" (all keeper_type) (fun settings -> settings.view.keepers)
         ; field "jobs" (all job_type) (fun settings -> settings.view.jobs)
         ; field "media" (all media_seat_type) (fun settings -> settings.view.media)
+        ; field "patches" (all patch_type) (fun settings -> settings.view.patches)
         ]
   in
   let found_type =

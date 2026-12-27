@@ -262,6 +262,36 @@ let test_the_users_of_a_removed_order_move_first () =
     ]
     (made settings (Remove_order { order = "긴 글"; keepers_to = Some "main" }))
 
+let test_an_order_a_patch_calls_is_used () =
+  let patch ?(orders = []) ?(follows_default = false) name : patch =
+    { name; orders; follows_default }
+  in
+  let settings = Fixture.settings in
+  let unused patches =
+    List.map
+      (fun (o : order) -> o.name)
+      (Models_rows.orders { settings with patches }).unused
+  in
+  let calls_trial = patch "judge" ~orders:[ "trial" ] in
+  Alcotest.(check (pair (list string) (list string)))
+    "only the one it calls is no longer among those nobody uses"
+    ([ "trial"; "old-main" ], [ "old-main" ])
+    (unused [], unused [ calls_trial ]);
+  let settings =
+    { settings with patches = [ calls_trial; patch "panel" ~follows_default:true ] }
+  in
+  let names order = List.map (fun (p : patch) -> p.name) (Models_rows.patches settings order) in
+  Alcotest.(check (pair (list string) (list string))) "one whose order is gone is astray"
+    ([], [ "judge" ])
+    ( Models_rows.patches_astray settings,
+      Models_rows.patches_astray
+        { settings with
+          orders = List.filter (fun (o : order) -> o.name <> "trial") settings.orders
+        } );
+  Alcotest.(check (list (list string))) "a patch that names no order calls the default one"
+    [ [ "panel" ]; [ "judge" ]; [] ]
+    (List.map names [ "main"; "trial"; "old-main" ])
+
 let test_a_service_without_an_order_gets_one () =
   let settings = Fixture.undecided in
   let spec =
@@ -757,6 +787,7 @@ let () =
           Alcotest.test_case "all of them" `Quick test_an_order_everybody_uses;
           Alcotest.test_case "of a removed order" `Quick
             test_the_users_of_a_removed_order_move_first;
+          Alcotest.test_case "that are patches" `Quick test_an_order_a_patch_calls_is_used;
           Alcotest.test_case "on the spare order" `Quick
             test_an_order_that_answers_for_another;
           Alcotest.test_case "that only others come to" `Quick

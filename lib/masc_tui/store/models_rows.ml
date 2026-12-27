@@ -42,6 +42,28 @@ let walkers (settings : Wire_models.t) name =
     (fun (k : keeper) -> Option.equal String.equal k.order (Some name))
     settings.keepers
 
+let names_order name (patch : patch) = List.exists (String.equal name) patch.orders
+
+let patches (settings : Wire_models.t) name =
+  let is_default = Option.equal String.equal settings.default_order (Some name) in
+  List.filter
+    (fun (patch : patch) -> names_order name patch || (is_default && patch.follows_default))
+    settings.patches
+
+let patches_naming (settings : Wire_models.t) name =
+  List.filter_map
+    (fun (patch : patch) -> if names_order name patch then Some patch.name else None)
+    settings.patches
+
+let patches_astray (settings : Wire_models.t) =
+  let is_there name =
+    List.exists (fun (o : order) -> String.equal o.name name) settings.orders
+  in
+  List.filter_map
+    (fun (patch : patch) ->
+      if List.for_all is_there patch.orders then None else Some patch.name)
+    settings.patches
+
 let without_order (settings : Wire_models.t) =
   List.filter (fun (k : keeper) -> Option.is_none k.order) settings.keepers
 
@@ -149,7 +171,9 @@ let in_shown_order settings =
 let orders settings =
   let default, others, spare = order_groups settings in
   let used, unused =
-    List.partition (fun (o : order) -> walkers settings o.name <> []) others
+    List.partition
+      (fun (o : order) -> walkers settings o.name <> [] || patches settings o.name <> [])
+      others
   in
   { used = default @ used @ spare; unused }
 

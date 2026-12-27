@@ -594,6 +594,8 @@ let question_function = 7
 let review_function = 9
 let question_key = Printf.sprintf "F%d" question_function
 let review_key = Printf.sprintf "F%d" review_function
+let goal_measurement_char = 'T'
+let goal_measurement_key = String.make 1 goal_measurement_char
 
 let bind ~scope ~tier ~category ~action ~key_display ~hint_label ~help_desc
     ?slash_twin ?(footer_priority = 0) chord =
@@ -1095,11 +1097,11 @@ let bindings : binding list =
                       ~en:"[Goals] Mark the selected goal as blocked. Press a to unblock it.")
         ~footer_priority:0 (bare_char 'B');
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
-        ~action:Record_goal_measurement ~key_display:"m"
+        ~action:Record_goal_measurement ~key_display:goal_measurement_key
         ~hint_label:(Say.make ~ko:"측정 기록" ~en:"Record value")
         ~help_desc:(Say.make ~ko:"[목표] 선택한 목표에 측정값과 근거 남기기"
                       ~en:"[Goals] Record a value and its evidence for the selected goal.")
-        ~footer_priority:0 (bare_char 'm');
+        ~footer_priority:0 (bare_char goal_measurement_char);
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Refresh_browser_tabs ~key_display:"t"
         ~hint_label:(Say.make ~ko:"탭 새로고침" ~en:"Tabs")

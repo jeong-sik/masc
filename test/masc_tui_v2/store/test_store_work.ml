@@ -1012,11 +1012,13 @@ let test_goal_measurement () =
   let live = selected Wire_goals.Executing in
   let edit event m = fst (Update.step ~now:t1 m event) in
   let press event = edit (Msg.Key_event event) in
-  let open_form = press (char_key "m") in
+  let open_form = press (char_key "T") in
   let enter m = Update.step ~now:t1 m (Msg.Key_event (key Keymap.Input.Enter)) in
   let tab = press (key Keymap.Input.Tab) in
   let paste value = edit (Msg.Paste_text value) in
   let zoomed = selected ~zoomed:true Wire_goals.Verifying in
+  Alcotest.(check bool) "mouse capture does not open a measurement" true
+    (Option.is_none (press (char_key "m") live).inline_modal);
   let cannot_open label m =
     Alcotest.(check bool) label true (Option.is_none (open_form m).inline_modal)
   in
@@ -1071,7 +1073,7 @@ let test_goal_measurement () =
   let first, first_id = send (replace draft { picked with phase = Wire_goals.Completed }) in
   Alcotest.(check bool) "no duplicate while submitting" true (snd (enter first) = []);
   let second, second_id = first |> press (key Keymap.Input.Escape) |> fill |> send in
-  let target = match (fill zoomed).inline_modal with
+  let target = match (press (char_key ~shift:true "t") zoomed).inline_modal with
     | Some { kind = Nav.Goal_measure_form target; _ } -> target
     | _ -> Alcotest.fail "the zoomed goal needs the same form"
   in

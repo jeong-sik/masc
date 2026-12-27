@@ -225,7 +225,8 @@ let action (m : Model.t) norm =
            || on_keeper_sandbox () ->
         Some Keymap.Probe_sandbox
     | Some "B" when on_work Nav.Work_pipeline -> Some Keymap.Block_goal
-    | Some "m" when on_work Nav.Work_pipeline -> Some Keymap.Record_goal_measurement
+    | Some key when on_work Nav.Work_pipeline && String.equal key Keymap.goal_measurement_key ->
+        Some Keymap.Record_goal_measurement
     | Some "g" when on_work Nav.Work_tasks -> Some Keymap.Link_task_goal
     | Some "R" when on_board -> Some Keymap.Context_primary_action
     | Some "t" when on_runtime Nav.Runtime_addons_browser ->

@@ -204,6 +204,7 @@ val all_scopes : scope list
 
 val question_key : string
 val review_key : string
+val goal_measurement_key : string
 
 val normalize_key_event : Input.key_event -> Input.key_event
 val replay_ime_event : Input.key_event -> Input.key_event

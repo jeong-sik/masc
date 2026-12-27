@@ -138,7 +138,7 @@ let phase_keys model (phase : Wire_goals.goal_phase) =
   let record =
     if Pane_focus.goal_action_focused model
        && Result.is_ok (Work_decisions.goal_measure_target model)
-    then [ ("m", say ~ko:"측정 기록" ~en:"Record value") ]
+    then [ (Masc_tui_keymap.Keymap.goal_measurement_key, say ~ko:"측정 기록" ~en:"Record value") ]
     else []
   in
   actions @ record @ block @ zoom

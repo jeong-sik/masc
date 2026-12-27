@@ -928,6 +928,29 @@ describe('closing a post as its author', () => {
     expect(button('글 다시 열기')).toBeTruthy()
   })
 
+  it('does not repeat a lost close when another tab has already reopened the same text', async () => {
+    const original = mine()
+    openBoard([original])
+    await begin()
+    write(summary(), '이전 결론')
+    board.instead.set(close, answer => {
+      answer()
+      expect(original.closed?.summary).toBe('이전 결론')
+      original.closed = null
+      original.authorChanges++
+      return failing()
+    })
+    press(button('닫기 확인'))
+    await post().findByText(/저장 결과를 확인하지 못했습니다/)
+    await post().findByRole('button', { name: '현재 글을 확인했습니다' })
+    expect(summary().value).toBe('이전 결론')
+    expect(button('닫기 확인').disabled).toBe(true)
+    fireEvent.submit(post().getByRole('form', { name: '글 닫기' }))
+    expect(board.variablesOf(close)).toHaveLength(1)
+    expect(original.closed).toBeNull()
+    expect(submitComment()).toBeTruthy()
+  })
+
   it('keeps author actions off another admin’s screen even with the same display name', async () => {
     authSession.value = makeSignedInSession({ accountId: 'another', displayName: mine().author })
     openBoard([mine()])

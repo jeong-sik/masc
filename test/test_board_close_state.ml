@@ -99,6 +99,9 @@ let test_close_persists_successor_and_summary_across_restart () =
 (* Reopen clears [closed] back to [None] and that clearing is itself
    durable -- a restart after reopen must not resurrect the old close. *)
 let test_reopen_clears_closed_state_across_restart () =
+  let change (p : Board.post) =
+    Option.map Board.Author_change_id.to_string p.author_change_id
+  in
   let post =
     create_post_exn ~author:"reopen-author" ~content:"thread to reopen"
   in
@@ -109,13 +112,31 @@ let test_reopen_clears_closed_state_across_restart () =
    with
    | Ok () -> ()
    | Error e -> Alcotest.fail (Board.show_board_error e));
+  let closed_change = change (get_post_exn post_id) in
+  Alcotest.(check bool) "a close records a decision" true (Option.is_some closed_change);
   restart ();
+  Alcotest.(check (option string)) "close identity survives restart"
+    closed_change (change (get_post_exn post_id));
   Alcotest.(check bool) "closed after set_closed" true
     (Option.is_some (get_post_exn post_id).closed);
   (match Board_votes.reopen ~authorize:(fun _ -> Ok ()) (store ()) ~post_id with
    | Ok () -> ()
    | Error e -> Alcotest.fail (Board.show_board_error e));
+  let reopened = get_post_exn post_id in
+  let reopened_change = change reopened in
+  Alcotest.(check bool) "a reopen differs from the first open and the close"
+    true (reopened_change <> change post && reopened_change <> closed_change);
+  let fields = Board.post_to_yojson reopened |> Yojson.Safe.Util.to_assoc in
+  let key = "author_change_id" in
+  let entry = (key, List.assoc key fields) in
+  let malformed = (key, `String "not-an-id") :: List.remove_assoc key fields in
+  List.iter (fun row ->
+    Alcotest.(check bool) "a malformed or duplicate change cannot pass for an initial post"
+      true (Option.is_none (Board.post_of_yojson (`Assoc row))))
+    [malformed; entry :: fields];
   restart ();
+  Alcotest.(check (option string)) "reopen identity survives restart"
+    reopened_change (change (get_post_exn post_id));
   Alcotest.(check bool) "open again after reopen + restart" true
     (Option.is_none (get_post_exn post_id).closed);
   (* True no-op (context-reviewer, review 5329575031): reopening an
@@ -138,6 +159,8 @@ let test_reopen_clears_closed_state_across_restart () =
      Alcotest.fail ("reopen on an open post must be Ok (), got " ^
                      Board.show_board_error e));
   let after = get_post_exn post_id in
+  Alcotest.(check (option string)) "a no-op reopen leaves the decision alone"
+    reopened_change (change after);
   Alcotest.(check (float 0.0)) "no-op reopen leaves updated_at untouched"
     before.updated_at after.updated_at;
   let rows_after =

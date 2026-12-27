@@ -1677,8 +1677,17 @@ let test_an_author_closes_and_reopens () =
   let opened = member "entry" (reopen post_id (revision latest)) in
   Alcotest.(check string) "same post reopened" post_id (text "postId" opened);
   Alcotest.(check bool) "closure cleared" true (member "closed" opened = `Null);
+  fails "a close submitted before the reopen cannot close the post again"
+    (close post_id current "stale after reopen");
+  ignore (ok (Board_dispatch.vote ~reader:Masc_board_handlers.Board_access.Operator
+                ~voter:"other" ~post_id ~direction:Board.Up));
   Alcotest.(check int) "a new comment is accepted" 1
-    (number "replyCount" (member "post" (member "comment" (comment ()))))
+    (number "replyCount" (member "post" (member "comment" (comment ()))));
+  Alcotest.(check string) "votes and comments keep the reopened revision"
+    (revision opened) (revision (read post_id));
+  let fresh = member "entry" (close post_id (revision opened) "after review") in
+  Alcotest.(check string) "the author can close again after reading the reopened post"
+    "after review" (text "summary" (member "closed" fresh))
 
 let test_an_admin_pins_and_deletes () =
   with_board_workspace @@ fun ~base_path:_ ~config ->

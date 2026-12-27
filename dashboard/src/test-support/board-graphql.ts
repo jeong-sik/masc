@@ -34,6 +34,7 @@ export interface FakePost extends Entry {
   readonly postKind: 'HUMAN' | 'AUTOMATION' | 'SYSTEM'
   readonly turnRef: string | null
   readonly media: readonly Fields[]
+  authorChanges: number
   closed: {
     readonly closedBy: string
     readonly summary: string | null
@@ -65,6 +66,7 @@ export const fakePost = (postId: string, over: Partial<FakePost> = {}): FakePost
   postKind: 'HUMAN',
   turnRef: null,
   media: [],
+  authorChanges: 0,
   closed: null,
   comments: [],
   pinned: false,
@@ -151,7 +153,7 @@ export function fakeBoard(posts: readonly FakePost[]) {
   }
   const predecessorsOf = (post: FakePost): readonly FakePost[] =>
     board.posts.filter((one) => one.closed?.successorId === post.postId).flatMap((one) => [one, ...predecessorsOf(one)])
-  const revision = (post: FakePost) => JSON.stringify([post.author, post.title, post.body, post.closed])
+  const revision = (post: FakePost) => JSON.stringify([post.author, post.title, post.body, post.closed, post.authorChanges])
   const postNode = (post: FakePost): Fields => ({
     ...common(post),
     __typename: 'BoardPost',
@@ -192,6 +194,7 @@ export function fakeBoard(posts: readonly FakePost[]) {
   const changeClosure = (input: Fields, closed: FakePost['closed']) => write(postById(input.postId), (post) => {
     if (input.expectedAuthorRevision !== revision(post)) return { __typename: 'BoardWriteFailed', detail: 'post changed' }
     post.closed = closed
+    post.authorChanges++
     return { __typename: 'BoardEntryWritten', entry: postNode(post) }
   })
   const root = {

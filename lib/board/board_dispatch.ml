@@ -1147,13 +1147,16 @@ let require_readable_reply_target ~reader ~post_id ~parent_id ~promotes_attachme
       store (Reply (post_id, parent_id)) in
   let* post = readable_reaction_target ~reader ~target_type:Board.Reaction_post ~target_id:post_id in
   match parent_id with
-  | None -> Ok ()
+  | None -> Ok post.visibility
   | Some raw ->
     let* parent = Board.Comment_id.of_string raw in
-    Board.with_persist_lock store (fun () ->
-      let* () = Board_comments_source.require_readable store in
-      Board.with_lock store (fun () ->
-        Board_comments.require_reply_parent_unlocked store post.id (Some parent)))
+    let* () =
+      Board.with_persist_lock store (fun () ->
+        let* () = Board_comments_source.require_readable store in
+        Board.with_lock store (fun () ->
+          Board_comments.require_reply_parent_unlocked store post.id (Some parent)))
+    in
+    Ok post.visibility
 
 let emit_reaction_board_signal store (toggled : Board.reaction_toggle_result) =
   match

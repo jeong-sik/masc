@@ -2418,9 +2418,17 @@ The upgrade publishes the checkout's radio with the options of the installed
 one. Its webhooks and the patch stay as they are. It leaves the station alone
 and says why when the checkout is not merged into `origin/main`, when the
 installed radio has a commit that the checkout lacks, when an option would
-change, when a webhook would be gone, or when the station runs as a separate
-service. The MASC install then prints a
-warning and goes on. A running MASC starts the published station at once, which
+change, when the station's webhooks would change, or when the station runs as a
+separate service. The MASC install then prints a warning and goes on.
+
+A new or removed presenter, guest or editor in `station.toml` changes the
+webhooks. The warning names them. Publish the station once by hand with its
+options, as described below, and it follows MASC again. That publish writes the
+station's own list, so a webhook you removed comes back and one you added goes.
+The patch keeps its cables. `--steer` connects a new return line; connect any
+other new output in Patchbay.
+
+A running MASC starts the published station at once, which
 pauses the programme for about half a minute, so install between presenter turns.
 An upgrade removes no older package. The next publish by hand does.
 Everything below is for a first installation, for changed options and for a

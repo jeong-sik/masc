@@ -1517,6 +1517,18 @@ def _options(command: list[str]) -> list[str]:
     return command[min(command.index(first) for first in ("--station-socket", "--base-path") if first in command):]
 
 
+def _webhook_changes(installed: list[dict], offered: list[dict]) -> dict[str, list[str]]:
+    """The names of the webhooks that a publish would add, remove or change."""
+    old = {str(webhook.get("id")): webhook for webhook in installed}
+    new = {str(webhook["id"]): webhook for webhook in offered}
+    found = {
+        "add": [name for name in new if name not in old],
+        "remove": [name for name in old if name not in new],
+        "change": [name for name in old if name in new and old[name] != new[name]],
+    }
+    return {verb: names for verb, names in found.items() if names}
+
+
 def upgrade_radio(args) -> str:
     """Publish this checkout's radio with the options and wiring of the installed one."""
     installation = slug(args.installation, "installation")
@@ -1559,15 +1571,17 @@ def upgrade_radio(args) -> str:
 
     station = StationConfig.load(options.data_dir / "station.toml" if options.data_dir else None)
     webhooks = tomllib.loads(text).get("webhooks", [])
-    # Return lines leave no option behind, only their webhooks.
-    for steer in (False, True):
-        offered = tomllib.loads(_render_outputs_and_cables(installation, station, steer=steer)[1])["webhooks"]
-        if all(webhook in offered for webhook in webhooks):
-            options.steer = steer
-            break
-    else:
-        lost = [webhook.get("id") for webhook in webhooks if webhook not in offered]
-        raise ValueError(f"The upgrade would drop these webhooks of the installed radio: {lost}.")
+    # Return lines leave no option behind, only their webhooks, so the closer list tells.
+    choices = {
+        steer: _webhook_changes(
+            webhooks, tomllib.loads(_render_outputs_and_cables(installation, station, steer=steer)[1])["webhooks"])
+        for steer in (False, True)
+    }
+    options.steer, changes = min(choices.items(), key=lambda choice: sum(map(len, choice[1].values())))
+    if changes:
+        listed = "; ".join(f"{verb} {', '.join(names)}" for verb, names in changes.items())
+        raise ValueError(f"The station's webhooks would change: {listed}. Publish it once by hand with its options"
+                         f"{' and --steer' if options.steer else ''}. After that it follows MASC again.")
 
     options.dry_run = True
     plan = install_radio(options, upgrade_from=text)

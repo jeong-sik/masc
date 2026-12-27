@@ -167,8 +167,30 @@ class PublishTests(unittest.TestCase):
         edited = declaration[:first] + declaration[declaration.index("[[webhooks]]", first + 1):]
         self.declaration.write_text(edited, encoding="utf-8")
         self.release("An upgrade with the same outputs")
-        self.assertIn("webhooks", self.upgrade(refused=True))
+        self.assertIn("would change: add cue. Publish", self.upgrade(refused=True))
         self.assertEqual(self.declaration.read_text(encoding="utf-8"), edited)
+
+    def test_an_upgrade_names_the_webhooks_of_a_new_guest_until_a_publish_by_hand(self):
+        data = self.base / "station"
+        data.mkdir(mode=0o700)
+        station = data / "station.toml"
+        station.write_text(MULTI_CHANNEL_TOML, encoding="utf-8")
+        station.chmod(0o600)
+        options = ["--data-dir", str(data), "--steer"]
+        self.install(*options)
+        live = self.declaration.read_bytes()
+        station.write_text(MULTI_CHANNEL_TOML.replace('["host-b", "guest-c"]', '["host-b", "guest-c", "guest-d"]'),
+                           encoding="utf-8")
+        self.release("A newer worker")
+
+        refusal = self.upgrade(refused=True)
+        self.assertIn("would change: add panel-guest-d, return-guest-d. Publish it once by hand", refusal)
+        self.assertIn("--steer", refusal)
+        self.assertEqual(self.declaration.read_bytes(), live)
+
+        self.install(*options, "--publish", self.install(*options, "--dry-run")["publish_id"])
+        self.release("One more worker")
+        self.assertIn("Published", self.upgrade())
 
     def test_an_upgrade_that_could_lose_something_leaves_the_station_alone(self):
         decide = ["--decide", self.program("masc-radio-decide", clock_model.names_line())]
@@ -196,7 +218,7 @@ class PublishTests(unittest.TestCase):
         # A webhook that this station does not offer would be gone after the upgrade.
         declared = live.decode() + '\n[[webhooks]]\nid = "mine"\n'
         self.declaration.write_text(declared, encoding="utf-8")
-        self.assertIn("mine", self.upgrade(*decide, refused=True))
+        self.assertIn("would change: remove mine. Publish", self.upgrade(*decide, refused=True))
         self.assertEqual(self.declaration.read_text(encoding="utf-8"), declared)
         self.declaration.write_bytes(live)
 

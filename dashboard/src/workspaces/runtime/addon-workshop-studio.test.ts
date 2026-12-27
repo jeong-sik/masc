@@ -153,7 +153,7 @@ it('does not silently rebind a reviewed brief to another catalogue or worker', (
   expect(post).not.toHaveBeenCalled()
 })
 
-it('compares the active request with its own deadline and drops a stale warning on retry', () => {
+it('compares the active request with its own deadline and drops a stale warning on retry', async () => {
   const until = Date.UTC(2030, 0, 3, 5, 30) / 1000
   const held = (request_id: string) => ({ request_id, reason: { reason: 'every_slot_held', until, detail: 'private diagnostic' } })
   const row = (id: string, request_id: string, deadline: unknown) => ({
@@ -176,10 +176,16 @@ it('compares the active request with its own deadline and drops a stale warning 
   expect(view.container.textContent).not.toContain('private diagnostic')
   const pair = [request, row('two', 'opaque-2', until - 100)]
   const both = [held('opaque-1'), held('opaque-2')]
+  // The second card mounts its details only when the operator expands it.
+  const summary = view.container.querySelector<HTMLElement>('.lw-run-summary')!
+  await open(summary)
   for (const kind of ['result_delivery_failed', 'exact_record_failed', 'ask_record_failed']) {
     view.rerender(show(pair, both, coverage, instance, { kind, request_id: 'opaque-1' }))
-    expect(times()).toEqual([iso(until), iso(until - 100)])
-    expect(risk()?.querySelector('a')?.getAttribute('href')).toBe('#/models')
+    const failed = view.container.querySelector('.lw-progress')!
+    expect(failed.querySelector('time, [data-risk]')).toBeNull()
+    const waiting = summary.closest('details')!
+    expect(Array.from(waiting.querySelectorAll('time'), t => t.dateTime)).toEqual([iso(until), iso(until - 100)])
+    expect(waiting.querySelector('[data-risk] a')?.getAttribute('href')).toBe('#/models')
   }
   for (const issue of [{ kind: 'result_delivery_failed' }, { kind: 'listing_failed' }, { kind: 'unknown', request_id: 'opaque-1' }]) {
     view.rerender(show(pair, both, coverage, instance, issue))

@@ -99,6 +99,7 @@ let json_of_task (tk : Wire_tasks.task) : Yojson.Safe.t =
       ("goal_id", gl_json);
       ("status", st_json);
       ("description", opt_s tk.description);
+      ("contract", Option.fold tk.contract ~none:`Null ~some:Wire_tasks.task_contract_json);
     ]
 
 let json_of_verification (v : Wire_verification.verification_request) :

@@ -121,6 +121,7 @@ it('decodes Query.tasks lifecycles, TaskHandoff variants, unansweredRejection, b
               {
                 id: btoa('Task:t-decoded'),
                 taskId: 't-decoded',
+                contract: { completionContract: ['saved'], requiredEvidence: ['a log', 'a report'] },
                 title: 'Decoded handoff task',
                 description: 'Verify handoff mapping',
                 priority: 1,
@@ -167,6 +168,7 @@ it('decodes Query.tasks lifecycles, TaskHandoff variants, unansweredRejection, b
               {
                 id: btoa('Task:t-unreadable'),
                 taskId: 't-unreadable',
+                contract: { completionContract: ['saved'], requiredEvidence: [null] },
                 title: 'Unreadable handoff task',
                 description: '',
                 priority: 3,
@@ -205,6 +207,7 @@ it('decodes Query.tasks lifecycles, TaskHandoff variants, unansweredRejection, b
     expect(obs.data.tasks).toEqual([
       {
         id: 't-decoded',
+        criteria: { kind: 'read', completion: ['saved'], evidence: ['a log', 'a report'] },
         title: 'Decoded handoff task',
         description: 'Verify handoff mapping',
         priority: 1,
@@ -263,6 +266,7 @@ it('decodes Query.tasks lifecycles, TaskHandoff variants, unansweredRejection, b
       },
       {
         id: 't-unreadable',
+        criteria: { kind: 'unreadable' },
         title: 'Unreadable handoff task',
         description: null,
         priority: 3,

@@ -58,7 +58,7 @@ let read_first_existing candidates =
       Alcotest.failf "file not found in candidates: %s"
         (String.concat ", " candidates)
 
-let make_task ~id ~title ?(description = "") ?(priority = 2) ~created_at
+let make_task ~id ~title ?(description = "") ?(priority = 2) ?contract ~created_at
     task_status : Masc_domain.task =
   {
     id;
@@ -70,7 +70,7 @@ let make_task ~id ~title ?(description = "") ?(priority = 2) ~created_at
     created_at;
     created_by = None;
     predecessor_task_id = None;
-    contract = None;
+    contract;
     handoff_context = None;
     cycle_count = 0;
     flaw_rejections = [];
@@ -169,22 +169,32 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
   let done_at = seconds_ago 120.0 in
   let cancelled_at = seconds_ago 60.0 in
   let long_ago = seconds_ago (3.0 *. 86_400.0) in
+  let stated : Masc_domain.task_contract =
+    {
+      completion_contract = [ "로그인, 로그아웃 성공"; "다시 로그인 성공" ];
+      required_evidence = [ "화면 캡처"; "요청 ID" ];
+      inspect_gate_evidence = [];
+      verify_gate_evidence = [ "automated review" ];
+    }
+  in
   let seeded =
     [ make_task ~id:"t-old" ~title:"Ended days ago" ~priority:3
         ~created_at:"2026-12-01T00:00:00Z"
         (Masc_domain.Done
            { assignee = "keeper-d"; completed_at = long_ago; notes = None })
     ; make_task ~id:"t-todo" ~title:"Todo item" ~description:"" ~priority:1
-        ~created_at:"2026-12-01T00:00:01Z" Masc_domain.Todo
+        ~contract:stated ~created_at:"2026-12-01T00:00:01Z" Masc_domain.Todo
     ; make_task ~id:"t-claim" ~title:"Claimed item" ~description:"Details here"
         ~priority:2 ~created_at:"2026-12-01T00:00:02Z"
         (Masc_domain.Claimed
            { assignee = "keeper-c"; claimed_at = "2026-12-01T00:01:00Z" })
     ; make_task ~id:"t-prog" ~title:"Running item" ~priority:2
+        ~contract:{ stated with required_evidence = [] }
         ~created_at:"2026-12-01T00:00:03Z"
         (Masc_domain.InProgress
            { assignee = "keeper-p"; started_at = "2026-12-01T00:02:00Z" })
     ; make_task ~id:"t-verify" ~title:"Awaiting item" ~priority:1
+        ~contract:{ stated with completion_contract = [] }
         ~created_at:"2026-12-01T00:00:04Z"
         (Masc_domain.AwaitingVerification
            {
@@ -245,6 +255,13 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
     List.find (fun (t : Wire_tasks.task) -> String.equal t.id tid) decoded
   in
   let r_todo = find "t-todo" in
+  (match r_todo.contract with
+   | None -> Alcotest.fail "Todo task lost the author's requirements"
+   | Some read ->
+       Alcotest.(check (list string)) "criteria before the first submission"
+         stated.completion_contract read.completion_contract;
+       Alcotest.(check (list string)) "only the author's evidence requirements"
+         stated.required_evidence read.required_evidence);
   Alcotest.(check (option string)) "blank description -> None" None
     r_todo.description;
   (match r_todo.goal_link with
@@ -260,6 +277,8 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
   Alcotest.(check bool) "t-todo no unanswered_rejection" true
     (Option.is_none r_todo.unanswered_rejection);
   let r_claim = find "t-claim" in
+  Alcotest.(check bool) "another task has no authored criteria" true
+    (Option.is_none r_claim.contract);
   Alcotest.(check (option string)) "nonblank description" (Some "Details here")
     r_claim.description;
   (match r_claim.goal_link with
@@ -279,13 +298,28 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
    | Some { delivery = Wire_tasks.Delivered; _ } | None ->
        Alcotest.fail "expected Awaiting_delivery for t-claim");
   let r_prog = find "t-prog" in
+  (match r_prog.contract with
+   | None -> Alcotest.fail "Rejection erased the completion criteria"
+   | Some read ->
+       Alcotest.(check (list string)) "criteria on a returned task"
+         stated.completion_contract read.completion_contract;
+       Alcotest.(check (list string)) "review evidence is not an author request"
+         [] read.required_evidence);
   (match r_prog.unanswered_rejection with
    | Some { committed_at; delivery = Wire_tasks.Delivered } ->
        Alcotest.(check string) "delivered rej at"
          "2026-12-01T00:02:40Z" committed_at
    | Some { delivery = Wire_tasks.Awaiting_delivery; _ } | None ->
        Alcotest.fail "expected Delivered for t-prog");
-  (match (find "t-verify").status with
+  let r_verify = find "t-verify" in
+  (match r_verify.contract with
+   | None -> Alcotest.fail "Evidence-only task lost its requirements"
+   | Some read ->
+       Alcotest.(check (list string)) "verification adds no criteria"
+         [] read.completion_contract;
+       Alcotest.(check (list string)) "evidence on the submitted task"
+         stated.required_evidence read.required_evidence);
+  (match r_verify.status with
    | Wire_tasks.AwaitingVerification
        { assignee; started_at; submitted_at; verification_id } ->
        Alcotest.(check string) "verify assignee" "keeper-v" assignee;

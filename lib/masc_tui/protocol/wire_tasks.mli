@@ -55,6 +55,15 @@ type unanswered_rejection = {
     verdict until the Task is submitted again, completed, cancelled, deleted
     or put back to Todo, and writes it on the Task's row. *)
 
+type task_contract = Tasks_graphql_t.task_contract = {
+  completion_contract : string list;
+  required_evidence : string list;
+}
+(** What was requested when the task was created. Evidence submitted
+    by the assignee belongs to the verification request. *)
+
+val task_contract_json : task_contract -> Yojson.Safe.t
+
 type task = {
   id : string;
   title : string;
@@ -62,6 +71,7 @@ type task = {
   priority : int;
   status : task_status;
   goal_link : task_goal_link;
+  contract : task_contract option;
   created_at : string option;
   updated_at : string option;
   unanswered_rejection : unanswered_rejection option;
@@ -97,10 +107,13 @@ val encode_task_create :
   priority:int ->
   ?description:string ->
   ?goal_id:string ->
+  ?completion_contract:string list ->
+  ?required_evidence:string list ->
   ?expected_workspace:Wire_common.expected_workspace ->
   unit ->
   Yojson.Safe.t
-(** Arguments object for MCP [masc_add_task]. *)
+(** Arguments for MCP [masc_add_task]. Omit empty lists and the entire
+    [contract] when neither criteria nor evidence were supplied. *)
 
 val encode_task_transition :
   task_id:string ->

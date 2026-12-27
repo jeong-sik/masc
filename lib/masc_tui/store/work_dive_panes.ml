@@ -50,11 +50,11 @@ type pane =
 let card_panes work = function
   | Goal goal -> [ Goal_tasks goal; Goal_verifications goal ]
   | Task task -> (
-      match task.description, Work_store.verification_for_task ~task work with
-      | Some _, Some request ->
+      match Task_detail_layout.has_description task, Work_store.verification_for_task ~task work with
+      | true, Some request ->
           [ Task_description task; Task_verification (task, request) ]
-      | None, Some request -> [ Task_verification (task, request) ]
-      | (Some _ | None), None -> [ Task_description task ])
+      | false, Some request -> [ Task_verification (task, request) ]
+      | _, None -> [ Task_description task ])
   | Verification request -> [ Verification_card request ]
 
 (* A screen this wide holds the raw JSON beside what it is of. *)
@@ -95,7 +95,7 @@ let card_parts ~bp card (m : Model.t) subject =
       let layout = Goal_dive_layout.of_goal ~bp ~lang:m.lang inner m.work goal in
       parted card layout.verifications.verifications_heading
   | Task task, [ _; _ ] ->
-      let layout = Task_dive_layout.of_task ~bp inner m.work task in
+      let layout = Task_dive_layout.of_task ~lang:m.lang ~bp inner m.work task in
       parted card
         (Option.fold layout.verification ~none:Rect.empty
            ~some:(fun (part : Task_dive_layout.verification) -> part.area))

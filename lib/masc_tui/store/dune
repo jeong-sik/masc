@@ -79,6 +79,7 @@
   masc.sse_wire
   masc.string_util
   unix
+  uucp
   uri
   otoml
   yojson))

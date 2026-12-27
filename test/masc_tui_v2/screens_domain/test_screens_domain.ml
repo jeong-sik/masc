@@ -221,6 +221,7 @@ let make_rich_model ~lang ~cols ~rows =
             notes = None;
           };
       goal_link = Wire_tasks.Linked "goal-1";
+      contract = None;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;

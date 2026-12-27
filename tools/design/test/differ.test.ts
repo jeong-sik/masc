@@ -256,6 +256,12 @@ i{display:block;width:90px;height:60px;background:#b3401a} .tall{height:var(--da
   assert.deepEqual(await named('e3', 'e4', 'e5'), ['e3', 'e5'])
 })
 
+test('of several that are gone with more in them, the line says how much went with each', PATIENT, async t => {
+  const html = '<main><section><h2>Rye</h2><p>Dark</p></section><section><h2>Fig</h2><p>Sweet</p></section><footer>Since 1987</footer></main>'
+  const { asked } = await (await studio(t, { html }, ['390'])).after({ edits: [{ remove: 'e2' }, { remove: 'e5' }] })
+  assert.deepEqual(asked.map(({ say }) => say.split(', ').at(-1)), ['with 2 elements in each'])
+})
+
 test('a sentence is quoted as somebody reads it, also where some of it stands in an element of its own', PATIENT, async t => {
   const long = 'Flour and water. '.repeat(13), { after } = await studio(t, { html: `<main><p>We bake <b>60 loaves</b> a day.</p><p>${long}<b>Rye</b> is back on Monday.</p></main>` }, ['390'])
   const said = async (mark: string, was: string, now: string) => (await after({ edits: [{ in: mark, old: was, new: now }] })).asked.find(({ key }) => key === mark)?.say ?? ''
@@ -286,6 +292,12 @@ test('what moves by less than anybody sees is not told, and what it pushes leads
   assert.ok(followed.every(({ say }) => !say.includes('199')))
   // That the two stand beside each other no more is what nobody asked for.
   assert.deepEqual(keys(unasked), ['e3 e4 top'])
+})
+
+test('what moved leads back to what moved it, and not to words that are only written among it', PATIENT, async t => {
+  const html = '<style>body{margin:0} p{margin:0;height:30px} .sub{margin-bottom:40px}</style><main><p class="sub">Open on Thursday</p><p>Rye</p><p>Can I stop?</p></main>'
+  const { changes } = await (await studio(t, { html }, ['390'])).after({ edits: [{ old: 'bottom:40px', new: 'bottom:28px' }, { in: 'e4', old: ' stop', new: '' }] })
+  assert.deepEqual(changes.filter(({ key }) => / place$/.test(key)).map(({ key, because }) => [key, because]), [['e3 place', ['<style>']]])
 })
 
 test('the picture is said to be the same only where most of it is', PATIENT, async t => {

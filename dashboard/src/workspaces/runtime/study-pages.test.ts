@@ -8,6 +8,9 @@ import { html } from '../../lib/html'
 import { expectWireRecord } from '../../lib/wire-decode'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { StudyDialog } from './study-dialog'
+import { studyInstallation } from './study-control'
+import { InstallationRowActions } from './study-row-actions'
+import type { LaneAddonInstanceRow } from './types'
 import { loadStudy, studyCacheKey } from './study-results'
 import { closeStudy, openFeedback } from './study-session'
 import { address, rows } from './study.test-fixture'
@@ -160,4 +163,74 @@ it('stops before another private call when the operator changes during a page re
   await loadStudy(target, 'manual')
   expect(resourceCache.peek(studyCacheKey(target)).kind).not.toBe('value')
   expect(request).toHaveBeenCalledTimes(2)
+})
+
+it.each([false, true])('keeps a dispute note while checking if the new revision still offers it (%s)', async keep => {
+  const text = { type: 'string', minLength: 1 }
+  const schema = { type: 'object', oneOf: [{
+    type: 'object', additionalProperties: false, required: ['kind', 'ask_id', 'question_id', 'note'],
+    properties: { kind: { type: 'string', const: 'dispute' }, ask_id: text, question_id: text, note: text },
+  }] }
+  const pkg = { resources: { max_reply_bytes: 65536 }, presentation: {
+    description: null, readings: [], study: address, actions: [{
+      lane_id: address.questions_lane, label: '채점 이의 제기', fixed: { kind: 'dispute' },
+      from_row: { ask_id: ['dispute', 'ask_id'], question_id: ['dispute', 'question_id'] },
+    }],
+  } }
+  const instance: LaneAddonInstanceRow = {
+    instance_id: instanceId, incarnation: instanceId, title: '학습', package: pkg, run_id: 'study',
+    addon_id: 'operator-quiz', runtime_presence: 'live', stopping: false, phase: { kind: 'attached' },
+    configuration: { id: target.declarationId, revision: 'current' }, binding: { timezone: 'Asia/Seoul' },
+    revision: 'current', observation_seq: 1, rows_count: 1, action_schema: schema,
+    row_actions: [{ index: 0, offered: { branch: 0, human: [{ name: 'note', required: true }] } }],
+  }
+  const totals = original.find(row => row.lane_id === address.measures_lane)
+  if (!totals) throw new Error('missing measures')
+  const send = vi.fn(async () => null)
+  const display = (revision: string) => {
+    const brief = [{ ...totals, lane_id: instanceId + '/' + address.measures_lane,
+      fields: { ...totals.fields, study_pages: { revision } } }]
+    const study = studyInstallation(instance, target.declarationId, brief)
+    return html`<${InstallationRowActions} study=${study} instance=${instance} schema=${schema}
+      rows=${brief} unavailable=${null} send=${send} />`
+  }
+  const latest = Buffer.from(JSON.stringify(original.map(row =>
+    !keep && row.fields.ask_id === 's04-ask' ? { ...row, fields: { ...row.fields, dispute: undefined } } : row)))
+  let finish!: (value: Response) => void
+  const changing = new Promise<Response>(resolve => { finish = resolve })
+  const request = vi.fn()
+    .mockResolvedValueOnce(json(page(archive, 'v1', 0, archive.length, true)))
+    .mockReturnValueOnce(changing)
+  vi.stubGlobal('fetch', request)
+  const view = render(display('v1'))
+  expect(request).not.toHaveBeenCalled()
+  fireEvent.click(view.getByRole('button', { name: '문항별 작업 불러오기' }))
+  const offers = await view.findAllByRole('button', { name: '채점 이의 제기' })
+  const first = offers[0]
+  if (!first) throw new Error('no offers')
+  fireEvent.click(first)
+  const dialog = view.getByRole('dialog')
+  const note = dialog.querySelector('[name="note"]')
+  const submit = dialog.querySelector('.btn-primary')
+  if (!(note instanceof HTMLTextAreaElement || note instanceof HTMLInputElement)
+    || !(submit instanceof HTMLButtonElement)) throw new Error('no action form')
+  fireEvent.input(note, { target: { value: '인용문을 확인해 주세요.' } })
+  view.rerender(display('v1'))
+  expect(request).toHaveBeenCalledTimes(1)
+  view.rerender(display('v2'))
+  expect(submit.disabled).toBe(true)
+  expect(post(request.mock.calls[1]?.[1])).toEqual({ kind: 'study_page', revision: 'v2', offset: 0 })
+  await act(async () => { finish(json(page(latest, 'v2', 0, latest.length, true))) })
+  await waitFor(() => expect(submit.disabled).toBe(false))
+  expect(note.isConnected && note.value).toBe('인용문을 확인해 주세요.')
+  fireEvent.click(submit)
+  if (keep) {
+    await waitFor(() => expect(view.queryByRole('dialog')).toBeNull())
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      kind: 'dispute', ask_id: 's04-ask', question_id: 'q1', note: '인용문을 확인해 주세요.',
+    })
+  } else {
+    await view.findByRole('alert')
+    expect(send).not.toHaveBeenCalled()
+  }
 })

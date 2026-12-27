@@ -1,0 +1,67 @@
+foundation tasteful-pricing-sonnet "Pricing · PDF to JSON API"
+colour
+  paper      = #f3f1ea
+  paper.alt  = #fffefa
+  ink        = #161a17
+  ink.soft   = #5d645e
+  rule       = #c9c6ba
+  accent     = #d9381e
+  accent.ink = #ffffff
+  green      = #1f5c45
+  mark       = #ffe58a
+  grey       = #e9ece6
+  green.2    = #8fd0b0
+  red        = #ffb4a5
+  yellow     = #a47b00
+  white      = #ffffff
+  black      = alpha(ink, 13%)
+type
+  text.face    = "Helvetica Neue", "Helvetica", "Arial", "Apple SD Gothic Neo", sans-serif
+  title.weight = 800
+  head.weight  = 700
+  title.lead   = 0.98
+  text.lead    = 1.55
+  title.track  = -0.045em
+  mono.face    = "ui-monospace", "SF Mono", "Menlo", "Consolas", monospace
+  mono.face.2  = "ui-monospace", "Menlo", monospace
+  face         = "Georgia", serif
+  regular      = 400
+  medium       = 500
+  bold         = 700
+  extrabold    = 800
+scale
+  title.size = 70px
+  size.2     = 54px
+  head.size  = 36px
+  size.4     = 34px
+  size.5     = 26px
+  size.6     = 22px
+  lead.size  = 18px
+  size.8     = 16px
+  text.size  = 15px
+  size.10    = 14px
+  note.size  = 13.5px
+  size.12    = 13px
+  size.13    = 12.5px
+  size.14    = 12px
+  size.15    = 11px
+space
+  gap.section = 96px
+  space.1     = 4px
+  space.2     = 18px
+  space.3     = 20px
+  space.4     = 24px
+shape
+  rule.width = 1px
+  line.2     = 1.5px
+keep contrast(ink, paper) >= 15.5
+keep contrast(ink.soft, paper) >= 5.3
+keep contrast(ink, paper.alt) >= 17.4
+keep contrast(accent.ink, accent) >= 4.6
+keep area(accent) <= 2%
+keep faces <= 3
+keep weights <= 4
+keep sizes <= 15
+keep smallest >= 11px
+keep radius <= 0px
+keep shadows <= 1

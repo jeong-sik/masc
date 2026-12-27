@@ -1,0 +1,64 @@
+
+<style>
+/* This page was made without the ground that a foundation lays under a sheet. */
+@layer ground {
+  *, ::before, ::after { box-sizing: revert-layer; margin: revert-layer; font-synthesis: revert-layer }
+  body { background-color: revert-layer; color: revert-layer; font-family: revert-layer; font-size: revert-layer; line-height: revert-layer; overflow-wrap: revert-layer; -webkit-text-size-adjust: revert-layer }
+  :lang(ko) { word-break: revert-layer }
+  h1, h2, h3, h4, h5, h6 { font: revert-layer; letter-spacing: revert-layer; text-wrap: revert-layer }
+  p, li, dd, figcaption, blockquote { text-wrap: revert-layer }
+  a, button, input, select, textarea { font: revert-layer; letter-spacing: revert-layer; color: revert-layer }
+  button { background: revert-layer; border: revert-layer; padding: revert-layer; cursor: revert-layer }
+  img, svg, video, canvas { display: revert-layer }
+  img, video { max-width: revert-layer; height: revert-layer }
+  table { border-collapse: revert-layer }
+}
+</style><style>
+body{margin:0;font:var(--text-size)/var(--text-lead) var(--text-face);color:var(--ink);background:var(--paper)}
+.page{display:grid;grid-template-columns:200px 1fr;min-height:700px}
+aside{background:var(--ink);color:var(--pale-blue);padding:20px var(--space-2)}
+aside ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--space-1)}
+aside li{padding:6px 10px;border-radius:6px}
+aside li.on{background:var(--navy);color:var(--paper-alt)}
+main{padding:24px;display:flex;flex-direction:column;gap:20px}
+h1{font-size:var(--size-2);margin:0}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--space-2)}
+.tile{position:relative;background:var(--paper-alt);border:var(--rule-width) solid var(--rule);border-radius:var(--radius);padding:var(--space-2)}
+.tile b{display:block;font-size:var(--size-1);line-height:1.2}
+.tile span{color:var(--ink-soft)}
+.badge{position:absolute;top:12px;right:12px;background:var(--pale-green);color:var(--green);border-radius:999px;padding:2px var(--space-1);font-size:var(--note-size)}
+.bars{background:var(--paper-alt);border:var(--rule-width) solid var(--rule);border-radius:var(--radius);padding:var(--space-2);display:grid;grid-template-columns:auto 1fr auto;gap:var(--space-1) 12px;align-items:center}
+.row{display:contents}
+.bar{height:10px;border-radius:5px;background:var(--blue);width:calc(var(--part)*1%)}
+.log{margin:0;padding:0;list-style:none}
+.log li{display:flex;gap:12px;padding:var(--space-1) 0;border-top:var(--rule-width) solid var(--rule)}
+.log time{flex:0 0 60px;color:var(--ink-soft)}
+.quiet{opacity:.6;font-size:.9em}
+.wide{grid-column:1/-1;padding:24px}
+.tile:has(.badge) b{color:var(--green)}
+@media (max-width:700px){
+.page{grid-template-columns:1fr}
+.tiles{grid-template-columns:1fr}
+}
+</style>
+<div class="page">
+  <aside><ul><li class="on">Overview</li><li>Boats</li><li>Weather</li><li>People on duty</li></ul></aside>
+  <main>
+    <h1>Harbour, this morning</h1>
+    <section class="tiles">
+      <div class="tile"><span>Boats out</span><b>14</b><i class="badge">+3</i></div>
+      <div class="tile"><span>Wind from the west</span><b>22 kn</b></div>
+      <div class="tile"><span>High water</span><b>11:42</b><i class="badge">soon</i></div>
+    </section>
+    <section class="bars">
+      <div class="row"><span>Berths</span><div class="bar" style="--part:72"></div><span>72%</span></div>
+      <div class="row"><span>Fuel left</span><div class="bar" style="--part:41"></div><span>41%</span></div>
+      <div class="row"><span>Ice</span><div class="bar" style="--part:88"></div><span>88%</span></div>
+    </section>
+    <ul class="log">
+      <li><time>08:10</time><p class="what">The ferry left four minutes late, with a school class on board.</p></li>
+      <li><time>08:34</time><p class="what">Fog in the outer basin has lifted.</p></li>
+      <li><time>09:02</time><p class="what">A yacht asks for a berth for two nights.</p></li>
+    </ul>
+  </main>
+</div>

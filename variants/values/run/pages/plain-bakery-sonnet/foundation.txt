@@ -1,0 +1,54 @@
+foundation plain-bakery-sonnet "느린빵 | 연남동 사워도우, 목·금·토"
+colour
+  paper      = #eeece6
+  ink        = #231a14
+  ink.soft   = #6a6056
+  accent     = #23408e
+  accent.ink = #ffffff
+  crust      = #8a4a1f
+  line       = #cbc5b8
+  grey       = #6a5a4e
+  sand       = #d9cfc0
+  white      = #ffffff
+  sand.2     = #b9ac9b
+  cream      = #fbf3e2
+  sand.3     = #e9c58c
+type
+  title.face = "AppleMyungjo", "Nanum Myeongjo", "Noto Serif KR", serif
+  text.face  = "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", sans-serif
+  title.lead = 1
+  text.lead  = 1.7
+  regular    = 400
+  semibold   = 600
+  bold       = 700
+scale
+  title.size = 200px
+  size.2     = 68px
+  size.3     = 44px
+  head.size  = 36px
+  size.5     = 32px
+  size.6     = 30px
+  size.7     = 28px
+  size.8     = 22px
+  size.9     = 19px
+  size.10    = 18px
+  lead.size  = 17px
+  text.size  = 16px
+  size.13    = 15px
+  note.size  = 14px
+space
+  gap.section = 96px
+  space.1     = 20px
+  space.2     = 40px
+shape
+  rule.width = 1px
+keep contrast(ink, paper) >= 14.4
+keep contrast(ink.soft, paper) >= 5.1
+keep contrast(accent.ink, accent) >= 9.5
+keep area(accent) <= 2%
+keep faces <= 2
+keep weights <= 3
+keep sizes <= 12
+keep smallest >= 14px
+keep radius <= 0px
+keep shadows <= 0

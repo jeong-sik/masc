@@ -1,0 +1,66 @@
+foundation tasteful-poster-haiku "물마루 — 국악 트리오 공연 포스터 (A3)"
+colour
+  ink      = #1b1915
+  ink.soft = #4a443b
+  hanji    = #ece3cd
+  ochre    = #b5532b
+  line     = alpha(ink, 82%)
+  indigo   = #223d66
+  sand     = #8d8678
+  orange   = #c96a3e
+  red      = #97401f
+  black    = alpha(ink, 40%)
+  white    = alpha(#ffffff, 35%)
+  cream    = alpha(hanji, 25%)
+  brown    = alpha(#785f37, 12%)
+  black.2  = alpha(#000000, 5%)
+  brown.2  = alpha(#5a4628, 2.4%)
+  brown.3  = alpha(#5a4628, 2%)
+type
+  title.face   = "Nanum Myeongjo", "Noto Serif KR", serif
+  title.weight = 800
+  title.lead   = 0.86
+  text.lead    = 1.65
+  title.track  = -0.04em
+  face         = "Nanum Myeongjo", "Noto Serif KR", "Batang", serif
+  face.2       = "Nanum Gothic", sans-serif
+  face.3       = "Noto Serif KR", serif
+  face.4       = "Nanum Myeongjo", serif
+  regular      = 400
+  medium       = 500
+  bold         = 700
+  extrabold    = 800
+  heavy        = 900
+  leading.2    = 1
+  track.2      = 0.08em
+  track.3      = 0.12em
+  track.4      = 0.3em
+scale
+  title.size = 318px
+  size.2     = 60px
+  size.3     = 46px
+  size.4     = 40px
+  size.5     = 33px
+  size.6     = 27px
+  size.7     = 22px
+  size.8     = 20px
+  size.9     = 19px
+  size.10    = 17px
+  text.size  = 16px
+  size.12    = 15px
+  note.size  = 14px
+  size.14    = 13px
+  size.15    = 12.5px
+  size.16    = 12px
+space
+  space.1 = 6px
+  space.2 = 14px
+shape
+  rule.width = 3px
+  line.1     = 1.5px
+keep faces <= 3
+keep weights <= 5
+keep sizes <= 16
+keep smallest >= 12px
+keep radius <= 0px
+keep shadows <= 2

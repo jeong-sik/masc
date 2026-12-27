@@ -1,0 +1,45 @@
+foundation plain-poster-haiku "국악 트리오 물마루 공연 포스터"
+colour
+  grey   = #d9d2c5
+  grey.2 = #1d1a17
+  cream  = #f4eee2
+  red    = #b23a2a
+  grey.3 = #5a5249
+  red.2  = #f0b8a8
+  sand   = #d9d0c0
+  white  = alpha(#ffffff, 55%)
+type
+  text.face    = "Noto Serif KR", "Nanum Myeongjo", "Batang", "AppleMyungjo", serif
+  title.weight = 900
+  title.lead   = 1
+  title.track  = 0.06em
+  text.track   = 0.12em
+  regular      = 400
+  semibold     = 600
+  bold         = 700
+  extrabold    = 800
+  heavy        = 900
+  track.2      = 0.08em
+scale
+  title.size = 252px
+  size.2     = 66px
+  size.3     = 64px
+  size.4     = 46px
+  size.5     = 40px
+  size.6     = 34px
+  text.size  = 24px
+  size.8     = 22px
+  size.9     = 21px
+  note.size  = 20px
+space
+  edge    = 90px
+  space.1 = 14px
+  space.2 = 30px
+shape
+  rule.width = 3px
+keep faces <= 1
+keep weights <= 5
+keep sizes <= 10
+keep smallest >= 20px
+keep radius <= 0px
+keep shadows <= 0

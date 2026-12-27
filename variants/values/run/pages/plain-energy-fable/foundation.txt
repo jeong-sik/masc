@@ -1,0 +1,64 @@
+foundation plain-energy-fable "How an island town of 4,200 cut its diesel use by 77%"
+screen = 390px..1440px
+colour
+  paper       = #eef0ea
+  paper.alt   = #dfe9e3
+  ink         = #10272e
+  ink.soft    = #46595e
+  rule        = #c9d0c8
+  panel       = #f8f9f5
+  diesel      = #a8431c
+  diesel-deep = #7f3012
+  clean       = #0b5d59
+  clean-pale  = #86d3c6
+  slate       = #5d6f73
+  grey        = #c5d2d0
+  navy        = #36505a
+  grey.2      = #8fa3a6
+  white       = #ffffff
+  teal        = alpha(clean, 42%)
+type
+  title.face  = "Iowan Old Style", "Palatino Linotype", "Palatino", "Book Antiqua", "Georgia", serif
+  text.face   = "Avenir Next", "Avenir", "Segoe UI", "Helvetica Neue", "Helvetica", "Arial", sans-serif
+  head.weight = 500
+  text.lead   = 1.55
+  title.track = -0.03em
+  leading.1   = 1
+  medium      = 500
+  semibold    = 600
+  bold        = 700
+scale
+  title.size = 96px..128px
+  size.2     = 60px
+  size.3     = 30px..40px
+  head.size  = 30px
+  size.5     = 17px..30px
+  size.6     = 26px
+  size.7     = 18px..20px
+  text.size  = 16px
+  size.9     = 12px..16px
+  size.10    = 15px
+  size.11    = 14px
+  size.12    = 11px..14px
+  note.size  = 13px
+space
+  edge    = 22px..40px
+  space.1 = 6px
+  space.2 = 8px
+  space.3 = 10px
+  space.4 = 14px
+  space.5 = 22px
+  space.6 = 32px
+shape
+  radius     = 3px
+  rule.width = 2px
+  radius.2   = 2px
+keep contrast(ink, paper) >= 13.5
+keep contrast(ink.soft, paper) >= 6.4
+keep contrast(ink, paper.alt) >= 12.5
+keep faces <= 2
+keep weights <= 4
+keep sizes <= 12
+keep smallest >= 11px
+keep radius <= 4px
+keep shadows <= 0

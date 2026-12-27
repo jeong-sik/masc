@@ -1,0 +1,36 @@
+foundation essay
+colour
+  paper    = #fbfaf7
+  ink      = #24211d
+  ink.soft = #77706a
+  accent   = #0a5a8a
+  sand     = #c9b98a
+  sand.2   = #ddd6c8
+  cream    = #f1ecdf
+type
+  text.face  = "serif"
+  title.lead = 1.1
+  text.lead  = 1.7
+  leading.2  = 1.4
+  face       = "sans-serif"
+  semibold   = 600
+scale
+  title.size = 40px
+  head.size  = 24px
+  size.3     = 22px
+  text.size  = 18px
+  size.5     = 15px
+  note.size  = 14px
+  size.7     = 13px
+space
+  edge    = 24px
+  space.2 = 24px
+keep contrast(ink, paper) >= 15.3
+keep contrast(ink.soft, paper) >= 4.6
+keep area(accent) <= 1%
+keep faces <= 2
+keep weights <= 3
+keep sizes <= 7
+keep smallest >= 13px
+keep radius <= 0px
+keep shadows <= 0

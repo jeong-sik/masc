@@ -1,0 +1,44 @@
+
+<style>
+/* This page was made without the ground that a foundation lays under a sheet. */
+@layer ground {
+  *, ::before, ::after { box-sizing: revert-layer; margin: revert-layer; font-synthesis: revert-layer }
+  body { background-color: revert-layer; color: revert-layer; font-family: revert-layer; font-size: revert-layer; line-height: revert-layer; overflow-wrap: revert-layer; -webkit-text-size-adjust: revert-layer }
+  :lang(ko) { word-break: revert-layer }
+  h1, h2, h3, h4, h5, h6 { font: revert-layer; letter-spacing: revert-layer; text-wrap: revert-layer }
+  p, li, dd, figcaption, blockquote { text-wrap: revert-layer }
+  a, button, input, select, textarea { font: revert-layer; letter-spacing: revert-layer; color: revert-layer }
+  button { background: revert-layer; border: revert-layer; padding: revert-layer; cursor: revert-layer }
+  img, svg, video, canvas { display: revert-layer }
+  img, video { max-width: revert-layer; height: revert-layer }
+  table { border-collapse: revert-layer }
+}
+</style><style>
+body{margin:0;font:var(--text-size)/var(--text-lead) var(--text-face);color:var(--ink);background:var(--paper)}
+form{max-width:560px;margin:32px auto;padding:28px;background:var(--paper-alt);border-radius:var(--radius);border:var(--rule-width) solid var(--pale-teal)}
+h1{font-size:var(--title-size);margin:0 0 6px}
+.hint{color:var(--ink-soft);margin:0 0 24px}
+fieldset{border:0;margin:0 0 20px;padding:0}
+legend{font-weight:var(--bold);margin-bottom:8px}
+label{display:block;margin-bottom:14px}
+label span{display:block;font-size:var(--note-size);margin-bottom:4px}
+input,select,textarea{box-sizing:border-box;width:100%;padding:10px var(--space-1);border:var(--rule-width) solid var(--rule);border-radius:var(--radius-control);font:inherit}
+textarea{height:96px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-1)}
+.pick{display:flex;flex-wrap:wrap;gap:8px}
+.pick i{font-style:normal;padding:6px var(--space-1);border:var(--rule-width) solid var(--rule);border-radius:999px}
+.pick i.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.end{display:flex;justify-content:flex-end;align-items:center;gap:16px}
+button{font:inherit;padding:10px 22px;border:0;border-radius:var(--radius-control);background:var(--accent);color:var(--accent-ink)}
+.quiet{opacity:.6;font-size:.9em}
+.wide{padding:20px;background:#eef5f1}
+label:not(:last-child){margin-bottom:18px}
+</style>
+<form>
+  <h1>Borrow a cargo bike</h1>
+  <p class="hint">For up to three days. We write back within an hour.</p>
+  <fieldset><legend>You</legend><div class="two"><label class="field"><span>Name</span><input name="who"></label><label class="field"><span>Telephone</span><input name="phone"></label></div><label class="field"><span>Where you will keep it at night</span><input name="place"></label></fieldset>
+  <fieldset><legend>What you carry</legend><div class="pick"><i class="on">Children</i><i>Groceries</i><i>A washing machine</i><i>Something that does not fit anywhere else</i></div></fieldset>
+  <label class="field"><span>Anything we should know</span><textarea name="more"></textarea></label>
+  <div class="end"><small class="left">Four bikes are free</small><button>Ask for one</button></div>
+</form>

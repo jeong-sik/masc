@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<style>
+/* This page was made without the ground that a foundation lays under a sheet. */
+@layer ground {
+  *, ::before, ::after { box-sizing: revert-layer; margin: revert-layer; font-synthesis: revert-layer }
+  body { color: revert-layer; font-size: revert-layer; line-height: revert-layer; overflow-wrap: revert-layer; -webkit-text-size-adjust: revert-layer }
+  :lang(ko) { word-break: revert-layer }
+  h1, h2, h3, h4, h5, h6 { font: revert-layer; letter-spacing: revert-layer; text-wrap: revert-layer }
+  p, li, dd, figcaption, blockquote { text-wrap: revert-layer }
+  a, button, input, select, textarea { font: revert-layer; letter-spacing: revert-layer; color: revert-layer }
+  button { background: revert-layer; border: revert-layer; padding: revert-layer; cursor: revert-layer }
+  img, svg, video, canvas { display: revert-layer }
+  img, video { max-width: revert-layer; height: revert-layer }
+  table { border-collapse: revert-layer }
+}
+</style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1123">
+<title>물마루 — 국악 트리오 공연 포스터 (A3)</title>
+<style>
+  @import url("https://fonts.googleapis.com/css2?family=Nanum+Myeongjo:wght@400;700;800&family=Noto+Serif+KR:wght@300;500;900&family=Nanum+Gothic:wght@400;700&display=swap");
+
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    background: var(--sand);
+  }
+
+  body {
+    display: flex;
+    justify-content: center;
+    padding: 24px 0;
+    min-height: 100vh;
+  }
+
+  .poster {
+    position: relative;
+    width: 1123px;
+    height: 1587px;
+    overflow: hidden;
+    background-color: var(--hanji);
+    background-image:
+      radial-gradient(ellipse at 20% 15% in srgb, var(--white), transparent 55%),
+      radial-gradient(ellipse at 85% 90% in srgb, var(--brown), transparent 60%),
+      repeating-linear-gradient(0deg in srgb, var(--brown-2) 0 1px, transparent 1px 3px),
+      repeating-linear-gradient(90deg in srgb, var(--brown-3) 0 1px, transparent 1px 4px);
+    color: var(--ink);
+    font-family: var(--face);
+    box-shadow: 0 10px 40px rgba(0,0,0,.35);
+  }
+
+  /* 상단 머리말 */
+  .masthead {
+    position: absolute;
+    left: 72px; right: 72px; top: 58px;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-family: var(--face-2);
+    font-size: var(--note-size);
+    letter-spacing: .32em;
+    color: var(--ink-soft);
+    text-transform: uppercase;
+  }
+  .masthead .seq { letter-spacing: var(--track-3); }
+  .rule-top {
+    position: absolute;
+    left: 72px; right: 72px; top: 92px;
+    height: 0;
+    border-top: var(--line-1) solid var(--line);
+  }
+  .rule-top::after {
+    content: "";
+    position: absolute;
+    left: 0; right: 0; top: 5px;
+    border-top: .6px solid var(--line);
+  }
+
+  /* 해(日) 원반 — 붉은 도장 같은 원 */
+  .sun {
+    position: absolute;
+    width: 468px; height: 468px;
+    right: 66px; top: 160px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 42% 40% in srgb, var(--orange) 0%, var(--ochre) 58%, var(--red) 100%);
+    mix-blend-mode: multiply;
+    opacity: .94;
+  }
+  .sun::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background-image: repeating-radial-gradient(circle at 50% 50% in srgb, var(--black-2) 0 1px, transparent 1px 7px);
+  }
+
+  /* 제목 */
+  .title {
+    position: absolute;
+    left: 58px; top: 150px;
+    font-family: var(--title-face);
+    font-weight: var(--title-weight);
+    line-height: var(--title-lead);
+    letter-spacing: var(--title-track);
+  }
+  .title .l1, .title .l2 {
+    display: block;
+    font-size: var(--title-size);
+  }
+  .title .l2 {
+    margin-left: 160px;
+    margin-top: 4px;
+  }
+
+  .kicker {
+    position: absolute;
+    left: 74px; top: 620px;
+    font-family: var(--face-3);
+    font-weight: var(--medium);
+    font-size: var(--size-6);
+    letter-spacing: var(--track-2);
+    color: var(--ink);
+  }
+  .kicker b { font-weight: var(--heavy); color: var(--ochre); }
+
+  /* 파도 마루 */
+  .waves {
+    position: absolute;
+    left: 0; top: 780px;
+    width: 1123px; height: 360px;
+  }
+
+  /* 연주자 */
+  .lineup {
+    position: absolute;
+    left: 72px; right: 72px; top: 1150px;
+    height: 230px;
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    border-top: var(--line-1) solid var(--line);
+  }
+  .player {
+    position: relative;
+    padding: 26px 26px 0 0;
+  }
+  .player + .player {
+    padding-left: 30px;
+    border-left: .8px solid var(--black);
+  }
+  .player .hanja {
+    font-family: var(--face-3);
+    font-size: var(--size-10);
+    letter-spacing: var(--track-4);
+    color: var(--ochre);
+    font-weight: var(--medium);
+  }
+  .player .name {
+    font-family: var(--face-4);
+    font-weight: var(--extrabold);
+    font-size: var(--size-2);
+    line-height: 1.1;
+    margin-top: 8px;
+    letter-spacing: -.02em;
+  }
+  .player .en {
+    font-family: var(--face-2);
+    font-size: var(--size-15);
+    letter-spacing: .24em;
+    text-transform: uppercase;
+    color: var(--ink-soft);
+    margin-top: var(--space-1);
+  }
+  .player .desc {
+    font-family: var(--face-3);
+    font-size: var(--text-size);
+    line-height: var(--text-lead);
+    color: var(--ink-soft);
+    margin-top: var(--space-2);
+    word-break: keep-all;
+  }
+
+  /* 정보 블록 */
+  .info {
+    position: absolute;
+    left: 72px; right: 72px; top: 1408px;
+    height: 118px;
+    display: grid;
+    grid-template-columns: 1fr 300px 170px;
+    align-items: stretch;
+    border-top: var(--line-1) solid var(--line);
+    border-bottom: var(--line-1) solid var(--line);
+  }
+  .when {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding-right: 24px;
+  }
+  .when .date {
+    font-family: var(--face-2);
+    font-weight: var(--bold);
+    font-size: var(--size-3);
+    letter-spacing: .02em;
+    line-height: var(--leading-2);
+  }
+  .when .date small {
+    font-size: var(--size-9);
+    font-weight: var(--regular);
+    letter-spacing: var(--track-2);
+    margin-left: 10px;
+    color: var(--ink-soft);
+  }
+  .when .time {
+    font-family: var(--face-3);
+    font-size: var(--size-7);
+    margin-top: 10px;
+    letter-spacing: .04em;
+  }
+  .where {
+    border-left: .8px solid var(--black);
+    padding: 22px 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+  .where .label {
+    font-family: var(--face-2);
+    font-size: var(--size-16);
+    letter-spacing: var(--track-4);
+    color: var(--ink-soft);
+  }
+  .where .venue {
+    font-family: var(--face-4);
+    font-weight: var(--extrabold);
+    font-size: var(--size-5);
+    margin-top: var(--space-1);
+    line-height: 1.2;
+  }
+  .where .addr {
+    font-family: var(--face-3);
+    font-size: var(--size-12);
+    color: var(--ink-soft);
+    margin-top: var(--space-1);
+  }
+
+  /* 인장 */
+  .seal {
+    position: relative;
+    margin: var(--space-2) 0 var(--space-2) 18px;
+    border: var(--rule-width) solid var(--ochre);
+    background: var(--ochre);
+    color: var(--hanji);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    transform: rotate(-4deg);
+    box-shadow: inset 0 0 0 2px var(--ochre), inset 0 0 0 4px var(--cream);
+  }
+  .seal .s1 {
+    font-family: var(--face-3);
+    font-size: var(--size-12);
+    letter-spacing: .2em;
+    opacity: .9;
+  }
+  .seal .s2 {
+    font-family: var(--face-4);
+    font-weight: var(--extrabold);
+    font-size: var(--size-4);
+    line-height: var(--leading-2);
+    margin-top: var(--space-1);
+  }
+  .seal .s3 {
+    font-family: var(--face-2);
+    font-size: var(--size-14);
+    letter-spacing: var(--track-3);
+    margin-top: var(--space-1);
+  }
+
+  /* 하단 */
+  .foot {
+    position: absolute;
+    left: 72px; right: 72px; bottom: 56px;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-family: var(--face-2);
+    font-size: var(--size-14);
+    letter-spacing: .22em;
+    color: var(--ink-soft);
+    text-transform: uppercase;
+  }
+  .foot .mark {
+    font-family: var(--face-4);
+    font-weight: var(--extrabold);
+    font-size: var(--size-8);
+    letter-spacing: .1em;
+    color: var(--ink);
+    text-transform: none;
+  }
+
+  /* 세로 표기 */
+  .vertical {
+    position: absolute;
+    right: 36px; top: 800px;
+    writing-mode: vertical-rl;
+    font-family: var(--face-3);
+    font-size: var(--size-12);
+    letter-spacing: .5em;
+    color: var(--ink-soft);
+  }
+</style>
+</head>
+<body>
+  <main class="poster" aria-label="물마루 공연 포스터">
+
+    <header class="masthead">
+      <span>국악 트리오 물마루 &nbsp;·&nbsp; Gugak Trio MULMARU</span>
+      <span class="seq">No. 2027 — 02</span>
+    </header>
+    <div class="rule-top"></div>
+
+    <div class="sun" aria-hidden="true"></div>
+
+    <h1 class="title">
+      <span class="l1">물</span>
+      <span class="l2">마루</span>
+    </h1>
+
+    <p class="kicker">거문고 · 대금 · 장구, <b>세 개의 물결이 한 마루에서 만난다</b></p>
+
+    <div class="vertical" aria-hidden="true">여섯 줄의 울림 · 가로지르는 피리 · 두드리는 박</div>
+
+    <svg class="waves" viewBox="0 0 1123 360" aria-hidden="true">
+      <defs>
+        <path id="w" d="M-40 0 Q0 -34 40 0 T120 0 T200 0 T280 0 T360 0 T440 0 T520 0 T600 0 T680 0 T760 0 T840 0 T920 0 T1000 0 T1080 0 T1160 0 T1240 0" fill="none" stroke-width="2.2" stroke-linecap="round"/>
+      </defs>
+      <use href="#w" y="20"  stroke="var(--indigo)" stroke-opacity=".95"/>
+      <use href="#w" y="56"  stroke="var(--indigo)" stroke-opacity=".85"/>
+      <use href="#w" y="92"  stroke="var(--indigo)" stroke-opacity=".75"/>
+      <use href="#w" y="128" stroke="var(--indigo)" stroke-opacity=".62"/>
+      <use href="#w" y="164" stroke="var(--ochre)" stroke-opacity=".9" stroke-width="3"/>
+      <use href="#w" y="200" stroke="var(--indigo)" stroke-opacity=".5"/>
+      <use href="#w" y="236" stroke="var(--indigo)" stroke-opacity=".36"/>
+      <use href="#w" y="272" stroke="var(--indigo)" stroke-opacity=".24"/>
+      <use href="#w" y="308" stroke="var(--ink)" stroke-opacity=".18"/>
+    </svg>
+
+    <section class="lineup" aria-label="연주자">
+      <article class="player">
+        <div class="hanja">玄琴</div>
+        <div class="name">거문고</div>
+        <div class="en">Geomungo</div>
+        <p class="desc">여섯 줄이 먼저 물빛을 깔고,<br>낮고 긴 울림으로 자리를 잡습니다.</p>
+      </article>
+      <article class="player">
+        <div class="hanja">大笒</div>
+        <div class="name">대금</div>
+        <div class="en">Daegeum</div>
+        <p class="desc">대나무 숨결이 파도 위로 올라와<br>마루의 가장 높은 곳에서 노래합니다.</p>
+      </article>
+      <article class="player">
+        <div class="hanja">長鼓</div>
+        <div class="name">장구</div>
+        <div class="en">Janggu</div>
+        <p class="desc">두 면의 가죽이 박을 세우고,<br>물결이 되돌아오는 자리를 정합니다.</p>
+      </article>
+    </section>
+
+    <section class="info" aria-label="공연 정보">
+      <div class="when">
+        <div class="date">2027.02.13<small>SAT</small></div>
+        <div class="time">토요일 오후 5시</div>
+      </div>
+      <div class="where">
+        <span class="label">VENUE</span>
+        <span class="venue">서울 남산국악당</span>
+        <span class="addr">Seoul Namsan Gugak Hall</span>
+      </div>
+      <div class="seal" aria-label="전석 3만 원">
+        <span class="s1">전석</span>
+        <span class="s2">3만 원</span>
+        <span class="s3">ALL SEATS 30,000 KRW</span>
+      </div>
+    </section>
+
+    <footer class="foot">
+      <span class="mark">물마루</span>
+      <span>Geomungo · Daegeum · Janggu</span>
+      <span>Namsan · Seoul</span>
+    </footer>
+
+  </main>
+</body>
+</html>

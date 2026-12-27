@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<style>
+/* This page was made without the ground that a foundation lays under a sheet. */
+@layer ground {
+  *, ::before, ::after { box-sizing: revert-layer; margin: revert-layer; font-synthesis: revert-layer }
+  body { background-color: revert-layer; color: revert-layer; font-family: revert-layer; font-size: revert-layer; line-height: revert-layer; overflow-wrap: revert-layer; -webkit-text-size-adjust: revert-layer }
+  :lang(ko) { word-break: revert-layer }
+  h1, h2, h3, h4, h5, h6 { font: revert-layer; letter-spacing: revert-layer; text-wrap: revert-layer }
+  p, li, dd, figcaption, blockquote { text-wrap: revert-layer }
+  a, button, input, select, textarea { font: revert-layer; letter-spacing: revert-layer; color: revert-layer }
+  button { background: revert-layer; border: revert-layer; padding: revert-layer; cursor: revert-layer }
+  img, svg, video, canvas { display: revert-layer }
+  img, video { max-width: revert-layer; height: revert-layer }
+  table { border-collapse: revert-layer }
+}
+</style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diesel down 77% in seven years: an island town's fuel record, 2019–2026</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@500;700;800&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet">
+<style>
+  :root {
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--paper-alt); }
+  body {
+    margin: 0;
+    font-family: var(--text-face);
+    font-size: var(--size-10);
+    line-height: var(--text-lead);
+    color: var(--ink);
+    background: var(--paper-alt);
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 0 var(--edge); }
+  .label {
+    font-family: var(--display);
+    font-weight: var(--bold);
+    font-size: var(--size-13);
+    letter-spacing: var(--track-2);
+    text-transform: uppercase;
+  }
+
+  /* Header band */
+  header { background: var(--ink); color: var(--paper-alt); }
+  .strip {
+    display: flex; justify-content: space-between; gap: 24px;
+    padding: var(--space-2) 0 var(--space-1);
+    border-bottom: var(--rule-width) solid var(--grey-5);
+    color: var(--grey);
+  }
+  .head {
+    display: grid; grid-template-columns: 7fr 5fr; gap: 56px;
+    align-items: end;
+    padding: 52px 0 60px;
+  }
+  h1 {
+    margin: 0 0 26px;
+    font-family: var(--display);
+    font-weight: var(--extrabold);
+    font-size: var(--size-2);
+    line-height: .9;
+    letter-spacing: .005em;
+    text-transform: uppercase;
+    text-wrap: balance;
+  }
+  h1 em { font-style: normal; color: var(--diesel-on-dark); }
+  .deck { margin: 0; max-width: 34em; font-size: var(--size-8); line-height: 1.42; color: var(--pale-green); }
+  .pair { border-left: var(--rule-width) solid var(--grey-5); padding-left: var(--space-4); }
+  .pair-row { display: flex; align-items: baseline; gap: var(--space-2); font-family: var(--display); font-weight: var(--extrabold); line-height: .82; }
+  .pair-row .from { font-size: var(--size-1); color: var(--grey-2); }
+  .pair-row .to { font-size: var(--size-1); color: var(--diesel-on-dark); }
+  .pair-row .arrow { flex: 1; height: 2px; background: var(--grey-2); position: relative; align-self: center; min-width: 40px; }
+  .pair-row .arrow::after {
+    content: ""; position: absolute; right: 0; top: -6px;
+    width: 12px; height: 12px; border-top: 2px solid var(--grey-2); border-right: 2px solid var(--grey-2);
+    transform: rotate(45deg);
+  }
+  .pair-years { display: flex; justify-content: space-between; margin-top: var(--space-1); color: var(--grey); }
+  .pair-unit { margin: 10px 0 0; font-size: var(--size-12); color: var(--grey); }
+
+  /* Chart */
+  .chart { padding: 56px 0 var(--space-3); }
+  .chart-head { display: flex; justify-content: space-between; align-items: end; gap: var(--space-4); margin-bottom: var(--space-2); }
+  h2 {
+    margin: 0;
+    font-family: var(--display);
+    font-weight: var(--head-weight);
+    font-size: var(--head-size);
+    line-height: var(--leading-1);
+    text-transform: uppercase;
+    letter-spacing: .01em;
+  }
+  .chart-head p { margin: 8px 0 0; color: var(--ink-soft); font-size: var(--text-size); }
+  .key { display: flex; gap: var(--space-3); font-size: var(--size-13); color: var(--ink-soft); white-space: nowrap; }
+  .key span { display: inline-flex; align-items: center; gap: 9px; }
+  .key i { width: 22px; height: 16px; display: inline-block; }
+  .key .k-burn { background: var(--diesel); }
+  .key .k-gap {
+    border: var(--rule-width) solid var(--grey-4);
+    background: repeating-linear-gradient(45deg in srgb, var(--grey-4) 0 1.5px, transparent 1.5px 6px);
+  }
+  svg { display: block; width: 100%; height: auto; }
+  svg text { font-family: var(--display); fill: var(--ink); }
+  .ax { font-size: var(--size-12); font-weight: var(--medium); fill: var(--ink-soft); }
+  .yr { font-size: var(--size-8); font-weight: var(--bold); letter-spacing: var(--track-1); }
+  .val { font-size: var(--size-6); font-weight: var(--extrabold); fill: var(--white); }
+  .dl { font-size: var(--size-10); font-weight: var(--bold); fill: var(--ink-soft); }
+  .dl.hot { fill: var(--diesel); }
+  .note { font-size: var(--note-size); font-weight: var(--bold); letter-spacing: .1em; text-transform: uppercase; }
+  .big { font-size: var(--size-3); font-weight: var(--extrabold); }
+  .sub { font-family: var(--text-face); font-size: var(--size-12); fill: var(--ink-soft); }
+
+  /* Lower panels */
+  .lower {
+    display: grid; grid-template-columns: 5fr 4fr 3.4fr;
+    border-top: 3px solid var(--ink);
+    margin-top: 16px;
+  }
+  .panel { padding: 30px 36px var(--space-4); border-left: var(--rule-width) solid var(--rule); }
+  .panel:first-child { padding-left: 0; border-left: 0; }
+  .panel:last-child { padding-right: 0; }
+  .panel h3 { margin: 0 0 var(--space-2); color: var(--ink-soft); font-family: var(--display); font-weight: var(--bold); font-size: var(--size-13); letter-spacing: var(--track-2); text-transform: uppercase; }
+  .panel p { margin: var(--space-2) 0 0; font-size: var(--text-size); color: var(--ink-soft); }
+  .panel p strong { color: var(--ink); font-weight: var(--semibold); }
+
+  .litres { display: grid; grid-template-columns: 58px auto 1fr; gap: 14px var(--space-1); align-items: center; }
+  .litres .y { font-family: var(--display); font-weight: var(--bold); font-size: var(--size-9); letter-spacing: var(--track-1); }
+  .boxes { display: flex; gap: 8px; }
+  .boxes b { width: 48px; height: 48px; background: var(--diesel); display: block; }
+  .boxes b.part { background: linear-gradient(to top in srgb, var(--diesel) 91%, var(--paper) 91%); outline: 1.5px solid var(--diesel); outline-offset: -1.5px; }
+  .boxes b.gone { background: none; outline: 1.5px dashed var(--grey-3); outline-offset: -1.5px; }
+  .litres .n { font-family: var(--display); font-weight: var(--extrabold); font-size: var(--size-4); line-height: var(--leading-1); }
+  .litres .n small { font-size: var(--text-size); font-weight: var(--bold); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-soft); margin-left: 6px; }
+
+  .price { display: grid; gap: var(--space-1); }
+  .price-row { display: grid; grid-template-columns: 58px 1fr; gap: var(--space-1); align-items: center; }
+  .price-row .y { font-family: var(--display); font-weight: var(--bold); font-size: var(--size-9); letter-spacing: var(--track-1); }
+  .bar { height: 48px; display: flex; align-items: center; padding-left: 14px; font-family: var(--display); font-weight: var(--extrabold); font-size: var(--size-7); line-height: var(--leading-1); }
+  .bar.then { width: 100%; background: var(--sea-soft); color: var(--ink); }
+  .bar.now { width: 65.85%; background: var(--sea); color: var(--white); }
+
+  .how p:first-of-type { margin-top: 0; font-size: var(--size-9); line-height: 1.45; color: var(--ink); }
+
+  footer { border-top: var(--rule-width) solid var(--rule); padding: 20px 0 44px; font-size: var(--note-size); line-height: 1.5; color: var(--ink-soft); }
+  footer p { margin: 0; max-width: 62em; }
+
+  @media (max-width: 960px) {
+    .wrap { padding: 0 24px; }
+    .head, .lower { grid-template-columns: 1fr; gap: 36px; }
+    .pair { border-left: 0; padding-left: 0; }
+    h1 { font-size: var(--size-2); }
+    .pair-row .from, .pair-row .to { font-size: var(--size-1); }
+    .chart-head { flex-direction: column; align-items: start; }
+    .key { flex-wrap: wrap; white-space: normal; gap: 12px 24px; }
+    .panel, .panel:first-child, .panel:last-child { padding: var(--space-3) 0; border-left: 0; border-top: 1px solid var(--rule); }
+    .lower { gap: 0; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <div class="strip label">
+      <span>Island fuel record, 2019–2026</span>
+      <span>Population 4,200</span>
+    </div>
+    <div class="head">
+      <div>
+        <h1>Diesel down <em>77%</em> in seven years</h1>
+        <p class="deck">A small island town used to burn 6.1 million litres of diesel a year. It added wind, solar and a battery. In 2026 it burned 1.4 million, and electricity costs a third less.</p>
+      </div>
+      <div class="pair">
+        <div class="pair-row">
+          <span class="from">6.1</span>
+          <span class="arrow" aria-hidden="true"></span>
+          <span class="to">1.4</span>
+        </div>
+        <div class="pair-years label"><span>2019</span><span>2026</span></div>
+        <p class="pair-unit">million litres of diesel a year</p>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="chart">
+    <div class="chart-head">
+      <div>
+        <h2>Every year, less went into the tanks</h2>
+        <p>Diesel burned per year, in millions of litres. Below each year: the change from the year before.</p>
+      </div>
+      <div class="key">
+        <span><i class="k-burn"></i>Burned</span>
+        <span><i class="k-gap"></i>Not burned, against the 2019 level</span>
+      </div>
+    </div>
+
+    <svg viewBox="0 0 1136 512" role="img" aria-labelledby="ct cd">
+      <title id="ct">Diesel burned each year, 2019 to 2026</title>
+      <desc id="cd">Millions of litres: 2019 6.1, 2020 5.9, 2021 5.2, 2022 4.4, 2023 3.3, 2024 2.6, 2025 1.9, 2026 1.4. Compared with staying at the 2019 level, 18.0 million litres were not burned.</desc>
+      <defs>
+        <pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <line x1="0" y1="0" x2="0" y2="7" stroke="var(--ink)" stroke-opacity=".42" stroke-width="1.6"/>
+        </pattern>
+      </defs>
+
+      <!-- grid -->
+      <g stroke="var(--rule)" stroke-width="1">
+        <line x1="44" y1="180" x2="1108" y2="180"/>
+        <line x1="44" y1="300" x2="1108" y2="300"/>
+      </g>
+      <g class="ax" text-anchor="end">
+        <text x="34" y="186">4</text>
+        <text x="34" y="306">2</text>
+        <text x="34" y="426">0</text>
+      </g>
+
+      <!-- not burned -->
+      <g fill="url(#hatch)">
+        <rect x="188" y="54" width="96" height="12"/>
+        <rect x="324" y="54" width="96" height="54"/>
+        <rect x="460" y="54" width="96" height="102"/>
+        <rect x="596" y="54" width="96" height="168"/>
+        <rect x="732" y="54" width="96" height="210"/>
+        <rect x="868" y="54" width="96" height="252"/>
+        <rect x="1004" y="54" width="96" height="282"/>
+      </g>
+
+      <!-- burned -->
+      <g fill="var(--diesel)">
+        <rect x="52" y="54" width="96" height="366"/>
+        <rect x="188" y="66" width="96" height="354"/>
+        <rect x="324" y="108" width="96" height="312"/>
+        <rect x="460" y="156" width="96" height="264"/>
+        <rect x="596" y="222" width="96" height="198"/>
+        <rect x="732" y="264" width="96" height="156"/>
+        <rect x="868" y="306" width="96" height="114"/>
+        <rect x="1004" y="336" width="96" height="84"/>
+      </g>
+      <g class="val" text-anchor="middle">
+        <text x="100" y="98">6.1</text>
+        <text x="236" y="110">5.9</text>
+        <text x="372" y="152">5.2</text>
+        <text x="508" y="200">4.4</text>
+        <text x="644" y="266">3.3</text>
+        <text x="780" y="308">2.6</text>
+        <text x="916" y="350">1.9</text>
+        <text x="1052" y="380">1.4</text>
+      </g>
+
+      <!-- 2019 reference -->
+      <line x1="44" y1="54" x2="1108" y2="54" stroke="var(--ink)" stroke-width="1.5" stroke-dasharray="6 5"/>
+      <text class="note" x="1100" y="38" text-anchor="end">2019 level: 6.1 million litres</text>
+
+      <!-- callout -->
+      <rect x="748" y="78" width="336" height="128" fill="var(--paper-alt)" stroke="var(--ink)" stroke-width="1.5"/>
+      <text class="big" x="768" y="138">18.0 million</text>
+      <text class="sub" x="768" y="166">litres not burned since 2019,</text>
+      <text class="sub" x="768" y="188">had use stayed at that year's level</text>
+
+      <!-- baseline -->
+      <line x1="44" y1="420" x2="1108" y2="420" stroke="var(--ink)" stroke-width="3"/>
+
+      <g class="yr" text-anchor="middle">
+        <text x="100" y="452">2019</text>
+        <text x="236" y="452">2020</text>
+        <text x="372" y="452">2021</text>
+        <text x="508" y="452">2022</text>
+        <text x="644" y="452">2023</text>
+        <text x="780" y="452">2024</text>
+        <text x="916" y="452">2025</text>
+        <text x="1052" y="452">2026</text>
+      </g>
+      <g class="dl" text-anchor="middle">
+        <text x="100" y="480">start</text>
+        <text x="236" y="480">−0.2</text>
+        <text x="372" y="480">−0.7</text>
+        <text x="508" y="480">−0.8</text>
+        <text class="dl hot" x="644" y="480">−1.1</text>
+        <text x="780" y="480">−0.7</text>
+        <text x="916" y="480">−0.7</text>
+        <text x="1052" y="480">−0.5</text>
+      </g>
+      <text class="note" x="644" y="504" text-anchor="middle" style="fill:var(--diesel)">Steepest year</text>
+    </svg>
+  </section>
+
+  <section class="lower">
+    <div class="panel">
+      <h3>Diesel per resident, per day</h3>
+      <div class="litres">
+        <span class="y">2019</span>
+        <span class="boxes" aria-hidden="true"><b></b><b></b><b></b><b></b></span>
+        <span class="n">4.0<small>litres</small></span>
+        <span class="y">2026</span>
+        <span class="boxes" aria-hidden="true"><b class="part"></b><b class="gone"></b><b class="gone"></b><b class="gone"></b></span>
+        <span class="n">0.9<small>litres</small></span>
+      </div>
+      <p>Each square is one litre. Over a year that was <strong>1,452 litres</strong> for every one of the 4,200 residents in 2019, and <strong>333 litres</strong> in 2026.</p>
+    </div>
+
+    <div class="panel">
+      <h3>Electricity price, per kWh</h3>
+      <div class="price">
+        <div class="price-row"><span class="y">2019</span><div class="bar then">$0.41</div></div>
+        <div class="price-row"><span class="y">2026</span><div class="bar now">$0.27</div></div>
+      </div>
+      <p><strong>14 cents less</strong> on every kilowatt-hour, a drop of 34%.</p>
+    </div>
+
+    <div class="panel how">
+      <h3>What took its place</h3>
+      <p>Wind and solar now make power the diesel generators used to make. The battery holds it for still air and dark hours.</p>
+      <p>Diesel has not gone. <strong>1.4 million litres</strong> still burn each year.</p>
+    </div>
+  </section>
+
+  <footer>
+    <p>Yearly diesel figures are the town's totals, in millions of litres. "Not burned" is the gap between each year and the 2019 level of 6.1 million litres, summed over 2020–2026. Per-resident figures divide each year's total by a population of 4,200.</p>
+  </footer>
+</main>
+
+</body>
+</html>

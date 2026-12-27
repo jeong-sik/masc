@@ -1,0 +1,48 @@
+foundation plain-pills-fable "오늘 먹을 약"
+colour
+  ink     = #1b1a17
+  bg      = #f5f2ea
+  card    = #ffffff
+  sub     = #4f4c45
+  line    = #d9d4c7
+  done    = #17603b
+  done-bg = #e2f0e6
+  now     = #1845b8
+  now-bg  = #eaf0ff
+  cream   = #dedad0
+  cream.2 = #ebe6d9
+type
+  text.face    = "-apple-system", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif
+  title.weight = 800
+  head.weight  = 800
+  title.lead   = 1.3
+  text.lead    = 1.45
+  title.track  = -0.5px
+  semibold     = 600
+  bold         = 700
+  extrabold    = 800
+scale
+  title.size = 32px
+  size.2     = 30px
+  head.size  = 28px
+  size.4     = 26px
+  size.5     = 21px
+  text.size  = 20px
+  note.size  = 19px
+space
+  edge    = 20px
+  space.1 = 6px
+  space.2 = 12px
+  space.3 = 14px
+  space.4 = 18px
+  space.6 = 20px
+shape
+  radius         = 20px
+  radius.control = 16px
+  rule.width     = 3px
+keep faces <= 1
+keep weights <= 4
+keep sizes <= 7
+keep smallest >= 19px
+keep radius <= 20px
+keep shadows <= 0

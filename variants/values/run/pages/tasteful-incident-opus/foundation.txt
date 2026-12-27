@@ -1,0 +1,63 @@
+foundation tasteful-incident-opus "결제 장애 진행 중 · 당직실"
+colour
+  paper     = #1b282e
+  paper.alt = #2d424b
+  ink       = #dde4e0
+  ink.soft  = #a3b3b5
+  rule      = #34474f
+  accent    = #7d2212
+  raise     = #24343b
+  s1        = #f0775c
+  s2        = #dcae48
+  s3        = #84a0aa
+  red       = #a83622
+  red-ink   = #fff0e4
+  red-dim   = #ffd3c2
+  ochre     = #57461b
+  ochre-ink = #f8ebc9
+  red.2     = #e79a86
+  grey      = #293c44
+  grey.2    = #7f9296
+type
+  text.face    = "Barlow Semi Condensed", "Gothic A1", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif
+  title.weight = 800
+  head.weight  = 700
+  text.weight  = 500
+  title.lead   = 1.16
+  text.lead    = 1.5
+  title.track  = -0.035em
+  medium       = 500
+  semibold     = 600
+  bold         = 700
+  extrabold    = 800
+  leading.3    = 1.6
+scale
+  title.size = 68px
+  size.2     = 30px
+  size.3     = 29px
+  head.size  = 24px
+  size.5     = 22px
+  size.6     = 21px
+  lead.size  = 19px
+  size.8     = 17px
+  text.size  = 16px
+  note.size  = 15px
+space
+  edge    = 40px
+  space.1 = 6px
+  space.2 = 12px
+  space.3 = 18px
+  space.5 = 40px
+shape
+  radius.control = 4px
+  rule.width     = 2px
+keep contrast(ink, paper) >= 11.6
+keep contrast(ink.soft, paper) >= 6.9
+keep contrast(ink, paper.alt) >= 8.1
+keep area(accent) <= 2%
+keep faces <= 1
+keep weights <= 4
+keep sizes <= 10
+keep smallest >= 14.9px
+keep radius <= 4px
+keep shadows <= 0

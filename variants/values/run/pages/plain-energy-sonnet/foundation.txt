@@ -1,0 +1,44 @@
+foundation plain-energy-sonnet "경유 610만 리터에서 140만 리터로"
+colour
+  paper     = #f6f2ea
+  paper.alt = #fffdf8
+  ink       = #17262b
+  ink.soft  = #566468
+  rule      = #ddd5c6
+  diesel    = #b8552f
+  clean     = #0f6e68
+  ghost     = #dcece8
+  grey      = #8b8f8c
+type
+  text.face   = "-apple-system", "BlinkMacSystemFont", "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Malgun Gothic", sans-serif
+  title.lead  = 1.22
+  text.lead   = 1.6
+  title.track = -0.02em
+  bold        = 700
+scale
+  title.size = 54px
+  size.2     = 46px
+  head.size  = 25px
+  lead.size  = 19px
+  size.5     = 18px
+  text.size  = 15px
+  size.7     = 14px
+  note.size  = 13px
+space
+  edge    = 64px
+  space.1 = 12px
+  space.2 = 14px
+  space.3 = 20px
+shape
+  radius     = 14px
+  rule.width = 1px
+  radius.2   = 3px
+keep contrast(ink, paper) >= 13.9
+keep contrast(ink.soft, paper) >= 5.5
+keep contrast(ink, paper.alt) >= 15.3
+keep faces <= 1
+keep weights <= 3
+keep sizes <= 9
+keep smallest >= 13px
+keep radius <= 14px
+keep shadows <= 0

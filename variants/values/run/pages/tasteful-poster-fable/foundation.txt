@@ -1,0 +1,37 @@
+foundation tasteful-poster-fable "물마루 — 국악 트리오 공연 · 2027. 2. 13."
+colour
+  paper = #e7e6dc
+  rule  = #1a2e6c
+  chija = #e3a81a
+type
+  title.face   = "Hahmlet", "Noto Serif KR", "AppleMyungjo", "Nanum Myeongjo", "Batang", serif
+  text.face    = "IBM Plex Sans KR", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif
+  title.weight = 800
+  text.weight  = 500
+  title.lead   = 250px
+  text.lead    = 1.5
+  text.track   = 0.04em
+  extralight   = 200
+  light        = 300
+  medium       = 500
+  semibold     = 600
+  extrabold    = 800
+  track.1      = -0.02em
+scale
+  title.size = 250px
+  size.2     = 232px
+  size.3     = 44px
+  size.4     = 34px
+  size.5     = 31px
+  size.6     = 22px
+  size.7     = 15px
+  text.size  = 13px
+  note.size  = 12px
+shape
+  rule.width = 1.5px
+keep faces <= 2
+keep weights <= 5
+keep sizes <= 7
+keep smallest >= 12px
+keep radius <= 0px
+keep shadows <= 0

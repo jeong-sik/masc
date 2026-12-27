@@ -1,0 +1,44 @@
+foundation modern "Field notes"
+screen = 390px..1440px
+colour
+  paper      = oklch(0.985 0.008 95) | dark: oklch(0.2 0.015 260)
+  ink        = oklch(0.25 0.02 260) | dark: oklch(0.93 0.01 95)
+  ink.soft   = alpha(ink, 65%)
+  rule       = alpha(ink, 14%)
+  accent     = oklch(0.52 0.11 145)
+  accent.ink = #ffffff
+  yellow     = oklch(0.8 0.13 85)
+type
+  text.face    = "Source Sans 3", "Segoe UI", system-ui, sans-serif
+  title.weight = 650
+  head.weight  = 650
+  title.lead   = 1.02
+  text.lead    = 1.6
+  title.track  = -0.03em
+  weight       = 650
+scale
+  title.size = 36px..77.6px
+  lead.size  = 18px..20px
+  head.size  = 20px
+  text.size  = 17px
+  note.size  = 14px
+space
+  step = 6px..8px
+  wide = step * 6
+shape
+  radius         = 12px
+  radius.control = 999px
+  rule.width     = 1px
+motion
+  quick = 200ms
+  slow  = 6000ms
+  ease  = curve(0.2, 0.8, 0.2, 1)
+keep contrast(ink, paper) >= 14.7
+keep contrast(accent.ink, accent) >= 5.2
+keep area(accent) <= 4%
+keep faces <= 1
+keep weights <= 2
+keep sizes <= 5
+keep smallest >= 14px
+keep radius <= 25.6px
+keep shadows <= 0

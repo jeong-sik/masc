@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<style>
+/* This page was made without the ground that a foundation lays under a sheet. */
+@layer ground {
+  *, ::before, ::after { box-sizing: revert-layer; margin: revert-layer; font-synthesis: revert-layer }
+  body { background-color: revert-layer; color: revert-layer; font-family: revert-layer; font-size: revert-layer; line-height: revert-layer; overflow-wrap: revert-layer; -webkit-text-size-adjust: revert-layer }
+  :lang(ko) { word-break: revert-layer }
+  h1, h2, h3, h4, h5, h6 { font: revert-layer; letter-spacing: revert-layer; text-wrap: revert-layer }
+  p, li, dd, figcaption, blockquote { text-wrap: revert-layer }
+  a, button, input, select, textarea { font: revert-layer; letter-spacing: revert-layer; color: revert-layer }
+  button { background: revert-layer; border: revert-layer; padding: revert-layer; cursor: revert-layer }
+  img, svg, video, canvas { display: revert-layer }
+  img, video { max-width: revert-layer; height: revert-layer }
+  table { border-collapse: revert-layer }
+}
+:root { color-scheme: normal }
+</style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1440">
+<title>장애 상황판 · 새벽 당번 화면</title>
+<style>
+  :root {
+    --jade-soft: rgba(82, 209, 160, 0.12);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .screen {
+    width: 1440px;
+    min-height: 900px;
+    padding: 28px var(--edge) var(--space-11);
+    background:
+      radial-gradient(1200px 500px at 100% -10% in srgb, var(--red), transparent 60%),
+      var(--paper);
+  }
+
+  .mono { font-family: var(--text-face); font-variant-numeric: tabular-nums; }
+
+  /* ---------- top bar ---------- */
+  .topbar {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: end;
+    padding-bottom: var(--space-10);
+    border-bottom: var(--rule-width) solid var(--rule);
+  }
+  .brand {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-8);
+  }
+  .brand h1 {
+    font-size: var(--size-3);
+    font-weight: var(--extrabold);
+    letter-spacing: var(--track-1);
+  }
+  .brand .tag {
+    font-family: var(--text-face);
+    font-size: var(--size-12);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--ink-soft);
+    border: var(--rule-width) solid var(--rule);
+    padding: var(--space-2) var(--space-4);
+    border-radius: var(--radius-2);
+  }
+  .clock {
+    text-align: right;
+  }
+  .clock .time {
+    font-family: var(--text-face);
+    font-size: var(--size-2);
+    font-weight: var(--medium);
+    letter-spacing: -0.03em;
+    line-height: var(--leading-1);
+  }
+  .clock .time span { color: var(--ember); }
+  .clock .date {
+    margin-top: var(--space-3);
+    font-size: var(--text-size);
+    color: var(--ink-soft);
+  }
+
+  .oncall-note {
+    display: flex;
+    align-items: center;
+    gap: var(--space-6);
+    margin-top: var(--space-8);
+    padding: var(--space-5) var(--space-7);
+    background: var(--paper-alt);
+    border: var(--rule-width) solid var(--rule);
+    border-left: 3px solid var(--ember);
+    border-radius: 6px;
+    font-size: var(--size-7);
+  }
+  .oncall-note b { font-weight: var(--bold); }
+  .oncall-note .muted { color: var(--ink-soft); }
+  .oncall-note .spacer { flex: 1; }
+  .pulse {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--ember);
+    box-shadow: 0 0 0 0 rgb(from var(--ember) r g b / 60%);
+    animation: pulse var(--slow) infinite;
+  }
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 rgba(255,106,61,0.55); }
+    70% { box-shadow: 0 0 0 9px rgba(255,106,61,0); }
+    100% { box-shadow: 0 0 0 0 rgba(255,106,61,0); }
+  }
+
+  /* ---------- stat strip ---------- */
+  .stats {
+    display: grid;
+    grid-template-columns: 1.1fr 1.3fr 1fr 1fr;
+    gap: 0;
+    margin-top: var(--space-10);
+    border: var(--rule-width) solid var(--rule);
+    border-radius: var(--radius);
+    overflow: hidden;
+    background: var(--paper-alt);
+  }
+  .stat {
+    padding: var(--space-9) 22px var(--space-8);
+    border-right: var(--rule-width) solid var(--rule);
+    position: relative;
+  }
+  .stat:last-child { border-right: none; }
+  .stat .label {
+    font-size: var(--size-10);
+    color: var(--ink-soft);
+    letter-spacing: 0.02em;
+  }
+  .stat .value {
+    margin-top: var(--space-3);
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-3);
+    font-family: var(--text-face);
+    font-size: var(--size-1);
+    font-weight: var(--medium);
+    letter-spacing: -0.04em;
+    line-height: var(--leading-1);
+  }
+  .stat .value small {
+    font-family: var(--sans);
+    font-size: var(--size-7);
+    color: var(--ink-soft);
+    letter-spacing: 0;
+  }
+  .stat.hot .value { color: var(--ember); }
+  .stat.hot { background: linear-gradient(180deg in srgb, var(--ember-soft), transparent 80%); }
+  .stat .sub {
+    margin-top: var(--space-4);
+    font-size: var(--size-10);
+    color: var(--faint);
+  }
+
+  /* ---------- layout ---------- */
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 500px;
+    gap: var(--space-11);
+    margin-top: var(--space-11);
+  }
+  .col { display: flex; flex-direction: column; gap: var(--space-11); min-width: 0; }
+
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-5);
+    margin-bottom: var(--space-6);
+  }
+  .section-head h2 {
+    font-size: var(--head-size);
+    font-weight: var(--head-weight);
+    letter-spacing: -0.01em;
+  }
+  .section-head .count {
+    font-family: var(--text-face);
+    font-size: var(--size-10);
+    color: var(--ink-soft);
+  }
+  .section-head .meta {
+    margin-left: auto;
+    font-family: var(--text-face);
+    font-size: var(--size-12);
+    color: var(--faint);
+  }
+
+  /* ---------- active incidents ---------- */
+  .incident {
+    display: grid;
+    grid-template-columns: 74px 1fr 170px;
+    gap: var(--space-9);
+    padding: var(--space-9) var(--space-10);
+    background: var(--paper-alt);
+    border: var(--rule-width) solid var(--rule);
+    border-radius: var(--radius);
+    margin-bottom: var(--space-5);
+    position: relative;
+  }
+  .incident::before {
+    content: "";
+    position: absolute;
+    left: -1px; top: 14px; bottom: 14px;
+    width: 3px;
+    border-radius: 0 var(--radius-2) var(--radius-2) 0;
+    background: var(--c, var(--ink-soft));
+  }
+  .incident.sev1 { --c: var(--ember); background: linear-gradient(90deg in srgb, var(--ember-soft), var(--paper-alt) 45%); }
+  .incident.sev2 { --c: var(--amber); }
+  .incident.sev3 { --c: var(--sky); }
+
+  .sev {
+    font-family: var(--text-face);
+    font-size: var(--size-10);
+    font-weight: var(--bold);
+    color: var(--c);
+    border: var(--rule-width) solid var(--c);
+    border-radius: var(--radius-3);
+    height: 26px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    letter-spacing: var(--track-2);
+    align-self: start;
+  }
+  .incident h3 {
+    font-size: var(--size-5);
+    font-weight: var(--head-weight);
+    letter-spacing: -0.015em;
+  }
+  .incident .svc {
+    margin-top: 4px;
+    font-family: var(--text-face);
+    font-size: var(--size-10);
+    color: var(--ink-soft);
+  }
+  .incident .notes {
+    margin-top: var(--space-5);
+    font-size: var(--text-size);
+    color: var(--grey);
+    line-height: var(--text-lead);
+  }
+  .incident .bar {
+    margin-top: var(--space-6);
+    display: grid;
+    grid-template-columns: repeat(12, 1fr);
+    gap: var(--space-2);
+  }
+  .incident .bar i {
+    height: 5px;
+    border-radius: 1px;
+    background: var(--rule);
+  }
+  .incident .bar i.on { background: var(--c); opacity: 0.85; }
+  .incident .bar-label {
+    margin-top: var(--space-3);
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--text-face);
+    font-size: var(--size-13);
+    color: var(--faint);
+  }
+
+  .incident .side {
+    border-left: var(--rule-width) solid var(--rule);
+    padding-left: var(--space-9);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+  }
+  .kv .k { font-size: var(--size-12); color: var(--faint); }
+  .kv .v { font-family: var(--text-face); font-size: var(--text-size); margin-top: var(--space-1); }
+  .kv .v.big { font-size: var(--size-4); font-weight: var(--medium); letter-spacing: var(--track-1); }
+  .status {
+    display: inline-block;
+    font-size: var(--size-10);
+    padding: var(--space-2) var(--space-4);
+    border-radius: var(--radius-2);
+    background: var(--panel-2);
+    color: var(--ink);
+    align-self: flex-start;
+  }
+
+  /* ---------- 7-day chart ---------- */
+  .chart-panel {
+    background: var(--paper-alt);
+    border: var(--rule-width) solid var(--rule);
+    border-radius: var(--radius);
+    padding: var(--space-9) var(--space-10) var(--space-8);
+  }
+  .chart {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: var(--space-7);
+    height: 190px;
+    align-items: end;
+    padding-top: var(--space-5);
+    border-bottom: var(--rule-width) solid var(--rule);
+    position: relative;
+  }
+  .chart::before {
+    content: "";
+    position: absolute;
+    left: 0; right: 0; top: 50%;
+    border-top: var(--rule-width) dashed var(--line-soft);
+  }
+  .day {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    height: 100%;
+    position: relative;
+  }
+  .day .n {
+    font-family: var(--text-face);
+    font-size: var(--size-7);
+    margin-bottom: var(--space-3);
+    color: var(--ink);
+  }
+  .day .b {
+    width: 100%;
+    max-width: 56px;
+    border-radius: var(--radius-3) var(--radius-3) 0 0;
+    background: var(--grey-2);
+  }
+  .day.today .b { background: var(--ember); }
+  .day.today .n { color: var(--ember); }
+  .day .d {
+    margin-top: var(--space-4);
+    font-family: var(--text-face);
+    font-size: var(--size-11);
+    color: var(--ink-soft);
+    padding-bottom: var(--space-1);
+  }
+  .day.today .d { color: var(--ink); }
+  .chart-foot {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    margin-top: var(--space-7);
+    font-size: var(--size-10);
+    color: var(--ink-soft);
+  }
+  .chart-foot .sev-row { display: flex; gap: var(--space-4); align-items: center; }
+  .chart-foot .sw { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+  .chart-foot b { font-family: var(--text-face); color: var(--ink); font-weight: var(--medium); }
+
+  /* ---------- duty table ---------- */
+  .panel {
+    background: var(--paper-alt);
+    border: var(--rule-width) solid var(--rule);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--text-size);
+  }
+  th {
+    text-align: left;
+    font-weight: var(--medium);
+    font-size: var(--size-12);
+    color: var(--faint);
+    letter-spacing: var(--track-2);
+    padding: var(--space-5) var(--space-7);
+    background: var(--panel-2);
+    border-bottom: var(--rule-width) solid var(--rule);
+  }
+  td {
+    padding: 13px var(--space-7);
+    border-bottom: var(--rule-width) solid var(--line-soft);
+    vertical-align: middle;
+  }
+  tr:last-child td { border-bottom: none; }
+  tr.now td { background: var(--ember-soft); }
+  td .role { font-weight: var(--bold); }
+  td .sub { display: block; margin-top: var(--space-1); font-size: var(--size-11); color: var(--ink-soft); }
+  td .mono { font-size: var(--note-size); }
+  .tag-now {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-3);
+    font-family: var(--text-face);
+    font-size: var(--size-12);
+    color: var(--ember);
+    margin-top: 4px;
+  }
+  .tag-now .pulse { width: 6px; height: 6px; }
+
+  /* ---------- services ---------- */
+  .svc-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1px;
+    background: var(--rule);
+    border: var(--rule-width) solid var(--rule);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .svc-cell {
+    background: var(--paper-alt);
+    padding: var(--space-6) var(--space-7);
+    display: grid;
+    grid-template-columns: 8px 1fr auto;
+    gap: var(--space-5);
+    align-items: center;
+  }
+  .svc-cell .dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--jade);
+  }
+  .svc-cell.warn .dot { background: var(--amber); }
+  .svc-cell.down .dot { background: var(--ember); }
+  .svc-cell .name {
+    font-family: var(--text-face);
+    font-size: var(--note-size);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .svc-cell .lat {
+    font-family: var(--text-face);
+    font-size: var(--size-11);
+    color: var(--ink-soft);
+  }
+  .svc-cell.warn .lat { color: var(--amber); }
+  .svc-cell.down .lat { color: var(--ember); }
+  .svc-cell.down { background: linear-gradient(90deg in srgb, var(--ember-soft), var(--paper-alt)); }
+  .svc-cell.warn { background: linear-gradient(90deg in srgb, var(--amber-soft), var(--paper-alt)); }
+
+  .svc-summary {
+    display: flex;
+    gap: var(--space-8);
+    font-size: var(--size-10);
+    color: var(--ink-soft);
+    margin-bottom: var(--space-5);
+  }
+  .svc-summary span b { font-family: var(--text-face); font-weight: var(--medium); color: var(--ink); }
+
+  .footer {
+    margin-top: var(--space-11);
+    padding-top: var(--space-7);
+    border-top: var(--rule-width) solid var(--rule);
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--text-face);
+    font-size: var(--size-12);
+    color: var(--faint);
+  }
+</style>
+</head>
+<body>
+<div class="screen">
+
+  <header class="topbar">
+    <div>
+      <div class="brand">
+        <h1>장애 상황판</h1>
+        <span class="tag">ON-CALL</span>
+      </div>
+      <div class="oncall-note">
+        <span class="pulse"></span>
+        <b>지금 호출 대상은 당신입니다.</b>
+        <span class="muted">1차 당번 · 진행 중 SEV1 1건은 바로 확인하세요</span>
+        <span class="spacer"></span>
+        <span class="mono muted">마지막 갱신 03:12:40</span>
+      </div>
+    </div>
+    <div class="clock">
+      <div class="time">03:12<span>:40</span></div>
+      <div class="date">2026년 12월 26일 토요일 · KST</div>
+    </div>
+  </header>
+
+  <section class="stats">
+    <div class="stat hot">
+      <div class="label">진행 중 장애</div>
+      <div class="value">3<small>건</small></div>
+      <div class="sub">SEV1 1 · SEV2 1 · SEV3 1</div>
+    </div>
+    <div class="stat">
+      <div class="label">최근 7일 장애</div>
+      <div class="value">21<small>건</small></div>
+      <div class="sub">하루 평균 3.0건 · 지난주 대비 +4</div>
+    </div>
+    <div class="stat">
+      <div class="label">평균 복구 시간 (7일)</div>
+      <div class="value">48<small>분</small></div>
+      <div class="sub">SEV1 평균 1시간 22분</div>
+    </div>
+    <div class="stat">
+      <div class="label">서비스 정상</div>
+      <div class="value">11<small>/ 14</small></div>
+      <div class="sub">주의 2 · 장애 1</div>
+    </div>
+  </section>
+
+  <div class="grid">
+    <!-- LEFT -->
+    <div class="col">
+      <section>
+        <div class="section-head">
+          <h2>진행 중 장애</h2>
+          <span class="count">3건</span>
+          <span class="meta">시작 시각 기준 정렬</span>
+        </div>
+
+        <article class="incident sev1">
+          <div class="sev">SEV1</div>
+          <div>
+            <h3>결제 승인 응답 지연, 일부 카드사 승인 실패</h3>
+            <div class="svc">payment-gateway → card-acquirer-adapter</div>
+            <p class="notes">02:55 이후 승인 p99 9.2초. 02:50 배포된 어댑터 커넥션 풀 설정이 원인으로 의심. 직전 버전 롤백 진행 중, 완료 후 승인율 재확인 필요.</p>
+            <div class="bar">
+              <i></i><i></i><i></i><i></i><i></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i>
+            </div>
+            <div class="bar-label"><span>02:41 발생</span><span>02:50 배포</span><span>03:12 현재</span></div>
+          </div>
+          <div class="side">
+            <div class="kv"><div class="k">경과</div><div class="v big">31분</div></div>
+            <div class="kv"><div class="k">담당</div><div class="v">김도윤 (1차)</div></div>
+            <span class="status">롤백 진행 중</span>
+          </div>
+        </article>
+
+        <article class="incident sev2">
+          <div class="sev">SEV2</div>
+          <div>
+            <h3>알림 발송 큐 적체, 푸시 지연 약 11분</h3>
+            <div class="svc">notification-worker</div>
+            <p class="notes">워커 인스턴스 3대 중 2대가 메모리 상한에서 재시작 반복. 재시도 큐는 정상 소진 중이나 신규 메시지 지연이 누적되는 중.</p>
+            <div class="bar">
+              <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i>
+            </div>
+            <div class="bar-label"><span>02:58 발생</span><span>03:12 현재</span></div>
+          </div>
+          <div class="side">
+            <div class="kv"><div class="k">경과</div><div class="v big">14분</div></div>
+            <div class="kv"><div class="k">담당</div><div class="v">박서연 (2차)</div></div>
+            <span class="status">원인 확인 중</span>
+          </div>
+        </article>
+
+        <article class="incident sev3">
+          <div class="sev">SEV3</div>
+          <div>
+            <h3>관리자 페이지 이미지 업로드 간헐 실패</h3>
+            <div class="svc">admin-web · media-storage</div>
+            <p class="notes">재현율 약 4%. 실패 요청 모두 5MB 이상 파일. 업로드 세션 만료 타이머 의심, 수정 PR 준비 전이라 모니터링만 진행.</p>
+            <div class="bar">
+              <i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i>
+            </div>
+            <div class="bar-label"><span>01:20 발생</span><span>03:12 현재 · 1시간 52분</span></div>
+          </div>
+          <div class="side">
+            <div class="kv"><div class="k">경과</div><div class="v big">1h 52m</div></div>
+            <div class="kv"><div class="k">담당</div><div class="v">이서준</div></div>
+            <span class="status">모니터링</span>
+          </div>
+        </article>
+      </section>
+
+      <section>
+        <div class="section-head">
+          <h2>최근 7일 장애</h2>
+          <span class="count">21건</span>
+          <span class="meta">12/20 – 12/26 · 일별 발생 건수</span>
+        </div>
+        <div class="chart-panel">
+          <div class="chart">
+            <div class="day"><div class="n">2</div><div class="b" style="height: 36%"></div><div class="d">12/20 일</div></div>
+            <div class="day"><div class="n">4</div><div class="b" style="height: 72%"></div><div class="d">12/21 월</div></div>
+            <div class="day"><div class="n">1</div><div class="b" style="height: 18%"></div><div class="d">12/22 화</div></div>
+            <div class="day"><div class="n">3</div><div class="b" style="height: 54%"></div><div class="d">12/23 수</div></div>
+            <div class="day"><div class="n">5</div><div class="b" style="height: 90%"></div><div class="d">12/24 목</div></div>
+            <div class="day"><div class="n">2</div><div class="b" style="height: 36%"></div><div class="d">12/25 금</div></div>
+            <div class="day today"><div class="n">4</div><div class="b" style="height: 72%"></div><div class="d">12/26 토 · 오늘</div></div>
+          </div>
+          <div class="chart-foot">
+            <div class="sev-row"><span class="sw" style="background: var(--ember)"></span>SEV1 <b>2</b></div>
+            <div class="sev-row"><span class="sw" style="background: var(--amber)"></span>SEV2 <b>6</b></div>
+            <div class="sev-row"><span class="sw" style="background: var(--sky)"></span>SEV3 <b>13</b></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- RIGHT -->
+    <div class="col">
+      <section>
+        <div class="section-head">
+          <h2>당번 표</h2>
+          <span class="meta">12/26 22:00 – 08:00 교대</span>
+        </div>
+        <div class="panel">
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 30%">역할</th>
+                <th>담당</th>
+                <th>연락처</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="now">
+                <td>
+                  <span class="role">1차 온콜</span>
+                  <span class="tag-now"><span class="pulse"></span>지금 호출</span>
+                </td>
+                <td><b>김도윤</b><span class="sub">결제 플랫폼팀</span></td>
+                <td><span class="mono">내선 4102</span></td>
+              </tr>
+              <tr>
+                <td><span class="role">2차 온콜</span></td>
+                <td><b>박서연</b><span class="sub">알림 플랫폼팀</span></td>
+                <td><span class="mono">내선 4217</span></td>
+              </tr>
+              <tr>
+                <td><span class="role">커뮤니케이션</span></td>
+                <td><b>최하린</b><span class="sub">고객지원 리드</span></td>
+                <td><span class="mono">내선 4330</span></td>
+              </tr>
+              <tr>
+                <td><span class="role">에스컬레이션</span></td>
+                <td><b>정민호</b><span class="sub">엔지니어링 매니저</span></td>
+                <td><span class="mono">내선 4001</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section>
+        <div class="section-head">
+          <h2>서비스 상태</h2>
+          <span class="count">14개</span>
+          <span class="meta">30초마다 갱신</span>
+        </div>
+        <div class="svc-summary">
+          <span>정상 <b>11</b></span>
+          <span>주의 <b>2</b></span>
+          <span>장애 <b>1</b></span>
+        </div>
+        <div class="svc-grid">
+          <div class="svc-cell down"><span class="dot"></span><span class="name">payment-gateway</span><span class="lat">timeout 9.2s</span></div>
+          <div class="svc-cell warn"><span class="dot"></span><span class="name">notification-worker</span><span class="lat">지연 11m</span></div>
+          <div class="svc-cell warn"><span class="dot"></span><span class="name">admin-web</span><span class="lat">err 2.1%</span></div>
+          <div class="svc-cell"><span class="dot"></span><span class="name">api-gateway</span><span class="lat">182ms</span></div>
+          <div class="svc-cell"><span class="dot"></span><span class="name">auth</span><span class="lat">64ms</span></div>
+          <div class="svc-cell"><span class="dot"></span><span class="name">search</span><span class="lat">121ms</span></div>
+          <div class="svc-cell"><span class="dot"></span><span class="name">user-profile</span><span class="lat">38ms</span></div>
+          <div class="svc-cell"><span class="dot"></span><span class="name">feed</span><span class="lat">97ms</span></div>
+          <div class="svc-cell"><span class="dot"></span><span class="name">media-storage</span><span class="lat">210ms</span></div>
+          <div class="svc-cell"><span class="dot"></span><span class="name">batch-settlement</span><span class="lat">idle</span></div>
+          <div class="svc-cell"><span class="dot"></span><span class="name">chat</span><span class="lat">45ms</span></div>
+          <div class="svc-cell"><span class="dot"></span><span class="name">billing-ledger</span><span class="lat">88ms</span></div>
+          <div class="svc-cell"><span class="dot"></span><span class="name">cdn-edge</span><span class="lat">22ms</span></div>
+          <div class="svc-cell"><span class="dot"></span><span class="name">push</span><span class="lat">71ms</span></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <footer class="footer">
+    <span>장애 상황판 · 당번 전용 화면</span>
+    <span>데이터 기준 03:12:40 KST</span>
+  </footer>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,66 @@
+foundation tasteful-pricing-opus "Pricing | Triplicate, the PDF to JSON API"
+screen = 390px..1440px
+colour
+  paper       = #dce2e5
+  paper.alt   = #fdfdfe
+  ink         = #23286f
+  rule        = alpha(ink, 28%)
+  canary      = #fbe26b
+  pink        = #f5b2c5
+  pale-purple = #e9ebfb
+type
+  text.face    = "Archivo", "Helvetica Neue", "Arial", sans-serif
+  title.weight = 650
+  head.weight  = 650
+  text.weight  = 400
+  title.lead   = 0.94
+  title.track  = -0.03em
+  mono         = "Red Hat Mono", "Menlo", "Consolas", monospace
+  regular      = 400
+  medium       = 500
+  semibold     = 600
+  bold         = 700
+  leading.2    = 1
+  leading.3    = 1.4
+  leading.4    = 1.45
+  leading.5    = 1.5
+  track.2      = -0.025em
+  track.3      = -0.01em
+scale
+  title.size = 50px..92px
+  size.2     = 76px
+  head.size  = 38px..52px
+  size.4     = 42px
+  size.5     = 25px
+  size.6     = 23px
+  size.7     = 21px
+  lead.size  = 19px
+  size.9     = 18px
+  size.10    = 17px
+  size.11    = 16px
+  text.size  = 15px
+  size.13    = 14.5px
+  note.size  = 14px
+  size.15    = 12px
+space
+  gap.section = 84px..124px
+  space.1     = 6px
+  space.2     = 12px
+  space.3     = 14px
+  space.4     = 18px
+  space.5     = 22px
+  space.6     = 24px
+  space.7     = 26px
+  space.8     = 28px
+  space.9     = 36px
+shape
+  rule.width = 2px
+  line.1     = 1px
+keep contrast(ink, paper) >= 10
+keep contrast(ink, paper.alt) >= 12.8
+keep faces <= 2
+keep weights <= 5
+keep sizes <= 17
+keep smallest >= 10.6px
+keep radius <= 0px
+keep shadows <= 0

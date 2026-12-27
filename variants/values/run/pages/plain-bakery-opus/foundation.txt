@@ -1,0 +1,43 @@
+foundation plain-bakery-opus "느린빵 | 연남동 사워도우"
+screen = 390px..1440px
+colour
+  paper    = #1d3d70
+  ink      = #14264a
+  ink.soft = #c3d0e4
+  rule     = #58739e
+  flour    = #f2f4ef
+  cloth    = #dcdfd8
+  brown    = #96552a
+  orange   = #a96632
+  brown.2  = #9c5b2c
+  orange.2 = #a4612f
+  brown.3  = #824623
+  brown.4  = #743d20
+  navy     = alpha(ink, 4.3%)
+type
+  title.face   = "Gasoek One", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif
+  text.face    = "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif
+  title.weight = 400
+  head.weight  = 600
+  title.lead   = 1.05
+  text.lead    = 1.6
+  semibold     = 600
+scale
+  title.size = 109.2px..172px
+  lead.size  = 21px..25px
+  size.3     = 20px..24px
+  head.size  = 20px
+  text.size  = 18px
+  size.6     = 16px
+shape
+  rule.width = 1px
+motion
+  quick = 150ms
+keep contrast(ink, paper) >= 1.3
+keep contrast(ink.soft, paper) >= 6.8
+keep faces <= 2
+keep weights <= 2
+keep sizes <= 5
+keep smallest >= 16px
+keep radius <= 0px
+keep shadows <= 0

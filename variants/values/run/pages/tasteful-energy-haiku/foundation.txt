@@ -1,0 +1,58 @@
+foundation tasteful-energy-haiku "디젤 77%, 줄이다 — 작은 섬 마을의 여덟 해"
+colour
+  paper      = #f2ecdf
+  ink        = #17262b
+  ink.soft   = #4e5f62
+  rule       = #17262b
+  paper-deep = #e7decb
+  sea        = #134b55
+  ochre      = #d4962f
+  yellow     = alpha(ochre, 45%)
+  cream      = alpha(paper, 35%)
+type
+  title.face  = "Nanum Myeongjo", serif
+  text.face   = "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", sans-serif
+  head.weight = 800
+  text.lead   = 1.75
+  face        = "Nanum Myeongjo", "Noto Serif KR", serif
+  face.2      = "Apple SD Gothic Neo", "Pretendard", sans-serif
+  leading.1   = 1.6
+  regular     = 400
+  bold        = 700
+  extrabold   = 800
+  track.1     = -0.01em
+scale
+  title.size = 150px
+  size.2     = 76px
+  size.3     = 40px
+  size.4     = 34px
+  size.5     = 30px
+  head.size  = 26px
+  size.7     = 19px
+  size.8     = 18px
+  size.9     = 16px
+  text.size  = 15px
+  size.11    = 14px
+  note.size  = 13px
+  size.13    = 12px
+space
+  edge        = 72px
+  gap.section = 44px
+  measure     = 600px
+  space.1     = 10px
+  space.2     = 14px
+  space.3     = 18px
+  space.4     = 28px
+  space.5     = 32px
+  space.6     = 40px
+  space.8     = 48px
+shape
+  line.1 = 1px
+keep contrast(ink, paper) >= 13.2
+keep contrast(ink.soft, paper) >= 5.6
+keep faces <= 2
+keep weights <= 3
+keep sizes <= 14
+keep smallest >= 12px
+keep radius <= 0px
+keep shadows <= 0

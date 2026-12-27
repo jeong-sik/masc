@@ -1,0 +1,64 @@
+foundation plain-incident-sonnet "[SEV1] 결제 승인 실패 · 장애 현황"
+colour
+  paper      = #0f1216
+  paper.alt  = #171b21
+  ink        = #dde2e8
+  ink.soft   = #939dab
+  rule       = #222831
+  accent     = #ff6b6b
+  accent.ink = #1a0b0b
+  line       = #2a303a
+  s2         = #ffa94d
+  s3         = #e5d06a
+  link       = #8ab8ff
+  black      = #21171a
+  black.2    = #12151a
+  grey       = #46505e
+  grey.2     = #251d20
+  pink       = #3a1c20
+  grey.3     = #2d2419
+  grey.4     = #2a1d20
+type
+  text.face = "-apple-system", "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", sans-serif
+  text.lead = 1.45
+  regular   = 400
+  semibold  = 600
+  bold      = 700
+  extrabold = 800
+scale
+  title.size = 28px
+  size.2     = 26px
+  size.3     = 23px
+  size.4     = 20px
+  size.5     = 19px
+  size.6     = 18px
+  size.7     = 17px
+  head.size  = 15px
+  lead.size  = 14px
+  text.size  = 13px
+  note.size  = 12px
+space
+  edge    = 18px
+  space.1 = 6px
+  space.2 = 7px
+  space.3 = 8px
+  space.4 = 10px
+  space.5 = 12px
+  space.6 = 16px
+  space.8 = 20px
+shape
+  radius         = 8px
+  radius.control = 6px
+  rule.width     = 1px
+  radius.2       = 4px
+keep contrast(ink, paper) >= 14.4
+keep contrast(ink.soft, paper) >= 6.8
+keep contrast(ink, paper.alt) >= 13.2
+keep contrast(accent.ink, accent) >= 6.9
+keep area(accent) <= 3%
+keep faces <= 1
+keep weights <= 4
+keep sizes <= 10
+keep smallest >= 12px
+keep radius <= 8px
+keep shadows <= 0

@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<style>
+/* This page was made without the ground that a foundation lays under a sheet. */
+@layer ground {
+  *, ::before, ::after { box-sizing: revert-layer; margin: revert-layer; font-synthesis: revert-layer }
+  body { background-color: revert-layer; color: revert-layer; font-family: revert-layer; font-size: revert-layer; font-weight: revert-layer; overflow-wrap: revert-layer; -webkit-text-size-adjust: revert-layer }
+  :lang(ko) { word-break: revert-layer }
+  h1, h2, h3, h4, h5, h6 { font: revert-layer; letter-spacing: revert-layer; text-wrap: revert-layer }
+  p, li, dd, figcaption, blockquote { text-wrap: revert-layer }
+  a, button, input, select, textarea { font: revert-layer; letter-spacing: revert-layer; color: revert-layer }
+  button { background: revert-layer; border: revert-layer; padding: revert-layer; cursor: revert-layer }
+  img, svg, video, canvas { display: revert-layer }
+  img, video { max-width: revert-layer; height: revert-layer }
+  table { border-collapse: revert-layer }
+}
+</style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>오늘 약</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--grey); color: var(--ink);
+    font-family: var(--text-face);
+    word-break: keep-all; -webkit-font-smoothing: antialiased;
+  }
+  .screen { width: 390px; min-height: 844px; margin: 0 auto; background: var(--table); display: flex; flex-direction: column; }
+  .sr { position: absolute; opacity: 0; width: 1px; height: 1px; }
+
+  header { padding: 30px 26px var(--space-3); }
+  .date { font-size: var(--size-5); font-weight: var(--semibold); color: var(--sub); }
+  h1 { margin-top: var(--space-1); font-size: var(--size-2); line-height: 1.22; font-weight: var(--extrabold); letter-spacing: -0.035em; }
+
+  /* 약국에서 받는 이어진 약봉지 */
+  .strip { list-style: none; margin: 0 var(--space-3); filter: drop-shadow(0 3px 0 var(--black)); }
+  .pack { position: relative; background: var(--paper); padding: 0 30px; }
+  /* 양옆 열접착 자국 */
+  .pack::before, .pack::after {
+    content: ""; position: absolute; top: 0; bottom: 0; width: 14px;
+    background: repeating-linear-gradient(to bottom in srgb, var(--grey-2) 0 2px, transparent 2px 6px);
+  }
+  .pack::before { left: 0; }
+  .pack::after { right: 0; }
+  /* 뜯는 선 */
+  .pack + .pack { border-top: var(--rule-width) dashed var(--line); }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+  .name { font-size: var(--size-3); font-weight: var(--extrabold); letter-spacing: -0.03em; }
+  .name b { margin-left: var(--space-1); font-weight: var(--extrabold); }
+
+  .pills { display: flex; gap: 10px; }
+  .pill { width: 36px; height: 36px; border-radius: 50%; background: var(--white); border: var(--rule-width) solid var(--ink); position: relative; }
+  .pill::after { content: ""; position: absolute; left: 6px; right: 6px; top: 50%; margin-top: -1.5px; height: 3px; background: var(--ink); }
+
+  .morning { padding-top: var(--space-3); padding-bottom: var(--space-3); background: var(--grey-3); }
+  .morning .name { color: var(--sub); }
+  .note { margin-top: 4px; font-size: var(--note-size); font-weight: var(--semibold); color: var(--sub); }
+
+  .seal {
+    flex: none; width: 88px; height: 88px; border-radius: 50%;
+    border: 5px solid var(--seal); outline: 2px solid var(--seal); outline-offset: -10px;
+    color: var(--seal); display: grid; place-items: center;
+    font-family: var(--face); font-size: var(--size-4); font-weight: var(--heavy);
+    transform: rotate(-11deg);
+  }
+
+  .lunch { padding-top: var(--space-4); padding-bottom: 24px; }
+  .tag { display: inline-block; background: var(--mark); font-size: var(--text-size); font-weight: var(--extrabold); padding: 4px var(--space-2) 5px; }
+  .lunch .name { margin-top: var(--space-2); font-size: var(--title-size); line-height: var(--title-lead); }
+  .lunch .pill { width: 82px; height: 82px; border-width: 5px; margin-right: var(--space-1); box-shadow: 0 6px 0 var(--mark); }
+  .lunch .pill::after { left: 14px; right: 14px; height: 5px; margin-top: -2.5px; }
+  .lunch .row { align-items: flex-end; }
+  .lunch .seal { display: none; width: 104px; height: 104px; font-size: 32px; }
+
+  .evening { padding-top: var(--space-4); padding-bottom: var(--space-4); }
+  .evening .pill { width: 34px; height: 34px; }
+  .evening .pills { gap: 7px; }
+
+  footer { margin-top: auto; padding: 24px var(--space-3) 28px; text-align: center; }
+  .btn {
+    display: flex; align-items: center; justify-content: center; min-height: 92px;
+    background: var(--go); color: var(--white); border-radius: var(--radius); cursor: pointer;
+    font-size: var(--size-3); font-weight: var(--extrabold); letter-spacing: -0.02em;
+    box-shadow: 0 6px 0 #06301f; user-select: none;
+  }
+  .btn:active { transform: translateY(4px); box-shadow: 0 2px 0 #06301f; }
+  .tell { margin-top: 18px; font-size: var(--text-size); font-weight: var(--text-weight); color: var(--sub); }
+  .sent { min-height: 92px; display: flex; flex-direction: column; justify-content: center; background: var(--paper); border: 3px solid var(--go); border-radius: 18px; font-size: 25px; font-weight: var(--extrabold); color: var(--go); }
+  .undo { display: inline-block; margin-top: var(--space-1); padding: 14px 18px; font-size: var(--text-size); font-weight: 700; text-decoration: underline; text-underline-offset: 5px; cursor: pointer; }
+
+  /* 누른 뒤 */
+  .after { display: none; }
+  #took:checked ~ .screen .before { display: none; }
+  #took:checked ~ .screen .after { display: block; }
+  #took:checked ~ .screen .sent.after { display: flex; }
+  #took:checked ~ .screen .lunch { background: var(--grey-3); }
+  #took:checked ~ .screen .lunch .pill { border: 4px dashed var(--line); background: transparent; box-shadow: none; }
+  #took:checked ~ .screen .lunch .pill::after { display: none; }
+  #took:checked ~ .screen .lunch .seal { display: grid; animation: stamp var(--slow) var(--ease); }
+  .morning .pill { border: var(--rule-width) dashed var(--line); background: transparent; }
+  .morning .pill::after { display: none; }
+  .morning .pills { margin-top: 10px; }
+  #took:focus-visible ~ .screen .btn, #took:focus-visible ~ .screen .undo { outline: 4px solid var(--ink); outline-offset: 5px; }
+  @keyframes stamp { from { transform: scale(1.7) rotate(-11deg); opacity: 0; } to { transform: scale(1) rotate(-11deg); opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .seal { animation: none !important; } }
+</style>
+</head>
+<body>
+<input type="checkbox" id="took" class="sr" aria-label="점심약 먹었어요">
+<main class="screen">
+  <header>
+    <p class="date">12월 26일 토요일</p>
+    <h1 class="before">점심약<br>드실 차례예요</h1>
+    <h1 class="after">잘하셨어요.<br>저녁약만 남았어요</h1>
+  </header>
+
+  <ol class="strip" aria-label="오늘 먹을 약">
+    <li class="pack morning">
+      <div class="row">
+        <div>
+          <p class="name">아침 <b>2알</b></p>
+          <div class="pills" aria-hidden="true"><i class="pill"></i><i class="pill"></i></div>
+          <p class="note">자녀에게 알렸어요</p>
+        </div>
+        <div class="seal" role="img" aria-label="먹었음">먹음</div>
+      </div>
+    </li>
+
+    <li class="pack lunch">
+      <span class="tag before">지금 드실 약</span>
+      <div class="row">
+        <p class="name">점심<br>1알</p>
+        <div class="pills" aria-hidden="true"><i class="pill"></i></div>
+        <div class="seal" role="img" aria-label="먹었음">먹음</div>
+      </div>
+    </li>
+
+    <li class="pack evening">
+      <div class="row">
+        <p class="name">저녁 <b>3알</b></p>
+        <div class="pills" aria-hidden="true"><i class="pill"></i><i class="pill"></i><i class="pill"></i></div>
+      </div>
+    </li>
+  </ol>
+
+  <footer>
+    <div class="before">
+      <label class="btn" for="took">점심약 먹었어요</label>
+      <p class="tell">누르면 자녀에게 알림이 가요</p>
+    </div>
+    <div class="sent after" role="status">자녀에게 알렸어요</div>
+    <div class="after"><label class="undo" for="took">잘못 눌렀어요</label></div>
+  </footer>
+</main>
+</body>
+</html>

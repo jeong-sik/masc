@@ -1,0 +1,50 @@
+foundation plain-essay-fable "네모를 벗어난 글자들"
+screen = 738.46px..1307.7px
+colour
+  paper     = #f4f1ea | dark: #171614
+  paper.alt = #e8e3d8 | dark: #23211e
+  ink       = #1c1b19 | dark: #ece8df
+  ink.soft  = #5f5a52 | dark: #a8a297
+  rule      = #cfc9bc | dark: #3b3833
+  accent    = #a83a1b | dark: #ef8a63
+type
+  text.face    = "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", "Nanum Gothic", sans-serif
+  title.weight = 800
+  title.lead   = 1.2
+  text.lead    = 1.85
+  title.track  = -0.02em
+  serif        = "Noto Serif KR", "Nanum Myeongjo", "AppleMyungjo", "Batang", serif
+  leading.2    = 1.5
+  leading.3    = 1.6
+  leading.4    = 1.65
+  semibold     = 600
+  bold         = 700
+scale
+  title.size = 38.4px..68px
+  size.2     = 24px..30px
+  lead.size  = 19px..22px
+  text.size  = 18px..19px
+  size.5     = 18px
+  note.size  = 16px
+  size.7     = 15px
+space
+  edge        = 24px..40px
+  gap.section = 2.8em
+  space.2     = 4px
+  space.3     = 6px
+  space.4     = 8px
+  space.5     = 28px
+  width.1     = 680px
+shape
+  rule.width = 1px
+  line.2     = 2px
+keep contrast(ink, paper) >= 14.7
+keep contrast(ink.soft, paper) >= 6
+keep contrast(ink, paper.alt) >= 13.1
+keep area(accent) <= 1%
+keep faces <= 2
+keep weights <= 4
+keep sizes <= 7
+keep smallest >= 15px
+keep radius <= 0px
+keep shadows <= 0

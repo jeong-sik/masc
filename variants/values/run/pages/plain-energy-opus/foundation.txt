@@ -1,0 +1,56 @@
+foundation plain-energy-opus "A town of 4,200 cut its diesel by 77%"
+colour
+  paper    = #dbe7ea
+  ink      = #12262e
+  ink.soft = #3d545d
+  rule     = #a9bfc6
+  rust     = #b23a1a
+  sea      = #0e3d4e
+  foam     = #c3dbe1
+  slate    = #6f929e
+  sun      = #f4c02c
+  white    = #ffffff
+  red      = #7f2509
+type
+  title.face  = "Avenir Next Condensed", "Roboto Condensed", "Helvetica Neue Condensed", "Arial Narrow", "Arial", sans-serif
+  text.face   = "Avenir Next", "Segoe UI", "Roboto", "Helvetica Neue", "Arial", sans-serif
+  head.weight = 700
+  text.weight = 400
+  title.lead  = 0.98
+  text.lead   = 1.55
+  title.track = -0.015em
+  medium      = 500
+  semibold    = 600
+  bold        = 700
+  leading.2   = 1
+  leading.3   = 1.2
+scale
+  title.size = 76px
+  size.2     = 72px
+  head.size  = 48px
+  size.4     = 32px
+  size.5     = 28px
+  size.6     = 26px
+  size.7     = 22px
+  size.8     = 20px
+  lead.size  = 19px
+  text.size  = 18px
+  size.11    = 17px
+  size.12    = 16px
+  size.13    = 15px
+  note.size  = 14px
+space
+  measure = 530px
+  space.1 = 20px
+  space.2 = 64px
+  space.3 = 72px
+shape
+  rule.width = 1px
+keep contrast(ink, paper) >= 12.3
+keep contrast(ink.soft, paper) >= 6.3
+keep faces <= 2
+keep weights <= 4
+keep sizes <= 14
+keep smallest >= 14px
+keep radius <= 0px
+keep shadows <= 0

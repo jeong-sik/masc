@@ -267,6 +267,15 @@ it('does not claim success if a ZIP could not be prepared', async () => {
   expect(downloads).toHaveLength(0)
 })
 
+it('returns focus to file selection after clearing the last set of files', () => {
+  const { get, pick } = setup()
+  pick([file('one.gp')])
+  get('clear').focus()
+  get('clear').click()
+  expect(document.activeElement).toBe(get('pickFiles'))
+  expect(get('run').disabled).toBe(true)
+})
+
 it('does not offer an incomplete result as a ready ZIP', async () => {
   const { get, pick, start, url } = setup()
   pick([file('one.gp'), file('two.gp')])

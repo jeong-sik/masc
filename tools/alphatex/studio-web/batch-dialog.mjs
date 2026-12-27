@@ -193,7 +193,10 @@ export function openBatchDialog(host, { run, closed }) {
   ui.pickFolder.onclick = () => ui.folder.click()
   ui.files.onchange = () => pick(ui.files)
   ui.folder.onchange = () => pick(ui.folder)
-  ui.clear.onclick = () => replace([])
+  ui.clear.onclick = () => {
+    replace([])
+    ui.pickFiles.focus()
+  }
   ui.all.onclick = () => checkExtensions(true)
   ui.none.onclick = () => checkExtensions(false)
   ui.recursive.onchange = ui.extensions.onchange = ui.target.onchange = choose

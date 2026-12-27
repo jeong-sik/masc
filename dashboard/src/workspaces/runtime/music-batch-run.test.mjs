@@ -74,6 +74,20 @@ it('reads one file at a time and reopens the successful copies even with an inva
   expect(openGpArchive(files['folder/Copy (2).gp'], { engine, zip }).current.score.title).toBe('Test')
 })
 
+it('keeps rejected same-named inputs distinct in the report without writing their paths as ZIP entries', async () => {
+  const blocked = ['Tabs/R.E.M./01.gp', 'Tabs/Why?/01.gp', 'Tabs/OK/What?.gp'].map(path => source(path))
+  const { blob, results } = await run([...blocked, source('Tabs/OK/02.atex')])
+  expect(results.slice(0, 3).map(row => row.path)).toEqual(blocked.map(file => file.webkitRelativePath))
+  for (const [i, part] of ['R.E.M.', 'Why?', 'What?.gp'].entries()) {
+    expect(results[i].error).toContain(part)
+    expect(results[i].outputs).toEqual([])
+    expect(blocked[i].arrayBuffer).not.toHaveBeenCalled()
+  }
+  const files = await unpack(blob)
+  expect(Object.keys(files).sort()).toEqual(['Tabs/OK/02.gp', 'conversion-report.json'])
+  expect(JSON.parse(zip.strFromU8(files['conversion-report.json'])).results).toEqual(results)
+})
+
 it('refuses unsafe relative names before reading and omits private failures from the report', async () => {
   const invalid = ['../../x.atex', 'a//x.atex', '/x.atex', 'a\\b.atex', 'C:/x.atex',
     '__proto__/x.atex', 'folder./test.atex', 'x/./y.atex', '.atex', 'nul.gp'].map(path => source(path))

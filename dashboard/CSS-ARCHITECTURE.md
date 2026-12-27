@@ -147,9 +147,12 @@ The extension reports (`desktop-extension.json` and `phone-extension.json`)
 compare the rendered panel, title font and button colours inside a late
 shadow root with those of a shared card for every built-in choice.
 Each route starts at Lanes with fresh storage. The test follows the same
-element through all picture choices. The report records its identity
-check as `retained` and the actual default card colours on returning
-to Lanes as `returned`.
+element through every picture and returns to the default theme. The first
+routes vary the order so that each viewport covers every directed pair of
+pictures, including switches to and from the default. Remaining routes use
+picker order. Each visit still selects each picture once. The report records
+the starting preset in `initial`, the observed choices in `themes`, element
+identity in `retained` and the restored card colours in `returned`.
 Screenshots illustrate the run. Interaction,
 image loading, computed contrast and selection persistence are checked in
 [the browser scenario](e2e/theme-gallery.mjs). The route tour also opens

@@ -163,12 +163,51 @@ async function readBrowserTabs(page, main) {
   }
 }
 
+// Starting every route in picker order only tests neighbouring pictures.
+// Walk out from a different tile on each route by 0, +1, -1, +2, -2, ...
+// Each directed gap occurs once for an even set. For an odd set the
+// reversed walks supply the missing gaps. Keep extra routes in picker order.
+function pictureOrder(index) {
+  const count = PICTURE_THEMES.length
+  const walks = count % 2 === 0 ? count : 2 * count
+  if (index >= walks) return PICTURE_THEMES
+  const order = PICTURE_THEMES.map((_, step) => {
+    const offset = step % 2 === 0 ? -step / 2 : (step + 1) / 2
+    return PICTURE_THEMES[(index + count + offset) % count]
+  })
+  return index < count ? order : order.reverse()
+}
+
+// Count only choices actually observed on a complete visit, including
+// the card restored at the end. A planned order alone proves no switch.
+function checkTransitions(results, size) {
+  const presets = ['dark', ...PICTURE_THEMES]
+  const observed = new Map(presets.map(id => [id, new Set()]))
+  for (const result of results) {
+    if (!result.returned) continue
+    let previous = result.initial
+    for (const { selected } of Object.values(result.themes)) {
+      observed.get(previous).add(selected)
+      previous = selected
+    }
+    observed.get(previous).add(result.returned.preset)
+  }
+  let distinct = 0
+  for (const [id, next] of observed) {
+    assert.deepEqual(next, new Set(presets.filter(other => other !== id)), 'Transitions from ' + id)
+    distinct += next.size
+  }
+  console.info(size, 'distinct directed theme transitions', distinct)
+}
+
 // A locator resolves again after every change. Hold the original element
 // so that replacing an editor and copying just its text cannot pass.
-async function visitPictures(target, result, visit) {
+async function visitPictures(target, result, order, visit) {
   const original = await target.elementHandle(wait)
   try {
-    for (const id of PICTURE_THEMES) {
+    result.initial = await original.evaluate(el => el.ownerDocument.documentElement.dataset.themePreset)
+    assert.equal(result.initial, 'dark')
+    for (const id of order) {
       result.current = id
       await visit(id, original)
     }
@@ -429,7 +468,7 @@ async function checkCalendarChoice(page, main, screenshot) {
   await drawer.waitFor({ ...wait, state: 'hidden' })
 }
 
-async function checkView(page, choose, view, result, captureTheme, screenshot) {
+async function checkView(page, choose, view, result, index, screenshot) {
   const { workspace, path, selector } = view
   assert(selector, 'A manifest entry needs a content selector for ' + path)
   await page.evaluate(address => { location.hash = address }, path)
@@ -444,7 +483,8 @@ async function checkView(page, choose, view, result, captureTheme, screenshot) {
   if (edit && !board) await target.fill(draft, wait)
   if (path === ROUTE.workTasks) await target.selectOption('todo', wait)
   const colours = new Set()
-  await visitPictures(target, result, async (id, original) => {
+  const captureTheme = PICTURE_THEMES[index % PICTURE_THEMES.length]
+  await visitPictures(target, result, pictureOrder(index), async (id, original) => {
     await choose(id)
     const sample = await measure(target, original)
     assert.equal(sample.selected, id)
@@ -556,7 +596,6 @@ export async function checkRoutes({ withView, size, directory, capture, errors }
     const { id, path, selector } = view
     const result = { id, path, selector, themes: {} }
     results.push(result)
-    const captureTheme = PICTURE_THEMES[index % PICTURE_THEMES.length]
     // Each route gets its own storage, pointer and page. Keep the same
     // mounted content across all choices and the return to Lanes.
     try {
@@ -567,7 +606,7 @@ export async function checkRoutes({ withView, size, directory, capture, errors }
         let recovered = null
         const alerts = () => page.locator('.ap-main [role=alert]:visible').allTextContents()
         try {
-          recovered = await checkView(page, choose, view, result, captureTheme, (suffix = '') => capture(page, join(folder, id + suffix)))
+          recovered = await checkView(page, choose, view, result, index, (suffix = '') => capture(page, join(folder, id + suffix)))
           result.alerts = await alerts()
           await choose('dark')
           await page.evaluate(address => { location.hash = address }, ROUTE.lanes)
@@ -596,4 +635,5 @@ export async function checkRoutes({ withView, size, directory, capture, errors }
   const report = { viewport, routes, extras }
   await writeFile(join(directory, folder, 'coverage.json'), JSON.stringify(report, null, 2))
   console.info(size, 'manifest routes checked under every picture theme', passed, '/', routes.length)
+  checkTransitions(results, size)
 }

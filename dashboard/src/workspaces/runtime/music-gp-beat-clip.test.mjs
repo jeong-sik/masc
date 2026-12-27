@@ -91,6 +91,19 @@ it('retains exact tuplets and dotted durations when inserting just the rhythm', 
   expect(beats(result).map(quarterLength)).toEqual([[1, 3], [1, 3], [1, 3], [3, 2], [1, 1]])
 })
 
+it('joins equal piano keys even when no string is assigned, without tying a guitar unison across strings', () => {
+  const keys = open('\\staff {score} \\tuning piano \\instrument 0 :4 c4 c4 r r')
+  keys.edit(tieForward(at()))
+  const saved = reopen(keys)
+  expect(played(saved, 0)).toEqual([60])
+  expect(beats(saved)[0].notes[0].tieDestination === beats(saved)[1].notes[0]).toBe(true)
+  keys.undo()
+  expect(played(keys, 0)).toEqual([60, 60])
+  const strings = guitar(':4 0.1 5.2 r r')
+  expect(() => strings.edit(tieForward(at()))).toThrow(/같은 높이와 줄/)
+  expect(strings.canUndo).toBe(false)
+})
+
 it('maps chords by real pitch through a piano, a capo and a different tuning', () => {
   const archive = guitar(':4 (0.1 0.2) r')
   const strings = copyBeats(archive.current, at(), at())

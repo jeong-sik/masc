@@ -44,6 +44,17 @@ test('an answer holds no half of a letter, whatever it was cut out of', async t 
   assert.ok(answer.no.say.every(line => line.isWellFormed()), answer.no.say.join())
 })
 
+test('what a refused edit is told of can be sent in its place', async t => {
+  const { ask, told, hello, kept } = await start(t)
+  await hello()
+  const rule = 'h1 {\n    color: #264;\n  }', sheet = await kept.put(`<style>\n  ${rule}\n</style>\n<h1>느린빵</h1>`)
+  const answer = await ask({ ask: 'edit', sheet, parts: [], edits: [{ old: rule.replace('#264', '#246'), new: '' }] })
+  assert.ok('no' in answer && answer.no.why === 'not_applied')
+  const near: unknown = JSON.parse(/nearest is (".*")/.exec(answer.no.say.join())![1]!)
+  assert.ok(typeof near === 'string')
+  assert.equal((await told({ ask: 'edit', sheet, parts: [], edits: [{ old: near, new: '' }] })).sheet, '<style>\n  \n</style>\n<h1>느린빵</h1>')
+})
+
 test('without an edit the texts come back as they are, and every mark stands for itself', async t => {
   const { told, hello, kept } = await start(t)
   await hello()

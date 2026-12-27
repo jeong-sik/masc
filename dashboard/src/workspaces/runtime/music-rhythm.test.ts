@@ -294,7 +294,9 @@ it('clears one picked note and its range before a blank click can write, includi
   expect(document.querySelector<HTMLElement>('.ms-lane-selection')!.hidden).toBe(true)
   key('Delete')
   expect(field('undo').disabled).toBe(true)
-  field('tracks').querySelectorAll('button')[1].click()
+  const mute = field('tracks').querySelector<HTMLButtonElement>('[aria-label="Bass 음소거"]')
+  if (!mute) throw new Error('Expected the Bass mute control')
+  mute.click()
   expect(tool('pick').disabled).toBe(true)
   click(68)
   expect(field('velocity').value).toBe('85')
@@ -327,11 +329,37 @@ it('cancels the selection with Escape while leaving the transport loop and text 
   expect(field('undo').disabled).toBe(true)
 })
 
+it('keeps earlier measures readable while an inexact MIDI bar remains editable in the roll', async () => {
+  const { field } = await editor({
+    ...source, ppq: 100, ticks: 4925,
+    meters: [...source.meters, { tick: 4800, numerator: 5, denominator: 32 }],
+  })
+  field('scoreView').click()
+  expect(field('paper').hidden).toBe(false)
+  expect(field('paper').querySelector('[data-bar="1"]')).not.toBeNull()
+  expect(field('unavailable').hidden).toBe(false)
+  field('seek').value = '4825'
+  field('seek').dispatchEvent(new Event('input'))
+  field('insert').click()
+  expect(field('undo').disabled).toBe(true)
+  expect(field('message').textContent).toContain('피아노 롤')
+  field('rollView').click()
+  expect(field('unavailable').hidden).toBe(true)
+  expect(Number(field('tick').value)).toBe(48.25)
+  field('insert').click()
+  expect(field('undo').disabled).toBe(false)
+  field('undo').click()
+  expect(field('undo').disabled).toBe(true)
+})
+
 it('lets a cancelled vertical touch scroll past another track without moving the playhead', async () => {
+  const [first] = source.tracks
+  if (!first) throw new Error('Expected a source track')
   const { field } = await editor({ ...source, tracks: [...source.tracks, {
-    ...source.tracks[0], id: 'second', index: 1, name: 'Second', notes: [],
+    ...first, id: 'second', index: 1, name: 'Second', notes: [],
   }] })
   const lane = field('tracks').querySelectorAll('canvas')[1]
+  if (!lane) throw new Error('Expected a second track canvas')
   vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 35))
   Object.defineProperty(lane, 'setPointerCapture', { value() {} })
   function touch(type: string, y: number) {

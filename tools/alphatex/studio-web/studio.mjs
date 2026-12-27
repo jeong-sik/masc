@@ -167,7 +167,7 @@ export function mountStudio(host, bridge) {
         <div data-el="score" class="ms-score" tabindex="0" role="region" title="마디 클릭으로 이동, Shift+클릭으로 구간 반복" aria-label="원본 악보"></div>
         <div data-el="editor" class="ms-editor">
           <div data-el="paper" hidden></div>
-          <p data-el="unavailable" hidden>이 곡의 마디 경계가 MIDI 틱 사이에 있습니다. 피아노 롤에서 편집하세요.</p>
+          <p data-el="unavailable" role="status" hidden></p>
           <div class="ms-roll" data-el="roll"></div>
           <div class="ms-inspector"><span class="ms-note-name" data-el="noteName"></span>
             <label>음높이 <input data-el="pitch" type="number" min="0" max="127"></label>
@@ -981,7 +981,13 @@ export function mountStudio(host, bridge) {
     if (at < first || at >= first + page) first = Math.floor(at / page) * page
     if (pitch > high || pitch <= high - 25) high = clamp(pitch + 12, 24, 127)
   }
+  function addressable(at) {
+    if (view !== 'score' || selectionBar(timing, at, Math.max(maxTick, at + 1))) return true
+    message('이 마디는 악보에서 가리킬 수 없습니다. 피아노 롤에서 편집하세요.')
+    return false
+  }
   function placeEntry(at, pitch, velocity, string) {
+    if (!addressable(at)) return
     picked = []
     entry = { tick: at, pitch, velocity, ...(string !== undefined && { string }) }
     if (!range || at < range.startTick || at >= range.endTick) markRange(selectedTrack, at, at)
@@ -993,8 +999,10 @@ export function mountStudio(host, bridge) {
     const n = lead()
     const at = n ?? insertionPoint()
     const string = n ? notation.stringOf(n.id) : at.string
+    const next = at.tick + (n?.duration ?? step())
+    if (!addressable(next)) return
     if (n) removeNotes()
-    placeEntry(at.tick + (n?.duration ?? step()), at.pitch, at.velocity, string)
+    placeEntry(next, at.pitch, at.velocity, string)
   }
   function tieNotes() {
     if (busy || !track() || !writable()) return
@@ -1015,6 +1023,7 @@ export function mountStudio(host, bridge) {
     : { ...n, id: 'new:' + crypto.randomUUID(), channel: t.channel, port: portAt(t, n.tick) })
   function insertChord({ tick, duration, notes }) {
     if (busy || !track() || !writable() || mode !== 'idle' || !notes.length) return false
+    if (!addressable(tick)) return false
     const t = track(), problem = stepPortProblem(t, tick, duration)
     if (problem) throw new Error(problem)
     if (duration <= 0 || !Number.isSafeInteger(tick + duration)) throw new Error('입력할 음가를 확인하세요.')
@@ -1028,7 +1037,7 @@ export function mountStudio(host, bridge) {
     return true
   }
   function addNote(n, advance = false, string) {
-    if (busy || sourceOnly()) return
+    if (busy || sourceOnly() || !addressable(n.tick)) return
     const t = track()
     const selectedNote = lead()
     // A source note can start just before a same-tick MIDI Port change. Step
@@ -1038,8 +1047,8 @@ export function mountStudio(host, bridge) {
     const space = stepOccupancy(draft, t, { ...n, channel: t.channel, port: routePort })
     if (space.kind === 'occupied') {
       if (advance) {
-        placeEntry(space.end, n.pitch, n.velocity, onSelection ? notation.stringOf(selectedNote.id) : string)
         message(notices())
+        placeEntry(space.end, n.pitch, n.velocity, onSelection ? notation.stringOf(selectedNote.id) : string)
       } else message('이 위치에서 같은 음이 이미 재생됩니다.')
       return
     }

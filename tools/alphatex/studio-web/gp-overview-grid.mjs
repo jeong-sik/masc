@@ -2,7 +2,7 @@ import { isBeatRange } from './gp-beat-selection.mjs'
 import { selectedBars } from './gp-selection.mjs'
 
 // One source for the CSS dimensions, pointer coordinates and scroll window.
-const step = 32
+const desktopStep = 32
 const bound = (n, length) => Math.max(0, Math.min(n, length - 1))
 const sourceDistance = { 1: 1, 2: 2, 3: 2 } // alphaTab SimileMark
 
@@ -68,7 +68,7 @@ function paint(node, current, selected, playing) {
   }
 }
 
-function reveal(offset, index, space) {
+function reveal(offset, index, space, step) {
   const start = index * step
   if (start < offset) return start
   return Math.max(offset, start + step - Math.max(step, space))
@@ -80,6 +80,7 @@ export function overviewGrid(scroll, corner, strip, signal) {
   const doc = scroll.ownerDocument, view = doc.defaultView
   const sheet = doc.createElement('div'), head = row(corner, -1)
   sheet.dataset.overview = 'sheet'
+  let step = desktopStep
   scroll.style.setProperty('--step', step + 'px')
   sheet.setAttribute('role', 'grid')
   sheet.setAttribute('aria-multiselectable', 'true')
@@ -93,8 +94,8 @@ export function overviewGrid(scroll, corner, strip, signal) {
   const visible = () => !signal.aborted && current && !scroll.parentElement.hidden
   function show(track, bar) {
     if (!visible()) return
-    if (bar !== undefined) scroll.scrollLeft = reveal(scroll.scrollLeft, bar, width())
-    if (track !== undefined) scroll.scrollTop = reveal(scroll.scrollTop, track, height())
+    if (bar !== undefined) scroll.scrollLeft = reveal(scroll.scrollLeft, bar, width(), step)
+    if (track !== undefined) scroll.scrollTop = reveal(scroll.scrollTop, track, height(), step)
   }
   function draw() {
     if (!visible()) return
@@ -195,6 +196,12 @@ export function overviewGrid(scroll, corner, strip, signal) {
   }
   function resize() {
     if (!visible()) return
+    const touch = parseFloat(view.getComputedStyle(scroll).getPropertyValue('--gp-touch'))
+    const unit = touch > desktopStep ? touch : desktopStep
+    if (step !== unit) {
+      step = unit
+      scroll.style.setProperty('--step', step + 'px')
+    }
     if (rebuild) update(current, pos)
     show(pos.track, playing ?? pos.bar)
     draw()

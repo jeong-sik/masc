@@ -823,9 +823,9 @@ let handle_gate_connector_slack_app_upsert
                                ~app_id:checked.bot.identity.bot_app_id
                                ~base_path:config.base_path ~keeper_name ~app_token ~bot_token
                            with
-                           | Error (Server_slack_keeper_apps.Write_before_rename detail) ->
+                           | Error (Server_connector_secret_file.Write_before_rename detail) ->
                              (`Internal_server_error, Channel_gate.error_json detail)
-                           | Error (Server_slack_keeper_apps.Write_after_rename detail) ->
+                           | Error (Server_connector_secret_file.Write_after_rename detail) ->
                              (* File was already atomically published on disk;
                                 converge live in-memory and gateway state
                                 before surfacing the parent-sync failure. *)
@@ -1102,9 +1102,9 @@ let handle_gate_connector_bot_token_upsert ~label ~with_lock ~write ~reload ~cre
            with_lock (fun () ->
              let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
              match write ~base_path ~bot_token with
-             | Error (Server_connector_credentials.Write_before_rename detail) ->
+             | Error (Server_connector_secret_file.Write_before_rename detail) ->
                (`Internal_server_error, Channel_gate.error_json detail)
-             | Error (Server_connector_credentials.Write_after_rename detail) ->
+             | Error (Server_connector_secret_file.Write_after_rename detail) ->
                ignore (reload () : (unit, string) result);
                (`Internal_server_error, Channel_gate.error_json detail)
              | Ok () ->

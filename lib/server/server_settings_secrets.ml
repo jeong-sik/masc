@@ -435,7 +435,7 @@ type applied =
 
 let save ~(config : Workspace.config) secret =
   let base_path = config.base_path in
-  let connector_result = Result.map_error Connectors.write_error_to_string in
+  let connector_result = Result.map_error Server_connector_secret_file.write_error_to_string in
   match secret with
   | Secrets.Env { scope; name; value } ->
     let keeper_name, scope = place_of_scope scope in
@@ -454,8 +454,8 @@ let save ~(config : Workspace.config) secret =
   | Secrets.Telegram_token bot_token ->
     connector_result (Connectors.write_telegram_bot_token_for_next_start ~base_path ~bot_token)
   | Secrets.Slack_app { keeper; app_id; app_token; bot_token } ->
-    Slack.write_app_file ~base_path ~keeper_name:keeper ~app_id ~app_token ~bot_token
-    |> Result.map_error Slack.write_error_to_string
+    connector_result
+      (Slack.write_app_file ~base_path ~keeper_name:keeper ~app_id ~app_token ~bot_token)
 ;;
 
 (* The lock of the screen that saves the same file. The others have none. *)

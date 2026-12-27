@@ -56,28 +56,19 @@ val category_of_settings_tab : Nav.settings_tab -> config_category
 val settings_tab_of_category : config_category -> Nav.settings_tab
 val config_category_to_string : config_category -> string
 
-type provenance =
+type provenance = Shared_types.Config_provenance.t =
   | Prov_default
   | Prov_global
   | Prov_project
   | Prov_keeper
   | Prov_env_override
 
-(** How a field's value stands in the target's own file, matching
-    [Config_schema_projection.value_state]. *)
-type value_state =
+type value_state = Shared_types.Config_value_state.t =
   | Optional_unset
   | Inherited
   | Written_as_shipped
   | Written_unlike_shipped
   | Written_unshipped
-
-val value_state_of_string : string -> value_state option
-(** Strict parser matching the server's snake_case [value_state] strings;
-    returns [None] on any unknown string. *)
-
-val value_state_to_string : value_state -> string
-val equal_value_state : value_state -> value_state -> bool
 
 type reload_scope = Shared_types.Config_reload_scope.t =
   | Hot_reload

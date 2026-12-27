@@ -83,17 +83,9 @@ let manifest_path domain = prefix domain ^ "managed-assets.json"
 module String_set = Set.Make (String)
 module String_map = Map.Make (String)
 
-type override_promotion =
-  | Override_promoted of { key : string }
-  | Override_already_exists of { key : string }
-  | Override_not_promotable of { reason : string }
-
 type edit_layer =
   | No_edit_layer
-  | Prompt_overrides of
-      (file:string -> embedded:string -> edited:string -> Prompt_registry.file_edit_promotion)
-  | File_overrides of
-      (file:string -> embedded:string -> edited:string -> override_promotion)
+  | Overrides of (file:string -> embedded:string -> edited:string -> Edit_promotion.t)
 
 type operator_edit_outcome =
   | Promoted_to_override of { key : string }
@@ -490,22 +482,13 @@ let sync_current_asset
                  (match edit_layer with
                   | No_edit_layer ->
                     install ~written:(with_edit Discarded acc) ~unwritten:acc
-                  | Prompt_overrides promote ->
+                  | Overrides promote ->
                     (match promote ~file:runtime_rel ~embedded:content ~edited:current with
-                     | Prompt_registry.Promoted { key } -> promoted key
-                     | Prompt_registry.Override_exists { key } ->
+                     | Edit_promotion.Promoted { key } -> promoted key
+                     | Edit_promotion.Override_exists { key } ->
                        preserve_then_install (fun preserved_at ->
                          Preserved_override_exists { key; preserved_at })
-                     | Prompt_registry.Not_promotable { reason } ->
-                       preserve_then_install (fun preserved_at ->
-                         Preserved_not_promotable { reason; preserved_at }))
-                  | File_overrides promote ->
-                    (match promote ~file:runtime_rel ~embedded:content ~edited:current with
-                     | Override_promoted { key } -> promoted key
-                     | Override_already_exists { key } ->
-                       preserve_then_install (fun preserved_at ->
-                         Preserved_override_exists { key; preserved_at })
-                     | Override_not_promotable { reason } ->
+                     | Edit_promotion.Not_promotable { reason } ->
                        preserve_then_install (fun preserved_at ->
                          Preserved_not_promotable { reason; preserved_at })))))
        with

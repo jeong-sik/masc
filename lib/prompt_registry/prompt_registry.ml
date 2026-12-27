@@ -1215,11 +1215,6 @@ let restore_overrides base_path =
         key)
     moved_keys
 
-type file_edit_promotion =
-  | Promoted of { key : string }
-  | Override_exists of { key : string }
-  | Not_promotable of { reason : string }
-
 (* A whole-file edit maps to one override key only when both the
    distribution copy and the edit register exactly that one key and no slot
    -- the same registrations the directory scan makes -- and the edit left
@@ -1236,7 +1231,7 @@ let single_key_registration ~source_file ~key content =
   | [] | [ _ ] | _ :: _ :: _ -> None
 
 let promote_file_edit ~base_path ~file ~embedded ~edited =
-  let not_promotable reason = Not_promotable { reason } in
+  let not_promotable reason = Edit_promotion.Not_promotable { reason } in
   match key_of_file file with
   | None -> not_promotable "no prompt key reads this file"
   | Some key -> (
@@ -1273,8 +1268,8 @@ let promote_file_edit ~base_path ~file ~embedded ~edited =
                           entries
                       with
                       | Some entry when String.equal entry.value value ->
-                          Promoted { key }
-                      | Some _ -> Override_exists { key }
+                          Edit_promotion.Promoted { key }
+                      | Some _ -> Edit_promotion.Override_exists { key }
                       | None -> (
                           let entry =
                             Prompt_override_persistence.
@@ -1290,7 +1285,7 @@ let promote_file_edit ~base_path ~file ~embedded ~edited =
                           match
                             save_override_entries base_path (entry :: entries)
                           with
-                          | Ok () -> Promoted { key }
+                          | Ok () -> Edit_promotion.Promoted { key }
                           | Error message ->
                               not_promotable
                                 ("prompt_overrides.json was not written: "

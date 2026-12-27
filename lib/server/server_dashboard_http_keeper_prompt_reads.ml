@@ -3,109 +3,7 @@
 module Http = Http_server_eio
 module Types = Server_dashboard_http_keeper_api_types
 module Limits = Server_dashboard_http_keeper_read_limits
-
-(* Bounded process-local cache for expensive per-turn reads whose persisted
-   result for one [(masc_dir, keeper, turn_ref)] is validated against the
-   latest day-file stat of its backing store(s). *)
-module Bounded_turn_cache = struct
-  type entry =
-    { stamp : string
-    ; json : Yojson.Safe.t
-    ; expires_at : float
-    ; seq : int
-    }
-
-  type t =
-    { mu : Stdlib.Mutex.t
-    ; max_entries : int
-    ; ttl_s : float
-    ; next_seq : int ref
-    ; entries : (string, entry) Hashtbl.t
-    ; order : (string * int) Queue.t
-    }
-
-  let create ~max_entries ~ttl_s =
-    { mu = Stdlib.Mutex.create ()
-    ; max_entries
-    ; ttl_s
-    ; next_seq = ref 0
-    ; entries = Hashtbl.create max_entries
-    ; order = Queue.create ()
-    }
-  ;;
-
-  let with_lock t f = Stdlib.Mutex.protect t.mu f ;;
-
-  let rec prune_order_head t ~now =
-    match Queue.peek_opt t.order with
-    | None -> ()
-    | Some (key, expected_seq) ->
-      (match Hashtbl.find_opt t.entries key with
-       | Some { seq; expires_at; _ } when seq = expected_seq && now <= expires_at -> ()
-       | Some { seq; _ } when seq = expected_seq ->
-         ignore (Queue.take_opt t.order);
-         Hashtbl.remove t.entries key;
-         prune_order_head t ~now
-       | Some _ | None ->
-         ignore (Queue.take_opt t.order);
-         prune_order_head t ~now)
-  ;;
-
-  let compact_order_if_needed t ~now =
-    if Queue.length t.order > t.max_entries * 2
-    then (
-      let live = Queue.create () in
-      Queue.iter
-        (fun ((key, expected_seq) as item) ->
-          match Hashtbl.find_opt t.entries key with
-          | Some { seq; expires_at; _ } when seq = expected_seq && now <= expires_at ->
-            Queue.add item live
-          | Some { seq; _ } when seq = expected_seq ->
-            Hashtbl.remove t.entries key
-          | Some _ | None -> ())
-        t.order;
-      Queue.clear t.order;
-      Queue.transfer live t.order)
-  ;;
-
-  let rec evict_to_capacity t =
-    if Hashtbl.length t.entries >= t.max_entries
-    then (
-      match Queue.take_opt t.order with
-      | None -> ()
-      | Some (oldest, expected_seq) ->
-        (match Hashtbl.find_opt t.entries oldest with
-         | Some { seq; _ } when seq = expected_seq -> Hashtbl.remove t.entries oldest
-         | Some _ | None -> ());
-        evict_to_capacity t)
-  ;;
-
-  let get t ~key ~stamp =
-    let now = Time_compat.now () in
-    with_lock t (fun () ->
-      match Hashtbl.find_opt t.entries key with
-      | Some { stamp = cached_stamp; json; expires_at; _ }
-        when now <= expires_at && String.equal cached_stamp stamp ->
-        Some json
-      | Some _ ->
-        Hashtbl.remove t.entries key;
-        None
-      | None -> None)
-  ;;
-
-  let set t ~key ~stamp json =
-    let now = Time_compat.now () in
-    let expires_at = now +. t.ttl_s in
-    with_lock t (fun () ->
-      prune_order_head t ~now;
-      if not (Hashtbl.mem t.entries key) then evict_to_capacity t;
-      incr t.next_seq;
-      let seq = !(t.next_seq) in
-      Queue.add (key, seq) t.order;
-      Hashtbl.replace t.entries key { stamp; json; expires_at; seq };
-      compact_order_if_needed t ~now)
-  ;;
-end
+module Read_cache = Server_stamped_read_cache
 
 let file_stat_stamp path =
   try
@@ -134,25 +32,13 @@ let turn_cache_key ~config ~keeper ~turn_ref =
     [ Workspace.masc_dir config; keeper; Ids.Turn_ref.to_string turn_ref ]
 ;;
 
-let provider_input_manifest_cache =
-  Bounded_turn_cache.create ~max_entries:64 ~ttl_s:60.0
-;;
-
-let prompt_captures_index_cache =
-  Bounded_turn_cache.create ~max_entries:64 ~ttl_s:30.0
-;;
-
-let prompt_capture_cache =
-  Bounded_turn_cache.create ~max_entries:64 ~ttl_s:60.0
-;;
-
-let prompt_diff_cache =
-  Bounded_turn_cache.create ~max_entries:64 ~ttl_s:60.0
-;;
-
-let cache_outcome_cache =
-  Bounded_turn_cache.create ~max_entries:64 ~ttl_s:15.0
-;;
+(* Each answer is kept while the newest day file of its store(s) is the same
+   one, of the same size and times. *)
+let provider_input_manifest_cache = Read_cache.create ~max_entries:64 ~ttl_s:60.0
+let prompt_captures_index_cache = Read_cache.create ~max_entries:64 ~ttl_s:30.0
+let prompt_capture_cache = Read_cache.create ~max_entries:64 ~ttl_s:60.0
+let prompt_diff_cache = Read_cache.create ~max_entries:64 ~ttl_s:60.0
+let cache_outcome_cache = Read_cache.create ~max_entries:64 ~ttl_s:15.0
 
 let idle_is_config_independent = function
   | Keeper_cache_outcome_reading.Start_unrecorded -> true
@@ -290,28 +176,14 @@ let handle_prompt_captures_get state req reqd name =
           let key =
             String.concat "\000" [ Workspace.masc_dir config; name; Int.to_string limit ]
           in
-          let stamp_opt = latest_store_file_stamp store in
-          match
-            Option.bind stamp_opt (fun stamp ->
-              Bounded_turn_cache.get prompt_captures_index_cache ~key ~stamp)
-          with
-          | Some json -> Ok json
-          | None ->
-            (match Keeper_prompt_capture.list_recent ~config ~keeper:name ~limit with
-             | Ok page ->
-               let json =
-                 with_dashboard_surface surface (Keeper_prompt_capture.index_page_to_json page)
-               in
-               (match stamp_opt, latest_store_file_stamp store with
-                | Some before, Some after when String.equal before after ->
-                  Bounded_turn_cache.set
-                    prompt_captures_index_cache
-                    ~key
-                    ~stamp:before
-                    json
-                | Some _, Some _ | Some _, None | None, _ -> ());
-               Ok json
-             | Error _ as err -> err))
+          Read_cache.read
+            prompt_captures_index_cache
+            ~key
+            ~stamp:(fun () -> latest_store_file_stamp store)
+            (fun () ->
+              Keeper_prompt_capture.list_recent ~config ~keeper:name ~limit
+              |> Result.map (fun page ->
+                with_dashboard_surface surface (Keeper_prompt_capture.index_page_to_json page))))
       in
       (match computed with
        | Ok json -> Http.Response.json_value ~compress:true ~request:req json reqd
@@ -335,26 +207,14 @@ let handle_prompt_capture_get state req reqd name =
     ~read:(fun ~config ~keeper ~turn_ref ->
       Ok
         (fun () ->
-          let key = turn_cache_key ~config ~keeper ~turn_ref in
           let store = Keeper_types_support.keeper_prompt_capture_store config keeper in
-          let stamp_opt = latest_store_file_stamp store in
-          match
-            Option.bind stamp_opt (fun stamp ->
-              Bounded_turn_cache.get prompt_capture_cache ~key ~stamp)
-          with
-          | Some json -> Ok json
-          | None ->
-            (match Keeper_prompt_capture.read_turn ~config ~keeper ~turn_ref with
-             | Ok capture ->
-               let json =
-                 Keeper_prompt_capture.capture_response_to_json ~keeper capture
-               in
-               (match stamp_opt, latest_store_file_stamp store with
-                | Some before, Some after when String.equal before after ->
-                  Bounded_turn_cache.set prompt_capture_cache ~key ~stamp:before json
-                | Some _, Some _ | Some _, None | None, _ -> ());
-               Ok json
-             | Error _ as err -> err)))
+          Read_cache.read
+            prompt_capture_cache
+            ~key:(turn_cache_key ~config ~keeper ~turn_ref)
+            ~stamp:(fun () -> latest_store_file_stamp store)
+            (fun () ->
+              Keeper_prompt_capture.read_turn ~config ~keeper ~turn_ref
+              |> Result.map (Keeper_prompt_capture.capture_response_to_json ~keeper))))
 ;;
 
 let handle_prompt_diff_get state req reqd name =
@@ -389,28 +249,14 @@ let handle_prompt_diff_get state req reqd name =
               ; Ids.Turn_ref.to_string to_ref
               ]
           in
-          let stamp_opt = latest_store_file_stamp store in
-          match
-            Option.bind stamp_opt (fun stamp ->
-              Bounded_turn_cache.get prompt_diff_cache ~key ~stamp)
-          with
-          | Some json -> Ok json
-          | None ->
-            (match
-               Keeper_prompt_capture.diff_turns ~config ~keeper:name ~from_ref ~to_ref
-             with
-             | Ok diff ->
-               let json =
-                 with_dashboard_surface
-                   surface
-                   (Keeper_prompt_capture.prompt_diff_to_json diff)
-               in
-               (match stamp_opt, latest_store_file_stamp store with
-                | Some before, Some after when String.equal before after ->
-                  Bounded_turn_cache.set prompt_diff_cache ~key ~stamp:before json
-                | Some _, Some _ | Some _, None | None, _ -> ());
-               Ok json
-             | Error _ as err -> err))
+          Read_cache.read
+            prompt_diff_cache
+            ~key
+            ~stamp:(fun () -> latest_store_file_stamp store)
+            (fun () ->
+              Keeper_prompt_capture.diff_turns ~config ~keeper:name ~from_ref ~to_ref
+              |> Result.map (fun diff ->
+                with_dashboard_surface surface (Keeper_prompt_capture.prompt_diff_to_json diff))))
       in
       (match computed with
        | Ok json -> Http.Response.json_value ~compress:true ~request:req json reqd
@@ -470,26 +316,14 @@ let handle_provider_input_manifest_get state req reqd name =
              enriched response cached for a client that opted in. *)
           let key = if include_reply_evidence then key ^ "\000reply_evidence" else key in
           let store = Keeper_types_support.keeper_provider_input_store config keeper in
-          let stamp_opt = latest_store_file_stamp store in
-          match Option.bind stamp_opt (fun stamp ->
-            Bounded_turn_cache.get provider_input_manifest_cache ~key ~stamp) with
-          | Some json -> Ok json
-          | None ->
-            (match
-               Keeper_provider_input_snapshot.read_manifest
-                 ~config
-                 ~keeper
-                 ~turn_ref
-             with
-             | Ok manifest ->
-               let json =
-                 Keeper_provider_input_snapshot.manifest_to_json ~include_reply_evidence manifest in
-               (match stamp_opt, latest_store_file_stamp store with
-                | Some before, Some after when String.equal before after ->
-                  Bounded_turn_cache.set provider_input_manifest_cache ~key ~stamp:before json
-                | Some _, Some _ | Some _, None | None, _ -> ());
-               Ok json
-             | Error _ as err -> err)))
+          Read_cache.read
+            provider_input_manifest_cache
+            ~key
+            ~stamp:(fun () -> latest_store_file_stamp store)
+            (fun () ->
+              Keeper_provider_input_snapshot.read_manifest ~config ~keeper ~turn_ref
+              |> Result.map (fun manifest ->
+                Keeper_provider_input_snapshot.manifest_to_json ~include_reply_evidence manifest))))
 ;;
 
 module Snapshot = Keeper_provider_input_snapshot
@@ -681,39 +515,28 @@ let handle_cache_outcome_get state req reqd name =
     ~read:(fun ~config ~keeper ~turn_ref ->
       Result.map
         (fun born_at () ->
-          let key = turn_cache_key ~config ~keeper ~turn_ref in
           let pi_store = Keeper_types_support.keeper_provider_input_store config keeper in
           let cost_store =
             Cost_ledger.store_of_base_path ~base_path:config.Workspace.base_path
           in
-          let current_stamp () =
+          let stamp () =
             match latest_store_file_stamp pi_store, latest_store_file_stamp cost_store with
             | Some pi_s, Some cost_s -> Some (pi_s ^ "\000" ^ cost_s)
             | None, _ | Some _, None -> None
           in
-          let stamp_opt = current_stamp () in
-          match Option.bind stamp_opt (fun stamp ->
-            Bounded_turn_cache.get cache_outcome_cache ~key ~stamp) with
-          | Some json -> Ok json
-          | None ->
-            (match
-               Keeper_cache_outcome.read
-                 ~config
-                 ~keeper
-                 ~turn_ref
-                 ~born_at
-                 ~provider_default_s:provider_default_cache_ttl_s
-             with
-             | Ok reading ->
-               let json = Keeper_cache_outcome_reading.to_json reading in
-               if cache_outcome_is_settled reading
-               then (
-                 match stamp_opt, current_stamp () with
-                 | Some before, Some after when String.equal before after ->
-                   Bounded_turn_cache.set cache_outcome_cache ~key ~stamp:before json
-                 | Some _, Some _ | Some _, None | None, _ -> ());
-               Ok json
-             | Error _ as err -> err))
+          Read_cache.read
+            cache_outcome_cache
+            ~key:(turn_cache_key ~config ~keeper ~turn_ref)
+            ~stamp
+            ~settled:cache_outcome_is_settled
+            (fun () ->
+              Keeper_cache_outcome.read
+                ~config
+                ~keeper
+                ~turn_ref
+                ~born_at
+                ~provider_default_s:provider_default_cache_ttl_s)
+          |> Result.map Keeper_cache_outcome_reading.to_json)
         (keeper_born_at ~config ~keeper))
     ~error_status:(fun (Keeper_cache_outcome.Ledger_unreadable _) -> `Service_unavailable)
     ~error_to_string:Keeper_cache_outcome.read_error_to_string

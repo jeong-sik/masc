@@ -152,56 +152,19 @@ let config_category_to_string = function
   | Cat_voice_integrations -> "voice_integrations"
   | Cat_board_memory_candle -> "board_memory_candle"
 
-type provenance =
+type provenance = Shared_types.Config_provenance.t =
   | Prov_default
   | Prov_global
   | Prov_project
   | Prov_keeper
   | Prov_env_override
 
-type value_state =
+type value_state = Shared_types.Config_value_state.t =
   | Optional_unset
   | Inherited
   | Written_as_shipped
   | Written_unlike_shipped
   | Written_unshipped
-
-let value_state_of_string = function
-  | "optional_unset" -> Some Optional_unset
-  | "inherited" -> Some Inherited
-  | "written_as_shipped" -> Some Written_as_shipped
-  | "written_unlike_shipped" -> Some Written_unlike_shipped
-  | "written_unshipped" -> Some Written_unshipped
-  | _ -> None
-
-let value_state_to_string = function
-  | Optional_unset -> "optional_unset"
-  | Inherited -> "inherited"
-  | Written_as_shipped -> "written_as_shipped"
-  | Written_unlike_shipped -> "written_unlike_shipped"
-  | Written_unshipped -> "written_unshipped"
-
-let equal_value_state a b =
-  match (a, b) with
-  | Optional_unset, Optional_unset
-  | Inherited, Inherited
-  | Written_as_shipped, Written_as_shipped
-  | Written_unlike_shipped, Written_unlike_shipped
-  | Written_unshipped, Written_unshipped ->
-      true
-  | ( Optional_unset,
-      ( Inherited | Written_as_shipped | Written_unlike_shipped
-      | Written_unshipped ) )
-  | ( Inherited,
-      ( Optional_unset | Written_as_shipped | Written_unlike_shipped
-      | Written_unshipped ) )
-  | ( Written_as_shipped,
-      ( Optional_unset | Inherited | Written_unlike_shipped | Written_unshipped ) )
-  | ( Written_unlike_shipped,
-      ( Optional_unset | Inherited | Written_as_shipped | Written_unshipped ) )
-  | ( Written_unshipped,
-      ( Optional_unset | Inherited | Written_as_shipped | Written_unlike_shipped ) ) ->
-      false
 
 type reload_scope = Shared_types.Config_reload_scope.t =
   | Hot_reload
@@ -270,15 +233,6 @@ type config_schema = {
   file_sha256 : string;
   sections : schema_section list;
 }
-
-let provenance_of_string raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "default" -> Some Prov_default
-  | "global" -> Some Prov_global
-  | "project" | "runtime_toml" -> Some Prov_project
-  | "keeper" | "keeper_toml" -> Some Prov_keeper
-  | "env_override" -> Some Prov_env_override
-  | _ -> None
 
 let decode_secret_state json =
   match json with
@@ -554,9 +508,9 @@ let decode_schema_field_with_meta json =
           in
           Ok (Some dv)
   in
-  let* provenance = decode_enum ~field:"provenance" provenance_of_string json in
+  let* provenance = decode_enum ~field:"provenance" Shared_types.Config_provenance.of_string json in
   let* value_state =
-    decode_enum ~field:"value_state" value_state_of_string json
+    decode_enum ~field:"value_state" Shared_types.Config_value_state.of_string json
   in
   let* shipped_value =
     if not (has_field json "shipped_value") then Ok None

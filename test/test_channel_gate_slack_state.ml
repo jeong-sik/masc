@@ -406,7 +406,7 @@ let test_write_and_delete_keeper_app_file_0600_and_redaction () =
         with
         | Ok () -> ()
         | Error err ->
-          fail ("write_app_file failed: " ^ Server_slack_keeper_apps.write_error_to_string err));
+          fail ("write_app_file failed: " ^ Server_connector_secret_file.write_error_to_string err));
        let dir = Slack_apps.apps_dir ~base_path in
        let path = Slack_apps.app_file ~base_path ~keeper_name:"sol" in
        let dir_perm = (Unix.lstat dir).Unix.st_perm land 0o777 in
@@ -605,14 +605,14 @@ let test_connector_credentials_store_0600_redaction_and_no_echo () =
         | Ok () -> ()
         | Error err ->
           fail ("write_discord_bot_token failed: "
-                ^ Server_connector_credentials.write_error_to_string err));
+                ^ Server_connector_secret_file.write_error_to_string err));
        (match
           Server_connector_credentials.write_telegram_bot_token ~base_path ~bot_token:telegram_tok
         with
         | Ok () -> ()
         | Error err ->
           fail ("write_telegram_bot_token failed: "
-                ^ Server_connector_credentials.write_error_to_string err));
+                ^ Server_connector_secret_file.write_error_to_string err));
        List.iter
          (fun file ->
             let dir = Filename.dirname file in

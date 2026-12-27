@@ -379,8 +379,11 @@ let field_matches_query ?lang ~q (f : Wire_config.schema_field) =
 
 let is_changed_field t (f : Wire_config.schema_field) =
   String_map.mem f.full_key t.dirty_fields
-  || Wire_config.equal_value_state f.value_state
-       Wire_config.Written_unlike_shipped
+  || (match f.value_state with
+     | Wire_config.Written_unlike_shipped -> true
+     | Wire_config.Optional_unset | Wire_config.Inherited
+     | Wire_config.Written_as_shipped | Wire_config.Written_unshipped ->
+         false)
   ||
   match f.provenance with
   | Wire_config.Prov_env_override -> true

@@ -538,8 +538,7 @@ let with_workspace f =
 let prompt_sync_with ~assets ~base ~prompts =
   Managed_asset_sync.sync ~domain:Managed_asset_sync.Prompts
     ~edit_layer:
-      (Managed_asset_sync.Prompt_overrides
-         (Prompt_registry.promote_file_edit ~base_path:base))
+      (Managed_asset_sync.Overrides (Prompt_registry.promote_file_edit ~base_path:base))
     ~read:(fun rel -> List.assoc_opt rel assets)
     ~files:(List.map fst assets)
     ~dest_dir:prompts ()
@@ -785,17 +784,17 @@ let test_second_save_during_file_promotion () =
       let promote ~file:_ ~embedded:_ ~edited =
         write_file (Filename.concat dir "saved-override") edited;
         write_file path "newer local edit";
-        S.Override_promoted { key = "example" }
+        Edit_promotion.Promoted { key = "example" }
       in
-      let result = run (S.File_overrides promote) v2 in
+      let result = run (S.Overrides promote) v2 in
       check string "first edit saved" "first local edit"
         (read_file (Filename.concat dir "saved-override"));
       check string "second edit remains" "newer local edit" (read_file path);
       check bool "changed file is reported" true
         (List.mem_assoc "identity/example.toml" result.failed);
       check (list string) "retirement waits" [] result.removed;
-      let next = run (S.File_overrides (fun ~file:_ ~embedded:_ ~edited:_ ->
-        S.Override_already_exists { key = "example" })) v2 in
+      let next = run (S.Overrides (fun ~file:_ ~embedded:_ ~edited:_ ->
+        Edit_promotion.Override_exists { key = "example" })) v2 in
       check string "second edit preserved on retry" "newer local edit"
         (read_file (Filename.concat dir (preserved_name "example.toml" "newer local edit")));
       check string "new copy installed" "second" (read_file path);
@@ -852,16 +851,16 @@ let test_identity_domain_hard_cut_upgrade_and_file_overrides () =
       check string "figma holds v2" (List.assoc "identity/figma.toml" v2) (read_file figma);
       check bool "legacy removed from disk" false
         (Sys.file_exists (Filename.concat dir "legacy.toml"));
-      (* 3. Operator edit after manifest is promoted via File_overrides and resets file. *)
+      (* 3. Operator edit after manifest is promoted to an override and the file is reset. *)
       let promoted = ref None in
       let edit_layer =
-        Managed_asset_sync.File_overrides
+        Managed_asset_sync.Overrides
           (fun ~file ~embedded:_ ~edited ->
             match !promoted with
             | None ->
               promoted := Some (file, edited);
-              Managed_asset_sync.Override_promoted { key = "figma" }
-            | Some _ -> Managed_asset_sync.Override_already_exists { key = "figma" })
+              Edit_promotion.Promoted { key = "figma" }
+            | Some _ -> Edit_promotion.Override_exists { key = "figma" })
       in
       let edited_v1 = "id = \"figma\"\nlabel = \"Operator Figma\"\n" in
       write_file figma edited_v1;
@@ -906,8 +905,8 @@ let test_themes_domain_hard_cut_and_preserve_edit () =
       write_file nord base16;
       write_file legacy base16;
       let preserve =
-        Managed_asset_sync.File_overrides (fun ~file:_ ~embedded:_ ~edited:_ ->
-          Managed_asset_sync.Override_not_promotable
+        Managed_asset_sync.Overrides (fun ~file:_ ~embedded:_ ~edited:_ ->
+          Edit_promotion.Not_promotable
             { reason = "themes have no separate override store; pass --themes-dir to customize" })
       in
       let run edit_layer =
@@ -1400,7 +1399,7 @@ let () =
             test_only_tools_and_mcp_skip_the_fsync;
           test_case "a second edit survives file promotion" `Quick
             test_second_save_during_file_promotion;
-          test_case "identity domain hard-cut, upgrade, and File_overrides promotion" `Quick
+          test_case "identity domain hard-cut, upgrade, and promotion of an edit" `Quick
             test_identity_domain_hard_cut_upgrade_and_file_overrides;
           test_case "themes domain hard-cut replaces obsolete files and preserves edits" `Quick
             test_themes_domain_hard_cut_and_preserve_edit;

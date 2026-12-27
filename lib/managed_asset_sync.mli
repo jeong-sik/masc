@@ -48,29 +48,16 @@ type asset_write =
     pass rewrites it. The runtime manifest is fsynced for every domain. *)
 val asset_write : domain -> asset_write
 
-(** Result of trying to promote an edited managed file into a domain's
-    file-based override store (e.g. [<config-root>/identity-overrides/]). *)
-type override_promotion =
-  | Override_promoted of { key : string }
-  | Override_already_exists of { key : string }
-  | Override_not_promotable of { reason : string }
-
 (** Where an operator's edit of a managed runtime file can go. The server
-    passes [Prompt_overrides] for {!Prompts}, [File_overrides] for
-    {!Identity} and {!Themes} (preserving post-sync theme edits beside the
-    file before resetting), and [No_edit_layer] for {!Tools}, {!Mcp}, and
+    passes [Overrides] for {!Prompts}, {!Identity} and {!Themes} (a theme has
+    no override store, so its edit is always preserved beside the file before
+    the reset), and [No_edit_layer] for {!Tools}, {!Mcp}, and
     {!Identity_client_setup}. *)
 type edit_layer =
   | No_edit_layer
-  | Prompt_overrides of
-      (file:string -> embedded:string -> edited:string -> Prompt_registry.file_edit_promotion)
+  | Overrides of (file:string -> embedded:string -> edited:string -> Edit_promotion.t)
       (** Called with the runtime-relative path, the embedded copy and the
-          edited bytes; typically {!Prompt_registry.promote_file_edit}. *)
-  | File_overrides of
-      (file:string -> embedded:string -> edited:string -> override_promotion)
-      (** Called with the runtime-relative path, the embedded copy and the
-          edited bytes for domains whose overrides are stored as files (such as
-          [identity-overrides/<id>.toml]). *)
+          edited bytes; {!Prompt_registry.promote_file_edit} for prompts. *)
 
 type operator_edit_outcome =
   | Promoted_to_override of { key : string }

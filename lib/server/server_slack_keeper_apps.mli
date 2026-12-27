@@ -58,29 +58,16 @@ val check_files :
     Keeper names and saved app IDs in one pass, including orphan files.
     Never returns or logs a token. *)
 
-(** Outcome stage when {!write_app_file} fails.
-    - [Write_before_rename]: the target TOML file was NOT replaced on disk.
-    - [Write_after_rename]: the target TOML file WAS atomically replaced on
-      disk and only the post-rename parent-directory sync failed; callers MUST
-      converge live in-memory/gateway state with the new file before reporting
-      the error. *)
-type write_error =
-  | Write_before_rename of string
-  | Write_after_rename of string
-
-val write_error_to_string : write_error -> string
-
 val write_app_file :
   base_path:string ->
   keeper_name:string ->
   app_id:string ->
   app_token:string ->
   bot_token:string ->
-  (unit, write_error) result
-(** Atomically write [<base>/.masc/connectors/slack/apps/<safe_filename keeper>.toml]
-    via temp file + [0o600] permissions + atomic rename, creating the parent
-    apps directory with [0o700]. [app_id] comes from the verified bot.
-    Never includes tokens in error messages. *)
+  (unit, Server_connector_secret_file.write_error) result
+(** Write [<base>/.masc/connectors/slack/apps/<safe_filename keeper>.toml] with
+    {!Server_connector_secret_file.write}. [app_id] comes from the verified
+    bot. *)
 
 type removal = Keeper_app | Orphan_only
 type deletion_error = Keeper_conflict | Names_unread | Delete_failed of string

@@ -12,27 +12,6 @@ type config_target = Config_schema_projection.config_target =
   | Target_keeper_create
   | Target_group of string
 
-type config_category = Config_schema_projection.config_category =
-  | Cat_runtime_providers
-  | Cat_routing_failover
-  | Cat_keepers_autonomy
-  | Cat_sandbox_infra
-  | Cat_memory_knowledge
-  | Cat_economy_connectors
-  | Cat_observability_ops
-
-let all_config_categories = Config_schema_projection.all_config_categories
-let config_category_to_string = Config_schema_projection.config_category_to_string
-
-type provenance = Config_schema_projection.provenance =
-  | Prov_default
-  | Prov_global
-  | Prov_project
-  | Prov_keeper
-  | Prov_env_override
-
-let provenance_to_string = Config_schema_projection.provenance_to_string
-
 type reload_scope = Shared_types.Config_reload_scope.t =
   | Hot_reload
   | Next_turn

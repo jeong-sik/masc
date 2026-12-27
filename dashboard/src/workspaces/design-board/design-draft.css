@@ -106,16 +106,6 @@
   margin-left: auto;
 }
 
-.db-beam:has(.db-revision-actions) {
-  display: flex;
-  flex-direction: column;
-  overflow-y: auto;
-}
-
-.db-beam:has(.db-revision-actions) > .db-bar {
-  flex: none;
-}
-
 .db-room :is(.db-reference, .db-revision) {
   min-height: 0;
   grid-template-columns: minmax(0, 1fr);

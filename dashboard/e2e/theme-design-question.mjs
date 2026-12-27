@@ -173,6 +173,7 @@ export async function checkDesignQuestion({ page, origin, size, capture }) {
       const screen = page.viewportSize()
       await page.setViewportSize(devices['iPhone 14'].viewport)
       assert(await inSight(handIn), 'A short window must keep the button that hands them in, too')
+      assert(await inSight(named('접기')), 'A short window must not cut off the last row of buttons')
       await keep('short')
       await page.setViewportSize(screen)
     }

@@ -78,6 +78,11 @@ val elsewhere :
   Radio_store_database.t -> Radio_station.Config.t -> channel:string -> at:float -> (string list, string) result
 (** Everybody who presents another channel. *)
 
+val occupied :
+  Radio_store_database.t -> Radio_station.Config.t -> t -> at:float -> (string list, string) result
+(** Presenters, guest voices, news readers and substitutes already in
+    another programme. Ignore stale queue entries across a handover. *)
+
 val in_the_way :
   Radio_store_database.t -> Radio_station.Config.t -> host:string -> channel:string -> start:int -> until:int ->
   (string option, string) result

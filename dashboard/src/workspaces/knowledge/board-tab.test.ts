@@ -883,6 +883,36 @@ describe('the comments', () => {
     expect(board.variablesOf('BoardPostQuery')).toHaveLength(1)
   })
 
+  it('restores only authors read since an incomplete middle page, then all after a fresh thread read', async () => {
+    const comments = thread(81).map((row, index) => ({
+      ...row, author: index === 0 ? 'moon' : index === 1 || index === 80 ? 'sky' : 'dawn',
+    }))
+    openBoard([fakePost('p-1', { author: 'sun', comments })], undefined, () => {
+      board.credits.set('moon', 9)
+      board.credits.set('sky', 4)
+    })
+    const comment = (index: number) => post().getByText(`Says c-${index}`).closest('.kn-comment')
+    const credit = (index: number) => comment(index)?.querySelector<HTMLDataElement>('data')?.value
+    await post().findByText('Says c-39')
+    expect([credit(0), credit(1)]).toEqual(['9', '4'])
+    board.unreadableSources = ['VOTES']
+    press(post().getByRole('button', { name: /댓글 더 불러오기/ }))
+    await post().findByText('Says c-79')
+    expect(credit(0)).toBeUndefined()
+    board.unreadableSources = []
+    board.credits.set('moon', 13)
+    board.credits.set('sky', 6)
+    press(post().getByRole('button', { name: /댓글 더 불러오기/ }))
+    await post().findByText('Says c-80')
+    expect(credit(0)).toBeUndefined()
+    expect(comment(0)?.querySelector('summary')).toBeTruthy()
+    expect([credit(1), credit(80)]).toEqual(['6', '6'])
+    expect(board.variablesOf('BoardPostQuery')).toHaveLength(1)
+    announce('p-1', 'vote.changed')
+    await waitFor(() => expect(credit(0)).toBe('13'))
+    expect(post().queryByText('추천 합계 확인 불가')).toBeNull()
+  })
+
   it('come a page at a time, and those that came stay when the post is read again', async () => {
     openBoard([fakePost('p-1', { comments: thread(90) })])
     await screen.findByText('Says c-39')

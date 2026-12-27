@@ -1,0 +1,8 @@
+{
+  "color": {
+    "$type": "color",
+    "crust": { "$value": "#b5713a", "$description": "빵 껍질" },
+    "button": { "$value": "{color.crust}" }
+  },
+  "gap": { "$type": "dimension", "$value": "1.5rem" }
+}

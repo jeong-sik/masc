@@ -263,11 +263,11 @@ let project_layout_uncached (doc : Patchbay_toml.patch_doc) :
             in
             {
               bay_index = bay.bay_index;
-              bay_id = bay.id;
+              bay_id = Patchbay_first_class.slug_to_string bay.id;
               bay_title = bay.title;
               pinned =
                 (match bay.origin with
-                | Patchbay_bay_layout.Bay_pinned _ -> true
+                | Patchbay_bay_layout.Bay_pinned -> true
                 | Patchbay_bay_layout.Bay_auto -> false);
               bay_modules;
             })

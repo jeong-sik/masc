@@ -9,13 +9,11 @@ let add_mounted_unique mounted addr =
 
 let alloc_bay_slug existing_ids =
   let rec loop n =
-    let candidate = Printf.sprintf "stage-%d" n in
-    if List.exists (String.equal candidate) existing_ids then
+    let candidate = FC.stage_slug n in
+    if List.exists (FC.equal_slug candidate) existing_ids then
       loop (n + 1)
     else
-      match FC.validate_slug candidate with
-      | Ok s -> (s, Printf.sprintf "%d단" n)
-      | Error _ -> loop (n + 1)
+      (candidate, Printf.sprintf "%d단" n)
   in
   loop 1
 
@@ -45,30 +43,17 @@ let insert_at idx elem lst =
   in
   loop 0 [] lst
 
-let slug_of_stage_bay (b : BL.stage_bay) =
-  match b.BL.origin with
-  | BL.Bay_pinned s -> s
-  | BL.Bay_auto -> (
-      match FC.validate_slug b.BL.id with
-      | Ok s -> s
-      | Error _ -> (
-          match FC.validate_slug (Printf.sprintf "stage-%d" (b.BL.bay_index + 1)) with
-          | Ok s -> s
-          | Error _ -> assert false))
-
 let apply_module_bay_drop (layout : BL.rack_layout) (addr : FC.module_addr)
     target : BL.bay_pin list =
   let tagged_bays =
     List.map
       (fun (b : BL.stage_bay) ->
-        ( slug_of_stage_bay b,
+        ( b.BL.id,
           b.BL.title,
           List.map (fun m -> Old_mod m) b.BL.modules ))
       layout.BL.bays
   in
-  let existing_ids =
-    List.map (fun (s, _, _) -> FC.slug_to_string s) tagged_bays
-  in
+  let existing_ids = List.map (fun (s, _, _) -> s) tagged_bays in
   let inserted =
     match target with
     | `Gap insert_index ->

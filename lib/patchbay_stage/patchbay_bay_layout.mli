@@ -21,7 +21,7 @@ type bay_pin = {
 
 type bay_origin =
   | Bay_auto
-  | Bay_pinned of Patchbay_first_class.slug
+  | Bay_pinned
 
 type placed_module = {
   addr : Patchbay_first_class.module_addr;
@@ -31,7 +31,7 @@ type placed_module = {
 
 type stage_bay = {
   bay_index : int;
-  id : string;
+  id : Patchbay_first_class.slug;
   title : string;
   origin : bay_origin;
   modules : Patchbay_first_class.module_addr list;

@@ -12,7 +12,7 @@ type bay_pin = {
 
 type bay_origin =
   | Bay_auto
-  | Bay_pinned of Patchbay_first_class.slug
+  | Bay_pinned
 
 type placed_module = {
   addr : Patchbay_first_class.module_addr;
@@ -22,7 +22,7 @@ type placed_module = {
 
 type stage_bay = {
   bay_index : int;
-  id : string;
+  id : Patchbay_first_class.slug;
   title : string;
   origin : bay_origin;
   modules : Patchbay_first_class.module_addr list;
@@ -484,11 +484,12 @@ let alloc_auto_stage_id ~used_ids ~counter =
   let rec next () =
     let n = !counter in
     incr counter;
-    let candidate = Printf.sprintf "stage-%d" n in
-    if String_set.mem candidate !used_ids then
+    let candidate = Patchbay_first_class.stage_slug n in
+    let candidate_text = Patchbay_first_class.slug_to_string candidate in
+    if String_set.mem candidate_text !used_ids then
       next ()
     else (
-      used_ids := String_set.add candidate !used_ids;
+      used_ids := String_set.add candidate_text !used_ids;
       (candidate, Printf.sprintf "%d단" n))
   in
   next ()
@@ -590,7 +591,7 @@ let compute ?(mounted = []) ?(bays = []) ~(cables : cable_edge list) () =
                     (fun bay_index (_r, vs) ->
                       {
                         bay_index;
-                        id = Printf.sprintf "stage-%d" (bay_index + 1);
+                        id = Patchbay_first_class.stage_slug (bay_index + 1);
                         title = Printf.sprintf "%d단" (bay_index + 1);
                         origin = Bay_auto;
                         modules = List.map (fun v -> addrs.(v)) vs;
@@ -665,9 +666,9 @@ let compute ?(mounted = []) ?(bays = []) ~(cables : cable_edge list) () =
                           let id_s = Patchbay_first_class.slug_to_string b.id in
                           {
                             bay_index;
-                            id = id_s;
+                            id = b.id;
                             title = normalize_bay_title ~id_s b.title;
-                            origin = Bay_pinned b.id;
+                            origin = Bay_pinned;
                             modules = b.modules;
                           }
                       | `Auto vs ->

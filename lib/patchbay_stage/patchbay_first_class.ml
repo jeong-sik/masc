@@ -58,6 +58,9 @@ let validate_slug raw =
 
 let slug_to_string s = s
 
+(* Without a sign, which would be a second hyphen. *)
+let stage_slug n = Printf.sprintf "stage-%u" n
+
 let validate_plain_ident ~context raw =
   if String_util.is_blank raw then
     Error (Printf.sprintf "%s must not be blank" context)

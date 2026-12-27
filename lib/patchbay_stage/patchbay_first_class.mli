@@ -10,6 +10,10 @@ type slug = private string
 
 val validate_slug : string -> (slug, string) result
 val slug_to_string : slug -> string
+
+val stage_slug : int -> slug
+(** [stage-<n>], the id of a bay that a patch does not name. *)
+
 val equal_slug : slug -> slug -> bool
 val compare_slug : slug -> slug -> int
 

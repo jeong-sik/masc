@@ -54,6 +54,10 @@ val due :
 (** What may be sent now, the most important first. [busy] lines have another
     signal on its way. [early] lets questions go before they are on the air. *)
 
+val eligible : Radio_store_database.t -> string -> early:bool -> now:float -> (bool, string) result
+(** Recheck one selected signal using the same clock, panel and
+    playback rules as {!due}, in the transaction that will claim it. *)
+
 val claim : Radio_store_database.writing -> kept -> (bool, string) result
 (** Before an attempt. [false] when it was sent or stopped since it was read. *)
 

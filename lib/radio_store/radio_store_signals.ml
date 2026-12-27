@@ -154,6 +154,11 @@ let due db ~busy ~early ~most ~now =
     Laws.due on_air early queued kept.signal && not (List.exists (String.equal (line kept)) busy) in
   Ok (List.filteri (fun index _ -> index < most) (List.map fst (List.filter goes there)))
 
+let eligible db id ~early ~now =
+  let* on_air = Mode.on_air db in
+  let+ rows = rows_with db asked_but_queued "id = ? AND next_attempt_at <= ?" [ Db.text id; Db.real now ] in
+  List.exists (fun (kept, queued) -> Laws.due on_air early queued kept.signal) rows
+
 let claim db (seen : kept) =
   let* known = find (Database.reading db) seen.id in
   match known with

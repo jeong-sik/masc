@@ -9,6 +9,7 @@ import { trackTools } from './gp-track-panel.mjs'
 import { transposeTools } from './gp-transpose-panel.mjs'
 import { performanceTools } from './gp-performance-panel.mjs'
 import { drumMixTools } from './gp-drum-mix.mjs'
+import { interpretationTools } from './gp-interpretation-panel.mjs'
 import { beatMarks, noteMarks, pitchCurve, readMark, setMark, setPitchCurve } from './gp-marks.mjs'
 import { durations, editBeat, editMeasure, freeVoice, rhythmicValue } from './gp-rhythm.mjs'
 import { editPitch, noteAt, setHarmonicFret, setTrill, tieForward } from './gp-pitches.mjs'
@@ -247,7 +248,11 @@ export const inspectorTabs = { effects: '주법', notes: '음표', performance: 
 export function gpInspector(host, page, { tree, score, archiveId, id: revision }, pos, apply, { engine, zip, stringCursor } = {}) {
   const place = gpPlace(tree, score, pos)
   const render = { effects, notes: rhythmTools, measures: measureTools, text: annotations,
-    performance: performanceTools, drums: drumMixTools,
+    performance(context) {
+      performanceTools(context)
+      interpretationTools(context)
+    },
+    drums: drumMixTools,
     notation: notationTools, chord: chordTools, scale: scaleTools, track: trackTools, transpose: transposeTools, song: credits }
   const previous = host.scrollTop
   const focused = host.ownerDocument.activeElement

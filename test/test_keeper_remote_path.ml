@@ -48,11 +48,7 @@ let test_guest_volume_root () =
     (Ok "/masc-work/keeper-a/src/main.ml")
     (host_to_remote ~lane:Keeper_remote_path.Microvm_guest ~base_path
        ~remote_workspace_root:"/masc-work/keeper-a"
-       ~keeper:"keeper-a" host_file);
-  check string "volume path maps back to the logical path" "src/main.ml"
-    (Keeper_remote_path.remote_to_logical
-       ~remote_workspace_root:"/masc-work/keeper-a"
-       "/masc-work/keeper-a/src/main.ml")
+       ~keeper:"keeper-a" host_file)
 ;;
 
 (* The remote namespace must not be resolved against the host filesystem: a
@@ -77,12 +73,7 @@ let test_host_symlink_does_not_rewrite_remote_paths () =
         (Ok (linked_workspace_root ^ "/src/main.ml"))
         (host_to_remote ~base_path
            ~remote_workspace_root:linked_workspace_root
-           ~keeper:"keeper-a" host_file);
-      check string "remote output maps back through the symlink form"
-        "src/main.ml"
-        (Keeper_remote_path.remote_to_logical
-           ~remote_workspace_root:linked_workspace_root
-           (linked_workspace_root ^ "/src/main.ml")))
+           ~keeper:"keeper-a" host_file))
 ;;
 
 let test_relative_dot_segments () =

@@ -1,7 +1,5 @@
 (** Response, usage-trust, and inference metric helpers for [Keeper_hooks_agent_core]. *)
 
-val tool_use_failure_metric : string
-
 val record_tool_use_failure : keeper_name:string -> tool_name:string -> unit
 
 val resolve_after_turn_model

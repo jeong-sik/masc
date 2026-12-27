@@ -69,28 +69,15 @@ let one_call_of provider_account_id ~busy f =
   | Account_busy _ -> Error busy
 ;;
 
-let call_in_turn_of provider_account_id f =
-  with_entry provider_account_id (fun entry ->
-    (* Outside an Eio fiber this raises before the lock is touched. There
-       [Eio.Mutex.lock] on a busy account raises while it holds the mutex
-       inside the lock, and no later call of the account gets past it. A
-       fiber that comes cancelled stops here too. *)
-    Eio.Fiber.check ();
-    Eio.Mutex.lock entry.lock;
-    holding entry provider_account_id (fun call ->
-      (* [Eio.Mutex.lock] returns to a fiber that was cancelled after the lock
-         was handed to it. That fiber does not run the work. *)
-      Eio.Fiber.check ();
-      f call))
-;;
-
 let call_in_turn_of_with_timeout ~clock ~timeout_s provider_account_id f =
   if not (Float.is_finite timeout_s) || timeout_s <= 0.0
   then try_acquire provider_account_id f
   else
     with_entry provider_account_id (fun entry ->
-      (* Match [call_in_turn_of]: fail outside an Eio fiber or if already
-         cancelled before touching [entry.lock]. *)
+      (* Outside an Eio fiber this raises before the lock is touched. There
+         [Eio.Mutex.lock] on a busy account raises while it holds the mutex
+         inside the lock, and no later call of the account gets past it. A
+         fiber that comes cancelled stops here too. *)
       Eio.Fiber.check ();
       (* [Eio.Mutex.unlock] keeps the lock held across handover to queued
          waiters, so [try_lock] succeeds only when the slot is uncontended and
@@ -125,6 +112,9 @@ let call_in_turn_of_with_timeout ~clock ~timeout_s provider_account_id f =
             if timed_out
             then Account_busy provider_account_id
             else (
+              (* [Eio.Mutex.lock] returns to a fiber that was cancelled after
+                 the lock was handed to it. That fiber does not run the
+                 work. *)
               Eio.Fiber.check ();
               Acquired (f call)))
         else (

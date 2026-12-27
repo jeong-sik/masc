@@ -130,16 +130,6 @@ let host_to_remote ~lane ~base_path ~remote_workspace_root ~keeper path =
       else refuse Outside_keeper_root
 ;;
 
-let remote_to_logical ~remote_workspace_root path =
-  let rroot = normalize_remote remote_workspace_root in
-  let normalized = normalize_remote path in
-  if String.equal normalized rroot
-  then "."
-  else if at_or_below ~root:rroot normalized
-  then suffix_below ~root:rroot normalized
-  else path
-;;
-
 let endpoint_to_host ~base_path ~remote_workspace_root ~keeper path =
   if Filename.is_relative path then None
   else

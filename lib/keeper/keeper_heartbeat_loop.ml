@@ -689,7 +689,6 @@ let record_crashed_cycle_failure
     let _turn_fail_count =
       Keeper_turn_failure_streak.increment_for_entry registry_entry
     in
-    Health.record_failure ~agent_name:keeper_name ~reason:detail;
     if record_pulse
     then
       Keeper_turn_pulse.record

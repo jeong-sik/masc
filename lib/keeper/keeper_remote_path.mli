@@ -45,11 +45,6 @@ val host_to_remote :
     [remote_workspace_root/...]. An absolute path already at or below
     [remote_workspace_root] is returned as itself. Any other path is refused. *)
 
-val remote_to_logical : remote_workspace_root:string -> string -> string
-(** Translate a path below [remote_workspace_root] to the keeper-relative path
-    the model uses. The root itself becomes ["."]. Paths outside that root are
-    returned unchanged. *)
-
 val endpoint_to_host :
   base_path:string -> remote_workspace_root:string -> keeper:string ->
   string -> string option

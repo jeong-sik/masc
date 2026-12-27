@@ -12,14 +12,6 @@
 (** usage_has_tokens / current_keeper_model
     moved to Keeper_hooks_agent_core_types (intra-library file split, 2026-05-16). *)
 
-(** {1 Tool-failure metrics} *)
-
-val tool_use_failure_metric : string
-(** Otel_metric_store metric name for tool-use failures. *)
-
-val record_tool_use_failure : keeper_name:string -> tool_name:string -> unit
-(** Increment [tool_use_failure_metric] for [(keeper, tool)]. *)
-
 (** {1 Runtime-lane normalisation} *)
 
 val resolve_after_turn_model :

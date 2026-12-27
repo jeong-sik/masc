@@ -24,6 +24,13 @@ let other = account_of 'b'
 (* Whether a call that does not wait gets the account now. *)
 let free account = Call.one_call_of account ~busy:() (fun _ -> Ok ()) = Ok ()
 
+(* Runs [f] in the running call of [one], which nothing else holds yet. *)
+let hold f =
+  match Call.try_acquire one (fun _ -> f ()) with
+  | Call.Acquired () -> ()
+  | Call.Account_busy _ -> fail "the account already had a running call"
+;;
+
 let test_refused_while_a_call_runs () =
   Eio_main.run
   @@ fun _env ->
@@ -45,14 +52,18 @@ let test_another_account_is_not_held () =
 
 let test_free_after_the_work_raises () =
   Eio_main.run
-  @@ fun _env ->
+  @@ fun env ->
   (match Call.one_call_of one ~busy:() (fun _ -> raise Work_failed) with
    | exception Work_failed -> ()
    | Ok () | Error () -> fail "the exception of the work did not surface");
   check bool "free after the call that does not wait raised" true (free one);
-  (match Call.call_in_turn_of one (fun _ -> raise Work_failed) with
+  (match
+     Call.call_in_turn_of_with_timeout ~clock:(Eio.Stdenv.clock env) ~timeout_s:5.0 one
+       (fun _ -> raise Work_failed)
+   with
    | exception Work_failed -> ()
-   | () -> fail "the exception of the work did not surface");
+   | Call.Acquired () | Call.Account_busy _ ->
+     fail "the exception of the work did not surface");
   check bool "free after the call that waits raised" true (free one)
 ;;
 
@@ -127,7 +138,7 @@ let test_call_in_turn_of_with_timeout_expires_and_cleans_up () =
   let ran_timed_out = ref false in
   Eio.Switch.run (fun sw ->
     Eio.Fiber.fork ~sw (fun () ->
-      Call.call_in_turn_of one (fun _ ->
+      hold (fun () ->
         Eio.Promise.resolve mark_held ();
         Eio.Promise.await release));
     Eio.Promise.await held;
@@ -168,7 +179,7 @@ let test_call_in_turn_of_with_timeout_cancel_during_wait () =
   let first_may_end, end_first = Eio.Promise.create () in
   Eio.Switch.run (fun sw ->
     Eio.Fiber.fork ~sw (fun () ->
-      Call.call_in_turn_of one (fun _ ->
+      hold (fun () ->
         Eio.Promise.await first_may_end;
         ran := "first" :: !ran));
     Eio.Fiber.yield ();
@@ -205,7 +216,7 @@ let test_call_in_turn_of_with_timeout_non_positive_delegates_to_try_acquire () =
   let release, do_release = Eio.Promise.create () in
   Eio.Switch.run (fun sw ->
     Eio.Fiber.fork ~sw (fun () ->
-      Call.call_in_turn_of one (fun _ ->
+      hold (fun () ->
         Eio.Promise.resolve mark_held ();
         Eio.Promise.await release));
     Eio.Promise.await held;

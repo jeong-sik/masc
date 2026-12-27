@@ -78,6 +78,19 @@ let not_drawn address = function
     [ Printf.sprintf "%s shows it, and %s says what came of it" (Tools.to_look [ address ])
         (Tools.to_read address ~what:Tools.Report) ]
 
+let undone address ~so trouble =
+  let why, more = not_drawn address trouble in
+  let say = String.concat "\n" (Printf.sprintf "%s. %s is not drawn: %s." so address why :: more) in
+  match trouble with
+  | Drawings.Goes_on ->
+    Reply.Down (Printf.sprintf "%s yet: %s is still being drawn. Send the same call again." so address)
+  | Flawed _ -> Wrong say
+  | Records _ -> Down say
+  | Unanswered trouble ->
+    (match Kit.remedy trouble with
+     | Another_text _ -> Wrong say
+     | Another_try | The_operator -> Down say)
+
 (* -- A draft in a few words. -- *)
 
 let origin (draft : Drafts.t) =

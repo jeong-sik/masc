@@ -11,6 +11,7 @@ module Pins = Design_studio_pins
 module Protocol = Design_studio_protocol
 module Releases = Design_studio_releases
 module Reply = Design_studio_reply
+module Rounds = Design_studio_rounds
 module Store = Design_studio_store
 module Tools = Design_studio_tools
 module Words = Design_studio_words
@@ -24,6 +25,7 @@ type t = {
   engine : Engine.t;
   drawings : Drawings.t;
   looks : (Protocol.picture, Engine.trouble) result Jobs.t;
+  tars : (string, Engine.trouble) result Jobs.t;
   places : Pins.there option Jobs.t;
   folder : string option;
   now : unit -> float;
@@ -40,9 +42,10 @@ let create ~sw ~state ~folder ~browser ~start ~now ~chance ~sleep =
   let hello = Protocol.hello ~kept:(Bytes.folder kept) ~drawn:(Bytes.folder drawn) ~fonts:(inside "fonts") ~browser in
   let engine = Engine.create ~sw ~sleep ~start ~hello and names = Names.create (inside "names") in
   let drawings = Drawings.create ~sw store ~kept ~drawn engine ~now in
-  let looks = Jobs.create ~sw ~is_final:Engine.is_final and places = Jobs.create ~sw ~is_final:(Fun.const false) in
+  let looks = Jobs.create ~sw ~is_final:Engine.is_final and tars = Jobs.create ~sw ~is_final:Engine.is_final in
+  let places = Jobs.create ~sw ~is_final:(Fun.const false) in
   fun () ->
-    { store; names; kept; engine; drawings; looks; places; folder; now; chance;
+    { store; names; kept; engine; drawings; looks; tars; places; folder; now; chance;
       until = Engine.after engine seconds_for_a_call }
 
 (* What the disk says names folders of this machine. That is for the log. *)
@@ -90,10 +93,12 @@ let release kit (design : Designs.t) version =
          | newest :: _ -> "The newest release is " ^ Releases.address newest
          | [] -> "Nothing of the design went out yet")))
 
+let number_of kit design = function
+  | Address.Number n -> Ok n
+  | Version version -> Result.map (fun (release : Releases.t) -> release.draft) (release kit design version)
+
 let made_of kit (design : Designs.t) which =
-  let* n = match which with
-    | Address.Number n -> Ok n
-    | Version version -> Result.map (fun (release : Releases.t) -> release.draft) (release kit design version) in
+  let* n = number_of kit design which in
   let* found = records kit (fun db -> Drafts.find db ~design:design.name n) in
   match found with
   | Some draft -> Ok draft
@@ -106,6 +111,22 @@ let made_of kit (design : Designs.t) which =
 
 let draft kit ~keeper { Tools.design; which } =
   let* design = entered kit ~keeper design in
+  Result.map (fun draft -> design, draft) (made_of kit design which)
+
+let to_give_out kit ~keeper { Tools.design; which } =
+  let* design, may_enter = known kit ~keeper design in
+  let* () =
+    if may_enter then Ok ()
+    else
+      let* n = number_of kit design which in
+      let* choice = records kit (fun db -> Rounds.choice db ~design:design.name n) in
+      match choice with
+      | Some _ -> Ok ()
+      | None ->
+        Error (Reply.Wrong (Printf.sprintf "Nobody chose %s. %s is a design of %s, and you were not let in, so you can \
+                                            give out only what a person chose: %s says what that is."
+                              (Address.draft design.name n) design.name design.owner
+                              (Tools.to_read design.name ~what:Tools.Answers))) in
   Result.map (fun draft -> design, draft) (made_of kit design which)
 
 let seen kit ~keeper { Tools.design; which } =
@@ -152,15 +173,21 @@ let remedy = function
   | Starting | Not_yet | Took_too_long _ | Broke_off _ | Maker_changed -> Another_try
   | Not_here _ | Another_build _ -> The_operator
 
-let ask kit question =
-  Result.map_error (fun trouble ->
-      let down more =
-        Reply.Down (Printf.sprintf "%s. %s" (String.capitalize_ascii (Engine.words_of trouble)) more) in
-      match remedy trouble with
-      | Another_text no -> Reply.Wrong (String.concat "\n" (List.map String.capitalize_ascii no.say))
-      | Another_try -> down "Send the same call again."
-      | The_operator -> down Reply.for_the_operator)
-    (Engine.ask kit.engine ~until:kit.until question)
+let refusal trouble =
+  let down more =
+    Reply.Down (Printf.sprintf "%s. %s" (String.capitalize_ascii (Engine.words_of trouble)) more) in
+  match remedy trouble with
+  | Another_text no -> Reply.Wrong (String.concat "\n" (List.map String.capitalize_ascii no.say))
+  | Another_try -> down "Send the same call again."
+  | The_operator -> down Reply.for_the_operator
+
+let ask kit question = Result.map_error refusal (Engine.ask kit.engine ~until:kit.until question)
+
+let ask_for_long kit jobs question =
+  let name = Bytes.name (Protocol.text question) in
+  let answer = Jobs.ask jobs name ~until:kit.until (fun () -> Engine.answered kit.engine question) in
+  Option.iter (fun answer -> if not (Engine.is_final answer) then Jobs.forget jobs name) answer;
+  answer
 
 let frames kit ~known given =
   if List.for_all (fun frame -> List.mem frame known) given then Ok given

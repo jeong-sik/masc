@@ -55,6 +55,8 @@ type show =
   | Ask of { design : string; drafts : int list; question : string }
   | Take_back of { design : string; round : int; because : string }
 
+type release = { draft : at_draft; note : string }
+
 (** With the arguments by which the same call is known when it comes again. *)
 type asked =
   | Draw of draw * (string * Yojson.Safe.t) list
@@ -62,6 +64,7 @@ type asked =
   | Read of read
   | Look of look
   | Show of show
+  | Release of release
 
 val what_text : what -> string
 
@@ -72,6 +75,7 @@ val edit_name : string
 val read_name : string
 val look_name : string
 val show_name : string
+val release_name : string
 
 val to_read : ?what:what -> ?file:string -> ?from:int -> string -> string
 (** Of an address. *)

@@ -1,9 +1,6 @@
 module Account = Design_studio_account
 module Address = Design_studio_address
-module Bytes = Design_studio_bytes
 module Drawings = Design_studio_drawings
-module Engine = Design_studio_engine
-module Jobs = Design_studio_jobs
 module Kit = Design_studio_kit
 module Protocol = Design_studio_protocol
 module Reply = Design_studio_reply
@@ -36,13 +33,9 @@ let shot kit ~keeper ~frame ~at address =
 (* What was drawn, and the same at a size that a model reads. *)
 type taken = { picture : Protocol.picture; glance : string }
 
-let asked (kit : Kit.t) question =
-  let name = Bytes.name (Protocol.text question) in
-  match Jobs.ask kit.looks name ~until:kit.until (fun () -> Result.map fst (Engine.drawn_by kit.engine question)) with
+let asked (kit : Kit.t) question = match Kit.ask_for_long kit kit.looks question with
   | None -> Error Drawings.Goes_on
-  | Some answer ->
-    if not (Engine.is_final answer) then Jobs.forget kit.looks name;
-    Result.map_error (fun trouble -> Drawings.Unanswered trouble) answer
+  | Some answer -> Result.map_error (fun trouble -> Drawings.Unanswered trouble) answer
 
 let drawn_anew (kit : Kit.t) { seen; mark; frame } ~scale =
   let* to_draw = Drawings.to_draw kit.drawings seen.draft in

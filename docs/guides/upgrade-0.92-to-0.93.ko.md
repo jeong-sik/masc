@@ -91,6 +91,7 @@ grep -rnE \
   -e '(attached-tools|masc_operator_snapshot|masc_operator_digest|withheld_change_count)' \
   -e 'transition[_-]audit|decision_audit|schedule_runner' \
   -e 'paused-work([^-]|$)' \
+  -e 'keeper_tool_call' \
   -e '/graphql([^a-zA-Z]|$)' \
   "$WATCHERS"
 ```
@@ -113,6 +114,11 @@ grep -rnE \
 이것을 묻는 쿼리는 거절됩니다. 대신할 값은 없습니다. 서버가 30초마다 모든 모델 서비스에 요청을 보내 만들던
 값인데, 0.90.0부터는 화면에도 보이지 않았습니다. 계정마다 지금 부를 수 있는지는 관리자가 `runtimeAccounts`의
 `standing`으로 봅니다.
+
+**이벤트 `keeper_tool_call`에 도구의 입력과 결과가 실리지 않습니다.**
+`tool_args`, `tool_result`, `tool_args_preview`, `tool_output_preview`, `error_text`, `tool_io_redacted`가 빠집니다.
+도구 이름, 턴 번호, 걸린 시간과 끝난 상태는 그대로 옵니다. 입력과 결과는
+`GET /api/v1/keepers/<Keeper 이름>/tool-calls`에서 읽습니다.
 
 **Board를 읽는 GraphQL의 모양이 바뀌고 `POST /api/v1/board/reactions`가 없어집니다** (#62930). 전에 만든
 `boardPosts`와 `boardPost` 쿼리는 거절됩니다. 이렇게 바꿉니다.

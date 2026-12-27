@@ -89,16 +89,6 @@ let redact_json_value =
    [KEY=] would cover, so the shapes of secrets go first. *)
 let redact_input_json input = redact_json_value input |> Command_secret_mask.redact_json
 
-let redact_tool_input input =
-  Yojson.Safe.to_string (redact_input_json input) |> redact_preview
-
-let redacted_tool_input_json input = input |> redact_input_json |> preview_json_strings
-
-let redacted_tool_output_json output =
-  try Yojson.Safe.from_string output |> redact_json_value |> preview_json_strings
-  with
-  | Yojson.Json_error _ -> `String (redact_preview output)
-
 (* The marker a shrunk object carries as its last member, and a shrunk array
    as its last element. The budget must leave room for its serialized length,
    so that length is measured rather than guessed. *)

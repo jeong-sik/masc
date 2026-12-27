@@ -185,12 +185,11 @@ let test_wiki () =
       in
       match events with
       | [fields] ->
-        check bool "Board visibility policy" true
-          (List.assoc_opt "tool_name" fields = Some (`String name)
-           && List.assoc_opt "tool_io_redacted" fields = Some (`Bool true));
-        List.iter (fun key ->
-          check bool "no I/O in Board event" false (List.mem_assoc key fields))
-          ["tool_args"; "tool_result"; "tool_args_preview"; "tool_output_preview"; "error_text"]
+        check bool "the event names the tool" true
+          (List.assoc_opt "tool_name" fields = Some (`String name));
+        check (list string) "and nothing it was given or answered"
+          ["disposition"; "duration_ms"; "keeper_turn_id"; "name"; "tool_name"; "ts_unix"; "type"]
+          (List.sort String.compare (List.map fst fields))
       | _ -> fail "expected exactly one Board occurrence")
       [validation; inconsistent])
     Tool_name.Board_name.all

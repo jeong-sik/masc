@@ -1,19 +1,13 @@
 (** The AGENT_CORE tool-error path must bound its payload before fanning it out.
 
     [Keeper_tools_agent_core_handler_telemetry.failure_detail] bounds the
-    raw result for the SSE broadcast and decision log. [raw_result] is whatever the tool
-    wrote, so a tool that dumps a file returns the whole file.
+    raw result for the decision log. [raw_result] is whatever the tool wrote,
+    so a tool that dumps a file returns the whole file.
 
     Measured on the live fleet 2026-08-06: a single [tool_execute] error
     produced a 699,341,105-byte detail. That one line was 94.3% of the day's
     708 MB system log (other days peak at 254 KB per line), and the same bytes
-    landed in the blob store as a 618,922,307-byte object.
-
-    The sibling telemetry on the same call was never affected —
-    [tool_io_preview_fields ~output:raw_result] routes through
-    [Observability_redact.redact_preview]. [error_text] was the one
-    consumer that skipped the redactor, which also meant it skipped secret
-    masking. *)
+    landed in the blob store as a 618,922,307-byte object. *)
 
 open Alcotest
 

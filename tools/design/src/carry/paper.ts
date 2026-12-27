@@ -2,6 +2,7 @@
 // paper for something else than a screen: always light, divided into sheets, and
 // wide enough for whatever stands out at the side. The functions run in the page.
 import type { Region } from '../eyes/look.ts'
+import { lends } from './behind.ts'
 
 /**
  * Puts the page into one box of its own, and tells whether it is printed as it
@@ -19,30 +20,28 @@ export function keepWhole(width: number, height: number): boolean {
   const before = places(), was = [root, body].map(e => e.getAttribute('style'))
   // A page takes its ground from the body when the root has none, and so it does with the way that it is written and with what it hides.
   // A root in such a box takes nothing over (css-contain-2, 2), so it is given all of that itself.
-  const GROUND = ['background-color', 'background-image', 'background-size', 'background-position', 'background-repeat', 'background-origin', 'background-attachment', 'background-blend-mode']
-  const bare = own.backgroundImage === 'none' && own.backgroundColor === 'rgba(0, 0, 0, 0)', free = own.overflowX === 'visible' && own.overflowY === 'visible'
+  const GROUND = ['background-color', 'background-image', 'background-size', 'background-position', 'background-repeat', 'background-origin', 'background-attachment', 'background-blend-mode', 'image-rendering']
+  const takes = lends(), bare = takes && own.backgroundImage === 'none' && own.backgroundColor === 'rgba(0, 0, 0, 0)', free = takes && own.overflowX === 'visible' && own.overflowY === 'visible'
   const ground = bare ? GROUND.map(name => [name, inner.getPropertyValue(name).replace(/currentcolor/gi, inner.color)]) : []
-  // A gradient is measured by the whole length of the page, so there the box is as long as that. Paper ends where the sheet does.
-  const pictured = (bare ? inner : own).backgroundImage !== 'none', tall = pictured ? Math.max(height, box.bottom) : height
-  // What the root leaves free of the sheet becomes a part of it, and its ground is measured by what it was before.
-  const room = [box.left, box.top, width - box.right, tall - box.bottom], wider = SIDES.flatMap((side, i) => (room[i]! > NEAR ? [[`padding-${side}`, `${room[i]! + px(`padding-${side}`)}px`]] : []))
+  // What the root leaves free of the sheet becomes a part of it.
+  const room = [box.left, box.top, width - box.right, height - box.bottom], wider = SIDES.flatMap((side, i) => (room[i]! > NEAR ? [[`padding-${side}`, `${room[i]! + px(`padding-${side}`)}px`]] : []))
   if (wider.length && SIDES.some(side => px(`border-${side}-width`))) return fits
-  const origin = wider.length && !SIDES.some(side => px(`padding-${side}`)) ? [['background-origin', 'content-box']] : []
-  const size = [['margin', '0'], ['box-sizing', 'border-box'], ['min-width', `${width}px`], ['max-width', `${width}px`], ['min-height', `${tall}px`], ['max-height', `${tall}px`], ['contain', 'size layout paint']]
-  for (const [name = '', value = ''] of [...ground, ['direction', inner.direction], ['writing-mode', inner.writingMode], ...wider, ...origin, ...size]) root.style.setProperty(name, value, 'important')
+  const size = [['margin', '0'], ['box-sizing', 'border-box'], ['min-width', `${width}px`], ['max-width', `${width}px`], ['min-height', `${height}px`], ['max-height', `${height}px`], ['contain', 'size layout paint']]
+  for (const [name = '', value = ''] of [...ground, ...(takes ? [['direction', inner.direction], ['writing-mode', inner.writingMode]] : []), ...wider, ...size]) root.style.setProperty(name, value, 'important')
   if (bare) body.style.setProperty('background', 'none', 'important')
   if (free) body.style.setProperty('overflow', 'visible', 'important')
   const now = root.getBoundingClientRect(), same = (a: number, b: number) => Math.abs(a - b) < NEAR
-  if (same(now.x, 0) && same(now.y, 0) && same(now.width, width) && same(now.height, tall) && places().every((n, i) => same(n, before[i]!))) return true
+  if (same(now.x, 0) && same(now.y, 0) && same(now.width, width) && same(now.height, height) && places().every((n, i) => same(n, before[i]!))) return true
   for (const [i, e] of [root, body].entries()) e.setAttribute('style', was[i] ?? '')
   return fits
 }
+keepWhole.uses = [lends]
 
-/** Paper as large as the sheet and what is cut off around it, whatever the page itself says of paper. */
+/** Paper as large as the sheet and what is cut off around it, whatever the page itself says of paper. All that is changed for it after this changes at once. */
 export function onSheet(width: number, height: number, around: number): void {
   const paper = `{ size: ${width + 2 * around}px ${height + 2 * around}px !important; margin: ${around}px !important }`
   // A rule for the first page wins over one for every page.
-  document.head.appendChild(document.createElement('style')).textContent = `@page ${paper} @page :first ${paper}`
+  document.head.appendChild(document.createElement('style')).textContent = `@page ${paper} @page :first ${paper} *, ::before, ::after { transition: none !important }`
 }
 
 /** Paper is light for every browser (StyleEngine::UpdateColorScheme), so what a page keeps for a dark screen is said without asking for one. */
@@ -74,23 +73,25 @@ export function endLinks(): readonly string[] {
   })
 }
 
-/** What an element is called where it has no mark. The ground of a page can be written for its body, and lies on its root. */
-export function called(e: Element): string { return e === document.documentElement ? 'the page' : `${e.localName}${e.id && `#${e.id}`}${[...e.classList].slice(0, 2).map(name => `.${name}`).join('')}` }
+/** What an element is called where it has no mark. The ground of a page can be written for its body, and lies beside that. */
+export function called(e: Element): string { return !document.body.contains(e) ? 'the page' : `${e.localName}${e.id && `#${e.id}`}${[...e.classList].slice(0, 2).map(name => `.${name}`).join('')}` }
 
-/** An element that paper shows in another way, for something in its style. `words`: a filter over words. */
-export interface Odd { readonly what: string; readonly why: 'filter' | 'words' | 'shadow' | 'behind' | 'lighter' }
+/** An element that paper shows in another way, for something in its style. `words`: a filter over words. `emoji`: a filter over one, or its soft shadow, which a browser on a Mac puts too high. */
+export interface Odd { readonly what: string; readonly why: 'filter' | 'words' | 'shadow' | 'behind' | 'lighter' | 'emoji' }
 
-export function oddOnPaper(): readonly Odd[] {
-  /** The lengths of a shadow are its two steps, its blur, and by how much it grows. */
-  const soft = (shadows: string) => shadows.replace(/[a-z-]+\([^()]*\)/g, '').split(',').some(shadow => (shadow.match(/-?[\d.]+(?=px)/g)?.map(Number)[2] ?? 0) > 0)
+export function oddOnPaper(mac: boolean): readonly Odd[] {
+  /** The lengths of a shadow are its two steps, its blur, and by how much it grows. One inside a box is told by whoever makes a picture of it. */
+  const soft = (shadows: string) => shadows.replace(/[a-z-]+\([^()]*\)/g, '').split(',').some(shadow => !shadow.endsWith('inset') && (shadow.match(/-?[\d.]+(?=px)/g)?.map(Number)[2] ?? 0) > 0)
   const own = (e: Element) => [...e.childNodes].some(n => n instanceof Text && n.data.trim())
   return [...document.querySelectorAll('*')].flatMap(e => (e.checkVisibility() && !e.closest('defs') ? ['', '::before', '::after'] : []).flatMap((part): Odd[] => {
     const style = getComputedStyle(e, part || null), what = `${called(e)}${part}`
     if (part && /^(none|normal)$/.test(style.content)) return []
+    // The shadow of letters comes down to every element inside.
+    const filtered = style.filter !== 'none', shaded = soft(style.textShadow) && (part || own(e))
     return [
-      ...(style.filter !== 'none' ? [{ what, why: !part && e.textContent?.trim() ? 'words' : 'filter' } as const] : []),
-      // The shadow of letters comes down to every element inside.
-      ...(soft(style.boxShadow) || (soft(style.textShadow) && (part || own(e))) ? [{ what, why: 'shadow' } as const] : []),
+      ...(filtered ? [{ what, why: !part && e.textContent?.trim() ? 'words' : 'filter' } as const] : []),
+      ...(soft(style.boxShadow) || shaded ? [{ what, why: 'shadow' } as const] : []),
+      ...(mac && (filtered || shaded) && /\p{RGI_Emoji}/v.test(part ? style.content : e.textContent ?? '') ? [{ what, why: 'emoji' } as const] : []),
       ...(style.backdropFilter && style.backdropFilter !== 'none' ? [{ what, why: 'behind' } as const] : []),
       ...(style.mixBlendMode === 'plus-lighter' ? [{ what, why: 'lighter' } as const] : []),
     ]

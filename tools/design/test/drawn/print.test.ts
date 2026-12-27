@@ -2,12 +2,15 @@
 // its pictures lie, what its words are, and what is told of it.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { meaningsIn } from '../../src/carry/emoji.ts'
 import { isDictionary, type Pdf, readPdf, type Value } from '../../src/carry/pdf.ts'
 import { picturesOn } from '../../src/carry/pictured.ts'
 import { print, type Wish } from '../../src/carry/print.ts'
 import { compose } from '../../src/compose.ts'
 import { type Browser, startBrowser } from '../../src/eyes/browser.ts'
+import type { Region } from '../../src/eyes/look.ts'
 import { readPng } from '../../src/eyes/png.ts'
+import type { Draft } from '../../src/protocol.ts'
 import { browser as program, start } from '../program.ts'
 
 const FRAME = { width: 600, height: 400, fixed: true, dark: false }, INK = '#26150d'
@@ -27,21 +30,11 @@ const mark = `<img class="mark" alt="" src="${bitmap(40)}" style="position:absol
 
 /** What a viewer finds when it looks for words. It has the meaning of each letter from a table that goes with the font. */
 function wordsOf(pdf: Pdf): string {
-  const { under } = pdf
-  const tableOf = (font: Value | undefined) => {
-    const body = pdf.body(under(font, '/ToUnicode')), table = new Map<string, string>()
-    for (const [, letter = '', means = ''] of body.matchAll(/^<(\w+)> <(\w+)>$/gm)) table.set(letter, String.fromCharCode(...(means.match(/.{4}/g) ?? []).map(n => parseInt(n, 16))))
-    for (const [, from = '', to = '', means = ''] of body.matchAll(/^<(\w+)> <(\w+)> <(\w+)>$/gm)) {
-      const first = parseInt(from, 16)
-      for (let n = first; n <= parseInt(to, 16); n++) table.set(n.toString(16).toUpperCase().padStart(from.length, '0'), String.fromCharCode(parseInt(means, 16) + n - first))
-    }
-    return table
-  }
-  const read = (stream: Value | undefined, resources: Value | undefined): string => {
-    let table = new Map<string, string>(), words = ''
+  const { under } = pdf, read = (stream: Value | undefined, resources: Value | undefined): string => {
+    let table = meaningsIn(''), words = ''
     for (const [, font, letters, group = ''] of pdf.body(stream).matchAll(/(\/\S+) [\d.]+ Tf|<(\w+)> Tj|(\/\S+) Do/g)) {
       const drawn = under(resources, '/XObject', group)
-      if (font) table = tableOf(under(resources, '/Font', font))
+      if (font) table = meaningsIn(pdf.body(under(resources, '/Font', font, '/ToUnicode')))
       else if (letters) words += (letters.match(new RegExp(`.{${[...table.keys()][0]?.length ?? 4}}`, 'g')) ?? []).map(letter => table.get(letter) ?? '?').join('')
       else if (under(drawn, '/Subtype') === '/Form') words += read(drawn, under(drawn, '/Resources'))
     }
@@ -60,6 +53,18 @@ function reachesIn(pdf: Pdf): readonly (readonly [left: number, top: number, rig
   }
   return all(pdf.under(pdf.page, '/Resources'))
 }
+
+/** Where a picture of a page has another colour than in its upper left corner. */
+function inkIn(picture: Buffer): Region {
+  const { width, height, channels, data } = readPng(picture), found = { left: width, top: height, right: 0, low: 0 }
+  for (let i = 0; i < width * height; i++) if ([0, 1, 2].some(c => data[i * channels + c] !== data[c])) {
+    const x = i % width, y = Math.floor(i / width)
+    Object.assign(found, { left: Math.min(found.left, x), top: Math.min(found.top, y), right: Math.max(found.right, x + 1), low: Math.max(found.low, y + 1) })
+  }
+  return { x: found.left, y: found.top, width: found.right - found.left, height: found.low - found.top }
+}
+/** Whether both have their edges in the same places, but for so many px. */
+const near = (a: Region | undefined, b: Region, most: number) => a !== undefined && [a.x - b.x, a.y - b.y, a.x + a.width - b.x - b.width, a.y + a.height - b.y - b.height].every(n => Math.abs(n) <= most)
 
 async function made(browser: Browser, html: string, { dark = false, ...wish }: Wish & { readonly dark?: boolean } = {}) {
   const page = compose({ html, lang: 'en', css: '', parts: [], assets: new Map() }).leaving(''), { files, lost, say } = await print(browser, page, { ...FRAME, dark }, wish)
@@ -94,6 +99,69 @@ test('a page for paper has every picture where the drawing has it, every word as
     // Its root is wider than the sheet, so it cannot be held in a box of that size without moving.
     const { lost } = await made(browser, `<style>html{width:700px}</style>${text}`)
     if (lost.map(l => l.what).join() !== 'html') amiss.push(`a page whose root is too wide tells of ${lost.map(l => l.what).join()}`)
+  } finally { await browser.close() }
+  assert.deepEqual(amiss, [])
+})
+
+const LOAF = `url(${bitmap(40)})`
+/** Each of them puts one picture of 100 px behind the page, and nothing else is on it. */
+const GROUNDS: readonly (readonly [what: string, css: string])[] = [
+  ['a root with a margin', `html{margin:30px 0 0 50px;background:${LOAF} 20px 10px/100px no-repeat}`],
+  ['a root that is shorter than its sheet', `html{height:250px;background:${LOAF} 100% 100%/100px no-repeat}`],
+  ['a root that measures it inside of its padding', `html{padding:24px;background:${LOAF} 10px 10px/100px no-repeat content-box}`],
+  ['a page that is written from the top down', `body{writing-mode:vertical-rl;background:${LOAF} 10px 10px/100px no-repeat}`],
+  ['a ground that is held to the window', `html{height:250px}body{background:${LOAF} 100% 100%/100px no-repeat fixed}`],
+  ['a body that keeps its ground to itself', `body{container-type:size;margin:40px;height:200px;background:${LOAF} 100% 100%/100px no-repeat}`],
+]
+
+test('what lies behind a page lies on paper where the drawing has it', { skip: !program }, async () => {
+  const browser = await startBrowser(program!), amiss: string[] = [], room = '<div style="width:200px;height:30px"></div>'
+  try {
+    for (const [what, css] of GROUNDS) {
+      const { held, marks, lost } = await made(browser, `<style>${css}</style>${room}`), seen = inkIn(held.get('images/600x400.png')!)
+      // Its own px are few, and that is all there is to tell.
+      if (seen.width !== 100 || marks.length !== 1 || !near(marks[0], seen, 0.5) || lost.map(l => l.what).join() !== 'the page') amiss.push(`${what}: ${JSON.stringify([seen, marks, lost.map(l => l.what)])}`)
+    }
+    // What has no size of its own begins again after whole px, and a page can end between two of them.
+    const { pdf, held } = await made(browser, '<style>html{height:250.4px;background:linear-gradient(#000,#fff)}</style>'), { width, channels, data } = readPng(held.get('images/600x400.png')!)
+    const again = Array.from({ length: FRAME.height }, (_, y) => data[y * width * channels]!).findIndex((light, y, all) => light < (all[y - 1] ?? 0) - 100), [tile] = picturesOn(pdf)
+    if (!tile || Math.abs((tile.down / tile.dots) * 96 - again) > 0.2) amiss.push(`a gradient begins again at ${again}, and on paper after ${tile && (tile.down / tile.dots) * 96}`)
+    // The border of a root would be under such a ground, so that one stays, and it is told.
+    const { lost } = await made(browser, `<style>html{border:9px solid ${INK};background:${LOAF} 10px 10px/100px no-repeat}</style>`)
+    if (lost.map(l => l.what).join() !== 'html,the page') amiss.push(`a root with a border tells of ${JSON.stringify(lost)}`)
+  } finally { await browser.close() }
+  assert.deepEqual(amiss, [])
+})
+
+test('a soft shadow inside a box is as dark on paper as it is on a screen', { skip: !program }, async () => {
+  const browser = await startBrowser(program!), box = { x: 104, y: 84, width: 200, height: 120 }
+  try {
+    const { pdf, held, lost } = await made(browser, '<div style="position:absolute;left:100px;top:80px;width:200px;height:120px;border:4px solid #c33;border-radius:12px;background:#fff;box-shadow:inset 0 0 40px #000"></div>')
+    const { width, channels, data } = readPng(held.get('images/600x400.png')!), [shadow, ...more] = picturesOn(pdf), { under } = pdf
+    assert.ok(near(shadow?.at, box, 0.5) && !more.length, JSON.stringify([shadow, more]))
+    const mask = Array.from({ length: pdf.next }, (_, object) => under({ object }, '/SMask')).find(one => under(one, '/Subtype') === '/Image'), dark = Buffer.from(pdf.body(mask), 'latin1')
+    // From the middle of its left edge inwards.
+    const far = [0, 4, 9, 18, 30].map(x => {
+      const seen = 255 - data[((box.y + box.height / 2) * width + box.x + x) * channels]!, there = dark[Math.floor(shadow!.down / 2) * shadow!.across + Math.floor(((x + 0.5) / box.width) * shadow!.across)]!
+      return [x, seen, there] as const
+    })
+    assert.ok(far[0]![1] > 100 && far.every(([, seen, there]) => Math.abs(seen - there) <= 6), JSON.stringify(far))
+    assert.deepEqual(lost.map(l => [l.what, l.outcome]), [['div', 'frozen']])
+  } finally { await browser.close() }
+})
+
+test('an emoji lies on paper where the drawing has it, as fine as its font has it, and is a word there', { skip: !program }, async t => {
+  const browser = await startBrowser(program!), amiss: string[] = []
+  try {
+    // One sign, two, and several that are joined.
+    for (const emoji of ['🦊', '🇰🇷', '👩🏽‍🚀']) {
+      const { held, pdf, words } = await made(browser, `<style>body{margin:0}</style><p style="margin:50px;font:60px/1 sans-serif">${emoji}</p>`), picture = held.get('images/600x400.png')!, { channels, data } = readPng(picture)
+      if (!data.some((n, i) => i % channels === 0 && n !== data[i + 1])) return t.skip('no font on this machine has emoji in colour')
+      const letters = picturesOn(pdf).filter(p => p.as === 'letter'), seen = inkIn(picture)
+      // Chromium takes pictures of 64 px, which are 102 dots here.
+      if (letters.length !== 1 || !near(letters[0]!.at, seen, 2) || letters[0]!.dots < 150) amiss.push(`${emoji} ${JSON.stringify([seen, letters])}`)
+      if (emoji === '🦊' && !words.includes(emoji)) amiss.push(`the words are "${words}"`)
+    }
   } finally { await browser.close() }
   assert.deepEqual(amiss, [])
 })
@@ -158,11 +226,19 @@ test('a sheet gets more ground around it to cut off where its own goes that far,
   } finally { await browser.close() }
 })
 
-test('a release has only sheets of a fixed size for paper', { skip: !program }, async t => {
-  const { hello, told, draft } = await start(t)
+test('a release has only sheets of a fixed size for paper, as large as was asked for, and hears what cannot be printed', { skip: !program }, async t => {
+  const { hello, ask, told, draft, kept } = await start(t)
   await hello()
-  const sheet = await draft(text), { page, frames } = await told({ ask: 'draw', draft: sheet, frames: ['390', '600x400'], brief: '' })
-  const { files, lost } = await told({ ask: 'carry', draft: sheet, page, pictures: frames.map(({ frame, picture }) => ({ frame, picture })), name: 'slow-bread', version: '1.0.0', story: [] })
-  assert.deepEqual(files.map(f => f.name).filter(name => /\/(images|print)\//.test(name)), ['images/600x400-4x.png', 'images/600x400.png', 'print/600x400.pdf'].map(name => `slow-bread/${name}`))
-  assert.equal(lost.filter(l => l.in === 'print/').length, 1)
+  const page: Draft = await draft(text), bare: Draft = { ...page, sheet: await kept.put(''), foundation: await told({ ask: 'read', text: 'foundation bread\ncolour\n  paper = #fff\n  ink = #111' }), order: ['paper', 'ink'] }
+  const drawn = async (one: Draft, ...frames: string[]) => {
+    const made = await told({ ask: 'draw', draft: one, frames, brief: '' }), pictures = made.frames.map(({ frame, picture }) => ({ frame, picture }))
+    return (print?: { size?: string; bleed?: string }) => ask({ ask: 'carry', draft: one, page: made.page, pictures, name: 'slow-bread', version: '1.0.0', story: [], ...(print ? { print } : {}) })
+  }
+  const both = await drawn(page, '390', '600x400'), wide = await drawn(page, '390'), none = await drawn(bare, '600x400')
+  const answered = async (asked: ReturnType<typeof both>) => { const answer = await asked; return 'no' in answer ? answer.no.why : answer.ok.files.flatMap(f => /\/((?:images|print)\/.*)/.exec(f.name)?.[1] ?? []) }
+  assert.deepEqual(await answered(both()), ['images/600x400-4x.png', 'images/600x400.png', 'print/600x400.pdf'])
+  assert.deepEqual(await answered(both({ size: 'A6@200', bleed: '3mm' })), ['images/600x400-2x.png', 'images/600x400.png', 'print/600x400.pdf'])
+  // Neither a page that goes on below its screen nor what a foundation decides is a sheet of paper.
+  assert.deepEqual([await answered(wide()), await answered(none())], [[], []])
+  assert.deepEqual([await answered(wide({ size: 'A3' })), await answered(none({ size: 'A3' })), await answered(both({ size: 'B2' })), await answered(both({ bleed: '3' }))], Array(4).fill('unreadable'))
 })

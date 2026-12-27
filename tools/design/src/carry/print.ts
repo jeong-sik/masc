@@ -9,8 +9,10 @@ import { readPng } from '../eyes/png.ts'
 import { FAR, holdLeft, letGo } from '../eyes/side.ts'
 import { nameOf } from '../frames.ts'
 import type { Loss } from '../loss.ts'
+import { groundOf, layGround } from './behind.ts'
+import { withEmoji } from './emoji.ts'
 import { type Bleed, edgeOf, finish } from './finish.ts'
-import { raise } from './grounds.ts'
+import { raise, type Raised } from './grounds.ts'
 import { endLinks, keepDark, keepWhole, namesAt, type Odd, oddOnPaper, onSheet } from './paper.ts'
 import { readPdf } from './pdf.ts'
 import { type Pictured, picturesOn } from './pictured.ts'
@@ -44,7 +46,9 @@ const TOLD: Readonly<Record<Odd['why'], readonly [Loss['outcome'], string]>> = {
   shadow: ['frozen', 'Its soft shadow is a picture there with 300 dots to an inch.'],
   behind: ['dropped', 'A PDF cannot blur what lies behind something, so that shows through it as sharp as it is.'],
   lighter: ['dropped', 'A PDF does not know plus-lighter, so it covers what lies behind it. Of what a PDF knows, screen comes closest.'],
+  emoji: ['approximated', 'On a Mac an emoji under a filter, and the soft shadow of one, stand an eighth of its size too high there, and what stands out can be cut off. A picture in its place lies where it should.'],
 }
+const RAISED: Readonly<Record<Raised['as'], string>> = { whole: 'It', ground: 'What it is filled with', shadow: 'Its shadow inside' }
 const SOFTER: Readonly<Record<Pictured['as'], (dots: number) => string>> = {
   itself: dots => `This picture has ${dots} dots to an inch there. One with more px is sharper on paper, up to 300.`,
   ground: dots => `Its ground is a picture there with ${dots} dots to an inch.`,
@@ -94,24 +98,25 @@ async function picturesOf(sheet: Drawing, frame: Frame, size: Size | undefined):
 async function pageOf(sheet: Drawing, frame: Frame, bleed: Bleed | undefined): Promise<Printed> {
   const { width, height, dark } = frame, around = bleed?.around ?? 0, at = `print/${stem(frame)}.pdf`
   await sheet.run(onSheet, width, height, around)
-  const whole = await sheet.run(keepWhole, width, height)
+  const mac = platform() === 'darwin', ground = await sheet.run(groundOf, width, height), whole = await sheet.run(keepWhole, width, height)
+  if (typeof ground === 'object') await sheet.run(layGround, ground, width, height)
   if (dark) await sheet.run(keepDark)
   const links = await sheet.run(endLinks)
   await sheet.call('Emulation.setEmulatedMedia', { media: 'screen', features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] })
-  // What changes its looks can take its time for that.
   await sheet.settle()
-  const odd = Map.groupBy(await sheet.run(oddOnPaper), o => o.why), raised = Map.groupBy(await sheet.run(raise, platform() === 'darwin'), r => `${r.whole ? 'It' : 'What it is filled with'} is a picture there with ${r.dots} dots to an inch.`)
+  const odd = Map.groupBy(await sheet.run(oddOnPaper, mac), o => o.why), raised = Map.groupBy(await sheet.run(raise, mac), r => `${RAISED[r.as]} is a picture there with ${r.dots} dots to an inch.`)
   await sheet.settle()
 
   const paper = { paperWidth: (width + 2 * around) / PX, paperHeight: (height + 2 * around) / PX, marginTop: 0, marginBottom: 0, marginLeft: 0, marginRight: 0 }
   const { data } = await sheet.call('Page.printToPDF', { ...paper, printBackground: true, displayHeaderFooter: false, preferCSSPageSize: true, generateTaggedPDF: true, pageRanges: '1' })
-  const file = Buffer.from(String(data), 'base64'), soft = picturesOn(readPdf(file)).filter(p => p.dots < SOFT)
+  const file = await withEmoji(sheet, Buffer.from(String(data), 'base64')), soft = picturesOn(readPdf(file)).filter(p => p.dots < SOFT)
   const names = await sheet.run(namesAt, soft.map(({ at: place }) => ({ ...place, x: place.x - around, y: place.y - around })))
   return {
     files: [{ name: at, data: finish(file, { width, height, titled: await sheet.run(() => document.title.trim() !== ''), bleed }) }],
     say: [`${at} is one page of ${inMm(width)}x${inMm(height)} mm${around ? `, with ${inMm(around)} mm around it to cut off` : ''}.`],
     lost: [
       ...(whole ? [] : lossOf(at, ['html'], 'approximated', 'Something stands out of the sheet at its right or lower side, and the page moves when it is held together as one. So the sheet can be smaller there, or lack a line at its lower edge. Give html the size of the sheet and no margin.')),
+      ...(ground === 'stays' ? lossOf(at, ['html'], 'approximated', 'What lies behind the page begins at the corner of the sheet there, wherever html begins. Give html no border, shadow or transform, and it lies where it should.') : []),
       ...lossOf(at, links, 'dropped', 'It leads to a page beside this one, which a sheet of paper does not have.'),
       ...[...odd].flatMap(([why, all]) => lossOf(at, all.map(o => o.what), ...TOLD[why])),
       ...[...raised].flatMap(([told, all]) => lossOf(at, all.map(r => r.what), 'frozen', told)),

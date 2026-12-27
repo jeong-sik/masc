@@ -3,11 +3,12 @@
 // draws once, with 72 dots to an inch, and repeats that (GeneratedImage::DrawPattern
 // and Pattern::CreateShader), so the dots of a dotted ground come out as crosses.
 // A gradient goes into a PDF as one through sRGB, however its colours meet on the
-// screen. The functions run in the page.
+// screen. Of a soft shadow inside a box only a part arrives. The functions run in
+// the page.
 import { called } from './paper.ts'
 
-/** Something that is a picture on paper now, as a whole or what it is filled with, and how fine it is there. */
-export interface Raised { readonly what: string; readonly whole: boolean; readonly dots: number }
+/** Something that is a picture on paper now, the whole of it or only this, and how fine it is there. */
+export interface Raised { readonly what: string; readonly as: 'whole' | 'ground' | 'shadow'; readonly dots: number }
 
 /** The parts of a list in a style. No comma in brackets or in quotes ends one. */
 export function listed(list: string): string[] {
@@ -68,48 +69,79 @@ function sizeIn(address: string): Own | undefined {
   } catch { return undefined }
 }
 
+/** The size of a box with its border, and how far in from there an area of it begins, at the left and above, and how far it ends, at the right and below. */
+function boxOf(style: CSSStyleDeclaration) {
+  const px = (name: string) => parseFloat(style.getPropertyValue(name)) || 0
+  const inset = (area: string, sides: readonly string[]) => sides.map(side => (/^(padding|content)-box$/.test(area) ? px(`border-${side}-width`) : 0) + (area === 'content-box' ? px(`padding-${side}`) : 0))
+  const begins = (area: string) => inset(area, ['left', 'top']), ends = (area: string) => inset(area, ['right', 'bottom']), around = [begins('content-box'), ends('content-box')]
+  return { whole: ['width', 'height'].map((name, i) => parseFloat(style.getPropertyValue(name)) + (style.boxSizing === 'border-box' ? 0 : around[0]![i]! + around[1]![i]!)), begins, ends }
+}
+
 /** One tile of a layer in px, whether it is smaller than what it is measured by, and whether more than one of them is seen. */
 interface Tile { readonly width: number; readonly height: number; readonly small: boolean; readonly repeated: boolean }
 
-/** `own` is the size of the picture itself, which a gradient does not have. None where the size has to be reckoned from a formula. */
-function tileOf(style: CSSStyleDeclaration, kind: string, layer: number, own: Own): Tile | undefined {
-  const SAME = 0.5, START = ['left', 'top'], END = ['right', 'bottom']
+/**
+ * `own` is the size of the picture itself, which a gradient does not have, and `at` the place of the element on the page.
+ * None where the size has to be reckoned from a formula.
+ */
+function tileOf(style: CSSStyleDeclaration, kind: string, layer: number, own: Own, at: DOMRect | undefined): Tile | undefined {
+  const SAME = 0.5, { whole, begins, ends } = boxOf(style)
   const of = (name: string) => { const all = listed(style.getPropertyValue(`${kind}-${name}`)); return all[layer % all.length] ?? '' }, px = (name: string) => parseFloat(style.getPropertyValue(name)) || 0
-  /** How far in from the border of the box this area of it begins, or ends. */
-  const inset = (area: string, sides: readonly string[]) => sides.map(side => (/^(padding|content)-box$/.test(area) ? px(`border-${side}-width`) : 0) + (area === 'content-box' ? px(`padding-${side}`) : 0))
-  const around = [inset('content-box', START), inset('content-box', END)], whole = ['width', 'height'].map((name, i) => parseFloat(style.getPropertyValue(name)) + (style.boxSizing === 'border-box' ? 0 : around[0]![i]! + around[1]![i]!))
   // Nothing is painted under a border that hides it.
   const hidden = (sides: readonly string[]) => sides.map(side => (/^(solid|double|groove|ridge|inset|outset)$/.test(style.getPropertyValue(`border-${side}-style`)) && !/rgba\(|\//.test(style.getPropertyValue(`border-${side}-color`)) ? px(`border-${side}-width`) : 0))
-  const [origin, clip, size] = [of('origin'), of('clip'), of('size')], fixed = of('attachment') === 'fixed', inner = /^(padding|content)-box$/.test(clip), from = inset(origin, START)
-  const area = fixed ? [innerWidth, innerHeight] : whole.map((n, i) => n - from[i]! - inset(origin, END)[i]!), [wide = 0, high = 0] = area, ratio = own.width / own.height
-  const first = (inner ? inset(clip, START) : hidden(START)).map((n, i) => (fixed ? 0 : n - from[i]!)), last = fixed ? area : (inner ? inset(clip, END) : hidden(END)).map((n, i) => whole[i]! - n - from[i]!)
-  const fitted = (cover: boolean): readonly [number, number] => { if (!ratio) return [wide, high]; const n = cover === wide / high > ratio ? wide : high * ratio; return [n, n / ratio] }
+  const [origin, clip, size] = [of('origin'), of('clip'), of('size')], fixed = of('attachment') === 'fixed', inner = /^(padding|content)-box$/.test(clip), from = begins(origin)
+  const area = fixed ? [innerWidth, innerHeight] : whole.map((n, i) => n - from[i]! - ends(origin)[i]!), ratio = own.width / own.height
+  // What has no size of its own is measured in whole px: from the one nearest to where the area begins to the one nearest to its end (AdjustPositioningArea). An element that is turned begins at one.
+  const upright = at && Math.abs(at.width - whole[0]!) < SAME && Math.abs(at.height - whole[1]!) < SAME, begun = [upright ? at.left : 0, upright ? at.top : 0].map((n, i) => n + from[i]!)
+  const full = area.map((n, i) => Math.round(begun[i]! + n) - Math.round(begun[i]!)), [wide = 0, high = 0] = own.sized ? area : full
+  const first = (inner ? begins(clip) : hidden(['left', 'top'])).map((n, i) => (fixed ? 0 : n - from[i]!)), last = fixed ? area : (inner ? ends(clip) : hidden(['right', 'bottom'])).map((n, i) => whole[i]! - n - from[i]!)
+  const fitted = (cover: boolean, [w = 0, h = 0]: readonly number[]): readonly [number, number] => (!ratio ? [w, h] : cover === w / h > ratio ? [w, w / ratio] : [h * ratio, h])
+  const filled = (cover: boolean) => { const all = fitted(cover, full); return cover ? all : all.map(n => Math.max(1, Math.round(n))) }
   const length = (text: string, all: number) => (text === 'auto' ? undefined : parseFloat(text) * (text.endsWith('%') ? all / 100 : 1)), [across = 'auto', down = 'auto'] = size.split(' ')
   const w = length(across, wide), h = length(down, high)
-  const [width, height]: readonly [number, number] = /cover|contain/.test(size) ? fitted(size === 'cover') : w === undefined && h === undefined ? (own.sized ? [own.width, own.height] : fitted(false)) : [w ?? ((ratio && h! * ratio) || wide), h ?? ((ratio && w! / ratio) || high)]
+  const [width = 0, height = 0] = /cover|contain/.test(size) ? filled(size === 'cover') : w === undefined && h === undefined ? (own.sized ? [own.width, own.height] : fitted(false, full)) : [w ?? ((ratio && h! * ratio) || wide), h ?? ((ratio && w! / ratio) || high)]
   if (size.includes('(') || !(width > 0 && height > 0)) return undefined
   const tile = [width, height], repeat = of('repeat'), [x, y = x] = repeat === 'repeat-x' ? ['repeat', 'no-repeat'] : repeat === 'repeat-y' ? ['no-repeat', 'repeat'] : repeat.split(' ')
   const ways = [x, y].flatMap((way, i) => (way === 'no-repeat' ? [] : [i])), places = of('position').split(/\s+(?![^(]*\))/)
   /** Where the first tile begins. A place in % is a share of the room that a tile leaves. */
-  const begins = (i: number) => { const at = places[i] ?? '', share = /-?[\d.]+(?=%)/.exec(at)?.[0] ?? 0, [, sign = '', more = 0] = /([+-]?)\s*([\d.]+)px/.exec(at) ?? []; return ((area[i]! - tile[i]!) * Number(share)) / 100 + Number(`${sign}${more}`) }
-  return { width, height, small: ways.some(i => tile[i]! < area[i]! - SAME), repeated: ways.some(i => begins(i) > first[i]! + SAME || begins(i) + tile[i]! < last[i]! - SAME) }
+  const starts = (i: number) => { const place = places[i] ?? '', share = /-?[\d.]+(?=%)/.exec(place)?.[0] ?? 0, [, sign = '', more = 0] = /([+-]?)\s*([\d.]+)px/.exec(place) ?? []; return ((area[i]! - tile[i]!) * Number(share)) / 100 + Number(`${sign}${more}`) }
+  return { width, height, small: ways.some(i => tile[i]! < area[i]! - SAME), repeated: ways.some(i => starts(i) > first[i]! + SAME || starts(i) + tile[i]! < last[i]! - SAME) }
 }
-tileOf.uses = [listed]
+tileOf.uses = [listed, boxOf]
 
-/** One tile as a picture. A canvas that is read back is drawn by the processor, so it is the same each time. */
-async function pictureOf(image: string, { width, height }: Tile, colour: string, edges: boolean): Promise<{ readonly address: string; readonly dots: number }> {
-  // A screen has 96 dots to an inch, and this makes 384. A gradient without edges needs no more than 154.
+/** So much of a box with this style as a picture. A canvas that is read back is drawn by the processor, so it is the same each time. */
+async function pictureOf(look: string, { width, height }: { readonly width: number; readonly height: number }, edges: boolean): Promise<{ readonly address: string; readonly dots: number }> {
+  // A screen has 96 dots to an inch, and this makes 384. What has no edges needs no more than 154.
   const FINE = 4, SMOOTH = 1.6, MOST = 16_000_000, INCH = 96, scale = Math.min(edges ? FINE : SMOOTH, Math.sqrt(MOST / (width * height)))
   const dotsIn = (n: number) => Math.max(1, Math.round(n * scale)), across = dotsIn(width), down = dotsIn(height)
   // A box ends at a whole px, so one that is not whole goes on into the next tile.
   const [wide, high] = [width, height].map(n => (Number.isInteger(n) ? n : Math.ceil(n) + 1))
-  const style = `width:${wide}px;height:${high}px;color:${colour};background:${image} 0 0/${width}px ${height}px`.replace(/[&<"]/g, c => `&#${c.charCodeAt(0)};`)
+  const style = `width:${wide}px;height:${high}px;${look}`.replace(/[&<"]/g, c => `&#${c.charCodeAt(0)};`)
   const drawing = `<svg xmlns="http://www.w3.org/2000/svg" width="${across}" height="${down}" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" style="${style}"></div></foreignObject></svg>`
   const drawn = Object.assign(new Image(), { src: `data:image/svg+xml,${encodeURIComponent(drawing)}` }), canvas = Object.assign(document.createElement('canvas'), { width: across, height: down })
   await drawn.decode()
   canvas.getContext('2d', { willReadFrequently: true })!.drawImage(drawn, 0, 0)
   return { address: canvas.toDataURL('image/png'), dots: Math.round(Math.min(across / width, down / height) * INCH) }
 }
+
+/**
+ * The soft shadows inside a box as a picture on top of its grounds, which is
+ * where a browser paints them. What casts such a shadow lies all around the box,
+ * and in a PDF it ends right beside it, so a third of the shadow is missing at the
+ * edge, and more of a large one (SkPDFDevice::internalDrawPathWithFilter reckons
+ * how far a blur reaches before it makes everything larger).
+ */
+async function sunkIn(style: CSSStyleDeclaration): Promise<{ readonly now: readonly (readonly [name: string, value: string])[]; readonly dots: number } | undefined> {
+  // The lengths of a shadow are its two steps, its blur, and by how much it grows. A blur of less than this is as good as an edge.
+  const SOFT = 2, shadows = listed(style.boxShadow), inner = shadows.filter(shadow => shadow.endsWith(' inset')), blurs = inner.map(shadow => Number(shadow.match(/-?[\d.]+(?=px)/g)?.[2] ?? 0))
+  const { whole: [across = 0, down = 0], begins, ends } = boxOf(style), [left = 0, top = 0] = begins('padding-box'), [right = 0, low = 0] = ends('padding-box'), width = across - left - right, height = down - top - low
+  if (!blurs.some(blur => blur > 0) || !(width > 0 && height > 0)) return undefined
+  const { address, dots } = await pictureOf(`box-sizing:border-box;width:${across}px;height:${down}px;margin:${-top}px 0 0 ${-left}px;border:solid #0000;border-width:${top}px ${right}px ${low}px ${left}px;border-radius:${style.borderRadius};box-shadow:${inner.join(',')}`, { width, height }, blurs.some(blur => blur < SOFT))
+  const LAYER = { image: `url("${address}")`, size: '100% 100%', position: '0 0', repeat: 'no-repeat', origin: 'padding-box', clip: 'padding-box', attachment: 'scroll', 'blend-mode': 'normal' }, layers = listed(style.backgroundImage)
+  const grounds = Object.entries(LAYER).map(([name, value]) => { const given = listed(style.getPropertyValue(`background-${name}`)); return [`background-${name}`, [value, ...layers.map((_, i) => given[i % given.length])].join(', ')] as const })
+  return { now: [...grounds, ['box-shadow', shadows.filter(shadow => !inner.includes(shadow)).join(', ') || 'none']], dots }
+}
+sunkIn.uses = [listed, boxOf, pictureOf]
 
 /**
  * Puts them there, and tells where. On a Mac a gradient that fades is one of
@@ -119,39 +151,40 @@ async function pictureOf(image: string, { width, height }: Tile, colour: string,
 export async function raise(fading: boolean): Promise<readonly Raised[]> {
   // A filter that changes nothing makes something a picture of 300 dots to an inch, as Skia makes everything under a filter.
   const NOTHING = 'drop-shadow(0 0 0 #0000)', FILTERED = 300
-  // The letters of an emoji are pictures of 64 px in a PDF. From this size of letters on that shows.
-  const EMOJI = /^\s*(?:\p{RGI_Emoji}\s*)+$/v, LARGE = 40
-  const FADES = /rgba\(|\/\s*[\d.]+%?\s*\)/, found: Raised[] = [], rules: string[] = []
+  const FADES = /rgba\(|\/\s*[\d.]+%?\s*\)/, found: Raised[] = [], sheet = document.head.appendChild(document.createElement('style'))
+  /** What an element says of itself wins over every rule. What is drawn beside it has only rules. */
+  const change = (e: HTMLElement | SVGElement, part: string, now: readonly (readonly [name: string, value: string])[]) => {
+    const mark = `data-ground-${sheet.childNodes.length}`
+    if (!part) for (const [name, value] of now) e.style.setProperty(name, value, 'important')
+    else { e.setAttribute(mark, ''); sheet.append(`[${mark}]${part}{${now.map(([name, value]) => `${name}:${value}!important`).join(';')}}\n`) }
+  }
   for (const e of document.querySelectorAll<HTMLElement | SVGElement>('*')) {
     if (!e.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue
-    const own = getComputedStyle(e), only = e.childNodes.length === 1 ? e.firstChild : null
+    const own = getComputedStyle(e)
     const patterned = e instanceof SVGGeometryElement && !e.closest('defs, mask, clipPath, pattern, marker, symbol') && [own.fill, own.stroke].some(paint => { const id = /^url\("?#([^")]+)"?\)/.exec(paint)?.[1]; return id !== undefined && document.getElementById(id) instanceof SVGPatternElement })
-    if (own.filter === 'none' && (patterned || (only instanceof Text && parseFloat(own.fontSize) > LARGE && EMOJI.test(only.data)))) { e.style.setProperty('filter', NOTHING, 'important'); found.push({ what: called(e), whole: true, dots: FILTERED }) }
+    if (own.filter === 'none' && patterned) { e.style.setProperty('filter', NOTHING, 'important'); found.push({ what: called(e), as: 'whole', dots: FILTERED }) }
     if (e instanceof SVGElement && !(e instanceof SVGSVGElement)) continue
     for (const part of ['', '::before', '::after']) {
-      const style = getComputedStyle(e, part || null)
+      const style = getComputedStyle(e, part || null), what = `${called(e)}${part}`
       if (part && /^(none|normal)$/.test(style.content)) continue
+      const sunk = await sunkIn(style)
+      if (sunk) { change(e, part, sunk.now); found.push({ what, as: 'shadow', dots: sunk.dots }) }
       for (const kind of ['background', 'mask']) {
         const images = listed(style.getPropertyValue(`${kind}-image`)), given = listed(style.getPropertyValue(`${kind}-size`)), sizes = images.map((_, i) => given[i % given.length]!), before = found.length
         for (const [layer, image] of images.entries()) {
           const gradient = /^[a-z-]*gradient\(/.test(image), address = /^url\("(data:image\/svg.*)"\)$/s.exec(image)?.[1]?.replace(/\\(.)/gs, '$1')
-          const size = gradient ? { width: 0, height: 0, sized: false } : address === undefined ? undefined : sizeIn(address), tile = size && tileOf(style, kind, layer, size)
+          const size = gradient ? { width: 0, height: 0, sized: false } : address === undefined ? undefined : sizeIn(address), tile = size && tileOf(style, kind, layer, size, part ? undefined : e.getBoundingClientRect())
           if (!tile) continue
           const edges = !gradient || tile.small || hasEdges(image)
           if (!tile.repeated && !(gradient && (meetsElsewhere(image) || (fading && edges && FADES.test(image))))) continue
-          const picture = await pictureOf(image, tile, style.color, edges)
+          const picture = await pictureOf(`color:${style.color};background:${image} 0 0/${tile.width}px ${tile.height}px`, tile, edges)
           images[layer] = `url("${picture.address}")`; sizes[layer] = `${tile.width}px ${tile.height}px`
-          found.push({ what: `${called(e)}${part}`, whole: false, dots: picture.dots })
+          found.push({ what, as: 'ground', dots: picture.dots })
         }
-        if (found.length === before) continue
-        const now = [[`${kind}-image`, images.join(', ')], [`${kind}-size`, sizes.join(', ')]] as const, mark = `ground-${rules.length}`
-        // What an element says of itself wins over every rule. What is drawn beside it has only rules.
-        if (!part) for (const [name, value] of now) e.style.setProperty(name, value, 'important')
-        else { e.setAttribute(`data-${mark}`, ''); rules.push(`[data-${mark}]${part}{${now.map(([name, value]) => `${name}:${value}!important`).join(';')}}`) }
+        if (found.length > before) change(e, part, [[`${kind}-image`, images.join(', ')], [`${kind}-size`, sizes.join(', ')]])
       }
     }
   }
-  document.head.appendChild(document.createElement('style')).textContent = rules.join('\n')
   return found
 }
-raise.uses = [called, listed, hasEdges, meetsElsewhere, sizeIn, tileOf, pictureOf]
+raise.uses = [called, listed, hasEdges, meetsElsewhere, sizeIn, tileOf, pictureOf, sunkIn]

@@ -18,9 +18,9 @@ import { controls, instance, progress, run, schema } from './addon-workshop.test
 const server = setupAskServer()
 const guide = { ...ask('guide', '검토할 글', [question('act')]), addon_id: instance.addon_id }
 
-function revisionPanel(sequence = controls.sequence) {
+function revisionPanel(sequence = controls.sequence, askId = guide.ask_id) {
   const waiting = { ...run, fields: { ...run.fields, publication: null, workshop: {
-    ...progress, kind: 'waiting', ask_id: 'round-1', delivery: { ...progress.delivery, upload: 'pending' },
+    ...progress, kind: 'waiting', ask_id: askId, delivery: { ...progress.delivery, upload: 'pending' },
     controls: { ...controls, sequence }, journal: { ...progress.journal, sequence },
   } } }
   const [decision] = workshopRuns(instance.instance_id, [waiting])
@@ -85,8 +85,9 @@ function holdRevision(state: string) {
   globalThis.fetch = async (input, init) => {
     const url = String(input)
     if (url.startsWith(workshopActions + '?')) {
-      const id = new URLSearchParams(url.slice(workshopActions.length)).get('request_id')
-      const request = sent.find(item => item.request_id === id)
+      const query = new URLSearchParams(url.slice(workshopActions.length))
+      const request = sent.find(item => item.request_id === query.get('request_id')
+        && item.instance_id === query.get('instance_id') && (init?.method ?? 'GET') === 'GET')
       if (request) lookups.push(request.request_id)
       return status && request ? response(request, status) : json({ error: 'not found' }, 404)
     }
@@ -170,7 +171,7 @@ it.each([
   ['outcome_unknown', 'before'], ['outcome_unknown', 'after'],
   ['queued', 'after'], ['running', 'after'],
 ])('keeps the %s receipt when the next observation arrives %s the reply', async (state, order) => {
-  const { card, preview, revise, pending } = await prepareWorkshopDecision()
+  const { card, preview, revise, pending, view } = await prepareWorkshopDecision()
   const revision = holdRevision(state)
   fireEvent.click(revise)
   const action = { name: '질문 응답 제출' }
@@ -193,6 +194,22 @@ it.each([
     expect(card.queryByRole('button', action)).toBeNull()
     await sendRound(pending)
     expect(server.answered).toEqual([])
+
+    const next = { ...guide, ask_id: 'round-2', answer_instance_id: instance.instance_id }
+    server.asks = [next]
+    await act(async () => { await readLaneAddonAsks('manual') })
+    preview.rerender(revisionPanel(controls.sequence + 2, next.ask_id))
+    const before = revision.lookups.length
+    revision.report('running')
+    await act(async () => { fireEvent.click(workshop.getByRole('button', { name: '결과만 다시 조회' })) })
+    expect(revision.lookups.slice(before)).toContain(sent.request_id)
+    const current = within(view.getByTestId('lane-addon-ask'))
+    const draft = current.getByRole<HTMLTextAreaElement>('textbox')
+    expect(draft.value).toBe('')
+    fireEvent.input(draft, { target: { value: '새 답안' } })
+    await act(async () => { fireEvent.click(current.getByRole('button', action)) })
+    expect(server.answered).toMatchObject([{ declaration_id: 'guide', ask_id: next.ask_id }])
+    expect(revision.sent).toHaveLength(1)
     return
   }
   expect(card.getByRole<HTMLButtonElement>('button', action).disabled).toBe(false)

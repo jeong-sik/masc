@@ -1,0 +1,160 @@
+(* Runs only with a fresh workspace set up by scripts/firecracker/smoke.sh.
+   No server or provider login. All requests enter through a Keeper runtime. *)
+open Masc
+module Turn = Keeper_turn_sandbox_runtime
+module Remote = Keeper_sandbox_remote
+module Lane = Keeper_sandbox_remote_lane
+module Images = Keeper_sandbox_image_resolver
+module Profile = Keeper_types_profile_sandbox
+
+let timeout_sec = 30.
+let keeper_name = "firecracker-proof"
+let backend = Keeper_microvm_backend.Firecracker
+let require label = function
+  | Ok result -> result
+  | Error detail -> failwith (label ^ ": " ^ detail)
+
+let expect label holds = if not holds then failwith label
+let report label = Printf.printf "Firecracker PASS %s\n%!" label
+
+let meta () =
+  let initial = require "Keeper declaration"
+      (Masc_test_deps.meta_of_json_fixture
+         (`Assoc ["name", `String keeper_name; "trace_id", `String "firecracker-proof"])) in
+  { initial with sandbox_profile = Profile.Micro_vm; microvm_backend = Some backend;
+    sandbox_image = Some "base"; network_mode = Profile.Network_none }
+
+let command ?stdin_content ?(exit = 0) endpoint argv =
+  let receipt = ref None in
+  let run = Remote.runner ~on_receipt:(fun r -> receipt := Some r) ~timeout_sec endpoint in
+  match run ~on_stdout_chunk:None ~on_stderr_chunk:None ~stdin_content
+          ~argv ~env:[||] ~cwd:None with
+  | Masc_exec.Sandbox_target.Transport_failed { reason; _ } -> failwith reason
+  | Masc_exec.Sandbox_target.Ran { status; stdout; stderr; _ } ->
+    (match !receipt with
+     | Some (Remote.Execution_observed (_, trailer)) ->
+       expect "unexpected guest exit or a missing trailer"
+         (status = Unix.WEXITED exit && trailer.exit = Some exit && not trailer.timed_out
+          && trailer.shim_error = None)
+     | None | Some (Remote.Execution_unavailable _) -> failwith "missing execution receipt");
+    stdout, stderr
+
+let interactive endpoint =
+  (* Releasing the session cancels stdin. Whichever arrives first, EOF or
+     TERM, the guest must deliver the program's own final status. *)
+  let argv = [ "sh"; "-c";
+    {|trap 'exit 7' TERM; read -r input && printf '%s' "$input"; read -r rest; exit 7|} ] in
+  let prepared =
+    match Remote.Stdio_request.prepare ~timeout_sec endpoint ~argv ~env:[||] ~cwd:None with
+    | Error _ -> failwith "cannot prepare interactive request"
+    | Ok prepared -> prepared in
+  let payload = "interactive-keeper" in
+  match Keeper_sandbox_remote_stdio.with_stdio prepared
+          ~on_dispatch:(fun () -> Ok ()) ~on_receipt:ignore
+          ~on_stderr_chunk:ignore ~on_stdout_tail:ignore
+          (fun ~input ~output ->
+            Eio.Flow.copy_string (payload ^ "\n") output;
+            let reply = Cstruct.create (String.length payload) in
+            Eio.Flow.read_exact input reply;
+            Cstruct.to_string reply) with
+  | Error _ -> failwith "interactive request was not delivered"
+  | Ok (reply, completion) ->
+    expect "interactive payload changed" (reply = payload);
+    match completion.dispatch with
+    | Remote.Payload_finished { status = Unix.WEXITED 7; _ } -> ()
+    | Remote.Payload_finished _ | Remote.Dispatch_failed _ -> failwith "lost interactive exit"
+
+let exercise ~base_path ~fs =
+  let config = Workspace.default_config base_path in
+  let meta = meta () in
+  let images = Images.shipped_layouts ()
+    |> Result.map_error Keeper_sandbox_image_catalog.load_error_to_string
+    |> require "image layouts" in
+  Keeper_microvm_shim_readiness.initialize ~fs ~base_path ~images
+  |> Result.map_error Keeper_microvm_shim_readiness.error_message |> require "shim";
+  let image = Images.for_keeper ~base_path meta
+    |> Result.map (fun pinned -> pinned.Keeper_sandbox_image_catalog.reference) in
+  let turn () = Turn.create ~config ~meta ~image ~network_mode:meta.network_mode () in
+  let start runtime =
+    Turn.microvm_remote_endpoint ~timeout_sec runtime |> require "start" in
+  let stop () =
+    Turn.teardown_keeper_sandbox_by_name ~timeout_sec ~config ~keeper_name
+      ~backend:Keeper_sandbox.Micro_vm ~microvm_backend:backend () |> require "stop" in
+  let remove () =
+    Turn.remove_keeper_volumes_by_name ~timeout_sec ~base_path ~keeper_name
+      ~backend:Keeper_sandbox.Micro_vm ~microvm_backend:backend () in
+  let cleanup () = stop (); require "remove work disk" (remove ()) in
+  let attach () = Turn.microvm_attached_endpoint ~timeout_sec ~config ~meta () in
+  let runtime = turn () in
+  let host_path = Filename.concat (Turn.host_root runtime) "proof.bin" in
+  let capture () =
+    match Lane.capture_read_authority ~config ~meta () with
+    | Ok (Some authority) -> authority
+    | Ok None -> failwith "a guest cannot supply shared host access"
+    | Error error -> failwith (Lane.unavailable_text error) in
+  let read read_authority =
+    Keeper_sandbox_read_backend.read_complete_file ~read_authority ~config ~meta
+      ~host_path ~timeout_sec () in
+  let exercise_guest () =
+    expect "an attached read booted a guest" (Result.is_error (attach ()));
+    let first = start runtime in
+    Remote.check_preflight first |> Result.map_error Remote.preflight_failure_text
+    |> require "guest preflight";
+    let out, err = command ~exit:17 first
+        ["sh"; "-c"; "id -u; printf error >&2; exit 17"] in
+    expect "guest uid or stderr changed"
+      (String.trim out = string_of_int (Unix.getuid ()) && err = "error");
+    report "guest identity, Landlock preflight, stderr and nonzero exit";
+    let body = "keeper\000disk\255\n" in
+    ignore (command ~stdin_content:body first
+      ["sh"; "-ec"; "cat > proof.bin; printf alive > /tmp/first-boot"]);
+    let original = capture () in
+    expect "attached read returned different bytes" (require "read" (read original) = body);
+    expect "guest write appeared on the host" (not (Sys.file_exists host_path));
+    expect "live work volume removal succeeded" (Result.is_error (remove ()));
+    report "framed stdin, binary Read and refusal to delete the live disk";
+    interactive first;
+    report "interactive stdin, stdout and terminal status";
+    let next = start (turn ()) in
+    expect "a second turn replaced the first guest" (Remote.same_endpoint first next);
+    ignore (command next ["test"; "-f"; "/tmp/first-boot"]);
+    let closed = Turn.create ~config ~meta ~image ~network_mode:Profile.Network_policy () in
+    expect "policy was silently downgraded"
+      (Result.is_error (Turn.microvm_remote_endpoint ~timeout_sec closed));
+    expect "policy refusal replaced the running guest"
+      (Remote.same_endpoint next (require "attach after refusal" (attach ())));
+    report "warm adoption and network policy refusal";
+    stop ();
+    expect "read restarted a stopped guest" (Result.is_error (attach ()));
+    let restarted = start (turn ()) in
+    expect "a stopped generation was reused" (not (Remote.same_endpoint next restarted));
+    expect "a stale read authority crossed boots" (Result.is_error (read original));
+    ignore (command ~exit:1 restarted ["test"; "-f"; "/tmp/first-boot"]);
+    expect "work data was lost at restart" (require "read after reboot" (read (capture ())) = body);
+    report "new boot, stale route refusal, empty scratch and retained work bytes"
+  in
+  (match exercise_guest () with
+   | () -> cleanup ()
+   | exception cause ->
+     let backtrace = Printexc.get_raw_backtrace () in
+     (try cleanup () with Failure reason -> prerr_endline ("cleanup: " ^ reason));
+     Printexc.raise_with_backtrace cause backtrace);
+  report "guest and work disk teardown"
+
+let () =
+  match Array.to_list Sys.argv with
+  | [_; base_path] ->
+    let base_path = Unix.realpath base_path in
+    let disposable = Filename.concat base_path ".firecracker-smoke" in
+    expect "this test requires a fresh, disposable workspace"
+      (In_channel.with_open_text disposable In_channel.input_line = Some base_path);
+    Unix.unlink disposable;
+    Eio_main.run @@ fun env ->
+    Eio.Switch.run @@ fun sw ->
+    let fs = Eio.Stdenv.fs env in
+    Fs_compat.set_fs fs;
+    Process_eio.init ~cwd_default:Eio.Path.(fs / base_path)
+      ~proc_mgr:(Eio.Stdenv.process_mgr env) ~clock:(Eio.Stdenv.clock env);
+    Eio_context.with_test_env ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env)
+      ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw (fun () -> exercise ~base_path ~fs)
+  | _ -> failwith "expected a disposable Firecracker test workspace"

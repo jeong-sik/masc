@@ -1,0 +1,5 @@
+;; Opt-in Linux/KVM exercise. No hypervisor dependency in @runtest.
+(executable
+ (name firecracker_smoke)
+ (modules firecracker_smoke)
+ (libraries masc_test_deps eio_main exec_ssh_protocol cstruct unix))

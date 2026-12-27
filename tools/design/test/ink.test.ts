@@ -27,7 +27,7 @@ function read(colour: string, ground: string, shot: Pixels, painted = picture(gr
   const line: Line = {
     ...box, ink: box, view: box, block: 0, row: 0, at: 'e1', by: 'e1', chars: 15, text: 'fifteen letters', size: 8, weight: 400, family: 'Any', track: 0, upper: false,
     points: STROKES, mixed: [], blanks: [], area: STROKES.length, crossed: false, colour, tints: [{ colour, strength: 1 }], cast: !!shade, within: 1, lost: 0, out: null, past: [], space: 4,
-    filled: false, drawn: false, idle: false, behind: false, rolls: false, cut: null, ...more,
+    filled: false, drawn: false, idle: false, behind: false, rolls: false, cut: null, withdrawn: false, ...more,
   }
   return letters(line, { shot, bare: picture(ground), shade, painted, loud: LOUD, scale: 1 })
 }

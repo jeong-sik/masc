@@ -14,6 +14,7 @@ import { chatPictureChoice } from './keeper-chat-picture'
 import { KeeperChatTab } from './keeper-chat-tab'
 
 const [keeper] = keeperRosterRows([{ name: 'scout', ownership: { kind: 'operator' } }])
+if (!keeper) throw new Error('Expected scout in the operator roster')
 
 const usePointer = (kind: 'fine' | 'coarse') =>
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === `(pointer: ${kind})` }))

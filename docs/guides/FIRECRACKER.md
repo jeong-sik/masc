@@ -177,10 +177,13 @@ allow = ["github.com", "api.github.com"]
 `inherit`를 쓰려면 운영자가 [TAP과 라우팅](https://github.com/firecracker-microvm/firecracker/blob/main/docs/network-setup.md)을 먼저 준비한다.
 Keeper마다 겹치지 않는 IPv4 주소와 단일 큐 전용 TAP 하나가 필요하다.
 먼저 TAP을 활성화한다. MASC 계정이 `/dev/net/tun`을 읽고 쓸 수 있어야 한다.
-TAP에 사용자나 그룹을 지정했다면 해당 계정이 두 조건을 모두 만족해야 한다.
+TAP에 사용자나 그룹을 지정했다면 해당 계정이 지정한 조건을 모두 만족해야 한다.
+추가 권한으로 다른 계정에 지정된 TAP을 사용하지 않는다.
 MASC가 호스트의 라우팅이나 방화벽을 바꾸지 않는다.
 같은 계정에서 다른 Keeper가 이미 사용하는 TAP을 지정하면 전환을 거절한다.
 두 Keeper는 기존 게스트를 유지한다. TAP을 넘길 때는 먼저 기존 게스트를 중지한다.
+게스트가 종료되면 커널이 잠금을 푼다. `$store/tap-locks`에 파일이 남아도
+TAP을 다시 쓸 수 있다. 게스트가 실행 중일 때는 이 파일을 지우지 않는다.
 다른 계정이나 MASC 밖에서 실행한 프로그램은 이 잠금을 공유하지 않는다.
 이 경우 장치를 먼저 점유하면 기존 게스트를 내린 뒤 새 부팅이 실패할 수 있다.
 `ip tuntap show`와 `ip link show dev fc-worker`로 권한과 상태를 확인한다.

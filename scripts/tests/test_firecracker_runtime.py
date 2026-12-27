@@ -109,16 +109,22 @@ class _Fixture(unittest.TestCase):
                            "--rootfs", str(self.rootfs))
         self.run_cli(*self.image_args)
 
-    def run_cli(self, *args: str, request: dict[str, object] | None = None,
-                status: int = 0) -> str:
+    def invoke_cli(
+        self, *args: str, request: dict[str, object] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
         result = subprocess.run(
             [sys.executable, "-I", "-c", _RUN, str(self.archive), str(self.store),
              str(Path(__file__).resolve()), *args],
             input=json.dumps(request), capture_output=True, text=True, timeout=20, check=False,
         )
-        self.assertEqual(status, result.returncode, (args, result.stdout, result.stderr))
         self.assertNotIn(str(self.store), result.stderr)
         self.assertNotIn("http://masc:", result.stdout + result.stderr)
+        return result
+
+    def run_cli(self, *args: str, request: dict[str, object] | None = None,
+                status: int = 0) -> str:
+        result = self.invoke_cli(*args, request=request)
+        self.assertEqual(status, result.returncode, (args, result.stdout, result.stderr))
         return result.stdout
 
 
@@ -281,14 +287,23 @@ class FirecrackerGuests(_Fixture):
 
     def test_tap_is_exclusive_across_workspaces_until_the_vmm_exits(self) -> None:
         self.prepare_tap()
-        other = "b" * 32
-        original, competing = self.tap_request(), self.tap_request(other)
-        first = self.ensure(original)
-        # The launcher has exited. Only the child can still hold the TAP.
-        closed = self.request(workspace=other)
-        peer = self.ensure(closed)
-        disk = self.store / "volumes" / other / "alice.ext4"
-        before = disk.stat()
+        workspaces = (_WORKSPACE, "b" * 32)
+        requests = {ws: self.tap_request(ws) for ws in workspaces}
+        peers = {ws: self.ensure(self.request(workspace=ws)) for ws in workspaces}
+        disks = {ws: self.store / "volumes" / ws / "alice.ext4" for ws in workspaces}
+        initial = {ws: disk.stat() for ws, disk in disks.items()}
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            pending = {ws: pool.submit(self.invoke_cli, "ensure", request=req)
+                       for ws, req in requests.items()}
+            results = {ws: job.result() for ws, job in pending.items()}
+        winner, other = sorted(workspaces, key=lambda ws: results[ws].returncode)
+        self.assertEqual((0, 2), (results[winner].returncode, results[other].returncode))
+        first = cast(dict[str, object], json.loads(results[winner].stdout)[0])
+        self.assertNotEqual(peers[winner]["generation"], first["generation"])
+        # Both launchers have exited. Only the child can still hold the TAP.
+        original, competing = requests[winner], requests[other]
+        closed, peer = self.request(workspace=other), peers[other]
+        disk, before = disks[other], initial[other]
         self.run_cli("ensure", request=competing, status=2)
         self.assertEqual(peer["generation"], self.ensure(closed)["generation"])
         self.assertEqual(first["generation"], self.ensure(original)["generation"])
@@ -297,7 +312,7 @@ class FirecrackerGuests(_Fixture):
         replaced = self.ensure({**original, "vcpu_count": 2})
         self.assertNotEqual(first["generation"], replaced["generation"])
         self.run_cli("ensure", request=competing, status=2)
-        self.run_cli("stop", "--workspace", _WORKSPACE, str(replaced["id"]),
+        self.run_cli("stop", "--workspace", winner, str(replaced["id"]),
                      "--generation", str(replaced["generation"]))
         next_peer = self.ensure(competing)
         self.assertNotEqual(peer["generation"], next_peer["generation"])
@@ -330,6 +345,9 @@ class FirecrackerGuests(_Fixture):
         refused()
         swap.unlink()
         self.assertFalse(list(self.store.rglob("preparing")))
+        # Linux reports -1 for each unassigned UID or GID.
+        (interface / "owner").write_text("-1")
+        (interface / "group").write_text("-1")
         connected = self.ensure(request)
         self.assertNotEqual(current["generation"], connected["generation"])
         self.assertEqual(connected["generation"], self.ensure(request)["generation"])

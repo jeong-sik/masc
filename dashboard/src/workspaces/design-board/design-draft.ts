@@ -8,6 +8,7 @@ import { designStoryLink } from '../../routes/paths'
 import type { Draft, DraftPromise } from './design-answers'
 import type { Board } from './design-board'
 import { whyNoPicture } from './design-frames'
+import { DesignDifference } from './design-difference'
 import { DesignAlone, DesignFrames, DesignHelpToggle, DesignPinToggle, DesignThumbs, DesignZoom } from './design-look'
 import { DesignWord } from './design-pinning'
 import { ReferenceEditor, referenceOf, type Reference, type ReferenceImage } from './design-reference'
@@ -65,6 +66,7 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
   )
   const [open, setOpen] = useState<'findings' | 'reference' | 'revision' | null>(null)
   const displayed = draft.shots.find(shot => shot.frame === frame)
+  const previous = before?.shots.find(shot => shot.frame === frame)
   const missing = whyNoPicture(draft)
   const picked = (n: number) => design.rounds.some(({ answer }) => answer?.answer === 'this' && answer.draft === n)
   const foot = (index: number) => {
@@ -109,7 +111,12 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
           onUse=${(value: Reference | null) => { setOpen(null); onUse(value, frame) }} />`}
       ${pinning.pointed === null && open === 'revision' && html`
         <${RevisionRequest} board=${board} design=${design} draft=${draft.n} reference=${reference} />`}
-      ${missing === null && pinning.pointed === null && open === 'findings' && html`<${Findings} draft=${draft} />`}
+      ${missing === null && pinning.pointed === null && open === 'findings' && html`
+        <${Findings} draft=${draft} />
+        ${before && previous?.render && displayed?.render && html`
+          <${DesignDifference} key=${JSON.stringify([design.design, frame, before.n, previous.render, draft.n, displayed.render])}
+            line=${board.line} design=${design.design} frame=${frame}
+            before=${{ draft: before.n, render: previous.render }} after=${{ draft: draft.n, render: displayed.render }} />`}`}
       <div className="db-bar">
         <a className="db-sign db-back" href=${`#${designStoryLink(installationId, design.design)}`} aria-label="내력으로 돌아가기" title="내력">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>

@@ -161,15 +161,20 @@ type state =
   | Not_drawn of trouble
   | Never_drawn
 
-let state studio asked =
+let current studio asked =
   match subject studio asked with
-  | Error trouble -> Not_drawn trouble
+  | Error trouble -> Error (Not_drawn trouble)
   | Ok { what; _ } ->
     (* One whose files are gone can be made again and is as good as none. *)
     (match find studio what ~by:None, Jobs.state studio.jobs what with
-     | Error trouble, _ -> Not_drawn trouble
-     | Ok (Some made), _ when has_files studio made -> Drawn made.drawn
-     | Ok (Some _ | None), Some (Jobs.Ended (Ok made)) when has_files studio made -> Drawn made.drawn
-     | Ok (Some _ | None), Some Jobs.Goes_on -> Being_drawn
-     | Ok (Some _ | None), Some (Ended (Error trouble)) -> Not_drawn (Unanswered trouble)
-     | Ok (Some _ | None), (Some (Ended (Ok _)) | None) -> Never_drawn)
+     | Error trouble, _ -> Error (Not_drawn trouble)
+     | Ok (Some made), _ when has_files studio made -> Ok made
+     | Ok (Some _ | None), Some (Jobs.Ended (Ok made)) when has_files studio made -> Ok made
+     | Ok (Some _ | None), Some Jobs.Goes_on -> Error Being_drawn
+     | Ok (Some _ | None), Some (Ended (Error trouble)) -> Error (Not_drawn (Unanswered trouble))
+     | Ok (Some _ | None), (Some (Ended (Ok _)) | None) -> Error Never_drawn)
+
+let state studio asked =
+  match current studio asked with Ok made -> Drawn made.drawn | Error state -> state
+
+let latest studio asked = Result.to_option (current studio asked)

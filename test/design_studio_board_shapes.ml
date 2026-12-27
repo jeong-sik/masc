@@ -30,7 +30,7 @@ let or_null shape = checked (function
 
 let shot = closed (
     let+ frame = need "frame" text and+ _ = need "width" from_one and+ _ = need "height" from_one
-    and+ _ = need "picture" Words.sha and+ _ = need "glance" Words.sha in
+    and+ _ = need "picture" Words.sha and+ _ = need "glance" Words.sha and+ _ = may "render" Words.sha in
     frame)
 
 let promise = closed (

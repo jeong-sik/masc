@@ -187,6 +187,39 @@ let looks_without_leaving_words ~sw folder =
   texts "no pin" [] (left run);
   is "no new draft" true (List.length (kept run) = 2)
 
+let compares_the_chosen_render_results ~sw folder =
+  let run = two_drafts ~sw folder in
+  let _, design, _ = operates run (action "design" (show [])) in
+  let render n =
+    let draft = List.find (fun draft -> get "n" draft = `Int n) (list_of (get "drafts" design)) in
+    let shot = List.find (fun shot -> get "frame" shot = string "390") (list_of (get "shots" draft)) in
+    get "render" shot in
+  let side draft render = `Assoc [ "draft", `Int draft; "render", render ] in
+  let compare before after = action "compare" (show [ "frame", string "390"; "before", before; "after", after ]) in
+  let calls = ref 0 and knows = run.played.reply in
+  run.played.reply <- (fun asked ->
+      if not (String.equal asked.ask "differ") then knows asked
+      else (
+        incr calls;
+        let single name = is "a single frame" true (List.length (list_of (get name asked.question)) = 1) in
+        single "before"; single "after";
+        Answers (`Assoc [
+          "changes", `List [ `Assoc [ "key", string "paper"; "because", `List []; "say", string "paper changed" ] ];
+          "same", `List [] ])));
+  let before = side 1 (render 1) and after = side 2 (render 2) in
+  List.iter (fun arguments ->
+      let status, _, does_ = operates run arguments in
+      check "a stale render is refused" "failed_before_effect" status;
+      is "read only" true (does_ = Some Call.Reads_only))
+    [ compare (side 1 (string (Bytes.name "older measurement"))) after;
+      compare before (side 2 (string (Bytes.name "older measurement"))) ];
+  is "stale requests never reach the engine" true (!calls = 0);
+  let status, result, does_ = operates run (compare before after) in
+  check "compared" "confirmed" status;
+  is "read only" true (does_ = Some Call.Reads_only);
+  is "the edit explains the difference" true (get "asked" result = `List [ string "paper changed" ]);
+  is "only one comparison" true (!calls = 1)
+
 let words_stay_at_their_place ~sw folder =
   let run = two_drafts ~sw folder in
   let id, words = leaves run "더 크게" in
@@ -314,6 +347,7 @@ let () =
       test "a refusal" a_refusal_is_an_answer ];
     "the operator", [
       test "looks without leaving words" looks_without_leaving_words;
+      test "compares the chosen render results" compares_the_chosen_render_results;
       test "leaves words at a place" words_stay_at_their_place;
       test "pins keep the picture a person saw" only_the_original_picture_identifies_an_element;
       test "a new drawing cannot explain a note on an old vote" a_vote_keeps_its_own_picture;

@@ -8,6 +8,9 @@ module Kit = Design_studio_kit
 module Pins = Design_studio_pins
 module Protocol = Design_studio_protocol
 
+val render : Protocol.shown -> string
+(** Identity of the frame picture and its matching measurements. *)
+
 val picture : Kit.t -> Designs.t -> Drafts.t -> string -> Protocol.shown option
 (** The picture at this frame, when the draft is drawn. *)
 

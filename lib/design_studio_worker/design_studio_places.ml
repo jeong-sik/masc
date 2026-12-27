@@ -8,6 +8,9 @@ module Pins = Design_studio_pins
 module Protocol = Design_studio_protocol
 module Store = Design_studio_store
 
+let render (shown : Protocol.shown) =
+  Design_studio_bytes.name (shown.picture ^ shown.facts)
+
 let picture (kit : Kit.t) (design : Designs.t) draft frame =
   match Drawings.state kit.drawings { draft; brief = design.brief } with
   | Drawings.Drawn drawn -> List.find_opt (fun (shown : Protocol.shown) -> String.equal shown.frame frame) drawn.shown

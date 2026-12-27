@@ -53,5 +53,8 @@ type state =
 val state : t -> asked -> state
 (** Without drawing. *)
 
+val latest : t -> asked -> made option
+(** The drawing currently on record, without starting a render. *)
+
 val file : t -> string -> (string, string) result
 (** The bytes of something that a drawing names. *)

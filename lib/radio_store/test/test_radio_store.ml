@@ -333,13 +333,7 @@ let test_listener_reply ~state ~file:_ =
   let station = ok (Config.of_toml station) in
   using state (fun db ->
     let new_request () =
-      match ok (Database.transaction db (fun writing ->
-        Requests.add writing ~channel:"main" ~listener:"reader" ~query:"A song?"
-          ~note:"" ~accepting:true ~at:1. ())) with
-      | Requests.Added kept -> kept.id
-      | Requests.Full -> Alcotest.fail "the test inbox is full"
-      | Requests.Repeated _ | Requests.Submission_mismatch | Requests.Closed ->
-        Alcotest.fail "a new request without a receipt must be admitted"
+      Radio_assignment_cases.new_request db ~channel:"main" ~listener:"reader" ~query:"A song?" ~at:1.
     in
     let read id =
       match ok (Requests.find db id) with

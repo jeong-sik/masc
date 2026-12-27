@@ -155,9 +155,20 @@ export async function checkDefaultCard(page) {
   return current
 }
 
+function checkPalettes(results) {
+  const colours = id => {
+    const { text, panel, header } = results.find(row => row.id === id)
+    return { text, panel, header }
+  }
+  assert.deepEqual(colours('system'), colours('light'), 'System follows the last simulated brightness')
+  const fixed = COLOR_THEMES.filter(id => id !== 'system')
+  const distinct = new Set(fixed.map(id => JSON.stringify(colours(id))))
+  assert.equal(distinct.size, fixed.length, 'Each fixed palette must paint different colours')
+}
+
 // A theme query would save the selection again on every load. Read the
 // rendered card as well as the picker's own choice on an unqualified URL.
-export async function checkSavedThemes(page, choose, card, captureContrast) {
+export async function checkSavedThemes(page, choose, card, captureSaved) {
   const dialog = page.locator('[role=dialog].dl-gallery')
   const results = []
   for (const id of THEME_PRESETS) {
@@ -176,6 +187,8 @@ export async function checkSavedThemes(page, choose, card, captureContrast) {
     await card.waitFor()
     const restored = await readCard(page, card)
     assert.deepEqual(restored, before, 'Restore the same painted surfaces after choosing ' + id)
+    assert.equal(restored.illustrated, isPictureTheme(id), 'Saved artwork for ' + id)
+    if (!isPictureTheme(id)) await captureSaved(id)
     await page.locator('.dl-trigger').click()
     await checkFocus(dialog, id)
     assert.equal(await focusedChoice(dialog).getAttribute('aria-pressed'), 'true')
@@ -183,6 +196,7 @@ export async function checkSavedThemes(page, choose, card, captureContrast) {
     await checkClosed(page, dialog, before.preset)
     results.push({ id, ...restored })
   }
+  checkPalettes(results)
   // Read an existing choice on a fresh document with just the system
   // contrast changed. Its stored preset must survive both reloads.
   for (const mode of ['dark', 'light']) {
@@ -191,7 +205,6 @@ export async function checkSavedThemes(page, choose, card, captureContrast) {
     const saved = results.findLast(row => row.picture && THEMES[row.id].scheme === theme.mode)
     assert(saved)
     const { id, ...paint } = saved
-    assert(paint.illustrated, 'Expect the selected picture before enabling high contrast')
     await choose(id)
     for (const contrast of ['more', 'no-preference']) {
       await page.emulateMedia({ contrast })
@@ -203,7 +216,7 @@ export async function checkSavedThemes(page, choose, card, captureContrast) {
       assert.equal(current.preset, saved.preset)
       if (high) {
         await checkUnillustrated(page, current, theme.tokens)
-        await captureContrast(mode)
+        await captureSaved('contrast-' + mode)
       } else assert.deepEqual(current, paint)
     }
     console.info('Only system contrast changed across both reloads', theme.mode, id)

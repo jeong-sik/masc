@@ -74,6 +74,7 @@ function receiver(availability = "ready", receipt) {
       if (url.pathname === "/request") {
         const body = JSON.parse(request.body);
         requests.push(body);
+        if (typeof receipt === "function") return receipt(body);
         result = receipt ?? { accepted: true, request_id: "id", channel: body.channel };
         return { ok: true, status: 201, json: async () => result };
       }
@@ -129,8 +130,98 @@ test("missing or unrelated receipts keep the request in the form and never repea
     await settle();
     assert.equal(get("req-query").value, "One song");
     assert.equal(get("req-note").value, "Good luck");
+    assert.equal(get("request-submit").disabled, true);
+    await get("request-form").emit("submit");
     assert.equal(requests.length, 1);
   }
+});
+
+test("a lost receipt after storage blocks another submit, even after edits or another draft", async () => {
+  const stored = [];
+  const { get, calls, requests } = receiver("ready", body => {
+    stored.push(body);
+    if (stored.length === 1) throw new TypeError("connection closed after commit");
+    return { status: 201, json: async () => ({ accepted: true, request_id: "next", channel: body.channel }) };
+  });
+  await settle();
+  const submit = () => get("request-form").emit("submit");
+  const edit = (id, value) => {
+    get(id).value = value;
+    get(id).emit("input");
+  };
+  const apply = () => {
+    get("live-open").click();
+    get("live-start").click();
+    calls.at(-1).onDraft({ channel: "main", query: "Late show", note: "For you" });
+    get("live-apply").click();
+  };
+  apply();
+  await submit();
+  assert.equal(stored.length, 1);
+  assert.equal(get("request-submit").disabled, true);
+  assert.equal(get("req-note").value, "For you");
+  assert.ok(get("req-feedback").textContent);
+  await submit();
+  edit("req-listener", "Somebody");
+  assert.equal(get("request-submit").disabled, false);
+  edit("req-listener", "");
+  edit("req-note", " For\nyou ");
+  assert.equal(get("request-submit").disabled, true);
+  // A second submit event must be guarded independently of the button.
+  get("request-submit").disabled = false;
+  await submit();
+  assert.equal(requests.length, 1);
+  edit("req-query", "Another song");
+  assert.equal(get("request-submit").disabled, false);
+  await submit();
+  assert.equal(get("req-query").value, "");
+  apply();
+  assert.equal(get("request-submit").disabled, true);
+  await submit();
+  assert.deepEqual(stored.map(body => body.query), ["Late show", "Another song"]);
+});
+
+test("a late server failure locks the original channel and draft, not the next edit", async () => {
+  let respond;
+  const { get, requests } = receiver("ready", () => new Promise(resolve => { respond = resolve; }));
+  await settle();
+  const query = get("req-query");
+  query.value = "First";
+  const pending = get("request-form").emit("submit");
+  query.value = "Next";
+  query.emit("input");
+  assert.equal(get("request-submit").disabled, true);
+  respond({ status: 500, json: async () => ({ error: "internal" }) });
+  await pending;
+  assert.equal(query.value, "Next");
+  assert.equal(get("request-submit").disabled, false);
+  query.value = "First";
+  query.emit("input");
+  assert.equal(get("request-submit").disabled, true);
+  get("channels").children[1].click();
+  await settle();
+  assert.equal(get("request-submit").disabled, false);
+  get("channels").children[0].click();
+  await settle();
+  assert.equal(get("request-submit").disabled, true);
+  await get("request-form").emit("submit");
+  assert.equal(requests.length, 1);
+});
+
+test("an explicit refusal lets the listener retry and receive a valid receipt", async () => {
+  let refused = true;
+  const { get, requests } = receiver("ready", body => refused
+    ? { status: 429, json: async () => ({ error: "too many" }) }
+    : { status: 201, json: async () => ({ accepted: true, request_id: "id", channel: body.channel }) });
+  await settle();
+  get("req-query").value = "Try again";
+  await get("request-form").emit("submit");
+  assert.equal(get("request-submit").disabled, false);
+  assert.equal(get("req-query").value, "Try again");
+  refused = false;
+  await get("request-form").emit("submit");
+  assert.equal(requests.length, 2);
+  assert.equal(get("req-query").value, "");
 });
 
 test("a channel change drops a voice draft even when already in the request form", async () => {

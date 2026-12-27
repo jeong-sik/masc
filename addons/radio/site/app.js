@@ -270,6 +270,7 @@
 
   function syncUrlChannel(chId) {
     activeChannel = chId || "";
+    updateRequestState();
     const url = new URL(window.location.href);
     if (activeChannel) {
       url.searchParams.set("ch", activeChannel);
@@ -1721,8 +1722,50 @@
   const readingText = () => requestText(
     "Requests are closed while the station reads a book.", "낭독 시간에는 신청을 받지 않습니다.",
   );
-  // The form stays closed for the whole reading, so its notice outlives other messages.
-  const restingFeedback = () => (readingNow ? readingText() : "");
+  // A POST can reach the studio even if the receipt never reaches this page.
+  // Keep the submitted identity in memory only, independent of subsequent edits.
+  const unconfirmedRequests = new Set();
+
+  function requestDraft() {
+    const entered = requestQuery.value.trim();
+    const chosen = selection?.value === entered ? selection : null;
+    const listener = $("req-listener").value.trim();
+    const payload = {
+      channel: activeChannel,
+      listener: listener || requestText("Listener", "청취자"),
+      query: chosen?.query || entered,
+      note: $("req-note").value.trim(),
+    };
+    if (chosen && $("req-track-id").value) payload.track_id = $("req-track-id").value;
+    if (chosen && $("req-video").value) payload.video = $("req-video").value;
+    const key = JSON.stringify({ ...payload, note: payload.note.replace(/[\r\n\t ]+/g, " ") });
+    return { entered, chosen, listener, payload, key };
+  }
+
+  function requestBlocker() {
+    if (readingNow) return "reading";
+    if (!activeChannel) return "channel";
+    if (sendingRequest) return "sending";
+    if (unconfirmedRequests.size && unconfirmedRequests.has(requestDraft().key)) {
+      return "unconfirmed";
+    }
+    return null;
+  }
+
+  function updateRequestState(outcome = "") {
+    const blocker = requestBlocker();
+    $("request-submit").disabled = blocker !== null;
+    const notice = blocker && {
+      reading: readingText(),
+      channel: requestText("Waiting for a channel…", "채널을 확인하고 있어요."),
+      sending: requestText("Sending…", "보내는 중…"),
+      unconfirmed: requestText(
+        "Receipt unconfirmed. We kept the draft and blocked a repeat request on this page.",
+        "접수 여부를 확인하지 못했어요. 초안은 남겨 두고 이 화면에서 같은 신청을 다시 보내지 않아요.",
+      ),
+    }[blocker];
+    $("req-feedback").textContent = [outcome, notice].filter(Boolean).join(" ");
+  }
 
   // A waiting request would hold back the reading, so the server refuses it too.
   function closeRequestsForReading(reading) {
@@ -1730,8 +1773,7 @@
     readingNow = reading;
     liveRoom?.reading(reading);
     readingEpoch += 1;
-    $("request-submit").disabled = reading || sendingRequest;
-    $("req-feedback").textContent = restingFeedback();
+    updateRequestState();
   }
 
   function configureRequests(locale) {
@@ -1775,7 +1817,7 @@
     $("req-listener").placeholder = requestText("Listener", "청취자");
     requestQuery.placeholder = requestText("Song title or artist", "곡명 또는 가수 이름");
     $("req-note").placeholder = requestText("Say hello or share a story", "이 곡을 듣고 싶은 이유가 있나요?");
-    if (readingNow) $("req-feedback").textContent = readingText();
+    updateRequestState();
   }
 
   function searchStatus(message = "", state = "") {
@@ -1823,7 +1865,8 @@
       voiceDraftChannel = channel;
       requestQuery.value = query;
       $("req-note").value = note;
-      $("req-feedback").textContent = requestText(
+      updateRequestState();
+      if (!$("request-submit").disabled) $("req-feedback").textContent = requestText(
         "Draft only. Review before sending.", "아직 보내지 않았어요. 내용을 확인하고 신청해 주세요.",
       );
       return () => requestQuery.focus();
@@ -1847,6 +1890,7 @@
     if (apple) query = `https://music.apple.com/${stationCountry}/song/${item.apple_song}`;
     if (item.provider === "youtube" && video) query = video;
     selection = { label, value: requestQuery.value.trim(), query };
+    updateRequestState();
     searchStatus();
   }
 
@@ -1895,11 +1939,11 @@
   function search(immediate = false) {
     if (composing) return;
     const q = requestQuery.value.trim();
-    if (discovering?.query === q) return;
     if (selection?.value !== q) clearChoice();
+    updateRequestState();
+    if (discovering?.query === q) return;
     closeSearch();
     if (selection && !immediate) return;
-    $("req-feedback").textContent = restingFeedback();
     if (!q) {
       if (immediate) searchStatus(requestText("Enter a song or artist.", "곡명이나 가수 이름을 입력해 주세요."));
       return;
@@ -1910,6 +1954,9 @@
   }
 
   configureRequests();
+  for (const id of ["req-listener", "req-note"]) {
+    $(id).addEventListener("input", () => updateRequestState());
+  }
   $("req-listener").addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
@@ -1937,36 +1984,26 @@
 
   $("request-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const submitBtn = $("request-submit");
-    if (submitBtn.disabled || composing) return;
-    const fb = $("req-feedback");
-    const entered = requestQuery.value.trim();
+    if (composing) return;
+    if (requestBlocker() !== null) return updateRequestState();
+    const { entered, chosen, listener, payload, key } = requestDraft();
     if (!entered) {
-      fb.textContent = requestText("Enter a song or artist.", "신청할 곡이나 가수 이름을 입력해 주세요.");
+      updateRequestState(requestText("Enter a song or artist.", "신청할 곡이나 가수 이름을 입력해 주세요."));
       return;
     }
-    const chosen = selection?.value === entered ? selection : null;
-    const listener = $("req-listener").value.trim();
-    const payload = {
-      channel: activeChannel || undefined,
-      listener: listener || requestText("Listener", "청취자"),
-      query: chosen?.query || entered,
-      note: $("req-note").value.trim(),
-    };
-    if (chosen && $("req-track-id").value) payload.track_id = $("req-track-id").value;
-    if (chosen && $("req-video").value) payload.video = $("req-video").value;
     closeSearch();
     const changed = () => composing || chosen !== selection || entered !== requestQuery.value.trim()
       || listener !== $("req-listener").value.trim() || payload.note !== $("req-note").value.trim()
-      || payload.channel !== (activeChannel || undefined);
-    const unconfirmed = () => changed()
-      ? requestText("Previous request unconfirmed.", "앞선 신청의 접수 여부를 확인할 수 없습니다.")
-      : requestText("Receipt not confirmed. Your draft is still here.", "접수 여부를 확인할 수 없어 작성한 내용을 남겨 뒀어요.");
+      || payload.channel !== activeChannel;
+    const unconfirmed = () => {
+      unconfirmedRequests.add(key);
+      return requestDraft().key !== key
+        ? requestText("Previous request unconfirmed.", "앞선 신청의 접수 여부를 확인할 수 없습니다.") : "";
+    };
     const submittedChannel = channelSeq;
     const submittedEpoch = readingEpoch;
     sendingRequest = true;
-    submitBtn.disabled = true;
-    fb.textContent = requestText("Sending…", "보내는 중…");
+    updateRequestState();
     let outcome = "";
     try {
       const resp = await fetch("/request", {
@@ -1978,24 +2015,25 @@
       const data = await resp.json();
       const receipt = resp.status === 201 && data?.accepted === true
         && typeof data.request_id === "string" && data.request_id.trim()
-        && typeof data.channel === "string" && data.channel.trim()
-        && (payload.channel === undefined || data.channel === payload.channel);
+        && data.channel === payload.channel;
+      const refused = resp.status >= 400 && resp.status < 500;
+      const reading = resp.status === 409 && data?.reason === "reading_programme";
       // Editing the next song does not change which programme refused this one.
       // A later channel or an already observed reopening supersedes that refusal.
-      if (resp.ok && !receipt) {
+      if (!receipt && !refused) {
         outcome = unconfirmed();
-      } else if (data.reason === "reading_programme" && submittedChannel === channelSeq
+      } else if (reading && submittedChannel === channelSeq
           && submittedEpoch === readingEpoch) {
         refusedThrough = onAirSeq;
         closeRequestsForReading(true);
-      } else if (changed() || data.reason === "reading_programme") {
-        outcome = resp.ok
+      } else if (changed() || reading) {
+        outcome = receipt
           ? requestText("Previous request sent.", "앞서 신청한 곡을 방송국에 보냈습니다.")
           : requestText("Previous request failed.", "앞선 신청을 보내지 못했습니다.");
-      } else if (!resp.ok) {
+      } else if (refused) {
         outcome = resp.status === 429
           ? requestText("Too many requests. Try again later.", "신청이 많습니다. 잠시 후 다시 신청해 주세요.")
-          : requestText(data.error || "Request failed", "신청하지 못했습니다. 곡명이나 링크를 확인해 주세요.");
+          : requestText(data?.error || "Request failed", "신청하지 못했습니다. 곡명이나 링크를 확인해 주세요.");
       } else {
         outcome = requestText("Request sent to the studio!", "방송국에 신청곡을 보냈습니다.");
         voiceDraftChannel = null;
@@ -2008,8 +2046,7 @@
       outcome = unconfirmed();
     } finally {
       sendingRequest = false;
-      submitBtn.disabled = readingNow;
-      fb.textContent = [outcome, restingFeedback()].filter(Boolean).join(" ");
+      updateRequestState(outcome);
     }
   });
   const appleBtn = $("apple-connect-btn");

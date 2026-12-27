@@ -3,9 +3,10 @@
 import * as alphaTab from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { readStudioScore } from './studio-web/gp-staff-input.mjs'
-import { parseAlphaTex } from './studio-web/score-formats.mjs'
+import { GpBinarySource, parseAlphaTex } from './studio-web/score-formats.mjs'
 
 export function readScore(source) {
+  if (source instanceof GpBinarySource) return source.read(alphaTab)
   const settings = new alphaTab.Settings()
   if (source instanceof Uint8Array) {
     const score = readStudioScore(alphaTab, zip, source, settings)

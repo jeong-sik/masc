@@ -10,7 +10,7 @@ import { bindMix, mixOf } from './gp-mix-edit.mjs'
 import { mixPath, readMix } from '../score-mix.mjs'
 import { decodeExpression, expressionPath, scoreExpression } from '../score-expression.mjs'
 import { bindExpression, expressionRows } from './gp-expression.mjs'
-import { parseAlphaTex } from './score-formats.mjs'
+import { GpBinarySource, parseAlphaTex } from './score-formats.mjs'
 import { keepSimileSources } from './gp-simile-links.mjs'
 import { hasXmlOpening, sourceHeadings } from './musicxml-header.mjs'
 import { scorePerformance } from '../score-performance.mjs'
@@ -51,10 +51,13 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
   const read = bytes => engine.importer.ScoreLoader.loadScoreFromBytes(bytes, new engine.Settings())
   const packed = source[0] === 0x50 && source[1] === 0x4b ? unpack(source, zip, limit) : null
   const converted = !packed || (!packed.entries.length && Object.hasOwn(packed.files, 'META-INF/container.xml'))
-  const input = typeof source === 'string'
-    ? parseAlphaTex(engine, source) : converted ? read(source) : null
-  if (converted && typeof source !== 'string' && (packed || hasXmlOpening(source)))
-    sourceHeadings(input, source, packed?.files)
+  let input
+  if (source instanceof GpBinarySource) input = source.read(engine).score
+  else if (typeof source === 'string') input = parseAlphaTex(engine, source)
+  else if (converted) {
+    input = read(source)
+    if (packed || hasXmlOpening(source)) sourceHeadings(input, source, packed?.files)
+  }
   const original = converted ? studioGp(engine, zip, input) : source
   const { files, entries } = converted ? unpack(original, zip, limit) : packed
   if (entries.length !== 1) throw new Error('GP 파일에는 편집할 악보가 하나 있어야 합니다.')
@@ -93,6 +96,9 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
   let state = initial(0, harmony)
   if (input && (input.masterBars.length !== state.score.masterBars.length || input.tracks.length !== state.score.tracks.length))
     throw new Error('GP로 옮기는 동안 마디나 트랙 수가 달라졌습니다. 원본을 확인하세요.')
+  if (source instanceof GpBinarySource && (input.title !== state.score.title || input.artist !== state.score.artist ||
+      input.tracks.some((track, index) => track.name !== state.score.tracks[index].name)))
+    throw new Error('GP 사본에서 제목, 아티스트 또는 트랙 이름이 달라졌습니다. 원본을 확인하세요.')
 
   // Compare the editor's own projection, not the formatting, extra fields
   // or order of a file's JSON. Even an explicit empty entry is an attachment.

@@ -61,13 +61,13 @@ async function selectedCopy(input, path, chooseFirstBar, signal) {
   }
 }
 
-async function convert(job, names, { target, signal, engine, zip, limit, chooseFirstBar }) {
+async function convert(job, names, { target, signal, engine, zip, limit, chooseFirstBar, gpEncoding }) {
   const { path, file } = job
   try {
     if (job.error) throw new Error(job.error)
     const bytes = await read(file, limit)
     active(signal)
-    const { files, warnings } = await selectedCopy({ name: file.name, bytes, target, engine, zip }, path, chooseFirstBar, signal)
+    const { files, warnings } = await selectedCopy({ name: file.name, bytes, target, engine, zip, gpEncoding }, path, chooseFirstBar, signal)
     const outputs = files.map(({ suffix }) => names.output(job, suffix))
     return { result: { path, outputs, warnings }, files }
   } catch (error) {
@@ -76,7 +76,7 @@ async function convert(job, names, { target, signal, engine, zip, limit, chooseF
   }
 }
 
-export async function convertBatch({ files, signal, target, progress, chooseFirstBar }, bridge) {
+export async function convertBatch({ files, signal, target, progress, chooseFirstBar, gpEncoding }, bridge) {
   active(signal)
   const engine = bridge.notationEngine
   const limit = new engine.Settings().importer.maxDecodingBufferSize
@@ -84,7 +84,7 @@ export async function convertBatch({ files, signal, target, progress, chooseFirs
   const zip = await bridge.loadScoreArchive()
   active(signal)
   const archive = bundle(zip), results = []
-  const options = { engine, zip, limit, target, signal, chooseFirstBar }
+  const options = { engine, zip, limit, target, signal, chooseFirstBar, gpEncoding }
   const total = names.entries.length
   const show = path => progress({ completed: results.length, total, path })
   try {

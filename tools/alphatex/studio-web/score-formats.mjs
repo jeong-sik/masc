@@ -3,8 +3,9 @@ import { powerTabFirstBar, powerTabScore } from '../powertab-score.mjs'
 
 // All written sources keep their original bytes next to the performance.
 const textScores = ['.atex', '.alphatex']
+const gpBinaryExtensions = ['.gp3', '.gp4', '.gp5']
 const powerTab = '.ptb'
-export const scoreExtensions = ['.gp', '.gp3', '.gp4', '.gp5', '.gpx', powerTab, '.musicxml', '.xml', '.mxl', ...textScores]
+export const scoreExtensions = ['.gp', ...gpBinaryExtensions, '.gpx', powerTab, '.musicxml', '.xml', '.mxl', ...textScores]
 export const isPowerTab = name => typeof name === 'string' && name.toLowerCase().endsWith(powerTab)
 
 // A TextEncoder supplied by the host and the score editor may live in
@@ -33,10 +34,51 @@ export function powerTabCopy(engine, bytes, { firstBar } = {}) {
   return { ...copy, warnings: [notice, ...copy.warnings] }
 }
 
+export const defaultGpEncoding = 'windows-1252'
+export const gpTextEncodings = new Map([
+  [defaultGpEncoding, '서유럽 · Windows-1252'], ['euc-kr', '한국어 · EUC-KR / Windows-949'],
+  ['utf-8', '유니코드 · UTF-8'], ['shift_jis', '일본어 · Shift_JIS'],
+  ['gbk', '중국어 간체 · GBK'], ['gb18030', '중국어 · GB18030'], ['big5', '중국어 번체 · Big5'],
+  ['windows-1250', '중앙유럽 · Windows-1250'], ['windows-1251', '키릴 문자 · Windows-1251'],
+  ['windows-1253', '그리스어 · Windows-1253'], ['windows-1254', '터키어 · Windows-1254'],
+  ['windows-1255', '히브리어 · Windows-1255'], ['windows-1256', '아랍어 · Windows-1256'],
+  ['windows-1257', '발트어 · Windows-1257'], ['windows-1258', '베트남어 · Windows-1258'],
+  ['windows-874', '태국어 · Windows-874'],
+])
+
+export const gpBinaryFile = name => gpBinaryExtensions.some(ext => name.toLowerCase().endsWith(ext))
+
+// Keep the code page with the binary input. It must never reach the UTF-8
+// GPIF reader when the editor reopens the copy or applies an edit.
+export class GpBinarySource {
+  constructor(name, bytes, encoding = defaultGpEncoding) {
+    // The length-prefixed version occupies a fixed 30-byte field.
+    const length = bytes[0]
+    const version = String.fromCharCode(...bytes.subarray(1, 1 + length))
+    const match = /^FICHIER GUITAR PRO v([345])\.\d+$/u.exec(version)
+    if (length > 30 || bytes.length < 31 || !match || match[1] !== name.at(-1))
+      throw new Error('GP 파일의 버전과 확장자를 확인하세요.')
+    if (!gpTextEncodings.has(encoding)) throw new Error('목록에서 GP 문자셋을 고르세요.')
+    try { new TextDecoder(encoding) }
+    catch (cause) { throw new Error('이 환경에서 읽을 수 없는 문자셋입니다. ' + gpTextEncodings.get(encoding), { cause }) }
+    this.bytes = bytes
+    this.encoding = encoding
+  }
+
+  read(engine) {
+    const settings = new engine.Settings()
+    settings.importer.gp3To5encoding = this.encoding
+    const score = engine.importer.ScoreLoader.loadScoreFromBytes(this.bytes, settings)
+    if (!score.masterBars.length || !score.tracks.length) throw new Error('GP 파일에 마디나 트랙이 없습니다.')
+    return { score, settings }
+  }
+}
+
 // The first binary importer reads a fixed-size GP header before it can
 // reject the format. A short, valid AlphaTex fragment has no such header.
-export function scoreSource(name, bytes, { engine, firstBar } = {}) {
+export function scoreSource(name, bytes, { engine, firstBar, gpEncoding } = {}) {
   if (isPowerTab(name)) return powerTabCopy(engine, bytes, { firstBar }).bytes
+  if (name && gpBinaryFile(name)) return new GpBinarySource(name, bytes, gpEncoding)
   if (!name || !textScores.some(extension => name.toLowerCase().endsWith(extension))) return bytes
   return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
 }

@@ -109,6 +109,9 @@
 .ms-gp-range-bar { background:var(--brass-soft); border-bottom:2px solid var(--brass-border) }
 .ms-gp-editor .ms-score { user-select:none; -webkit-user-select:none }
 .ms-gp-main [data-selection=meters] { display:grid; gap:4px; width:100% }
+.ms-gp-main [data-selection=paste] { width:100%; padding-block:5px }
+.ms-gp-main [data-selection=paste] summary { cursor:pointer; color:var(--fg-1) }
+.ms-gp-main [data-selection=paste] label { margin-top:6px; grid-template-columns:minmax(0,1fr) 5rem }
 .ms-gp-main [data-selection=meters] button { text-align:start; font-variant-numeric:tabular-nums }
 .ms-gp-editor button[data-meter=over],.ms-gp-editor button[data-meter=invalid] { color:var(--err-fg) }
 .ms-gp-editor button[data-meter=under] { color:var(--warn-fg) }

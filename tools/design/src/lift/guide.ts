@@ -82,11 +82,11 @@ export function fromGuide(source: string, name: string): Lifted {
   if (!settled.ok) return wrong(settled.problems)
 
   // Type and sizes stand under one heading there.
-  const decided = { read: read.value, values: settled.value }, isUnclear = ({ name: one, facet }: Definition) => facet === 'type' && !sharedAs(one)
+  const decided = settled.value, isUnclear = ({ name: one, facet }: Definition) => facet === 'type' && !sharedAs(one)
   const facetOf = (d: Definition) => { const light = valueOf(decided, d.name, false), shared = sharedAs(d.name); return d.facet !== 'type' ? d.facet : shared ? FACET[shared.sort] : light.kind === 'number' && light.unit === 'px' ? 'scale' : 'type' }
   const stale = sentences.filter(({ property, comes: [light, dark] }) => { const one = nameOf(property), is = (night: boolean) => comesTo(valueOf(decided, one, night)); return bare(is(false)) !== bare(light) || (dark === undefined ? hasDark(decided, one) : bare(is(true)) !== bare(dark)) })
   return {
-    from: 'design.md', read: { ...read.value, definitions: definitions.map(d => ({ ...d, facet: facetOf(d) })) }, sheet: undefined,
+    from: 'design.md', read: { ...decided.read, definitions: definitions.map(d => ({ ...d, facet: facetOf(d) })) }, sheet: undefined,
     told: [
       ...tellAll(definitions.filter(isUnclear).map(d => d.name), 'approximated', 'The file has type and sizes under one heading. Lengths in px stand under scale here, and the rest under type.'),
       ...tellAll(stale.map(s => s.property), 'dropped', 'How these are made comes to another value than the one that the file says beside it. How they are made holds, so change that.'),

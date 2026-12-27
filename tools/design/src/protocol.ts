@@ -30,7 +30,7 @@ export interface Line {
   readonly needs: readonly string[]
   /** The whole line as it was written, without its indent. */
   readonly text: string
-  /** Why it cannot be read. A draft that holds such a line is kept and not drawn. */
+  /** Why it cannot be read. A draft with such a name is kept and not drawn. Such a promise is told of in `Drawn.lacking`. */
   readonly wrong?: string
 }
 
@@ -249,7 +249,7 @@ export interface Drawn {
   readonly frames: readonly Shown[]
   /** The promises of the foundation in the order of their lines, then those that every design makes. Those about a page have no readings as long as there is none. */
   readonly bounds: readonly Bound[]
-  /** What the draft refers to and is not there, a line each: a name without a value, a part, a picture. */
+  /** What the draft refers to and is not there, a line each: a name without a value, a part, a picture. So is a promise that nothing can measure. */
   readonly lacking: readonly string[]
   /** What is worth knowing and breaks nothing: first that there is no page yet, where that is so, then fonts, values written out instead of named, what was not looked at. */
   readonly notes: readonly string[]

@@ -1,7 +1,7 @@
 // The lines of a foundation, as the add-on keeps them. It orders, swaps and
 // takes them over without knowing what they say, and gives them back to be
 // drawn. Here they are read, and read again.
-import { BEGIN, type Facet, foundationOf, isFacet, type Foundation, linesIn, needsOf, readRow, readRows, type Row, type Sort } from '../foundation.ts'
+import { BEGIN, type Facet, foundationOf, isFacet, type Foundation, linesIn, needsOf, once, readRow, readRows, type Row, type Sort } from '../foundation.ts'
 import type { Change, Foundation as Lines, Line } from '../protocol.ts'
 import { settle, type Values } from '../values.ts'
 import { refuse } from './refused.ts'
@@ -51,10 +51,10 @@ export function readChanges(text: string, known: readonly { readonly key: string
 /** The lines as a foundation again, with what its names come to. */
 export function settled({ name, about, lines }: Lines, order: readonly string[]): { readonly read: Foundation; readonly values: Values } {
   const why = ({ line, why }: { readonly line: number; readonly why: string }) => `"${lines[line - 1]!.text}": ${why}`
-  const read = foundationOf({ name, about, rows: lines.map(({ sort, text }, i) => readRow(text, i + 1, headingOf(sort))) })
+  const read = foundationOf({ name, about, rows: once(lines.map(({ sort, text }, i) => readRow(text, i + 1, headingOf(sort)))) })
   if (!read.ok) return refuse('unreadable', ...read.problems.map(why))
   const left = read.value.definitions.find(d => !order.includes(d.name))
   if (left) refuse('bad_question', `draft.order leaves out ${left.name}`)
   const values = settle(read.value, order)
-  return values.ok ? { read: read.value, values: values.value } : refuse('unsettled', ...values.problems.map(why))
+  return values.ok ? values.value : refuse('unsettled', ...values.problems.map(why))
 }

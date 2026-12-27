@@ -88,7 +88,7 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
     styles.push(GROUND_CSS, FOUNDATION_CSS)
     files.set('foundation.txt', write(foundation.read)).set(FOUNDATION_CSS, css.css).set(GROUND_CSS, groundCss(foundation)).set(TOKENS, format.light).set(TAILWIND, theme.css)
     if (format.dark) files.set(DARK_TOKENS, format.dark)
-    lost.push(...css.lost, ...format.lost, ...theme.lost)
+    lost.push(...css.lost, ...format.lost, ...theme.lost, ...foundation.read.unmeasurable.map(({ text, why }): Loss => ({ in: GUIDE, what: text, outcome: 'dropped', say: `No drawing was held to it: ${why}. It stands in foundation.txt as it was written.` })))
   } else if (worn.rules.length) {
     styles.push('fonts.css')
     files.set('fonts.css', `${worn.rules.join('\n')}\n`)

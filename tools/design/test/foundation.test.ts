@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { contrast, fromHex, toHex } from '../src/colour.ts'
 import { compose } from '../src/compose.ts'
+import { write } from '../src/cross.ts'
 import { toCss } from '../src/css.ts'
 import { needs, type Order, readFoundation } from '../src/foundation.ts'
 import { ground } from '../src/ground.ts'
@@ -34,9 +35,9 @@ function settled(source: string) {
   assert.ok(read.ok, JSON.stringify(read))
   const order: Order = orderOf(needs(read.value))
   assert.equal(order.kind, 'ordered')
-  const values = settle(read.value, order.kind === 'ordered' ? order.names : [])
-  assert.ok(values.ok, JSON.stringify(values))
-  return { foundation: read.value, values: values.value }
+  const settled = settle(read.value, order.kind === 'ordered' ? order.names : [])
+  assert.ok(settled.ok, JSON.stringify(settled))
+  return { foundation: settled.value.read, values: settled.value.values }
 }
 
 test('a value follows the names it is made of, at each end of the screen', () => {
@@ -87,10 +88,10 @@ test('reasons and promises are kept as they were written', () => {
   assert.deepEqual([line!.low, line!.high], [28, 42])
 })
 
-test('every wrong line is told with its number', () => {
+test('every name that is wrong is told with the number of its line', () => {
   const read = readFoundation('foundation a\nspace\nx = 3furlong\ny = 4px\ny = 5px\nkeep beauty >= 9\nz = 1px + oklch(1 0 0)\nq = curve(2, 0, -1, 1)\nkeep smallest >= 0.8em')
   assert.ok(!read.ok)
-  assert.deepEqual(read.problems.map(p => p.line), [3, 5, 6, 8, 9])
+  assert.deepEqual(read.problems.map(p => p.line), [3, 5, 8])
   // A font without quotes stands under its heading alone, or a colour that does not exist would be one. A list takes no names of lines.
   const fonts = readFoundation('foundation a\ncolour\npaper = White\nink = Black, white\ntype\nt = title.face, serif\nu = "Pretendard", title.face\nv = Pretendard,\nw = Pretendard')
   assert.ok(!fonts.ok)
@@ -100,9 +101,38 @@ test('every wrong line is told with its number', () => {
   assert.ok(mixed.ok)
   const values = settle(mixed.value, ['z', 'w', 'v', 'u', 't', 's'])
   assert.ok(!values.ok)
-  assert.deepEqual(values.problems.map(p => p.line), [3, 4, 5, 6, 7, 8, 9])
-  const turned = readFoundation('foundation a\nkeep line in 42..28')
-  assert.ok(!turned.ok && turned.problems[0]!.line === 2)
+  assert.deepEqual(values.problems.map(p => p.line), [3, 4, 5, 6, 7, 8])
+})
+
+test('a promise that nothing can measure stops nothing, and goes wherever its foundation goes', () => {
+  const { foundation } = settled(`foundation a
+colour
+  ink = #222222
+  paper = #ffffff
+keep sizes <= 5
+keep smallest text >= 14px because 어르신이 읽는다
+keep line in 42..28
+keep sizes <= 4
+keep contrast(ink, glaze) >= 7 because 간판은 길 건너에서 읽는다
+keep contrast(ink, paper) >= 7`)
+  assert.deepEqual([foundation.promises.map(p => p.line), foundation.unmeasurable.map(p => p.line)], [[5, 10], [6, 7, 8, 9]])
+  const again = settled(write(foundation)).foundation
+  assert.deepEqual(again.promises.map(p => p.text), foundation.promises.map(p => p.text))
+  assert.deepEqual(again.unmeasurable.map(p => p.text), foundation.unmeasurable.map(p => p.text))
+})
+
+test('a promise that cannot be read is told with the one that it can only have meant', () => {
+  const nearest = (promise: string) => {
+    const read = readFoundation(`foundation a\nkeep ${promise}`)
+    assert.ok(read.ok && read.value.unmeasurable.length === 1, promise)
+    return /nearest is "keep (.*)"$/.exec(read.value.unmeasurable[0]!.why)?.[1]
+  }
+  for (const [wrong, meant] of [
+    ['smallest text >= 14px', 'smallest >= 14px'], ['sizes >= 14px', 'smallest >= 14px'], ['min font-size ≥ 14px', 'smallest >= 14px'], ['contrast(ink, paper) > 4.5:1', 'contrast(ink, paper) >= 4.5'],
+    ['line length in 45ch..75ch', 'line in 45..75'], ['line-height >= 1.5', 'lead >= 1.5'], ['font weights <= 3 because 셋이면 넉넉하다', 'weights <= 3'],
+  ] as const) assert.equal(nearest(wrong), meant)
+  // These can be meant in more than one way, or are about something that nobody measures.
+  for (const wrong of ['body text >= 16px', 'sizes <= 72px', 'sizes in 14px..48px', 'smallest >= 0.8em', 'shadows <= 8px', 'line <= 600px', 'nested boxes <= 2']) assert.equal(nearest(wrong), undefined, wrong)
 })
 
 test('a foundation begins with its name, and only a comment can stand before it', () => {
@@ -185,7 +215,7 @@ test('a colour that lets its ground through reads as what comes to be seen there
   const read = readFoundation(`${colours}keep contrast(soft, paper) >= 2\nkeep contrast(paper, soft) >= 2\nkeep area(soft) <= 5%\nkeep contrast(ink, dark.paper) >= 7`)
   assert.ok(read.ok)
   const judged = settle(read.value, ['paper', 'ink', 'soft', 'dark.paper', 'words'])
-  assert.deepEqual(!judged.ok && judged.problems.map(p => p.line), [9, 10, 11])
+  assert.deepEqual(judged.ok && judged.value.read.unmeasurable.map(p => p.line), [9, 10, 11])
 })
 
 test('a colour is moved to the nearest lightness that reads on its ground, and keeps its hue', () => {

@@ -93,6 +93,8 @@ name of its own and promise against that one.
 
 `keep line in 24..36`, `keep motion <= 300ms`, `keep sizes <= 5`. When the drawing has nothing to measure,
 such as `line` on a page without running text, the report says so and the promise is neither kept nor broken.
+A promise that cannot be read, or whose colours are not decided in the foundation, is measured nowhere. The page
+is drawn all the same, and the report says under `to fix` what is wrong with that line.
 
 ## Names that designs share
 
@@ -145,8 +147,8 @@ drop glaze.pale
 A name that is there gets its new value in its old place. A new name stands under its heading.
 `drop` takes a line out. `take: {"colour": "october-clay/2"}` brings every line under a heading from another draft, along with what those lines need. Your own promises stay and are measured again.
 
-If `design_draw` saves a draft without drawing it because of unreadable lines, unknown names,
-or a cycle, use `design_edit` on the saved draft and send the corrections.
+If `design_draw` saves a draft without drawing it because a name cannot be read, needs one that is not
+there, or stands in a cycle, use `design_edit` on the saved draft and send the corrections.
 
 If `design_edit` rejects a call, it saves none of that call's changes. Fix the reported
 problem and resend the full edit, including any other foundation lines, `page`, and

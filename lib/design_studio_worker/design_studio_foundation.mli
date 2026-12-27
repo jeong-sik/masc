@@ -44,8 +44,9 @@ val text : t -> string
 
 (** {1 The order of its names} *)
 
+(** What is wrong with a name. A promise that cannot be measured is no flaw. *)
 type flaw =
-  | Cannot_be_read of line list  (** All of them. *)
+  | Cannot_be_read of line list  (** All of them, and the promises that cannot be read either. *)
   | Decided_twice of string
   | One_in_css of { first : string; later : string }
       (** [title.size] and [title-size]: the page has both as [--title-size]. *)

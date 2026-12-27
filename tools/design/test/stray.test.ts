@@ -26,10 +26,11 @@ motion
 assert.ok(read.ok)
 const order = orderOf(needs(read.value))
 assert.ok(order.kind === 'ordered')
-const values = settle(read.value, order.names)
-assert.ok(values.ok)
+const settled = settle(read.value, order.names)
+assert.ok(settled.ok)
+const { values } = settled.value
 
-const nearest = (one: Pick<Written, 'sort' | 'value' | 'pixels'>) => strays([{ property: 'p', at: 'h1', times: 1, ...one }], values.value)[0]!.nearest
+const nearest = (one: Pick<Written, 'sort' | 'value' | 'pixels'>) => strays([{ property: 'p', at: 'h1', times: 1, ...one }], values)[0]!.nearest
 
 test('a value is told to be the same as a name only when the name can take its place', () => {
   assert.deepEqual(nearest({ sort: 'colour', value: 'rgb(0, 0, 0)' }), { names: ['ink'], same: true })
@@ -57,9 +58,9 @@ test('the name of another colour is not told as the nearest', () => {
 })
 
 test('a name that is given its own value again, in a part that is shown as by night, is not told', () => {
-  const night = (property: string, value: string): Written => ({ sort: 'colour', value, property, at: '.night', times: 1 }), ink = values.value.get('ink')?.light
+  const night = (property: string, value: string): Written => ({ sort: 'colour', value, property, at: '.night', times: 1 }), ink = values.get('ink')?.light
   assert.ok(ink?.kind === 'colour')
-  assert.deepEqual(strays([night('--ink', cssColour(ink.colour)), night('--paper', cssColour(ink.colour))], values.value).map(s => s.property), ['--paper'])
+  assert.deepEqual(strays([night('--ink', cssColour(ink.colour)), night('--paper', cssColour(ink.colour))], values).map(s => s.property), ['--paper'])
 })
 
 test('a page without a foundation has no names to use', () => {

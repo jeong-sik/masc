@@ -92,6 +92,18 @@ type job =
   ; resumes_at : float option  (** As {!order.resumes_at}. *)
   }
 
+(** A patch that is on and has panel seats or judges, which call the models of
+    orders. One that is off or refused calls none and is not told of. *)
+type patch =
+  { patch_id : string
+  ; name : string
+  ; orders : string list
+    (** The orders its seats and judges name, each once. One of them may be
+        gone: nobody answers there. *)
+  ; follows_default : bool
+    (** Whether one of them names no order, and so calls the default one. *)
+  }
+
 type answerer =
   { model : string
   ; effort : Llm_provider.Reasoning_effort.t option
@@ -191,6 +203,7 @@ type t =
     (** Every job of MASC, every one the file has for an add-on, and those the
         add-ons ask for beside them. *)
   ; media : seat list  (** Every seat, filled or not. *)
+  ; patches : patch list
   }
 
 val job_lacks :
@@ -210,6 +223,8 @@ val load :
   config:Workspace.config ->
   described:(Runtime_schema.addon_lane * string) list ->
   asked:Runtime_schema.addon_lane list ->
+  patches:Patchbay_toml.patch_doc list ->
   (t, string) result
 (** {!settings}, with who answers now. [described] is what the add-ons say of
-    their jobs, and [asked] the jobs that those that are on ask a model for. *)
+    their jobs, and [asked] the jobs that those that are on ask a model for.
+    [patches] are the ones the server accepted, on or off. *)

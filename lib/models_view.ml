@@ -53,6 +53,13 @@ type job =
   ; resumes_at : float option
   }
 
+type patch =
+  { patch_id : string
+  ; name : string
+  ; orders : string list
+  ; follows_default : bool
+  }
+
 type answerer =
   { model : string
   ; effort : Llm_provider.Reasoning_effort.t option
@@ -118,6 +125,7 @@ type t =
   ; keepers : keeper list
   ; jobs : job list
   ; media : seat list
+  ; patches : patch list
   }
 
 (* What a walk that comes to a path does. It waits only for a time the provider
@@ -710,7 +718,29 @@ let file_of
   | None, Error why -> Refused why
 ;;
 
-let load ~now ~(config : Workspace.config) ~described ~asked =
+let patch_view (doc : Patchbay_toml.patch_doc) =
+  let of_seat ((_ : Patchbay_first_class.slug), (spec : Patchbay_signal.utility_spec)) =
+    match spec with
+    | `Gate _ | `Switch _ -> None
+    | `Fusion_seat ({ role; preset = _ } : Patchbay_panel.t) ->
+      (match role with
+       | Input | Output -> None
+       | Panel (_, model) | First_judge (_, model) | Final_judge (model, _) -> Some model.order)
+  in
+  let of_judge (judge : Patchbay_judges.judge) = judge.order in
+  match List.filter_map of_seat doc.utilities @ List.map of_judge doc.judges with
+  | [] -> None
+  | _ :: _ as called when doc.enabled ->
+    Some
+      { patch_id = doc.id
+      ; name = doc.name
+      ; orders = List.sort_uniq String.compare (List.filter_map Fun.id called)
+      ; follows_default = List.exists Option.is_none called
+      }
+  | _ :: _ -> None
+;;
+
+let load ~now ~(config : Workspace.config) ~described ~asked ~patches =
   let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
   let on_disk = Runtime_config_file.load_config_observation () in
   let* revision, settings = source snapshot on_disk in
@@ -772,5 +802,6 @@ let load ~now ~(config : Workspace.config) ~described ~asked =
                 ~positions)
     ; jobs = job_views ~now ~step_of ~described ~asked readings settings
     ; media = seat_views ~now ~step_of readings settings.media
+    ; patches = List.filter_map patch_view patches
     }
 ;;

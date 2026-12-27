@@ -2,6 +2,9 @@ module Loss = Design_studio_loss
 module Shape = Argument_shape
 module Wire = Design_studio_wire
 
+(* The engine hands a page back in one line, which may have 4 MiB. *)
+let largest = 1024 * 1024
+
 type source = Page | Css | Tokens | Tailwind | Design_md
 
 let source_text = function

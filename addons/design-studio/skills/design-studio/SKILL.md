@@ -11,7 +11,7 @@ spoil what is there.
 | Step | Call |
 |---|---|
 | See how to write, and your designs | `design_read` without arguments |
-| Begin a change to a screen that exists | `design_import` with `design`, `brief`, `from`, and `text` or `file` |
+| Begin a change to a screen that exists | `design_import` with `design`, `brief`, `from`, and `artifact` or `text` |
 | First drawing of a design | `design_draw` with `design`, `brief`, `foundation`, `page` |
 | A foundation before there is a page | `design_draw` without `page`; see `references/foundation.md` |
 | Every change after that | `design_edit`; it answers with the measured difference |
@@ -36,7 +36,11 @@ know the screen that they use, and see at once when whoever drew the new one nev
 4. Go on from that draft with `design_edit`: what nobody asked you to change stays. Put it before the person
    together with the new ones, so that they see what they would give up.
 
-`design_import` takes the whole `text`, or a `file` in the shared folder, of 1 MiB at most:
+`design_import` takes one of three: as `artifact`, the `sha256` of a file that masc keeps, such as a finished download,
+or the id of an attachment; the whole `text`; or a `file` in the shared folder. Do not write out as `text` what is a
+file already: `keeper_artifact_transfer` with `export` gives you the `artifact` of one in your workspace. It can have
+1 MiB, and a picture 32 MiB. Look at the size of a page first, since a larger one is refused only after somebody has
+approved the call. `from` says what it is:
 
 | `from` | What it is |
 |---|---|
@@ -45,7 +49,7 @@ know the screen that they use, and see at once when whoever drew the new one nev
 | `tokens` | Design tokens as JSON |
 | `tailwind` | A style sheet with a `@theme` |
 | `design.md` | A `DESIGN.md` |
-| `picture` | A photograph, a poster or a screenshot, as a `file`, which can be larger. No draft comes of it: the answer tells the colours that could be paper, ink and accent |
+| `picture` | A photograph, a poster or a screenshot, as an `artifact` or a `file`. No draft comes of it: the answer tells the colours that could be paper, ink and accent |
 
 Take a page as it stands after its scripts. `masc_browser_read` with `mode` `html` gives you that, and leaves out
 the rules of linked style sheets. JavaScript on the page reads those from `document.styleSheets`: `evaluate` in a

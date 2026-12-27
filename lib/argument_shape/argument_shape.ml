@@ -8,7 +8,8 @@ let schema shape : Yojson.Safe.t = `Assoc shape.says
 let read shape = shape.read
 
 let typed kind more : (string * Yojson.Safe.t) list = ("type", `String kind) :: more
-let told words shape = { shape with says = shape.says @ [ "description", `String words ] }
+let marked word shape = { shape with says = shape.says @ [ word ] }
+let told words = marked ("description", `String words)
 
 let letters text =
   let rec from at found =

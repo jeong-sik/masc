@@ -4,6 +4,9 @@
 module Loss = Design_studio_loss
 module Wire = Design_studio_wire
 
+val largest : int
+(** So many bytes can be read as text. A picture is looked at, and may have more. *)
+
 type source =
   | Page
   | Css  (** Its custom properties. *)

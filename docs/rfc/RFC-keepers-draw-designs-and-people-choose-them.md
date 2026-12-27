@@ -272,14 +272,16 @@ Figma 파일은 읽지 않는다. 지금 약관이 경쟁 제품에 쓰는 것�
 - 음악 스튜디오의 작업자에서 Node 프로그램을 띄우고 한 줄씩 주고받는 부분(`music_studio_companion.ml`)은 베끼지 않는다. 공용으로 올려 둘이 같이 쓴다.
 - **Patchbay**: 나가는 구멍은 넷이다. `drafts`(새 시안), `to_choose`(사람을 기다림), `picks`(사람이 고름), `releases`(나감). 신호는 초인종이다. 내용은 싣지 않고, 받은 쪽이 `design_read` 로 읽는다. 예: `picks` 를 개발 Keeper 묶음에, `releases` 를 저장소에 옮겨 심는 Keeper 에 잇는다. 신호를 받은 Keeper 가 `design_read` 를 그냥 부르면 새로 고른 시안과 새 판이 맨 위에 있다. 그 디자인에 들어올 수 없는 Keeper 에게도 보인다. 물음을 부탁한 Keeper 는 배선이 없어도 답을 받는다(D5). 배선 틀은 `config/patch-templates/preset-design-studio/` 에 꺼진 채로 둔다.
 - **그림 파일**: `keeper_artifact_transfer` 가 쓰는 공유 폴더로 들어오고 나간다. 모델이 파일을 다시 쓰지 않는다.
+- **가져올 화면**: Keeper 가 저장된 파일의 SHA-256 이나 첨부 ID 를 `design_import` 의 `artifact` 에 적는다. 공유 폴더가 없어도 된다.
 - **승인**: 읽기만 하는 `design_read` 와 `design_look` 을 `read_tools` 에 넣는다. 나머지는 지금 규칙대로 심판이 본다.
 
-masc 본체에서 고칠 것은 넷이다. 넷 다 디자인을 모르고, 다른 Add-on 에도 쓰인다.
+masc 본체에서 고칠 것은 다섯이다. 다섯 다 디자인을 모르고, 다른 Add-on 에도 쓰인다.
 
 1. 답을 기다리던 화면이 닫히면 설치가 꺼진다(`lib/lane_addon/lane_addon_tool_call.ml` 의 `call_operator`). HTTPS 로 연 화면에서 그렇다. 브라우저는 그 길에서 HTTP/2 를 쓰고, 화면이 닫히면 요청이 취소된다. host 는 그 취소를 「결과를 모른다」로 받아 작업자를 내린다. 부름은 끝까지 하고 답만 버리게 고친다.
 2. Add-on 의 답에 든 파일을 저장된 파일로 만든다. 그림과 소리는 지금도 저장된다. 그 밖의 파일은 JSON 글자로 바뀐다(`lib/keeper/keeper_lane_addon_runtime.ml`).
 3. `keeper_artifact_publish` 가 이미 저장된 파일의 SHA-256 을 받는다. 지금은 모델이 HTML 을 처음부터 다시 쳐야 한다.
 4. 설치가 묻는 물음에 부탁한 Keeper 의 이름을 달 수 있게 한다. 사람이 답하면 그 Keeper 에게도 간다. 작업자가 적은 이름을 그대로 믿지 않는다. 그 Keeper 가 이 설치의 도구를 실제로 불렀는지 host 가 확인한다. 부른 적 없는 Keeper 는 깨우지 않는다. 요청과 답의 모양은 `docs/guides/lane-addon-toml.md` 「운영자에게 묻기」에 있다.
+5. Keeper 가 저장된 파일을 Add-on 도구의 인자로 넘긴다. 부른 Keeper 가 읽을 수 있는지 host 가 확인하고, 작업자에게는 내용만 준다. 작업자는 저장소의 경로를 모른다. 표시를 다는 법은 같은 안내의 「인자로 저장된 파일 받기」에 있다.
 
 ## 8. 무엇을 대신하고 무엇을 남기나
 

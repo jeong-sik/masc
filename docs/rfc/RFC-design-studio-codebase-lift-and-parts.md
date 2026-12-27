@@ -115,8 +115,9 @@ Design Studio는 내보내기(`design_release`와 `carry.ts`)까지 끝냈다. �
 |---|---|---|
 | `design` | 필수 | `Exports.of_a_design` (`design_studio_address.ml:37-49`) |
 | `from` | 필수 | `"page" \| "css" \| "tokens" \| "tailwind" \| "design.md" \| "picture" \| "release_tar"` |
-| `text` | 둘 중 하나 | UTF-8 원문 (`picture`와 `release_tar`에는 불가) |
-| `file` | 둘 중 하나 | 공유 폴더 상대 경로. `Design_studio_shared.file`(`design_studio_shared.ml:26-38`)로 읽는다 |
+| `text` | 셋 중 하나 | UTF-8 원문 (`picture`와 `release_tar`에는 불가) |
+| `artifact` | 셋 중 하나 | masc가 보관하는 파일의 SHA-256이나 첨부 ID. masc가 부른 Keeper의 권한을 확인하고 내용을 함께 보낸다. 그림은 32 MiB, 나머지는 1 MiB까지 |
+| `file` | 셋 중 하나 | 공유 폴더 상대 경로. `Design_studio_shared.file`(`design_studio_shared.ml:26-38`)로 읽는다 |
 | `companion_text` / `companion_file` | 선택 (`tailwind` 짝 입력) | `from = "tailwind"`에서 `var(--...)` 참조를 풀기 위해 함께 넘기는 `foundation.css` 원문 또는 공유 폴더 경로 |
 | `brief` | 새 디자인일 때 필수. `picture`에는 불필요 | 의뢰 원문. 기존 디자인이면 `Make.brief_stays` 규칙 적용 |
 | `frames` | 선택 | 생략 시 `Make.usual_frames`(`["390", "1440"]`) 또는 디자인 기본 프레임 |

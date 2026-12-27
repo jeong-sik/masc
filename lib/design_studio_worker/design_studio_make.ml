@@ -186,18 +186,15 @@ let draw kit ~keeper ((asked : Tools.draw), sent) =
 
 (* -- What was made elsewhere. -- *)
 
-(* The engine hands a page back in one line, which may have 4 MiB. *)
-let largest_source = 1024 * 1024
-
-let source kit given =
-  let* called, bytes = match given with
-    | Tools.Written_here text -> Ok ("text", text)
-    | In_file file -> Result.map (fun bytes -> Address.quoted file, bytes) (Shared.file kit file) in
+let source kit ~files given =
+  let* bytes = match given with
+    | Tools.Written_here text -> Ok text
+    | A_file file -> Shared.handed_over kit ~files file in
   let size = String.length bytes in
-  if size <= largest_source then put kit bytes
+  if size <= Lift.largest then put kit bytes
   else
-    wrong (Printf.sprintf "%s has %d bytes, and at most %d can be read. Take out pictures and fonts that are written \
-                           into it, and styles that nothing on it uses." called size largest_source)
+    wrong (Printf.sprintf "This has %d bytes, and at most %d can be read. Take out pictures and fonts that are written \
+                           into it, and styles that nothing on it uses." size Lift.largest)
 
 let lifted (kit : Kit.t) (asked : Tools.import) whose bytes =
   let lang = Option.value asked.lang ~default:(lang_of whose) in
@@ -205,9 +202,9 @@ let lifted (kit : Kit.t) (asked : Tools.import) whose bytes =
   | None -> Error (Reply.Down "Nothing is kept yet: it is still being read. Send the same call again.")
   | Some answer -> Result.map_error Kit.refusal answer
 
-let import kit ~keeper ((asked : Tools.import), sent) =
+let import kit ~keeper ~files ((asked : Tools.import), sent) =
   let* whose = whose kit ~keeper asked.design asked.brief in
-  let* bytes = source kit asked.given in
+  let* bytes = source kit ~files asked.given in
   let call = call ~keeper Tools.import_name sent [ bytes ] in
   once kit call whose ~see:asked.see (fun () ->
       let* { Lift.foundation; sheet; told; lost } = lifted kit asked whose bytes in

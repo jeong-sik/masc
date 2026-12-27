@@ -44,7 +44,8 @@ type show =
 
 type release = { draft : at_draft; note : string }
 
-type given = Written_here of string | In_file of string
+type a_file = Stored of string | In_folder of string
+type given = Written_here of string | A_file of a_file
 
 type import = {
   design : string;
@@ -65,7 +66,7 @@ type asked =
   | Show of show
   | Release of release
   | Import of import * (string * Yojson.Safe.t) list
-  | Colours of { design : string; file : string }
+  | Colours of { design : string; picture : a_file }
 
 (* -- Calls that an answer names. -- *)
 

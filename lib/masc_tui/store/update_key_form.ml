@@ -50,6 +50,8 @@ let edit ~now (m : Model.t) (modal : Model.inline_modal_state)
   if unmodified && is_key Keymap.Input.Left then pick ~delta:(-1) ~or_move:Left
   else if unmodified && is_key Keymap.Input.Right then
     pick ~delta:1 ~or_move:Right
+  else if Update_key_text.holds_only_ctrl "y" norm then
+    Update_actions.execute_action ~now m Keymap.Copy_selected
   else if
     Update_key_text.holds_only_ctrl "p" norm
     && is_kind Nav.Skill_create_form modal

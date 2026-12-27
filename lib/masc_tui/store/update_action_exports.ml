@@ -103,6 +103,16 @@ let copy_selected ~now (m : Model.t) =
   in
   let text_opt =
     match m.nav.overlay with
+    | Some (Nav.Inline_action ((Nav.Board_new_post | Nav.Board_comment _
+                               | Nav.Board_author_form _) as kind)) ->
+        (match m.inline_modal with
+         | Some modal when Nav.equal_inline_action_kind modal.kind kind
+                           && Modal_form.is_editable m modal ->
+             (match List.nth_opt modal.fields modal.active_field with
+              | Some field when not field.secret && not (String.equal field.value "") ->
+                  Some field.value
+              | Some _ | None -> None)
+         | None | Some _ -> None)
     | Some (Nav.Inline_action Nav.Btw_query) -> (
         match m.drafts.btw with
         | Drafts.Btw_answered { reply; _ }
@@ -133,7 +143,6 @@ let copy_selected ~now (m : Model.t) =
             | Nav.Schedule_form
             | Nav.Connector_form
             | Nav.Repo_add_form
-            | Nav.Board_new_post
             | Nav.Board_goal_proposal
             | Nav.Goal_confirm _
             | Nav.Memory_act_form
@@ -147,8 +156,6 @@ let copy_selected ~now (m : Model.t) =
         | Nav.Ma_keeper_create_form
         | Nav.Ma_keeper_assign_form _
         | Nav.Ma_keeper_turn_form _
-            | Nav.Board_comment _
-            | Nav.Board_author_form _
             | Nav.Github_token_form _
             | Nav.Code_finder_form
             | Nav.Code_search_form
@@ -490,11 +497,7 @@ let copy_selected ~now (m : Model.t) =
                       (Runtime_lane_runs_store.selected_job_run m.runtime)))))
   in
   match text_opt with
-  | Some txt ->
-      ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make ~ko:"클립보드에 복사됨" ~en:"Copied to clipboard")
-          m
-      , [ Cmd.Copy_clipboard txt ] )
+  | Some txt -> (m, [ Cmd.Copy_clipboard txt ])
   | None -> (m, [])
 
 let open_external ~now (m : Model.t) =

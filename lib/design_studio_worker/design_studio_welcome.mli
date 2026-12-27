@@ -1,7 +1,7 @@
-(** What a Keeper reads first: which drafts people chose, how to write a page,
-    and the designs that it may enter. A cable says only that somebody chose
-    something, so whoever is woken by it finds here what that was, whether or
-    not it was let in to the design. *)
+(** What a Keeper reads first: which drafts people chose, what went out, how to
+    write a page, and the designs that it may enter. A cable says only that there
+    is something new, so whoever is woken by it finds here what that is, whether
+    or not it was let in to the design. *)
 
 module Kit = Design_studio_kit
 module Reply = Design_studio_reply

@@ -7,6 +7,7 @@ module Reply = Design_studio_reply
 module Rounds = Design_studio_rounds
 module Said = Design_studio_said
 module Tools = Design_studio_tools
+module Went_out = Design_studio_went_out
 
 open Result.Syntax
 
@@ -60,10 +61,11 @@ let entered (kit : Kit.t) ~keeper ~from =
 
 let answer (kit : Kit.t) ~guide ~keeper ~from =
   let* entered = entered kit ~keeper ~from in
-  if from > 0 then Ok { Reply.parts = entered; pictures = [] }
+  if from > 0 then Ok (Reply.only entered)
   else begin
     (* Whoever reads how to write a page is about to draw one. *)
     Engine.wake kit.engine;
-    let+ chosen = chosen kit in
-    { Reply.parts = chosen @ (Reply.Lines [ guide ] :: entered); pictures = [] }
+    let* chosen = chosen kit in
+    let+ went_out = Went_out.newest kit in
+    Reply.only (chosen @ (Reply.Lines (went_out @ [ guide ]) :: entered))
   end

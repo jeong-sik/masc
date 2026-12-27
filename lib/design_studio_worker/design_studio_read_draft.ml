@@ -70,6 +70,7 @@ let text kit ({ design; draft; address } as seen : Kit.seen) what ~from =
   | Brief -> wrong ("A brief belongs to a design: " ^ Tools.to_read design.name ~what)
   | Answers -> wrong ("People are asked about a design: " ^ Tools.to_read design.name ~what)
   | Pins -> wrong ("The pins are read with the design: " ^ Tools.to_read design.name ~what)
+  | Releases -> wrong ("The releases are read with the design: " ^ Tools.to_read design.name ~what)
 
 (* What is there already. The texts are cut where the answer ends, and each says
    how to read on. *)
@@ -108,16 +109,15 @@ let whole (kit : Kit.t) ~keeper (design : Designs.t) (draft : Drafts.t) =
     @ named "Drafts that wear its foundation" (List.map Kit.address wearing)
     @ named "Its pictures" (List.map (fun (picture : Words.picture) -> picture.called) words.pictures) in
   let to_the_pins = Tools.to_read design.name ~what:Tools.Pins in
-  { Reply.parts = (Reply.Lines about :: Said.left_there "its pictures" pins ~call:(Fun.const to_the_pins)) @ [
-        report;
-        (match words.foundation with
-         | Some foundation -> long "The foundation:" Tools.Foundation_text (Foundation.text foundation)
-         | None -> Lines [ no_foundation ]);
-        long "The page:" Tools.Page page;
-        (match words.parts with
-         | [] -> Lines [ no_parts ]
-         | _ :: _ -> long "The parts:" Tools.Parts parts) ];
-    pictures = [] }
+  Reply.only ((Reply.Lines about :: Said.left_there "its pictures" pins ~call:(Fun.const to_the_pins)) @ [
+      report;
+      (match words.foundation with
+       | Some foundation -> long "The foundation:" Tools.Foundation_text (Foundation.text foundation)
+       | None -> Lines [ no_foundation ]);
+      long "The page:" Tools.Page page;
+      (match words.parts with
+       | [] -> Lines [ no_parts ]
+       | _ :: _ -> long "The parts:" Tools.Parts parts) ])
 
 (* -- An element. -- *)
 

@@ -281,8 +281,8 @@ let a_long_text_is_read_to_its_end ~sw folder =
 
 let a_picture_without_room_is_named ~sw folder =
   let run = start ~sw folder ~max_reply_bytes:4_000 in
-  let { text; pictures; refused } = call run "design_draw" (("page", string (String.make 6_000 'x')) :: List.remove_assoc "page" first) in
-  Alcotest.(check bool) "the draft is kept" false refused;
+  let { text; pictures; _ } =
+    does run "design_draw" (("page", string (String.make 6_000 'x')) :: List.remove_assoc "page" first) in
   texts "no picture" [] pictures;
   has text "design_look {\"of\":[\"slow-bread/1\"],\"frame\":\"390\"}"
 

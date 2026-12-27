@@ -105,14 +105,24 @@ let edit = closed (
 (* -- Reading and looking. -- *)
 
 let what = one_of (List.map (fun what -> what_text what, what)
-                     [ Page; Foundation_text; Parts; Report; Outline; Brief; Answers; Pins ])
+                     [ Page; Foundation_text; Parts; Report; Outline; Brief; Answers; Pins; Releases ])
 
 let read = closed (
-    let+ subject = may "of" (told "A design, a draft such as slow-bread/4, or an element such as slow-bread/4#e12" address)
-    and+ what = may "what" (told "One text of a draft, or of a design: its brief, the answers of people, or the pins, \
-                                  which are words that they left at places of its pictures. Whole, however long" what)
-    and+ from = may "from" (told "Where to go on, as the last answer says" count) in
-    Read { subject; what; from = Option.value from ~default:0 })
+    that (fun (subject, what, file, from) ->
+        let read piece = Ok (Read { subject; piece; from = Option.value from ~default:0 }) in
+        match what, file with
+        | None, None -> read None
+        | Some what, None -> read (Some (Text what))
+        | None, Some file -> read (Some (File file))
+        | Some _, Some _ -> Error "Give what or file, and not both")
+      (let+ subject = may "of" (told "A design, a draft such as slow-bread/4, a release such as slow-bread@1.0.0, or an \
+                                      element such as slow-bread/4#e12" address)
+       and+ what = may "what" (told "One text of a draft, or of a design: its brief, the answers of people, its \
+                                     releases, or the pins, which are words that they left at places of its pictures. \
+                                     Whole, however long" what)
+       and+ file = may "file" (told "A file of a release, such as DESIGN.md" text)
+       and+ from = may "from" (told "Where to go on, as the last answer says" count) in
+       subject, what, file, from))
 
 let most_beside = 6
 
@@ -162,8 +172,8 @@ let all = [
             By exact edits of its page, by lines of its foundation, or with facets of other drafts. It becomes a \
             new draft, and the old one stays." };
   { name = read_name; keeps = false; takes = read;
-    says = "Read how to draw here, your designs, what people said, a draft or an element.\n\
-            Changes nothing." };
+    says = "Read how to draw here, designs, what people said, a draft or what went out.\n\
+            Changes nothing. A release is open to every Keeper, a draft to those that come into its design." };
   { name = look_name; keeps = false; takes = look;
     says = "See a draft, an element of it, or several drafts beside each other.\n\
             Changes nothing. The answer is one picture and a line for what is on it. " ^ in_columns ^ "." };

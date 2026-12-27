@@ -47,4 +47,4 @@ let answer (kit : Kit.t) design (draft : Drafts.t) ~is_kept ~see ~remarks =
     | Error ((Records _ | Flawed _ | Unanswered _) as trouble) ->
       Printf.sprintf "%s, not drawn: %s." first (fst (Account.not_drawn address trouble)), [], [] in
   let lines = (first :: Reply.pictured (List.map fst pictures)) @ others @ remarks @ unseen in
-  { Reply.parts = Reply.Lines lines :: Account.short account; pictures = List.map snd pictures }
+  { Reply.parts = Reply.Lines lines :: Account.short account; pictures = List.map snd pictures; files = [] }

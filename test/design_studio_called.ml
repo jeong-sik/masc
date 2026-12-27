@@ -7,6 +7,28 @@ open Design_studio_played
 let ok = function Ok value -> value | Error why -> Alcotest.fail why
 let has text part = Alcotest.(check bool) part true (String_util.contains_substring text part)
 
+(* -- Files, as the engine packs them. Nobody here reads the sums of the blocks. -- *)
+
+let block = 512
+
+let tar files =
+  let filled text length = text ^ String.make (length - String.length text) '\000' in
+  let file (path, bytes) =
+    let size = String.length bytes in
+    String.concat "" [
+      filled path 124; filled (Printf.sprintf "%011o" size) 32; filled "0" 101; filled "ustar" 255;
+      filled bytes ((size + block - 1) / block * block) ] in
+  String.concat "" (List.map file files) ^ String.make (2 * block) '\000'
+
+let packed ?(story = []) design files =
+  let lost = `Assoc [
+      "in", string "tokens.json"; "what", string "ink"; "outcome", string "frozen"; "say", string "it stands alone" ] in
+  let about = `Assoc [
+      "name", string design; "version", string "1.0.0"; "story", `List (List.map string story);
+      "files", `Assoc []; "lost", `List [ lost ] ] in
+  tar (List.map (fun (path, bytes) -> design ^ "/" ^ path, bytes)
+         (files @ [ "release.json", Yojson.Safe.to_string about ]))
+
 (* -- An engine that knows as much as these tests need. -- *)
 
 let text_of = function `String text -> text | _ -> Alcotest.fail "not a text"
@@ -66,16 +88,18 @@ let start ~sw ?(max_reply_bytes = 1_000_000) ?(begins = Design_studio_played.sta
       ~now:(fun () -> clock.time) ~chance:(Fun.const 0) ~sleep:(sleep clock) in
   { clock; played; kit = kit (); worker = State.create kit ~guide:"how to write a page" ~max_reply_bytes }
 
-type told = { text : string; pictures : string list; refused : bool }
+type told = { text : string; pictures : string list; files : (string * string) list; refused : bool }
 
 let call ?(keeper = "bakery") run tool arguments =
   let asked = Lane_addon_call_context.to_json ~tool ~arguments:(`Assoc arguments) ~principal:(Keeper keeper) in
   let result = State.answer run.worker Lane_addon_call_context.tool_name (Some asked) in
-  let texts, pictures = List.partition_map (function
+  let texts, beside = List.partition_map (function
       | Mcp_protocol.Mcp_types.TextContent { text; _ } -> Either.Left text
-      | ImageContent { data; _ } -> Right (Base64.decode_exn data)
-      | _ -> Alcotest.fail "neither a text nor a picture") result.content in
-  { text = String.concat "\n" texts; pictures; refused = result.is_error = Some true }
+      | ImageContent { data; _ } -> Right (Either.Left (Base64.decode_exn data))
+      | ResourceContent { resource = { uri; blob = Some blob; _ }; _ } -> Right (Right (uri, Base64.decode_exn blob))
+      | _ -> Alcotest.fail "neither a text, nor a picture, nor a file") result.content in
+  let pictures, files = List.partition_map Fun.id beside in
+  { text = String.concat "\n" texts; pictures; files; refused = result.is_error = Some true }
 
 let observed run =
   let nothing = [ "sources", `List [] ] in

@@ -35,10 +35,14 @@ type edit = {
   see : string list;
 }
 
-(** The first three belong to a design, and the others to a draft. *)
-type what = Brief | Answers | Pins | Page | Foundation_text | Parts | Report | Outline
+(** The first four belong to a design, and the others to a draft. *)
+type what = Brief | Answers | Pins | Releases | Page | Foundation_text | Parts | Report | Outline
 
-type read = { subject : Address.t option; what : what option; from : int }
+type piece =
+  | Text of what
+  | File of string  (** Of a release. *)
+
+type read = { subject : Address.t option; piece : piece option; from : int }
 
 type look = {
   subjects : Address.t list;
@@ -69,7 +73,7 @@ val read_name : string
 val look_name : string
 val show_name : string
 
-val to_read : ?what:what -> ?from:int -> string -> string
+val to_read : ?what:what -> ?file:string -> ?from:int -> string -> string
 (** Of an address. *)
 
 val to_read_on : ?what:what -> from:int -> unit -> string

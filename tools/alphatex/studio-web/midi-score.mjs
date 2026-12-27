@@ -87,7 +87,7 @@ export function openMidiScore(host, { bridge, current, edit, closed }) {
         const total = result.song.tracks.reduce((n, track) => n + track.notes.length, 0)
         ui.summary.textContent = '움직이거나 길이가 바뀐 음 ' + result.changes.length + '개 · 현재 트랙 비교'
         ui.differences.hidden = !result.changes.length
-        if (ui.differences.open) ui.changed.textContent = changesText(source, result, target.id)
+        if (result.changes.length) ui.changed.textContent = changesText(source, result, target.id)
         const tempos = result.tempoChanges ? ' · 템포 위치 반올림 ' + result.tempoChanges + '곳' : ''
         status(score.tracks.length + '트랙 · ' + score.masterBars.length + '마디 · 음 ' + total + '개' + tempos)
         ui.edit.disabled = ui.download.disabled = false
@@ -157,9 +157,6 @@ export function openMidiScore(host, { bridge, current, edit, closed }) {
     void read(input)
   }
   ui.pattern.onchange = choosePattern
-  ui.differences.ontoggle = () => {
-    if (preview && ui.differences.open) ui.changed.textContent = changesText(source, preview, preview.id)
-  }
   function repaint() {
     try { draw() } catch (error) { failure(error) }
   }

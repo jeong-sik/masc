@@ -111,8 +111,8 @@ module Study_pages = struct
     check "fits in the actual frame" true (Worker.Reply.bytes result <= State.max_reply_bytes worker);
     match result.is_error, result.structured_content with
     | Some false, Some body ->
-        let effect, page = Call.inspect_operator_reply body in
-        check "no observation requested by page reads" true (effect = Some Call.Reads_only);
+        let declared, page = Call.inspect_operator_reply body in
+        check "no observation requested by page reads" true (declared = Some Call.Reads_only);
         page
     | _ -> Alcotest.fail "a private read would retire the worker"
 

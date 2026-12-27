@@ -75,8 +75,9 @@ description = """
 dedicated TAP and a guest address for this mode. remote_ssh accepts only \
 "inherit". Apple Container and Firecracker support "policy". The Keeper's \
 CONNECT proxy admits only destinations in egress_allow and records each \
-request. Firecracker uses vsock for this mode and needs no TAP. Other \
-backends refuse "policy"."""
+request. Firecracker uses vsock for this mode and needs no TAP. Saving a \
+microVM declaration does not prove its backend can boot. Kata and \
+Microsandbox refuse to start a guest with "policy"."""
 
 [[params]]
 name = "egress_allow"

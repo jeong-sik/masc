@@ -162,6 +162,8 @@ allow = ["github.com", "api.github.com"]
   호스트 프록시가 목적지를 조회한다. 사설 주소로 가는 연결은 거절한다.
   허용 목록을 바꾸면 다음 CONNECT부터 다시 판단한다.
   [허용 목록과 요청 로그](../operations/egress-policy-runbook.md)를 참고한다.
+- 설정 화면은 서버가 프록시를 열 수 있는 런타임에만 `policy`를 표시한다.
+  TOML에 Kata나 Microsandbox와 함께 저장해도 부팅 단계에서 거절한다.
 - 모드를 바꾸기 전에 Keeper를 일시정지하고 저장한 뒤 다시 시작한다.
   프록시가 열리지 않으면 작업 공간의 `runtime.toml`, Keeper 시작 로그,
   MASC와 같은 소스에서 만든 게스트 shim을 확인한다.

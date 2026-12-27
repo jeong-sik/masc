@@ -19,9 +19,12 @@ Keeper's allowlist.
 | `docker` | Refused — the Docker egress boundary is unmeasured |
 | `remote_ssh` | Refused — an endpoint's network is its own host's policy |
 
-Each refusal names what has to be measured before it can be lifted. A mode
-that is policy on one backend and advice on another is worse than one that
-says no, so none of them fall back to `inherit`.
+The dashboard reads `policy_backends` from the server's `keeper.network_mode`
+schema. Deploy the dashboard and server from the same revision.
+The Docker and SSH profiles reject `policy` when MASC reads the declaration.
+A saved microVM declaration can still name a backend without a policy
+transport. In that case MASC opens no proxy and refuses to boot the guest.
+It never switches to `inherit`.
 
 For `remote_ssh`, set egress rules on the endpoint. See
 [Choose a Keeper sandbox](../KEEPER-USER-MANUAL.md#choose-a-keeper-sandbox)

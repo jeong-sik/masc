@@ -13,6 +13,7 @@ import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import { isRecord } from '../../lib/type-guards'
 import { useLatestRead, useOneWrite } from '../../lib/use-request'
+import { SubmissionNote, useSubmissionNote } from './harness-submission'
 
 const query = graphql`
   query HarnessCorrectionsQuery {
@@ -20,7 +21,7 @@ const query = graphql`
       unreadableRecordCount
       recent {
         verdict { taskId taskTitle agentName timestamp evaluatorRuntime decision reason notesHash }
-        latestReadableLabel { decision timestamp }
+        latestReadableLabel { decision timestamp sharesSubmittedNote }
       }
     }
   }
@@ -30,7 +31,7 @@ type History = HarnessCorrectionsQuery['response']['harnessCorrections']
 type Decision = History['recent'][number]['verdict']['decision']
 type Choice = 'approve' | 'reject'
 type FollowUp =
-  | { kind: 'accepted'; hash: string; choice: Choice }
+  | { kind: 'accepted'; hash: string; choice: Choice; shared: boolean }
   | { kind: 'uncertain'; hash: string; reason: string }
   | { kind: 'refresh'; hash: string; reason: string }
 type Panel =
@@ -65,6 +66,7 @@ function receiptText(panel: Panel, saved: FollowUp): string | null {
   const label = panel.history.recent.find(row => row.verdict.notesHash === saved.hash)?.latestReadableLabel
   if (!label) return `${prefix} 지금 보이는 기록에서는 이 제출의 판정을 확인할 수 없습니다.`
   if (label.decision !== expected) return `${prefix} 최근에 읽은 판정은 다릅니다.`
+  if (label.sharesSubmittedNote !== saved.shared) return `${prefix} 다시 읽은 제출문 공유 선택은 다릅니다.`
   return `${prefix} 다시 읽은 판정과 일치합니다.`
 }
 
@@ -76,11 +78,12 @@ export function HarnessCorrections() {
 
 function CorrectionDialog({ epoch }: { epoch: number }) {
   const read = useLatestRead()
+  const note = useSubmissionNote()
   const write = useOneWrite<'save'>()
   const [panel, setPanel] = useState<Panel | null>(null)
   const [choice, setChoice] = useState<Choice | null>(null)
   const [reason, setReason] = useState('')
-  const [failure, setFailure] = useState<'refused' | 'uncertain' | null>(null)
+  const [failure, setFailure] = useState<'refused' | 'uncertain' | 'changed' | null>(null)
   const [changed, setChanged] = useState(false)
   const open = panel !== null
   useEffect(() => open
@@ -90,6 +93,7 @@ function CorrectionDialog({ epoch }: { epoch: number }) {
   const busy = write.running !== null
 
   function resetDraft() {
+    note.clear()
     setChoice(null)
     setReason('')
     setFailure(null)
@@ -133,17 +137,27 @@ function CorrectionDialog({ epoch }: { epoch: number }) {
   const row = history?.recent.find(item => item.verdict.notesHash === selected)
   const verdict = row?.verdict
   const label = row?.latestReadableLabel
-  const uncertain = failure === 'uncertain'
+  const needsRead = failure === 'uncertain' || failure === 'changed'
+
+  function openNote() {
+    if (!allowed() || !verdict || needsRead || write.inFlight()) return
+    note.load(verdict.notesHash, () => {
+      resetDraft()
+      setPanel({ kind: 'denied', accepted: panel?.after?.kind === 'accepted' })
+    })
+  }
 
   function submit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!allowed() || !verdict || !choice || !reason.trim() || uncertain) return
-    const saved: FollowUp = { kind: 'accepted', hash: verdict.notesHash, choice }
+    if (!allowed() || !verdict || !choice || !reason.trim() || needsRead || note.loading) return
+    const excerpt = note.selected(verdict.notesHash)
+    const saved: FollowUp = { kind: 'accepted', hash: verdict.notesHash, choice, shared: excerpt !== null }
     void write.run('save', async wanted => {
       setFailure(null)
       setPanel(state => state?.kind === 'ready' ? { ...state, after: undefined } : state)
       const result = await apiMutate<unknown>('POST', '/api/v1/dashboard/harness-label', {
         notes_hash: saved.hash, verdict: saved.choice, reason: reason.trim(),
+        ...(excerpt === null ? {} : { shared_note: excerpt }),
       }, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
       if (!wanted() || !allowed()) return
       if (result.ok && isRecord(result.value) && result.value.ok === true) {
@@ -151,6 +165,9 @@ function CorrectionDialog({ epoch }: { epoch: number }) {
       } else if (!result.ok && accessLost(result.error)) {
         resetDraft()
         setPanel({ kind: 'denied', accepted: false })
+      } else if (!result.ok && result.error.kind === 'conflict_cas' && saved.shared) {
+        note.clear()
+        setFailure('changed')
       } else {
         const refused = !result.ok && (result.error.kind === 'validation' || result.error.kind === 'csrf_rejected')
         setFailure(refused ? 'refused' : 'uncertain')
@@ -189,7 +206,7 @@ function CorrectionDialog({ epoch }: { epoch: number }) {
             <p role="alert" className="wk-notice wk-notice--err">판정을 읽지 못했습니다. 연결 상태와 판정 폴더, 날짜별 파일 이름, 읽기 권한을 확인하세요.</p>
             <button type="button" className="btn-ghost" onClick=${() => load(panel.after)}>판정 다시 읽기</button>
           `}
-          ${history && changed && !uncertain && !busy && html`
+          ${history && changed && !needsRead && !busy && html`
             <div className="wk-notice wk-notice--warn" role="status">
               판정 기록이 바뀌었을 수 있습니다. 다시 읽으면 같은 제출에 적은 이유가 남습니다.
               <button type="button" className="btn-ghost"
@@ -206,7 +223,7 @@ function CorrectionDialog({ epoch }: { epoch: number }) {
           ${history && history.recent.length > 0 && html`
             <div className="wk-field">
               <label htmlFor="correction-target">최근 모델 판정</label>
-              <select id="correction-target" className="wk-select w-full" disabled=${busy || uncertain}
+              <select id="correction-target" className="wk-select w-full" disabled=${busy || needsRead}
                 value=${selected} onChange=${chooseTarget}>
                 ${!selected && html`<option value="" disabled>다른 제출을 선택하세요</option>`}
                 ${history.recent.map(({ verdict: item }) => html`
@@ -229,10 +246,11 @@ function CorrectionDialog({ epoch }: { epoch: number }) {
                 : '최근 1,000줄에 읽을 수 있는 판정 없음'}</p>
             </section>
             <p className="wk-muted-sm">
-              제목과 제출 내용이 같으면 다른 Task에도 마지막 판정을 함께 씁니다.
-              Task 상태는 바뀌지 않습니다.
+              제출 식별자마다 마지막 판정을 씁니다. Task 상태는 바뀌지 않습니다.
             </p>
-            <fieldset disabled=${busy || uncertain} className="wk-actions">
+            <${SubmissionNote} note=${note} disabled=${busy || needsRead}
+              previouslyShared=${label?.sharesSubmittedNote === true} onOpen=${openNote} />
+            <fieldset disabled=${busy || needsRead} className="wk-actions">
               <legend className="wk-section-title">이 제출에 맞는 판정</legend>
               ${(['approve', 'reject'] as const).map(value => html`
                 <label key=${value} className="inline-flex items-center gap-2 py-2">
@@ -245,20 +263,21 @@ function CorrectionDialog({ epoch }: { epoch: number }) {
             <div className="wk-field">
               <label htmlFor="correction-reason">판정 이유 (필수)</label>
               <textarea id="correction-reason" className="wk-textarea" rows=${2} value=${reason}
-                required disabled=${busy || uncertain}
+                required disabled=${busy || needsRead}
                 onInput=${(event: SyntheticEvent<HTMLTextAreaElement>) => setReason(event.currentTarget.value)} />
               <p className="wk-muted-sm">이유는 기록에 남고 심사 모델에는 보내지 않습니다.</p>
             </div>
-            ${failure && html`<p role="alert" className="wk-notice wk-notice--err">${uncertain
-              ? '저장 결과를 확인할 수 없습니다. 다시 보내기 전에 최근 판정을 확인하세요.'
+            ${failure && html`<p role="alert" className="wk-notice wk-notice--err">${failure === 'changed'
+              ? '선택한 글과 제출문이 일치하지 않아 기록하지 않았습니다. 판정을 다시 읽어 주세요.'
+              : failure === 'uncertain' ? '저장 결과를 확인할 수 없습니다. 다시 보내기 전에 최근 판정을 확인하세요.'
               : '판정이 거절됐습니다. 입력 내용과 로그인 상태를 확인하세요.'}</p>`}
             <div className="wk-actions justify-end">
-              ${uncertain ? html`
+              ${needsRead ? html`
                 <button type="button" className="btn-ghost"
-                  onClick=${() => load({ kind: 'uncertain', hash: verdict.notesHash, reason })}>판정 다시 읽기</button>
+                  onClick=${() => load({ kind: failure === 'changed' ? 'refresh' : 'uncertain', hash: verdict.notesHash, reason })}>판정 다시 읽기</button>
               ` : html`
                 <button type="submit" className="btn-primary" onKeyDown=${preventRepeatedEnter}
-                  disabled=${busy || !choice || !reason.trim()}>${busy ? '기록 중…' : '판정 기록'}</button>
+                  disabled=${busy || note.loading || !choice || !reason.trim()}>${busy ? '기록 중…' : '판정 기록'}</button>
               `}
             </div>
           `}

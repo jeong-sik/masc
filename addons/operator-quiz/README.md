@@ -34,9 +34,30 @@ can also show `grading.delivery`.
 - `body_unavailable` means the worker could not read the retained body.
 
 The worker measures the saved request, including its original prompt. Reading
-a diagnostic never dispatches a grade or changes the log. If the extra detail
-would overflow the observation, the worker returns the original rows. Action
-receipts and exports remain independent of these live checks.
+a diagnostic never dispatches a grade or changes the log. Action receipts
+and exports remain independent of these live checks.
+
+## Long study histories
+
+Starting with package 0.9.0, when either the RPC reply or the namespaced
+observation would exceed `max_reply_bytes`, `quiz/measures` includes
+`study_pages.revision`. Period scores and the latest session accompany it
+when space permits. Patchbay and downstream installations see this summary.
+Update the worker and the clients together to read the remaining rows.
+
+The Dashboard and TUI use the operator-only `lane_operator` tool. Send
+`{"kind":"study_page","revision":"…","offset":0,"ask_id":"…"}` for one
+round and its review cards. Omit `ask_id` to read all revealed rows. Only
+the current revision is available. Decode `data_base64` on each reply, advance
+`offset` by the decoded byte count and parse UTF-8 JSON after reaching
+`bytes`. The array uses package-relative lane names. Discard incomplete
+records on `study_changed`, `study_unavailable` or a change of operator or
+worker. These reads never change the log or invoke a model.
+
+The worker holds the current encoded history and at most one selected round
+in memory. Opening the full archive requires enough client memory for it.
+The `export` action still needs one reply for its complete log and receipt.
+It refuses oversized backups before creating an artifact.
 
 A grade or author request with a missing or mismatched body stays pending.
 The worker checks the canonical digest, request ID and output before listing

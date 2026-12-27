@@ -171,17 +171,4 @@ export function setAutomation(pos, type, ratio, value, linear, unit) {
   }
 }
 
-export function setBeatText(pos, text, lyric, verse = 0) {
-  return (tree, score) => {
-    const { pulse } = gpPlace(tree, score, pos, 'beat')
-    if (!pulse) throw new Error('가사를 붙일 박을 먼저 만드세요.')
-    if (text !== undefined) field(pulse, 'FreeText', text || null)
-    if (lyric === undefined) return
-    integer(verse, 0, 4, '가사 행')
-    const lyrics = child(pulse, 'Lyrics'), lines = children(lyrics, 'Line')
-    while (lines.length <= verse) lines.push(append(lyrics, 'Line'))
-    lines[verse].textContent = lyric
-    while (lines.length && !lines.at(-1).textContent) lines.pop().remove()
-    if (!lines.length) lyrics.remove()
-  }
-}
+export { setBeatText } from './gp-lyrics.mjs'

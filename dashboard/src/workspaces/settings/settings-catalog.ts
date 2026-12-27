@@ -31,6 +31,7 @@ const SETTINGS_GROUPS = {
   connections: { ko: '연결', en: 'Connections' },
   keepers: { ko: 'Keeper', en: 'Keepers' },
   server: { ko: '서버', en: 'Server' },
+  elsewhere: { ko: '다른 메뉴에서 정하는 것', en: 'Set under other menus' },
 } as const satisfies Record<string, BilingualCopy>
 
 export const settingsGroupTitle = (group: SettingsPageSpec['group']): BilingualCopy | null =>
@@ -107,21 +108,6 @@ export const SETTINGS_PAGES = [
       { id: 'boot', title: { ko: 'Keeper를 켜고 다시 켜기', en: 'Starting Keepers, and starting them again' }, holds: ['bootstrap.keeper_retry_sec', 'supervisor'], closed: true },
       { id: 'quiet', title: { ko: '조용한 Keeper 알리기와 활동 요약', en: 'Noticing a quiet Keeper, and activity summaries' }, holds: ['dashboard.keeper_action_stale_sec', 'dashboard.agent_stuck_threshold_sec', 'dashboard.activity_summary_rows'], closed: true },
       { id: 'cycles', title: { ko: '안에서 도는 주기', en: 'Internal cycles' }, holds: ['heartbeat', 'turn', 'autonomous', 'reactive', 'maintenance.schedule_runner_interval_sec'], closed: true },
-    ],
-  },
-  {
-    id: 'answers',
-    group: 'keepers',
-    path: ROUTE.modelAnswers,
-    title: NAV_SUBTAB_COPY['model-answers'],
-    about: { ko: '모델이 답하는 방식과 답을 기다리는 시간을 정합니다. 답이 멈췄을 때 다시 부를 시점도 정합니다.', en: 'Set how models answer Keepers, how long to wait, and when to call again after a stall.' },
-    sections: [
-      { id: 'answers', title: { ko: '답의 성격', en: 'What answers are like' }, note: {
-        ko: '모든 Keeper에 적용됩니다. 어떤 모델을 부를지는 [모델 순서](#/models)에서 정합니다.',
-        en: 'Applies to every Keeper. The [model orders](#/models) set which model is called.',
-      }, holds: ['turn.enable_thinking', 'turn.temperature'] },
-      { id: 'waits', title: { ko: '답을 기다리는 시간', en: 'How long to wait for an answer' }, holds: ['turn.first_event_timeout_sec', 'turn.stream_idle_timeout_sec', 'turn.provider_call_deadline_sec', 'heartbeat.body_timeout_sec', 'official_clients.admission_timeout_sec'] },
-      { id: 'stalled', title: { ko: '모델이 답하다 멈추거나 한도에 걸렸을 때', en: 'When a model stalls or hits a limit' }, holds: ['turn.stall_retry_max', 'turn.stall_retry_interval_sec', 'heartbeat.rate_limit_backoff_cap_sec'] },
     ],
   },
   {
@@ -249,7 +235,45 @@ export const SETTINGS_PAGES = [
     about: { ko: 'runtime.toml을 직접 고칩니다.', en: 'Edit runtime.toml itself.' },
     sections: [],
   },
+  {
+    id: 'answers',
+    group: 'elsewhere',
+    path: ROUTE.modelAnswers,
+    title: NAV_SUBTAB_COPY['model-answers'],
+    about: { ko: '모델이 답하는 방식과 답을 기다리는 시간을 정합니다. 답이 멈췄을 때 다시 부를 시점도 정합니다.', en: 'Set how models answer Keepers, how long to wait, and when to call again after a stall.' },
+    sections: [
+      { id: 'answers', title: { ko: '답의 성격', en: 'What answers are like' }, note: {
+        ko: '모든 Keeper에 적용됩니다. 어떤 모델을 부를지는 [모델 순서](#/models)에서 정합니다.',
+        en: 'Applies to every Keeper. The [model orders](#/models) set which model is called.',
+      }, holds: ['turn.enable_thinking', 'turn.temperature'] },
+      { id: 'waits', title: { ko: '답을 기다리는 시간', en: 'How long to wait for an answer' }, holds: ['turn.first_event_timeout_sec', 'turn.stream_idle_timeout_sec', 'turn.provider_call_deadline_sec', 'heartbeat.body_timeout_sec', 'official_clients.admission_timeout_sec'] },
+      { id: 'stalled', title: { ko: '모델이 답하다 멈추거나 한도에 걸렸을 때', en: 'When a model stalls or hits a limit' }, holds: ['turn.stall_retry_max', 'turn.stall_retry_interval_sec', 'heartbeat.rate_limit_backoff_cap_sec'] },
+    ],
+  },
 ] as const satisfies readonly SettingsPageSpec[]
+
+/** Screens of other menus that people look for in the settings. The front page lists them after its own pages, and a
+ *  search finds them. The settings draw none of them. */
+export const SCREENS_OF_OTHER_MENUS = [
+  {
+    id: 'model-orders',
+    path: ROUTE.models,
+    title: NAV_SUBTAB_COPY.models,
+    about: {
+      ko: 'Keeper와 내부 작업이 어떤 모델을 어떤 순서로 부를지, 어떤 AI 회사 계정을 함께 쓸지 정합니다.',
+      en: 'Set which models Keepers and internal jobs call, in what order, and the AI company accounts they share.',
+    },
+  },
+  {
+    id: 'addons',
+    path: ROUTE.lanesAddons,
+    title: NAV_SUBTAB_COPY.addons,
+    about: {
+      ko: 'Keeper가 웹 브라우저, 카메라, 음악 같은 것을 다루게 하는 추가 기능을 설치합니다.',
+      en: 'Install what lets Keepers use a web browser, a camera, music and more.',
+    },
+  },
+] as const satisfies readonly Required<Pick<SettingsPageSpec, 'id' | 'path' | 'title' | 'about'>>[]
 
 export type SettingsPageId = (typeof SETTINGS_PAGES)[number]['id']
 

@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
-import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
+import { readScore } from '../../../../tools/alphatex/score-reader.mjs'
 import { studioGp } from '../../../../tools/alphatex/studio-web/gp-staff-input.mjs'
 import { openGpPrint } from '../../../../tools/alphatex/studio-web/gp-print.mjs'
 
@@ -28,7 +28,10 @@ function fixture(count) {
   score.masterBars[0].isRepeatStart = true
   score.masterBars[1].repeatCount = 2
   const bytes = studioGp(engine, zip, score)
-  const current = openGpArchive(bytes, { engine, zip }).current.score
+  // Print the score read back from the file. The editable XML tree is
+  // covered by the archive tests in a case-sensitive XML DOM.
+  const { score: current } = readScore(bytes)
+  expect(current.tracks[1].staves[0].isStringed).toBe(false)
   current.tracks[0].staves[0].bars[0].voices[0].beats[0].notes[0].isStaccato = true
   return current
 }

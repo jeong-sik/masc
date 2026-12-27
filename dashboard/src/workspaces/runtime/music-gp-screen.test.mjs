@@ -3,7 +3,7 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
-import { studioGp } from '../../../../tools/alphatex/studio-web/gp-staff-input.mjs'
+import { notationBits, trackViews, writeNotation } from '../../../../tools/alphatex/studio-web/gp-track-views.mjs'
 import { locate, shell } from '../../../../tools/alphatex/studio-web/gp-editor-ui.mjs'
 import { findSymbol } from '../../../../tools/alphatex/studio-web/gp-gesture.mjs'
 import { editPitch } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
@@ -141,9 +141,16 @@ it('adds a guide only on a visible staff with no other way to select its notes',
 })
 
 function tabEnsemble(indices = [0]) {
-  const { score } = open().current
-  for (const i of indices) Object.assign(score.tracks[i].staves[0], tabOnly)
-  return openGpArchive(studioGp(engine, zip, score), { engine, zip })
+  // A third-party editor sees GP's technical strings. It can save a TAB
+  // flag even on the part that Studio later restores as keyboard input.
+  const { bytes } = open().current
+  const files = zip.unzipSync(bytes)
+  const views = trackViews(files, 'Content/score.gpif')
+  const raw = engine.importer.ScoreLoader.loadScoreFromBytes(bytes, new engine.Settings())
+  for (const i of indices) writeNotation(views, raw, i, notationBits.tab)
+  const result = openGpArchive(zip.zipSync({ ...files, ...views }), { engine, zip })
+  for (const i of indices) expect(result.current.score.tracks[i].staves[0]).toMatchObject(tabOnly)
+  return result
 }
 
 it('keeps a TAB-only guitar and piano selectable through profile changes without saving the screen notation', () => {

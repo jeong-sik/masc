@@ -347,6 +347,44 @@ def driver_sources(
     return tuple(sources)
 
 
+def _default_tests(form: list[Sexp]) -> list[str]:
+    """A test belongs to runtest unless its stanza assigns a different alias."""
+    aliases = fields(form, "alias")
+    if aliases and not any("runtest" in atoms(field) for field in aliases):
+        return []
+    return stanza_test_names(form)
+
+
+def _bundled_rules(forms: list[list[Sexp]], *, system: str | None) -> frozenset[str]:
+    """Only named rules reached from the default bundle belong to a full run."""
+    declared: set[str] = set()
+    referenced: set[str] = set()
+    for form in forms:
+        if system is not None and not stanza_enabled(form, system=system):
+            continue
+        if form[0] == "rule":
+            for field in fields(form, "alias"):
+                declared.update(atoms(field))
+        elif form[0] == "alias" and any("runtest" in atoms(n) for n in fields(form, "name")):
+            for deps in fields(form, "deps"):
+                for item in deps[1:]:
+                    if isinstance(item, list) and len(item) == 2 and item[0] == "alias" and isinstance(item[1], str):
+                        referenced.add(item[1])
+    return frozenset(name.removeprefix("runtest-") for name in declared & referenced
+                     if name.startswith("runtest-"))
+
+
+def root_shard_targets(repo_root: pathlib.Path) -> tuple[str, ...]:
+    """Split only test/dune. Dune checks platform availability before sharding."""
+    forms = list(included_forms(str(repo_root / "test" / "dune")))
+    tests = frozenset(name for form in forms for name in _default_tests(form))
+    rules = _bundled_rules(forms, system=None)
+    for form in forms:
+        if form[0] == "rule" and any("runtest" in atoms(a) for a in fields(form, "alias")):
+            raise StanzaError("give each test/dune runtest action a named rule in the runtest bundle")
+    return tuple(f"@@test/runtest-{name}" for name in sorted(tests | rules))
+
+
 def enumerate_suite_sources(
     repo_root: pathlib.Path,
     *,
@@ -369,59 +407,24 @@ def enumerate_suite_sources(
             for name in _declared_names(form, "executable")
             if pathlib.Path(name).name == name and stanza_enabled(form, system=system)
         }
-        rule_enabled: dict[str, bool] = {}
-        bundle_refs: set[str] = set()
-
         for form in forms:
-            if not form or not isinstance(form[0], str):
+            names = _default_tests(form)
+            if not names or not stanza_enabled(form, system=system):
                 continue
-            head = form[0]
-            if head in ("test", "tests"):
-                if not stanza_enabled(form, system=system):
-                    continue
-                # A `(test)`/`(tests)` stanza defaults to the `runtest` alias;
-                # skip stanzas explicitly moved to a custom non-`runtest` alias.
-                alias_fields = fields(form, "alias")
-                if alias_fields and not any(
-                    "runtest" in atoms(af) for af in alias_fields
-                ):
-                    continue
-                companions = tuple(
-                    source for target in stanza_targets(form, rel_dir)
-                    if (key := os.path.normpath(target)) in helpers
-                    for source in driver_sources(repo_root, directory, *helpers[key])
-                ) if helpers else ()
-                for nm in stanza_test_names(form):
-                    suite = nm if rel_dir == "test" else f"{rel_dir}/{nm}"
-                    suites[suite] = (
-                        *driver_sources(repo_root, directory, form, nm), *companions
-                    )
-            elif rel_dir == "test" and head == "rule":
-                enabled = stanza_enabled(form, system=system)
-                for af in fields(form, "alias"):
-                    for alias_name in atoms(af):
-                        if alias_name.startswith("runtest-"):
-                            stem = alias_name[len("runtest-") :]
-                            rule_enabled[stem] = rule_enabled.get(stem, False) or enabled
-            elif rel_dir == "test" and head == "alias":
-                is_runtest = any("runtest" in atoms(nf) for nf in fields(form, "name"))
-                if not is_runtest or not stanza_enabled(form, system=system):
-                    continue
-                for df in fields(form, "deps"):
-                    for item in df[1:]:
-                        if (
-                            isinstance(item, list)
-                            and len(item) == 2
-                            and item[0] == "alias"
-                            and isinstance(item[1], str)
-                            and item[1].startswith("runtest-")
-                        ):
-                            bundle_refs.add(item[1][len("runtest-") :])
+            companions = tuple(
+                source for target in stanza_targets(form, rel_dir)
+                if (key := os.path.normpath(target)) in helpers
+                for source in driver_sources(repo_root, directory, *helpers[key])
+            ) if helpers else ()
+            for nm in names:
+                suite = nm if rel_dir == "test" else f"{rel_dir}/{nm}"
+                suites[suite] = (
+                    *driver_sources(repo_root, directory, form, nm), *companions
+                )
 
         if rel_dir == "test":
-            for stem in bundle_refs:
-                if rule_enabled.get(stem, False):
-                    suites.setdefault(stem, (directory / f"{stem}.ml",))
+            for stem in _bundled_rules(forms, system=system):
+                suites.setdefault(stem, (directory / f"{stem}.ml",))
 
     return dict(sorted(suites.items()))
 
@@ -637,6 +640,9 @@ def main(argv: list[str] | None = None) -> int:
     p_aliases = sub.add_parser("list-runtest-aliases", help="list test/ runtest-* rule suffixes")
     p_aliases.add_argument("--repo-root", default=".", help="repository checkout root")
 
+    p_shards = sub.add_parser("root-shard-targets", help="print the default test/dune targets for sharding")
+    p_shards.add_argument("--repo-root", default=".", help="repository checkout root")
+
     p_verify = sub.add_parser(
         "verify-ocaml-suites",
         help="read dir/name lines from stdin and report OK or UNDECLARED",
@@ -661,6 +667,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "list-runtest-aliases":
             for alias in declared_runtest_aliases(repo_root):
                 print(alias)
+            return 0
+
+        if args.cmd == "root-shard-targets":
+            for target in root_shard_targets(repo_root):
+                print(target)
             return 0
 
         if args.cmd == "verify-ocaml-suites":

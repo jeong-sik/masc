@@ -258,13 +258,9 @@ run_suite_under_deadline() {
 # Every target the bare `@runtest` would run, one per line, so a sharded run
 # covers the same set. `dune build @runtest` is recursive, so the list has two
 # shapes:
-#   - `test/`, where the peak lives: one `@@test/runtest-<name>` per suite. The
-#     `(rule (alias runtest-<name>))`, `(test (name <name>))`, and
-#     `(tests (names ...))` spellings are all collected, because dune gives a
-#     test stanza that per-test alias too and the bare `@runtest` reaches it
-#     without any `runtest-*` text in the file. `@@` builds the alias in
-#     `test/` only: a subdirectory that defines the same name is covered by
-#     its own directory target.
+#   - `test/`, where the peak lives: one named target per default suite.
+#     The selector follows Dune includes and the runtest bundle. A rule
+#     reachable by an explicit test dispatch need not belong to that bundle.
 #   - every other directory that declares a runtest alias or a test stanza:
 #     its own recursive `@<dir>/runtest`, which is small today. A directory
 #     under another listed one is left out, because the recursive target above
@@ -272,67 +268,9 @@ run_suite_under_deadline() {
 # No two targets reach the same test, so a test runs in one shard only. That
 # matters after a removal: a test that failed has no recorded result, and a
 # second target in a later shard would run it again with its executable gone.
-# The test stanza names in the given dune files, singular or plural. Paren depth
-# ends the stanza, so a following stanza's `(name ...)` is not collected. A name that
-# no stanza defines would make dune refuse the alias target ("Alias ... is
-# empty"), so this has to stay exact rather than approximate.
-extract_test_names() {
-  # Both stanza spellings are collected: `(test (name X))` and the plural
-  # `(tests (names X Y ...))`, whose name list may span lines. A sharded run
-  # must cover every suite the bare `@runtest` runs, and dune gives each
-  # member of a `tests` stanza the same `runtest-<name>` alias it gives a
-  # single `test` stanza.
-  awk '
-    { line = $0 }
-    line ~ /^[[:space:]]*\(tests([[:space:]]|\(|$)/ { intest = 1; mode = "tests"; depth = 0; inames = 0 }
-    line ~ /^[[:space:]]*\(test([[:space:]]|$)/ { intest = 1; mode = "test"; depth = 0; inames = 0 }
-    intest {
-      l = line
-      sub(/;.*/, "", l)
-      pre = depth
-      depth += gsub(/\(/, "(", l) - gsub(/\)/, ")", l)
-      if (mode == "tests" && !inames && l ~ /\(names([[:space:]]|\)|$)/) {
-        inames = 1
-        names_close = pre + 1
-      }
-      if (inames) {
-        sub(/.*\(names/, "", l)
-        sub(/\).*/, "", l)
-        n = split(l, toks, /[[:space:]]+/)
-        for (i = 1; i <= n; i++) {
-          t = toks[i]
-          gsub(/^[^A-Za-z0-9_-]+/, "", t)
-          gsub(/[^A-Za-z0-9_-]+$/, "", t)
-          if (t != "") print t
-        }
-        if (depth < names_close) inames = 0
-      }
-      if (mode == "test" && match(line, /\(name[[:space:]]+[A-Za-z0-9_]+\)/)) {
-        s = substr(line, RSTART, RLENGTH)
-        sub(/\(name[[:space:]]+/, "", s)
-        sub(/\)$/, "", s)
-        print s
-      }
-      if (depth <= 0) { intest = 0; inames = 0 }
-    }
-  ' "$@"
-}
-
 shard_target_list() {
   local dune_file dir
-  # `test/`: one target per suite, because that is where the peak lives.
-  {
-    # The name may hold `-`: this repo has runtest-browser-native-screenshot and
-    # runtest-ego-takeover-js, and a pattern that stopped at the first dash left
-    # the prefixes runtest-browser and runtest-ego in the list as aliases dune
-    # does not define.
-    grep -rhoE 'alias runtest-[A-Za-z0-9_-]+' \
-      "$repo_root/test/dune" "$repo_root"/test/stanzas/*.inc 2>/dev/null \
-      | sed 's/^alias //'
-    # A test stanza's alias is `runtest-<name>`, spelled nowhere in the file.
-    extract_test_names "$repo_root/test/dune" "$repo_root"/test/stanzas/*.inc \
-      | sed 's/^/runtest-/'
-  } | sort -u | sed 's|^|@@test/|'
+  python3 "$repo_root/scripts/ci/targeted_suites.py" root-shard-targets --repo-root "$repo_root" || return 1
   # Every other directory with a runtest alias or a test stanza: one recursive
   # target. These trees are small enough that splitting them further buys
   # nothing, and `@dir/runtest` reaches the same suites `@runtest` did.
@@ -481,7 +419,10 @@ shard_results=""
 run_started=$(date +%s)
 
 if [ "$shard_count" -gt 1 ]; then
-  candidate_words="$(shard_target_list | tr '\n' ' ')"
+  if ! candidate_words="$(shard_target_list | tr '\n' ' ')"; then
+    echo "[test-suite] FAIL - cannot enumerate default suite targets" >&2
+    exit 2
+  fi
   candidate_total=0
   for candidate_word in $candidate_words; do
     candidate_total=$(( candidate_total + 1 ))

@@ -12,6 +12,7 @@ spoil what is there.
 |---|---|
 | See how to write, and your designs | `design_read` without arguments |
 | First drawing of a design | `design_draw` with `design`, `brief`, `foundation`, `page` |
+| A foundation before there is a page | `design_draw` without `page`; see `references/foundation.md` |
 | Every change after that | `design_edit`; it answers with the measured difference |
 | See one closer, or several beside each other | `design_look` |
 | Put drafts before a person | `design_show`; the answer comes as that person's message |

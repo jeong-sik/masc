@@ -20,7 +20,9 @@ element of the part, and a <tr> is a row of its table. A part takes only what it
 class="card {class}" lets a place add one.
 
 THE FOUNDATION holds the decisions, one a line. The page uses them by name: title.size is
-var(--title-size). A page without one is drawn too, but cannot be mixed with others.
+var(--title-size). A page without one is drawn too, but cannot be mixed with others. The foundation can
+come first, without a page: the answer shows in use what it decides, and a person can choose between two
+or three of them.
 
   foundation ferry-ticket "read in the rain, with one hand"
   screen = 360px..1200px

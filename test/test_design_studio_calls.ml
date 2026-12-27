@@ -47,7 +47,7 @@ let a_refusal_keeps_nothing ~sw folder =
   let all_are_refused calls = List.iteri (fun n (tool, arguments) ->
       Alcotest.(check bool) (Printf.sprintf "%s %d" tool n) true (refused tool arguments)) calls in
   all_are_refused [
-    "design_draw", without "brief"; "design_draw", without "page";
+    "design_draw", without "brief"; "design_draw", List.remove_assoc "foundation" (without "page");
     "design_draw", with_ "foundation" (string "paper is white");
     "design_draw", with_ "see" (`List [ string "700" ]);
     "design_draw", with_ "pictures" (`List [ `Assoc [ "name", string "loaf.webp"; "file", string "loaf.webp" ] ]);

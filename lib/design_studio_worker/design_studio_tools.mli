@@ -14,7 +14,7 @@ type picture_file = { called : string; file : string  (** In the shared folder. 
 
 type draw = {
   design : string;
-  page : string;
+  page : string option;  (** None: as in [from], or else a foundation alone. *)
   brief : string option;
   foundation : given_foundation option;
   parts : (string * string) list option;

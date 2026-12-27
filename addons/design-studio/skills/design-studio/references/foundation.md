@@ -110,6 +110,23 @@ those that you use, and add a name of your own when a decision fits none of them
 page needs no rule for them. Every other name holds only where the page uses it. A title without
 `font-family: var(--title-face)` keeps its letters when the page wears another foundation.
 
+## Drawn without a page
+
+A foundation can be drawn before there is a page: leave `page` out of `design_draw`. The drawing shows what the
+lines decide, in use. Draw one when the decisions themselves are asked for, such as the look that five pages
+will share. For a single page, begin with the page: its skeleton comes before its colours.
+
+- A colour takes the share that its promise gives it (`keep area(glaze) <= 4%`), and its `because` is written on it.
+  A colour with neither stands among the others, as large as they are. When nothing stands out in the drawing,
+  say in the lines what stands out.
+- It has no words but yours: what the foundation says of itself, and its reasons. Write them in the language of
+  the page, so that its letters are seen.
+- Lines that lie on each other at the lead you decided are moved apart there, and a note names that lead. On a
+  page they would lie on each other.
+- Change it by its lines. Its elements belong to nobody and cannot be edited.
+- Promises about a page, such as `sizes` or `line`, are measured once there is one.
+- It is not the beginning of a page. It is arranged by what was decided, and a page by what a reader came for.
+
 ## Changing lines
 
 `design_edit` takes a `foundation` text with only the lines that change.

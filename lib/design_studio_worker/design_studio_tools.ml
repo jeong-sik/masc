@@ -8,7 +8,7 @@ type picture_file = { called : string; file : string }
 
 type draw = {
   design : string;
-  page : string;
+  page : string option;
   brief : string option;
   foundation : given_foundation option;
   parts : (string * string) list option;

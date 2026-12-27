@@ -36,10 +36,10 @@ let test_gemini_total_token_mismatch_same_on_both_paths () =
                 let result =
                   if stream
                   then
-                    (Complete.complete_stream ~sw ~net:env#net ~config ~messages
+                    (Complete.complete_stream ~net:env#net ~config ~messages
                        ~on_event:(fun _ -> ()) ()).Llm_provider.Completion_outcome.result
                   else
-                    (Complete.complete ~sw ~net:env#net ~config ~messages ())
+                    (Complete.complete ~net:env#net ~config ~messages ())
                       .Llm_provider.Completion_outcome.result
                 in
                 (match result with
@@ -77,7 +77,7 @@ let test_gemini_total_token_mismatch_keeps_the_first_verdict () =
         let endpoint = start_mock_server ~sw ~net:env#net body in
         let config = gemini_observation_config endpoint in
         let result =
-          (Complete.complete_stream ~sw ~net:env#net ~config ~messages
+          (Complete.complete_stream ~net:env#net ~config ~messages
              ~on_event:(fun _ -> ()) ()).Llm_provider.Completion_outcome.result
         in
         (match result with
@@ -227,7 +227,6 @@ let test_gemini_explicit_cache_lifecycle_and_tool_use_prompt_tokens () =
                    if stream
                    then
                      Complete.complete_stream_serialized
-                       ~sw
                        ~net:env#net
                        ~metrics
                        ~request_wire_observer
@@ -236,7 +235,6 @@ let test_gemini_explicit_cache_lifecycle_and_tool_use_prompt_tokens () =
                        ()
                    else
                      Complete.complete_serialized
-                       ~sw
                        ~net:env#net
                        ~metrics
                        ~request_wire_observer
@@ -245,7 +243,6 @@ let test_gemini_explicit_cache_lifecycle_and_tool_use_prompt_tokens () =
                  else if stream
                  then
                    Complete.complete_stream
-                     ~sw
                      ~net:env#net
                      ~metrics
                      ~request_wire_observer
@@ -257,7 +254,6 @@ let test_gemini_explicit_cache_lifecycle_and_tool_use_prompt_tokens () =
                      ()
                  else
                    Complete.complete
-                     ~sw
                      ~net:env#net
                      ~metrics
                      ~request_wire_observer
@@ -459,7 +455,6 @@ let test_gemini_single_auth_resolve_and_bearer_rotation () =
                if stream
                then
                  (Complete.complete_stream
-                    ~sw
                     ~net:env#net
                     ~config
                     ~messages
@@ -467,7 +462,7 @@ let test_gemini_single_auth_resolve_and_bearer_rotation () =
                     ())
                    .Llm_provider.Completion_outcome.result
                else
-                 (Complete.complete ~sw ~net:env#net ~config ~messages ())
+                 (Complete.complete ~net:env#net ~config ~messages ())
                    .Llm_provider.Completion_outcome.result
              in
              let label = Printf.sprintf "stream=%b" stream in
@@ -606,7 +601,6 @@ let test_gemini_401_invalidates_and_recovers_once () =
                  if stream
                  then
                    (Complete.complete_stream
-                      ~sw
                       ~net:env#net
                       ~metrics
                       ~config
@@ -615,7 +609,7 @@ let test_gemini_401_invalidates_and_recovers_once () =
                       ())
                      .Llm_provider.Completion_outcome.result
                  else
-                   (Complete.complete ~sw ~net:env#net ~metrics ~config ~messages ())
+                   (Complete.complete ~net:env#net ~metrics ~config ~messages ())
                      .Llm_provider.Completion_outcome.result
                ) in
                let snapshot = Http_request_observer.Dispatch_counts.snapshot counts in
@@ -717,7 +711,6 @@ let test_stream_non_cached_401_budget_and_knob_labels () =
         let counts = Http_request_observer.Dispatch_counts.create () in
         let res = Http_request_observer.with_dispatch_counter counts (fun () ->
           (Complete.complete_stream
-             ~sw
              ~net:env#net
              ~clock
              ~first_event_timeout_s
@@ -787,7 +780,6 @@ let test_stream_non_cached_401_budget_and_knob_labels () =
         (* 2c: invalid non-positive first_event_timeout_s & body_timeout_s reject before /cachedContents *)
         (match
            (Complete.complete_stream
-              ~sw
               ~net:env#net
               ~clock:env#clock
               ~first_event_timeout_s:0.0
@@ -801,7 +793,6 @@ let test_stream_non_cached_401_budget_and_knob_labels () =
          | _ -> fail "non-positive first_event_timeout_s must fail with AcceptRejected");
         (match
            (Complete.complete_stream
-              ~sw
               ~net:env#net
               ~clock:env#clock
               ~body_timeout_s:(-1.0)
@@ -823,7 +814,6 @@ let test_stream_non_cached_401_budget_and_knob_labels () =
         in
         (match
            (Complete.complete_stream
-              ~sw
               ~net:env#net
               ~clock:env#clock
               ~body_timeout_s:0.08
@@ -1192,7 +1182,6 @@ let test_gemini_explicit_cache_timeout_budget_deduction () =
         in
         let res =
           (Complete.complete
-             ~sw
              ~net:env#net
              ~clock:env#clock
              ~body_timeout_s:0.06
@@ -1209,7 +1198,6 @@ let test_gemini_explicit_cache_timeout_budget_deduction () =
         Gemini_context_cache.clear_for_tests ();
         let sres =
           (Complete.complete_stream
-             ~sw
              ~net:env#net
              ~clock:env#clock
              ~first_event_timeout_s:0.06
@@ -1274,7 +1262,6 @@ let test_gemini_explicit_cache_timeout_budget_deduction () =
              then (
                let res =
                  (Complete.complete_stream
-                    ~sw
                     ~net:env#net
                     ~clock:env#clock
                     ~first_event_timeout_s:0.15
@@ -1290,7 +1277,6 @@ let test_gemini_explicit_cache_timeout_budget_deduction () =
              else (
                let res =
                  (Complete.complete
-                    ~sw
                     ~net:env#net
                     ~clock:env#clock
                     ~body_timeout_s:0.15

@@ -149,13 +149,10 @@ let () =
   then fail "capability" (model_id ^ " does not declare deferred tool loading");
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let net = Eio.Stdenv.net env in
   let clock = Eio.Stdenv.clock env in
   let complete ~config messages =
     (Llm_provider.Complete.complete
-       ~sw
        ~net
        ~clock
        ~body_timeout_s

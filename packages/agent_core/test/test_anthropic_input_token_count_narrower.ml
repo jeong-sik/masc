@@ -40,7 +40,7 @@ let test_serialized_message_rows ~stream () =
   in
   let outcome, completion_body =
     with_admitted_http_mock ~stream
-    @@ fun ~sw ~net ~base_url ->
+    @@ fun ~sw:_ ~net ~base_url ->
     let model_capabilities_override =
       { Capabilities.anthropic_capabilities with
         reasoning_replay_override = Force_turn_scoped_system_context_preserve_always }
@@ -68,9 +68,9 @@ let test_serialized_message_rows ~stream () =
     in
     let outcome =
       if stream
-      then Complete.complete_stream_serialized ~sw ~net serialized
+      then Complete.complete_stream_serialized ~net serialized
              ~request_wire_observer ~on_event:(fun _ -> ()) ()
-      else Complete.complete_serialized ~sw ~net serialized ~request_wire_observer ()
+      else Complete.complete_serialized ~net serialized ~request_wire_observer ()
     in
     check bool "binding ends with the observer callback" false
       (List.exists (fun observation -> Request_wire_observer.matches_input observation inputs)

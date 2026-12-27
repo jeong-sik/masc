@@ -165,7 +165,7 @@ let run_seat ~base_dir ~sw ~net ~prompt ~observe_tools (g : Fusion_policy.panel_
                (fun error -> Fusion_types.Bridge_error (Tool_bridge.schema_error_to_string error))
                tools)
             (fun tools ->
-              Fusion_agent_core.build_agent ~sw ~net ~system_prompt:g.system_prompt
+              Fusion_agent_core.build_agent ~net ~system_prompt:g.system_prompt
                 ?event_bus ~tools
                 ?max_tokens:g.max_output_tokens
                 ?timeout_s:g.timeout_s

@@ -74,8 +74,6 @@ let spent_window () =
 let measure_under_a_spent_window ~stream next_stage =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let prepared =
     Complete.prepare_request ~config:(config unreachable_base_url) ~messages ()
   in
@@ -86,7 +84,6 @@ let measure_under_a_spent_window ~stream next_stage =
   in
   match
     Complete.measure_request
-      ~sw
       ~net:(Eio.Stdenv.net env)
       ~next_stage:(next_stage (spent_window ()))
       serialized

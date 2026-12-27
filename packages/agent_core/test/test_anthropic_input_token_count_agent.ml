@@ -54,7 +54,7 @@ let test_policy_is_frozen_before_measurement ~stream () =
   let counted = ref None in
   let (result, expected_source), dispatched =
     with_admitted_http_mock ~stream ~on_count:(fun body -> counted := Some body)
-    @@ fun ~sw ~net ~base_url ->
+    @@ fun ~sw:_ ~net ~base_url ->
     let cfg = { (config ~max_context:512 base_url) with model_id = "frozen-catalog-model"
       ; enable_thinking = Some true; response_format = Off } in
     let expected_source = Reasoning_dialect.reasoning_source_for_provider_config cfg |> Result.get_ok in
@@ -67,14 +67,14 @@ let test_policy_is_frozen_before_measurement ~stream () =
     let next_stage = if stream then Complete.Stream
         { admission_window = unbounded_window; first_event_timeout_s = None }
       else unbounded_completion in
-    let measured = Complete.measure_request ~sw ~net ~next_stage serialized |> Result.get_ok in
+    let measured = Complete.measure_request ~net ~next_stage serialized |> Result.get_ok in
     let admitted = Complete.admit_request ~now_unix_s:0 ~max_context_tokens:512 measured |> Result.get_ok in
     check int "count reserves the generation's original output ceiling" 64
       (Complete.admitted_fit admitted).reserved_output_tokens;
     let result = if stream then
-        (Complete.complete_stream_admitted ~sw ~net admitted ~admission_window:unbounded_window
+        (Complete.complete_stream_admitted ~net admitted ~admission_window:unbounded_window
           ~on_event:(fun _ -> ()) ()).Llm_provider.Completion_outcome.result
-      else (Complete.complete_admitted ~sw ~net admitted ~call_window:unbounded_window ()).Llm_provider.Completion_outcome.result in
+      else (Complete.complete_admitted ~net admitted ~call_window:unbounded_window ()).Llm_provider.Completion_outcome.result in
     result, expected_source
   in
   let response = match result with Ok response -> response | Error _ -> fail "frozen request failed" in
@@ -97,11 +97,11 @@ let test_catalog_reload_cannot_underreserve_output () =
       ~max_output_tokens:ceiling ~replay:"preserve_always" ~thinking:"" in
   (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 64)))));
   let (), dispatched = with_admitted_http_mock ~stream:false ~input_tokens:480
-    @@ fun ~sw ~net ~base_url ->
+    @@ fun ~sw:_ ~net ~base_url ->
     let cfg = { (config ~max_context:512 base_url) with model_id = "frozen-catalog-model"; response_format = Off } in
     let serialized = Complete.prepare_request ~config:cfg ~messages () |> serialize_sync in
     (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 16)))));
-    let measured = Complete.measure_request ~sw ~net ~next_stage:unbounded_completion serialized |> Result.get_ok in
+    let measured = Complete.measure_request ~net ~next_stage:unbounded_completion serialized |> Result.get_ok in
     match Complete.admit_request ~now_unix_s:0 ~max_context_tokens:512 measured with
     | Error (Complete.Context_window_exceeded fit) ->
       check int "input count" 480 fit.input_tokens;
@@ -114,7 +114,6 @@ let test_catalog_reload_cannot_underreserve_output () =
 let test_response_policy_survives_catalog_reload ~stream () =
   with_preserved_catalog @@ fun () ->
   Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
   let net = Eio.Stdenv.net env in
   List.iter (fun kind ->
     List.iter (fun known ->
@@ -178,9 +177,9 @@ reasoning_replay = "%s"
           Llm_provider.Llm_transport.custom ({ complete_sync = (fun request -> { response = invoke request; latency_ms = None })
           ; complete_stream = (fun ?on_telemetry:_ ~on_event:_ request -> invoke request) }) in
         let result = if stream then
-            (Complete.complete_stream ~sw ~net ~transport ~config:cfg
+            (Complete.complete_stream ~net ~transport ~config:cfg
               ~messages:[msg User [Text "hello"]] ~on_event:(fun _ -> ()) ()).Llm_provider.Completion_outcome.result
-          else (Complete.complete ~sw ~net ~transport ~config:cfg ~messages:[msg User [Text "hello"]] ()).Llm_provider.Completion_outcome.result in
+          else (Complete.complete ~net ~transport ~config:cfg ~messages:[msg User [Text "hello"]] ()).Llm_provider.Completion_outcome.result in
         let result = match result with Ok result -> result | Error _ -> fail "injected completion failed" in
         let telemetry = match result.telemetry with Some telemetry -> telemetry | None -> fail "response has no telemetry" in
         check (option int) "response retains the prepared context declaration"
@@ -202,7 +201,7 @@ let test_admitted_body_is_frozen_across_catalog_mutation () =
        let observations = ref [] in
        let (result, admitted_evidence, fresh_serialization), completion_body =
          with_admitted_http_mock ~stream:false
-         @@ fun ~sw ~net ~base_url ->
+         @@ fun ~sw:_ ~net ~base_url ->
          let cfg =
            { (config ~max_context:512 base_url) with
              model_id = "frozen-catalog-model"
@@ -227,7 +226,7 @@ let test_admitted_body_is_frozen_across_catalog_mutation () =
            | Error (Http_error.AcceptRejected { reason }) -> fail reason
            | Error _ -> fail "initial frozen-body admission failed"
          in
-         let measured = Complete.measure_request ~sw ~net ~next_stage:unbounded_completion serialized |> Result.get_ok in
+         let measured = Complete.measure_request ~net ~next_stage:unbounded_completion serialized |> Result.get_ok in
          let admitted =
            Complete.admit_request ~now_unix_s:0 ~max_context_tokens:512 measured
            |> Result.get_ok
@@ -239,7 +238,6 @@ let test_admitted_body_is_frozen_across_catalog_mutation () =
          in
          let result =
            (Complete.complete_admitted
-             ~sw
              ~net
              ~request_wire_observer:(fun observation ->
                observations := observation :: !observations;

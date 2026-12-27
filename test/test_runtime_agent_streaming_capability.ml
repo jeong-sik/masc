@@ -713,10 +713,10 @@ let media_projection_admission entry projection () =
         (Runtime_agent.continue_from_checkpoint ~sw ~net:env#net ~config ~checkpoint ~agent_ref
            ~execution_capture:(Runtime_agent.execution_capture config) ())
     | Direct_build ->
-      let agent = built (fun () -> Runtime_agent.build ~sw ~net:env#net ~config) in
+      let agent = built (fun () -> Runtime_agent.build ~net:env#net ~config) in
       Agent_core.Agent.run_blocks ~sw agent [document]
     | Direct_resume ->
-      let agent = built (fun () -> Runtime_agent.resume_from_checkpoint ~sw ~net:env#net ~config ~checkpoint) in
+      let agent = built (fun () -> Runtime_agent.resume_from_checkpoint ~net:env#net ~config ~checkpoint) in
       Agent_core.Agent.Advanced.continue ~sw ~api_strategy:Agent_core.Agent.Sync
         ~on_tool_boundary:(fun _ -> Agent_core.Agent.Advanced.Continue) agent
       |> Result.map (function

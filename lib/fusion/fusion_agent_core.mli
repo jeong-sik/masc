@@ -25,8 +25,7 @@ val deadline_clock : unit -> float Eio.Time.clock_ty Eio.Resource.t option
     hook이다.
     미존재 runtime·빌드 실패는 [panel_failure]로. *)
 val build_agent
-  :  sw:Eio.Switch.t
-  -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
+  :  net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> system_prompt:string
   -> ?event_bus:Agent_core.Event_bus.t
        (** Caller-owned exact execution observer. Fusion uses a private bus per

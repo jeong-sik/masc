@@ -179,8 +179,6 @@ let test_gemini_url_variants () =
 let test_complete_transport_reports_metrics_and_trace_headers () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let probe = metric_probe () in
   let metrics = metrics_of_probe probe in
   let calls = ref 0 in
@@ -222,7 +220,6 @@ let test_complete_transport_reports_metrics_and_trace_headers () =
   let messages = [ Types.user_msg "hello" ] in
   let first =
     (Complete.complete
-      ~sw
       ~net:(Eio.Stdenv.net env)
       ~transport
       ~config
@@ -242,7 +239,6 @@ let test_complete_transport_reports_metrics_and_trace_headers () =
    | Error err -> failf "unexpected complete error: %s" (string_of_http_error err));
   let second =
     (Complete.complete
-      ~sw
       ~net:(Eio.Stdenv.net env)
       ~transport
       ~config
@@ -264,7 +260,6 @@ let test_complete_transport_reports_metrics_and_trace_headers () =
 
 let test_opaque_transport_does_not_require_http_serialization () =
   Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
   let config =
     { (make_config ~kind:Anthropic ~model_id:"opaque-only-model"
          ~base_url:"opaque://native" ()) with
@@ -277,7 +272,7 @@ let test_opaque_transport_does_not_require_http_serialization () =
   let transport = transport_of_sync (fun () ->
     incr calls;
     { Llm_transport.response = Ok (make_response ()); latency_ms = None }) in
-  (match (Complete.complete ~sw ~net:(Eio.Stdenv.net env) ~transport ~config ~messages ()).Llm_provider.Completion_outcome.result with
+  (match (Complete.complete ~net:(Eio.Stdenv.net env) ~transport ~config ~messages ()).Llm_provider.Completion_outcome.result with
    | Ok _ -> ()
    | Error err -> failf "opaque request was rejected: %s" (string_of_http_error err));
   check int "opaque request reaches its transport" 1 !calls
@@ -286,8 +281,6 @@ let test_opaque_transport_does_not_require_http_serialization () =
 let test_complete_injected_transport_rejects_typed_empty () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let config = make_config ~model_id:"injected-sync-empty" () in
   List.iter
     (fun stop_reason ->
@@ -297,7 +290,6 @@ let test_complete_injected_transport_rejects_typed_empty () =
            { Llm_transport.response = Ok response; latency_ms = Some 1 })
        in
        (Complete.complete
-         ~sw
          ~net:(Eio.Stdenv.net env)
          ~transport
          ~config
@@ -310,8 +302,6 @@ let test_complete_injected_transport_rejects_typed_empty () =
 let test_complete_stream_injected_transport_rejects_typed_empty () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let config = make_config ~model_id:"injected-stream-empty" () in
   List.iter
     (fun stop_reason ->
@@ -322,7 +312,6 @@ let test_complete_stream_injected_transport_rejects_typed_empty () =
            { Llm_transport.response = Ok response; latency_ms = Some 1 })
        in
        (Complete.complete_stream
-         ~sw
          ~net:(Eio.Stdenv.net env)
          ~transport
          ~config
@@ -340,8 +329,6 @@ let test_complete_stream_injected_transport_rejects_typed_empty () =
 let test_complete_stream_reports_token_usage () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let usage =
     { Types.input_tokens = 11
     ; output_tokens = 5
@@ -357,7 +344,6 @@ let test_complete_stream_reports_token_usage () =
   let probe = metric_probe () in
   (match
      (Complete.complete_stream
-        ~sw
         ~net:(Eio.Stdenv.net env)
         ~transport
         ~config:(make_config ~model_id:"stream-usage" ())
@@ -380,8 +366,6 @@ let test_complete_stream_reports_token_usage () =
 let test_complete_keeps_a_response_whose_only_call_is_unreadable () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let unreadable : Types.unreadable_tool_use =
     { tool_use_id = "call_bad"
     ; tool_name = "Read"
@@ -414,7 +398,6 @@ let test_complete_keeps_a_response_whose_only_call_is_unreadable () =
   in
   let config = make_config ~model_id:"injected-unreadable-only" () in
   (Complete.complete
-     ~sw
      ~net:(Eio.Stdenv.net env)
      ~transport
      ~config
@@ -422,7 +405,6 @@ let test_complete_keeps_a_response_whose_only_call_is_unreadable () =
      ()).Llm_provider.Completion_outcome.result
   |> check_kept "sync";
   (Complete.complete_stream
-     ~sw
      ~net:(Eio.Stdenv.net env)
      ~transport
      ~config
@@ -434,13 +416,12 @@ let test_complete_keeps_a_response_whose_only_call_is_unreadable () =
 
 let test_complete_injected_terminal_outcomes () =
   Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
   List.iter
     (fun stop_reason ->
        let response = make_response ~stop_reason ~content:[] () in
        let transport = transport_of_sync (fun () ->
          { Llm_transport.response = Ok response; latency_ms = Some 1 }) in
-       (Complete.complete ~sw ~net:(Eio.Stdenv.net env) ~transport
+       (Complete.complete ~net:(Eio.Stdenv.net env) ~transport
          ~config:(make_config ()) ~messages:[ Types.user_msg "hello" ] ()).Llm_provider.Completion_outcome.result
        |> check_content_free_terminal stop_reason)
     content_free_terminal_stops
@@ -448,13 +429,12 @@ let test_complete_injected_terminal_outcomes () =
 
 let test_complete_stream_injected_terminal_outcomes () =
   Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
   List.iter
     (fun stop_reason ->
        let response = make_response ~stop_reason ~content:[] () in
        let transport = transport_of_sync (fun () ->
          { Llm_transport.response = Ok response; latency_ms = Some 1 }) in
-       (Complete.complete_stream ~sw ~net:(Eio.Stdenv.net env) ~transport
+       (Complete.complete_stream ~net:(Eio.Stdenv.net env) ~transport
          ~config:(make_config ()) ~messages:[ Types.user_msg "hello" ]
          ~on_event:(fun _ -> ()) ()).Llm_provider.Completion_outcome.result
        |> check_content_free_terminal stop_reason)
@@ -464,8 +444,6 @@ let test_complete_stream_injected_terminal_outcomes () =
 let test_shared_model_provider_outcomes ~stream () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let started = ref [] and errors = ref [] and latencies = ref [] and tokens = ref [] in
   let metrics : Metrics.t =
     { Metrics.noop with
@@ -495,9 +473,8 @@ let test_shared_model_provider_outcomes ~stream () =
     let messages = [ Types.user_msg "hello" ] in
     let outcome =
       if stream then
-        Complete.complete_stream
-          ~sw ~net ~transport ~config ~messages ~metrics ~on_event:ignore ()
-      else Complete.complete ~sw ~net ~transport ~config ~messages ~metrics ()
+        Complete.complete_stream ~net ~transport ~config ~messages ~metrics ~on_event:ignore ()
+      else Complete.complete ~net ~transport ~config ~messages ~metrics ()
     in
     let result = outcome.Completion_outcome.result in
     check bool "transport result" (Result.is_ok response) (Result.is_ok result);
@@ -533,16 +510,14 @@ let test_shared_model_provider_outcomes ~stream () =
 let test_metric_delivery ~stream () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let config = make_config () in
   let net = Eio.Stdenv.net env in
   let messages = [ Types.user_msg "hello" ] in
   let run metrics response =
     let transport = transport_of_sync (fun () -> { Llm_transport.response; latency_ms = Some 1 }) in
     if stream then
-      Complete.complete_stream ~sw ~net ~transport ~config ~messages ~metrics ~on_event:ignore ()
-    else Complete.complete ~sw ~net ~transport ~config ~messages ~metrics ()
+      Complete.complete_stream ~net ~transport ~config ~messages ~metrics ~on_event:ignore ()
+    else Complete.complete ~net ~transport ~config ~messages ~metrics ()
   in
   let seen = ref [] in
   let reject event = seen := event :: !seen; failwith "export failed" in
@@ -582,15 +557,12 @@ let test_metric_delivery ~stream () =
 let test_stream_preflight_and_cancellation () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let probe = metric_probe () in
   let metrics = metrics_of_probe probe in
   let cancelled = Eio.Cancel.Cancelled (Failure "stream stopped") in
   let transport = transport_of_sync (fun () -> raise cancelled) in
   let call ?admission_timeout_s () =
-    Complete.complete_stream
-      ~sw ~net:(Eio.Stdenv.net env) ~transport ~metrics ~config:(make_config ())
+    Complete.complete_stream ~net:(Eio.Stdenv.net env) ~transport ~metrics ~config:(make_config ())
       ~messages:[ Types.user_msg "hello" ] ~on_event:ignore ?admission_timeout_s ()
   in
   let invalid = call ~admission_timeout_s:(-1.) () in
@@ -605,8 +577,6 @@ let test_stream_preflight_and_cancellation () =
 let test_complete_transport_failure_is_one_shot () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let probe = metric_probe () in
   let metrics = metrics_of_probe probe in
   let attempts = ref 0 in
@@ -623,7 +593,6 @@ let test_complete_transport_failure_is_one_shot () =
   in
   (match
      (Complete.complete
-       ~sw
        ~net:(Eio.Stdenv.net env)
        ~transport
        ~config
@@ -642,8 +611,6 @@ let test_complete_transport_failure_is_one_shot () =
 let test_complete_stream_transport_success_metrics_and_telemetry () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let probe = metric_probe () in
   let metrics = metrics_of_probe probe in
   let seen_events = ref [] in
@@ -693,7 +660,6 @@ let test_complete_stream_transport_success_metrics_and_telemetry () =
   in
   (match
      (Complete.complete_stream
-       ~sw
        ~net:(Eio.Stdenv.net env)
        ~transport
        ~capture_id:"custom-wire"
@@ -748,8 +714,6 @@ let test_complete_stream_transport_success_metrics_and_telemetry () =
 let test_custom_stream_interval_observer () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let response = make_response () in
   let config = make_config () in
   let transport =
@@ -774,7 +738,7 @@ let test_custom_stream_interval_observer () =
           samples := (chunk_index, inter_chunk_ms) :: !samples;
           raise error) }
     in
-    Complete.complete_stream ~sw ~net:env#net ~config ~transport ~metrics
+    Complete.complete_stream ~net:env#net ~config ~transport ~metrics
       ~messages:[ Types.user_msg "hello" ] ~on_event:ignore ()
   in
   let outcome = run (Failure "exporter offline") in
@@ -790,8 +754,6 @@ let test_custom_stream_interval_observer () =
 let test_custom_stream_wire_rejection_is_typed_nonfatal () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let response = make_response ~content:[ Types.Text "preserved" ] () in
   let token = "Authorization: Bearer opaque-token" in
   let observations = ref [] in
@@ -810,7 +772,6 @@ let test_custom_stream_wire_rejection_is_typed_nonfatal () =
   in
   let result =
     (Complete.complete_stream
-      ~sw
       ~net:(Eio.Stdenv.net env)
       ~transport
       ~capture_id:"custom-rejected"
@@ -854,8 +815,6 @@ let test_custom_stream_wire_observer_and_telemetry_exceptions_are_nonfatal () =
     (fun () ->
        Eio_main.run
        @@ fun env ->
-       Eio.Switch.run
-       @@ fun sw ->
        let response = make_response ~content:[ Types.Text "preserved" ] () in
        let transport =
          Llm_provider.Llm_transport.custom ({ Llm_transport.complete_sync =
@@ -874,7 +833,6 @@ let test_custom_stream_wire_observer_and_telemetry_exceptions_are_nonfatal () =
        in
        let result =
          (Complete.complete_stream
-           ~sw
            ~net:(Eio.Stdenv.net env)
            ~transport
            ~wire_observer:(fun _ -> failwith "observer unavailable")

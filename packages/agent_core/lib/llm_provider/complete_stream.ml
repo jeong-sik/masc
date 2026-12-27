@@ -376,7 +376,6 @@ let rec send call attempt =
 ;;
 
 let complete_stream_http
-      ~sw:_
       ~net
       ?clock
       ?latency_counter

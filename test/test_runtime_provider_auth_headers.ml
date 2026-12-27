@@ -2241,7 +2241,7 @@ steps = [{ service = "%s", model = "%s", effort = "high", temperature = 0.3, top
         | Error rejection ->
           fail (Provider.reasoning_effort_request_rejection_to_message rejection));
        let response =
-         match (Llm_provider.Complete.complete ~sw ~net ~config ~tools:[ tool ]
+         match (Llm_provider.Complete.complete ~net ~config ~tools:[ tool ]
                  ~messages:[ Types.make_message ~role:Types.User [ Types.Text "Find fixture." ] ] ()).Llm_provider.Completion_outcome.result with
          | Ok response -> response
          | Error error ->
@@ -2446,7 +2446,7 @@ let test_runtime_agent_fresh_build_enforces_native_context_fit () =
     @@ fun ~sw ~net ~base_url ->
     let config = context_fit_runtime_config base_url in
     let agent =
-      match Runtime_agent.build ~sw ~net ~config with
+      match Runtime_agent.build ~net ~config with
       | Ok agent -> agent
       | Error error -> fail (Agent_core.Error.to_string error)
     in
@@ -2462,7 +2462,6 @@ let test_runtime_agent_resume_enforces_native_context_fit () =
     let agent =
       match
         Runtime_agent.resume_from_checkpoint
-          ~sw
           ~net
           ~config
           ~checkpoint:(context_fit_checkpoint ())
@@ -2612,8 +2611,8 @@ let test_runtime_source_change_preserves_history () =
                  ~system_prompt:"continue" ~tools:[ tool ]) with
               initial_messages = checkpoint.messages } in
           let agent = match
-            (if resume then Runtime_agent.resume_from_checkpoint ~sw ~net ~config ~checkpoint
-             else Runtime_agent.build ~sw ~net ~config) with
+            (if resume then Runtime_agent.resume_from_checkpoint ~net ~config ~checkpoint
+             else Runtime_agent.build ~net ~config) with
             | Ok agent -> agent
             | Error error -> fail (Agent_core.Error.to_string error) in
           (
@@ -2762,8 +2761,8 @@ let test_runtime_trimmed_reasoning_boundary () =
                  ~system_prompt:"continue" ~tools:[tool]) with
               initial_messages = checkpoint.messages; model_input_projection = Some project } in
           let agent = match
-            (if resume then Runtime_agent.resume_from_checkpoint ~sw ~net ~config ~checkpoint
-             else Runtime_agent.build ~sw ~net ~config) with
+            (if resume then Runtime_agent.resume_from_checkpoint ~net ~config ~checkpoint
+             else Runtime_agent.build ~net ~config) with
             | Ok agent -> agent
             | Error error -> fail (Agent_core.Error.to_string error) in
           (
@@ -2842,11 +2841,10 @@ let run_projection_case ~resume =
       if resume
       then
         Runtime_agent.resume_from_checkpoint
-          ~sw
           ~net
           ~config
           ~checkpoint:(context_fit_checkpoint ())
-      else Runtime_agent.build ~sw ~net ~config
+      else Runtime_agent.build ~net ~config
     in
     let agent =
       match agent with
@@ -2898,11 +2896,10 @@ let run_pre_dispatch_serialization_observer_case ~resume =
       if resume
       then
         Runtime_agent.resume_from_checkpoint
-          ~sw
           ~net
           ~config
           ~checkpoint:(context_fit_checkpoint ())
-      else Runtime_agent.build ~sw ~net ~config
+      else Runtime_agent.build ~net ~config
     in
     let agent =
       match agent with

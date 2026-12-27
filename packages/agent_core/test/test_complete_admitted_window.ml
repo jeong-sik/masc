@@ -104,13 +104,13 @@ let with_count_endpoint f =
   let server = Cohttp_eio.Server.make ~callback:handler () in
   Eio.Fiber.fork_daemon ~sw (fun () ->
     Cohttp_eio.Server.run socket server ~on_error:(fun _ -> ()));
-  f ~sw ~net ~base_url:(Printf.sprintf "http://127.0.0.1:%d" port)
+  f ~net ~base_url:(Printf.sprintf "http://127.0.0.1:%d" port)
 ;;
 
 let complete_admitted_under_a_spent_window ~stream =
   let result, reached =
     with_count_endpoint
-    @@ fun ~sw ~net ~base_url ->
+    @@ fun ~net ~base_url ->
     let prepared =
       Complete.prepare_request ~config:(config ~max_concurrent_requests:1 base_url) ~messages ()
     in
@@ -125,7 +125,7 @@ let complete_admitted_under_a_spent_window ~stream =
       else Complete.Completion { call_window = unbounded_window }
     in
     let admitted =
-      match Complete.measure_request ~sw ~net ~next_stage serialized with
+      match Complete.measure_request ~net ~next_stage serialized with
       | Error _ -> fail "expected an unbounded measurement to measure"
       | Ok measured ->
         (match Complete.admit_request ~now_unix_s:0 ~max_context_tokens:512 measured with
@@ -148,7 +148,6 @@ let complete_admitted_under_a_spent_window ~stream =
       if stream
       then
         (Complete.complete_stream_admitted
-          ~sw
           ~net
           ~admission_window:(spent_window ())
           ~transport
@@ -157,7 +156,6 @@ let complete_admitted_under_a_spent_window ~stream =
           ()).Llm_provider.Completion_outcome.result
       else
         (Complete.complete_admitted
-          ~sw
           ~net
           ~transport
           admitted

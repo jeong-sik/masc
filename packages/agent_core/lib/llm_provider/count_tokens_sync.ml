@@ -90,7 +90,6 @@ let count_anthropic_staged
       ?connection_cache
       ?clock
       ?timeout_s
-      ~sw:_
       ~net
       ~(config : Provider_config.t)
       ~messages
@@ -217,7 +216,6 @@ let measure_completion_request_staged
       ?connection_cache
       ?clock
       ?timeout_s
-      ~sw
       ~net
       (request : Llm_transport.completion_request)
   =
@@ -239,7 +237,6 @@ let measure_completion_request_staged
          ?connection_cache
          ?clock
          ?timeout_s
-         ~sw
          ~net
          ~config
          ~messages:request.messages
@@ -275,9 +272,9 @@ let measure_completion_request_staged
             }))
 ;;
 
-let measure_completion_request ?connection_cache ?clock ?timeout_s ~sw ~net request =
+let measure_completion_request ?connection_cache ?clock ?timeout_s ~net request =
   match
-    measure_completion_request_staged ?connection_cache ?clock ?timeout_s ~sw ~net request
+    measure_completion_request_staged ?connection_cache ?clock ?timeout_s ~net request
   with
   | Ok measurement -> Ok measurement
   | Error (Completion_request_failed (error, _)) -> Error error

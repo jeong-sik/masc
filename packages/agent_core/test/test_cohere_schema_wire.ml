@@ -37,18 +37,18 @@ let with_peer ~stream f =
     let server = Cohttp_eio.Server.make ~callback () in
     Eio.Fiber.first
       (fun () -> Cohttp_eio.Server.run socket server ~on_error:raise)
-      (fun () -> f ~sw ~net:env#net
+      (fun () -> f ~net:env#net
           ~url:(Printf.sprintf "http://127.0.0.1:%d" port) captured)))
 
 let test_complete_sync_and_sse () =
   List.iter (fun stream -> List.iter (fun (requested_schema, expected_schema) ->
-    with_peer ~stream (fun ~sw ~net ~url captured ->
+    with_peer ~stream (fun ~net ~url captured ->
       let config = Provider_config.make ~kind:OpenAI_compat ~provider_id:"cohere"
         ~model_id:"command-r-plus" ~base_url:url ~request_path:"/chat/completions"
         ~api_key:"fixture-only" ~response_format:(Types.JsonSchema requested_schema) () in
       let result = if stream then
-          Complete.complete_stream ~sw ~net ~config ~messages ~on_event:(fun _ -> ()) ()
-        else Complete.complete ~sw ~net ~config ~messages () in
+          Complete.complete_stream ~net ~config ~messages ~on_event:(fun _ -> ()) ()
+        else Complete.complete ~net ~config ~messages () in
       ignore (get_ok "Complete must parse the peer response" result.Completion_outcome.result);
       let body = match !captured with Some body -> Yojson.Safe.from_string body
         | None -> fail "peer received no request" in
@@ -91,13 +91,13 @@ let test_explicit_override_and_provider_isolation () =
     (wire json_mode = `Assoc [ "type", `String "json_object" ])
 
 let test_mistral_and_kimi_declarations () =
-  List.iter (fun stream -> with_peer ~stream (fun ~sw ~net ~url captured ->
+  List.iter (fun stream -> with_peer ~stream (fun ~net ~url captured ->
     let config = Provider_config.make ~kind:OpenAI_compat ~provider_id:"mistral"
       ~model_id:"mistral-large" ~base_url:url ~api_key:"fixture-only"
       ~response_format:(Types.JsonSchema (Types.Raw_schema schema)) () in
     let outcome = if stream then
-        Complete.complete_stream ~sw ~net ~config ~messages ~on_event:(fun _ -> ()) ()
-      else Complete.complete ~sw ~net ~config ~messages () in
+        Complete.complete_stream ~net ~config ~messages ~on_event:(fun _ -> ()) ()
+      else Complete.complete ~net ~config ~messages () in
     ignore (get_ok "Mistral peer completion" outcome.Completion_outcome.result);
     let body = match !captured with Some body -> Yojson.Safe.from_string body
       | None -> fail "Mistral peer received no request" in

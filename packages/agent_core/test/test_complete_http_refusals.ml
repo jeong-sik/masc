@@ -14,7 +14,7 @@ let test_complete_http_error () =
       start_mock_server ~sw ~net:env#net ~status:`Bad_request "bad request body"
     in
     let config = make_config url in
-    match (Complete.complete ~sw ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
+    match (Complete.complete ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
     | Ok _ -> fail "expected Error"
     | Error (Http_error.HttpError { code; _ }) ->
       check int "status 400" 400 code;
@@ -41,7 +41,7 @@ let test_complete_http_empty_error_body_has_context () =
         ~max_tokens:100
         ()
     in
-    match (Complete.complete ~sw ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
+    match (Complete.complete ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
     | Ok _ -> fail "expected Error"
     | Error (Http_error.HttpError { code; body = Http_error.Received body; _ }) ->
       check int "status 404" 404 code;
@@ -94,9 +94,9 @@ let refusal_on
      let result =
        match seam with
        | Sync_seam ->
-         (Complete.complete ~sw ~net:env#net ~config ~messages ()).Completion_outcome.result
+         (Complete.complete ~net:env#net ~config ~messages ()).Completion_outcome.result
        | Stream_seam ->
-         (Complete.complete_stream ~sw ~net:env#net ~config ~messages ~on_event:(fun _ -> ()) ())
+         (Complete.complete_stream ~net:env#net ~config ~messages ~on_event:(fun _ -> ()) ())
            .Completion_outcome.result
      in
      seen
@@ -228,9 +228,9 @@ let refusal_failure_on ~seam ~status ?response_headers body =
      let result =
        match seam with
        | Sync_seam ->
-         (Complete.complete ~sw ~net:env#net ~config ~messages ()).Completion_outcome.result
+         (Complete.complete ~net:env#net ~config ~messages ()).Completion_outcome.result
        | Stream_seam ->
-         (Complete.complete_stream ~sw ~net:env#net ~config ~messages ~on_event:(fun _ -> ()) ())
+         (Complete.complete_stream ~net:env#net ~config ~messages ~on_event:(fun _ -> ()) ())
            .Completion_outcome.result
      in
      seen
@@ -307,7 +307,7 @@ let test_complete_non_retryable () =
     @@ fun sw ->
     let url = start_mock_server ~sw ~net:env#net ~status:`Unauthorized "unauthorized" in
     let config = make_config url in
-    match (Complete.complete ~sw ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
+    match (Complete.complete ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
     | Ok _ -> fail "expected Error"
     | Error (Http_error.HttpError { code; _ }) ->
       check int "401" 401 code;

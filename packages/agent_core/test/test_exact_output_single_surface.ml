@@ -417,7 +417,7 @@ let test_shared_responses_generation_calls () =
   let prelude = sse created (event created (response "in_progress")) in
   let exercise ?(status = `OK) ?(grant = true) mode ~body ~accepted ~evidence =
     let claims = ref 0 and terminals = ref [] in
-    let result, posts, _, captures = with_server ~response:body ~status @@ fun ~sw ~net ~clock ~base_url ->
+    let result, posts, _, captures = with_server ~response:body ~status @@ fun ~sw:_ ~net ~clock ~base_url ->
       let cap = capabilities ~native:false ~json:true in
       let generation_authority =
         Generation_dispatch.authority ~identity:"responses test" ~claim:(fun ~request_sha256:_ ->
@@ -431,9 +431,9 @@ let test_shared_responses_generation_calls () =
         ~generation_authority () in
       let messages = [msg "give a named object"] in
       match mode with
-      | `Sync -> Result.is_ok (Complete.complete ~sw ~net ~clock ~config ~messages ()).result
+      | `Sync -> Result.is_ok (Complete.complete ~net ~clock ~config ~messages ()).result
       | `Stream -> Result.is_ok
-          (Complete.complete_stream ~sw ~net ~clock ~config ~messages ~on_event:ignore ()).result
+          (Complete.complete_stream ~net ~clock ~config ~messages ~on_event:ignore ()).result
       | `Exact ->
         let declared : EO.declared_target = { target_ref = "shared-responses"; binding = config;
           credential = EO.Credential_not_declared; body_timeout_s = Some fixture_body_timeout_s;
@@ -510,7 +510,7 @@ let test_shared_native_generation_calls () =
     let response = Yojson.Safe.to_string (`Assoc ["model",`String "fixture";"done",`Bool done_;
       "done_reason",`String "stop";"message",`Assoc ["role",`String "assistant";"content",`String content]]) in
     let claims = ref 0 and terminals = ref [] in
-    let accepted, posts, _, _ = with_server ~response @@ fun ~sw ~net ~clock ~base_url ->
+    let accepted, posts, _, _ = with_server ~response @@ fun ~sw:_ ~net ~clock ~base_url ->
       let generation_authority = G.authority ~identity:"fixture authority" ~claim:(fun ~request_sha256 ->
         incr claims;
         check int "frozen operation hash" 64 (String.length request_sha256);
@@ -523,9 +523,9 @@ let test_shared_native_generation_calls () =
         ~generation_authority () in
       let messages = [msg "give a named object"] in
       match mode with
-      | `Sync -> Result.is_ok (Complete.complete ~sw ~net ~clock ~config ~messages ()).result
+      | `Sync -> Result.is_ok (Complete.complete ~net ~clock ~config ~messages ()).result
       | `Stream -> Result.is_ok
-          (Complete.complete_stream ~sw ~net ~clock ~config ~messages ~on_event:ignore ()).result
+          (Complete.complete_stream ~net ~clock ~config ~messages ~on_event:ignore ()).result
       | `Exact ->
         let declared : EO.declared_target = {target_ref="shared-slot";binding=config;
           credential=EO.Credential_not_declared;body_timeout_s=Some fixture_body_timeout_s;
@@ -570,7 +570,7 @@ let test_received_terminal_precedes_failing_observer () =
       | `Stream, (`Exception | `Cancel) -> frame ^ "\n"
       | `Stream, `Timeout | `Sync, _ -> frame in
     let propagated, posts, _, _ =
-      with_server ~response @@ fun ~sw ~net ~clock ~base_url ->
+      with_server ~response @@ fun ~sw:_ ~net ~clock ~base_url ->
       let config =
         Provider_config.make ~kind:Ollama ~provider_id:"ollama" ~model_id:"fixture"
           ~base_url ~request_path:"/api/chat" ~connect_timeout_s:30.
@@ -582,10 +582,10 @@ let test_received_terminal_precedes_failing_observer () =
       try
         (match mode with
          | `Sync ->
-           ignore (Complete_sync.complete_http ~sw ~net ~clock ~config ~messages ~tools:[]
+           ignore (Complete_sync.complete_http ~net ~clock ~config ~messages ~tools:[]
              ~on_http_status:(fun ~provider:_ ~model_id:_ ~status:_ -> observe ()) ())
          | `Stream ->
-           ignore (Complete_stream.complete_stream_http ~sw ~net ~clock ~config ~messages
+           ignore (Complete_stream.complete_stream_http ~net ~clock ~config ~messages
              ~tools:[] ~on_event:ignore
              ~observe_wire_chunk:(fun ~provider:_ ~model:_ ~chunk:_ -> observe ()) ()));
         false

@@ -5,13 +5,13 @@ open Result.Syntax
 let override : Lane_addon_instance.backend option ref = ref None
 let sampling_factory = ref None
 let register_sampling_factory factory = sampling_factory := Some factory
-let prepare_sampling_handler ~sw ~store ~instance_id ~(package : package) ~binding =
+let prepare_sampling_handler ~store ~instance_id ~(package : package) ~binding =
   match package.model_access with
   | Model_disabled -> Ok None
   | Host_sampling ->
       let* factory = match !sampling_factory with Some factory -> Ok factory
         | None -> Error "host sampling runtime is unavailable" in
-      factory ~sw ~store ~instance_id ~package ~binding |> Result.map Option.some
+      factory ~store ~instance_id ~package ~binding |> Result.map Option.some
 (* A browser worker serves its package's one source, given that source's
    table in the runtime.toml this server loaded and no other. A source whose
    table is missing does not start. *)
@@ -212,7 +212,7 @@ let backend ~store ~artifact_store () = match !override with
                    | Error failure -> Log.Misc.error "Cancelled native resources remain retained: %s" (Lifecycle.failure_detail failure));
                raise exn)
         | Container container ->
-          let* sampling_handler = prepare_sampling_handler ~sw ~store ~instance_id ~package ~binding
+          let* sampling_handler = prepare_sampling_handler ~store ~instance_id ~package ~binding
             |> Result.map_error (fun detail -> Lifecycle.Worker_failed detail) in
           let recorded = ref None in
           let on_engine engine =

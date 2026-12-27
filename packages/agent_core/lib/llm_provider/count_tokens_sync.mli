@@ -64,7 +64,6 @@ val measure_completion_request
   :  ?connection_cache:Http_connection.cache
   -> ?clock:_ Eio.Time.clock
   -> ?timeout_s:float
-  -> sw:Eio.Switch.t
   -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> Llm_transport.completion_request
   -> (completion_request_measurement, completion_request_error) result

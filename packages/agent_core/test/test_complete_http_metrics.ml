@@ -34,7 +34,7 @@ let test_complete_metrics () =
             status_calls := (provider, model_id, status) :: !status_calls)
       }
     in
-    match (Complete.complete ~sw ~net:env#net ~config ~messages ~metrics ()).Llm_provider.Completion_outcome.result with
+    match (Complete.complete ~net:env#net ~config ~messages ~metrics ()).Llm_provider.Completion_outcome.result with
     | Ok _ ->
       check int "start" 1 !start_count;
       check int "end" 1 !end_count;
@@ -74,7 +74,7 @@ let test_complete_tool_call_metrics () =
             tool_calls := (provider, model_id, count) :: !tool_calls)
       }
     in
-    match (Complete.complete ~sw ~net:env#net ~config ~messages ~metrics ()).Llm_provider.Completion_outcome.result with
+    match (Complete.complete ~net:env#net ~config ~messages ~metrics ()).Llm_provider.Completion_outcome.result with
     | Ok resp ->
       check bool "stop tool use" true (resp.stop_reason = Types.StopToolUse);
       (match !tool_calls with
@@ -111,7 +111,7 @@ let test_complete_error_metrics () =
             status_calls := (provider, model_id, status) :: !status_calls)
       }
     in
-    match (Complete.complete ~sw ~net:env#net ~config ~messages ~metrics ()).Llm_provider.Completion_outcome.result with
+    match (Complete.complete ~net:env#net ~config ~messages ~metrics ()).Llm_provider.Completion_outcome.result with
     | Ok _ -> fail "expected Error"
     | Error _ ->
       check int "error callback" 1 !error_count;
@@ -144,7 +144,6 @@ let test_complete_stream_http_error_metrics_uses_fallback () =
     in
     (match
        Complete_stream.complete_stream_http
-         ~sw
          ~net:env#net
          ~metrics
          ~config
@@ -176,7 +175,7 @@ let test_sync_observed_status ~injected () =
       let url = start_mock_server ~sw ~net:env#net ~status body in
       let config = make_config url in
       let transport =
-        if injected then Some (Complete.make_http_transport ~sw ~net:env#net ()) else None
+        if injected then Some (Complete.make_http_transport ~net:env#net ()) else None
       in
       let calls = ref [] in
       let metrics : Metrics.t =
@@ -185,7 +184,7 @@ let test_sync_observed_status ~injected () =
             calls := (provider, model_id, status) :: !calls)
         }
       in
-      let outcome = Complete.complete ~sw ~net:env#net ?transport ~config ~messages ~metrics () in
+      let outcome = Complete.complete ~net:env#net ?transport ~config ~messages ~metrics () in
       check bool "provider result" succeeds (Result.is_ok outcome.result);
       check
         (list (triple string string int))
@@ -211,7 +210,7 @@ let test_sync_status_after_admission ~injected () =
     let url = start_mock_server ~sw ~net:env#net ~status:`Created (anthropic_response "ok") in
     let config = { (make_config url) with max_concurrent_requests = Some 1 } in
     let transport =
-      if injected then Some (Complete.make_http_transport ~sw ~net:env#net ~clock ()) else None
+      if injected then Some (Complete.make_http_transport ~net:env#net ~clock ()) else None
     in
     let active = ref [] in
     let metrics : Metrics.t =
@@ -228,7 +227,7 @@ let test_sync_status_after_admission ~injected () =
       }
     in
     let outcome =
-      Complete.complete ~sw ~net:env#net ~clock ~config ~messages ?transport
+      Complete.complete ~net:env#net ~clock ~config ~messages ?transport
         ~metrics ~body_timeout_s:1. ~call_timeout_s:1. ()
     in
     check bool "delayed exporter preserves completion" true (Result.is_ok outcome.result);
@@ -240,8 +239,6 @@ let test_sync_status_after_admission ~injected () =
 let test_stream_admission_starts_with_wait () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let clock = Eio_mock.Clock.make () in
   let config =
     { (make_openai_config "http://stream-admission.test") with
@@ -253,7 +250,7 @@ let test_stream_admission_starts_with_wait () =
   in
   let transport = make_transport (Ok (mock_transport_response "immediate")) in
   let outcome =
-    Complete.complete_stream ~sw ~net:env#net ~clock ~transport ~config ~messages
+    Complete.complete_stream ~net:env#net ~clock ~transport ~config ~messages
       ~metrics ~on_event:ignore ~admission_timeout_s:1. ()
   in
   check bool "a free permit has no queue delay" true (Result.is_ok outcome.result)
@@ -262,8 +259,6 @@ let test_stream_admission_starts_with_wait () =
 let test_custom_transport_explicit_status () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let config = make_openai_config "http://unused.test" in
   let statuses = ref [] in
   let metrics : Metrics.t =
@@ -284,7 +279,7 @@ let test_custom_transport_explicit_status () =
         transport.invoke_sync request)
     }
   in
-  let outcome = Complete.complete ~sw ~net:env#net ~transport ~config ~messages ~metrics () in
+  let outcome = Complete.complete ~net:env#net ~transport ~config ~messages ~metrics () in
   check bool "custom completion succeeds" true (Result.is_ok outcome.result);
   check (list int) "only reported statuses, in order" [ 429; 202 ] (List.rev !statuses)
 ;;
@@ -337,7 +332,7 @@ let test_metrics_global_used_when_no_per_call_metrics () =
       ~finally:(fun () -> Metrics.set_global previous)
       (fun () ->
          (* Deliberately do NOT pass ~metrics — global should take effect. *)
-         match (Complete.complete ~sw ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
+         match (Complete.complete ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
          | Ok _ ->
            check int "global on_http_status fired once" 1 (List.length !status_calls);
            Eio.Switch.fail sw Exit
@@ -353,7 +348,7 @@ let test_complete_injected_http_transport_preserves_stream_status_metrics () =
     Eio.Switch.run
     @@ fun sw ->
     let url = start_sse_server ~sw ~net:env#net (anthropic_sse_response "streamed") in
-    let transport = Complete.make_http_transport ~sw ~net:env#net () in
+    let transport = Complete.make_http_transport ~net:env#net () in
     let status_calls = ref [] in
     let metrics : Metrics.t =
       { Metrics.noop with
@@ -364,7 +359,6 @@ let test_complete_injected_http_transport_preserves_stream_status_metrics () =
     in
     (match
        (Complete.complete_stream
-         ~sw
          ~net:env#net
          ~transport
          ~config:(make_config url)

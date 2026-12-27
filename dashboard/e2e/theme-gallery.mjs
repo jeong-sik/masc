@@ -13,6 +13,7 @@ import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts
 import { checkChooser, checkNarrowChooser, chooseWithMotion } from './theme-chooser.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkConversations } from './theme-conversations.mjs'
+import { checkDesignBoard } from './theme-design-board.mjs'
 import { checkFlowOrders, withFlowReadings } from './theme-flow-orders.mjs'
 import { checkCustomPalettes } from './theme-palette-check.mjs'
 import { checkWorkshop } from './theme-workshop.mjs'
@@ -141,6 +142,7 @@ async function scenario(origin, mobile, journey) {
     })
     const page = await context.newPage()
     page.on('pageerror', error => errors.push(String(error)))
+    if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
     const trigger = page.locator('.dl-trigger')
     const dialog = page.locator('[role=dialog].dl-gallery')
     const option = id => dialog.locator(`[data-theme-option="${id}"]`)
@@ -297,7 +299,7 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
-  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'gallery']) {
+  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'design', 'gallery']) {
     for (const mobile of journey === 'flows' ? [false] : [false, true]) {
       try {
         await scenario(origin, mobile, journey)

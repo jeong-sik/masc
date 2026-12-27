@@ -38,6 +38,7 @@ for p in (str(RADIO_PKG_DIR), str(ADDONS_DIR), str(SCRIPTS_LIB_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+import build_version
 import clock_model
 from models import (MAX_CONFIG_BYTES, StationConfig, binding_id, directory, load_spotify_toml, plain,
                     read_private_file, slug, workspace_root)
@@ -264,6 +265,20 @@ def _atomic_write_private(target: Path, content: str):
         raise
 
 
+def _source_record() -> str:
+    """Name the radio source at HEAD and the last commit that changed it.
+
+    The worker compares the name with the one its MASC was built with. Both
+    values stay the same while the radio does, so publishing an unchanged
+    radio from a later commit still yields the same package.
+    """
+    try:
+        return subprocess.run(["sh", str(SCRIPTS_LIB_DIR / "radio-source-id.sh"), str(REPO_ROOT)],
+                              check=True, capture_output=True, text=True).stdout
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise ValueError(f"Cannot name the radio source at HEAD of {REPO_ROOT}") from exc
+
+
 def _package_digest(staging: Path) -> str:
     h = hashlib.sha256()
     for p in sorted(staging.rglob("*")):
@@ -305,6 +320,7 @@ def _release_source(staging: Path, manifest_source: bytes, package_files: tuple[
     inputs = {
         "scripts/install-radio.py": Path(__file__).read_bytes(),
         "scripts/lib/stable_executable.py": (SCRIPTS_LIB_DIR / "stable_executable.py").read_bytes(),
+        "scripts/lib/radio-source-id.sh": (SCRIPTS_LIB_DIR / "radio-source-id.sh").read_bytes(),
         "addons/protocol.py": (staging / "protocol.py").read_bytes(),
         "addons/radio/lane.toml": manifest_source,
         **{f"addons/radio/{rel}": (staging / rel).read_bytes() for rel in package_files},
@@ -1358,9 +1374,9 @@ def install_radio(args) -> dict:
         for name, source in programs.items():
             _carry_program(name, source, staging)
 
-        manifest_dst = staging / "lane.toml"
-        manifest_dst.write_text(manifest_text, encoding="utf-8")
-        os.chmod(manifest_dst, 0o600)
+        for name, text in (("lane.toml", manifest_text), (build_version.RECORD, _source_record())):
+            (staging / name).write_text(text, encoding="utf-8")
+            os.chmod(staging / name, 0o600)
 
         digest = _package_digest(staging)
         releases = workspace / "packages" / f".{installation}.published"

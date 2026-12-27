@@ -22,6 +22,7 @@ schema={"type":"object","properties":{
     "action":{"type":"object","properties":{},"additionalProperties":False}},
     "required":["context","request_id","action"],"additionalProperties":False}
 with open(os.path.join(root,"spawned"),"w") as out: out.write(str(os.getpid()))
+with open(os.path.join(root,"radio_source"),"w") as out: out.write(os.environ.get("MASC_RADIO_SOURCE",""))
 if len(sys.argv)>2:
     with open(os.path.join(sys.argv[2],"starts"),"a") as out: out.write("start\n")
 for line in sys.stdin:
@@ -97,6 +98,11 @@ let native_installation_with_slot seed_slot () = with_fixture (fun clock root co
   let pid = captured |> member "resource" |> member "pid" |> Yojson.Safe.Util.to_int in
   check int "resource identifies actual payload" pid
     (In_channel.with_open_bin (Filename.concat root "spawned") In_channel.input_all |> int_of_string);
+  check (array string) "the worker is told which radio source this MASC was built with"
+    Lane_addon_radio_source.environment
+    (match In_channel.with_open_bin (Filename.concat root "radio_source") In_channel.input_all with
+     | "" -> [||]
+     | source -> [|"MASC_RADIO_SOURCE=" ^ source|]);
   let action = ["instance_id",`String id;"expected_incarnation",`String id;
     "request_id",`String "once";"action",`Assoc []] in
   ignore (dispatch config Lane_addon_operation.Act action);

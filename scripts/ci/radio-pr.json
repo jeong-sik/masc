@@ -2,6 +2,7 @@
   "web": [
     "addons/tests/test_radio_web.py",
     "addons/tests/test_radio_receiver_version.py",
+    "addons/tests/test_radio_build_version.py",
     "addons/tests/test_radio_song_notes.py",
     "addons/tests/test_radio_song_cards.py",
     "addons/tests/test_radio_show_songs.py"
@@ -21,9 +22,11 @@
     "addons/tests/radio_fixture.py",
     "addons/tests/radio_script_desk_case.py",
     "addons/tests/stdio_fixture.py",
+    "addons/tests/test_radio_publication.py",
     "addons/tests/test_radio_reserve.py",
     "scripts/install-radio.py",
     "scripts/lib/stable_executable.py",
+    "scripts/lib/radio-source-id.sh",
     "scripts/radio-ctl.py",
     "scripts/ci/run-radio-tests.sh",
     "scripts/ci/run_tests_without_skips.py"

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import contextlib
 import logging
 import os
@@ -27,6 +27,7 @@ if not (HERE / "protocol.py").is_file():
 
 from air import AirEngine, LocalPlayback
 import airplay
+import build_version
 from clock_decider import Decider
 from clock_shadow import ClockShadow
 from daily_studio import daily_loop
@@ -133,9 +134,12 @@ class RadioWorker:
         hub: BroadcastHub | None = None,
         max_reply_bytes: int = 524288,
         receiver: ReceiverWatch | None = None,
+        build: Mapping[str, str] | None = None,
     ):
         self.store = store
         self.receiver = receiver
+        # Which radio this is. A publish starts a new worker, so it holds for the process.
+        self.build = build or {}
         self.config = config
         self.search = search
         self.air = air
@@ -188,6 +192,7 @@ class RadioWorker:
             for r in self.store.listeners.station_hours(first=last, last=last):
                 reading.update(listeners_last_hour_low=r.low, listeners_last_hour_high=r.high,
                                listeners_last_hour_average=round(r.average, 1))
+        reading.update(self.build)
         if self.receiver is not None:
             reading.update(self.receiver.fields(now))
         return {
@@ -1078,7 +1083,7 @@ async def run_station(args, sock):
         air.song_cards = SongCards(store.db, notes) if notes else None
         # Bind the installed media capabilities before reconciling any reviewed excerpts.
         worker = RadioWorker(store, config, search, air, hub=hub, max_reply_bytes=args.max_reply_bytes,
-                             receiver=receiver)
+                             receiver=receiver, build=build_version.readings(HERE, os.environ))
         air.reconcile_on_boot()
         for ch in config.station.channels:
             if not ch.enabled:

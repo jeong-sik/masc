@@ -718,14 +718,11 @@ let file_of
   | None, Error why -> Refused why
 ;;
 
-let patch_view (doc : Patchbay_toml.patch_doc) =
-  let of_seat ((_ : Patchbay_first_class.slug), (spec : Patchbay_signal.utility_spec)) =
-    match spec with
-    | `Gate _ | `Switch _ -> None
-    | `Fusion_seat ({ role; preset = _ } : Patchbay_panel.t) ->
-      (match role with
-       | Input | Output -> None
-       | Panel (_, model) | First_judge (_, model) | Final_judge (model, _) -> Some model.order)
+let patch_view ~default_order (doc : Patchbay_toml.patch_doc) =
+  let utilities = doc.utilities in
+  let of_panel preset =
+    Patchbay_fusion_wiring.of_patch ~utilities ~cables:doc.cables ~preset
+    |> Patchbay_fusion_wiring.orders_asked ~default_order
   in
   let asked = Patchbay_tool_cables.judges_asked ~patch_id:doc.id doc.cables in
   let of_judge (judge : Patchbay_judges.judge) =
@@ -733,7 +730,10 @@ let patch_view (doc : Patchbay_toml.patch_doc) =
     then Some judge.order
     else None
   in
-  match List.filter_map of_seat doc.utilities @ List.filter_map of_judge doc.judges with
+  match
+    List.concat_map of_panel (Patchbay_fusion_wiring.presets ~utilities)
+    @ List.filter_map of_judge doc.judges
+  with
   | [] -> None
   | _ :: _ as called when doc.enabled ->
     Some
@@ -807,6 +807,6 @@ let load ~now ~(config : Workspace.config) ~described ~asked ~patches =
                 ~positions)
     ; jobs = job_views ~now ~step_of ~described ~asked readings settings
     ; media = seat_views ~now ~step_of readings settings.media
-    ; patches = List.filter_map patch_view patches
+    ; patches = List.filter_map (patch_view ~default_order:snapshot.rs_default_route) patches
     }
 ;;

@@ -154,3 +154,56 @@ Proof. intros [] decision_recorded []; reflexivity. Qed.
 Theorem a_decline_cannot_outlive_its_record :
   forall current answer, reply true true false current answer = Retire.
 Proof. reflexivity. Qed.
+
+(** A call made over station audio can cross a bulletin and survive
+    the instant between a clip ending and the next clock observation. *)
+Inductive interval := Silence | Covering | Between_cuts | Other_audio.
+Inductive backlog := Empty | Bulletins | Committed.
+
+Definition heard_during (air : interval) (quiet preferred reminder retried : bool) : decision :=
+  match air with
+  | Silence => route true (quiet && preferred)
+  | Covering => route true preferred
+  | Between_cuts => if reminder || retried then Wait else Retire
+  | Other_audio => Wait
+  end.
+
+Definition in_break (valid occupied : bool) (queue : backlog) (air report : decision) : decision :=
+  if valid && negb occupied then
+    match queue with
+    | Committed => Retire
+    | Bulletins => Wait
+    | Empty => together air report
+    end
+  else Retire.
+
+Theorem no_delivery_in_unobserved_silence :
+  forall preferred reminder retried,
+    heard_during Silence false preferred reminder retried = Wait.
+Proof. reflexivity. Qed.
+
+Theorem between_cuts_only_a_fresh_call_is_lost :
+  forall quiet preferred reminder retried,
+    heard_during Between_cuts quiet preferred reminder retried = Retire <->
+    reminder = false /\ retried = false.
+Proof. intros quiet preferred [] []; cbn; intuition discriminate. Qed.
+
+Theorem an_ordinary_queue_retires_the_call :
+  forall valid occupied air report,
+    in_break valid occupied Committed air report = Retire.
+Proof. intros [] [] air report; reflexivity. Qed.
+
+Theorem a_bulletin_can_only_delay_a_valid_call :
+  forall valid occupied air report,
+    in_break valid occupied Bulletins air report = Wait <->
+    valid = true /\ occupied = false.
+Proof. intros [] [] air report; cbn; intuition discriminate. Qed.
+
+Theorem a_call_needs_its_original_break_and_a_current_report :
+  forall valid occupied queue air report,
+    in_break valid occupied queue air report = Deliver <->
+    valid = true /\ occupied = false /\ queue = Empty /\ air = Deliver /\ report = Deliver.
+Proof.
+  intros [] [] [] air report; cbn; try solve [intuition discriminate].
+  pose proof (delivery_requires_both_assignment_and_line air report). intuition.
+Qed.

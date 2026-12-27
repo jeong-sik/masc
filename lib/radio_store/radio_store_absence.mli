@@ -15,6 +15,12 @@ val microphone : t -> string
 (** Key of the durable wait for the presenter after a song. *)
 
 type anchor = Clip of string | Gap of string
+val gap : slot:int -> last:string option -> anchor
+
+val reminder_key : string -> string
+val report_key : string -> string
+(** Both keys name the original call id. *)
+
 val name : t -> anchor -> string
 (** A clip id, or the last audible start when nothing plays. *)
 
@@ -34,6 +40,10 @@ val recover : Radio_store_database.t -> t -> (call option, string) result
     a colleague's bulletin immediately took over at the cut. Ignore
     a signal naming a different clip or presenter. The newest replacement
     keeps the receipt. Read in the same snapshot as {!scope}. *)
+
+val current : Radio_store_database.t -> t -> anchor -> (call option, string) result
+(** Prefer the current gap's own call, then follow actual starts back
+    through station recordings. Never resume or change a signal. *)
 
 val uncovered :
   Radio_store_database.t -> t -> string -> (Radio_store_signal.kept option, string) result

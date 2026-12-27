@@ -14,6 +14,11 @@
   line-height: 1.25;
 }
 
+.db-versions .db-implementation {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .db-versions label {
   min-width: 0;
   font-size: var(--fs-14);

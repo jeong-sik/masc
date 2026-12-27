@@ -179,3 +179,12 @@ type follow_up =
 val reconcile : bool -> signal -> follow_up
 
 val reminder : int -> int -> int option -> bool
+
+type pursuit =
+| Call_once
+| Leave_alone
+| Check_receipt
+
+val pursue : bool -> bool -> bool -> state option -> pursuit
+
+val fresh_break : bool -> bool -> bool

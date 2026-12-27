@@ -23,3 +23,7 @@ Print Assumptions only_a_superseded_call_extends_the_same_wait.
 Print Assumptions a_later_song_cue_settles_the_absence.
 Print Assumptions only_a_suspended_absence_is_resumed.
 Print Assumptions a_reminder_waits_for_the_receipt.
+Print Assumptions only_a_superseded_call_can_be_replaced.
+Print Assumptions checking_a_receipt_requires_delivery.
+Print Assumptions the_first_gap_after_a_song_needs_a_call.
+Print Assumptions a_song_reopens_only_a_new_break.

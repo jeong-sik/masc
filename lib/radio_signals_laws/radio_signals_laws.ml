@@ -838,3 +838,28 @@ let reminder delay now = function
   (&&) ((<) 0 delay)
     ((<=) delay ((fun a b -> if a <= b then 0 else a - b) now sent))
 | None -> false
+
+type pursuit =
+| Call_once
+| Leave_alone
+| Check_receipt
+
+(** val pursue : bool -> bool -> bool -> state option -> pursuit **)
+
+let pursue waiting after_song same = function
+| Some s ->
+  (match s with
+   | Waiting -> Leave_alone
+   | Stopped why ->
+     (match why with
+      | Superseded -> if same then Leave_alone else Call_once
+      | Primary_returned -> Leave_alone
+      | Out_of_attempts -> Leave_alone
+      | Closed -> Leave_alone)
+   | Delivered -> Check_receipt)
+| None -> if (&&) waiting (negb after_song) then Leave_alone else Call_once
+
+(** val fresh_break : bool -> bool -> bool **)
+
+let fresh_break after_song same_anchor =
+  (&&) after_song (negb same_anchor)

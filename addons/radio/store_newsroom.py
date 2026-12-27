@@ -1074,15 +1074,17 @@ class NewsroomSignalsStoreMixin(StoreSession):
 
     # Suspending a fill or solo cue during review does not recall a request
     # already on the wire. Only that delivery can settle its own ID. A
-    # withdrawn review invitation or guest request remains closed. Settle
-    # a superseded preparation or music commission only if its original
-    # outcome is definitive. A displaced commission keeps its delivery ID.
+    # withdrawn review invitation or guest request remains closed. A
+    # superseded preparation, commission or calendar edition can still
+    # receive a definitive answer. The next edition compares against the
+    # last one the editor actually received.
     _SETTLE_SIGNAL = f"""
         WHERE id=? AND delivered_at IS NULL AND (terminal_error IS NULL OR (
             terminal_error='primary_returned' AND kind IN (?, ?)
             AND {_RESUMABLE_BREAK_SQL})
             OR (terminal_error='superseded' AND (
-                kind=? OR (kind=? AND json_extract(payload_json,'$.reason') IN ('music_research','day_plan','reserve_needed')))))
+                kind=? OR (kind=? AND json_extract(payload_json,'$.reason') IN
+                    ('music_research','day_plan','reserve_needed','calendar_review')))))
     """
 
     def mark_signal_delivered(self, signal_id: str, receipt_id: str, now: float, *, current=None):

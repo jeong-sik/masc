@@ -69,7 +69,10 @@ function phrase(key, channel = 0) {
 }
 const take = async (...tracks) => ({ bytes: await encodeMidiFile({ tracks, division: 480 }) })
 
-it('plays the selected written bar through one mapped, explicitly chosen port and hands focus back', async () => {
+it.each([
+  { unit: 'bars', label: '2마디', duration: 4000 },
+  { unit: 'beats', label: '2마디 1번째 박 – 2마디 2번째 박', duration: 2000 },
+])('labels and plays the same selected $unit on an explicitly chosen port and hands focus back', async ({ unit, label, duration }) => {
   const { host, controller, tick, ui, route, output, request, choose } = harness()
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const stop = vi.fn()
@@ -82,11 +85,19 @@ it('plays the selected written bar through one mapped, explicitly chosen port an
   onTestFinished(() => { editor.destroy(); vi.unstubAllGlobals() })
   const gp = key => host.querySelector('[data-gp="' + key + '"]')
   gp('after').click()
+  if (unit === 'beats') {
+    change(gp('unit'), unit)
+    gp('paper').dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'ArrowRight', shiftKey: true, bubbles: true, cancelable: true,
+    }))
+    expect(gp('span').textContent).toBe(label)
+  }
   gp('play').click()
   gp('midiOut').click()
   expect(stop).toHaveBeenCalled()
   change(ui('scope'), 'selection')
   await tick()
+  const shown = ui('scope').selectedOptions[0].textContent
   expect(request).not.toHaveBeenCalled()
   expect(ui('play').disabled).toBe(true)
   expect(ui('routes').children).toHaveLength(1)
@@ -106,9 +117,11 @@ it('plays the selected written bar through one mapped, explicitly chosen port an
   expect(messages).toContainEqual([0xb6, 32, 2])
   expect(messages).toContainEqual([0xc6, 17])
   expect(messages.filter(m => m[0] === 0x96 && m[2] > 0).map(m => m[1])).toEqual([59])
-  expect(ui('progress').max).toBeCloseTo(4000)
+  // Two and four written beats last two and four seconds at half speed.
+  expect(ui('progress').max).toBeCloseTo(duration)
+  expect(shown).toBe('선택 구간 (' + label + ') · 첫 연주')
   expect(ui('controls').disabled).toBe(true)
-  await vi.advanceTimersByTimeAsync(4050)
+  await vi.advanceTimersByTimeAsync(duration + 50)
   expect(output.send.mock.calls.filter(([m]) => m[0] === 0x96 && m[2] > 0)).toHaveLength(2)
   ui('close').click()
   await tick()

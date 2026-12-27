@@ -1,4 +1,4 @@
-import type { ChangeEvent } from 'react'
+import { useRef, type ChangeEvent, type ClipboardEvent } from 'react'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
 import { ok } from '../../lib/result'
@@ -17,8 +17,7 @@ interface Entry {
   readonly literal: boolean
 }
 
-// A tag with nothing after it can occur mid-edit. Only removing the tag
-// clears the choice to include it in the ID or path.
+// A tag with nothing after it can occur while the name is being edited.
 function taggedPayload(source: Source, raw: string): string | null {
   if (source.kind === 'note') return null
   const text = raw.trim()
@@ -82,6 +81,9 @@ export function GoalMeasurementEntry({ revision, draft, setDraft, current, busy,
   const source = draft?.source ?? sources[0]
   const entries: MeasurementDraft['evidence'] = draft?.evidence ?? {}
   const entry = entries[source.kind] ?? { text: '', literal: false }
+  // The paste event has the old selection. Only the subsequent input
+  // confirms a replacement. Leave the clipboard and undo stack to the browser.
+  const replacing = useRef<Entry | null>(null)
   const tagged = taggedPayload(source, entry.text)
   const payload = tagged !== null && !entry.literal ? tagged : entry.text.trim()
   const reference = payload ? `${source.kind}:${payload}` : null
@@ -119,9 +121,16 @@ export function GoalMeasurementEntry({ revision, draft, setDraft, current, busy,
       </div>
       <label className="wk-field">${source.label}
         <textarea className="wk-textarea" rows="2" value=${entry.text} disabled=${disabled}
+          onPaste=${(e: ClipboardEvent<HTMLTextAreaElement>) => {
+            const { selectionStart, selectionEnd, value } = e.currentTarget
+            replacing.current = selectionStart === 0 && selectionEnd === value.length ? entry : null
+          }}
           onChange=${(e: ChangeEvent<HTMLTextAreaElement>) => {
             const text = e.currentTarget.value
-            changeEntry({ text, literal: entry.literal && taggedPayload(source, text) !== null })
+            const newReference = replacing.current === entry && e.nativeEvent instanceof InputEvent
+              && e.nativeEvent.inputType === 'insertFromPaste'
+            replacing.current = null
+            changeEntry({ text, literal: entry.literal && !newReference && taggedPayload(source, text) !== null })
           }} />
       </label>
       ${tagged !== null && html`

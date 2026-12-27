@@ -250,17 +250,26 @@ describe('Goals tab: the latest measurement and its evidence', () => {
     await waitFor(() => expect(shellToasts.peek().some(t => t.tone === 'success')).toBe(true))
   })
 
-  it('forgets the literal choice when the tag is removed and a new reference is pasted', async () => {
-    const evidence = 'task:next'
+  it.each([
+    { action: 'remove the tag', from: null, inputType: 'insertText', evidence: 'task:next' },
+    { action: 'paste over the whole value', from: 0, inputType: 'insertFromPaste', evidence: 'task:next' },
+    { action: 'paste over the name', from: 'task:'.length, inputType: 'insertFromPaste', evidence: 'task:task:next' },
+    { action: 'type after a cancelled paste', from: 0, inputType: 'insertText', evidence: 'task:task:next' },
+  ])('applies the literal choice to the intended entry when I $action', async ({ from, inputType, evidence }) => {
     const result = { ...saved, measurement: { ...saved.measurement, evidence } }
     const write = vi.fn(() => ({ goals: [initial], result, isError: false }))
     const { view, save } = await start(write)
     fireEvent.change(view.getByLabelText('근거 유형'), { target: { value: 'task' } })
-    const field = view.getByLabelText('근거로 쓸 할 일 ID')
+    const field = view.getByLabelText<HTMLTextAreaElement>('근거로 쓸 할 일 ID')
     fireEvent.change(field, { target: { value: 'task:first' } })
     fireEvent.click(view.getByRole('checkbox', { name: 'task:까지 ID에 포함' }))
-    fireEvent.change(field, { target: { value: 'first' } })
-    fireEvent.change(field, { target: { value: evidence } })
+    if (from === null) {
+      fireEvent.change(field, { target: { value: 'first' } })
+    } else {
+      field.setSelectionRange(from, field.value.length)
+      expect(fireEvent.paste(field)).toBe(true)
+    }
+    fireEvent.input(field, { inputType, target: { value: 'task:next' } })
     fireEvent.click(save)
     await waitFor(() => expect(write).toHaveBeenCalledWith(expect.objectContaining({
       arguments: expect.objectContaining({ evidence }),

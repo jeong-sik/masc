@@ -5,7 +5,7 @@ import type { Ground, Grip } from '../kit/hand'
 import { askOnPile, placeOnPile, type Pile } from '../kit/pile'
 import type { Measure } from '../kit/words'
 import type { Box, StageSize, Thing } from '../look'
-import { directKeeper, type FlowScene, type SceneAsk, type SceneKeeper } from '../scene'
+import { directKeeper, turnSeconds, type FlowScene, type SceneAsk, type SceneKeeper } from '../scene'
 import { fontAt } from './fonts'
 import { floorOf, hallOf, type Hall, type Held, type Seat } from './hall'
 import { isLocked, woundsOf, type Wound } from './marks'
@@ -99,7 +99,8 @@ export function planOf(scene: FlowScene, size: Pick<StageSize, 'width' | 'height
     const keeper = known.get(at[i] ?? '')
     if (keeper === undefined) { free.push(seat); continue }
     const candle = candleOf(keeper.name), turns = keeper.activity === 'turning'
-    const full = !turns ? 0 : keeper.turnStartedAt === null ? 0.04 : clamp(0.02, Math.sqrt(Math.max(0, unix - keeper.turnStartedAt) / FULL_SEC), 1), burnt = burntBy(turns ? full : 0)
+    const duration = turnSeconds(keeper, unix)
+    const full = !turns ? 0 : duration === null ? 0.04 : clamp(0.02, Math.sqrt(duration / FULL_SEC), 1), burnt = burntBy(full)
     const mood: Mood = keeper.activity === 'unobserved' ? 'ghost' : turns ? 'awake' : seat.place === 'floor' ? 'out' : seat.place
     if (seat.place === 'floor') {
       const wide = next.wide.has(keeper.name), left = seat.x - seat.w / 2, right = seat.x + seat.w / 2

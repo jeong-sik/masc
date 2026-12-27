@@ -5,7 +5,7 @@ import { DAY_SLOTS, FLOW_TINTS, HALF_HOUR_SEC, type FlowScene, type SceneEnd, ty
 export const NOW = 1_800_000_000
 
 export const keeper = (name: string, more: Partial<SceneKeeper> = {}): SceneKeeper => ({
-  name, group: null, activity: 'idle', turnStartedAt: null, doing: null, tool: null, task: null, tail: null,
+  name, group: null, activity: 'idle', turnStartedAt: null, turnUntil: null, doing: null, tool: null, task: null, tail: null,
   backlog: 0, queued: [], scheduled: null, contextPct: null, turns: null, ...more,
 })
 export const working = (name: string, backlog = 0): SceneKeeper => keeper(name, { activity: 'turning', turnStartedAt: NOW - 60, backlog })

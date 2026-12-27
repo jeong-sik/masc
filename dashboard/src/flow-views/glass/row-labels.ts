@@ -4,7 +4,7 @@ import { at, el, keyed, put } from '../kit/elements'
 import type { Faces } from '../kit/faces'
 import type { Lighting } from '../kit/lighting'
 import { amount, fitName, spanOf, type Measure } from '../kit/words'
-import { MUCH_BACKLOG, type SceneKeeper } from '../scene'
+import { MUCH_BACKLOG, turnSeconds, type SceneKeeper } from '../scene'
 import type { Left } from './beams'
 import { FACE } from './fonts'
 import { CHOIR_FACE, CHOIR_STEP, choirFaces, type Plan } from './plan'
@@ -151,7 +151,7 @@ export function rowLabels(layer: HTMLElement, faces: Faces, measure: Measure, co
       rows.each(({ keeper: name }, element) => {
         const keeper = name === null ? undefined : known.get(name), time = element.querySelector('.time')
         if (keeper === undefined || time === null) return
-        const lasts = keeper.activity === 'turning' && keeper.turnStartedAt !== null ? unix - keeper.turnStartedAt : null
+        const lasts = turnSeconds(keeper, unix)
         element.classList.toggle('long', lasts !== null && lasts >= LONG_TURN)
         if (lasts === null) put(time, stateOf(keeper))
         else spanInto(time, lasts, '', '')

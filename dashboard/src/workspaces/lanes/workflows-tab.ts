@@ -59,7 +59,7 @@ import { parseKeeperTurnPreviewEvent } from '../keepers/keeper-observer-events'
 import { loadKeeperRoster, readKeeperRosterSources } from '../keepers/keeper-roster-read'
 import type { KeeperRosterItem } from '../keepers/types'
 import { isWaitingUnavailable } from '../keepers/turn-context'
-import { keeperTurnsObservation } from '../keepers/turn-elapsed'
+import { useKeeperTurnsObservation } from '../keepers/turn-elapsed'
 import { readLaneAddons } from '../runtime/addon-address'
 import { rackOf } from '../runtime/addon-rack'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../runtime/types'
@@ -466,7 +466,7 @@ function WorkflowsTabPatchbayHost(props: {
         : null,
     [readWhole, listData.turnsObs, listData.listingObs, listData.snapshot.keepers],
   )
-  const turnsObservation = useMemo(() => keeperTurnsObservation(listData.turnsObs), [listData.turnsObs])
+  const turnsObservation = useKeeperTurnsObservation(listData.turnsObs)
   const owners = useKeeperOwners(listData.listingObs)
   const personalKeepers = useMemo(() => new Set(owners.keys()), [owners])
 
@@ -1102,7 +1102,7 @@ function WorkflowsTabBoard(props: {
     graphql,
   )
 
-  const turnsObservation = useMemo(() => keeperTurnsObservation(turnsObs), [turnsObs])
+  const turnsObservation = useKeeperTurnsObservation(turnsObs)
   const trimmedFilter = filterQuery.trim()
   const filterActive = trimmedFilter !== ''
 

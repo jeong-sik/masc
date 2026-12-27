@@ -3,10 +3,9 @@
 import type { ReadonlySignal } from '@preact/signals-react'
 import { html } from '../../../lib/html'
 import { keeperPath } from '../../../routes/paths'
-import { ACTIVITY_WORD } from '../../../lib/keeper-activity'
 import { amount as digits } from '../../../flow-views/kit/words'
 import { waitingText } from '../../../flow-views/waiting'
-import { DayBars, Face, Running } from './look-parts'
+import { DayBars, Face, TurnStatus } from './look-parts'
 import type { Faces } from '../../../flow-views/open-stage'
 import { directKeeper, type FlowScene, type SceneKeeper } from '../../../flow-views/scene'
 
@@ -52,9 +51,7 @@ export function KeeperCard({ keeper, scene, clock, until, faces }: {
         ${group !== null && html`<p className="lk-soft">${group}</p>`}
       </div>
     </header>
-    ${keeper.turnStartedAt === null
-      ? html`<p className="lk-big lk-big--word">${ACTIVITY_WORD[keeper.activity]}</p>`
-      : html`<${Running} since=${keeper.turnStartedAt} clock=${clock} />`}
+    <${TurnStatus} keeper=${keeper} clock=${clock} />
     ${(keeper.doing !== null || keeper.task !== null) && html`
       <div className="lk-now">
         ${keeper.doing !== null && html`<p>${keeper.doing}</p>`}

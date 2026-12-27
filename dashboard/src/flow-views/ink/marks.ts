@@ -1,6 +1,7 @@
 /** What is said beside the water: how much waits before a Keeper, and what did not arrive. It stands wherever there is room for the words. */
 
 import { amount, spanOf, type Measure } from '../kit/words'
+import { turnSeconds } from '../scene'
 import { shapeOf } from './candle'
 import type { Area } from './easel'
 import { FONT } from './faces'
@@ -27,7 +28,7 @@ export const flameTop = ({ lot, keeper }: Stand, candle: Plan['candle']): number
 const RISE = 0.72
 /** The smoke of a candle is as long as its turn has lasted, up to where it would reach those behind it. */
 export const smokeOf = (stand: Stand, unix: number, candle: Plan['candle']): number => {
-  const { lot, keeper } = stand, minutes = keeper.turnStartedAt === null ? 0 : Math.max(0, unix - keeper.turnStartedAt) / 60
+  const { lot, keeper } = stand, minutes = (turnSeconds(keeper, unix) ?? 0) / 60
   return Math.max(10, Math.min(lot.row === 'near' ? 76 : 50, (flameTop(stand, candle) - lot.sky - 18) / RISE, 12 + minutes * 2.05))
 }
 /** Where the time of a turn stands: at the end of its smoke. */

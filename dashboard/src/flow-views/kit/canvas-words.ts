@@ -1,6 +1,6 @@
 import type { Box } from '../look'
 import { ACTIVITY_WORD, runningCount } from '../../lib/keeper-activity'
-import { activityCount, type FlowScene, type SceneFlow, type SceneKeeper } from '../scene'
+import { activityCount, turnSeconds, type FlowScene, type SceneFlow, type SceneKeeper } from '../scene'
 import type { Paint, Region } from './canvas'
 import { initialsOf } from './faces'
 import { amount, fitLines, fitName, spanOf, type FontAt } from './words'
@@ -71,7 +71,8 @@ export function age(seconds: number) {
 
 export const numberOf = (value: number | null) => value === null ? '?' : amount(value)
 export function activity(k: SceneKeeper, unix: number) {
-  return k.activity === 'turning' && k.turnStartedAt !== null ? age(unix - k.turnStartedAt) : ACTIVITY_WORD[k.activity]
+  const seconds = turnSeconds(k, unix)
+  return seconds === null ? ACTIVITY_WORD[k.activity] : age(seconds)
 }
 
 export function census(scene: FlowScene) {

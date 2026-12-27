@@ -3,7 +3,7 @@
 import { at, caption, el, keyed, put, type Caption } from '../kit/elements'
 import type { Lighting } from '../kit/lighting'
 import { amount } from '../kit/words'
-import { DAY_SLOTS, directKeeper, HALF_HOUR_SEC, type FlowScene, type SceneAsk } from '../scene'
+import { DAY_SLOTS, directKeeper, HALF_HOUR_SEC, turnSeconds, type FlowScene, type SceneAsk } from '../scene'
 import { FONT } from './faces'
 import { textColour } from './inks'
 import { span, timeAt, type Mark } from './marks'
@@ -82,7 +82,7 @@ export function labelsIn(layer: HTMLElement): Labels {
     if (plan === null) return
     const { candle } = plan
     turns.each((s, element) => {
-      const { turnStartedAt } = s.keeper, seconds = turnStartedAt === null ? null : unix - turnStartedAt, long = seconds !== null && seconds >= LONG_TURN, size = long ? 27 * Math.min(1, 0.55 + s.lot.u * 0.3) : 14
+      const seconds = turnSeconds(s.keeper, unix), long = seconds !== null && seconds >= LONG_TURN, size = long ? 27 * Math.min(1, 0.55 + s.lot.u * 0.3) : 14
       put(element, seconds === null ? '' : span(seconds))
       css(element, 'font', (long ? FONT.brush : FONT.pen)(size))
       at(element, s.lot.x, Math.max(2, timeAt(s, unix, candle) - size))

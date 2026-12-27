@@ -50,9 +50,13 @@ export interface SceneInput {
   readonly nowSec: number
   /** Unix seconds up to which the roster and the flows are known. Null while they follow the server. */
   readonly keepersUntil: number | null
+  /** The turn observation has its own clock, independent of the listing and the flows. */
+  readonly turnsUntil: number | null
   readonly flowsUntil: number | null
   /** False when the look's clock runs on past `flowsUntil`, so that a time since then says nothing of a flow. */
   readonly flowAgesHold: boolean
+  /** An older question keeps its place even when its current age is unknown. */
+  readonly askAgesHold: boolean
 }
 
 function dayStart(nowSec: number): number {
@@ -84,6 +88,7 @@ function readKeepers(input: SceneInput, dayStartsAt: number): SceneKeeper[] {
       group: facts.group,
       activity: facts.activity,
       turnStartedAt: facts.activeTurnStartedAtMs === null ? null : facts.activeTurnStartedAtMs / 1000,
+      turnUntil: facts.activeTurnStartedAtMs === null ? null : input.turnsUntil,
       doing: facts.activeTurnDoing?.phrase ?? null,
       tool: brief?.kind === 'tool' ? brief.name : null,
       task: keeperTaskText(facts, tasks.byId),
@@ -220,15 +225,16 @@ function readFlows(
   return patches.patches.map((patch) => readFlow(patch, tints.get(patch.id) ?? 0, input.reader, day, endsOf(patch), jackRingsFor(patches.outJacks, patch.cables)))
 }
 
-function readAsks(asks: readonly OpenKeeperAsk[]): SceneAsk[] {
-  return asks.map((ask) => ({
+function readAsks(asks: readonly OpenKeeperAsk[], agesHold: boolean): SceneAsk[] {
+  const ordered = [...asks].sort((a, b) => (a.askedAt ?? Number.MAX_VALUE) - (b.askedAt ?? Number.MAX_VALUE))
+  return ordered.map((ask) => ({
     id: ask.askId,
     keeper: ask.keeper,
-    askedAt: ask.askedAt,
+    askedAt: agesHold ? ask.askedAt : null,
     text: ask.promptSummary ?? ask.context ?? '',
     questionCount: ask.questionCount,
     canAnswer: ask.viewerCanAnswer,
-  })).sort((a, b) => (a.askedAt ?? Number.MAX_VALUE) - (b.askedAt ?? Number.MAX_VALUE))
+  }))
 }
 
 /** `before` is the scene drawn now: it gives the flows their order, and what did not change its identity. */
@@ -240,6 +246,6 @@ export function readScene(input: SceneInput, before: FlowScene | null): FlowScen
   const flows = input.patches === null
     ? null
     : keepSame(flowsBefore, orderFlows(flowsBefore, readFlows(input.patches, input, dayStartsAt, keepers, groups)), (flow) => flow.id)
-  const asks = input.asks === null ? null : keepSame(before?.asks ?? [], readAsks(input.asks), (ask) => ask.id)
+  const asks = input.asks === null ? null : keepSame(before?.asks ?? [], readAsks(input.asks, input.askAgesHold), (ask) => ask.id)
   return { dayStartsAt, keepers, groups, flows, asks, diskPct: input.diskPct, laying: input.laying }
 }

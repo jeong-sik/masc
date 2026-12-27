@@ -106,7 +106,10 @@ test('export uses the unsaved MIDI track at its source PPQ and does not alter th
   const song = await run({ op: 'import', name: 'keys.mid', data })
   const id = song.tracks[0].notes[0].id
   const { score, midi } = await gp(run, song, { edits: [{ kind: 'change', id, tick: 120, duration: 240, pitch: 65 }] })
-  assert.equal(score.tracks[0].staves[0].isStringed, false)
+  const [keys] = score.tracks
+  assert.equal(keys.playbackInfo.program, 0)
+  assert.equal(keys.staves[0].showStandardNotation, true)
+  assert.equal(keys.staves[0].showTablature, false)
   assert.deepEqual(heard(midi), [[0, 240, 65, 480]])
   assert.deepEqual(heard((await run({ op: 'open', id: song.id })).midi), [[0, 0, 60, 480]])
   assert.equal((await run({ op: 'export', id: song.id, format: 'original' })).data, data)

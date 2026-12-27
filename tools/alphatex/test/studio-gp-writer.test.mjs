@@ -94,6 +94,40 @@ test('the returned model is the one read from the output, and altered notation o
   assert.throws(() => writeGpScore(engine, input, { read: () => other }))
 })
 
+test('reopening checks the selected notation even when the exported notes sound identical', () => {
+  const keys = track([note(60, 0, 960)], { ...options, staff: 'treble' })
+  const kit = { ...track([note(36, 0, 480)], options, 'kit'), channel: 9 }
+  const input = song(keys, kit)
+  const { bytes } = writeGpScore(engine, input)
+  const { score, midi } = playScore(bytes)
+  for (const part of score.tracks) {
+    assert.equal(part.staves[0].showStandardNotation, true)
+    assert.equal(part.staves[0].showTablature, false)
+  }
+  assert.deepEqual(attacks(midi), [[0, 0, 60, 960], [1, 0, 36, 480]])
+  for (const flag of ['showStandardNotation', 'showTablature', 'showSlash', 'showNumbered']) {
+    const reopened = playScore(bytes)
+    const staff = reopened.score.tracks[0].staves[0]
+    staff[flag] = !staff[flag]
+    assert.throws(() => writeGpScore(engine, input, { read: () => reopened }), flag)
+  }
+})
+
+test('an explicit TAB part still requires the original tuning and fingering', () => {
+  const input = song(track([note(64, 0, 960)], { ...options, staff: 'tab' }))
+  const { bytes, score } = writeGpScore(engine, input)
+  assert.equal(score.tracks[0].staves[0].showTablature, true)
+  for (const change of [
+    staff => { staff.capo++ },
+    staff => { staff.tuning[0]++ },
+    staff => { staff.bars[0].voices[0].beats[0].notes[0].fret++ },
+  ]) {
+    const reopened = playScore(bytes)
+    change(reopened.score.tracks[0].staves[0])
+    assert.throws(() => writeGpScore(engine, input, { read: () => reopened }))
+  }
+})
+
 test('rejects oversized scores and invalid clocks, keys or options without changing the input', () => {
   const input = song(track([note(60, 0, 960)], options))
   const before = structuredClone(input)

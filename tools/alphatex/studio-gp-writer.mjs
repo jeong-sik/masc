@@ -5,6 +5,7 @@ import { scorePerformance } from './score-performance.mjs'
 import { attackDynamic } from './studio-dynamics.mjs'
 import { beatStream, gpDurations, gpTimeline, voicesFor } from './studio-gp-rhythm.mjs'
 import { instrumentFor, staffFor, stringsFor } from './studio-sheet.mjs'
+import { notationFlags } from './studio-web/gp-track-views.mjs'
 import { drumChannel } from './studio-web/harmony.mjs'
 import { degreeOf, fingersFor } from './studio-web/score-layout.mjs'
 
@@ -77,7 +78,10 @@ function playableStaff(model, score, sheet, source) {
   if (sound.level !== undefined) playback.volume = Math.round(sound.level * 16 / 127)
   if (sound.pan !== undefined) playback.balance = Math.round(sound.pan * 16 / 127)
   staff.isPercussion = drum
-  if (drum) return { staff, clef: model.Clef.Neutral, noteOf: percussionNotes(model, track) }
+  if (drum) {
+    staff.showTablature = false
+    return { staff, clef: model.Clef.Neutral, noteOf: percussionNotes(model, track) }
+  }
 
   const choice = source.transcription?.staff ?? 'auto'
   const instrument = instrumentFor(sheet, source)
@@ -144,8 +148,10 @@ function sameVoice(voice, read) {
 }
 
 function checkStaff({ staff, fingers, noteOf }, read, source, bars) {
-  if (!read || read.isPercussion !== staff.isPercussion || read.isStringed !== staff.isStringed ||
-      read.showTablature !== staff.showTablature || read.displayTranspositionPitch !== staff.displayTranspositionPitch ||
+  // GP7 also stores strings and frets for piano notes. PartConfiguration
+  // records which notation was selected. Check explicit fingerings below.
+  if (!read || read.isPercussion !== staff.isPercussion || notationFlags(read) !== notationFlags(staff) ||
+      read.displayTranspositionPitch !== staff.displayTranspositionPitch ||
       read.track.playbackInfo.program !== staff.track.playbackInfo.program) fail(source.name + ' 트랙')
   for (const [i, expected] of staff.bars.entries()) {
     const bar = read.bars[i]

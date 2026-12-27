@@ -5,7 +5,7 @@ import { alongLines } from '../src/carry/fades.ts'
 import { finish } from '../src/carry/finish.ts'
 import { inPageSpace } from '../src/carry/groups.ts'
 import { isReference, type Pdf, put, readPdf, rewrite } from '../src/carry/pdf.ts'
-import { picturesOn } from '../src/carry/pictured.ts'
+import { isSmooth, picturesOn } from '../src/carry/pictured.ts'
 
 const stream = (head: string, body: string) => { const packed = deflateSync(body).toString('latin1'); return `<<${head}\n/Filter /FlateDecode\n/Length ${packed.length}>> stream\n${packed}\nendstream` }
 /** A PDF as Skia writes one: the objects one after the other, the first of them its root and the last what it tells of itself, and a table of their places. */
@@ -39,6 +39,8 @@ test('a picture is found wherever a PDF has it, with the place where it is seen 
   // What fills something is seen in all of it.
   assert.deepEqual(told('/Pattern cs\n/P7 scn\n0 0 75 37.5 re\nf\n'), [['ground', 0, 50, 100, 50, 600]])
   assert.deepEqual(told('/G9 gs\n0 0 0 rg\n0 0 150 75 re\nf\n'), [['mask', 0, 0, 66.667, 66.667, 108]])
+  // What fills letters is seen where they stand: a fifth of their size from there on.
+  assert.deepEqual(told('/Pattern cs\n/P7 scn\nBT\n/F1 20 Tf\n1 0 0 1 30 25 Tm\n15 10 Td\n<01> Tj\nET\n'), [['ground', 60, 48, 5.333, 5.333, 600]])
   // A line of px that is drawn out loses nothing: with such lines Skia goes on beyond the edge of a picture.
   assert.deepEqual(seen(readPdf(pageOf('q\n150 0 0 75 0 0 cm\n/X5 Do\nQ\n', [PICTURE.replace('75', '1'), ...NAMED.slice(1)]))), [['itself', 0, 0, 200, 100, 72]])
 })
@@ -49,6 +51,16 @@ test('nothing else of a PDF is taken for a picture', () => {
   assert.deepEqual(told('q\n75 0 0 75 150 0 cm\n/X5 Do\nQ\nq\n0 0 15 75 re\nW\nn\n1 0 0 1 75 0 cm\n/X6 Do\nQ\n'), [])
   // A colour takes the place of a pattern.
   assert.deepEqual(told('/Pattern cs\n/P7 scn\nq\n0 0 0 rg\n0 0 75 75 re\nf\nQ\n'), [])
+})
+
+test('a picture of few pixels is as good as one of many only where nobody can tell them apart', () => {
+  const ACROSS = 4, picture = (tells: string, ...light: readonly number[]) => stream(`/Subtype /Image\n/Width ${ACROSS}\n/Height ${light.length / ACROSS}\n${tells}`, String.fromCharCode(...light))
+  const smooth = (light: readonly number[], shown?: readonly number[]) => { const pdf = readPdf(pageOf('', [picture(shown ? '/SMask 6 0 R\n' : '', ...light), picture('', ...shown ?? light), PICTURE, PICTURE, '<<>>'])); return isSmooth(pdf, { object: 5 }) }
+  assert.deepEqual([smooth([10, 13, 16, 19, 12, 15, 18, 21]), smooth([10, 13, 16, 90, 12, 15, 18, 91]), smooth([10, 13, 16, 19, 90, 93, 96, 99])], [true, false, false])
+  // What is not seen has any colour, and what is half seen has half of it.
+  assert.deepEqual([smooth([99, 2, 55, 0], [0, 0, 0, 0]), smooth([99, 99, 99, 99], [0, 3, 6, 9]), smooth([99, 99, 99, 99], [0, 0, 99, 99])], [true, true, false])
+  // This one is packed in another way, so nobody has looked at it.
+  assert.equal(isSmooth(readPdf(pageOf('', NAMED)), { object: 5 }), false)
 })
 
 test('an object that is written anew leaves the rest of a PDF where it can be found', () => {
@@ -120,14 +132,16 @@ test('a gradient that fades has the same colour everywhere, and no viewer has to
     return readPdf(rewrite(file, alongLines(readPdf(file))))
   }
   for (const finds of ['pop', 'dup mul exch dup mul add sqrt']) {
-    const pdf = drawnBy(finds), shading = pdf.under(pdf.page, '/Resources', '/Pattern', '/P7', '/Shading'), at = pdf.numbers(pdf.under(shading, '/Coords')), program = pdf.body(pdf.under(shading, '/Function'))
-    /** A line has two ends, and a circle around another one two centres, each with a radius. */
-    const along = (x: number, y: number) => { const [a = 0, b = 0, c = 0, d = 0, , r = 0] = at; return at.length === 4 ? ((x - a) * (c - a) + (y - b) * (d - b)) / ((c - a) ** 2 + (d - b) ** 2) : (Math.hypot(x - a, y - b) - c) / (r - c) }
+    const pdf = drawnBy(finds), pattern = pdf.under(pdf.page, '/Resources', '/Pattern', '/P7'), shading = pdf.under(pattern, '/Shading'), at = pdf.numbers(pdf.under(shading, '/Coords')), program = pdf.body(pdf.under(shading, '/Function')), [wide = 0, , , high = 0, left = 0, low = 0] = pdf.numbers(pdf.under(pattern, '/Matrix'))
+    /** A line has two ends, and a circle around another one two centres, each with a radius. The place is one of the page. */
+    const along = (across: number, up: number) => { const [a = 0, b = 0, c = 0, d = 0, , r = 0] = at, x = (across - left) / wide, y = (up - low) / high; return at.length === 4 ? ((x - a) * (c - a) + (y - b) * (d - b)) / ((c - a) ** 2 + (d - b) ** 2) : (Math.hypot(x - a, y - b) - c) / (r - c) }
     for (const [x, y] of [[-0.4, 0.3], [0, 0], [0.1, 0.2], [0.5, -0.4], [0.69, 0.05], [0.9, 0.9]] as const) {
-      const [is, was] = [leaves(program, Math.min(1, Math.max(0, along(x, y)))), leaves(`{${finds}\n${FADES}`, x, y)]
+      const [is, was] = [leaves(program, Math.min(1, Math.max(0, along(60 * x + 30, 50 - 40 * y)))), leaves(`{${finds}\n${FADES}`, x, y)]
       assert.ok(is.length === 3 && is.every((n, i) => Math.abs(n - was[i]!) < 1e-9), `${finds} at ${x}, ${y}: ${is.join(' ')} for ${was.join(' ')}`)
     }
     assert.deepEqual([pdf.follow(pdf.under(shading, '/ShadingType')), pdf.numbers(pdf.under(shading, '/Function', '/Domain')), seen(pdf)], [at.length === 4 ? 2 : 3, [0, 1], []])
+    // Now and then Firefox makes one dot of a circle around 0,0.
+    if (at.length > 4) assert.notDeepEqual(at.slice(0, 2), [0, 0])
   }
   // One that is seen in depth has no such line, so it stays a program and can be told.
   assert.deepEqual(seen(drawnBy('dup .186 mul 2 index -.107 mul 1.05 add add 3 1 roll 2 index div 3 1 roll exch div exch\npop')), [['program', 0, 0, 100, 100, 0]])

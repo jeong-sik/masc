@@ -16,6 +16,23 @@ export interface Pictured {
   readonly dots: number
   /** Whether it is shown itself, fills something, tells how much of something is seen, is a letter of a font, such as an emoji, or is a gradient by a program, which has no dots of its own. */
   readonly as: 'itself' | 'ground' | 'mask' | 'letter' | 'program'
+  /** Where the PDF has it. */
+  readonly picture: Value | undefined
+}
+
+/** Whether its pixels are so much like those beside them that nobody sees where one ends, as with a soft light or what is blurred far. It is as good with few of them. */
+export function isSmooth({ under, follow, body }: Pdf, picture: Value | undefined): boolean {
+  const SEEN = 4, [across = 0, down = 0] = ['/Width', '/Height'].map(name => Number(follow(under(picture, name)))), size = across * down
+  const [colours, shown] = [picture, under(picture, '/SMask')].map(one => Buffer.from(body(one), 'latin1')), channels = colours!.length / size
+  // Any other is packed in a way that is not read here, or holds more than one of them in a byte.
+  if (!(channels === 1 || channels === 3) || (shown!.length > 0 && shown!.length !== size)) return false
+  /** How much of a colour is there. What is not seen has no colour of its own. */
+  const light = (at: number, channel: number) => (colours![at * channels + channel]! * (shown![at] ?? 255)) / 255
+  for (let at = 0; at < size; at++) for (const beside of [at % across ? at - 1 : at, at < across ? at : at - across]) {
+    if (Math.abs((shown![at] ?? 0) - (shown![beside] ?? 0)) > SEEN) return false
+    for (let channel = 0; channel < channels; channel++) if (Math.abs(light(at, channel) - light(beside, channel)) > SEEN) return false
+  }
+  return true
 }
 
 interface Box { readonly left: number; readonly low: number; readonly right: number; readonly high: number }
@@ -30,6 +47,8 @@ const reach = (box: Box, [a, b, c, d, e, f]: Matrix, x: number, y: number): Box 
   return { left: Math.min(box.left, across), low: Math.min(box.low, up), right: Math.max(box.right, across), high: Math.max(box.high, up) }
 }
 const UNIT = [[0, 0], [1, 0], [0, 1], [1, 1]] as const
+/** So much of its size every letter has, from where it stands to the right and upwards. */
+const LETTER = 0.2
 /** Two edges that are nearer than this are the same one, told with other digits. */
 const THIN = 0.01
 const seen = (box: Box) => box.right - box.left > THIN && box.high - box.low > THIN
@@ -49,7 +68,7 @@ export function picturesOn(pdf: Pdf): readonly Pictured[] {
       const pattern = now.ground
       if (pattern === undefined || !seen(box)) return
       // The other kind is a gradient, which stays one.
-      if (pdf.follow(under(pattern, '/Shading', '/ShadingType')) === 1) found.push({ at: placeOf(box), across: 0, down: 0, dots: 0, as: 'program' })
+      if (pdf.follow(under(pattern, '/Shading', '/ShadingType')) === 1) found.push({ at: placeOf(box), across: 0, down: 0, dots: 0, as: 'program', picture: undefined })
       if (pdf.follow(under(pattern, '/PatternType')) === 1) walk(pattern, under(pattern, '/Resources'), times(matrixOf(numbers(under(pattern, '/Matrix'))), from), box, as === 'mask' ? as : 'ground', box)
     }
     const end = () => { if (clips) now = { ...now, clip: both(now.clip, path) }; clips = false; path = NOWHERE }
@@ -68,13 +87,15 @@ export function picturesOn(pdf: Pdf): readonly Pictured[] {
         case 'n': end(); break
         case 'BT': line = SAME; break
         case 'Tm': line = matrixOf(n); break
+        case 'Td': line = times([1, 0, 0, 1, n[0] ?? 0, n[1] ?? 0], line); break
         case 'Tf': now = { ...now, font: under(resources, '/Font', String(given.at(-2))), size: n.at(-1) ?? 0 }; break
         case 'Tj': case 'TJ': {
-          paint(now.clip)
-          const drawn = under(now.font, '/Resources'), letters = pdf.follow(under(now.font, '/CharProcs')), before = found.length
+          const lies = times([now.size, 0, 0, now.size, 0, 0], times(line, now.to)), drawn = under(now.font, '/Resources'), letters = pdf.follow(under(now.font, '/CharProcs'))
+          paint(both(UNIT.reduce((all, [x, y]) => reach(all, lies, x * LETTER, y * LETTER), NOWHERE), now.clip))
+          const before = found.length
           if (!isDictionary(letters) || under(drawn, '/XObject') === undefined) break
           // Those of one font are as fine as each other, so the first that is a picture tells of the line.
-          const at = times(matrixOf(numbers(under(now.font, '/FontMatrix'))), times([now.size, 0, 0, now.size, 0, 0], times(line, now.to)))
+          const at = times(matrixOf(numbers(under(now.font, '/FontMatrix'))), lies)
           for (const letter of letters.values()) if (found.length === before) walk(letter, drawn, at, now.clip, 'letter')
           break
         }
@@ -90,7 +111,7 @@ export function picturesOn(pdf: Pdf): readonly Pictured[] {
           if (pdf.follow(under(drawn, '/Subtype')) === '/Form') { walk(drawn, under(drawn, '/Resources') ?? resources, times(matrixOf(numbers(under(drawn, '/Matrix'))), now.to), now.clip, as, filled); break }
           const across = Number(pdf.follow(under(drawn, '/Width'))), down = Number(pdf.follow(under(drawn, '/Height'))), [a, b, c, d] = now.to, fine = (px: number, long: number) => (px > 1 ? (INCH * px) / long : Infinity)
           const box = filled ?? both(UNIT.reduce((all, [x, y]) => reach(all, now.to, x, y), NOWHERE), now.clip)
-          if (seen(box)) found.push({ at: placeOf(box), across, down, dots: Math.min(fine(across, Math.hypot(a, b)), fine(down, Math.hypot(c, d))), as })
+          if (seen(box)) found.push({ at: placeOf(box), across, down, dots: Math.min(fine(across, Math.hypot(a, b)), fine(down, Math.hypot(c, d))), as, picture: drawn })
         }
       }
       given = []

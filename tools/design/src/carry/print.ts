@@ -4,7 +4,7 @@
 import { platform } from 'node:os'
 import { crc32 } from 'node:zlib'
 import { type Browser, BrowserGone } from '../eyes/browser.ts'
-import { draw, type Drawing, type Frame, TALLEST } from '../eyes/look.ts'
+import { draw, type Drawing, type Frame, type Region, TALLEST } from '../eyes/look.ts'
 import { readPng } from '../eyes/png.ts'
 import { FAR, holdLeft, letGo } from '../eyes/side.ts'
 import { nameOf } from '../frames.ts'
@@ -15,7 +15,7 @@ import { type Bleed, edgeOf, finish } from './finish.ts'
 import { inPx, raise, type Raised, sink } from './grounds.ts'
 import { endLinks, hazierThan, keepDark, keepWhole, namesAt, type Odd, oddOnPaper, onSheet, softerThan } from './paper.ts'
 import { readPdf } from './pdf.ts'
-import { type Pictured, picturesOn } from './pictured.ts'
+import { isSmooth, type Pictured, picturesOn } from './pictured.ts'
 import { dotsOn, enlarged, fineOn, MM, type Size, written } from './sizes.ts'
 import { inPath, type Parcel } from './tar.ts'
 
@@ -57,7 +57,7 @@ const TOLD: Readonly<Record<Odd['why'], readonly [Loss['outcome'], string]>> = {
 const RAISED: Readonly<Record<Raised['as'], string>> = { whole: 'It', ground: 'What it is filled with', mask: 'What it is cut out by', shadow: 'Its shadow inside' }
 const SOFTER: Readonly<Record<Pictured['as'], (dots: number) => string>> = {
   itself: dots => `This picture has ${dots} dots to an inch there. One with more px is sharper on paper, up to 300, unless it is turned in space.`,
-  ground: dots => `Its ground is a picture there with ${dots} dots to an inch.`,
+  ground: dots => `What it is filled with, or its wavy line, is a picture there with ${dots} dots to an inch.`,
   mask: dots => `What it is cut out by is a picture there with ${dots} dots to an inch.`,
   letter: dots => `Its emoji are pictures there with ${dots} dots to an inch.`,
   program: () => 'It is turned in space, so its gradient is a program there. Chrome and Preview draw that as it is, and Evince and Firefox can show other colours.',
@@ -78,6 +78,9 @@ function onPaper(picture: Buffer, dots: number): Buffer {
   size.writeUInt32BE(piece.length - 4); sum.writeUInt32BE(crc32(piece))
   return Buffer.concat([picture.subarray(0, FIRST), size, piece, sum, picture.subarray(FIRST)])
 }
+
+/** Where to look for what it is called. An emoji stands out of its line. */
+const middleOf = ({ x, y, width, height }: Region): Region => ({ x: x + width / 4, y: y + height / 4, width: width / 2, height: height / 2 })
 
 const MOST_NAMED = 8
 /** What happens to all of these in this file, if there are any. */
@@ -132,8 +135,8 @@ async function pageOf(sheet: Drawing, frame: Frame, bleed: Bleed | undefined, su
   // On a Mac the whole font of the emoji goes along once for each size that they have (SerializeOopTypeface in metafile_utils.cc). That is 180 MB each time: ten came through, and eleven did not.
   const printed = await sheet.call('Page.printToPDF', { ...paper, printBackground: true, displayHeaderFooter: false, preferCSSPageSize: true, generateTaggedPDF: true, pageRanges: '1' }).catch((problem: unknown) => { if (problem instanceof BrowserGone) throw problem; return undefined })
   if (!printed) return { files: [], say: [], lost: lossOf(at, ['the sheet'], 'dropped', 'The browser could not print it. On a Mac it cannot where emoji stand in more than ten sizes. The pictures in images/ have all of it.') }
-  const file = finish(await withEmoji(sheet, Buffer.from(String(printed.data), 'base64')), { width, height, titled: await sheet.run(() => document.title.trim() !== ''), bleed }), soft = picturesOn(readPdf(file)).filter(p => p.dots < SOFT)
-  const names = await sheet.run(namesAt, soft.map(({ at: place }) => ({ ...place, x: place.x - around, y: place.y - around })))
+  const file = finish(await withEmoji(sheet, Buffer.from(String(printed.data), 'base64')), { width, height, titled: await sheet.run(() => document.title.trim() !== ''), bleed }), pdf = readPdf(file), soft = picturesOn(pdf).filter(p => p.dots < SOFT && !isSmooth(pdf, p.picture))
+  const names = await sheet.run(namesAt, soft.map(p => (p.as === 'letter' ? middleOf(p.at) : p.at)).map(place => ({ ...place, x: place.x - around, y: place.y - around })))
   return {
     files: [{ name: at, data: file }],
     say: [`${at} is one page of ${inMm(width)}x${inMm(height)} mm${around ? `, with ${inMm(around)} mm around it to cut off` : ''}.`],

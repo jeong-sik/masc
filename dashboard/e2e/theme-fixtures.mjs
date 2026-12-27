@@ -57,7 +57,7 @@ export const boardSearch = {
 }
 const boardReads = new Map([boardList, boardPost, boardFeed].map(({ params }) => [params.name, params.text]))
 
-async function query(url, init) {
+async function query(url, init, roster) {
   const data = fields => Response.json({ data: fields })
   const request = parseGraphqlRequest(url, init)
   if (request && boardReads.has(request.op)) {
@@ -102,15 +102,15 @@ async function query(url, init) {
         backlog: { todo: 0, claimed: 0, inProgress: 0, awaitingVerification: 0, done: 0, cancelled: 0 },
       } })
     case 'KeeperGroupsQuery':
-      return data({ keeperGroups: { __typename: 'KeeperGroupsSnapshot', groups: [], configuredKeeperNames: names } })
+      return data({ keeperGroups: { __typename: 'KeeperGroupsSnapshot', groups: [], configuredKeeperNames: roster.map(k => k.name) } })
     case 'KeeperRosterRelayQuery':
     case 'KeeperRosterNamesQuery':
     case 'PulseDataKeepersQuery':
-      return Response.json(makeKeepersRosterGqlEnvelope({ keepers, observer_instance_id: instance }))
+      return Response.json(makeKeepersRosterGqlEnvelope({ keepers: roster, observer_instance_id: instance }))
     case 'KeeperTurnsRelayQuery':
       return Response.json(makeKeepersTurnsGqlEnvelope({
         observer_instance_id: instance,
-        keepers: names.map(name => ({
+        keepers: roster.map(({ name }) => ({
           keeper_name: name, status: 'ok',
           turn: { lane: 'chat_operation', owner_key: name, started_at_unix: Date.now() / 1000 - 60, preview: null },
         })),
@@ -138,7 +138,7 @@ async function query(url, init) {
   }
 }
 
-async function answer(request, response, missing) {
+async function answer(request, response, missing, fleet) {
   const url = new URL(request.url, 'http://fixture.invalid')
   const path = url.pathname
   const json = value => {
@@ -226,6 +226,10 @@ async function answer(request, response, missing) {
     case '/api/v1/auth/events': {
       response.writeHead(200, observerHeaders)
       response.write(': connected\n\n')
+      if (path === '/api/v1/auth/events') {
+        fleet.observers.add(response)
+        response.once('close', () => fleet.observers.delete(response))
+      }
       // The complete route tour outlives the observer's first idle period.
       const heartbeatMs = Number(observerHeaders['x-masc-sse-idle-timeout-ms']) / 2
       const timer = setInterval(() => response.write(': keep-alive\n\n'), heartbeatMs)
@@ -236,7 +240,7 @@ async function answer(request, response, missing) {
   let body = ''
   for await (const chunk of request) body += chunk
   const init = { method: request.method, body: body || undefined }
-  const result = await (path === '/graphql' ? query(url, init) : routeResponse(url, init, instance) ?? previewFetch(url, init))
+  const result = await (path === '/graphql' ? query(url, init, fleet.roster) : routeResponse(url, init, instance) ?? previewFetch(url, init))
   if (!result.ok) missing.add(graphqlOperation(url, init) ?? path)
   response.writeHead(result.status, { 'Content-Type': 'application/json' })
   response.end(await result.text())
@@ -244,8 +248,9 @@ async function answer(request, response, missing) {
 
 export async function themeFixtures() {
   const missing = new Set()
+  const fleet = { roster: keepers, observers: new Set() }
   const server = createServer((req, res) => {
-    answer(req, res, missing).catch(error => {
+    answer(req, res, missing, fleet).catch(error => {
       res.destroy(error)
       console.error(error)
       process.exitCode = 1
@@ -256,6 +261,14 @@ export async function themeFixtures() {
   return {
     missing,
     origin: `http://127.0.0.1:${server.address().port}`,
+    showKeeper(name) {
+      fleet.roster = keepers.filter(k => k.name === name)
+      if (fleet.roster.length !== 1) throw new Error('Unknown operator fixture: ' + name)
+      for (const client of fleet.observers) {
+        client.write('event: keeper_roster_changed\ndata: {"type":"keeper_roster_changed"}\n\n')
+      }
+      return fleet.observers.size
+    },
     close() {
       server.close()
       server.closeAllConnections()

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { createServer, preview } from 'vite'
 import { PICTURE_THEMES, COLOR_THEMES, THEMES } from '../src/lib/appearance-names.ts'
-import { ROUTE } from '../src/routes/paths.ts'
+import { ROUTE, keeperPath } from '../src/routes/paths.ts'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
@@ -119,6 +119,80 @@ async function checkScheduleReturn(page) {
   }
 }
 
+async function operatorPicture(page, origin, mobile, size) {
+  const roster = page.locator('[data-keepers-scope="operator"]')
+  const editor = roster.locator('.kp-composer textarea.kp-textarea')
+  const picture = roster.getByRole('combobox', { name: '대화 그림' })
+  const row = who => roster.locator(`.kp-roster-row[data-keeper="${who}"]`)
+  const path = keeperPath('dawn', 'chat')
+  const read = async phase => {
+    await page.evaluate(() => document.fonts.ready)
+    const layout = await roster.evaluate(root => {
+      const control = root.querySelector('.kp-chat-picture')
+      const box = control?.getBoundingClientRect()
+      return {
+        hash: location.hash,
+        width: innerWidth,
+        overflow: document.documentElement.scrollWidth - innerWidth,
+        chosen: root.querySelector('.kp-roster-row[aria-current=true]')?.dataset.keeper ?? null,
+        selector: box && [box.left, box.right, box.width, box.height],
+        fieldVisible: box && control.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)),
+        chat: !!root.querySelector('.kp-chat-main'),
+      }
+    })
+    console.info('Operator picture', size, phase, JSON.stringify(layout))
+    await capture(page, size + '-owner-' + phase)
+    assert.equal(layout.overflow, 0)
+    return layout
+  }
+  fixtures.showKeeper('dawn')
+  // A phone shows only the roster until a conversation is opened.
+  await page.goto(origin + '/dashboard/#' + (mobile ? path : ROUTE.keepers) + '?scope=operator')
+  await roster.locator('.kp-chat-feed .kp-msg[data-role=assistant]').first().waitFor()
+  if (!mobile) {
+    assert.equal(await row('dawn').getAttribute('aria-current'), 'true')
+    assert.equal(await page.evaluate(() => location.hash), '#' + ROUTE.keepers + '?scope=operator')
+  }
+  const text = 'dawn 전용 초안'
+  await editor.fill(text)
+  const link = async () => {
+    const hash = await page.evaluate(() => location.hash)
+    const address = new URL(hash.slice(1), origin)
+    assert.equal(address.pathname, path)
+    assert.deepEqual(Object.fromEntries(address.searchParams), { scope: 'operator', chatPicture: 'lodge' })
+    return hash
+  }
+  await picture.selectOption('lodge')
+  await roster.locator('.kp-chat-main[data-illustration=lodge]').waitFor()
+  const selected = await link()
+  assert.equal(await editor.inputValue(), text)
+  const before = await read('selected')
+  assert.ok(before.fieldVisible && before.selector[0] >= 0 && before.selector[1] <= before.width)
+
+  const unavailable = async phase => {
+    await roster.locator('.kp-stage .kp-empty[role=status]').waitFor()
+    if (!mobile) await row('mist').waitFor()
+    const layout = await read(phase)
+    assert.equal(layout.chosen, null)
+    assert.equal(layout.chat, false)
+    assert.equal(await link(), selected)
+    assert.equal(await row('dawn').count(), 0)
+    assert.equal(await picture.count(), 0)
+  }
+  assert.ok(fixtures.showKeeper('mist') > 0)
+  await unavailable('removed')
+  await page.reload()
+  await unavailable('reopened')
+  await roster.locator('.kp-lifecycle-bar a').click()
+  if (mobile) await row('mist').tap()
+  await roster.locator('.kp-chat-feed .kp-msg[data-role=assistant]').first().waitFor()
+  assert.equal(await picture.inputValue(), '')
+  assert.equal(await editor.inputValue(), '')
+  const next = await read('other')
+  assert.equal(new URL(next.hash.slice(1), origin).searchParams.has('chatPicture'), false)
+  if (!mobile) assert.equal(next.chosen, 'mist')
+}
+
 async function scenario(origin, mobile, journey) {
   const size = mobile ? 'phone' : 'desktop'
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
@@ -139,6 +213,7 @@ async function scenario(origin, mobile, journey) {
     })
     const page = await context.newPage()
     page.on('pageerror', error => errors.push(String(error)))
+    if (journey === 'operator-picture') return await operatorPicture(page, origin, mobile, size)
     const trigger = page.locator('.dl-trigger')
     const dialog = page.locator('[role=dialog].dl-gallery')
     const option = id => dialog.locator(`[data-theme-option="${id}"]`)
@@ -282,7 +357,8 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
-  for (const journey of ['conversation', 'flows', 'gallery']) {
+  const journeys = process.argv.includes('--operator-picture') ? ['operator-picture'] : ['conversation', 'flows', 'gallery']
+  for (const journey of journeys) {
     for (const mobile of journey === 'flows' ? [false] : [false, true]) {
       try {
         await scenario(origin, mobile, journey)

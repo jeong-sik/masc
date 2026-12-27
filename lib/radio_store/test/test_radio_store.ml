@@ -214,6 +214,10 @@ shows = [
     Alcotest.(check (option string)) "opening receipt" (Some "opened") (receipt opening.id);
     Alcotest.(check (option string)) "closing receipt" (Some "closed") (receipt closing.id))
 
+let test_interrupted_fill ~state ~file:_ =
+  let posted = using state Radio_break_cases.interrupted_fill in
+  using state (Radio_break_cases.check_reopened posted)
+
 let test_listener_reply ~state ~file:_ =
   let module Requests = Radio_store.Requests in
   let module Command = Radio_store.Command in
@@ -360,6 +364,7 @@ let test_stop_recovery close_after ~state ~file =
 
 let () =
   let case name test = Alcotest.test_case name `Quick (in_folder test) in
+  let station name test = case name (fun ~state ~file:_ -> using state test) in
   Alcotest.run "radio store"
     [ "file", [ case "a first start" test_a_first_start; case "files of other stations" test_files_of_other_stations;
                 case "a refused file" test_a_refused_file_stays_as_it_was;
@@ -370,4 +375,8 @@ let () =
                  case "reopen after acknowledgement" (test_stop_recovery Stop_acknowledged) ];
       "channels", [ case "added on the air" test_added_on_the_air ];
       "handover", [ case "open and close once after a late first tick" test_late_handover ];
+      "breaks", [ station "a line across the closing boundary" Radio_break_cases.closing;
+                  station "bulletins belong to a particular shift" Radio_break_cases.bulletins;
+                  station "a failed review invitation releases the presenter" Radio_break_cases.review;
+                  case "recover a fill interrupted by a bulletin" test_interrupted_fill ];
       "listener requests", [ case "reply authority and persistence" test_listener_reply ] ]

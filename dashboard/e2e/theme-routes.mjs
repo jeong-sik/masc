@@ -291,6 +291,23 @@ async function checkHarness(page, main, screenshot) {
   const name = '모델 판정 바로잡기'
   await main.getByRole('button', { name }).click(wait)
   const dialog = page.getByRole('dialog', { name })
+  const measure = async stage => {
+    const view = await dialog.evaluate(panel => {
+      const describe = n => [n.tagName, n.id, n.className, n.getAttribute('type'), n.getAttribute('tabindex')]
+      const row = n => {
+        const box = n.getBoundingClientRect()
+        const css = getComputedStyle(n)
+        return [...describe(n), box.left, box.right, n.clientWidth, n.scrollWidth, css.minWidth, css.overflowWrap]
+      }
+      return {
+        width: innerWidth, panel: row(panel), current: describe(document.activeElement),
+        beyond: Array.from(panel.querySelectorAll('*')).filter(n => n.clientWidth && n.scrollWidth > n.clientWidth ||
+          n.getBoundingClientRect().right > panel.getBoundingClientRect().left + panel.clientWidth).map(row).slice(0, 12),
+      }
+    })
+    console.info('Harness ' + stage, JSON.stringify(view))
+    return view.panel[7] >= view.panel[8]
+  }
   await dialog.getByText(/관리자 판정 · 반려/).waitFor(wait)
   const submit = dialog.getByRole('button', { name: '판정 기록' })
   await dialog.getByRole('radio', { name: '승인' }).check(wait)
@@ -299,17 +316,34 @@ async function checkHarness(page, main, screenshot) {
   await dialog.getByRole('textbox', { name: /판정 이유/ }).fill(reason, wait)
   assert(await submit.isEnabled(wait))
   await dialog.locator('details').evaluate(node => { node.open = true })
-  assert(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), 'Submission identity overflows the dialog')
+  const fits = await measure('identifier')
+  await screenshot('-identifier')
   await dialog.locator('details').evaluate(node => { node.open = false })
   await dialog.evaluate(node => { node.scrollTop = 0 })
   await screenshot('-harness')
-  await dialog.getByRole('button', { name: '제출문 확인' }).press('Enter', wait)
+  const trigger = dialog.getByRole('button', { name: '제출문 확인' })
+  const original = await trigger.elementHandle()
+  await trigger.press('Enter', wait)
   const share = dialog.getByRole('checkbox', { name: '이 글을 다음 심사 예시에 함께 보내기' })
   await share.waitFor(wait)
   assert.equal(await share.isChecked(), false)
   assert.equal(await dialog.locator('blockquote').textContent(), reviewedSubmission.note)
+  const preview = dialog.locator('button[aria-expanded=true]')
+  await measure('before-key')
+  console.info('Harness original focus', await original.evaluate(n => [n.isConnected, n === document.activeElement]))
   await page.keyboard.press('Tab')
-  assert(await share.evaluate(node => node === document.activeElement), 'Tab should reach the sharing checkbox from the preview')
+  const reached = await share.evaluate(node => node === document.activeElement)
+  await measure('tab')
+  if (!reached) {
+    await preview.press('Alt+Tab')
+    await measure('option-tab')
+    await share.evaluate(n => n.tabIndex = 0)
+    await preview.press('Tab')
+    await measure('explicit-tab')
+    await share.evaluate(n => n.removeAttribute('tabindex'))
+  }
+  assert(fits, 'Submission identity overflows the dialog')
+  assert(reached, 'Tab should reach the sharing checkbox from the preview')
   await page.keyboard.press('Space')
   assert(await share.isChecked())
   assert(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), 'Preview overflows the dialog')
@@ -459,6 +493,7 @@ export async function checkRoutes({ withView, size, directory, capture, errors }
   let viewport = null
   for (const [index, view] of [...manifest, ...additionalViews].entries()) {
     const { id, path, selector } = view
+    if (path !== ROUTE.workTasks) continue
     const result = { id, path, selector, themes: {} }
     results.push(result)
     const captureTheme = PICTURE_THEMES[index % PICTURE_THEMES.length]

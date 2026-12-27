@@ -336,8 +336,8 @@ try {
   const outputs = spawnSync('pactl', ['list', 'short', 'sinks'], { encoding: 'utf8' })
   console.info('Audio output on hosted runner', { status: outputs.status, missing: outputs.error?.code,
     sinks: outputs.stdout, soundDevices: existsSync('/dev/snd') })
-  for (const journey of ['studio']) {
-    for (const mobile of [engine === webkit]) {
+  for (const journey of ['routes']) {
+    for (const mobile of [false, true]) {
       try {
         if (journey === 'routes') {
           const size = mobile ? 'phone' : 'desktop'

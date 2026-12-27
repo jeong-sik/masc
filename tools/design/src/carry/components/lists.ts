@@ -6,7 +6,8 @@ import { attributeOf, isElement, isPlain, isText, nodesOf } from '../../tree.ts'
 import { type Component, type Components, partAt } from './part.ts'
 
 type Inside = readonly Tree.ChildNode[]
-const isOption = (node: Tree.Node): node is Tree.Element => isPlain(node) && node.tagName === 'option'
+interface Option extends Tree.Element { tagName: 'option' }
+const isOption = (node: Tree.Node): node is Option => isPlain(node) && node.tagName === 'option'
 const isChosen = (option: Tree.Element) => attributeOf(option, 'selected') !== undefined
 
 /** What an option is known by: its value, or else its words without the space around them. */

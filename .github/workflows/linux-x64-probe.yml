@@ -16,6 +16,7 @@ on:
           - ego-runtime-macos-arm64
           - installable-runtime-macos-arm64
           - dashboard-looks
+          - radio-webrtc
 
       candidate_sha:
         description: Candidate source SHA (required for exec shim and Ego/installable runtime; optional for macOS runtime)
@@ -41,6 +42,137 @@ permissions:
   contents: read
 
 jobs:
+  radio-rtc:
+    if: inputs.target == 'radio-webrtc'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 6
+      - name: Verify the candidate and restrict test-only changes
+        env:
+          CANDIDATE: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD^
+          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+          git diff --exit-code HEAD^ HEAD -- addons lib dashboard/package.json dashboard/pnpm-lock.yaml pyrightconfig.json
+          git diff --name-only HEAD^ HEAD
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Run the receiver regression tests once
+        if: runner.os == 'Linux'
+        run: node --test --test-concurrency=1 addons/tests/radio_player/live_{peer,preview,room,audio}.test.cjs
+      - name: Use the locked browsers
+        run: |
+          mkdir -p artifacts/dashboard/looks
+          cd dashboard
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            geckodriver --version
+            /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' /Applications/Firefox.app/Contents/Info.plist
+          fi
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile --ignore-scripts
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            pnpm exec playwright install firefox chromium webkit
+          else
+            pnpm exec playwright install --with-deps firefox chromium
+          fi
+      - name: Install locked arm64 wheels on macOS
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          # Mac wheels published by PyPI for the versions in radio_ci_requirements.txt.
+          cat > "$RUNNER_TEMP/arm64.txt" <<'WHEELS'
+          aiohappyeyeballs==2.7.1 --hash=sha256:9243213661e29250eb41368e5daa826fc017156c3b8a11440826b2e3ed376472
+          aiohttp==3.14.5 --hash=sha256:df37b620684e19b5e25724412518ccafc3b1a49cdac706fdbd2f983fad943450 --hash=sha256:d079c0a0135c36e7beb6f1c88087c8f108dc5891cdd0b5eafa778421bda70ed2 --hash=sha256:c2c30484dd1417ef98b51021ffa2cc0d7f3c78918adaaaab7e70817335ab3e02 --hash=sha256:e1cc2bfaee8c214f06080a7c7d5772419b8a1108e8e5349236189811823fb02a --hash=sha256:7bd8ac754ebd6733a3e2a0dd1674c4d8ab086196803fd8dcd776f07b4e2607d9 --hash=sha256:c32e26310cc10e547f53cd13d39a369034f69dcb7d749d5cb0e5f67bc196b6ba --hash=sha256:efc21a454892828368b11c2c780de0ff8bc991f73f6b99c6b66e56205470929b
+          aiosignal==1.4.0 --hash=sha256:053243f8b92b990551949e63930a839ff0cf0b0ebbe0597b0f3fb19e1a0fe82e
+          attrs==26.1.0 --hash=sha256:c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309
+          cffi==2.1.1 --hash=sha256:f81b3b8f3d4e343550fa4baa0e479bba9f2d29ce9c2e9b51d1ce1718d7442fcf --hash=sha256:19ee6127ee34de7d83ce3d371ebc5ed91addbdcc39f9ab15ce4eb35a4e534971 --hash=sha256:661c298b4821edebead0c91edd2b00374d67ad7c5a1f7a91d4442633b79d6a72
+          cryptography==51.0.1 --hash=sha256:bd30acaa76c9f3a0037cb2a9250558bf207b98b9fc97dc1322654986f8a789c2 --hash=sha256:2dee44de9454b6530a36f2eb8cc4945c4240b9c5684f6196b19500c5ab647fff
+          frozenlist==1.8.0 --hash=sha256:78f7b9e5d6f2fdb88cdde9440dc147259b62b9d3b019924def9f6478be254ac1 --hash=sha256:f833670942247a14eafbb675458b4e61c82e002a148f49e68257b79296e865c4 --hash=sha256:8d92f1a84bb12d9e56f818b3a746f3efba93c1b63c8387a73dde655e1e42282a --hash=sha256:f21f00a91358803399890ab167098c131ec2ddd5f8f5fd5fe9c9f2c6fcd91e40 --hash=sha256:cee686f1f4cadeb2136007ddedd0aaf928ab95216e7691c63e50a8ec066336d0 --hash=sha256:4970ece02dbc8c3a92fcc5228e36a3e933a01a999f7094ff7c23fbd2beeaa67c --hash=sha256:0c18a16eab41e82c295618a77502e17b195883241c563b00f0aa5106fc4eaa0d
+          idna==3.22 --hash=sha256:31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4
+          multidict==7.2.1 --hash=sha256:cb43bb34346155d479acdc5423afccdff79ce1fc66adfcc9de995cbec8a13acf --hash=sha256:d37773029ba034a2cc970b6eeb67dad3bff9d894393c51f6bb1c6b4f563a032c --hash=sha256:57ac987ec5d26d89bbc48c03e486f659e1367d425c465552ac2e4c4af8219def --hash=sha256:4bebc9587cc29359e3b045518a7a09264fa882a7d165b0d143fdac8eeb7ea948 --hash=sha256:02009b402129a73e1f3da68f48eb999afbacd29f25aef0d5052b84ff5c2786a2 --hash=sha256:cadd02ca804d6ebe799a7af19197d9730094fe2cc74b70eb4f374f4b8c1886c1 --hash=sha256:08ea94663d9e7c25d14d78222f7aee906c472d4837766bec62477c38f6e419dc
+          propcache==0.5.4 --hash=sha256:b28f41fa3b8c6900457f858ec5b03998f3a6d535fbc1bb2edec5961ea05ec429 --hash=sha256:87a3caecf8095e48dc72f84bfa42e23a848cf410cc9cc13031fba4869b706a21 --hash=sha256:36c0d9db44b523ef93d03341b1c42d69ff01d673c053d1b1c6c3a363bcaa39ba --hash=sha256:44149f46500a0a41b95b4d99c2e586a77319539730607b9892974a092788b111 --hash=sha256:e6720ba44ad7e72174314d0e1fb0172494cff5c73a3a8a2159c3d2402ff15565 --hash=sha256:1d759d05634f1b038fb625a66662a8c85e5a8fec912da381b5149ddac107482b --hash=sha256:62c60aec739ed00124573cce1178138fd690c7676352d67a37328c1cf51d7468
+          pycparser==3.12 --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e
+          typing-extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
+          yarl==1.25.1 --hash=sha256:94d7aa6debf92a1dd14cb5280b083a764169a13cfb23a452111160274ed989f4 --hash=sha256:e029648f9c951db30e98a7d7ec90835db88ec4b32820efe2a9bdc2287e032eb6 --hash=sha256:25868beca8b6765f8f7d0e11fe6dd7c66dd4b0793b9500286d20cc92352126a5 --hash=sha256:0f12afda4eea8c8994a76d4df1875c765194f5fbe8a9d197929ea303caee29ec --hash=sha256:a9ca696eb02e5c02a8afd872ada510eba9b7fe6e68b9572c2e9a9b1941e31e2e --hash=sha256:7a5c3115595995779ee21f2567035793911c3802a43c74f3fbb0314929ec67ac --hash=sha256:681c758b0490f9e96b78e5fa8e8dc6e648e9185bb6eaebe73183c33ea0c445f3
+          WHEELS
+          for interpreter in python3.12 python3.13 python3.14 "$RUNNER_TOOL_CACHE"/Python/3.1[234].*/arm64/bin/python3; do
+            if command -v "$interpreter" >/dev/null; then break; fi
+          done
+          "$interpreter" --version
+          "$interpreter" -m venv "$RUNNER_TEMP/receiver"
+          "$RUNNER_TEMP/receiver/bin/python" -m pip install --quiet --no-deps --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/arm64.txt"
+      - name: Install Linux receiver
+        if: runner.os == 'Linux'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/receiver"
+          "$RUNNER_TEMP/receiver/bin/python" -m pip install --quiet --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+      - name: Supply an audio clock on the Linux runner with no hardware
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/audio"
+          cd "$RUNNER_TEMP/audio"
+          modules=()
+          if ! command -v pulseaudio; then
+            apt-get download $(apt-get -s --no-install-recommends install pulseaudio pulseaudio-utils | awk '$1 == "Inst" {print $2}')
+            for pkg in ./*.deb; do dpkg-deb -x "$pkg" root; done
+            export PATH="$PWD/root/usr/bin:$PATH"
+            export LD_LIBRARY_PATH="$PWD/root/usr/lib/x86_64-linux-gnu:$PWD/root/usr/lib/x86_64-linux-gnu/pulseaudio"
+            mods="$(dirname "$(find "$PWD/root" -name module-null-sink.so | head -1)")"
+            test -f "$mods/module-native-protocol-unix.so"
+            modules=(-p "$mods")
+          fi
+          # Use the socket of this test process, including for the browser step.
+          export PULSE_SERVER="unix:$PWD/native"
+          echo "PULSE_SERVER=$PULSE_SERVER" >> "$GITHUB_ENV"
+          pulseaudio -v --log-target=stderr --use-pid-file=no --daemonize=no --exit-idle-time=-1 -n "${modules[@]}" -L "module-native-protocol-unix socket=$PWD/native" -L module-null-sink > "$RUNNER_TEMP/pulse-output" 2>&1 &
+          player=$!
+          for i in {1..40}; do
+            if [ -S "$PWD/native" ] && pactl list short sinks | rg null; then break; fi
+            if ! kill -0 "$player" 2>/dev/null; then break; fi
+            sleep .2
+          done
+          pactl list short sinks | rg null || { tail -60 "$RUNNER_TEMP/pulse-output"; exit 1; }
+      - name: Test the local HTTP receiver and observe real audio packets without media capture
+        env:
+          PYTHONPATH: addons/tests
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/receiver/bin/python" - <<'PY'
+          import asyncio,os
+          from unittest.mock import patch
+          from test_radio_web import MultiChannelWebReceiverTests,radio_web
+          async def exercise():
+              receiver=MultiChannelWebReceiverTests()
+              await receiver.asyncSetUp()
+              try:
+                  with patch.object(radio_web.live_voice,"exchange",side_effect=AssertionError("no provider")) as exchange:
+                      prefix=[] if os.environ["RUNNER_OS"]=="macOS" else ["xvfb-run","-a","-s","-screen 0 1600x1100x24 -nolisten tcp"]
+                      proc=await asyncio.create_subprocess_exec(*prefix,"node","dashboard/e2e/receiver-rtc.mjs",receiver.origin)
+                      status=await proc.wait()
+                      exchange.assert_not_called()
+                      assert receiver.store.db.execute("SELECT COUNT(*) FROM listener_requests").fetchone()[0]==0
+                      if status:raise SystemExit(status)
+              finally:await receiver.asyncTearDown()
+          asyncio.run(exercise())
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: rtc-${{ matrix.os }}-${{ github.sha }}
+          path: artifacts/dashboard/looks/
+          if-no-files-found: warn
+
   dashboard-looks:
     if: inputs.target == 'dashboard-looks'
     name: Exercise dashboard themes in Chromium

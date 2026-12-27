@@ -94,7 +94,8 @@ let answer (kit : Kit.t) ~keeper { Tools.subjects; frame; at; scale } =
     let+ webp = Result.map_error (fun why -> Reply.Down (Printf.sprintf "The picture %s." why))
         (Drawings.file kit.drawings name) in
     { Reply.parts = [ Reply.Lines says ];
-      pictures = [ { webp; instead = "The picture is too large for an answer. Look at an element, or at fewer drafts." } ] } in
+      pictures = [ { webp; instead = "The picture is too large for an answer. Look at an element, or at fewer drafts." } ];
+      files = [] } in
   match taken with
   | [] -> Ok (Reply.lines says)
   | [ _, { glance; picture = _ } ] -> show glance

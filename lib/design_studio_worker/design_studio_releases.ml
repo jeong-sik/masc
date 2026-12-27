@@ -76,6 +76,10 @@ let of_design db design =
 let last_of db design =
   Store.first db (select "WHERE design = ? ORDER BY releases.seq DESC LIMIT 1") [ Store.text design ] of_row
 
+let newest_of_each db =
+  Store.rows db (select "WHERE releases.seq IN (SELECT MAX(seq) FROM releases GROUP BY design) \
+                         ORDER BY releases.seq DESC") [] of_row
+
 (* -- The next one. -- *)
 
 type plan = {

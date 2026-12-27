@@ -58,3 +58,6 @@ val keep :
 
 val of_design : Store.db -> string -> (t list, string) result
 (** The newest first. *)
+
+val newest_of_each : Store.db -> (t list, string) result
+(** The last one of each design. The newest first. *)

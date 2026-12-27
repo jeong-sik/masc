@@ -42,7 +42,8 @@ let told (kit : Kit.t) ~keeper (round : Rounds.t) ~is_put ~remarks =
       Printf.sprintf "The answer goes to %s, who asked first. You can read it then: %s" round.who
         (Tools.to_read round.design ~what:Tools.Answers) in
   let lines = (Printf.sprintf "Round %d of %s %s." round.round round.design is_put :: lie) @ (answer :: remarks) in
-  { Reply.parts = [ Lines (lines @ Reply.pictured (List.map fst pictures) @ unseen) ]; pictures = List.map snd pictures }
+  { Reply.parts = [ Lines (lines @ Reply.pictured (List.map fst pictures) @ unseen) ]; pictures = List.map snd pictures;
+    files = [] }
 
 (* The host may have an answer that has not come here yet. *)
 let may_have_an_answer = "If somebody has just answered it, that answer counts."

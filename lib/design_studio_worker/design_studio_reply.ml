@@ -5,9 +5,11 @@ let most = 12_000
 type long = { title : string option; text : string; from : int; call : int -> string }
 type part = Lines of string list | Long of long
 type picture = { webp : string; instead : string }
-type answer = { parts : part list; pictures : picture list }
+type file = { called : string; media : string; bytes : string; instead : string }
+type answer = { parts : part list; pictures : picture list; files : file list }
 
-let lines lines = { parts = [ Lines lines ]; pictures = [] }
+let only parts = { parts; pictures = []; files = [] }
+let lines lines = only [ Lines lines ]
 
 let cut_at most text =
   let more = " …" in
@@ -83,16 +85,23 @@ let one_text title text ~from ~call =
   else
     let from = String_util.utf8_char_boundary text from in
     let title = if from = 0 then title ^ ":" else Printf.sprintf "%s, from byte %d:" title from in
-    Ok { parts = [ Long { title = Some title; text; from; call } ]; pictures = [] }
+    Ok (only [ Long { title = Some title; text; from; call } ])
 
 (* -- The result of the call. -- *)
 
-let webp bytes =
-  S.ImageContent { type_ = "image"; data = Base64.encode_string bytes; mime_type = "image/webp"; annotations = None }
+let webp { webp; instead = _ } =
+  S.ImageContent { type_ = "image"; data = Base64.encode_string webp; mime_type = "image/webp"; annotations = None }
 
-let told { parts; pictures } instead : S.tool_result =
+(* The host keeps it and gives the Keeper its name, and the bytes go no further. *)
+let attached { called; media; bytes; instead = _ } =
+  S.ResourceContent {
+    type_ = "resource"; annotations = None;
+    resource = { uri = "file:///" ^ called; mime_type = Some media; text = None;
+                 blob = Some (Base64.encode_string bytes) } }
+
+let told { parts; pictures; files } instead : S.tool_result =
   let text = S.TextContent { type_ = "text"; text = fill (parts @ [ Lines instead ]); annotations = None } in
-  { content = text :: List.map (fun { webp = bytes; instead = _ } -> webp bytes) pictures;
+  { content = (text :: List.map webp pictures) @ List.map attached files;
     is_error = Some false; structured_content = None; _meta = None }
 
 let refused class_ why =
@@ -103,13 +112,14 @@ let result ?id ~max_reply_bytes = function
   | Error (Wrong why) -> refused Tool_result.Workflow_rejection why
   | Error (Down why) -> refused Tool_result.Runtime_failure why
   | Ok answer ->
-    let rec that_fits pictures instead =
-      let result = told { answer with pictures } instead in
-      match List.rev pictures with
-      | last :: before when Lane_worker_reply.bytes ?id result > max_reply_bytes ->
-        that_fits (List.rev before) (last.instead :: instead)
-      | _ :: _ | [] -> result in
-    that_fits answer.pictures []
+    let rec that_fits answer instead =
+      let result = told answer instead in
+      if Lane_worker_reply.bytes ?id result <= max_reply_bytes then result
+      else match List.rev answer.pictures, List.rev answer.files with
+        | last :: before, _ -> that_fits { answer with pictures = List.rev before } (last.instead :: instead)
+        | [], last :: before -> that_fits { answer with files = List.rev before } (last.instead :: instead)
+        | [], [] -> result in
+    that_fits answer []
 
 let observed : (Yojson.Safe.t, string) result -> S.tool_result = function
   | Ok output -> { content = []; is_error = Some false; structured_content = Some output; _meta = None }

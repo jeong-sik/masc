@@ -6,6 +6,7 @@
 
 module Address = Design_studio_address
 module Bytes = Design_studio_bytes
+module Carried = Design_studio_carried
 module Designs = Design_studio_designs
 module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings

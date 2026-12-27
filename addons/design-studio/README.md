@@ -40,7 +40,7 @@ warning, where Node.js 22.18 or pnpm is missing.
 
 | Tool | What it does |
 | --- | --- |
-| `design_read` | Without arguments it begins with the drafts that people chose last, in whichever design, says how to write a page, and lists the designs that the Keeper may enter. It also reads a design, a draft, one element of a draft (`slow-bread/4#e12`), what people were asked about a design and what they answered, or the words that they left at places of its pictures. |
+| `design_read` | Without arguments it begins with the drafts that people chose last and with the newest releases, in whichever design, says how to write a page, and lists the designs that the Keeper may enter. It also reads a design, a draft, one element of a draft (`slow-bread/4#e12`), what people were asked about a design and what they answered, or the words that they left at places of its pictures. A release (`slow-bread@1.0.0`) and its files are open to every Keeper. |
 | `design_draw` | Keeps a page as a new draft, draws it, and answers with what is broken and one picture. |
 | `design_edit` | Makes a new draft out of an old one: by exact edits of the page, by lines of its foundation, or with the colours, letters or sizes of another draft or of a release. It answers with what changed, what followed from that, what nobody asked for, and what stayed. |
 | `design_look` | Shows a draft, an element of it, or up to six drafts beside each other. |

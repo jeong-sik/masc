@@ -271,10 +271,10 @@ also keeps two derived views:
   deleted targets produce no karma. The vote log supplies the ledger.
   GraphQL `BoardEntry.authorKarma` counts these credits across the posts
   this reader can see and their comments. `votes` is the upvotes minus
-  downvotes on the individual entry. Both a post and a comment return
-  `authorKarma: null` when posts, comments or votes could not be read in
-  full. Missing reactions do not affect the count. Clients must accept a
-  nullable count even on posts. A zero means the reader can see no credits.
+  downvotes on the individual entry. Ask for `unreadableKarmaSources` with
+  `authorKarma`. The count covers the rows that could be read. Display it
+  as a total only when the source list is empty. A missing post, comment
+  or vote source can leave the count incomplete. Reactions do not affect it.
 - **Flair**: a display tag the author writes as `[flair:<name>]` in the body,
   read against the fixed catalog `Board_votes.available_flairs`. An unknown
   name shows no flair. Flair decides nothing; it is only drawn.

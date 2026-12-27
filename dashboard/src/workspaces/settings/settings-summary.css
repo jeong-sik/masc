@@ -1,5 +1,7 @@
 /* The settings home: a line for each page, and its changed values. */
 .set-home {
+  /* Wide enough for the name of a page on one line. */
+  --set-home-name: 16rem;
   display: flex;
   flex-direction: column;
   gap: var(--sp-5);
@@ -33,13 +35,13 @@
 }
 
 .set-home-page > .set-change-cards {
-  margin-inline-start: calc(11rem + var(--sp-2) + var(--sp-4));
+  margin-inline-start: calc(var(--set-home-name) + var(--sp-2) + var(--sp-4));
   margin-bottom: var(--sp-2);
 }
 
 .set-home-open {
   display: grid;
-  grid-template-columns: 11rem minmax(0, 1fr) auto;
+  grid-template-columns: var(--set-home-name) minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--sp-4);
   width: 100%;

@@ -1,0 +1,9 @@
+<style>
+ol{list-style:none;counter-reset:n;margin:0;padding:0}
+li{counter-increment:n}
+li::before{content:counter(n) ". "}
+.cut{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:90px}
+.cols{columns:2;column-rule:2px solid #b3261e}
+.em{text-emphasis:none}
+</style>
+<main><ol><li>one</li><li>two</li></ol><p class="cut">a line that is longer than its box</p><p class="cols">some words that stand in two columns beside each other</p><p class="em">words</p></main>

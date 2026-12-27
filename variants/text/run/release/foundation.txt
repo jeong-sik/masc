@@ -1,0 +1,23 @@
+foundation slow-bread "Bread that takes a night"
+screen = 390px..1440px
+colour
+  paper = oklch(0.97 0.01 80) | dark: oklch(0.2 0.01 60)
+  ink = oklch(0.25 0.03 60) | dark: oklch(0.93 0.01 80)
+  accent = oklch(0.55 0.15 40)
+type
+  text.face = "Georgia", serif
+  text.lead = 1.6
+  title.face = "Georgia", serif
+  title.lead = 1.2
+scale
+  text.size = 18px..20px
+  title.size = text.size * (2..3)
+space
+  gap = 20px..40px
+shape
+  card.radius = 14px
+  card.shadow = shadow(0px, 2px, 8px, ink)
+  rule.width = 2px
+motion
+  fast = 120ms
+  ease.out = curve(0, 0, 0.2, 1)

@@ -77,8 +77,14 @@ val accepts : review -> Outside_text_writer.identity -> bool
     unrecorded session or a newly arrived writer whose words can ask requires
     a new decision. A manager who spoke since does not. *)
 
+type review_handler =
+  live:Agent_core.Hooks.tool_approval_prompt option -> review -> Agent_core.Hooks.hook_decision
+(** A live prompt is an option only for a new question. An applicable
+    one-shot decision from the resumed operation takes precedence. *)
+
 val gate :
   review ->
+  ?live:Agent_core.Hooks.tool_approval_prompt ->
   ?cycle_grants:Keeper_gate.cycle_grant list ->
   causal_context:Keeper_gate.causal_context option ->
   on_deferred:(approval_id:string option -> unit) ->

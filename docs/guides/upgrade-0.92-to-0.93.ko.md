@@ -10,6 +10,7 @@
 서버를 멈추기 전에 [Keeper와 Add-on의 읽기 권한](#keeper와-add-on의-읽기-권한)을 확인합니다.
 
 1. **0.92.0이 도는 동안** [masc 밖의 앱과 감시 도구](#masc-밖의-앱과-감시-도구),
+   [Patchbay 패널의 전송 기록](#patchbay-패널),
    [늦게 답한 도구 승인](#늦게-답한-도구-승인),
    [공식 클라이언트가 시작하는 폴더](#공식-클라이언트가-시작하는-폴더),
    [Keeper 폴더에 등록한 저장소](#keeper-폴더에-등록한-저장소),
@@ -21,7 +22,8 @@
    - [준비-2]의 `TAG=v0.90.0`은 `TAG=v0.93.0`으로.
    - **[백업-1]의 `masc-0.89.0-backup.tar`는 `masc-0.92.0-backup.tar`로.** 그대로 두면 전에 올릴 때 만든
      백업을 덮어씁니다.
-3. **서버를 멈춘 채로** [Codex Keeper의 명령](#codex-keeper의-명령)을 봅니다. `macos_say` 음성의 `command`에 직접
+3. **서버를 멈춘 채로** [Patchbay 패널](#patchbay-패널)의 설정을 옮기고
+   [Codex Keeper의 명령](#codex-keeper의-명령)을 봅니다. `macos_say` 음성의 `command`에 직접
    만든 프로그램을 적었으면 그 프로그램도 봅니다. 이제 말할 글 앞에 `--`가 하나 더 옵니다.
 4. **검사하고 설치합니다.** 0.90 안내의 [4단계](upgrade-0.89-to-0.90.ko.md#4-검사하고-설치하기)에서
    [검사-1], [검사-2], [설치-1]만 차례로 실행합니다. 검사가 거절하면 고친 뒤에 설치합니다. 설치기는 받은 파일을
@@ -31,6 +33,31 @@
    다른 컴퓨터에서 쓴다면 그곳에도 설치합니다. 열려 있던 대시보드 탭은 새로 고칩니다.
 6. **SSH나 microVM 샌드박스를 쓰면** [SSH와 microVM 샌드박스](#ssh와-microvm-샌드박스)를 봅니다.
 7. [켠 뒤](#켠-뒤)를 봅니다.
+
+## Patchbay 패널
+
+**Fusion 패널의 모델과 지시문을 패치마다 저장합니다** (#63588).
+패널 이름이 같아도 [결과는 질문을 보낸 패치 안에서만 전달됩니다](patchbay-walkthrough.md#패널-심의).
+0.92.0의 기본 `runtime.toml`에도 `[fusion]`이 있습니다.
+패널을 한 번도 쓰지 않았어도 아래 2번을 확인합니다.
+
+1. **0.92.0이 도는 동안** 새 심의 요청을 멈춥니다. `.masc/patchbay/fusion-receipts/*.json`에서
+   `phase.state`가 `emitted`인 건은 전송이 끝났습니다. 나머지는 0.92.0에서 전송을 마칩니다.
+   꺼져 있거나 이름을 찾지 못한 전역 프리셋의 `gate_denied`는 새 서버에서 다시 보낼 수 없습니다.
+   패치를 끄거나 지우면 대기 중인 결과를 받지 못합니다.
+2. **서버를 멈춘 뒤** 백업에 `runtime.toml`과 해당 패치 파일이 있는지 확인합니다.
+   패치 파일은 설정 폴더의 `patches/<id>.toml`입니다.
+   사용 중인 `runtime.toml`에서 `[fusion]`과 하위 표를 모두 뺍니다.
+   `[fusion.presets.trio]`나 `[[fusion.presets.quorum.judges]]`도 포함합니다.
+   하나라도 남으면 설치 전 검사에서 멈춥니다.
+3. 전역 프리셋을 참조하거나 모델 자리에 `instructions`가 빠진 패치를 확인합니다.
+   [패널과 심판의 배선](patchbay-walkthrough.md#패널-심의와-심판-배선하기)에 따라 새 형식으로 다시 만듭니다.
+   패치 ID와 패널 이름은 유지합니다. 모델 순서의 이름을 바꿨으면 그 이름을 쓰는 자리의 `order`도 바꿉니다.
+   패치를 켜기 전에 각 입력과 결과를 받을 곳을 확인합니다.
+
+**0.92.0으로 돌아갈 때** 백업에서 `fusion` 표와 하위 표만 현재 `runtime.toml`에 복원합니다.
+구버전은 모델 자리의 `instructions`를 거절합니다.
+서버를 켜기 전에 새 패치는 패치 폴더 밖에 보관하고 기존 패치는 백업에서 복원합니다.
 
 ## 늦게 답한 도구 승인
 
@@ -56,11 +83,24 @@ grep -rnE \
   -e '(board/reactions|boardPosts?([^a-zA-Z]|$))' \
   -e '(goals/confirmation|goalConfirmation)' \
   -e '(keeper-memory-health|[kK]eeperMemoryHealth)' \
+  -e '(selfChatGuid|self_chat_guid|gate/connector/status|fusionSeats)' \
   -e '(inputJson|outputExcerpt|PatchbayCheckRun|VerificationToolObservation)' \
   -e '(attached-tools|masc_operator_snapshot|masc_operator_digest|withheld_change_count)' \
   -e '/graphql([^a-zA-Z]|$)' \
   "$WATCHERS"
 ```
+
+**iMessage의 상태와 설정을 구분합니다** (#63514).
+`GateConnectorImessageStatus.selfChatGuid`를 요청하면 쿼리 전체가 거절됩니다.
+상태는 `selfChat { state reason }`으로 읽습니다. `KNOWN`은 대화가 확인됐고, `ABSENT`는 없다는 뜻입니다.
+`NOT_LOOKED_UP`이면 아직 조회하지 않았습니다. `UNREADABLE`이면 `reason`을 확인합니다.
+`GET /api/v1/gate/connector/status?name=imessage`에서는 `self_chat_guid` 대신 `self_chat`을 읽습니다.
+이 응답의 상태 이름은 소문자입니다. 설정을 읽는 `GateConnectorImessageConfig.selfChatGuid`는 남아 있습니다.
+
+**패널에서 쓰는 모델은 패치에서 찾습니다** (#63588).
+`ModelOrder.fusionSeats`를 요청하던 쿼리에서 이 필드를 뺍니다.
+`PatchbayUtility`의 `modelSeat { order instructions }`로 각 자리의 설정을 읽습니다.
+입력이나 출력처럼 모델을 쓰지 않는 자리에서는 `modelSeat`가 `null`입니다.
 
 **GraphQL `runtimeProbe`와 타입 `RuntimeProbe…`, 바뀐 것을 알리는 이름 `runtime_probe`가 없어집니다** (#62928).
 이것을 묻는 쿼리는 거절됩니다. 대신할 값은 없습니다. 서버가 30초마다 모든 모델 서비스에 요청을 보내 만들던

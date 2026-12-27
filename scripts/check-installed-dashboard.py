@@ -7,7 +7,6 @@ from html.parser import HTMLParser
 from http.client import HTTPConnection
 import json
 from pathlib import Path
-import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -15,6 +14,8 @@ import os
 import subprocess
 import sys
 import time
+
+from lib.dashboard_index import render_installed_index
 
 
 def loopback_port(value):
@@ -72,22 +73,6 @@ def signed_in_health():
 def get_dashboard():
     with urllib.request.urlopen(base_url + "/dashboard", timeout=10) as response:
         return response.read(), response.status, response.headers
-
-
-def render_installed_index(bundle_index, policy):
-    # The account dashboard inserts one response-local meta tag before the
-    # first </head>. Bind it to style-src on the same response and compare
-    # every byte, including the placement of the tag.
-    _, *style_sources = next((directive.split() for directive in policy.split(";")
-                              if directive.split()[:1] == ["style-src"]), [""])
-    nonce_sources = [source for source in style_sources if source.startswith("'nonce-")]
-    if not nonce_sources:
-        return bundle_index  # Releases before per-response preview nonces.
-    if len(nonce_sources) != 1 or not re.fullmatch(r"'nonce-[0-9a-f]{64}'", nonce_sources[0]):
-        raise SystemExit("served dashboard has an invalid style nonce")
-    nonce = nonce_sources[0][7:-1].encode("ascii")
-    meta = b'<meta property="csp-nonce" nonce="' + nonce + b'">'
-    return bundle_index.replace(b"</head>", meta + b"</head>", 1)
 
 
 readiness = json.loads(get("/health/ready"))

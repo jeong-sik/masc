@@ -21,10 +21,12 @@ import zlib
 import subprocess
 import sys
 import time
+from typing import Literal, assert_never
 import urllib.error
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from dashboard_index import render_installed_index
 from mcp_http_wire import response_for
 
 
@@ -111,7 +113,8 @@ fixture_paths = [('runtime.toml', 'config/runtime.toml'),
                  ('keeper.toml', 'config/keepers/item-runtime-probe.toml'),
                  ('keeper.json', 'keepers/item-runtime-probe.json'),
                  ('restart-credit.jsonl', 'candle-ledger.jsonl')]
-input_paths = ['scripts/item-http-acceptance.py', 'scripts/lib/mcp_http_wire.py', 'test/fixtures/item-http/paid-credit.jsonl'] + [
+input_paths = ['scripts/item-http-acceptance.py', 'scripts/lib/mcp_http_wire.py',
+               'scripts/lib/dashboard_index.py', 'test/fixtures/item-http/paid-credit.jsonl'] + [
     f'test/fixtures/item-http/{name}' for name, _ in fixture_paths]
 if args.capture_browser:
     input_paths.append('dashboard/e2e/item-server.mjs')
@@ -210,16 +213,27 @@ def issue_service_credential(service_name):
          '--base-path', str(base), '--service', service_name],
         env=env, capture_output=True, text=True, check=True)
     lines = [line.strip() for line in issued.stdout.splitlines() if line.strip()]
-    require(len(lines) >= 2, ('unexpected service-credential output', issued.stdout))
+    require(len(lines) >= 2, 'unexpected service-credential output')
     return lines[-1]
 
-token = None
-browser_token = None
-keeper_token = None
-free_keeper_token = None
-paid_keeper_token = None
-def request(path, authenticated=True):
-    headers = {'Authorization': 'Bearer ' + token} if authenticated else {}
+
+def sign_in_operator() -> str:
+    # start_ready has confirmed the listener belongs to this isolated workspace.
+    subprocess.run([str(binary), 'login', '--base-path', str(base), '--port', str(port)],
+                   env=env, capture_output=True, check=True, timeout=30)
+    return (base / '.masc/auth/local-operator.session').read_text().strip()
+
+
+def request(path: str, reader: Literal['guest', 'worker', 'operator'] = 'operator'):
+    match reader:
+        case 'guest':
+            headers = {}
+        case 'worker':
+            headers = {'Authorization': 'Bearer ' + worker_token}
+        case 'operator':
+            headers = {'Cookie': '__Host-masc_session=' + operator_session}
+        case _:
+            assert_never(reader)
     req = urllib.request.Request(origin + path, headers=headers)
     try:
         response = http.open(req, timeout=5)
@@ -227,7 +241,8 @@ def request(path, authenticated=True):
         response = error
     with response:
         body = response.read()
-        records.append({'server_generation': server_generation, 'path': path, 'authenticated': authenticated,
+        records.append({'server_generation': server_generation, 'path': path,
+                        'authenticated': reader != 'guest', 'reader': reader,
                         'status': response.status, 'sha256': hashlib.sha256(body).hexdigest()})
         return response.status, body, response.headers
 
@@ -355,7 +370,7 @@ def start_ready(log):
                     raise RuntimeError('isolated server exited during startup; inspect server.log')
                 try:
                     if kernel_names_the_child():
-                        status, _, _ = request('/health/ready', False)
+                        status, _, _ = request('/health/ready', 'guest')
                         if status == 200:
                             return
                 except (OSError, urllib.error.URLError):
@@ -380,12 +395,9 @@ with (root / 'bootstrap.log').open('wb') as bootstrap_log:
         stop_server()
 
 records.clear()
-token = issue_service_credential('item-probe-worker')
+worker_token = issue_service_credential('item-probe-worker')
 free_keeper_token = issue_service_credential('item-runtime-probe')
-keeper_token = free_keeper_token
 paid_keeper_token = issue_service_credential('item-paid-probe')
-if args.capture_browser:
-    browser_token = token
 
 server_generation = 1
 reservation, port = reserve_port()
@@ -393,9 +405,12 @@ origin = f'http://127.0.0.1:{port}'
 with (root / 'server.log').open('wb') as log:
     try:
         start_ready(log)
+        operator_session = sign_in_operator()
         path = '/api/v1/keepers/item-runtime-probe/items'
-        status, _, _ = request(path, False)
+        status, _, _ = request(path, 'guest')
         require(status in (401, 403), ('account route bypassed auth', status))
+        status, _, _ = request(path, 'worker')
+        require(status == 403, ('unrelated worker read an operator Keeper', status))
         status, body, _ = request(path)
         account = json.loads(body)
         (root / 'account.json').write_bytes(body)
@@ -407,7 +422,7 @@ with (root / 'server.log').open('wb') as log:
         crown = next(item for item in account['catalog'] if item['id'] == 'crown')
         require(crown['price_status'] == 'priced' and crown['price_milli'] == '200', crown)
         portrait_path = '/api/v1/keepers/item-runtime-probe/portrait.png?size=96'
-        status, _, _ = request(portrait_path, False)
+        status, _, _ = request(portrait_path, 'guest')
         require(status in (401, 403), ('portrait route bypassed auth', status))
         status, png, headers = request(portrait_path)
         require(status == 200, status)
@@ -416,9 +431,7 @@ with (root / 'server.log').open('wb') as log:
                 ('portrait response media type differs', headers.get('Content-Type')))
         validate_portrait(png, 96)
         (root / 'portrait.png').write_bytes(png)
-        rpc('initialize', {'protocolVersion': '2025-11-25', 'capabilities': {},
-                           'clientInfo': {'name': 'item-http-acceptance', 'version': '1'}})
-        rpc('notifications/initialized', {}, notification=True)
+        initialize_keeper_session(free_keeper_token)
         own = tool('keeper_candle_balance', {})
         require(own['keeper'] == 'item-runtime-probe' and own['balance_milli'] == '100', own)
         tool('keeper_candle_balance', {'keeper': 'another-keeper'}, validation_reason='empty_schema_args')
@@ -450,19 +463,25 @@ with (root / 'server.log').open('wb') as log:
         (root / 'portrait-equipped.png').write_bytes(equipped_png)
         if args.capture_browser:
             browser_script = repo / 'dashboard/e2e/item-server.mjs'
+            before_preview = ledger_path.read_bytes()
             subprocess.run(['node', str(browser_script)], input=json.dumps({
-                'origin': origin, 'token': browser_token, 'output': str(root),
+                'origin': origin, 'workspace': str(base), 'output': str(root),
                 'sourceSha': source, 'keeper': 'item-runtime-probe', 'ownedItem': item,
-                'balanceLabel': '0.100 Candle',
+                'balanceLabel': '잔액 0.100 C',
             }), text=True, check=True, cwd=browser_script.parent, env=env)
+            require(ledger_path.read_bytes() == before_preview, 'preview or draft wrote to the ledger')
+            status, after_preview, _ = request(path)
+            require(status == 200 and json.loads(after_preview) == account_after,
+                    'preview or draft changed the Keeper account')
         restored = tool('keeper_candle_equip', {'slot': 'face', 'item': 'default'})
         require(restored['equipment'] == starting, restored)
         status, restored_png, _ = request('/api/v1/keepers/item-runtime-probe/portrait.png?size=96')
         require(status == 200 and restored_png == png, 'default did not restore the served portrait')
-        status, index, _ = request('/dashboard/', False)
+        status, index, dashboard_headers = request('/dashboard/', 'guest')
         require(status == 200, status)
-        require(hashlib.sha256(index).hexdigest() == hashlib.sha256(
-            (dashboard / 'index.html').read_bytes()).hexdigest(), 'served index differs')
+        expected = render_installed_index((dashboard / 'index.html').read_bytes(),
+                                          dashboard_headers.get('Content-Security-Policy', ''))
+        require(index == expected, 'served index differs')
         # Leave the purchased accessory equipped for the restart proof.
         tool('keeper_candle_equip', {'slot': 'face', 'item': item})
         status, before_restart_body, _ = request(path)
@@ -516,6 +535,7 @@ origin = f'http://127.0.0.1:{port}'
 with (root / 'server.log').open('ab') as log:
     try:
         start_ready(log)
+        operator_session = sign_in_operator()
         status, persisted_body, _ = request(path)
         persisted = json.loads(persisted_body)
         require(status == 200 and persisted == account_before_restart, ('restart lost Item account', persisted))

@@ -4,7 +4,7 @@ import { formatTimestampKo } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
 import { callOperator, currentAdmin } from './addon-operator'
-import { journalSchema } from './addon-workshop-contract'
+import { journalSchema, sameAction } from './addon-workshop-contract'
 import { verifiedPng } from './addon-workshop-png'
 import type { QuestionTarget } from './addon-workshop-request'
 import { isServingWorker } from './types'
@@ -35,7 +35,9 @@ interface Round { kind: 'gate' | 'review'; ok: boolean; findings: string[] }
 interface Attempt { attempt: number; suggestion?: string; sessions: Seat[]; rounds: Round[] }
 // Only the current suggestion and the latest reading can contribute to a revision.
 // A plate can have several views but it contributes a single reader note.
-export type RevisionSource = 'suggestion' | `plate-${number}`
+export type RevisionSource =
+  | { kind: 'suggestion'; attempt: number }
+  | { kind: 'reading'; attempt: number; session: string; plate: number }
 interface Props {
   target: QuestionTarget
   run: string
@@ -49,8 +51,8 @@ function AddToRequest({ source, id, text }: { source: Props; id: RevisionSource;
   const { suggest, applied } = source
   if (!suggest) return null
   return html`<button type="button" className="lw-link" onClick=${() => suggest(id, text)}>
-    ${applied?.includes(id) ? '작성 중인 요청으로 이동'
-      : id === 'suggestion' ? '제안으로 수정 요청 쓰기' : '이 지점으로 수정 요청 쓰기'}
+    ${applied?.some(item => sameAction(item, id)) ? '작성 중인 요청으로 이동'
+      : id.kind === 'suggestion' ? '제안으로 수정 요청 쓰기' : '이 지점으로 수정 요청 쓰기'}
   </button>`
 }
 type Failure = 'stale' | 'invalid' | 'unavailable' | 'large'
@@ -129,7 +131,9 @@ function Image({ source, frame }: { source: Props; frame: Frame }) {
   return html`<img src=${url} alt=${`첫 독자가 본 ${frame.plate}번 그림의 ${frame.view}번 장면`} onError=${() => setUrl(null)} />`
 }
 
-function ReaderReport({ source, reading, title, current }: { source: Props; reading: Reading; title: string; current?: boolean }) {
+function ReaderReport({ source, reading, title, current }: {
+  source: Props; reading: Reading; title: string; current?: { attempt: number; session: string }
+}) {
   const [index, setIndex] = useState(0)
   const [picture, setPicture] = useState(false)
   const frame = reading.frames[index]
@@ -154,7 +158,7 @@ function ReaderReport({ source, reading, title, current }: { source: Props; read
         <small>첫 독자에게 한 질문${q.reader && ' · ' + q.reader}</small><p>${q.question}</p></div>`)}
       <strong>그림 ${a.plate}에서 읽은 답</strong><p>${a.answer}</p>
       ${a.stuck.trim() && html`<strong className="lw-warning">막힌 곳</strong><p>${a.stuck}</p>
-        ${current && html`<${AddToRequest} source=${source} id=${`plate-${a.plate}`}
+        ${current && html`<${AddToRequest} source=${source} id=${{ kind: 'reading', ...current, plate: a.plate }}
           text=${`그림 ${a.plate}에서 첫 독자가 막힌 점을 확인하고, 같은 장면에서 수정 전후를 대조해 주세요.\n독자 메모 · ${a.stuck}`} />`}`}
     </div>`)}
   </section>`
@@ -174,16 +178,17 @@ function Independence({ item }: { item: Attempt }) {
 
 function Reports({ source, attempts }: { source: Props; attempts: Attempt[] }) {
   const readers = attempts.flatMap(item => item.sessions.flatMap(s => s.reading
-    ? [{ title: `${item.attempt}차 · ${s.session}`, reading: s.reading, attempt: item.attempt }] : []))
+    ? [{ title: `${item.attempt}차 · ${s.session}`, reading: s.reading, attempt: item.attempt, session: s.session }] : []))
   const [prior, setPrior] = useState(Math.max(0, readers.length - 2))
   const latest = readers.at(-1)
-  const change = attempts.at(-1)?.suggestion
+  const current = attempts.at(-1)
+  const change = current?.suggestion
   const history = attempts.filter(item => item.sessions.length || item.rounds.some(round => round.findings.length)
-    || (item !== attempts.at(-1) && item.suggestion))
+    || (item !== current && item.suggestion))
   return html`<div className="lw-report">
-    ${change && html`<section className="lw-reader">
+    ${current && change && html`<section className="lw-reader">
       <h3>이번 회차의 수정 제안</h3><p>${change}</p>
-      <${AddToRequest} source=${source} id="suggestion" text=${change} />
+      <${AddToRequest} source=${source} id=${{ kind: 'suggestion', attempt: current.attempt }} text=${change} />
     </section>`}
     ${latest && html`
       <h3>${readers.length > 1 ? '수정 전후 · 첫 독자가 읽은 것' : '그림만 본 첫 독자의 답'}</h3>
@@ -195,13 +200,13 @@ function Reports({ source, attempts }: { source: Props; attempts: Attempt[] }) {
       </label>`}
       <div className="lw-pair">
         ${readers.length > 1 && html`<${ReaderReport} key=${'before-' + prior} source=${source} ...${readers[prior]} />`}
-        <${ReaderReport} source=${source} current=${latest.attempt === attempts.at(-1)?.attempt}
+        <${ReaderReport} source=${source} current=${latest.attempt === current?.attempt ? { attempt: latest.attempt, session: latest.session } : undefined}
           reading=${latest.reading} title=${readers.length > 1 ? latest.title : `${latest.attempt}차`} />
       </div>
     `}
     ${history.reverse().map(item => html`<section key=${item.attempt}>
       <h3>${item.attempt}차 제작 과정</h3>
-      ${item !== attempts.at(-1) && item.suggestion && html`<p>지난 수정 제안 · ${item.suggestion}</p>`}
+      ${item !== current && item.suggestion && html`<p>지난 수정 제안 · ${item.suggestion}</p>`}
       <${Independence} item=${item} />
       ${item.sessions.length > 0 && html`<ol className="lw-seats">
         ${item.sessions.map((s, i) => html`<li key=${i}>

@@ -84,7 +84,25 @@ interface Props {
 }
 type Address = Pick<QuestionTarget, 'instance' | 'epoch' | 'offer'>
 const ticketId = (target: Address, run: string, seq: number) => JSON.stringify([requestKey(target), run, seq])
+// The observation can advance before the POST settles. Keep its original key for
+// lookups and late replies. Only an explicit edit creates a draft on a new sequence.
+function keepAcrossObservations(ticket: Ticket) {
+  const { operation, note } = ticket.request.action
+  return producing(operation) && ticket.state !== 'confirmed' && (ticket.state !== 'rejected' || !!note)
+}
+
+function ticketForRun(tickets: ReadonlyMap<string, Ticket>, target: Address, run: string, seq: number) {
+  const current = tickets.get(ticketId(target, run, seq))
+  if (current) return current
+  const owner = requestKey(target)
+  for (const ticket of tickets.values()) {
+    if (ticket.owner === owner && ticket.request.action.run === run && keepAcrossObservations(ticket)) return ticket
+  }
+  return undefined
+}
+
 export function followUpPending(target: Address, run: string, seq: number) {
+  // Recovery for an older revision must not lock the question on this one.
   const ticket = receipts.value.get(ticketId(target, run, seq))
   return !!ticket && ticket.state !== 'rejected'
 }
@@ -92,37 +110,50 @@ export function WorkshopFollowUp(props: Props) {
   const { run, controls, target } = props
   const identity = requestKey(target)
   const sequence = controls?.sequence
-  // A newer observation supersedes the ticket, even on another tab within this dashboard.
+  const tickets = receipts.value
   useEffect(() => {
     if (sequence === undefined) return
     const current = receipts.peek()
     const old = [...current].filter(([, ticket]) => ticket.owner === identity && ticket.request.action.run === run
-      && ticket.request.action.expected_seq < sequence)
+      && ticket.request.action.expected_seq < sequence && !keepAcrossObservations(ticket))
     if (!old.length) return
     const map = new Map(current)
     for (const [key] of old) map.delete(key)
     receipts.value = map
-  }, [identity, run, sequence])
-  if (!target.offer.controls || !controls?.operations.length) {
+  }, [identity, run, sequence, tickets])
+  if (!target.offer.controls || !controls) {
     return props.journal ? html`<${WorkshopJournal} target=${target} run=${run} sequence=${props.journal} suggested=${props.suggested} />` : null
   }
   return html`<${Actions} ...${props} controls=${controls} key=${JSON.stringify([identity, run])} />`
 }
 
 function Actions({ target, run, subject, controls, sameScope, journal, suggested }: Props & { controls: Controls }) {
-  const id = ticketId(target, run, controls.sequence)
-  const operations = controls.operations.filter(op => sameScope || !producing(op))
-  const [draft, edit] = useState<Draft | null>(null)
+  const ticket = ticketForRun(receipts.value, target, run, controls.sequence)
+  const originalSequence = ticket?.request.action.expected_seq
+  const previous = originalSequence !== undefined && originalSequence < controls.sequence
+  const id = ticketId(target, run, originalSequence ?? controls.sequence)
+  const permitted = controls.operations.filter(op => sameScope || !producing(op))
+  // A new stop is still available while an earlier paid request is being reconciled.
+  const operations = ticket ? permitted.filter(op => previous && op === 'stop') : permitted
+  // Opening a stop or publication decision must not replace a retained revision.
+  const [revision, editRevision] = useState<Draft | null>(null)
+  const [other, editOther] = useState<Draft | null>(null)
+  const draft = other?.sequence === controls.sequence ? other : revision
+  function edit(op: Operation, next: Draft | null) {
+    if (producing(op)) {
+      editOther(null)
+      editRevision(next)
+    } else editOther(next)
+  }
   const choice = draft && draft.sequence === controls.sequence && operations.includes(draft.operation)
     ? draft.operation : null
   const note = draft?.note ?? ''
-  const kept = draft && producing(draft.operation) && note.trim() ? draft : null
+  const kept = revision?.note.trim() ? revision : null
   const editor = useRef<HTMLElement>(null)
   const triggers = useRef<Partial<Record<Operation, HTMLButtonElement | null>>>({})
   const focus = useRef<'editor' | Operation | null>(null)
   const noteId = useId()
   const [read, again] = useState(0)
-  const ticket = receipts.value.get(id)
   const { epoch, instance, offer, enabled } = target
   const seq = instance.observation_seq
   useLayoutEffect(() => {
@@ -143,14 +174,20 @@ function Actions({ target, run, subject, controls, sameScope, journal, suggested
     && resolveWorkspaceUrl(actions) === base
   function set(request: Request, state: State) {
     if (!isEpochCurrent(epoch) || resolveWorkspaceUrl(actions) !== base) return
-    const previous = receipts.peek().get(id)
-    if (state !== 'sending' && previous?.request !== request) return
+    const key = ticketId(target, run, request.action.expected_seq)
+    const saved = receipts.peek().get(key)
+    if (state !== 'sending' && saved?.request !== request) return
     const map = new Map(receipts.peek())
-    map.set(id, { owner: requestKey(target), request, state, sources: previous?.sources ?? draft?.sources ?? [] })
+    map.set(key, { owner: requestKey(target), request, state, sources: saved?.sources ?? draft?.sources ?? [] })
     receipts.value = map
   }
+  function available(op: Operation) {
+    if (!allowed() || !operations.includes(op)) return false
+    const current = ticketForRun(receipts.peek(), target, run, controls.sequence)
+    return !current || (op === 'stop' && current.request.action.expected_seq < controls.sequence)
+  }
   async function invoke(op: Operation) {
-    if (!allowed() || op !== choice || !operations.includes(op) || receipts.peek().has(id)
+    if (op !== choice || !available(op)
       || (op === 'revise' && !note.trim()) || note.length > controls.noteLimit) return
     const request: Request = {
       instance_id: instance.instance_id, expected_incarnation: instance.incarnation, request_id: 'follow-' + randomUuid(),
@@ -159,7 +196,7 @@ function Actions({ target, run, subject, controls, sameScope, journal, suggested
         confirm: producing(op) ? offer.scope : 'confirm_action' },
     }
     set(request, 'sending')
-    edit(null)
+    edit(op, null)
     const outcome = await apiMutate<unknown>('POST', actions, request, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
     const state = outcome.ok ? receipt(outcome.value, request)
       : ['unauthorized', 'forbidden', 'csrf_rejected', 'validation'].includes(outcome.error.kind) ? 'rejected' : 'unverified'
@@ -185,28 +222,34 @@ function Actions({ target, run, subject, controls, sameScope, journal, suggested
     return () => control.abort()
   }, [id, base, epoch, read, request, state, seq])
   function open(op: Operation, suggestion?: { source: RevisionSource; text: string }) {
-    if (!allowed() || receipts.peek().has(id) || !operations.includes(op)) return
+    if (!available(op)) return
     const prior = producing(op) ? kept : null
-    const sources = prior?.sequence === controls.sequence ? prior.sources : []
-    const add = suggestion && !sources.includes(suggestion.source)
+    const sources = prior?.sources ?? []
+    const add = suggestion && !sources.some(item => sameAction(item, suggestion.source))
     focus.current = 'editor'
-    edit({
+    edit(op, {
       operation: op, sequence: controls.sequence,
       note: add ? (prior ? prior.note + '\n' : '') + suggestion.text : prior?.note ?? '',
       sources: add ? [...sources, suggestion.source] : sources,
     })
   }
 
+  function canRestore(action: Request['action']) {
+    return action.note && producing(action.operation) && permitted.includes(action.operation)
+      && action.expected_seq <= controls.sequence
+  }
+
   function dismiss(refused: Ticket, restore: boolean) {
     const { action } = refused.request
     if (refused.state !== 'rejected' || receipts.peek().get(id) !== refused) return
-    if (restore && (!allowed() || !operations.includes(action.operation) || action.expected_seq !== controls.sequence)) return
+    if (restore && (!allowed() || !canRestore(action))) return
     const map = new Map(receipts.peek())
     map.delete(id)
     receipts.value = map
     focus.current = restore ? 'editor' : action.operation
-    edit(restore ? {
-      operation: action.operation, sequence: action.expected_seq, note: action.note ?? '', sources: refused.sources,
+    edit(action.operation, restore ? {
+      operation: action.operation, sequence: controls.sequence, note: action.note ?? '',
+      sources: refused.sources,
     } : null)
   }
 
@@ -219,6 +262,8 @@ function Actions({ target, run, subject, controls, sameScope, journal, suggested
         <span title=${subject}>${subject}</span>
       </div>
       <p role="status">${messages[sent.state]}</p>
+      ${previous && rejected && canRestore(action) && html`
+        <p>작업 기록이 바뀌었습니다. 작성한 내용만 새 기록에서 다시 열 수 있습니다.</p>`}
       ${sent.state !== 'sending' && html`
         <details><summary>요청 번호${action.note && '와 보낸 내용'}</summary>
           <code>${request_id}</code>${action.note && html`<p className="lw-sent-note">${action.note}</p>`}
@@ -226,7 +271,7 @@ function Actions({ target, run, subject, controls, sameScope, journal, suggested
         <div className="lw-row">
           ${rejected ? html`
             <button type="button" className="btn-ghost" onClick=${() => dismiss(sent, false)}>닫기</button>
-            ${action.note && producing(action.operation) && operations.includes(action.operation) && html`
+            ${canRestore(action) && html`
               <button type="button" className="btn-ghost" disabled=${!enabled}
                 onClick=${() => dismiss(sent, true)}>작성한 요청 다시 열기</button>`}
           ` : html`<button type="button" className="btn-ghost"
@@ -243,11 +288,11 @@ function Actions({ target, run, subject, controls, sameScope, journal, suggested
       ${kept && operations.some(producing) && html`<p role="status">
         작업 기록이 바뀌었습니다. 쓰던 내용을 남겨 뒀어요. 다시 열어 확인해 주세요.
       </p>`}
-      <div className="lw-row lw-ops">
+      ${operations.length > 0 && html`<div className="lw-row lw-ops">
         ${operations.map(op => html`<button type="button" key=${op} className=${op === 'stop' ? 'lw-link' : 'btn-ghost'}
           ref=${(el: HTMLButtonElement | null) => { triggers.current[op] = el }}
           disabled=${!enabled} onClick=${() => open(op)}>${labels[op]}</button>`)}
-      </div>`
+      </div>`}`
   }
 
   function form(op: Operation, current: Draft) {
@@ -267,7 +312,7 @@ function Actions({ target, run, subject, controls, sameScope, journal, suggested
         aria-label=${prompt} placeholder=${prompt} aria-describedby=${noteId + '-subject ' + noteId} aria-invalid=${tooLong}
         onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => {
           const value = e.currentTarget.value
-          edit({ ...current, note: value, sources: value.trim() ? current.sources : [] })
+          edit(op, { ...current, note: value, sources: value.trim() ? current.sources : [] })
         }} />`}
       ${tooLong && html`<p className="lw-warning" role="alert">요청을 ${note.length - controls.noteLimit}자 줄여 주세요.</p>`}
       ${charged && html`<dl id=${noteId + '-terms'} className="lw-terms">
@@ -280,7 +325,7 @@ function Actions({ target, run, subject, controls, sameScope, journal, suggested
       </dl>`}
       ${!charged && controls.inConversation && op !== 'reopen' && html`<p>원래 대화에 진행 상황이 전달될 수 있습니다.</p>`}
       <div className="lw-row">
-        <button type="button" className="btn-ghost" onClick=${() => { focus.current = op; edit(null) }}>취소</button>
+        <button type="button" className="btn-ghost" onClick=${() => { focus.current = op; edit(op, null) }}>취소</button>
         <button type="button" className="btn-primary" aria-describedby=${charged ? noteId + '-terms' : undefined}
           disabled=${!enabled || (op === 'revise' && !note.trim()) || tooLong}
           onClick=${() => void invoke(op)}>${charged
@@ -296,8 +341,9 @@ function Actions({ target, run, subject, controls, sameScope, journal, suggested
       if (currentAdmin(epoch)) open(change, { source, text })
     } : undefined
   return html`
-    ${ticket ? receiptView(ticket) : choice && draft ? form(choice, draft) : buttons()}
+    ${ticket && !choice && receiptView(ticket)}
+    ${choice && draft ? form(choice, draft) : (!ticket || previous) && buttons()}
     ${journal && html`<${WorkshopJournal} target=${target} run=${run} sequence=${journal} suggested=${suggested}
-      applied=${choice && draft ? draft.sources : undefined} suggest=${suggest} />`}
+      applied=${kept?.sources} suggest=${suggest} />`}
   `
 }

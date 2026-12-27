@@ -240,7 +240,8 @@ let human_grant (call : Gate.request) approval_id =
   |> Option.get
 ;;
 
-let reviewer ~base_path id ~keeper =
+let reviewer ~base_path id =
+  Masc.Keeper_approval_reviewer.For_testing.dashboard @@ fun ~keeper ->
   (* The callback must be free to read the queue outside its lock. *)
   let entry = pending ~base_path id in
   Alcotest.(check string) "review the pending Keeper" entry.keeper_name keeper;
@@ -608,15 +609,16 @@ let test_dashboard_review_checks_the_pending_keeper () =
     let admin = session fx.admin_session in
     let call = human_request config keeper_name in
     let id = ask call in
-    let resolve admission ~id decision =
-      Http.dashboard_gate_resolve_http_json ~workspace_config:config ~base_path ~reviewer:(R.gate_reviewer admission)
+    let resolve ?(via = Masc.Keeper_approval_reviewer.Dashboard_gate) admission ~id decision =
+      Http.dashboard_gate_resolve_http_json ~workspace_config:config ~base_path
+        ~reviewer:(R.gate_reviewer via (Some admission))
         ~args:(`Assoc
           [ "id", `String id; "decision", `String decision; "reason", `String "declined"
           ; "keeper_name", `String keeper_name; "created_by", `String "not-the-reviewer" ]) ()
     in
-    let denied admission id =
+    let denied ?via admission id =
       List.iter (fun decision ->
-        match resolve admission ~id decision with
+        match resolve ?via admission ~id decision with
         | Error (Http.Gone (AQ.Not_found _)) -> ()
         | Error e -> Alcotest.fail (Http.approval_resolve_http_error_to_string e)
         | Ok _ -> Alcotest.fail "a caller without authority decided a request")
@@ -625,6 +627,22 @@ let test_dashboard_review_checks_the_pending_keeper () =
     let other_id = ask (human_request config other) in
     denied admin other_id;
     check_untouched "another person's Keeper" (pending ~base_path other_id);
+    let owner = session fx.worker_session and via = Masc.Keeper_approval_reviewer.Keeper_review in
+    denied owner other_id;
+    denied ~via admin other_id;
+    denied ~via owner id;
+    denied ~via (bearer (F.pat_headers fx.admin_pat)) id;
+    denied ~via (request ~authorization:[]
+              ~session_cookies:[ Authz_browser_session.Cookie.to_value fx.worker_session ]
+              ~csrf:None) other_id;
+    let ordinary =
+      Gate.decide ~intent:Masc.Keeper_tool_execute_typed_input.Request_effect
+        ~keeper_always_allow:false (workspace_write ~base_path ~keeper_name:other)
+      |> deferred_id "a separate workspace approval"
+    in
+    denied ~via owner ordinary;
+    check_untouched "the Keeper endpoint cannot decide ordinary actions" (pending ~base_path ordinary);
+    ignore (resolve ~via owner ~id:other_id "approve" |> get Http.approval_resolve_http_error_to_string);
     denied (session fx.worker_session) id;
     denied (bearer (F.service_headers fx.service_credential)) id;
     denied (bearer (F.pat_headers fx.admin_pat)) id;

@@ -43,7 +43,7 @@ val scoped_gate_http_json :
 val dashboard_gate_resolve_http_json :
   ?workspace_config:Workspace.config ->
   base_path:string ->
-  reviewer:(keeper:string -> Authz_types.User_id.t option) ->
+  reviewer:Keeper_approval_reviewer.t ->
   args:Yojson.Safe.t ->
   unit ->
   (Yojson.Safe.t, approval_resolve_http_error) result

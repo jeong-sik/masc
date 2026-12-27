@@ -329,6 +329,12 @@ let read_gate view state request reqd =
        denied ())
 ;;
 
+let resolve via state _actor request reqd =
+  let reviewer = Server_keeper_event_readers.(gate_reviewer via (current ())) in
+  Http.Request.read_body_async reqd
+    (handle_gate_resolve_body state reviewer request reqd)
+;;
+
 let add_routes router =
   router
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState)
@@ -341,14 +347,14 @@ let add_routes router =
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/gate/external-mode" (fun state operator_name request reqd ->
            Http.Request.read_body_async reqd
              (handle_gate_external_mode_body state operator_name request reqd))
-  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/gate/resolve" (fun state _actor request reqd ->
-           let admission = Server_keeper_event_readers.current () in
-           let reviewer ~keeper =
-             Option.bind admission (fun admitted ->
-               Server_keeper_event_readers.gate_reviewer admitted ~keeper)
-           in
-           Http.Request.read_body_async reqd
-             (handle_gate_resolve_body state reviewer request reqd))
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/gate/resolve"
+       (resolve Keeper_approval_reviewer.Dashboard_gate)
+  (* The queue owns the scope and Keeper. An ID alone never authorizes a
+     caller, and this endpoint cannot decide an ordinary Gate request. *)
+  |> Server_route.post (Server_route.Self_authenticated Route_access.Subpath_dispatch)
+       "/api/v1/keepers/patchbay-review"
+       (Server_auth_gate_wrappers.with_keeper_body_mutation_auth
+          (resolve Keeper_approval_reviewer.Keeper_review))
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/gate/retry" (fun state operator_name request reqd ->
            Http.Request.read_body_async reqd
              (handle_gate_retry_body state operator_name request reqd))

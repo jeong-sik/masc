@@ -14,132 +14,64 @@ let invocation ~tool_use_id ~turn ~planned_index =
       }
 ;;
 
-let test_pending_observations_are_occurrence_scoped () =
+let carry_output_bytes invocation bytes =
+  Keeper_tool_invocation.carry invocation (fun carried ->
+    { carried with output_bytes = Some bytes })
+;;
+
+let test_what_is_carried_belongs_to_one_invocation () =
   Keeper_tool_call_log.reset_for_testing ();
   let first = invocation ~tool_use_id:"" ~turn:7 ~planned_index:0 in
-  let sibling_with_same_blank_id =
-    invocation ~tool_use_id:"" ~turn:7 ~planned_index:1
-  in
-  let later_with_repeated_id =
-    invocation ~tool_use_id:"repeated" ~turn:8 ~planned_index:0
-  in
-  let earlier_with_repeated_id =
+  let same_blank_id = invocation ~tool_use_id:"" ~turn:7 ~planned_index:1 in
+  let repeated_id = invocation ~tool_use_id:"repeated" ~turn:7 ~planned_index:2 in
+  let same_in_every_label =
     invocation ~tool_use_id:"repeated" ~turn:7 ~planned_index:2
   in
-  List.iter
-    (fun (invocation, original_bytes) ->
-       Keeper_tool_call_log.set_truncation_info
-         ~invocation
-         ~original_bytes
-         ())
-    [ first, 11
-    ; sibling_with_same_blank_id, 22
-    ; earlier_with_repeated_id, 33
-    ; later_with_repeated_id, 44
-    ];
-  let consume invocation =
-    Keeper_tool_call_log.consume_truncation_info
-      ~invocation
-      ()
+  let check_bytes name expected invocation =
+    Alcotest.(check (option int))
+      name
+      expected
+      (Keeper_tool_invocation.carried invocation).output_bytes
   in
-  Alcotest.(check (pair int (option int)))
-    "blank-id sibling keeps its own observation"
-    (22, None)
-    (consume sibling_with_same_blank_id);
-  Alcotest.(check (pair int (option int)))
-    "first blank-id occurrence remains available"
-    (11, None)
-    (consume first);
-  Alcotest.(check (pair int (option int)))
-    "later repeated-id occurrence keeps its own observation"
-    (44, None)
-    (consume later_with_repeated_id);
-  Alcotest.(check (pair int (option int)))
-    "earlier repeated-id occurrence remains available"
-    (33, None)
-    (consume earlier_with_repeated_id);
-  Alcotest.(check (pair int (option int)))
-    "consumed occurrence is absent"
-    (0, None)
-    (consume first)
+  carry_output_bytes first 11;
+  carry_output_bytes same_blank_id 22;
+  carry_output_bytes repeated_id 33;
+  check_bytes "a call with the same labels carries nothing" None same_in_every_label;
+  carry_output_bytes same_in_every_label 44;
+  check_bytes "a blank id does not join two calls" (Some 11) first;
+  Keeper_tool_invocation.release first;
+  check_bytes "a released call carries nothing" None first;
+  check_bytes "its sibling keeps its own" (Some 22) same_blank_id;
+  check_bytes "so does an earlier call with a repeated id" (Some 33) repeated_id;
+  check_bytes "and the later one" (Some 44) same_in_every_label
 ;;
 
-let test_pending_file_change_evidence_is_occurrence_scoped () =
+let test_a_second_note_keeps_the_first () =
   Keeper_tool_call_log.reset_for_testing ();
-  let first = invocation ~tool_use_id:"repeated" ~turn:7 ~planned_index:0 in
-  let second = invocation ~tool_use_id:"repeated" ~turn:7 ~planned_index:1 in
-  let first_evidence = Keeper_file_change_evidence.written "one\n" in
-  let second_evidence = Keeper_file_change_evidence.written "one\ntwo\n" in
-  Keeper_tool_call_log.set_file_change_evidence
-    ~artifact_refs:[]
-    ~invocation:first
-    ~evidence:first_evidence;
-  Keeper_tool_call_log.set_file_change_evidence
-    ~artifact_refs:[]
-    ~invocation:second
-    ~evidence:second_evidence;
-  let consume invocation =
-    Keeper_tool_call_log.consume_file_change_evidence ~invocation ()
-    |> Option.map (fun evidence ->
-      Keeper_file_change_evidence.to_yojson evidence
-      |> Yojson.Safe.to_string)
-  in
-  let encoded evidence =
-    Keeper_file_change_evidence.to_yojson evidence |> Yojson.Safe.to_string
-  in
+  let call = invocation ~tool_use_id:"call" ~turn:1 ~planned_index:0 in
+  carry_output_bytes call 11;
+  Keeper_tool_invocation.carry call (fun carried ->
+    { carried with disposition = Some (Tool_result.Deferred ()) });
+  let carried = Keeper_tool_invocation.carried call in
+  Alcotest.(check (option int)) "the size stays" (Some 11) carried.output_bytes;
   Alcotest.(check (option string))
-    "peek leaves evidence pending until commit acknowledgement"
-    (Some (encoded second_evidence))
-    (Keeper_tool_call_log.peek_file_change_evidence ~invocation:second ()
-     |> Option.map encoded);
-  Alcotest.(check (option string))
-    "same provider id keeps the second physical occurrence"
-    (Some (encoded second_evidence))
-    (consume second);
-  Alcotest.(check (option string))
-    "same provider id keeps the first physical occurrence"
-    (Some (encoded first_evidence))
-    (consume first);
-  Alcotest.(check (option string))
-    "evidence is consumed once"
-    None
-    (consume first)
+    "beside the disposition"
+    (Some "deferred")
+    (Option.map Tool_result.string_of_disposition carried.disposition)
 ;;
 
-let test_abandoned_observation_is_released_with_invocation () =
+let test_an_abandoned_call_releases_what_it_carried () =
   Keeper_tool_call_log.reset_for_testing ();
-  let record_abandoned () =
-    let abandoned = invocation ~tool_use_id:"cancelled" ~turn:9 ~planned_index:0 in
-    Keeper_tool_call_log.set_truncation_info
-      ~invocation:abandoned
-      ~original_bytes:99
-      ()
+  let abandon () =
+    carry_output_bytes (invocation ~tool_use_id:"cancelled" ~turn:9 ~planned_index:0) 99
   in
-  record_abandoned ();
+  abandon ();
   Gc.full_major ();
   Gc.full_major ();
   Alcotest.(check int)
-    "settlement-skip observation is weakly released"
+    "nothing holds a call that ended without a row"
     0
-    (Keeper_tool_call_log.pending_truncation_count_for_testing ())
-;;
-
-let test_abandoned_file_change_evidence_is_released_with_invocation () =
-  Keeper_tool_call_log.reset_for_testing ();
-  let record_abandoned () =
-    let abandoned = invocation ~tool_use_id:"cancelled" ~turn:9 ~planned_index:0 in
-    Keeper_tool_call_log.set_file_change_evidence
-      ~artifact_refs:[]
-      ~invocation:abandoned
-      ~evidence:(Keeper_file_change_evidence.written "orphaned\n")
-  in
-  record_abandoned ();
-  Gc.full_major ();
-  Gc.full_major ();
-  Alcotest.(check int)
-    "cancelled invocation weakly releases file change evidence"
-    0
-    (Keeper_tool_call_log.pending_file_change_evidence_count_for_testing ())
+    (Keeper_tool_invocation.For_testing.carrying ())
 ;;
 
 (* ── read_window ─────────────────────────── *)
@@ -689,28 +621,6 @@ let test_foreign_board_metadata_is_not_a_board_write () =
        | Ok _ -> Alcotest.fail "an Add-on manufactured a host Board write")
     | _ -> Alcotest.fail "expected the foreign tool's own row")
 
-let test_board_carriers_use_opaque_invocation_identity () =
-  Keeper_tool_call_log.reset_for_testing ();
-  let first = invocation ~tool_use_id:"same-provider-id" ~turn:7 ~planned_index:0 in
-  let second = invocation ~tool_use_id:"same-provider-id" ~turn:7 ~planned_index:0 in
-  let first_fact = board_comment_fact 'a' and second_fact = board_comment_fact 'b' in
-  Keeper_tool_call_log.set_board_action_evidence ~invocation:first ~evidence:(Ok first_fact);
-  Keeper_tool_call_log.set_board_action_evidence ~invocation:second ~evidence:(Ok second_fact);
-  let peek invocation =
-    match Keeper_tool_call_log.peek_board_action_evidence ~invocation () with
-    | Some (Ok fact) -> Some (Board_tool_evidence.to_yojson fact |> Yojson.Safe.to_string)
-    | Some (Error detail) -> Alcotest.fail detail
-    | None -> None in
-  let encoded fact = Some (Board_tool_evidence.to_yojson fact |> Yojson.Safe.to_string) in
-  Alcotest.(check (option string)) "identical labels do not merge physical calls"
-    (encoded second_fact) (peek second);
-  Keeper_tool_call_log.clear_board_action_evidence ~invocation:second ();
-  Alcotest.(check (option string)) "settling a sibling preserves the original call"
-    (encoded first_fact) (peek first);
-  Alcotest.(check (option string)) "the settled call is empty" None (peek second);
-  Keeper_tool_call_log.clear_board_action_evidence ~invocation:first ();
-  Alcotest.(check (option string)) "the original call is settled separately" None (peek first)
-
 let test_row_without_a_typed_outcome_writes_unknown_wire_outcome () =
   with_tmp_log (fun () ->
     Keeper_tool_call_log.log_call
@@ -766,23 +676,17 @@ let test_file_change_tally_does_not_recount_rotated_rows () =
 let suites =
   [ ( "invocation observation"
     , [ Alcotest.test_case
-            "blank and repeated ids remain occurrence-scoped"
+            "what is carried belongs to one invocation"
             `Quick
-            test_pending_observations_are_occurrence_scoped
+            test_what_is_carried_belongs_to_one_invocation
       ; Alcotest.test_case
-            "file evidence remains occurrence-scoped"
+            "a second note keeps the first"
             `Quick
-            test_pending_file_change_evidence_is_occurrence_scoped
-      ; Alcotest.test_case "Board evidence uses opaque invocation identity" `Quick
-            test_board_carriers_use_opaque_invocation_identity
+            test_a_second_note_keeps_the_first
       ; Alcotest.test_case
-            "cancelled invocation releases abandoned observation"
+            "an abandoned call releases what it carried"
             `Quick
-            test_abandoned_observation_is_released_with_invocation
-      ; Alcotest.test_case
-            "cancelled invocation releases file evidence"
-            `Quick
-            test_abandoned_file_change_evidence_is_released_with_invocation
+            test_an_abandoned_call_releases_what_it_carried
       ] )
   ; ( "file_change_tally"
     , [ eio_test "a logged call states the endpoint it named"

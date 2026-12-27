@@ -225,6 +225,7 @@ let publish ~origin ~config ~keeper_name ~keeper_turn_id ~input ~output
     | Validation -> ()
     | Execution | Raised ->
       Option.iter (fun invocation ->
-        Keeper_tool_call_log.set_truncation_info ~invocation ~original_bytes:result_bytes ())
+        Keeper_tool_invocation.carry invocation (fun carried ->
+          { carried with output_bytes = Some result_bytes }))
         agent_core_invocation)
 ;;

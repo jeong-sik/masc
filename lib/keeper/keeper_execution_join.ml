@@ -1,14 +1,7 @@
 (* Durable observations cite canonical node identity directly. Only explicit
    non-journalled observations use an in-flight, weak product association. *)
 
-module Invocation_key = struct
-  type t = Agent_core.Tool_contract.Invocation.t
-
-  let equal left right = left == right
-  let hash = Hashtbl.hash
-end
-
-module Invocation_table = Ephemeron.K1.Make (Invocation_key)
+module Invocation_table = Keeper_tool_invocation.Table
 
 let table : string Invocation_table.t = Invocation_table.create 64
 let lock = Mutex.create ()

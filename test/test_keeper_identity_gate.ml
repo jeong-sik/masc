@@ -613,7 +613,7 @@ let test_a_deferral_reaches_the_observers_as_deferred () =
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     Log.init ~base_path ();
     check Alcotest.bool "a sibling with the same tool-use ID cannot take the decision" true
-      (Option.is_none (Log.consume_disposition ~invocation:(invocation ()) ()));
+      (Option.is_none (Masc.Keeper_tool_invocation.carried (invocation ())).disposition);
     let hooks = Masc.Keeper_hooks_agent_core.make_hooks
       ~config:(Masc.Workspace.default_config base_path) ~meta_ref:(ref (meta ()))
       ~turn_ctx_cell:(Log.create_turn_ctx_cell ()) ~trace_id:"identity-approval" ~keeper_turn_id:1 () in
@@ -626,7 +626,7 @@ let test_a_deferral_reaches_the_observers_as_deferred () =
     check Alcotest.bool "the recorded service call is still deferred" true
       (Tool_result.recorded_call_outcome row = Tool_result.Recorded_deferred);
     check Alcotest.bool "the hook consumed this invocation's decision" true
-      (Option.is_none (Log.consume_disposition ~invocation:owner ())))
+      (Option.is_none (Masc.Keeper_tool_invocation.carried owner).disposition))
 
 (* The judge of a later call reads how this one ended and what the service said. A call
    that waits for an approval answers the model with [Ok]. A long answer reaches the
@@ -718,7 +718,7 @@ let test_an_unavailable_gate_reaches_the_observers_as_a_dependency_failure () =
    | Error _ -> ());
   let failure = failure_of (the_one_observed_call observed) in
   check Alcotest.bool "the log receives the same failure class" true
-    (Masc.Keeper_tool_call_log.consume_disposition ~invocation:owner ()
+    ((Masc.Keeper_tool_invocation.carried owner).disposition
      = Some (Tool_result.Failed failure.Tool_result.class_));
   check str "as a dependency failure"
     (Tool_result.tool_failure_class_to_string Tool_result.Dependency_unavailable)
@@ -1212,10 +1212,10 @@ let test_shared_images_are_retained_for_one_call () =
     let normal = output_ok (execute ~post ~invocation:owner ~base_path fixture arguments) in
     check Alcotest.int "preview omissions do not repeat the external call" 1
       (List.length (tool_calls sent));
-    let view = Log.peek_mcp_view ~invocation:owner () |> Option.get in
+    let view = (Masc.Keeper_tool_invocation.carried owner).mcp_view |> Option.get in
     check Alcotest.bool "view belongs to the physical invocation" true
-      (Log.peek_mcp_view ~invocation:(invocation ()) () = None);
-    let meta_image = match Log.peek_mcp_images ~invocation:owner () with
+      ((Masc.Keeper_tool_invocation.carried (invocation ())).mcp_view = None);
+    let meta_image = match (Masc.Keeper_tool_invocation.carried owner).mcp_images with
       | [item] -> item
       | _ -> Alcotest.fail "only the correctly labelled shared PNG should be kept" in
     check str "sniffed raster type" "image/png" meta_image.mime;
@@ -1226,7 +1226,7 @@ let test_shared_images_are_retained_for_one_call () =
     check Alcotest.(result bool string) "no new attachment pin for matching bytes" (Ok false)
       (Attachment_store.check_ephemeral_pin attachments ~keeper:keeper_name ~sha256:other.sha256);
     check Alcotest.int "same tool_use_id in a different invocation cannot see it" 0
-      (List.length (Log.peek_mcp_images ~invocation:(invocation ()) ()));
+      (List.length (Masc.Keeper_tool_invocation.carried (invocation ())).mcp_images);
     let hooks = Masc.Keeper_hooks_agent_core.make_hooks
       ~config:(Masc.Workspace.default_config base_path) ~meta_ref:(ref (meta ()))
       ~turn_ctx_cell:(Log.create_turn_ctx_cell ()) ~trace_id:"identity-image" ~keeper_turn_id:1 () in
@@ -1239,14 +1239,14 @@ let test_shared_images_are_retained_for_one_call () =
     check Alcotest.bool "only the host's layout reaches the execution row" true
       (member "mcp_view" row = Some (Masc.Keeper_mcp_view.to_json view));
     check Alcotest.bool "invocation layout cleared after commit" true
-      (Log.peek_mcp_view ~invocation:owner () = None);
+      ((Masc.Keeper_tool_invocation.carried owner).mcp_view = None);
     check Alcotest.bool "only host content addresses reach the preview field" true
       (member "mcp_images" row = Some (`List [Tool_output.normalized_artifact_ref_to_json meta_image]));
     let status = Option.get (Masc.Keeper_runtime_trust_timeline.latest_tool_call_json ~keeper_name) in
     check Alcotest.bool "model status excludes viewer handles" true
       (Option.is_none (member "mcp_images" status) && Option.is_none (member "mcp_view" status));
     check Alcotest.int "successful log clears the image carrier" 0
-      (List.length (Log.peek_mcp_images ~invocation:owner ())))
+      (List.length (Masc.Keeper_tool_invocation.carried owner).mcp_images))
 
 let test_native_mcp_result_and_retention_match_approved_replay () =
   let base_path = temp_base () in
@@ -1269,7 +1269,7 @@ let test_native_mcp_result_and_retention_match_approved_replay () =
       (Option.value normal.content_blocks ~default:[]));
   check Alcotest.bool "visible structured result is retained" true
     (contains ~needle:"42" visible);
-  let roots = Masc.Keeper_tool_call_log.peek_retained_artifacts ~invocation () in
+  let roots = (Masc.Keeper_tool_invocation.carried invocation).artifacts in
   let raw = raw_reference roots in
   List.iter (fun (mime, bytes) ->
     let reference = match List.find_opt (fun (reference : Tool_output.artifact_ref) ->
@@ -1325,7 +1325,7 @@ let test_native_mcp_result_and_retention_match_approved_replay () =
       (contains ~needle:(Agent_core_sha256.to_hex raw.sha256) (Yojson.Safe.to_string status));
     check Alcotest.int "status keeps visible media and manifest references" 4 (List.length status_refs);
     check Alcotest.int "carrier is cleared only after log commit" 0
-      (List.length (Log.peek_retained_artifacts ~invocation ())));
+      (List.length (Masc.Keeper_tool_invocation.carried invocation).artifacts));
   let public_ref = match Tool_output.decode_from_agent_core normal.content with
     | Tool_output.Decoded reference -> reference
     | Tool_output.Not_marker | Tool_output.Invalid_marker _ -> Alcotest.fail "missing public manifest" in
@@ -1380,7 +1380,7 @@ let test_large_mcp_text_keeps_native_media_and_filters_private_text () =
        (String.starts_with ~prefix:beginning answer && String.length beginning < String.length answer)
    | Some [] | None | Some _ -> Alcotest.fail "media result lost its text artifact");
   check Alcotest.int "raw, audio, PDF and allowed text have owners" 4
-    (List.length (Masc.Keeper_tool_call_log.peek_retained_artifacts ~invocation ()));
+    (List.length (Masc.Keeper_tool_invocation.carried invocation).artifacts);
   check Alcotest.int "externalization never repeats the request" 1 (List.length (tool_calls sent))
 
 let test_unsupported_image_format_is_a_byte_reference () =
@@ -1395,7 +1395,7 @@ let test_unsupported_image_format_is_a_byte_reference () =
   let blocks = Option.value output.content_blocks ~default:[] in
   check Alcotest.bool "unsupported image format is not passed natively" true
     (List.for_all (function Llm_provider.Types.Text _ -> true | _ -> false) blocks);
-  let roots = Masc.Keeper_tool_call_log.peek_retained_artifacts ~invocation () in
+  let roots = (Masc.Keeper_tool_invocation.carried invocation).artifacts in
   let reference = match List.find_opt (fun (reference : Tool_output.artifact_ref) ->
       reference.mime = "image/svg+xml") roots with
     | Some reference -> reference | None -> Alcotest.fail "unsupported image bytes were lost" in
@@ -1443,7 +1443,7 @@ let test_generic_mcp_resources_keep_bytes_and_public_ownership () =
     (contains ~needle:"fixture:empty (MIME unspecified)" visible);
   check Alcotest.bool "generic public manifest is in authoritative blocks" true
     (List.mem (Llm_provider.Types.Text output.content) (Option.value output.content_blocks ~default:[]));
-  let raw = raw_reference (Masc.Keeper_tool_call_log.peek_retained_artifacts ~invocation ()) in
+  let raw = raw_reference (Masc.Keeper_tool_invocation.carried invocation).artifacts in
   check Alcotest.bool "generic manifest does not publish its raw receipt" false
     (List.exists (fun (reference : Tool_output.artifact_ref) -> reference.sha256 = raw.sha256) children);
   check Alcotest.int "generic resources require one external call" 1 (List.length (tool_calls sent))
@@ -1517,7 +1517,7 @@ let test_external_mime_cannot_mint_manifest_or_private_authority () =
     check str "external bytes remain exactly readable" external_bytes (fetch_reference ~base_path external_ref);
     check Alcotest.bool "original declared MIME stays in the public description" true
       (contains ~needle:declared_mime public_content);
-    let raw = raw_reference (Masc.Keeper_tool_call_log.peek_retained_artifacts ~invocation ()) in
+    let raw = raw_reference (Masc.Keeper_tool_invocation.carried invocation).artifacts in
     check Alcotest.bool "raw receipt retains the original declared MIME" true
       (contains ~needle:declared_mime (fetch_reference ~base_path raw));
     save_fixture_history ~base_path
@@ -1525,7 +1525,7 @@ let test_external_mime_cannot_mint_manifest_or_private_authority () =
         {tool_use_id="external-mime-fixture"; content=output.content;
          content_blocks=Some [Agent_core.Types.Text output.content];
          outcome=Tool_succeeded; json=None}]];
-    Masc.Keeper_tool_call_log.clear_retained_artifacts ~invocation ();
+    Masc.Keeper_tool_invocation.release invocation;
     for _pass = 1 to 2 do
       match Tool_blob_maintenance.run ~base_path ~scope:Server_tool_blob_scope.scope
         ~mode:Tool_blob_maintenance.Delete_previous_candidates with
@@ -1586,7 +1586,7 @@ let test_received_mcp_failures_keep_unknown_effect_and_never_retry () =
     check Alcotest.bool "received failure cannot prove an effect phase" true
       (failed.effect_disposition = Tool_result.Effect_outcome_unknown);
     check Alcotest.int "one external request even after local failure" 1 (List.length (tool_calls sent));
-    let retained = Masc.Keeper_tool_call_log.peek_retained_artifacts ~invocation () in
+    let retained = (Masc.Keeper_tool_invocation.carried invocation).artifacts in
     check Alcotest.int "raw reply and visible error media retain their owners"
       (if block_store then 0 else if is_error then 5 else 1) (List.length retained);
     if is_error then (match result with

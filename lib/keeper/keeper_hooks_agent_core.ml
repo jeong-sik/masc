@@ -756,8 +756,11 @@ let make_hooks
             , Keeper_tool_call_log.execution_evidence_of_metadata _meta )
           | Error { Agent_core.Types.message; _ } -> (message, None, None)
         in
-        let mcp_view = Keeper_tool_call_log.peek_mcp_view ~invocation () in
-        let observed_output = Keeper_mcp_view.observed_text ~recorded:output_text mcp_view in
+        (* What the handler knew and [output] cannot say. It is read once here
+           and released once the row below is in the file. *)
+        let carried = Keeper_tool_invocation.carried invocation in
+        let observed_output =
+          Keeper_mcp_view.observed_text ~recorded:output_text carried.mcp_view in
         let input_keys = tool_input_keys_for_log input in
         let outcome, out_len = match output with
           | Ok { Agent_core.Types.content; _ } -> Tool_result.Ok, String.length content
@@ -790,12 +793,11 @@ let make_hooks
                    |> Yojson.Safe.to_string
                    |> one_line_preview_for_log) ))
         in
-        let disposition = Keeper_tool_call_log.consume_disposition ~invocation () in
         (* The one line a finished call leaves, so a failure takes the level of
            the class the dispatch boundary gave it. A failure that boundary did
            not classify stays an Error. *)
         let line_level =
-          match outcome, disposition with
+          match outcome, carried.disposition with
           | Tool_result.Error, Some (Tool_result.Failed class_) ->
             Tool_result.log_level_of_failure_class class_
           | ( Tool_result.Error
@@ -831,16 +833,9 @@ let make_hooks
         record_keeper_tool_duration_metric
           ~keeper_name:(!meta_ref).name
           summary;
-        (* Consume truncation info set by keeper_tools_agent_core before returning
-           the (possibly truncated) result to AGENT_CORE. Falls back to out_len
-           when no truncation info was set (e.g. AGENT_CORE-internal tool calls). *)
         let tool_use_id = Agent_core.Tool_contract.Invocation.tool_use_id invocation in
-        let original_bytes, truncated_to =
-          Keeper_tool_call_log.consume_truncation_info
-            ~invocation
-            ()
-        in
-        let result_bytes = if original_bytes > 0 then original_bytes else out_len in
+        (* A tool that Agent Core runs itself never came through the handler. *)
+        let result_bytes = Option.value carried.output_bytes ~default:out_len in
         (* task-627: the row carries the I/O fingerprints the loop guard's
            cross-cycle seed reads back. Computed from the raw input and output
            here, at the same boundary the live accumulator computes them, so a
@@ -862,7 +857,7 @@ let make_hooks
         (* One mint per execution at this dispatch boundary;
            the log_call row and the trajectory entry below share the value
            so downstream views can join the two stores on a single key. *)
-        let execution_id = Keeper_tool_call_log.invocation_execution_id ~invocation in
+        let execution_id = Keeper_tool_invocation.execution_id invocation in
         let endpoint =
           Keeper_tool_call_endpoint.named_by_logged_call ~base_path:config.base_path
             ~keeper_name:(!meta_ref).name ~tool_name input
@@ -890,58 +885,36 @@ let make_hooks
         Keeper_execution_join.record ~invocation
           ~execution_id:(Ids.Execution_id.to_string execution_id);
         let log_committed = ref false in
-        let retained_artifacts = Keeper_tool_call_log.peek_retained_artifacts ~invocation () in
-        let file_change_evidence =
-          Keeper_tool_call_log.peek_file_change_evidence ~invocation ()
-        in
-        let file_target = Keeper_tool_call_log.peek_file_target ~invocation () in
         let board_action_evidence =
-          match Keeper_tool_call_log.peek_board_action_evidence ~invocation () with
+          match carried.board_action with
           | Some evidence -> Some evidence
           | None ->
             (match output with
              | Ok { Agent_core.Types._meta; _ } -> Board_tool_evidence.of_metadata _meta
              | Error _ -> None)
         in
-        (* Producer evidence and prior page observations cannot be reconstructed
-           from current state. Supplying [on_committed] forces this row through the
-           synchronous append boundary; only that acknowledgement removes the
-           invocation-scoped carrier. *)
-        (* Every execution row must be readable before ToolCompleted can lead
-           to a TurnRecord/chat notification, including autonomous plain tools. *)
-        let on_log_committed =
-            Some
-              (fun () ->
-                 log_committed := true;
-                 Keeper_tool_call_log.clear_retained_artifacts ~invocation ();
-                 Keeper_tool_call_log.clear_board_action_evidence ~invocation ();
-                 (match file_change_evidence with
-                  | Some _ ->
-                    ignore
-                      (Keeper_tool_call_log.consume_file_change_evidence
-                         ~invocation
-                         ())
-                  | None -> ());
-                 (match file_target with
-                  | Some _ ->
-                    ignore (Keeper_tool_call_log.consume_file_target ~invocation ())
-                  | None -> ());
-                 Option.iter
-                   (fun notify ->
-                      let is_error =
-                        match outcome with
-                        | Tool_result.Ok -> Some false
-                        | Tool_result.Error -> Some true
-                        | Tool_result.Unknown -> None
-                      in
-                      notify
-                        ~tool_call_id:tool_use_id
-                        ~turn:
-                          (Agent_core.Tool_contract.Invocation.turn invocation)
-                        ~planned_index:schedule.planned_index
-                        ~execution_id
-                        ~is_error)
-                   on_tool_result_ready)
+        (* What was carried cannot be made again from current state, so it is
+           released only once the row holds it. Every execution row must also be
+           readable before ToolCompleted can lead to a TurnRecord/chat
+           notification, including autonomous plain tools. *)
+        let on_committed () =
+          log_committed := true;
+          Keeper_tool_invocation.release invocation;
+          Option.iter
+            (fun notify ->
+               let is_error =
+                 match outcome with
+                 | Tool_result.Ok -> Some false
+                 | Tool_result.Error -> Some true
+                 | Tool_result.Unknown -> None
+               in
+               notify
+                 ~tool_call_id:tool_use_id
+                 ~turn:(Agent_core.Tool_contract.Invocation.turn invocation)
+                 ~planned_index:schedule.planned_index
+                 ~execution_id
+                 ~is_error)
+            on_tool_result_ready
         in
         (try
            Keeper_tool_call_log.log_call
@@ -952,15 +925,15 @@ let make_hooks
                 value crossed from the masc dispatch boundary; without it the
                 row cannot tell a policy rejection from a runtime failure, and
                 cannot represent [Deferred] at all. *)
-             ?disposition
-             ?file_change_evidence
-             ?file_target
+             ?disposition:carried.disposition
+             ?file_change_evidence:carried.file_change
+             ?file_target:carried.file_target
              ?board_action_evidence
              ?execution_evidence
-             ~artifact_refs:(retained_artifacts @ Keeper_tool_call_log.peek_file_change_artifact_refs ~invocation ())
-             ?mcp_view
-             ~mcp_images:(Keeper_tool_call_log.peek_mcp_images ~invocation ())
-             ~made_attachments:(Keeper_tool_call_log.peek_made_attachments ~invocation ())
+             ~artifact_refs:(carried.artifacts @ carried.file_snapshots)
+             ?mcp_view:carried.mcp_view
+             ~mcp_images:carried.mcp_images
+             ~made_attachments:carried.made_attachments
              ~duration_ms
              ~model:(current_keeper_model !meta_ref)
              ?agent_name:tctx.agent_name
@@ -986,7 +959,7 @@ let make_hooks
              ?sandbox_roots:tctx.sandbox_roots
              ?network_mode:tctx.network_mode
              ?runtime_profile:tctx.runtime_profile
-             ~result_bytes ?truncated_to
+             ~result_bytes
              ?input_fingerprint:
                (Option.map
                   (fun (d : Keeper_tool_progress_identity.io_fingerprints) ->
@@ -997,7 +970,7 @@ let make_hooks
                   (fun (d : Keeper_tool_progress_identity.io_fingerprints) ->
                      Agent_core_sha256.to_hex d.output_fingerprint)
                   progress_io_fingerprints)
-             ?on_committed:on_log_committed
+             ~on_committed
              ()
          with
          | Eio.Cancel.Cancelled _ as e ->
@@ -1018,7 +991,7 @@ let make_hooks
                "tool=%s log_call write failed: %s"
                tool_name (Printexc.to_string exn);
              if tool_result_commit_required () || Option.is_some tool_observation
-                || retained_artifacts <> [] then raise exn);
+                || carried.artifacts <> [] then raise exn);
         (match trajectory_acc with
          | None -> ()
          | Some acc ->
@@ -1181,7 +1154,7 @@ let make_hooks
           let schedule =
             Agent_core.Tool_contract.Invocation.schedule invocation
           in
-          let execution_id = Keeper_tool_call_log.invocation_execution_id ~invocation in
+          let execution_id = Keeper_tool_invocation.execution_id invocation in
           Keeper_execution_join.record
             ~invocation
             ~execution_id:(Ids.Execution_id.to_string execution_id);
@@ -1215,7 +1188,7 @@ let make_hooks
                ~result_bytes:(String.length error)
                ~on_committed:(fun () ->
                  log_committed := true;
-                 Keeper_tool_call_log.clear_board_action_evidence ~invocation ();
+                 Keeper_tool_invocation.release invocation;
                  Option.iter
                    (fun notify ->
                       let is_error =
@@ -1274,9 +1247,10 @@ let make_hooks
               disposition the dispatch boundary already set means the handler
               finished before the cancellation reached the dispatcher; the row
               carries it. *)
+           let carried = Keeper_tool_invocation.carried invocation in
            log_call_without_result
-             ~board_action_evidence:(Keeper_tool_call_log.peek_board_action_evidence ~invocation ())
-             ~disposition:(Keeper_tool_call_log.consume_disposition ~invocation ())
+             ~board_action_evidence:carried.board_action
+             ~disposition:carried.disposition
              ~wire_outcome:Tool_result.Unknown
              ~result_ready:false ~call_label:"cancelled-call");
         Agent_core.Hooks.Continue

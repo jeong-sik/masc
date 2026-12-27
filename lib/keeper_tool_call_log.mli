@@ -18,143 +18,6 @@ val subscribe_written : (written -> unit) -> (unit -> unit)
 val failed_write_notifications : unit -> int
 (** Process-local count of exceptions from these observation callbacks. *)
 
-val invocation_execution_id :
-  invocation:Agent_core.Tool_contract.Invocation.t -> Ids.Execution_id.t
-(** Journalled invocations use the canonical Core node identity, including
-    after reader reconstruction. Non-journalled invocations mint one weakly
-    owned product identity per exact live SDK invocation. Provider ids alone
-    never join occurrences. *)
-
-val set_truncation_info :
-  invocation:Agent_core.Tool_contract.Invocation.t ->
-  original_bytes:int ->
-  ?truncated_to:int ->
-  unit ->
-  unit
-(** [set_truncation_info ~invocation ~original_bytes ?truncated_to ()]
-    records pre-truncation output size for the exact invocation. Called by
-    the tool handler wrapper before returning the (possibly truncated)
-    result to AGENT_CORE. Physical invocation identity preserves isolation even
-    when a provider emits blank or repeated tool-use ids. Weak ownership lets a
-    cancelled invocation release its pending observation. *)
-
-val consume_truncation_info :
-  invocation:Agent_core.Tool_contract.Invocation.t ->
-  unit ->
-  int * int option
-(** [consume_truncation_info ~invocation ()] returns
-    [(original_bytes, truncated_to)] for the exact invocation and clears
-    the pending state. Returns [(0, None)] when no truncation info
-    was set (e.g. AGENT_CORE-internal tool call that bypassed the wrapper). *)
-
-val set_disposition :
-  invocation:Agent_core.Tool_contract.Invocation.t ->
-  disposition:(unit, unit, Tool_result.tool_failure_class) Tool_result.disposition ->
-  unit
-(** [set_disposition ~invocation ~disposition] records the typed outcome for
-    the exact invocation, alongside {!set_truncation_info} and for the same
-    reason: the boundary between the masc dispatch and the hook that writes
-    the row narrows the value, and the hook cannot get it back. AGENT_CORE
-    hands the hook a [tool_result] that cannot represent [Deferred] and whose
-    error class is a different taxonomy from [tool_failure_class]. *)
-
-val consume_disposition :
-  invocation:Agent_core.Tool_contract.Invocation.t ->
-  unit ->
-  (unit, unit, Tool_result.tool_failure_class) Tool_result.disposition option
-(** [consume_disposition ~invocation ()] returns the typed outcome for the
-    exact invocation and clears it. [None] for a call that did not come
-    through the masc dispatch boundary. *)
-
-val set_file_change_evidence :
-  invocation:Agent_core.Tool_contract.Invocation.t ->
-  evidence:Keeper_file_change_evidence.t ->
-  artifact_refs:Tool_output.artifact_ref list ->
-  unit
-(** Preserve producer-owned file line evidence for the exact physical
-    invocation until the post-tool hook constructs its tool-call row. *)
-
-val consume_file_change_evidence :
-  invocation:Agent_core.Tool_contract.Invocation.t ->
-  unit ->
-  Keeper_file_change_evidence.t option
-(** Return and clear file change evidence for the exact invocation. *)
-
-val peek_file_change_evidence :
-  invocation:Agent_core.Tool_contract.Invocation.t ->
-  unit ->
-  Keeper_file_change_evidence.t option
-(** Return file change evidence without clearing it. The post-tool hook uses
-    this to build a synchronous row and consumes it only after commit. *)
-
-val set_file_target :
-  invocation:Agent_core.Tool_contract.Invocation.t ->
-  target:Keeper_file_target.t ->
-  unit
-(** Preserve the producer-resolved target file for the exact physical
-    invocation until the post-tool hook constructs its tool-call row. *)
-
-val consume_file_target :
-  invocation:Agent_core.Tool_contract.Invocation.t ->
-  unit ->
-  Keeper_file_target.t option
-(** Return and clear the target file for the exact invocation. *)
-
-val peek_file_target :
-  invocation:Agent_core.Tool_contract.Invocation.t ->
-  unit ->
-  Keeper_file_target.t option
-(** Return the target file without clearing it; the post-tool hook consumes
-    it only after the row commits. *)
-
-val peek_file_change_artifact_refs :
-  invocation:Agent_core.Tool_contract.Invocation.t -> unit -> Tool_output.artifact_ref list
-(** Producer-owned snapshot references, retained with line evidence until row commit. *)
-
-val set_board_action_evidence :
-  invocation:Agent_core.Tool_contract.Invocation.t ->
-  evidence:(Board_tool_evidence.t, string) result -> unit
-val peek_board_action_evidence :
-  invocation:Agent_core.Tool_contract.Invocation.t ->
-  unit -> (Board_tool_evidence.t, string) result option
-val clear_board_action_evidence :
-  invocation:Agent_core.Tool_contract.Invocation.t -> unit -> unit
-(** Retain the exact invocation's producer fact before model projection.
-    A projection failure must not erase an already committed Board write.
-    Clear only after its canonical tool-call row commits; weak ownership
-    releases abandoned invocations. Invalid producer metadata stays explicit. *)
-
-val set_retained_artifacts : invocation:Agent_core.Tool_contract.Invocation.t -> Tool_output.artifact_ref list -> unit
-val peek_retained_artifacts : invocation:Agent_core.Tool_contract.Invocation.t -> unit -> Tool_output.artifact_ref list
-val clear_retained_artifacts : invocation:Agent_core.Tool_contract.Invocation.t -> unit -> unit
-(** Observer-owned references cross the model projection without entering its
-    data. The Agent Core logging hook clears them only after its durable row
-    commits. *)
-
-val set_made_attachments : invocation:Agent_core.Tool_contract.Invocation.t -> Agent_core_sha256.t list -> unit
-val peek_made_attachments : invocation:Agent_core.Tool_contract.Invocation.t -> unit -> Agent_core_sha256.t list
-(** The attachments the exact invocation stored
-    ({!Keeper_tool_execution.made_attachments}). Setting [[]] forgets those
-    set before for that invocation. They share the lifetime of the retained
-    references and are cleared by [clear_retained_artifacts] after the row
-    commits. *)
-
-val set_mcp_view :
-  invocation:Agent_core.Tool_contract.Invocation.t -> Keeper_mcp_view.t option -> unit
-val peek_mcp_view :
-  invocation:Agent_core.Tool_contract.Invocation.t -> unit -> Keeper_mcp_view.t option
-(** Viewer metadata for the exact invocation. It shares the lifetime of
-    the image references and grants no access to their original envelope. *)
-
-val set_mcp_images :
-  invocation:Agent_core.Tool_contract.Invocation.t -> Tool_output.artifact_ref list -> unit
-val peek_mcp_images :
-  invocation:Agent_core.Tool_contract.Invocation.t -> unit -> Tool_output.artifact_ref list
-(** Host-validated raster references for this exact call. The dedicated ledger
-    field is a retention root, independent of untrusted result fields and
-    private received-envelope references. Cleared by [clear_retained_artifacts]
-    after commit. An empty list grants no preview. *)
-
 type turn_ctx_cell = Keeper_tool_call_log_context.cell
 (** Per-run turn-context carrier. Created once per
     [run_turn] invocation and threaded to every context reader of the
@@ -317,7 +180,6 @@ val log_call :
   ?runtime_profile:string ->
   ?answer_source_ids:string list ->
   ?result_bytes:int ->
-  ?truncated_to:int ->
   ?input_fingerprint:string ->
   ?output_fingerprint:string ->
   ?on_committed:(unit -> unit) ->
@@ -458,12 +320,6 @@ val read_latest :
 
 val reset_for_testing : unit -> unit
 (** Resets the in-memory store reference. For unit tests only. *)
-
-val pending_truncation_count_for_testing : unit -> int
-(** Number of live invocation-scoped truncation observations. Test only. *)
-
-val pending_file_change_evidence_count_for_testing : unit -> int
-(** Number of live invocation-scoped file change observations. Test only. *)
 
 val queued_count_for_testing : unit -> int
 (** Number of queued asynchronous append records. For unit tests only. *)

@@ -177,7 +177,8 @@ let make_keeper_tool_handler
       Option.iter
         (fun invocation ->
           let rejected = Keeper_tool_execution.of_tool_result validation_result in
-          Keeper_tool_call_log.set_disposition ~invocation ~disposition:rejected.disposition)
+          Keeper_tool_invocation.carry invocation (fun carried ->
+            { carried with disposition = Some rejected.disposition }))
         agent_core_invocation;
       Option.iter
         (fun observe ->

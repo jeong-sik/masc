@@ -65,7 +65,6 @@ type call =
   ; runtime_profile : string option
   ; answer_source_ids : string list
   ; result_bytes : int option
-  ; truncated_to : int option
   ; input_fingerprint : string option
   ; output_fingerprint : string option
   }
@@ -328,12 +327,10 @@ let action_radius call ~completed ~input ~unbounded_input ~output =
          ()))
 ;;
 
-(* The row itself keeps no more than [max_output_len] of the output. A caller
-   that gives the exact size and no stricter cut has it cut here. *)
 let truncated_to call =
-  match call.truncated_to, call.result_bytes with
-  | None, Some bytes when bytes > max_output_len -> Some max_output_len
-  | given, _ -> given
+  match call.result_bytes with
+  | Some bytes when bytes > max_output_len -> Some max_output_len
+  | Some _ | None -> None
 ;;
 
 (* {1 The row} *)

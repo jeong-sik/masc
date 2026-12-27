@@ -136,7 +136,7 @@ export function readBoxes(tools: Inside, lines: Words['lines'], LOST: string): B
     if (e.parentElement?.closest('svg') || !shown(e) || hidden(e.parentElement)) continue
     const r = e.getBoundingClientRect(), tag = e.localName, isOpen = !hidden(e) && r.width >= 1 && r.height >= 1
     const place = () => ({ at: placeOf(e), ...areaOf(onPage(r)) }), thing = () => ({ ...place(), behind: isBehind(e, onPage(r)) })
-    const broken = e instanceof HTMLImageElement ? e.complete && e.naturalWidth === 0 : e.hasAttribute(LOST), lost = broken ? lostAt(e) : null
+    const broken = e instanceof HTMLImageElement ? e.complete && (e.naturalWidth === 0 || tools.isClear(e)) : e.hasAttribute(LOST), lost = broken ? lostAt(e) : null
     if (lost !== null || (tag === 'img' && isOpen)) pictures.push({ ...place(), broken, lost, named: e.hasAttribute('alt') })
     if (!isOpen) continue
     const fill = paint(s.backgroundColor)

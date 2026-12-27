@@ -43,7 +43,7 @@ export function measureThings({ facts, figures }: Sight, note: Notes): void {
     note('field', inParts(best, MILLIONTHS), `where ${at} begins and ends is hard to see: ${ink} on ${on}, contrast ${cutTo(best, 2)}, needs ${boundOf('field')}`, at, `${ink} on ${on}`)
   }
 
-  for (const p of pictures) if (p.broken && p.lost === null) note('picture', [1, 1], `the picture at ${p.at} did not load`, p.at)
+  for (const p of pictures) if (p.broken && p.lost === null) note('picture', [1, 1], `the picture at ${p.at} shows nothing: a browser cannot read its file, or it is clear all over. If another program shows it, save it there as a PNG and send that`, p.at)
   const lost = pictures.flatMap(p => (p.lost === null ? [] : [{ ...p, file: p.lost }]))
   for (const here of Map.groupBy(lost, p => JSON.stringify([p.file, note.meantAt('picture', p.at)])).values()) {
     const { at, file } = here[0]!

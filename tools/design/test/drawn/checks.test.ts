@@ -39,6 +39,8 @@ const envelope = (size: number, stroke: number) => `<svg xmlns="http://www.w3.or
   fill="none" stroke="#6b7280" stroke-width="${stroke}"><path d="M4 6l8 7 8-7M4 6h16v12H4z"/></svg>`
 const icons = [14, 16, 20, 24].flatMap(size => [envelope(size, 1), `<img alt="mail" src="data:image/svg+xml,${encodeURIComponent(envelope(size, 1.5))}">`]).join(' ')
 const photo = `<div style="background:#f1b92b;padding:20px"><svg width="200" height="90"><path fill="#b5532a" d="M0 0h200v90H0z"/><path fill="#fff" d="M20 80L90 20l70 60z"/></svg></div>`
+/** Its head tells a size of 200 by 90, and nothing can be made of what should be its points. */
+const TORN = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgAAABaCAYAAAD99hnWAAAABElEQVRub25ltPc41AAAAABJRU5ErkJggg=='
 /** All of it is right, and some of it looks like damage to whoever only measures. */
 const odd = `<style>.drop::first-letter { float: left; padding-right: 8px; font-size: 60px; line-height: 1 }</style>
   <p><ruby style="font-size:28px">Bread<rt>bred</rt></ruby></p><p class="drop">${TEXT}</p><details><summary>What is asked often</summary><p>Not opened yet</p></details>
@@ -119,6 +121,7 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['thin lines in a strong colour, wherever they fall between the pixels', [], sparks],
   ['small icons with lines of a pixel or less, in a grey that stands out by 4.6', [], icons],
   ['a picture in the colours of the page that shows something in itself', [], photo],
+  ['a picture of which a browser reads the size and draws nothing, although it means nothing to its author', ['picture'], `<p>${TEXT}</p><img alt="" src="${TORN}">`],
   ['a drawing that holds words alone, letters that cut a shape, and words that are set to a length', [], `<svg width="200" height="150">
     <text y="30" font-size="24" fill="${DARK}">Slow Bread</text><clipPath id="c"><text y="80" font-size="40" font-weight="700">BREAD</text></clipPath>
     <rect y="40" width="200" height="50" fill="${DARK}" clip-path="url(#c)"/><text y="130" font-size="24" textLength="190" fill="${DARK}">Slow Bread</text></svg>`],

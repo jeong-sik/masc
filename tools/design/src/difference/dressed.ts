@@ -20,7 +20,8 @@ function deciding(property: string): Such {
     case 'transform': case 'rotate': case 'scale': return d => /^(transform|rotate|scale|translate)$/.test(d)
     case 'paints': return d => /^(fill|stroke|stop|opacity|color|transform|rotate|display|font)/.test(d)
     case 'text-wrap-mode': case 'white-space-collapse': return d => /^(white-space|text-wrap)/.test(d)
-    case 'width': case 'height': return d => /^(width|height|inline-size|block-size|inset|top|right|bottom|left|padding|border|aspect-ratio|min-|max-)/.test(d)
+    // What is laid out by an element that is placed was laid out by the page or the screen before.
+    case 'width': case 'height': return d => /^(position|width|height|inline-size|block-size|inset|top|right|bottom|left|padding|border|aspect-ratio|min-|max-)/.test(d)
     case 'x': case 'y': return d => /^(margin|inset|top|right|bottom|left|transform|position)/.test(d)
   }
   if (property.startsWith('radius')) return d => d.startsWith('border') && d.endsWith('radius')

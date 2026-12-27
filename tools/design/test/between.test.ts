@@ -57,14 +57,15 @@ test('the largest empty place is found beside things and between them, and none 
   assert.equal(largest(41, 1), undefined)
 })
 
-test('the sides of something in the middle are its margins, and beside something at one side the other is empty', () => {
+test('the sides of something in the middle are its margins, and beside something at one side the other is empty but for as much as both have', () => {
   const width = 64, height = 48, around = (from: number, to: number) => {
     const data = new Uint8Array(width * height * 3).fill(9)
     for (let y = 0; y < height; y++) for (let x = from; x < to; x++) data[(y * width + x) * 3] = 200 + (x % 3)
     return largestRoom({ width, height, channels: 3, data }, { width: 1, height: 1 })
   }
   assert.equal(around(23, 40), undefined)
-  assert.deepEqual(around(8, 24), { x: 24, y: 0, width: 40, height: 48 })
+  assert.deepEqual(around(8, 24), { x: 24, y: 0, width: 32, height: 48 })
+  assert.deepEqual(around(40, 56), { x: 8, y: 0, width: 32, height: 48 })
   assert.deepEqual(around(0, 40), { x: 40, y: 0, width: 24, height: 48 })
 })
 

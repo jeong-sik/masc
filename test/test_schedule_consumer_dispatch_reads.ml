@@ -399,7 +399,7 @@ let test_a_tick_that_holds_an_occurrence_is_announced () =
        config
      : Schedule_domain.schedule_request);
   let tick ~now state =
-    Server_bootstrap_maintenance.run_schedule_runner_tick ~clock:(fun () -> now) config ~state
+    Server_schedule_runner_loop.run_tick ~clock:(fun () -> now) config ~state
   in
   let session_id = "schedule-hold-announced" in
   Schedule_runner_status.reset_for_test ();
@@ -407,7 +407,7 @@ let test_a_tick_that_holds_an_occurrence_is_announced () =
     Masc.Sse.unregister session_id;
     Schedule_runner_status.reset_for_test ())
   @@ fun () ->
-  let dispatched = tick ~now:201.0 Server_bootstrap_maintenance.initial_schedule_runner_state in
+  let dispatched = tick ~now:201.0 Server_schedule_runner_loop.initial_state in
   Masc.Mcp_session_store.touch ~id:session_id ();
   match
     Masc.Sse.register ~may_read:(fun _ -> true) ~kind:Observer ~on_disconnect:ignore
@@ -423,7 +423,7 @@ let test_a_tick_that_holds_an_occurrence_is_announced () =
         Yojson.Safe.equal delivery.Masc.Sse.payload Masc.Schedule_invalidation_event.json
         || announced ()
     in
-    ignore (tick ~now:261.0 dispatched : Server_bootstrap_maintenance.schedule_runner_state);
+    ignore (tick ~now:261.0 dispatched : Server_schedule_runner_loop.state);
     check bool "the runner holds the next occurrence" true
       (match (Schedule_runner_status.snapshot ()).last_success with
        | Some { held = _ :: _; _ } -> true

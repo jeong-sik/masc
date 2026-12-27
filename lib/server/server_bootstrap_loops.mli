@@ -237,15 +237,3 @@ module For_testing : sig
     unit ->
     unit
 end
-
-val start_background_maintenance :
-  sw:Eio.Switch.t ->
-  clock:float Eio.Time.clock_ty Eio.Time.clock ->
-  net:Eio_context.eio_net ->
-  env:Eio_unix.Stdenv.base ->
-  Mcp_server.server_state -> string * string
-(** Spawn the periodic maintenance fibers (cost ledger flush
-    and the rest) under [sw].
-    Returns a [(summary, diagnostics_hint)] pair printed at boot so an
-    operator can see what schedules are active and where to look when
-    one stops. *)

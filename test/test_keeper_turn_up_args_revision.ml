@@ -816,8 +816,7 @@ let test_compensated_rollback_clears_crash_journal () =
      check bool "successful compensation cleared the crash journal" false
        (Sys.file_exists journal_path);
      let report =
-       Server_bootstrap_maintenance
-       .recover_keeper_config_journal_on_startup ~base_path
+       Server_boot_configuration.recover_keeper_config_journal ~base_path
      in
      (match report.Keeper_config_journal.outcome with
       | Keeper_config_journal.No_journal -> ()
@@ -1355,7 +1354,7 @@ let test_initial_configuration_rechecks_journal_after_early_recovery () =
   Fs_compat.mkdir_p (Filename.dirname manifest_path);
   Fs_compat.save_file runtime_path "before-runtime";
   Fs_compat.save_file manifest_path "before-manifest";
-  let early = Server_bootstrap_maintenance.recover_keeper_config_journal_on_startup ~base_path in
+  let early = Server_boot_configuration.recover_keeper_config_journal ~base_path in
   (match early.outcome with No_journal -> () | _ -> fail "expected initial no-journal observation");
   let record : Keeper_config_journal.record =
     {tx_id="boot-race"; keeper_name="boot-race";
@@ -1370,7 +1369,7 @@ let test_initial_configuration_rechecks_journal_after_early_recovery () =
      | Ok () -> Fs_compat.save_file manifest_path "interrupted-manifest"; Ok ()) with
    | Ok () -> () | Error detail -> fail detail);
   let constructed = ref false in
-  (match Server_bootstrap_maintenance.with_initial_configuration ~base_path ~fresh_root:Server_bootstrap_maintenance.Seeded
+  (match Server_boot_configuration.with_initial_configuration ~base_path ~fresh_root:Server_boot_configuration.Seeded
      (fun ~runtime_config_path ->
        constructed := true;
        Runtime_config_file.load_config_observation ~runtime_config_path ()) with
@@ -1390,7 +1389,7 @@ let test_initial_configuration_excludes_concurrent_writers () =
   Eio.Time.with_timeout_exn ctx.clock lock_timeout_s @@ fun () ->
   let base_path = ctx.config.Workspace.base_path in
   let writer_entered = ref false in
-  let initialized = Server_bootstrap_maintenance.with_initial_configuration ~base_path ~fresh_root:Server_bootstrap_maintenance.Seeded
+  let initialized = Server_boot_configuration.with_initial_configuration ~base_path ~fresh_root:Server_boot_configuration.Seeded
     (fun ~runtime_config_path ->
       Fs_compat.save_file runtime_config_path "before";
       check int "initial publication holds the config lock" 1 (lock_participants runtime_config_path);
@@ -1416,7 +1415,7 @@ let test_initial_configuration_preserves_setup_observations () =
   with_env "MASC_CONFIG_BOOTSTRAP" "skip" @@ fun () ->
   with_persisting_context @@ fun ctx ->
   let base_path = ctx.config.Workspace.base_path in
-  let observe () = Server_bootstrap_maintenance.with_initial_configuration ~base_path ~fresh_root:Server_bootstrap_maintenance.Seeded
+  let observe () = Server_boot_configuration.with_initial_configuration ~base_path ~fresh_root:Server_boot_configuration.Seeded
     (fun ~runtime_config_path -> Runtime_config_file.load_config_observation ~runtime_config_path ()) in
   (match observe () with
    | Ok (Error _) -> ()
@@ -1424,7 +1423,7 @@ let test_initial_configuration_preserves_setup_observations () =
    | Ok (Ok _) -> fail "missing runtime configuration was invented");
   let runtime_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
   Fs_compat.save_file runtime_path "[invalid TOML";
-  (match Server_bootstrap_maintenance.with_initial_configuration ~base_path ~fresh_root:Server_bootstrap_maintenance.Seeded
+  (match Server_boot_configuration.with_initial_configuration ~base_path ~fresh_root:Server_boot_configuration.Seeded
      (fun ~runtime_config_path ->
        match Runtime_config_file.load_config_observation ~runtime_config_path () with
        | Error _ -> fail "invalid model bytes should remain observable"
@@ -1443,7 +1442,7 @@ let test_no_journal_startup_preserves_read_only_config () =
   let permissions = (Unix.stat config_root).Unix.st_perm in
   Eio.Switch.on_release ctx.sw (fun () -> Unix.chmod config_root permissions);
   Unix.chmod config_root 0o500;
-  let report = Server_bootstrap_maintenance.recover_keeper_config_journal_on_startup ~base_path in
+  let report = Server_boot_configuration.recover_keeper_config_journal ~base_path in
   (match report.outcome with
    | Keeper_config_journal.No_journal -> ()
    | _ -> fail "read-only configuration without a journal requires no recovery write");

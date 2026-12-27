@@ -355,7 +355,7 @@ let the_daily_pass_keeps_the_saved_days () = with_inbox (fun ~base_path:_ config
   let today = arrived 0 in
   let pass saved =
     Masc_test_deps.with_file_owned_values saved (fun () ->
-      Server_bootstrap_maintenance.prune_webhook_inbox config);
+      Server_retention.prune_webhook_inbox config);
     List.filter (fun event_id ->
       Option.is_some (stored_body config event_id)) [four_days; two_days; today] in
   check (list string) "three days are saved" [two_days; today]
@@ -417,7 +417,7 @@ let the_daily_pass_waits_for_the_keepers ~settled_index () = with_inbox (fun ~ba
       ["damaged"; Queue.snapshot_filename] in
   Out_channel.with_open_text queue_file (fun out -> output_string out "{not a queue");
   let pass () =
-    Server_bootstrap_maintenance.prune_webhook_inbox config;
+    Server_retention.prune_webhook_inbox config;
     List.filter (fun event_id -> Option.is_some (stored_body config event_id))
       [waiting; taken; unknown; on_air] in
   check (list string) "only the webhook whose turn has ended is removed" [waiting; unknown; on_air]

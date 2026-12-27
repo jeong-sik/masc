@@ -317,13 +317,13 @@ let inspect ~path =
     let* tool_fields = match List.assoc_opt "tools" world with
       | None -> Ok []
       | Some (Otoml.TomlTable fields | Otoml.TomlInlineTable fields)
-        when List.for_all (fun (key,_) -> List.mem key ["export";"read_tools";"invocation";"hooks";"replacement_check"]) fields
+        when List.for_all (fun (key,_) -> List.mem key ["export";"read_tools";"invocation";"callers";"hooks";"replacement_check"]) fields
           && List.length fields = List.length (List.sort_uniq String.compare (List.map fst fields)) -> Ok fields
       | Some ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
              | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
              | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _
              | Otoml.TomlArray _ | Otoml.TomlTable _ | Otoml.TomlInlineTable _
-             | Otoml.TomlTableArray _ ) -> Error "world.tools accepts export, read_tools, invocation, hooks and replacement_check only" in
+             | Otoml.TomlTableArray _ ) -> Error "world.tools accepts export, read_tools, invocation, callers, hooks and replacement_check only" in
     let* tool_hooks = match List.assoc_opt "hooks" tool_fields with
       | None -> Ok []
       | Some (Otoml.TomlArray values) ->
@@ -350,6 +350,14 @@ let inspect ~path =
       | Some (Otoml.TomlLocalDateTime _) | Some (Otoml.TomlLocalDate _)
       | Some (Otoml.TomlLocalTime _) | Some (Otoml.TomlArray _) | Some (Otoml.TomlTable _)
       | Some (Otoml.TomlInlineTable _) | Some (Otoml.TomlTableArray _) -> Error "world.tools.invocation requires direct or host_context" in
+    let* tool_callers = match List.assoc_opt "callers" tool_fields with
+      | None | Some (Otoml.TomlString "any") -> Ok Any_caller
+      | Some (Otoml.TomlString "keeper") -> Ok Keeper_only
+      | Some (Otoml.TomlString _) | Some (Otoml.TomlInteger _) | Some (Otoml.TomlFloat _)
+      | Some (Otoml.TomlBoolean _) | Some (Otoml.TomlOffsetDateTime _)
+      | Some (Otoml.TomlLocalDateTime _) | Some (Otoml.TomlLocalDate _)
+      | Some (Otoml.TomlLocalTime _) | Some (Otoml.TomlArray _) | Some (Otoml.TomlTable _)
+      | Some (Otoml.TomlInlineTable _) | Some (Otoml.TomlTableArray _) -> Error "world.tools.callers requires any or keeper" in
     let* exported_tools = match List.assoc_opt "export" tool_fields with
       | None when tool_fields = [] -> Ok []
       | Some (Otoml.TomlArray values) ->
@@ -544,7 +552,7 @@ let inspect ~path =
     else
       let package = { id; revision; title; ui_category; contributions = List.rev contributions; execution; worker_service; command;
         directory = Filename.dirname path; skills_directory; action_tool; state_storage;
-        tool_invocation; replacement_check; exported_tools; read_tools; tool_hooks; outputs; refresh_policy; model_access;
+        tool_invocation; tool_callers; replacement_check; exported_tools; read_tools; tool_hooks; outputs; refresh_policy; model_access;
         binding_schema; presentation; exact_outputs; operator_asks; web_search; shared_storage; host_request_listing } in
       match host_request_listing with
       | Pages when not (uses_host_requests package) ->

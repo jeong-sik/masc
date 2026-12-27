@@ -116,10 +116,14 @@ def _press_selection(air: AirEngine, actor: str | None, args: dict):
 
 
 def _headlines(air: AirEngine, actor: str | None, args: dict) -> dict:
-    fields(args, ("action", "channel"))
+    fields(args, ("action", "channel"), ("limit",))
     ch, now, selected = _press_selection(air, actor, args)
+    limit = require_int(args["limit"], "limit", minimum=1, maximum=100) if "limit" in args else None
+    leads = air.store.latest_by_feed(ch.id, now, selected)
+    if limit is not None:
+        leads = leads[:limit]
     sections = {}
-    for lead in air.store.latest_by_feed(ch.id, now, selected):
+    for lead in leads:
         section = FEEDS[lead["source"]["source_id"]].section
         sections.setdefault(section, []).append(lead)
     return {

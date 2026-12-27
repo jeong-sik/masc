@@ -5,6 +5,7 @@ type t = {
   instance_id : string;
   package_id : string;
   declared_tools : string list;
+  tool_callers : Lane_addon_types.tool_callers;
   service : Lane_addon_types.worker_service;
   reason : reason;
 }

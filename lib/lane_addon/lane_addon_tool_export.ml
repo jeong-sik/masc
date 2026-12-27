@@ -16,12 +16,15 @@ type owner = {
   generation : unit ref;
   operator_owned : bool;
   read_tools : string list;
+  tool_callers : Lane_addon_types.tool_callers;
   installation : installation option;
 }
 let create_owner ~installation_id ~package_id ~instance_id =
   { owner_instance_id = instance_id; owner_installation_id = installation_id; owner_package_id = package_id;
-    generation = ref (); operator_owned = false; read_tools = []; installation = None }
+    generation = ref (); operator_owned = false; read_tools = [];
+    tool_callers = Lane_addon_types.Any_caller; installation = None }
 let naming_reads owner ~operator_owned ~read_tools = { owner with operator_owned; read_tools }
+let with_tool_callers owner tool_callers = { owner with tool_callers }
 let installation_id owner = owner.owner_installation_id
 let package_id owner = owner.owner_package_id
 let equal_owner left right = left.generation == right.generation
@@ -42,6 +45,13 @@ let belongs_to owner ~run_id ~installation_id ~package_id =
     String.equal i.run_id run_id && String.equal i.installation_id installation_id
     && String.equal i.package_id package_id
 
+let equal_tool_callers left right =
+  match left, right with
+  | Lane_addon_types.Any_caller, Lane_addon_types.Any_caller
+  | Lane_addon_types.Keeper_only, Lane_addon_types.Keeper_only -> true
+  | Lane_addon_types.Any_caller, Lane_addon_types.Keeper_only
+  | Lane_addon_types.Keeper_only, Lane_addon_types.Any_caller -> false
+
 let same_installation left right =
   match left.installation, right.installation with
   | Some a, Some b ->
@@ -50,6 +60,7 @@ let same_installation left right =
       && a.hooks = b.hooks && Yojson.Safe.equal a.binding b.binding && a.check = b.check
       && Bool.equal left.operator_owned right.operator_owned
       && List.equal String.equal left.read_tools right.read_tools
+      && equal_tool_callers left.tool_callers right.tool_callers
   | None, _ | Some _, None -> false
 
 type t = { owner : owner; instance_id : string; tool : Mcp_protocol.Mcp_types.tool }
@@ -57,6 +68,16 @@ type t = { owner : owner; instance_id : string; tool : Mcp_protocol.Mcp_types.to
 let effect_kind { owner; instance_id = (_ : string); tool } =
   Outside_text_laws.addon_effect owner.operator_owned
     (List.exists (String.equal tool.Mcp_protocol.Mcp_types.name) owner.read_tools)
+
+let tool_callers { owner; instance_id = (_ : string); tool = (_ : Mcp_protocol.Mcp_types.tool) } =
+  owner.tool_callers
+
+let permits_principal (principal : Lane_addon_call_context.principal) = function
+  | Lane_addon_types.Any_caller -> true
+  | Lane_addon_types.Keeper_only ->
+      (match principal with
+       | Lane_addon_call_context.Keeper _ -> true
+       | Authenticated_agent _ | Host_actor _ | Operator | Anonymous -> false)
 
 module Owner_key = struct
   type t = owner

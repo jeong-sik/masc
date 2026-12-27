@@ -447,6 +447,7 @@ let log_event (e : entry) level ~event ~outcome message =
 let unready_of (e : entry) reason = {
   Lane_addon_unready.installation = installation_name e;
   instance_id = e.instance_id; package_id = e.package.id; declared_tools = e.package.exported_tools;
+  tool_callers = e.package.tool_callers;
   service = e.package.worker_service; reason }
 let unready_message e reason = Lane_addon_unready.message (unready_of e reason)
 (* One pass over the entries this caller may read: the usable ones with their

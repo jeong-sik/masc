@@ -168,6 +168,7 @@ class InstallerAndCliTests(unittest.TestCase):
 
         tools = tomllib.loads((RADIO_DIR / "lane.toml").read_text(encoding="utf-8"))["world"]["tools"]
         self.assertEqual(set(tools["read_tools"]), READ_TOOLS & set(tools["export"]))
+        self.assertEqual(tools["callers"], "keeper")
 
     def test_installer_stages_multichannel_package_and_patchbay_cables(self):
         with tempfile.TemporaryDirectory() as tmp:

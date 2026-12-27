@@ -809,10 +809,11 @@ Proof. intros [] []; cbn; intuition discriminate. Qed.
 
 Theorem a_brief_stays_with_the_team :
   forall operator newsroom host guest busy,
-    may_read_brief operator newsroom host guest busy = true ->
-    operator = true \/ newsroom = true \/ host = true \/ guest = true.
+    may_read_brief operator newsroom host guest busy = true <->
+    operator = true \/ newsroom = true \/ host = true \/ (guest = true /\ busy = false).
 Proof.
-  intros. unfold may_read_brief. rewrite !orb_true_iff, andb_true_iff. tauto.
+  intros operator newsroom host guest busy. unfold may_read_brief.
+  rewrite !orb_true_iff, andb_true_iff, negb_true_iff. tauto.
 Qed.
 
 Theorem the_host_keeps_their_brief_even_if_listed_as_a_guest :

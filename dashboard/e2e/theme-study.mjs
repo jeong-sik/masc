@@ -1,5 +1,5 @@
 // All requests in this round stay in the gallery's isolated browser context.
-// The two observation events travel through the same stream as the dashboard.
+// Observation events travel through the same stream as the dashboard.
 import assert from 'node:assert/strict'
 import { PICTURE_THEMES } from '../src/lib/appearance-names.ts'
 import { waitForColours } from './theme-inspection.mjs'
@@ -95,14 +95,16 @@ async function reachable(button) {
 export async function checkStudy({ page, mobile, choose, capture, notify }) {
   const size = mobile ? 'phone' : 'desktop'
   const at = Math.floor(Date.now() / 1000)
-  const ask = { ...target, title: '아침 퀴즈', asked_at: at, context: null, study: address, questions: [reading, writing] }
+  const ask = { ...target, title: '아침 퀴즈', asked_at: at, context: null, questions: [reading, writing] }
+  let study = address
+  const announce = () => notify({ dataset: 'dashboard_observation', topic: 'installation_asks' })
   const posts = []
   let reads = 0
   let graded = false
   const onAsk = url => url.pathname === '/api/v1/lane-addons/asks'
   const onAnswer = url => url.pathname === '/api/v1/lane-addons/ask-answer'
   const onResults = url => url.pathname === '/api/v1/lane-addons' && url.searchParams.get('instance_id') === address.instance_id
-  await page.route(onAsk, route => route.fulfill({ json: { asks: posts.length ? [] : [ask] } }))
+  await page.route(onAsk, route => route.fulfill({ json: { asks: posts.length ? [] : [{ ...ask, study }] } }))
   await page.route(onAnswer, route => {
     posts.push(route.request().postDataJSON())
     return route.fulfill({ json: { ...target, recorded: true, answer_count: answers.length, told: null } })
@@ -119,7 +121,7 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     const start = bar.locator('button.btn-primary')
     const panel = page.locator('.study-panel')
     const press = name => panel.getByRole('button', { name, exact: typeof name === 'string' }).click()
-    notify({ dataset: 'dashboard_observation', topic: 'installation_asks' })
+    announce()
     await start.waitFor()
     assert(await filter.evaluate(el => document.activeElement === el), 'An arriving question took focus')
     const viewport = page.viewportSize()
@@ -142,10 +144,23 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
         const draft = panel.getByRole('textbox')
         assert(await draft.evaluate(el => document.activeElement === el))
         await draft.fill(alternative)
+        // A second operator disables the installation while the answer is being written.
+        study = { state: 'disabled' }
+        announce()
+        const settings = panel.getByRole('link', { name: '연결과 설정' })
+        await settings.waitFor()
+        assert.equal(await settings.getAttribute('href'), `#/lanes/addons/${installation}?view=settings`)
+        assert(await draft.evaluate(el => document.activeElement === el), 'A worker change interrupted the draft')
         await press('나중에 계속')
         await panel.waitFor({ state: 'detached' })
         await start.click()
+        await settings.waitFor()
         assert.equal(await draft.inputValue(), alternative)
+        await fits(panel)
+        await capture(page, size + '-study-disabled')
+        study = address
+        announce()
+        await settings.waitFor({ state: 'detached' })
         // The whole option, including the margin around its label, takes the choice.
         await panel.locator('.wk-ask-choice-card').filter({ hasText: reading.choices[0].label }).click({ position: { x: 5, y: 10 } })
       }

@@ -1,5 +1,16 @@
 import assert from 'node:assert/strict'
 
+// WebKit can report the new innerWidth while the shell still paints the
+// previous frame. Read control bounds only after both surfaces have resized.
+export async function resizeDashboard(page, viewport) {
+  await page.setViewportSize(viewport)
+  await page.waitForFunction(({ width, height }) => {
+    const shell = document.querySelector('.ap-shell')
+    return innerWidth === width && innerHeight === height
+      && shell?.clientWidth === width && shell.clientHeight === height
+  }, viewport)
+}
+
 // A fresh media query can match even when the already mounted document
 // received no change event. Check both before measuring the themed UI.
 export async function setContrast(page, contrast) {

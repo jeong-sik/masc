@@ -2,7 +2,7 @@
 // Observation events travel through the same stream as the dashboard.
 import assert from 'node:assert/strict'
 import { THEME_PRESETS, isPictureTheme } from '../src/lib/appearance-names.ts'
-import { checkButton, setContrast, waitForColours } from './theme-inspection.mjs'
+import { checkButton, resizeDashboard, setContrast, waitForColours } from './theme-inspection.mjs'
 import { useGalleryPalette } from './theme-palette-check.mjs'
 
 const address = {
@@ -145,7 +145,7 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     await start.waitFor()
     assert(await filter.evaluate(el => document.activeElement === el), 'An arriving question took focus')
     const viewport = page.viewportSize()
-    if (mobile) await page.setViewportSize(smallPhone)
+    if (mobile) await resizeDashboard(page, smallPhone)
     const intro = bar.getByRole('status')
     const preview = intro.locator('span')
     await fits(bar)
@@ -163,7 +163,7 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     if (mobile) await fits(preview)
     await reachable(start)
     await capture(page, size + '-study-invite')
-    if (mobile) await page.setViewportSize(viewport)
+    if (mobile) await resizeDashboard(page, viewport)
     // Fill the first answer on the default theme and resume it from every other preset.
     const presets = ['dark', ...THEME_PRESETS.filter(id => id !== 'dark')]
     for (const theme of [...presets, 'palette']) {
@@ -232,7 +232,7 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     }
     await setContrast(page, 'more')
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
-    if (mobile) await page.setViewportSize(smallPhone)
+    if (mobile) await resizeDashboard(page, smallPhone)
     await fits(panel)
     await capture(page, size + '-study-contrast')
     await reachable(panel.getByRole('button', { name: /다음 문제/ }))

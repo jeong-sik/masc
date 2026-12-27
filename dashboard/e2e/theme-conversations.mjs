@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { PICTURE_IDS } from '../src/lib/picture-names.ts'
 import { PICTURE_THEMES } from '../src/lib/appearance-names.ts'
 import { keeperPath, ROUTE } from '../src/routes/paths.ts'
-import { waitForColours } from './theme-inspection.mjs'
+import { resizeDashboard, waitForColours } from './theme-inspection.mjs'
 import { checkPictureGallery, choosePicture, linkedPicture } from './theme-chat-pictures.mjs'
 import { inspectCheckpointCleanup } from './checkpoint-inspection.mjs'
 
@@ -241,7 +241,7 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
 
   if (mobile) {
     const viewport = page.viewportSize()
-    await page.setViewportSize({ width: 320, height: 568 })
+    await resizeDashboard(page, { width: 320, height: 568 })
     await choosePicture(page, field, 'lodge', mobile)
     await waitForPicture('lodge')
     await field.scrollIntoViewIfNeeded()
@@ -252,7 +252,7 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
     assert(small.field[1] >= 44 && (await chat.locator('.kp-chat-jump').boundingBox()).height >= 44)
     await kept()
     await capture(page, 'small-conversation-lodge')
-    await page.setViewportSize(viewport)
+    await resizeDashboard(page, viewport)
   }
   await choosePicture(page, field, 'lodge', mobile)
   await waitForPicture('lodge')
@@ -308,7 +308,7 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
     await capture(page, size + '-personal-' + id)
   }
   if (mobile) {
-    await page.setViewportSize({ width: 320, height: 568 })
+    await resizeDashboard(page, { width: 320, height: 568 })
     await checkPersonalBar(page, personal, 'small', capture)
     await choosePicture(page, picker, 'lodge', mobile)
     await waitForPicture('lodge')

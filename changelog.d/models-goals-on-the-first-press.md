@@ -8,4 +8,3 @@
 ### Changed
 
 - The Models screen says on the spare order when it is called, names both orders when two of them are past their first model, and says how to change the order of accounts and, on the dashboard, that Keepers can be dragged.
-- The link to the settings of model answers moved from the top of the Models screen to its end.

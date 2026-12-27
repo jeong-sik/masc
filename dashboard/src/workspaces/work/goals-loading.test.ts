@@ -1,4 +1,4 @@
-import { fireEvent, render, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import type { ComponentType } from 'react'
 import { h } from '../../lib/html'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -51,10 +51,11 @@ function answerReads() {
           },
         },
       })
-    : Response.json({}))
+    : Response.json(String(input) === '/api/v1/lane-addons/asks' ? { asks: [] } : {}))
 }
 
 afterEach(() => {
+  cleanup()
   workTabs.goals = originalGoals
   vi.restoreAllMocks()
   resourceCache.clearAll()
@@ -79,10 +80,10 @@ it('shows one loading status on the default Work route and retries a failed Goal
   expect(main.getByRole('status').textContent).toBe('화면을 불러오는 중…')
   expect(chunk.load).toHaveBeenCalledTimes(1)
 
-  chunk.fail(new Error('temporary module failure'))
+  await act(async () => { chunk.fail(new Error('temporary module failure')) })
   const alert = await main.findByRole('alert')
   expect(main.queryByRole('status')).toBeNull()
-  fireEvent.click(within(alert).getByRole('button', { name: '다시 시도' }))
+  await act(async () => { fireEvent.click(within(alert).getByRole('button', { name: '다시 시도' })) })
   await main.findByRole('heading', { name: 'Goals ready' })
   expect(main.queryByRole('alert')).toBeNull()
   expect(chunk.load).toHaveBeenCalledTimes(2)
@@ -96,7 +97,7 @@ it.each(['GoalsTab', 'WorkWorkspace'] as const)('can mount a cold %s on its own'
   const view = render(routed(module[entry], props))
 
   expect((await view.findByRole('status')).textContent).toBe('화면을 불러오는 중…')
-  chunk.release(ready)
+  await act(async () => { chunk.release(ready) })
   await view.findByRole('heading', { name: 'Goals ready' })
   expect(view.queryByRole('status')).toBeNull()
   expect(chunk.load).toHaveBeenCalledTimes(1)

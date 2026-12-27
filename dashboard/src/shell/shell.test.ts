@@ -2337,7 +2337,7 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it('blocks admin-only palette actions and the models shortcut for non-admin workers, and opens Settings', async () => {
-    authSession.value = makeSignedInSession({
+    const workerSession = makeSignedInSession({
       accountId: 'u-worker',
       email: 'worker@example.com',
       displayName: 'Worker',
@@ -2345,15 +2345,15 @@ describe('Proposal A+ Shell components', () => {
       csrfToken: 'csrf-worker',
       authMethods: AUTH_METHODS,
     })
+    authSession.value = workerSession
     const seenUrls: string[] = []
     let digest: Record<string, unknown> = {}
-    const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input)
       seenUrls.push(url)
       if (url === '/api/v1/operator/digest') return hitlJson(digest)
-      return hitlJson({})
+      return hitlJson(EMPTY_HITL[url] ?? {})
     })
-    vi.stubGlobal('fetch', fetchSpy)
 
     const cmds = buildPaletteCommands(authSession.value)
     const digestCmd = cmds.find((c) => c.id === 'action:operator-snapshot-check')!
@@ -2368,48 +2368,43 @@ describe('Proposal A+ Shell components', () => {
     await act(async () => {
       render(h(App, {}), { container })
     })
-    authSession.value = makeSignedInSession({
-      accountId: 'u-worker',
-      email: 'worker@example.com',
-      displayName: 'Worker',
-      role: 'worker',
-      csrfToken: 'csrf-worker',
-      authMethods: AUTH_METHODS,
-    })
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', bubbles: true }))
+    await act(async () => { authSession.value = workerSession })
+    await act(async () => { fireEvent.keyDown(document, { key: ',' }) })
     expect(currentRoute.value.path).toBe('/settings')
-    navigate('/work/inbox')
+    await act(async () => { navigate('/work/inbox') })
 
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: '6', bubbles: true }))
+    await act(async () => { fireEvent.keyDown(document, { key: '6' }) })
     expect(currentRoute.value.path).toBe('/work/inbox')
     expect(shellToasts.value.some((t) => t.tone === 'info' && t.message.includes('관리자 전용'))).toBe(true)
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: '5', bubbles: true }))
+    await act(async () => { fireEvent.keyDown(document, { key: '5' }) })
     expect(currentRoute.value.path).toBe('/observability/pulse')
 
     // Admin unlocks GET /api/v1/operator/digest
     seenUrls.length = 0
     const adminSession = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
-    authSession.value = adminSession
+    await act(async () => { authSession.value = adminSession })
     const adminDigestCmd = buildPaletteCommands(adminSession).find((c) => c.id === 'action:operator-snapshot-check')!
     expect(Boolean(adminDigestCmd.locked)).toBe(false)
-    await adminDigestCmd.run()
+    await act(async () => { await adminDigestCmd.run() })
     expect(seenUrls.filter((u) => u === '/api/v1/operator/digest')).toHaveLength(1)
     // A digest that left something out is not a green answer.
     digest = { health: 'ok', read_errors: ['Keeper roster', 'approval queue'] }
     const shownBefore = shellToasts.value.map((t) => t.id)
-    await adminDigestCmd.run()
+    await act(async () => { await adminDigestCmd.run() })
     expect(shellToasts.value.filter((t) => !shownBefore.includes(t.id)).map((t) => t.tone)).toEqual(['warning'])
 
     // Player cannot access operator/digest, PATs, or refreshPendingHitl
     seenUrls.length = 0
     const playerSession = makePlayerSession()
-    authSession.value = playerSession
+    await act(async () => { authSession.value = playerSession })
     const playerCmds = buildPaletteCommands(playerSession)
     expect(playerCmds.find((c) => c.id === 'action:operator-snapshot-check')!.locked).toBe(true)
     expect(playerCmds.find((c) => c.id === 'account:pats')!.locked).toBe(true)
     expect(playerCmds.find((c) => c.id === 'action:reread')).toBeUndefined()
-    await playerCmds.find((c) => c.id === 'action:operator-snapshot-check')!.run()
-    await refreshPendingHitl(fetchSpy as unknown as typeof fetch)
+    await act(async () => {
+      await playerCmds.find((c) => c.id === 'action:operator-snapshot-check')!.run()
+      await refreshPendingHitl()
+    })
     // The boot watch asks the public /health/ready when the stubbed session
     // cannot be read; that is not a request the Player's role could open.
     expect(seenUrls.filter((u) => u !== '/health/ready')).toEqual([])

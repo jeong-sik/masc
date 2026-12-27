@@ -160,26 +160,36 @@
     function device(check, outcome) {
       const sound = check === "audio";
       const available = supported(check);
+      const running = checking?.id === check;
       for (const id of ["audio", "run"]) {
         el(id).disabled = !supported(id) || Boolean(checking && checking.id !== id);
       }
-      put(check, checking?.id === check ? t("Stop check", "점검 중지")
+      put(check, running ? t("Stop check", "점검 중지")
         : sound ? t("Check audio", "오디오 점검") : t("Check connection", "무음 연결 점검"));
+      const network = t("On Mac, check the browser under System Settings → Privacy & Security → Local Network.",
+        "Mac 시스템 설정 → 개인정보 보호 및 보안 → 로컬 네트워크에서 브라우저의 허용 상태를 확인하세요.");
       const statuses = {
         idle: t("Ready to check", "점검 전"),
         busy: sound ? t("Reading the test stream…", "오디오 신호 확인 중…") : t("Connecting in this tab…", "이 탭에서 연결 중…"),
+        finding: t("Looking for connection addresses…", "연결 주소를 찾고 있어요…"),
+        connecting: t("Trying the addresses…", "찾은 주소로 연결하고 있어요…"),
+        reconnecting: t("Temporarily disconnected. Waiting to reconnect…", "연결이 잠시 끊겨 복구를 기다리고 있어요…"),
+        echo: t("Waiting for a data reply…", "연결됐어요. 데이터 응답을 기다리고 있어요…"),
+        receiving: t("Checking audio in both directions…", "데이터가 돌아왔어요. 양방향 오디오를 확인하고 있어요…"),
         passed: sound ? t("Test signal received", "오디오 신호 수신 확인")
           : t("Audio packets received both ways and data echoed", "양방향 무음 패킷과 데이터 왕복 확인"),
         cancelled: t("Stopped", "점검 중지됨"),
-        gathering: t("The browser could not finish finding connection addresses.", "브라우저가 연결 주소를 준비하지 못했어요."),
-        disconnected: t("The connection failed or was interrupted.", "이 탭의 연결에 실패했거나 도중에 끊겼어요."),
+        gathering: t("No connection address was found. ", "연결 주소를 찾지 못했어요. ") + network,
+        unreachable: t("The two peers could not establish a connection. ", "두 연결이 서로 닿지 않았어요. ") + network,
+        signalling: t("The browser rejected a connection address.", "브라우저가 연결 주소를 받아들이지 않았어요."),
+        disconnected: t("The connection was lost and did not recover.", "연결이 끊긴 뒤 복구되지 않았어요. 다시 점검해 주세요."),
         media: t("Data returned, but two-way audio was not verified.", "데이터는 도착했지만 양방향 오디오는 확인하지 못했어요."),
         timeout: sound ? t("No audio signal received in time.", "제한 시간 안에 오디오 신호를 받지 못했어요.")
-          : t("No data reply. Check local network access.", "응답이 없어요. 로컬 네트워크 권한을 확인하세요."),
+          : t("No data reply in time.", "제한 시간 안에 데이터 응답을 받지 못했어요."),
         failed: t("Could not complete this check.", "점검을 마치지 못했어요."),
       };
       const result = sound ? "audio-result" : "result";
-      el(result).dataset.state = available ? outcome : "unsupported";
+      el(result).dataset.state = !available ? "unsupported" : running ? "busy" : outcome;
       put(result, available ? statuses[outcome] : t("Unavailable in this browser", "이 브라우저에서 지원하지 않아요."));
     }
 
@@ -196,9 +206,12 @@
       if (checking || !current() || mode !== "device" || !supported(id)) return;
       const run = checking = { id, controller: new AbortController() };
       device(id, "busy");
-      const inspect = id === "audio" ? window.RadioLivePeer.checkAudio : window.RadioLivePeer.check;
+      const progress = stage => { if (checking === run) device(id, stage); };
       let outcome;
-      try { outcome = await inspect(run.controller.signal); }
+      try {
+        outcome = id === "audio" ? await window.RadioLivePeer.checkAudio(run.controller.signal)
+          : await window.RadioLivePeer.check(run.controller.signal, progress);
+      }
       catch { outcome = "failed"; }
       if (checking !== run) return;
       checking = null;

@@ -163,7 +163,7 @@
 #preview-check [data-state="passed"] { color: var(--ok); }
 #preview-check [data-state="busy"] { color: var(--accent); }
 #preview-check :is([data-state="failed"], [data-state="timeout"], [data-state="gathering"],
-    [data-state="media"], [data-state="disconnected"]) {
+    [data-state="media"], [data-state="unreachable"], [data-state="signalling"], [data-state="disconnected"]) {
   color: var(--live-ink);
 }
 @media (max-width: 370px) {

@@ -312,13 +312,13 @@ let fleet_retrieval_heat_json ~now ~reads_keeper ~keepers_dir =
 ;;
 
 let world_diff_json_from_mvcc_db ~now ~reads_keeper ~base_path ~keepers_dir ~range =
-  let module Store = World_memory_store in
+  let module Changes = World_memory_changes in
   let reads_fact = World_memory_types.fact_readable ~reads_keeper in
-  match Store.read_balance_snapshot ~reads_keeper ~reads_fact ~base_path with
+  match Changes.read_balance_snapshot ~reads_keeper ~base_path with
   | Error err ->
     error_result
       Env.Store_unavailable
-      ("world memory history unavailable: " ^ Store.error_to_string err)
+      ("world memory history unavailable: " ^ World_memory_db.error_to_string err)
   | Ok ({ changes; retained_from_seq; observed_rev; _ } as history) ->
     let from_unix_opt, to_unix_opt, from_rev_opt, to_rev_opt, window_label, filter =
       match range with
@@ -377,7 +377,7 @@ let world_diff_json_from_mvcc_db ~now ~reads_keeper ~base_path ~keepers_dir ~ran
         match replacement with
         | None -> fields
         | Some ({ predecessor_fact_id; predecessor_claim; successor_fact_id; successor_claim }
-                 : Store.public_replacement) ->
+                 : Changes.public_replacement) ->
           let endpoint fact_id claim = `Assoc [ "fact_id", `String fact_id; "claim", `String claim ] in
           ( "replacement"
           , `Assoc
@@ -423,16 +423,16 @@ let world_diff_json_from_mvcc_db ~now ~reads_keeper ~base_path ~keepers_dir ~ran
     changes
     |> List.iter (fun (event, kind) ->
       if in_range event then match kind with
-      | Store.Claim_added current -> emit_fact added event ~current ~previous:None ~op:Diff_op.Added
-      | Store.Claim_updated { previous; current } ->
+      | Changes.Claim_added current -> emit_fact added event ~current ~previous:None ~op:Diff_op.Added
+      | Changes.Claim_updated { previous; current } ->
         emit_fact updated event ~current ~previous ~op:Diff_op.Updated
-      | Store.Claim_retracted { previous; current } ->
+      | Changes.Claim_retracted { previous; current } ->
         emit_fact retracted event ~current ~previous ~op:Diff_op.Retracted
-      | Store.Shared_edge replacement -> incr edges; emit_revision ?replacement event ~op:Diff_op.Edge_added
-      | Store.Shared_index -> incr index_updates; emit_revision event ~op:Diff_op.Index_upserted
-      | Store.Shared_digest -> incr digest_commits; emit_revision event ~op:Diff_op.Digest_committed
-      | Store.Private_change -> ()
-      | Store.Missing_change_evidence -> incr missing_evidence);
+      | Changes.Shared_edge replacement -> incr edges; emit_revision ?replacement event ~op:Diff_op.Edge_added
+      | Changes.Shared_index -> incr index_updates; emit_revision event ~op:Diff_op.Index_upserted
+      | Changes.Shared_digest -> incr digest_commits; emit_revision event ~op:Diff_op.Digest_committed
+      | Changes.Private_change -> ()
+      | Changes.Missing_change_evidence -> incr missing_evidence);
     let data =
       `Assoc
         [ "source", `String "world_memory_db"
@@ -480,14 +480,14 @@ let world_diff_json ~now ~reads_keeper ~config ~range =
   let keepers_dir = (Keeper_memory_writers.binding ~base_path).keepers_dir in
   (* An absent database reads as an empty history, so it answers the same
      shape with no revisions. *)
-  match World_memory_store.presence ~base_path with
+  match World_memory_db.presence ~base_path with
   | Present | Absent ->
     world_diff_json_from_mvcc_db ~now ~reads_keeper ~base_path ~keepers_dir ~range
   | Unreadable detail ->
     error_result
       Env.Store_unavailable
       ("world memory db unavailable: "
-       ^ World_memory_store.error_to_string (Db_unavailable detail))
+       ^ World_memory_db.error_to_string (Db_unavailable detail))
 ;;
 
 let diff_json ?(now = Time_compat.now ()) ~reads_keeper ~config ~scope ~range () =

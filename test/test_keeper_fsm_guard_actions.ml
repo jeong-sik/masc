@@ -3,11 +3,10 @@
 
     This file pins the surrounding instrumentation and fail-closed contract:
 
-    1. The Otel_metric_store counter constant matches the documented series.
-    2. An honest thunk (no assert raised) leaves the counter alone.
-    3. A buggy thunk (raises [Assert_failure], simulating a guard that
+    1. An honest thunk (no assert raised) leaves the counter alone.
+    2. A buggy thunk (raises [Assert_failure], simulating a guard that
        observed a spec violation) bumps the counter by one and re-raises.
-    4. Non-[Assert_failure] exceptions also bump the counter and propagate
+    3. Non-[Assert_failure] exceptions also bump the counter and propagate
        unchanged (wide catch avoids a module dependency cycle). *)
 
 module P = Masc.Otel_metric_store
@@ -19,12 +18,6 @@ let read_count ~action ~stage =
   P.metric_value_or_zero counter_name
     ~labels:[ ("action", action); ("stage", stage) ]
     ()
-
-let test_counter_constant_is_stable () =
-  Alcotest.(check string)
-    "metric name matches the documented Otel_metric_store series"
-    "masc_fsm_guard_violation_total"
-    counter_name
 
 let test_honest_thunk_leaves_counter_alone () =
   let action = "TestAction" in
@@ -104,10 +97,6 @@ let test_distinct_action_label_isolation () =
 let () =
   let open Alcotest in
   run "keeper_fsm_guard_actions" [
-    "metric constant", [
-      test_case "name matches documented series" `Quick
-        test_counter_constant_is_stable;
-    ];
     "fail closed", [
       test_case "honest thunk does not bump" `Quick
         test_honest_thunk_leaves_counter_alone;

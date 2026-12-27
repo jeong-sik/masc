@@ -480,7 +480,7 @@ let assemble_hooks
                so a cancel does not end this wait. *)
             let route_evidence =
               Domain_pool_ref.submit_cpu_to_end_or_inline ~name:__FUNCTION__ (fun () ->
-                Keeper_tool_call_log.route_evidence_json_of_tool_io
+                Keeper_tool_call_row.route_evidence_json_of_tool_io
                   ~tool_name
                   ~input
                   ~output_text

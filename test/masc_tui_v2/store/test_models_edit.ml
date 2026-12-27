@@ -225,7 +225,7 @@ let test_everybody_goes_by_the_first_order () =
   let spec = List.hd (specs Fixture.settings "reviewers") in
   let settings = { (on_no_order Fixture.settings) with orders = [] } in
   let first : Models_choice.chosen = { call = { spec; describe = None }; limit = None } in
-  let choice = Models_choice.start settings (New_order [ first ]) in
+  let choice = Models_choice.start settings (New_order { for_everybody = false; chosen = [ first ] }) in
   let edit =
     match Models_decision.decide settings choice with
     | Make { first; next } -> Models_decision.new_order settings ~first ~next ~for_everybody:false
@@ -261,6 +261,45 @@ let test_the_users_of_a_removed_order_move_first () =
       Assign { keepers = [ "novelist" ]; order = None }; Remove_order { order = "긴 글" };
     ]
     (made settings (Remove_order { order = "긴 글"; keepers_to = Some "main" }))
+
+let test_an_order_a_patch_calls_is_used () =
+  let patch ?(orders = []) ?(follows_default = false) name : patch =
+    { name; orders; follows_default }
+  in
+  let settings = Fixture.settings in
+  let unused patches =
+    List.map
+      (fun (o : order) -> o.name)
+      (Models_rows.orders { settings with patches }).unused
+  in
+  let calls_trial = patch "judge" ~orders:[ "trial" ] in
+  Alcotest.(check (pair (list string) (list string)))
+    "only the one it calls is no longer among those nobody uses"
+    ([ "trial"; "old-main" ], [ "old-main" ])
+    (unused [], unused [ calls_trial ]);
+  let settings =
+    { settings with patches = [ calls_trial; patch "panel" ~follows_default:true ] }
+  in
+  let names order = List.map (fun (p : patch) -> p.name) (Models_rows.patches settings order) in
+  Alcotest.(check (pair (list string) (list string))) "one whose order is gone is astray"
+    ([], [ "judge" ])
+    ( Models_rows.patches_astray settings,
+      Models_rows.patches_astray
+        { settings with
+          orders = List.filter (fun (o : order) -> o.name <> "trial") settings.orders
+        } );
+  Alcotest.(check (list (list string))) "a patch that names no order calls the default one"
+    [ [ "panel" ]; [ "judge" ]; [] ]
+    (List.map names [ "main"; "trial"; "old-main" ])
+
+let test_the_orders_nobody_uses_go_together () =
+  let settings = Fixture.settings in
+  Alcotest.check changes "the last one first, so that taking it back keeps their places"
+    [ Remove_order { order = "old-main" }; Remove_order { order = "trial" } ]
+    (made settings (Remove_orders [ "trial"; "old-main" ]));
+  Alcotest.(check bool) "one that is gone meanwhile stops it" true
+    (Models_edit.changes settings (Remove_orders [ "trial"; "gone" ])
+     = Error (Models_edit.Order_missing "gone"))
 
 let test_a_service_without_an_order_gets_one () =
   let settings = Fixture.undecided in
@@ -700,8 +739,9 @@ let test_an_order_that_only_others_come_to_is_told () =
       in
       let keepers = List.map comes settings.keepers in
       let direct = { main with name = "spare" } in
+      (* Named, and before any other one. *)
       let named (o : order) view =
-        let prefix = (Models_words.owner (In_order o.name)).ko in
+        let prefix = (Models_words.quoted (Masc_tui_core.Say.literal o.name)).ko in
         Models_headline.everybody view
         |> List.exists (fun (line : Models_sentence.t) ->
                String.starts_with ~prefix line.says.ko)
@@ -757,6 +797,8 @@ let () =
           Alcotest.test_case "all of them" `Quick test_an_order_everybody_uses;
           Alcotest.test_case "of a removed order" `Quick
             test_the_users_of_a_removed_order_move_first;
+          Alcotest.test_case "that are patches" `Quick test_an_order_a_patch_calls_is_used;
+          Alcotest.test_case "that are none" `Quick test_the_orders_nobody_uses_go_together;
           Alcotest.test_case "on the spare order" `Quick
             test_an_order_that_answers_for_another;
           Alcotest.test_case "that only others come to" `Quick

@@ -3,11 +3,9 @@
 // of it is one tree, and what is drawn is what leaves.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { type Expanded, expand, MARK, marksIn, OURS, type Part } from './expand.ts'
-import { type Lead, leadsIn, opened } from './leads.ts'
 import { type Level, type Levelled, levelled } from './level.ts'
-import { keepOnly, numbersOf } from './pages.ts'
 import { still } from './still.ts'
-import { attributeOf, element, isElement, isPlain, isStyles, nodesOf, pageOf, text, written } from './tree.ts'
+import { attributeOf, element, isElement, isStyles, nodesOf, pageOf, text, written } from './tree.ts'
 import { type Vain, vainIn } from './vain.ts'
 
 export interface Asset { readonly name: string; readonly type: string; readonly data: Buffer }
@@ -29,8 +27,6 @@ export interface Sheet {
   readonly css: string
   readonly parts: readonly Part[]
   readonly assets: ReadonlyMap<string, Asset>
-  /** The one to put together, of a sheet that has several. Without it, all that the text holds stands there. */
-  readonly page?: { readonly name: string; readonly among: readonly string[] } | undefined
 }
 
 /** An element that stands where markup cannot put it, such as a div in a paragraph. */
@@ -38,8 +34,6 @@ export interface Misplaced { readonly at: string; readonly tag: string; readonly
 interface Holder { readonly at: string; readonly tag: string }
 
 export interface Composed {
-  /** What was written for it: the text of the sheet without its other pages. */
-  readonly source: string
   /** The page to draw. Its elements carry their marks, and its fonts are brought when it is known which words they set. */
   readonly drawn: string
   /** The same page as it leaves, with these rules for its fonts, and sealed. */
@@ -53,8 +47,6 @@ export interface Composed {
   readonly outside: readonly string[]
   /** The names of pictures that it asks for and does not have. */
   readonly missing: readonly string[]
-  /** What leads from one page of several to another. */
-  readonly leads: readonly Lead[]
 }
 
 const dataUrl = (type: string, data: Buffer) => `data:${type};base64,${data.toString('base64')}`
@@ -133,24 +125,12 @@ export function begin(page: Tree.Document, lang: string, first: readonly Tree.El
   page.childNodes = page.childNodes.filter(n => n.nodeName !== '#documentType')
 }
 
-/** What a page of several is called is written in it. Nobody sees that among its words, and a browser goes by the first title that it finds, so in the head it takes the place of one for all pages. */
-function entitle(page: Tree.Document): void {
-  const head = headOf(page), own = [...nodesOf(bodyOf(page))].find((node): node is Tree.Element => isPlain(node) && node.tagName === 'title')
-  if (!own?.parentNode) return
-  own.parentNode.childNodes = own.parentNode.childNodes.filter(node => node !== own)
-  head.childNodes = [...head.childNodes.filter(node => node.nodeName !== 'title'), ...onLines([own])]
-  own.parentNode = head
-}
-
 /** A whole page to draw, and to give away. In its head the foundation comes first, then the parts, then what the author wrote, which wins. */
-export function compose({ html, lang, css, parts, assets, page: only }: Sheet): Composed {
-  const page = pageOf(html), head = headOf(page), marks = marksIn(page), source = only ? keepOnly(page, html, only.name, marks) : html
-  const { told, styles } = expand(bodyOf(page), marks, parts), numbers = only ? `${numbersOf(only.name, only.among)}\n` : ''
+export function compose({ html, lang, css, parts, assets }: Sheet): Composed {
+  const page = pageOf(html), head = headOf(page), { told, styles } = expand(bodyOf(page), marksIn(page), parts)
   head.childNodes.unshift(...onLines(styles.map(({ part, style }) => ({ ...style, attrs: [...style.attrs, { name: 'data-part-style', value: part }] }))))
   const { runs: stilled, fetched: outside } = still(page), fonts = element('style', { 'data-from': 'fonts' })
-  const leads = only ? leadsIn(page, only.among) : []
-  if (only) { opened(page, only.name, only.among); entitle(page) }
-  begin(page, lang, [element('style', { 'data-from': 'foundation' }, `\n${css}${numbers}`), fonts])
+  begin(page, lang, [element('style', { 'data-from': 'foundation' }, `\n${css}`), fonts])
   // masc lays its own foundation under a page that it shows, unless the page says that it has one.
   childOf(page, 'html')!.attrs.push({ name: 'data-masc-foundation', value: 'off' })
 
@@ -158,5 +138,5 @@ export function compose({ html, lang, css, parts, assets, page: only }: Sheet): 
   for (const node of nodesOf(page)) if (isElement(node)) node.attrs = node.attrs.filter(a => !a.name.startsWith(OURS))
   // While it is drawn, what it still asks for is refused one by one, so that its author can hear of it.
   head.childNodes.unshift(...onLines([element('meta', { 'http-equiv': 'Content-Security-Policy', content: SEALED })]))
-  return { source, drawn, leaving: rules => { fonts.childNodes = element('style', {}, rules).childNodes; return markup() }, parts: told, misplaced, vain, stilled, outside, missing, leads }
+  return { drawn, leaving: rules => { fonts.childNodes = element('style', {}, rules).childNodes; return markup() }, parts: told, misplaced, vain, stilled, outside, missing }
 }

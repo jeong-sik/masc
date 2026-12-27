@@ -200,6 +200,19 @@ let eof_error exn =
   Http_error.NetworkError { message = Printexc.to_string exn; kind = Http_error.End_of_file }
 ;;
 
+(* {!Http_error.connection_failure} reads an exception raised while a
+   connection was opening; this reads one raised while a request was using it.
+   Once the transport has reported end of file, an exception the classifier
+   does not know is that close. A cancellation after it is still a
+   cancellation. *)
+let request_failure ~transport_eof_seen exn backtrace =
+  Reserved_exn.reraise_if_reserved exn;
+  match Http_error.classify_network_exn exn with
+  | Some error -> Error error
+  | None when !transport_eof_seen -> Error (eof_error exn)
+  | None -> Printexc.raise_with_backtrace exn backtrace
+;;
+
 (* A cohttp client whose requests all go over [conn]. [wire] records what
    this request's reads and writes on [conn] showed: whether a read met the
    transport's end of file, whether a write raised, how many response bytes
@@ -288,9 +301,7 @@ let with_client ?cache ~sw ~net ~origin f =
          Error error
        | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
        | exception exn ->
+         let backtrace = Printexc.get_raw_backtrace () in
          verdict := Close (failure_close_reason wire);
-         (match Http_error.classify_network_exn exn with
-          | Some error -> Error error
-          | None when !eof_seen -> Error (eof_error exn)
-          | None -> raise exn))
+         request_failure ~transport_eof_seen:eof_seen exn backtrace)
 ;;

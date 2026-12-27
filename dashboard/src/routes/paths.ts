@@ -28,6 +28,7 @@ export const ROUTE = {
   infraDisk: '/observability/disk',
   infraLogs: '/observability/logs',
   models: '/models',
+  modelAnswers: '/models/answers',
   settings: '/settings',
   settingsConnectors: '/settings/connectors',
   sharedStorage: '/settings/storage',
@@ -52,6 +53,16 @@ export const RUNTIME_TOML_PATH = `${ROUTE.settings}?section=toml`
 /** The models screen with one shared account in sight. */
 export function modelAccountPath(account: string): string {
   return `${ROUTE.models}?account=${encodeURIComponent(account)}`
+}
+
+/** The models screen with one internal job in sight. */
+export function modelJobPath(job: string): string {
+  return `${ROUTE.models}?job=${encodeURIComponent(job)}`
+}
+
+/** The record of internal jobs, with the runs of one of them alone. */
+export function jobRunsPath(job: string): string {
+  return `${ROUTE.jobRuns}?job=${encodeURIComponent(job)}`
 }
 
 /** The settings that hold the words, whatever page they stand on. */

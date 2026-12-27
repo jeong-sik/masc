@@ -80,15 +80,6 @@ let rec with_open_directory_components ~on_missing parent_dir components f =
        with_open_directory_components ~on_missing child_dir rest f)
 ;;
 
-let rec split_leaf_components = function
-  | [] -> None
-  | [ leaf ] -> Some ([], leaf)
-  | component :: rest ->
-    Option.map
-      (fun (parent, leaf) -> component :: parent, leaf)
-      (split_leaf_components rest)
-;;
-
 let with_confined_write_parent confined f =
   match Fs_compat.get_fs_opt () with
   | None -> Error (fs_guidance_text Capability_unavailable)
@@ -105,7 +96,7 @@ let with_confined_write_parent confined f =
          let* () =
            Keeper_alerting_path.verify_confined_root_capability confined root_dir
          in
-         match split_leaf_components target_components with
+         match Keeper_pinned_directory.split_leaf target_components with
          | None -> Error "filesystem target has no writable leaf"
          | Some (parent_components, leaf) ->
            with_deepest_existing_parent

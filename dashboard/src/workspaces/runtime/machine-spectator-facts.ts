@@ -35,7 +35,7 @@ export const SHOWN_ACTIONS = 5
 
 /** Whose turn the server says it is. `departed`: the holder has gone, and the next to move takes over. */
 const TURNS = ['nobody', 'you', 'departed', 'another'] as const
-export type Turn = (typeof TURNS)[number]
+type Turn = (typeof TURNS)[number]
 
 /**
  * `GET /api/v1/play/seat` as the dashboard reads it: who this session is,

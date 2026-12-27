@@ -342,7 +342,7 @@
   min-width: 0;
 }
 
-.set-shell[data-front="true"] {
+.set-shell:is([data-front="true"], [data-alone="true"]) {
   grid-template-columns: minmax(0, 1fr);
 }
 

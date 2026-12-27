@@ -7,7 +7,7 @@
  */
 
 import { html } from '../../lib/html'
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type MouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { deepestActiveElement } from '../../lib/focus-scope'
 import { useFocusScope } from '../../lib/use-focus-scope'
 import { isEditableTarget } from '../../lib/keyboard'
@@ -153,6 +153,12 @@ export function QuickPeekDrawer(props: QuickPeekDrawerProps) {
 
   if (!props.open) return null
 
+  // Over the screen, the drawer would hide what a link in it opens. Beside the screen it stays.
+  const leaveByLink = (event: MouseEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    if (event.target instanceof Element && event.target.closest('a[href^="#"]')) props.onClose()
+  }
+
   // A phone's drawer is the whole screen wide: it has no width to drag or widen, and its
   // left edge is where the reader swipes back.
   const phone = isMobileViewport.value
@@ -218,7 +224,7 @@ export function QuickPeekDrawer(props: QuickPeekDrawerProps) {
           </button>
         </div>
       </header>
-      <div ref=${bodyRef} className="qpeek-body">
+      <div ref=${bodyRef} className="qpeek-body" onClick=${isOverlay ? leaveByLink : undefined}>
         ${props.children}
       </div>
     </aside>

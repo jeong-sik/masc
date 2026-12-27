@@ -48,7 +48,7 @@ let test_unresolved_ssh_location_is_unavailable () =
         }
       in
       let response =
-        Keeper_tool_execute_runtime.For_testing.model_execute_location_fields
+        Keeper_tool_execute_route.location_fields
           ~remote_workspace_root:None ~config ~meta:ssh_meta
           ~args:(`Assoc [ "cwd", `String explicit_cwd ]) ~cwd:explicit_cwd
       in
@@ -100,7 +100,7 @@ let test_typed_execute_response_cwd_uses_container_path () =
       check bool "Docker prompt contains Keeper-visible sandbox root" true
         (Astring.String.is_infix ~affix:visible_root prompt);
       let response_fields =
-        Keeper_tool_execute_runtime.For_testing.model_execute_location_fields ~remote_workspace_root:None
+        Keeper_tool_execute_route.location_fields ~remote_workspace_root:None
           ~config
           ~meta
           ~args:(`Assoc [ "argv", `List [ `String "find"; `String "." ] ])

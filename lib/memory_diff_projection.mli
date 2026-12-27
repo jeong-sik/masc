@@ -46,11 +46,11 @@ val parse_diff_query :
 (** The active shared facts this reader gets now, and how many they were at the
     end of [range], or [None] when the retained history does not prove it or
     [range] goes past the changes this reader gets. The history is read with the
-    same [reads_fact] ({!World_memory_store.read_balance_snapshot}). *)
+    same [reads_fact] ({!World_memory_changes.read_balance_snapshot}). *)
 val world_balance_counts :
   reads_fact:(World_memory_types.world_fact -> bool) ->
   range:Librarian_history_window.range ->
-  World_memory_store.balance_snapshot ->
+  World_memory_changes.balance_snapshot ->
   int * int option
 
 val keeper_balance :

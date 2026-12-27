@@ -18,12 +18,18 @@
   openai_stream_state
   block_events
   stream_tool_calls
+  anthropic_cache
+  anthropic_head
+  anthropic_history
   anthropic_stream
   synthetic_stream
   ollama_stream
   gemini_stream
+  gemini_json
+  gemini_usage
   responses_stream
   responses_output
+  responses_input
   responses_item
   responses_frame
   responses_usage
@@ -49,7 +55,6 @@
   request_wire
   final_response_bytes
   tracked_connection
-  http_retry_after
   provider_admission_state
   exact_output_catalog_binding
   exact_output_resolver
@@ -74,6 +79,7 @@
   masc.url_text
   masc.tls_ciphers masc.string_util
   agent_core_strings
+  agent_core_http_retry_after
   base64
   yojson
   otoml

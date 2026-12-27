@@ -270,9 +270,6 @@ let workspace =
     ; no_reference Operator_pending_confirm.operator_dirname
     ; no_reference Config_dir_resolver.packages_dirname
     ; no_reference Browser_goal_space.filename
-      (* An earlier version left these beside runtime.toml. *)
-    ; no_reference "runtime_params.json"
-    ; no_reference "param_audit.jsonl"
     ; no_reference Play_room.dirname
     ; no_reference Prompt_preset.presets_dirname
     ; no_reference Prompt_preset.staging_dirname
@@ -280,7 +277,7 @@ let workspace =
     ; no_reference Published_artifact_check_store.dirname
     ; no_reference Run_eio.runs_dirname
     ; no_reference Tool_metrics_store.database_filename
-    ; no_reference World_memory_store.database_filename
+    ; no_reference World_memory_db.database_filename
     ; no_reference Workspace_memory_ledger.dirname
     ; no_reference Presentation_runtime_dependencies.runtime_tools_dirname
     ]
@@ -387,7 +384,7 @@ let scope =
       ]
   ; record_kind_is_receipt =
       (fun name ->
-         Option.is_some (Keeper_tool_call_log.record_kind_of_string name))
+         Option.is_some (Keeper_tool_call_row.record_kind_of_string name))
   ; official_envelope_recognizer =
       (fun fields ->
          List.sort String.compare (List.map fst fields) = [ "message"; "schema" ]

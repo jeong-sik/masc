@@ -15,7 +15,7 @@ module Digest_set = Set.Make (Agent_core_sha256)
 
 let hex (meta : Att.meta) = Agent_core_sha256.to_hex meta.sha256
 
-let () = Masc.Server_startup_state.mark_state_ready () |> Result.get_ok
+let () = Masc.Server_startup_state.mark_state_ready ()
 
 let with_temp_base_path f =
   let dir = Filename.temp_file "masc_attachments_http_test_" "" in

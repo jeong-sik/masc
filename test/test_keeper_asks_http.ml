@@ -80,8 +80,7 @@ let test_an_offline_keepers_question_is_answered_once () =
     let config = Mcp_server.workspace_config state in
     ignore (Workspace.init config ~agent_name:None);
     Server_auth.For_testing.restore_server_state (Some state);
-    (match Server_startup_state.mark_state_ready () with
-     | Ok () -> () | Error error -> fail (Server_startup_state.state_ready_error_to_string error));
+    Server_startup_state.mark_state_ready ();
     let meta = match Masc_test_deps.meta_of_json_fixture
         (`Assoc ["name",`String name;"trace_id",`String "original-ask-trace"]) with
       | Ok value -> value | Error detail -> fail detail in

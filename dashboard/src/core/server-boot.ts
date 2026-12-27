@@ -7,7 +7,7 @@
  * - `GET /health/ready` (no credential): the account server returns `{ready}`;
  *   the engine adds `phase` and, while booting, `step`. `503` while
  *   the server is not ready, `200` once it serves. `phase` is `blocking`,
- *   `lazy`, `ready` or `degraded`.
+ *   `ready` or `degraded`.
  * - any other route while the server has not published its state: `503` with
  *   the `server_booting` refusal `{error, code, step}`.
  *
@@ -52,8 +52,6 @@ export type ServerBoot =
   | { readonly kind: 'not_ready' }
   /** Not ready: the server is working through its boot steps. */
   | { readonly kind: 'booting'; readonly step: ServerBootStep | null }
-  /** Serving, with background start work still pending (`phase: lazy`). */
-  | { readonly kind: 'settling' }
   /** Serving, but a start task failed (`phase: degraded`). */
   | { readonly kind: 'degraded' }
   /** The readiness probe got no usable answer. */
@@ -81,7 +79,6 @@ export function decodeReadiness(status: number, body: unknown): ServerBoot {
   if (body.phase === undefined && body.step === undefined) return { kind: 'serving' }
   switch (body.phase) {
     case 'ready': return { kind: 'serving' }
-    case 'lazy': return { kind: 'settling' }
     case 'degraded': return { kind: 'degraded' }
     default: return { kind: 'unreachable', reason: 'GET /health/ready named a phase this dashboard does not know' }
   }
@@ -108,7 +105,6 @@ export function isServerAway(boot: ServerBoot | null): boolean {
     case 'booting':
       return true
     case 'serving':
-    case 'settling':
     case 'degraded':
     case undefined:
       return false

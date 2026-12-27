@@ -15,7 +15,7 @@ import type { Sort } from './foundation.ts'
 import type { Loss } from './loss.ts'
 import type { Share } from './share.ts'
 
-export const PROTOCOL = 3
+export const PROTOCOL = 2
 
 /** The SHA-256 of some bytes, in 64 small hex digits. */
 export type Sha = string
@@ -59,14 +59,10 @@ export interface Draft {
   /** The names of the foundation, each after the names that it needs. */
   readonly order: readonly string[]
   /**
-   * The page, or several: each element with `data-page="menu"` is one, and what
-   * stands outside of them is on every one. The elements of a page have its name
-   * in their marks, as `menu:e12`.
-   *
-   * A blank one is no page yet: then all that would draw it or look at it has a
-   * specimen in its place, which shows what the foundation decides. It comes
-   * from the lines of the foundation alone. Its elements have marks for `look`
-   * and `place`, and cannot be read or edited.
+   * The page. A blank one is no page yet: then all that would draw it or look
+   * at it has a specimen in its place, which shows what the foundation decides.
+   * It comes from the lines of the foundation alone. Its elements have marks
+   * for `look` and `place`, and cannot be read or edited.
    */
   readonly sheet: Sha
   readonly parts: readonly Piece[]
@@ -101,9 +97,6 @@ export type Change = { readonly set: Line } | { readonly drop: string }
 /** Reads the sizes that a design is drawn at, as somebody wrote them. */
 export interface ReadFrames { readonly ask: 'frames'; readonly frames: readonly string[] }
 
-/** Which files the pages of a sheet leave as. Whoever took one into a site misses it when it is gone. */
-export interface ReadPages { readonly ask: 'pages'; readonly sheet: Sha; readonly parts: readonly Piece[] }
-
 /** The markup of an element of a sheet, or of one that a part draws there, such as e12/e3. */
 export interface ReadElement { readonly ask: 'element'; readonly sheet: Sha; readonly parts: readonly Piece[]; readonly mark: string }
 
@@ -123,7 +116,7 @@ export interface FetchFonts { readonly ask: 'fonts'; readonly draft: Draft }
 export interface DrawDraft {
   readonly ask: 'draw'
   readonly draft: Draft
-  /** "390", "1440 dark", "1080x1350", or a medium by its name, such as "slide". Of a sheet with pages, each stands for all of them, and "share 1200x630" for one, which is drawn at no other size then. */
+  /** "390", "1440 dark", "1080x1350", or a medium by its name, such as "slide". */
   readonly frames: readonly string[]
   /** What was asked for. When non-empty on a non-specimen page, concrete URLs, emails, phone numbers and currency prices on the page are checked against it. */
   readonly brief: string
@@ -132,7 +125,7 @@ export interface DrawDraft {
 /** What came out otherwise in the second of two drawings, and what each change hangs on. */
 export interface Differ {
   readonly ask: 'differ'
-  /** The facts of the frames that both were drawn at. Pages are held against each other also where only the picture of all of them is named. */
+  /** The facts of the frames that both were drawn at, in the same order. */
   readonly before: readonly Sha[]
   readonly after: readonly Sha[]
   /** The marks of elements that are in both, as [before, after]. Left out when the sheet was typed anew. */
@@ -164,7 +157,6 @@ export type Case =
 export interface Look {
   readonly ask: 'look'
   readonly draft: Draft
-  /** Of a sheet with pages, one page at a time: "menu 390", or "390" with a place on that page. */
   readonly frame: string
   /** An element such as e12. Left out for the whole drawing. */
   readonly at?: string
@@ -186,8 +178,8 @@ export interface Beside { readonly ask: 'beside'; readonly cells: readonly { rea
 export interface Carry {
   readonly ask: 'carry'
   readonly draft: Draft
-  /** As `draw` answered them. */
-  readonly pages: readonly DrawnPage[]
+  /** As `draw` answered it. */
+  readonly page: Sha
   readonly pictures: readonly { readonly frame: string; readonly picture: Sha }[]
   /** "slow-bread" and "1.0.0". */
   readonly name: string
@@ -206,20 +198,14 @@ export interface Lift {
   readonly lang: string
 }
 
-export type Question = Hello | ReadFoundation | ReadChanges | ReadFrames | ReadPages | ReadElement | EditSheet | FetchFonts | DrawDraft | Differ | Place | Inspect | Look | Beside | Carry | Lift
+export type Question = Hello | ReadFoundation | ReadChanges | ReadFrames | ReadElement | EditSheet | FetchFonts | DrawDraft | Differ | Place | Inspect | Look | Beside | Carry | Lift
 export type Ask = Question['ask']
 
 // -- Answers. --
 
-/** A page alone, with its fonts and pictures inside. That of a sheet that names no pages has no name. */
-export interface DrawnPage { readonly name?: string; readonly page: Sha }
-
 export interface Shown {
-  /** Of a sheet with pages, "menu 390" is the picture of one, and "390" that of all of them side by side, each down to the end of its first screen. */
   readonly frame: string
-  /** The page that it shows. Left out of a picture of all pages, and of a sheet that names none. */
-  readonly page?: string
-  /** In pixels of the page. A picture of several pages has its own. */
+  /** In pixels of the page. */
   readonly width: number
   readonly height: number
   /** Of a narrow frame it has more pixels than the page, up to two for each. */
@@ -258,9 +244,8 @@ export interface Bound {
 }
 
 export interface Drawn {
-  /** In the order of the text. */
-  readonly pages: readonly DrawnPage[]
-  /** The pictures of all pages come before those of one. */
+  /** The page alone, with its fonts and pictures inside. */
+  readonly page: Sha
   readonly frames: readonly Shown[]
   /** The promises of the foundation in the order of their lines, then those that every design makes. Those about a page have no readings as long as there is none. */
   readonly bounds: readonly Bound[]
@@ -313,10 +298,8 @@ export interface Answers {
   )
   readonly read: Foundation
   readonly changes: { readonly changes: readonly Change[] }
-  /** Each as `Shown` names it, and its size, which is the name without that of a page. */
-  readonly frames: { readonly frames: readonly { readonly name: string; readonly size: string }[] }
-  /** Such as menu.html, in the order of the text. A sheet that names no pages is page.html, and a blank one is none. */
-  readonly pages: { readonly files: readonly string[] }
+  /** Each as `Shown` names it. */
+  readonly frames: { readonly frames: readonly string[] }
   /** `in` is the part whose markup it is, when the sheet does not hold it itself. */
   readonly element: { readonly text: string; readonly in?: string }
   /**
@@ -336,7 +319,7 @@ export interface Answers {
   readonly differ: { readonly changes: readonly Changed[]; /** What is the same to the pixel, a line each. */ readonly same: readonly string[] }
   /** Nothing is there on an empty ground. */
   readonly place: { readonly mark?: string; readonly say: string }
-  /** From the outermost measured box to the element under the pointer, empty off the page content. Nothing is measured on a picture of several pages. */
+  /** From the outermost measured box to the element under the pointer, empty off the page content. */
   readonly inspect: { readonly path: readonly MeasuredElement[] }
   readonly look: { readonly picture: Sha; readonly width: number; readonly height: number; /** What is on the picture, a line each. */ readonly say: readonly string[] }
   readonly beside: { readonly picture: Sha; readonly width: number; readonly height: number }

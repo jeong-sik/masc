@@ -614,8 +614,8 @@ let make_fields (type ctx)
           [ Schema.field "error"
               ~typ:(Schema.non_null Schema.string)
               ~args:Arg.[]
-              ~resolve:(fun _ (err : World_memory_store.store_error) ->
-                World_memory_store.error_to_string err)
+              ~resolve:(fun _ (err : World_memory_db.error) ->
+                World_memory_db.error_to_string err)
           ]
 
     let world_memory_log_typ :
@@ -1014,7 +1014,7 @@ let make_fields (type ctx)
               |> Result.map_error (fun err ->
                      Gql_field_error.Failed
                        ("world memory db unavailable: "
-                        ^ World_memory_store.error_to_string err)))
+                        ^ World_memory_db.error_to_string err)))
   end in
   { verification_requests_field = M.verification_requests_field
   ; skills_field = M.skills_field

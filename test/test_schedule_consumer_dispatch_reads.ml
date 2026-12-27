@@ -408,7 +408,7 @@ let test_a_tick_that_holds_an_occurrence_is_announced () =
     Schedule_runner_status.reset_for_test ())
   @@ fun () ->
   let dispatched = tick ~now:201.0 Server_bootstrap_maintenance.initial_schedule_runner_state in
-  ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());
+  Masc.Mcp_session_store.touch ~id:session_id ();
   match
     Masc.Sse.register ~may_read:(fun _ -> true) ~kind:Observer ~on_disconnect:ignore
       ~principal:(Masc_test_deps.gate_principal "schedule-reader") session_id

@@ -161,57 +161,34 @@ let keeper_table_row ~(model : Model.t) ~(theme : Theme.t) ~indent_name
   in
   let name_display = if indent_name then company_indent ^ k.name else k.name in
   let base_task_str = Ops_common.keeper_turn_summary ~model k in
-  let is_runnable =
-    (not k.paused)
-    &&
-    match k.health with
-    | Wire_keepers_roster.Keeper_paused | Wire_keepers_roster.Keeper_offline -> false
-    | Wire_keepers_roster.Keeper_healthy
-    | Wire_keepers_roster.Keeper_working
-    | Wire_keepers_roster.Keeper_idle
-    | Wire_keepers_roster.Keeper_degraded
-    | Wire_keepers_roster.Keeper_recovering
-    | Wire_keepers_roster.Keeper_failing
-    | Wire_keepers_roster.Keeper_booting ->
-        true
-  in
-  let diag_task_override =
-    if not is_runnable then
-      Option.bind diag (fun (d : Wire_keeper_diagnostics.keeper_diagnostics) ->
-          d.boot_refusal)
-    else
-      match diag with
-      | Some d when Option.is_some d.runtime_blocker_summary ->
-          d.runtime_blocker_summary
-      | Some d
-        when Option.is_some d.last_failure_cause
-             && (match k.health with
-                 | Wire_keepers_roster.Keeper_failing | Wire_keepers_roster.Keeper_degraded
-                 | Wire_keepers_roster.Keeper_recovering -> true
-                 | Wire_keepers_roster.Keeper_healthy | Wire_keepers_roster.Keeper_working
-                 | Wire_keepers_roster.Keeper_idle | Wire_keepers_roster.Keeper_paused
-                 | Wire_keepers_roster.Keeper_offline | Wire_keepers_roster.Keeper_booting -> false) ->
-          d.last_failure_cause
-      | Some _ | None -> (
-          match path_rest with
-          | Some r ->
-              let until =
-                match r.release_at_unix with
-                | Some ts ->
-                    " "
-                    ^ Ops_common.format_due_delta
-                        ~now_unix:model.freshness.last_wall_unix ts
-                        ~lang:model.lang
-                | None -> ""
-              in
-              Some
-                (Printf.sprintf "%s%s"
-                   (Ops_common.say model ~ko:"경로 휴식" ~en:"Path rest")
-                   until)
-          | None -> None)
+  (* What is wrong stands where the Keeper's work would. *)
+  let trouble =
+    let reported (read : Wire_keeper_diagnostics.keeper_diagnostics -> string option) =
+      Option.bind diag read
+    in
+    let blocker = reported (fun d -> d.runtime_blocker_summary) in
+    let resting =
+      Option.map
+        (fun (rest : Wire_keeper_diagnostics.runtime_path_rest) ->
+          let until =
+            match rest.release_at_unix with
+            | None -> ""
+            | Some ts ->
+                " "
+                ^ Format_val.format_due ~now_unix:model.freshness.last_wall_unix ts
+                    ~lang:model.lang
+          in
+          Ops_common.say model ~ko:"경로 휴식" ~en:"Path rest" ^ until)
+        path_rest
+    in
+    match Fleet_roster.standing k with
+    | Fleet_roster.Stopped -> reported (fun d -> d.boot_refusal)
+    | Fleet_roster.Failing ->
+        List.find_map Fun.id [ blocker; reported (fun d -> d.last_failure_cause); resting ]
+    | Fleet_roster.Running -> List.find_map Fun.id [ blocker; resting ]
   in
   let task_str, task_fg =
-    match diag_task_override with
+    match trouble with
     | Some reason ->
         let fg =
           match k.health with
@@ -1099,7 +1076,7 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
                         avg = avg_obs;
                         delta_pct = None;
                       };
-                    scale = Chart.Scale.Auto_ceil { floor = 0.0; nice_step = true };
+                    scale = Chart.Scale.Rounded;
                     window = Chart.Time_window.Last_24h;
                   };
               hotkey_hint = None;

@@ -8,7 +8,7 @@ import { ASSET, picture } from '../../compose.ts'
 import { ADDRESSES, RUNS } from '../../still.ts'
 import { isElement, nodesOf, partOf, written } from '../../tree.ts'
 import { givenCode } from './given.ts'
-import { ANY_PICTURE, type Component, type Components, elementOf, hasHole, pagesAmong, partAt, scopeRootOf } from './part.ts'
+import { ANY_PICTURE, type Component, type Components, elementOf, hasHole, PAGE, partAt, scopeRootOf } from './part.ts'
 
 /** Stands on the script of an element that gives way. */
 export const GIVES_WAY = 'data-gives-way'
@@ -67,7 +67,7 @@ export function elementFile(component: Component, components: Components, design
 // ${onOneLine(say)}`).join('')}${named.length ? `
 // ${onOneLine(`What stands inside it goes where the part has a place for it: ${named.map(s => `slot="${s}"`).join(', ')}${slots.has('') ? ', and the rest without a word' : ''}.`)}` : ''}
 // A page loads components/${name}.js with "defer"${css ? ` and links components/${name}.${hasScope ? 'scoped.' : ''}css` : ''}.${needs.size ? ` It needs ${[...needs].join(', ')} as well.` : ''}
-// With ${GIVES_WAY} on its script${pagesAmong(components).length ? ', as in sheet.html,' : ''} what the part draws takes the place of the element${hasScope ? `, and components/${name}.css goes with it` : ''}.${hasPictures ? `
+// With ${GIVES_WAY} on its script${components.has(PAGE) ? ', as in sheet.html,' : ''} what the part draws takes the place of the element${hasScope ? `, and components/${name}.css goes with it` : ''}.${hasPictures ? `
 // Its pictures are in ../pictures/ from here. Where another module imports it, they are looked for from the page.` : ''}
 {
   // A module is not told which script it is.

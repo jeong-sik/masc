@@ -473,8 +473,8 @@ let test_a_verdicts_delivery_is_asked_for_last_and_always () =
         Workspace.transition_task_r config ~agent_name:test_agent_a ~task_id:"task-001"
           ~action:Masc_domain.Submit_for_verification ~notes:"evidence attached" ()
       in
-      with_hook Workspace_hooks.push_task_event_fn
-        (fun ~event_type:_ ~details:_ ->
+      with_hook Workspace_hooks.verification_notify_verdict_fn
+        (fun _config ~task_id:_ ~producer:_ ~authority:_ ~verification_id:_ ~decision:_ ->
           steps := "follow-up" :: !steps;
           follow_up ())
         (fun () ->

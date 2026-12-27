@@ -35,7 +35,7 @@ let health_json ?(auth_methods = default_auth_methods) ~ready ~phase () =
     ([ server_field, `String server_name
      ; version_field, `String Build_version.current
      ; "account_mode", `String (Masc_domain.account_mode_label Masc_domain.Multi_account)
-     ; live_field, `Bool (Server_startup_state.is_live ())
+     ; live_field, `Bool true
      ; auth_methods_field, auth_methods_to_json auth_methods
      ]
      @ readiness_fields ~ready ~phase)

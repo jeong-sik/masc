@@ -116,7 +116,7 @@ let test_execute_network_change_spends_the_replaced_approval () =
     let base_path = config.Masc.Workspace.base_path in
     ignore (Mode.set config ~actor:"operator" Mode.Manual |> get Fun.id);
     let make_input network_mode args =
-      Masc.Keeper_tool_execute_runtime.execute_gate_input
+      Masc.Keeper_tool_execute_gate_input.make
         ~stdin:None
         ~input:args ~cwd:"/repo" ~sandbox_profile:"docker"
         ~sandbox_target:"docker:fixture" ~ssh_endpoint:None ~network_mode
@@ -129,7 +129,7 @@ let test_execute_network_change_spends_the_replaced_approval () =
     let req = { (request ~base_path ~keeper_name) with
       operation = "tool_execute"; input = approved_input } in
     let id, grant = approved_by_a_person req in
-    let args = Masc.Keeper_tool_execute_runtime.replay_args_of_gate_input approved_input |> get Fun.id in
+    let args = Masc.Keeper_tool_execute_gate_input.replay_args approved_input |> get Fun.id in
     let changed = { req with input = make_input Network.Network_inherit args } in
     (match Gate.decide ~cycle_grant:grant ~keeper_always_allow:false changed with
      | Gate.Deferred { reason = Gate.Human_requested; _ } -> ()

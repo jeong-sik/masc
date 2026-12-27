@@ -78,12 +78,6 @@ let json_string_field name json =
   | Some _ -> Alcotest.failf "field %s is not a string" name
   | None -> Alcotest.failf "missing field %s" name
 
-let json_bool_field name json =
-  match List.assoc_opt name (json_assoc json) with
-  | Some (`Bool value) -> value
-  | Some _ -> Alcotest.failf "field %s is not a bool" name
-  | None -> Alcotest.failf "missing field %s" name
-
 let test_otel_exporter_setup_failure_is_soft () =
   Otel_spans.shutdown ~enabled:true ();
   let setup_called = ref false in
@@ -122,48 +116,13 @@ let test_otel_exporter_setup_does_not_block_maintenance_wiring () =
     !returned;
   Eio.Promise.resolve resolve_release ()
 
-let test_retention_does_not_hold_restoration () =
-  let previous = Server_startup_state.snapshot () in
-  Fun.protect
-    ~finally:(fun () -> Server_startup_state.For_testing.restore previous)
-    (fun () ->
-      Server_startup_state.reset ();
-      Server_startup_state.mark_state_ready () |> Result.get_ok;
-      let batch = Server_startup_state.prepare_lazy_tasks
-        ~tasks:(Server_runtime_bootstrap.lazy_startup_task_names ())
-      |> Result.get_ok in
-      Eio_main.run (fun _ ->
-        Eio.Switch.run (fun sw ->
-          let entered, entered_r = Eio.Promise.create () in
-          let release, release_r = Eio.Promise.create () in
-          let finished, finished_r = Eio.Promise.create () in
-          Server_runtime_startup_maintenance.start_maintenance ~sw
-            ~task:Server_runtime_startup_maintenance.Jsonl_retention
-            ~run:(fun () ->
-              Eio.Promise.resolve entered_r ();
-              Eio.Promise.await release;
-              Eio.Promise.resolve finished_r ());
-          Eio.Promise.await entered;
-          Alcotest.(check bool) "pending restoration remains observable"
-            false (Server_startup_state.pending_lazy_tasks () = []);
-          Server_startup_state.finish_lazy_task ~batch ~task:"restore_sessions";
-          Alcotest.(check (list string)) "held retention does not hold the barrier"
-            [] (Server_startup_state.pending_lazy_tasks ());
-          let state = Server_startup_state.snapshot () in
-          Alcotest.(check bool) "restoration completion publishes ready"
-            true (state.phase = Server_startup_state.Ready);
-          Alcotest.(check (option string)) "maintenance needs no boot-guard failure"
-            None state.last_error;
-          Eio.Promise.resolve release_r ();
-          Eio.Promise.await finished)))
-
 let test_retention_failure_does_not_fail_owner () =
   let previous = Server_startup_state.snapshot () in
   Fun.protect
     ~finally:(fun () -> Server_startup_state.For_testing.restore previous)
     (fun () ->
       Server_startup_state.reset ();
-      Server_startup_state.mark_state_ready () |> Result.get_ok;
+      Server_startup_state.mark_state_ready ();
       let entered = ref false in
       Eio_main.run (fun _ ->
         Eio.Switch.run (fun sw ->
@@ -173,7 +132,7 @@ let test_retention_failure_does_not_fail_owner () =
       Alcotest.(check bool) "failing maintenance actually ran" true !entered;
       let state = Server_startup_state.snapshot () in
       Alcotest.(check bool) "ordinary maintenance failure leaves owner ready"
-        true (state.phase = Server_startup_state.Ready);
+        true (Server_startup_state.phase state = Server_startup_state.Ready);
       Alcotest.(check (option string)) "maintenance does not fail the startup barrier"
         None state.last_error)
 
@@ -351,120 +310,30 @@ let test_autoboot_retry_loop_stops_on_permanent_failure_and_scope_change () =
     Alcotest.(check int) "transient failure retried until started" 2 !recover_attempts;
     Alcotest.(check (option int)) "registered on round 2" (Some 2) !recovered)
 
-let test_startup_state_json () =
-  Server_startup_state.reset ();
-  Server_startup_state.mark_state_ready ()
-  |> Result.get_ok;
-  let batch = Server_startup_state.prepare_lazy_tasks
-    ~tasks:[ "restore_sessions"; "keeper_bootstrap" ]
-  |> Result.get_ok in
-  Server_startup_state.finish_lazy_task ~batch ~task:"restore_sessions";
-  Server_startup_state.fail_lazy_task ~batch ~task:"keeper_bootstrap"
-    ~error:"keeper failed";
-  let json = Server_startup_state.to_yojson () in
-  Alcotest.(check string) "phase becomes degraded" "degraded"
-    (json_string_field "phase" json);
-  Alcotest.(check bool) "state remains ready" true
-    (json_bool_field "state_ready" json);
-  Alcotest.(check string) "last error recorded" "keeper failed"
-    (json_string_field "last_error" json);
-  Alcotest.(check (list string))
-    "startup snapshot exposes only lifecycle and diagnostics"
-    (List.sort String.compare
-       [ "phase"; "state_ready"; "pending_lazy_tasks"; "last_error";
-         "path_diagnostics"; "config_resolution"; "elapsed_sec";
-         "step"; "idle_sec"; "stall_timeout_sec"; "product";
-         "model_runtime" ])
-    (json |> json_assoc |> List.map fst |> List.sort String.compare);
-  let product = List.assoc "product" (json_assoc json) in
-  Alcotest.(check (list string))
-    "product snapshot exposes only owned state dimensions"
-    (List.sort String.compare
-       [ "lifecycle"; "lazy_tasks"; "readiness"; "last_error";
-         "flat_phase" ])
-    (product |> json_assoc |> List.map fst |> List.sort String.compare)
-
-let test_startup_state_catalog_degraded_survives_lazy_activation () =
-  Server_startup_state.reset ();
-  Server_startup_state.mark_state_ready ()
-  |> Result.get_ok;
-  let batch = Server_startup_state.prepare_lazy_tasks ~tasks:[ "restore_sessions" ]
-  |> Result.get_ok in
-  Server_startup_state.mark_degraded
-    ~error:"startup catalog validation failed: synthetic";
-  Server_startup_state.finish_lazy_task ~batch ~task:"restore_sessions";
-  let current = Server_startup_state.snapshot () in
-  Alcotest.(check string) "phase stays degraded after lazy task completes"
-    "degraded"
-    (Server_startup_state.phase_to_string current.phase);
-  Alcotest.(check bool) "ready flag stays true after degradation" true
-    current.state_ready;
-  Alcotest.(check (option string))
-    "catalog validation error is preserved"
-    (Some "startup catalog validation failed: synthetic")
-    current.last_error
-
-let test_startup_state_concurrent_lazy_completions_preserve_all_updates () =
+let test_a_failed_start_task_degrades_a_ready_server () =
   let previous = Server_startup_state.snapshot () in
   Fun.protect
     ~finally:(fun () -> Server_startup_state.For_testing.restore previous)
     (fun () ->
-      let tasks = List.init 4 (Printf.sprintf "lazy-%d") in
-      for _iteration = 1 to 32 do
-        Server_startup_state.reset ();
-        Server_startup_state.mark_state_ready () |> Result.get_ok;
-        let batch = Server_startup_state.prepare_lazy_tasks ~tasks |> Result.get_ok in
-        let ready = Atomic.make 0 in
-        let workers =
-          List.map
-            (fun task ->
-              Domain.spawn (fun () ->
-                ignore (Atomic.fetch_and_add ready 1 : int);
-                while Atomic.get ready < List.length tasks do
-                  Domain.cpu_relax ()
-                done;
-                Server_startup_state.finish_lazy_task ~batch ~task))
-            tasks
-        in
-        List.iter Domain.join workers;
-        Alcotest.(check (list string))
-          "all concurrent completions are retained"
-          []
-          (Server_startup_state.pending_lazy_tasks ())
-      done)
-
-let test_startup_state_liveness () =
-  Server_startup_state.reset ();
-  Alcotest.(check bool) "is_live returns true even during init" true
-    (Server_startup_state.is_live ());
-  Alcotest.(check bool) "elapsed_since_start is non-negative" true
-    (Server_startup_state.elapsed_since_start () >= 0.0)
-
-let test_startup_state_lazy_inventory_does_not_publish_readiness () =
-  Server_startup_state.reset ();
-  Server_startup_state.mark_blocking ();
-  (match
-     Server_startup_state.prepare_lazy_tasks
-       ~tasks:[ "restore_sessions" ]
-   with
-   | Ok _ -> ()
-   | Error error ->
-     Alcotest.fail
-       (Server_startup_state.lazy_prepare_error_to_string error));
-  let current = Server_startup_state.snapshot () in
-  Alcotest.(check bool) "lazy inventory remains not ready" false current.state_ready;
-  Alcotest.(check string) "startup remains blocking" "blocking"
-    (Server_startup_state.phase_to_string current.phase);
-  Alcotest.(check (list string))
-    "autoboot observes the complete lazy barrier"
-    [ "restore_sessions" ]
-    current.pending_lazy_tasks;
-  Server_startup_state.mark_state_ready ()
-  |> Result.get_ok;
-  let ready = Server_startup_state.snapshot () in
-  Alcotest.(check bool) "consumer ACK may publish readiness" true ready.state_ready;
-  Alcotest.(check string) "pending lazy work projects lazy phase" "lazy"
-    (Server_startup_state.phase_to_string ready.phase)
+      let phase_is expected label =
+        Alcotest.(check string) label
+          (Server_startup_state.phase_to_string expected)
+          (Server_startup_state.phase_to_string
+             (Server_startup_state.phase (Server_startup_state.snapshot ())))
+      in
+      Server_startup_state.reset ();
+      phase_is Server_startup_state.Blocking "a new start";
+      Server_startup_state.mark_degraded ~error:"a start task failed";
+      phase_is Server_startup_state.Blocking "a failure before readiness";
+      Server_startup_state.mark_state_ready ();
+      phase_is Server_startup_state.Degraded "ready after a failure";
+      Server_startup_state.reset ();
+      Server_startup_state.mark_state_ready ();
+      phase_is Server_startup_state.Ready "ready with no failure";
+      Server_startup_state.mark_degraded ~error:"a start task failed";
+      phase_is Server_startup_state.Degraded "a failure after readiness";
+      Alcotest.(check bool) "it goes on serving" true
+        (Server_startup_state.snapshot ()).state_ready)
 
 let test_startup_failure_disposition_requires_readiness_for_degraded_serving () =
   Alcotest.(check bool)
@@ -577,30 +446,14 @@ let suites =
             test_otel_exporter_setup_failure_is_soft
       ; Alcotest.test_case "otel exporter setup is background" `Quick
             test_otel_exporter_setup_does_not_block_maintenance_wiring
-      ; Alcotest.test_case "retention does not delay restored Keeper startup"
-            `Quick test_retention_does_not_hold_restoration
       ; Alcotest.test_case "retention failure is isolated"
             `Quick test_retention_failure_does_not_fail_owner
-      ; Alcotest.test_case "startup state json reports lazy failure" `Quick
-            test_startup_state_json
-      ; Alcotest.test_case
-            "startup catalog degradation survives lazy activation"
-            `Quick
-            test_startup_state_catalog_degraded_survives_lazy_activation
-      ; Alcotest.test_case
-            "startup state retains concurrent lazy completions"
-            `Quick
-            test_startup_state_concurrent_lazy_completions_preserve_all_updates
-      ; Alcotest.test_case "liveness probe is always true" `Quick
-            test_startup_state_liveness
+      ; Alcotest.test_case "a failed start task degrades a ready server" `Quick
+            test_a_failed_start_task_degrades_a_ready_server
       ; Alcotest.test_case
             "startup recovery settles disk-only keeper message request"
             `Quick
             test_keeper_msg_startup_recovery_settles_disk_only_running_request
-      ; Alcotest.test_case
-            "lazy inventory stays blocking until explicit readiness"
-            `Quick
-            test_startup_state_lazy_inventory_does_not_publish_readiness
       ; Alcotest.test_case
             "pre-ready init failure cannot degrade-continue"
             `Quick

@@ -21,7 +21,6 @@ module Kit = Design_studio_kit
 module Mix = Design_studio_mix
 module Names = Design_studio_names
 module Operator = Design_studio_operator
-module Pack = Design_studio_pack
 module Pieces = Design_studio_pieces
 module Ports = Design_studio_ports
 module Protocol = Design_studio_protocol

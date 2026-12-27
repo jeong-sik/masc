@@ -1571,7 +1571,6 @@ let startup_mcp_initialize_session_handoff_to_ready_engine () =
               Masc.Server_startup_state.For_testing.restore
                 { (Masc.Server_startup_state.snapshot ()) with
                   state_ready = true
-                ; phase = Masc.Server_startup_state.Ready
                 };
               let ready_list =
                 send_async

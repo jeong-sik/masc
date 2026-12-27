@@ -36,7 +36,7 @@ let execute_input
       ?(target = "docker:masc-keeper-sandbox:local")
       arguments
   =
-  Keeper_tool_execute_runtime.execute_gate_input
+  Keeper_tool_execute_gate_input.make
     ~stdin:None
     ~input:arguments
     ~cwd:gate_cwd
@@ -57,7 +57,7 @@ let command_gate_input ?profile ?target script =
 (* The parsed command Execute hands the Gate beside the approval input, made
    of the same arguments by the same two steps. *)
 let parsed_command input =
-  match Keeper_tool_execute_runtime.replay_args_of_gate_input input with
+  match Keeper_tool_execute_gate_input.replay_args input with
   | Error detail -> fail detail
   | Ok arguments ->
     (match Keeper_tool_execute_typed_input.of_json arguments with
@@ -87,7 +87,7 @@ let decide_execute ?observe ~keeper_always_allow (request : Keeper_gate.request)
 
 let test_network_none_does_not_allow_mounted_writes () =
   let input network_mode =
-    Keeper_tool_execute_runtime.execute_gate_input
+    Keeper_tool_execute_gate_input.make
       ~stdin:None
       ~input:(`Assoc [ "argv", `List [ `String "touch"; `String "mounted-file" ] ])
       ~cwd:"/home/keeper/playground"

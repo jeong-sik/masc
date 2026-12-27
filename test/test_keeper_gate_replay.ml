@@ -193,7 +193,7 @@ let test_non_object_input_is_rejected () =
    the producer stopped upserting the resolved [cwd] into the arguments
    (#26143), while live approvals then replayed nowhere. *)
 let approved_execute_input =
-  Masc.Keeper_tool_execute_runtime.execute_gate_input
+  Masc.Keeper_tool_execute_gate_input.make
     ~stdin:None
     ~input:
       (`Assoc
@@ -217,7 +217,7 @@ let test_execute_args_are_the_approved_arguments () =
           ; "argv", `List [ `String "git"; `String "status" ]
           ; "timeout_sec", `Int 30
           ]))
-    (Masc.Keeper_tool_execute_runtime.replay_args_of_gate_input
+    (Masc.Keeper_tool_execute_gate_input.replay_args
        approved_execute_input)
 ;;
 
@@ -228,7 +228,7 @@ let test_execute_args_are_the_approved_arguments () =
    canonical-input match spend the approval instead of failing it. *)
 let test_execute_gate_input_round_trips () =
   let producer args =
-    Masc.Keeper_tool_execute_runtime.execute_gate_input
+    Masc.Keeper_tool_execute_gate_input.make
       ~stdin:None
       ~input:args
       ~cwd:"/approved"
@@ -244,7 +244,7 @@ let test_execute_gate_input_round_trips () =
          ; "cwd", `String "/requested-by-model"
          ])
   in
-  match Masc.Keeper_tool_execute_runtime.replay_args_of_gate_input submitted with
+  match Masc.Keeper_tool_execute_gate_input.replay_args submitted with
   | Error detail -> Alcotest.fail detail
   | Ok replayed ->
     Alcotest.check
@@ -285,7 +285,7 @@ let test_execute_gate_input_tells_ssh_endpoints_apart () =
   let producer ?(sandbox_profile = "remote_ssh") ?(sandbox_target = "ssh:build.example")
       ssh_endpoint
     =
-    Masc.Keeper_tool_execute_runtime.execute_gate_input
+    Masc.Keeper_tool_execute_gate_input.make
       ~stdin:None
       ~input:(`Assoc [ "argv", `List [ `String "make"; `String "install" ] ])
       ~cwd:"/srv/masc/playground/keeper-a"
@@ -335,7 +335,7 @@ let test_execute_gate_input_tells_ssh_endpoints_apart () =
        [ "schema"; "input"; "cwd"; "sandbox_profile"; "sandbox_target"; "network_mode" ]
        (List.map fst fields)
    | _ -> Alcotest.fail "Gate input is not an object");
-  match Masc.Keeper_tool_execute_runtime.replay_args_of_gate_input approved with
+  match Masc.Keeper_tool_execute_gate_input.replay_args approved with
   | Error detail -> Alcotest.fail detail
   | Ok replayed ->
     Alcotest.check
@@ -353,7 +353,7 @@ let test_execute_gate_input_tells_ssh_endpoints_apart () =
    current turn's default directory — an effect nobody approved. *)
 let test_approved_cwd_is_replayed () =
   match
-    Masc.Keeper_tool_execute_runtime.replay_args_of_gate_input
+    Masc.Keeper_tool_execute_gate_input.replay_args
       approved_execute_input
   with
   | Error detail -> Alcotest.fail detail
@@ -372,7 +372,7 @@ let test_approved_cwd_is_replayed () =
    under a profile the approval never described. *)
 let test_execute_envelope_is_not_replayed () =
   match
-    Masc.Keeper_tool_execute_runtime.replay_args_of_gate_input
+    Masc.Keeper_tool_execute_gate_input.replay_args
       approved_execute_input
   with
   | Error detail -> Alcotest.fail detail
@@ -390,7 +390,7 @@ let test_execute_envelope_is_not_replayed () =
 
 let test_execute_without_input_is_rejected () =
   match
-    Masc.Keeper_tool_execute_runtime.replay_args_of_gate_input
+    Masc.Keeper_tool_execute_gate_input.replay_args
       (`Assoc [ "cwd", `String "/repo" ])
   with
   | Ok _ -> Alcotest.fail "a Gate input with no arguments replayed anyway"
@@ -1117,7 +1117,7 @@ let test_write_summary_is_the_target () =
 ;;
 
 let execute_summary input =
-  match Masc.Keeper_tool_execute_runtime.replay_args_of_gate_input input with
+  match Masc.Keeper_tool_execute_gate_input.replay_args input with
   | Error detail -> Alcotest.fail detail
   | Ok args ->
     (match Masc.Keeper_tool_execute_typed_input.of_json args with
@@ -1132,7 +1132,7 @@ let test_execute_summary_is_the_first_command_line () =
     (Some "git status")
     (execute_summary approved_execute_input);
   let command text =
-    Masc.Keeper_tool_execute_runtime.execute_gate_input
+    Masc.Keeper_tool_execute_gate_input.make
       ~stdin:None
       ~input:(`Assoc [ "command", `String text ])
       ~cwd:"/repo"
@@ -1153,7 +1153,7 @@ let test_execute_summary_is_the_first_command_line () =
     "a command that reads a stored result says which"
     (Some ("wc -l < stored result " ^ sha256))
     (execute_summary
-       (Masc.Keeper_tool_execute_runtime.execute_gate_input
+       (Masc.Keeper_tool_execute_gate_input.make
           ~stdin:None
           ~input:
             (`Assoc

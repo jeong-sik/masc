@@ -2116,7 +2116,7 @@ type slack_socket =
 
 let fake_slack_transport () =
   let connections = Eio.Stream.create 4 in
-  let transport : slack_socket Slack_socket_client.For_testing.transport =
+  let transport : slack_socket Gateway_socket.transport =
     { connect = (fun ~sw ~url:_ ->
         let closed, close = Eio.Promise.create () in
         let socket =

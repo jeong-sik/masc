@@ -440,8 +440,21 @@ let prepare_sandbox ~config_root ~prepare_image sandbox =
        | Sandbox.Needs_configuration _) as state ->
        fail (Sandbox.backend_id backend ^ ": " ^ Sandbox.state_message state))
 
-let run_with_selection ~base_path ~port ~initialize ~prepare_image ~validate_runtime ~login
-    ~load_models ~open_patchbay ~open_browser ~sandbox =
+(* What setup does about a model. [Asked] asks the saved ones, by a check whose
+   exit status it gives. [Connected_later] leaves them to the Models screen, so
+   that somebody with no login or key yet still gets to the dashboard. *)
+type models =
+  | Asked of (unit -> int)
+  | Connected_later
+
+(* The page setup ends on, and what is done there. *)
+let ends_on = function
+  | Asked (_ : unit -> int) ->
+    Dashboard_page.Patchbay, "Next, create your first Keeper in Patchbay."
+  | Connected_later -> Dashboard_page.Models, "Next, connect a model on the Models screen."
+
+let run_with_selection ~base_path ~port ~initialize ~prepare_image ~models ~login
+    ~load_models ~open_page ~open_browser ~sandbox =
   let owned = ref None in
   Fun.protect
     ~finally:(fun () ->
@@ -464,29 +477,38 @@ let run_with_selection ~base_path ~port ~initialize ~prepare_image ~validate_run
         let config_root =
           Config_dir_resolver.base_path_config_root ~cwd:(Sys.getcwd ()) base_path
         in
-        if validate_runtime () <> 0 then raise Model_check_failed;
+        (match models with
+         | Asked check -> if check () <> 0 then raise Model_check_failed
+         | Connected_later -> print_endline "Models: skipped. Keepers answer once one is connected.");
         prepare_sandbox ~config_root ~prepare_image sandbox;
         let server = prepare_server ~base_path ~port ~owned in
         confirm_or_fail server;
         require_ok "Local operator sign-in" login;
-        require_ok "Loading the saved model settings" (fun () -> load_models ~config_root);
+        (match models with
+         | Asked (_ : unit -> int) ->
+           require_ok "Loading the saved model settings" (fun () -> load_models ~config_root)
+         | Connected_later ->
+           (* It printed why the server refused them. The Models screen corrects them. *)
+           let (_ : int) = load_models ~config_root in
+           ());
         confirm_or_fail server;
         (* The server stays for the dashboard; masc stop ends it. *)
         owned := None;
         print_endline (ok_line (Printf.sprintf
           "Setup is done. The workspace server stays on %s; masc stop --base-path %s ends it."
           (Host_address.loopback_origin ~port) (Filename.quote base_path)));
-        print_endline "Next, create your first Keeper in Patchbay.";
+        let page, next = ends_on models in
+        print_endline next;
         Option.iter print_endline (ssh_forward_line ~port);
         let open_command =
-          Printf.sprintf "masc dashboard --page patchbay --base-path %s --port %d"
-            (Filename.quote base_path) port in
+          Printf.sprintf "masc dashboard --page %s --base-path %s --port %d"
+            (Dashboard_page.name page) (Filename.quote base_path) port in
         if not open_browser then (Printf.printf "Open it with: %s\n%!" open_command; 0)
-        else if open_patchbay () = 0 then 0
+        else if open_page page = 0 then 0
         else (
           (* The dashboard said why above. The server is up, so the next try
              is the dashboard alone, not setup again. *)
-          Printf.eprintf "Patchbay did not open. Try again with: %s\n%!" open_command;
+          Printf.eprintf "The dashboard did not open. Try again with: %s\n%!" open_command;
           1)
       with
       | Model_check_failed ->

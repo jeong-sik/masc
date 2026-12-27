@@ -48,12 +48,13 @@ const IN_STYLE = new RegExp([
   String.raw`${COMMENT}|@namespace\b[^;{]*|\btype\([^)]*(?:\)|$)`,
   // An address of the font service has semicolons in it.
   String.raw`(@import\b(?:${WORDS}|url\([^)"']*(?:\)|$)|[^;"'{])*;?)`,
+  String.raw`(@font-face\s*\{(?:${COMMENT}|${WORDS}|url\([^)"']*(?:\)|$)|[^{}"'])*\}?)`,
   String.raw`(\bimage-set\()((?:${WORDS}|\([^()]*\)|[^()"'])*)`,
   String.raw`\burl\(\s*(?:(${WORDS})[^)]*|([^)"']*))(?:\)|$)`,
   `(${WORDS})`,
 ].join('|'), 'gi')
 /** An address that is as empty as one that nobody answered, wherever a style can have one. */
-const NOWHERE = 'data:,'
+const NOWHERE = 'data:,', GONE = `url("${NOWHERE}")`
 
 /**
  * Takes it out and tells it. Says nothing of what changes no drawing: the page has its letters in it, and is written in UTF-8.
@@ -70,13 +71,18 @@ export function still(root: Tree.ParentNode, asks: (element: Tree.Element, attri
     fetched.push((otherwise + rest).trim())
     return `${hole}}${rest}`
   }
-  const styled = (css: string, inSet = false): string => css.replace(IN_STYLE, (whole, imported?: string, set?: string, choices = '', quoted?: string, bare?: string, words?: string) => {
+  const styled = (css: string, inSet = false): string => css.replace(IN_STYLE, (whole, imported?: string, font?: string, set?: string, choices = '', quoted?: string, bare?: string, words?: string) => {
     if (set) return `${set}${styled(choices, true)}`
     if (imported) {
       const [, address = ''] = /^@import\s*(?:url\(\s*)?["']?([^"')]*)/i.exec(imported) ?? []
       if (OWN.test(address)) runs.push('@import')
       else if (!FONT_SERVICE.test(address)) fetched.push(address.trim())
       return ''
+    }
+    if (font) {
+      const rule = `@${styled(font.slice(1))}`
+      // Nothing of the font is here. Beside a rule that has it, a browser can still go to this one and then take the next family.
+      return font.endsWith('}') && rule.includes(GONE) && !/\burl\(/i.test(rule.replaceAll(GONE, '')) ? '' : rule
     }
     // Words are an address in a set of pictures alone.
     const address = (quoted ?? (inSet ? words : undefined))?.replace(/^["']|["']$/g, '') ?? bare?.trim(), now = address === undefined ? undefined : own(address)

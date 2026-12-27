@@ -30,7 +30,7 @@ const REFUSED = { kind: 'server', status: 500, code: null, message: 'boom', retr
 
 const open = (ownerKey: string): KeeperTurnRead => ({
   status: 'ok',
-  active: { lane: 'main', owner_key: ownerKey, started_at_unix: 100, preview: null } satisfies KeeperActiveTurn,
+  active: { lane: 'autonomous', owner_key: ownerKey, started_at_unix: 100, preview: null } satisfies KeeperActiveTurn,
 })
 
 const turns = (rows: Record<string, KeeperTurnRead>) =>

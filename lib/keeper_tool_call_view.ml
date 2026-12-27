@@ -69,7 +69,7 @@ type row =
   ; result_bytes : int option
   ; truncated_to : int option
   ; file_target : file_target option
-  ; record_kind : Keeper_tool_call_log.record_kind
+  ; record_kind : Keeper_tool_call_row.record_kind
   ; turn_ref : Ids.Turn_ref.t option
   ; input_fingerprint : string option
   }
@@ -159,9 +159,9 @@ let file_target_field json =
 
 let record_kind_field json =
   match member "record_kind" json with
-  | None -> Ok Keeper_tool_call_log.Tool_call
+  | None -> Ok Keeper_tool_call_row.Tool_call
   | Some (`String name) ->
-    (match Keeper_tool_call_log.record_kind_of_string name with
+    (match Keeper_tool_call_row.record_kind_of_string name with
      | Some kind -> Ok kind
      | None -> Error (Printf.sprintf "record_kind %S is not a record kind" name))
   | Some _ -> wrong_type "record_kind" "a string"

@@ -155,7 +155,7 @@ let refused ~clock (account : account) =
   match tone ~enabled:account.enabled account.standing, account.refused_at with
   | Needs_person, Some at ->
       let ago = Models_words.ago clock at in
-      Some (Say.make ~ko:(ago.ko ^ " 거절됨") ~en:("Refused " ^ ago.en))
+      Some (Say.make ~ko:(ago.ko ^ " 제공자가 거절") ~en:("Refused by the provider " ^ ago.en))
   | Needs_person, None | (Ready | Resting | Off), _ -> None
 
 (* What follows the name of an account that was refused. *)
@@ -272,16 +272,31 @@ let step ~clock settings (step : step) =
       , [ Say.make ~ko:"설정이 맞지 않아 건너뜁니다" ~en:"Skipped due to invalid configuration" ] )
   | None -> called ~clock settings step
 
+let is_asked (service : service) (a : account) =
+  a.enabled && (service.undecided || Option.is_some a.place)
+
+let is_away (a : account) =
+  match tone ~enabled:true a.standing with
+  | Resting | Needs_person -> true
+  | Ready | Off -> false
+
+let roomiest ~(clock : Models_words.clock) (service : service) =
+  let limit (a : account) =
+    if is_asked service a && not (is_away a) then
+      Option.map
+        (fun (name, used) -> (a, name, used))
+        (Models_usage.tightest ~now:clock.now a)
+    else None
+  in
+  let roomier least ((_, _, used) as one) =
+    match least with
+    | Some (_, _, other) when other <= used -> least
+    | Some _ | None -> Some one
+  in
+  List.filter_map limit service.accounts |> List.fold_left roomier None
+
 let away ~clock settings (service : service) =
-  let is_asked (a : account) =
-    a.enabled && (service.undecided || Option.is_some a.place)
-  in
-  let is_away (a : account) =
-    match tone ~enabled:true a.standing with
-    | Resting | Needs_person -> true
-    | Ready | Off -> false
-  in
-  match List.filter is_asked service.accounts with
+  match List.filter (is_asked service) service.accounts with
   | first :: rest when List.for_all is_away (first :: rest) ->
       let speaks = speaker (fun (a : account) -> a.standing) first rest in
       let tone = tone ~enabled:true speaks.standing in

@@ -23,6 +23,12 @@ val lifecycle_to_string : lifecycle -> string
 val lifecycle_of_string : string -> lifecycle option
 val is_active_lifecycle : lifecycle -> bool
 
+val lifecycle_rank : lifecycle -> int
+(** 0 for the lifecycle in which a fact is most trusted, [Canonical]. *)
+
+val stronger_lifecycle : lifecycle -> lifecycle -> lifecycle
+(** The one with the lower {!lifecycle_rank}. *)
+
 type invalid_lifecycle_transition =
   { from : lifecycle
   ; to_ : lifecycle
@@ -72,6 +78,7 @@ val add_proposal : provenance -> proposal -> provenance
     input and in-memory writes. The check does not reorder proposals. *)
 val validate_provenance : provenance -> (unit, string) result
 
+val string_list_of_json : Yojson.Safe.t -> (string list, string) result
 val provenance_to_json : provenance -> Yojson.Safe.t
 val provenance_of_json : Yojson.Safe.t -> (provenance, string) result
 
@@ -216,14 +223,15 @@ type index_entry =
 
 val index_entry_readable
   :  reads_keeper:(string -> bool)
-  -> readable_fact_id:(string -> bool)
+  -> facts:world_fact list
   -> index_entry
   -> bool
 (** Whether a reader gets [entry]. Workspace-wide entries (Wiki pages,
     published artifacts, and workspace MCP resources) stay visible; entries
     whose URI targets a Keeper ([masc://keepers/<keeper>/...]) or a World fact
     ([masc://world-memory/facts/<fact_id>]), or whose [entry_id] or [facets]
-    name a private Keeper scope, require the corresponding reader access. *)
+    name a private Keeper scope, require the corresponding reader access.
+    [facts] are the shared, active facts that this reader gets. *)
 
 val index_entry_to_json : index_entry -> Yojson.Safe.t
 

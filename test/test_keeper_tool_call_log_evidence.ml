@@ -650,7 +650,7 @@ let test_route_evidence_records_masc_board_descriptor () =
 
 let route_evidence_for_tool tool_name =
   match
-    Keeper_tool_call_log.route_evidence_json_of_tool_io
+    Keeper_tool_call_row.route_evidence_json_of_tool_io
       ~tool_name
       ~input:(`Assoc [])
       ~output_text:"{}"
@@ -680,7 +680,7 @@ let test_route_evidence_reads_status_inside_an_inline_result_envelope () =
     |> Yojson.Safe.to_string
   in
   match
-    Keeper_tool_call_log.route_evidence_json_of_tool_io
+    Keeper_tool_call_row.route_evidence_json_of_tool_io
       ~tool_name:"tool_execute"
       ~input:(`Assoc [])
       ~output_text:envelope
@@ -893,12 +893,12 @@ let test_inline_result_manifest_is_named_on_the_row () =
     let long =
       envelope
         (`Assoc
-          [ "stdout", `String (String.make (2 * Keeper_tool_call_log.max_output_len) 'o') ])
+          [ "stdout", `String (String.make (2 * Keeper_tool_call_row.max_output_len) 'o') ])
     in
     Alcotest.(check bool)
       "the long envelope is past the log's output bound"
       true
-      (String.length long > Keeper_tool_call_log.max_output_len);
+      (String.length long > Keeper_tool_call_row.max_output_len);
     List.iter
       (fun (label, output_text) ->
          Keeper_tool_call_log.log_call

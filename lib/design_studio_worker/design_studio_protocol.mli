@@ -22,16 +22,8 @@ val hello : kept:string -> drawn:string -> fonts:string -> browser:string option
 val foundation : string -> Foundation.t question
 val changes : string -> known:Foundation.line list -> Foundation.change list question
 
-type frame = {
-  called : string;  (** As a drawing names it, such as [menu 390 dark]. *)
-  size : string;  (** The same without the name of a page. *)
-}
-
-val frames : string list -> frame list question
-
-val page_files : sheet:string -> parts:Words.part list -> string list question
-(** What the pages of a sheet are called when they go out, such as [menu.html].
-    None for a blank one. *)
+val frames : string list -> string list question
+(** Each as a drawing names it. *)
 
 val element : sheet:string -> parts:Words.part list -> string -> (string * string option) question
 (** The markup of the element with this mark, and the part whose markup it is. *)
@@ -65,15 +57,8 @@ val fonts : draft -> unit question
 (** Brings its fonts into the folder. No other question reaches the network. The
     drawing says which ones did not come, and why. *)
 
-(** One page alone, with its fonts and pictures inside. *)
-type page = {
-  name : string option;  (** [None] for a sheet that names no pages: it is one. *)
-  html : string;
-}
-
 type shown = {
   frame : string;
-  page : string option;  (** The one that it shows. [None] for all of them beside each other, or for the only one. *)
   width : int;
   height : int;
   picture : string;
@@ -93,7 +78,7 @@ type bound = {
 }
 
 type drawn = {
-  pages : page list;
+  page : string;
   shown : shown list;
   bounds : bound list;
   lacking : string list;

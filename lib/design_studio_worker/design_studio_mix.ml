@@ -143,6 +143,9 @@ let is_hex = function '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true | _ -> false
 
 let is_ident_body = function 'a' .. 'z' | '0' .. '9' | '-' -> true | _ -> false
 
+(* As in CSS, all that is beyond ASCII is a letter. *)
+let is_letter c = is_alpha c || c = '_' || Char.code c >= 0x80
+
 let has_forbidden_control text =
   String.exists (fun c ->
       let code = Char.code c in
@@ -212,6 +215,7 @@ type expr_tok =
   | Number of float * string
   | Word of string
   | Text of string
+  | Bare of string  (* Words that cannot be the name of a line, such as [Noto Sans KR]. *)
   | Hex of string
   | Mark of string
 
@@ -243,10 +247,19 @@ let tokenize_expr expr =
       read_ident (i + 2)
     else i
   in
-  let rec read_quote i =
+  let rec read_quote mark i =
     if i >= len then Error "따옴표가 닫히지 않았습니다."
-    else if expr.[i] = '"' then Ok i
-    else read_quote (i + 1)
+    else if expr.[i] = mark then Ok i
+    else read_quote mark (i + 1)
+  in
+  let is_word_body c = is_letter c || is_digit c in
+  let rec read_word i =
+    if i < len && (is_word_body expr.[i] || expr.[i] = '-') then read_word (i + 1) else i
+  in
+  let rec read_words i =
+    let j = read_word i in
+    let next = skip_spaces j in
+    if next > j && next < len && is_word_body expr.[next] then read_words next else j
   in
   let is_single_mark = function
     | '+' | '-' | '*' | '/' | '(' | ')' | ',' | '|' | ':' -> true
@@ -259,6 +272,10 @@ let tokenize_expr expr =
       Error (Printf.sprintf "식은 토큰 %d개를 넘을 수 없습니다." max_expr_tokens)
     else
       let c = expr.[i] in
+      let bare () =
+        let j = read_words i in
+        go j (count + 1) (Bare (String.sub expr i (j - i)) :: acc)
+      in
       if c = '.' && i + 1 < len && expr.[i + 1] = '.' then go (i + 2) (count + 1) (Mark ".." :: acc)
       else if c = '#' then
         let j = read_alnum (i + 1) in
@@ -283,9 +300,11 @@ let tokenize_expr expr =
            | Some _ | None -> Error "계산할 수 없는 숫자입니다.")
       else if is_lower c then
         let j = read_ident (i + 1) in
-        go j (count + 1) (Word (String.sub expr i (j - i)) :: acc)
-      else if c = '"' then
-        let* close = read_quote (i + 1) in
+        if j < len && is_letter expr.[j] then bare ()
+        else go j (count + 1) (Word (String.sub expr i (j - i)) :: acc)
+      else if is_letter c then bare ()
+      else if c = '"' || c = '\'' then
+        let* close = read_quote c (i + 1) in
         let text = String.sub expr (i + 1) (close - i - 1) in
         go (close + 1) (count + 1) (Text text :: acc)
       else if is_single_mark c then go (i + 1) (count + 1) (Mark (String.make 1 c) :: acc)
@@ -308,7 +327,7 @@ let valid_family_name name =
     (String.exists
        (fun c ->
           let code = Char.code c in
-          c = '\\' || c = '<' || code < 0x20 || code = 0x7f)
+          c = '\\' || c = '<' || c = '"' || code < 0x20 || code = 0x7f)
        name)
 
 let call_arity = function
@@ -321,6 +340,7 @@ let call_arity = function
 
 type expr_reader = {
   tokens : expr_tok array;
+  is_type : bool;  (* Whether a font can stand here without quotes. *)
   mutable pos : int;
 }
 
@@ -336,7 +356,7 @@ let next_tok r =
 let sees_mark mark r =
   match peek_tok r with
   | Some (Mark m) -> String.equal m mark
-  | Some (Number _ | Word _ | Text _ | Hex _) | None -> false
+  | Some (Number _ | Word _ | Text _ | Bare _ | Hex _) | None -> false
 
 let take_mark mark r =
   if sees_mark mark r then (
@@ -354,22 +374,41 @@ let parse_plain allowed r =
     (match List.assoc_opt unit allowed with
      | None -> Error (Printf.sprintf "%g%s 단위는 여기에 쓸 수 없습니다." value unit)
      | Some scale -> Ok (if neg then -.value *. scale else value *. scale))
-  | Ok (Word _ | Text _ | Hex _ | Mark _) -> Error "숫자가 필요합니다."
+  | Ok (Word _ | Text _ | Bare _ | Hex _ | Mark _) -> Error "숫자가 필요합니다."
   | Error _ as e -> e
+
+(* One family of a list, in quotes or as words. [-apple-system] begins with a hyphen. *)
+let parse_family r =
+  let rec words read =
+    match peek_tok r with
+    | Some (Word word | Bare word) ->
+      r.pos <- r.pos + 1;
+      words (word :: read)
+    | Some (Number _ | Text _ | Hex _ | Mark _) | None -> List.rev read
+  in
+  match peek_tok r with
+  | Some (Text name) ->
+    r.pos <- r.pos + 1;
+    Ok name
+  | Some (Number _ | Word _ | Bare _ | Hex _ | Mark _) | None ->
+    let hyphen = if take_mark "-" r then "-" else "" in
+    let read = words [] in
+    (match List.find_opt (fun word -> String.contains word '.') read, read with
+     | Some line, _ ->
+       Error (Printf.sprintf "글꼴 목록에는 토큰 이름을 쓸 수 없습니다. %s 값을 따르게 하려면 그 이름만 써 주세요." line)
+     | None, [] -> Error "글꼴 이름을 쉼표로 이어 써 주세요. 읽지 못하는 이름은 따옴표로 감싸 주세요."
+     | None, _ :: _ -> Ok (hyphen ^ String.concat " " read))
 
 let parse_face first r =
   let rec loop families =
     if take_mark "," r then
-      match next_tok r with
-      | Ok (Text fam | Word fam) -> loop (fam :: families)
-      | Ok (Number _ | Hex _ | Mark _) ->
-        Error "글꼴 이름은 따옴표로 감싸거나 serif, sans-serif, monospace 같은 기본 이름을 써 주세요."
-      | Error _ as e -> e
-    else Ok (List.rev families)
+      let* family = parse_family r in
+      loop (family :: families)
+    else Ok families
   in
   let* families = loop [ first ] in
   if List.for_all valid_family_name families then Ok []
-  else Error "글꼴 이름에는 역슬래시, '<', 제어 문자를 넣을 수 없습니다."
+  else Error "글꼴 이름에는 따옴표, 역슬래시, '<', 제어 문자를 넣을 수 없습니다."
 
 let parse_oklch r =
   let* l = parse_plain [ "", 1.; "%", 0.01 ] r in
@@ -438,6 +477,12 @@ and parse_single r =
       if is_valid_hex_colour hex then Ok []
       else Error (Printf.sprintf "%s은 올바른 16진 색상이 아닙니다." hex)
     | Ok (Text first) -> parse_face first r
+    | Ok (Bare first) ->
+      if r.is_type then parse_face first r
+      else
+        Error
+          (Printf.sprintf
+             "\"%s\" 부분은 값도 토큰 이름도 아닙니다. 토큰 이름은 소문자로 쓰고, 글꼴은 따옴표로 감싸 주세요." first)
     | Ok (Word word) ->
       if sees_mark "(" r then parse_call word r else Ok [ word ]
     | Ok (Mark mark) -> Error (Printf.sprintf "\"%s\" 앞에 값이 없습니다." mark)
@@ -462,13 +507,30 @@ and parse_call name r =
       if List.length args = arity then Ok (List.concat args)
       else Error (Printf.sprintf "%s()는 값 %d개를 받습니다." name arity)
 
-let validate_and_extract_deps expr =
+(* One word in small letters is the name of a line. With a comma after it, it is a font. *)
+let begins_families r =
+  let rec listed i =
+    if i >= Array.length r.tokens then false
+    else
+      match r.tokens.(i) with
+      | Word _ | Bare _ -> listed (i + 1)
+      | Mark mark -> String.equal mark ","
+      | Number _ | Text _ | Hex _ -> false
+  in
+  r.is_type && listed (if sees_mark "-" r then 1 else 0)
+
+let validate_and_extract_deps ~is_type expr =
   let* tokens = tokenize_expr expr in
   match tokens with
   | [] -> Error "값이 비어 있습니다."
   | _ :: _ ->
-    let r = { tokens = Array.of_list tokens; pos = 0 } in
-    let* deps = parse_range r in
+    let r = { tokens = Array.of_list tokens; is_type; pos = 0 } in
+    let* deps =
+      if begins_families r then
+        let* first = parse_family r in
+        parse_face first r
+      else parse_range r
+    in
     if r.pos < Array.length r.tokens then Error "값 뒤에 남는 토큰이 있습니다."
     else Ok (dedup_preserve_order deps)
 
@@ -487,12 +549,15 @@ let build_amended_line ~(post_take : Foundation.line) name raw_value =
           parse_definition_written post_take.text.Foundation.written
         in
         let expr_part, new_because = split_reason trimmed in
+        let deps_of value =
+          Result.map_error
+            (fun why -> Invalid_amend { name; why })
+            (validate_and_extract_deps ~is_type:(post_take.sort = Foundation.Under Foundation.Type) value)
+        in
         let* new_light, new_dark =
           Result.map_error (fun why -> Invalid_amend { name; why }) (split_light_dark expr_part)
         in
-        let* light_deps =
-          Result.map_error (fun why -> Invalid_amend { name; why }) (validate_and_extract_deps new_light)
-        in
+        let* light_deps = deps_of new_light in
         let effective_dark =
           match new_dark with
           | Some _ as d -> d
@@ -501,8 +566,7 @@ let build_amended_line ~(post_take : Foundation.line) name raw_value =
         let* dark_deps =
           match effective_dark with
           | None -> Ok []
-          | Some dark ->
-            Result.map_error (fun why -> Invalid_amend { name; why }) (validate_and_extract_deps dark)
+          | Some dark -> deps_of dark
         in
         let effective_because =
           match new_because with
@@ -770,6 +834,7 @@ let apply_mix (kit : Kit.t) (req : mix_request) : (applied, error) result =
         words = words_sha;
         frames = base_draft.frames;
         note = req.note;
+        read_off = None;
       }
     in
     let* numbered =

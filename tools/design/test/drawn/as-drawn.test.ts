@@ -48,7 +48,7 @@ for (const [what, { sheet, parts: written }] of Object.entries(DESIGNS)) test(wh
   const folder = await mkdtemp(join(tmpdir(), 'design-as-drawn-')), eyes = await startBrowser(browser!), parts = Object.entries(written).map(([name, html]) => ({ name, html }))
   t.after(async () => { await eyes.close(); await rm(folder, { recursive: true, force: true }) })
   const page = compose({ html: sheet, lang: 'en', css: '', parts, assets: new Map() }).leaving('')
-  const { files } = await carry({ name: 'slow-bread', version: '1.0.0', story: [], lang: 'en', foundation: undefined, sheet, parts, assets: new Map(), pages: [{ name: undefined, html: page }], drawings: [] }, { whole: async () => undefined })
+  const { files } = await carry({ name: 'slow-bread', version: '1.0.0', story: [], lang: 'en', foundation: undefined, sheet, parts, assets: new Map(), page, drawings: [] }, { whole: async () => undefined })
   for (const { name, data } of files) { await mkdir(dirname(join(folder, name)), { recursive: true }); await writeFile(join(folder, name), data) }
   const react = new Map(files.filter(f => f.name.endsWith('.tsx')).map(f => [basename(f.name), f.data.toString()])), guide = files.find(f => f.name.endsWith('/DESIGN.md'))!.data.toString()
   const styles = [...guide.matchAll(/^import '\.\/(.+\.css)'$/gm)].map(([, file]) => `<link rel="stylesheet" href="${file}">`)

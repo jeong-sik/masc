@@ -12,7 +12,7 @@ module Http = Masc.Http_server_eio
 module Json = Yojson.Safe.Util
 module Workspace = Masc.Workspace
 
-let () = Masc.Server_startup_state.mark_state_ready () |> Result.get_ok
+let () = Masc.Server_startup_state.mark_state_ready ()
 
 let has_route meth path router =
   List.exists

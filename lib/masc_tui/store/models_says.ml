@@ -104,11 +104,23 @@ let account_moved settings ~service ~account by =
         ~ko:(Printf.sprintf "%s 제공자에서 「%s」 계정을 %d번으로 옮겼습니다." named label place)
         ~en:(Printf.sprintf "Moved “%s” to number %d in %s." label place named)
 
+(* What is left to do in the patches that have the order written in them: a change of the
+   order does not reach them. *)
+let and_in_patches settings order says ~ko ~en =
+  match Models_rows.patches_naming settings order with
+  | [] -> says
+  | first :: rest ->
+      let patches = Models_words.some_patches first rest in
+      Say.concat ~sep:" " [ says; Say.make ~ko:(ko patches.ko) ~en:(en patches.en) ]
+
 let setting settings = function
-  | Rename_order { name; _ } ->
+  | Rename_order { order; name } ->
       Say.make
         ~ko:(Printf.sprintf "순서 이름을 바꿨습니다. 새 이름은 「%s」입니다." name)
         ~en:(Printf.sprintf "Renamed the order to “%s”." name)
+      |> and_in_patches settings order
+           ~ko:(Printf.sprintf "%s에서도 이름을 바꾸세요.")
+           ~en:(Printf.sprintf "Change the name in %s too.")
   | Set_default { order } -> (
       let following = List.filter (fun (k : keeper) -> k.follows_default) settings.keepers in
       match
@@ -125,7 +137,7 @@ let setting settings = function
             ~en:(Printf.sprintf "“%s” is now the default order, for %s." order who.en))
   | Set_spare { order = Some order } ->
       Say.make
-        ~ko:(Printf.sprintf "다른 순서의 모델이 모두 실패하면 「%s」 순서로 넘어갑니다." order)
+        ~ko:(Printf.sprintf "한 순서의 모델이 모두 실패하면 「%s」 순서로 넘어갑니다." order)
         ~en:(Printf.sprintf "When every model in an order fails, “%s” is used as fallback." order)
   | Set_spare { order = None } ->
       Say.make ~ko:"예비 순서를 해제했습니다." ~en:"Cleared the spare order."
@@ -265,6 +277,16 @@ let saved settings : Models_edit.t -> Say.t = function
       Say.make
         ~ko:(Printf.sprintf "「%s」 순서를 삭제했습니다." order)
         ~en:(Printf.sprintf "Deleted “%s”." order)
+      |> and_in_patches settings order
+           ~ko:(Printf.sprintf "%s에서 다른 순서를 고르세요.")
+           ~en:(Printf.sprintf "Choose another order in %s.")
+  | Remove_orders orders ->
+      let count = List.length orders in
+      Say.make
+        ~ko:(Printf.sprintf "사용하는 Keeper가 없는 순서 %d개를 삭제했습니다." count)
+        ~en:
+          (if count = 1 then "Deleted 1 unused order."
+           else Printf.sprintf "Deleted %d unused orders." count)
   | Put_keepers { keepers; order } -> keepers_moved settings keepers order
   | For_everybody order -> Say.concat ~sep:" " (everybody_on settings order)
   | Replace_model { model; with_; describe; _ } ->

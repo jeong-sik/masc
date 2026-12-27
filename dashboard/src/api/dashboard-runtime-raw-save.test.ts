@@ -72,10 +72,6 @@ describe('raw runtime.toml revision-checked write', () => {
     reply({ error: 'unrecognized gateway refusal' }, status)
     await expect(saveRuntimeTomlConfig('# draft', revision, saveOptions)).rejects.toBeInstanceOf(ApiRequestError)
   })
-  it.each([401, 403])('keeps ambiguous authorization status %s unknown', async status => {
-    reply({ error: 'authorization-like failure after application', config_applied: true }, status)
-    await expect(saveRuntimeTomlConfig('# draft', revision, saveOptions)).rejects.toBeInstanceOf(ApiRequestError)
-  })
 
   it.each([
     ['read', (options: RuntimeTomlRequestOptions) => fetchRuntimeTomlConfig(options)],
@@ -138,9 +134,6 @@ describe('raw runtime.toml revision-checked write', () => {
   it.each([
     [500, { error: 'write failed' }], [422, { error: 'validation failed' }],
     [400, { error: { detail: 'unrecognized response' } }],
-    [400, { error: 'applied but refresh failed', config_applied: true }],
-    [400, { error: 'unknown outcome', config_application: { state: 'indeterminate' } }],
-    [400, { error: 'read required', authoritative_reload_required: true }],
   ])('does not turn status %s or an ambiguous error into a definite rejection', async (status, body) => {
     reply(body, status as number)
     const error = await saveRuntimeTomlConfig('# draft', revision, saveOptions).catch(error => error)

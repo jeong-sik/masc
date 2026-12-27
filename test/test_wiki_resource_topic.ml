@@ -4,7 +4,7 @@
     concatenated onto the wiki directory and read, so [wiki/../<name>]
     reached a file outside the wiki directory. *)
 
-let () = Masc.Server_startup_state.mark_state_ready () |> Result.get_ok
+let () = Masc.Server_startup_state.mark_state_ready ()
 
 module Lib = Masc
 
@@ -503,9 +503,9 @@ let test_symlinks_and_oversized_pages_are_rejected_across_wiki_and_curator () =
     (match Lib.World_memory_curator.sync_wiki_and_artifacts_sync ~base_path ~now:10.0 () with
      | Error detail -> fail detail
      | Ok _ ->
-       (match Lib.World_memory_store.list_index ~kind:Wiki_page ~base_path () with
-        | Error err -> fail (Lib.World_memory_store.error_to_string err)
-        | Ok entries ->
+       (match Lib.World_memory_snapshot.read ~base_path () with
+        | Error err -> fail (Lib.World_memory_db.error_to_string err)
+        | Ok { entries; _ } ->
           check bool "curator skipped symlink wiki page" false
             (List.exists
                (fun (e : Lib.World_memory_types.index_entry) ->
@@ -535,10 +535,13 @@ let test_unreadable_pages_keep_their_index_entries () =
       |> Result.map (fun _ -> ())
     in
     let indexed () =
-      match Lib.World_memory_store.list_index ~kind:Wiki_page ~base_path () with
-      | Error err -> fail (Lib.World_memory_store.error_to_string err)
-      | Ok entries ->
-        List.map (fun (e : Lib.World_memory_types.index_entry) -> e.entry_id) entries
+      match Lib.World_memory_snapshot.read ~base_path () with
+      | Error err -> fail (Lib.World_memory_db.error_to_string err)
+      | Ok { entries; _ } ->
+        List.filter_map
+          (fun (e : Lib.World_memory_types.index_entry) ->
+             if e.kind = Wiki_page then Some e.entry_id else None)
+          entries
         |> List.sort String.compare
     in
     check (result unit string) "the pages are indexed" (Ok ()) (sync ());

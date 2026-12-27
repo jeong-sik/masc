@@ -2,7 +2,6 @@
 // nothing that was read of them does, and what is the same to the pixel.
 import { hashes, TILE } from '../eyes/prints.ts'
 import type { Remembered } from '../remember.ts'
-import type { Causes, Such } from './causes.ts'
 import type { Finding } from './finding.ts'
 import type { Laid, One, Thing } from './laid.ts'
 import { bounded } from './edges.ts'
@@ -77,12 +76,8 @@ function nudged({ was, is }: Thing): boolean {
   return before !== undefined && after !== undefined && before !== after
 }
 
-/** What a counter comes to is drawn and stands in no text, as the number of a page does. Only the styles tell of it. */
-const counted: Such = property => /^(content|counter-)/.test(property)
-const counts = (one: One | undefined) => [one?.dress.before, one?.dress.after].some(beside => /\bcounters?\(/.test(beside?.['content'] ?? ''))
-
 /** `shared` tells what an element shows from elsewhere. */
-export function unexplained(laid: Laid, findings: readonly Finding[], shared: (thing: Thing) => Other | undefined, causes: Causes): Finding[] {
+export function unexplained(laid: Laid, findings: readonly Finding[], shared: (thing: Thing) => Other | undefined): Finding[] {
   const { before, after, things, page } = laid
   const tiles = differing(before, after)
   // How the page itself looks shows everywhere, and a picture behind it is stretched with it, as is what it draws beside its words, such
@@ -100,12 +95,11 @@ export function unexplained(laid: Laid, findings: readonly Finding[], shared: (t
     const { x, y, right, bottom } = boxOf([tile])
     return !known.some(b => b.x < right && b.right > x && b.y < bottom && b.bottom > y)
   })
-  const counting = things.filter(t => (counts(t.was) || counts(t.is)) && causes.handed(t, counted).size > 0)
-  /** The smallest of these elements that lies there, and of two that are as large the one within. */
-  const smallest = (some: readonly Thing[], [column, row]: Tile): Thing | undefined => {
+  /** The smallest element that lies there, and of two that are as large the one within. */
+  const at = ([column, row]: Tile): Thing | undefined => {
     const x = (column + 0.5) * TILE, y = (row + 0.5) * TILE
     let smallest: Thing | undefined, least = Infinity
-    for (const t of some) {
+    for (const t of things) {
       const n = t.is?.node
       if (!n || n.w * n.h > least || Math.abs(x - n.x - n.w / 2) > (n.w + TILE) / 2 || Math.abs(y - n.y - n.h / 2) > (n.h + TILE) / 2) continue
       smallest = t
@@ -115,8 +109,7 @@ export function unexplained(laid: Laid, findings: readonly Finding[], shared: (t
   }
   /** The strokes that a drawing shows from elsewhere can reach out of it, where it does not cut them off. */
   const reaching = things.flatMap(t => { const { is } = t, box = is?.tag === 'svg' && is.dress.style['overflow-x'] === undefined && shared(t) ? reached(is, true) : undefined; return box ? [{ t, box }] : [] })
-  return [...Map.groupBy(open, tile => smallest(counting, tile) ?? smallest(things, tile))].map(([thing, all]): Finding => {
-    if (thing && counting.includes(thing)) return { key: `${thing.mark} pixels`, kind: 'pixels', thing, hangs: causes.handed(thing, counted), what: { always: 'shows another number now', text: '' } }
+  return [...Map.groupBy(open, at)].map(([thing, all]): Finding => {
     const { x, y, right, bottom } = boxOf(all), beside = reaching.find(({ box: b }) => b.x < right + TILE && b.right > x - TILE && b.y < bottom + TILE && b.bottom > y - TILE)?.t
     return {
       kind: 'pixels', hangs: beside ? [`${beside.mark} look`, `${beside.mark} colour`] : [], ...(thing ? { key: `${thing.mark} pixels`, thing } : { key: 'page pixels', who: 'the page' }),

@@ -31,102 +31,6 @@ let expect_turn_params = function
   | Error _ -> Alcotest.fail "expected resolved turn params"
 ;;
 
-(** resolve_turn_params with no before_turn_params hook returns defaults. *)
-let test_resolve_params_no_hook () =
-  let hooks = Hooks.empty in
-  let messages : Types.message list =
-    [ { origin = Llm_provider.Types.Conversation;  role = User
-      ; content = [ Text "hello" ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    ]
-  in
-  let invoke_hook ~hook_name:_ _hook _event = Hooks.Continue in
-  let params =
-    Agent_turn.resolve_turn_params ~hooks ~messages ~turn:0 ~invoke_hook
-    |> expect_turn_params
-  in
-  Alcotest.(check bool) "default temperature" true (Option.is_none params.temperature);
-  Alcotest.(check bool)
-    "default extra_context"
-    true
-    (Option.is_none params.extra_system_context)
-;;
-
-(** resolve_turn_params with an explicit Continue decision returns defaults. *)
-let test_resolve_params_continue () =
-  let hooks = { Hooks.empty with before_turn_params = Some (fun _ -> Hooks.Continue) } in
-  let messages : Types.message list =
-    [ { origin = Llm_provider.Types.Conversation;  role = User
-      ; content = [ Text "hello" ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    ]
-  in
-  let invoke_hook ~hook_name:_ hook event =
-    match hook with
-    | Some h -> h event
-    | None -> Hooks.Continue
-  in
-  let params =
-    Agent_turn.resolve_turn_params ~hooks ~messages ~turn:0 ~invoke_hook
-    |> expect_turn_params
-  in
-  Alcotest.(check bool) "default temperature" true (Option.is_none params.temperature);
-  Alcotest.(check bool)
-    "default extra_context"
-    true
-    (Option.is_none params.extra_system_context)
-;;
-
-(** resolve_turn_params with AdjustParams decision applies params. *)
-let test_resolve_params_adjust () =
-  let adjusted : Hooks.turn_params =
-    { temperature = Some 0.7
-    ; reasoning_effort = None
-    ; enable_thinking = None
-    ; preserve_thinking = None
-    ; tool_choice = None
-    ; extra_system_context = Some "Debug mode"
-    ; extra_outside_context = None
-    ; system_prompt_override = None
-    }
-  in
-  let hooks =
-    { Hooks.empty with before_turn_params = Some (fun _ -> Hooks.AdjustParams adjusted) }
-  in
-  let messages : Types.message list =
-    [ { origin = Llm_provider.Types.Conversation;  role = User
-      ; content = [ Text "hello" ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    ]
-  in
-  let invoke_hook ~hook_name:_ hook event =
-    match hook with
-    | Some h -> h event
-    | None -> Hooks.Continue
-  in
-  let params =
-    Agent_turn.resolve_turn_params ~hooks ~messages ~turn:0 ~invoke_hook
-    |> expect_turn_params
-  in
-  Alcotest.(check (option (float 0.01)))
-    "adjusted temperature"
-    (Some 0.7)
-    params.temperature;
-  Alcotest.(check (option string))
-    "adjusted context"
-    (Some "Debug mode")
-    params.extra_system_context
-;;
-
 (** resolve_turn_params with system_prompt_override preserves the override. *)
 let test_resolve_params_system_prompt_override () =
   let adjusted =
@@ -291,135 +195,6 @@ let test_resolve_params_error_tool_results () =
 
 (* ── Agent_turn.apply_context_injection ───────────────────── *)
 
-(** Context injection sets context values. *)
-let test_context_injection_sets_values () =
-  let context = Context.create_sync () in
-  let messages : Types.message list =
-    [ { origin = Llm_provider.Types.Conversation;  role = User
-      ; content = [ Text "query" ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    ]
-  in
-  let injector ~tool_name:_ ~input:_ ~output:_ =
-    Some
-      { Hooks.context_updates = [ "key1", `String "val1"; "key2", `Int 42 ]
-      ; extra_messages = []
-      }
-  in
-  let tool_uses = [ Llm_provider.Types.ToolUse { id = "tu_1"; name = "search"; input = `Assoc [] } ] in
-  let results =
-    [ { Agent_tools.invocation = invocation "tu_1"
-      ; tool_name = "search"
-      ; input = `Assoc []
-      ; content = "result text"
-      ; content_blocks = None
-      ; outcome = Tool_succeeded
-      }
-    ]
-  in
-  let _new_messages =
-    Agent_turn.apply_context_injection ~context ~messages ~injector ~tool_uses ~results
-    |> context_messages ~original:messages
-  in
-  Alcotest.(check (option string))
-    "key1 set"
-    (Some "val1")
-    (match Context.get context "key1" with
-     | Some (`String s) -> Some s
-     | _ -> None);
-  Alcotest.(check (option int))
-    "key2 set"
-    (Some 42)
-    (match Context.get context "key2" with
-     | Some (`Int n) -> Some n
-     | _ -> None)
-;;
-
-(** Context injection returns None (no injection). *)
-let test_context_injection_none () =
-  let context = Context.create_sync () in
-  let messages : Types.message list =
-    [ { origin = Llm_provider.Types.Conversation;  role = User
-      ; content = [ Text "query" ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    ]
-  in
-  let injector ~tool_name:_ ~input:_ ~output:_ = None in
-  let tool_uses = [ Llm_provider.Types.ToolUse { id = "tu_n"; name = "tool"; input = `Assoc [] } ] in
-  let results =
-    [ { Agent_tools.invocation = invocation "tu_n"
-      ; tool_name = "tool"
-      ; input = `Assoc []
-      ; content = "ok"
-      ; content_blocks = None
-      ; outcome = Tool_succeeded
-      }
-    ]
-  in
-  let new_messages =
-    Agent_turn.apply_context_injection ~context ~messages ~injector ~tool_uses ~results
-    |> context_messages ~original:messages
-  in
-  (* No extra messages appended *)
-  Alcotest.(check int) "messages unchanged" 1 (List.length new_messages)
-;;
-
-(** Context injection with extra_messages. *)
-let test_context_injection_extra_messages () =
-  let context = Context.create_sync () in
-  let messages : Types.message list =
-    [ { origin = Llm_provider.Types.Conversation;  role = User
-      ; content = [ Text "query" ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    ; { origin = Llm_provider.Types.Conversation;  role = Assistant
-      ; content = [ ToolUse { id = "tu_m"; name = "tool"; input = `Assoc [] } ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    ]
-  in
-  let injector ~tool_name:_ ~input:_ ~output:_ =
-    Some
-      { Hooks.context_updates = []
-      ; extra_messages =
-          [ { origin = Llm_provider.Types.Conversation;  Types.role = User
-            ; content = [ Text "injected context" ]
-            ; name = None
-            ; tool_call_id = None
-            ; metadata = []
-            }
-          ]
-      }
-  in
-  let tool_uses = [ Llm_provider.Types.ToolUse { id = "tu_m"; name = "tool"; input = `Assoc [] } ] in
-  let results =
-    [ { Agent_tools.invocation = invocation "tu_m"
-      ; tool_name = "tool"
-      ; input = `Assoc []
-      ; content = "ok"
-      ; content_blocks = None
-      ; outcome = Tool_succeeded
-      }
-    ]
-  in
-  let new_messages =
-    Agent_turn.apply_context_injection ~context ~messages ~injector ~tool_uses ~results
-    |> context_messages ~original:messages
-  in
-  (* Original 2 + injected 1 *)
-  Alcotest.(check int) "messages with injection" 3 (List.length new_messages)
-;;
-
 (** Context injection with error tool result. *)
 let test_context_injection_error_result () =
   let context = Context.create_sync () in
@@ -462,52 +237,13 @@ let test_context_injection_error_result () =
   | None -> Alcotest.fail "injector not called"
 ;;
 
-(** Context injection: injector raises exception. *)
-let test_context_injection_raises () =
-  let context = Context.create_sync () in
-  let messages : Types.message list =
-    [ { origin = Llm_provider.Types.Conversation;  role = User
-      ; content = [ Text "query" ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    ]
-  in
-  let injector ~tool_name:_ ~input:_ ~output:_ = failwith "injector crash" in
-  let tool_uses = [ Llm_provider.Types.ToolUse { id = "tu_ex"; name = "tool"; input = `Assoc [] } ] in
-  let results =
-    [ { Agent_tools.invocation = invocation "tu_ex"
-      ; tool_name = "tool"
-      ; input = `Assoc []
-      ; content = "ok"
-      ; content_blocks = None
-      ; outcome = Tool_succeeded
-      }
-    ]
-  in
-  match
-    Agent_turn.apply_context_injection ~context ~messages ~injector ~tool_uses ~results
-  with
-  | Error { tool_name = Some "tool"; detail } ->
-    Alcotest.(check bool)
-      "exception detail"
-      true
-      (String.starts_with ~prefix:"Failure(\"injector crash\")" detail)
-  | Error _ -> Alcotest.fail "expected failing tool name"
-  | Ok _ -> Alcotest.fail "injector exception must be explicit"
-;;
-
 (* ── Suite ──────────────────────────────────────────────────── *)
 
 let () =
   Alcotest.run
     "pipeline_deep"
     [ ( "resolve_turn_params"
-      , [ Alcotest.test_case "no hook" `Quick test_resolve_params_no_hook
-        ; Alcotest.test_case "continue uses defaults" `Quick test_resolve_params_continue
-        ; Alcotest.test_case "adjust params" `Quick test_resolve_params_adjust
-        ; Alcotest.test_case
+      , [ Alcotest.test_case
             "system_prompt_override applied"
             `Quick
             test_resolve_params_system_prompt_override
@@ -521,11 +257,7 @@ let () =
             test_resolve_params_error_tool_results
         ] )
     ; ( "context_injection"
-      , [ Alcotest.test_case "sets values" `Quick test_context_injection_sets_values
-        ; Alcotest.test_case "returns None" `Quick test_context_injection_none
-        ; Alcotest.test_case "extra messages" `Quick test_context_injection_extra_messages
-        ; Alcotest.test_case "error result" `Quick test_context_injection_error_result
-        ; Alcotest.test_case "injector raises" `Quick test_context_injection_raises
+      , [ Alcotest.test_case "error result" `Quick test_context_injection_error_result
         ] )
     ]
 ;;

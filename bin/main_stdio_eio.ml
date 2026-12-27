@@ -176,7 +176,6 @@ let run_cmd cli_base_path =
      exit 1);
   Server_credential_use.start ~sw ~clock ~base_path ~now_ms zone;
   Server_startup_state.reset ();
-  Server_startup_state.mark_blocking ();
   (* A CLI starts on an account only by the access the
      process published, and the boot above judged this one. *)
   let access =
@@ -258,13 +257,7 @@ let run_cmd cli_base_path =
   in
   let state = activated.Server_runtime_bootstrap.state in
   Server_slack_in_process_gateway.prepare_without_gateway ~state;
-  (match Server_runtime_bootstrap.mark_owner_state_ready () with
-   | Ok () -> ()
-   | Error error ->
-     Log.Server.error
-       "[FATAL] stdio readiness publication failed before MCP publication: %s"
-       (Server_runtime_bootstrap.owner_initialization_error_to_string error);
-     exit 1);
+  Server_startup_state.mark_state_ready ();
   ignore
     (Server_runtime_bootstrap.start_post_ready_owner_lanes
        ~sw

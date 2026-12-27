@@ -150,17 +150,9 @@ val set_presence : Discord_gateway_state.presence_status -> unit
     Thread-safe: may be called from any fiber. *)
 
 module For_testing : sig
-  type 'conn transport =
-    { connect : sw:Eio.Switch.t -> url:string -> 'conn
-    ; read : 'conn -> Wss_connection.inbound
-    ; send_text : 'conn -> string -> unit
-    ; close : 'conn -> unit
-    ; spawn : 'conn -> (unit -> unit) -> unit
-    }
-
   val run_with_transport :
     ?hello_timeout_s:float ->
-    transport:'conn transport ->
+    transport:'conn Gateway_socket.transport ->
     dispatch_capacity:int ->
     sw:Eio.Switch.t ->
     env:Eio_unix.Stdenv.base ->
@@ -174,9 +166,6 @@ module For_testing : sig
     unit ->
     unit
   (** The production drive with a replaceable socket and dispatch capacity. *)
-
-  val reader_should_continue_after_input :
-    Discord_gateway_state.input -> bool
 
   val step_with_current_policy :
     Discord_gateway_state.t ->

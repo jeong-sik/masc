@@ -82,7 +82,7 @@ it.each<[string, Edit, Partial<ModelSettings>?]>([
   ['a model that is replaced everywhere', replaceModel(first, terra, added, {})],
   ['the steps of an order', addSteps({ kind: 'order', name: 'main' }, [added])],
   ['an order nobody uses', removeOrder(first, 'old', null)],
-  ['an order that is gone', renameOrder('gone', 'back')],
+  ['an order that is gone', renameOrder(first, 'gone', 'back')],
   ['a new order', newOrder(first, { name: 'quick', drafts: [added], window: null, everybody: true })],
   ['an account of a service that is off', setAccount(makeAccount('b', 0, { enabled: false }), { kind: 'enabled', enabled: true })],
   ['what reads images', setSeat('reads_images', null, added)],
@@ -391,7 +391,7 @@ it('repairs a file that names an order it does not have with one save, which ser
   await press(screen.getByRole('button', { name: '새 순서' }))
   await pickModel('sol')
   expect(within(editor()).queryByRole('button', { name: /모든 Keeper에 적용$/ })).toBeNull()
-  expect(editor().textContent).toContain('모든 Keeper가 이 순서를 씁니다.')
+  expect(editor().textContent).toContain('Keeper 2명이 모두 이 순서를 씁니다.')
   expect(editor().textContent).toContain('따로 정한 Keeper 1명의 배정이 풀립니다.')
   server.saves(at('r2'))
   await press(within(editor()).getByRole('button', { name: /^만들기/ }))
@@ -629,13 +629,26 @@ it('keeps the focus by the order that was removed', async () => {
   const menu = within(card('old')).getByRole('button', { name: '「old」 순서 고치기' })
   menu.focus()
   await press(menu)
-  expect(screen.getByRole('menuitem', { name: /^이름 변경.*패치/ })).toBeTruthy()
-  const remove = screen.getByRole('menuitem', { name: /^삭제.*패치/ })
+  const remove = screen.getByRole('menuitem', { name: /^삭제/ })
   expect(server.sent).toHaveLength(0)
   server.saves(at('r2', { orders: [makeOrder('main', [sol, terra]), makeOrder('review', [terra])] }))
   await press(remove)
   expect(server.sent.map(({ changes }) => changes)).toEqual([[{ change: 'remove_order', order: 'old' }]])
   expect(document.activeElement).toBe(screen.getByRole('button', { name: '새 순서' }))
+})
+
+it('removes the orders nobody uses with one press, and none that is used or was not looked for', async () => {
+  const orders = ['main', 'review', 'old', 'older', 'judged'].map((name) => makeOrder(name, [sol]))
+  const patches = [{ id: 'judge', name: 'Judge', orders: ['judged'], followsDefault: false }]
+  server.begin(at('r1', { orders, patches }))
+  open()
+  await typeSought('older')
+  expect(screen.queryByRole('button', { name: /모두 삭제/ })).toBeNull()
+  await typeSought('')
+  server.saves(at('r2', { orders: orders.filter(({ name }) => !name.startsWith('old')), patches }))
+  await press(screen.getByRole('button', { name: '2개 모두 삭제' }))
+  expect(server.sent.map(({ changes }) => changes)).toEqual([[{ change: 'remove_order', order: 'older' }, { change: 'remove_order', order: 'old' }]])
+  expect([ordersInSight(), screen.queryByRole('button', { name: /모두 삭제/ })]).toEqual([['main', 'review', 'judged'], null])
 })
 
 it('moves the Keepers of an order that is removed to one nobody uses, which is folded away until it is asked for', async () => {
@@ -683,7 +696,7 @@ it('says how many Keepers lose a choice of their own to an order for everybody, 
     await press(within(card('review')).getByRole('button', { name: '「review」 순서 고치기' }))
     return screen.getByRole('menuitem', { name: /^모든 Keeper에 적용/ })
   }
-  await press(screen.getByRole('button', { name: '새 순서' }))
+  await press(screen.getByRole('button', { name: '모든 Keeper의 모델 정하기' }))
   await pickModel('sol')
   expect(editor().textContent).toContain('따로 정한 Keeper 1명의 배정이 풀립니다.')
   const entry = await everybody()
@@ -806,6 +819,23 @@ it('shows what has the words that are looked for, also of what is folded away, a
   expect([ordersInSight(), card('review').contains(document.activeElement)]).toEqual([['main', 'review'], true])
   expect(within(editor()).getByRole('radio', { name: 'high' }).getAttribute('aria-checked')).toBe('true')
   scrolled.mockRestore()
+})
+
+it('counts a patch among those that use an order, leads to it, and says when a removal leaves it without one', async () => {
+  const judged = { id: 'review-loop', name: 'Judge of tool calls', orders: ['old'], followsDefault: false }
+  server.begin(at('r1', { patches: [judged, { id: 'panel', name: 'Council', orders: [], followsDefault: true }] }))
+  open()
+  expect(ordersInSight()).toEqual(['main', 'review', 'old'])
+  const patchesOn = (order: string) => within(card(order)).queryAllByRole('link').map((link) => link.getAttribute('href'))
+  expect(['main', 'review', 'old'].map(patchesOn)).toEqual([['#/lanes?view=patchbay&patch=panel'], [], ['#/lanes?view=patchbay&patch=review-loop']])
+  await typeSought('judge')
+  expect(ordersInSight()).toEqual(['old'])
+
+  server.saves(at('r2', { orders: [makeOrder('main', [sol, terra]), makeOrder('review', [terra])], patches: [judged] }))
+  await press(within(card('old')).getByRole('button', { name: '「old」 순서 고치기' }))
+  await press(screen.getByRole('menuitem', { name: /^삭제/ }))
+  expect(server.sent.map(({ changes }) => changes)).toEqual([[{ change: 'remove_order', order: 'old' }]])
+  expect(screen.getByTestId('models-undo').textContent).toContain(judged.name)
 })
 
 it('opens the Keeper that has the words with Enter, though the card names others first', async () => {

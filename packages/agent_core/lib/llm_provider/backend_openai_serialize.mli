@@ -59,15 +59,10 @@ val openai_audio_format_of_media_type : string -> (openai_audio_format, string) 
     and Responses serializers. *)
 val openai_audio_format_wire : backend:string -> string -> string
 
-val openai_content_parts_of_blocks : Types.content_block list -> Yojson.Safe.t list
-val openai_messages_of_message : Types.message -> Yojson.Safe.t list
+val openai_content_parts_of_blocks : Types.content_block list -> Chat_message.part list
 
-type history_projection =
-  { messages : Yojson.Safe.t list
-  ; reasoning_replay_drops : Reasoning_history_projection.reasoning_replay_drop list
-  ; removed_empty_assistant_indices : int list
-  }
-[@@deriving show]
+(** The JSON of one message on its own, without its reasoning. *)
+val openai_messages_of_message : Types.message -> Yojson.Safe.t list
 
 (** [tools_present] is the effective outgoing tools-array presence. Omission
     describes a request without tools; sizing callers must pass the same fact
@@ -82,6 +77,15 @@ val project_history
     in either backend. Pure — the diagnostic [observe] belongs to the
     dispatcher. *)
 
+(** A history as a Chat Completions request sends it. *)
+type history =
+  { standing : Chat_message.t list
+    (** What later requests send again, so a prompt cache may end here. *)
+  ; turn_local : Chat_message.t list
+    (** The fresh context after it ({!Prompt_cache_boundary.split}). Empty when
+        there is none, or when other fresh context comes before it. *)
+  }
+
 val dialect_messages_of_history
   :  ?content_inline_reasoning:Capabilities.content_inline_reasoning
   -> ?control_lowering:Message_origin_lowering.policy
@@ -90,7 +94,7 @@ val dialect_messages_of_history
   -> stream:bool
   -> Reasoning_dialect.t
   -> Types.message list
-  -> (Yojson.Safe.t list, Reasoning_history_projection.error) result
+  -> (history, Reasoning_history_projection.error) result
 
 (** Serialize a whole Ollama native history through an immutable,
     occurrence-scoped ToolUse-to-ToolResult projection. Ollama tool results
@@ -105,7 +109,7 @@ val ollama_messages_of_history
   -> supports_image_input:bool
   -> supports_document_input:bool
   -> Types.message list
-  -> (Yojson.Safe.t list, string) result
+  -> (Chat_message.t list, string) result
 
 val tool_choice_to_openai_json : Types.tool_choice -> Yojson.Safe.t
 

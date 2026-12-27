@@ -53,6 +53,13 @@ type job =
   ; resumes_at : float option
   }
 
+type patch =
+  { patch_id : string
+  ; name : string
+  ; orders : string list
+  ; follows_default : bool
+  }
+
 type answerer =
   { model : string
   ; effort : Llm_provider.Reasoning_effort.t option
@@ -118,6 +125,7 @@ type t =
   ; keepers : keeper list
   ; jobs : job list
   ; media : seat list
+  ; patches : patch list
   }
 
 (* What a walk that comes to a path does. It waits only for a time the provider
@@ -710,7 +718,34 @@ let file_of
   | None, Error why -> Refused why
 ;;
 
-let load ~now ~(config : Workspace.config) ~described ~asked =
+let patch_view ~default_order (doc : Patchbay_toml.patch_doc) =
+  let utilities = doc.utilities in
+  let of_panel preset =
+    Patchbay_fusion_wiring.of_patch ~utilities ~cables:doc.cables ~preset
+    |> Patchbay_fusion_wiring.orders_asked ~default_order
+  in
+  let asked = Patchbay_tool_cables.judges_asked ~patch_id:doc.id doc.cables in
+  let of_judge (judge : Patchbay_judges.judge) =
+    if List.exists (Patchbay_first_class.equal_slug judge.id) asked
+    then Some judge.order
+    else None
+  in
+  match
+    List.concat_map of_panel (Patchbay_fusion_wiring.presets ~utilities)
+    @ List.filter_map of_judge doc.judges
+  with
+  | [] -> None
+  | _ :: _ as called when doc.enabled ->
+    Some
+      { patch_id = doc.id
+      ; name = doc.name
+      ; orders = List.sort_uniq String.compare (List.filter_map Fun.id called)
+      ; follows_default = List.exists Option.is_none called
+      }
+  | _ :: _ -> None
+;;
+
+let load ~now ~(config : Workspace.config) ~described ~asked ~patches =
   let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
   let on_disk = Runtime_config_file.load_config_observation () in
   let* revision, settings = source snapshot on_disk in
@@ -772,5 +807,6 @@ let load ~now ~(config : Workspace.config) ~described ~asked =
                 ~positions)
     ; jobs = job_views ~now ~step_of ~described ~asked readings settings
     ; media = seat_views ~now ~step_of readings settings.media
+    ; patches = List.filter_map (patch_view ~default_order:snapshot.rs_default_route) patches
     }
 ;;

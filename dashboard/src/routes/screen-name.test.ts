@@ -32,7 +32,6 @@ describe('screenName', () => {
     expect(nameAt(keeperPath('luna', 'chat'))).toBe('luna')
     expect(nameAt(connectorTimelinePath()).length).toBeGreaterThan(0)
     expect(nameAt(ROUTE.settings)).toBe(resolveCopy(WORKSPACE_NAV.find((n) => n.id === 'settings')!.labelCopy, lang))
-    expect(nameAt(ROUTE.models)).toBe(resolveCopy(WORKSPACE_NAV.find((n) => n.id === 'models')!.labelCopy, lang))
   })
 
   it('builds trunk → screen paths for nested routes and trunk-only for top-level routes', () => {
@@ -41,7 +40,7 @@ describe('screenName', () => {
     expect(prov.en).toContain(' → ')
     expect(menuPath(ROUTE.workInbox).ko).toContain(' → ')
     expect(menuPath(ROUTE.settingsConnectors).ko).toContain(' → ')
-    expect(menuPath(ROUTE.models).ko).not.toContain(' → ')
+    expect(menuPath(ROUTE.keepers).ko).not.toContain(' → ')
     expect(openScreenLabel(ROUTE.accountProviders)).toContain(screenName(resolveRoute(ROUTE.accountProviders)))
   })
 })

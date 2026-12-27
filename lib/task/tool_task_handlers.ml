@@ -6,14 +6,6 @@ module Workspace = Workspace_core
     done, release, task_history, tasks, transition, update_priority, archive_view
 *)
 
-let push_event_to_sessions_fn
-  : (Yojson.Safe.t -> unit) Atomic.t
-  = Atomic.make (fun _ -> ())
-
-
-
-
-
 type context = {
   config: Workspace.config;
   agent_name: string;
@@ -452,13 +444,7 @@ let handle_claim ~tool_name ~start_time ctx args =
   (match result with
    | Ok _ ->
        sync_owner_current_task_binding ctx;
-       sync_planning_current_task_with_owned_task ctx;
-        (Atomic.get push_event_to_sessions_fn) (`Assoc [
-          ("type", `String "masc/task_claimed");
-          ("task_id", `String task_id);
-          ("agent_name", `String ctx.agent_name);
-          ("timestamp", `Float (Time_compat.now ()));
-        ])
+       sync_planning_current_task_with_owned_task ctx
    | Error e -> task_log_warn ~task_id "task claim failed for %s: %s" task_id (Masc_domain.masc_error_to_string e));
   result_to_response ~tool_name ~start_time result
 

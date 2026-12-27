@@ -11,8 +11,7 @@ let line ?(action = "boot") ?(name = "analyst") ?(actor = "masc-tui")
     ?(duration_ms = 0) outcome =
   snd (P.lifecycle_log_line ~action ~name ~actor ~duration_ms outcome)
 
-(* Same testable as test_log_severity_outcome_level: a mismatch prints the
-   severity names rather than two opaque constructors. *)
+(* A mismatch prints the severity names rather than two opaque constructors. *)
 let level_t =
   Alcotest.testable
     (fun fmt l -> Format.pp_print_string fmt (Log.level_to_string l))

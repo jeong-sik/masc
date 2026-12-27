@@ -233,42 +233,16 @@ module FileSystem = struct
           Eio_unix.Fd.use_exn "backend-read-payload" fd (fun unix_fd ->
             read_native_payload unix_fd (Unix.fstat unix_fd)))
 
-  let is_legacy_file path =
-    let stat = Eio.Path.stat ~follow:false path in
-    stat.kind = `Regular_file && stat.nlink = 1L
-
-  (* A legacy payload can share the name of a coordination file. Never
-     expose it while a local owner is using either of the two identities. *)
-  let read_sidecar path read =
-    match Eio.Path.native path with
-    | None -> Error (IOError "cannot establish sidecar ownership")
-    | Some native ->
-        let load_legacy () =
-          if is_legacy_file path then read ()
-          else Error (InvalidKey "Cannot establish a single owner for this sidecar")
-        in
-        Eio.Fiber.check ();
-        let result =
-          Storage_lock_path.with_sidecar_mutexes ~try_with:File_lock_eio.try_with_mutex
-            ~busy:(Error (IOError "storage sidecar in use")) native load_legacy
-        in
-        (* File_lock_eio defers cancellation through descriptor close. *)
-        Eio.Fiber.check ();
-        result
-
-  (* Ordinary readers need no stripe mutex. Each publication leaves
+  (* Readers need no stripe mutex. Each publication leaves
      previously opened descriptors on the previous, complete payload. *)
   let get t key =
     let* path = key_to_path ~access:Read t key in
-    let read () =
-      Eio.Path.with_open_in path (fun flow ->
-        let* _, content = read_payload flow in
-        Ok content)
-    in
     try
       match View.lookup ~root:t.fs ~key path with
-      | Legacy_sidecar -> read_sidecar path read
-      | Visible -> read ()
+      | Visible ->
+          Eio.Path.with_open_in path (fun flow ->
+            let* _, content = read_payload flow in
+            Ok content)
       | Absent -> Error (NotFound key)
       | Not_a_file -> Error not_a_file
       | Reserved -> Error (InvalidKey "Reserved storage key")
@@ -319,24 +293,6 @@ module FileSystem = struct
         Systhread_host.run ~label:"backend-reclaim-stage" (fun () ->
           Eio_unix.Fd.use_exn "backend-reclaim-stage" descriptor (fun directory ->
             Stage_lock.reclaim_sibling ~directory ~leaf:(checked_leaf stage))))
-
-  let recover_legacy_sibling parent leaf =
-    let stage = leaf ^ Key.staging_suffix in
-    match Eio.Path.kind ~follow:false Eio.Path.(parent / stage) with
-    | `Not_found -> Ok ()
-    | `Regular_file ->
-      (* Old names can alias writable keys. On a folding volume a payload
-         rename could replace the locked inode just before unlink. Only
-         attempt legacy cleanup when the alternate spelling is absent.
-         New stages never need this probe because [..] cannot be a key. *)
-      let alternate = leaf ^ String.uppercase_ascii Key.staging_suffix in
-      if Eio.Path.kind ~follow:false Eio.Path.(parent / alternate) = `Not_found
-      then ignore (recover_stage parent stage);
-      Ok ()
-    | _ -> Error (IOError "reserved staging path is not a regular file")
-    | exception exn
-      when System_error_class.errno_of_exn exn =
-        Some (System_error_class.errno_of_unix_error Unix.ENAMETOOLONG) -> Ok ()
 
   (* Writers own their stage from the first byte through publication. A
      contender can acquire the lock between exclusive open and claim. Never
@@ -398,10 +354,6 @@ module FileSystem = struct
                if recover_stage parent stage then attempt slot else attempt (slot + 1)
            | _ -> Error (IOError "reserved staging path is not a regular file"))
     in
-    (* Only non-versioned writers used the legacy <key>.tmp-atomic sibling.
-       Never write there again. On case-insensitive stores a valid payload
-       alias could replace that sibling between identity check and rename. *)
-    let* () = if capture_version then Ok () else recover_legacy_sibling parent leaf in
     attempt 0
 
   let open_parent ~sw parent =
@@ -494,7 +446,6 @@ module FileSystem = struct
         (try
            match View.lookup ~root:t.fs ~key path with
            | Visible -> true
-           | Legacy_sidecar -> is_legacy_file path
            | Reserved | Absent | Not_a_file -> false
          with
          | Eio.Cancel.Cancelled _ as e -> raise e
@@ -530,7 +481,6 @@ module FileSystem = struct
           match String_assoc.unique key fields with
           | Some (`Float value) -> Some value
           | Some (`Int value) -> Some (float_of_int value)
-          | Some (`Intlit value | `String value) -> float_of_string_opt value
           | Some _ | None -> None
         in
         (match String_assoc.unique "owner" fields, timestamp "acquired_at", timestamp "expires_at" with

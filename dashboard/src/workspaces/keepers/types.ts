@@ -12,7 +12,12 @@ import type { AttachmentRef } from '../../api/attachments'
 import type { KeeperEquipment, KeeperPortraitReading, PortraitSlot } from '../../lib/keeper-portrait'
 import type { KeeperChatDeliveryProvenance } from '../../keeper-delivery-provenance'
 import type { TelemetryFreshnessMetadata } from '../../api/dashboard-shared'
-import type { KeeperAttention, KeeperPathRestStatus, KeeperTerminalFailure } from '../../api/keeper-diagnostics'
+import type {
+  KeeperAttention,
+  KeeperTerminalFailure,
+  SharedKeeperLaneFailure,
+  SharedKeeperPathRest,
+} from '../../api/keeper-diagnostics'
 
 export type RosterMode = 'companies' | 'attention' | 'wall24h'
 
@@ -102,8 +107,10 @@ export interface KeeperActiveTurnPreview {
   readonly revision: number | null
 }
 
+export type KeeperTurnLane = 'autonomous' | 'chat_operation' | 'maintenance'
+
 export interface KeeperActiveTurn {
-  readonly lane: string
+  readonly lane: KeeperTurnLane
   readonly turn_ref?: string | null
   readonly owner_key?: string | null
   readonly preview_observed_through?: number | null
@@ -136,25 +143,6 @@ export interface KeeperWaitingInventoryData {
   readonly total_row_count: number
   readonly oldest_age_seconds: number | null
   readonly rows: readonly KeeperWaitingRow[]
-}
-
-export interface KeeperPathRest {
-  readonly status: KeeperPathRestStatus
-  readonly runtime_id: string | null
-  readonly release_at: string | null
-  readonly release_basis: string | null
-}
-
-export interface KeeperLaneFailure {
-  readonly runtime_id: string | null
-  readonly summary: string
-  readonly fault_kind: string | null
-  readonly attempt?: number | null
-  readonly dispatch?: string | null
-  readonly failure_kind?: string | null
-  readonly failure_detail?: string | null
-  readonly provider?: string | null
-  readonly network_kind?: string | null
 }
 
 export interface KeeperTurnBreakdown {
@@ -278,14 +266,14 @@ export interface KeeperRosterItem {
   readonly runtime_blocker_signature?: string | null
   /** Why the server refused to start the Keeper. Null for one that runs and for one that is off on purpose. */
   readonly boot_refusal?: string | null
-  readonly runtime_path_rest?: KeeperPathRest | null
+  readonly runtime_path_rest?: SharedKeeperPathRest | null
   readonly operator_disposition?: string | null
   readonly operator_disposition_reason?: string | null
   /** Null means no usable receipt. */
   readonly receipt_disposition?: { readonly kind: string; readonly reason: string } | null
   readonly failing_since?: number | null
   readonly next_action?: string | null
-  readonly runtime_lane_failures?: readonly KeeperLaneFailure[]
+  readonly runtime_lane_failures?: readonly SharedKeeperLaneFailure[]
   readonly last_terminal_failure?: KeeperTerminalFailure | null
   readonly last_failure: { readonly cause: string; readonly at_unix: number | null } | null
   readonly directory_issue: string | null

@@ -114,7 +114,7 @@ let end_after_unknown_effect ~sw m e detail =
     (match Lane_addon_instance_record.persist m e with Ok () -> () | Error error ->
       Log.Misc.error "Lane Add-on instance %s state after a call with an unknown effect was not saved: %s"
         e.Lane_addon_instance.instance_id error);
-    Lane_addon_instance_run.stop_entry ~sw ~backend:(Lane_addon_worker_backend.backend ~store:m.Lane_addon_instance.store ~artifact_store:m.Lane_addon_instance.artifact_store ()) m e)
+    Lane_addon_instance_run.stop_entry ~sw ~backend:(Lane_addon_worker_backend.backend ~store:m.Lane_addon_instance.store ~artifact_store:m.Lane_addon_instance.artifact_store ~base_path:m.Lane_addon_instance.base_path ()) m e)
 let call_operator ~config ~access ~instance_id ~expected_incarnation ~arguments =
   with_operator_connection ~config ~access ~instance_id ~expected_incarnation
     (fun m e connection ~admit ->

@@ -106,6 +106,14 @@ let maybe_add_connection_close ?cache headers =
   | None -> add_connection_close headers
 ;;
 
+(* A POST names its Content-Length, so it is not sent with chunked transfer
+   encoding: Ollama's yyjson parser rejects chunked bodies with "Value looks
+   like object, but can't find closing '}' symbol". *)
+let post_headers ?cache ~body headers =
+  ("content-length", string_of_int (String.length body))
+  :: maybe_add_connection_close ?cache headers
+;;
+
 module Safe_cohttp_response_flow = struct
   let min_chunk_read_len = 65_536
 
@@ -311,14 +319,8 @@ let post_sync ?cache ?clock ?timeout_s ?max_response_bytes ~sw ~net ~url ~header
     let* origin = Http_request_url.parse_uri url in
     with_explicit_deadline deadline (fun () ->
       Http_connection.with_client ?cache ~sw ~net ~origin (fun ~sw ~transport_eof_seen client ->
-        (* Explicitly set Content-Length to prevent chunked transfer encoding.
-           Ollama's yyjson parser rejects chunked bodies with
-           "Value looks like object, but can't find closing '}' symbol". *)
-        let headers_with_length =
-          ("content-length", string_of_int (String.length body))
-          :: maybe_add_connection_close ?cache headers
-        in
-        let hdr = Http.Header.of_list headers_with_length in
+        let headers = post_headers ?cache ~body headers in
+        let hdr = Http.Header.of_list headers in
         let* () = admit_post None in
         Http_request_observer.dispatch_entered observation;
         let resp, resp_body =
@@ -339,7 +341,7 @@ let post_sync ?cache ?clock ?timeout_s ?max_response_bytes ~sw ~net ~url ~header
           ~url
           ~code
           ~resp_headers
-          ~request_headers:headers_with_length
+          ~request_headers:headers
           ~request_body:body
           ~response_body:body_str;
         Ok
@@ -683,11 +685,21 @@ let post_sync_once
   | Error error -> Error error
 ;;
 
+(* ── Streaming request ─────────────────────────────────── *)
+
 (* Which budget bounds the phase before the response headers, so the
-   timeout it raises is reported as the budget that was spent. *)
+   timeout is reported as the budget that was spent. *)
 type pre_header_budget =
   | Connect_budget
   | First_event_budget
+
+type 'clock pre_header_window =
+  | Open_ended
+  | Closes_at of
+      { clock : 'clock
+      ; instant : float
+      ; budget : pre_header_budget
+      }
 
 (* The phase before the response headers -- the connection (TCP, TLS), the
    request and the wait for the status line -- runs under the narrower of
@@ -707,19 +719,180 @@ type pre_header_budget =
    connection that loads the store the two steps are one stretch, the
    load and then the lookup with no suspension between them, so the
    window is observed after their sum, not after the longer. *)
-let pre_header_deadline
-      ~(connect : 'clock explicit_deadline)
-      ~(first_event : 'clock explicit_deadline)
-  : 'clock explicit_deadline * pre_header_budget
-  =
+let open_pre_header_window ~connect ~first_event =
+  let closes clock timeout_s budget =
+    Closes_at { clock; instant = Eio.Time.now clock +. timeout_s; budget }
+  in
   match connect, first_event with
-  | Unbounded, Unbounded -> Unbounded, Connect_budget
-  | (Bounded _ as connect), Unbounded -> connect, Connect_budget
-  | Unbounded, (Bounded _ as first_event) -> first_event, First_event_budget
+  | Unbounded, Unbounded -> Open_ended
+  | Bounded (clock, connect_s), Unbounded -> closes clock connect_s Connect_budget
+  | Unbounded, Bounded (clock, first_event_s) ->
+    closes clock first_event_s First_event_budget
   | Bounded (clock, connect_s), Bounded (_, first_event_s) ->
     if connect_s <= first_event_s
-    then Bounded (clock, connect_s), Connect_budget
-    else Bounded (clock, first_event_s), First_event_budget
+    then closes clock connect_s Connect_budget
+    else closes clock first_event_s First_event_budget
+;;
+
+(* [f]'s answer, or the budget that ran out before it finished. A window that
+   is already spent still runs [f]: {!Under_deadline.run} keeps an answer
+   found without suspending. *)
+let within window f =
+  match window with
+  | Open_ended -> Ok (f ())
+  | Closes_at { clock; instant; budget } ->
+    Under_deadline.run clock (instant -. Eio.Time.now clock) f
+    |> Result.map_error (fun `Timeout -> budget)
+;;
+
+(* A spent first-event budget means that the provider was silent for the whole
+   time the operator allowed before a first token. The phase says so, because
+   the consumers that rotate on a silent prefill read [First_token]. *)
+let no_headers_in_time = function
+  | Connect_budget ->
+    Http_error.TimeoutError
+      { message = "no response headers before the connect budget ran out"
+      ; phase = Http_error.Http_operation
+      }
+  | First_event_budget ->
+    Http_error.TimeoutError
+      { message = "no response headers before the first-event budget ran out"
+      ; phase = Http_error.First_token
+      }
+;;
+
+(* A response whose headers have arrived and whose body is unread. *)
+type response_head =
+  { connection : Http_connection.held_connection
+  ; transport_eof_seen : bool ref
+  ; request_headers : Http.Header.t
+  ; response : Http.Response.t
+  ; body : Cohttp_eio.Body.t
+  }
+
+let end_response head body =
+  Http_connection.end_connection
+    head.connection
+    (Reuse_verdict.decide
+       ~request_headers:head.request_headers
+       ~response:head.response
+       ~body)
+;;
+
+(* The connection, the request and the response headers. The connection is
+   made inside the window: the TCP connect and the TLS handshake are the first
+   things a dead or blackholed endpoint stalls on.
+
+   Whatever ends the request before its headers closes the connection here,
+   because a leased one is on the cache's switch and would stay open. That
+   includes a cancellation that arrives from outside the window just as the
+   connection is handed back. *)
+let request_head
+      ?cache
+      ?before_send
+      ~window
+      ~sw
+      ~net
+      ~origin
+      ~request_headers
+      ~body
+      ~on_headers
+      observation
+  =
+  let wire = Request_wire.create () in
+  let transport_eof_seen = Request_wire.eof_seen wire in
+  let opened = ref None in
+  let close () =
+    Option.iter
+      (fun connection ->
+         Http_connection.end_connection
+           connection
+           (Close (Http_connection.failure_close_reason wire)))
+      !opened
+  in
+  let request () =
+    let* connection = Http_connection.open_connection cache ~sw ~net ~origin in
+    opened := Some connection;
+    let client =
+      Http_connection.tracked_client ~wire (Http_connection.held_flow connection)
+    in
+    let* () = admit_post before_send in
+    Http_request_observer.dispatch_entered observation;
+    let* response, body =
+      match
+        Cohttp_eio.Client.post
+          ~sw
+          client
+          ~headers:request_headers
+          ~body:(Cohttp_eio.Body.of_string body)
+          origin.Http_request_url.uri
+      with
+      | answer -> Ok answer
+      | exception exn ->
+        let backtrace = Printexc.get_raw_backtrace () in
+        Http_connection.request_failure ~transport_eof_seen exn backtrace
+    in
+    on_headers response;
+    Ok { connection; transport_eof_seen; request_headers; response; body }
+  in
+  match within window request with
+  | Ok (Ok _ as head) -> head
+  | Ok (Error _ as failed) ->
+    close ();
+    failed
+  | Error budget ->
+    Eio.Cancel.protect close;
+    Error (no_headers_in_time budget)
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    Eio.Cancel.protect close;
+    Printexc.raise_with_backtrace exn backtrace
+;;
+
+(* A refusal's body is the rest of the provider's answer, read under what the
+   window has left. The status line and its headers are already the answer: a
+   body that does not arrive in time does not turn a refusal into silence, so
+   it is returned with the status and headers received and its body
+   [Not_received_in_window] -- which a consumer must not read as a body the
+   provider left empty, the reason it carried being unread. A refusal's
+   connection ends through the same verdict as an answer's (RFC-0492 §3.2): a
+   refusal read to its end on a persistent connection is parked. *)
+let read_refusal ~window ~profile head =
+  let headers = Cohttp.Response.headers head.response in
+  let refusal body =
+    Http_error.HttpError
+      { code = Cohttp.Code.code_of_status (Cohttp.Response.status head.response)
+      ; body =
+          Http_error.refusal_body_of_response
+            ~content_type:(Http_response_headers.content_type_of_response_headers headers)
+            body
+      ; retry_after_header =
+          Http_response_headers.retry_after_header_of_response_headers headers
+      }
+  in
+  let read () =
+    let { transport_eof_seen; response; body; _ } = head in
+    match read_response_body ~response ~transport_eof_seen body with
+    | result -> result
+    | exception exn ->
+      let backtrace = Printexc.get_raw_backtrace () in
+      Http_connection.request_failure ~transport_eof_seen exn backtrace
+  in
+  match within window read with
+  | Ok (Ok body) ->
+    end_response head (if !(head.transport_eof_seen) then `Transport_ended else `Drained);
+    profile ~response:head.response ~response_body:body;
+    refusal (Http_error.Received body)
+  | Ok (Error error) ->
+    end_response head `Failed;
+    error
+  | Error (Connect_budget | First_event_budget) ->
+    end_response head `Not_drained;
+    refusal Http_error.Not_received_in_window
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    Eio.Cancel.protect (fun () -> end_response head `Failed);
+    Printexc.raise_with_backtrace exn backtrace
 ;;
 
 exception Stream_observer_failed of exn * Printexc.raw_backtrace
@@ -731,6 +904,57 @@ let run_stream_observer observe =
     let backtrace = Printexc.get_raw_backtrace () in
     Reserved_exn.reraise_if_reserved exn;
     raise (Stream_observer_failed (exn, backtrace))
+;;
+
+(* Hand the answer's body to [f], and park the connection only after [f] has
+   returned and so no longer uses the flow. End of file on the reader proves
+   the body was read; whether the connection may be used again is
+   {!Reuse_verdict.decide}'s question, because a body that only the close
+   delimits ends precisely when the peer goes away.
+
+   Deliberately outside [catch_network]: a timeout here is not the headers'
+   and must not be named [Http_operation]. [f] owns the phase-aware handling
+   and turns [Eio.Time.Timeout] into a typed [Error] (see
+   [Complete_stream.read_body] and the Streaming callers). *)
+let read_answer ~f ~pre_header_elapsed_s head =
+  let fail () = Eio.Cancel.protect (fun () -> end_response head `Failed) in
+  match
+    let reader =
+      Eio.Buf_read.of_flow
+        ~max_size:Api_common.max_response_body
+        (safe_cohttp_response_flow head.body)
+    in
+    let answer = f ~pre_header_elapsed_s reader in
+    answer, Eio.Buf_read.eof_seen reader
+  with
+  | answer, read_to_its_end ->
+    end_response
+      head
+      (if !(head.transport_eof_seen)
+       then `Transport_ended
+       else if read_to_its_end
+       then `Drained
+       else `Not_drained);
+    Ok answer
+  | exception Stream_observer_failed (exn, backtrace) ->
+    fail ();
+    Printexc.raise_with_backtrace exn backtrace
+  | exception Eio.Time.Timeout ->
+    (* [Complete_stream] catches this inside [f] and names the phase. A caller
+       that lets it out gets the phase as unknown, not the headers' phase. *)
+    fail ();
+    Error
+      (Http_error.TimeoutError
+         { message = "stream body timed out (awaiting first token / inter-chunk idle)"
+         ; phase = Http_error.Unknown_timeout
+         })
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    fail ();
+    Http_connection.request_failure
+      ~transport_eof_seen:head.transport_eof_seen
+      exn
+      backtrace
 ;;
 
 let with_post_stream
@@ -749,335 +973,64 @@ let with_post_stream
       ()
   =
   Http_request_observer.with_call ~mode:Streaming ~body @@ fun observation ->
-  let* connect_deadline =
-    resolve_explicit_deadline
-      ~operation:"with_post_stream"
-      ~parameter:"connect_timeout_s"
-      ~clock
-      ~timeout_s:connect_timeout_s
+  let budget parameter timeout_s =
+    resolve_explicit_deadline ~operation:"with_post_stream" ~parameter ~clock ~timeout_s
   in
-  let* first_event_deadline =
-    resolve_explicit_deadline
-      ~operation:"with_post_stream"
-      ~parameter:"first_event_timeout_s"
-      ~clock
-      ~timeout_s:first_event_timeout_s
+  let* connect = budget "connect_timeout_s" connect_timeout_s in
+  let* first_event = budget "first_event_timeout_s" first_event_timeout_s in
+  let window = open_pre_header_window ~connect ~first_event in
+  (* Without a clock no budget is armed anywhere, so the time spent is not
+     read. *)
+  let elapsed_s =
+    match clock with
+    | None -> Fun.const 0.0
+    | Some clock ->
+      let opened_at = Eio.Time.now clock in
+      fun () -> Eio.Time.now clock -. opened_at
   in
-  let deadline, pre_header_budget =
-    pre_header_deadline ~connect:connect_deadline ~first_event:first_event_deadline
+  let on_headers response =
+    let status = Cohttp.Code.code_of_status (Cohttp.Response.status response) in
+    Http_request_observer.response_headers_received observation ~status;
+    Option.iter (fun observe -> observe status) on_response_status;
+    Option.iter
+      (fun observe ->
+         Cohttp.Response.headers response
+         |> Http_response_headers.rate_limit_headers_of_response_headers
+         |> Option.iter observe)
+      on_rate_limit_headers
   in
-  (* When the request's window opens, on the clock the budgets are counted
-     on. What the pre-header phase spends of the first-event budget is
-     handed to [f], so the reader arms the rest of that budget and not a
-     second full one: the budget is one window from here to the first
-     token. Without a clock no budget is armed anywhere and the elapsed time
-     is not read. *)
-  let window_opened = Option.map (fun clock -> clock, Eio.Time.now clock) clock in
   Eio.Switch.run
   @@ fun sw ->
-  (* Phase 1a: the connection, the request and the response headers, one
-     window under [deadline] (see [pre_header_deadline]); a refusal's body
-     is then read under what that window has left, and a body that does not
-     arrive in time still yields the refusal, with the status and headers
-     received and no body. The connection is made inside the window:
-     the TCP connect and the TLS handshake are the first things a dead or
-     blackholed endpoint stalls on. Cohttp_eio.Client.post returns once
-     headers are parsed (body is a lazy flow), so a 200's body is left to
-     [f]: wrapping only this stage in [catch_network] keeps a pre-header
-     stall as a [TimeoutError] named for its budget without absorbing
-     body-phase timeouts (first-token / prefill wait, inter-chunk idle).
-
-     Streaming is handled manually rather than through [with_client] so the
-     connection is NOT parked until [f] has fully consumed the reader. *)
-  let post_result =
+  let* head =
     Http_error.catch_network (fun () ->
       let* origin = Http_request_url.parse_uri url in
-      let headers_with_length =
-        ("content-length", string_of_int (String.length body))
-        :: maybe_add_connection_close ?cache headers
+      let headers = post_headers ?cache ~body headers in
+      let* head =
+        request_head
+          ?cache
+          ?before_send
+          ~window
+          ~sw
+          ~net
+          ~origin
+          ~request_headers:(Http.Header.of_list headers)
+          ~body
+          ~on_headers
+          observation
       in
-      let hdr = Http.Header.of_list headers_with_length in
-      (* The window as an instant, so the refusal body below can run under
-         what the headers left of it. *)
-      let closes_at =
-        match deadline with
-        | Unbounded -> None
-        | Bounded (clock, timeout_s) -> Some (clock, Eio.Time.now clock +. timeout_s)
-      in
-      (* A connection handed back as the window closes is the connection:
-         the window's verdict stands only when nothing had returned. The
-         timeout is raised as [Eio.Time.Timeout] so [catch_network] names it
-         as it names any window's. *)
-      let under_the_window f =
-        match closes_at with
-        | None -> f ()
-        | Some (clock, closes_at) ->
-          (match Under_deadline.run clock (closes_at -. Eio.Time.now clock) f with
-           | Ok answer -> answer
-           | Error `Timeout -> raise Eio.Time.Timeout)
-      in
-      (* Held outside the window for the cancellation that comes from
-         outside it, at the handoff. *)
-      let connection = ref None in
-      let wire = Request_wire.create () in
-      let close_connection () =
-        match !connection with
-        | None -> ()
-        | Some conn ->
-          connection := None;
-          Http_connection.end_connection conn (Close (Http_connection.failure_close_reason wire))
-      in
-      let* answer =
-        match
-          under_the_window (fun () ->
-            let* conn = Http_connection.open_connection cache ~sw ~net ~origin in
-            connection := Some conn;
-            let transport_eof_seen = Request_wire.eof_seen wire in
-            let client = Http_connection.tracked_client ~wire (Http_connection.held_flow conn) in
-            let* () = match admit_post before_send with
-              | Ok () -> Ok ()
-              | Error _ as denied -> close_connection (); denied in
-            Http_request_observer.dispatch_entered observation;
-            match
-              Cohttp_eio.Client.post
-                ~sw
-                client
-                ~headers:hdr
-                ~body:(Cohttp_eio.Body.of_string body)
-                origin.Http_request_url.uri
-            with
-            | resp, resp_body ->
-              let status = Cohttp.Response.status resp in
-              Http_request_observer.response_headers_received observation
-                ~status:(Cohttp.Code.code_of_status status);
-              Option.iter
-                (fun observe -> observe (Cohttp.Code.code_of_status status))
-                on_response_status;
-              (match on_rate_limit_headers with
-               | None -> ()
-               | Some observe ->
-                 Option.iter
-                   observe
-                   (Http_response_headers.rate_limit_headers_of_response_headers (Cohttp.Response.headers resp)));
-              (match status with
-               | `OK -> Ok (`Stream_headers (conn, transport_eof_seen, resp, resp_body))
-               | _ -> Ok (`Refusal_headers (conn, transport_eof_seen, resp, resp_body)))
-            | exception (Eio.Cancel.Cancelled _ as exn) ->
-              (* The window closing arrives here as cancellation, and so does
-                 an outer cancel; either way the socket must not outlive the
-                 request on the cache's switch, and the cancellation itself
-                 is not something to classify. *)
-              Eio.Cancel.protect close_connection;
-              raise exn
-            | exception exn ->
-              (* A peer that closes during the request or the status line
-                 reads as End_of_file through the tracked connection; an
-                 exception the classifier does not know is that EOF when the
-                 tracker saw one, and escapes otherwise. *)
-              close_connection ();
-              (match Http_error.classify_network_exn exn with
-               | Some e -> Error e
-               | None when !transport_eof_seen -> Error (Http_connection.eof_error exn)
-               | None -> raise exn))
-        with
-        | answer -> answer
-        | exception (Eio.Cancel.Cancelled _ as exn) ->
-          Eio.Cancel.protect close_connection;
-          raise exn
-        | exception exn ->
-          (* [Eio.Time.Timeout] from the window, or the status observer. *)
-          close_connection ();
-          raise exn
-      in
-      match answer with
-      | `Refusal_headers (conn, transport_eof_seen, resp, resp_body) ->
-        let code = Cohttp.Code.code_of_status (Cohttp.Response.status resp) in
-        let resp_headers = Cohttp.Response.headers resp in
-        let retry_after_header = Http_response_headers.retry_after_header_of_response_headers resp_headers in
-        (* A refusal's body is the rest of the provider's answer, read under
-           what the window has left. The status line and its headers are
-           already the answer: a body that does not arrive in time does not
-           turn a refusal into silence, so the refusal is returned with the
-           status and headers received and its body [Not_received_in_window]
-           -- which a consumer must not read as a body the provider left
-           empty, the reason it carried being unread. A refusal's connection
-           ends through the same verdict as an answer's (RFC-0492 §3.2): a
-           refusal read to its end on a persistent connection is parked. *)
-        let content_type = Http_response_headers.content_type_of_response_headers resp_headers in
-        let refusal body =
-          Error
-            (Http_error.HttpError
-               { code
-               ; body = Http_error.refusal_body_of_response ~content_type body
-               ; retry_after_header
-               })
+      match Cohttp.Response.status head.response with
+      | `OK -> Ok head
+      | _ ->
+        let profile ~response ~response_body =
+          Http_client_diagnostics.profile_opaque_client_error
+            ~url
+            ~code:(Cohttp.Code.code_of_status (Cohttp.Response.status response))
+            ~resp_headers:(Cohttp.Response.headers response)
+            ~request_headers:headers
+            ~request_body:body
+            ~response_body
         in
-        let body_state = ref `Failed in
-        Fun.protect
-          ~finally:(fun () ->
-            let body =
-              match !body_state with
-              | `Drained when !transport_eof_seen -> `Transport_ended
-              | (`Drained | `Not_drained | `Failed) as state -> state
-            in
-            Http_connection.end_connection conn
-              (Reuse_verdict.decide ~request_headers:hdr ~response:resp ~body))
-          (fun () ->
-             let read_body () =
-               match
-                 read_response_body ~response:resp ~transport_eof_seen resp_body
-               with
-               | Ok refusal_body -> Ok refusal_body
-               | Error err -> Error err
-               | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-               | exception exn ->
-                 (match Http_error.classify_network_exn exn with
-                  | Some e -> Error e
-                  | None when !transport_eof_seen -> Error (Http_connection.eof_error exn)
-                  | None -> raise exn)
-             in
-             (* No guard on a window already spent: [Under_deadline.run]
-                keeps the read's outcome whenever the read finished, and a
-                body cohttp already buffered with the headers finishes
-                without suspending. A read that does suspend ends at the
-                window as it did. *)
-             let body_result =
-               match closes_at with
-               | None -> Ok (read_body ())
-               | Some (clock, closes_at) ->
-                 Under_deadline.run clock (closes_at -. Eio.Time.now clock) read_body
-             in
-             match body_result with
-             | Ok (Ok refusal_body) ->
-               body_state := `Drained;
-               Http_client_diagnostics.profile_opaque_client_error
-                 ~url
-                 ~code
-                 ~resp_headers
-                 ~request_headers:headers_with_length
-                 ~request_body:body
-                 ~response_body:refusal_body;
-               refusal (Http_error.Received refusal_body)
-             | Ok (Error err) -> Error err
-             | Error `Timeout ->
-               body_state := `Not_drained;
-               refusal Http_error.Not_received_in_window)
-      | `Stream_headers (conn, transport_eof_seen, resp, resp_body) ->
-        (try
-           (* EOF proves the body was drained; it does not prove the connection
-              may be reused. A response with neither content-length nor chunked
-              framing is delimited BY the close, so its EOF arrives precisely
-              because the peer went away. The same predicate the synchronous
-              path uses answers the second question. *)
-           let reuse = Reuse_verdict.decide ~request_headers:hdr ~response:resp in
-           let safe_body = safe_cohttp_response_flow resp_body in
-           let reader =
-             Eio.Buf_read.of_flow ~max_size:Api_common.max_response_body safe_body
-           in
-           Ok (conn, reuse, transport_eof_seen, reader)
-         with
-         | exn ->
-           Http_connection.end_connection conn (Close Request_failed);
-           (match Http_error.classify_network_exn exn with
-            | Some e -> Error e
-            | None when !transport_eof_seen -> Error (Http_connection.eof_error exn)
-            | None -> raise exn)))
+        Error (read_refusal ~window ~profile head))
   in
-  (* [catch_network] names every [Eio.Time.Timeout] [Http_operation]. When
-     the window that closed was the first-event budget, the provider was
-     silent for the whole time the operator allowed before a first token,
-     and the phase says so: the consumers that rotate on a silent prefill
-     read [First_token], and a connect budget that was never declared is
-     not what ran out. *)
-  let post_result =
-    match post_result, pre_header_budget with
-    | Error (Http_error.TimeoutError { phase = Http_error.Http_operation; _ }), First_event_budget ->
-      Error
-        (Http_error.TimeoutError
-           { message = "no response headers before the first-event budget ran out"
-           ; phase = Http_error.First_token
-           })
-    | ((Ok _ | Error (Http_error.HttpError _)), (Connect_budget | First_event_budget))
-    | (Error (Http_error.NetworkError _ | Http_error.Connect_failed _), (Connect_budget | First_event_budget))
-    | ( Error
-          (Http_error.TimeoutError
-             { message = _
-             ; phase =
-                 ( Http_error.Queue
-                 | Http_error.First_token
-                 | Http_error.Wall_clock
-                 | Http_error.Capacity_backpressure
-                 | Http_error.Http_operation
-                 | Http_error.Non_streaming_body
-                 | Http_error.Stream_body
-                 | Http_error.Stream_idle _
-                 | Http_error.Provider_step
-                 | Http_error.Unknown_timeout )
-             })
-      , (Connect_budget | First_event_budget) )
-    | (Error (Http_error.AcceptRejected _), (Connect_budget | First_event_budget))
-    | (Error (Http_error.ProviderTerminal _), (Connect_budget | First_event_budget))
-    | (Error (Http_error.ProviderFailure _), (Connect_budget | First_event_budget)) -> post_result
-  in
-  (* Phase 1b: body consumption. Deliberately OUTSIDE [catch_network]: a
-     body-phase [Eio.Time.Timeout] is phase-distinct from the connect /
-     headers phase and must not be mislabelled [Http_operation]. [f] owns
-     phase-aware timeout handling and must convert [Eio.Time.Timeout] into a
-     typed [Error] (see [Complete_stream.read_body] and the Streaming
-     callers). A body-phase timeout that [f] lets propagate escapes this
-     function as the raw exception.
-
-     The connection is parked back into the cache only after [f] returns
-     successfully, ensuring the reader is no longer using the flow. *)
-  let* conn, reuse, transport_eof_seen, reader = post_result in
-  let pre_header_elapsed_s =
-    match window_opened with
-    | Some (clock, opened_at) -> Eio.Time.now clock -. opened_at
-    | None -> 0.0
-  in
-  let body_result =
-    try Ok (f ~pre_header_elapsed_s reader) with
-    | Stream_observer_failed (exn, backtrace) ->
-      Eio.Cancel.protect (fun () -> Http_connection.end_connection conn (Close Request_failed));
-      Printexc.raise_with_backtrace exn backtrace
-    | Eio.Time.Timeout ->
-      (* Body-phase timeout. Stream-state-aware callers ([Complete_stream])
-           catch this inside [f] and emit the precise [First_token] /
-           [Stream_idle] phase. Callers that let it propagate (e.g.
-           [Streaming]) get [Unknown_timeout] as a safe default rather
-           than it being mislabelled [Http_operation] (the connect /
-           headers phase, which a body-phase timeout is not). *)
-      Error
-        (Http_error.TimeoutError
-           { message = "stream body timed out (awaiting first token / inter-chunk idle)"
-           ; phase = Http_error.Unknown_timeout
-           })
-    | Eio.Cancel.Cancelled _ as exn ->
-      (* Checked before the end-of-file branch below: a cancellation after the
-         transport reported end of file is still a cancellation. The
-         connection is closed first, so a cached socket does not stay open
-         on the cache's switch. *)
-      Eio.Cancel.protect (fun () -> Http_connection.end_connection conn (Close Request_failed));
-      raise exn
-    | exn ->
-      (match Http_error.classify_network_exn exn with
-       | Some e -> Error e
-       | None when !transport_eof_seen -> Error (Http_connection.eof_error exn)
-       | None ->
-         (* Other unclassified exceptions escape, so close the connection
-            before re-raising to avoid leaking a cached socket bound to the
-            long-lived cache switch. *)
-         Eio.Cancel.protect (fun () ->
-           Http_connection.end_connection conn (Close Request_failed));
-         raise exn)
-  in
-  let body =
-    match body_result with
-    | Error _ -> `Failed
-    | Ok _ when !transport_eof_seen -> `Transport_ended
-    | Ok _ when not (Eio.Buf_read.eof_seen reader) -> `Not_drained
-    | Ok _ -> `Drained
-  in
-  Http_connection.end_connection conn (reuse ~body);
-  body_result
+  read_answer ~f ~pre_header_elapsed_s:(elapsed_s ()) head
 ;;

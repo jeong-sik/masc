@@ -58,11 +58,7 @@ let test_a_name_that_is_not_ours_yields_none () =
   check (option int) "no separator" None
     (Paths.message_seq_of_filename "000000075.json");
   check (option int) "zero itself" None
-    (Paths.message_seq_of_filename "000000000_alpha_wmsg-x_broadcast.json");
-  (* The backend stages an atomic write next to the row it will become. *)
-  check (option int) "an atomic-write staging file" None
-    (Paths.message_seq_of_filename
-       "000008108_alpha_wmsg-x_broadcast.json.tmp-atomic")
+    (Paths.message_seq_of_filename "000000000_alpha_wmsg-x_broadcast.json")
 
 let test_an_empty_store_starts_at_zero () =
   with_workspace (fun config _messages ->
@@ -170,7 +166,7 @@ let test_refused_boot_publication () =
   with_workspace (fun config messages ->
     file_a_message messages 97;
     let path = write_state_with config 3 in
-    let stage = path ^ ".tmp-atomic" in
+    let stage = Masc_test_deps.write_stage path in
     Unix.mkdir stage 0o700;
     (match Workspace_init.init config ~agent_name:None with
      | exception Workspace_init.Initialization_failed _ -> ()
@@ -184,7 +180,7 @@ let test_refused_reservation () =
   with_workspace (fun config messages ->
     ignore (Workspace_init.init config ~agent_name:None);
     let path = write_state_with config 23 in
-    let stage = path ^ ".tmp-atomic" in
+    let stage = Masc_test_deps.write_stage path in
     Unix.mkdir stage 0o700;
     let broadcast content =
       Workspace_broadcast.broadcast ~audience:Workspace_broadcast.System_record config

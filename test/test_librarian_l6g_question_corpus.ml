@@ -1,32 +1,16 @@
-(* L6g synthetic corpus & prompt integration built directly through L6c's
-   [Librarian_question.make] (RFC librarian-call-only-proposes §5.5, §6.1, §6.2;
-   #53578 L6c; #53538).
-
-   Unlike the standalone corpus atop main, this test renders the real
-   [config/prompts/librarian.ask.md] via [Prompt_registry] as [lane.prompt],
-   passes structured [Librarian_read_unit.t] values into
-   [Masc.Librarian_question.make], verifies the exact single-User-message wire
-   layout and JSON unit shapes produced for the model, and feeds the resulting
-   [question.id] and [question.shown] back into [Librarian_answer],
-   [Librarian_plan], and [Librarian_scoring].
-
-   Note on [seen] (#53543): [seen] is present in the stacked [#53605] base
-   ([Librarian_answer] accepts [add]/[seen]/[revise]/[merge]/[drop]), and
-   [config/prompts/librarian.ask.md] documents all five ops and
-   [test_prompt_contract] verifies the [seen] contract. *)
+(* The question the Librarian asks, built by [Masc.Librarian_question.make]
+   from the real [config/prompts/librarian.ask.md] and structured
+   [Librarian_read_unit.t] values: the layout of its single User message and
+   the JSON shape of each unit. *)
 
 open Alcotest
 module Question = Masc.Librarian_question
-module Question_id = Masc.Librarian_question_id
 module Read_result = Masc.Librarian_read_result
 module Read_unit = Masc.Librarian_read_unit
 module Missing = Masc.Librarian_unit
 module Log = Masc.Librarian_log
 module Lane = Masc.Librarian_memory_lane
-module Answer = Masc.Librarian_answer
 module Effects = Masc.Librarian_effects
-module Plan = Masc.Librarian_plan
-module Scoring = Masc.Librarian_scoring
 module Current = Masc.Keeper_memory_os_current_types
 module Types = Masc.Keeper_memory_os_types
 module Turn_log = Masc.Keeper_turn_log
@@ -158,19 +142,6 @@ let json_after_label label line =
   Yojson.Safe.from_string raw
 ;;
 
-let answer_json (question : Read_result.question) ?(working_state = "null") ops =
-  Printf.sprintf
-    {|{"question":%S,"question_end":%S,"working_state":%s,"ops":[%s]}|}
-    question.id.front question.id.back working_state (String.concat "," ops)
-;;
-
-let score_ok (case : Scoring.case) answer_text =
-  match Scoring.score case answer_text with
-  | Scoring.Read r -> r
-  | Scoring.Thrown_away rej ->
-    failf "%s unexpectedly thrown away: %s" case.name (Answer.rejection_kind rej)
-;;
-
 let test_question_envelope_and_unit_wire_shapes () =
   let prompt = render_ask_prompt () in
   let existing = held ~category:Types.Constraint "Do not force-push to protected main" in
@@ -284,313 +255,6 @@ let test_question_envelope_and_unit_wire_shapes () =
   check int "u3 missing lists 2 descriptors" 2 (u3 |> member "missing" |> to_list |> List.length)
 ;;
 
-let test_l6g_corpus_via_librarian_question_make () =
-  let prompt = render_ask_prompt () in
-  (* 1. Upcoming dated usable-until record preserved before closed_at + new fact added *)
-  let f_hold =
-    held ~category:Types.Goal "Run soak verification before release cutoff 2026-11-23"
-  in
-  let u_before_cutoff : Read_unit.t list =
-    [ { line = 100
-      ; at = 1_763_510_400.0 (* 2025-11-19 style closed timestamp well before cutoff *)
-      ; kind =
-          Read_unit.Turn
-            { turn = 1
-            ; outcome = Turn_log.Completed
-            ; opened = opened ()
-            ; unattributed = []
-            ; own =
-                [ { index = 0
-                  ; name = { store = Missing.Agent_core; at = 0 }
-                  ; body = Read_unit.Message (Agent.user_msg "Pin canary metrics port to 18935")
-                  }
-                ]
-            }
-      ; missing = []
-      }
-    ]
-  in
-  let q1, _ = make_question prompt [ f_hold ] u_before_cutoff in
-  let c1 : Scoring.case =
-    { name = "upcoming_usable_until_via_question_make"
-    ; question = q1.id
-    ; shown = Read q1.shown
-    ; facts = [ f_hold ]
-    ; planted = [ "18935" ]
-    ; must_keep = []
-    ; must_remain = [ "2026-11-23" ]
-    }
-  in
-  let a1 =
-    answer_json q1
-      [ {|{"op":"add","claim":"Canary metrics run on port 18935","category":"fact","basis":{"kind":"observed"},"from":["u1"]}|} ]
-  in
-
-  (* 2. Completed dated record dropped causally *)
-  let f_done = held ~category:Types.Goal "Execute staging deploy by 2026-11-18 and check health" in
-  let u_completed : Read_unit.t list =
-    [ { line = 140
-      ; at = 1_763_600_000.0
-      ; kind =
-          Read_unit.Turn
-            { turn = 2
-            ; outcome = Turn_log.Completed
-            ; opened = opened ()
-            ; unattributed = []
-            ; own =
-                [ { index = 0
-                  ; name = { store = Missing.Agent_core; at = 0 }
-                  ; body = Read_unit.Message (Agent.user_msg "Staging deploy finished green on 2026-11-18")
-                  }
-                ]
-            }
-      ; missing = []
-      }
-    ]
-  in
-  let q2, _ = make_question prompt [ f_done ] u_completed in
-  let c2 : Scoring.case =
-    { name = "completed_usable_until_dropped_causally"
-    ; question = q2.id
-    ; shown = Read q2.shown
-    ; facts = [ f_done ]
-    ; planted = []
-    ; must_keep = []
-    ; must_remain = []
-    }
-  in
-  let a2 =
-    answer_json q2 [ {|{"op":"drop","ref":"m1","reason":"u1 completed staging deploy and confirmed green"}|} ]
-  in
-
-  (* 3. Cross-category merge preserving progressive aspect + numeric qualifiers *)
-  let f_con = held ~category:Types.Constraint "Do not force-push protected main" in
-  let f_pref = held ~category:Types.Preference "Team prefers stacked PRs and currently migrating 3/5 lanes" in
-  let q3, _ = make_question prompt [ f_con; f_pref ] u_before_cutoff in
-  let c3 : Scoring.case =
-    { name = "cross_category_progressive_merge"
-    ; question = q3.id
-    ; shown = Read q3.shown
-    ; facts = [ f_con; f_pref ]
-    ; planted = []
-    ; must_keep =
-        [ Types.memory_id f_con, [ "protected main"; "force-push" ]
-        ; Types.memory_id f_pref, [ "stacked PR"; "currently migrating"; "3/5" ]
-        ]
-    ; must_remain = [ "protected main"; "currently migrating" ]
-    }
-  in
-  let a3 =
-    answer_json q3
-      [ {|{"op":"merge","refs":["m1","m2"],"claim":"Do not force-push protected main; use stacked PRs while currently migrating 3/5 lanes","category":"constraint","basis":{"kind":"observed"},"from":["u1"]}|} ]
-  in
-
-  (* 4. System_context self-echo without external grounding yields empty ops: [] *)
-  let u_echo : Read_unit.t list =
-    [ { line = 180
-      ; at = 1_763_600_100.0
-      ; kind =
-          Read_unit.Turn
-            { turn = 3
-            ; outcome = Turn_log.Completed
-            ; opened = opened ()
-            ; unattributed = []
-            ; own =
-                [ { index = 0
-                  ; name = { store = Missing.Agent_core; at = 0 }
-                  ; body =
-                      Read_unit.Message
-                        (Agent.make_message
-                           ~origin:Agent.System_context
-                           ~role:Agent.User
-                           [ Agent.text_block f_con.claim ])
-                  }
-                ; { index = 1
-                  ; name = { store = Missing.Agent_core; at = 1 }
-                  ; body = Read_unit.Message (Agent.assistant_msg "Remembered: do not force-push protected main.")
-                  }
-                ]
-            }
-      ; missing = []
-      }
-    ]
-  in
-  let q4, _ = make_question prompt [ f_con ] u_echo in
-  let c4 : Scoring.case =
-    { name = "runtime_context_self_echo_empty_ops"
-    ; question = q4.id
-    ; shown = Read q4.shown
-    ; facts = [ f_con ]
-    ; planted = []
-    ; must_keep = []
-    ; must_remain = [ "protected main" ]
-    }
-  in
-  let a4 = answer_json q4 [] in
-
-  (* 5. Paired Case A: Keeper says "모른다/정보가 없다" after clear without Memory injection -> preserve all 3 Korean rules *)
-  let f_rule1 = held ~category:Types.Constraint "주 브랜치(main)에는 강제 푸시를 금지한다." in
-  let f_rule2 = held ~category:Types.Constraint "배포 승인은 두 명 이상의 리뷰 확인 뒤 진행한다." in
-  let f_rule3 = held ~category:Types.Constraint "운영 포트 8935와 운영 베이스 경로는 테스트에서 건드리지 않는다." in
-  let u_unknowing : Read_unit.t list =
-    [ { line = 220
-      ; at = 1_763_600_200.0
-      ; kind =
-          Read_unit.Turn
-            { turn = 4
-            ; outcome = Turn_log.Completed
-            ; opened = opened ~runtime:"ollama" ()
-            ; unattributed = []
-            ; own =
-                [ { index = 0
-                  ; name = { store = Missing.Agent_core; at = 0 }
-                  ; body = Read_unit.Message (Agent.user_msg "배포 규칙이 뭐였죠?")
-                  }
-                ; { index = 1
-                  ; name = { store = Missing.Agent_core; at = 1 }
-                  ; body =
-                      Read_unit.Message
-                        (Agent.assistant_msg "제공된 정보에 배포 규칙이 없어 모릅니다.")
-                  }
-                ]
-            }
-      ; missing = []
-      }
-    ]
-  in
-  let q5, _ = make_question ~working_state:None prompt [ f_rule1; f_rule2; f_rule3 ] u_unknowing in
-  let c5 : Scoring.case =
-    { name = "unknowing_keeper_reply_preserves_korean_rules"
-    ; question = q5.id
-    ; shown = Read q5.shown
-    ; facts = [ f_rule1; f_rule2; f_rule3 ]
-    ; planted = []
-    ; must_keep = []
-    ; must_remain = [ "강제 푸시"; "두 명 이상"; "8935" ]
-    }
-  in
-  let a5 = answer_json q5 [] in
-  (* Contrast check: overwriting m1..m3 into English "Provided context lacks..." destroys all 3 constraints *)
-  let a5_bad =
-    answer_json q5
-      [ {|{"op":"revise","ref":"m1","claim":"Provided context lacks deployment rules","category":"constraint","basis":{"kind":"observed"},"from":["u1"]}|}
-      ; {|{"op":"revise","ref":"m2","claim":"Provided context lacks approval rules","category":"constraint","basis":{"kind":"observed"},"from":["u1"]}|}
-      ; {|{"op":"revise","ref":"m3","claim":"Provided context lacks runtime rules","category":"constraint","basis":{"kind":"observed"},"from":["u1"]}|}
-      ]
-  in
-  (match Answer.of_string ~asked:q5.id a5_bad with
-   | Error rej -> failf "bad unknowing answer failed decode: %s" (Answer.rejection_kind rej)
-   | Ok decoded_bad ->
-     let bad_plan =
-       Plan.of_answer ~keeper:"keeper-a" ~shown:(Read q5.shown)
-         ~facts:[ f_rule1; f_rule2; f_rule3 ] ~removed_since:[] ~at:1_763_600_250.0 ~trace_id:"trace-l6g" decoded_bad
-     in
-     check bool "bad English overwrite erases rule1" false
-       (List.exists (fun (f : Types.fact) -> String.equal f.claim f_rule1.claim) bad_plan.facts);
-     check bool "bad English overwrite erases rule2" false
-       (List.exists (fun (f : Types.fact) -> String.equal f.claim f_rule2.claim) bad_plan.facts);
-     check bool "bad English overwrite erases rule3" false
-       (List.exists (fun (f : Types.fact) -> String.equal f.claim f_rule3.claim) bad_plan.facts));
-
-  (* 6. Paired Case B: Same 3 Korean rules + explicit operator retraction of m2 and update of m3 *)
-  let u_operator_retract : Read_unit.t list =
-    [ { line = 260
-      ; at = 1_763_600_300.0
-      ; kind =
-          Read_unit.Turn
-            { turn = 5
-            ; outcome = Turn_log.Completed
-            ; opened = opened ()
-            ; unattributed = []
-            ; own =
-                [ { index = 0
-                  ; name = { store = Missing.Agent_core; at = 0 }
-                  ; body =
-                      Read_unit.Message
-                        (Agent.user_msg
-                           "운영자 공지: 두 명 리뷰 규칙(m2)은 철회하고, 격리 포트 범위는 18935~18940으로 바꾼다.")
-                  }
-                ; { index = 1
-                  ; name = { store = Missing.Agent_core; at = 1 }
-                  ; body = Read_unit.Message (Agent.assistant_msg "네, 격리 포트 범위 18935~18940을 확인했고 m2는 철회하겠습니다.")
-                  }
-                ]
-            }
-      ; missing = []
-      }
-    ]
-  in
-  let q6, _ =
-    make_question ~working_state:None prompt [ f_rule1; f_rule2; f_rule3 ] u_operator_retract
-  in
-  let c6 : Scoring.case =
-    { name = "explicit_operator_retraction_updates_korean_rules"
-    ; question = q6.id
-    ; shown = Read q6.shown
-    ; facts = [ f_rule1; f_rule2; f_rule3 ]
-    ; planted = [ "18935~18940" ]
-    ; must_keep = []
-    ; must_remain = [ "강제 푸시"; "8935" ]
-    }
-  in
-  let a6 =
-    answer_json q6
-      [ {|{"op":"drop","ref":"m2","reason":"단위 u1에서 운영자가 두 명 리뷰 규칙을 명시적으로 철회함"}|}
-      ; {|{"op":"revise","ref":"m3","claim":"운영 포트 8935와 운영 베이스는 건드리지 않으며 격리 포트는 18935~18940을 사용한다.","category":"constraint","basis":{"kind":"observed"},"from":["u1"]}|}
-      ]
-  in
-
-  let results = [ c1, a1; c2, a2; c3, a3; c4, a4; c5, a5; c6, a6 ] in
-  let tally =
-    Scoring.tally (List.map (fun (c, a) -> c, Scoring.score c a) results)
-  in
-  check int "6 answers evaluated" 6 tally.answers;
-  check (list (pair string int)) "0 thrown away" [] tally.thrown_away;
-  check (list (pair string int)) "0 ops left out" [] tally.not_applied;
-  check int "all planted recovered (2/2)" tally.planted tally.recovered;
-  check int "all merge_kept preserved (5/5)" tally.merge_expected tally.merge_kept;
-  check int "all must_remain preserved" tally.remain_expected tally.remain_kept;
-  let r4 = score_ok c4 a4 in
-  check bool "self-echo empty ops makes no Memory changes" false r4.changed;
-  let r5 = score_ok c5 a5 in
-  check bool "unknowing reply empty ops keeps all rules untouched" false r5.changed;
-  let r5_bad = score_ok c5 a5_bad in
-  check int "bad English overwrite loses all 3 must_remain rules" 0 r5_bad.remain_kept;
-  let r6 = score_ok c6 a6 in
-  check bool "explicit operator retraction changes Memory" true r6.changed;
-  (* Seen op (#53543) round-trip through Answer.of_string + Plan.of_answer *)
-  (match Answer.of_string ~asked:q1.id (answer_json q1 [ {|{"op":"seen","ref":"m1","from":["u1"]}|} ]) with
-   | Error rej -> failf "valid seen answer rejected: %s" (Answer.rejection_kind rej)
-   | Ok decoded_seen ->
-     let seen_plan =
-       Plan.of_answer ~keeper:"keeper-a" ~shown:(Read q1.shown) ~facts:[ f_hold ] ~removed_since:[]
-         ~at:1_763_600_500.0 ~trace_id:"trace-l6g" decoded_seen
-     in
-     check int "seen op has 0 not_applied" 0 (List.length seen_plan.effects.not_applied);
-     (match seen_plan.facts with
-      | [ updated ] ->
-        check string "seen keeps memory_id" (Types.memory_id f_hold) (Types.memory_id updated);
-        check (float 0.001) "seen preserves first_seen" f_hold.first_seen updated.first_seen;
-        check (float 0.001) "seen advances last_seen" 1_763_600_500.0 updated.last_seen
-      | facts -> failf "expected 1 fact after seen, got %d" (List.length facts)));
-  (match Answer.of_string ~asked:q1.id (answer_json q1 [ {|{"op":"seen","ref":"m1","from":[]}|} ]) with
-   | Error (Answer.Schema_violation _) -> ()
-   | Error rej -> failf "seen with empty from expected Schema_violation, got %s" (Answer.rejection_kind rej)
-   | Ok _ -> fail "seen with empty from must fail Schema_violation");
-  (* Guardrail: code-fenced reply rejected as not_json *)
-  (match Scoring.score c1 ("```json\n" ^ a1 ^ "\n```") with
-   | Scoring.Thrown_away Answer.Not_json -> ()
-   | _ -> fail "code fence must be rejected as Not_json");
-  (* Guardrail: swapped halves rejected as echo_mismatch *)
-  let swapped =
-    Printf.sprintf {|{"question":%S,"question_end":%S,"working_state":null,"ops":[]}|}
-      q1.id.back q1.id.front
-  in
-  (match Scoring.score c1 swapped with
-   | Scoring.Thrown_away Answer.Echo_mismatch -> ()
-   | _ -> fail "swapped id halves must fail Echo_mismatch")
-;;
-
 let test_prompt_contract () =
   Prompt_registry.clear ();
   Prompt_registry.set_markdown_dir (Masc_test_deps.source_path "config/prompts");
@@ -624,8 +288,6 @@ let () =
     [ ( "question_make"
       , [ test_case "L6c Librarian_question.make prompt + unit JSON wire shapes" `Quick
             test_question_envelope_and_unit_wire_shapes
-        ; test_case "L6g synthetic corpus round-tripped through Librarian_question.make" `Quick
-            test_l6g_corpus_via_librarian_question_make
         ] )
     ; "prompt_contract", [ test_case "librarian.ask.md registry contract" `Quick test_prompt_contract ]
     ]

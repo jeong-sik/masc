@@ -1,7 +1,8 @@
 /**
  * What MASC did behind the scenes: every run of an internal job and every
  * check of a Task or a Goal, the latest first. A row opens what the models
- * were asked and what they answered.
+ * were asked and what they answered. An address that names a job shows the
+ * runs of that job alone.
  */
 
 import { useEffect, useState } from 'react'
@@ -25,7 +26,8 @@ import { NAV_L2_SEGMENT_COPY, resolveCopy, type BilingualCopy } from '../../lib/
 import { formatDuration } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import type { Result } from '../../lib/result'
-import { counted, say } from '../models/words'
+import { jobRunsPath, modelJobPath, ROUTE } from '../../routes/paths'
+import { counted, jobWords, say } from '../models/words'
 import { exactRunTokenLines } from './exact-run-usage'
 import { jobOutcome, jobRunKeeper, jobRunName, jobRunNote, jobRunOutcome, RUN_KIND_WORDS, type JobRunTone } from './job-run-words'
 import { laneRunCompletionGap, persistenceStateWords } from './lane-run-view'
@@ -137,6 +139,10 @@ function RunDetail({ run }: { readonly run: LaneRunSummary }) {
         <p><${Outcome} run=${shown} /></p>
         ${note !== null && html`<p style=${{ overflowWrap: 'anywhere' }}>${note}</p>`}
         ${typeof shown.selectedSlot === 'string' && html`<p className="ap-muted">${say('답한 모델', 'Answered by')} <span className="mono">${shown.selectedSlot}</span></p>`}
+        <p className="flex flex-wrap gap-3">
+          <a href=${`#${modelJobPath(shown.lane)}`}>${say('이 작업의 모델 바꾸기 →', 'Change the model of this job →')}</a>
+          <a href=${`#${jobRunsPath(shown.lane)}`}>${say('이 작업의 기록만 보기', 'Only the runs of this job')}</a>
+        </p>
       </div>
       <${UnsavedResult} run=${shown} />
       ${read === null && html`<p role="status"><${InlineSpinner} size="xs" /> ${say('자세한 기록을 불러오는 중입니다.', 'Loading the full record.')}</p>`}
@@ -161,17 +167,40 @@ function RunDetail({ run }: { readonly run: LaneRunSummary }) {
   `
 }
 
-export function JobRunsTab({ onInspect }: WorkspaceViewProps) {
+/** What the memory jobs did is in the memory they wrote. Nobody finds a run of them here. */
+function KeptElsewhere() {
+  const own = jobWords('librarian_memory').name
+  const shared = jobWords('workspace_memory_curator').name
+  return html`
+    ${say(`「${own.ko}」가 한 일은 각 Keeper의 기억에 있습니다.`, `What “${own.en}” did is in the memory of each Keeper.`)}${' '}
+    <a href=${`#${ROUTE.knowledgeMemory}`}>${say(`「${shared.ko}」가 한 일 보기 →`, `See what “${shared.en}” did →`)}</a>
+  `
+}
+
+/** Another job is another list: it starts from its latest run. */
+export function JobRunsTab({ route, onInspect }: WorkspaceViewProps) {
+  const job = route.query.job || null
+  return html`<${JobRuns} key=${job ?? ''} job=${job} onInspect=${onInspect} />`
+}
+
+function JobRuns({ job, onInspect }: Pick<WorkspaceViewProps, 'onInspect'> & {
+  /** The one job to show the runs of, or `null` for every run. */
+  readonly job: string | null
+}) {
   const canRead = canAccessAdmin(authSession.value)
   const epoch = sessionEpoch.value
   const [kind, setKind] = useState<KindFilter>('all')
   // The last run of each page before this one.
   const [behind, setBehind] = useState<readonly ExactLaneRunCursor[]>([])
   const before = behind[behind.length - 1]
-  const key = `runtime:job-runs:${kind}:${before ? `${before.startedAt}:${before.runId}` : 'latest'}`
+  const key = `runtime:job-runs:${job === null ? kind : `job ${job}`}:${before ? `${before.startedAt}:${before.runId}` : 'latest'}`
   const load = (reason: FetchReason) => resourceCache.fetch<LaneRunsResponse>(
     key,
-    (signal) => loadLaneRunsPage({ limit: RUNS_PER_PAGE, runKind: kind === 'all' ? undefined : kind, before }, signal),
+    (signal) => loadLaneRunsPage({
+      limit: RUNS_PER_PAGE,
+      ...(job !== null ? { lane: job } : { runKind: kind === 'all' ? undefined : kind }),
+      before,
+    }, signal),
     { ttlMs: RUNS_TTL_MS, topics: [RUN_REGISTRY_CHANGED_TOPIC], reason, retainOnRetryableError: true },
   )
   useEffect(() => {
@@ -188,7 +217,7 @@ export function JobRunsTab({ onInspect }: WorkspaceViewProps) {
       <header className="ov-head">
         <div>
           <h1>${resolveCopy(NAV_L2_SEGMENT_COPY['job-runs'])}</h1>
-          <p className="ov-sub">${say('MASC가 뒤에서 한 일입니다. 최근 것이 위에 있습니다.', 'What MASC did behind the scenes, the latest first.')}</p>
+          <p className="ov-sub">${say('MASC가 뒤에서 한 일입니다. 최근 것이 위에 있습니다.', 'What MASC did behind the scenes, the latest first.')} <${KeptElsewhere} /></p>
         </div>
         ${canRead && html`<${ReadAgain} reads=${[read]} onReread=${() => load('manual')} />`}
       </header>
@@ -196,14 +225,23 @@ export function JobRunsTab({ onInspect }: WorkspaceViewProps) {
         ? html`<p className="ap-muted" role="status">${say('관리자만 볼 수 있습니다.', 'Only an admin can see this.')}</p>`
         : html`
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <${SegmentedControl}
-              ariaLabel=${say('작업 종류', 'Kind of job')} value=${kind}
-              options=${KIND_FILTERS.map(({ value, words }) => ({ value, label: resolveCopy(words) }))}
-              onChange=${(next: KindFilter) => {
-                setKind(next)
-                setBehind([])
-              }}
-            />
+            ${job !== null
+              ? html`
+                <p className="flex flex-wrap items-center gap-3">
+                  <strong>${say(`「${jobWords(job).name.ko}」 기록만`, `Only the runs of “${jobWords(job).name.en}”`)}</strong>
+                  <a href=${`#${ROUTE.jobRuns}`}>${say('모든 기록 보기', 'See every run')}</a>
+                </p>
+              `
+              : html`
+                <${SegmentedControl}
+                  ariaLabel=${say('작업 종류', 'Kind of job')} value=${kind}
+                  options=${KIND_FILTERS.map(({ value, words }) => ({ value, label: resolveCopy(words) }))}
+                  onChange=${(next: KindFilter) => {
+                    setKind(next)
+                    setBehind([])
+                  }}
+                />
+              `}
             <div className="flex items-center gap-2">
               ${page && html`<span className="ap-muted tnum">${say(`모두 ${page.total}건`, counted(page.total, 'run'))}</span>`}
               <button type="button" className="btn-ghost" disabled=${behind.length === 0} onClick=${() => setBehind(behind.slice(0, -1))}>${say('더 최근', 'Newer')}</button>

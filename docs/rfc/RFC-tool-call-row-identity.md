@@ -36,7 +36,7 @@ TUI Calls 화면은 불러온 호출 100건의 tool·input·output 을 전부 �
 
 - `kc_execution_id : string option` 이다(`lib/tui_decode.mli:368`).
 - composition run summary 행은 execution_id 없이 기록된다(`lib/keeper/keeper_tool_composition_surface_observation.ml:163-205`). #37517 본문이 「보여야 한다」고 한 Skill·JEV 영수증이 이 행이다.
-- composition node 는 결과를 다시 확인해도 같은 execution_id 를 쓴다(`lib/keeper_tool_call_log.mli:373-377`). 그래서 한 스냅샷에 같은 execution_id 행이 여럿 있을 수 있다.
+- composition node 는 결과를 다시 확인해도 같은 execution_id 를 쓴다(`lib/keeper_tool_call_row.mli` 의 `physical_execution_id`). 그래서 한 스냅샷에 같은 execution_id 행이 여럿 있을 수 있다.
 - execution_id 는 실행 하나를 부르는 이름이다. 행 하나를 부르는 이름이 아니다.
 
 ### 1.2 색인 위치(`Keeper_tool_call_index.position`)
@@ -56,7 +56,7 @@ decode 한 필드나 행 바이트를 비교하면 같은 행을 다시 찾을 �
 ### D1. `log_call` 이 행을 만들 때 `record_id` 를 만든다
 
 - 새 id 모듈 `Ids.Tool_call_record_id` 를 둔다. 값은 UUIDv4 문자열이다. `Ids.Agent_id` 와 같이 `Ids.new_uuid_v4` 로 만든다(`lib/types/ids.ml:43-51`).
-- `log_call` 이 행 JSON 을 만들 때 한 번 만들어, `record_kind` 옆에 `"record_id"` 로 쓴다(`lib/keeper_tool_call_log.ml:1278-1281`).
+- `log_call` 이 호출마다 한 번 만들고, `Keeper_tool_call_row.to_json` 이 `record_kind` 옆에 `"record_id"` 로 쓴다.
 - `Tool_call`·`Composition_run`·`Lifecycle_event` 세 종류 모두 쓴다. 장부에 쓰는 길은 `log_call` 하나뿐이다.
 - 한 번의 `log_call` 이 만든 행은 실패 뒤 다시 써도 같은 값을 들고 간다. 큐에 다시 넣는 길(`keeper_tool_call_log.ml:706-737`)은 이미 만든 JSON 을 그대로 다시 쓴다.
 

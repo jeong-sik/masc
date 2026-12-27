@@ -13,9 +13,9 @@ const every = (text: string, pattern: RegExp) => new Set([...text.matchAll(patte
 /** The custom properties that a text asks for. */
 export const usedIn = (text: string): ReadonlySet<string> => every(text, USED)
 
-/** The custom properties that nothing gives a value: neither a line of the foundation nor the sheet, and none of `given`, which this program puts there. */
-export function unnamed(sheet: string, foundation: Foundation | undefined, given: readonly string[] = []): string[] {
-  const decided = new Set([...given, ...foundation?.definitions.map(d => cssName(d.name)) ?? []]), own = every(sheet, SET)
+/** The custom properties that nothing gives a value: neither a line of the foundation nor the sheet. */
+export function unnamed(sheet: string, foundation: Foundation | undefined): string[] {
+  const decided = new Set(foundation?.definitions.map(d => cssName(d.name))), own = every(sheet, SET)
   return [...usedIn(sheet)].filter(name => !decided.has(name) && !own.has(name))
 }
 

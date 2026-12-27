@@ -12,8 +12,6 @@ type error =
   | Missing_caller_query
   | Invalid_control_role of { message_index : int; role : Types.role }
   | Non_text_control of { message_index : int }
-  | Invalid_system_frame
-  | Invalid_user_frame
   | Context_must_follow_user of { message_index : int }
   | Context_must_precede_assistant of { message_index : int }
 [@@deriving show]
@@ -27,8 +25,6 @@ let error_to_string = function
   | Non_text_control {message_index} ->
     Printf.sprintf "control at history index %d is not representable as system text"
       message_index
-  | Invalid_system_frame -> "initial system frame must have scalar text content"
-  | Invalid_user_frame -> "user message has invalid wire content"
   | Context_must_follow_user {message_index} ->
     Printf.sprintf "turn-scoped context at history index %d must follow a user/tool-result span" message_index
   | Context_must_precede_assistant {message_index} ->
@@ -340,83 +336,4 @@ let lower policy messages =
     Result.map (fun { initial_system; retained } ->
       split_rows (match initial_system with None -> retained | Some row -> row :: retained))
       (place policy ~message_of:snd (indexed messages))
-;;
-
-let encode_user_boundary policy ~(message : Types.message) wire =
-  match policy, message.role, message.origin with
-  | (Initial_system_native_tools | Initial_system_tool_response_media), User,
-    (Conversation | Outside_context) ->
-    let quote text = `String (Yojson.Safe.to_string (`String text)) in
-    let content = function
-      | `String text -> Ok (quote text)
-      | `List parts ->
-        Ok (`List (List.map (function
-          | `Assoc fields when List.assoc_opt "type" fields = Some (`String "text") ->
-            `Assoc (List.map (fun (key,value) ->
-              match key,value with
-              | "text", `String text -> key,quote text
-              | _ -> key,value) fields)
-          | part -> part) parts))
-      | _ -> Error Invalid_user_frame
-    in
-    let rec loop result = function
-      | [] -> Ok (List.rev result)
-      | `Assoc fields :: rest ->
-        (match List.assoc_opt "content" fields with
-         | None -> Error Invalid_user_frame
-         | Some value -> Result.bind (content value) (fun value ->
-             loop (`Assoc (List.map (fun (key,original) ->
-               if key = "content" then key,value else key,original) fields) :: result) rest))
-      | _ :: _ -> Error Invalid_user_frame
-    in
-    loop [] wire
-  | (Initial_system_native_tools | Initial_system_tool_response_media), User, Tool_result_followup ->
-    let text_part text = `Assoc ["type", `String "text"; "text", `String text] in
-    let wrap = function
-      | `String text -> Ok (`String ("<tool_response>\n" ^ text ^ "\n</tool_response>"))
-      | `List parts -> Ok (`List (text_part "<tool_response>" :: parts @ [text_part "</tool_response>"]))
-      | _ -> Error Invalid_user_frame
-    in
-    let rec loop result = function
-      | [] -> Ok (List.rev result)
-      | `Assoc fields :: rest ->
-        (match List.assoc_opt "content" fields with
-         | None -> Error Invalid_user_frame
-         | Some content ->
-           Result.bind (wrap content) (fun content ->
-             let fields = List.map (fun (key,value) ->
-               if key = "content" then key,content else key,value) fields in
-             loop (`Assoc fields :: result) rest))
-      | _ :: _ -> Error Invalid_user_frame
-    in
-    loop [] wire
-  | (Preserve_positions | Omit_historical_system_context | Turn_scoped_system_context), _, _
-  | (Initial_system_native_tools | Initial_system_tool_response_media), (System | Assistant | Tool), _
-  | (Initial_system_native_tools | Initial_system_tool_response_media), User,
-      (System_context | Historical_system_context | Recovery_instruction | Agent_instruction) ->
-    Ok wire
-;;
-
-let prepend_system_prompt policy ~system_prompt messages =
-  match system_prompt with
-  | None -> Ok messages
-  | Some prompt when Api_common.string_is_blank prompt -> Ok messages
-  | Some prompt ->
-    let prompt = Utf8_sanitize.sanitize prompt in
-    let prepend () =
-      Ok (`Assoc ["role", `String "system"; "content", `String prompt] :: messages)
-    in
-    match policy, messages with
-    | (Preserve_positions | Omit_historical_system_context | Turn_scoped_system_context), _
-    | (Initial_system_native_tools | Initial_system_tool_response_media), [] -> prepend ()
-    | (Initial_system_native_tools | Initial_system_tool_response_media), first :: rest ->
-      (match first with
-       | `Assoc fields when List.assoc_opt "role" fields = Some (`String "system") ->
-         (match List.assoc_opt "content" fields with
-          | Some (`String content) ->
-            Ok (`Assoc (List.map (fun (key,value) ->
-              if key = "content" then key, `String (prompt ^ "\n\n" ^ content)
-              else key,value) fields) :: rest)
-          | _ -> Error Invalid_system_frame)
-       | _ -> prepend ())
 ;;

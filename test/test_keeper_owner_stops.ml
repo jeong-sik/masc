@@ -942,8 +942,8 @@ let test_chat_stop_after_a_failed_settle_names_nothing_current () =
        | _ -> fail "a released slot's token still named something")
 ;;
 
-(* A maintenance run is an internal transaction (paused-work transfer,
-   operator queue execute); its caller matches a value or a typed error, not
+(* A maintenance run is an internal transaction (operator queue execute,
+   session cleanup); its caller matches a value or a typed error, not
    an operator cancellation. The slot it holds carries a token like any other
    running turn, so the TUI offers Esc for it; the Owner answers and cancels
    nothing. *)

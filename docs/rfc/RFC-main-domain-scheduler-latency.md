@@ -47,7 +47,7 @@ TUI 와 대시보드가 느린 이유는 메인 Eio 도메인이 자기 일을 �
 ## 3. Phase 0 설계 (이 PR)
 
 - `Scheduler_lag` (lib/core): 100ms 주기로 monotonic 클록에서 자고, 늦게 깬 만큼을 600칸 링에 기록한다. 링은 슬롯마다 `Atomic.t` 다. 요약은 nearest-rank p50/p95/p99/max/mean 과 1초 이상 stall 수.
-- 프로브는 `mark_owner_state_ready` 직후 메인 도메인에서 fork 한다. 부팅 재생은 정상 상태 lag 로 세지 않는다. 프로브 안의 예외는 프로브만 멈추고 `stopped_reason` 으로 보고한다. 서버 switch 를 취소하지 않는다.
+- 프로브는 `Server_startup_state.mark_state_ready` 직후 메인 도메인에서 fork 한다. 부팅 재생은 정상 상태 lag 로 세지 않는다. 프로브 안의 예외는 프로브만 멈추고 `stopped_reason` 으로 보고한다. 서버 switch 를 취소하지 않는다.
 - `/health` `.gc` 에 `minor_collections`·`major_collections`·`forced_major_collections`·`minor_words`·`promoted_words`·`major_words`·`space_overhead` 를 더한다. 전부 누적값이라 두 번 읽으면 비율이 나온다. `Gc.quick_stat` 그대로다.
 - `/health` `.scheduler` 는 `probe` 상태, `interval_ms`, `window_s`, `stall_threshold_ms`, `samples`, 백분위, `stalls`, `pool_domains` 를 싣는다.
 - `scripts/harness/perf/scheduler_lag_probe.sh` 는 실행 중인 서버에 붙어 `/health` 지연 백분위, `.scheduler`, 두 번 읽은 `.gc` 의 비율을 찍는다. 문턱값은 없다. 기준선이 먼저다.

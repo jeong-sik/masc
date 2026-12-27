@@ -5,10 +5,11 @@
     @stability Internal
     @since 0.93.1 *)
 
-(** Read one chunk object's visible text: a plain string, or a block's
-    "text" member. Chunk-list models (mistral-large-4, #49352) stream the
-    answer inside such blocks; the streaming parser shares this read. *)
-val text_of_openai_content_block : Yojson.Safe.t -> string option
+(** The visible text of a [content] value: a plain string, or the "text" of
+    each block joined. Chunk-list models (mistral-large-4, #49352) stream the
+    answer inside such blocks; the streaming parser shares this read. Empty
+    string when the shape carries none. *)
+val text_content_of_openai_content : Yojson.Safe.t -> string
 
 (** Concatenate the thinking text a list-shaped content carries under
     thinking[].text. Empty string when the shape carries none. *)

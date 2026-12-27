@@ -208,9 +208,8 @@ let resolved_session_owner session_id =
   match Server_mcp_transport_http_session.session_owner session_id with
   | Some _ as owner -> owner
   | None ->
-      (match Session.McpSessionStore.peek session_id with
-       | Some { Session.McpSessionStore.agent_name = Some _ as owner; _ } -> owner
-       | Some { Session.McpSessionStore.agent_name = None; _ } | None -> None)
+      Option.bind (Mcp_session_store.find session_id)
+        (fun (session : Mcp_session_store.session) -> session.agent_name)
 
 let verify_post_session_owner ~(principal : Request_principal.t) ~session_id =
   match resolved_session_owner session_id with

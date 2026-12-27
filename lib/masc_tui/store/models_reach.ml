@@ -8,6 +8,26 @@ let keepers count =
     ~ko:(Printf.sprintf "Keeper %d명" count)
     ~en:(if count = 1 then "1 Keeper" else Printf.sprintf "%d Keepers" count)
 
+let of_the_spare =
+  Say.make ~ko:"한 순서의 모델이 모두 실패하면 그 순서의 Keeper가 여기로 넘어옵니다."
+    ~en:"When every model of an order fails, its Keepers come here."
+
+let first_names ~most names =
+  let count = List.length names in
+  (* "And 1 more" takes the room of the name that it leaves out. *)
+  let said = if count = most + 1 then count else min count most in
+  (String.concat ", " (List.take said names), count - said)
+
+let keepers_named ~most names =
+  let said, rest = first_names ~most names in
+  if rest > 0 then
+    Say.make
+      ~ko:(Printf.sprintf "Keeper %s 외 %d명" said rest)
+      ~en:(Printf.sprintf "Keepers %s and %d more" said rest)
+  else
+    Say.make ~ko:("Keeper " ^ said)
+      ~en:((match names with [ _ ] -> "Keeper " | _ -> "Keepers ") ^ said)
+
 let moved_keepers = function
   | [ name ] -> Say.make ~ko:(name ^ " Keeper를") ~en:name
   | names ->
@@ -18,6 +38,11 @@ let jobs count =
   Say.make
     ~ko:(Printf.sprintf "내부 작업 %d개" count)
     ~en:(if count = 1 then "1 internal job" else Printf.sprintf "%d internal jobs" count)
+
+let patches count =
+  Say.make
+    ~ko:(Printf.sprintf "패치 %d개" count)
+    ~en:(if count = 1 then "1 patch" else Printf.sprintf "%d patches" count)
 
 let users ~walkers ~followers =
   let who = keepers walkers and what = jobs followers in
@@ -53,9 +78,7 @@ let step (settings : Wire_models.t) ~elsewhere owner step =
       let who = keepers count in
       match count, step with
       | 0, _ when Option.equal String.equal settings.spare_order (Some name) ->
-          Some
-            (Say.make ~ko:"다른 순서의 모델이 모두 실패하면 해당 순서의 Keeper가 여기로 넘어옵니다."
-               ~en:"Used as fallback when every model in another order fails.")
+          Some of_the_spare
       | 0, _ ->
           Some
             (Say.make ~ko:"이 순서를 사용하는 Keeper가 아직 없습니다."
@@ -322,7 +345,8 @@ let along (settings : Wire_models.t) edit =
       | Enable_account { enabled = true; _ }
       | Label_account _ | Limit_account _ | Disconnect_account _ | Enable_job _ | Limit_job _ )
   | Add_step _ | Change_step _ | Drop_values _ | Move_step _ | Remove_step _ | New_order _
-  | Limit_order _ | Remove_order _ | Replace_model _ | Move_account _ | Put_in_order _
+  | Limit_order _ | Remove_order _ | Remove_orders _
+  | Replace_model _ | Move_account _ | Put_in_order _
   | Start_from _ | Leave_default _ | Follow_default _ ->
       []
 
@@ -355,8 +379,7 @@ let limited typed =
            ~en:(Printf.sprintf "This order uses at most %s of context." count))
   |> Option.to_list
 
-(* The two keys that make it differ only in who uses it. *)
-let who_uses (settings : Wire_models.t) name =
+let who_uses (settings : Wire_models.t) name ~for_everybody =
   match settings.orders, settings.keepers with
   | [], [] ->
       [
@@ -371,15 +394,14 @@ let who_uses (settings : Wire_models.t) name =
   | [], _ :: _ ->
       [ Say.make ~ko:"모든 Keeper가 이 순서를 사용합니다." ~en:"Every Keeper uses this order." ]
   | _ :: _, [] -> []
+  | _ :: _, _ :: _ when for_everybody -> along settings (For_everybody name)
   | _ :: _, _ :: _ ->
-      let moved = Say.concat ~sep:" " (along settings (For_everybody name)) in
       [
-        Say.make ~ko:"Enter로 만들면 Keeper는 지금 순서를 그대로 사용합니다."
-          ~en:"With Enter, Keepers stay on the orders they use now.";
-        Say.make ~ko:("*로 만들면 " ^ moved.ko) ~en:("With *, " ^ moved.en);
+        Say.make ~ko:"Keeper는 지금 순서를 그대로 사용합니다."
+          ~en:"Keepers stay on the orders they use now.";
       ]
 
-let ready settings ~(first : Models_choice.chosen) ~next =
+let ready settings ~(first : Models_choice.chosen) ~next ~for_everybody =
   let name = Models_decision.new_name settings ~first:first.call.spec.model in
   let count = 1 + List.length next in
   limited (limits (first :: next))
@@ -392,7 +414,7 @@ let ready settings ~(first : Models_choice.chosen) ~next =
           (Printf.sprintf "Creates “%s” with %s. Type a name to add another." name
              (if count = 1 then "1 model" else Printf.sprintf "%d models" count));
     ]
-  @ who_uses settings name
+  @ who_uses settings name ~for_everybody
 
 let choice settings (choice : Models_choice.t) line =
   let settled =
@@ -414,7 +436,7 @@ let choice settings (choice : Models_choice.t) line =
           | Error _ -> 0
         in
         Option.to_list (step owner count) @ followers settings [ owner ]
-    | New_order chosen ->
+    | New_order { for_everybody; chosen } ->
         let first =
           match chosen with
           | { call; _ } :: _ -> call.spec.model
@@ -429,7 +451,7 @@ let choice settings (choice : Models_choice.t) line =
         and next = Say.make ~ko:"다음 모델은 +로 추가합니다." ~en:"Add more with +." in
         limited (Models_choice.typed_limit choice line :: limits chosen)
         @ [ (if chosen = [] then Say.concat ~sep:" " [ becomes; next ] else becomes) ]
-        @ who_uses settings name
+        @ who_uses settings name ~for_everybody
     | Everywhere { service; model } -> replaced settings choice ~service ~model line
     | Describe _ -> []
   in

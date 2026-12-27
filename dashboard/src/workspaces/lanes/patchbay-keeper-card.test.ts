@@ -208,15 +208,6 @@ describe('KeeperNowCard', () => {
     }
   })
 
-  it('has a word for every wake mode', () => {
-    expect([wakeModeText('STEER'), wakeModeText('NOW'), wakeModeText('AT_TICK'), wakeModeText('CARRY')]).toEqual([
-      '진행 중인 턴에 알림',
-      '즉시 깨움',
-      '주기마다 모아서',
-      '다음 턴에 동봉',
-    ])
-  })
-
   it.each([
     ['unread', KEEPER_CARD_TEXT.unread],
     ['quiet', KEEPER_CARD_TEXT.quiet],

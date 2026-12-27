@@ -242,6 +242,11 @@ let settings (s : G.model_settings) =
       keepers;
       jobs;
       media;
+      patches =
+        List.map
+          (fun ({ name; orders; follows_default } : G.patch) : patch ->
+            { name; orders; follows_default })
+          s.patches;
     }
 
 let path = Model_settings_graphql_query.get_path

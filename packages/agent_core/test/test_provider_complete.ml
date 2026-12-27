@@ -2262,6 +2262,24 @@ let test_cache_anthropic_volatile_tail_places_explicit_prefix_breakpoint () =
   in
   Alcotest.(check string) "earlier text block holds cache_control" "ephemeral"
     (earlier_block |> member "cache_control" |> member "type" |> to_string);
+  (* A control character is sent as a space, and the API refuses a marker on
+     a blank text. *)
+  let blank_msgs =
+    [ user_msg "stable user"
+    ; make_message ~role:Assistant [ Text "\000" ]
+    ; with_origin System_context (user_msg "ephemeral clock")
+    ]
+  in
+  let marked =
+    BA.build_request ~config ~messages:blank_msgs ()
+    |> Yojson.Safe.from_string
+    |> member "messages"
+    |> to_list
+    |> List.map (fun message ->
+      message |> member "content" |> index 0 |> member "cache_control" <> `Null)
+  in
+  Alcotest.(check (list bool)) "a text that is blank on the wire holds no marker"
+    [ true; false; false ] marked;
   (* #209 #2: Kimi's Anthropic-compatible wire (kimi_coding_anthropic with
      supports_prompt_caching = true) honors ONLY top-level cache_control and
      ignores message-block markers, so trailing volatile context must preserve

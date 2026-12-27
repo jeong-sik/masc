@@ -266,7 +266,7 @@ let test_named_scope_survives_unretained_payload_or_outcome () =
     in
     let large =
       record ~keeper:"alice" ~wire_outcome:Tool_result.Ok
-        (String.make (2 * Keeper_tool_call_log.max_output_len) 'x')
+        (String.make (2 * Keeper_tool_call_row.max_output_len) 'x')
     in
     check_unreadable_location "retains named scope when argument preview is truncated" large;
     let unsettled = record ~keeper:"bob" ~wire_outcome:Tool_result.Unknown "small" in

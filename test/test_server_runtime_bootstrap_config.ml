@@ -247,29 +247,6 @@ let test_bootstrap_skip_mode_creates_nothing () =
       Alcotest.(check bool) "config root not created" false
         (Sys.file_exists config_root))
 
-let test_constructor_is_pure () =
-  with_temp_dir "startup-pure" (fun dir ->
-      let agents_dir = Workspace.agents_dir (Workspace.default_config dir) in
-      Fs_compat.mkdir_p agents_dir;
-      write_file (Filename.concat agents_dir "alice.json") "{}";
-      let state = Mcp_server.For_testing.create_state ~base_path:dir in
-      Alcotest.(check int) "constructor does not restore persisted sessions" 0
-        (List.length (Session.connected_agents state.Mcp_server.session_registry)))
-
-let test_restore_persisted_sessions_uses_flat_agents_dir () =
-  with_temp_dir "startup-scope" (fun dir ->
-      let state = Mcp_server.For_testing.create_state ~base_path:dir in
-      let agents = Workspace.agents_dir (Mcp_server.workspace_config state) in
-      Fs_compat.mkdir_p agents;
-      write_file (Filename.concat agents "test-agent.json") "{}";
-      Server_runtime_bootstrap.restore_persisted_sessions state;
-      let restored =
-        Session.connected_agents state.Mcp_server.session_registry |> List.sort String.compare
-      in
-      Alcotest.(check (list string))
-        "restore uses flat agents dir"
-        [ "test-agent" ] restored)
-
 let test_keeper_paths_use_masc_root () =
   with_temp_dir "startup-masc-root" (fun dir ->
       let config = Workspace.default_config dir in
@@ -677,10 +654,6 @@ let suites =
             `Quick test_bootstrap_empty_mode_creates_scaffold_without_files
       ; Alcotest.test_case "bootstrap skip mode creates nothing" `Quick
             test_bootstrap_skip_mode_creates_nothing
-      ; Alcotest.test_case "constructors stay pure" `Quick
-            test_constructor_is_pure
-      ; Alcotest.test_case "restore_persisted_sessions uses flat agents dir"
-            `Quick test_restore_persisted_sessions_uses_flat_agents_dir
       ; Alcotest.test_case "keeper paths use the masc root" `Quick
             test_keeper_paths_use_masc_root
       ; Alcotest.test_case "keeper tool call log uses the masc root" `Quick

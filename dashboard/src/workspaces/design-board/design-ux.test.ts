@@ -59,10 +59,14 @@ describe('design-board pure UX logic', () => {
     expect(zoomIn('fit', 1)).toBe(2)
     expect(zoomIn(0.5, 1)).toBe(1)
     expect(zoomIn(1, 1)).toBe(2)
-    expect(zoomIn(2, 1)).toBe(2)
+    // The keys go on where the buttons end, as near as a pinch.
+    expect(zoomIn(2, 1)).toBe(4)
+    expect(zoomIn(4.2, 1)).toBe(8)
+    expect(zoomIn(8, 1)).toBe(8)
 
     expect(zoomOut('fit', 1)).toBe(0.5)
     expect(zoomOut('fit', 0.4)).toBe('fit')
+    expect(zoomOut(8, 1)).toBe(4)
     expect(zoomOut(2, 1)).toBe(1)
     expect(zoomOut(1, 1)).toBe(0.5)
     expect(zoomOut(0.5, 1)).toBe(0.5)

@@ -9,20 +9,22 @@ let ensure_local_operator_login ~base_path ~port =
     Masc_cli_owner_upgrade.ensure_local_operator_login ~clock ~base_path ~port)
 
 (* Every step in one run, without the screens. *)
-let run_every_step base_path port ~open_browser sandbox =
+let run_every_step base_path port ~open_browser ~models_later sandbox =
   Masc_cli_setup.run_with_selection ~base_path ~port ~open_browser ~sandbox
     (* A person running setup on a terminal makes the workspace the default for
        later commands; a scripted setup does not change the machine's
        default. *)
     ~initialize:(fun () ->
       Masc_cli_init.init_for_setup ~base_path ~record_default:(Masc_cli_workspace.stdio_is_a_terminal ()))
-    ~validate_runtime:(fun () -> Masc_cli_models.last_check ~base_path ~port)
+    ~models:
+      (if models_later then Masc_cli_setup.Connected_later
+       else Masc_cli_setup.Asked (fun () -> Masc_cli_models.last_check ~base_path ~port))
     ~prepare_image:(fun ~backend ~config_root ->
       Masc_cli_sandbox_image.sandbox_image_ensure_exit ~config_root
         (Masc.Sandbox_readiness.microvm_backend backend))
     ~login:(fun () -> ensure_local_operator_login ~base_path ~port)
     ~load_models:(fun ~config_root -> Masc_cli_models.load_saved ~config_root ~base_path ~port)
-    ~open_patchbay:(fun () -> Masc_cli_dashboard.run ~base_path ~port ~page:Dashboard_page.Patchbay)
+    ~open_page:(fun page -> Masc_cli_dashboard.run ~base_path ~port ~page)
 
 (* The sandbox backend setup checks and prepares the base image for, from its
    two flags. cmdliner cannot fail a flag on the value of another, so the
@@ -59,7 +61,9 @@ let sandbox_selection sandbox_profile microvm_backend =
 
 let cmd =
   let no_browser = Arg.(value & flag & info ["no-browser"]
-    ~doc:"Leave the browser closed at the end and print the command that opens Patchbay.") in
+    ~doc:"Leave the browser closed at the end and print the command that opens the dashboard.") in
+  let models_later = Arg.(value & flag & info ["models-later"]
+    ~doc:"Ask no model. Setup prepares the rest and opens the Models screen, where you connect one.") in
   let connect =
     Arg.(value & opt (some string) None & info ["connect"] ~docv:"SERVICE"
       ~doc:"Connect this model service with the login or key this computer has, ask it one \
@@ -84,13 +88,16 @@ let cmd =
     in
     Arg.(value & opt (some string) None & info [ "microvm-backend" ] ~docv:"BACKEND" ~doc)
   in
-  let run base_path requested_port no_browser connect sandbox_profile microvm_backend =
+  let run base_path requested_port no_browser models_later connect sandbox_profile microvm_backend =
     match connect, sandbox_selection sandbox_profile microvm_backend with
     | (Some _ | None), (`Error _ as error) -> error
     | Some _, `Ok (Some _) ->
       `Error (false, "--connect stops after the model: prepare the sandbox with another masc setup")
+    | Some _, `Ok None when models_later ->
+      `Error (false, "--connect connects a model now: leave --models-later out")
     | (Some _ | None), `Ok sandbox ->
-      if Option.is_none connect && not no_browser && Option.is_none sandbox && Masc_cli_workspace.stdio_is_a_terminal ()
+      if Option.is_none connect && not no_browser && not models_later && Option.is_none sandbox
+         && Masc_cli_workspace.stdio_is_a_terminal ()
       then
         `Ok (Masc_cli_onboarding.run ~base_path ~port:requested_port (Journey { resume = false }))
       else
@@ -101,7 +108,7 @@ let cmd =
           (match Masc_cli_workspace.resolve_connection_port (Some path) requested_port, connect with
            | Ok port, None ->
              `Ok (run_every_step path (Workspace_connection.to_int port)
-                    ~open_browser:(not no_browser) sandbox)
+                    ~open_browser:(not no_browser) ~models_later sandbox)
            | Ok port, Some service ->
              `Ok (Masc_cli_onboarding.run ~base_path:(Some path)
                     ~port:(Some (Workspace_connection.to_int port)) (Connect service))
@@ -112,8 +119,8 @@ let cmd =
   in
   Cmd.v
     (Cmd.info "setup"
-       ~doc:"Verify the workspace's model, prepare a sandbox image when asked, and open Patchbay.")
-    Term.(ret (const run $ Masc_cli_workspace.requested_base_path $ Masc_cli_workspace.port_argument $ no_browser $ connect $ sandbox_profile
+       ~doc:"Verify the workspace's model, prepare a sandbox image when asked, and open the dashboard.")
+    Term.(ret (const run $ Masc_cli_workspace.requested_base_path $ Masc_cli_workspace.port_argument $ no_browser $ models_later $ connect $ sandbox_profile
                $ microvm_backend))
 
 let preflight_cmd =

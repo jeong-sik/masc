@@ -19,6 +19,14 @@ val split :
     context. [None] if the tail is absent or other fresh context interrupts
     the prefix. The codec still checks which prefix blocks it can mark. *)
 
+val mark_last :
+  marked:('item -> 'wire option) ->
+  plain:('item -> 'wire) ->
+  'item list ->
+  'wire list option
+(** The items with the marker on the last one [marked] can put it on, and
+    [plain] for every other. [None] when it can go on none of them. *)
+
 val retained_context_before_results : _ Types.message_with list -> int option
 (** Zero-based index of the latest retained outside context that follows
     the caller's input, if that turn contains a tool result. Later context

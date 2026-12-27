@@ -28,7 +28,7 @@ let add_row gathered row =
       unread = gathered.unread @ [ "a row selected by execution has no execution" ] }
   | Some execution ->
     let made, unread =
-      match Keeper_tool_call_log.made_attachments_of_row row with
+      match Keeper_tool_call_row.made_attachments_of_row row with
       | Ok made -> made, gathered.unread
       | Error detail ->
         [], gathered.unread @ [ Printf.sprintf "tool call %s names its files wrongly: %s" execution detail ]

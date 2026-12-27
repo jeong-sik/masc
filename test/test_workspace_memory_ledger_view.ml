@@ -117,12 +117,12 @@ let test_curator_ledger_reads_its_own_generation_in_an_mvcc_workspace () =
                 | Error e -> Alcotest.fail e)
         ~claim in
     (match
-       Masc.World_memory_store.upsert_fact ~base_path ~now:100. ~actor:"writer"
+       Masc.World_memory_facts.put ~base_path ~now:100. ~actor:"writer"
          ~fact_id ~claim ~scope ~category:Masc.Keeper_memory_os_types.Fact ~facets:[]
          ~provenance:(Proposed_by { keeper_id = "writer"; source_fact_ids = [] })
          ~lifecycle:Working
      with
-     | Error error -> Alcotest.fail (Masc.World_memory_store.error_to_string error)
+     | Error error -> Alcotest.fail (Masc.World_memory_db.error_to_string error)
      | Ok _ -> ());
     let snapshot = View.resolve_snapshot ~reads_keeper:reads_all ~base_path |> require in
     View.summary_in_snapshot snapshot |> require |> check_summary "resolved curator" current;
@@ -321,24 +321,23 @@ let test_a_ledger_read_is_cut_for_its_reader () = with_base (fun base_path ->
       (but_for_its_id (detail reads_writer id) = unknown)) withheld_ids)
 
 module World = Masc.World_memory_types
-module World_store = Masc.World_memory_store
 
-let require_world value = Result.map_error World_store.error_to_string value |> require
+let require_world value = Result.map_error Masc.World_memory_db.error_to_string value |> require
 
 let world_write ?(proposers = ["writer"]) ~base_path ~fact_id ~scope ~now ~actor claim =
   let proposal keeper_id : World.proposal = { keeper_id; source_fact_ids = [] } in
   let provenance = match List.map proposal proposers with
     | [ only ] -> World.Proposed_by only
     | ([] | _ :: _ :: _) as several -> World.Proposed_by_keepers several in
-  World_store.upsert_fact ~base_path ~fact_id ~scope ~now ~actor ~claim ~category:Fact
+  Masc.World_memory_facts.put ~base_path ~fact_id ~scope ~now ~actor ~claim ~category:Fact
     ~facets:[] ~provenance ~lifecycle:Working
   |> require_world
 
-let capture (fact : World.world_fact) : World_store.captured_fact_version =
+let capture (fact : World.world_fact) : Masc.World_memory_fact_history.captured =
   { fact_id = fact.fact_id; revision = fact.revision; updated_seq = fact.updated_seq; claim = fact.claim }
 
 let history ~base_path (fact : World.world_fact) =
-  match World_store.read_fact_histories_for_reply ~base_path [capture fact] |> require_world with
+  match Masc.World_memory_fact_history.read ~base_path [capture fact] |> require_world with
   | [ result ] -> result
   | _ -> Alcotest.fail "the batch changed the requested cardinality"
 
@@ -348,65 +347,49 @@ let require_history = function
 
 let change_history_fixture ~base_path sql =
   let module Sqlite = Masc_sqlite3.Sqlite3 in
-  let db = Sqlite.db_open (World_store.db_path ~base_path) in
+  let db = Sqlite.db_open (Masc.World_memory_db.db_path ~base_path) in
   Fun.protect ~finally:(fun () -> ignore (Sqlite.db_close db : bool)) (fun () ->
     let rc = Sqlite.exec db sql in
     if not (Sqlite.Rc.is_success rc) then Alcotest.fail (Sqlite.errmsg db))
 
-let test_world_exact_history_migrates_and_outlives_feed () = with_base (fun base_path ->
+let test_world_history_outlives_the_log () = with_base (fun base_path ->
   let scope = "workspace" in
-  let create ~now claim =
-    let fact_id =
-      World.fact_id_of_claim
-        ~scope:(match World.scope_of_string scope with
-                | Ok s -> s
-                | Error e -> Alcotest.fail e)
-        ~claim in
-    world_write ~base_path ~fact_id ~scope ~now ~actor:"librarian:opaque" claim
-  in
-  let legacy = create ~now:20. "first known release rule" in
-  let malformed = create ~now:21. "record with malformed legacy evidence" in
+  let claim = "first known release rule" in
+  let fact_id = World.fact_id_of_claim ~scope:(World.scope_of_string scope |> require) ~claim in
+  let first = world_write ~base_path ~fact_id ~scope ~now:20. ~actor:"librarian:opaque" claim in
   change_history_fixture ~base_path
-    (Printf.sprintf
-       "DROP TABLE world_fact_history; UPDATE world_change_evidence SET evidence = '{}' WHERE seq = %d;"
-       malformed.updated_seq);
-  let retained = history ~base_path legacy |> require_history in
-  Alcotest.(check bool) "exact old typed evidence is readable before any writer upgrades" true
-    (retained.complete && retained.captured.writer = None);
-  Alcotest.(check bool) "current public text cannot replace malformed evidence" true
-    (Option.is_none (history ~base_path malformed));
-  change_history_fixture ~base_path
-    (Printf.sprintf "UPDATE world_meta SET next_seq = %d;" (World_store.max_change_log_rows + 30));
-  let revised = world_write ~base_path ~fact_id:legacy.fact_id ~scope ~now:10. ~actor:"operator"
-    "updated release rule" in
+    (Printf.sprintf "UPDATE world_meta SET next_seq = %d;"
+       (Masc.World_memory_change_log.max_rows + 30));
+  let revised =
+    world_write ~base_path ~fact_id ~scope ~now:10. ~actor:"operator" "updated release rule" in
   let retired =
-    World_store.transition_fact_lifecycle ~base_path ~now:30. ~actor:"operator" ~fact_id:legacy.fact_id
+    Masc.World_memory_facts.transition ~base_path ~now:30. ~actor:"operator" ~fact_id
       ~to_lifecycle:Molted ~reason:"obsolete" |> require_world
   in
-  let feed, _ =
-    World_store.read_change_log ~reads_keeper:reads_all ~reads_fact:(Fun.const true)
-      ~base_path ~since_seq:0 ~limit:10
+  let log, _ =
+    Masc.World_memory_changes.read_log ~reads_keeper:reads_all ~base_path ~since_seq:0 ~limit:10
     |> require_world in
-  Alcotest.(check bool) "the old event really left the bounded feed" false
-    (List.exists (fun (event : World.change_event) -> event.seq = legacy.updated_seq) feed);
-  let result = history ~base_path legacy |> require_history in
-  Alcotest.(check bool) "the migrated first version still proves a complete chronology" true
-    (result.complete && result.captured.seq = legacy.updated_seq && result.captured.claim = legacy.claim);
+  Alcotest.(check (list int)) "the bounded log dropped the first change"
+    [revised.updated_seq; retired.updated_seq]
+    (List.map (fun (event : World.change_event) -> event.seq) log);
+  let result = history ~base_path first |> require_history in
+  Alcotest.(check bool) "the first version still proves a complete chronology" true
+    (result.complete && result.captured.seq = first.updated_seq && result.captured.claim = claim
+     && result.captured.writer = None);
   Alcotest.(check (list int)) "ledger order wins over decreasing timestamps"
-    [legacy.updated_seq; revised.updated_seq; retired.updated_seq]
-    (List.map (fun (event : World_store.fact_history_event) -> event.seq) result.events);
+    [first.updated_seq; revised.updated_seq; retired.updated_seq]
+    (List.map (fun (event : Masc.World_memory_fact_history.event) -> event.seq) result.events);
   Alcotest.(check bool) "revision bodies and lifecycle actions are exact" true
-    (List.map (fun (event : World_store.fact_history_event) -> event.claim, event.action) result.events
-     = [legacy.claim, Recorded; revised.claim, Revised; retired.claim, Retracted]);
-  Alcotest.(check bool) "the malformed retained event was never backfilled" true
-    (Option.is_none (history ~base_path malformed));
-  let valid = capture legacy in
+    (List.map (fun (event : Masc.World_memory_fact_history.event) -> event.claim, event.action)
+       result.events
+     = [first.claim, Recorded; revised.claim, Revised; retired.claim, Retracted]);
+  let valid = capture first in
   let wrong = { valid with claim = "text from another version" } in
-  let queried = World_store.read_fact_histories_for_reply ~base_path [wrong; valid; capture revised]
+  let queried = Masc.World_memory_fact_history.read ~base_path [wrong; valid; capture revised]
     |> require_world in
   Alcotest.(check bool) "each batch request proves its own identity and revision" true
     (match queried with
-     | [None; Some first; Some second] -> first.captured.claim = legacy.claim && second.captured.claim = revised.claim
+     | [None; Some first; Some second] -> first.captured.claim = claim && second.captured.claim = revised.claim
      | _ -> false))
 
 let test_world_exact_history_uses_public_visibility_at_write_and_read () = with_base (fun base_path ->
@@ -431,11 +414,11 @@ let test_world_exact_history_uses_public_visibility_at_write_and_read () = with_
   let result = history ~base_path first |> require_history in
   Alcotest.(check bool) "private rows and transitions out of private are excluded" true
     (not result.complete
-     && List.map (fun (event : World_store.fact_history_event) -> event.claim) result.events
+     && List.map (fun (event : Masc.World_memory_fact_history.event) -> event.claim) result.events
         = [first.claim; last.claim]);
   let captures = List.map capture [private_fact; republished] in
   Alcotest.(check bool) "current public visibility cannot prove the private-era captures" true
-    (World_store.read_fact_histories_for_reply ~base_path captures |> require_world = [None; None]))
+    (Masc.World_memory_fact_history.read ~base_path captures |> require_world = [None; None]))
 
 (* The owner in a stored scope was a Keeper's name when the row was written.
    The rule for those names has refused more of them since. *)
@@ -450,7 +433,8 @@ let test_a_private_fact_of_a_refused_name_fails_no_read () = with_base (fun base
     (Result.is_error (World.scope_of_string refused));
   change_history_fixture ~base_path
     (Printf.sprintf "UPDATE world_facts SET scope = '%s' WHERE fact_id = '%s';" refused own.fact_id);
-  let facts = World_store.list_facts ~base_path () |> require_world in
+  let { Masc.World_memory_snapshot.facts; _ } =
+    Masc.World_memory_snapshot.read ~base_path () |> require_world in
   let ids keep = List.filter_map (fun (fact : World.world_fact) ->
     if keep fact.scope then Some fact.fact_id else None) facts in
   Alcotest.(check (list string)) "the shared fact is read and shared" [ shared.fact_id ]
@@ -459,7 +443,7 @@ let test_a_private_fact_of_a_refused_name_fails_no_read () = with_base (fun base
     (ids World.is_private_scope);
   Alcotest.(check bool) "the check before an upgrade refuses no row" true
     (List.for_all (fun (_, verdict) -> Result.is_ok verdict)
-       (World_store.validate_rows ~base_path |> require_world)))
+       (Masc.World_memory_rows.check ~base_path |> require_world)))
 
 let test_world_update_and_history_share_one_transaction () = with_base (fun base_path ->
   let scope = "workspace" and claim = "committed observation" in
@@ -474,12 +458,12 @@ let test_world_update_and_history_share_one_transaction () = with_base (fun base
     {|CREATE TRIGGER unavailable_archive BEFORE INSERT ON world_fact_history
       BEGIN SELECT RAISE(ABORT, 'archive write unavailable'); END;|};
   let revision =
-    World_store.transition_fact_lifecycle ~base_path ~now:2. ~actor:"writer" ~fact_id
+    Masc.World_memory_facts.transition ~base_path ~now:2. ~actor:"writer" ~fact_id
       ~to_lifecycle:Canonical ~reason:"verified" in
   Alcotest.(check bool) "an archive failure fails the World update" true (Result.is_error revision);
   let history = history ~base_path first |> require_history in
   let current =
-    World_store.read_fact_with_edges ~reads_fact:(Fun.const true) ~base_path ~fact_id ()
+    Masc.World_memory_snapshot.read_fact_with_edges ~reads_fact:(Fun.const true) ~base_path ~fact_id ()
     |> require_world in
   Alcotest.(check bool) "the fact and its complete chronology remain at the committed revision" true
     (history.complete && history.events = [history.captured] &&
@@ -507,7 +491,7 @@ let test_world_history_ends_and_writer_are_retained () = with_base (fun base_pat
     { source_fact_ids = [memory_id]; claim = "shared observation"
     ; category = Fact; facets = []; scope; receipt = Some receipt } in
   let promote ~now promotion =
-    match World_store.apply_promotion_batch ~base_path ~now ~keeper_id:"writer"
+    match Masc.World_memory_promotion.apply ~base_path ~now ~keeper_id:"writer"
             ~shared_claim:(fun ~keeper_id:_ ~source_fact_ids:_ -> None) [promotion]
           |> require_world with
     | [fact], _, _, _ -> fact
@@ -530,14 +514,14 @@ let test_world_history_ends_and_writer_are_retained () = with_base (fun base_pat
   let first = List.hd result.events in
   Alcotest.(check bool) "bounded histories retain both known endpoints around the capture" true
     (not result.complete && first.seq = created.updated_seq && result.captured.seq = focus.updated_seq
-     && List.exists (fun (event : World_store.fact_history_event) -> event.seq = latest.updated_seq) result.events);
+     && List.exists (fun (event : Masc.World_memory_fact_history.event) -> event.seq = latest.updated_seq) result.events);
   Alcotest.(check bool) "only an explicit promotion names a Keeper writer" true
     (first.writer = Some (Librarian_promotion { keeper_id = "writer" })
      && result.captured.writer = None);
   Alcotest.(check bool) "only the committed promotion records private source coordinates" true
     (first.promotion_source_recorded && not result.captured.promotion_source_recorded);
   let read_source ~can_read_source fact ~event_seq =
-    World_store.read_promotion_source_for_reply ~base_path fact ~event_seq ~can_read_source
+    Masc.World_memory_fact_history.read_promotion_source ~base_path fact ~event_seq ~can_read_source
     |> require_world in
   let granted = String.equal "writer" in
   let fact = capture focus in
@@ -561,19 +545,19 @@ let test_missing_world_facts_cannot_displace_the_curator () =
     let value = ledger [ "Retain the existing workspace" ] in
     Ledger.save ~base_path value |> require;
     let check_absent = function
-      | Error (World_store.Invalid_state _) ->
+      | Error (Masc.World_memory_db.Invalid_state _) ->
         Alcotest.(check bool) "no World store was created" true
-          (World_store.presence ~base_path = Absent);
+          (Masc.World_memory_db.presence ~base_path = Absent);
         Alcotest.(check bool) "no database file" false
-          (Sys.file_exists (World_store.db_path ~base_path));
+          (Sys.file_exists (Masc.World_memory_db.db_path ~base_path));
         Alcotest.(check bool) "the Curator remains selected" true
           (Ledger.read_source ~base_path = Ok Curator_ledger)
       | Ok _ | Error (Db_unavailable _) -> Alcotest.fail "expected a missing fact"
     in
     let actor = "writer" and reason = "correction" and now = 100. in
-    World_store.add_edge ~base_path ~now ~actor ~from_fact_id:"a" ~to_fact_id:"b"
+    Masc.World_memory_facts.add_edge ~base_path ~now ~actor ~from_fact_id:"a" ~to_fact_id:"b"
       ~kind:Refines ~reason |> check_absent;
-    World_store.transition_fact_lifecycle ~base_path ~now ~actor ~fact_id:"a"
+    Masc.World_memory_facts.transition ~base_path ~now ~actor ~fact_id:"a"
       ~to_lifecycle:Molted ~reason |> check_absent;
     View.summary ~reads_keeper:reads_all ~base_path |> require
     |> check_summary "unchanged curator" value)
@@ -584,15 +568,15 @@ let test_invalid_first_write_keeps_the_curator () =
     let value = ledger [ "Keep the classified value" ] in
     Ledger.save ~base_path value |> require;
     let invalid label = function
-      | Error (World_store.Invalid_state _) ->
+      | Error (Masc.World_memory_db.Invalid_state _) ->
         Alcotest.(check bool) label true
           (Ledger.read_source ~base_path = Ok Curator_ledger
-           && not (Sys.file_exists (World_store.db_path ~base_path)))
+           && not (Sys.file_exists (Masc.World_memory_db.db_path ~base_path)))
       | Ok _ | Error (Db_unavailable _) -> Alcotest.fail (label ^ " should reject the request")
     in
     let proposal : World.proposal = { keeper_id = "writer"; source_fact_ids = [] } in
     let fact ?(now = 100.) ?(actor = "writer") claim provenance =
-      World_store.upsert_fact ~base_path ~now ~actor
+      Masc.World_memory_facts.put ~base_path ~now ~actor
         ~fact_id:"wf-one" ~claim ~scope:"workspace" ~category:Fact ~facets:[]
         ~provenance ~lifecycle:Working
     in
@@ -607,7 +591,7 @@ let test_invalid_first_write_keeps_the_curator () =
       { scope; claim; category = Fact; facets = []; source_fact_ids = []; receipt = None }
     in
     let submit ?(now = 100.) ?(keeper_id = "writer") items =
-      World_store.apply_promotion_batch ~base_path ~now ~keeper_id
+      Masc.World_memory_promotion.apply ~base_path ~now ~keeper_id
         ~shared_claim:(fun ~keeper_id:_ ~source_fact_ids:_ ->
           Alcotest.fail "a rejected batch began matching shared claims")
         items
@@ -615,7 +599,7 @@ let test_invalid_first_write_keeps_the_curator () =
     List.iter (fun now ->
       invalid "invalid fact clock" (fact ~now "first" (Proposed_by proposal));
       invalid "invalid batch clock" (submit ~now [promo "workspace" "valid"]);
-      invalid "invalid commit clock" (World_store.commit_digest ~base_path ~now ~actor:"writer" ()))
+      invalid "invalid commit clock" (Masc.World_memory_digest.commit ~base_path ~now ~actor:"writer" ()))
       [ Float.nan; Float.infinity; Float.neg_infinity ];
     List.iter (fun keeper_id ->
       invalid "invalid proposer" (fact "valid" (Proposed_by { proposal with keeper_id }));
@@ -634,23 +618,23 @@ let test_invalid_first_write_keeps_the_curator () =
 let test_world_database_presence_tells_unreadable_from_absent () =
   with_base (fun base_path ->
     let presence () =
-      match Masc.World_memory_store.presence ~base_path with
+      match Masc.World_memory_db.presence ~base_path with
       | Absent -> "absent"
       | Present -> "present"
       | Unreadable _ -> "unreadable"
     in
     let fold () =
-      World_store.fold_shared_claims ~base_path ~now:100.
+      Masc.World_memory_promotion.fold ~base_path ~now:100.
         ~shared_claim:(fun ~keeper_id:_ ~source_fact_ids:_ -> None)
     in
     Alcotest.(check bool) "no fold before the first write" true (fold () = Ok ([], false));
     Alcotest.(check string) "fold creates no database" "absent" (presence ());
-    let db = Masc.World_memory_store.db_path ~base_path in
+    let db = Masc.World_memory_db.db_path ~base_path in
     let parent = Filename.dirname db in
     close_out (open_out parent);
     Alcotest.(check string) "invalid parent" "unreadable" (presence ());
     Alcotest.(check bool) "blocked fold is not reported as a no-op" true (Result.is_error (fold ()));
-    (match World_store.read_snapshot ~base_path () with
+    (match Masc.World_memory_snapshot.read ~base_path () with
      | Error (Db_unavailable _) -> ()
      | Error _ | Ok _ -> Alcotest.fail "blocked world read became an empty snapshot");
     Sys.remove parent;
@@ -667,12 +651,12 @@ let test_world_database_presence_tells_unreadable_from_absent () =
                 | Error e -> Alcotest.fail e)
         ~claim in
     (match
-       Masc.World_memory_store.upsert_fact ~base_path ~now:100. ~actor:"writer"
+       Masc.World_memory_facts.put ~base_path ~now:100. ~actor:"writer"
          ~fact_id ~claim ~scope ~category:Masc.Keeper_memory_os_types.Fact ~facets:[]
          ~provenance:(Proposed_by { keeper_id = "writer"; source_fact_ids = [] })
          ~lifecycle:Working
      with
-     | Error error -> Alcotest.fail (Masc.World_memory_store.error_to_string error)
+     | Error error -> Alcotest.fail (Masc.World_memory_db.error_to_string error)
      | Ok _ -> ());
     Alcotest.(check string) "a written database" "present" (presence ());
     Alcotest.(check int) "world_memory db is owner-only" 0o600
@@ -707,7 +691,7 @@ let test_the_diff_route_answers_by_database_state () =
          (data json |> member "source" |> to_string);
        Alcotest.(check int) "diff: nothing added" 0
          (data json |> member "counts" |> member "added" |> to_int));
-    Sys.mkdir (Masc.World_memory_store.db_path ~base_path) 0o755;
+    Sys.mkdir (Masc.World_memory_db.db_path ~base_path) 0o755;
     let check_unavailable label = function
       | Ok _ -> Alcotest.fail (label ^ ": an unreadable database is not an empty answer")
       | Error (status, json) ->
@@ -722,7 +706,7 @@ let test_the_diff_route_answers_by_database_state () =
            ~range:(Range_window Window_24h) ())
     in
     check_unreadable "invalid file";
-    Sys.rmdir (World_store.db_path ~base_path);
+    Sys.rmdir (Masc.World_memory_db.db_path ~base_path);
     change_history_fixture ~base_path "CREATE TABLE unrelated(id INTEGER)";
     check_unreadable "missing schema")
 
@@ -768,12 +752,12 @@ let test_keeper_sees_only_shared_active_conflicts () = with_base @@ fun base_pat
       Alcotest.(check int) (label ^ " in the GraphQL view") conflicts (List.length view.conflicts)
   in
   let edge now (source : World.world_fact) kind (target : World.world_fact) =
-    World_store.add_edge ~base_path ~now ~actor:"writer" ~kind ~reason:"source comparison"
+    Masc.World_memory_facts.add_edge ~base_path ~now ~actor:"writer" ~kind ~reason:"source comparison"
       ~from_fact_id:source.fact_id ~to_fact_id:target.fact_id
     |> require_world |> ignore
   in
   let retire now (fact : World.world_fact) to_lifecycle =
-    World_store.transition_fact_lifecycle ~base_path ~now ~actor:"writer"
+    Masc.World_memory_facts.transition ~base_path ~now ~actor:"writer"
       ~fact_id:fact.fact_id ~to_lifecycle ~reason:"no longer current"
     |> require_world |> ignore
   in
@@ -800,7 +784,7 @@ let test_keeper_sees_only_shared_active_conflicts () = with_base @@ fun base_pat
     (List.length (Ledger.conflicts persisted))
 
 let test_keeper_distinguishes_no_store_from_unreadable () = with_base @@ fun base_path ->
-  let db = World_store.db_path ~base_path in
+  let db = Masc.World_memory_db.db_path ~base_path in
   Fs_compat.mkdir_p (Filename.dirname db);
   let config = Masc.Workspace.default_config base_path in
   (match memory_for_turn config with
@@ -820,7 +804,7 @@ let test_world_view_rechecks_other_connections () = with_base @@ fun base_path -
     | V.Available v -> v
     | V.Missing -> Alcotest.fail "the existing database was lost"
   in
-  let cached = World_store.history_reader () in
+  let cached = Masc.World_memory_changes.history_reader () in
   let whole () =
     match cached ~base_path |> require_world with
     | Some history -> history
@@ -833,9 +817,10 @@ let test_world_view_rechecks_other_connections () = with_base @@ fun base_path -
   let refreshed = whole () in
   Alcotest.(check bool) "cache invalidated on external commit" false (original == refreshed);
   (match snd refreshed with
-   | Ok (_, store_max_seq) ->
-     Alcotest.(check int) "underlying store observed new sequence" second.updated_seq store_max_seq
-   | Error err -> Alcotest.fail (World_store.error_to_string err));
+   | Ok log ->
+     Alcotest.(check int) "the whole log holds the new change" second.updated_seq
+       (Masc.World_memory_change_log.head log)
+   | Error err -> Alcotest.fail (Masc.World_memory_db.error_to_string err));
   let private_added = read () in
   Alcotest.(check bool) "new private fact stays private"
     true (List.map (fun (f : World.world_fact) -> f.fact_id) private_added.facts = [first.fact_id]);
@@ -869,14 +854,14 @@ let publish_two_keepers ~base_path =
   let (_ : World.world_fact) =
     publish ~base_path ~proposers:["other"; "writer"] 103. joint_sentence in
   let (_ : World.world_edge) =
-    World_store.add_edge ~base_path ~now:104. ~actor:"writer" ~from_fact_id:mine.fact_id
+    Masc.World_memory_facts.add_edge ~base_path ~now:104. ~actor:"writer" ~from_fact_id:mine.fact_id
       ~to_fact_id:theirs.fact_id ~kind:Contradicts ~reason:edge_sentence |> require_world in
   let dropped = publish ~base_path ~proposers:["other"] 105. "The pier was moved." in
   let (_ : World.world_fact) =
-    World_store.transition_fact_lifecycle ~base_path ~now:106. ~actor:"other"
+    Masc.World_memory_facts.transition ~base_path ~now:106. ~actor:"other"
       ~fact_id:dropped.fact_id ~to_lifecycle:Molted ~reason:retired_sentence |> require_world in
   let (_ : World.world_digest * bool) =
-    World_store.commit_digest ~base_path ~now:107. ~actor:"writer" () |> require_world in
+    Masc.World_memory_digest.commit ~base_path ~now:107. ~actor:"writer" () |> require_world in
   mine
 
 let test_a_world_view_is_cut_for_its_reader () = with_base @@ fun base_path ->
@@ -933,16 +918,21 @@ let test_unreadable_records_leave_aggregates_and_cursors_unchanged () =
   in
   let mine = publish ~base_path 101. writer_sentence in
   ignore
-    (World_store.upsert_index_entry ~base_path ~now:102. ~actor:"writer"
-       ~entry_id:"wiki:harbour" ~kind:World.Wiki_page ~title:"Harbour Guide"
-       ~uri:"masc://wiki/harbour" ~summary:"Public harbour guide" ~facets:[ "wiki" ]
-       ~sha256:None
+    (Masc.World_memory_index.put ~base_path ~now:102. ~actor:"writer"
+       { entry_id = "wiki:harbour"
+       ; kind = World.Wiki_page
+       ; title = "Harbour Guide"
+       ; uri = "masc://wiki/harbour"
+       ; summary = "Public harbour guide"
+       ; facets = [ "wiki" ]
+       ; sha256 = None
+       }
      |> require_world);
-  ignore (World_store.commit_digest ~base_path ~now:103. ~actor:"writer" () |> require_world);
+  ignore (Masc.World_memory_digest.commit ~base_path ~now:103. ~actor:"writer" () |> require_world);
   let before = view reads_writer in
   let before_whole = view reads_all in
   let changes reads_keeper since_seq =
-    World_store.read_change_log ~reads_keeper ~reads_fact:(World.fact_readable ~reads_keeper)
+    Masc.World_memory_changes.read_log ~reads_keeper
       ~base_path ~since_seq ~limit:10
     |> require_world
   in
@@ -1007,23 +997,33 @@ let test_unreadable_records_leave_aggregates_and_cursors_unchanged () =
      entries, and commit a new store-wide digest. *)
   let hidden = publish ~base_path ~proposers:[ "other" ] 104. other_sentence in
   ignore
-    (World_store.add_edge ~base_path ~now:105. ~actor:"other"
+    (Masc.World_memory_facts.add_edge ~base_path ~now:105. ~actor:"other"
        ~from_fact_id:hidden.fact_id ~to_fact_id:mine.fact_id
        ~kind:World.Contradicts ~reason:edge_sentence
      |> require_world);
   ignore
-    (World_store.upsert_index_entry ~base_path ~now:106. ~actor:"other"
-       ~entry_id:"resource:other-memory" ~kind:World.Mcp_resource
-       ~title:"Other Keeper Memory" ~uri:"masc://keepers/other/memory"
-       ~summary:"Private Keeper resource" ~facets:[ "keeper:other" ] ~sha256:None
+    (Masc.World_memory_index.put ~base_path ~now:106. ~actor:"other"
+       { entry_id = "resource:other-memory"
+       ; kind = World.Mcp_resource
+       ; title = "Other Keeper Memory"
+       ; uri = "masc://keepers/other/memory"
+       ; summary = "Private Keeper resource"
+       ; facets = [ "keeper:other" ]
+       ; sha256 = None
+       }
      |> require_world);
   ignore
-    (World_store.upsert_index_entry ~base_path ~now:107. ~actor:"other"
-       ~entry_id:"resource:hidden-fact" ~kind:World.Mcp_resource
-       ~title:"Hidden Fact" ~uri:("masc://world-memory/facts/" ^ hidden.fact_id)
-       ~summary:"Hidden fact link" ~facets:[] ~sha256:None
+    (Masc.World_memory_index.put ~base_path ~now:107. ~actor:"other"
+       { entry_id = "resource:hidden-fact"
+       ; kind = World.Mcp_resource
+       ; title = "Hidden Fact"
+       ; uri = ("masc://world-memory/facts/" ^ hidden.fact_id)
+       ; summary = "Hidden fact link"
+       ; facets = []
+       ; sha256 = None
+       }
      |> require_world);
-  ignore (World_store.commit_digest ~base_path ~now:108. ~actor:"other" () |> require_world);
+  ignore (Masc.World_memory_digest.commit ~base_path ~now:108. ~actor:"other" () |> require_world);
   remembers "other" other_sentence;
   same_diffs "after adding unreadable records";
   Alcotest.(check bool) "a reader of both Keepers gets another World diff" false
@@ -1043,10 +1043,10 @@ let test_unreadable_records_leave_aggregates_and_cursors_unchanged () =
     (before = after_add);
   (* Retract the hidden fact and commit another store-wide digest. *)
   ignore
-    (World_store.transition_fact_lifecycle ~base_path ~now:109. ~actor:"other"
+    (Masc.World_memory_facts.transition ~base_path ~now:109. ~actor:"other"
        ~fact_id:hidden.fact_id ~to_lifecycle:World.Molted ~reason:retired_sentence
      |> require_world);
-  ignore (World_store.commit_digest ~base_path ~now:110. ~actor:"other" () |> require_world);
+  ignore (Masc.World_memory_digest.commit ~base_path ~now:110. ~actor:"other" () |> require_world);
   same_diffs "after retracting an unreadable record";
   let after_retract = view reads_writer in
   let next, same_cursor = changes reads_writer cursor in
@@ -1127,7 +1127,7 @@ let test_world_balance () = with_base @@ fun base_path ->
   let _ = world_write ~base_path ~scope:"workspace" ~fact_id:first.fact_id
       ~now:103. ~actor:"writer" "edited" in
   let retired =
-    World_store.transition_fact_lifecycle ~base_path ~now:104. ~actor:"writer"
+    Masc.World_memory_facts.transition ~base_path ~now:104. ~actor:"writer"
       ~fact_id:first.fact_id ~to_lifecycle:Molted ~reason:"old" |> require_world in
   let r a b = world_endpoint ~base_path (world_range a b) in
   let past = r first.created_seq second.created_seq in
@@ -1155,6 +1155,48 @@ let test_world_balance_visibility () = with_base @@ fun base_path ->
     (r first.created_seq first.created_seq);
   check_endpoint "the old transition predates this range" (Some 2)
     (r visible.created_seq visible.created_seq)
+
+(* The row of an edge names the fact the edge starts at. A row that names
+   another fact does not say what changed. *)
+let test_an_edge_row_names_where_it_starts () = with_base @@ fun base_path ->
+  let other = publish ~base_path 101. "alpha" in
+  let first = publish ~base_path 102. "beta" in
+  let second = publish ~base_path 103. "gamma" in
+  let edge =
+    Masc.World_memory_facts.add_edge ~base_path ~now:104. ~actor:"writer"
+      ~from_fact_id:first.fact_id ~to_fact_id:second.fact_id ~kind:Refines ~reason:"more exact"
+    |> require_world in
+  let told () =
+    match Masc.World_memory_changes.history_reader () ~base_path |> require_world with
+    | Some (snapshot, Ok log) ->
+      List.filter (fun (event : World.change_event) -> event.seq = edge.created_seq) log
+      |> List.map (Masc.World_memory_changes.change_for_reader ~reads_keeper:reads_all snapshot)
+    | Some (_, Error error) -> Alcotest.fail (Masc.World_memory_db.error_to_string error)
+    | None -> Alcotest.fail "the World database is missing" in
+  Alcotest.(check bool) "the edge is told" true
+    (told () = [ Masc.World_memory_changes.Shared_edge None ]);
+  change_history_fixture ~base_path
+    (Printf.sprintf "UPDATE world_change_log SET target_id = '%s' WHERE seq = %d" other.fact_id
+       edge.created_seq);
+  Alcotest.(check bool) "a row of another fact lacks its evidence" true
+    (told () = [ Masc.World_memory_changes.Missing_change_evidence ])
+
+let test_a_promotion_leaves_another_claim_alone () = with_base @@ fun base_path ->
+  let scope = "workspace" and claim = "what the Keeper promotes" in
+  let fact_id = World.fact_id_of_claim ~scope:(World.scope_of_string scope |> require) ~claim in
+  let stored = world_write ~base_path ~fact_id ~scope ~now:101. ~actor:"writer" "another claim" in
+  let promotion : Masc.Librarian_lifecycle.world_promotion =
+    { source_fact_ids = []; claim; category = Fact; facets = []; scope; receipt = None } in
+  (match
+     Masc.World_memory_promotion.apply ~base_path ~now:102. ~keeper_id:"writer"
+       ~shared_claim:(fun ~keeper_id:_ ~source_fact_ids:_ -> None) [ promotion ]
+   with
+   | Error (Masc.World_memory_db.Invalid_state _) -> ()
+   | Error (Masc.World_memory_db.Db_unavailable detail) -> Alcotest.fail detail
+   | Ok _ -> Alcotest.fail "a promotion wrote over a fact of another claim");
+  let { Masc.World_memory_snapshot.facts; _ } =
+    Masc.World_memory_snapshot.read ~base_path () |> require_world in
+  Alcotest.(check bool) "the stored fact keeps its text and revision" true (facts = [ stored ])
 
 let test_world_balance_gaps () = with_base @@ fun base_path ->
   let a = publish ~base_path 101. "alpha" in
@@ -1211,9 +1253,15 @@ let test_world_prior_stock () = with_base @@ fun base_path ->
 
 let test_world_lost_tail () = with_base @@ fun base_path ->
   let a = publish ~base_path 101. "first" in
-  let _ = World_store.upsert_index_entry ~base_path ~now:102. ~actor:"operator"
-      ~entry_id:"notes" ~kind:Wiki_page ~title:"Notes" ~uri:"notes" ~summary:"page"
-      ~facets:[] ~sha256:None |> require_world in
+  let _ = Masc.World_memory_index.put ~base_path ~now:102. ~actor:"operator"
+            { entry_id = "notes"
+            ; kind = Wiki_page
+            ; title = "Notes"
+            ; uri = "notes"
+            ; summary = "page"
+            ; facets = []
+            ; sha256 = None
+            } |> require_world in
   let past () = world_endpoint ~base_path (world_range a.updated_seq a.updated_seq) in
   check_endpoint "a recorded auxiliary event is neutral" (Some 1) (past ());
   change_history_fixture ~base_path
@@ -1273,6 +1321,10 @@ let () = Alcotest.run "workspace memory ledger view"
   [ "world window",
     [ Alcotest.test_case "same snapshot and old public total" `Quick test_world_balance
     ; Alcotest.test_case "visibility crossing" `Quick test_world_balance_visibility
+    ; Alcotest.test_case "an edge row names where the edge starts" `Quick
+        test_an_edge_row_names_where_it_starts
+    ; Alcotest.test_case "a promotion leaves another claim alone" `Quick
+        test_a_promotion_leaves_another_claim_alone
     ; Alcotest.test_case "gaps, retention and dates" `Quick test_world_balance_gaps
     ; Alcotest.test_case "current version" `Quick test_world_balance_anchor
     ; Alcotest.test_case "verify preceding visibility" `Quick test_world_prior_visibility
@@ -1309,8 +1361,8 @@ let () = Alcotest.run "workspace memory ledger view"
         test_resolved_snapshot_serves_many_ids_without_rereading;
       Alcotest.test_case "curator reads its own generation with an existing MVCC store" `Quick
         test_curator_ledger_reads_its_own_generation_in_an_mvcc_workspace;
-      Alcotest.test_case "exact World history survives upgrade and feed pruning" `Quick
-        test_world_exact_history_migrates_and_outlives_feed;
+      Alcotest.test_case "World history outlives the bounded log" `Quick
+        test_world_history_outlives_the_log;
       Alcotest.test_case "World history observes event-time and current visibility" `Quick
         test_world_exact_history_uses_public_visibility_at_write_and_read;
       Alcotest.test_case "a private fact of a refused name fails no read" `Quick

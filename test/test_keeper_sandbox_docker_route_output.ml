@@ -273,7 +273,7 @@ let test_execute_preserves_large_docker_output ~exit_code ~private_output ~stora
     Alcotest.(check (option string)) "a stored result's ledger route keeps its network mode"
       (Some network_mode)
       (Option.bind
-         (Masc.Keeper_tool_call_log.route_evidence_json_of_tool_io
+         (Masc.Keeper_tool_call_row.route_evidence_json_of_tool_io
             ~tool_name:"tool_execute"
             ~input:(`Assoc [])
             ~output_text:

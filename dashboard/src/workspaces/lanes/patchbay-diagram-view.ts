@@ -30,7 +30,7 @@ import { useStageReading } from './patchbay-stage-reading'
  * On the shelf a cord's colour says its kind of signal; here a line's colour says its state. The picture has
  * no other free mark for state: its dashes are gates and its thick lines are rejections going back.
  */
-export const FLOW_STATE_INK: Readonly<Record<CableFlowState, string | null>> = {
+const FLOW_STATE_INK: Readonly<Record<CableFlowState, string | null>> = {
   live: '--pb-orange',
   warm: '--pb-blue',
   standby: '--pb-green',

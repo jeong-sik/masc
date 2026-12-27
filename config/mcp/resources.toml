@@ -44,14 +44,14 @@ mime_type = "application/json"
 uri = "masc://who"
 name = "Active Agents"
 title = "Online Agents"
-description = "In-memory agent/session status"
+description = "Agents that called a tool since the server started, and how long ago"
 mime_type = "text/markdown"
 
 [[resources]]
 uri = "masc://who.json"
 name = "Active Agents (JSON)"
 title = "Online Agents (JSON)"
-description = "In-memory agent/session status as JSON"
+description = "Agents that called a tool since the server started, and how long ago, as JSON"
 mime_type = "application/json"
 
 [[resources]]

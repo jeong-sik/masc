@@ -21,7 +21,6 @@ let arg_get_int ctx key default =
 let handle_broadcast ~tool_name ~start_time ~sender_origin (ctx : context) : tool_result option =
   let config = ctx.config in
   let agent_name = ctx.agent_name in
-  let registry = ctx.registry in
   let state = ctx.state in
   let content = arg_get_string ctx "content" "" in
   let trimmed = String.trim content in
@@ -46,8 +45,11 @@ let handle_broadcast ~tool_name ~start_time ~sender_origin (ctx : context) : too
            ~start_time
            detail)
     | Ok task_cache_signal ->
-  let allowed, wait_secs = Session.check_rate_limit registry ~agent_name in
-  if not allowed then
+  match
+    Broadcast_limit.admit state.Mcp_server.broadcast_limit ~agent_name
+      ~now:(Time_compat.now ())
+  with
+  | Error wait_secs ->
     (* rate-limit hit — caller should retry after [wait_secs].
        [Dependency_unavailable] is the closest existing variant for
        retry-friendly failure, mirroring the same tag used by
@@ -57,7 +59,7 @@ let handle_broadcast ~tool_name ~start_time ~sender_origin (ctx : context) : too
             ~failure_class:Tool_result.Dependency_unavailable
             ~tool_name ~start_time
             (Printf.sprintf "Rate limited. %d sec remaining." wait_secs))
-  else
+  | Ok () ->
     let trace_context = Otel_trace_context.from_ambient () in
     let delivery =
       Workspace.broadcast ?trace_context ~sender_origin
@@ -98,22 +100,6 @@ let handle_broadcast ~tool_name ~start_time ~sender_origin (ctx : context) : too
             delivery.request_id
             (Printexc.to_string exn)
       in
-      (* The subscription bridge would put a second, unfiltered event in
-         the same inbox. Keep the public copy on the workspace stream. *)
-      if not delivery.workspace_only then
-        project_auxiliary "session" (fun () ->
-          let context_mentions = match delivery.routing with
-            | Masc_domain.Resolve_mentions names -> names
-            | Routing_unrecorded | Exact_keeper -> []
-          in
-          let recipients =
-            Session.push_message ~request_id:delivery.request_id ~context_mentions
-              registry ~from_agent ~content:message ~mention
-          in
-          Log.Mcp.debug
-            "broadcast session push delivered to %d recipient(s) request_id=%s"
-            (List.length recipients)
-            delivery.request_id);
       let notification_fields =
         [ ("type", `String "masc/broadcast")
         ; ("request_id", `String delivery.request_id)

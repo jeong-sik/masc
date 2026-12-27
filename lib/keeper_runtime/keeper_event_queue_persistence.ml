@@ -2539,47 +2539,12 @@ let transfer_pending_accepted_result
          commit_transition_unlocked owner ~after_commit apply state |> Result.map fst)
 ;;
 
-let ack_source_terminal_with ~before_write
+let terminalize_pending_turn_completed_with ~before_write
       ?(after_commit = fun _ -> ())
       ~base_path
       ~keeper_name
-      ~acked_at
-      ~source_terminal
-      ()
-  =
-  with_locked_state
-    ~base_path
-    ~keeper_name
-    ~what:"pending source-terminal ACK"
-    (fun owner state ->
-       let open Result.Syntax in
-       let* result, _pending =
-         commit_transition_unlocked
-           ~before_wal_write:before_write
-           owner
-           ~after_commit
-           (State.ack_pending_source_terminal ~applied_at:acked_at ~source_terminal)
-           state
-       in
-       (* A second writer can finish between the optimistic read and
-          this lock. Check its clock before the registry can publish it. *)
-       match result with
-       | Transition_already_applied row when not (Keeper_event_queue_time.same_clock acked_at row.applied_at) ->
-         Error "source-terminal ACK time conflicts with the stored request"
-       | Transition_applied _ | Transition_already_applied _
-       | Transition_committed_followup_failed _ -> Ok result)
-;;
-
-let ack_pending_source_terminal_result =
-  ack_source_terminal_with ~before_write:(fun () -> ())
-;;
-
-let terminalize_pending_turn_result
-      ?(after_commit = fun _ -> ())
-      ~base_path
-      ~keeper_name
+      ~applied_at
       ~selection
-      ~transition
       ()
   =
   with_locked_state
@@ -2591,31 +2556,16 @@ let terminalize_pending_turn_result
        then Ok Turn_selection_withdrawn
        else
          commit_transition_unlocked
+           ~before_wal_write:before_write
            owner
            ~after_commit
-           transition
+           (State.terminalize_pending_turn_completed ~applied_at ~selection)
            state
          |> Result.map (fun (result, _pending) -> Turn_terminal_committed result))
 ;;
 
-let terminalize_pending_turn_completed_result
-      ?after_commit
-      ~base_path
-      ~keeper_name
-      ~applied_at
-      ~selection
-      ()
-  =
-  terminalize_pending_turn_result
-    ?after_commit
-    ~base_path
-    ~keeper_name
-    ~selection
-    ~transition:
-      (State.terminalize_pending_turn_completed
-         ~applied_at
-         ~selection)
-    ()
+let terminalize_pending_turn_completed_result =
+  terminalize_pending_turn_completed_with ~before_write:(fun () -> ())
 ;;
 
 let mark_transition_projected_result state ~transition_id ~retain_previous =
@@ -2809,7 +2759,9 @@ module For_testing = struct
   ;;
 
   let ack_pending_with_before_write = ack_pending_with
-  let ack_source_terminal_with_before_write = ack_source_terminal_with
+  let terminalize_pending_turn_completed_with_before_write =
+    terminalize_pending_turn_completed_with
+  ;;
 
   let move_aside_with_sync ~sync_intent ~base_path ~keeper_name ~rejected_path_of =
     move_aside_with ~after_read:None ~sync_intent ~rename:Fs_compat.rename_noreplace

@@ -335,6 +335,24 @@ jobs:
             scripts/ci-run-tests.sh "scripts/ci-run-test-suite.sh"
             exit 0
           fi
+          if [ "${TARGET_SUITES}" = radio-python ]; then
+            dune build lib/radio_store/test/radio_store_driver.exe bin/masc_addon_worker.exe bin/masc_radio_recording.exe
+            mkdir -p "$RUNNER_TEMP/radio-python-bin"
+            ln -sf "$PWD/_build/default/lib/radio_store/test/radio_store_driver.exe" \
+              "$RUNNER_TEMP/radio-python-bin/radio-store-driver"
+            ln -sf "$PWD/_build/default/bin/masc_addon_worker.exe" \
+              "$RUNNER_TEMP/radio-python-bin/masc-addon-worker"
+            ln -sf "$PWD/_build/default/bin/masc_radio_recording.exe" \
+              "$RUNNER_TEMP/radio-python-bin/masc-radio-recording"
+            export PATH="$RUNNER_TEMP/radio-python-bin:$PATH"
+            python3 -m venv "$RUNNER_TEMP/radio-python-venv"
+            python="$RUNNER_TEMP/radio-python-venv/bin/python"
+            "$python" -m pip install --quiet --disable-pip-version-check \
+              --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+            "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_asks_in_ocaml.py
+            "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_heard_in_ocaml.py
+            exit 0
+          fi
           scripts/ci-run-targeted-tests.sh
 
       - name: Boot Firecracker and verify Keeper execution, file I/O and restart

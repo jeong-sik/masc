@@ -22,6 +22,7 @@ export type ModelOffer = ModelService['offers'][number]
 export type ModelKeeper = ModelSettings['keepers'][number]
 export type ModelJob = ModelSettings['jobs'][number]
 export type ModelMediaSeat = ModelSettings['media'][number]
+export type ModelPatch = ModelSettings['patches'][number]
 
 /** A list of steps that is walked from the first one: an order, or an internal job. */
 export type ChainRef =
@@ -161,6 +162,19 @@ export function keepersOf(settings: ModelSettings, order: string): readonly Mode
   return settings.keepers.filter((keeper) => keeper.order === order)
 }
 
+/** The patches that call an order: a seat or a judge of theirs names it, or names none while it is the default one. */
+export function patchesOf(settings: ModelSettings, order: string): readonly ModelPatch[] {
+  return settings.patches.filter(({ orders, followsDefault }) => orders.includes(order) || (followsDefault && settings.defaultOrder === order))
+}
+
+/** The names of the patches that have an order written in them, which a change here does not reach. */
+export const patchesNaming = (settings: ModelSettings, order: string): readonly string[] =>
+  settings.patches.flatMap(({ name, orders }) => (orders.includes(order) ? [name] : []))
+
+/** The patches with an order written in them that is not there. Nobody answers what they ask of it. */
+export const patchesAstray = (settings: ModelSettings): readonly ModelPatch[] =>
+  settings.patches.filter(({ orders }) => orders.some((order) => !orderNamed(settings, order)))
+
 /** Whether a turn of some Keeper comes to this order: from those on it, or from another order that has nobody ready. */
 export const isAwaited = (settings: ModelSettings, order: string): boolean =>
   settings.keepers.some((keeper) => keeper.order === order || keeper.next?.order === order)
@@ -176,7 +190,7 @@ export function answersIn(settings: ModelSettings, { name, answersNow }: ModelOr
 }
 
 export function isInUse(settings: ModelSettings, { name }: ModelOrder): boolean {
-  return settings.defaultOrder === name || settings.spareOrder === name || keepersOf(settings, name).length > 0
+  return settings.defaultOrder === name || settings.spareOrder === name || keepersOf(settings, name).length > 0 || patchesOf(settings, name).length > 0
 }
 
 /** The default order is what most people come for, and the spare one is called last. The rest stay as the file has them. */

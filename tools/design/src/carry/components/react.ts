@@ -1,15 +1,15 @@
-// A component of React 19 for each part, and one for each page. What an attribute
+// A component of React 19 for each part, and one for the page. What an attribute
 // of the part fills is a prop, typed by where it goes, and its slots are children
 // and props.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { slotOf } from '../../built.ts'
 import { ASSET } from '../../compose.ts'
 import type { Loss } from '../../loss.ts'
-import { attributeOf, isBlank, isComment, isElement, isPlain, isText } from '../../tree.ts'
+import { attributeOf, isBlank, isComment, isElement, isText } from '../../tree.ts'
 import { type Kind, typedTag } from './attributes.ts'
 import { onOneLine } from './element.ts'
 import { choosersIn, goesTo, openLists, valueOf } from './lists.ts'
-import { attributesOf, type Components, hasHole, type Hole, PAGE, PAGES_CSS, partAt, piecesOf, scopeRootOf, textIn } from './part.ts'
+import { attributesOf, type Components, hasHole, type Hole, PAGE, partAt, piecesOf, scopeRootOf, textIn } from './part.ts'
 import { isNumber, nameIn, openProps, type Prop, takenBy } from './props.ts'
 import { spaceIn } from './space.ts'
 
@@ -46,7 +46,7 @@ function merged(nodes: readonly Tree.ChildNode[]): readonly Tree.ChildNode[] {
 export function reactFiles(components: Components, design: string, pictures: ReadonlyMap<string, string>): { readonly files: readonly Written[]; /** What each of them is called there. */ readonly called: ReadonlyMap<string, string>; readonly lost: readonly Loss[] } {
   const lists = openLists(components), propsOf = openProps(components, lists), lost: Loss[] = [], taken = new Set(TAKEN.map(name => name.toLowerCase())), called = new Map([...components.keys()].map(name => [name, nameIn(taken, name, 'capital')])), space = spaceIn(components)
   const files = [...components.values()].map((component): Written => {
-    const { name, isPage, about, css, needs, tree } = component, { given, slots, chosen } = propsOf(name), inReact = called.get(name)!, file = `${inReact}.tsx`, types = new Set<string>(), others = new Map<string, string>(), names = new Set(taken), typed = nameIn(names, `${inReact}Props`, 'capital')
+    const { name, about, css, needs, tree } = component, { given, slots, chosen } = propsOf(name), inReact = called.get(name)!, file = `${inReact}.tsx`, types = new Set<string>(), others = new Map<string, string>(), names = new Set(taken), typed = nameIn(names, `${inReact}Props`, 'capital')
     const scoped = Boolean(css && scopeRootOf(component, components))
     const apart = (text: string) => piecesOf(text, component), slotIn = (node: Tree.Node) => { const slot = slotOf(node); return slot === undefined ? undefined : slots.get(slot) }
     const lose = (what: string, outcome: Loss['outcome'], say: string) => { lost.push({ in: `components/${file}`, what: `${name}: ${what}`, outcome, say }) }
@@ -176,8 +176,7 @@ export function reactFiles(components: Components, design: string, pictures: Rea
       const scope = root && scoped && attributeOf(node, 'data-part') === undefined ? [written('data-part', quoted(name))] : []
       if (tag === 'textarea') return open(tag, [...attributes(node), ...scope, ...(textIn(node) ? [written('defaultValue', joined(filled(textIn(node))))] : [])], [])
       const inside = tag === 'style' ? [`{${joined(textIn(node).split(ASSET).map((text, i) => (i % 2 ? shown(text) : text)))}}`] : children(node)
-      // Of the styles only those that one page wears alone stand in a component by themselves.
-      return open(tag === 'style' && isPlain(node) ? tag : typedTag(tag) ?? other(tag), [...attributes(node), ...scope, ...choices(node, () => 'defaultValue')], inside)
+      return open(typedTag(tag) ?? other(tag), [...attributes(node), ...scope, ...choices(node, () => 'defaultValue')], inside)
     }
     /** Whether it gives something to a part whatever the props are. Space alone gives nothing, and a slot hands on what was given for it or stands in it. */
     const gives = (node: Tree.ChildNode): boolean => (isElement(node) ? slotIn(node) === undefined || node.childNodes.some(gives) : isText(node) && apart(node.value).some(p => typeof p === 'string' && !isBlank(p)))
@@ -218,7 +217,7 @@ export function reactFiles(components: Components, design: string, pictures: Rea
     const text = (words: string): string => (words === ' ' ? SPACE : isLiteral(words) ? words : `{${quoted(words)}}`)
     const children = (parent: Tree.ParentNode): string[] => {
       // What is given to a part can stand in the middle of a line there, and the page stands in a block, its body.
-      const within = isElement(parent) ? parent.tagName : '', edge = parent === tree ? isPage : !partAt(components, parent) && (space.isBlock(parent) || within === 'button')
+      const within = isElement(parent) ? parent.tagName : '', edge = parent === tree ? name === PAGE : !partAt(components, parent) && (space.isBlock(parent) || within === 'button')
       const nodes = merged(parent.childNodes)
       return nodes.flatMap((node, i): string[] => {
         if (isElement(node)) return [element(node, parent === tree)]
@@ -243,9 +242,8 @@ export function reactFiles(components: Components, design: string, pictures: Rea
     const start = ({ kind, otherwise }: Prop) => (otherwise === undefined ? '' : ` = ${value(kind, otherwise) ?? quoted(otherwise)}`)
     const taking = [...[...given.values()].map(p => `${p.name}${start(p)}`), ...chosen.values(), ...slotted]
     return { file, text: [
-      ...(isPage
-        ? [name === PAGE ? `// The page of ${design}.${css ? ` Its styles are in ${inReact}.css, which a site loads after the others.` : ''}`
-          : `// The page ${name} of ${design}.${css ? ` What all pages wear is in ${PAGES_CSS}, which a site loads after the others.` : ''}`]
+      ...(name === PAGE
+        ? [`// The page of ${design}.${css ? ` Its styles are in ${inReact}.css, which a site loads after the others.` : ''}`]
         : [`// ${onOneLine(`The part ${name} of ${design}.`)}${css ? ` Its styles are in ${name}.css, which a site loads once.` : ''}`]),
       ...(types.size ? [`import type { ${[...types].sort().join(', ')} } from 'react'`] : []),
       ...[...needs].map(n => `import { ${called.get(n)} } from './${called.get(n)}'`),

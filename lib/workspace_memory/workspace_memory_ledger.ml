@@ -571,12 +571,15 @@ let observe_world_memory ~base_path =
   | Ok () ->
     (* Read both counts, the digest and the briefing text in the same BEGIN
        DEFERRED transaction. *)
-    (match World_memory_store.read_snapshot ~include_inactive:false ~base_path () with
+    (match World_memory_snapshot.read ~base_path () with
      | Ok snapshot ->
-       let facts, conflict_count =
-         World_memory_view.shared_facts_and_conflict_count ~reads_fact:(Fun.const true) snapshot
+       let facts =
+         World_memory_snapshot.shared_facts ~reads_keeper:(Fun.const true) snapshot.facts
        in
        let claim_count = List.length facts in
+       let conflict_count =
+         List.length (World_memory_view.contradictions ~facts snapshot.edges)
+       in
        let ledger_sha256, briefing =
          match snapshot.digest with
          | Some d -> d.digest_sha256, Some d.rendered
@@ -589,7 +592,7 @@ let observe_world_memory ~base_path =
          ; classified_count = claim_count
          ; briefing
          }
-     | Error err -> Unavailable (World_memory_store.error_to_string err))
+     | Error err -> Unavailable (World_memory_db.error_to_string err))
 ;;
 
 let observe_curator ~base_path =
@@ -613,10 +616,10 @@ let observe_curator ~base_path =
 type read_source = World_database | Curator_ledger
 
 let read_source ~base_path =
-  match World_memory_store.presence ~base_path with
+  match World_memory_db.presence ~base_path with
   | Present -> Ok World_database
   | Absent -> Ok Curator_ledger
-  | Unreadable detail -> Error (World_memory_store.error_to_string (Db_unavailable detail))
+  | Unreadable detail -> Error (World_memory_db.error_to_string (Db_unavailable detail))
 
 let observe ~base_path =
   match read_source ~base_path with

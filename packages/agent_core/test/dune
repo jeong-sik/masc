@@ -26,11 +26,6 @@
   (re_export ppx_deriving_yojson.runtime)))
 
 (executable
- (name test_local_llm)
- (modules test_local_llm)
- (libraries agent_core_test_deps agent_core eio eio_main yojson))
-
-(executable
  (name model_catalog_standalone_probe)
  (modules model_catalog_standalone_probe)
  (libraries agent_core_test_deps llm_provider))
@@ -101,7 +96,6 @@
   test_context
   test_context_concurrency
   test_context_flow_proof
-  test_e2e_v024
   test_eio_cancellability
   test_elicitation
   test_error
@@ -116,12 +110,9 @@
   test_http_client
   test_initial_messages
   test_injection
-  test_integration
   test_llm_provider_error
   test_log
   test_mcp
-  test_mcp_coverage
-  test_mcp_deep
   test_mcp_integration
   test_model_catalog_default
   test_model_catalog_composition
@@ -146,7 +137,6 @@
   test_session_resume
   test_skill_document
   test_stream_accumulator
-  test_streaming_cov
   test_streaming_edge_cases
   test_streaming_coverage
   test_streaming_keepalive_idle
@@ -208,7 +198,6 @@
   test_context
   test_context_concurrency
   test_context_flow_proof
-  test_e2e_v024
   test_eio_cancellability
   test_elicitation
   test_error
@@ -223,12 +212,9 @@
   test_http_client
   test_initial_messages
   test_injection
-  test_integration
   test_llm_provider_error
   test_log
   test_mcp
-  test_mcp_coverage
-  test_mcp_deep
   test_mcp_integration
   test_model_catalog_default
   test_model_catalog_composition
@@ -260,7 +246,6 @@
   test_session_resume
   test_skill_document
   test_stream_accumulator
-  test_streaming_cov
   test_streaming_edge_cases
   test_streaming_coverage
   test_streaming_keepalive_idle
@@ -623,11 +608,6 @@
  (libraries agent_core_test_deps agent_core alcotest))
 
 (test
- (name test_full_pipeline_cov)
- (modules test_full_pipeline_cov)
- (libraries agent_core_test_deps agent_core alcotest cohttp-eio eio eio_main yojson))
-
-(test
  (name test_event_integration)
  (modules test_event_integration)
  (libraries agent_core_test_deps agent_core alcotest cohttp-eio eio eio_main unix yojson))
@@ -861,6 +841,7 @@
  (libraries
   agent_core_test_deps
   llm_provider
+  masc.agent_core.http_retry_after
   alcotest
   domain-name
   eio_main

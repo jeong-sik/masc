@@ -221,7 +221,7 @@ let gemini_payload t ~parse data =
     frame_of_event
       (Types.SSEUnsupportedPart
          { provider_kind = Provider_kind.Gemini
-         ; part = Gemini_wire.gemini_unsupported_part_wire_name part
+         ; part = Gemini_part.unsupported_wire_name part
          ; raw
          })
   | Gemini_unsupported_response { response; raw } ->

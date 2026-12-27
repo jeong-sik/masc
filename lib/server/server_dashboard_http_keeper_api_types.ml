@@ -20,7 +20,6 @@ let keeper_suffix_clear = "/clear"
 let keeper_suffix_checkpoints = "/checkpoints"
 let keeper_suffix_runtime_trace = "/runtime-trace"
 let keeper_suffix_directive = "/directive"
-let keeper_suffix_paused_work = "/paused-work"
 let keeper_suffix_provider_input = "/provider-input"
 let keeper_suffix_provider_input_part = "/provider-input/part"
 let keeper_suffix_prompt_captures = "/prompt-captures"
@@ -45,7 +44,6 @@ type keeper_post_route_kind =
   | Keeper_post_clear
   | Keeper_post_checkpoints
   | Keeper_post_directive
-  | Keeper_post_paused_work
   | Keeper_post_operator_note
   | Keeper_post_unknown
 
@@ -76,7 +74,6 @@ let classify_keeper_post_route req_path =
     else if ends_with keeper_suffix_checkpoints then Keeper_post_checkpoints
     else if ends_with keeper_suffix_directive then Keeper_post_directive
     else if ends_with keeper_suffix_operator_note then Keeper_post_operator_note
-    else if ends_with keeper_suffix_paused_work then Keeper_post_paused_work
     else Keeper_post_unknown
 
 let keeper_path_ends_with req_path suffix =

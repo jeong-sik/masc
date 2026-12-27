@@ -466,7 +466,7 @@ let add_window windows (turn : finished) =
 let calls_of ~connected ~choose =
   let add ~tools ~windows by_turn (row : View.row) =
     match row.record_kind, row.turn_ref, String_map.find_opt row.tool tools with
-    | Keeper_tool_call_log.Tool_call, Some turn_ref, Some service ->
+    | Keeper_tool_call_row.Tool_call, Some turn_ref, Some service ->
       let key = Ids.Turn_ref.to_string turn_ref in
       (match String_map.find_opt key windows.by_ref with
        | Some own when own.from <= row.ts && row.ts < own.until ->
@@ -474,8 +474,8 @@ let calls_of ~connected ~choose =
            (fun used -> Some (with_call service row (Option.value ~default:nothing_used used)))
            by_turn
        | Some _ | None -> by_turn)
-    | ( ( Keeper_tool_call_log.Tool_call
-        | Keeper_tool_call_log.Lifecycle_event )
+    | ( ( Keeper_tool_call_row.Tool_call
+        | Keeper_tool_call_row.Lifecycle_event )
       , (Some _ | None)
       , (Some _ | None) ) -> by_turn
   in
@@ -888,14 +888,14 @@ let read_calls ~config ~keeper_name ~turn_ref ~limit =
       let* (n, front, back) = state in
       let* row = View.row_of_json json in
       match row.record_kind, row.turn_ref with
-      | Keeper_tool_call_log.Tool_call, Some key when Ids.Turn_ref.equal key turn_ref ->
+      | Keeper_tool_call_row.Tool_call, Some key when Ids.Turn_ref.equal key turn_ref ->
         let back = json :: back in
         if n < limit then Ok (n + 1, front, back)
         else
           (match front with
            | _ :: rest -> Ok (n + 1, rest, back)
            | [] -> Ok (n + 1, List.drop 1 (List.rev back), []))
-      | (Keeper_tool_call_log.Tool_call | Lifecycle_event), _ -> state
+      | (Keeper_tool_call_row.Tool_call | Lifecycle_event), _ -> state
     in
     let* result =
       Keeper_tool_call_index.fold_spans ~store

@@ -1,25 +1,20 @@
 // What a part is, read off its markup: what the attributes of its element fill,
 // where its content goes, and which other parts it is built from. The page is
-// one more of them, for React, and so is each of several pages.
+// one more of them, for React.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { HOLE, holesIn, slotOf } from '../../built.ts'
 import { bodyOf, withPictures } from '../../compose.ts'
-import { marksIn, type Part } from '../../expand.ts'
-import { leadsIn, OPEN, opened } from '../../leads.ts'
+import type { Part } from '../../expand.ts'
 import type { Loss } from '../../loss.ts'
-import { pageNamed } from '../../page-name.ts'
-import { keepOnly, NUMBERS, numbersOf } from '../../pages.ts'
 import { type Asked, still, type Stilled } from '../../still.ts'
 import { ended } from '../../syntax.ts'
-import { attributeOf, drawnOf, element as made, isComment, isElement, isPlain, isStyles, isText, nodesOf, pageOf, partOf, written } from '../../tree.ts'
+import { attributeOf, drawnOf, isComment, isElement, isPlain, isStyles, isText, nodesOf, pageOf, partOf, written } from '../../tree.ts'
 
 /** `{name}` or `{name=otherwise}`, which the attribute of that name fills. */
 export interface Hole { readonly name: string; readonly otherwise: string | undefined }
 
 export interface Component {
   readonly name: string
-  /** It stands right in the body of a site, and takes nothing. */
-  readonly isPage: boolean
   /** What its author says of it, in the comments beside its markup. */
   readonly about: readonly string[]
   /** What it puts in its place, as its author wrote it, without these, its styles and what no component has. */
@@ -79,14 +74,9 @@ function taken(tree: Tree.ParentNode, goes: (element: Tree.Element) => boolean):
   })
   return out
 }
-const rulesOf = (style: Tree.Element) => { const media = attributeOf(style, 'media'), css = textIn(style).trim(); return media ? `@media ${media} {\n${css}\n}` : css }
+const stylesOf = (style: Tree.Element) => { const media = attributeOf(style, 'media'), css = textIn(style).trim(); return media ? `@media ${media} {\n${css}\n}` : css }
 /** Takes the style sheets out of a tree, as one. */
-const styled = (tree: Tree.ParentNode, goes: (style: Tree.Element) => boolean = () => true) => taken(tree, e => isPlain(e) && e.tagName === 'style' && goes(e)).map(style => ended(rulesOf(style))).join('\n')
-/** Whether an element stands on one page of several, and not outside of them. */
-function isOnPage(element: Tree.Element): boolean {
-  for (let at: Tree.ParentNode | null = element; at && isElement(at); at = at.parentNode) if (pageNamed(at) !== undefined) return true
-  return false
-}
+const styled = (tree: Tree.ParentNode) => taken(tree, e => isPlain(e) && e.tagName === 'style').map(style => ended(stylesOf(style))).join('\n')
 
 // The names with a hyphen that a page has already, https://html.spec.whatwg.org/multipage/custom-elements.html#valid-custom-element-name.
 const ITS_OWN = new Set(['annotation-xml', 'color-profile', 'font-face', 'font-face-src', 'font-face-uri', 'font-face-format', 'font-face-name', 'missing-glyph'])
@@ -104,12 +94,11 @@ export function lossesOf({ runs, fetched }: Stilled, file: string): readonly Los
 /** Stands for whatever a site gives a part, to see what of it would be fetched. */
 const FROM_A_SITE = 'https://site.invalid/'
 
-/** What the page of a design is called among its components, unless it names several. No part has a capital in its name, and none has the name of a page. */
+/** What the page of a design is called among its components. No part has a capital in its name. */
 export const PAGE = 'Page'
-export const pagesAmong = (components: Components): readonly Component[] => [...components.values()].filter(c => c.isPage)
 
-/** The components of a design by their names, those of the parts first and then the page, where there is one, or all `pages` that the sheet names. */
-export function componentsOf(parts: readonly Part[], sheet: string | undefined, pages: readonly string[] = []): { readonly components: Components; readonly lost: readonly Loss[] } {
+/** The components of a design by their names, those of the parts first and the page last, where there is one. */
+export function componentsOf(parts: readonly Part[], sheet: string | undefined): { readonly components: Components; readonly lost: readonly Loss[] } {
   const lost: Loss[] = [], trees = new Map(parts.map(({ name, html }) => { const tree = partOf(html); tree.childNodes = drawnOf(tree); return [name, tree] as const }))
   const isPart = (element: Tree.Element): boolean => isPlain(element) && trees.has(element.tagName)
   const partsIn = (tree: Tree.DocumentFragment) => new Set([...nodesOf(tree)].flatMap(n => (isElement(n) && isPart(n) ? [n.tagName] : [])))
@@ -130,7 +119,7 @@ export function componentsOf(parts: readonly Part[], sheet: string | undefined, 
     const stilled = still(tree, e => (isPart(e) ? 'word' : undefined)), css = styled(tree)
     const about = tree.childNodes.filter(isComment).map(c => c.data.trim()).filter(Boolean)
     tree.childNodes = tree.childNodes.filter(n => !isComment(n))
-    return [name, { name, isPage: false, about, tree, css, stilled, holes: holesIn(tree), slots: new Set([...nodesOf(tree)].flatMap(n => slotOf(n) ?? [])), needs: partsIn(tree) }]
+    return [name, { name, about, tree, css, stilled, holes: holesIn(tree), slots: new Set([...nodesOf(tree)].flatMap(n => slotOf(n) ?? [])), needs: partsIn(tree) }]
   }))
 
   const fetching = new Map<string, ReadonlySet<string>>()
@@ -173,33 +162,16 @@ export function componentsOf(parts: readonly Part[], sheet: string | undefined, 
   }))
 
   if (sheet === undefined) return { components, lost }
-  for (const { name, tree } of read.values()) if (leadsIn(tree, pages).some(lead => lead.by === 'link' && 'page' in lead)) {
-    lost.push({ in: `components/${name}`, what: OPEN, outcome: 'dropped', say: 'A part does not know which page it stands on, so its link to the open page does not say so, as it does in the drawings.' })
-  }
-  const around = new Set<string>(), isNumbered = [sheet, ...parts.map(p => p.html)].some(text => Object.values(NUMBERS).some(name => text.includes(name)))
-  // Nothing is given to a page, so a brace in it is a letter and a slot is an element like any other. What is taken out of it is told for sheet.html.
-  for (const own of pages.length ? pages : [undefined]) {
-    const page = pageOf(sheet), tree = partOf('')
-    if (own !== undefined) {
-      keepOnly(page, sheet, own, marksIn(page))
-      opened(page, own, pages)
-    }
-    still(page, asksIn(components))
-    // The styles of one page alone go with it, and hold for as long as it is there.
-    const css = styled(page, style => !isOnPage(style)), body = bodyOf(page), root = body.parentNode, head = root?.childNodes.find(n => n.nodeName === 'head')
-    tree.childNodes = [...(own !== undefined && isNumbered ? [made('style', {}, numbersOf(own, pages))] : []), ...body.childNodes]
-    for (const what of [...(head && isElement(head) ? head.childNodes.filter(isElement).map(e => `${e.tagName} of head`) : []), ...[body, root].flatMap(e => (e && isElement(e) ? e.attrs.map(a => `${a.name} of ${e.tagName}`) : []))]) around.add(what)
-    components.set(own ?? PAGE, { name: own ?? PAGE, isPage: true, about: [], tree, css, holes: new Map(), addresses: new Set(), slots: new Set(), needs: partsIn(tree), element: false })
-  }
-  for (const what of around) lost.push({ in: pages.length ? 'components/' : `components/${PAGE}`, what, outcome: 'dropped', say: 'A component stands inside the body of a site, so this is for the site to say.' })
+  // Nothing is given to the page, so a brace in it is a letter and a slot is an element like any other. What is taken out of it is told for sheet.html.
+  const page = pageOf(sheet), tree = partOf('')
+  still(page, asksIn(components))
+  const css = styled(page), body = bodyOf(page), root = body.parentNode, head = root?.childNodes.find(n => n.nodeName === 'head')
+  tree.childNodes = body.childNodes
+  const around = [...(head && isElement(head) ? head.childNodes.filter(isElement).map(e => `${e.tagName} of head`) : []), ...[body, root].flatMap(e => (e && isElement(e) ? e.attrs.map(a => `${a.name} of ${e.tagName}`) : []))]
+  for (const what of new Set(around)) lost.push({ in: `components/${PAGE}`, what, outcome: 'dropped', say: 'A component stands inside the body of a site, so this is for the site to say.' })
+  components.set(PAGE, { name: PAGE, about: [], tree, css, holes: new Map(), addresses: new Set(), slots: new Set(), needs: partsIn(tree), element: false })
   return { components, lost }
 }
-
-/** Where the styles of all pages of a sheet are. */
-export const PAGES_CSS = 'pages.css'
-/** The file of the styles of a component. Beside a part that is called page, the page has another name in React, and its styles go with it. */
-export const stylesOf = ({ name, isPage }: Component, called: ReadonlyMap<string, string>): string =>
-  (!isPage ? `components/${name}.css` : name === PAGE ? `components/${called.get(PAGE) ?? PAGE}.css` : PAGES_CSS)
 
 /** Components with all that they are built from, in the order in which sheet.html loads them. */
 export function withNeeds(names: Iterable<string>, components: Components): readonly Component[] {
@@ -211,7 +183,7 @@ export function withNeeds(names: Iterable<string>, components: Components): read
 
 /** Whether every top-level branch of a part is a plain element that can carry `data-part="<name>"` without conflict. */
 export function canScopeRoots(component: Component, components: Components): boolean {
-  if (component.isPage) return false
+  if (component.name === PAGE) return false
   const elements = component.tree.childNodes.filter(isElement)
   if (!elements.length) return false
   return elements.every(node => {

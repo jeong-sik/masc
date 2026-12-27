@@ -107,7 +107,7 @@ let historical_detach ~sw ?(wait = false) m (binding : Lane_addon_retained_bindi
     let* () = match intent with
       | Ok () -> Lane_addon_instance_record.notify_retained m ~instance_id:id fields; Ok ()
       | Error message -> Hashtbl.replace m.Lane_addon_instance.recovering id (Lane_addon_instance.Cleanup_request_failed (fields,message)); Error message in
-    let backend = Lane_addon_worker_backend.backend ~store:m.Lane_addon_instance.store ~artifact_store:m.Lane_addon_instance.artifact_store () in
+    let backend = Lane_addon_worker_backend.backend ~store:m.Lane_addon_instance.store ~artifact_store:m.Lane_addon_instance.artifact_store ~base_path:m.Lane_addon_instance.base_path () in
     let finished = ref None in
     run_recovery ~sw ~wait m ~id ~on_failure:(fun detail -> Lane_addon_instance.Cleanup_unconfirmed (fields,detail)) (fun () ->
       let result = match authority with

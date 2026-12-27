@@ -40,6 +40,8 @@ keep area(glaze) <= 4%                                             because cobal
   weights and line heights under `type`. Only `screen` stands above the headings.
 - A name is made of small letters, digits and hyphens, with dots between its parts. `title.size` is
   `var(--title-size)` in the page. A name may be used before the line that decides it.
+- Under `type`, fonts are listed as in CSS, and need no quotes: `Pretendard, Noto Sans KR, sans-serif`. One
+  word in small letters that stands alone is the name of a line, as in `text.face = title.face`.
 - `| dark: value` is the value on a dark screen, drawn with the frame `1440 dark`. A value that is
   made of names which change in the dark changes with them, as `ink` and `glaze` do above.
 - `because` ends the line and holds the reason.
@@ -56,7 +58,7 @@ keep area(glaze) <= 4%                                             because cobal
 | `alpha(ink, 8%)` | Ink that lets 92% through |
 | `over(ground, a, b)` | The colour with better contrast on the ground, which must be opaque |
 | `clear(colour, ground, 4.5)` | Lighten or darken the colour just enough to reach the given contrast. The ground must be opaque |
-| `"Gowun Batang", serif` | Families in the order of choice, the generic one without quotes. Any family of Google Fonts |
+| `"Gowun Batang", serif` | Families in the order of choice, the generic one without quotes. Any family of Google Fonts, and Pretendard (also JP and Std), SUIT, SUITE, Wanted Sans, D2Coding and Spoqa Han Sans Neo |
 | `curve(0.2, 0, 0, 1)` | An easing |
 | `shadow(0, 2px, 12px, alpha(ink, 12%))` | Across, down, blur, colour |
 
@@ -112,9 +114,10 @@ page needs no rule for them. Every other name holds only where the page uses it.
 
 ## Drawn without a page
 
-A foundation can be drawn before there is a page: leave `page` out of `design_draw`. The drawing shows what the
-lines decide, in use. Draw one when the decisions themselves are asked for, such as the look that five pages
-will share. For a single page, begin with the page: its skeleton comes before its colours.
+A foundation can be drawn before there is a page: leave `page` out of `design_draw`, or let `design_import` read one
+off CSS, design tokens, a Tailwind theme or a `DESIGN.md`. The drawing shows what the lines decide, in use. Draw one
+when the decisions themselves are asked for, such as the look that five pages will share. For a single page, begin
+with the page: its skeleton comes before its colours.
 
 - A colour takes the share that its promise gives it (`keep area(glaze) <= 4%`), and its `because` is written on it.
   A colour with neither stands among the others, as large as they are. When nothing stands out in the drawing,

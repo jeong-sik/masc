@@ -112,10 +112,10 @@ let outcome_of_row json =
    string. It is neither read as arguments nor dropped, which would leave its
    turn rendered with a call missing; it stays as [Unstated_input]. *)
 let input_of_row json =
-  match Keeper_tool_call_log.recorded_input_form json with
-  | Some Keeper_tool_call_log.Artifact_reference_input -> Artifact_reference
+  match Keeper_tool_call_row.recorded_input_form json with
+  | Some Keeper_tool_call_row.Artifact_reference_input -> Artifact_reference
   | None -> Unstated_input
-  | Some Keeper_tool_call_log.Arguments_input ->
+  | Some Keeper_tool_call_row.Arguments_input ->
     Arguments
       (match Json_util.assoc_member_opt "input" json with
        | None | Some `Null -> "{}"

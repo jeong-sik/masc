@@ -2,18 +2,32 @@ open Masc_tui_core
 open Masc_tui_protocol
 open Wire_models_write
 
-type line = { row : Models_rows.t; name : Say.t; kind : Say.t }
-type t = { query : string; chosen : Models_rows.t option }
+type aim = Go | Replace
 
-let row line = line.row
+type leads =
+  | Goes_to of Models_rows.t
+  | Replaces of { service : string; model : string }
+
+type line = { leads : leads; name : Say.t; kind : Say.t }
+type t = { aim : aim; query : string; chosen : leads option }
+
+let leads line = line.leads
+let service_named settings name = Say.literal (Models_words.service settings name)
 
 let line settings (row : Models_rows.t) =
   let subject = Models_subject.of_row settings row in
-  let service name = Say.literal (Models_words.service settings name) in
-  let called kind = Option.map (fun name -> { row; name; kind }) subject in
+  let service = service_named settings in
+  let leads = Goes_to row in
+  let called kind = Option.map (fun name -> { leads; name; kind }) subject in
   match row with
   | Without_order | Unused_orders | Off_services | Quiet_jobs | Follows_default _ -> None
-  | Order _ -> called (Say.make ~ko:"순서" ~en:"Order")
+  | Order name ->
+      let calling (patch : Wire_models.patch) =
+        Say.make ~ko:("패치 " ^ patch.name) ~en:("Patch " ^ patch.name)
+      in
+      called
+        (Say.concat ~sep:" · "
+           (Say.make ~ko:"순서" ~en:"Order" :: List.map calling (Models_rows.patches settings name)))
   | Context_cap -> called (Say.make ~ko:"모든 순서" ~en:"Every order")
   | Service _ -> called (Say.make ~ko:"모델 계정" ~en:"Model accounts")
   | Account { service = name; _ } | Described { service = name; _ } -> called (service name)
@@ -21,15 +35,16 @@ let line settings (row : Models_rows.t) =
       called (Say.make ~ko:"내부 작업" ~en:"Internal job")
   | Step { owner = In_order _ | In_job _; was; _ } ->
       let kind place = Say.concat ~sep:" · " [ place; service was.service ] in
-      Option.map (fun place -> { row; name = Models_words.model was; kind = kind place }) subject
+      Option.map (fun place -> { leads; name = Models_words.model was; kind = kind place }) subject
 
 let everything : Models_rows.folds = { unused = true; off = true; quiet = true }
 
-let lines settings ~query =
-  let has (texts : Say.t list) =
-    Models_words.matches ~query
-      (List.concat_map (fun (text : Say.t) -> [ text.ko; text.en ]) texts)
-  in
+let has ~query (texts : Say.t list) =
+  Models_words.matches ~query
+    (List.concat_map (fun (text : Say.t) -> [ text.ko; text.en ]) texts)
+
+let places settings ~query =
+  let has = has ~query in
   let named, others =
     Models_rows.list everything settings
     |> List.filter_map (line settings)
@@ -39,22 +54,51 @@ let lines settings ~query =
   let placed, others = List.partition (fun { kind; _ } -> has [ kind ]) others in
   named @ placed @ others
 
-let on_the_first settings query =
-  { query; chosen = Models_pick.first row (lines settings ~query) }
+(* The models that are called, each once however many steps call it. *)
+let models settings ~query =
+  let called : Models_rows.t -> (string * string) option = function
+    | Step { was = { service; model; _ }; _ } -> Some (service, model)
+    | Without_order | Order _ | Empty_seat _ | Unused_orders | Context_cap | Service _
+    | Account _ | Described _ | Off_services | Job _ | Follows_default _ | Quiet_jobs ->
+        None
+  in
+  let once seen call = if List.mem call seen then seen else seen @ [ call ] in
+  let line (service, model) =
+    let count = List.length (Models_edit.steps_calling settings ~service ~model) in
+    let where =
+      Say.make
+        ~ko:(Printf.sprintf "%d곳" count)
+        ~en:(if count = 1 then "1 place" else Printf.sprintf "%d places" count)
+    in
+    {
+      leads = Replaces { service; model };
+      name = Say.literal model;
+      kind = Say.concat ~sep:" · " [ service_named settings service; where ];
+    }
+  in
+  Models_rows.list everything settings
+  |> List.filter_map called |> List.fold_left once [] |> List.map line
+  |> List.filter (fun { name; kind; _ } -> has ~query [ name; kind ])
 
-let start settings = on_the_first settings ""
-let write settings change t = on_the_first settings (change t.query)
+let lines settings { aim; query; _ } =
+  match aim with Go -> places settings ~query | Replace -> models settings ~query
+
+let on_the_first settings t = { t with chosen = Models_pick.first leads (lines settings t) }
+let start settings aim = on_the_first settings { aim; query = ""; chosen = None }
+let write settings change t = on_the_first settings { t with query = change t.query }
 
 let move settings by t =
-  { t with chosen = Models_pick.move row by t.chosen (lines settings ~query:t.query) }
+  { t with chosen = Models_pick.move leads by t.chosen (lines settings t) }
 
-let current settings t = Models_pick.item row t.chosen (lines settings ~query:t.query)
+let current settings t = Models_pick.item leads t.chosen (lines settings t)
 
 (* A step whose request changed meanwhile is the same line. *)
 let follow ~before ~after t =
   let rows = Models_rows.list everything in
-  let now row =
-    Models_rows.at_spot ~before:(rows before) (rows after) (Line row)
-    |> Option.value ~default:row
+  let now = function
+    | Goes_to row ->
+        let at_spot = Models_rows.at_spot ~before:(rows before) (rows after) (Line row) in
+        Goes_to (Option.value ~default:row at_spot)
+    | Replaces _ as model -> model
   in
   { t with chosen = Option.map now t.chosen }

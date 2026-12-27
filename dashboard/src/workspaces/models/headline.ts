@@ -1,16 +1,17 @@
 /** Whether everybody can answer, in a sentence or two, and what a person has to do about it. */
 
-import { resolveCopy } from '../../lib/copy'
+import { resolveCopy, type BilingualCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
+import { patchbayPath } from '../../routes/paths'
 import { readAgain } from './blocked'
 import { openConnect } from './connect/opening'
 import { countUndone } from './job-gap'
-import { callAt, haltOf, inShownOrder, isAwaited, isInUse, ownSteps, walksAnOrder, type ModelAccount, type ModelService, type ModelSettings } from './model-types'
+import { callAt, haltOf, inShownOrder, isAwaited, isInUse, ownSteps, patchesAstray, walksAnOrder, type ModelAccount, type ModelService, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
 import { showEverything } from './sought'
 import { askedOf, hasNoProgram, notHereWords, outlookOf, renewalOf, type Renewal } from './standing-words'
 import { allCanAnswer, troublesOf } from './troubles'
-import { accountName, counted, say } from './words'
+import { accountName, counted, patchesWords, say } from './words'
 
 /** The steps the server goes past for their settings. In an order nobody uses, or a job that is off, one is in nobody's way. */
 function countMisfits(settings: ModelSettings): number {
@@ -86,6 +87,16 @@ function waitingWords(settings: ModelSettings, wait: Wait, those: readonly Waiti
   }
 }
 
+/** Two orders are called by their names, of more only the first one is. */
+function ordersWords(names: readonly string[]): BilingualCopy | null {
+  const [first, second, ...others] = names
+  if (first === undefined) return null
+  if (second === undefined) return { ko: `「${first}」 순서는`, en: `“${first}”` }
+  return others.length === 0
+    ? { ko: `「${first}」, 「${second}」 순서는`, en: `“${first}” and “${second}”` }
+    : { ko: `「${first}」 순서 외 ${names.length - 1}개는`, en: `“${first}” and ${counted(names.length - 1, 'other order')}` }
+}
+
 export function Headline() {
   const { stored, mayChange } = useModels()
   const halt = haltOf(stored)
@@ -97,7 +108,7 @@ export function Headline() {
     const call = callAt(steps, answersNow)
     return answersNow && answersNow.step > 0 && call && outlookOf(call) === 'answers' && isAwaited(stored, name)
   })
-  const [firstPassedOn, ...alsoPassedOn] = passedOn
+  const passedOnWords = ordersWords(passedOn.map(({ name }) => name))
   const waiting = waitingAccounts(stored)
   const misfits = countMisfits(stored)
   const absent = stored.services.flatMap(({ name: service, label, accounts }) => {
@@ -105,8 +116,12 @@ export function Headline() {
     return first ? [{ service, label, account: first.name }] : []
   })
   const [firstAbsent] = absent
+  // Settings that the server does not run can be without an order that is still there.
+  const astray = halt === null ? patchesAstray(stored) : []
+  const [firstAstray] = astray
+  const strayWords = firstAstray && patchesWords(astray.map(({ name }) => name))
   // With the number a person knows that the links are all there is, and need not look for more further down.
-  const asks = (unassigned ? 1 : 0) + (undone ? countUndone(stored) : 0) + absent.length + waiting.length + misfits
+  const asks = (unassigned ? 1 : 0) + (undone ? countUndone(stored) : 0) + absent.length + waiting.length + misfits + astray.length
   return html`
     <p className="mdl-headline">
       ${troubles.filter(({ about }) => about === 'halt').map(({ tone, says }) => html`<span key=${says} data-tone=${tone}>${says}</span>`)}
@@ -118,9 +133,9 @@ export function Headline() {
         ? say('Keeper가 응답할 수 있습니다.', 'Your Keeper can answer.')
         : say(`Keeper ${count}명 모두 응답할 수 있습니다.`, `All ${count} Keepers can answer.`)}</span>`}
       ${troubles.filter(({ about }) => about === 'keepers').map(({ tone, says }) => html`<span key=${says} data-tone=${tone}>${says}</span>`)}
-      ${firstPassedOn && html`<span>${say(
-        `「${firstPassedOn.name}」 ${alsoPassedOn.length === 0 ? '순서는' : `순서 외 ${alsoPassedOn.length}개는`} 앞 모델이 응답하지 못해 다음 모델이 응답합니다.`,
-        `In “${firstPassedOn.name}”${alsoPassedOn.length === 0 ? '' : ` and ${counted(alsoPassedOn.length, 'other order')}`} the first model cannot answer, so a later one does.`,
+      ${passedOnWords && html`<span>${say(
+        `${passedOnWords.ko} 앞 모델이 응답하지 못해 다음 모델이 응답합니다.`,
+        `In ${passedOnWords.en} the first model cannot answer, so a later one does.`,
       )}</span>`}
       ${asks > 0 && html`<span className="mdl-asks">
         <b>${say(`조치할 곳 ${asks}`, `What needs you: ${asks}`)}</b>
@@ -138,6 +153,10 @@ export function Headline() {
           `모델 ${misfits}개는 설정이 맞지 않습니다.${mayChange ? ' 바꾸세요.' : ''}`,
           `The settings of ${counted(misfits, 'model')} do not fit.${mayChange ? ` Change ${misfits === 1 ? 'it' : 'them'}.` : ''}`,
         )}</button>`}
+        ${firstAstray && strayWords && html`<a className="mdl-link" href=${`#${patchbayPath(firstAstray.id)}`}>${say(
+          `${strayWords.ko}에 적힌 순서가 없습니다. 다른 순서를 고르세요.`,
+          `The order written in ${strayWords.en} is gone. Choose another one.`,
+        )}</a>`}
       </span>`}
     </p>
   `

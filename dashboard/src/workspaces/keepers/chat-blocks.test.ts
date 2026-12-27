@@ -15,8 +15,6 @@ import {
   formatNativeCompletionSummary,
   formatNativeProgressLabel,
   formatTurnActivityLabel,
-  formatTurnLaneLabel,
-  formatWaitingSourceLabel,
   groupTranscriptEntries,
   mergeHistoryPage,
   parseChatMessageBlocks,
@@ -47,7 +45,7 @@ describe('owner-scoped turn progress', () => {
       last_failure: null, runtime_id: null, revision, updated_at_unix: receivedAt / 1000 },
   })
   const turn = (ownerKey: string, through: number): KeeperActiveTurn => ({
-    lane: 'chat', owner_key: ownerKey, preview_observed_through: through,
+    lane: 'chat_operation', owner_key: ownerKey, preview_observed_through: through,
     started_at_unix: 5,
   })
   it('keeps both the displayed preview and the next owner received ahead of its HTTP snapshot', () => {
@@ -415,7 +413,7 @@ describe('Chat Blocks & History Decoding — Empty Tool Toggle & Blocks Wire Par
       role: 'user',
       content: '배포 끝났어요',
       ts: 1_700_000_061,
-      surface: 'broadcast',
+      surface: { kind: 'broadcast' },
     })!
     const parsed = parseChatMessageBlocks(row)
     expect(shouldRenderChatEntry(row, parsed, DEFAULT_CHAT_BLOCK_PREFS)).toBe(false)
@@ -428,7 +426,7 @@ describe('Chat Blocks & History Decoding — Empty Tool Toggle & Blocks Wire Par
       role: 'user',
       content: '@beta 배포 끝났어요',
       ts: 1_700_000_062,
-      surface: 'broadcast',
+      surface: { kind: 'broadcast' },
       mentions: ['beta'],
     })!
     expect(addressed.mentions).toEqual(['beta'])
@@ -1079,15 +1077,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       expect(summarizeToolHistogram(grouped[1]!.toolBlocks)).toBe('Read ×2 · 위임(@worker-alpha)')
     }
 
-    // Verify canonical OCaml lane, activity, and waiting_source labels are non-empty and mapped
-    expect(formatTurnLaneLabel('chat_operation').length).toBeGreaterThan(0)
-    expect(formatTurnLaneLabel('board_attention').length).toBeGreaterThan(0)
-    expect(formatTurnLaneLabel('maintenance').length).toBeGreaterThan(0)
     expect(formatTurnActivityLabel('tool').tone).toBe('info')
-    expect(formatWaitingSourceLabel('event_queue_pending').length).toBeGreaterThan(0)
-    expect(formatWaitingSourceLabel('hitl_pending').length).toBeGreaterThan(0)
-    expect(formatWaitingSourceLabel('chat_operation_queued').length).toBeGreaterThan(0)
-    expect(formatWaitingSourceLabel('runtime_quota_spent').length).toBeGreaterThan(0)
   })
 
   it('keeps a response with retained media visible alongside its tool calls', () => {

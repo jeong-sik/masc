@@ -468,9 +468,7 @@ let test_resume_round_trip_to_connected () =
 
 let test_wss_closed_emits_close_wss () =
   (* Regression: Wss_closed from a connection state must emit Close_wss
-     so the I/O layer can clear conn_ref. Without this, a stale conn_ref
-     blocks the next Open_wss and the gateway stalls permanently in
-     Awaiting_hello. *)
+     so the I/O layer lets go of the connection before the next one. *)
   let m =
     connected_at
       ~session_id:"sess-1"
@@ -661,7 +659,7 @@ let suites =
              Op_resume → RESUMED → Connected"
             `Quick test_resume_round_trip_to_connected
       ; test_case
-            "Wss_closed from Connected emits Close_wss (conn_ref cleanup)"
+            "Wss_closed from Connected emits Close_wss"
             `Quick test_wss_closed_emits_close_wss
       ; test_case
             "Wss_closed from Awaiting_hello emits Close_wss"

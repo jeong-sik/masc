@@ -124,7 +124,8 @@ function definition(name: string, rest: string, line: number, facet: Facet | und
   if (others.length > 1) return refuse('give one value for the dark')
   const dark = others[0]?.trim()
   if (dark !== undefined && !dark.startsWith('dark:')) return refuse('after "|" comes "dark: value"')
-  return { name, facet: name === SCREEN ? undefined : facet, line, value: readValue(light), dark: dark === undefined ? undefined : readValue(dark.slice('dark:'.length)), because, text }
+  const read = (value: string) => readValue(value, facet === 'type')
+  return { name, facet: name === SCREEN ? undefined : facet, line, value: read(light), dark: dark === undefined ? undefined : read(dark.slice('dark:'.length)), because, text }
 }
 
 /** A bound as it is compared. A share of the picture is written in percent. */

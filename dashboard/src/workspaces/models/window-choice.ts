@@ -1,5 +1,6 @@
 /** How much a model reads at once: the window of one order, or the limit that holds for all of them. */
 
+import { ChevronDown } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { PopoverMenu, type PopoverMenuControls } from '../../components/primitives/popover-menu'
 import { html } from '../../lib/html'
@@ -77,7 +78,8 @@ function WindowChoice(props: WindowChoiceProps) {
   return html`
     <${PopoverMenu}
       role="dialog" align="right" fitViewport=${true} ariaLabel=${props.label}
-      triggerLabel=${props.trigger} triggerClassName="mdl-quiet tnum" popoverClassName="mdl-pop"
+      triggerLabel=${props.trigger} triggerIcon=${html`<${ChevronDown} className="mdl-step-opens" size=${14} aria-hidden="true" />`}
+      triggerClassName="mdl-quiet tnum" popoverClassName="mdl-pop"
     >${({ close }: PopoverMenuControls) => html`<${Sizes} ...${props} close=${close} />`}<//>
   `
 }

@@ -26,7 +26,7 @@ module Http = Masc.Http_server_eio
 let runner_tick_sec = 1.0
 
 let () = Mirage_crypto_rng_unix.use_default ()
-let () = Masc.Server_startup_state.mark_state_ready () |> Result.get_ok
+let () = Masc.Server_startup_state.mark_state_ready ()
 
 (* The routes check a body against the schema the tool is registered with. *)
 let () = Masc_test_deps.init_unified_tool_registry ()

@@ -406,14 +406,14 @@ module For_testing : sig
       the production ACK transaction and durable owner lock. The callback does
       not supply state, bytes, a writer or a durability result. *)
 
-  val ack_source_terminal_with_before_write :
+  val terminalize_pending_turn_completed_with_before_write :
     before_write:(unit -> unit) ->
     ?after_commit:(Keeper_event_queue.t -> unit) ->
-    base_path:string -> keeper_name:string -> acked_at:float ->
-    source_terminal:accepted_source_terminal -> unit ->
-    (transition_result, string) result
+    base_path:string -> keeper_name:string -> applied_at:float ->
+    selection:Keeper_event_queue_state.pending_selection -> unit ->
+    (pending_turn_terminal_result, string) result
   (** Pause after encoding a new transition WAL row, before its actual durable
-      append, inside the production source-terminal ACK and durable owner lock.
+      append, inside the production turn completion and durable owner lock.
       No callback runs for an already-applied transition. *)
 
   val move_aside_with_sync :
@@ -652,17 +652,6 @@ val transfer_pending_accepted_result :
   unit ->
   (transition_result, string) result
 (** Append and fsync the canonical source-bearing transfer transition before
-    checkpointing removal of the exact pending source. *)
-
-val ack_pending_source_terminal_result :
-  ?after_commit:(Keeper_event_queue.t -> unit) ->
-  base_path:string ->
-  keeper_name:string ->
-  acked_at:float ->
-  source_terminal:accepted_source_terminal ->
-  unit ->
-  (transition_result, string) result
-(** Append and fsync the canonical source-bearing ACK transition before
     checkpointing removal of the exact pending source. *)
 
 val terminalize_pending_turn_completed_result :

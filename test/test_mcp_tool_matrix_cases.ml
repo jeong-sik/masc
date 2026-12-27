@@ -336,10 +336,7 @@ let make_fixture sw ~proc_mgr ~fs ~net ~mono_clock clock ~base_path init_mode =
   (* The matrix models a fully booted server: tools behind the startup gate
      (e.g. masc_keeper_up) must see [state_ready], exactly as after the
      production bootstrap publishes readiness. *)
-  (match Masc.Server_startup_state.mark_state_ready () with
-  | Ok () -> ()
-  | Error err ->
-      failwith (Masc.Server_startup_state.state_ready_error_to_string err));
+  Masc.Server_startup_state.mark_state_ready ();
   seed_keeper_config base_path tool_matrix_agent_name;
   let fixture =
     {
@@ -696,7 +693,6 @@ let field_value fixture ~tool_name field_name schema =
   | "verifier" -> `String fixture.agent_name
   | "verdict" -> `String "pass"
   | "score" -> `Float 0.9
-  | "timeout" when tool_name = "masc_listen" -> `Int 1
   | "ice_candidates" -> `List [ `String "candidate:tool-matrix" ]
   | "tool_name" -> `String "masc_status"
   | "subscription_id" -> `String "subscription-001"

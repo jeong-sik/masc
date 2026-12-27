@@ -31,7 +31,7 @@ Keepers can call. `arguments` can hold two options, each with a whole path:
 
 | Option | What it names |
 | --- | --- |
-| `--folder` | A folder of this machine with the pictures that pages use. Register the same folder as a shared folder and give it to the Keepers that draw. They put files there with `keeper_artifact_transfer`. |
+| `--folder` | A folder of this machine for the files that Keepers hand over: pictures and fonts of a page, and what is to be imported. Register the same folder as a shared folder and give it to the Keepers that draw. They put files there with `keeper_artifact_transfer`. |
 | `--browser` | The Chromium to draw with, when it should not be the one that is found. |
 
 A masc that you build yourself has the program that draws when
@@ -49,6 +49,7 @@ warning, where Node.js 22.18 or pnpm is missing.
 | `design_look` | Shows a draft, an element of it, or up to six drafts beside each other. It also shows what a drawing at rest does not: an element under the pointer, with the focus or in another state, the page with longer texts or empty lists, several of these beside each other, and how it stands at instants after it has opened. |
 | `design_show` | Puts up to five drafts before a person with one question and the one thing that they decide, or takes a question back. |
 | `design_release` | Packs a draft as files under a version, and answers with the files, what is otherwise since the last version, and what did not come along. |
+| `design_import` | Begins with something that was made elsewhere, such as a screen that exists: reads a foundation off it, and keeps it as a draft. It answers with what it found, and with what did not come along. Of a picture it tells the colours to choose from, and makes no draft. |
 
 Only the Keeper that made a design can read or change it, and those that the
 operator lets in. What people were asked, what they answered and what was
@@ -70,15 +71,53 @@ its sandbox and gets none of masc's environment variables. One drawing may take
 60 seconds of processor time, 300 seconds by the clock and 3,000 MB.
 
 The only things that leave the machine are names of fonts: `design_draw`,
-`design_edit`, `design_show` and `design_release` fetch the fonts of a page from
-Google Fonts when they are not here yet. Reading and looking never fetch
-anything.
+`design_edit`, `design_show`, `design_release` and `design_import` fetch the
+fonts of a page from Google Fonts when they are not here yet. Reading and looking
+never fetch anything.
+
+A few free families that Google Fonts does not have, such as Pretendard, come
+from the repositories of their makers on GitHub. masc knows each file by its
+SHA-256 and refuses another one.
 
 masc hands one call at a time to an installation, so a call waits ten seconds at
 most for the program that draws. A drawing that takes longer goes on after the
 answer, and `design_look` shows it later. The program starts when a Keeper reads
 how to write a page, or when a call first needs it. It ends, with its Chromium,
 15 to 30 minutes after it was last asked something.
+
+No Keeper has to look at a draft again for the board to show it. A draft there
+that has no picture is drawn by itself, the newest first and one at a time, as
+after an update of masc that cannot read the old drawings. A Keeper who draws
+meanwhile waits for one of them at most.
+
+## What was made elsewhere
+
+A change to a screen that exists begins with its page. It becomes the first
+draft, and what is to be otherwise is an edit of it. `design_import` takes the
+text itself, or a file of the shared folder, of 1 MiB at most:
+
+| `from` | What it is |
+| --- | --- |
+| `page` | A page, HTML with its styles in it, as it stands after its scripts have run. |
+| `css` | A style sheet with custom properties. |
+| `tokens` | Design tokens as JSON. |
+| `tailwind` | A style sheet with a `@theme`, as Tailwind 4 has it. |
+| `design.md` | A `DESIGN.md`. |
+| `picture` | A photograph or a poster. It comes as a file, and can be larger. |
+
+Its colours, letters and sizes become lines of a foundation. A page comes along,
+with these names in the place of its values. It is drawn with them and held
+against the original, and a value that came out otherwise is put back. The others
+have no page, so their draft holds a foundation alone, which pages of any design
+can wear.
+
+A picture does not say what its colours are for, so no draft comes of it. The
+answer lists the colours that could be paper, ink and accent, each with a place
+where it is seen, and the Keeper writes those that it chooses into a foundation.
+
+No script of a page runs, and nothing that it points to is fetched. What did not
+come along is listed with the reason, and stays with the draft (`design_read`
+with `"what":"losses"`). So does the original.
 
 ## How a person chooses
 
@@ -138,8 +177,8 @@ Everything lies in the state folder of the installation.
 
 | Name | What it holds |
 | --- | --- |
-| `design-1.sqlite3` | Designs, drafts and releases, what came of drawing them, and what people were asked and said. |
-| `kept` | The texts and pictures of the drafts, the drawings that a person was shown, and the releases, each under its SHA-256. |
+| `design-1.sqlite3` | Designs, drafts and releases, what came of drawing them, what an import left out, and what people were asked and said. |
+| `kept` | The texts, pictures and font files of the drafts, what was imported, the drawings that a person was shown, and the releases, each under its SHA-256. |
 | `names` | The last number and the last version that were given out for each design. Keep it: with it neither ever means two things. |
 | `drawn`, `fonts` | Pictures of the drafts, and fonts that were fetched. Both can be deleted while masc is stopped. They are made and fetched again. |
 

@@ -21,7 +21,7 @@ export function Accounts({ linked }: {
   /** The account a link on another screen led to. */
   readonly linked?: string | undefined
 }) {
-  const { shown } = useModels()
+  const { shown, mayChange } = useModels()
   const noteSpot = useNoteSpot()
   const [all, setAll] = useState(false)
   // Nothing goes away under the hands of a person: what was connected or let go here stays in sight. Before the first
@@ -54,7 +54,7 @@ export function Accounts({ linked }: {
         <h2 id="mdl-accounts-title" tabIndex=${-1}>${say('함께 쓰는 모델 계정', 'Shared model accounts')}</h2>
         ${ranked.length > 0 && html`<p className="mdl-hint">${ranked.some(({ start }) => start === 'BY_KEEPER')
           ? say('한 계정이 안 되면 다음 계정을 씁니다.', 'When one cannot answer, the next one is used.')
-          : say('위에 있는 계정부터 쓰고, 안 되면 다음 계정을 씁니다.', 'The one on top is used first. When it cannot answer, the next one is.')}</p>`}
+          : say('위에 있는 계정부터 쓰고, 안 되면 다음 계정을 씁니다.', 'The one on top is used first. When it cannot answer, the next one is.')}${mayChange && ` ${say('끌어서 순서를 바꿉니다.', 'Drag them to change the order.')}`}</p>`}
       </header>
       <div className="mdl-service-list" ref=${list}>
         ${[...listed, ...alsoListed].map((service) => html`<${ServiceCard} key=${service.name} service=${service} isHidden=${!isFound(service)} linked=${linked} />`)}

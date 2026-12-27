@@ -2818,30 +2818,20 @@ let test_broadcast_records_external_credential_origin () =
     ignore (Masc.Workspace.init config ~agent_name:None);
     let agent_name = "test-keeper-agent" in
     let content = "broadcast from a credential holder" in
-    let registry = state.Mcp_server.session_registry in
-    let listener = "other-session" in
-    ignore (Masc.Session.register registry ~agent_name:listener : Masc.Session.session);
     let stream = ref [] in
     Mcp_server.set_sse_callback state (fun ~about:_ event -> stream := event :: !stream);
-    let publish ?(allow_deferred = false) content =
-      let result =
-        Mcp_eio.execute_tool_eio ~sw ~clock ~workspace_scope:(Mcp_server.workspace_scope state)
-          ~bearer:(Masc_test_deps.gate_principal agent_name) state
-          ~name:"masc_broadcast"
-          ~arguments:(`Assoc [ "agent_name", `String agent_name; "content", `String content ])
-      in
-      (match result with
-       | Tool_result.Completed _ -> ()
-       | Tool_result.Deferred _ when allow_deferred -> ()
-       | Tool_result.Deferred _ | Tool_result.Failed _ ->
-         Alcotest.fail (Tool_result.message result));
-      Tool_result.data result
+    let result =
+      Mcp_eio.execute_tool_eio ~sw ~clock ~workspace_scope:(Mcp_server.workspace_scope state)
+        ~bearer:(Masc_test_deps.gate_principal agent_name) state
+        ~name:"masc_broadcast"
+        ~arguments:(`Assoc [ "agent_name", `String agent_name; "content", `String content ])
     in
-    let take () = Masc.Session.pop_message registry ~agent_name:listener in
-    let receipt = publish content in
+    (match result with
+     | Tool_result.Completed _ -> ()
+     | Tool_result.Deferred _ | Tool_result.Failed _ ->
+       Alcotest.fail (Tool_result.message result));
     Alcotest.(check bool) "public notice receipt" true
-      (Yojson.Safe.Util.member "workspace_only" receipt = `Bool true);
-    Alcotest.(check bool) "no unsolicited session copy" true (Option.is_none (take ()));
+      (Yojson.Safe.Util.member "workspace_only" (Tool_result.data result) = `Bool true);
     let public_events =
       List.filter (fun event ->
         let open Yojson.Safe.Util in
@@ -2850,41 +2840,10 @@ let test_broadcast_records_external_credential_origin () =
         && member "workspace_only" event = `Bool true) !stream
     in
     Alcotest.(check int) "same notice on the public stream" 1 (List.length public_events);
-    let announcement = "@@all maintenance window" in
-    let announced = publish announcement in
-    (match take () with
-     | None -> Alcotest.fail "a session missed the explicit announcement"
-     | Some message ->
-       let open Yojson.Safe.Util in
-       Alcotest.(check string) "the session message identifies its workspace row"
-         (announced |> member "request_id" |> to_string)
-         (message |> member "request_id" |> to_string);
-       Alcotest.(check string) "announcement in session inbox" announcement
-         (message |> member "content" |> to_string));
-    Alcotest.(check bool) "no second copy via subscriptions" true (Option.is_none (take ()));
-    Alcotest.(check bool) "no copy back to the sender" true
-      (Option.is_none (Masc.Session.pop_message registry ~agent_name));
-    let recipients = [ "alpha"; "beta" ] in
-    List.iter (fun agent_name ->
-      ignore (Masc.Session.register registry ~agent_name : Masc.Session.session)) recipients;
-    let directed = "@alpha @beta @alpha please check" in
-    (* There is no Keeper wake handler in this MCP state. Each addressed
-       MCP session can still receive its own copy. *)
-    let addressed = publish ~allow_deferred:true directed in
-    Alcotest.(check bool) "no bystander copy" true (Option.is_none (take ()));
-    List.iter (fun agent_name ->
-      let take () = Masc.Session.pop_message registry ~agent_name in
-      (match take () with
-       | None -> Alcotest.failf "session %s missed a directed message" agent_name
-       | Some event ->
-         let open Yojson.Safe.Util in
-         Alcotest.(check string) "matched directed request"
-           (addressed |> member "request_id" |> to_string)
-           (event |> member "request_id" |> to_string);
-         Alcotest.(check string) "the first address stays primary" "alpha"
-           (event |> member "mention" |> to_string));
-      Alcotest.(check bool) "one copy despite repeated addresses" true
-        (Option.is_none (take ()))) recipients;
+    Alcotest.(check (list string)) "the caller is listed" [ agent_name ]
+      (Masc.Caller_activity.to_yojson state.Mcp_server.callers
+       |> Yojson.Safe.Util.to_list
+       |> List.map (fun row -> Yojson.Safe.Util.(row |> member "name" |> to_string)));
     match Masc.Workspace.get_messages_matching config ~since_seq:0 ~limit:2
       ~keep:(fun message -> String.equal message.content content) with
     | [ message ] ->
@@ -4981,9 +4940,9 @@ let test_posted_message_resources () =
     |> Yojson.Safe.Util.to_list |> List.hd
   in
   let request_id = Yojson.Safe.Util.(latest |> member "request_id" |> to_string) in
-  let staging = Printf.sprintf "%09d_alpha_%s_broadcast.json.tmp-atomic" last request_id in
+  let staged = Printf.sprintf "%09d_alpha_%s_broadcast.json" last request_id in
   Fs_compat.save_file
-    (Filename.concat (Masc.Workspace.messages_dir config) staging)
+    (Masc_test_deps.write_stage (Filename.concat (Masc.Workspace.messages_dir config) staged))
     (Yojson.Safe.to_string latest);
   Alcotest.(check (list int)) "a staged replacement cannot displace the preceding message"
     [ last; second ] (json ~limit:2 "");
@@ -5001,7 +4960,6 @@ let test_posted_message_resources () =
 let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   let module Resource = Masc.Mcp_server_eio_resource in
   let module WM_types = Masc.World_memory_types in
-  let module WM_store = Masc.World_memory_store in
   let base_path = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
   Eio_main.run @@ fun env ->
@@ -5016,7 +4974,7 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   let shared_claim = "Shared workspace build invariant" in
   let shared_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim:shared_claim in
   ignore
-    (WM_store.upsert_fact ~base_path ~now:10.0 ~actor:"librarian:keeper-alpha"
+    (Masc.World_memory_facts.put ~base_path ~now:10.0 ~actor:"librarian:keeper-alpha"
        ~fact_id:shared_id ~claim:shared_claim ~category:Masc.Keeper_memory_os_types.Fact
        ~facets:[ "build" ] ~scope:"workspace"
        ~provenance:(Proposed_by { keeper_id = "keeper-alpha"; source_fact_ids = [ "sha256:alpha-local-1" ] })
@@ -5025,7 +4983,7 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   let add_shared_peer ~now claim =
     let fact_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim in
     ignore
-      (WM_store.upsert_fact ~base_path ~now ~actor:"librarian:keeper-alpha"
+      (Masc.World_memory_facts.put ~base_path ~now ~actor:"librarian:keeper-alpha"
          ~fact_id ~claim ~category:Masc.Keeper_memory_os_types.Fact
          ~facets:[ "build" ] ~scope:"workspace"
          ~provenance:(Proposed_by { keeper_id = "keeper-alpha"; source_fact_ids = [] })
@@ -5035,20 +4993,20 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   in
   let active_id = add_shared_peer ~now:11.7 "Current workspace build constraint" in
   ignore
-    (WM_store.add_edge ~base_path ~now:11.8 ~actor:"world_curator"
+    (Masc.World_memory_facts.add_edge ~base_path ~now:11.8 ~actor:"world_curator"
        ~from_fact_id:shared_id ~to_fact_id:active_id ~kind:Refines ~reason:"shared refinement"
      |> Result.get_ok);
   let obsolete_id = add_shared_peer ~now:12.0 "Obsolete claim to supersede" in
   ignore
-    (WM_store.transition_fact_lifecycle ~base_path ~now:13.0 ~actor:"world_curator"
+    (Masc.World_memory_facts.transition ~base_path ~now:13.0 ~actor:"world_curator"
        ~fact_id:obsolete_id ~to_lifecycle:Superseded ~reason:"superseded"
      |> Result.get_ok);
   ignore
-    (WM_store.add_edge ~base_path ~now:13.0 ~actor:"world_curator"
+    (Masc.World_memory_facts.add_edge ~base_path ~now:13.0 ~actor:"world_curator"
        ~from_fact_id:shared_id ~to_fact_id:obsolete_id ~kind:Supersedes ~reason:"superseded"
      |> Result.get_ok);
   ignore
-    (WM_store.commit_digest ~base_path ~now:14.0 ~actor:"world_curator" () |> Result.get_ok);
+    (Masc.World_memory_digest.commit ~base_path ~now:14.0 ~actor:"world_curator" () |> Result.get_ok);
 
   let read_direct ~sender id_num uri =
     Resource.handle_read_resource_eio ~sender state (`Int id_num)
@@ -5184,7 +5142,6 @@ let check_curator_claims ~base_path ~personal ~admin ~worker =
   check_claims worker Ledger.empty
 
 let check_private_index_batch ~base_path ~personal ~admin ~existing =
-  let module Store = Masc.World_memory_store in
   let module View = Masc.World_memory_view in
   let view keeper =
     match View.read ~base_path ~reads_keeper:(String.equal keeper) |> Result.get_ok with
@@ -5194,14 +5151,14 @@ let check_private_index_batch ~base_path ~personal ~admin ~existing =
   let newest_change () =
     match (view "fleet").last_committed_seq with
     | Ok seq -> seq
-    | Error error -> Alcotest.fail (Store.error_to_string error)
+    | Error error -> Alcotest.fail (Masc.World_memory_db.error_to_string error)
   in
   let log_page () = world_resource_body admin "log" in
   let original_newest = newest_change () and original_page = log_page () in
   let original_count = (view personal).index_count in
   let reconcile now inputs expected_counts owner_count =
     let upserted, pruned, _, _ =
-      Store.sync_index_batch ~base_path ~now ~actor:"curator" ~unread:[existing] inputs
+      Masc.World_memory_index.sync ~base_path ~now ~actor:"curator" ~unread:[existing] inputs
       |> Result.get_ok
     in
     Alcotest.(check (pair int int)) "index rows written and pruned"
@@ -5213,7 +5170,7 @@ let check_private_index_batch ~base_path ~personal ~admin ~existing =
     Alcotest.(check bool) "the Admin's MCP change page stays the same"
       true (Yojson.Safe.equal original_page (log_page ()))
   in
-  let entry : Store.index_sync_input =
+  let entry : Masc.World_memory_index.input =
     { entry_id = "resource:personal-notes"; kind = Masc.World_memory_types.Mcp_resource
     ; title = "Personal notes"; uri = "masc://keepers/" ^ personal ^ "/notes"
     ; summary = "Notes"; facets = []; sha256 = None }
@@ -5226,7 +5183,6 @@ let check_private_index_batch ~base_path ~personal ~admin ~existing =
    Keeper is not the Admin's to read until its owner shares it. *)
 let test_world_memory_is_cut_for_its_reader () =
   let module WM_types = Masc.World_memory_types in
-  let module WM_store = Masc.World_memory_store in
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let clock = Eio.Stdenv.clock env in
@@ -5265,7 +5221,7 @@ let test_world_memory_is_cut_for_its_reader () =
       WM_types.fact_id_of_claim ~scope:(Result.get_ok (WM_types.scope_of_string scope)) ~claim
     in
     let (_ : WM_types.world_fact) =
-      WM_store.upsert_fact ~base_path ~now:10.0 ~actor:"curator" ~fact_id ~claim
+      Masc.World_memory_facts.put ~base_path ~now:10.0 ~actor:"curator" ~fact_id ~claim
         ~category:Masc.Keeper_memory_os_types.Fact ~facets:[] ~scope ~provenance
         ~lifecycle:Canonical
       |> Result.get_ok
@@ -5276,7 +5232,7 @@ let test_world_memory_is_cut_for_its_reader () =
   let by keeper_id = WM_types.Proposed_by (proposal keeper_id) in
   let commit_digest () =
     let (_ : WM_types.world_digest * bool) =
-      WM_store.commit_digest ~base_path ~now:11.0 ~actor:"curator" () |> Result.get_ok
+      Masc.World_memory_digest.commit ~base_path ~now:11.0 ~actor:"curator" () |> Result.get_ok
     in
     ()
   in
@@ -5306,7 +5262,7 @@ let test_world_memory_is_cut_for_its_reader () =
   let own_id = remember (by personal) own in
   let link = "the gantry note refines the pier note" in
   let (_ : WM_types.world_edge) =
-    WM_store.add_edge ~base_path ~now:12.0 ~actor:"curator" ~from_fact_id:own_id
+    Masc.World_memory_facts.add_edge ~base_path ~now:12.0 ~actor:"curator" ~from_fact_id:own_id
       ~to_fact_id:fleets_id ~kind:Refines ~reason:link
     |> Result.get_ok
   in
@@ -5314,10 +5270,15 @@ let test_world_memory_is_cut_for_its_reader () =
   let note = "Salt the north stairs before six." in
   let (_ : string) = remember ~scope:("Keeper:" ^ personal) (by personal) note in
   let personal_entry : WM_types.index_entry =
-    WM_store.upsert_index_entry ~base_path ~now:12.5 ~actor:"curator"
-      ~entry_id:"resource:personal-memory" ~kind:WM_types.Mcp_resource
-      ~title:"Personal Keeper Memory" ~uri:("masc://keepers/" ^ personal ^ "/memory")
-      ~summary:"Personal keeper memory" ~facets:[ "keeper:" ^ personal ] ~sha256:None
+    Masc.World_memory_index.put ~base_path ~now:12.5 ~actor:"curator"
+      { entry_id = "resource:personal-memory"
+      ; kind = WM_types.Mcp_resource
+      ; title = "Personal Keeper Memory"
+      ; uri = ("masc://keepers/" ^ personal ^ "/memory")
+      ; summary = "Personal keeper memory"
+      ; facets = [ "keeper:" ^ personal ]
+      ; sha256 = None
+      }
     |> Result.get_ok
   in
   commit_digest ();
@@ -5327,7 +5288,7 @@ let test_world_memory_is_cut_for_its_reader () =
   check_private_index_batch ~base_path ~personal ~admin ~existing:personal_entry.entry_id;
   let temp_hidden_id = remember (by personal) "Temporary personal note to retract." in
   let (_ : WM_types.world_fact) =
-    WM_store.transition_fact_lifecycle ~base_path ~now:12.8 ~actor:"curator"
+    Masc.World_memory_facts.transition ~base_path ~now:12.8 ~actor:"curator"
       ~fact_id:temp_hidden_id ~to_lifecycle:Molted ~reason:"personal retracted"
     |> Result.get_ok
   in

@@ -463,7 +463,7 @@ let test_actual_download_route_and_local_export () =
   let open Masc in
   with_base_path_env (fun _env base ->
     Fun.protect ~finally:Server_startup_state.reset (fun () ->
-      ignore (Server_startup_state.mark_state_ready ());
+      Server_startup_state.mark_state_ready ();
       Masc_test_rbac_fixture.with_fixture ~base_path:base (fun fx ->
         let state=Mcp_server.For_testing.create_state ~base_path:base in
         let admin = Masc_test_rbac_fixture.admin_headers fx in

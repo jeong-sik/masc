@@ -13,9 +13,7 @@ let with_test_workspace f =
 let register_exn ~principal:auth session_id ~last_event_id =
   (* Pre-create the MCP session so registration validates an existing
      session rather than auto-bootstrapping one (security/sse-auth-validation). *)
-  let (_ : Session.McpSessionStore.mcp_session) =
-    Session.McpSessionStore.get_or_create ~id:session_id ()
-  in
+  Mcp_session_store.touch ~id:session_id ();
   match Sse.register ~may_read:(fun _ -> true) ~on_disconnect:ignore ~principal:auth session_id ~last_event_id with
   | Ok result -> result
   | Error e ->

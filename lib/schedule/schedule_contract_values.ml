@@ -193,13 +193,6 @@ let queue_projection_status_to_string = function
   | Queue_unrecognized_receipt -> "unrecognized_receipt"
 ;;
 
-let queue_projection_status_of_string =
-  decode_wire_value
-    ~field:"keeper_queue_evidence.projection_status"
-    ~to_string:queue_projection_status_to_string
-    all_of_queue_projection_status
-;;
-
 let queue_projection_status_strings =
   List.map queue_projection_status_to_string all_of_queue_projection_status
 ;;
@@ -236,13 +229,6 @@ let reaction_projection_status_to_string = function
   | Reaction_missing_stimulus_id -> "missing_stimulus_id"
   | Reaction_invalid_stimulus_id -> "invalid_stimulus_id"
   | Reaction_unrecognized_receipt -> "unrecognized_receipt"
-;;
-
-let reaction_projection_status_of_string =
-  decode_wire_value
-    ~field:"keeper_reaction_evidence.projection_status"
-    ~to_string:reaction_projection_status_to_string
-    all_of_reaction_projection_status
 ;;
 
 let reaction_projection_status_strings =

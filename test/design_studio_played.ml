@@ -118,18 +118,12 @@ let reading ?meant value say : Yojson.Safe.t =
 let at_most ?(sort = "keep") text high readings : Yojson.Safe.t =
   `Assoc [ "text", string text; "sort", string sort; "high", share high; "readings", `List readings ]
 
-(* A drawing at these frames, and of each of these pages at all of them. What it
-   names is put into the folder first. *)
-let drawing folder ?(whole = true) ?(bounds = []) ?(pages = []) page frames : Yojson.Safe.t =
+(* A drawing at these frames. What it names is put into the folder first. *)
+let drawing folder ?(whole = true) ?(bounds = []) page frames : Yojson.Safe.t =
   let put text = string (Result.get_ok (Bytes.put folder text)) in
-  let shown alone frame : Yojson.Safe.t =
+  let shown frame : Yojson.Safe.t =
     let file what = what, put (Printf.sprintf "%s of %s at %s" what page frame) in
-    `Assoc (alone @ [ "frame", string frame; "width", `Int 390; "height", `Int 865;
-                      file "picture"; file "glance"; file "outline"; file "facts" ]) in
-  let by_itself name = List.map (fun frame -> shown [ "page", string name ] (name ^ " " ^ frame)) frames in
-  let html : Yojson.Safe.t list = match pages with
-    | [] -> [ `Assoc [ "page", put page ] ]
-    | _ :: _ -> List.map (fun name : Yojson.Safe.t ->
-        `Assoc [ "name", string name; "page", put (name ^ " of " ^ page) ]) pages in
-  `Assoc [ "pages", `List html; "frames", `List (List.map (shown []) frames @ List.concat_map by_itself pages);
-           "bounds", `List bounds; "lacking", `List []; "notes", `List []; "whole", `Bool whole ]
+    `Assoc [ "frame", string frame; "width", `Int 390; "height", `Int 865;
+             file "picture"; file "glance"; file "outline"; file "facts" ] in
+  `Assoc [ "page", put page; "frames", `List (List.map shown frames); "bounds", `List bounds;
+           "lacking", `List []; "notes", `List []; "whole", `Bool whole ]

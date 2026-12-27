@@ -163,6 +163,10 @@ each model once regardless of how many accounts back it.
   number, or `f` in the terminal, take you to where you fix them. Each order
   highlights its active step, resting accounts show when their quota resets, and
   accounts needing re-login, a key, or billing action state why.
+- **Change many at once.** Set the models of every Keeper, replace a model
+  everywhere, or remove the orders nobody uses. The dashboard has a button for
+  each. In the terminal they are `*`, `e`, and `d` on the line of unused orders.
+  Each is one save, and one undo takes it back.
 - **Validation before save.** Steps with no backing account, unknown context
   size, or unsupported reasoning effort are flagged inline before saving.
 - **Undo, step by step.** Saves apply immediately. **Undo** takes back one save
@@ -190,10 +194,10 @@ in a larger settings file.
 | Move one Keeper to another order | 6 presses | 3 presses | 4 presses, 1 field |
 | See why a Keeper answers with this model | 9 presses, 2 fields | 2 presses | 2 presses, 1 field |
 | See which accounts rest and until when | 7 presses | 1 press | 2 presses |
-| Replace a model everywhere | 68 lines by hand | 5 presses | 5 presses, 1 field |
+| Replace a model everywhere | 68 lines by hand | 5 presses | 5 presses, 2 fields |
 
 On both screens the model, its effort and its context are one line: `sol high 200k`.
-In the terminal, `/` goes to an order, a model, an account or an internal job by its name.
+`/` finds an order, a model, an account or an internal job by its name.
 
 MASC follows the exact order you declare rather than picking models by price or
 benchmarks. New workspaces cap context at 400,000 tokens by default, adjustable
@@ -226,7 +230,8 @@ before running it, download it first and review `~/masc-install.sh`.
 1. Run `masc setup` if the wizard did not open automatically. It pre-selects
    detected CLI logins and API keys and lists local model servers (press Space
    to select a local server, Enter to connect). Setup verifies each connected
-   account with a short probe.
+   account with a short probe. With no login or key yet, choose **Later, on the
+   Models screen**: setup finishes and opens that screen.
 2. Choose a sandbox. Setup prepares the image, starts the workspace server, and
    opens the [dashboard](#dashboard) on [Patchbay](#patchbay).
 3. In the empty Keeper slot on Patchbay, click **+ Keeper 만들기**. Name the Keeper

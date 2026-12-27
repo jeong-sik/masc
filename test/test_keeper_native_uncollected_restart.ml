@@ -36,7 +36,7 @@ let run_phase ~child root =
   Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
   Fs_compat.set_fs env#fs;
-  ignore (Server_startup_state.mark_state_ready ());
+  Server_startup_state.mark_state_ready ();
   Runtime_agent_execution_runtime.initialize ~sw ~domain_mgr:env#domain_mgr ~domain_count:1
     |> require "native execution runtime";
   let runtime = Runtime_agent_execution_runtime.get () |> Option.get in

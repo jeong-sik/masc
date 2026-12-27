@@ -4,17 +4,15 @@
 import type { Built } from './built.ts'
 import { toHex } from './colour.ts'
 import { plain } from './css.ts'
-import type { Frame, Region } from './eyes/look.ts'
 import type { Placed } from './eyes/nodes.ts'
 import type { Facts } from './eyes/page.ts'
 import type { Prints } from './eyes/prints.ts'
 import type { Worn } from './eyes/worn.ts'
 import type { Value } from './expression.ts'
 import { SCREEN } from './foundation.ts'
-import { lengthOf } from './frames.ts'
-import type { Shown } from './made.ts'
+import { lengthOf, nameOf } from './frames.ts'
 import { at } from './outline.ts'
-import type { Sha } from './protocol.ts'
+import type { Shown } from './studio.ts'
 import { screenOf, type Settled, type Values } from './values.ts'
 
 /** What a name of the foundation comes to in this frame, the names that it is made of, and how it was written. */
@@ -31,9 +29,8 @@ export interface Lined {
 }
 
 export interface Remembered {
-  readonly frame: Frame
-  /** All pages of the sheet, where it names some. This is one of them. */
-  readonly among: readonly string[]
+  /** "390", "1440 dark" */
+  readonly frame: string
   /** Nobody had written a page, so its elements are those of a specimen. */
   readonly specimen?: true
   /** Of its picture. */
@@ -50,15 +47,6 @@ export interface Remembered {
   /** By the mark of the element that holds them. */
   readonly lined: Readonly<Record<string, Lined>>
   readonly prints: Prints
-}
-
-/** What a picture of several pages is remembered by. */
-export interface Gathered {
-  readonly frame: Frame
-  /** The pages on it stand at so much of their size. */
-  readonly scale: number
-  /** Where each of them lies, down to the end of its first screen, and the name of its own facts. */
-  readonly lying: readonly (Region & { readonly facts: Sha })[]
 }
 
 function linedOf({ blocks }: Facts): Record<string, Lined> {
@@ -84,11 +72,11 @@ function told(value: Value, values: Values, width: number): string {
   }
 }
 
-export function remember({ seen: { frame, whole, facts, nodes, worn, prints, counts }, built }: Pick<Shown, 'seen' | 'built'>, values: Values, among: readonly string[], specimen = false): Remembered {
+export function remember({ seen: { frame, whole, facts, nodes, worn, prints, counts } }: Pick<Shown, 'seen'>, values: Values, built: Built, specimen = false): Remembered {
   const named = ({ light, dark, needs, text }: Settled): Named => {
     const value = (frame.dark ? dark : undefined) ?? light, fluid = value.kind === 'number' && value.narrow !== value.wide && values.has(SCREEN)
     return { kind: value.kind, is: told(value, values, frame.width), needs: fluid ? [...needs, SCREEN] : needs, text }
   }
   const names = Object.fromEntries([...values].map(([name, settled]) => [name, named(settled)]))
-  return { frame, among, ...(specimen ? { specimen } : {}), width: whole.width, height: whole.height, long: lengthOf(frame, facts.height), names, nodes, worn, many: { sizes: counts.sizes.length, weights: counts.weights.length, faces: counts.faces.length }, built, lined: linedOf(facts), prints }
+  return { frame: nameOf(frame), ...(specimen ? { specimen } : {}), width: whole.width, height: whole.height, long: lengthOf(frame, facts.height), names, nodes, worn, many: { sizes: counts.sizes.length, weights: counts.weights.length, faces: counts.faces.length }, built, lined: linedOf(facts), prints }
 }

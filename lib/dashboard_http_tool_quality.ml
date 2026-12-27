@@ -86,9 +86,9 @@ let tool_outcome_of_record record =
     (match List.assoc_opt "record_kind" fields with
      | None -> invocation ()
      | Some (`String kind) ->
-       (match Keeper_tool_call_log.record_kind_of_string kind with
-        | Some Keeper_tool_call_log.Tool_call -> invocation ()
-        | Some Keeper_tool_call_log.Lifecycle_event -> Lifecycle_event
+       (match Keeper_tool_call_row.record_kind_of_string kind with
+        | Some Keeper_tool_call_row.Tool_call -> invocation ()
+        | Some Keeper_tool_call_row.Lifecycle_event -> Lifecycle_event
         | None -> Malformed_outcome)
      | Some _ -> Malformed_outcome)
   | _ -> Malformed_outcome

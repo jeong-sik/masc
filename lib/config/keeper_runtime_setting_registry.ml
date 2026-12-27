@@ -777,7 +777,7 @@ let all =
       ~category:Turn
       "Seconds between two checkpoint saves inside a turn; 0 saves at every step"
   ; file_setting File_setting.redact_account_names Boolean display_bool
-      ~consumers:[ "Keeper_tool_execute_runtime"; "Keeper_chat_store_redaction" ]
+      ~consumers:[ "Keeper_tool_execute_redaction"; "Keeper_chat_store_redaction" ]
       ~category:Turn
       "Mask account names found in secret files, as tokens and passwords always are"
   ; file_setting File_setting.approval_wait_sec (Float Number_unit.Seconds) display_file_float
@@ -1754,8 +1754,7 @@ let all =
       ~toml_key:Env_config_runtime.Session.max_age_toml_key
       ~value_kind:(Float Number_unit.Seconds)
       ~consumers:
-        [ "Session.McpSessionStore.cleanup_stale"
-        ; "Session.start_mcp_session_cleanup_loop"
+        [ "Mcp_session_store.drop_idle_forever"
         ; "Sse.register"
         ]
       ~category:Session

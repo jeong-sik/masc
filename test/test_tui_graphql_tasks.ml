@@ -51,13 +51,6 @@ let contains_substring ~needle haystack =
     in
     loop 0
 
-let read_first_existing candidates =
-  match List.find_opt Sys.file_exists candidates with
-  | Some path -> In_channel.with_open_bin path In_channel.input_all
-  | None ->
-      Alcotest.failf "file not found in candidates: %s"
-        (String.concat ", " candidates)
-
 let make_task ~id ~title ?(description = "") ?(priority = 2) ?contract ~created_at
     task_status : Masc_domain.task =
   {
@@ -76,65 +69,6 @@ let make_task ~id ~title ?(description = "") ?(priority = 2) ?contract ~created_
     flaw_rejections = [];
     execution_links = Masc_domain.no_execution_links;
   }
-
-let test_generated_query_covers_atd_and_fits_get_budget () =
-  Alcotest.(check bool)
-    "execution_tasks_path uses GET /graphql?query=" true
-    (String.starts_with ~prefix:"/graphql?query=" Wire_tasks.execution_tasks_path);
-  Alcotest.(check bool)
-    "execution_tasks_path well under 7500-char GET limit" true
-    (String.length Wire_tasks.execution_tasks_path < 7500);
-  Alcotest.(check string)
-    "operation_name" "TuiTasksQuery" Tasks_query.operation_name;
-  let atd =
-    read_first_existing
-      [ "../lib/masc_tui/protocol/tasks_graphql.atd"
-      ; "lib/masc_tui/protocol/tasks_graphql.atd"
-      ]
-  in
-  let required_wire_tokens =
-    [ "tasks"
-    ; "TasksSnapshot"
-    ; "TasksBacklogUnavailable"
-    ; "currentTasks"
-    ; "taskId"
-    ; "title"
-    ; "description"
-    ; "priority"
-    ; "createdAt"
-    ; "lastTransitionAt"
-    ; "goalId"
-    ; "lifecycle"
-    ; "TaskTodo"
-    ; "TaskClaimed"
-    ; "claimedAt"
-    ; "TaskInProgress"
-    ; "startedAt"
-    ; "TaskAwaitingVerification"
-    ; "submittedAt"
-    ; "verificationId"
-    ; "TaskDone"
-    ; "completedAt"
-    ; "notes"
-    ; "TaskCancelled"
-    ; "cancelledBy"
-    ; "cancelledAt"
-    ; "reason"
-    ; "unansweredRejection"
-    ; "committedAt"
-    ; "delivery"
-    ; "detail"
-    ]
-  in
-  List.iter
-    (fun tok ->
-      Alcotest.(check bool)
-        ("atd mentions " ^ tok) true
-        (contains_substring ~needle:tok atd);
-      Alcotest.(check bool)
-        ("generated query selects " ^ tok) true
-        (contains_substring ~needle:tok Tasks_query.query))
-    required_wire_tokens
 
 let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
   with_workspace @@ fun ~config ->
@@ -380,11 +314,7 @@ let test_atd_writer_denormalize_roundtrip () =
 let () =
   let open Alcotest in
   run "Tui_graphql_tasks"
-    [ ( "query"
-      , [ test_case "generated query covers ATD fields and fits GET budget"
-            `Quick test_generated_query_covers_atd_and_fits_get_budget
-        ] )
-    ; ( "roundtrip"
+    [ ( "roundtrip"
       , [ test_case "live Graphql_api tasks decodes all 6 lifecycles, unansweredRejection, and unavailable union"
             `Quick test_live_graphql_roundtrip_all_lifecycles_and_rejections
         ; test_case "atdgen TasksBacklogUnavailable writer round-trips through wrap_graphql_data"

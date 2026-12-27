@@ -35,25 +35,23 @@ const STEP_COPY: Record<ServerBootStep, string> = {
 
 const UNNAMED_STEP_COPY = '서버가 시작하는 중입니다'
 
-type Working = Extract<ServerBoot, { readonly kind: 'booting' | 'settling' }>
+type Booting = Extract<ServerBoot, { readonly kind: 'booting' }>
 
-function stepCopy(boot: Working): string {
-  if (boot.kind === 'settling') return '켜진 뒤에 하던 시작 작업을 마저 하는 중입니다'
+function stepCopy(boot: Booting): string {
   return boot.step === null ? UNNAMED_STEP_COPY : STEP_COPY[boot.step]
 }
 
-function stepPosition(boot: Working): number | null {
-  if (boot.kind === 'settling' || boot.step === null) return null
+function stepPosition(boot: Booting): number | null {
+  if (boot.step === null) return null
   return SERVER_BOOT_STEPS.indexOf(boot.step) + 1
 }
 
 /** One glyph per boot step. A step this bundle cannot place draws nothing: it would claim a position it does not know. */
-function BootTrack({ boot }: { readonly boot: Working }): ReactElement | null {
+function BootTrack({ boot }: { readonly boot: Booting }): ReactElement | null {
   const position = stepPosition(boot)
-  const total = SERVER_BOOT_STEPS.length
-  if (boot.kind === 'booting' && position === null) return null
-  const done = position === null ? total : position - 1
-  const label = position === null ? `서버 시작 ${total}단계를 모두 마침` : `서버 시작 ${total}단계 중 ${position}단계`
+  if (position === null) return null
+  const done = position - 1
+  const label = `서버 시작 ${SERVER_BOOT_STEPS.length}단계 중 ${position}단계`
   return html`
     <span className="ap-boot-track" role="img" aria-label=${label}>
       ${SERVER_BOOT_STEPS.map((step, index) => {
@@ -93,8 +91,6 @@ function pillMeta(boot: Exclude<ServerBoot, { readonly kind: 'serving' }>): Pill
         label: '서버 준비 안 됨',
         title: '서버가 요청을 받을 준비가 되면 상태가 갱신됩니다',
       }
-    case 'settling':
-      return { glyph: '◐', working: true, tone: 'synced', label: '시작 마무리 중', title: stepCopy(boot) }
     case 'degraded':
       return {
         glyph: '△',
@@ -134,14 +130,12 @@ export function ServerBootPill(): ReactElement | null {
 }
 
 /** The gate card for a server that is starting. */
-export function ServerBootCard({ boot }: { readonly boot: Working }): ReactElement {
+export function ServerBootCard({ boot }: { readonly boot: Booting }): ReactElement {
   return html`
     <section className="ap-gate" role="status" data-testid="route-gate-booting" data-boot=${boot.kind}>
       <div className="ap-card">
         <span className="ap-eyebrow">SERVER STARTING</span>
-        <h1 className="ap-card-title">
-          ${boot.kind === 'booting' ? '서버가 열심히 켜지는 중입니다' : '서버가 켜졌고 마무리하는 중입니다'}
-        </h1>
+        <h1 className="ap-card-title">서버가 열심히 켜지는 중입니다</h1>
         <p className="ap-muted">${stepCopy(boot)}</p>
         <${BootTrack} boot=${boot} />
         <p className="ap-muted">준비되면 바로 들어갑니다.</p>

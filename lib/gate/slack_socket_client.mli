@@ -114,18 +114,10 @@ val fetch_wss_url :
     if present and always asks for a fresh URL on reconnect. *)
 
 module For_testing : sig
-  type 'conn transport =
-    { connect : sw:Eio.Switch.t -> url:string -> 'conn
-    ; read : 'conn -> Wss_connection.inbound
-    ; send_text : 'conn -> string -> unit
-    ; close : 'conn -> unit
-    ; spawn : 'conn -> (unit -> unit) -> unit
-    }
-
   val run_with_transport :
     ?initial:opening ->
     ?hello_timeout_s:float ->
-    transport:'conn transport ->
+    transport:'conn Gateway_socket.transport ->
     fetch_url:(unit -> (string, Slack_app.slack_call_error) result) ->
     claim_hello:(app_id:string option -> (unit, Slack_app.identity_rejection) result) ->
     closed_by_other:(unit -> Slack_app.identity_rejection option) ->
@@ -142,8 +134,6 @@ module For_testing : sig
     unit
   (** The production drive with replaceable WSS transport, URL fetcher,
       app-table hooks, and handshake deadline. *)
-
-  val reader_should_continue_after_input : Slack_gateway_state.input -> bool
 
   val next_url :
     opening option ->

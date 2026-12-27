@@ -5,11 +5,10 @@ import { execFile } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test, type TestContext } from 'node:test'
+import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { startBrowser } from '../src/eyes/browser.ts'
 import { QUALITY } from '../src/eyes/look.ts'
-import type { Shown } from '../src/protocol.ts'
 import { frameOf } from '../src/serve/draft.ts'
 import { fineness } from '../src/studio.ts'
 import { decided } from './decided.ts'
@@ -50,50 +49,26 @@ const SHEET = `<style>* { margin: 0; padding: 0 } main { padding: var(--gap) } h
 <day-card day="목" count="60"><p>밤새 부푼 빵</p><b slot="link">남은 빵 보기</b></day-card>
 <day-card day="금"><p>늦게 굽는 빵</p></day-card>
 <table><tbody><hour-row day="목">10시~6시</hour-row><hour-row day="금" picture="roll.svg"/></tbody></table></main>`
-// One of the two has a style of its own.
-const SHOP = `<style>main { padding: var(--gap) } a[aria-current] { color: var(--ink-soft) } footer { counter-reset: page var(--page-number) } footer::after { content: counter(page) }</style>
-<header><a href="home.html">느린빵</a> <a href="order.html">주문</a></header>
-<main data-page="home"><h1>느린빵</h1><day-card day="목" count="60"><p>밤새 부푼 빵</p></day-card></main>
-<main data-page="order"><style>h1 { font-size: var(--title-size) }</style><h1>몇 개 드릴까요</h1><img src="asset:loaf.svg" alt=""></main>
-<footer>쪽 </footer>`
 const PICTURES = Object.entries({ 'loaf.svg': '#c96', 'roll.svg': '#a53' }).map(([name, fill]) => ({ name, drawing: `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120"><ellipse cx="100" cy="60" rx="90" ry="50" fill="${fill}"/></svg>` }))
 
-/** Draws a design, and unpacks its release into a folder. */
-async function unpacked(t: TestContext, sheet: string, at: readonly string[]) {
+test('page.html and sheet.html open from a disk as the design was drawn', { ...drawing, timeout: 300_000 }, async t => {
   const { hello, told, kept, drawn } = await start(t), folder = await mkdtemp(join(tmpdir(), 'design-release-')), eyes = await startBrowser(browser!)
   t.after(async () => { await eyes.close(); await rm(folder, { recursive: true, force: true }) })
   await hello()
   const draft = {
-    lang: 'ko', foundation: await told({ ask: 'read', text: FOUNDATION }), order: [...decided(FOUNDATION).values.keys()], sheet: await kept.put(sheet),
+    lang: 'ko', foundation: await told({ ask: 'read', text: FOUNDATION }), order: [...decided(FOUNDATION).values.keys()], sheet: await kept.put(SHEET),
     parts: await Promise.all(PARTS.map(async ({ name, html }) => ({ name, text: await kept.put(html) }))),
     pictures: await Promise.all(PICTURES.map(async ({ name, drawing }) => ({ name, type: 'image/svg+xml', bytes: await kept.put(drawing) }))),
   }
-  const { pages, frames } = await told({ ask: 'draw', draft, frames: at, brief: '' })
-  const { tar } = await told({ ask: 'carry', draft, pages, pictures: frames.map(({ frame, picture }) => ({ frame, picture })), name: 'slow-bread', version: '1.0.0', story: [] })
+  const { page, frames } = await told({ ask: 'draw', draft, frames: ['390', '390 dark', '1440'], brief: '' })
+  const { tar } = await told({ ask: 'carry', draft, page, pictures: frames.map(({ frame, picture }) => ({ frame, picture })), name: 'slow-bread', version: '1.0.0', story: [] })
   const packed = join(folder, 'release.tar')
   await writeFile(packed, (await drawn.get(tar))!)
   await promisify(execFile)('tar', ['-xf', packed, '-C', folder])
-  const open = (file: string, frame: string) => visit(eyes, join(folder, 'slow-bread', file), frame)
-  /** A file looks as its drawing, to the last point. */
-  const isDrawn = async (file: string, { frame, width, height, picture }: Shown) => {
-    const opened = await open(file, frame), whole = { x: 0, y: 0, width, height }
+  for (const { frame, width, height, picture } of frames) for (const file of ['page.html', 'sheet.html']) {
+    const opened = await visit(eyes, join(folder, 'slow-bread', file), frame), whole = { x: 0, y: 0, width, height }
     const { data } = await opened.call('Page.captureScreenshot', { format: 'webp', quality: QUALITY, captureBeyondViewport: true, clip: { ...whole, scale: fineness({ frame: frameOf(frame), whole }) } })
     await opened.close()
     assert.ok(Buffer.from(String(data), 'base64').equals((await drawn.get(picture))!), `${file} at ${frame} is not what was drawn`)
   }
-  return { frames, open, isDrawn }
-}
-
-test('page.html and sheet.html open from a disk as the design was drawn', { ...drawing, timeout: 300_000 }, async t => {
-  const { frames, isDrawn } = await unpacked(t, SHEET, ['390', '390 dark', '1440'])
-  for (const one of frames) for (const file of ['page.html', 'sheet.html']) await isDrawn(file, one)
-})
-
-test('each of several pages opens from a disk as it was drawn, and a link there leads to the file of another', { ...drawing, timeout: 300_000 }, async t => {
-  const { frames, open, isDrawn } = await unpacked(t, SHOP, ['390 dark', '1440'])
-  for (const page of ['home', 'order']) for (const size of ['390 dark', '1440']) await isDrawn(`${page}.html`, frames.find(({ frame }) => frame === `${page} ${size}`)!)
-  const opened = await open('home.html', '1440'), loaded = opened.once('Page.loadEventFired')
-  await opened.run(() => { document.querySelector<HTMLAnchorElement>('a[href="order.html"]')!.click() })
-  await loaded
-  assert.equal(await opened.run(() => document.querySelector('h1')!.textContent), '몇 개 드릴까요')
 })

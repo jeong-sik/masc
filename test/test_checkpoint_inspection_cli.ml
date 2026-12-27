@@ -76,7 +76,7 @@ let test_canonical_objects () =
   Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
     Masc_test_deps.init_eio_clock ~sw env;
     Fs_compat.set_fs env#fs;
-    ignore (Server_startup_state.mark_state_ready ());
+    Server_startup_state.mark_state_ready ();
     let root = Filename.temp_file "checkpoint-inspection" "" in
     Unix.unlink root;
     Unix.mkdir root 0o700;

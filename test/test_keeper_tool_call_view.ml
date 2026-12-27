@@ -188,8 +188,8 @@ let test_the_turn_and_the_input_digest () =
 let test_the_record_kind () =
   let kind fields =
     match (read (`Assoc (base @ fields))).record_kind with
-    | Masc.Keeper_tool_call_log.Tool_call -> "tool_call"
-    | Masc.Keeper_tool_call_log.Lifecycle_event -> "lifecycle_event"
+    | Masc.Keeper_tool_call_row.Tool_call -> "tool_call"
+    | Masc.Keeper_tool_call_row.Lifecycle_event -> "lifecycle_event"
   in
   check string "no kind is a call" "tool_call" (kind []);
   check string "a lifecycle row" "lifecycle_event" (kind [ "record_kind", `String "lifecycle_event" ])

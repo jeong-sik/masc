@@ -6,7 +6,7 @@
    sees on the wire. *)
 
 open Alcotest
-let () = Masc.Server_startup_state.mark_state_ready () |> Result.get_ok
+let () = Masc.Server_startup_state.mark_state_ready ()
 
 module Response = Masc.Http_server_eio.Response
 module Request = Masc.Http_server_eio.Request

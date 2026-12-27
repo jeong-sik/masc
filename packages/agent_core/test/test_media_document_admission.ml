@@ -46,6 +46,11 @@ let document_block =
     { media_type = "application/pdf"; source = Types.Base64 "UERG" }
 ;;
 
+let chat_content_parts blocks =
+  Backend_openai_serialize.openai_content_parts_of_blocks blocks
+  |> List.map Chat_message.part_to_json
+;;
+
 let user_message content =
   { origin = Llm_provider.Types.Conversation;  Types.role = Types.User; content; name = None; tool_call_id = None; metadata = [] }
 ;;
@@ -152,8 +157,7 @@ let test_openai_chat_document_is_a_file_part () =
             ]
         ])
     (`List
-        (Backend_openai.openai_content_parts_of_blocks
-           [ Types.Text "prefix"; document_block ]))
+        (chat_content_parts [ Types.Text "prefix"; document_block ]))
 ;;
 
 let test_responses_inline_pdf_has_a_filename () =
@@ -309,7 +313,7 @@ let test_openai_chat_image_and_audio_unchanged () =
             ; "image_url", `Assoc [ "url", `String "data:image/png;base64,SU1H" ]
             ]
         ])
-    (`List (Backend_openai.openai_content_parts_of_blocks [ image_block ]));
+    (`List (chat_content_parts [ image_block ]));
   check
     json
     "input_audio part unchanged"
@@ -319,7 +323,7 @@ let test_openai_chat_image_and_audio_unchanged () =
             ; "input_audio", `Assoc [ "data", `String "QVVE"; "format", `String "wav" ]
             ]
         ])
-    (`List (Backend_openai.openai_content_parts_of_blocks [ audio_block ]))
+    (`List (chat_content_parts [ audio_block ]))
 ;;
 
 let test_openai_chat_request_image_and_audio_unchanged () =
@@ -390,7 +394,7 @@ let test_ollama_native_image_unchanged () =
               ; "images", `List [ `String "SU1H" ]
               ]
           ])
-      (`List wire)
+      (`List (List.map Chat_message.to_json wire))
 ;;
 
 let test_ollama_native_image_requires_declared_capability () =

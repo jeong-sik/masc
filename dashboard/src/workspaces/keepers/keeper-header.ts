@@ -63,13 +63,13 @@ import {
   toolApprovalModeOf,
 } from './keeper-tool-approval-modes'
 import { KEEPER_ACTION } from './keeper-action-words'
-import { isKeeperPathResting, KEEPER_RETRYING_LABEL } from '../../api/keeper-diagnostics'
+import { isKeeperPathResting, KEEPER_RETRYING_LABEL, type SharedKeeperLaneFailure } from '../../api/keeper-diagnostics'
 import { keeperPath, keeperToolsPath } from '../../routes/paths'
 import type { KeeperEntityTab, ResolvedRoute } from '../../routes/router'
 import { isMobileViewport, isPhoneOnItsSide, keeperBarSlot, pushShellToast } from '../../shell/shell-state'
-import { formatTurnLaneLabel } from './chat-blocks'
+import { TURN_LANE_LABELS } from './chat-blocks'
 import { turnDoing } from './turn-doing'
-import type { KeeperLaneFailure, KeeperRosterItem, KeeperToolApprovalModesData } from './types'
+import type { KeeperRosterItem, KeeperToolApprovalModesData } from './types'
 import { KeeperReason } from '../models/keeper-reason'
 import { say } from '../models/words'
 import { callWords } from '../runtime/call-words'
@@ -142,7 +142,7 @@ function providerFailureLabel(kind: string): string | null {
   }
 }
 
-function AttemptDiagnostic({ failure }: { readonly failure: KeeperLaneFailure }) {
+function AttemptDiagnostic({ failure }: { readonly failure: SharedKeeperLaneFailure }) {
   const title = [
     failure.runtime_id === null ? say('순서', 'Order') : callWords(callNames.value, failure.runtime_id),
     failure.dispatch,
@@ -567,7 +567,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
               `}
               ${keeper.active_turn && html`
                 <span className="kp-pill" data-turn-pill data-tone="brass" title=${turnPreview?.status_text || undefined}>
-                  ● ${formatTurnLaneLabel(keeper.active_turn.lane)}${turnIsDoing ? ` · ${turnIsDoing.phrase}` : ''}
+                  ● ${TURN_LANE_LABELS[keeper.active_turn.lane]}${turnIsDoing ? ` · ${turnIsDoing.phrase}` : ''}
                 </span>
               `}
               <!-- A shortcut to the Fork tab: a phone reaches it from the tab picker. -->

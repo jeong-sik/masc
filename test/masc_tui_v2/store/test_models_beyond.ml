@@ -49,7 +49,7 @@ let test_an_order_reads_as_much_as_its_narrowest_step () =
   is_narrowed "a model replaced everywhere narrows each order that called it"
     (chosen (Everywhere { service = "claude-code"; model = "claude-opus-5-6" }) mini)
     [ ("main", 400_000, 262_144); ("reviewers", 272_000, 262_144) ];
-  is_narrowed "a new order had no size before" (chosen (New_order []) mini) []
+  is_narrowed "a new order had no size before" (chosen (New_order { for_everybody = false; chosen = [] }) mini) []
 
 (* The server makes nothing of an account that is off, and counts no step of it. *)
 let test_a_step_nobody_calls_holds_no_order_back () =
@@ -214,6 +214,32 @@ let test_a_service_that_cannot_be_called () =
   is "its server is not there" (Some Models_standing.Resting) "workshop";
   is "none of them is on" None "deepseek"
 
+(* In the fixture one account rests, and one is kept aside with more left than the rest. *)
+let test_the_account_with_the_most_left_speaks_for_its_service () =
+  let clock : Models_words.clock = { now = Fixture.now; tz_offset_sec = 0 } in
+  let is_it (s : Wire_models.service) = String.equal s.name "claude-code" in
+  let service = List.find is_it settings.services in
+  let is says expected change =
+    let accounts =
+      List.map
+        (fun (a : Wire_models.account) -> if String.equal a.name "claude-home" then change a else a)
+        service.accounts
+    in
+    Alcotest.(check (option (pair string (float 0.0)))) says expected
+      (Models_standing.roomiest ~clock { service with accounts }
+       |> Option.map (fun ((a : Wire_models.account), _, used) -> (a.name, used)))
+  in
+  is "each by the limit it comes to first" (Some ("claude-home", 0.62)) Fun.id;
+  is "one that is refused answers nobody" (Some ("claude-team-a", 0.71)) (fun a ->
+      { a with standing = Some { state = Blocked; cause = None; until = None } });
+  is "one of which nothing is known is not said to have the most" (Some ("claude-team-a", 0.71))
+    (fun a -> { a with usage = [] });
+  is "a limit that is filled again is not used up" (Some ("claude-home", 0.18)) (fun a ->
+      let filled (u : Wire_models.usage) =
+        if u.window = Wire_models.Five_hour then { u with resets_at = Some Fixture.now } else u
+      in
+      { a with usage = List.map filled a.usage })
+
 let () =
   Alcotest.run "models_beyond"
     [
@@ -232,6 +258,8 @@ let () =
           Alcotest.test_case "a name no model has" `Quick test_a_name_that_no_model_has;
           Alcotest.test_case "who cannot be called" `Quick
             test_a_service_that_cannot_be_called;
+          Alcotest.test_case "how much is left of one that can" `Quick
+            test_the_account_with_the_most_left_speaks_for_its_service;
         ] );
       ( "once it is saved",
         [

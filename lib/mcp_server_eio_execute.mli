@@ -10,15 +10,10 @@ val browser_principal_for_caller :
 
 (** Mcp_server_eio_execute — inner [tools/call] dispatcher.
 
-    Only a small set of entries reach callers:
-    - {!execute_tool_eio} — invoked by
-      [lib/server/server_runtime_bootstrap.ml] and threaded
-      through {!Mcp_server_eio_call_tool.handle_call_tool_eio}
-      as its [~execute_tool_eio] callback.
-    - {!wait_for_message_eio} — re-exposed because
-      [lib/mcp_server_eio.ml] does
-      [include Mcp_server_eio_execute] and reaches it
-      unqualified.
+    {!execute_tool_eio} is invoked by
+    [lib/server/server_runtime_bootstrap.ml] and threaded
+    through {!Mcp_server_eio_call_tool.handle_call_tool_eio}
+    as its [~execute_tool_eio] callback.
 
     Internal helpers stay private at this boundary
     ([log_mcp_exn] re-export,
@@ -78,18 +73,3 @@ val execute_tool_eio :
     [profile] defaults to [Full]. [bearer] is the caller [Auth_gate]
     admitted. Its credential and role answer caller identity, the per-tool
     lookups and tool authorization without reading a token again. *)
-
-(** {1 Runtime re-exports} *)
-
-val wait_for_message_eio :
-  clock:_ Eio.Time.clock ->
-  Session.registry ->
-  agent_name:string ->
-  timeout:float ->
-  Yojson.Safe.t option
-(** Re-export of {!Mcp_server_eio_helpers.wait_for_message_eio}.
-    Pinned at this boundary because
-    [lib/mcp_server_eio.ml] does
-    [include Mcp_server_eio_execute] and reaches the
-    helper unqualified.  Source-of-truth lives in
-    {!Mcp_server_eio_helpers}. *)

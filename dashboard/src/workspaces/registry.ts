@@ -142,6 +142,11 @@ export function workspaceEntry(target: Entry): {
   if (target.workspace === 'lanes' && target.subroute === 'addons') {
     return { Component: AddonRoute, preloadSubroute: addonView(target).preload }
   }
+  // The settings page under the Models menu is drawn by the settings, with the edits that wait there.
+  if (target.workspace === 'models' && target.subroute === 'answers') {
+    const settings = workspaceView('settings')
+    return { Component: settings.Component, preloadWorkspace: settings.preload, preloadSubroute: WORKSPACE_LOADERS.settings.preloadSubroute }
+  }
   const view = workspaceView(target.workspace)
   return {
     Component: view.Component,

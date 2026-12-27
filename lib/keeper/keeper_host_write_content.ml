@@ -186,7 +186,7 @@ let append caller ~raw_path ~prepared ~args content =
     append_to_a_new_file place content ~parent_dir ~parent_components ~missing_parents
   in
   let endpoint = Keeper_alerting_path.confined_endpoint_components place.confined in
-  match missing_parents, split_leaf_components endpoint with
+  match missing_parents, Keeper_pinned_directory.split_leaf endpoint with
   | _ :: _, _ -> to_a_new_file ()
   | [], None -> Error "filesystem append endpoint has no writable leaf"
   | [], Some (components, leaf) ->

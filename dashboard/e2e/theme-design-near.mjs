@@ -1,0 +1,199 @@
+// A draft from close by: its page lies on its picture, as sharp as the screen is, and does nothing there.
+import assert from 'node:assert/strict'
+import { readPng } from '../../tools/design/src/eyes/png.ts'
+import { designDraftLink } from '../src/routes/paths.ts'
+import { aDraft, designStudio, sha256 } from '../src/test-support/design-worker.ts'
+import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+
+// All that goes by the window: a first screen of its height, a bar that sticks to its top and one that is fixed to its
+// bottom. What a person can have set otherwise than the browser that draws. And lines whose height is left to the letters,
+// which come out higher or lower where a page is laid out in other points.
+const looks = `
+  :root { color-scheme: light dark }
+  * { box-sizing: border-box; margin: 0 }
+  body { font: 16px/1.5 sans-serif; color: #17211d; background: #f6f1e4 }
+  nav { position: sticky; top: 0; height: 56px; padding: 16px; color: #ffffff; background: light-dark(#0b5d4b, #37206b) }
+  header { height: 100vh; padding: 64px 24px; background: #f2b84b }
+  h1 { font-size: 72px; line-height: 1.2 }
+  section { height: 700px; padding: 32px 24px; border-top: 40px solid #9c3d1f; font-size: 28px }
+  aside { padding: 24px; font: 13px sans-serif }
+  footer { position: fixed; inset: auto 0 0; height: 64px; padding: 16px 24px; color: #ffffff; background: #5a2a82 }
+  @media (prefers-color-scheme: dark) { body { color: #f6f1e4; background: #14201b } header { background: #0e5a66 } }
+  @media (prefers-reduced-motion: reduce) { section { height: 100px } }`
+const words = `<nav>동네 빵집</nav><header><h1><b>I</b> 바쁜빵</h1></header>
+  <section>매일 아침 7시에 굽습니다.</section><section>화요일은 쉽니다.</section>
+  <aside>월 7시<br>수 7시<br>목 7시<br>금 7시<br>토 8시<br>일 8시<br><input value="이름"></aside><footer>예약하기</footer>`
+const ran = what => `parent.document.documentElement.dataset.ran = '${what}'`
+const outside = 'https://outside.invalid'
+const wrong = `<div hidden><script>${ran('a script')}</script><img src="data:," onerror="${ran('a handler')}">
+  <img src="${outside}/picture.png"><iframe src="${outside}/frame"></iframe></div>`
+const sealed = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="refresh" content="0;url=${outside}/refresh">`
+const pageWith = (head, body) => `<!doctype html>
+<html lang="ko"><head>${head}<meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>${looks}</style></head><body>${body}</body></html>`
+
+/** How far the colours of two pictures are apart in each field of so many points, the furthest last. In a field the edges of letters weigh little, and a thing at another place much. */
+function apart([one, other], field) {
+  const fields = []
+  for (let top = 0; top + field <= one.height; top += field) {
+    for (let left = 0; left + field <= one.width; left += field) {
+      const sums = [0, 0, 0]
+      for (let y = top; y < top + field; y++) {
+        for (let x = left; x < left + field; x++) {
+          const at = y * one.width + x
+          for (const c of [0, 1, 2]) sums[c] += one.data[at * one.channels + c] - other.data[at * other.channels + c]
+        }
+      }
+      fields.push(Math.max(...sums.map(Math.abs)) / field ** 2)
+    }
+  }
+  return fields.sort((a, b) => a - b)
+}
+
+/** How many points of the middle row are neither ink nor paper where the letter ends. The row begins inside the letter. */
+function pointsAcross(picture) {
+  const middle = Math.floor(picture.height / 2) * picture.width
+  const row = Array.from({ length: picture.width }, (_, x) => picture.data[(middle + x) * picture.channels])
+  const ink = row[0]
+  const paper = row.reduce((most, value) => (Math.abs(value - ink) > Math.abs(most - ink) ? value : most), ink)
+  assert(Math.abs(paper - ink) > 99, 'There must be a letter')
+  const share = row.map(value => (value - ink) / (paper - ink))
+  return share.findIndex(part => part > 0.9) - share.findIndex(part => part > 0.1)
+}
+
+export async function checkDesignNear({ page, origin, size, journey, capture }) {
+  const label = `${size}-${journey}`
+  const dots = await page.evaluate(() => devicePixelRatio)
+  const installation = 'studio', design = 'slow-bread', owner = 'bakery'
+  const [frame, drawnIn, setTo] = size === 'phone' ? ['390', 'light', 'dark'] : ['1440 dark', 'dark', 'light']
+  await page.emulateMedia({ colorScheme: drawnIn, reducedMotion: 'no-preference' })
+  await page.setContent(pageWith('', words))
+  const letter = await page.locator('b').boundingBox()
+  // As the engine draws a wide page, with one point for a pixel on every screen.
+  const picture = await page.screenshot({ fullPage: true, scale: 'css' })
+  // Whoever looks at it has set the opposite of both.
+  await page.emulateMedia({ colorScheme: setTo, reducedMotion: 'reduce' })
+  const { width, height } = readPng(picture)
+  const text = Buffer.from(pageWith(sealed, words + wrong))
+  const shot = { frame, width, height, picture: await sha256(picture), glance: await sha256(picture) }
+  const itsPage = await sha256(text)
+  const studio = designStudio({
+    installation,
+    files: new Map([[shot.picture, { type: 'image/png', bytes: picture }], [itsPage, { type: 'text/html', bytes: text }]]),
+    designs: [{
+      design, owner, brief: '동네 빵집', rounds: [], frames: [frame], drafts: [aDraft(1, [shot], { who: owner, page: itsPage })],
+    }],
+  })
+  await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
+    const request = route.request()
+    return graphqlOperation(request.url(), { body: request.postData() }) === 'LaneAddonsRelayQuery'
+      ? route.fulfill({ json: studio.addons() }) : route.fallback()
+  })
+  await page.route(url => url.origin === origin && url.pathname === '/api/v1/lane-addons/operator', async route => {
+    const request = route.request()
+    const result = await studio.fetch(request.url(), { body: request.postData() })
+    await route.fulfill({ status: result.status, json: await result.json() })
+  })
+
+  await page.goto(origin + '/dashboard/#' + designDraftLink(installation, design, 1))
+  const board = page.locator('.db-room')
+  const stage = board.locator('.db-stage')
+  const drawn = board.locator('figure[data-draft="1"] img.db-page')
+  await drawn.evaluate(image => image.decode())
+  /** The page lies over a draft that fits only where the screen has more points than the picture. */
+  const fitting = () => page.waitForFunction(isSharp => (document.querySelector('.db-near') !== null) === isSharp, dots > 1)
+  await fitting()
+  /** Where the middle of the letter is on the screen. */
+  const middle = async () => {
+    const box = await drawn.boundingBox()
+    const scale = box.width / width
+    return { scale, x: box.x + (letter.x + letter.width / 2) * scale, y: box.y + (letter.y + letter.height / 2) * scale }
+  }
+  /** The browser has drawn what was asked of it. */
+  const settled = () => page.evaluate(() => new Promise(resolve => { requestAnimationFrame(() => requestAnimationFrame(resolve)) }))
+
+  if (size === 'phone') {
+    await board.getByRole('button', { name: '확대 200%' }).click()
+    const { y } = await middle(), view = await stage.boundingBox()
+    await stage.evaluate((node, by) => { node.scrollTop += by }, y - view.y - view.height / 2)
+  } else {
+    const at = await middle()
+    // A pointer is at a whole pixel, and the letter up to one beside it.
+    const pointer = { x: Math.round(at.x), y: Math.round(at.y) }
+    await page.mouse.move(pointer.x, pointer.y)
+    await page.keyboard.down('Control')
+    const off = []
+    let now = at
+    while (now.scale < 4 && off.length < 40) {
+      await page.mouse.wheel(0, -20)
+      await settled()
+      now = await middle()
+      const grown = now.scale / at.scale
+      off.push(Math.hypot(now.x - pointer.x - (at.x - pointer.x) * grown, now.y - pointer.y - (at.y - pointer.y) * grown))
+    }
+    await page.keyboard.up('Control')
+    console.info(label, 'a letter under the pointer is off by', off.map(by => by.toFixed(1)).join(', '), 'pixels, turn by turn')
+    assert(now.scale >= 4, 'The wheel must bring the draft near')
+    assert(Math.max(...off) < 2, `The letter must stay under the pointer, and was ${Math.max(...off)} pixels off`)
+  }
+
+  /** All of the draft that is in view is its page, and no longer only its picture. */
+  const covered = () => page.waitForFunction(() => {
+    const view = document.querySelector('.db-stage').getBoundingClientRect()
+    const sheet = document.querySelector('.db-near')?.getBoundingClientRect()
+    if (sheet === undefined) return false
+    let to = Math.max(view.top, sheet.top)
+    const windows = [...document.querySelectorAll('.db-near-window')].filter(one => getComputedStyle(one).visibility === 'visible')
+    for (const { top, bottom } of windows.map(one => one.getBoundingClientRect()).sort((a, b) => a.top - b.top)) {
+      if (top <= to + 1) to = Math.max(to, bottom)
+    }
+    return to >= Math.min(view.bottom, sheet.bottom) - 1
+  })
+  /** A part of the screen with the page, and with the picture alone. */
+  const pictured = async (...sides) => {
+    // A part that begins between two points of the screen comes out soft.
+    const [x, y, width, height] = sides.map(Math.round)
+    const clip = { x, y, width, height }
+    const near = await page.screenshot({ clip })
+    const away = await page.addStyleTag({ content: '.db-near { opacity: 0 }' })
+    const far = await page.screenshot({ clip })
+    await away.evaluate(style => style.remove())
+    return [readPng(near), readPng(far)]
+  }
+
+  await covered()
+  // Before any part of it is looked at: right after a small one, a picture of the whole can lack some of it.
+  await capture(page, label)
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.ran), undefined)
+  const { scale, x, y } = await middle()
+  // On its right the letter has only paper. From close by, the page begins to the left of the stage, and the menu lies there.
+  const [near, far] = (await pictured(x, y - 4, letter.width * scale, 8)).map(pointsAcross)
+  console.info(label, `points across the edge of a letter at ${Math.round(scale * 100)}%:`, near, 'on the page,', far, 'on the picture')
+  assert(near <= 2, 'A letter must be sharp')
+  assert(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y).matches('img.db-page'), { x, y }),
+    'Whoever points at the page points at the picture')
+
+  /** Holds the page against its picture from the top to the end. */
+  const compare = async () => {
+    for (const share of [0, 0.36, 0.7, 1]) {
+      await stage.evaluate((node, share) => { node.scrollTop = share * (node.scrollHeight - node.clientHeight) }, share)
+      await settled()
+      await covered()
+      const view = await stage.boundingBox()
+      const fields = apart(await pictured(view.x, view.y, view.width, view.height), 40 * dots)
+      const most = fields.at(-1), nearly = fields[Math.floor(fields.length * 0.95)]
+      console.info(label, `${Math.round((await middle()).scale * 100)}%, ${Math.round(share * 100)}% down: the colours of ${fields.length} fields are at most ${most} apart, and 95% of them ${nearly}`)
+      assert(nearly < 8 && most < 48, 'The page must lie on its picture')
+    }
+  }
+  await compare()
+  await capture(page, label + '-end')
+
+  await board.getByRole('button', { name: '확대 맞춤' }).click()
+  await fitting()
+  if (dots > 1) {
+    await compare()
+    await capture(page, label + '-fitting')
+  }
+  console.info(label, 'a draft from close by passed')
+}

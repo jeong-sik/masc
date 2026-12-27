@@ -25,12 +25,16 @@ let title view (choice : Models_choice.t) =
         | Error _ -> 0
       in
       at owner count
-  | New_order [] -> Say.make ~ko:"새 순서의 첫 모델" ~en:"First model of the new order"
-  | New_order (_ :: _ as chosen) ->
+  | New_order { for_everybody; chosen } ->
       let nth = List.length chosen + 1 in
-      Say.make
-        ~ko:(Printf.sprintf "새 순서의 %d번 모델" nth)
-        ~en:(Printf.sprintf "Model %d of the new order" nth)
+      if for_everybody then
+        Say.make
+          ~ko:(Printf.sprintf "모든 Keeper가 쓸 순서의 %d번 모델" nth)
+          ~en:(Printf.sprintf "Model %d for all Keepers" nth)
+      else
+        Say.make
+          ~ko:(Printf.sprintf "새 순서의 %d번 모델" nth)
+          ~en:(Printf.sprintf "Model %d of the new order" nth)
   | Everywhere { model; _ } ->
       Say.make
         ~ko:(Printf.sprintf "%s 모델을 모두 바꾸기" model)
@@ -43,14 +47,14 @@ let title view (choice : Models_choice.t) =
 (* The models a new order has so far. *)
 let chosen view (choice : Models_choice.t) =
   match choice.purpose with
-  | New_order (_ :: _ as chosen) ->
+  | New_order { chosen = _ :: _ as chosen; _ } ->
       let model index ({ call; _ } : Models_choice.chosen) =
         Say.concat ~sep:" "
           [ Say.literal (string_of_int (index + 1)); Models_words.model call.spec ]
       in
       let says = Say.concat ~sep:" → " (List.mapi model chosen) in
       Window.sentences view ~most:2 [ { urgent = false; says } ]
-  | New_order [] | Change _ | Add _ | Everywhere _ | Describe _ -> []
+  | New_order { chosen = []; _ } | Change _ | Add _ | Everywhere _ | Describe _ -> []
 
 (* How far the question of this account has come. *)
 let listing view : Models_items.listing option -> string = function
@@ -68,6 +72,31 @@ let away view service =
   | Some (tone, ways) ->
       let ink = Screen_models_steps.ink_of tone in
       List.map (fun words -> [ T.then_; T.text ink (Say.resolve view.lang words) ]) ways
+
+(* Of one that can. *)
+let room view service =
+  match Models_standing.roomiest ~clock:view.clock service with
+  | None -> []
+  | Some (account, limit, used) ->
+      let percent = Models_usage.percent used in
+      let used_words =
+        Say.make
+          ~ko:(Printf.sprintf "%s %d%% 사용" limit.ko percent)
+          ~en:(Printf.sprintf "%s %d%% used" limit.en percent)
+      in
+      let words =
+        match service.accounts with
+        | [] | [ _ ] -> used_words
+        | _ :: _ :: _ ->
+            Say.concat ~sep:" " [ Models_words.quoted (Say.literal account.label); used_words ]
+      in
+      let ink : T.ink = if Models_usage.is_nearly_full used then Resting else Faint in
+      [ [ T.then_; T.text ink (Say.resolve view.lang words) ] ]
+
+let stands view service =
+  match away view service with
+  | [] -> room view service
+  | _ :: _ as ways -> ways
 
 let item view choice (item : Models_items.item) =
   let name_width = if is_wide view then 44 else 34 in
@@ -100,7 +129,7 @@ let item view choice (item : Models_items.item) =
   | Line (Listed { service; model } as line) ->
       roomiest view ~right:(context (size line))
         (before model.model (T.text Soft service.label))
-        (away view service)
+        (stands view service)
   | Line (Offered { service; offer } as line) ->
       let off words = [ T.then_; T.text Resting words ] in
       let is_off = Models_rows.is_off service in
@@ -111,7 +140,7 @@ let item view choice (item : Models_items.item) =
              off (say view ~ko:"활성화된 계정이 없습니다" ~en:"no enabled account");
              off (say view ~ko:"꺼짐" ~en:"off");
            ]
-         else away view service)
+         else stands view service)
   | Line (Written { service; model } as line) ->
       let through, note =
         if Models_choice.is_present choice line then
@@ -419,6 +448,7 @@ let window ~rows view (choice : Models_choice.t) : Window.t =
             match Models_choice.ready choice with
             | Some (first, next) ->
                 ( Models_reach.ready view.settings ~first ~next
+                    ~for_everybody:(Models_choice.for_everybody choice)
                   |> List.map (fun says : Models_sentence.t -> { urgent = false; says })
                   |> Window.sentences view ~most:explanation_lines
                 , None )

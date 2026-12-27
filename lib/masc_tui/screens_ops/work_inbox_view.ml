@@ -772,7 +772,7 @@ let render_inbox_history ~(model : Model.t) ~cache ~(rect : Rect.t)
                         src_s );
                     ( "age"
                     , Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
-                        (Ops_common.format_age
+                        (Format_val.format_ago
                            ~now_unix:model.freshness.last_wall_unix r.ts
                            ~lang:model.lang) );
                   ];
@@ -957,7 +957,7 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                 let age_s =
                   match e.created_at_unix with
                   | Some ts ->
-                      Ops_common.format_age
+                      Format_val.format_ago
                         ~now_unix:model.freshness.last_wall_unix ts
                         ~lang:model.lang
                   | None -> Glyph.to_utf8 Glyph.Missing_absent
@@ -1086,7 +1086,7 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                 let age_meta =
                   match entry.created_at_unix with
                   | Some ts ->
-                      Ops_common.format_age
+                      Format_val.format_ago
                         ~now_unix:model.freshness.last_wall_unix ts
                         ~lang:model.lang
                   | None -> tag

@@ -44,7 +44,7 @@ let run_phase ~child root =
   Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
   Fs_compat.set_fs env#fs;
-  ignore (Server_startup_state.mark_state_ready ());
+  Server_startup_state.mark_state_ready ();
   Runtime_agent_execution_runtime.initialize ~sw ~domain_mgr:env#domain_mgr ~domain_count:1
     |> require "native execution runtime";
   let previous_catalog = Llm_provider.Catalog_snapshot.current () in
@@ -228,7 +228,7 @@ let test_native_input_checkpoint_order ?(fail_before_canonical=false) ~uncertain
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
   Fs_compat.set_fs env#fs;
-  ignore (Server_startup_state.mark_state_ready ());
+  Server_startup_state.mark_state_ready ();
   Runtime_agent_execution_runtime.initialize ~sw ~domain_mgr:env#domain_mgr ~domain_count:1
   |> require "native execution runtime";
   let previous_catalog = Llm_provider.Catalog_snapshot.current () in
@@ -381,7 +381,7 @@ let with_claimed_operation turn_start ~reply body =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
   Fs_compat.set_fs env#fs;
-  ignore (Server_startup_state.mark_state_ready ());
+  Server_startup_state.mark_state_ready ();
   Runtime_agent_execution_runtime.initialize ~sw ~domain_mgr:env#domain_mgr ~domain_count:1
     |> require "native runtime";
   let previous_catalog = Llm_provider.Catalog_snapshot.current () in

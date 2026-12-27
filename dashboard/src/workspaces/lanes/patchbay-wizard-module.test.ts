@@ -1,0 +1,403 @@
+// @vitest-environment jsdom
+import { act, fireEvent, render } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { html } from '../../lib/html'
+import type { WebhookDeclarationInventory } from '../runtime/addon-webhooks'
+import { PatchbayTriggerWizard } from './patchbay-trigger-wizard'
+import { jsonResponse, multiPortWebhookDecl, setUpWebhooks } from './patchbay-webhooks.test-fixture'
+
+describe('the module that the wizard writes to', () => {
+  setUpWebhooks()
+
+  it('names the carried signal-triggers package for a new signal module, whatever another declaration names', async () => {
+    const privateWebhookOnly: WebhookDeclarationInventory = {
+      ...multiPortWebhookDecl,
+      installationId: 'alice-private',
+      packageId: 'webhook',
+      manifestPath: '/pkg/webhook/lane.toml',
+      bindings: [{
+        ...multiPortWebhookDecl.bindings[0]!,
+        id: 'alice-gh',
+        identity: { kind: 'keeper', keeper: 'alice' },
+        canProvision: false,
+      }],
+    }
+    const editedBaseTexts: string[] = []
+    const createdTexts: string[] = []
+    const requestedUrls: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      requestedUrls.push(url)
+      if (url === '/api/v1/lane-addons/declaration/edit' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        editedBaseTexts.push(String(body.source_text))
+        return jsonResponse({ source_text: `${String(body.source_text)}\n[[webhooks]]\nid = "udp-in"\n` })
+      }
+      if (url === '/api/v1/lane-addons/declaration' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        if (body.mode === 'create') createdTexts.push(String(body.source_text))
+        return jsonResponse({
+          document: {
+            file_name: 'signal-hub.toml',
+            source_path: '/cfg/lane-addons/signal-hub.toml',
+            source_text: String(body.source_text),
+            source_revision: 'e'.repeat(64),
+            installation_id: 'signal-hub',
+            enabled: true,
+            run_id: 'default',
+            binding: { sources: [] },
+            webhook_ports: [{ id: 'udp-in', direction: 'inbound', port: 'udp' }],
+            validation: { valid: true, messages: [] },
+          },
+          write: { state: 'saved', durability: 'durable', detail: null },
+        })
+      }
+      if (url === '/api/v1/lane-addons/webhook-credentials' && init?.method === 'POST') {
+        return jsonResponse({ state: 'provisioned', installation_id: 'signal-hub', binding_id: 'udp-in' })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const view = render(html`
+      <${PatchbayTriggerWizard}
+        declarations=${[privateWebhookOnly]}
+        keepers=${['maker']}
+        groups=${[]}
+        onSelectInstallation=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wiz-choice-sig-udp'))
+    })
+    await act(async () => {
+      fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
+    })
+    expect(editedBaseTexts).toHaveLength(1)
+    expect(editedBaseTexts[0]).toContain('package = "signal-triggers"\n')
+    expect(editedBaseTexts[0]).not.toContain('manifest_path')
+    expect(createdTexts).toHaveLength(1)
+    expect(createdTexts[0]).toContain('package = "signal-triggers"\n')
+    expect(requestedUrls).not.toContain('/api/v1/lane-addons/package-catalog')
+  })
+
+  it('shows the server refusing a new module whose package is not installed', async () => {
+    const refusal = 'lane addon declaration package signal-triggers is not installed; masc carried-addon-setup writes it'
+    const requestedUrls: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      requestedUrls.push(url)
+      if (url === '/api/v1/lane-addons/declaration/edit' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        return jsonResponse({ source_text: `${String(body.source_text)}\n[[webhooks]]\nid = "udp-in"\n` })
+      }
+      if (url === '/api/v1/lane-addons/declaration' && init?.method === 'POST') {
+        return jsonResponse({ error: refusal, code: 'invalid_declaration', current: null }, 400)
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+    const onSelectInstallation = vi.fn()
+
+    const view = render(html`
+      <${PatchbayTriggerWizard}
+        declarations=${[]}
+        keepers=${['maker']}
+        groups=${[]}
+        onSelectInstallation=${onSelectInstallation}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wiz-choice-sig-udp'))
+    })
+    await act(async () => {
+      fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
+    })
+    expect(view.getByTestId('pb-wiz-error').textContent).toContain(refusal)
+    expect(requestedUrls).not.toContain('/api/v1/lane-addons/webhook-credentials')
+    expect(onSelectInstallation).not.toHaveBeenCalled()
+  })
+
+  it('aborts with CAS conflict when declaration sourceRevision changed since Step 2 opened', async () => {
+    const mutatedUrls: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/lane-addons/declaration?source_path=')) {
+        return jsonResponse({
+          file_name: 'webhook.toml',
+          source_path: '/cfg/lane-addons/webhook.toml',
+          source_text: 'id = "webhook"\nenabled = false\noperator_authority = false\n',
+          source_revision: 'f'.repeat(64),
+          installation_id: 'webhook',
+          enabled: false,
+          run_id: 'ops',
+          binding: { sources: [] },
+          webhook_ports: [],
+          validation: { valid: true, messages: [] },
+        })
+      }
+      if (init?.method === 'POST') mutatedUrls.push(url)
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const onRefreshAll = vi.fn()
+    const view = render(html`
+      <${PatchbayTriggerWizard}
+        declarations=${[multiPortWebhookDecl]}
+        keepers=${['maker']}
+        groups=${[]}
+        onSelectInstallation=${vi.fn()}
+        onRefreshAll=${onRefreshAll}
+      />
+    `)
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wiz-choice-sig-udp'))
+    })
+    await act(async () => {
+      fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
+    })
+    expect(mutatedUrls).toEqual([])
+    expect(onRefreshAll).toHaveBeenCalledTimes(1)
+    expect(view.getByTestId('pb-wiz-error').textContent).toContain('그사이 바뀌었습니다')
+  })
+
+  function coldGithubWizard(loading: boolean) {
+    const declarations = loading ? [] : [{ ...multiPortWebhookDecl, installationId: 'tenant-a' }]
+    return html`
+      <${PatchbayTriggerWizard} declarations=${declarations} loading=${loading}
+        initialChoiceId="wh-github" keepers=${['reviewer']} groups=${[]}
+        onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()} />
+    `
+  }
+
+  it('빠른 연결에서 전송 전에 잘못된 조건을 고치고 정수 조건을 저장 요청에 넣는다', async () => {
+    const writes: unknown[] = []
+    globalThis.fetch = vi.fn<typeof fetch>(async (input, init) => {
+      if (String(input) === '/api/v1/lane-addons/declaration/edit') {
+        const request: unknown = JSON.parse(String(init?.body))
+        writes.push(request)
+      }
+      return jsonResponse({ error: 'stop after the draft' }, 400)
+    })
+    const view = render(coldGithubWizard(false))
+    fireEvent.change(view.getByRole('combobox', { name: '저장할 모듈' }), { target: { value: '__create_new__' } })
+    const toggle = view.getByTestId('pb-wiz-advanced-toggle')
+    fireEvent.click(toggle)
+    fireEvent.click(view.getByRole('button', { name: '조건 추가' }))
+    fireEvent.input(view.getByLabelText('본문 경로'), { target: { value: '/issue/number' } })
+    fireEvent.change(view.getByLabelText('비교 방법'), { target: { value: 'gte' } })
+    fireEvent.input(view.getByLabelText('기준 정수'), { target: { value: '100.5' } })
+    fireEvent.click(toggle)
+    const submit = () => act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
+    await submit()
+    expect(writes).toEqual([])
+    expect(view.getByLabelText('기준 정수')).toHaveProperty('value', '100.5')
+    fireEvent.input(view.getByLabelText('기준 정수'), { target: { value: '101' } })
+    fireEvent.input(view.getByLabelText('본문 경로'), { target: { value: '/issue/number\n' } })
+    await submit()
+    expect(writes).toEqual([])
+    fireEvent.input(view.getByLabelText('본문 경로'), { target: { value: '/issue/number' } })
+    await submit()
+    expect(writes).toMatchObject([{ change: { kind: 'add_webhook', fields: {
+      direction: 'inbound', deliver_when: { '/issue/number': { gte: 101 } },
+    } } }])
+  })
+
+  it('keeps an explicitly chosen Keeper when a shared installation arrives during setup', async () => {
+    const requests: unknown[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({ url: String(input), body: init?.body ? JSON.parse(String(init.body)) : null })
+      return jsonResponse({ error: 'stop after the draft' }, 400)
+    }) as typeof fetch
+    const view = render(coldGithubWizard(true))
+    fireEvent.click(view.getByTestId('pb-wiz-advanced-toggle'))
+    const owner = view.getByRole('combobox', { name: '키 소유 주체' }) as HTMLSelectElement
+    fireEvent.change(owner, { target: { value: 'keeper' } })
+
+    view.rerender(coldGithubWizard(false))
+    expect(owner.value).toBe('keeper')
+    expect(owner.disabled).toBe(false)
+    expect((view.getByLabelText('소유 Keeper') as HTMLInputElement).value).toBe('reviewer')
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:default/webhook-hub.out.github_event')
+    await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
+    expect(requests).toEqual([{
+      url: '/api/v1/lane-addons/declaration/edit',
+      body: {
+        source_text: expect.stringContaining('id = "webhook-hub"'),
+        change: expect.objectContaining({
+          kind: 'add_webhook',
+          fields: expect.objectContaining({ identity: { kind: 'keeper', keeper: 'reviewer' } }),
+        }),
+      },
+    }])
+  })
+
+  it.each([
+    ['연결 ID (binding id)', 'gh-pr', 'github_event'],
+    ['Patchbay 포트 이름', 'alerts', 'alerts'],
+  ])('keeps the new module after editing %s before inventory arrives', (label, value, port) => {
+    const view = render(coldGithubWizard(true))
+    fireEvent.click(view.getByTestId('pb-wiz-advanced-toggle'))
+    const field = view.getByLabelText(label) as HTMLInputElement
+    fireEvent.input(field, { target: { value } })
+
+    view.rerender(coldGithubWizard(false))
+    expect(field.value).toBe(value)
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain(`addon:default/webhook-hub.out.${port}`)
+    fireEvent.change(view.getByRole('combobox', { name: '저장할 모듈' }), { target: { value: 'tenant-a' } })
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:ops/tenant-a.out.github_event_2')
+  })
+
+  it('still suggests the only shared module when the operator only inspected the advanced settings', () => {
+    const view = render(coldGithubWizard(true))
+    fireEvent.click(view.getByTestId('pb-wiz-advanced-toggle'))
+    view.rerender(coldGithubWizard(false))
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:ops/tenant-a.out.github_event_2')
+  })
+
+  const tenantA = { ...multiPortWebhookDecl, installationId: 'tenant-a' }
+  const tenantB = { ...multiPortWebhookDecl, installationId: 'tenant-b' }
+  function namedGithubWizard(declarations?: WebhookDeclarationInventory[]) {
+    return html`
+      <${PatchbayTriggerWizard} declarations=${declarations ?? []} loading=${declarations === undefined}
+        initialChoiceId="wh-github" preferredInstallationId="tenant-b" keepers=${['maker', 'reviewer']} groups=${[]}
+        onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()} />
+    `
+  }
+
+  it('keeps a hidden Keeper key owner when changing direction on the same module', async () => {
+    const changes: unknown[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/v1/lane-addons/declaration/edit') {
+        changes.push(JSON.parse(String(init?.body)).change)
+      }
+      return jsonResponse({ error: 'stop after the draft' }, 400)
+    }) as typeof fetch
+    const view = render(coldGithubWizard(false))
+    fireEvent.change(view.getByRole('combobox', { name: '저장할 모듈' }), { target: { value: '__create_new__' } })
+    fireEvent.click(view.getByTestId('pb-wiz-advanced-toggle'))
+    fireEvent.change(view.getByRole('combobox', { name: '키 소유 주체' }), { target: { value: 'keeper' } })
+    fireEvent.input(view.getByLabelText('소유 Keeper'), { target: { value: 'maker' } })
+    fireEvent.click(view.getByTestId('pb-wiz-advanced-toggle'))
+    fireEvent.click(view.getByTestId('pb-wiz-dir-outbound'))
+    fireEvent.input(view.getByTestId('pb-wiz-destination'), { target: { value: 'https://example.test/events' } })
+    await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
+    expect(changes).toMatchObject([{
+      kind: 'add_webhook',
+      fields: { direction: 'outbound', identity: { kind: 'keeper', keeper: 'maker' } },
+    }])
+  })
+
+  it.each(['wh-github', 'sig-git_watch'])('waits for a named module missing from a cached inventory (%s)', choice => {
+    const wizard = (loading: boolean) => html`
+      <${PatchbayTriggerWizard} declarations=${loading ? [tenantA] : [tenantA, tenantB]} loading=${loading}
+        initialChoiceId=${choice} preferredInstallationId="tenant-b" keepers=${['maker']} groups=${[]}
+        onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()} />
+    `
+    const view = render(wizard(true))
+    const module = () => (view.getByRole('combobox', { name: '저장할 모듈' }) as HTMLSelectElement).value
+    expect(module()).toBe('tenant-b')
+    expect((view.getByTestId('pb-wiz-submit') as HTMLButtonElement).disabled).toBe(true)
+    view.rerender(wizard(false))
+    expect(module()).toBe('tenant-b')
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:ops/tenant-b.out.')
+  })
+
+  it('resolves the named installation after picking a Keeper target while the inventory loads', () => {
+    const view = render(namedGithubWizard())
+    fireEvent.click(view.getByTestId('pb-wiz-target-keeper-reviewer'))
+    const installation = view.getByRole('combobox', { name: '저장할 모듈' }) as HTMLSelectElement
+    expect(installation.value).toBe('tenant-b')
+    expect(installation.selectedOptions[0]?.textContent).toContain('확인 중')
+    expect(view.queryByTestId('pb-wiz-route-preview')).toBeNull()
+    expect((view.getByTestId('pb-wiz-submit') as HTMLButtonElement).disabled).toBe(true)
+    view.rerender(namedGithubWizard([tenantA, tenantB]))
+    expect(installation.value).toBe('tenant-b')
+    const route = view.getByTestId('pb-wiz-route-preview').textContent
+    expect(route).toContain('addon:ops/tenant-b.out.github_event_2')
+    expect(route).toContain('@reviewer')
+  })
+
+  it('keeps an unnamed draft separate after a Keeper target was explicitly chosen', () => {
+    const view = render(coldGithubWizard(true))
+    fireEvent.click(view.getByTestId('pb-wiz-target-keeper-reviewer'))
+    view.rerender(coldGithubWizard(false))
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:default/webhook-hub.out.github_event')
+  })
+
+  it('keeps explicit ownership in a new module even when a shared installation was named', () => {
+    const view = render(namedGithubWizard())
+    fireEvent.click(view.getByTestId('pb-wiz-target-keeper-reviewer'))
+    fireEvent.click(view.getByTestId('pb-wiz-advanced-toggle'))
+    const owner = view.getByRole('combobox', { name: '키 소유 주체' }) as HTMLSelectElement
+    fireEvent.change(owner, { target: { value: 'keeper' } })
+    view.rerender(namedGithubWizard([tenantA, tenantB]))
+    expect(owner.value).toBe('keeper')
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:default/webhook-hub.out.github_event')
+    expect(view.getByRole('status').textContent).toMatch(/tenant-b.*새 모듈/)
+  })
+
+  it.each(['missing', 'private'])('explains the new module fallback when the requested installation is %s', (reason) => {
+    const view = render(namedGithubWizard())
+    fireEvent.click(view.getByTestId('pb-wiz-target-keeper-reviewer'))
+    const privateB: WebhookDeclarationInventory = {
+      ...tenantB,
+      bindings: tenantB.bindings.map(b => ({ ...b, identity: { kind: 'keeper', keeper: 'maker' } })),
+    }
+    view.rerender(namedGithubWizard(reason === 'missing' ? [tenantA] : [tenantA, privateB]))
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:default/webhook-hub.out.github_event')
+    const notice = view.getByRole('status').textContent
+    expect(notice).toMatch(/tenant-b.*새 모듈/)
+    expect(notice).toContain(reason === 'missing' ? '찾을 수 없' : 'Keeper 전용')
+  })
+
+  it.each([
+    ['git-watch-2', 'studio_updates'],
+    ['git-watch', 'fs_watch'],
+    ['git-watch', 'stdin_pipe'],
+  ])('stops an unrecoverable Git signal before any declaration write (%s, %s)', async (id, port) => {
+    const requests: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push((init?.method ?? 'GET') + ' ' + String(input))
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+    const view = render(html`
+      <${PatchbayTriggerWizard}
+        declarations=${[multiPortWebhookDecl]} keepers=${[]} groups=${[]} activePatchName=${null}
+        onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()}
+      />
+    `)
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-choice-sig-git_watch')) })
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-advanced-toggle')) })
+    await act(async () => {
+      fireEvent.input(view.getByLabelText(/binding id/), { target: { value: id } })
+      fireEvent.input(view.getByLabelText(/Patchbay 포트 이름/), { target: { value: port } })
+    })
+    await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
+    expect(requests).toEqual([])
+    expect(view.getByTestId('pb-wiz-error').textContent).toContain('git_watch')
+  })
+
+  it.each(['empty', 'stale'])('offers a separate module for a second device after inventory refresh (%s) and keeps explicit reuse', state => {
+    const previous = state === 'empty' ? [] : [{ ...multiPortWebhookDecl, bindings: [] }]
+    const occupied = { ...multiPortWebhookDecl, bindings: [
+      { ...multiPortWebhookDecl.bindings[0]!, id: 'git-watch', port: 'git_watch', protocol: 'masc_v1' },
+    ] }
+    const wizard = (loading: boolean) => html`
+      <${PatchbayTriggerWizard} initialChoiceId="sig-git_watch" loading=${loading}
+        declarations=${loading ? previous : [occupied]} keepers=${['maker']} groups=${[]}
+        onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()} />
+    `
+    const view = render(wizard(true))
+    expect((view.getByTestId('pb-wiz-submit') as HTMLButtonElement).disabled).toBe(true)
+    view.rerender(wizard(false))
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:default/signal-hub.out.git_watch')
+    fireEvent.change(view.getByRole('combobox', { name: '저장할 모듈' }), { target: { value: 'webhook' } })
+    const route = view.getByTestId('pb-wiz-route-preview')
+    expect(route.textContent).toContain('addon:ops/webhook.out.git_watch')
+    expect(route.textContent).not.toContain('git_watch_2')
+    expect(view.getByRole('status').textContent).toContain('배선을 공유합니다')
+  })
+})

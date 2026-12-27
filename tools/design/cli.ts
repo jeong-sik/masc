@@ -2,7 +2,6 @@
 //
 //   node tools/design/cli.ts draw page.html --foundation f.txt --frames 390,1440 --out drawn
 //   node tools/design/cli.ts draw f.txt                a foundation that has no page yet, in use; f.txt stands for a page wherever one is drawn
-//   node tools/design/cli.ts draw shop.html --frames '390,share 1200x630'     a sheet of several pages, each an element such as <main data-page="menu">; menu.html leads to that one
 //   node tools/design/cli.ts carry page.html slow-bread@1.0.0 --foundation f.txt --out releases
 //   node tools/design/cli.ts lift page.html slow-bread --out lifted   a foundation read off a page, a .css, a .json of tokens or a DESIGN.md, and a page again with its names in it; of a picture, colours to begin one with
 //   node tools/design/cli.ts values f.txt
@@ -12,7 +11,6 @@
 //   node tools/design/cli.ts differ page.html '[{"remove":"e12"}]'     what would come of an edit
 //   node tools/design/cli.ts differ page.html new.html --after g.txt  or of a page typed anew and another foundation
 //   node tools/design/cli.ts look page.html --state focus --at e12    what comes of an element, or of all, in a state
-//   node tools/design/cli.ts look shop.html --state focus --at menu:e12        or of one on the page menu, which is all of it with --frames 'menu 390'
 //   node tools/design/cli.ts look page.html --stress long             or with longer names, longer lists or none, larger letters
 //   node tools/design/cli.ts look page.html --moments 0,200,400       or so many ms after it has opened
 //   node tools/design/cli.ts look page.html --cases '[{"state":"open","at":"e12"},{"stress":"empty"}]'     or several of these beside each other
@@ -40,15 +38,12 @@ import { nameOf, readFrame } from './src/frames.ts'
 import { orderOf } from './src/order.ts'
 import { type From, lift } from './src/lift/lift.ts'
 import type { Loss } from './src/loss.ts'
-import type { Made } from './src/made.ts'
 import { edit, read as readElement } from './src/nodes.ts'
 import { outline } from './src/outline.ts'
-import { Unclear } from './src/pages.ts'
-import { onePage } from './src/plan.ts'
 import type { Answers, Case, State, Stress } from './src/protocol.ts'
 import { remember } from './src/remember.ts'
 import { pageFor } from './src/specimen.ts'
-import { type Hand, type Job, openHand, pagesOf } from './src/studio.ts'
+import { type Hand, type Job, type Made, openHand } from './src/studio.ts'
 import { tell } from './src/tell.ts'
 import { tellCases } from './src/tell-cases.ts'
 import { tellMoments, tellStill } from './src/tell-moments.ts'
@@ -130,39 +125,33 @@ const started = async () => startBrowser(await findBrowser(values.browser) ?? st
 
 /** Does its work with one browser, which draws a page after the other. */
 async function drawing<T>(work: (make: (draft: Draft) => Promise<Made>, hand: Hand, jobOf: (draft: Draft) => Promise<Job>) => Promise<T>): Promise<T> {
-  const frames = values.frames.split(',').map(f => readFrame(f) ?? stop(`"${f}" is not a frame; write 390 or 1080x1350, and before it the name of a page for that one alone, such as menu 390`))
+  const frames = values.frames.split(',').map(f => readFrame(f) ?? stop(`"${f}" is not a frame; write 390 or 1080x1350`))
   const assets = await pictures(), fonts = openFonts(values.fonts), fetcher = openFetcher(fonts)
-  const browser = await started(), hand = openHand(browser, fonts), jobOf = async ({ html, parts, foundation }: Draft): Promise<Job> => {
-    const page = pageFor({ html }, foundation, values.lang)
-    await fetcher.bring(wantedBy([page.html, ...parts.map(p => p.html)], foundation?.values ?? new Map()))
-    return { ...page, lang: values.lang, foundation, parts, assets, frames }
-  }
-  // This program ends with what is told of pages that cannot be told apart, and the browser has to end before it.
-  return work(async draft => hand.make(await jobOf(draft)), hand, jobOf).finally(() => browser.close())
-    .catch((problem: unknown) => { if (problem instanceof Unclear) return stop(problem.message); throw problem })
+  const browser = await started()
+  try {
+    const hand = openHand(browser, fonts), jobOf = async ({ html, parts, foundation }: Draft): Promise<Job> => {
+      const page = pageFor({ html }, foundation, values.lang)
+      await fetcher.bring(wantedBy([page.html, ...parts.map(p => p.html)], foundation?.values ?? new Map()))
+      return { ...page, lang: values.lang, foundation, parts, assets, frames }
+    }
+    return await work(async draft => hand.make(await jobOf(draft)), hand, jobOf)
+  } finally { await browser.close() }
 }
-
-const namesIn = ({ pages }: Made) => pages.flatMap(({ name }) => name ?? [])
-const inFile = (name: string) => name.replaceAll(/[ /:]/g, '-')
 
 async function draw(sheet: string, release?: Pick<Release, 'name' | 'version'>): Promise<void> {
   const started = performance.now(), draft = await draftAt(sheet), made = await drawing(make => make(draft))
   await mkdir(values.out, { recursive: true })
   const stem = join(values.out, basename(sheet, extname(sheet)))
-  // Several pages stand beside each other in a folder, so that a link leads from one to the next.
-  if (namesIn(made).length) await mkdir(stem, { recursive: true })
-  for (const { name, html } of made.pages) await writeFile(name === undefined ? `${stem}.page.html` : join(stem, `${name}.html`), html)
-  for (const one of made.together) if (!('only' in one)) await writeFile(`${stem}.${inFile(nameOf(one.frame))}.webp`, one.picture)
+  await writeFile(`${stem}.page.html`, made.page)
   for (const { seen, picture, glance } of made.shown) {
-    const name = `${stem}.${inFile(nameOf(seen.frame))}`
+    const name = `${stem}.${nameOf(seen.frame).replace(' ', '-')}`
     await writeFile(`${name}.webp`, picture); await writeFile(`${name}.glance.webp`, glance)
   }
-  await writeFile(`${stem}.json`, JSON.stringify({ ...made, pages: namesIn(made), together: undefined, shown: made.shown.map(({ seen: { tally: _, ...seen } }) => seen) }))
+  await writeFile(`${stem}.json`, JSON.stringify({ ...made, page: undefined, shown: made.shown.map(({ seen: { tally: _, ...seen } }) => seen) }))
   await writeFile(`${stem}.outline.txt`, `${made.shown.map(({ seen }) => outline({ ...seen, carried: made.carried }, draft.foundation?.values)).join('\n\n')}\n`)
   say(tell(made))
   say(`\n${Math.round(performance.now() - started)}ms; pictures in ${values.out}`)
-  const drawings = [...made.together.flatMap(one => ('only' in one ? [] : [one])), ...made.shown.map(({ seen: { frame }, picture }) => ({ frame, picture }))].map(({ frame, picture }) => ({ frame: nameOf(frame), picture }))
-  if (release) await pack({ ...release, story: [], lang: values.lang, foundation: draft.foundation, sheet: made.specimen ? undefined : draft.html, parts: draft.parts, assets: await pictures(), pages: made.pages, drawings })
+  if (release) await pack({ ...release, story: [], lang: values.lang, foundation: draft.foundation, sheet: made.specimen ? undefined : draft.html, parts: draft.parts, assets: await pictures(), page: made.page, drawings: made.shown.map(({ seen, picture }) => ({ frame: nameOf(seen.frame), picture })) })
 }
 
 const linesOf = (lost: readonly Loss[]): string => lost.map(({ in: where, what, outcome, say: why }) => `${outcome} in ${where}: ${what}. ${why}\n`).join('')
@@ -204,7 +193,7 @@ async function versionOf(draft: Draft, change: string): Promise<Version> {
 async function compare(sheet: string, change: string): Promise<void> {
   const before = await draftAt(sheet), { draft: after, marks, edited } = await versionOf(before, change)
   const { changes, same } = await drawing(async make => {
-    const facts = async (draft: Draft) => { const made = await make(draft); return made.shown.map(one => remember(one, draft.foundation?.values ?? new Map(), namesIn(made), made.specimen)) }
+    const facts = async (draft: Draft) => { const { shown, parts, specimen } = await make(draft); return shown.map(one => remember(one, draft.foundation?.values ?? new Map(), parts.built, specimen)) }
     return differ(await facts(before), await facts(after), marks)
   })
   const { asked, followed, unasked } = told(edited, changes), lines = (all: typeof changes) => all.map(c => c.say)
@@ -239,11 +228,11 @@ async function look(sheet: string): Promise<void> {
   }
   await mkdir(values.out, { recursive: true })
   await drawing(async (_make, hand, jobOf) => {
-    const job = await jobOf(draft), { names } = pagesOf(job), marks = [at, ...('cases' in asked ? asked.cases.map(one => one.at) : [])].flatMap(mark => mark ?? [])
-    for (const wanted of job.frames) {
-      const frame = onePage(names, wanted, marks), name = typeof frame === 'string' ? '' : nameOf(frame), seen = typeof frame === 'string' ? frame : await see(hand, job, frame, name)
+    const job = await jobOf(draft)
+    for (const frame of job.frames) {
+      const name = nameOf(frame), seen = await see(hand, job, frame, name)
       if (typeof seen === 'string') { say(seen); process.exitCode = 1; continue }
-      const path = join(values.out, `${[basename(sheet, extname(sheet)), ...[name, at ?? ''].filter(Boolean).map(inFile), 'state' in asked ? asked.state : 'stress' in asked ? asked.stress : Object.keys(asked)[0]].join('.')}.webp`)
+      const path = join(values.out, `${[basename(sheet, extname(sheet)), name.replace(' ', '-'), ...(at ? [at.replaceAll('/', '-')] : []), 'state' in asked ? asked.state : 'stress' in asked ? asked.stress : Object.keys(asked)[0]].join('.')}.webp`)
       await writeFile(path, seen.picture)
       say(`${seen.told.join('\n')}\n${path}\n`)
     }

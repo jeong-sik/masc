@@ -59,18 +59,6 @@ describe('lib/review-observation', () => {
     expect(reviewObservationLabel({ kind: 'superseded', detail: null })).toBe('판정 전에 바뀜')
   })
 
-  it('names each stop by what happened, with one label per cause', () => {
-    const labels = STOP_CAUSES.map((cause) => reviewObservationLabel({ kind: 'stopped', cause, detail: null }))
-    expect(labels).toEqual([
-      '검토할 수 없었음',
-      '판정을 받지 못함',
-      '판정을 저장하지 못함',
-      '검토 실행 기록 복구 필요',
-      '검토 중 오류',
-      '검토가 취소됨',
-    ])
-  })
-
   it('gives the server detail of every observed state and none for an absent one', () => {
     const observed: readonly ReviewObservation[] = [
       { kind: 'unobserved', detail: 'why' },

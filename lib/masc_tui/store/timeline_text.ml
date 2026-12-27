@@ -31,10 +31,9 @@ let written_time text =
   | None, None -> first_bytes text 8
 
 let time_of_day ~tz_offset_sec at =
-  match Wire_common.parse_rfc3339_unix at with
-  | Error _ -> written_time at
-  | Ok unix ->
-      written_time (Wire_common.format_unix_rfc3339 (unix +. Float.of_int tz_offset_sec))
+  match Wire_common.on_local_clock ~tz_offset_sec at with
+  | Some (_date, time) -> time
+  | None -> written_time at
 
 let message = function
   | Infra_store.Entry_log e -> Chat_secrets.scrub_secrets_in_text e.message

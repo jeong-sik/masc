@@ -3,18 +3,15 @@
 // headings are those of https://github.com/google-labs-code/design.md.
 import { toHex } from '../colour.ts'
 import { cssName, describe } from '../css.ts'
-import { listed } from '../difference/say.ts'
 import type { Value } from '../expression.ts'
-import { few } from '../few.ts'
 import type { Definition, Facet } from '../foundation.ts'
-import type { Flow } from '../leads.ts'
 import type { Loss } from '../loss.ts'
 import { declarations } from '../syntax.ts'
 import { attributeOf, isElement, nodesOf } from '../tree.ts'
 import { screenOf } from '../values.ts'
 import { beginning } from './begin.ts'
 import { GIVES_WAY } from './components/element.ts'
-import { type Component, type Components, elementOf, pagesAmong, PAGES_CSS, scopeRootOf, withNeeds } from './components/part.ts'
+import { type Component, type Components, elementOf, PAGE, scopeRootOf, withNeeds } from './components/part.ts'
 import { type Decided, hasDark, valueOf, writtenOf } from './decided.ts'
 
 export const GUIDE = 'DESIGN.md'
@@ -34,7 +31,7 @@ export const HEADINGS: readonly (readonly [heading: string, facets: readonly Fac
 ]
 export const told = (value: Value): string => (value.kind === 'colour' ? toHex(value.colour) : describe(value))
 /** Without what can be written one way or the other, such as .2 and 0.2. */
-export const bare = (text: string): string => text.replace(/["\s]|\b0(?=\.)/g, '')
+export const bare = (text: string): string => text.replace(/["'\s]|\b0(?=\.)/g, '')
 /** The end of a sentence, with the reason that its author gave. */
 const because = (reason: string | undefined) => (reason ? `, because ${prose(reason)}${/[.!?]$/.test(reason) ? '' : '.'}` : '.')
 
@@ -68,7 +65,7 @@ function component(part: Component, react: string, isPage: boolean, address: Tol
 /** A selector without a name in it finds every such element there is. */
 const NAME = /[.#[]/
 /** How far the style sheets of the components reach: their names, which a site can have too, and what they say of elements by their kind. */
-function reachOf(components: Components, files: Told['files']): string | undefined {
+function reachOf(components: Components): string | undefined {
   const classes = new Set<string>(), animations = new Set<string>(), kinds = new Set<string>()
   let isStyled = false
   for (const { css } of components.values()) for (const { selectors, within } of declarations(css, 'sheet')) {
@@ -81,21 +78,20 @@ function reachOf(components: Components, files: Told['files']): string | undefin
     for (const [, name = ''] of [outer, ...inner].join(' ').matchAll(/\.((?:[\w\u0080-\u{10ffff}-]|\\[^])+)/gu)) classes.add(name)
     if (!inner.some(s => NAME.test(s))) for (const one of outer.split(/,(?![^(]*\))/)) if (one.trim() && !NAME.test(one)) kinds.add(one.trim())
   }
-  const all = (what: string, names: ReadonlySet<string>) => (names.size ? [`${what} ${[...names].map(code).join(', ')}`] : []), named = [...all('classes', classes), ...all('animations', animations)]
-  const parts = [...components.values()].filter(c => c.css && !c.isPage), without = parts.filter(c => scopeRootOf(c, components) === undefined), scoped = parts.find(c => !without.includes(c))?.name, isShared = files.has(PAGES_CSS)
+  const listed = (what: string, names: ReadonlySet<string>) => (names.size ? [`${what} ${[...names].map(code).join(', ')}`] : []), named = [...listed('classes', classes), ...listed('animations', animations)]
+  const parts = [...components.values()].filter(c => c.css && c.name !== PAGE), without = parts.filter(c => scopeRootOf(c, components) === undefined), scoped = parts.find(c => !without.includes(c))?.name
   return isStyled ? [
-    ...(parts.length || !isShared ? [`What the style sheets in ${code('components/')} say holds for the whole site, as it did for the whole page in the drawings.`] : []),
-    ...(isShared ? [`What ${code(PAGES_CSS)} says holds for the whole site, as it did for every page in the drawings.`] : []),
+    `What the style sheets in ${code('components/')} say holds for the whole site, as it did for the whole page in the drawings.`,
     ...(named.length ? [`Where the site has one of these names for something else, one of the two has to change: ${named.join('; ')}.`] : []),
-    ...all('They speak of every', kinds).map(say => `${say} as well.`),
+    ...listed('They speak of every', kinds).map(say => `${say} as well.`),
     ...(scoped ? [`For a part that stands in another site there is a second sheet, such as ${code(`${scoped}.scoped.css`)}. Its rules hold inside that part alone: in its element, and in what has ${code(`data-part="${scoped}"`)}, as its component of React has. What is named for a whole page, such as an animation, and what is said of ${code(':root')}, ${code('html')} and ${code('body')} still hold everywhere.`] : []),
     ...(scoped && without.length ? [`There is none for ${without.map(c => code(c.name)).join(', ')}.`] : []),
   ].join(' ') : undefined
 }
 
-function componentsIn({ components, called, files, address }: Pick<Told, 'components' | 'called' | 'files' | 'address'>): string[] {
+function componentsIn(components: Components, called: ReadonlyMap<string, string>, address: Told['address']): string[] {
   if (!components.size) return []
-  const pages = pagesAmong(components), isPage = pages.length > 0, parts = [...components.values()].filter(c => !c.isPage), one = parts.find(c => c.element)?.name, shown = withNeeds(pages.map(c => c.name), components), hidden = parts.filter(p => !shown.includes(p)), reach = reachOf(components, files)
+  const isPage = components.has(PAGE), parts = [...components.values()].filter(c => c.name !== PAGE), one = parts.find(c => c.element)?.name, shown = withNeeds([PAGE], components), hidden = parts.filter(p => !shown.includes(p)), reach = reachOf(components)
   const isMeant = [...components.values()].some(c => [...nodesOf(c.tree)].some(n => isElement(n) && attributeOf(n, 'data-meant') !== undefined))
   const about = [
     ...(!isPage ? ['No page shows them in use yet.'] : parts.length ? [`${code('sheet.html')} shows them in use${hidden.length ? `, all but ${hidden.map(p => code(p.name)).join(', ')}` : ''}.`] : []),
@@ -103,7 +99,7 @@ function componentsIn({ components, called, files, address }: Pick<Told, 'compon
     ...(parts.some(p => [...p.slots].some(Boolean)) ? ['In React, what goes to a slot by its name is a prop of that name.'] : []),
     ...(isMeant ? [`Where an element has ${code('data-meant')}, something that looks like a fault is there on purpose, and it says why.`] : []),
   ].join(' ')
-  return ['## Components', ...(about ? [about] : []), ...(reach ? [reach] : []), [...parts.map(c => component(c, called.get(c.name) ?? '', isPage, address)), ...(isPage ? [`- In React, ${listed(pages.map(c => code(`<${called.get(c.name) ?? c.name}>`)))} ${pages.length > 1 ? 'are the pages. They take' : 'is the page itself. It takes'} nothing.`] : [])].join('\n')]
+  return ['## Components', ...(about ? [about] : []), ...(reach ? [reach] : []), [...parts.map(c => component(c, called.get(c.name) ?? '', isPage, address)), ...(isPage ? [`- In React, ${code(`<${called.get(PAGE) ?? PAGE}>`)} is the page itself. It takes nothing.`] : [])].join('\n')]
 }
 
 /** What is told alike of several things is told once. */
@@ -120,27 +116,24 @@ export interface Told {
   readonly components: Components
   /** What each of them is called in React. */
   readonly called: ReadonlyMap<string, string>
-  /** Where its pages lead, by their names. Empty for a page without one. */
-  readonly flow: Flow
   readonly files: ReadonlySet<string>
   /** Where a picture lies for a page beside the folder. */
   readonly address: (picture: string) => string | undefined
   readonly lost: readonly Loss[]
 }
 
-export function guide({ name, version, decided, components, called, flow, files, address, lost }: Told): string {
-  const has = (start: string) => [...files].some(f => f.startsWith(start)), about = decided?.read.about, isPage = pagesAmong(components).length > 0, several = flow.size > 1
+export function guide({ name, version, decided, components, called, files, address, lost }: Told): string {
+  const has = (start: string) => [...files].some(f => f.startsWith(start)), about = decided?.read.about, isPage = components.has(PAGE)
   const asComponents = [
-    ...(isPage ? [`${several ? 'each' : 'the'} page as a component of React 19`] : []),
-    ...([...components.values()].some(c => !c.isPage) ? [`the parts as custom elements and as components of React${isPage ? '' : ' 19'}, with the same style sheets. An element stays where it is put, so React can change its attributes and what stands inside it. Where a server sends the page that React wakes up, take the components of React, since an element can draw itself before that and React then finds other children than it sent. With ${code(GIVES_WAY)} on its script${isPage ? `, as in ${code('sheet.html')},` : ''} what the part draws takes the place of the element`] : []),
+    ...(isPage ? ['the page as a component of React 19'] : []),
+    ...([...components.keys()].some(c => c !== PAGE) ? [`the parts as custom elements and as components of React${isPage ? '' : ' 19'}, with the same style sheets. An element stays where it is put, so React can change its attributes and what stands inside it. Where a server sends the page that React wakes up, take the components of React, since an element can draw itself before that and React then finds other children than it sent. With ${code(GIVES_WAY)} on its script${isPage ? `, as in ${code('sheet.html')},` : ''} what the part draws takes the place of the element`] : []),
   ].join(', and ')
   const uses = [
-    [`${[...flow.keys()][0] ?? 'page'}.html`, `is the ${several ? 'first ' : ''}page as it was drawn. It opens alone, with its fonts and pictures inside.${several ? ` So do the others, ${few([...flow.keys()].slice(1).map(page => code(`${page}.html`)))}.` : ''}`],
-    ...(isPage ? [] : [['specimen.html', 'is no page, since nobody had written one yet. It shows what is decided, in use and in the amounts that it is meant for. It opens alone, with its fonts inside.'] as const]),
-    ['sheet.html', several ? 'has all pages as they were written, one below the other, with the files beside it. It looks like none of the drawings.' : 'is the page as it was written, with the files beside it.'],
+    ['page.html', 'is the page as it was drawn. It opens alone, with its fonts and pictures inside.'],
+    ['specimen.html', 'is no page, since nobody had written one yet. It shows what is decided, in use and in the amounts that it is meant for. It opens alone, with its fonts inside.'],
+    ['sheet.html', 'is the page as it was written, with the files beside it.'],
     ['foundation.css', `has every name as a custom property, with what it is made of still in it, and the fonts with their measures. It goes before the styles of the site. ${code('foundation.txt')} says the same for Design Studio, which drew this.`],
     ['fonts.css', 'has the fonts of the page with their measures.'],
-    [PAGES_CSS, 'has the styles that all pages wear. What one page wears alone is in its component.'],
     ['ground.css', `takes away the look of the browser from whatever wears the foundation, and sets the page in its paper, ink and text. The parts were drawn on it. Everything else wins over it, so what a site says of every ${code('p')} or ${code('a')} shows in them too.`],
     ['tailwind.css', 'makes the names a theme of Tailwind v4. Its first lines say how to load it.'],
     ['tokens.json', `has the values for design tools that read the Design Tokens format${has('tokens.dark.json') ? `, and ${code('tokens.dark.json')} those of a dark screen` : ''}.`],
@@ -148,7 +141,7 @@ export function guide({ name, version, decided, components, called, flow, files,
     ['parts/', 'has the parts as they were written.'],
     ['pictures/', 'has the pictures.'],
     ['fonts/', 'has the whole fonts, for words that the drawing did not have. The licence of a font goes wherever the font goes.'],
-    ['drawings/', several ? 'shows how each page has to look. A drawing that is called by a size alone has all of them beside each other.' : isPage ? 'shows how it has to look.' : `has pictures of ${code('specimen.html')}.`],
+    ['drawings/', isPage ? 'shows how it has to look.' : `has pictures of ${code('specimen.html')}.`],
     ['story.txt', 'tells where the design came from and who chose it.'],
     ['release.json', 'names every file with its SHA-256.'],
     ['verify.mjs', `checks every file in ${code('release.json')} against its SHA-256 and verifies token completeness; run ${code('node verify.mjs')} in CI.`],
@@ -156,9 +149,9 @@ export function guide({ name, version, decided, components, called, flow, files,
   return `${[
     `# ${name}`,
     `Version ${version}, for whoever builds with it next.${about ? ` ${prose(about)}` : ''}`,
-    ...beginning({ name, foundation: decided?.read.name, components, called, flow, files, address }),
+    ...beginning({ name, foundation: decided?.read.name, components, called, files, address }),
     ...(decided ? decisions(decided, isPage) : []),
-    ...componentsIn({ components, called, files, address }),
+    ...componentsIn(components, called, address),
     '## Files',
     uses.filter(([file]) => has(file)).map(([file, say]) => `- ${code(file)} ${say}`).join('\n'),
     ...(lost.length ? ['### What did not come along', losses(lost)] : []),

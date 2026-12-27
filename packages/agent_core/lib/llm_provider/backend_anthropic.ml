@@ -347,7 +347,7 @@ let validate_thinking_controls wire (config : Provider_config.t) =
     Provider_config.validate_reasoning_effort_request config
 ;;
 
-let output_config_for_config _mode (config : Provider_config.t) =
+let output_config_for_config (config : Provider_config.t) =
   let output_format =
     match config.response_format with
     | JsonSchema schema -> Some (Types.json_schema_domain schema)
@@ -415,8 +415,8 @@ let required_output_token_value receipt =
       "Backend_anthropic: required output-token receipt has no effective wire value"
 ;;
 
-(** Build Anthropic Messages API request body from {!Provider_config.t}.
-    Returns a JSON string ready for HTTP POST. *)
+(* What the body is built for. Counting its tokens carries no output limit,
+   sampling or streaming. *)
 type request_mode =
   | Completion of
       { output_token_receipt : Types.output_token_receipt
@@ -424,902 +424,281 @@ type request_mode =
       }
   | Count_tokens
 
-(* The reasoning blocks this codec puts on the wire, and the ones it
-   drops. Separated from [build_request] so a caller that must size a
-   request before building it gets the same answer the wire will give;
-   the diagnostic [observe] stays at the call site, which keeps this a
-   function of its arguments. *)
-let capabilities_of_config (config : Provider_config.t) =
-  match Provider_config.capabilities_for_config_model config with
-  | Some caps -> caps
-  | None ->
-    match config.kind with
-    | Provider_config.Anthropic -> Capabilities.anthropic_capabilities
-    | Provider_config.Kimi -> Capabilities.kimi_capabilities
-    | Provider_config.OpenAI_compat | Provider_config.Ollama
-    | Provider_config.Gemini | Provider_config.Glm -> Capabilities.default_capabilities
+let project_history = Anthropic_history.project
+
+let retained_prefix_reasoning_indices ~config ~tools messages =
+  Anthropic_history.read ~tools config messages
+  |> Result.map (fun (history : Anthropic_history.t) ->
+    Option.map
+      (fun (_ : Reasoning_history_projection.prefix_verdict) ->
+         List.concat_map
+           (fun (row : Anthropic_history.row) ->
+              if content_has_reasoning_artifact row.message.content
+              then row.sources
+              else [])
+           history.rows)
+      history.prefix)
 ;;
 
-let project_history ?(tools_present = false) config messages =
-  (* Request serialization and signed-prefix receipts must see the same
-     projection, including documents and images introduced during a tool round. *)
-  let caps = capabilities_of_config config in
-  let messages, _documents_degraded =
-    Api_common.degrade_document_messages
-      ~wire_form:Api_common.Document_source_block
-      ~supports_document_input:caps.supports_document_input
-      messages
+let refuse reason = invalid_arg ("Backend_anthropic.build_request: " ^ reason)
+
+let admitted = function
+  | Ok value -> value
+  | Error reason -> refuse reason
+;;
+
+let check_controls ~request_mode ~wire (config : Provider_config.t) =
+  admitted (Provider_config.validate_tool_choice_request config);
+  (match request_mode, config.seed with
+   | Completion _, Some _ ->
+     refuse
+       (Printf.sprintf
+          "the Anthropic Messages wire does not support seed for model %S"
+          config.model_id)
+   | Count_tokens, (Some _ | None) | Completion _, None -> ());
+  admitted (validate_thinking_controls wire config)
+;;
+
+let check_ends_with_a_user_turn ~wire (config : Provider_config.t) messages =
+  let ends_with_the_assistant =
+    match List.rev messages with
+    | (last : message) :: _ -> last.role = Assistant
+    | [] -> false
   in
-  let messages, _images_degraded =
-    Api_common.degrade_image_messages
-      ~supports_image_input:caps.supports_image_input
-      messages
+  match wire with
+  | Kimi_flag -> ()
+  | Anthropic_control _ | Anthropic_no_policy ->
+    if ends_with_the_assistant
+       && not (Input_budget.capabilities_of_config config).supports_assistant_prefill
+    then
+      refuse
+        (Printf.sprintf
+           "model %S does not accept a final assistant prefill; end messages with a user turn"
+           config.model_id)
+;;
+
+(* Counting tokens caches nothing, so it asks for no breakpoint on the
+   history. *)
+let history_cache ~request_mode ~wire ~tools (config : Provider_config.t) messages =
+  match request_mode with
+  | Count_tokens -> Anthropic_cache.unmarked
+  | Completion _ ->
+    if not
+         (config.cache_system_prompt
+          && (Input_budget.capabilities_of_config config).supports_prompt_caching)
+    then Anthropic_cache.unmarked
+    else (
+      match wire with
+      | Kimi_flag -> Anthropic_cache.automatic
+      | Anthropic_control _ | Anthropic_no_policy ->
+        Anthropic_cache.mark_history
+          ~caller_marked_tool:(List.exists Anthropic_head.holds_marker tools)
+          messages)
+;;
+
+let row_to_json ~wire ~cache_control ~(cache : Anthropic_cache.history) ~policy position
+      (row : Anthropic_history.row)
+  =
+  match wire with
+  | Kimi_flag when not (Message_origin_lowering.is_turn_scoped_context policy row.message) ->
+    Api_common.kimi_message_to_json row.message
+  | Kimi_flag | Anthropic_control _ | Anthropic_no_policy ->
+    if List.mem position cache.rows
+    then Anthropic_history.message_to_json ~cache_control ~policy row.message
+    else Anthropic_history.message_to_json ~policy row.message
+;;
+
+let conversation_fields ~request_mode ~cache_control ~(cache : Anthropic_cache.history)
+      (config : Provider_config.t) rows
+  =
+  let model = "model", `String config.model_id in
+  let messages = "messages", `List rows in
+  match request_mode with
+  | Count_tokens -> [ model; messages ]
+  | Completion { output_token_receipt; stream } ->
+    (if cache.automatic then [ "cache_control", cache_control ] else [])
+    @ [ model
+      ; "max_tokens", `Int (required_output_token_value output_token_receipt)
+      ; messages
+      ; "stream", `Bool stream
+      ]
+;;
+
+let sampling_fields ~request_mode (config : Provider_config.t) =
+  match request_mode with
+  | Count_tokens -> []
+  | Completion _ ->
+    if Option.is_some config.min_p
+    then
+      Backend_openai_request.warn_capability_drop ~model_id:config.model_id ~field:"min_p";
+    let dialect = Reasoning_dialect.for_provider_config config in
+    let add parameter value fields =
+      match value with
+      | Some value ->
+        Backend_openai_request.add_sampling_field dialect config parameter value fields
+      | None -> fields
+    in
+    []
+    |> add Capabilities.Temperature (Option.map (fun value -> `Float value) config.temperature)
+    |> add Capabilities.Top_p (Option.map (fun value -> `Float value) config.top_p)
+    |> add Capabilities.Top_k (Option.map (fun value -> `Int value) config.top_k)
+;;
+
+(* The catalog policies of Sonnet and Haiku 5.5. Their adaptive wire accepts
+   binding controls; between_tools and disabled do not. The server validates
+   the actual serialized prefix, including any intentional window or
+   tool-schema changes. *)
+let binds_prefix_mismatch ~request_mode ~wire (config : Provider_config.t) =
+  let declared =
+    match wire with
+    | Anthropic_control
+        ( Capabilities.Anthropic_adaptive_between_tools
+        | Capabilities.Anthropic_adaptive_disabled_through_high ) -> true
+    | Anthropic_control
+        (Capabilities.Anthropic_adaptive_default | Capabilities.Anthropic_always_adaptive)
+    | Anthropic_no_policy
+    | Kimi_flag -> false
   in
-  Reasoning_history_projection.project_for_provider_config
-    ~tools_present
-    ~assistant_has_payload:(fun content -> content <> [])
-    ~reasoning_block_supported:(function
-      | Thinking _ | RedactedThinking _ -> true
-      | ReasoningDetails _
-      | Text _
-      | ToolUse _
-      | ToolReference _
-      | ToolResult _
-      | Image _
-      | Document _
-      | Audio _ -> false)
-    config
-    messages
+  match request_mode, config.enable_thinking with
+  | Completion _, Some true ->
+    declared && Env_parse.bool_env ~default:true drop_block_env_var
+  | Completion _, (Some false | None) | Count_tokens, (Some _ | None) -> false
 ;;
 
-(* The checkpoint codec stores every media carrier as {type, media_type,
-   data}. Messages uses different source fields for references. Keep that
-   provider projection here, including images returned by tools, so replay
-   retains the original typed source instead of adopting a wire format.
-   https://platform.claude.com/docs/en/build-with-claude/vision *)
-let anthropic_media_source_json ~media_type = function
-  | Base64 data ->
-    `Assoc
-      [ "type", `String "base64"
-      ; "media_type", `String media_type
-      ; "data", `String data
-      ]
-  | Url url -> `Assoc [ "type", `String "url"; "url", `String url ]
-  | File_id file_id -> `Assoc [ "type", `String "file"; "file_id", `String file_id ]
+let thinking_fields ~request_mode ~wire config =
+  match thinking_config_for_config wire config with
+  | Some (`Assoc fields) when binds_prefix_mismatch ~request_mode ~wire config ->
+    let binding = `Assoc [ "prefix_mismatch_behavior", `String "drop_block" ] in
+    [ "thinking", `Assoc (("block_binding", binding) :: fields) ]
+  | Some thinking -> [ "thinking", thinking ]
+  | None -> []
 ;;
 
-let rec anthropic_content_block_to_json = function
-  | Image { media_type; source } ->
-    `Assoc
-      [ "type", `String "image"
-      ; "source", anthropic_media_source_json ~media_type source
-      ]
-  | Document { media_type; source } ->
-    `Assoc
-      [ "type", `String "document"
-      ; "source", anthropic_media_source_json ~media_type source
-      ]
-  | ToolUse { id; name; input } ->
-    Api_common.content_block_to_json
-      (ToolUse { id = Tool_call_id_wire.wire_id_for_anthropic id; name; input })
-  | ToolReference _ as block -> Api_common.content_block_to_json block
-  | ToolResult { tool_use_id; outcome; content_blocks = Some blocks; _ } ->
-    `Assoc
-      [ "type", `String "tool_result"
-      ; "tool_use_id", `String (Tool_call_id_wire.wire_id_for_anthropic tool_use_id)
-      ; "content", `List (List.map anthropic_tool_result_content_block_to_json blocks)
-      ; "is_error", `Bool (tool_result_outcome_is_error outcome)
-      ]
-  | ToolResult { tool_use_id; content; outcome; content_blocks = None; _ } ->
-    `Assoc
-      (Api_common.tool_result_wire_fields
-         ~tool_use_id:(Tool_call_id_wire.wire_id_for_anthropic tool_use_id)
-         ~content
-         ~outcome)
-  | ( Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _ | Audio _ ) as block
-    -> Api_common.content_block_to_json block
-and anthropic_tool_result_content_block_to_json = function
-  | (Text _ | ToolReference _ | Image _ | Document _) as block -> anthropic_content_block_to_json block
-  | (Thinking _ | ReasoningDetails _ | RedactedThinking _
-    | ToolUse _ | ToolResult _ | Audio _) as block ->
-    (* Tool output is data, not a nested assistant turn. Messages accepts
-       text, image, document, and search_result here; the other canonical
-       variants remain visible as text without becoming protocol blocks.
-       https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls *)
-    `Assoc
-      [ "type", `String "text"
-      ; "text", `String (Yojson.Safe.to_string (Api_common.content_block_to_json block))
-      ]
+let tools_fields ~cache_control (config : Provider_config.t) tools =
+  match Anthropic_head.tools config tools with
+  | [] -> []
+  | tools when Anthropic_head.all_deferred tools ->
+    refuse "at least one tool must have defer_loading=false"
+  | tools when config.cache_system_prompt ->
+    [ "tools", `List (Anthropic_head.mark_last_loaded_tool ~cache_control tools) ]
+  | tools -> [ "tools", `List tools ]
 ;;
 
-let control_policy config =
-  match Message_origin_lowering.policy_for_provider_config config with
-  | Ok policy -> policy
-  | Error error -> invalid_arg ("Backend_anthropic: " ^ Message_origin_lowering.error_to_string error)
-;;
-
-let anthropic_message_to_json ~policy (msg : message) =
-  `Assoc
-    (Message_origin_lowering.anthropic_message_header policy msg
-     @ ["content", `List (List.map anthropic_content_block_to_json msg.content)])
-;;
-
-let project_tool_references ~config ~tools messages =
-  let supports = Provider_config.supports_deferred_tool_loading config in
-  let catalog_names =
-    List.filter_map
-      (fun tool ->
-         tool
-         |> Yojson.Safe.Util.member "name"
-         |> Yojson.Safe.Util.to_string_option)
-      tools
+(* The Messages API reads [disable_parallel_tool_use] inside the
+   [tool_choice] object, and silently ignores the same key at the top level.
+   https://docs.anthropic.com/en/api/messages *)
+let tool_choice_fields ~tools_present (config : Provider_config.t) =
+  let one_at_a_time =
+    Capabilities.effective_disable_parallel_tool_use
+      ~caller_disabled:config.disable_parallel_tool_use
+      ~supports_parallel_tool_calls:
+        (Input_budget.capabilities_of_config config).supports_parallel_tool_calls
+      ~tools_present
   in
-  let valid_name name = supports && List.mem name catalog_names in
-  let rec project_block = function
-    | ToolReference { tool_name } as block -> if valid_name tool_name then Some block else None
-    | ToolResult ({ content_blocks = Some blocks; _ } as result) ->
-      let blocks = List.filter_map project_block blocks in
-      (match blocks with
-       | [] -> Some (ToolResult { result with content_blocks = None })
-       | _ :: _ -> Some (ToolResult { result with content_blocks = Some blocks }))
-    | ToolResult { content_blocks = None; _ } as block -> Some block
-    | ( Text _
-      | Thinking _
-      | ReasoningDetails _
-      | RedactedThinking _
-      | ToolUse _
-      | Image _
-      | Document _
-      | Audio _ ) as block -> Some block
-  in
-  List.map
-    (fun (message : message) ->
-       { message with content = List.filter_map project_block message.content })
-    messages
+  let disable = "disable_parallel_tool_use", `Bool true in
+  match Option.map tool_choice_to_json config.tool_choice with
+  | Some (`Assoc choice) when one_at_a_time -> [ "tool_choice", `Assoc (disable :: choice) ]
+  | Some choice -> [ "tool_choice", choice ]
+  | None when one_at_a_time && tools_present ->
+    [ "tool_choice", `Assoc [ "type", `String "auto"; disable ] ]
+  | None -> []
 ;;
 
-(* The Anthropic Messages API rejects a tool whose input_schema carries a
-   combinator at the top level, answering the whole request with a 400:
-   "tools.N.custom.input_schema: input_schema does not support oneOf, allOf,
-   or anyOf at the top level". Nested uses are accepted, so this drops only
-   the top level.
-
-   masc emits one: [config/tools/tool_execute.toml] declares [[one_of]] blocks
-   for "argv or command, not both", which the TOML reader renders as a
-   top-level [oneOf] sitting next to [type]/[properties]. Measured 2026-09-09,
-   every turn of every anthropic keeper lane failed on this alone (release
-   v0.35.1/v0.35.2), making the lane unusable end to end.
-
-   What is lost is the model's hint, not the rule. The dispatcher's
-   [[params]] validation remains the authority for what a tool accepts, so a
-   model that names both command and argv is answered by the tool instead of
-   being told in advance. Same rationale as the OpenAI projection in
-   backend_openai_serialize.ml, except Anthropic's restriction is
-   provider-wide rather than model-specific, and the Kimi endpoint served
-   through this same backend accepts the top level (verified live), so the
-   projection applies to the Anthropic kind only. *)
-let anthropic_top_level_unsupported = [ "oneOf"; "anyOf"; "allOf" ]
-
-let strip_top_level_combinators tool =
-  match tool with
-  | `Assoc fields -> (
-    match List.assoc_opt "input_schema" fields with
-    | Some (`Assoc schema_fields)
-      when List.exists
-             (fun (key, _) -> List.mem key anthropic_top_level_unsupported)
-             schema_fields ->
-      let stripped =
-        List.filter
-          (fun (key, _) -> not (List.mem key anthropic_top_level_unsupported))
-          schema_fields
-      in
-      (* A schema that was only combinators would strip to [{}], which the API
-         rejects for not being an object schema; MCP-sourced tools flow their
-         input_schema through this path verbatim, so pin the type rather than
-         trust every external server to carry one. *)
-      let stripped =
-        if List.mem_assoc "type" stripped
-        then stripped
-        else ("type", `String "object") :: stripped
-      in
+let build_request_payload ~request_mode ~wire ~(config : Provider_config.t) ~messages ~tools =
+  check_controls ~request_mode ~wire config;
+  let history =
+    Anthropic_history.read ~tools config messages
+    |> Result.map_error Reasoning_history_projection.error_to_string
+    |> admitted
+  in
+  let stream =
+    match request_mode with
+    | Completion { stream; _ } -> stream
+    | Count_tokens -> false
+  in
+  Anthropic_history.observe ~stream history;
+  let sent = List.map (fun (row : Anthropic_history.row) -> row.message) history.rows in
+  check_ends_with_a_user_turn ~wire config sent;
+  let cache_control = Anthropic_cache.marker ~extended_ttl:config.cache_extended_ttl in
+  let cache = history_cache ~request_mode ~wire ~tools config sent in
+  let rows =
+    List.mapi (row_to_json ~wire ~cache_control ~cache ~policy:history.policy) history.rows
+  in
+  let conversation = conversation_fields ~request_mode ~cache_control ~cache config rows in
+  let system =
+    match Anthropic_head.system ~cache_control:(Some cache_control) config with
+    | Some system -> [ "system", system ]
+    | None -> []
+  in
+  let sampling = sampling_fields ~request_mode config in
+  let thinking = thinking_fields ~request_mode ~wire config in
+  let output_config =
+    match output_config_for_config config with
+    | Some output_config -> [ "output_config", output_config ]
+    | None -> []
+  in
+  let offered = tools_fields ~cache_control config tools in
+  let tool_choice = tool_choice_fields ~tools_present:(tools <> []) config in
+  let message_rows =
+    match request_mode, wire with
+    | Completion _, (Anthropic_control _ | Anthropic_no_policy) ->
+      Some
+        { Request_wire_observer.input_message_count = List.length messages
+        ; source_indices_by_wire_row =
+            List.map (fun (row : Anthropic_history.row) -> row.sources) history.rows
+        }
+    | Completion _, Kimi_flag
+    | Count_tokens, (Anthropic_control _ | Anthropic_no_policy | Kimi_flag) -> None
+  in
+  { json =
       `Assoc
-        (List.map
-           (fun (key, value) ->
-              if String.equal key "input_schema" then key, `Assoc stripped else key, value)
-           fields)
-    | _ -> tool)
-  | _ -> tool
+        (List.concat
+           [ tool_choice; offered; output_config; thinking; sampling; system; conversation ])
+  ; message_rows
+  }
 ;;
 
-let project_tools_for_kind kind tools =
-  match kind with
-  | Provider_config.Anthropic -> List.map strip_top_level_combinators tools
-  (* build_request_payload rejects the four non-Anthropic-wire kinds before
-     the tools body is built; these arms exist for exhaustiveness. Kimi is
-     the one other kind that reaches the projection, and its endpoint
-     accepts the top level, so its tools pass through verbatim. *)
-  | Provider_config.Kimi
+(* [None] for a provider that does not speak the Messages wire. *)
+let thinking_wire_of ~control (config : Provider_config.t) =
+  match config.kind with
+  | Provider_config.Kimi -> Some Kimi_flag
+  | Provider_config.Anthropic ->
+    Some
+      (match control with
+       | Some mode -> Anthropic_control mode
+       | None -> Anthropic_no_policy)
   | Provider_config.OpenAI_compat
   | Provider_config.Ollama
   | Provider_config.Gemini
-  | Provider_config.Glm -> tools
-;;
-
-let tool_is_deferred = function
-  | `Assoc fields ->
-    (match List.assoc_opt "defer_loading" fields with
-     | Some (`Bool true) -> true
-     | Some _ | None -> false)
-  | _ -> false
-;;
-
-let add_cache_control_to_last_non_deferred cache_control tools =
-  let rec visit = function
-    | [] ->
-      invalid_arg
-        "Backend_anthropic.build_request: at least one tool must have defer_loading=false"
-    | tool :: rest ->
-      if tool_is_deferred tool
-      then tool :: visit rest
-      else
-        (match tool with
-         | `Assoc fields ->
-           (* The final tool uses the configured lifetime, which also
-              determines how the response's writes are accounted for. *)
-           let fields = List.filter (fun (key, _) -> not (String.equal key "cache_control")) fields in
-           `Assoc (("cache_control", cache_control) :: fields) :: rest
-         | other -> other :: rest)
-  in
-  List.rev (visit (List.rev tools))
-;;
-
-(* The request head the prefix digest chains from. This models the API's own
-   prefix check — top-level [system] text and the [tools] set — not the wire
-   bytes: parameters outside those ([output_config], [tool_choice], [thinking]
-   settings, sampling, budgets) and [cache_control] markers are not part of
-   the check, so hashing them would drop thinking the API accepts and force
-   needless regeneration. The text-block shape is shared with serialization;
-   cache markers are supplied separately and excluded from the digest.
-
-   The system prompt keeps the form it has on the wire: a string, or a list of
-   text blocks when [cache_system_prompt] is set. The API documents a change
-   of the top-level system string or blocks as invalid, and says nothing on
-   whether a string and the same text as one block count as equal. Treating
-   them as different drops thinking once when the option is toggled, while
-   treating them as equal would send a block the API may reject with an
-   unretryable 400. The [cache_control] marker on that block is left out. *)
-let system_prompt_field ~cache_control (config : Provider_config.t) =
-  match config.system_prompt with
-  | Some s when not (Api_common.string_is_blank s) ->
-    let text = Utf8_sanitize.sanitize s in
-    if config.cache_system_prompt
-    then (
-      let texts =
-        match config.kind, config.system_prompt_cache_prefix with
-        | Provider_config.Anthropic, Some prefix ->
-          let prefix = Utf8_sanitize.sanitize prefix in
-          let length = String.length prefix in
-          (* Verify the caller's exact prefix, never infer a boundary from
-             prompt wording. A sanitized matching prefix ends at a UTF-8
-             boundary; an override that replaced it stays one complete block. *)
-          if not (Api_common.string_is_blank prefix)
-             && length < String.length text
-             && String.equal prefix (String.sub text 0 length)
-          then [prefix; String.sub text length (String.length text - length)]
-          else [text]
-        | Provider_config.Anthropic, None
-        | (Provider_config.Kimi | Provider_config.OpenAI_compat
-          | Provider_config.Ollama | Provider_config.Gemini | Provider_config.Glm), _ -> [text]
-      in
-      let marker = match cache_control with
-        | None -> []
-        | Some marker -> ["cache_control", marker]
-      in
-      (* Attach [cache_control] only to block 0 (the static prefix when split,
-         or the sole system block when unsplit). Leaving a trailing split
-         volatile suffix unmarked saves a breakpoint slot and avoids 1.25x/2.0x
-         cache-write charges on per-turn system observations. *)
-      Some (`List (List.mapi (fun index text ->
-        let block_marker = if index = 0 then marker else [] in
-        `Assoc (["type", `String "text"; "text", `String text] @ block_marker)) texts)))
-    else Some (`String text)
-  | _ -> None
-;;
-
-let prefix_head ~tools (config : Provider_config.t) =
-  (* Share the emitted text-block shape, excluding cache markers. Splitting
-     System changes the signed-thinking prefix even when concatenated text is
-     identical; changing only cache TTL does not. *)
-  let system = Option.map (fun value -> "system", value)
-      (system_prompt_field ~cache_control:None config)
-  in
-  let tools =
-    match tools with
-    | [] -> None
-    | ts -> Some ("tools", `List (project_tools_for_kind config.kind ts))
-  in
-  List.filter_map Fun.id [ system; tools ]
-;;
-
-let verify_prefix_binding ~policy ~head messages =
-  Reasoning_history_projection.verify_prefix_binding
-    ~head
-    ~encode_block:anthropic_content_block_to_json
-    ~message_header:(Message_origin_lowering.anthropic_message_header policy)
-    messages
-;;
-
-(* A spent context group leaving the request is an anomaly with a producer
-   somewhere upstream — the wire still sends, but the operator reads here
-   that it happened, where and how much (#49549). *)
-let observe_spent_context_lowered ~stage ~before ~after =
-  if after < before then
-    Diag.info "anthropic" "%s"
-      (Yojson.Safe.to_string
-         (`Assoc
-            [ "event", `String "spent_context_lowered"
-            ; "stage", `String stage
-            ; "dropped_rows", `Int (before - after)
-            ; "carried_rows", `Int after
-            ]))
-;;
-
-(* The serializer and read-only callers share both merge and prefix verification.
-   Source groups name input occurrences, including repeated identical records.
-   Spent context groups leave before the merge: the wire never carries them
-   and the prefix chain hashes what the request sends. A group the prefix
-   fold itself spends — an assistant removal that leaves a row unanswerable —
-   lowers away after the fold, in the wrapper below and at the serializer's
-   own boundary, so every reader sees the transcript the wire sends (#49549). *)
-let merged_prefix_history ~policy ~tools (config : Provider_config.t) projected_messages =
-  let projected_messages = project_tool_references ~config ~tools projected_messages in
-  let { Message_origin_lowering.messages = lowered; source_indices } =
-    Message_origin_lowering.drop_expired_turn_scoped_contexts policy projected_messages
-  in
-  let lowered_to_projected = Array.of_list source_indices in
-  observe_spent_context_lowered ~stage:"pre_merge"
-    ~before:(List.length projected_messages) ~after:(List.length lowered);
-  let merged =
-    Api_common.merge_tool_result_followup_user_messages_with_source_indices lowered
-    |> List.map (fun (msg, sources) ->
-      msg, List.map (Array.get lowered_to_projected) sources)
-  in
-  let messages = List.map fst merged in
-  let verdict =
-    match config.kind with
-    | Provider_config.Anthropic -> Some (verify_prefix_binding ~policy ~head:(prefix_head ~tools config) messages)
-    | Provider_config.Kimi | Provider_config.OpenAI_compat | Provider_config.Ollama
-    | Provider_config.Gemini | Provider_config.Glm -> None
-  in
-  merged, verdict
-;;
-
-let prefix_bound_history ~policy ~tools (config : Provider_config.t) projected_messages =
-  let merged, verdict = merged_prefix_history ~policy ~tools config projected_messages in
-  let actual_messages = match verdict with
-    | Some verdict -> verdict.Reasoning_history_projection.messages
-    | None -> List.map fst merged in
-  (* The prefix fold can spend a group the pre-merge pass kept — an assistant
-     removal that leaves a context row unanswerable. The read-only callers
-     read the transcript the wire sends, so they lower the same rows away and
-     the validation below still fails on real corruption: a carried context
-     row that is not representable as system text, or one wearing an
-     assistant or tool role. *)
-  Result.map (fun _ -> merged, verdict)
-    (Message_origin_lowering.project_turn_scoped_contexts policy actual_messages)
-;;
-
-module Message_indices = Set.Make (Int)
-
-let retained_prefix_reasoning_indices ~config ~tools messages =
-  let open Result.Syntax in
-  let* projection = project_history ~tools_present:(tools <> []) config messages in
-  let* policy = Message_origin_lowering.policy_for_provider_config config
-    |> Result.map_error (fun error -> Reasoning_history_projection.Invalid_control_lowering error) in
-  let* merged, verdict = prefix_bound_history ~policy ~tools config projection.messages
-    |> Result.map_error (fun error -> Reasoning_history_projection.Invalid_control_lowering error) in
-  Ok (Option.map
-         (fun (verdict : Reasoning_history_projection.prefix_verdict) ->
-            let dropped = Message_indices.of_list
-                (List.map (fun (drop : Reasoning_history_projection.prefix_drop) ->
-                   drop.message_index) verdict.prefix_drops) in
-            let original_indices = Array.of_list projection.source_indices in
-            List.mapi
-              (fun index ((message : Types.message), sources) ->
-                 if Types.content_has_reasoning_artifact message.content
-                    && not (Message_indices.mem index dropped)
-                 then List.map (Array.get original_indices) sources
-                 else [])
-              merged
-            |> List.concat)
-         verdict)
-;;
-
-let wire_message_rows ~input_message_count ~projected_sources ~merged
-    ~prefix_verdict ~lowered_sources =
-  let projected_sources = Array.of_list projected_sources in
-  let removed =
-    match prefix_verdict with
-    | None -> Message_indices.empty
-    | Some (verdict : Reasoning_history_projection.prefix_verdict) ->
-      Message_indices.of_list verdict.removed_empty_assistant_indices
-  in
-  let surviving_groups =
-    List.filteri (fun index _ -> not (Message_indices.mem index removed)) merged
-    |> Array.of_list
-  in
-  let source_indices_by_wire_row =
-    List.map (fun index ->
-      let _, sources = surviving_groups.(index) in
-      List.map (Array.get projected_sources) sources) lowered_sources
-  in
-  { Request_wire_observer.input_message_count; source_indices_by_wire_row }
-;;
-
-let build_request_payload
-      ~request_mode
-      ?anthropic_thinking_control
-      ~(config : Provider_config.t)
-      ~(messages : message list)
-      ?(tools : Yojson.Safe.t list = [])
-      ()
-  =
-  (match Provider_config.validate_tool_choice_request config with
-   | Ok () -> ()
-   | Error reason -> invalid_arg ("Backend_anthropic.build_request: " ^ reason));
-  let caps = capabilities_of_config config in
-  (match request_mode, config.seed with
-   | Completion _, Some _ ->
-     invalid_arg
-       (Printf.sprintf
-          "Backend_anthropic.build_request: the Anthropic Messages wire does not support \
-           seed for model %S"
-          config.model_id)
-   | Count_tokens, _ | Completion _, None -> ());
-  let tools_present = tools <> [] in
-  let disable_parallel_tool_use =
-    Capabilities.effective_disable_parallel_tool_use
-      ~caller_disabled:config.disable_parallel_tool_use
-      ~supports_parallel_tool_calls:caps.supports_parallel_tool_calls
-      ~tools_present
-  in
-  (match request_mode, config.min_p with
-   | Completion _, Some _ ->
-     Backend_openai_request.warn_capability_drop ~model_id:config.model_id ~field:"min_p"
-   | Count_tokens, _ | Completion _, None -> ());
-  let thinking_mode =
-    match config.kind with
-    | Provider_config.Kimi -> Kimi_flag
-    | Provider_config.Anthropic ->
-      (match anthropic_thinking_control with
-       | Some mode -> Anthropic_control mode
-       | None -> Anthropic_no_policy)
-    | Provider_config.OpenAI_compat
-    | Provider_config.Ollama
-    | Provider_config.Gemini
-    | Provider_config.Glm ->
-      invalid_arg
-        (Printf.sprintf
-           "Backend_anthropic.build_request: unsupported provider kind %s"
-           (Provider_config.string_of_provider_kind config.kind))
-  in
-  (match validate_thinking_controls thinking_mode config with
-   | Ok () -> ()
-   | Error reason -> invalid_arg ("Backend_anthropic.build_request: " ^ reason));
-  let input_message_count = List.length messages in
-  let projection =
-    match project_history ~tools_present:(tools <> []) config messages with
-    | Error error ->
-      invalid_arg
-        ("Backend_anthropic.build_request: "
-         ^ Reasoning_history_projection.error_to_string error)
-    | Ok projection ->
-      Reasoning_history_projection.observe
-        ~component:"backend_anthropic"
-        ~stream:
-          (match request_mode with
-           | Completion { stream; _ } -> stream
-           | Count_tokens -> false)
-        projection;
-      projection
-  in
-  let policy = control_policy config in
-  let merged, prefix_verdict =
-    merged_prefix_history ~policy ~tools config projection.messages
-  in
-  (* Prefix binding runs on the merged list the wire serializes: only the
-     Anthropic kind verifies here. Its thinking toggle always resolves
-     Require_identical_source, while Kimi — the one other kind reaching
-     serialization — carries rotation-tolerant reasoning this backend must
-     not second-guess. *)
-  let messages =
-    match prefix_verdict with
-    | Some verdict -> (
-      Reasoning_history_projection.observe_prefix_drops
-        ~component:"backend_anthropic"
-        ~stream:
-          (match request_mode with
-           | Completion { stream; _ } -> stream
-           | Count_tokens -> false)
-        verdict;
-      verdict.Reasoning_history_projection.messages)
-    | None -> List.map fst merged
-  in
-  (* The prefix fold can spend a group the pre-merge pass could not see: an
-     assistant removal that leaves a context row unanswerable. The wire drops
-     what it cannot legally carry instead of refusing — a refused request
-     repeats identically on every retry and stops the lane (#49549) — and the
-     validation below still fails on real corruption, like a context row that
-     is not representable as system text. *)
-  let { Message_origin_lowering.messages = lowered; source_indices = lowered_sources } =
-    match Message_origin_lowering.project_turn_scoped_contexts policy messages with
-    | Ok lowered -> lowered
-    | Error error ->
-      invalid_arg ("Backend_anthropic.build_request: " ^ Message_origin_lowering.error_to_string error)
-  in
-  observe_spent_context_lowered ~stage:"post_fold"
-    ~before:(List.length messages) ~after:(List.length lowered);
-  let messages = lowered in
-  (match config.kind, caps.supports_assistant_prefill, List.rev messages with
-   | Provider_config.Anthropic, false, { role = Assistant; _ } :: _ ->
-     invalid_arg
-       (Printf.sprintf
-          "Backend_anthropic.build_request: model %S does not accept a final assistant prefill; end messages with a user turn"
-          config.model_id)
-   | ( ( Provider_config.Anthropic
-       | Provider_config.Kimi
-       | Provider_config.OpenAI_compat
-       | Provider_config.Ollama
-       | Provider_config.Gemini
-       | Provider_config.Glm )
-     , (true | false)
-     , ([] | { role = System | User | Assistant | Tool; _ } :: _) ) -> ());
-  let message_to_json =
-    match config.kind with
-    | Provider_config.Anthropic -> anthropic_message_to_json ~policy
-    | Provider_config.Kimi -> (fun message ->
-      if Message_origin_lowering.is_turn_scoped_context policy message
-      then anthropic_message_to_json ~policy message
-      else Api_common.kimi_message_to_json message)
-    | Provider_config.OpenAI_compat
-    | Provider_config.Ollama
-    | Provider_config.Gemini
-    | Provider_config.Glm ->
-      invalid_arg
-        (Printf.sprintf
-           "Backend_anthropic.build_request: unsupported provider kind %s"
-           (Provider_config.string_of_provider_kind config.kind))
-  in
-  let msgs_json = List.map message_to_json messages in
-  (* One cache_control object for every breakpoint this request emits.
-     [cache_extended_ttl] selects the 1h tier (2x write, same 0.1x read);
-     the default is the API's 5m tier, expressed by omitting [ttl]. *)
-  let cache_control_json =
-    if config.cache_extended_ttl
-    then `Assoc [ "type", `String "ephemeral"; "ttl", `String "1h" ]
-    else `Assoc [ "type", `String "ephemeral" ]
-  in
-  (* A compaction summary precedes retained history. Keep the cache marker
-     on that history even when a fresh turn context follows it. *)
-  let attach_cache_control_to_block cc = function
-    | `Assoc block_fields ->
-      let cacheable =
-        match List.assoc_opt "type" block_fields with
-        | Some (`String "text") ->
-          (match List.assoc_opt "text" block_fields with
-           | Some (`String text) -> String.length (String.trim text) > 0
-           | Some _ | None -> false)
-        | Some (`String ("tool_result" | "tool_use" | "image" | "document")) -> true
-        | Some _ | None -> false
-      in
-      if not cacheable
-      then None
-      else
-        let cleaned =
-          List.filter (fun (k, _) -> not (String.equal k "cache_control")) block_fields
-        in
-        Some (`Assoc (cleaned @ [ "cache_control", cc ]))
-    | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> None
-  in
-  let attach_cache_control_to_message cc = function
-    | `Assoc msg_fields ->
-      (match List.assoc_opt "content" msg_fields with
-       | Some (`List blocks) ->
-         let rec walk_blocks acc = function
-           | [] -> None
-           | block :: rest ->
-             (match attach_cache_control_to_block cc block with
-              | Some updated -> Some (List.rev_append rest (updated :: acc))
-              | None -> walk_blocks (block :: acc) rest)
-         in
-         (match walk_blocks [] (List.rev blocks) with
-          | None -> None
-          | Some updated_blocks ->
-            let updated_fields =
-              List.map
-                (fun (k, v) ->
-                   if String.equal k "content" then k, `List updated_blocks else k, v)
-                msg_fields
-            in
-            Some (`Assoc updated_fields))
-       | Some (`Assoc _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null)
-       | None -> None)
-    | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> None
-  in
-  (* At the turn boundary a large tool result may become a short reference.
-     Write the preceding retained observation on tool continuations and look
-     it up again on the next turn, even if the changed result lies outside
-     the final breakpoint's lookback. Tools, System and the final breakpoint
-     already have a slot each. Leave the fourth to any caller-marked tool. *)
-  let mark_retained_context msgs_json =
-    let tool_has_marker = function
-      | `Assoc fields -> List.mem_assoc "cache_control" fields
-      | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> false
-    in
-    match Prompt_cache_boundary.retained_context_before_results messages with
-    | None -> msgs_json
-    | Some _ when List.exists tool_has_marker tools -> msgs_json
-    | Some index ->
-      List.mapi
-        (fun i msg ->
-           if i <> index then msg
-           else
-             match attach_cache_control_to_message cache_control_json msg with
-             | Some marked -> marked
-             | None -> msg)
-        msgs_json
-  in
-  let try_attach_pre_volatile_breakpoint cc ~messages ~msgs_json =
-    match Prompt_cache_boundary.split ~prior_outside:Only_anchors messages with
-    | None -> None
-    | Some (prefix_msgs, _trailing) ->
-      let prefix_len = List.length prefix_msgs in
-      if prefix_len <= 0 || prefix_len >= List.length msgs_json
-      then None
-      else (
-        let rec split_at n acc = function
-          | rest when n = 0 -> List.rev acc, rest
-          | [] -> List.rev acc, []
-          | x :: xs -> split_at (n - 1) (x :: acc) xs
-        in
-        let prefix_json, tail_json = split_at prefix_len [] msgs_json in
-        let rec walk_prefix acc = function
-          | [] -> None
-          | msg :: rest ->
-            (match attach_cache_control_to_message cc msg with
-             | Some updated -> Some (List.rev_append rest (updated :: acc))
-             | None -> walk_prefix (msg :: acc) rest)
-        in
-        match walk_prefix [] (List.rev prefix_json) with
-        | None -> None
-        | Some updated_prefix -> Some (updated_prefix @ tail_json))
-  in
-  let body =
-    match request_mode with
-    | Completion { output_token_receipt; stream } ->
-      let prompt_caching_active =
-        config.cache_system_prompt
-        && (Input_budget.capabilities_of_config config)
-             .supports_prompt_caching
-      in
-      let effective_msgs_json, top_level_cache_control =
-        if prompt_caching_active
-        then
-          match config.kind with
-          | Provider_config.Anthropic ->
-            let msgs_json = mark_retained_context msgs_json in
-            (match
-               try_attach_pre_volatile_breakpoint
-                 cache_control_json
-                 ~messages
-                 ~msgs_json
-             with
-             | Some updated_msgs_json ->
-               (* Breakpoint sits immediately before strictly trailing volatile
-                  [System_context; Outside_context]: omit top-level cache_control
-                  so ephemeral tail blocks bill as plain input instead of
-                  triggering 1.25x/2.0x cache-write overhead every turn. *)
-               updated_msgs_json, []
-             | None ->
-               (* Top-level automatic caching when no volatile tail exists or no
-                  eligible stable prefix block can hold the breakpoint. *)
-               msgs_json, [ "cache_control", cache_control_json ])
-          | Provider_config.Kimi
-          | Provider_config.OpenAI_compat
-          | Provider_config.Ollama
-          | Provider_config.Gemini
-          | Provider_config.Glm ->
-            (* Kimi's Anthropic-compatible wire honors only top-level
-               [cache_control] and ignores block-level markers inside messages,
-               so preserve top-level caching even with trailing volatile context. *)
-            msgs_json, [ "cache_control", cache_control_json ]
-        else msgs_json, []
-      in
-      let base =
-        [ "model", `String config.model_id
-        ; "max_tokens", `Int (required_output_token_value output_token_receipt)
-        ; "messages", `List effective_msgs_json
-        ; "stream", `Bool stream
-        ]
-      in
-      top_level_cache_control @ base
-    | Count_tokens -> [ "model", `String config.model_id; "messages", `List msgs_json ]
-  in
-  let body =
-    match system_prompt_field ~cache_control:(Some cache_control_json) config with
-    | Some system -> ("system", system) :: body
-    | None -> body
-  in
-  let dialect = Reasoning_dialect.for_provider_config config in
-  let body =
-    match request_mode, config.temperature with
-    | Completion _, Some t ->
-      Backend_openai_request.add_sampling_field
-        dialect
-        config
-        Capabilities.Temperature
-        (`Float t)
-        body
-    | Count_tokens, _ | Completion _, None -> body
-  in
-  let body =
-    match request_mode, config.top_p with
-    | Completion _, Some p ->
-      Backend_openai_request.add_sampling_field
-        dialect
-        config
-        Capabilities.Top_p
-        (`Float p)
-        body
-    | Count_tokens, _ | Completion _, None -> body
-  in
-  let body =
-    match request_mode, config.top_k with
-    | Completion _, Some k ->
-      Backend_openai_request.add_sampling_field
-        dialect
-        config
-        Capabilities.Top_k
-        (`Int k)
-        body
-    | Count_tokens, _ | Completion _, None -> body
-  in
-  let body =
-    let thinking = thinking_config_for_config thinking_mode config in
-    let thinking =
-      (* These catalog policies describe Sonnet/Haiku 5.5. Their adaptive
-         wire accepts binding controls; between_tools and disabled do not.
-         The server validates the actual serialized prefix, including any
-         intentional window or tool-schema changes. *)
-      let binds_prefix_mismatch =
-        match request_mode, thinking_mode with
-        | Completion _,
-          Anthropic_control (Capabilities.Anthropic_adaptive_between_tools
-                             | Capabilities.Anthropic_adaptive_disabled_through_high)
-          -> true
-        | Completion _,
-          ( Anthropic_control (Capabilities.Anthropic_adaptive_default
-                               | Capabilities.Anthropic_always_adaptive)
-          | Anthropic_no_policy
-          | Kimi_flag )
-        | Count_tokens, (Anthropic_control _ | Anthropic_no_policy | Kimi_flag) -> false
-      in
-      match binds_prefix_mismatch, config.enable_thinking, thinking with
-      | true, Some true, Some (`Assoc fields)
-        when Env_parse.bool_env ~default:true drop_block_env_var ->
-        Some (`Assoc (("block_binding",
-          `Assoc [ "prefix_mismatch_behavior", `String "drop_block" ]) :: fields))
-      | true, Some true, (None | Some _)
-      | true, (Some false | None), (None | Some _)
-      | false, (Some true | Some false | None), (None | Some _) -> thinking
-    in
-    match thinking with
-    | Some thinking -> ("thinking", thinking) :: body
-    | None -> body
-  in
-  let body =
-    match output_config_for_config thinking_mode config with
-    | Some output_config -> ("output_config", output_config) :: body
-    | None -> body
-  in
-  let body =
-    match tools with
-    | [] -> body
-    | ts ->
-      let ts = project_tools_for_kind config.kind ts in
-      let () =
-        if List.exists tool_is_deferred ts && List.for_all tool_is_deferred ts
-        then
-          invalid_arg
-            "Backend_anthropic.build_request: at least one tool must have defer_loading=false"
-      in
-      if config.cache_system_prompt
-      then (
-        let ts_with_cache = add_cache_control_to_last_non_deferred cache_control_json ts in
-        ("tools", `List ts_with_cache) :: body)
-      else ("tools", `List ts) :: body
-  in
-  (* Anthropic Messages API nests [disable_parallel_tool_use] INSIDE
-     the [tool_choice] object — it is NOT a top-level body field.
-     See docs.anthropic.com/en/api/messages body params:
-       tool_choice.disable_parallel_tool_use: boolean
-     Anthropic silently ignores the same key at the top level. *)
-  let tool_choice_json_with_disable choice =
-    let base = tool_choice_to_json choice in
-    if disable_parallel_tool_use
-    then (
-      match base with
-      | `Assoc fields -> `Assoc (("disable_parallel_tool_use", `Bool true) :: fields)
-      | other -> other)
-    else base
-  in
-  let body =
-    match config.tool_choice with
-    | Some choice -> ("tool_choice", tool_choice_json_with_disable choice) :: body
-    | None ->
-      if disable_parallel_tool_use && tools_present
-      then (
-        (* No explicit tool_choice but caller still wants to disable
-           parallel tool use — synthesize an [auto] choice to carry
-           the flag. *)
-        let tc =
-          `Assoc [ "type", `String "auto"; "disable_parallel_tool_use", `Bool true ]
-        in
-        ("tool_choice", tc) :: body)
-      else body
-  in
-  let message_rows =
-    match request_mode, config.kind with
-    | Completion _, Provider_config.Anthropic ->
-      Some (wire_message_rows ~input_message_count
-        ~projected_sources:projection.source_indices ~merged ~prefix_verdict ~lowered_sources)
-    | Count_tokens, _
-    | Completion _, (Kimi | OpenAI_compat | Ollama | Gemini | Glm) -> None
-  in
-  { json = `Assoc body; message_rows }
-;;
-
-let build_request_artifact_from_receipt
-      ~output_token_receipt
-      ?(stream = false)
-      ?anthropic_thinking_control
-      ~config
-      ~messages
-      ?tools
-      ()
-  =
-  let payload =
-    build_request_payload
-      ~request_mode:(Completion { output_token_receipt; stream })
-      ?anthropic_thinking_control
-      ~config
-      ~messages
-      ?tools
-      ()
-  in
-  Request_artifact_internal.create ~payload ~output_token_receipt
+  | Provider_config.Glm -> None
 ;;
 
 let build_request_artifact_with_thinking_control
-      ?stream
+      ?(stream = false)
       ~anthropic_thinking_control
       ~config
       ~messages
-      ?tools
+      ?(tools = [])
       ()
   =
-  match required_output_token_receipt config with
-  | Error _ as error -> error
-  | Ok output_token_receipt ->
-    Ok
-      (build_request_artifact_from_receipt
-         ~output_token_receipt
-         ?stream
-         ?anthropic_thinking_control
-         ~config
-         ~messages
-         ?tools
-         ())
+  required_output_token_receipt config
+  |> Result.map (fun output_token_receipt ->
+    let wire =
+      match thinking_wire_of ~control:anthropic_thinking_control config with
+      | Some wire -> wire
+      | None ->
+        refuse
+          ("unsupported provider kind " ^ Provider_config.string_of_provider_kind config.kind)
+    in
+    let payload =
+      build_request_payload
+        ~request_mode:(Completion { output_token_receipt; stream })
+        ~wire
+        ~config
+        ~messages
+        ~tools
+    in
+    Request_artifact_internal.create ~payload ~output_token_receipt)
 ;;
 
 (* Legacy/non-exact boundary. Exact output never calls this resolver-backed
@@ -1329,17 +708,14 @@ let nonexact_anthropic_thinking_control (config : Provider_config.t) =
   Provider_config.anthropic_thinking_control config
 ;;
 
-let validate_nonexact_thinking_controls (config : Provider_config.t) =
-  match config.kind with
-  | Provider_config.Anthropic ->
-    (match nonexact_anthropic_thinking_control config with
-     | Some mode -> validate_thinking_controls (Anthropic_control mode) config
-     | None -> validate_thinking_controls Anthropic_no_policy config)
-  | Provider_config.Kimi -> validate_thinking_controls Kimi_flag config
-  | Provider_config.OpenAI_compat
-  | Provider_config.Ollama
-  | Provider_config.Gemini
-  | Provider_config.Glm -> Ok ()
+let nonexact_thinking_wire config =
+  thinking_wire_of ~control:(nonexact_anthropic_thinking_control config) config
+;;
+
+let validate_nonexact_thinking_controls config =
+  match nonexact_thinking_wire config with
+  | Some wire -> validate_thinking_controls wire config
+  | None -> Ok ()
 ;;
 
 let build_request_artifact ?stream ~config ~messages ?tools () =
@@ -1358,21 +734,14 @@ let build_request ?stream ~config ~messages ?tools () =
   | Error error -> invalid_arg (required_output_token_error_message config error)
 ;;
 
-let build_count_tokens_request ~config ~messages ?tools () =
-  match config.Provider_config.kind with
-  | Provider_config.Anthropic | Provider_config.Kimi ->
-    build_request_payload
-      ~request_mode:Count_tokens
-      ?anthropic_thinking_control:(nonexact_anthropic_thinking_control config)
-      ~config
-      ~messages
-      ?tools
-      ()
-    |> fun payload -> Yojson.Safe.to_string payload.json
-  | Provider_config.OpenAI_compat
-  | Provider_config.Ollama
-  | Provider_config.Gemini
-  | Provider_config.Glm ->
+let build_count_tokens_request ~config ~messages ?(tools = []) () =
+  match nonexact_thinking_wire config with
+  | Some wire ->
+    let payload =
+      build_request_payload ~request_mode:Count_tokens ~wire ~config ~messages ~tools
+    in
+    Yojson.Safe.to_string payload.json
+  | None ->
     invalid_arg
       ("Backend_anthropic.build_count_tokens_request: Anthropic-compatible Messages "
        ^ "provider required")
@@ -1392,19 +761,18 @@ let transmitted_reasoning_prefix
      request serializes the same way whether or not its body was admitted
      ahead of dispatch, so one reading serves both paths. *)
   match config.kind with
-  | Provider_config.Anthropic -> (
-    match Types.content_has_reasoning_artifact response_content with
-    | false -> None
-    | true -> (
-      match project_history ~tools_present:(tools <> []) config messages with
-      | Error _ -> None
-      | Ok projection ->
-        (match prefix_bound_history ~policy:(control_policy config) ~tools config projection.messages with
-         | Error _ | Ok (_, None) -> None
-         | Ok (_, Some verdict) ->
-           let message_digest = Reasoning_history_projection.content_wire_digest
-               ~encode_block:anthropic_content_block_to_json response_content in
-           Some {Types.Reasoning_prefix.request_digest = verdict.final_digest; message_digest})))
+  | Provider_config.Anthropic when content_has_reasoning_artifact response_content ->
+    (match Anthropic_history.read ~tools config messages with
+     | Ok { prefix = Some verdict; _ } ->
+       Some
+         { Types.Reasoning_prefix.request_digest = verdict.final_digest
+         ; message_digest =
+             Reasoning_history_projection.content_wire_digest
+               ~encode_block:Anthropic_history.content_block_to_json
+               response_content
+         }
+     | Ok { prefix = None; _ } | Error _ -> None)
+  | Provider_config.Anthropic
   | Provider_config.Kimi
   | Provider_config.OpenAI_compat
   | Provider_config.Ollama

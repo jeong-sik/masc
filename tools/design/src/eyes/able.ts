@@ -146,16 +146,9 @@ export function readAble(state: State, at: string | null, waited: readonly strin
     const beside = e.labels?.[0] ?? e.nextElementSibling
     return beside instanceof HTMLElement ? beside : e
   }
-  /** What is written in it. A style sheet that stands there is no words. */
-  const textOf = (e: Element): string => {
-    const texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT)
-    let said = ''
-    for (let t = texts.nextNode(); t; t = texts.nextNode()) if (!t.parentElement?.matches('style, script')) said += t.nodeValue ?? ''
-    return said
-  }
   const wordsOf = (e: HTMLElement): string => {
     const label = e instanceof HTMLInputElement || e instanceof HTMLSelectElement || e instanceof HTMLTextAreaElement ? e.labels?.[0] : undefined
-    const said = [e.getAttribute('aria-label'), textOf(label ?? e), e.getAttribute('placeholder'), e.querySelector('[alt]')?.getAttribute('alt')]
+    const said = [e.getAttribute('aria-label'), (label ?? e).textContent, e.getAttribute('placeholder'), e.querySelector('[alt]')?.getAttribute('alt')]
     return said.map(t => (t ?? '').replace(/\s+/g, ' ').trim()).find(Boolean) ?? ''
   }
   const keys = new Map<Element, string>()

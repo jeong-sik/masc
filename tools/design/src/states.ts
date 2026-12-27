@@ -179,14 +179,14 @@ export const MARGIN = 24
 const OF_DRAFTS: ReadonlySet<Kind> = new Set(['page', 'name', 'wrote', 'rule', 'lost', 'pixels', 'made'])
 /** What changes the look of a place, and not only where it lies. */
 const LOOKS: ReadonlySet<Kind> = new Set(['shown', 'words', 'letters', 'colour', 'look'])
-const NOTHING: ReadonlySet<string> = new Set()
+const NO_NAMES: ReadonlySet<string> = new Set()
 type Changes = Pick<Framed, 'laid' | 'findings'>
 
 /** The page at rest, to hold it in a state against. Where its lines break is not read again there, and its points are compared only where something changes. */
-export const restOf = ({ seen, values, built }: Stage): Remembered => ({ ...remember({ seen, built }, values, []), lined: {} })
+export const restOf = ({ seen, values, built }: Stage): Remembered => ({ ...remember({ seen }, values, built), lined: {} })
 /** What came out otherwise in the second of two drawings of one page. */
 export function compared(before: Remembered, after: Remembered): Framed {
-  const framed = inFrame(before, after, { to: new Map(Object.keys(before.worn.looks).map(m => [m, m])) }, { names: NOTHING, rules: NOTHING, turned: [] })
+  const framed = inFrame(before, after, { to: new Map(Object.keys(before.worn.looks).map(m => [m, m])) }, NO_NAMES)
   return { ...framed, findings: framed.findings.filter(f => !f.untold && !OF_DRAFTS.has(f.kind)) }
 }
 const said = ({ key, what }: Finding): string => `${key} ${JSON.stringify(what)}`

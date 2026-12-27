@@ -878,7 +878,7 @@ let test_attempt_capability_survives_primary_failure_but_not_scope_change () =
    | Error (Running_attempt_unavailable _) -> ()
    | Error error -> fail (store_error_to_string error)
    | Ok _ -> fail "another workspace accepted the capability");
-  let staging = schedules_path config ^ ".tmp-atomic" in
+  let staging = Masc_test_deps.write_stage (schedules_path config) in
   Unix.mkdir staging 0o755;
   let reason = Retryable_dispatch_failure "retry after storage repair" in
   (match retry_running config ~now:203.0 ~finished_at:204.0 ~attempt:started.attempt ~reason with

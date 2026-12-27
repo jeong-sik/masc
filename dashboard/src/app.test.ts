@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useEffect } from 'react'
+import { useEffect, useState, type ChangeEvent } from 'react'
 import { h } from './lib/html'
 import { render, act, fireEvent, waitFor, within } from '@testing-library/react'
 import { observerHeaders } from '../fixtures/observer/headers'
@@ -824,6 +824,37 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       await within(container).findByTestId('work-stub')
       expect(within(container).queryByTestId('lanes-stub')).toBeNull()
       expect(lanesMounts).toBe(1)
+    } finally {
+      resetWorkspaceRegistryForTests()
+    }
+  })
+
+  it('mounts the screen on display again in a new session epoch, so what was typed into it does not reach the next session', async () => {
+    serveSession('admin')
+    // As a form that takes a secret key does: the words live in the screen's own state.
+    const FormStub = () => {
+      const [typed, setTyped] = useState('')
+      const type = (event: ChangeEvent<HTMLInputElement>) => setTyped(event.currentTarget.value)
+      return h('input', { 'aria-label': 'secret', value: typed, onInput: type, onChange: type })
+    }
+    resetWorkspaceRegistryForTests()
+    vi.spyOn(WORKSPACE_LOADERS.lanes, 'load').mockResolvedValue({ default: FormStub })
+    vi.spyOn(WORKSPACE_LOADERS.lanes, 'preloadSubroute').mockResolvedValue(undefined)
+
+    try {
+      await act(async () => {
+        render(h(App, {}), { container })
+      })
+      const field = await within(container).findByLabelText<HTMLInputElement>('secret')
+      fireEvent.input(field, { target: { value: 'typed-secret' } })
+      expect(field.value).toBe('typed-secret')
+
+      await act(async () => {
+        bumpSessionEpoch()
+      })
+      const next = await within(container).findByLabelText<HTMLInputElement>('secret')
+      expect(next).not.toBe(field)
+      expect(next.value).toBe('')
     } finally {
       resetWorkspaceRegistryForTests()
     }

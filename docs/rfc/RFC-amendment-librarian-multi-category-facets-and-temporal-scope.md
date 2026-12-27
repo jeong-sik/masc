@@ -16,8 +16,8 @@ related: []
 
 이 문서는 RFC `#53148` (*Librarian 의 모델 호출은 제안만 하고, 반영은 Keeper 마다 하나인 쓰는 쪽이 기록 한 줄로 한다*), 병합·교정 시 가장 이른 `first_seen` 상속(`#53538`, `main` 반영 완료), 그리고 단위가 기존 fact 를 다시 말했을 때 문장 복사 없이 이름으로 재확인하는 `seen` op(`#53543`, `{"op":"seen","ref":"m5","from":["u1"]}`) 위에 놓이는 **두 가지 후속 스키마 개정안**을 정의한다.
 
-- **구현 연기 (Deferred Stack) 및 파일 소유권 분리**: 본 문서는 스키마 변경을 현재 L6g 스택 PR 에서 **즉시 코드로 적용하지 않는다**. `config/prompts/librarian.ask.md` 정본 소유권은 L6 스택 PR `#53583` (`feat/librarian-l6g-on-l6c`) 에 두고(공존 충돌 방지), 이 PR(`#53577`)은 `main` 기반 결정적 `test_librarian_l6g_scoring.ml` 채점 스위트, 설계 청사진, 그리고 L6(`#53605`/`#53583`/`#53606`) + `#53543`(`seen`) 병합 뒤 그 위에 적층할 `Librarian_answer`, `Librarian_plan`, `Keeper_memory_os_types` 스키마 개정 초안을 제공한다.
-- **현행 L6g 유지 계약**: 스키마 개정 전까지 L6g 질문 프롬프트(`config/prompts/librarian.ask.md`, L10 컷오버에서 레이어 번호 의존을 없앤 기능 이름)는 `#53148` · `#53538` · `#53543` 와이어 계약(`question`, `question_end`, `working_state`, `ops` 의 `add`/`drop`/`merge`/`revise`/`seen` 및 빈 `"ops": []` 허용, 단일 `category`, `basis: { kind: "observed" }`, `seen` 시 `claim` 비복사·비어 있지 않은 `"from"` 필수·자기 말 되풀이 제외)과 정렬되며, `test_librarian_l6g_scoring.ml` 은 `main` 의 현행 4-op `Librarian_answer` 디코더 위에서 코퍼스 채점을 유지한다. `config/prompts/librarian.md` 레거시 경로는 건드리지 않는다.
+- **구현 연기 (Deferred Stack) 및 파일 소유권 분리**: 본 문서는 스키마 변경을 현재 L6g 스택 PR 에서 **즉시 코드로 적용하지 않는다**. `config/prompts/librarian.ask.md` 정본 소유권은 L6 스택 PR `#53583` (`feat/librarian-l6g-on-l6c`) 에 두고(공존 충돌 방지), 이 PR(`#53577`)은 설계 청사진, 그리고 L6(`#53605`/`#53583`/`#53606`) + `#53543`(`seen`) 병합 뒤 그 위에 적층할 `Librarian_answer`, `Librarian_plan`, `Keeper_memory_os_types` 스키마 개정 초안을 제공한다.
+- **현행 L6g 유지 계약**: 스키마 개정 전까지 L6g 질문 프롬프트(`config/prompts/librarian.ask.md`, L10 컷오버에서 레이어 번호 의존을 없앤 기능 이름)는 `#53148` · `#53538` · `#53543` 와이어 계약(`question`, `question_end`, `working_state`, `ops` 의 `add`/`drop`/`merge`/`revise`/`seen` 및 빈 `"ops": []` 허용, 단일 `category`, `basis: { kind: "observed" }`, `seen` 시 `claim` 비복사·비어 있지 않은 `"from"` 필수·자기 말 되풀이 제외)과 정렬된다. `config/prompts/librarian.md` 레거시 경로는 건드리지 않는다.
 - **헌법 준수 (`docs/constitution.xml`)**:
   - `magic_number` / `budget_gate` 금지: 숫자·빈도·나이 임계값으로 승격하거나 삭제하지 않는다.
   - `no_wall_clock_death` 준수: 시간 경과(TTL)로 Memory fact 를 자동 삭제하지 않는다.
@@ -45,34 +45,13 @@ related: []
 2. **시각 + 명시적 규칙의 결합이 필요하다**: 시각과 쓸 날 구분 규칙을 함께 넣은 초안 F 에서만 조기 삭제가 `24/76 -> 3/76` 으로 감소했다(보존율 `52/76 -> 73/76`).
 3. **`no_wall_clock_death` 및 별도 `now` 변수의 한계**: `2026-11-16` 실험은 별도 `pass_time` 템플릿 변수를 패치해 측정했으며, `§6.1` 은 "시각이 지났을 때 지우는 일이 `no_wall_clock_death` 와 어떻게 만나는가"를 미결정 과제로 남겼다. RFC `#53148 §5.5` 가 닫힌 턴 단위마다 `닫힌 시각` 을 이미 싣기 때문에, L6 에서는 별도 wall-clock `now` 를 주입하지 않고 **단위의 닫힌 시각과 완료 증거**로 인과 판정을 수행한다.
 
-### 1.2 L6g 고정 합성 코퍼스 채점 (`test/test_librarian_l6g_scoring.ml`, `Librarian_scoring`)
+### 1.2 지금 타입이 담지 못하는 것
 
-`dune exec --root . test/test_librarian_l6g_scoring.exe` 실행을 통해 `Librarian_scoring` 으로 직접 측정한 결과 (`12` 개 합성 케이스: 쓸 날이 남은 기억 보존 + 변경 없음 + 완료된 쓸 날 기록 인과 삭제 + `Constraint`/`Preference` 교차 카테고리 `merge` + 상시 정체성 제약 대 일시 큐 스냅샷 + `revise` 및 `Read_item_alone` 가드레일 + Keeper 자기 되풀이 빈 `ops: []` + 표적 모순 해소·상대 날짜 절대화 + 진행형·수치 `merge` 보존 및 `working_state` 다리·제약 이중 보존 + 쌍을 이룬 "모른다" 비삭제 대조 vs 운영자 명시적 철회 및 원문 언어 보존):
-
-```text
-answers 12
-thrown away 0
-ops 13
-ops left out 0
-answers that changed Memory 9
-planted 10, in Memory afterwards 10
-merged away 8, kept by the merge 8
-```
-
-- **와이어·스크리닝 무손실**: `thrown away 0`, `ops left out 0` (12/12 유효 디코드 및 계획 반영).
-- **정보 회수율**: `planted 10, in Memory afterwards 10` (`10/10` 회복).
-- **교차 카테고리 · 진행형 `merge` 보존**: `merged away 8, kept by the merge 8` (`8/8` 필수 토큰 보존; `Constraint` + `Preference` 합성이 스키마 거절 없이 `Constraint` 로 수용되며, 진행형·수치·날짜가 단순 현재로 납작해지지 않음).
-- **대조 검증**:
-  - 동일 `upcoming_usable_until` 기억을 레거시 오판("일회성 체크포인트")으로 `drop` 하면 `c1_dated_hold` 가 즉시 삭제됨(`dropped_claims = [c1_dated_hold.claim]`).
-  - 동일 `ref` 에 `revise` 와 `drop` 을 함께 적으면 두 번째 op 가 `Ref_used_twice` 로 걸러짐.
-  - `Read_item_alone` (`shown.memory = None`) 에서 `drop` 또는 비-`null` `working_state` 를 쓰면 `Not_valid_alone` 으로 차단됨.
-  - `"모른다"` 턴에서 `m1` 을 `"Provided context lacks CI failure details."` 로 덮어쓰는 회귀 응답은 원본 제약을 소실시킴(`has_claim c11_ci_owner.claim bad_plan.facts = false`).
-
-단, 현재 L6 (`main`) 의 `Librarian_answer.new_fact` 와 `Keeper_memory_os_types.fact` 에는 `category` 가 **단일 필드**로만 존재하므로, 교차 카테고리 병합 후에는 검색/회수 계층에서 보조 카테고리 색인(`preference` 등)이 문장 텍스트 안에만 남고 타입 필드로는 사라진다. 또한 기억 자체가 `Standing` 인지 `Bounded` 인지 구조화된 표시가 없어, 프롬프트 지침에만 의존해야 한다. 아래 두 개정안은 L6 위에 이 두 구조를 타입으로 추가한다.
+현재 L6 (`main`) 의 `Librarian_answer.new_fact` 와 `Keeper_memory_os_types.fact` 에는 `category` 가 **단일 필드**로만 존재하므로, 교차 카테고리 병합 후에는 검색/회수 계층에서 보조 카테고리 색인(`preference` 등)이 문장 텍스트 안에만 남고 타입 필드로는 사라진다. 또한 기억 자체가 `Standing` 인지 `Bounded` 인지 구조화된 표시가 없어, 프롬프트 지침에만 의존해야 한다. 아래 두 개정안은 L6 위에 이 두 구조를 타입으로 추가한다.
 
 ### 1.3 문헌·운영 실측 근거 (`librarian.ask.md` 설계 규칙의 실증 출처)
 
-`config/prompts/librarian.ask.md` 와 `test_librarian_l6g_scoring.ml` 의 각 규칙은 다음 측정치에 직접 대응한다:
+`config/prompts/librarian.ask.md` 의 각 규칙은 다음 측정치에 직접 대응한다:
 
 | 출처 / 이슈 | 측정 결과 | `librarian.ask.md` 반영 규칙 |
 |---|---|---|
@@ -183,4 +162,4 @@ type temporal_scope =
 |---|---|---|---|
 | **A1** | `Keeper_memory_os_types` | `facets : category list` 및 `temporal_scope` 닫힌 합타입 + 엄격 JSON codec | 변환 어댑터 없이 L5/L6 snapshot schema 버전과 정합 |
 | **A2** | `Librarian_answer`, `Librarian_plan` | `new_fact` 에 선택/명시 `facets`, `temporal_scope` 반영 및 `Merge` 시 원본 스펙트럼 합집합 보존 | `main` 의 `#53538` (`first_seen` 상속) 및 `#53543` (`seen`: 점수/횟수 임계값 없이 `last_seen` 과 단위 `sources` 만 갱신) 위 적층 |
-| **A3** | `config/prompts/librarian.ask.md`, `Librarian_scoring` | 프롬프트 스키마 예시 확장 및 다중 facet · `Bounded` 보존율 채점 확장 | 기존 `test_librarian_scoring` 과 `test_librarian_l6g_scoring` 회귀 유지 |
+| **A3** | `config/prompts/librarian.ask.md` | 프롬프트 스키마 예시 확장 및 다중 facet · `Bounded` 보존율 확인 | 확인 방법은 이 단계에서 정한다 |

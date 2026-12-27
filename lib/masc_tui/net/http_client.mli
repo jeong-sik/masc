@@ -112,10 +112,6 @@ val build_headers :
 val single_response_token : name:string -> (string * string) list -> string option
 (** Require exactly one occurrence of the named header with an HTTP token value. *)
 
-val retry_after_of_headers : now:float -> (string * string) list -> float option
-(** Delay in seconds from a single [Retry-After] header containing delta-seconds
-    or an IMF-fixdate (interpreted against [now], a Unix timestamp). *)
-
 val classify_response :
   ?retry_after_s:float -> endpoint -> status:int -> body:string -> (string, http_error) result
 (** Map HTTP status + body into [Ok body], [Error (Workspace_mismatch ...)] on

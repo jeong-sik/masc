@@ -2,8 +2,7 @@
     is driven by the store-writer fiber, not the OTLP export tick, so
     the values exist with or without a collector). Covers surfaces with
     no at-source store cell: console-sink writer health (#20684: dropped mirror lines +
-    queue depth), keeper transition-audit drain queue depth (#20677), fd
-    accounting (open/limit/pressure/in-flight per kind), event-bus
+    queue depth), fd accounting (open/limit/pressure/in-flight per kind), event-bus
     backpressure (#20676: masc_event_bus_* subscriber depth / drops /
     publish-blocked seconds for the masc_domain and agent_core_runtime buses),
     HTTP pool occupancy (masc_pool_* from Pool_metrics.current_snapshot —

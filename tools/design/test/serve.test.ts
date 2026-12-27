@@ -20,7 +20,7 @@ test('every line is answered, also one that asks nothing', async t => {
   assert.ok('no' in other && other.no.why === 'bad_question')
   await hello()
   write('not json\n[1]\n{"id":901,"ask":"paint"}\n{"id":902,"ask":"draw","draft":{}}\n')
-  assert.deepEqual((await told({ ask: 'frames', frames: ['390', ' og ', 'menu 390 dark'] })).frames, [{ name: '390', size: '390' }, { name: '1200x630', size: '1200x630' }, { name: 'menu 390 dark', size: '390 dark' }])
+  assert.deepEqual((await told({ ask: 'frames', frames: ['390', ' 1080x1350 ', '390 dark'] })).frames, ['390', '1080x1350', '390 dark'])
   assert.deepEqual(strays.map(a => [a.id, 'no' in a && a.no.why]), [[0, 'bad_question'], [0, 'bad_question'], [901, 'bad_question'], [902, 'bad_question']])
   // Some programs end a line at U+2028. In JSON it is a letter like any other.
   assert.equal((await told({ ask: 'read', text: 'foundation a\ncolour\n  ink = #222222 because 앞\u2028뒤' })).lines.length, 1)
@@ -35,17 +35,6 @@ test('an element is read where it was written, in the page or in the part that d
   for (const mark of ['e9', 'e3/e9', 'e2/e1', '']) { const none = await ask({ ask: 'element', sheet, parts, mark }); assert.ok('no' in none && none.no.why === 'no_place', mark) }
 })
 
-test('pages are told by the files that they leave as', async t => {
-  const { ask, told, hello, kept } = await start(t)
-  await hello()
-  const parts = [{ name: 'day-card', text: await kept.put(CARD) }], pages = async (html: string) => ({ ask: 'pages', sheet: await kept.put(html), parts }) as const, two = (first: string, second: string) => `<main data-page="${first}">빵</main><main data-page="${second}">차림</main>`
-  assert.deepEqual((await told(await pages(two('home', 'menu')))).files, ['home.html', 'menu.html'])
-  assert.deepEqual((await told(await pages(PAGE))).files, ['page.html'])
-  // Nobody has written a page there yet.
-  assert.deepEqual((await told(await pages(' \n'))).files, [])
-  for (const html of [two('home', 'home'), two('home', 'day-card'), two('home', '2')]) { const none = await ask(await pages(html)); assert.ok('no' in none && none.no.why === 'unreadable', html) }
-})
-
 test('an answer holds no half of a letter, whatever it was cut out of', async t => {
   const { ask, hello, kept } = await start(t)
   await hello()
@@ -53,6 +42,17 @@ test('an answer holds no half of a letter, whatever it was cut out of', async t 
   const old = `${'가'.repeat(59)}🍞`, answer = await ask({ ask: 'edit', sheet: await kept.put(PAGE), parts: [], edits: [{ old, new: '' }] })
   assert.ok('no' in answer && answer.no.why === 'not_applied')
   assert.ok(answer.no.say.every(line => line.isWellFormed()), answer.no.say.join())
+})
+
+test('what a refused edit is told of can be sent in its place', async t => {
+  const { ask, told, hello, kept } = await start(t)
+  await hello()
+  const rule = 'h1 {\n    color: #264;\n  }', sheet = await kept.put(`<style>\n  ${rule}\n</style>\n<h1>느린빵</h1>`)
+  const answer = await ask({ ask: 'edit', sheet, parts: [], edits: [{ old: rule.replace('#264', '#246'), new: '' }] })
+  assert.ok('no' in answer && answer.no.why === 'not_applied')
+  const near: unknown = JSON.parse(/nearest is (".*")/.exec(answer.no.say.join())![1]!)
+  assert.ok(typeof near === 'string')
+  assert.equal((await told({ ask: 'edit', sheet, parts: [], edits: [{ old: near, new: '' }] })).sheet, '<style>\n  \n</style>\n<h1>느린빵</h1>')
 })
 
 test('without an edit the texts come back as they are, and every mark stands for itself', async t => {
@@ -96,7 +96,7 @@ test('the program that masc carries draws what the sources draw', { ...drawing, 
     const { engine, none } = await hello()
     assert.equal(none, undefined)
     const parts = [{ name: 'day-card', text: await kept.put(CARD) }], made = await told({ ask: 'draw', draft: { ...await draft(PAGE), parts }, frames: ['390', '1440'], brief: '' })
-    assert.equal(marks((await drawn.get(made.pages[0]!.page))!.toString('utf8')), 0, 'the page that leaves carries no marks of ours')
+    assert.equal(marks((await drawn.get(made.page))!.toString('utf8')), 0, 'the page that leaves carries no marks of ours')
     assert.deepEqual(made.lacking, [])
     return { engine, made }
   }))

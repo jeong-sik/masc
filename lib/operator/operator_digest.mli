@@ -14,16 +14,6 @@ type attention_item = {
   evidence : Yojson.Safe.t;
 }
 
-val keeper_attention_summary :
-  name:string ->
-  reason:Keeper_attention_reason.t ->
-  runtime_blocker_summary:string option ->
-  string
-(** What one Keeper's attention row says: its name, the attention reason after
-    a colon, and the runtime blocker summary in parentheses when there is one
-    -- ["lane-smith: paused"], ["yeongsu: runtime_blocked (every candidate
-    refused)"]. *)
-
 val severity_rank : operator_severity -> int
 
 val health_from_attention_items : attention_item list -> string
@@ -42,9 +32,6 @@ val workspace_attention_items :
   Operator_pending_confirm.pending_confirm list -> attention_item list
 (** The workspace's own attention rows: the pending confirmations that the
     reader sees. *)
-
-val normalize_digest_target_type :
-  string option -> (string, string) result
 
 val digest_json :
   ?actor:string ->

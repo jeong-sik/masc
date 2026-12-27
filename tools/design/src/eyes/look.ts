@@ -25,8 +25,6 @@ import { type Unread, unreadOf } from './unread.ts'
 import { BEGINS, readWorn, type Worn } from './worn.ts'
 
 export interface Frame {
-  /** Which one of several pages is drawn. */
-  readonly page?: string
   readonly width: number
   /** What a screen shows at once, or the whole of a poster, card or slide. */
   readonly height: number

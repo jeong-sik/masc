@@ -166,8 +166,17 @@ let orders view (finder : Models_panel.orders_for Models_panel.finder) =
 let most_known = 3
 
 let find view (finder : Models_find.t) =
-  let lines = Models_find.lines view.settings ~query:finder.query in
+  let lines = Models_find.lines view.settings finder in
   let resolve = Say.resolve view.lang in
+  let called, hint =
+    match finder.aim with
+    | Go ->
+        ( Say.make ~ko:"검색" ~en:"Find"
+        , Say.make ~ko:"순서, 모델, 계정, 내부 작업의 이름" ~en:"Order, model, account or internal job" )
+    | Replace ->
+        ( Say.make ~ko:"어느 모델을 모두 바꾸시겠습니까?" ~en:"Which model should be replaced everywhere?"
+        , Say.make ~ko:"지금 쓰는 모델의 이름" ~en:"A model in use" )
+  in
   let names =
     column ~least:12 ~most:36
       (List.map (fun (line : Models_find.line) -> resolve line.name) lines)
@@ -186,7 +195,8 @@ let find view (finder : Models_find.t) =
             ];
         ]
     | _ :: _, None -> []
-    | _ :: _, Some { row; _ } ->
+    | _ :: _, Some { leads = Replaces _; _ } -> []
+    | _ :: _, Some { leads = Goes_to row; _ } ->
         Models_about.line ~clock:view.clock view.settings row
         |> List.map (fun says : Models_sentence.t -> { urgent = false; says })
         |> sentences view ~most:most_known
@@ -194,13 +204,11 @@ let find view (finder : Models_find.t) =
   {
     head =
       [
-        title view (Say.make ~ko:"검색" ~en:"Find");
-        written view
-          ~hint:(say view ~ko:"순서, 모델, 계정, 내부 작업의 이름" ~en:"Order, model, account or internal job")
-          finder.query;
+        title view called;
+        written view ~hint:(Say.resolve view.lang hint) finder.query;
       ];
     items = List.map item lines;
-    cursor = Models_pick.index Models_find.row finder.chosen lines;
+    cursor = Models_pick.index Models_find.leads finder.chosen lines;
     foot;
   }
 

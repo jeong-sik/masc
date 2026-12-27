@@ -195,6 +195,7 @@ let query =
       media { seat step { refusal calls { account runtimeId } }
         answersNow { step account runtimeId }
         picked { model effort account } }
+      patches { id name orders followsDefault }
     } }|}
 ;;
 
@@ -657,6 +658,117 @@ let test_the_last_answer_names_the_model_while_the_settings_have_it () =
     "one they no longer have is only its id"
     [ `String "gone.model-high"; `Null; `Null ]
     (last_answer "gone.model-high" ~at:(now +. 1.))
+;;
+
+(* A tool call is judged by the first judge. No cable asks the second one. *)
+let judging ~name ~enabled ~asked ~not_asked =
+  Printf.sprintf
+    {|[patch]
+name = %S
+enabled = %b
+operator_authority = true
+
+[[judges]]
+id = "asked"
+order = %S
+instructions = "Read it."
+
+[[judges]]
+id = "not-asked"
+order = %S
+instructions = "Read it."
+
+[[cables]]
+id = "calls"
+from = "keeper:follower.out.tool_input"
+to = "keeper:follower.in.tool_run"
+judge = "asked"
+|}
+    name
+    enabled
+    asked
+    not_asked
+;;
+
+(* A panel whose one seat names an order, and whose last judge names none. No
+   cable leads to the other seat. *)
+let deliberating =
+  {|[patch]
+name = "Council"
+enabled = true
+operator_authority = true
+
+[[utilities]]
+id = "input"
+kind = "fusion_input"
+preset = "council"
+
+[[utilities]]
+id = "reader"
+kind = "fusion_panel"
+preset = "council"
+seat = "review"
+order = "backup"
+instructions = "Find faults."
+
+[[utilities]]
+id = "left-out"
+kind = "fusion_panel"
+preset = "council"
+seat = "other"
+order = "gone"
+instructions = "Find faults."
+
+[[utilities]]
+id = "judge"
+kind = "fusion_final"
+preset = "council"
+instructions = "Weigh the reviews."
+
+[[utilities]]
+id = "output"
+kind = "fusion_output"
+preset = "council"
+
+[[cables]]
+id = "ask"
+from = "domain:tasks.out.task_submitted"
+to = "fusion:council.in.deliberate"
+
+[[cables]]
+id = "read"
+from = "utility:input.out.fire"
+to = "utility:reader.in.trigger"
+
+[[cables]]
+id = "weigh"
+from = "utility:reader.out.fire"
+to = "utility:judge.in.trigger"
+
+[[cables]]
+id = "done"
+from = "utility:judge.out.fire"
+to = "utility:output.in.trigger"
+|}
+;;
+
+let test_the_patches_that_call_an_order () =
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  let folder = Filename.concat (Patchbay_patch_store.config_root_of config) "patches" in
+  Fs_compat.mkdir_p folder;
+  let patch id text = write (Filename.concat folder (id ^ ".toml")) text in
+  patch "council" deliberating;
+  patch "gone" (judging ~name:"Names one that is gone" ~enabled:true ~asked:"gone" ~not_asked:"backup");
+  patch "off" (judging ~name:"Turned off" ~enabled:false ~asked:"backup" ~not_asked:"backup");
+  patch "plain" "[patch]\nname = \"Asks no model\"\nenabled = true\n";
+  check
+    json
+    "those that are on, with the orders whose models they call"
+    (parsed
+       {|[{"id":"council","name":"Council","orders":["backup"],"followsDefault":true},
+          {"id":"gone","name":"Names one that is gone","orders":["gone"],"followsDefault":false}]|})
+    (settings config |> member "patches")
 ;;
 
 let test_a_spare_with_nobody_new_is_not_gone_on_into () =
@@ -1903,6 +2015,10 @@ let () =
             "the last answer names the model while the settings have it"
             `Quick
             test_the_last_answer_names_the_model_while_the_settings_have_it
+        ; test_case
+            "the patches that call an order"
+            `Quick
+            test_the_patches_that_call_an_order
         ; test_case
             "a spare with nobody new is not gone on into"
             `Quick

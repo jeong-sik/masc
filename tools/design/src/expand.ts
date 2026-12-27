@@ -5,7 +5,6 @@
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { brief, type Built, hash, HOLE, holesIn, isRaw, ONE_HOLE, type Place, slotOf, writtenIn } from './built.ts'
 import { elementsIn } from './nodes.ts'
-import { PAGE_NAME } from './page-name.ts'
 import { attributeOf, closedBy, drawnOf, isBlank, isComment, isElement, isPlain, isText, nodesOf, partOf } from './tree.ts'
 
 export interface Part { readonly name: string; readonly html: string }
@@ -82,8 +81,8 @@ interface Standing {
   readonly meant?: readonly string[]
 }
 
-/** These a part need not take. The first says which slot of a part around it the place goes to, the second is for whoever reads the drawing, and the third names the page that the part is. */
-const NOT_FOR_IT = new Set(['slot', 'data-meant', PAGE_NAME])
+/** These a part need not take. The first says which slot of a part around it the place goes to, and the second is for whoever reads the drawing. */
+const NOT_FOR_IT = new Set(['slot', 'data-meant'])
 export const marksIn = (tree: Tree.Document | Tree.DocumentFragment): ReadonlyMap<number, string> => new Map(elementsIn(tree).map(e => [e.from, e.mark]))
 
 /** Builds what the body holds anew, with every part in its places. Gives the styles of the parts that are used, which belong into the head. */

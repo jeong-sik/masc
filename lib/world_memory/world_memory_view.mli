@@ -23,9 +23,9 @@ type available =
   ; edges : World_memory_types.world_edge list
   ; conflicts : conflict list
   ; digest : World_memory_types.world_digest option
-        (** Over [facts]: {!World_memory_store.digest_for_reader}. *)
+        (** Over [facts]: {!World_memory_digest.for_reader}. *)
   ; index_count : int
-  ; last_committed_seq : (int, World_memory_store.store_error) result
+  ; last_committed_seq : (int, World_memory_db.error) result
         (** [Error] when the change log did not read; the facts above it did. *)
   }
 
@@ -39,38 +39,13 @@ val supporting_keepers : World_memory_types.world_fact -> string list
 (** The number of recorded proposers in the validated provenance. *)
 val support_count : World_memory_types.world_fact -> int
 
-(** The shared, active facts that [reads_fact] accepts and the number of
-    contradictions between them, in a snapshot the caller already read. Does not
-    read the change log. *)
-val shared_facts_and_conflict_count :
-  reads_fact:(World_memory_types.world_fact -> bool)
-  -> World_memory_store.consistent_snapshot
-  -> World_memory_types.world_fact list * int
+(** The contradictions between two of these facts, in the order of the edges. *)
+val contradictions
+  :  facts:World_memory_types.world_fact list
+  -> World_memory_types.world_edge list
+  -> World_memory_types.world_edge list
 
-(** The same facts and one [(from_fact_id, to_fact_id)] per counted
-    contradiction, in snapshot order. Both IDs name facts in the result. *)
-val shared_facts_and_conflict_endpoints :
-  reads_fact:(World_memory_types.world_fact -> bool)
-  -> World_memory_store.consistent_snapshot
-  -> World_memory_types.world_fact list * (string * string) list
-
-(** The index entries in [snapshot] visible to [reads_keeper] against the
-    reader-visible active shared [facts]. *)
-val readable_index_entries :
-  reads_keeper:(string -> bool)
-  -> facts:World_memory_types.world_fact list
-  -> World_memory_store.consistent_snapshot
-  -> World_memory_types.index_entry list
-
-(** Reader predicate for index entries against the reader-visible active shared
-    [facts]. *)
-val index_entry_readable_for_facts :
-  reads_keeper:(string -> bool)
-  -> facts:World_memory_types.world_fact list
-  -> World_memory_types.index_entry
-  -> bool
-
-(** [Missing] when {!World_memory_store.presence} is [Absent], else the
+(** [Missing] when {!World_memory_db.presence} is [Absent], else the
     database read. [Error] when the database exists but cannot be read, at
     all or at its file. [reads_keeper] says for one Keeper by name whether this
     reader may read it. The cached read serves every reader, so the cut is made
@@ -78,4 +53,4 @@ val index_entry_readable_for_facts :
 val read
   :  reads_keeper:(string -> bool)
   -> base_path:string
-  -> (t, World_memory_store.store_error) result
+  -> (t, World_memory_db.error) result

@@ -46,7 +46,7 @@ export async function checkSkillEditor(page, main, screenshot, wait) {
     return route.fulfill({ json: {
       status: 'saved_and_published', previous_body_root: 'workspace',
       previous_body_path: history(before), previous_content_revision: versions[before],
-      preview: { profile: { reference: reference(before + 1) }, diagnostics: [] },
+      preview: { reference: reference(before + 1) },
     } })
   }
 

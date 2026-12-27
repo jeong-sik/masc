@@ -6,8 +6,9 @@ import { ShellIcon } from '../../shell/icons'
 import { goToOrder } from './connect/to-orders'
 import { inShownOrder, isInUse, orderNamed, walksAnOrder, type ModelOrder } from './model-types'
 import { useModels } from './models-view'
-import { NewOrder } from './new-order'
+import { NewOrder, type NewOrderUsers } from './new-order'
 import { OrderCard } from './order-card'
+import { removeUnused } from './order-edits'
 import { OrderKeepers } from './order-keepers'
 import { useNoteSpot } from './save-note'
 import { isOrderFound, isUnassignedFound, sought } from './sought'
@@ -25,20 +26,16 @@ function KeepersOnNone({ onNewOrder }: { readonly onNewOrder: (keeper: string) =
     <article className="mdl-card" hidden=${looks !== null && !isUnassignedFound(looks, shown)} data-unassigned="true" data-testid="models-no-model">
       <header className="mdl-card-head"><h3>${say('모델이 없는 Keeper', 'Keepers without a model')}</h3></header>
       <p className="mdl-hint">${say('순서로 옮기면 응답할 수 있습니다.', 'Move them to an order, and they can answer.')}</p>
-      <${OrderKeepers} keepers=${without} jobs=${0} onNewOrder=${onNewOrder} />
+      <${OrderKeepers} keepers=${without} jobs=${0} patches=${[]} onNewOrder=${onNewOrder} />
     </article>
   `
 }
 
-/** The form of a new order, for one Keeper or for no one in particular. */
-interface Adding {
-  readonly keeper: string | null
-}
-
 export function Orders() {
-  const { stored, shown, mayChange } = useModels()
+  const { stored, shown, mayChange, canChange, change } = useModels()
   const noteSpot = useNoteSpot()
-  const [adds, setAdds] = useState<Adding | null>(null)
+  /** Whom the order is for that is being made. */
+  const [adds, setAdds] = useState<NewOrderUsers | null>(null)
   /** The order that was just made. Its card can be below the window, or under the line that says it is saved. */
   const [saved, setSaved] = useState<{ readonly name: string } | null>(null)
   useEffect(() => { if (saved !== null) goToOrder(saved.name) }, [saved])
@@ -76,11 +73,24 @@ export function Orders() {
     return html`<${OrderCard} key=${`order ${first}`} order=${order} isHidden=${!isFound(order)} onHold=${hold} onNewOrder=${addFor} onRenamed=${(to: string) =>
       setFirstNames(new Map([...firstNames].filter(([, other]) => other !== first)).set(to, first))} />`
   }
+  const opens = (users: 'nobody' | 'everybody') => {
+    const isOpen = isMaking && adds === users
+    return { 'aria-expanded': isOpen, onClick: () => setAdds(isOpen ? null : users) }
+  }
+  const removeAll = () => {
+    const edit = removeUnused(stored, unused.map(({ name }) => name))
+    if (edit) change(edit)
+  }
   // One list, so that a card which goes from one part of it to the other is still the same card.
   const cards = [
     ...orders.filter(isShown).map(card),
     html`<${KeepersOnNone} key="none" onNewOrder=${addFor} />`,
-    unused.length > 0 && !isOnlyUnused && html`<${UnusedOrders} key="fold" count=${unused.length} isOpen=${all} onToggle=${() => setAll(!all)} />`,
+    unused.length > 0 && !isOnlyUnused && html`<div key="fold" className="mdl-unused">
+      <${UnusedOrders} count=${unused.length} isOpen=${all} onToggle=${() => setAll(!all)} />
+      ${mayChange && html`<button type="button" className="mdl-quiet" disabled=${!canChange} onClick=${removeAll}>${say(
+        `${unused.length}개 모두 삭제`, `Remove ${unused.length === 1 ? 'it' : `all ${unused.length}`}`,
+      )}</button>`}
+    </div>`,
     ...folded.filter((order) => all || isOnlyUnused || held.includes(firstName(order.name))).map(card),
   ]
   const isNoneFound = looks !== null && !isMaking && !orders.some(isFound) && !isUnassignedFound(looks, shown)
@@ -88,17 +98,24 @@ export function Orders() {
     <section className="mdl-orders" hidden=${isNoneFound} aria-labelledby="mdl-orders-title">
       <header className="mdl-section-head">
         <h2 id="mdl-orders-title">${say('모델 순서', 'Model order')}</h2>
-        <p className="mdl-hint">${say('1번부터 호출합니다. 한도를 다 쓰거나 응답하지 못하면 다음으로 넘어갑니다.', 'Number 1 is called first. When it cannot answer, the next one is.')}</p>
-        <span className="mdl-gap" />
-        <${ContextCap} />
-        ${mayChange && html`
-          <button type="button" className="btn-ghost btn-sm" data-focus-home aria-expanded=${isMaking ? 'true' : 'false'} onClick=${() => setAdds(isMaking ? null : { keeper: null })}>
-            <${ShellIcon} name="plus" size=${13} />${say('새 순서', 'New order')}
-          </button>
-        `}
+        <div className="mdl-section-acts">
+          <${ContextCap} />
+          ${mayChange && orders.length > 0 && shown.keepers.length > 0 && html`
+            <button type="button" className="btn-ghost btn-sm" ...${opens('everybody')}>${say('모든 Keeper의 모델 정하기', 'Set models for all Keepers')}</button>
+          `}
+          ${mayChange && html`
+            <button type="button" className="btn-ghost btn-sm" data-focus-home ...${opens('nobody')}>
+              <${ShellIcon} name="plus" size=${13} />${say('새 순서', 'New order')}
+            </button>
+          `}
+        </div>
+        <p className="mdl-hint">
+          ${say('1번부터 호출합니다. 한도를 다 쓰거나 응답하지 못하면 다음으로 넘어갑니다.', 'Number 1 is called first. When it cannot answer, the next one is.')}
+          ${mayChange && orders.length > 1 && shown.keepers.length > 0 && ` ${say('Keeper를 누르거나 끌면 다른 순서로 옮깁니다.', 'Press or drag a Keeper to move it to another order.')}`}
+        </p>
       </header>
       ${isMaking && html`<${NewOrder}
-        keeper=${adds.keeper} onClose=${() => setAdds(null)} onMade=${(name: string) => setKept([...kept, name])} onSaved=${(name: string) => {
+        users=${adds} onClose=${() => setAdds(null)} onMade=${(name: string) => setKept([...kept, name])} onSaved=${(name: string) => {
           sought.value = null
           setSaved({ name })
         }}

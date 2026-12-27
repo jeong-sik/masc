@@ -585,9 +585,8 @@ let render_keeper_health_charts ~grid ~(rect : Rect.t) ~(theme : Theme.t)
             ignore (draw_age left);
             Card.draw_v_hairline ~bg grid ~x:(right.x - 1) ~y:chart_rect.y
               ~h:chart_h ~theme;
-            ignore
-              (Memory_charts.draw_facts_trend grid ~rect:right ~theme
-                 ~caps:default_caps ~lang ~bg ~observed_derived row.facts_by_hour);
+            Memory_charts.draw_facts_trend grid ~rect:right ~theme ~caps:default_caps ~lang
+              ~bg ~observed_derived row.facts_by_hour;
             chart_h
         | _ -> draw_age chart_rect
       else draw_age chart_rect

@@ -6,7 +6,7 @@ import type { Remembered } from '../src/remember.ts'
 
 /** A drawing of elements without a box, each with the mark of the one that it stands in. */
 const drawing = (within: Readonly<Record<string, string>>): Remembered => ({
-  frame: { width: 390, height: 844, fixed: false, dark: false }, among: [], width: 390, height: 844, long: 844, names: {}, nodes: [], lined: {}, many: { sizes: 0, weights: 0, faces: 0 }, prints: { columns: 13, tiles: '' }, built: { places: {}, parts: {} },
+  frame: '390', width: 390, height: 844, long: 844, names: {}, nodes: [], lined: {}, many: { sizes: 0, weights: 0, faces: 0 }, prints: { columns: 13, tiles: '' }, built: { places: {}, parts: {} },
   worn: {
     rules: [], dresses: [{ style: {}, rules: [] }], text: '', shared: [],
     looks: Object.fromEntries(Object.entries(within).map(([mark, holder]) => [mark, { dress: 0, attributes: {}, bare: { tag: 'div', within: holder, words: '' } }])),

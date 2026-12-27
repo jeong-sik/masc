@@ -137,14 +137,19 @@ let everybody (settings : Wire_models.t) =
     | first :: rest ->
         let order = Models_words.owner (In_order first.name) in
         let those =
-          match List.length rest with
-          | 0 -> order
-          | also ->
+          match rest with
+          | [] -> order
+          | [ second ] ->
+              let name (o : order) = Models_words.quoted (Say.literal o.name) in
+              let first = name first and second = name second in
+              Say.make
+                ~ko:(Printf.sprintf "%s, %s 순서" first.ko second.ko)
+                ~en:(Printf.sprintf "%s and %s" first.en second.en)
+          | _ :: _ :: _ ->
+              let also = List.length rest in
               Say.make
                 ~ko:(Printf.sprintf "%s 외 %d개" order.ko also)
-                ~en:
-                  (Printf.sprintf "%s and %d other %s" order.en also
-                     (plural also "order" "orders"))
+                ~en:(Printf.sprintf "%s and %d other orders" order.en also)
         in
         [
           calm
@@ -246,10 +251,28 @@ let everybody (settings : Wire_models.t) =
                (Printf.sprintf "%d models have invalid settings. Update them." misfits));
       ]
   in
+  (* Settings that the server does not run can be without an order that is still there. *)
+  let astray =
+    match if runs then Models_rows.patches_astray settings else [] with
+    | [] -> []
+    | first :: rest ->
+        let patches = Models_words.some_patches first rest in
+        [
+          urgent
+            ~ko:
+              (patches.ko
+              ^ "에 적힌 순서가 없습니다. 대시보드의 패치베이에서 다른 순서를 고르세요.")
+            ~en:
+              (Printf.sprintf
+                 "The order written in %s is gone. Choose another one in the dashboard's \
+                  Patchbay."
+                 patches.en);
+        ]
+  in
   List.concat
     [
       halted settings; all; cannot; no_model; may_not; later; idle_jobs; absent; login;
-      key; keyless; refused; to_change;
+      key; keyless; refused; to_change; astray;
     ]
 
 let places (settings : Wire_models.t) =

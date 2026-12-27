@@ -375,7 +375,7 @@ typed authority만 소비한다. downstream에서 raw `Host`/`:authority`를 다
 | `/health/live` | `live` | 200 |
 | `/health/ready` | `ready`, `phase` | 준비됐으면 200, 아니면 503 |
 
-`phase` 는 `blocking`, `lazy`, `ready`, `degraded` 중 하나다. `/health/live` 와
+`phase` 는 `blocking`, `ready`, `degraded` 중 하나다. `/health/live` 와
 `/health/ready` 는 credential 을 읽지 않고 모든 요청에 같은 본문을 준다.
 
 `/health` 는 `Auth_gate` 로 요청이 누구인지 판정한다

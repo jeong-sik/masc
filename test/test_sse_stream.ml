@@ -37,9 +37,7 @@ let test_format_event_preserves_multiline_data () =
 let register_exn ~principal:auth ?kind ?(on_disconnect = ignore) ?observer_instance_id session_id ~last_event_id =
   (* Pre-create the MCP session so registration validates an existing
      session rather than auto-bootstrapping one (security/sse-auth-validation). *)
-  let (_ : Session.McpSessionStore.mcp_session) =
-    Session.McpSessionStore.get_or_create ~id:session_id ()
-  in
+  Mcp_session_store.touch ~id:session_id ();
   match Sse.register ~may_read:(fun _ -> true) ?kind ~on_disconnect ?observer_instance_id ~principal:auth session_id ~last_event_id with
   | Ok result -> result
   | Error e ->

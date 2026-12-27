@@ -268,9 +268,8 @@ let with_server_eio_ready f =
 let with_server_state_ready f =
   let previous = Masc.Server_startup_state.snapshot () in
   Fun.protect ~finally:(fun () -> Masc.Server_startup_state.For_testing.restore previous) (fun () ->
-    match Masc.Server_startup_state.mark_state_ready () with
-    | Ok () -> f ()
-    | Error error -> failwith (Masc.Server_startup_state.state_ready_error_to_string error))
+    Masc.Server_startup_state.mark_state_ready ();
+    f ())
 
 (** All user configuration and cache discovery remains below the isolated
     workspace; child crash fixtures inherit these exact private paths. *)
@@ -511,6 +510,13 @@ let keeper_capability_surface
     ~skill_names:None
     ~global_skill_catalog:Masc.Keeper_skill_catalog.empty
     ~skill_inventory:(Masc.Keeper_skill_inventory.of_snapshot snapshot)
+;;
+
+(** The file that the backend first writes a new version of [path] into. A
+    directory of that name makes every write of [path] fail. *)
+let write_stage path =
+  Filename.concat (Filename.dirname path)
+    (Backend_file_key.staging_leaf (Filename.basename path) ~slot:0)
 ;;
 
 (** Test fixture parser for current-schema [keeper_meta] JSON. Focused fixtures

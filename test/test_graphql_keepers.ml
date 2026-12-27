@@ -921,14 +921,14 @@ let test_other_roots_execute_on_the_pool () =
     | Error detail -> Alcotest.fail detail
   in
   (match
-     World_memory_store.upsert_fact ~base_path ~now:100. ~actor:"alpha" ~fact_id ~claim
+     World_memory_facts.put ~base_path ~now:100. ~actor:"alpha" ~fact_id ~claim
        ~category:Keeper_memory_os_types.Fact ~facets:[ "ops" ] ~scope:world_scope
        ~provenance:
          (World_memory_types.Proposed_by { keeper_id = "alpha"; source_fact_ids = [] })
        ~lifecycle:World_memory_types.Canonical
    with
    | Ok _ -> ()
-   | Error error -> Alcotest.fail (World_memory_store.error_to_string error));
+   | Error error -> Alcotest.fail (World_memory_db.error_to_string error));
   with_pending_confirm_read_result (Ok []) @@ fun () ->
   Fun.protect ~finally:Lane_addon_runtime.For_testing.reset @@ fun () ->
   let roots =

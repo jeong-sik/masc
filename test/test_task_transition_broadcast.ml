@@ -863,9 +863,8 @@ let test_verdict_activity_tracks_the_committed_terminal () =
     ]
 ;;
 
-(* What the evaluator read rides on the verdict's activity event. A subscriber
-   to task transitions is told the verdict alone, and a verdict that names no
-   reads carries no member. *)
+(* What the evaluator read rides on the verdict's activity event. A verdict
+   that names no reads carries no member. *)
 let test_verdict_activity_carries_what_the_evaluator_read () =
   let no_reads =
     `Assoc [ "reads", `List []; "record", `Int 0; "live", `Int 0; "other", `Int 0; "unjournaled", `Int 0 ]
@@ -874,22 +873,17 @@ let test_verdict_activity_carries_what_the_evaluator_read () =
     (fun reads ->
       with_test_env (fun config ~baseline_seq:_ ->
         let previous_activity = Atomic.get Workspace_hooks.activity_emit_fn in
-        let previous_push = Atomic.get Workspace_hooks.push_task_event_fn in
-        let pushes = ref [] in
         let entity (value : Workspace_hooks.activity_entity) =
           Activity_graph.entity ~kind:value.kind value.id
         in
         Fun.protect
           ~finally:(fun () ->
-            Atomic.set Workspace_hooks.activity_emit_fn previous_activity;
-            Atomic.set Workspace_hooks.push_task_event_fn previous_push)
+            Atomic.set Workspace_hooks.activity_emit_fn previous_activity)
           (fun () ->
             Atomic.set Workspace_hooks.activity_emit_fn
               (fun config ~actor ?subject ~kind ~payload ~tags () ->
                 ignore (Activity_graph.emit config ~actor:(entity actor)
                   ?subject:(Option.map entity subject) ~kind ~payload ~tags ()));
-            Atomic.set Workspace_hooks.push_task_event_fn
-              (fun ~event_type ~details -> pushes := (event_type, details) :: !pushes);
             let task_id = "task-17" in
             seed config (make_task ~id:task_id ~status:D.Todo);
             check_ok "claim" (transition config ~task_id ~action:D.Claim ());
@@ -917,33 +911,19 @@ let test_verdict_activity_carries_what_the_evaluator_read () =
                   | Some subject -> String.equal subject.kind "task" && String.equal subject.id task_id
                   | None -> false)
             in
-            (match
-               List.find_opt
-                 (fun (event : Activity_graph.event) -> String.equal event.kind "task.approved")
-                 events
-             with
-             | None -> Alcotest.fail "no verdict activity event"
-             | Some event ->
-               let open Yojson.Safe.Util in
-               Alcotest.(check bool)
-                 "the verdict activity carries the reads it was given, or no member"
-                 true
-                 (Yojson.Safe.equal (member "evidence_reads" event.payload)
-                    (Option.value reads ~default:`Null)));
-            let verdict_pushes =
-              List.filter
-                (fun (_, details) ->
-                   match List.assoc_opt "action" details with
-                   | Some (`String action) -> String.equal action "completion_verdict"
-                   | _ -> false)
-                !pushes
-            in
-            Alcotest.(check bool)
-              "the verdict was pushed once, and the push does not carry the reads"
-              true
-              (match verdict_pushes with
-               | [ (_, details) ] -> not (List.mem_assoc "evidence_reads" details)
-               | _ -> false))))
+            match
+              List.find_opt
+                (fun (event : Activity_graph.event) -> String.equal event.kind "task.approved")
+                events
+            with
+            | None -> Alcotest.fail "no verdict activity event"
+            | Some event ->
+              let open Yojson.Safe.Util in
+              Alcotest.(check bool)
+                "the verdict activity carries the reads it was given, or no member"
+                true
+                (Yojson.Safe.equal (member "evidence_reads" event.payload)
+                   (Option.value reads ~default:`Null)))))
     [ Some no_reads; None ]
 ;;
 

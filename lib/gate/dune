@@ -31,6 +31,7 @@
   gate_connector_binding_request
   gate_connector_observability
   discord_gateway_client
+  discord_gateway_dispatch
   discord_gateway_state
   discord_rest_client
   discord_voice_clip
@@ -60,6 +61,7 @@
   slack_observability
   gate_rest_json
   gate_protocol
+  gateway_socket
   gate_surface
   gate_time_util
   imessage_applescript
@@ -92,6 +94,7 @@
   ; Voice message waveforms travel as base64 in payload_json.
   base64
   masc.watched_work
+  masc.agent_core.http_retry_after
   masc.http_client
   masc.masc_log
   masc.secret_patterns

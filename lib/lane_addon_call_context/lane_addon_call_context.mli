@@ -14,9 +14,27 @@ type admission =
   | Webhook_recipient of string
   | Checked_webhook_recipient of {event_id:string; recheck:dispatch_check}
 
+val stored_file_marker : string
+val stored_file_mark : max_bytes:int -> string * Yojson.Safe.t
+(** What a package adds to a string property of an exported tool whose value
+    names a stored file. [max_bytes] is the largest file the argument takes. *)
+
+type file = { mime_type : string; bytes : string }
+(** A stored file that the host read for the Keeper that calls. *)
+
+type sent_files
+val no_files : sent_files
+val files_to_send : (string * file) list -> sent_files
+(** Each file under the reference that the arguments name it with. The bytes
+    are written as base64 here, so a large file is a host thread's work. *)
+
 type t = private { tool : string; arguments : Yojson.Safe.t; principal : principal;
   controller : Machine_controller_contract.admission option;
-  webhook_event_id : string option }
+  webhook_event_id : string option;
+  files : (string * file) list }
+(** [files] holds what the marked arguments of this call name, and nothing
+    else: the arguments keep the reference, and a worker finds the file under
+    it. It has no other way to a stored file. *)
 val webhook_input_schema : Yojson.Safe.t -> (Yojson.Safe.t option, string) result
 (** [Some schema] is the input contract without the single root recipient
     marker. An absent marker gives [None]. Malformed markers are refused. *)
@@ -24,7 +42,7 @@ val tool_name : string
 val operator_tool : string
 (** The host's private operator port. Only the host calls it. *)
 
-val to_json_with_admission : admission:admission option ->
+val to_json_with_admission : admission:admission option -> files:sent_files ->
   tool:string -> arguments:Yojson.Safe.t -> principal:principal -> Yojson.Safe.t
 (** [Webhook_recipient event_id] is the host's attestation of delivery to this
     Keeper. A tool argument with the same spelling has no such authority.
@@ -63,8 +81,10 @@ val effects_tool : string
 (** The private port when explicitly opted into and not already named as an
     action or export. It takes no arguments and answers {!effects_to_json}. *)
 
+val effects_marker : string
 val effects_input_schema : Yojson.Safe.t
-(** Empty arguments with a namespaced, versioned opt-in annotation. *)
+(** Empty arguments with a namespaced, versioned opt-in annotation, the
+    [effects_marker]. *)
 val supports_effects_tool : Yojson.Safe.t -> bool
 (** Whether the input schema contains exactly one supported opt-in marker. *)
 

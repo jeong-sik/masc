@@ -2,7 +2,6 @@
 
     Bridges task FSM transitions (AwaitingVerification state) with:
     - Board system (visibility posts for completion authorities)
-    - SSE events (masc:verification:requested, :verdict, :rejected)
     - Verification storage (.masc/verifications/)
 
     @since Phase B+C *)
@@ -244,36 +243,25 @@ let notify_submit_for_verification
     ("evidence_refs", `List (List.map (fun s -> `String s) evidence_refs));
     ("criteria", `List (List.map Verification.criterion_to_yojson spec.criteria));
   ] @ spec.evidence_fields) in
-  let () =
-    match Board_dispatch.create_post
-      ~author:"system"
-      ~content:spec.board_content
-      ~title:spec.board_title
-      ~post_kind:Board.System_post
-      ~meta_json
-        (* Unlisted: the completion authority reads the verification store,
-           not the Board, and the operator reads the post by id. No keeper
-           needs to discover a request receipt, so none judges it. *)
-      ~visibility:Board.Unlisted
-      ~hearth:"verification"
-      ()
-    with
-    | Ok _ -> ()
-    | Error e ->
-      Log.Task.error
-        ~keeper_name:task.id
-        "board post failed (task=%s vrf=%s): %s"
-        task.id verification_id (Board.Post_publication_failure.to_string e)
-  in
-  Subscriptions.push_event_to_sessions (`Assoc ([
-    ("type", `String "masc/verification/requested");
-    ("task_id", `String task.id);
-    ("verification_id", `String verification_id);
-    ("worker", `String assignee);
-    ("evidence_refs", `List (List.map (fun s -> `String s) evidence_refs));
-    ("timestamp", `Float (Time_compat.now ()));
-  ] @ spec.evidence_fields));
-  ()
+  match Board_dispatch.create_post
+    ~author:"system"
+    ~content:spec.board_content
+    ~title:spec.board_title
+    ~post_kind:Board.System_post
+    ~meta_json
+      (* Unlisted: the completion authority reads the verification store,
+         not the Board, and the operator reads the post by id. No keeper
+         needs to discover a request receipt, so none judges it. *)
+    ~visibility:Board.Unlisted
+    ~hearth:"verification"
+    ()
+  with
+  | Ok _ -> ()
+  | Error e ->
+    Log.Task.error
+      ~keeper_name:task.id
+      "board post failed (task=%s vrf=%s): %s"
+      task.id verification_id (Board.Post_publication_failure.to_string e)
 
 let completion_authority_fields (authority : Masc_domain.completion_authority) =
   [ ( "authority_kind"
@@ -282,8 +270,7 @@ let completion_authority_fields (authority : Masc_domain.completion_authority) =
     , `String (Masc_domain.completion_authority_actor authority) )
   ]
 
-let verification_verdict_fields
-      ~event_type
+let verification_verdict_metadata
       ~(authority : Masc_domain.completion_authority)
       ~task_id
       ~verification_id
@@ -292,54 +279,13 @@ let verification_verdict_fields
   let verdict_name =
     Masc_domain.Completion_verdict_tag.to_string (Masc_domain.completion_verdict_tag verdict)
   in
-  [ ("type", `String event_type)
-  ; ("task_id", `String task_id)
-  ; ("verification_id", `String verification_id)
-  ]
-  @ completion_authority_fields authority
-  @ [ "verdict", `String verdict_name ]
-
-let verification_verdict_metadata
-      ~(authority : Masc_domain.completion_authority)
-      ~task_id
-      ~verification_id
-      ~(verdict : Masc_domain.completion_verdict)
-  =
   `Assoc
-    (verification_verdict_fields
-       ~event_type:"verification_verdict"
-       ~authority
-       ~task_id
-       ~verification_id
-       ~verdict)
-
-let verdict_event_json
-      ~(authority : Masc_domain.completion_authority)
-      ~task_id
-      ~verification_id
-      ~(verdict : Masc_domain.completion_verdict)
-      ~notes
-      ~timestamp
-  =
-  let event_type =
-    match verdict with
-    | Masc_domain.Verdict_approved -> "masc/verification/verdict"
-    | Masc_domain.Verdict_rejected _ -> "masc/verification/rejected"
-  in
-  let detail_fields =
-    match verdict with
-    | Masc_domain.Verdict_approved -> [ "notes", `String notes ]
-    | Masc_domain.Verdict_rejected { reason; flaws = _ } -> [ "reason", `String reason ]
-  in
-  `Assoc
-    (verification_verdict_fields
-       ~event_type
-       ~authority
-       ~task_id
-       ~verification_id
-       ~verdict
-     @ detail_fields
-     @ [ "timestamp", `Float timestamp ])
+    ([ ("type", `String "verification_verdict")
+     ; ("task_id", `String task_id)
+     ; ("verification_id", `String verification_id)
+     ]
+     @ completion_authority_fields authority
+     @ [ "verdict", `String verdict_name ])
 
 let post_verdict_board
       ~(authority : Masc_domain.completion_authority)
@@ -382,15 +328,7 @@ let notify_approve_verification
     ~content:(Printf.sprintf "Approved task %s (vrf:%s)%s"
                 task_id
                 verification_id
-                (if notes = "" then "" else " — " ^ notes));
-  Subscriptions.push_event_to_sessions
-    (verdict_event_json
-       ~authority
-       ~task_id
-       ~verification_id
-       ~verdict:Masc_domain.Verdict_approved
-       ~notes
-       ~timestamp:(Time_compat.now ()))
+                (if notes = "" then "" else " — " ^ notes))
 
 let notify_reject_verification
       ~task_id
@@ -398,22 +336,13 @@ let notify_reject_verification
       ~verification_id
       ~reason
   =
-  let verdict = Masc_domain.Verdict_rejected { reason; flaws = None } in
   post_verdict_board
     ~authority
     ~task_id
     ~verification_id
-    ~verdict
+    ~verdict:(Masc_domain.Verdict_rejected { reason; flaws = None })
     ~content:(Printf.sprintf "Rejected task %s (vrf:%s): %s"
-                task_id verification_id reason);
-  Subscriptions.push_event_to_sessions
-    (verdict_event_json
-       ~authority
-       ~task_id
-       ~verification_id
-       ~verdict
-       ~notes:""
-       ~timestamp:(Time_compat.now ()))
+                task_id verification_id reason)
 
 (* The destructive 24h verification deadline rescue is removed. With the
    verification sub-state folded into [task_status], the illegal Todo+Pending
@@ -431,7 +360,3 @@ type stall_disposition =
   | Original_observation_scheduled of { delay : retry_delay }
   | Original_repair_required
   | No_retry_armed
-
-module For_testing = struct
-  let verdict_event_json = verdict_event_json
-end

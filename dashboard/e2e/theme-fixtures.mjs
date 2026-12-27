@@ -241,6 +241,21 @@ async function answer(request, response, missing, observers, held) {
               secret: false, writable: true, description: '서버 로그 레벨',
               enum_values: ['debug', 'info', 'warn', 'error'],
             }],
+          }, {
+            id: 'routing_failover', title: 'Routing', field_count: 3, fields: [
+              { key: 'enable_thinking', type: 'boolean', current_value: true, default_value: true },
+              {
+                key: 'temperature', type: 'float', current_value: 0.4, default_value: 0.7, value_state: 'written_unlike_shipped',
+                range: { kind: 'float', min_inclusive: 0, min_exclusive: null, max_inclusive: 2, max_exclusive: null },
+              },
+              {
+                key: 'first_event_timeout_sec', type: 'integer', unit: 'seconds', current_value: 120, default_value: 120,
+                range: { kind: 'integer', min_inclusive: 1, max_inclusive: null },
+              },
+            ].map(field => ({
+              table: 'turn', full_key: 'turn.' + field.key, shipped_value: field.default_value, provenance: 'project',
+              value_state: 'written_as_shipped', reload_scope: 'hot_reload', secret: false, writable: true, description: field.key, ...field,
+            })),
           }],
         },
       })

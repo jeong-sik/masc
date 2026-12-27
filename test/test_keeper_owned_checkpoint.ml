@@ -9,7 +9,7 @@ module Store = Keeper_checkpoint_store
 let history_retained () =
   File_setting.(read checkpoint_history_retained)
 
-let () = Server_startup_state.mark_state_ready () |> Result.get_ok
+let () = Server_startup_state.mark_state_ready ()
 
 let make_checkpoint ~session_id ~turn_count ~marker =
   let messages = [

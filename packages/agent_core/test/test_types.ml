@@ -75,27 +75,6 @@ let test_empty_stop_reason () =
       (Printf.sprintf "expected Unknown for empty, got %s" (Types.show_stop_reason sr))
 ;;
 
-let test_model_to_string () =
-  Alcotest.(check string)
-    "exact opus"
-    "claude-opus-5-5"
-    (Types.model_to_string "claude-opus-5-5");
-  Alcotest.(check string)
-    "exact sonnet"
-    "claude-sonnet-5"
-    (Types.model_to_string "claude-sonnet-5");
-  Alcotest.(check string)
-    "exact fable"
-    "claude-fable-5"
-    (Types.model_to_string "claude-fable-5");
-  Alcotest.(check string) "custom" "my-model" (Types.model_to_string "my-model")
-;;
-
-let test_role_to_string () =
-  Alcotest.(check string) "user" "user" (Types.role_to_string Types.User);
-  Alcotest.(check string) "assistant" "assistant" (Types.role_to_string Types.Assistant)
-;;
-
 let test_param_type_to_string () =
   Alcotest.(check string) "string" "string" (Types.param_type_to_string Types.String);
   Alcotest.(check string) "integer" "integer" (Types.param_type_to_string Types.Integer);
@@ -1239,10 +1218,8 @@ let () =
         ; Alcotest.test_case "unknown stop reason" `Quick test_unknown_stop_reason
         ; Alcotest.test_case "empty stop reason" `Quick test_empty_stop_reason
         ] )
-    ; "model", [ Alcotest.test_case "model_to_string" `Quick test_model_to_string ]
     ; ( "role"
-      , [ Alcotest.test_case "role_to_string" `Quick test_role_to_string
-        ; Alcotest.test_case "role_of_string" `Quick test_role_of_string
+      , [ Alcotest.test_case "role_of_string" `Quick test_role_of_string
         ; Alcotest.test_case "system/tool strings" `Quick test_role_system_tool_strings
         ] )
     ; ( "param_type"

@@ -10,16 +10,13 @@ let names_said = 4
 let users (settings : Wire_models.t) name =
   match List.map (fun (k : keeper) -> k.name) (Models_rows.walkers settings name) with
   | [] when Option.equal String.equal settings.spare_order (Some name) ->
-      Say.make ~ko:"다른 순서의 모델이 모두 실패하면 해당 순서의 Keeper가 여기로 넘어옵니다."
-        ~en:"Used as fallback when every model in another order fails."
+      Models_reach.of_the_spare
   | [] ->
       Say.make ~ko:"이 순서를 사용하는 Keeper가 아직 없습니다." ~en:"No Keeper uses this order yet."
   | names ->
-      let count = List.length names in
-      let said = String.concat ", " (List.filteri (fun i _ -> i < names_said) names) in
-      let rest = count - names_said in
-      let who = Models_reach.keepers count in
-      if rest <= 0 then
+      let said, rest = Models_reach.first_names ~most:names_said names in
+      let who = Models_reach.keepers (List.length names) in
+      if rest = 0 then
         Say.make
           ~ko:(Printf.sprintf "%s이 사용 중입니다: %s." who.ko said)
           ~en:(Printf.sprintf "Used by %s: %s." who.en said)
@@ -77,10 +74,23 @@ let followers settings name =
           ~en:(Printf.sprintf "%s %s it%s." what.en (if count = 1 then "follows" else "follow") also_en);
       ]
 
+let patches settings name =
+  match List.map (fun (p : patch) -> p.name) (Models_rows.patches settings name) with
+  | [] -> []
+  | first :: rest ->
+      let said = Models_words.some_patches first rest in
+      [
+        Say.make
+          ~ko:(Printf.sprintf "%s에서 이 순서를 호출합니다." said.ko)
+          ~en:(Printf.sprintf "Called from %s." said.en);
+      ]
+
 let order settings name =
   match List.find_opt (fun (o : order) -> String.equal o.name name) settings.orders with
   | None -> []
-  | Some order -> users settings name :: (narrowest settings order @ followers settings name)
+  | Some order ->
+      (users settings name :: patches settings name)
+      @ narrowest settings order @ followers settings name
 
 (* {1 A step} *)
 

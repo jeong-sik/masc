@@ -581,9 +581,10 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
 
 1. **Models**: which model answers each Keeper, and which account pays. One
    sentence on top says whether every Keeper can be answered now. Below it:
-   - **Orders**: the models to try, first to last. The dot tells whether a model
-     can answer, and the one that answers now is marked. A resting model says when
-     it returns. Orders nobody uses are folded into one line.
+   - **Orders**: the models to try, first to last, with the Keepers that use them.
+     The dot tells whether a model can answer, and the one that answers now is
+     marked. A resting model says when it returns. Orders that no Keeper and no
+     patch uses are folded into one line, and `d` on it removes all of them.
    - **Shared model accounts**: each service with its accounts in the order they
      are called, their 5-hour and weekly use, when a resting account returns, and
      how long ago an account that needs you refused.
@@ -606,29 +607,33 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    | `Enter` | Change the selected model, or open the settings of the order, account or job |
    | `+` | Add a model after the last one |
    | `<` / `>` | Move the model or the account earlier / later |
-   | `e` | Replace this model everywhere it is used |
+   | `e` | Replace the selected model everywhere it is used, or choose the one to replace |
    | `d` | Take the model out, disconnect the account, or remove the order. Before an account goes, the models that only it answers are listed |
    | `x` | Stop sending the values set on this model, such as a temperature |
-   | `n` | Make a new order |
+   | `*` | Set the models for all Keepers: they are called in the order they are added with `+` |
+   | `n` | Make a new order, and leave the Keepers on theirs |
    | `w` | Move Keepers to another order |
+   | `c` | Set the context limit of the orders that have none of their own |
    | `a` | Connect a model account |
    | `l` | Sign in to the account again, or see the command that does it, or replace its key |
    | `t` | Ask the models of the order, or the account, for one short answer |
    | `u` | Undo the last change |
 
-   Models, Keepers and orders are picked from a list, and typing narrows it. For a
-   model, the effort can follow the name: `sol high`. For the first model of a new
-   order its context limit can too, as in `sol high 200k`, and for a model nobody
-   describes so can the size of its context. `←` and `→` still change the effort.
-   A model the list does not have is offered through the services the order calls
-   already. For another one, write the service first: `codex gpt-nova-7 high 300k`.
-   A change is saved at once. When one is refused, the list it was chosen in
-   opens again with the reason. If somebody else saved first, the screen reads
-   the new settings and offers the same change again. While a list or a field is
-   open, what you paste goes into it or nowhere. When the list of models misses
-   one, its line `Find more on …` asks the server of that account which models it
-   has. For a model nobody describes, the window asks how large its context is,
-   and lets you say whether it reads images.
+   Models, Keepers and orders are picked from a list, and typing narrows it.
+   Beside a model stands its service: when it can be called again, or how much
+   is used of its account with the most left. For a model, the effort can
+   follow the name: `sol high`. For the first model of a new order its context
+   limit can too, as in `sol high 200k`, and for a model nobody describes so
+   can the size of its context. `←` and `→` still change the effort. A model
+   the list does not have is offered through the services the order calls
+   already. For another one, write the service first: `codex gpt-nova-7 high
+   300k`. A change is saved at once. When one is refused, the list it was
+   chosen in opens again with the reason. If somebody else saved first, the
+   screen reads the new settings and offers the same change again. While a
+   list or a field is open, what you paste goes into it or nowhere. When the
+   list of models misses one, its line `Find more on …` asks the server of
+   that account which models it has. For a model nobody describes, the window
+   asks how large its context is, and lets you say whether it reads images.
 
    `a` lists what can be connected: first the logins, keys and model servers
    that are on this computer already, which `Enter` connects, and then every

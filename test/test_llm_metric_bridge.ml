@@ -20,48 +20,6 @@ let find_otel_sample name ~labels =
     String.equal sample.name name && same_labels labels sample.labels)
 ;;
 
-let test_metric_names_stable () =
-  Alcotest.(check string)
-    "requests started metric"
-    "masc_llm_provider_requests_started_total"
-    Metrics.metric_llm_provider_requests_started;
-  Alcotest.(check string)
-    "errors metric"
-    "masc_llm_provider_errors_total"
-    Metrics.metric_llm_provider_errors;
-  Alcotest.(check string)
-    "errors by reason metric"
-    "masc_llm_provider_errors_by_reason_total"
-    Metrics.metric_llm_provider_errors_by_reason;
-  Alcotest.(check string)
-    "retries metric"
-    "masc_llm_provider_retries_total"
-    Metrics.metric_llm_provider_retries;
-  Alcotest.(check string)
-    "input tokens metric"
-    "masc_llm_provider_input_tokens_total"
-    Metrics.metric_llm_provider_input_tokens;
-  Alcotest.(check string)
-    "output tokens metric"
-    "masc_llm_provider_output_tokens_total"
-    Metrics.metric_llm_provider_output_tokens;
-  Alcotest.(check string)
-    "tool calls metric"
-    "masc_llm_provider_tool_calls_total"
-    Metrics.metric_llm_provider_tool_calls;
-  Alcotest.(check string)
-    "request latency clamped metric"
-    "masc_llm_provider_request_latency_clamped_total"
-    Metrics.metric_llm_provider_request_latency_clamped;
-  Alcotest.(check string)
-    "streaming first chunk metric"
-    "masc_llm_provider_streaming_first_chunk_seconds"
-    Metrics.metric_llm_provider_streaming_first_chunk;
-  Alcotest.(check string)
-    "streaming inter chunk metric"
-    "masc_llm_provider_streaming_inter_chunk_seconds"
-    Metrics.metric_llm_provider_streaming_inter_chunk
-
 let test_metric_store_exports_otel_samples () =
   let model_id = Printf.sprintf "bridge-otel-sample-%d" (Unix.getpid ()) in
   let provider = "bridge-otel-provider" in
@@ -917,8 +875,6 @@ let () =
     [
       ( "metrics",
         [
-          Alcotest.test_case "metric names are stable" `Quick
-            test_metric_names_stable;
           Alcotest.test_case "metric store exports OTel samples" `Quick
             test_metric_store_exports_otel_samples;
           Alcotest.test_case "metric store registers OTel source once" `Quick

@@ -1,0 +1,203 @@
+open Result.Syntax
+open World_memory_types
+module Sql = World_memory_db.Sql
+
+let max_rendered_bytes = 8_192
+let max_retained = 64
+
+(* The text shows the first facts only. The id breaks ties, so that the order
+   does not depend on what was read first. *)
+let facts_by_rank (facts : world_fact list) =
+  let order (a : world_fact) (b : world_fact) =
+    match Int.compare (lifecycle_rank a.lifecycle) (lifecycle_rank b.lifecycle) with
+    | 0 ->
+      (match Int.compare b.updated_seq a.updated_seq with
+       | 0 -> String.compare a.fact_id b.fact_id
+       | later -> later)
+    | rank -> rank
+  in
+  List.sort order facts
+;;
+
+type kinds =
+  { wiki : int
+  ; artifacts : int
+  ; resources : int
+  }
+
+let kinds (entries : index_entry list) =
+  List.fold_left
+    (fun kinds (entry : index_entry) ->
+       match entry.kind with
+       | Wiki_page -> { kinds with wiki = kinds.wiki + 1 }
+       | Artifact -> { kinds with artifacts = kinds.artifacts + 1 }
+       | Mcp_resource -> { kinds with resources = kinds.resources + 1 })
+    { wiki = 0; artifacts = 0; resources = 0 }
+    entries
+;;
+
+let newest_seq ~(facts : world_fact list) ~(entries : index_entry list) =
+  let newest = List.fold_left (fun seq (fact : world_fact) -> max seq fact.updated_seq) 0 facts in
+  List.fold_left (fun seq (entry : index_entry) -> max seq entry.updated_seq) newest entries
+;;
+
+let one_line = String.map (fun c -> if Char.code c < 0x20 || Char.code c = 0x7f then ' ' else c)
+
+(* Room for the line that says how many are left out. *)
+let rest_line_bytes = 96
+
+let within ~bytes ~rest lines =
+  let bytes = max rest_line_bytes bytes in
+  let rec take shown used = function
+    | [] -> List.rev shown
+    | line :: later ->
+      let used = used + 1 + String.length line in
+      let reserved = if List.is_empty later then 0 else rest_line_bytes in
+      if used + reserved <= bytes
+      then take (line :: shown) used later
+      else
+        List.rev
+          (Printf.sprintf "- ... (+%d more %s)" (1 + List.length later) rest :: shown)
+  in
+  take [] 0 lines
+;;
+
+(* The hash covers what the bounded text leaves out. *)
+let sha256 ~facts ~entries =
+  let add_fact hash (fact : world_fact) =
+    Agent_core_sha256.feed_string hash
+      (Printf.sprintf "F|%s|%s|%s|%s|%d\n" fact.fact_id (lifecycle_to_string fact.lifecycle)
+         (scope_to_string fact.scope) fact.claim fact.revision)
+  and add_entry hash (entry : index_entry) =
+    Agent_core_sha256.feed_string hash
+      (Printf.sprintf "I|%s|%s|%s|%s|%s\n" entry.entry_id (index_entry_kind_to_string entry.kind)
+         entry.title entry.uri (Option.value ~default:"" entry.sha256))
+  in
+  let hash = List.fold_left add_fact (Agent_core_sha256.init ()) facts in
+  List.fold_left add_entry hash entries |> Agent_core_sha256.get |> Agent_core_sha256.to_hex
+;;
+
+let fact_line (fact : world_fact) =
+  Printf.sprintf "- [%s|%s|%s] (%s) %s" (lifecycle_to_string fact.lifecycle)
+    (scope_to_string fact.scope)
+    (Keeper_memory_os_types.category_to_string fact.category)
+    fact.fact_id (one_line fact.claim)
+;;
+
+let max_topics = 12
+
+let index_line kinds (entries : index_entry list) =
+  let topics =
+    List.concat_map (fun (entry : index_entry) -> entry.facets) entries
+    |> List.sort_uniq String.compare
+    |> List.take max_topics
+  in
+  Printf.sprintf
+    "- [index_summary] wiki=%d published_artifacts=%d mcp_resources=%d%s (query masc://world-memory/index)"
+    kinds.wiki kinds.artifacts kinds.resources
+    (match topics with
+     | [] -> ""
+     | _ :: _ -> " topics=[" ^ String.concat ", " topics ^ "]")
+;;
+
+(* The digest of these facts and entries as this revision, and its header line. *)
+let digest ~revision ~facts ~entries =
+  let facts = facts_by_rank facts in
+  let entries =
+    List.sort (fun (a : index_entry) (b : index_entry) -> String.compare a.entry_id b.entry_id)
+      entries
+  in
+  let kinds = kinds entries in
+  let sha256 = sha256 ~facts ~entries in
+  let fact_count = List.length facts in
+  let canonical_count =
+    List.length (List.filter (fun (fact : world_fact) -> fact.lifecycle = Canonical) facts)
+  in
+  let header =
+    Printf.sprintf
+      "MASC World Memory Digest (rev=%d; sha256=%s; facts=%d canonical=%d; wiki=%d artifacts=%d resources=%d):"
+      revision (String.sub sha256 0 12) fact_count canonical_count kinds.wiki kinds.artifacts
+      kinds.resources
+  in
+  let body =
+    match facts, entries with
+    | [], [] -> [ "No active world memory entries." ]
+    | _ :: _, _ | _, _ :: _ ->
+      let index_line = index_line kinds entries in
+      within
+        ~bytes:(max_rendered_bytes - String.length index_line - 256)
+        ~rest:
+          "active world fact(s); query masc://world-memory/claims or keeper_workspace_memory_read"
+        (List.map fact_line facts)
+      @ [ index_line ]
+  in
+  ( header
+  , { digest_revision = revision
+    ; digest_sha256 = sha256
+    ; fact_count
+    ; canonical_count
+    ; wiki_count = kinds.wiki
+    ; artifact_count = kinds.artifacts
+    ; resource_count = kinds.resources
+    ; rendered = String.concat "\n" (header :: body)
+    } )
+;;
+
+let for_reader ~reads_keeper (snapshot : World_memory_snapshot.t) =
+  let facts = World_memory_snapshot.shared_facts ~reads_keeper snapshot.facts in
+  let entries = List.filter (index_entry_readable ~reads_keeper ~facts) snapshot.entries in
+  match newest_seq ~facts ~entries with
+  | 0 -> None
+  | revision ->
+    let (_ : string), digest = digest ~revision ~facts ~entries in
+    Some digest
+;;
+
+let store db ~now ~actor ~header (digest : world_digest) =
+  let int = World_memory_db.int in
+  let* () =
+    Sql.run db ~operation:"write a digest"
+      "INSERT INTO world_digests(digest_revision, digest_sha256, fact_count, canonical_count, \
+       wiki_count, artifact_count, resource_count, rendered) \
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
+      [ int digest.digest_revision
+      ; Sqlite3.Data.TEXT digest.digest_sha256
+      ; int digest.fact_count
+      ; int digest.canonical_count
+      ; int digest.wiki_count
+      ; int digest.artifact_count
+      ; int digest.resource_count
+      ; Sqlite3.Data.TEXT digest.rendered
+      ]
+  in
+  let* () =
+    Sql.run db ~operation:"remove old digests"
+      "DELETE FROM world_digests WHERE digest_revision <= ?1"
+      [ int (digest.digest_revision - max_retained) ]
+  in
+  let* seq = World_memory_db.next_seq db in
+  World_memory_change_log.append db ~seq ~kind:Digest_committed ~evidence:None
+    ~target_id:(Printf.sprintf "digest-rev-%d" digest.digest_revision)
+    ~summary:header ~actor ~now
+;;
+
+let commit_on db ~now ~actor =
+  let* facts = World_memory_rows.facts ~include_inactive:false db in
+  let facts = List.filter (fun (fact : world_fact) -> not (is_private_scope fact.scope)) facts in
+  let* entries = World_memory_rows.index db in
+  let* latest = World_memory_rows.latest_digest db in
+  let revision =
+    Option.fold latest ~none:1 ~some:(fun (latest : world_digest) -> latest.digest_revision + 1)
+  in
+  let header, next = digest ~revision ~facts ~entries in
+  match latest with
+  | Some latest when String.equal latest.digest_sha256 next.digest_sha256 -> Ok (latest, false)
+  | Some _ | None ->
+    let+ () = store db ~now ~actor ~header next in
+    next, true
+;;
+
+let commit ~base_path ~now ~actor () =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    World_memory_db.write ~base_path ~now ~actor (commit_on ~now ~actor))
+;;

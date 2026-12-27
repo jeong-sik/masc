@@ -1370,6 +1370,10 @@ let resume_receipt_json
     ; "operation", `String "resume_owner"
     ]
 
+(* The projection of a resume that is stored while the running Keeper has not
+   taken it yet. *)
+let committed_followup_failed_projection = "committed_followup_failed"
+
 let resume_result_json ~name
     (success : Keeper_paused_work_resume_transaction.success) =
   let commit_status =
@@ -1383,7 +1387,7 @@ let resume_result_json ~name
       true, Keeper_state_machine.phase_to_string phase, None
     | Committed_followup_failed failure ->
       ( false
-      , Keeper_paused_work_operator.committed_followup_failed_projection
+      , committed_followup_failed_projection
       , Some (resume_failure_message failure) )
   in
   `Assoc

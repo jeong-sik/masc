@@ -1,9 +1,7 @@
 (** Integration tests for hooks — verify hook decisions affect Agent.run behavior.
 
     Uses a mock HTTP server (Cohttp_eio) to exercise the full agent loop
-    without any real LLM. Each test gets a unique port to avoid bind conflicts.
-
-    Pattern: test_integration.ml (OpenAI-compatible mock) *)
+    without any real LLM. Each test gets a unique port to avoid bind conflicts. *)
 
 open Agent_core
 open Types

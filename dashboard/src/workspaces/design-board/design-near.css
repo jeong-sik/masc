@@ -1,0 +1,30 @@
+/* The page of a draft, in windows over its picture. Whoever points at it points at the picture. */
+
+.db-near {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.db-near > i {
+  position: absolute;
+  width: 100%;
+}
+
+.db-near-window {
+  position: absolute;
+  left: 0;
+  overflow: hidden;
+}
+
+/* The ground of a browser window, in the colours that the page asks for. */
+.db-near-window > iframe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  border: 0;
+  background: Canvas;
+  transform-origin: 0 0;
+}

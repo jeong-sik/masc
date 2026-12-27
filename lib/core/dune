@@ -26,7 +26,6 @@
   frontmatter
   exec_buffer
   validation
-  failure_observation
   failure_effect
   fact_cell_laws
   connector_laws

@@ -166,7 +166,8 @@ type workspace_runtime
 
 type server_state = private {
   workspace_runtime : workspace_runtime;
-  session_registry : Session.registry;
+  callers : Caller_activity.t;
+  broadcast_limit : Broadcast_limit.t;
   on_sse_broadcast :
     (about:Sse_about.t -> Yojson.Safe.t -> unit) option Atomic.t;
   sw : Eio.Switch.t option;

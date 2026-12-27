@@ -29,7 +29,7 @@ open Masc
 module Http = Http_server_eio
 
 let () = Mirage_crypto_rng_unix.use_default ()
-let () = Server_startup_state.mark_state_ready () |> Result.get_ok
+let () = Server_startup_state.mark_state_ready ()
 
 let fixtures = "fixtures/keeper_roster_wire"
 let fixed_now = 1_782_000_000.0

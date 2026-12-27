@@ -33,10 +33,12 @@ export interface Draft {
   readonly note: string
   readonly who: string
   readonly at: number
-  /** `not_drawn` was tried in vain. `never_drawn` waits until a Keeper looks at the draft. */
-  readonly state: 'drawn' | 'drawing' | 'not_drawn' | 'never_drawn'
+  /** `not_drawn` was tried in vain. Whatever else has no picture is `drawing`: the worker makes it by itself. */
+  readonly state: 'drawn' | 'drawing' | 'not_drawn'
   readonly why?: string
   readonly shots: readonly Shot[]
+  /** The page that these pictures show, with all that it needs inside, by the SHA-256 of its bytes. */
+  readonly page?: string
   readonly faults: number
   readonly report: readonly string[]
   readonly promises: readonly DraftPromise[]
@@ -217,7 +219,7 @@ export interface MixApplied {
   readonly draft: number
   readonly from: number
   readonly took: Readonly<Partial<Record<Facet, string>>>
-  readonly state: 'drawn' | 'drawing' | 'not_drawn' | 'never_drawn'
+  readonly state: 'drawn' | 'drawing' | 'not_drawn'
 }
 
 const Sha = Schema.String.pipe(Schema.pattern(/^[0-9a-f]{64}$/))
@@ -238,9 +240,10 @@ const DraftShape: WireSchema<Draft> = Schema.Struct({
   note: Schema.String,
   who: Schema.String,
   at: Seconds,
-  state: Schema.Literal('drawn', 'drawing', 'not_drawn', 'never_drawn'),
+  state: Schema.Literal('drawn', 'drawing', 'not_drawn'),
   why: Schema.optional(Schema.String),
   shots: Schema.Array(ShotShape),
+  page: Schema.optional(Sha),
   faults: Schema.NonNegativeInt,
   report: Schema.Array(Schema.String),
   promises: Schema.Array(Schema.Struct({
@@ -400,7 +403,7 @@ const MixAppliedShape: WireSchema<MixApplied> = Schema.Struct({
   draft: FromOne,
   from: FromOne,
   took: Schema.Record({ key: FacetWord, value: Schema.NonEmptyString }),
-  state: Schema.Literal('drawn', 'drawing', 'not_drawn', 'never_drawn'),
+  state: Schema.Literal('drawn', 'drawing', 'not_drawn'),
 })
 
 /** What the worker answers when a reading or an act is confirmed. */
@@ -408,6 +411,7 @@ export interface Results {
   readonly board: FrontPage
   readonly design: DesignPage
   readonly picture: Piece
+  readonly page: Piece
   readonly inspect: typeof Inspection.Type
   readonly compare: typeof Difference.Type
   readonly foundation: FoundationView
@@ -423,6 +427,7 @@ export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results
   board: Schema.decodeUnknownSync(FrontShape),
   design: Schema.decodeUnknownSync(DesignShape),
   picture: Schema.decodeUnknownSync(PieceShape),
+  page: Schema.decodeUnknownSync(PieceShape),
   inspect: Schema.decodeUnknownSync(Inspection),
   compare: Schema.decodeUnknownSync(Difference),
   foundation: Schema.decodeUnknownSync(FoundationShape),

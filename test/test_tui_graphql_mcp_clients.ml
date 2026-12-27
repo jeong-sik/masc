@@ -32,65 +32,6 @@ let with_workspace f =
 let write_raw path content =
   Out_channel.with_open_bin path (fun oc -> output_string oc content)
 
-let contains_substring ~needle haystack =
-  let nlen = String.length needle in
-  let hlen = String.length haystack in
-  if nlen = 0 then true
-  else
-    let rec loop i =
-      if i + nlen > hlen then false
-      else if String.equal (String.sub haystack i nlen) needle then true
-      else loop (i + 1)
-    in
-    loop 0
-
-let read_first_existing candidates =
-  match List.find_opt Sys.file_exists candidates with
-  | Some path -> In_channel.with_open_bin path In_channel.input_all
-  | None ->
-      Alcotest.failf "file not found in candidates: %s"
-        (String.concat ", " candidates)
-
-let test_generated_query_covers_atd_and_fits_get_budget () =
-  Alcotest.(check bool)
-    "mcp_clients_path uses GET /graphql?query=" true
-    (String.starts_with ~prefix:"/graphql?query=" Wire_mcp_clients.mcp_clients_path);
-  Alcotest.(check bool)
-    "mcp_clients_path well under 7500-char GET limit" true
-    (String.length Wire_mcp_clients.mcp_clients_path < 7500);
-  Alcotest.(check string)
-    "operation_name" "TuiMcpClientsQuery" Mcp_query.operation_name;
-  let atd =
-    read_first_existing
-      [ "../lib/masc_tui/protocol/mcp_clients_graphql.atd"
-      ; "lib/masc_tui/protocol/mcp_clients_graphql.atd"
-      ]
-  in
-  let required_wire_tokens =
-    [ "mcpClients"
-    ; "clients"
-    ; "readFailures"
-    ; "name"
-    ; "agentType"
-    ; "keeperName"
-    ; "keeperId"
-    ; "status"
-    ; "currentTask"
-    ; "sessionBoundAt"
-    ; "lastSeen"
-    ; "capabilities"
-    ]
-  in
-  List.iter
-    (fun tok ->
-      Alcotest.(check bool)
-        ("atd mentions " ^ tok) true
-        (contains_substring ~needle:tok atd);
-      Alcotest.(check bool)
-        ("generated query selects " ^ tok) true
-        (contains_substring ~needle:tok Mcp_query.query))
-    required_wire_tokens
-
 let test_live_graphql_roundtrip_via_atdgen () =
   with_workspace @@ fun ~config ->
   let agents_dir = Workspace.agents_dir config in
@@ -164,11 +105,7 @@ let test_live_graphql_roundtrip_via_atdgen () =
 let () =
   let open Alcotest in
   run "Tui_graphql_mcp_clients"
-    [ ( "query"
-      , [ test_case "generated query covers ATD fields and fits GET budget"
-            `Quick test_generated_query_covers_atd_and_fits_get_budget
-        ] )
-    ; ( "roundtrip"
+    [ ( "roundtrip"
       , [ test_case "live Graphql_api mcpClients decodes via atdgen"
             `Quick test_live_graphql_roundtrip_via_atdgen
         ] )

@@ -323,10 +323,10 @@ let month_tests =
     , `Quick
     , fun () ->
       check bool "tool_call" true
-        (match Masc.Keeper_tool_call_log.record_kind_of_string "tool_call" with
-         | Some Masc.Keeper_tool_call_log.Tool_call -> true
+        (match Masc.Keeper_tool_call_row.record_kind_of_string "tool_call" with
+         | Some Masc.Keeper_tool_call_row.Tool_call -> true
          | Some
-             Masc.Keeper_tool_call_log.Lifecycle_event
+             Masc.Keeper_tool_call_row.Lifecycle_event
          | None -> false) )
   ]
 

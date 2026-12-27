@@ -59,7 +59,7 @@ let with_listener mode ~capacity make_handler run =
       let token = Authz_credential_token.Pat.to_string fx.worker_pat in
       Server_auth.For_testing.restore_server_state (Some state);
       (* The shared ingress answers 503 until the server is marked ready. *)
-      Masc.Server_startup_state.mark_state_ready () |> Result.get_ok;
+      Masc.Server_startup_state.mark_state_ready ();
       let socket=Eio.Net.listen ~sw ~backlog:8 (Eio.Stdenv.net env)
         (`Tcp (Eio.Net.Ipaddr.V4.loopback,0)) in
       let addr=Eio.Net.listening_addr socket in

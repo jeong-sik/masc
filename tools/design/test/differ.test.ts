@@ -334,29 +334,6 @@ test('only what is drawn counts as gone or new in a page typed anew', PATIENT, a
   assert.deepEqual([await counted(other), keys(changes)], [['1', '4', '2'], ['<page>']])
 })
 
-test('what became of the pages themselves is told, and what stands on all of them once', PATIENT, async t => {
-  const page = (name: string, words: string) => `<main data-page="${name}"><h1>${words}</h1></main>\n`
-  // In this face a word is as wide as any other with as many letters.
-  const shop = ['<style>body { font-family: monospace }</style><header>Slow bread</header>\n', page('home', 'Open on Thursday'), page('menu', 'Rye and fig'), page('order', 'How many loaves'), page('receipt', 'Thank you'), '<footer>Since 1987</footer>\n']
-  const { after } = await studio(t, { html: shop.join('') }, ['390'])
-  for (const [what, key, change] of [
-    ['a word on every page', 'e1', { edits: [{ in: 'e1', old: 'Slow', new: 'Good' }] }],
-    ['a word on one page', 'menu:e2', { edits: [{ in: 'menu', old: 'fig', new: 'nut' }] }],
-    ['a page that is new', 'pay:e1', { edits: [{ put: page('pay', 'By card'), where: 'after', of: 'menu' }] }],
-    ['one that is gone', 'was receipt:e1', { edits: [{ remove: 'receipt' }] }],
-    ['one that is called otherwise', 'dishes:e1', { edits: [{ old: 'data-page="menu"', new: 'data-page="dishes"' }] }],
-    ['one that comes earlier', 'receipt:e1', { edits: [{ move: 'receipt', where: 'before', of: 'home' }] }],
-  ] satisfies readonly (readonly [string, string, Change])[]) await t.test(what, async () => {
-    const { changes, asked } = await after(change)
-    assert.deepEqual([keys(changes), keys(asked)], [[key], [key]])
-  })
-  // The header grows on all of them, which is told once as well.
-  assert.deepEqual(keys((await after({ edits: [{ in: 'e1', old: 'Slow', new: 'Slower' }] })).changes), ['e1', 'e1 size'])
-  // Only of the page that is another one something is told.
-  const { changes } = await after({ html: shop.with(2, page('menu', 'Rye and nut')).join('') })
-  assert.deepEqual(keys(changes), ['<page>', 'menu:e2'])
-})
-
 test('something new that is not drawn is told, unless it is written to be out of sight', PATIENT, async t => {
   const { after } = await studio(t, { html: '<style>.note{display:none}</style><main><h1>Slow bread</h1><p>Open on Thursday</p></main>' }, ['390'])
   const asked = async (put: string) => keys((await after({ edits: [{ put, where: 'after', of: 'e2' }] })).asked)

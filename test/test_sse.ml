@@ -1,7 +1,7 @@
 open Alcotest
 
 module Sse = Masc.Sse
-module Session = Masc.Session
+module Mcp_session_store = Masc.Mcp_session_store
 
 let run_domains_together count fn =
   let ready = Atomic.make 0 in
@@ -31,9 +31,7 @@ let with_test_workspace f =
 let register_exn ?kind ?(on_disconnect = ignore) ~principal:auth session_id ~last_event_id =
   (* Pre-create the MCP session so registration validates an existing
      session rather than auto-bootstrapping one (security/sse-auth-validation). *)
-  let (_ : Session.McpSessionStore.mcp_session) =
-    Session.McpSessionStore.get_or_create ~id:session_id ()
-  in
+  Mcp_session_store.touch ~id:session_id ();
   match Sse.register ~may_read:(fun _ -> true) ?kind ~on_disconnect ~principal:auth session_id ~last_event_id with
   | Ok result -> result
   | Error e ->
@@ -155,7 +153,7 @@ let open_conn ~sw ~clock ~session_id ~client_id =
    [Conn.stop_removed_sse_conn] as its hook. [before_close] runs inside the
    hook: after the registry removed the client, before anything is closed. *)
 let connect ~sw ~clock ~principal:auth ?(before_close = fun () -> ()) session_id =
-  ignore (Session.McpSessionStore.get_or_create ~id:session_id ());
+  Mcp_session_store.touch ~id:session_id ();
   let owned = Atomic.make None in
   let on_disconnect removal =
     before_close ();

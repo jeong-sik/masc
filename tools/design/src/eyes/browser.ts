@@ -64,6 +64,9 @@ const FLAGS = [
   // One picture of one drawing is the same on every run. A graphics card that paints it gives thousands of points another colour the next time, by one step,
   // and one that a machine only imitates let whoever waited for the picture of a poster wait for minutes.
   '--font-render-hinting=none', '--disable-lcd-text', '--disable-partial-raster', '--disable-gpu-rasterization',
+  // A box that scrolls is drawn as a layer of its own, and a picture that does
+  // not wait for all of them shows such a box without its words.
+  '--run-all-compositor-stages-before-draw',
 ]
 
 /**

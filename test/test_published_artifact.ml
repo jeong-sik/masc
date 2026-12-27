@@ -754,9 +754,7 @@ let test_workspace_http_permissions () = with_base (fun base_path ->
     Fun.protect ~finally:(fun () ->
       Server_auth.For_testing.restore_server_state previous_state;
       Masc.Server_startup_state.For_testing.restore previous_startup) (fun () ->
-      (match Masc.Server_startup_state.mark_state_ready () with
-       | Ok () -> ()
-       | Error error -> Alcotest.fail (Masc.Server_startup_state.state_ready_error_to_string error));
+      Masc.Server_startup_state.mark_state_ready ();
       Server_request_authority.with_current authority (fun () ->
         let publication_request = request in
         let request ?(meth = "GET") ?(body = "") headers path =

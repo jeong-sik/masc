@@ -33,7 +33,8 @@ in particular.
 Words get longer: on a narrow phone, with a real name in them, in another language. Put things one after another or
 in the rows of a grid, so that what stands below moves down. Two things that are set by position in one cell collide as
 soon as one of them gains a line. Where places have a meaning, as on a line of hours, give the words a column of
-their own beside it.
+their own beside it. In a grid `1fr` is never narrower than what stands in the column, such as a drawing with a
+width or a long word, and pushes the others out: `minmax(0, 1fr)` holds it back.
 
 ## Rows that are alike, and the one that is not
 

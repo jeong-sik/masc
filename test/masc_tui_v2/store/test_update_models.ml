@@ -123,6 +123,9 @@ let test_a_notice () =
   let resolved = Wire_observer.Observation_changed { topic = `Runtime_resolved; scope = `Workspace } in
   let _, cmds = notice resolved (opened ()) in
   Alcotest.(check int) "the screen in front reads again" 1 (reads cmds);
+  let patched = Wire_observer.Dataset_changed { dataset = `Patchbay; keeper = None } in
+  let _, cmds = notice patched (opened ()) in
+  Alcotest.(check int) "also when a patch was saved, which can call an order" 1 (reads cmds);
   let away (m : Model.t) = { m with nav = { m.nav with workspace = Nav.Work } } in
   let hidden, cmds = notice resolved (away (opened ())) in
   Alcotest.(check int) "a hidden one does not" 0 (reads cmds);

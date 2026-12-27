@@ -939,17 +939,17 @@ let test_preflight_refuses_a_world_store_with_synthesis_rows () =
   let upsert claim =
     let fact_id = World_memory_types.fact_id_of_claim ~scope:(World_memory_types.Shared "workspace") ~claim in
     match
-      World_memory_store.upsert_fact ~base_path ~now:1.0 ~actor:"writer" ~fact_id ~claim
+      World_memory_facts.put ~base_path ~now:1.0 ~actor:"writer" ~fact_id ~claim
         ~category:Keeper_memory_os_types.Fact ~facets:[] ~scope:"workspace"
         ~provenance:(Proposed_by { keeper_id = "writer"; source_fact_ids = [] })
         ~lifecycle:World_memory_types.Working
     with
     | Ok fact -> fact.fact_id
-    | Error error -> fail (World_memory_store.error_to_string error)
+    | Error error -> fail (World_memory_db.error_to_string error)
   in
   let kept = upsert "A fact this build wrote" in
   let stale = upsert "A fact an earlier build joined" in
-  let db = Sqlite3.db_open (World_memory_store.db_path ~base_path) in
+  let db = Sqlite3.db_open (World_memory_db.db_path ~base_path) in
   let rc_fact =
     Sqlite3.exec db
       (Printf.sprintf

@@ -3,7 +3,7 @@ rfc: "design-studio-codebase-lift-and-parts"
 title: "양방향 코드베이스 임포트(design_import/lift) 픽셀 동치 증명과 크로스 디자인 버전 파츠 상속(parts_from)"
 status: Draft
 created: 2026-12-27
-updated: 2026-12-27
+updated: 2026-12-28
 author: yousleepwhen
 related: ["keepers-draw-designs-and-people-choose-them", "design-studio-parallel-bakeoff-and-critics", "design-studio-interactive-flow-prototypes"]
 ---
@@ -42,7 +42,7 @@ Design Studio는 내보내기(`design_release`와 `carry.ts`)까지 끝냈다. �
 
 ### A1. `lift` 입력 여섯 갈래와 프로토콜 확장
 
-`tools/design/src/protocol.ts:179-186`의 `Lift` 요청 형식을 확장한다. `protocol.ts:18`과 `lib/design_studio_worker/design_studio_protocol.ml:8`의 프로토콜 판 번호를 `2`에서 `3`으로 올린다.
+`tools/design/src/protocol.ts:179-186`의 `Lift` 요청 형식을 확장한다. 프로토콜 판 번호는 `2` 그대로 둔다. `lift`는 판 `2`에 이미 있는 질문이고, 엔진이 거절만 하고 있었다.
 
 | `from` 값 | 받는 입력 | 만들어 내는 산출물 |
 |---|---|---|
@@ -53,7 +53,7 @@ Design Studio는 내보내기(`design_release`와 `carry.ts`)까지 끝냈다. �
 | `design.md` | `DESIGN.md` 마크다운 (`carry/guide.ts:26-48` 형식 및 일반 토큰 절) | `foundation`, `lost` |
 | `release_tar` | Design Studio ustar tar (`carry/tar.ts:34-41`, `release.json` 포함). 구판 tar와 신판 `source/` 포함 tar 모두 지원 | `foundation`, `sheet`, `parts`, `pictures`, `lang`, `frames`, `parity`, `lost` |
 
-`protocol.ts:181`에 적혀 있던 `picture`는 이 RFC에서 구현하지 않는다. `SKILL.md:28`이 적었듯 그림 한 장으로는 부품 구현과 토큰 관계를 복원할 수 없기 때문이다. `picture`를 보내면 `unreadable`로 거절하고 `page`·`css`·`tokens`·`tailwind`·`design.md`·`release_tar` 중 하나를 안내한다.
+`picture`에서는 시안을 만들지 않는다. `SKILL.md`가 적었듯 그림 한 장으로는 부품 구현과 토큰 관계를 복원할 수 없기 때문이다. `picture`를 보내면 바탕, 글자, 강조로 쓸 만한 색을 보이는 자리와 함께 답하고, 아무것도 저장하지 않는다.
 
 ### A2. 토큰과 수식 추출 규칙
 
@@ -114,16 +114,15 @@ Design Studio는 내보내기(`design_release`와 `carry.ts`)까지 끝냈다. �
 | 필드 | 필수 | 타입과 규칙 |
 |---|---|---|
 | `design` | 필수 | `Exports.of_a_design` (`design_studio_address.ml:37-49`) |
-| `from` | 필수 | `"page" \| "css" \| "tokens" \| "tailwind" \| "design.md" \| "release_tar"` |
-| `text` | 둘 중 하나 | UTF-8 원문 (`release_tar`에는 불가) |
+| `from` | 필수 | `"page" \| "css" \| "tokens" \| "tailwind" \| "design.md" \| "picture" \| "release_tar"` |
+| `text` | 둘 중 하나 | UTF-8 원문 (`picture`와 `release_tar`에는 불가) |
 | `file` | 둘 중 하나 | 공유 폴더 상대 경로. `Design_studio_shared.file`(`design_studio_shared.ml:26-38`)로 읽는다 |
 | `companion_text` / `companion_file` | 선택 (`tailwind` 짝 입력) | `from = "tailwind"`에서 `var(--...)` 참조를 풀기 위해 함께 넘기는 `foundation.css` 원문 또는 공유 폴더 경로 |
-| `brief` | 새 디자인일 때 필수 | 의뢰 원문. 기존 디자인이면 `Make.brief_stays` 규칙 적용 |
+| `brief` | 새 디자인일 때 필수. `picture`에는 불필요 | 의뢰 원문. 기존 디자인이면 `Make.brief_stays` 규칙 적용 |
 | `frames` | 선택 | 생략 시 `Make.usual_frames`(`["390", "1440"]`) 또는 디자인 기본 프레임 |
 | `lang` | 선택 | 생략 시 `release_tar`의 `lang` 또는 `Make.usual_lang`(`"ko"`) |
 | `note` | 선택 | 최대 200바이트 (`design_studio_exports.ml:36`) |
 | `see` | 선택 | 바로 그림으로 볼 프레임 목록 |
-| `verify_parity` | 선택 | 기본 `true`. `page`·`release_tar`에서 픽셀 동치 검사를 끄고 싶을 때만 `false` |
 
 - **멱등성과 번호 부여**:
   - `design_studio_make.ml:28-31`의 `Make.call`과 같은 방식으로 호출 해시를 만든다. `file` 경로가 아니라 **읽은 파일 바이트의 SHA-256**을 해시에 넣는다. 같은 경로에 다른 파일이 올라와도 충돌하지 않는다.
@@ -132,8 +131,8 @@ Design Studio는 내보내기(`design_release`와 `carry.ts`)까지 끝냈다. �
   - 기존 디자인에 가져올 때는 `Designs.door`로 입장 권한을 확인한다(`design_studio_make.ml:94-101`).
   - 엔진 `lift` 응답을 받은 뒤 `Words.put` -> `Drafts.keep` 순서로 저장하고, `Receipt.answer` 형식에 픽셀 동치 요약과 `Loss.lines`를 붙여 12,000바이트 한도(`design_studio_reply.ml:3`) 안에서 답한다.
 - **프로토콜 질문 분류 (`design_studio_wire.mli:7-11`)**:
-  - `from = "page"` 또는 `verify_parity = true`인 `release_tar`는 Chromium을 쓰므로 `Protocol.Drawing`으로 분류한다.
-  - `css`, `tokens`, `tailwind`, `design.md`는 텍스트 파싱뿐이므로 `Protocol.Reading`으로 분류한다. 브라우저가 없는 서버에서도 텍스트 임포트는 막히지 않는다.
+  - `lift`는 `from`이 무엇이든 `Protocol.Drawing`으로 묻는다. 글로 된 입력도 어느 선언이 이기는지와 값이 얼마인지를 Chromium에 묻는다. 그래서 단위, 함수, `@layer`, 색 공간을 다시 구현하지 않는다.
+  - 브라우저가 없는 서버에서는 가져오기를 거절한다. 스튜디오가 내보낸 `DESIGN.md`는 브라우저 없이도 읽을 수 있지만 길을 따로 내지 않는다. 브라우저가 없으면 들인 시안도 그리지 못한다.
 
 ### A5. 크로스 디자인 버전 파츠 상속(`parts_from`)
 
@@ -184,8 +183,8 @@ Design Studio는 내보내기(`design_release`와 `carry.ts`)까지 끝냈다. �
 | 외부 네트워크 유출 | `still()`이 `<link>`, `@import`, `url()`, `src`, `srcset`, `<base>` 외부 주소를 제거한다. Chromium은 `--host-resolver-rules=MAP * ~NOTFOUND`, `--proxy-server=http://127.0.0.1:9`, `Fetch.failRequest`로 이중 차단한다 | `tools/design/src/still.ts:63-125`, `tools/design/src/eyes/browser.ts:49`, `tools/design/src/eyes/look.ts:170` |
 | 임의 스크립트 실행 | `still()`이 `<script>`, `<noscript>`, `<template>`, `on*`, `javascript:`, SVG `<animate>`를 제거한다. Chromium은 `Emulation.setScriptExecutionDisabled(true)`와 CSP `script-src 'none'`을 건다 | `tools/design/src/still.ts:20,112`, `tools/design/src/eyes/browser.ts:191`, `tools/design/src/eyes/look.ts:127`, `tools/design/src/compose.ts:62` |
 | 심볼릭 링크·경로 탈출 | 공유 폴더 파일은 `Design_studio_shared.file`이 `Fs_compat.load_single_link_regular_file_beneath`로 읽어 심볼릭 링크(`EINVAL`/`ELOOP`)와 `..` 경로를 거부한다. tar 항목은 `ustar` 일반 파일(`"0"`)과 `^[\w-][\w.-]*(\/[\w-][\w.-]*)*$`만 허용한다 | `lib/design_studio_worker/design_studio_shared.ml:9-38`, `lib/design_studio_worker/design_studio_carried.ml:21-41`, `tools/design/src/carry/tar.ts:13` |
-| 거대 입력·압축 폭탄 | `text` 최대 8 MiB, `release_tar` 최대 32 MiB(`addons/design-studio/lane.toml:42-43` 호스트 파일 한도와 일치), tar 파일 수 최대 256개, DOM 확장 `MOST_NODES = 200_000`·`MOST_LETTERS = 20_000_000`, Chromium 감시 `work: 60s`·`megabytes: 3_000`·`seconds: 300s`를 넘기면 즉시 `too_heavy`로 끊는다 | `tools/design/src/expand.ts:43`, `tools/design/src/serve/limits.ts:20`, `addons/design-studio/lane.toml:42-43` |
-| 글꼴 오프라인 원칙 | `lift` 단계에서는 네트워크를 열지 않는다. 추출된 글꼴이 로컬에 없으면 `lost`와 `unfetched`에 남기고, 사용자가 원하면 이후 `FetchFonts`(`data/fonts.json` 허용 목록) 경로만 탄다 | `tools/design/src/protocol.ts:103`, `lib/design_studio_worker/design_studio_drawings.ml:111-114` |
+| 거대 입력·압축 폭탄 | 글로 된 입력은 `text`든 `file`이든 최대 1 MiB(엔진이 페이지를 한 줄로 돌려주고, 작업자는 한 줄을 4 MiB까지 읽는다), `release_tar` 최대 32 MiB(`addons/design-studio/lane.toml:42-43` 호스트 파일 한도와 일치), tar 파일 수 최대 256개, DOM 확장 `MOST_NODES = 200_000`·`MOST_LETTERS = 20_000_000`, Chromium 감시 `work: 60s`·`megabytes: 3_000`·`seconds: 300s`를 넘기면 즉시 `too_heavy`로 끊는다 | `tools/design/src/expand.ts:43`, `tools/design/src/serve/limits.ts:20`, `addons/design-studio/lane.toml:42-43` |
+| 글꼴 오프라인 원칙 | `lift` 단계에서는 네트워크를 열지 않는다. 추출된 글꼴이 로컬에 없으면 `lost`와 `unfetched`에 남기고, 사용자가 원하면 이후 `FetchFonts`(`data/fonts.json` 과 `data/open-fonts.json` 에 있는 이름) 경로만 탄다 | `tools/design/src/protocol.ts:103`, `lib/design_studio_worker/design_studio_drawings.ml:111-114` |
 
 ## 4. 호출처 조사 (Call-site Census)
 
@@ -198,7 +197,7 @@ Design Studio는 내보내기(`design_release`와 `carry.ts`)까지 끝냈다. �
 | `lib/design_studio_worker/design_studio_tools.mli`, `.ml` | `import_from`, `import`, `asked`에 `Import` 추가, `draw`·`edit`에 `parts_from` 추가, `import_name` 추가 | `asked` 합타입 정의부 |
 | `lib/design_studio_worker/design_studio_state.ml:21-27` | `for_a_keeper`의 `Tools.asked` 패턴 매치에 `Import` 분기 추가 | OCaml 비망라 매치 경고/오류 |
 | `lib/design_studio_worker/design_studio_exports.ml:60-243` | `import` 인자 형상, `draw`/`edit`의 `parts_from` 필드, `all` 목록 추가 | `Exports.all`이 도구 스키마와 효과 목록(`design_studio_state.ml:49`)을 만든다 |
-| `lib/design_studio_worker/design_studio_protocol.mli`, `.ml` | `version` 2→3, `lift` 질문·응답 코덱 추가 | 엔진 프로토콜 타입 안전성 |
+| `lib/design_studio_worker/design_studio_lift.mli`, `.ml` | 새 파일. `lift` 질문·응답 코덱. `design_studio_protocol`의 `version`은 그대로다 | 엔진 프로토콜 타입 안전성 |
 | `lib/design_studio_worker/design_studio_words.mli`, `.ml` | `parts_from` 필드 및 JSON 코덱(선택) | `Words.t` 레코드 소비처 전체 |
 | `lib/design_studio_worker/design_studio_drafts.mli`, `.ml` | `parts_from` 저장·조회 (`wearing` 대응 함수) | `Drafts.t` 레코드 소비처 전체 |
 | `lib/design_studio_worker/design_studio_make.ml` | `draw`·`edit`에서 `parts_from` 릴리스 해석·충돌 검사·자산 네임스페이스 병합 | `Tools.draw`·`Tools.edit` 소비처 |
@@ -213,7 +212,7 @@ Design Studio는 내보내기(`design_release`와 `carry.ts`)까지 끝냈다. �
 
 ### TypeScript 엔진 지점 (`tools/design/`)
 
-- `tools/design/src/protocol.ts:18,179-186,293`: `PROTOCOL = 3`, `Lift.from`에 `release_tar`, `Answers['lift']`에 `parts`, `pictures`, `parity` 추가.
+- `tools/design/src/protocol.ts:179-186,293`: `Lift.from`에 `release_tar`, `Answers['lift']`에 `parts`, `pictures`, `parity` 추가.
 - `tools/design/src/serve/questions.ts:114`: `lift` 입력 스키마 갱신.
 - `tools/design/src/serve/answers.ts:131`: 스텁을 `lift` 구현 호출로 교체.
 - 신규 모듈 `tools/design/src/lift/`: `index.ts`, `css.ts`, `tokens.ts`, `tailwind.ts`, `guide.ts`, `page.ts`, `release-tar.ts`, `parity.ts`.

@@ -1,0 +1,11 @@
+; Http_retry_after: the one reader of the Retry-After header. The provider
+; clients, the TUI's HTTP client and the Hive reporters all wait by it, and
+; none of them can depend on another.
+
+(include_subdirs no)
+
+(library
+ (name agent_core_http_retry_after)
+ (public_name masc.agent_core.http_retry_after)
+ (wrapped false)
+ (libraries ptime))

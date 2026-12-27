@@ -168,19 +168,6 @@ let test_build_snapshot_with_provider_config () =
     snap.resolved_model
 ;;
 
-(* ── hook_decision_to_string tests ────────────────────────── *)
-
-let test_hook_decision_strings () =
-  Alcotest.(check string)
-    "continue"
-    "continue"
-    (Agent_lifecycle.hook_decision_to_string Hooks.Continue);
-  Alcotest.(check string)
-    "block"
-    "block"
-    (Agent_lifecycle.hook_decision_to_string (Hooks.Block "blocked"))
-;;
-
 (* ── transition guard tests ───────────────────────────── *)
 
 let check_ok msg = function
@@ -402,8 +389,6 @@ let () =
             `Quick
             test_build_snapshot_with_provider_config
         ] )
-    ; ( "hook_decision"
-      , [ Alcotest.test_case "string conversion" `Quick test_hook_decision_strings ] )
     ; ( "yojson_roundtrip"
       , [ Alcotest.test_case "lifecycle_status roundtrip" `Quick test_yojson_round_trip
         ; Alcotest.test_case

@@ -2,18 +2,6 @@ open Alcotest
 open Agent_core
 open Types
 
-let test_model_string () =
-  Alcotest.(check string)
-    "exact model"
-    "claude-sonnet-4"
-    (model_to_string "claude-sonnet-4")
-;;
-
-let test_role_string () =
-  Alcotest.(check string) "user" "user" (role_to_string User);
-  Alcotest.(check string) "assistant" "assistant" (role_to_string Assistant)
-;;
-
 let test_stop_reason () =
   Alcotest.(check bool) "end_turn" true (stop_reason_of_string "end_turn" = EndTurn);
   Alcotest.(check bool) "tool_use" true (stop_reason_of_string "tool_use" = StopToolUse)
@@ -252,9 +240,7 @@ let () =
   run
     "Agent Core"
     [ ( "types"
-      , [ test_case "model_string" `Quick test_model_string
-        ; test_case "role_string" `Quick test_role_string
-        ; test_case "stop_reason" `Quick test_stop_reason
+      , [ test_case "stop_reason" `Quick test_stop_reason
         ] )
     ; "tool", [ test_case "simple_tool" `Quick test_simple_tool ]
     ; "api", [ test_case "extract_text" `Quick test_extract_text ]

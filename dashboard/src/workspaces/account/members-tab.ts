@@ -281,7 +281,7 @@ export function MembersTab(): ReactElement {
 
   const navEnabled = !loading && filteredMembers.length > 0
   useAccountSlashSearchFocus(searchInputRef, !loading && members.length > 0)
-  const { cursorKey, clearCursor } = useAccountListNav({
+  const { cursorKey } = useAccountListNav({
     keys: filteredMembers.map((m) => m.userId),
     rowAttr: 'data-member-id',
     containerRef: sectionRef,
@@ -290,11 +290,6 @@ export function MembersTab(): ReactElement {
       setAccessOpenFor((prev) => (prev === userId ? null : userId))
     },
   })
-
-  useEffect(() => {
-    setQuery('')
-    clearCursor()
-  }, [epoch, clearCursor])
 
   return html`
     <section ref=${sectionRef} className="ap-card" data-testid="account-members-tab">

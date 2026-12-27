@@ -63,8 +63,6 @@ let why_not = function
   | Unanswered trouble -> of_the_engine trouble
   | Goes_on -> "아직 그리고 있습니다."
 
-let never_drawn = "Keeper가 이 시안을 다시 보면 그립니다."
-
 (* -- A draft. -- *)
 
 let promise ({ bound; verdict; meant = _ } : Judge.judged) : Yojson.Safe.t =
@@ -82,11 +80,12 @@ let promise ({ bound; verdict; meant = _ } : Judge.judged) : Yojson.Safe.t =
 let own_promises drawn = List.filter (fun (judged : Judge.judged) -> not judged.bound.house) (Judge.promises drawn)
 
 let draft (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) : Yojson.Safe.t =
-  let state, why, drawn = match Drawings.state kit.drawings { draft; brief = design.brief } with
+  let asked = { Drawings.draft; brief = design.brief } in
+  let state, why, drawn = match Drawings.state kit.drawings asked with
     | Drawings.Drawn drawn -> "drawn", None, Some drawn
     | Being_drawn -> "drawing", None, None
     | Not_drawn trouble -> "not_drawn", Some (why_not trouble), None
-    | Never_drawn -> "never_drawn", Some never_drawn, None in
+    | Never_drawn -> Drawings.give_a_turn kit.drawings asked; "drawing", None, None in
   let all_of read = Option.fold drawn ~none:[] ~some:read in
   let shots (drawn : Protocol.drawn) =
     List.map (fun (shown : Protocol.shown) ->
@@ -100,6 +99,7 @@ let draft (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) : Yojson.Safe.t 
       "faults", `Int (Option.fold drawn ~none:0 ~some:Judge.faults);
       "report", texts (all_of (Report.of_drawing Report.Short));
       "promises", `List (List.map promise (all_of own_promises)) ]
+      @ Option.to_list (Option.map (fun (drawn : Protocol.drawn) -> "page", `String drawn.page) drawn)
       @ Option.to_list (Option.map (fun why -> "why", `String why) why))
 
 (* -- What people were asked. -- *)
@@ -134,6 +134,9 @@ let release ({ draft; kind; chosen; tar; bytes; who; at; _ } as release : Releas
   `Assoc [ "version", `String (version release); "draft", `Int draft; "kind", `String (Releases.kind_text kind);
            "at", `Float at; "who", `String who; "chosen", or_null choice chosen; "tar", `String tar; "bytes", `Int bytes ]
 
+(* What a person looks at now is drawn before what they looked at last. *)
+let turns_begin_anew (kit : Kit.t) ~from = if from = 0 then Drawings.take_turns_back kit.drawings
+
 (* -- All designs. -- *)
 
 type card = { design : Designs.t; last : Drafts.t; drafts : int; release : Releases.t option }  (* The newest. *)
@@ -162,6 +165,7 @@ let front (kit : Kit.t) ~from =
       let* asked = Rounds.waiting db in
       let+ all = cards db in
       List.filter is_open (List.map fst asked), all) in
+  turns_begin_anew kit ~from;
   let waiting, more_waiting = page asked ~from and designs, more_designs = page all ~from in
   let waits { design; _ } = List.exists (fun (round : Rounds.t) -> String.equal round.design design.name) waiting in
   let with_its_name one = one.design.name, card kit one in
@@ -186,6 +190,7 @@ let design (kit : Kit.t) (design : Designs.t) ~from =
       let* releases = Releases.of_design db design.name in
       let+ readers = Designs.readers db design.name in
       drafts, rounds, pins, releases, readers) in
+  turns_begin_anew kit ~from;
   let drafts, more_drafts = page drafts ~from and rounds, more_rounds = page rounds ~from in
   let pins, more_pins = page pins ~from and releases, more_releases = page releases ~from in
   `Assoc ([ "design", `String design.name; "brief", `String design.brief; "lang", `String design.lang;

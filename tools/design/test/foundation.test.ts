@@ -77,6 +77,10 @@ test('every wrong line is told with its number', () => {
   const read = readFoundation('foundation a\nspace\nx = 3furlong\ny = 4px\ny = 5px\nkeep beauty >= 9\nz = 1px + oklch(1 0 0)\nq = curve(2, 0, -1, 1)\nkeep smallest >= 0.8em')
   assert.ok(!read.ok)
   assert.deepEqual(read.problems.map(p => p.line), [3, 5, 6, 8, 9])
+  // A font without quotes stands under its heading alone, or a colour that does not exist would be one. A list takes no names of lines.
+  const fonts = readFoundation('foundation a\ncolour\npaper = White\nink = Black, white\ntype\nt = title.face, serif\nu = "Pretendard", title.face\nv = Pretendard,\nw = Pretendard')
+  assert.ok(!fonts.ok)
+  assert.deepEqual(fonts.problems.map(p => p.line), [3, 4, 6, 7, 8])
   // A browser drops a shadow with such a blur, and has no number that changes with the screen.
   const mixed = readFoundation('foundation a\nspace\nz = 1px + oklch(1 0 0)\nw = 2px * 3px\nv = 1 / 0\nu = 1.8..1.4\nt = shadow(0px, 4px, -8px, #000000)\ns = alpha(#000000, -20%)\nkeep contrast(s, r) >= 7')
   assert.ok(mixed.ok)
@@ -90,6 +94,24 @@ test('every wrong line is told with its number', () => {
 test('a foundation begins with its name, and only a comment can stand before it', () => {
   assert.ok(readFoundation('\n// 이천의 공방\nfoundation a\nspace\n  gap = 8px').ok)
   assert.ok(!readFoundation('space\n  gap = 8px\nfoundation a').ok)
+})
+
+test('fonts are listed as in CSS, and one word in small letters alone is the name of a line', () => {
+  const { foundation, values } = settled(`foundation a
+screen = 390px..1440px
+type
+  serif      = "Gowun Batang", serif
+  title.face = serif
+  text.face  = Pretendard, 'Noto Sans KR', Source Sans 3, system-ui, Sans-Serif | dark: Noto Sans KR
+  code.face  = ui-monospace, iA Writer Mono, sf mono, monospace
+  note.face  = -apple-system, 돋움, sans-serif`)
+  const listed = (name: string, dark = false) => { const { light, dark: night } = values.get(name)!, value = dark ? night : light; return value?.kind === 'face' ? value.families : undefined }
+  assert.deepEqual(listed('title.face'), ['Gowun Batang', 'serif'])
+  assert.deepEqual(listed('text.face'), ['Pretendard', 'Noto Sans KR', 'Source Sans 3', 'system-ui', 'sans-serif'])
+  assert.deepEqual(listed('text.face', true), ['Noto Sans KR'])
+  assert.deepEqual(listed('code.face'), ['ui-monospace', 'iA Writer Mono', 'sf mono', 'monospace'])
+  // In CSS a kind of font has no quotes, and a name with a space in it has them.
+  assert.match(toCss(foundation, values), /--note-face: -apple-system, "돋움", sans-serif;/)
 })
 
 test('the name of a font cannot end the style that it is written into', () => {

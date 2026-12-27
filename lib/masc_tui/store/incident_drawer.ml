@@ -77,6 +77,10 @@ let words (incident : Health.incident) =
         }
   | None -> Prose (Chat_secrets.scrub_secrets_in_text incident.detail)
 
+let occurred_at (incident : Health.incident) =
+  Time_codec.rfc3339_of_unix_checked incident.occurred_at_unix
+  |> Result.value ~default:(Glyph.to_utf8 Glyph.Missing_absent)
+
 let raw_lines ~lang (incident : Health.incident) =
   let words text = `String (Chat_secrets.scrub_secrets_in_text text) in
   let detail =
@@ -89,8 +93,7 @@ let raw_lines ~lang (incident : Health.incident) =
     (`Assoc
        ([
           ("id", `Int incident.id);
-          ( "occurred_at"
-          , `String (Wire_common.format_unix_rfc3339 incident.occurred_at_unix) );
+          ("occurred_at", `String (occurred_at incident));
           ("source", `String (Incidents.source_label incident.source));
           ("status", `String (Say.resolve lang (status_label incident.status)));
           ("summary", `String (Say.resolve lang incident.summary));

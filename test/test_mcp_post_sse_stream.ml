@@ -60,12 +60,12 @@ let contains = String_util.contains_substring
 let with_session f =
   let workspace = Masc_test_deps.setup_test_workspace () in
   let session_id = "post-sse-" ^ string_of_int (Random.bits ()) in
-  ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());
+  Masc.Mcp_session_store.touch ~id:session_id ();
   Server_mcp_transport_http.remember_protocol_version session_id protocol_version;
   Fun.protect
     ~finally:(fun () ->
       Server_mcp_transport_http.forget_mcp_session session_id;
-      ignore (Masc.Session.McpSessionStore.remove session_id);
+      Masc.Mcp_session_store.remove session_id;
       Masc_test_deps.cleanup_test_workspace workspace)
     (fun () -> f ~workspace ~session_id)
 ;;

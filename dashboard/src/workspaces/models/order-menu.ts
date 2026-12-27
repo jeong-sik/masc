@@ -9,7 +9,7 @@ import type { Edit } from './edit'
 import { InlineField, useOpener } from './inline-field'
 import { followersOf, keepersOf, orderNamed, type ModelOrder } from './model-types'
 import { useModels } from './models-view'
-import { removeOrder, renameOrder } from './order-edits'
+import { patchesAfterRemoval, patchesAfterRename, removeOrder, renameOrder } from './order-edits'
 import { OrderToggles } from './order-toggles'
 import type { Reading } from './readings'
 import { releasedWords, useAsDefault, useAsSpare, useForEverybody } from './who-uses-edits'
@@ -31,6 +31,8 @@ export function OrderMenu({ order, asking, onRename, onRemove }: {
   const saves = (edit: Edit) => ({ disabled: !canChange, onSelect: () => { change(edit) } })
   const saved = orderNamed(stored, name)
   const released = releasedWords(stored, false)
+  const patchesRenamed = patchesAfterRename(shown, name)
+  const patchesLeft = patchesAfterRemoval(shown, name)
   const steps = saved ? stepsToAsk(saved) : []
   const items: readonly PopoverMenuItem[] = [
     ...(steps.length === 0 ? [] : [{
@@ -38,7 +40,7 @@ export function OrderMenu({ order, asking, onRename, onRemove }: {
     }]),
     {
       id: 'rename', label: say('이름 변경', 'Rename'),
-      description: say('패치에 적힌 이름도 따로 바꿔 주세요', 'Update the name in patches too'),
+      description: patchesRenamed ? resolveCopy(patchesRenamed) : undefined,
       separatorBefore: steps.length > 0, onSelect: onRename,
     },
     ...(isEverybodys ? [] : [{
@@ -51,14 +53,14 @@ export function OrderMenu({ order, asking, onRename, onRemove }: {
       id: 'spare',
       ...(isSpare
         ? { label: say('예비 순서 해제', 'Clear spare order') }
-        : { label: say('예비 순서로 지정', 'Set as spare order'), description: say('다른 순서가 모두 막히면 이 순서로 넘어옵니다', 'Used when every model of another order is out') }),
+        : { label: say('예비 순서로 지정', 'Set as spare order'), description: say('한 순서의 모델이 모두 막히면 이 순서로 넘어옵니다', 'Used when no model of an order can answer') }),
       separatorBefore: isEverybodys && isDefault,
       ...saves(useAsSpare(isSpare ? null : name)),
     },
     {
       id: 'remove',
       label: say('삭제', 'Remove'),
-      description: say('패치에서 쓴다면 먼저 다른 순서를 고르세요', 'Switch any patches to another order first'),
+      description: patchesLeft ? resolveCopy(patchesLeft) : undefined,
       danger: true,
       separatorBefore: true,
       ...(needsTransfer ? { onSelect: onRemove } : saves(removeOrder(stored, name, null))),
@@ -92,7 +94,7 @@ export function OrderRename({ name, onClose, onRenamed }: {
       label=${say('순서 이름', 'Name of the order')} first=${name} read=${read} onClose=${onClose}
       onSave=${(to: string, save: (edit: Edit) => void) => {
         onRenamed(to)
-        save(renameOrder(name, to))
+        save(renameOrder(stored, name, to))
       }}
     />
   `

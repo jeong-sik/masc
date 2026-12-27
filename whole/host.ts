@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { DAY, NIGHT, stamp } from './pictures.ts'
 import {
-  begin, call, carried, check, designCalled, drawn, end, engineLives, goesOut, host, inPieces, keeps, newest, note, offers, operate, part, patiently, type Pin, refused, room,
+  begin, call, carried, check, designCalled, drawn, end, engineLives, goesOut, host, inPieces, keeps, newest, note, offers, operate, part, patiently, type Draft, type Pin, refused, room,
   sha256, shared, stays, summed, takes, type Told, whole, worker,
 } from './play.ts'
 import { running, staying, under, until } from './worker.ts'
@@ -269,7 +269,7 @@ async function onlyAsked(name: string): Promise<Request> {
 }
 
 if (asks) await part('A person is asked', async () => {
-  const ask = { design: ISLAND, drafts: [right, night, 6], question: '배를 기다리는 사람에게 어느 쪽이 먼저 읽히나요?' }
+  const ask = { design: ISLAND, drafts: [right, night, 6], question: '배를 기다리는 사람에게 어느 쪽이 먼저 읽히나요?', decides: 'look' }
   await stays('show', HARU, 'design_show', ask)
   const one = await onlyAsked('asked')
   check('a question names the Keeper that asked', one.keeper === HARU, one.keeper)
@@ -282,8 +282,8 @@ if (asks) await part('A person is asked', async () => {
   check('an answered question waits no more', !(await waiting('nobody-waits')).length)
   await call('answers', HARU, 'design_read', { of: ISLAND, what: 'answers' })
 
-  await stays('show-one', HARU, 'design_show', { design: ISLAND, drafts: [night], question: '이대로 붙여도 될까요?' })
-  await stays('show-instead', HARU, 'design_show', { design: ISLAND, drafts: [right, night], question: '어느 쪽 제목이 배 위에서도 읽히나요?' })
+  await stays('show-one', HARU, 'design_show', { design: ISLAND, drafts: [night], question: '이대로 붙여도 될까요?', decides: 'look' })
+  await stays('show-instead', HARU, 'design_show', { design: ISLAND, drafts: [right, night], question: '어느 쪽 제목이 배 위에서도 읽히나요?', decides: 'look' })
   for (const request of (await waiting('one-taken-back')).filter(r => r.kind === 'withdraw_ask')) check('a withdrawal is taken', await deliver('withdrawn', request, { status: 'withdrawn' }))
   const three = await onlyAsked('the-third')
   const back = { design: ISLAND, withdraw: 3, because: '정미 님이 선착장에서 말로 답했습니다' }
@@ -294,23 +294,23 @@ if (asks) await part('A person is asked', async () => {
   check('an answer counts that came before the withdrawal', await deliver('answered-in-words', three, answered(three, { which: wrote('둘 다 배 위에서는 안 읽혀요') })))
   await call('answers-of-two', HARU, 'design_read', { of: ISLAND, what: 'answers' })
 
-  await stays('show-one-again', HARU, 'design_show', { design: ISLAND, drafts: [night], question: '이대로 붙여도 될까요?' })
+  await stays('show-one-again', HARU, 'design_show', { design: ISLAND, drafts: [night], question: '이대로 붙여도 될까요?', decides: 'look' })
   const single = await onlyAsked('asked-for-one')
   check('an answer is taken to a single draft', await deliver('answered-for-one', single, answered(single, { which: chose(at(night)) })))
-  await stays('show-in-vain', HARU, 'design_show', { design: ISLAND, drafts: [1, night], question: '어느 쪽이 우체국 같아요?' })
+  await stays('show-in-vain', HARU, 'design_show', { design: ISLAND, drafts: [1, night], question: '어느 쪽이 우체국 같아요?', decides: 'look' })
   check('a question is over that masc could not ask', await deliver('not-allowed', await onlyAsked('asked-in-vain'), { status: 'not_allowed', reason: 'a manual Attach has no installation to ask from' }))
   await call('answers-and-one-in-vain', HARU, 'design_read', { of: ISLAND, what: 'answers' })
 
   await refused('take-back-answered', HARU, 'design_show', { ...back, withdraw: 1 })
   await refused('take-back-nothing', HARU, 'design_show', { ...back, withdraw: 9 })
-  await refused('show-no-draft', HARU, 'design_show', { design: ISLAND, drafts: [99], question: '어때요?' })
-  await refused('show-what-is-not-drawn', HARU, 'design_show', { design: 'mistakes', drafts: [2], question: '어때요?' })
+  await refused('show-no-draft', HARU, 'design_show', { design: ISLAND, drafts: [99], question: '어때요?', decides: 'look' })
+  await refused('show-what-is-not-drawn', HARU, 'design_show', { design: 'mistakes', drafts: [2], question: '어때요?', decides: 'look' })
   await refused('show-half', HARU, 'design_show', { design: ISLAND, drafts: [night] })
   check('nobody waits any more', !(await waiting('nobody-waits-again')).length)
 })
 
 await part('Another Keeper', async () => {
-  const edit = { draft: at(right), page: [{ old: '창구를 닫습니다', new: '문을 닫습니다' }], see: ['390'] }, ask = { design: ISLAND, drafts: [1, right], question: '제목은 어느 쪽이 나아요?' }
+  const edit = { draft: at(right), page: [{ old: '창구를 닫습니다', new: '문을 닫습니다' }], see: ['390'] }, ask = { design: ISLAND, drafts: [1, right], question: '제목은 어느 쪽이 나아요?', decides: 'look' }
   await call('outside-designs', MINARI, 'design_read', {})
   await call('outside-design', MINARI, 'design_read', { of: ISLAND })
   await refused('outside-draft', MINARI, 'design_read', { of: at(right) })
@@ -513,11 +513,10 @@ if (offers('design_import')) await part('What was made elsewhere', async () => {
   const ours = (path: string): string => { const text = wentOut?.get(path)?.toString(); check(`${path} went out`, text !== undefined); return text ?? '' }
   await imported('import-our-css', 'our-css', { from: 'css', text: ours('foundation.css') })
   await imported('import-our-tokens', 'our-tokens', { from: 'tokens', text: ours('tokens.json') })
-  // Two of them have no values of their own, and what is refused says where those stand.
-  for (const [from, path, where] of [['tailwind', 'tailwind.css', /another file|foundation\.txt/], ['design.md', 'DESIGN.md', /foundation\.txt/]] as const) {
-    const told = await refused(`import-our-${from}`, HARU, 'design_import', { design: 'our-lines', brief, from, text: ours(path) })
-    check(`import-our-${from}: it says which file has them`, where.test(told.text), told.text)
-  }
+  await imported('import-our-design.md', 'our-design-md', { from: 'design.md', text: ours('DESIGN.md') })
+  // This one has no values of its own, and what is refused says where those stand.
+  const told = await refused('import-our-tailwind', HARU, 'design_import', { design: 'our-lines', brief, from: 'tailwind', text: ours('tailwind.css') })
+  check('import-our-tailwind: it says which file has them', /another file|foundation\.txt/.test(told.text), told.text)
   // The lines are taken as they were written.
   await keeps('our-lines', HARU, 'design_draw', { design: 'our-lines', brief, foundation: ours('foundation.txt') }, 'our-lines')
 
@@ -662,6 +661,46 @@ await part('masc is started again', async () => {
   compare('after the drawings were thrown away', whole, await lasting('drawn-again'))
 })
 
+if (board) await part('Only the board is open, and no drawing is there', async () => {
+  const LONGEST = 180_000, BETWEEN = 250, from = Date.now()
+  const drafts = async () => (await designCalled(ISLAND))?.drafts ?? []
+  const states = (some: readonly Draft[]) => some.map(({ n, state, why }) => `${n} ${state}${why ? ` (${why})` : ''}`).join(', ')
+  const before = new Map((await drafts()).map(({ n, shots }) => [n, JSON.stringify(shots)]))
+  await end()
+  rmSync(join(room, 'state/drawn'), { recursive: true })
+  await begin()
+  const opened = await drafts()
+  check('what has no picture is being drawn as soon as somebody opens the design', opened.length > 0 && opened.every(({ state }) => state === 'drawing'), states(opened))
+
+  /** Their numbers, as they came. */
+  const order: number[] = []
+  const watched = async (enough: (now: readonly Draft[]) => boolean): Promise<readonly Draft[]> => {
+    for (;;) {
+      const now = await drafts()
+      order.push(...now.filter(({ n, state }) => state !== 'drawing' && !order.includes(n)).map(({ n }) => n))
+      if (enough(now) || Date.now() - from > LONGEST) return now
+      await pause(BETWEEN)
+    }
+  }
+  await watched(() => order.length >= 2)
+  const there = order.length
+  const made = await keeps('draws-meanwhile', HARU, 'design_edit', { draft: at(night), page: [{ old: '다음 편지 배', new: '오늘 남은 배' }], see: ['390'] }, ISLAND)
+  await watched(() => true)
+  // The one that is being made can be there just before the call is, and then the next one is begun.
+  check('a Keeper who draws meanwhile does not wait for all of them', order.includes(made) && order.length <= there + 3, order.join(', '))
+  const all = await watched(now => now.every(({ state }) => state !== 'drawing')), alone = order.filter(n => n !== made)
+  check('nobody looks again, and all of them are drawn', all.every(({ state }) => state === 'drawn'), states(all))
+  check('they come one after the other, the newest first', alone.every((n, i) => i === 0 || n < alone[i - 1]!), order.join(', '))
+  for (const { n, shots } of all) if (n !== made && before.get(n) !== JSON.stringify(shots)) console.log(`  ${at(n)} has other pictures than before`)
+
+  const lasts = async () => (await operate<{ readonly designs: readonly { readonly design: string; readonly last: Draft }[] }>({ kind: 'board' })).result.designs
+  let cards = await lasts()
+  check('the first page has the last draft of each design drawn, too', cards.some(({ last }) => last.state === 'drawing'))
+  while (cards.some(({ last }) => last.state === 'drawing') && Date.now() - from < LONGEST) { await pause(BETWEEN); cards = await lasts() }
+  check('and it says why of those that cannot be drawn', cards.every(({ last }) => last.state === 'drawn' || (last.state === 'not_drawn' && !!last.why)), cards.map(({ design, last }) => `${design}/${states([last])}`).join(', '))
+  note('drawn-by-itself', 'lane_operator', { order, seconds: (Date.now() - from) / 1000, cards: cards.map(({ design, last }) => `${design}/${states([last])}`) })
+})
+
 await part('No browser is here', async () => {
   await end()
   const state = join(room, 'no-browser')
@@ -670,7 +709,7 @@ await part('No browser is here', async () => {
   await call('no-browser-look', HARU, 'design_look', { of: [at(1)] })
   await keeps('no-browser-edit', HARU, 'design_edit', { draft: at(1), page: [{ old: '한 시간 쉽니다', new: '한 시간 쉬어요' }] }, ISLAND)
   await call('no-browser-draft', HARU, 'design_read', { of: at(1) })
-  if (asks) await refused('no-browser-show', HARU, 'design_show', { design: ISLAND, drafts: [1], question: '이대로 붙여도 될까요?' })
+  if (asks) await refused('no-browser-show', HARU, 'design_show', { design: ISLAND, drafts: [1], question: '이대로 붙여도 될까요?', decides: 'look' })
   if (offers('design_release')) await refused('no-browser-release', HARU, 'design_release', { draft: at(1) })
   if (board) note('no-browser-design', 'lane_operator', await designCalled(ISLAND))
   await end()

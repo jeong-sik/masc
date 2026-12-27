@@ -30,7 +30,6 @@ describe('core/server-boot decoding', () => {
 
   it('reads a ready 200 by its phase', () => {
     expect(decodeReadiness(200, { ready: true, phase: 'ready' })).toEqual({ kind: 'serving' })
-    expect(decodeReadiness(200, { ready: true, phase: 'lazy' })).toEqual({ kind: 'settling' })
     expect(decodeReadiness(200, { ready: true, phase: 'degraded' })).toEqual({ kind: 'degraded' })
   })
 

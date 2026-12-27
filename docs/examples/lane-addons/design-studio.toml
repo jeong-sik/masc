@@ -4,9 +4,9 @@ id = "design-studio"
 run_id = "design-studio"
 operator_authority = true
 package = "design-studio"
-# The folder with the pictures that pages use, registered as a shared folder for
-# the Keepers that draw. Write its whole path, or leave the line out when no page
-# needs a picture file (addons/design-studio/README.md).
+# The folder with pictures and fonts for pages and with files to import, registered
+# as a shared folder for the Keepers that draw. Write its whole path, or leave the
+# line out when they need none of these (addons/design-studio/README.md).
 arguments = ["--folder", "/absolute/path/to/a/shared/folder"]
 
 [binding]

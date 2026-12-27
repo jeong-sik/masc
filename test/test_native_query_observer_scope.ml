@@ -28,8 +28,7 @@ let with_workspace f =
             Eio.Switch.run (fun sw ->
               let state = Mcp_server.For_testing.create_state ~base_path in
               Server_auth.publish_server_state state;
-              (match Server_startup_state.mark_state_ready () with
-               | Ok () -> () | Error error -> fail (Server_startup_state.state_ready_error_to_string error));
+              Server_startup_state.mark_state_ready ();
               let clock = Eio.Stdenv.clock env in
               let router = Http_server_eio.Router.create ()
                 |> Server_connector_changes.add_routes ~sw ~clock

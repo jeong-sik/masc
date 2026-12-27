@@ -69,50 +69,30 @@ function listNavDelta(event: KeyboardEvent): -1 | 1 | 'enter' | null {
   return action === 'home' || action === 'end' ? null : action
 }
 
-export function humanPolicyConfigLabel(cfg: string): string {
-  switch (cfg) {
-    case 'enabled': return '활성'
-    case 'disabled': return '비활성'
-    case 'off': return '꺼짐'
-    default: return cfg
-  }
+const CONFIGURATION_WORDS: Record<CandleLedgerData['policy']['configuration'], string> = {
+  enabled: '활성',
+  disabled: '비활성',
+  off: '꺼짐',
 }
 
-export function humanPricingModeLabel(mode: string): string {
-  switch (mode) {
-    case 'dynamic': return '동적 가격'
-    case 'supply_scaled': return '공급 연동'
-    case 'fixed':
-    case 'static': return '고정 가격'
-    case 'disabled': return '비활성'
-    case 'off': return '꺼짐'
-    default: return mode
-  }
+const PRICING_MODE_WORDS: Record<CandleLedgerData['policy']['pricingMode'], string> = {
+  supply_scaled: '공급 연동',
+  fixed: '고정 가격',
+  disabled: '비활성',
+  off: '꺼짐',
 }
 
-export function humanHalfLifeModeLabel(mode: string): string {
-  switch (mode) {
-    case 'exponential':
-    case 'decay': return '지수 감쇠'
-    case 'linear': return '선형 감쇠'
-    case 'none':
-    case 'disabled':
-    case 'off': return '감쇠 없음'
-    default: return mode
-  }
+const HALF_LIFE_WORDS: Record<CandleLedgerData['policy']['halfLifeMode'], string> = {
+  decay: '지수 감쇠',
+  off: '감쇠 없음',
 }
 
-export function humanDiagnosticKindLabel(kind: string): string {
-  switch (kind) {
-    case 'candidate_window_held': return '지급 보류'
-    case 'unattributed':
-    case 'unattributed_window': return '귀속 미상'
-    case 'backlog_fenced': return '백로그 격리'
-    default: return kind
-  }
+const DIAGNOSTIC_KIND_WORDS: Record<CandleLedgerData['diagnostics']['items'][number]['kind'], string> = {
+  candidate_window_held: '지급 보류',
+  unattributed: '귀속 미상',
 }
 
-export function humanSlotLabel(slot: string): string {
+function humanSlotLabel(slot: string): string {
   switch (slot) {
     case 'face': return '얼굴'
     case 'neck': return '목'
@@ -491,7 +471,7 @@ export function CandleTab(props: WorkspaceViewProps) {
                 className=${`wk-badge ${ledger.policy.configuration === 'enabled' ? 'wk-badge--brass' : 'wk-badge--idle'}`}
                 title=${`${ledger.policy.configuration} · ${ledger.policy.pricingMode}`}
               >
-                ${humanPolicyConfigLabel(ledger.policy.configuration)} · ${humanPricingModeLabel(ledger.policy.pricingMode)}
+                ${CONFIGURATION_WORDS[ledger.policy.configuration]} · ${PRICING_MODE_WORDS[ledger.policy.pricingMode]}
               </span>
             </div>
             ${ledger.policy.disabledReason && html`
@@ -501,7 +481,7 @@ export function CandleTab(props: WorkspaceViewProps) {
               <div className="wk-kv">
                 <span className="wk-kv-k">감쇠 모드</span>
                 <span className="wk-kv-v" title=${ledger.policy.halfLifeMode}>
-                  ${humanHalfLifeModeLabel(ledger.policy.halfLifeMode)}
+                  ${HALF_LIFE_WORDS[ledger.policy.halfLifeMode]}
                 </span>
               </div>
               <div className="wk-kv">
@@ -712,7 +692,7 @@ export function CandleTab(props: WorkspaceViewProps) {
                               className=${`wk-badge ${item.kind === 'candidate_window_held' ? 'wk-badge--warn' : 'wk-badge--err'}`}
                               title=${item.kind}
                             >
-                              ${humanDiagnosticKindLabel(item.kind)}
+                              ${DIAGNOSTIC_KIND_WORDS[item.kind]}
                             </span>
                             <strong>${item.title ?? item.goalId}</strong>
                             <span className="mono wk-sub-id">${item.goalId}</span>

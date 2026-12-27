@@ -526,10 +526,7 @@ let test_attached_tools_name_only_keepers_the_reader_may_read () =
     ~finally:(fun () -> Masc.Server_startup_state.For_testing.restore previous_startup)
   @@ fun () ->
   (* The route answers 503 until the server says it is ready. *)
-  (match Masc.Server_startup_state.mark_state_ready () with
-   | Ok () -> ()
-   | Error error ->
-     Alcotest.fail (Masc.Server_startup_state.state_ready_error_to_string error));
+  Masc.Server_startup_state.mark_state_ready ();
   let provider = provider_or_fail "slack" in
   let provider_id = provider.Keeper_oauth_provider.id in
   let account = Keeper_oauth_account.default in

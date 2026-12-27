@@ -7,8 +7,9 @@ export class Refused extends Error implements No {
   constructor(why: Why, say: readonly string[]) {
     super(say.join('; '))
     this.why = why
-    // A text that is quoted can run over several lines. Here each is one.
-    this.say = say.map(line => line.replace(/\s+/g, ' '))
+    // A text that is quoted can run over several lines. Here each is one. Several
+    // spaces stay as many: an edit has to give what it replaces to the letter.
+    this.say = say.map(line => line.replace(/\s+/g, space => (/^ +$/.test(space) ? space : ' ')))
   }
 }
 export function refuse(why: Why, ...say: readonly string[]): never { throw new Refused(why, say) }

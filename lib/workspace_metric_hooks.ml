@@ -444,14 +444,6 @@ let install () =
     with Eio.Cancel.Cancelled _ as e -> raise e
        | exn -> Log.Task.error ~keeper_name:task_id "Metrics_store_eio.record dynamic hook failed: %s" (Stdlib.Printexc.to_string exn));
 
-  Atomic.set Workspace_hooks.push_task_event_fn (fun ~event_type ~details ->
-    let payload = `Assoc (
-      ("type", `String event_type) ::
-      ("timestamp", `Float (Time_compat.now ())) ::
-      details
-    ) in
-    Subscriptions.push_event_to_sessions payload);
-
   (* Tell the Task's author that the work they filed was cancelled.
      The Task's Goal links do not determine this recipient. *)
   let deliver_task_cancellation config ~actor ~task =

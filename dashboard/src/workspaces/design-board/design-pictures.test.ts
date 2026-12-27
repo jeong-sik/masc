@@ -1,11 +1,13 @@
 // A picture is shown only when its bytes are the ones that it is named by.
 
 import { waitFor } from '@testing-library/react'
-import { expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { ok } from '../../lib/result'
 import { sha256 } from '../../test-support/design-worker'
 import { openLine } from './design-line'
 import { openShelf } from './design-pictures'
+
+afterEach(() => { vi.restoreAllMocks() })
 
 it('joins the pieces of a picture, and shows none that came damaged', async () => {
   const bytes = Uint8Array.from({ length: 70 }, (_, index) => index)
@@ -38,4 +40,25 @@ it('joins the pieces of a picture, and shows none that came damaged', async () =
   shelf.retry()
   await waitFor(() => expect(shelf.picture(sha).value).toEqual({ kind: 'here', url: 'blob:whole' }))
   expect(opened).toEqual([[...bytes]])
+})
+
+it('asks for a page by the draft that it belongs to, and gives it no address that opens as a page', async () => {
+  const text = '<!DOCTYPE html><h1>바쁜빵</h1>'
+  const bytes = new TextEncoder().encode(text)
+  const sha = await sha256(bytes)
+  const asked: unknown[] = []
+  const line = openLine(async (action) => {
+    asked.push(action)
+    return ok({
+      status: 'confirmed',
+      result: { sha, type: 'text/html', bytes: bytes.length, from: 0, base64: btoa(String.fromCharCode(...bytes)) },
+    })
+  })
+  const made = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:words')
+  const shelf = openShelf(line)
+
+  shelf.want([{ sha, design: 'slow-bread', draft: 2 }])
+  await waitFor(() => expect(shelf.picture(sha).value).toEqual({ kind: 'here', url: 'blob:words', text }))
+  expect(asked).toEqual([{ kind: 'page', design: 'slow-bread', draft: 2, from: 0 }])
+  expect((made.mock.lastCall?.[0] as Blob).type).toBe('text/plain;charset=utf-8')
 })

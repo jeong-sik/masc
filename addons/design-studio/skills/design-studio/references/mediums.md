@@ -2,7 +2,9 @@
 
 `frames` takes a width (`390`), a fixed size (`1080x1350`), or a named preset (`slide`, `og`, `poster`, `card`, `a4`, `email`), optionally followed by `dark`. A size that the brief names comes before those below.
 A page of fixed size fills it exactly: give its outermost element that width and height, and write sizes as single
-values, since nothing has to grow.
+values, since nothing has to grow. Its foundation needs no `screen`. A3 is `1123x1587`.
+A width alone has the height of a screen, 844px below 700 and 900 from there. `100vh` is that height, and a page that
+is longer is drawn whole.
 
 | Medium | Frames | What decides |
 |---|---|---|

@@ -68,61 +68,34 @@ type openai_sse_parse_result =
    [Streaming]. *)
 let openai_done_sentinel = "[DONE]"
 
-let non_blank_json_string = function
-  | `String s when String.trim s <> "" -> Ok (Some s)
-  | `String _ -> Ok None
-  | `Null -> Ok None
-  | `Assoc _ | `List _ | `Int _ | `Intlit _ | `Float _ | `Bool _ -> Error "not_string"
+(* Every item, or the error of the first one that does not parse. *)
+let parse_items parse items =
+  let open Result.Syntax in
+  let rec loop index parsed = function
+    | [] -> Ok (List.rev parsed)
+    | item :: rest ->
+      let* item = parse index item in
+      loop (index + 1) (item :: parsed) rest
+  in
+  loop 0 [] items
 ;;
 
-(* One streamed reasoning slice is a piece of a longer text, so a slice of
-   only spaces or a newline is that text's spacing: GLM-5.3 on z.ai sends 16
-   of its 148 [reasoning_content] slices as [" "] or ["\n"] (wire capture
-   manual-20260910-glm5.3-zai). Dropping them glues the words and paragraphs
-   around them. Only [""] carries nothing. *)
-let non_empty_json_string = function
-  | `String "" | `Null -> Ok None
-  | `String s -> Ok (Some s)
-  | `Assoc _ | `List _ | `Int _ | `Intlit _ | `Float _ | `Bool _ -> Error "not_string"
-;;
+(* ── Reasoning ─────────────────────────────────────────── *)
 
-(* The two members OpenAI-compatible chat deltas carry readable reasoning
-   under: the DeepSeek-direct [reasoning_content] and the OpenRouter /
-   ollama.com [reasoning]. A catalog row declares one of them, or both when
-   its endpoint routes one model to upstreams that spell it differently, and
-   the parser reads only what the row declared; a chunk whose text rides a
-   member the row did not declare is a misdeclared row, not a second place to
-   look. *)
-let documented_reasoning_members = [ "reasoning_content"; "reasoning" ]
+type delta_reasoning =
+  { text : string option
+  ; details : openai_reasoning_details_delta option
+  }
 
-(* A documented member outside [declared] that carries non-blank text on
-   this delta, if any. *)
-let undeclared_reasoning_member ~declared delta =
-  List.find_opt
-    (fun member ->
-       (not (List.exists (String.equal member) declared))
-       &&
-       match Json_util.assoc_member_opt member delta with
-       | None -> false
-       | Some value ->
-         (match non_blank_json_string value with
-          | Ok (Some _) -> true
-          | Ok None | Error _ -> false))
-    documented_reasoning_members
-;;
-
-(* What one delta's reasoning members parsed to. The readable text, the typed
-   [reasoning_details] item, a malformed member, or text under a member the
-   catalog row did not declare. *)
-type openai_reasoning_delta_read =
-  | Reasoning_delta_read of string option * openai_reasoning_details_delta option
-  | Reasoning_delta_malformed of string
-  | Reasoning_delta_undeclared_member of
+(* Why a delta's reasoning cannot be used. *)
+type reasoning_refusal =
+  | Malformed_reasoning of string
+  | Undeclared_member of
       { declared : string
       ; member : string
       }
 
-let parse_stream_reasoning_detail ~index = function
+let parse_stream_reasoning_detail index = function
   | `Assoc fields as raw ->
     let text =
       match List.assoc_opt "text" fields with
@@ -141,17 +114,114 @@ let parse_stream_reasoning_details = function
   | Some `Null -> Ok None
   | Some (`List []) -> Ok None
   | Some (`List details) ->
-    let rec loop index acc = function
-      | [] -> Ok (Some (List.rev acc))
-      | detail :: rest ->
-        (match parse_stream_reasoning_detail ~index detail with
-         | Ok parsed -> loop (index + 1) (parsed :: acc) rest
-         | Error _ as error -> error)
-    in
-    loop 0 [] details
+    Result.map Option.some (parse_items parse_stream_reasoning_detail details)
   | Some (`Assoc _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _) ->
     Error "malformed_delta_reasoning_details:not_list"
 ;;
+
+(* One streamed reasoning slice is a piece of a longer text, so a slice of
+   only spaces or a newline is that text's spacing: GLM-5.3 on z.ai sends 16
+   of its 148 [reasoning_content] slices as [" "] or ["\n"] (wire capture
+   manual-20260910-glm5.3-zai). Dropping them glues the words and paragraphs
+   around them. Only [""] carries nothing. *)
+let reasoning_slice delta field =
+  match Json_util.assoc_member_opt field delta with
+  | None | Some (`Null | `String "") -> Ok None
+  | Some (`String slice) -> Ok (Some slice)
+  | Some (`Assoc _ | `List _ | `Int _ | `Intlit _ | `Float _ | `Bool _) ->
+    Error
+      (Malformed_reasoning
+         (Printf.sprintf "malformed_delta_reasoning_field:%s:not_string" field))
+;;
+
+let has_text = function
+  | Some slice -> not (Api_common.string_is_blank slice)
+  | None -> false
+;;
+
+(* The two members OpenAI-compatible chat deltas carry readable reasoning
+   under: the DeepSeek-direct [reasoning_content] and the OpenRouter /
+   ollama.com [reasoning]. A catalog row declares one of them, or both when
+   its endpoint routes one model to upstreams that spell it differently, and
+   the parser reads only what the row declared; a chunk whose text rides a
+   member the row did not declare is a misdeclared row, not a second place to
+   look. *)
+let documented_reasoning_members = [ "reasoning_content"; "reasoning" ]
+
+(* A documented member outside [declared] that carries non-blank text on
+   this delta, if any. *)
+let undeclared_reasoning_member ~declared delta =
+  List.find_opt
+    (fun member ->
+       (not (List.exists (String.equal member) declared))
+       &&
+       match reasoning_slice delta member with
+       | Ok slice -> has_text slice
+       | Error _ -> false)
+    documented_reasoning_members
+;;
+
+(* Read the members the catalog row declares, in its order. The next one is
+   read only while none before it holds text, so one slice is never read twice
+   and a malformed later member never fails a delta whose text is already
+   found.
+
+   A delta may hold no text under any of them. Text under a documented member
+   the row did not declare then means that the row is wrong: reading it
+   silently is what kept the row wrong (F111). Otherwise the first spacing is
+   this stream's own slice. *)
+let read_declared_members ~declared delta =
+  let open Result.Syntax in
+  let rec read spacing = function
+    | member :: rest ->
+      let* slice = reasoning_slice delta member in
+      if has_text slice
+      then Ok slice
+      else read (if Option.is_some spacing then spacing else slice) rest
+    | [] ->
+      (match undeclared_reasoning_member ~declared delta with
+       | None -> Ok spacing
+       | Some member ->
+         let separator = String.make 1 Capability_vocab.reasoning_streaming_field_separator in
+         Error (Undeclared_member { declared = String.concat separator declared; member }))
+  in
+  read None declared
+;;
+
+(* The declared member carries the readable text and the sibling
+   [reasoning_details] carries the typed item. A model can send one without the
+   other: OpenRouter's gpt-5.5 streams [reasoning: null] with the encrypted
+   item in [reasoning_details] (live probe 2026-09-10), while minimax-m3
+   streams [reasoning_content] text with a mirrored text detail. Reading only
+   one member drops the other model's reasoning entirely. *)
+let read_text_and_details field delta =
+  let open Result.Syntax in
+  let* text = reasoning_slice delta field in
+  let* details =
+    parse_stream_reasoning_details (Json_util.assoc_member_opt "reasoning_details" delta)
+    |> Result.map_error (fun reason -> Malformed_reasoning reason)
+  in
+  match text, details with
+  | None, None -> Ok None
+  | Some _, None | _, Some _ ->
+    Ok
+      (Some
+         { delta_reasoning_content = text; delta_details = Option.value details ~default:[] })
+;;
+
+let read_reasoning (streaming : Reasoning_dialect.streaming_reasoning) delta =
+  let as_text = Result.map (fun text -> { text; details = None }) in
+  match streaming with
+  | No_streaming_reasoning | Template_parser -> Ok { text = None; details = None }
+  | Delta_field field -> read_declared_members ~declared:[ field ] delta |> as_text
+  | Delta_field_either { replayed; also_read } ->
+    read_declared_members ~declared:[ replayed; also_read ] delta |> as_text
+  | Delta_field_and_details field ->
+    read_text_and_details field delta
+    |> Result.map (fun details -> { text = None; details })
+;;
+
+(* ── Tool calls ────────────────────────────────────────── *)
 
 let parse_optional_delta_string ~position ~field json =
   match Json_util.assoc_member_opt field json with
@@ -215,7 +285,7 @@ let parse_delta_tool_call_arguments function_json =
        Ok (Some (Args_complete (Yojson.Safe.to_string arguments))))
 ;;
 
-let parse_openai_delta_tool_call ~position = function
+let parse_openai_delta_tool_call position = function
   | `Assoc _ as tool_call ->
     let open Result.Syntax in
     let* tc_index = parse_delta_tool_call_index ~position tool_call in
@@ -244,18 +314,12 @@ let parse_openai_delta_tool_call ~position = function
 let parse_openai_delta_tool_calls delta =
   match Json_util.assoc_member_opt "tool_calls" delta with
   | None | Some `Null -> Ok []
-  | Some (`List calls) ->
-    let rec loop position acc = function
-      | [] -> Ok (List.rev acc)
-      | call :: rest ->
-        (match parse_openai_delta_tool_call ~position call with
-         | Ok parsed -> loop (position + 1) (parsed :: acc) rest
-         | Error _ as error -> error)
-    in
-    loop 0 [] calls
+  | Some (`List calls) -> parse_items parse_openai_delta_tool_call calls
   | Some (`Assoc _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _) ->
     Error "malformed_delta_tool_calls:not_list"
 ;;
+
+(* ── Errors ────────────────────────────────────────────── *)
 
 let openai_provider_error_of_envelope ~raw (envelope : Openai_error_envelope.t) =
   Openai_provider_error
@@ -295,289 +359,157 @@ let openai_choice_provider_error ~raw choice =
 
 let openai_parse_failed ~raw reason = Openai_parse_failed { reason; raw }
 
-(** Parse one OpenAI-compatible SSE data payload into a closed result. In
-    particular, [delta.tool_calls] is one atomic protocol batch: one malformed
-    member rejects the whole chunk, so no valid sibling can be executed after a
-    malformed sibling was silently discarded. *)
-let parse_openai_sse_chunk ?(after_message_stop = false) ?on_payload ?on_timings
-    ~streaming_reasoning data_str : openai_sse_parse_result =
-  if String.equal data_str openai_done_sentinel
+(* ── Chunk ─────────────────────────────────────────────── *)
+
+(* The visible text of [delta.content] and the reasoning inside it. Streaming
+   answers from chunk-list models (mistral-large-4, recorded live 2026-11-06,
+   #49352) carry the whole answer inside delta.content as chunk objects:
+   thinking fragments under thinking[].text and the visible text in text
+   chunks, with no plain-string delta at all. Split by member shape, the same
+   structural read the non-streaming parser uses. *)
+let read_content (content : Yojson.Safe.t) =
+  let unless_empty = function
+    | "" -> None
+    | text -> Some text
+  in
+  match content with
+  | `String text -> Some text, None
+  | `List _ ->
+    ( unless_empty (Backend_openai_parse.text_content_of_openai_content content)
+    , unless_empty (Backend_openai_parse.chunk_list_thinking_of_openai_content content) )
+  | `Assoc _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> None, None
+;;
+
+let upstream_provider json =
+  match Json_util.assoc_member_opt "provider" json with
+  | Some (`String name) when not (Api_common.string_is_blank name) -> Some name
+  | Some (`String _ | `Assoc _ | `List _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null)
+  | None -> None
+;;
+
+(* Fill [chunk] from its first choice. [delta.tool_calls] is one atomic
+   protocol batch: one malformed member rejects the whole chunk, so no valid
+   sibling can be executed after a malformed sibling was silently discarded. *)
+let read_choice ~raw ~streaming_reasoning ~chunk choice =
+  let open Yojson.Safe.Util in
+  let open Result.Syntax in
+  let refuse reason = openai_parse_failed ~raw reason in
+  let delta = member "delta" choice in
+  let content = member "content" delta in
+  let delta_content, content_reasoning = read_content content in
+  let* reasoning =
+    read_reasoning streaming_reasoning delta
+    |> Result.map_error (function
+      | Malformed_reasoning reason -> refuse reason
+      | Undeclared_member { declared; member } ->
+        Openai_undeclared_reasoning_member { declared; member; raw })
+  in
+  let* delta_refusal =
+    Stop_reason_wire.refusal_of_json (member "refusal" delta)
+    |> Result.map_error (fun () ->
+      refuse "malformed_openai_sse_payload:refusal_not_string")
+  in
+  let* delta_tool_calls =
+    parse_openai_delta_tool_calls delta |> Result.map_error refuse
+  in
+  Ok
+    { chunk with
+      delta_content
+    ; delta_refusal
+    ; delta_reasoning =
+        (* The two sources never meet on one wire today. If they ever do, both
+           texts belong to the trace, the declared member first. *)
+        (match content_reasoning with
+         | None -> reasoning.text
+         | Some inside -> Some (Option.value reasoning.text ~default:"" ^ inside))
+    ; delta_reasoning_details = reasoning.details
+    ; delta_tool_calls
+    ; delta_images =
+        Backend_openai_parse.image_sources_of_openai_json (member "images" delta)
+        @ Backend_openai_parse.image_sources_of_openai_json content
+    ; finish_reason = member "finish_reason" choice |> to_string_option
+    }
+;;
+
+let read_payload ~raw ~after_message_stop ~observe_timings ~streaming_reasoning json =
+  (* [usage] is top-level, not under a choice, so it is read even for the final
+     [choices=[]] usage chunk. *)
+  let chunk =
+    { chunk_id = Cli_common_json.member_str "id" json
+    ; chunk_model = Cli_common_json.member_str "model" json
+    ; delta_content = None
+    ; delta_refusal = false
+    ; delta_reasoning = None
+    ; delta_reasoning_details = None
+    ; delta_tool_calls = []
+    ; delta_images = []
+    ; finish_reason = None
+    ; chunk_usage = Backend_openai_parse.delta_usage_of_openai_stream_json json
+    ; chunk_timings = Provider_http_codec.Timing.chat json
+    ; chunk_upstream_provider = upstream_provider json
+    }
+  in
+  Option.iter observe_timings chunk.chunk_timings;
+  match Json_util.assoc_member_opt "choices" json with
+  | Some (`List []) ->
+    (* The observers already have the metadata. Without a reported counter or a
+       choice there is no message event to make. *)
+    if
+      Option.is_none chunk.chunk_usage
+      || after_message_stop
+      || Provider_http_codec.Token_usage.chat_metadata_only json
+    then Openai_empty
+    else Openai_chunk chunk
+  | Some (`List (choice :: _)) when choice_finished_with_provider_error choice ->
+    openai_choice_provider_error ~raw choice
+  | Some (`List (choice :: _)) ->
+    (match read_choice ~raw ~streaming_reasoning ~chunk choice with
+     | Ok chunk -> Openai_chunk chunk
+     | Error refusal -> refusal)
+  | None | Some `Null ->
+    openai_parse_failed ~raw "malformed_openai_sse_payload:missing_choices"
+  | Some (`Assoc _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _) ->
+    openai_parse_failed ~raw "malformed_openai_sse_payload:choices_not_list"
+;;
+
+let parse_openai_sse_chunk
+      ?(after_message_stop = false)
+      ?(on_payload = ignore)
+      ?(on_timings = ignore)
+      ~streaming_reasoning
+      raw
+  =
+  if String.equal raw openai_done_sentinel
   then Openai_done
   else (
-    match Json_util.from_string_bounded_exn data_str with
+    match Json_util.from_string_bounded_exn raw with
     | exception Yojson.Json_error message ->
-      openai_parse_failed ~raw:data_str ("json_error: " ^ message)
-    | json ->
-      (match json with
-       | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null ->
-         openai_parse_failed ~raw:data_str "malformed_openai_sse_payload:not_object"
-       | `Assoc _ ->
-         (match openai_provider_error_of_json ~raw:data_str json with
-          | Some provider_error -> provider_error
-          | None when after_message_stop
-                      && not (Provider_http_codec.Token_usage.chat_metadata_only json) ->
-            (* Check the envelope before either observer can replace the
-               completed response's evidence with a conflicting reading. *)
-            openai_parse_failed ~raw:data_str "message_after_message_stop"
-          | None ->
-            let open Yojson.Safe.Util in
-            (try
-               Option.iter (fun observe -> observe json) on_payload;
-               let chunk_id = Cli_common_json.member_str "id" json in
-               let chunk_model = Cli_common_json.member_str "model" json in
-               let chunk_upstream_provider =
-                 match Json_util.assoc_member_opt "provider" json with
-                 | Some (`String s) when not (Api_common.string_is_blank s) -> Some s
-                 | Some
-                     ( `String _
-                     | `Assoc _
-                     | `List _
-                     | `Int _
-                     | `Intlit _
-                     | `Float _
-                     | `Bool _
-                     | `Null )
-                 | None -> None
-               in
-               (* [usage] is top-level, not under a choice, so it is read even
-                  for the final [choices=[]] usage chunk. *)
-               let chunk_usage = Backend_openai_parse.delta_usage_of_openai_stream_json json in
-               let chunk_timings = Provider_http_codec.Timing.chat json in
-               Option.iter (fun observe -> Option.iter observe chunk_timings) on_timings;
-               match Json_util.assoc_member_opt "choices" json with
-               | Some (`List []) ->
-                 (match chunk_usage with
-                  | None -> Openai_empty
-                  | Some _ when after_message_stop || Provider_http_codec.Token_usage.chat_metadata_only json ->
-                    (* Metadata was observed above. No reported counter or
-                       choice calls for a message event. *)
-                    Openai_empty
-                  | Some _ ->
-                    Openai_chunk
-                      { chunk_id
-                      ; chunk_model
-                      ; delta_content = None
-                      ; delta_refusal = false
-                      ; delta_reasoning = None
-                      ; delta_reasoning_details = None
-                      ; delta_tool_calls = []
-                      ; delta_images = []
-                      ; finish_reason = None
-                      ; chunk_usage
-                      ; chunk_timings
-                      ; chunk_upstream_provider
-                      })
-               | Some (`List (choice :: _)) when choice_finished_with_provider_error choice ->
-                 openai_choice_provider_error ~raw:data_str choice
-               | Some (`List (choice :: _)) ->
-                 let delta = choice |> member "delta" in
-                 (* Streaming answers from chunk-list models (mistral-large-4,
-                    recorded live 2026-11-06, #49352) carry the whole answer
-                    inside delta.content as chunk objects: thinking fragments
-                    under thinking[].text and the visible text in text chunks,
-                    with no plain-string delta at all. Split by member shape,
-                    the same structural read the non-streaming parser uses. *)
-                 let delta_content, content_chunk_thinking =
-                   match delta |> member "content" with
-                   | `String text -> (Some text, None)
-                   | `List blocks ->
-                     let text =
-                       blocks
-                       |> List.filter_map Backend_openai_parse.text_of_openai_content_block
-                       |> String.concat ""
-                     in
-                     let thinking =
-                       Backend_openai_parse.chunk_list_thinking_of_openai_content
-                         (`List blocks)
-                     in
-                     let visible =
-                       if String.equal text "" then None else Some text
-                     in
-                     let trace =
-                       if String.equal thinking "" then None else Some thinking
-                     in
-                     (visible, trace)
-                   | `Assoc _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null ->
-                     (None, None)
-                 in
-                 let delta_refusal = Stop_reason_wire.refusal_of_json (delta |> member "refusal") in
-                 let declared_delta_field field =
-                   match delta |> member field |> to_string_option with
-                   | Some "" | None -> None
-                   | Some _ as value -> value
-                 in
-                 let reasoning_result =
-                   match streaming_reasoning with
-                   | Reasoning_dialect.Delta_field_and_details field ->
-                     (* The declared member carries the readable text and the
-                        sibling [reasoning_details] carries the typed item. A
-                        model can send one without the other: OpenRouter's
-                        gpt-5.5 streams [reasoning: null] with the encrypted
-                        item in [reasoning_details] (live probe 2026-09-10),
-                        while minimax-m3 streams [reasoning_content] text with
-                        a mirrored text detail. Reading only one member drops
-                        the other model's reasoning entirely. *)
-                     let reasoning_content_result =
-                       match Json_util.assoc_member_opt field delta with
-                       | None -> Ok None
-                       | Some value ->
-                         (match non_empty_json_string value with
-                          | Ok _ as ok -> ok
-                          | Error _ ->
-                            Error
-                              (Printf.sprintf
-                                 "malformed_delta_reasoning_field:%s:not_string"
-                                 field))
-                     in
-                     let details_result =
-                       parse_stream_reasoning_details
-                         (Json_util.assoc_member_opt "reasoning_details" delta)
-                     in
-                     (match reasoning_content_result, details_result with
-                      | Ok reasoning_content, Ok details ->
-                        (match reasoning_content, details with
-                         | None, None -> Reasoning_delta_read (None, None)
-                         | Some _, None | _, Some _ ->
-                           Reasoning_delta_read
-                             ( None
-                             , Some
-                                 { delta_reasoning_content = reasoning_content
-                                 ; delta_details = Option.value details ~default:[]
-                                 } ))
-                      | Error reason, Ok _ | Ok _, Error reason | Error reason, Error _ ->
-                        Reasoning_delta_malformed reason)
-                   | Reasoning_dialect.Delta_field field ->
-                     (* Only the declared member is read. Text arriving under
-                        the other documented spelling is not picked up in its
-                        place: that is a misdeclared catalog row, and reading
-                        it silently is what kept the row wrong (F111). *)
-                     (match declared_delta_field field with
-                      | Some value when not (Api_common.string_is_blank value) ->
-                        Reasoning_delta_read (Some value, None)
-                      | declared ->
-                        (* Absent or only spacing. Text under the other
-                           spelling is still the misdeclaration; without it the
-                           spacing is this member's own slice. *)
-                        (match undeclared_reasoning_member ~declared:[ field ] delta with
-                         | Some member ->
-                           Reasoning_delta_undeclared_member { declared = field; member }
-                         | None -> Reasoning_delta_read (declared, None)))
-                   | Reasoning_dialect.Delta_field_either { replayed; also_read } ->
-                     (* The row declares both members because its endpoint
-                        sends one model's reasoning under either. [replayed]
-                        is read first and [also_read] only when [replayed]
-                        carries no text, so one slice is never read twice and
-                        a malformed second member never fails a delta whose
-                        first member already holds the text. *)
-                     let read_member field =
-                       match Json_util.assoc_member_opt field delta with
-                       | None -> Ok None
-                       | Some value ->
-                         (match non_empty_json_string value with
-                          | Ok _ as ok -> ok
-                          | Error _ ->
-                            Error
-                              (Printf.sprintf
-                                 "malformed_delta_reasoning_field:%s:not_string"
-                                 field))
-                     in
-                     let has_text = function
-                       | Some value -> not (Api_common.string_is_blank value)
-                       | None -> false
-                     in
-                     (match read_member replayed with
-                      | Error reason -> Reasoning_delta_malformed reason
-                      | Ok replayed_value when has_text replayed_value ->
-                        Reasoning_delta_read (replayed_value, None)
-                      | Ok replayed_value ->
-                        (match read_member also_read with
-                         | Error reason -> Reasoning_delta_malformed reason
-                         | Ok also_read_value when has_text also_read_value ->
-                           Reasoning_delta_read (also_read_value, None)
-                         | Ok also_read_value ->
-                           (match
-                              undeclared_reasoning_member
-                                ~declared:[ replayed; also_read ]
-                                delta
-                            with
-                            | Some member ->
-                              Reasoning_delta_undeclared_member
-                                { declared =
-                                    String.concat
-                                      (String.make
-                                         1
-                                         Capability_vocab.reasoning_streaming_field_separator)
-                                      [ replayed; also_read ]
-                                ; member
-                                }
-                            | None ->
-                              (* Only spacing or nothing: the spacing is this
-                                 stream's own slice, under whichever member
-                                 sent it. *)
-                              (match replayed_value with
-                               | Some _ -> Reasoning_delta_read (replayed_value, None)
-                               | None -> Reasoning_delta_read (also_read_value, None)))))
-                   | Reasoning_dialect.No_streaming_reasoning
-                   | Reasoning_dialect.Template_parser -> Reasoning_delta_read (None, None)
-                 in
-                 (match reasoning_result with
-                  | Reasoning_delta_malformed reason ->
-                    openai_parse_failed ~raw:data_str reason
-                  | Reasoning_delta_undeclared_member { declared; member } ->
-                    Openai_undeclared_reasoning_member
-                      { declared; member; raw = data_str }
-                  | Reasoning_delta_read (delta_reasoning, delta_reasoning_details) ->
-                    (* Chunk-list thinking is its own named source beside the
-                       declared delta field: the two never meet on one wire
-                       today, and if they ever do both texts belong to the
-                       trace, declared field first. *)
-                    let delta_reasoning =
-                      match content_chunk_thinking with
-                      | None -> delta_reasoning
-                      | Some thinking ->
-                        Some (Option.value delta_reasoning ~default:"" ^ thinking)
-                    in
-                    (match delta_refusal, parse_openai_delta_tool_calls delta with
-                     | Error (), _ ->
-                       openai_parse_failed ~raw:data_str "malformed_openai_sse_payload:refusal_not_string"
-                     | Ok _, Error reason -> openai_parse_failed ~raw:data_str reason
-                     | Ok delta_refusal, Ok delta_tool_calls ->
-                       let delta_images =
-                         Backend_openai_parse.image_sources_of_openai_json
-                           (delta |> member "images")
-                         @ Backend_openai_parse.image_sources_of_openai_json
-                             (delta |> member "content")
-                       in
-                       let finish_reason =
-                         choice |> member "finish_reason" |> to_string_option
-                       in
-                       Openai_chunk
-                         { chunk_id
-                         ; chunk_model
-                         ; delta_content
-                         ; delta_refusal
-                         ; delta_reasoning
-                         ; delta_reasoning_details
-                         ; delta_tool_calls
-                         ; delta_images
-                         ; finish_reason
-                         ; chunk_usage
-                         ; chunk_timings
-                         ; chunk_upstream_provider
-                         }))
-               | None | Some `Null ->
-                 openai_parse_failed
-                   ~raw:data_str
-                   "malformed_openai_sse_payload:missing_choices"
-               | Some (`Assoc _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _) ->
-                 openai_parse_failed
-                   ~raw:data_str
-                   "malformed_openai_sse_payload:choices_not_list"
-             with
-             | Yojson.Safe.Util.Type_error (message, _) ->
-               openai_parse_failed ~raw:data_str ("type_error: " ^ message)
-             | Yojson.Safe.Util.Undefined (message, _) ->
-               openai_parse_failed ~raw:data_str ("undefined: " ^ message)
-             | Invalid_argument message ->
-               openai_parse_failed ~raw:data_str ("invalid_argument: " ^ message)))))
+      openai_parse_failed ~raw ("json_error: " ^ message)
+    | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null ->
+      openai_parse_failed ~raw "malformed_openai_sse_payload:not_object"
+    | `Assoc _ as json ->
+      (match openai_provider_error_of_json ~raw json with
+       | Some provider_error -> provider_error
+       | None
+         when after_message_stop
+              && not (Provider_http_codec.Token_usage.chat_metadata_only json) ->
+         (* Check the envelope before either observer can replace the
+            completed response's evidence with a conflicting reading. *)
+         openai_parse_failed ~raw "message_after_message_stop"
+       | None ->
+         (try
+            on_payload json;
+            read_payload
+              ~raw
+              ~after_message_stop
+              ~observe_timings:on_timings
+              ~streaming_reasoning
+              json
+          with
+          | Yojson.Safe.Util.Type_error (message, _) ->
+            openai_parse_failed ~raw ("type_error: " ^ message)
+          | Yojson.Safe.Util.Undefined (message, _) ->
+            openai_parse_failed ~raw ("undefined: " ^ message)
+          | Invalid_argument message ->
+            openai_parse_failed ~raw ("invalid_argument: " ^ message))))
 ;;

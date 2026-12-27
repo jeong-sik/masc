@@ -2,10 +2,9 @@
     host's record read and the worker's citation decoder. *)
 open Alcotest
 open Lane_addon_record_fixture
-module Memory = Masc.World_memory_store
 
 let grant = world "world_memory" []
-let written result = ok (Result.map_error Memory.error_to_string result)
+let written result = ok (Result.map_error Masc.World_memory_db.error_to_string result)
 let proposer = "writer"
 let source = "keeper-local-id"
 let facet = "local-facet"
@@ -16,12 +15,12 @@ let proposal keeper_id : Masc.World_memory_types.proposal =
 
 let write ?(scope = "workspace") ?(provenance = Masc.World_memory_types.Proposed_by (proposal proposer))
     (config : Masc.Workspace.config) at fact_id claim =
-  written (Memory.upsert_fact ~base_path:config.base_path ~now:at ~actor ~fact_id ~claim
+  written (Masc.World_memory_facts.put ~base_path:config.base_path ~now:at ~actor ~fact_id ~claim
     ~category:Code_change ~facets:[facet] ~scope
     ~provenance ~lifecycle:Working)
 
 let transition (config : Masc.Workspace.config) at fact_id to_lifecycle =
-  ignore (written (Memory.transition_fact_lifecycle ~base_path:config.base_path ~now:at ~actor
+  ignore (written (Masc.World_memory_facts.transition ~base_path:config.base_path ~now:at ~actor
     ~fact_id ~to_lifecycle ~reason:"check revision visibility"))
 
 let id (row : Material.t) =
@@ -43,7 +42,7 @@ let permissions () =
     (Result.is_error (Records.grants ~operator_owned:true (binding [wider])))
 
 let absent_or_broken (config : Masc.Workspace.config) =
-  let path = Memory.db_path ~base_path:config.base_path in
+  let path = Masc.World_memory_db.db_path ~base_path:config.base_path in
   no_changes (page config grant From_beginning);
   check bool "a read does not create the database" false (Sys.file_exists path);
   Fs_compat.save_file path "unreadable database";
@@ -141,7 +140,7 @@ let resume config =
    writer. New writes still exercise the store's own retention policy. *)
 let alter_history (config : Masc.Workspace.config) sql =
   let module Sqlite = Masc_sqlite3.Sqlite3 in
-  let db = Sqlite.db_open (Memory.db_path ~base_path:config.base_path) in
+  let db = Sqlite.db_open (Masc.World_memory_db.db_path ~base_path:config.base_path) in
   Fun.protect ~finally:(fun () -> ignore (Sqlite.db_close db : bool)) (fun () ->
     let result = Sqlite.exec db sql in
     if not (Sqlite.Rc.is_success result) then fail (Sqlite.errmsg db))
@@ -149,7 +148,7 @@ let alter_history (config : Masc.Workspace.config) sql =
 let evidence config =
   let old = write config 30. "wf-expired" "Outside the retained log" in
   alter_history config (Printf.sprintf "UPDATE world_meta SET next_seq = %d"
-    (old.updated_seq + Memory.max_change_log_rows + 1));
+    (old.updated_seq + Masc.World_memory_change_log.max_rows + 1));
   let missing = write config 31. "wf-missing" "No proof of the write" in
   alter_history config (Printf.sprintf "DELETE FROM world_change_evidence WHERE seq = %d" missing.updated_seq);
   ignore (write config 32. "wf-mismatch" "Original claim");

@@ -7,7 +7,6 @@ type keeper_route =
   | Chat_history_page
   | Chat_history
   | Checkpoints
-  | Paused_work
   | Runtime_trace
   | Config
   | Tool_stats
@@ -47,7 +46,6 @@ let suffix = function
   | Chat_history_page -> "/chat/history/page"
   | Chat_history -> "/chat/history"
   | Checkpoints -> Types.keeper_suffix_checkpoints
-  | Paused_work -> Types.keeper_suffix_paused_work
   | Runtime_trace -> Types.keeper_suffix_runtime_trace
   | Config -> Types.keeper_suffix_config
   | Tool_stats -> "/tool-stats"

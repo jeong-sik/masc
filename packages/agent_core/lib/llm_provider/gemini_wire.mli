@@ -15,42 +15,22 @@ type gemini_terminal_reason =
 
 type gemini_chunk =
   { gem_model : string option
-  ; gem_parts : Yojson.Safe.t list
+  ; gem_parts : Gemini_part.t list
   ; gem_finish_reason : gemini_terminal_reason option
   ; gem_usage : api_usage option
   ; gem_reasoning_tokens : int option
-    (** Optional [usageMetadata.thoughtsTokenCount] for this usage snapshot.
-        When present and non-negative, it is also folded into
-        [gem_usage.output_tokens] so billed output tokens match Gemini's
-        output-rate pricing ([candidatesTokenCount + thoughtsTokenCount]). *)
+    (** [thoughtsTokenCount] so far, when this chunk reports usage. It is
+        already in [gem_usage.output_tokens], because Gemini counts thoughts
+        outside [candidatesTokenCount] and bills them at the output rate. *)
   ; gem_tool_use_prompt_tokens : int option
-    (** Optional [usageMetadata.toolUsePromptTokenCount] for this usage snapshot.
-        When present and non-negative, it is also folded into
-        [gem_usage.input_tokens] so billed input tokens match Gemini's
-        input-rate pricing ([promptTokenCount + toolUsePromptTokenCount]). *)
+    (** [toolUsePromptTokenCount] so far, when this chunk reports usage. It is
+        already in [gem_usage.input_tokens], because Gemini counts it outside
+        [promptTokenCount] and bills it at the input rate. *)
   ; gem_total_token_mismatch : (int * int) option
-    (** [(expected, reported)] when the response's
-        [usageMetadata.totalTokenCount] disagrees with
-        [promptTokenCount + candidatesTokenCount + thoughtsTokenCount + toolUsePromptTokenCount].
-        [None] means the total agreed or was absent.
-
-        The fold above assumes Gemini counts thoughts outside
-        [candidatesTokenCount]. That is a convention, not a documented
-        guarantee, so this carries the observed verdict as a value: a caller
-        may record it, and this parser never logs, fails or re-sums because of
-        it. *)
+    (** [(expected, reported)] when Gemini's own [totalTokenCount] is not the
+        sum of [gem_usage]'s input and output tokens. A caller may record it.
+        This parser never logs, fails or changes the usage because of it. *)
   }
-
-type gemini_unsupported_part =
-  | Gemini_executable_code
-  | Gemini_code_execution_result
-  | Gemini_tool_call
-  | Gemini_tool_response
-  | Gemini_function_response
-  | Gemini_file_data
-  | Gemini_audio_transcription
-  | Gemini_streaming_function_call_arguments
-  | Gemini_streaming_function_call_continuation
 
 type gemini_unsupported_response = Gemini_multiple_candidates of { count : int }
 
@@ -64,7 +44,7 @@ type gemini_sse_parse_result =
       ; raw : string
       }
   | Gemini_unsupported_part of
-      { part : gemini_unsupported_part
+      { part : Gemini_part.unsupported
       ; raw : string
       }
   | Gemini_unsupported_response of
@@ -94,13 +74,4 @@ val parse_gemini_sse_chunk : string -> gemini_sse_parse_result
     decoded payload when a chunk supplies metadata. *)
 val stream_parser : on_usage_json:(Yojson.Safe.t -> unit) -> string -> gemini_sse_parse_result
 
-val gemini_unsupported_part_wire_name : gemini_unsupported_part -> string
 val gemini_unsupported_response_wire_name : gemini_unsupported_response -> string
-
-(** Check one element of a candidate's [parts] array: an object with only
-    known fields and exactly one supported payload ([text], [functionCall]
-    or [inlineData]) of the right JSON type. [position] is the element's
-    index in the error path. {!parse_gemini_sse_chunk} applies it to every
-    part that is not an unsupported kind, and a {!gemini_chunk} built outside
-    the parser is checked with it again before it becomes events. *)
-val validate_gemini_part : position:int -> Yojson.Safe.t -> (unit, string) result

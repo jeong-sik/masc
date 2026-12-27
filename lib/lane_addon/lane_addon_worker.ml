@@ -469,8 +469,8 @@ let start ~sw ~clock ~control_timeout_sec ~mgr ~installation_id ~instance_id ~(p
 let observe t ~binding ~sources =
   Protocol.observe t.protocol ~binding ~sources |> protocol_result
 let act t ~arguments = Protocol.act t.protocol ~arguments |> protocol_result
-let call_exported_tool ?on_result ?on_dispatch ?authorize ?principal t ~name ~arguments =
-  Protocol.call_exported_tool ?on_result ?on_dispatch ?authorize ?principal t.protocol ~name ~arguments
+let call_exported_tool ?on_result ?on_dispatch ?stored_files ?authorize ?principal t ~name ~arguments =
+  Protocol.call_exported_tool ?on_result ?on_dispatch ?stored_files ?authorize ?principal t.protocol ~name ~arguments
   |> protocol_result
 
 let host_requests t ~after = Protocol.host_requests t.protocol ~after |> protocol_result

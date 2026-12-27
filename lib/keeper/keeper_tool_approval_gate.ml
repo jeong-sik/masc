@@ -121,10 +121,15 @@ let create ~occurrence_for ~origin ~registry ~late_approvals ~publish ~redact_te
             with
             | Policy.Run -> Agent_core.Hooks.Continue
             | Policy.Ask { because } ->
-                Agent_core.Hooks.ElicitToolApproval
-                  { question = Policy.question_for ~redact_text ~tool_name ~input
-                  ; because
-                  }))
+              (match
+                 Outside.shown_input ~base_path ~keeper_name ~identity_tool_index ~tool_name ~input
+               with
+               | Error reason -> Agent_core.Hooks.Block reason
+               | Ok shown ->
+                 Agent_core.Hooks.ElicitToolApproval
+                   { question = Policy.question_for ~redact_text ~tool_name ~input:shown
+                   ; because
+                   })))
     (* This hook is installed at pre_tool_use only, so no other stage reaches
        it. Named rather than left to a catch-all: a stage added later should
        stop the build here and be decided on. *)
@@ -209,16 +214,23 @@ let create ~occurrence_for ~origin ~registry ~late_approvals ~publish ~redact_te
         Agent_core.Tool_contract.Invocation.tool_use_id request.invocation
       in
       let approval_id = Random_id.uuid_v7 () in
+      let shown =
+        match review with
+        | Some held -> Outside.shown held
+        | None ->
+          (* The hook showed it already. A file that is gone since then leaves
+             the arguments as they were sent, and the call itself says so. *)
+          Outside.shown_input ~base_path ~keeper_name ~identity_tool_index:index
+            ~tool_name:request.tool_name ~input:request.input
+          |> Result.value ~default:request.input
+      in
       (* The arguments as sent, so the operator can judge the call -- but
          redacted first: every other text on this bus was redacted by the
          stream bridge before publish, and the journal keeps what the bus
          carries, so a raw secret here would be a raw secret at rest. The
          listing of open waits shows an operator the same three texts, so the
          registry is given these and not the raw ones. *)
-      let args =
-        Policy.printed_input ~redact_text
-          (Option.fold ~none:request.input ~some:Outside.shown review)
-      in
+      let args = Policy.printed_input ~redact_text shown in
       let question = redact_text request.prompt.question in
       let because =
         match review with
@@ -433,7 +445,7 @@ let create ~occurrence_for ~origin ~registry ~late_approvals ~publish ~redact_te
          | Outside.Reject reason -> Agent_core.Hooks.Block reason
          | Outside.Ask review ->
            let prompt () : Agent_core.Hooks.tool_approval_prompt =
-             { question = Policy.question_for ~redact_text ~tool_name ~input
+             { question = Policy.question_for ~redact_text ~tool_name ~input:(Outside.shown review)
              ; because = Outside.because review }
            in
            match Outside.answerer review with

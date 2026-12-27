@@ -105,12 +105,12 @@ let host_result t ~arguments =
   let dispatched = ref false in
   call ~reached:(fun () -> !dispatched) t (fun () ->
     Protocol.host_result ~on_dispatch:(fun () -> dispatched := true) t.protocol ~arguments)
-let call_exported_tool ?on_result ?(on_dispatch = fun () -> ()) ?finalize_result ?authorize ?principal
+let call_exported_tool ?on_result ?(on_dispatch = fun () -> ()) ?finalize_result ?stored_files ?authorize ?principal
     t ~name ~arguments =
   let dispatched = ref false in
   call ~reached:(fun () -> !dispatched) t (fun () ->
     Protocol.call_exported_tool ?on_result ~on_dispatch:(fun () -> dispatched := true; on_dispatch ())
-      ?finalize_result ?authorize ?principal t.protocol ~name ~arguments)
+      ?finalize_result ?stored_files ?authorize ?principal t.protocol ~name ~arguments)
 
 let close_quietly flow =
   try Eio.Flow.close flow with

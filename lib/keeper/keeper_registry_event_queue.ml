@@ -1006,22 +1006,6 @@ let transfer_pending_accepted_result
        Error (Transfer_pending_shutdown_reserved operation_id))
 ;;
 
-let ack_pending_source_terminal_result
-      ~base_path
-      name
-      ~acked_at
-      ~source_terminal
-  =
-  Keeper_event_queue_persistence.ack_pending_source_terminal_result
-    ~base_path
-    ~keeper_name:name
-    ~acked_at
-    ~source_terminal
-    ~after_commit:(publish_pending ~base_path name)
-    ()
-  |> project_source_ack_result ~base_path ~keeper_name:name
-;;
-
 let terminalize_pending_turn_completed_result
       ~base_path
       name

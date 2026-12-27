@@ -84,7 +84,7 @@ val create_state_eio :
     This is the main entry point for Eio-native request handling.
     Uses execute_tool_eio for tool calls.
 
-    @param clock Eio time clock for [Mcp_server_eio_helpers.wait_for_message_eio] timeouts
+    @param clock Eio time clock the tools run with
     @param sw Eio.Switch for structured concurrency
     @param task_sw Where a call answered with a [taskId] goes on, for a transport
     whose [sw] ends with the request

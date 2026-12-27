@@ -270,10 +270,6 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   }, [canManageArtifacts])
 
   useEffect(() => {
-    setImportedById((prev) => (Object.keys(prev).length === 0 ? prev : {}))
-  }, [epoch])
-
-  useEffect(() => {
     if (!canManageArtifacts || !props.entityId || routeQuery.open_draft !== '1') return
     const key = `${epoch}:${props.entityId}`
     if (autoOpenedDraftKeyRef.current === key) return

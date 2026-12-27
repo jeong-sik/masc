@@ -4,6 +4,7 @@
     count goes on from the last version that was given out
     ({!Design_studio_names}), also when its release was never kept. *)
 
+module Bytes = Design_studio_bytes
 module Drafts = Design_studio_drafts
 module Laws = Design_records_laws
 module Names = Design_studio_names
@@ -30,37 +31,25 @@ val address : t -> string
 
 (** {1 The next one} *)
 
-(** What the records say when a draft is to go out. *)
-type standing = {
-  chosen : Rounds.choice option;  (** Who has chosen the draft by now. *)
-  out_as : t option;  (** It went out before, and nobody has chosen it since. *)
-  last : (t * Drafts.t) option;  (** The last release, and the draft that it was made of. *)
-  given_out : Laws.version option;
-}
-
-val standing : Store.db -> Names.t -> Drafts.t -> (standing, string) result
-
 type plan = {
-  standing : standing;
   version : Laws.version;
   kind : Laws.release_kind;
+  chosen : Rounds.choice option;
   since : (t * Pieces.difference) option;  (** The last release, and what is otherwise now. *)
 }
 
 type next =
-  | There_already of t  (** The draft itself, or another one that is the same. *)
+  | There_already of t
+      (** The draft went out before and nobody has chosen it since, or the last
+          release says the same. *)
   | Goes_out of plan
 
-val next : standing -> was:(t * Pieces.t) option -> now:Pieces.t -> (next, string) result
-(** What a draft with the pieces [now] would go out as. [was]: the last release
-    with its own. *)
-
-val round_of : Rounds.choice option -> int option
-(** The round in which somebody chose a draft. *)
+val next : Store.db -> Names.t -> Bytes.t -> Drafts.t -> (next, string) result
+(** What this draft would go out as. *)
 
 val keep :
-  Store.t -> Names.t -> Drafts.t -> plan -> tar:string -> bytes:int -> note:string -> who:string -> now:float ->
-  (t option, string) result
+  Store.t -> Names.t -> Bytes.t -> Drafts.t -> plan -> tar:string -> bytes:int -> note:string -> who:string ->
+  now:float -> (t option, string) result
 (** Once the tar is among the kept bytes. [None], and nothing is kept: something
     was released or chosen since the plan was made, and the tar has a number or a
     choice that is no longer right.

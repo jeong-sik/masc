@@ -28,42 +28,10 @@ let with_database db f =
     (fun () -> f db)
 ;;
 
-(* Every term >= 3 UTF-8 code points becomes one FTS5 trigram string (a double
-   quote inside it doubled), joined by OR. Shorter terms (< 3 code points)
-   cannot match FTS5 trigrams, and both indexes judge them in OCaml with
-   [String_util.contains_query_term_ci]: the transient index once per term and
-   index ([short_term_rows]), the persistent index over the Keeper's rows on
-   each query. *)
-type compiled_query =
-  { trigram_expr : string option
-  ; short_terms : string list
-  }
-
-let compile_query query =
-  match String_util.query_tokens query with
-  | [] -> None
-  | terms ->
-    let trigram_terms, short_terms =
-      List.partition (fun term -> String_util.utf8_length term >= 3) terms
-    in
-    let trigram_expr =
-      match trigram_terms with
-      | [] -> None
-      | _ :: _ ->
-        let quote term =
-          let buffer = Buffer.create (String.length term + 2) in
-          Buffer.add_char buffer '"';
-          String.iter
-            (fun c ->
-               if Char.equal c '"' then Buffer.add_string buffer "\"\"" else Buffer.add_char buffer c)
-            term;
-          Buffer.add_char buffer '"';
-          Buffer.contents buffer
-        in
-        Some (String.concat " OR " (List.map quote trigram_terms))
-    in
-    Some { trigram_expr; short_terms }
-;;
+(* Both indexes judge the short words alike: the transient index once per word
+   and index ([short_term_rows]), the persistent index over the Keeper's rows
+   on each query. *)
+let compile_query query = Fts5_query.words (String_util.query_tokens query)
 
 let populate db texts =
   Sql.run_each db ~operation:"insert memory text"
@@ -82,43 +50,10 @@ type row_filter =
   | All_rows
   | Excluding of { owner : string; limit : int }
 
-let count_short_term_hits claim short_terms =
-  List.fold_left
-    (fun acc term -> if String_util.contains_query_term_ci claim term then acc + 1 else acc)
-    0
-    short_terms
-;;
-
 let compare_hit (oa, sa) (ob, sb) =
   match Float.compare sa sb with
   | 0 -> Int.compare oa ob
   | c -> c
-;;
-
-let column_opt_double statement col =
-  match Sqlite3.column statement col with
-  | Sqlite3.Data.NULL -> Ok None
-  | Sqlite3.Data.FLOAT value -> Ok (Some value)
-  | Sqlite3.Data.INT value -> Ok (Some (Int64.to_float value))
-  | Sqlite3.Data.NONE | Sqlite3.Data.TEXT _ | Sqlite3.Data.BLOB _ ->
-    Error (Index_unavailable "memory index returned non-numeric BM25 score")
-;;
-
-(* The rows a mixed query (trigram terms and short terms) takes from
-   MATCH, as the CTE [f] with columns [rowid] and [score], to be LEFT JOINed on
-   [rowid]. As a plain [LEFT JOIN (SELECT ... MATCH ...)] SQLite 3.53/3.54
-   plans [SCAN m] then [SCAN <table> ... =M LEFT-JOIN]: it pushes [rowid = ?]
-   into FTS5 and runs the whole MATCH again for every outer row, so one query
-   costs rows times one full-text search (#57194). MATERIALIZED runs it once
-   into an ephemeral table (https://sqlite.org/lang_with.html §4, SQLite
-   3.35.0+; masc already needs 3.37.0+ for its STRICT tables). *)
-let matched_once ~table ~match_param =
-  Printf.sprintf
-    "WITH f AS MATERIALIZED (SELECT rowid, bm25(%s) AS score FROM %s WHERE %s MATCH ?%d) "
-    table
-    table
-    table
-    match_param
 ;;
 
 (* One or two adjacent code points of a text, ASCII letters in lower case,
@@ -276,9 +211,9 @@ let select_scored db ~count sql values =
     else Ok (ordinal, Sqlite3.column_double row 1))
 ;;
 
-let search db ~(memo : short_term_rows) ~filter compiled =
+let search db ~(memo : short_term_rows) ~filter (words : Fts5_query.words) =
   let count = Array.length memo.claims in
-  match compiled.trigram_expr, compiled.short_terms with
+  match words.matching, words.short with
   | None, [] -> Error (Index_unavailable "empty search query")
   | Some expression, [] ->
     (match filter with
@@ -295,12 +230,12 @@ let search db ~(memo : short_term_rows) ~filter compiled =
          ; Sqlite3.Data.TEXT owner
          ; Sqlite3.Data.INT (Int64.of_int limit)
          ])
-  | trigram_expr, (_ :: _ as short_terms) ->
+  | matching, (_ :: _ as short_terms) ->
     (* A row stays when the trigram terms match it or a short term hits it.
        Its score is the BM25 score (0 without a match) minus the short hits;
        a term the query holds twice counts twice. *)
     let* matched =
-      match trigram_expr with
+      match matching with
       | None -> Ok []
       | Some expression ->
         select_scored db ~count
@@ -470,7 +405,7 @@ let with_excluding_owners ~texts ~max_results f =
           look_up_together memo
             (List.concat_map
                (fun (_, plan) ->
-                  Option.fold ~none:[] ~some:(fun plan -> plan.short_terms) plan)
+                  Option.fold ~none:[] ~some:(fun (words : Fts5_query.words) -> words.short) plan)
                compiled);
           let rec search_all results executed = function
             | [] -> Ok (List.rev results, executed)
@@ -684,18 +619,10 @@ let sync_snapshot ~keepers_dir ~keeper_id (snapshot : Keeper_memory_os_current_t
 let query_persistent_db db ~query ~limit =
   match compile_query query with
   | None -> Ok []
-  | Some compiled when limit <= 0 ->
-    let (_ : compiled_query) = compiled in
-    Ok []
-  | Some compiled ->
-    (* A short term (< 3 code points) cannot match FTS5 trigrams. Each row is
-       judged in OCaml with [String_util.contains_query_term_ci], the
-       judgement the transient index uses (RFC
-       curator-ranks-each-short-term-once), so the two indexes answer alike
-       for any claim bytes and no query depends on a SQL LIKE expression
-       whose depth grows with its terms. *)
+  | Some (_ : Fts5_query.words) when limit <= 0 -> Ok []
+  | Some words ->
     let* sql, values =
-      match compiled.trigram_expr, compiled.short_terms with
+      match words.matching, words.short with
       | None, [] -> Error (Index_unavailable "empty search query")
       | Some expr, [] ->
         Ok
@@ -713,27 +640,28 @@ let query_persistent_db db ~query ~limit =
               "%sSELECT m.ordinal, m.memory_id, m.category, m.claim, f.score \
                FROM keeper_memory_fts AS m \
                LEFT JOIN f ON m.rowid = f.rowid"
-              (matched_once ~table:"keeper_memory_fts" ~match_param:1)
+              (Fts5_query.matched_once ~table:"keeper_memory_fts" ~match_param:1)
           , [ Sqlite3.Data.TEXT expr ] )
     in
-    (* A row counts when the trigram terms match it or a short term hits it. *)
     let+ hits =
       Sql.fold db ~operation:"search persistent memory" sql values ~init:[] (fun hits stmt ->
         let claim = Sqlite3.column_text stmt 3 in
-        let+ trigram_score = column_opt_double stmt 4 in
-        let short_hits = count_short_term_hits claim compiled.short_terms in
-        if Option.is_none trigram_score && short_hits = 0
-        then hits
-        else
+        let+ full_text =
+          Fts5_query.full_text_score stmt 4
+          |> Result.map_error (fun detail -> Index_unavailable detail)
+        in
+        match Fts5_query.score words ~full_text claim with
+        | None -> hits
+        | Some score ->
           ( Sqlite3.column_int stmt 0
           , { memory_id = Sqlite3.column_text stmt 1
             ; claim
             ; category = Sqlite3.column_text stmt 2
-            ; score = Option.value trigram_score ~default:0.0 -. float_of_int short_hits
+            ; score
             } )
           :: hits)
     in
-    (match compiled.short_terms with
+    (match words.short with
      | [] -> List.rev hits
      | _ :: _ ->
        List.sort (fun (a, hit_a) (b, hit_b) -> compare_hit (a, hit_a.score) (b, hit_b.score)) hits

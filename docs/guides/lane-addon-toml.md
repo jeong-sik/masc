@@ -492,6 +492,40 @@ Keeper는 이 sha256으로 파일을 자기 작업 폴더에 꺼낸다. 그다�
 - 실패한 답(`"isError": true`)에 든 파일도 저장한다.
 - 모델이 봐야 하는 그림은 `image` 항목으로 넣는다. `resource`로 넣은 그림은 파일로만 남는다.
 
+### 인자로 저장된 파일 받기
+
+masc는 긴 도구 결과, 내려받은 파일, 첨부를 저장해 둔다. Keeper는 앞의 둘을 sha256으로, 첨부를 `att_`로 시작하는 ID로 안다.
+도구가 이런 파일을 받으려면 `inputSchema`에서 그 인자에 표시를 단다.
+
+```json
+"page": {
+  "type": "string",
+  "description": "The sha256 of a saved page.",
+  "x-io.github.jeong-sik/masc.stored-file": {"max_bytes": 1048576}
+}
+```
+
+Keeper가 이 도구를 부르면 서버가 파일을 읽어 `lane_call`의 `files`에 넣는다. 인자에는 Keeper가 적은 값이 그대로 남는다.
+
+```json
+{
+  "tool": "import_page",
+  "arguments": {"page": "<Keeper가 적은 값>"},
+  "caller": {"kind": "keeper", "name": "designer"},
+  "files": {"<Keeper가 적은 값>": {"mime_type": "image/png", "data": "<base64>"}}
+}
+```
+
+- 표시는 `properties` 바로 아래에 있는 `"type": "string"` 인자에만 단다.
+- `max_bytes`는 이 인자가 받을 가장 큰 파일이다. 1부터 33554432(32 MiB)까지 적는다.
+- `invocation = "host_context"`인 패키지에서만 쓴다.
+- 표시를 잘못 달았거나 서버가 모르는 `x-io.github.jeong-sik/masc.` 표시가 있으면 작업자를 시작하지 않는다.
+- 부른 Keeper가 읽을 수 있는 파일만 넘긴다. 다른 Keeper가 아직 올리지 않은 첨부와 Keeper가 아닌 쪽의 호출은 거절한다.
+- 파일이 없거나 `max_bytes`보다 크면 작업자를 부르지 않고 Keeper에게 까닭을 알린다. 승인을 묻기 전에 먼저 확인한다.
+- 승인을 묻는 화면에는 sha256 대신 파일 이름과 크기가 보인다.
+- `mime_type`은 서버가 파일 내용을 보고 적는다. 알아보지 못한 파일은 `application/octet-stream`이다. HTML도 그렇다.
+- 이 표시를 읽는 서버를 먼저 설치한다. 이전 서버는 `validate_input`을 고른 패키지를 거절하고, 고르지 않은 패키지에는 파일을 넘기지 않는다.
+
 ### 같은 턴에서 교체된 작업자의 상태 확인
 
 운영자가 선언한 공유 설치는 다음처럼 패키지의 상태 조회와 재확인할 도구를 지정할 수 있다.
@@ -851,7 +885,7 @@ kind = "world_memory"
 - 본문을 고를 때 문서의 현재 공유 상태를 확인한다. 허용된 문서는 발행된 각 버전의 제목과 본문을 읽는다. 초안과 본문이 가리키는 미디어 파일은 읽지 않는다.
 - `tasks`는 현재 작업 목록에서 제목, 설명, 상태, 담당자와 우선순위를 읽는다. 완료 메모나 취소 사유가 있으면 함께 읽는다. 인수인계 내용과 검증 요청 원문은 제외한다.
 - `goals`는 목표의 제목, 단계, 우선순위, 성공 기준과 측정 절차를 읽는다. 마감일과 최근 검토 메모가 있으면 함께 읽는다.
-- `world_memory`는 `World_memory_store.max_change_log_rows` 범위에서 공유 항목의 추가와 수정을 읽는다.
+- `world_memory`는 `World_memory_change_log.max_rows` 범위에서 공유 항목의 추가와 수정을 읽는다.
   같은 시점의 원문과 변경 당시 버전이 같고, 현재도 활성 상태여야 한다.
   항목을 제안한 Keeper 중 운영자가 읽을 수 없는 Keeper가 있으면 제외한다.
   Keeper 개인 메모와 출처 ID는 보내지 않는다. 기록 시각이 `since`와 같거나 뒤일 때만 처음 읽는다.

@@ -182,16 +182,6 @@ let test_sse_hub_and_http_client () =
     (Wire_common.equal_api_error_code Wire_common.Turn_refused Wire_common.Deletion_refused);
   Alcotest.(check bool) "distinct Other_code values compare false" false
     (Wire_common.equal_api_error_code (Wire_common.Other_code "a") (Wire_common.Other_code "b"));
-  let check_header label headers expected =
-    Alcotest.(check (option (float 0.0))) label expected
-      (Http_client.retry_after_of_headers ~now:784111677.0 headers)
-  in
-  check_header "delay-seconds" [ "Retry-After", " 4 " ] (Some 4.0);
-  check_header "zero delay-seconds" [ "Retry-After", "0" ] (Some 0.0);
-  check_header "HTTP-date" [ "rEtRy-AfTeR", "Sun, 06 Nov 1994 08:49:37 GMT" ] (Some 100.0);
-  check_header "past HTTP-date" [ "Retry-After", "Sun, 06 Nov 1994 08:47:56 GMT" ] (Some 0.0);
-  check_header "duplicate header" [ "Retry-After", "4"; "retry-after", "5" ] None;
-  check_header "invalid value" [ "Retry-After", "-1" ] None;
   let check_retry status body expected =
     match Http_client.classify_response ~retry_after_s:4.0 ep ~status ~body with
     | Error (Http_client.Http_error { retry_after_s; _ }) ->

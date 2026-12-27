@@ -421,7 +421,8 @@ type workspace_runtime =
 (** MCP Server state *)
 type server_state = {
   workspace_runtime: workspace_runtime;
-  session_registry: Session.registry;
+  callers: Caller_activity.t;
+  broadcast_limit: Broadcast_limit.t;
   on_sse_broadcast: (about:Sse_about.t -> Yojson.Safe.t -> unit) option Atomic.t;  (* SSE push callback, Atomic for cross-fiber visibility *)
   sw: Eio.Switch.t option; (* Request/runtime fibers for HTTP/MCP handlers *)
   proc_mgr: Eio_unix.Process.mgr_ty Eio.Resource.t option; (* For agent spawning *)
@@ -992,11 +993,6 @@ module For_testing = struct
 
   let create_state ~base_path =
     let config = Workspace.default_config base_path in
-    let registry = Session.create () in
-    (* Wire notification harness: subscription events → session queues *)
-    Subscriptions.set_session_push_fn (fun event ->
-      Session.push_notification_to_active_agents registry ~event
-    );
     let state =
       { workspace_runtime =
           { process_masc_root = Workspace.masc_dir config
@@ -1011,7 +1007,8 @@ module For_testing = struct
                 ; lifetime = make_workspace_scope_lifetime ()
                 }
           }
-      ; session_registry = registry
+      ; callers = Caller_activity.create ()
+      ; broadcast_limit = Broadcast_limit.create ()
       ; on_sse_broadcast = Atomic.make None
       ; sw = None
       ; proc_mgr = None
@@ -1069,7 +1066,6 @@ let create_state_eio ~sw ~proc_mgr ~fs ~clock ~mono_clock ~net ~base_path =
     Atomic.set
       Workspace_hooks.get_verifier_exact_lane_slots_fn
       Runtime_verifier_lane.verifier_exact_lane_slots;
-    Atomic.set Task.Handlers.push_event_to_sessions_fn Subscriptions.push_event_to_sessions;
     match Board_dispatch.init_jsonl
             ~base_path:(config.base_path)
             ~recipient_lookup:(Keeper_board_recipient_lookup.make ~config) () with
@@ -1100,11 +1096,6 @@ let create_state_eio ~sw ~proc_mgr ~fs ~clock ~mono_clock ~net ~base_path =
       | Error error ->
         Log.Keeper.warn "microvm shim initialization unavailable: %s"
           (Keeper_microvm_shim_readiness.error_message error)));
-  let registry = Session.create () in
-  Session.start_loop registry ~sw;
-  Subscriptions.set_session_push_fn (fun event ->
-    Session.push_notification_to_active_agents registry ~event
-  );
   Keeper_supervisor.set_global_switch sw;
   let process_masc_root = Workspace.masc_dir config in
   let publication_recovery_initialized,
@@ -1127,7 +1118,8 @@ let create_state_eio ~sw ~proc_mgr ~fs ~clock ~mono_clock ~net ~base_path =
             ; lifetime = make_workspace_scope_lifetime ()
             }
       };
-    session_registry = registry;
+    callers = Caller_activity.create ();
+    broadcast_limit = Broadcast_limit.create ();
     on_sse_broadcast = Atomic.make None;
     sw = Some sw;
     proc_mgr = Some proc_mgr;

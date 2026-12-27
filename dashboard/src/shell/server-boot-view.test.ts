@@ -31,7 +31,6 @@ describe('ServerBootPill', () => {
 
     for (const next of [
       { kind: 'not_ready' },
-      { kind: 'settling' },
       { kind: 'degraded' },
       { kind: 'unreachable', reason: 'Failed to fetch' },
     ] as const) {

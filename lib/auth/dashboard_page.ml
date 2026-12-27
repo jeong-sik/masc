@@ -2,12 +2,14 @@
 
 type t =
   | Home
+  | Models
   | Patchbay
 
-let all = [ Home; Patchbay ]
+let all = [ Home; Models; Patchbay ]
 
 let name = function
   | Home -> "home"
+  | Models -> "models"
   | Patchbay -> "patchbay"
 ;;
 
@@ -15,6 +17,7 @@ let query_key = "page"
 
 let path = function
   | Home -> Dashboard_link.root
+  | Models -> Dashboard_link.(path Models)
   | Patchbay -> Dashboard_link.(path Patchbay)
 ;;
 

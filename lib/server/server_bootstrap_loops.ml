@@ -1844,7 +1844,7 @@ let start_keeper_loops_owned
               (Keeper_owner_error.error_to_string error))
         results);
   fork_subsystem "session_cleanup" (fun () ->
-    Session.start_mcp_session_cleanup_loop ~sw ~clock ());
+    Mcp_session_store.drop_idle_forever ~clock);
   (* No verification_timeout fork: completion-authority obligations remain
      pending until a typed verdict; a wall-clock sweep must not cancel them. *)
   (* Auto-boot keepers from keeper meta and start keepalive loops.

@@ -168,6 +168,13 @@ let of_edit settings : Models_edit.t -> Say.t = function
       say
         ~ko:(Printf.sprintf "「%s」 순서를 삭제한 것" order)
         ~en:(Printf.sprintf "deleting “%s”" order)
+  | Remove_orders orders ->
+      let count = List.length orders in
+      say
+        ~ko:(Printf.sprintf "사용하는 Keeper가 없는 순서 %d개를 삭제한 것" count)
+        ~en:
+          (if count = 1 then "deleting 1 unused order"
+           else Printf.sprintf "deleting %d unused orders" count)
   | Put_keepers { keepers; order } ->
       let who = Models_reach.moved_keepers keepers in
       say

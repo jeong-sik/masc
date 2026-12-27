@@ -10,7 +10,7 @@ type descriptor = {
   device : int;
   inode : int;
   bytes : int;
-  sha256 : string;
+  sha256 : Agent_core_sha256.t;
 }
 type claim = Snapshot of descriptor | Published of Yojson.Safe.t
 val claim_to_json : claim -> Yojson.Safe.t

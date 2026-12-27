@@ -3,8 +3,8 @@
     the largest JSONL record, its JSON AST and the selected redacted result. *)
 type reading = {
   body : Keeper_tool_result_source.body;
-  source_id : string;
-  sha256 : string;
+  source_id : Agent_core_sha256.t;
+  sha256 : Agent_core_sha256.t;
 }
 val read :
   config:Workspace.config -> keeper:string -> Keeper_tool_result_source.target ->

@@ -44,7 +44,8 @@ let list base_path =
   let describe_refused grant = "Not a Keeper name: " ^ describe Fun.id grant in
   let describe_lane (grant : Storage.lane_grant) =
     Printf.sprintf "Lane %s (%s)=%s" grant.lane.installation_id
-      grant.lane.worker_revision (Storage.access_name grant.permission)
+      (Agent_core_sha256.to_hex grant.lane.worker_revision)
+      (Storage.access_name grant.permission)
   in
   List.iter (fun (folder : Storage.folder) ->
     Printf.printf "%s\t%s\t%s\n" folder.name (Yojson.Safe.to_string (`String folder.path))

@@ -38,7 +38,7 @@ let approval_lifecycle_equal left right =
     match left, right with
     | None, None -> true
     | Some left, Some right ->
-      String.equal left.Tool_output.sha256 right.Tool_output.sha256
+      Agent_core_sha256.equal left.Tool_output.sha256 right.Tool_output.sha256
       && Int.equal left.bytes right.bytes
       && String.equal left.mime right.mime
       && String.equal left.preview right.preview

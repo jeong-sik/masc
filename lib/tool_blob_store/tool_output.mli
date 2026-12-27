@@ -9,8 +9,8 @@
     exact:
 
     - {!artifact_ref} is [private]: construction goes through
-      {!make_artifact_ref}, so every reference in flight has a valid sha256,
-      a non-negative byte count, and a non-empty media type. An optional
+      {!make_artifact_ref}, so every reference in flight has a non-negative
+      byte count and a non-empty media type. An optional
       producer-owned answer fingerprint may accompany a model-facing marker;
       durable artifact references omit it.
     - {!decode_from_agent_core} distinguishes [Not_marker], a valid {!Stored}, and
@@ -22,31 +22,20 @@
     byte that belongs to no sequence are written escaped. A marker is
     therefore ASCII or valid UTF-8 whatever the preview holds. *)
 
-(** {1 sha256 validation (SSOT, re-exported by {!Tool_blob_store})} *)
-
-type invalid_sha256 =
-  | Invalid_sha256_length of { actual : int }
-  | Invalid_sha256_character of { index : int; found : char }
-
-val validate_sha256 : string -> (unit, invalid_sha256) result
-val invalid_sha256_to_string : invalid_sha256 -> string
-
 (** {1 Typed artifact reference} *)
 
 type artifact_ref = private
-  { sha256 : string
+  { sha256 : Agent_core_sha256.t
   ; bytes : int
   ; preview : string
   ; mime : string
-  ; answer_fingerprint : string option
+  ; answer_fingerprint : Agent_core_sha256.t option
   }
 
 type make_error =
-  | Invalid_sha256 of invalid_sha256
   | Negative_bytes of int
   | Empty_mime
   | Unencodable_mime of string
-  | Invalid_answer_fingerprint of invalid_sha256
       (** The marker writes mime unquoted between spaces, so a media type with
           a parameter ("text/plain; charset=utf-8") cannot survive the round
           trip. *)
@@ -56,7 +45,7 @@ type make_error =
 val mime_is_encodable : string -> bool
 
 val make_artifact_ref :
-  sha256:string ->
+  sha256:Agent_core_sha256.t ->
   bytes:int ->
   preview:string ->
   mime:string ->
@@ -68,7 +57,7 @@ val with_preview : artifact_ref -> string -> artifact_ref
 (** Replace the preview, keeping the validated identity fields. Total — the
     existing reference already passed validation. *)
 
-val with_answer_fingerprint : artifact_ref -> string option -> (artifact_ref, make_error) result
+val with_answer_fingerprint : artifact_ref -> Agent_core_sha256.t option -> artifact_ref
 (** Attach the producer's semantic answer fingerprint to a model-facing
     reference. This field is transport evidence only; durable artifact
     identity remains [sha256]. *)

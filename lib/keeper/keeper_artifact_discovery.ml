@@ -1,7 +1,7 @@
 module Artifacts = Published_artifact_store
 open Result.Syntax
 
-type cursor = { after_id : string; snapshot : string }
+type cursor = { after_id : string; snapshot : Agent_core_sha256.t }
 type query = { text : string; cursor : cursor option }
 
 let fields ~context allowed json =
@@ -9,12 +9,15 @@ let fields ~context allowed json =
 
 let cursor_of_json json =
   let* fields = fields ~context:"artifact search cursor" ["after_id"; "snapshot"] json in
+  let invalid = "invalid artifact search cursor" in
   match List.assoc_opt "after_id" fields, List.assoc_opt "snapshot" fields with
   | Some (`String after_id), Some (`String snapshot)
-    when Published_artifact.valid_id after_id
-         && Result.is_ok (Tool_blob_store.validate_sha256 snapshot) ->
+    when Published_artifact.valid_id after_id ->
+    let* snapshot =
+      Agent_core_sha256.of_hex snapshot
+      |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> invalid) in
     Ok { after_id; snapshot }
-  | _ -> Error "invalid artifact search cursor"
+  | _ -> Error invalid
 
 let query_of_json json =
   let* fields = fields ~context:"keeper_artifact_draft find arguments" ["action"; "query"; "cursor"] json in
@@ -80,10 +83,11 @@ let snapshot text entries diagnostics =
   let data = `Assoc ["query", `String text;
     "artifacts", `List (List.map (fun (_, _, json) -> json) entries);
     "diagnostics", `List diagnostics] in
-  Agent_core_sha256.hex (Yojson.Safe.to_string data)
+  Agent_core_sha256.digest_string (Yojson.Safe.to_string data)
 
 let cursor_json snapshot after_id =
-  `Assoc ["after_id", `String after_id; "snapshot", `String snapshot]
+  `Assoc ["after_id", `String after_id;
+    "snapshot", `String (Agent_core_sha256.to_hex snapshot)]
 
 let page_json ~unreadable_count ~snapshot ~after rows =
   `Assoc ["schema", `String "masc.artifact_discovery.v1";
@@ -123,7 +127,7 @@ let find ~base_path ~public_base query = Systhread_host.run ~label:"keeper-artif
       let candidates = List.filter (matches query.text) entries in
       let current_snapshot = snapshot query.text candidates listing.diagnostics in
       match query.cursor with
-      | Some cursor when not (String.equal cursor.snapshot current_snapshot) ->
+      | Some cursor when not (Agent_core_sha256.equal cursor.snapshot current_snapshot) ->
         fail Tool_result.Workflow_rejection "The matching artifacts, catalog diagnostics or query changed; restart the search."
       | Some cursor when not (List.exists (fun ((id, _, _) as item) ->
           String.equal id cursor.after_id && matches query.text item) candidates) ->

@@ -7,7 +7,7 @@ let access_name = function Read -> "read" | Read_write -> "read_write"
 
 type 'keeper granted = { keeper : 'keeper; uid : Uid.t; access : access }
 type grant = Name.t granted
-type lane = { installation_id : string; worker_revision : string }
+type lane = { installation_id : string; worker_revision : Agent_core_sha256.t }
 type lane_grant = { lane : lane; permission : access }
 type s3_target =
   { config : S3_sigv4.endpoint_config
@@ -64,7 +64,6 @@ let validate_grants grants lane_grants =
     String.trim lane.installation_id <> ""
     && String.is_valid_utf_8 lane.installation_id
     && String.for_all (fun c -> Char.code c >= 32 && c <> '\127') lane.installation_id
-    && Result.is_ok (Tool_output.validate_sha256 lane.worker_revision)
   in
   if distinct (fun a b -> Name.compare a.keeper b.keeper)
      && distinct (fun a b -> Uid.compare a.uid b.uid)
@@ -85,7 +84,7 @@ let render {path; backend; grants; refused_grants; lane_grants; name = _} =
   let lane_row {lane; permission} =
     Otoml.TomlTable
       [ "installation", TomlString lane.installation_id
-      ; "revision", TomlString lane.worker_revision
+      ; "revision", TomlString (Agent_core_sha256.to_hex lane.worker_revision)
       ; "access", TomlString (access_name permission)
       ]
   in
@@ -166,7 +165,11 @@ let parse ~name content =
   let read_lane row permission =
     let* () = fields row ["access"; "installation"; "revision"] in
     let* installation_id = text row "installation" in
-    let* worker_revision = text row "revision" in
+    let* raw = text row "revision" in
+    let* worker_revision =
+      Agent_core_sha256.of_hex raw
+      |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> Invalid_grants)
+    in
     Ok {lane = {installation_id; worker_revision}; permission}
   in
   let rec collect read acc = function

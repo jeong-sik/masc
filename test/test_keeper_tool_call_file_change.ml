@@ -810,7 +810,8 @@ let test_materialize_is_a_file_change () =
   in
   match change.Change.kind with
   | Change.Received_from_host -> fail "expected Materialized"
-  | Change.Materialized { sha256 } -> check string "blob sha256" (String.make 64 'a') sha256
+  | Change.Materialized { sha256 } ->
+    check string "blob sha256" (String.make 64 'a') (Agent_core_sha256.to_hex sha256)
   | Change.Edited _ | Change.Written _ | Change.Inserted _ -> fail "expected Materialized"
 ;;
 

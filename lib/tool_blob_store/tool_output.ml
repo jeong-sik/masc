@@ -2,49 +2,20 @@
    (#25096). The marker wire format is unchanged; only the type safety and
    the decode totality change. *)
 
-type invalid_sha256 =
-  | Invalid_sha256_length of { actual : int }
-  | Invalid_sha256_character of { index : int; found : char }
-
-let validate_sha256 value =
-  let rec validate_character index =
-    if index = String.length value then Ok ()
-    else
-      let found = String.unsafe_get value index in
-      if (found >= '0' && found <= '9') || (found >= 'a' && found <= 'f')
-      then validate_character (index + 1)
-      else Error (Invalid_sha256_character { index; found })
-  in
-  let actual = String.length value in
-  if actual <> 64 then Error (Invalid_sha256_length { actual })
-  else validate_character 0
-
-let invalid_sha256_to_string = function
-  | Invalid_sha256_length { actual } ->
-    Printf.sprintf
-      "expected 64 lowercase hexadecimal characters, got length %d" actual
-  | Invalid_sha256_character { index; found } ->
-    Printf.sprintf
-      "expected lowercase hexadecimal character at index %d, got %C" index
-      found
-
 type artifact_ref =
-  { sha256 : string
+  { sha256 : Agent_core_sha256.t
   ; bytes : int
   ; preview : string
   ; mime : string
-  ; answer_fingerprint : string option
+  ; answer_fingerprint : Agent_core_sha256.t option
   }
 
 type make_error =
-  | Invalid_sha256 of invalid_sha256
   | Negative_bytes of int
   | Empty_mime
   | Unencodable_mime of string
-  | Invalid_answer_fingerprint of invalid_sha256
 
 let make_error_to_string = function
-  | Invalid_sha256 err -> invalid_sha256_to_string err
   | Negative_bytes n ->
     Printf.sprintf "byte count must be non-negative, got %d" n
   | Empty_mime -> "media type must be non-empty"
@@ -53,9 +24,6 @@ let make_error_to_string = function
       "media type must not contain whitespace, got %S; the agent-core marker \
        writes it unquoted between spaces"
       mime
-  | Invalid_answer_fingerprint error ->
-    Printf.sprintf "invalid semantic answer fingerprint: %s"
-      (invalid_sha256_to_string error)
 
 (* [encode_for_agent_core] writes mime unquoted between two spaces, and the
    decoder reads it with [%s@ ]. A media type carrying a parameter the usual
@@ -72,22 +40,24 @@ let mime_is_encodable mime =
     mime
 
 let make_artifact_ref ~sha256 ~bytes ~preview ~mime =
-  match validate_sha256 sha256 with
-  | Error err -> Error (Invalid_sha256 err)
-  | Ok () ->
-    if bytes < 0 then Error (Negative_bytes bytes)
-    else if String.equal (String.trim mime) "" then Error Empty_mime
-    else if not (mime_is_encodable mime) then Error (Unencodable_mime mime)
-    else Ok { sha256; bytes; preview; mime; answer_fingerprint = None }
+  if bytes < 0 then Error (Negative_bytes bytes)
+  else if String.equal (String.trim mime) "" then Error Empty_mime
+  else if not (mime_is_encodable mime) then Error (Unencodable_mime mime)
+  else Ok { sha256; bytes; preview; mime; answer_fingerprint = None }
+
+(* The same from the text of a marker or of a JSON reference. *)
+let read_artifact_ref ~sha256 ~bytes ~preview ~mime =
+  let open Result.Syntax in
+  let* sha256 =
+    Agent_core_sha256.of_hex sha256
+    |> Result.map_error Agent_core_sha256.hex_error_to_string
+  in
+  make_artifact_ref ~sha256 ~bytes ~preview ~mime
+  |> Result.map_error make_error_to_string
 
 let with_preview artifact_ref preview = { artifact_ref with preview }
 let with_answer_fingerprint artifact_ref answer_fingerprint =
-  match answer_fingerprint with
-  | None -> Ok { artifact_ref with answer_fingerprint = None }
-  | Some fingerprint ->
-    (match validate_sha256 fingerprint with
-     | Ok () -> Ok { artifact_ref with answer_fingerprint }
-     | Error error -> Error (Invalid_answer_fingerprint error))
+  { artifact_ref with answer_fingerprint }
 
 let normalized_artifact_ref_key = "_blob"
 
@@ -95,7 +65,7 @@ let normalized_artifact_ref_to_json { sha256; bytes; preview; mime; _ } =
   `Assoc
     [ ( normalized_artifact_ref_key
       , `Assoc
-          [ "sha256", `String sha256
+          [ "sha256", `String (Agent_core_sha256.to_hex sha256)
           ; "bytes", `Int bytes
           ; "mime", `String mime
           ; "preview", `String preview
@@ -122,11 +92,9 @@ let normalized_artifact_ref_of_json = function
        ; "preview", `String preview
        ; "sha256", `String sha256
        ] ->
-       (match make_artifact_ref ~sha256 ~bytes ~preview ~mime with
+       (match read_artifact_ref ~sha256 ~bytes ~preview ~mime with
         | Ok reference -> Decoded_normalized_artifact_ref reference
-        | Error error ->
-          Invalid_normalized_artifact_ref
-            { detail = make_error_to_string error })
+        | Error detail -> Invalid_normalized_artifact_ref { detail })
      | _ ->
        Invalid_normalized_artifact_ref
          { detail =
@@ -146,7 +114,7 @@ let collect_normalized_artifact_refs ~reject_invalid json =
     if
       List.exists
         (fun existing ->
-           String.equal existing.sha256 reference.sha256
+           Agent_core_sha256.equal existing.sha256 reference.sha256
            && String.equal existing.mime reference.mime)
         references
     then references
@@ -386,10 +354,11 @@ let encode_for_agent_core = function
     let semantic =
       match answer_fingerprint with
       | None -> ""
-      | Some fingerprint -> Printf.sprintf " answer_sha256=%s" fingerprint
+      | Some fingerprint ->
+        Printf.sprintf " answer_sha256=%s" (Agent_core_sha256.to_hex fingerprint)
     in
     Printf.sprintf "[masc:blob sha256=%s bytes=%d mime=%s%s preview=\"%s\"]"
-      sha256 bytes mime semantic (preview_quoted preview)
+      (Agent_core_sha256.to_hex sha256) bytes mime semantic (preview_quoted preview)
 
 let encode_structured_handle = function
   | Stored reference ->
@@ -589,16 +558,24 @@ let decode_from_agent_core s =
         | None -> Error "expected preview= field"
       in
       let* preview, pos = parse_ocaml_quoted_string s pos len in
-      if pos + 1 = len && Char.equal (String.unsafe_get s pos) ']'
-      then Ok (sha256, bytes, mime, answer_fingerprint, preview)
-      else Error "expected closing ']' at end of artifact marker"
+      let* () =
+        if pos + 1 = len && Char.equal (String.unsafe_get s pos) ']'
+        then Ok ()
+        else Error "expected closing ']' at end of artifact marker"
+      in
+      let* reference = read_artifact_ref ~sha256 ~bytes ~preview ~mime in
+      let* answer_fingerprint =
+        match answer_fingerprint with
+        | None -> Ok None
+        | Some fingerprint ->
+          Agent_core_sha256.of_hex fingerprint
+          |> Result.map Option.some
+          |> Result.map_error (fun error ->
+            "invalid semantic answer fingerprint: "
+            ^ Agent_core_sha256.hex_error_to_string error)
+      in
+      Ok (with_answer_fingerprint reference answer_fingerprint)
     in
     match parsed with
     | Error detail -> Invalid_marker { detail }
-    | Ok (sha256, bytes, mime, answer_fingerprint, preview) ->
-      (match
-         Result.bind (make_artifact_ref ~sha256 ~bytes ~preview ~mime)
-           (fun reference -> with_answer_fingerprint reference answer_fingerprint)
-       with
-       | Ok artifact_ref -> Decoded artifact_ref
-       | Error err -> Invalid_marker { detail = make_error_to_string err })
+    | Ok reference -> Decoded reference

@@ -1726,7 +1726,9 @@ let publish_for_keeper ~base_path t frozen = protect (fun () ->
   let blobs = Tool_blob_store.create ~base_path in
   let publish_one ~mime published reference =
     match Published.find_opt reference.uri published with
-    | Some artifact when reference.sha256 = Some artifact.Tool_output.sha256 -> Ok (published, artifact)
+    | Some artifact
+      when reference.sha256 = Some (Agent_core_sha256.to_hex artifact.Tool_output.sha256) ->
+        Ok (published, artifact)
     | Some _ -> Error "retained evidence digest disagrees with its URI"
     | None ->
         let* bytes = read_blob t reference in
@@ -1774,7 +1776,8 @@ let publish_for_keeper ~base_path t frozen = protect (fun () ->
         publish_records published rest in
   let* published = publish_records published records in
   let content = "Optional Lane evidence. Use, defer, or independently verify it; your current task continues."
-    ^ "\nOriginal selected bundle SHA-256: " ^ bundle_artifact.Tool_output.sha256
+    ^ "\nOriginal selected bundle SHA-256: "
+    ^ Agent_core_sha256.to_hex bundle_artifact.Tool_output.sha256
     ^ "\nRead the bundle and retained artifacts with keeper_artifact_read using their SHA-256 values."
     ^ "\nRecord bodies preserve original sources separately from Add-on output; interpretations remain claims." in
   (* The manifest is an index from a Lane URI to the address a Keeper reads.

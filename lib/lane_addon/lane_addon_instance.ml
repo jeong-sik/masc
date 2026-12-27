@@ -501,7 +501,9 @@ let storage_identity (e : entry) =
   match e.configuration with
   | Some owner when e.package.shared_storage && e.running && e.started && not e.stopping
       && e.visibility = Lane_addon_visibility.Operator_only && e.source_access = Lane_addon_sources.Operator_configuration ->
-      Some Keeper_storage.{installation_id=owner.Lane_addon_retained_binding.id; worker_revision=owner.Lane_addon_retained_binding.revision}
+      Agent_core_sha256.of_hex owner.Lane_addon_retained_binding.revision |> Result.to_option
+      |> Option.map (fun worker_revision ->
+           Keeper_storage.{installation_id=owner.Lane_addon_retained_binding.id; worker_revision})
   | Some _ | None -> None
 let manager config =
   let root = store_directory config in

@@ -54,7 +54,8 @@ let share_ok = function
 let share_request (artifact : A.t) suffix expected_version requested : Masc.Published_artifact_share.request =
   let latest = match artifact.revisions with latest :: _ -> latest | [] -> Alcotest.fail "artifact has no revisions" in
   { operation_id = "01890e2a-4c8e-7b21-9f3c-" ^ suffix; expected_version; requested;
-    expected_artifact_revision = latest.revision; expected_artifact_sha256 = latest.body.sha256 }
+    expected_artifact_revision = latest.revision;
+    expected_artifact_sha256 = Agent_core_sha256.to_hex latest.body.sha256 }
 
 let test_share_transactions () = with_base (fun base_path ->
   let module Share = Masc.Published_artifact_share in
@@ -346,7 +347,8 @@ let test_create_and_revise () = with_base (fun base_path ->
      let open Yojson.Safe.Util in
      let blob = row |> member "body" |> member "_blob" in
      Alcotest.(check string) "listing strips large blob preview" "" (blob |> member "preview" |> to_string);
-     Alcotest.(check string) "listing retains blob sha256" second.body.sha256 (blob |> member "sha256" |> to_string)
+     Alcotest.(check string) "listing retains blob sha256"
+       (Agent_core_sha256.to_hex second.body.sha256) (blob |> member "sha256" |> to_string)
    | _ -> Alcotest.fail "expected exactly one artifact in listing");
   let maintenance mode =
     match Tool_blob_maintenance.run ~base_path
@@ -506,8 +508,8 @@ let test_keeper_publication () = with_base (fun base_path ->
   Alcotest.(check string) "tool persisted exact body" content actual;
   Alcotest.(check string) "durable author identity" author stored_revision.author;
   (match result.retained_artifacts with
-   | [body] -> Alcotest.(check string) "execution retains persisted body"
-       stored_revision.body.sha256 body.sha256
+   | [body] -> Alcotest.(check bool) "execution retains persisted body" true
+       (Agent_core_sha256.equal stored_revision.body.sha256 body.sha256)
    | [] | _ :: _ :: _ -> Alcotest.fail "tool did not retain exactly one body");
   let revised = Masc.Keeper_artifact_publish.handle
     ~public_base:(Some "https://masc.example.test") ~base_path ~author
@@ -548,7 +550,7 @@ let test_keeper_publication () = with_base (fun base_path ->
 let test_a_stored_file_is_published () = with_base (fun base_path ->
   let stored ~mime bytes =
     let file = Tool_blob_store.put_durable (Tool_blob_store.create ~base_path) ~bytes ~mime in
-    "artifact", `String file.Tool_output.sha256 in
+    "artifact", `String (Agent_core_sha256.to_hex file.Tool_output.sha256) in
   let publish document = Masc.Keeper_artifact_publish.handle ~public_base:None ~base_path
     ~author:"keeper-designer"
     ~args:(`Assoc (["title", `String "느린빵"; "summary", `String "첫 화면"; "format", `String "html"]
@@ -655,7 +657,7 @@ let test_keeper_model_publication_receipt () = with_base (fun base_path ->
          | Tool_output.Decoded_artifact_manifest {structured_content; artifact_refs=[body]; _} ->
            check_json "manifest retains the exact publication receipt" data structured_content;
            Alcotest.(check string) "manifest roots the original body"
-             (Agent_core_sha256.hex content) body.sha256
+             (Agent_core_sha256.hex content) (Agent_core_sha256.to_hex body.sha256)
          | Tool_output.Decoded_artifact_manifest _ | Tool_output.Not_artifact_manifest
          | Tool_output.Invalid_artifact_manifest _ -> Alcotest.fail "invalid publication receipt manifest");
         let _, _, stored = S.read ~base_path ~id ~revision:(Some 1) |> store_ok in

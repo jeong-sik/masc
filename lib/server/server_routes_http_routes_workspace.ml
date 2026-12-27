@@ -432,14 +432,13 @@ let load_workspace_file_content ?(max_bytes = workspace_file_read_max_bytes ()) 
 
 type workspace_file_save_error =
   | Save_invalid_path
-  | Save_invalid_revision
   | Save_conflict
   | Save_too_large
   | Save_read_failed of workspace_file_read_error
   | Save_write_failed of Fs_compat.capability_write_error
   | Save_recovery_unavailable of Keeper_publication_recovery_availability.unavailable
   | Save_recovery_release_failed of {
-      save_result : (string, workspace_file_save_error) result;
+      save_result : (Agent_core_sha256.t, workspace_file_save_error) result;
       release_failure : Fs_compat.Publication_recovery.lane_release_failure;
     }
   | Save_io_failed of { publication_may_have_started : bool; detail : string }
@@ -447,7 +446,7 @@ type workspace_file_save_error =
 let workspace_file_revision_at_root ~root file content =
   Yojson.Safe.to_string (`List [ `String root;
     `String file.resolved_path; `String content ])
-  |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
+  |> Agent_core_sha256.digest_string
 
 let workspace_file_revision ~base file content =
   workspace_file_revision_at_root ~root:(resolve_existing_prefix base) file content
@@ -505,8 +504,6 @@ let workspace_save_registry publication_recovery =
 let save_workspace_file_before_publication ~before_publication
     ~publication_recovery ~base ~path ~expected_revision ~content =
   let open Result.Syntax in
-  let* _ = Tool_output.validate_sha256 expected_revision
-    |> Result.map_error (fun _ -> Save_invalid_revision) in
   let* () = if String.length content > workspace_file_read_max_bytes ()
     then Error Save_too_large else Ok () in
   let* () = if String.contains path '\000' then Error Save_invalid_path else Ok () in
@@ -547,7 +544,7 @@ let save_workspace_file_before_publication ~before_publication
         let* parent, leaf = with_parent root_dir components in
         let* current, permissions = read_workspace_save_file ~sw ~parent ~leaf in
         let revision content = workspace_file_revision_at_root ~root file content in
-        let* () = if String.equal expected_revision (revision current)
+        let* () = if Agent_core_sha256.equal expected_revision (revision current)
           then Ok () else Error Save_conflict in
         if String.equal current content then Ok expected_revision
         else
@@ -916,7 +913,7 @@ let respond_sandbox_file ~state ~name ~base ~source file request reqd =
        let revision = workspace_file_revision ~base file opened.content in
        json_response_with_source ~status:`OK ~source request reqd
          (`Assoc [ ("ok", `Bool true); ("content", `String opened.content)
-                 ; ("revision", `String revision) ])
+                 ; ("revision", `String (Agent_core_sha256.to_hex revision)) ])
      | Error (R.Refused (B.Path_missing | B.Not_a_regular_file)) ->
        json_response ~status:`Not_found request reqd (json_error "File not found")
      | Error (R.Refused B.Outside_root) ->
@@ -2138,7 +2135,7 @@ let handle_workspace_file_get
           let revision = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
             workspace_file_revision ~base file content) in
           let json = `Assoc [("ok", `Bool true); ("content", `String content);
-            ("revision", `String revision)] in
+            ("revision", `String (Agent_core_sha256.to_hex revision))] in
           json_response_with_source ~status:`OK ~source request reqd json
         | Error File_not_found | Error File_not_regular ->
           json_response ~status:`Not_found request reqd (json_error "File not found")
@@ -2186,13 +2183,16 @@ let handle_workspace_file_post
             else
               let base, source = resolve_workspace_base ~state ~uri in
               let save () =
+                match Agent_core_sha256.of_hex expected_revision with
+                | Error (_ : Agent_core_sha256.hex_error) -> invalid ()
+                | Ok expected_revision ->
                 (match save_workspace_file
                   ~publication_recovery:(Mcp_server.publication_recovery_availability_provider state)
                   ~base ~path ~expected_revision ~content with
                  | Ok revision -> json_response_with_source ~status:`OK ~source request reqd
-                   (`Assoc ["ok", `Bool true; "revision", `String revision])
+                   (`Assoc ["ok", `Bool true;
+                     "revision", `String (Agent_core_sha256.to_hex revision)])
                  | Error Save_invalid_path -> refuse `Bad_request Server_refusal.Code.(Workspace Invalid_path) "Invalid path"
-                 | Error Save_invalid_revision -> invalid ()
                  | Error Save_conflict -> refuse `Conflict Server_refusal.Code.(Workspace Workspace_file_changed) "File changed; retain the draft and compare the current source"
                  | Error Save_too_large | Error (Save_read_failed (File_too_large _)) ->
                    refuse `Payload_too_large Server_refusal.Code.(Workspace Workspace_file_too_large) "File exceeds the configured readable size"

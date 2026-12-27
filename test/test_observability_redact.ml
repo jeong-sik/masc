@@ -7,6 +7,14 @@ let artifact_ref_exn ~sha256 ~bytes ~preview ~mime =
   | Ok r -> r
   | Error e -> Alcotest.fail (Tool_output.make_error_to_string e)
 
+let digest_of_digit digit =
+  Result.get_ok (Agent_core_sha256.of_hex (String.make 64 digit))
+
+let digest =
+  Alcotest.testable
+    (fun ppf value -> Format.pp_print_string ppf (Agent_core_sha256.to_hex value))
+    Agent_core_sha256.equal
+
 let test_api_key_redacted () =
   let input = {|{"api_key": "sk-proj-abc123xyz456def789ghi012jkl345"}|} in
   let preview = Observability_redact.redact_preview input in
@@ -360,7 +368,7 @@ let test_normal_tool_output_returns_some () =
    removed; decoding still scopes redaction to the preview body so the marker
    structure is preserved either way. *)
 let test_blob_marker_preserves_structure () =
-  let sha = String.make 64 'a' in
+  let sha = digest_of_digit 'a' in
   let marker =
     Tool_output.encode_for_agent_core
       (Tool_output.Stored
@@ -370,7 +378,7 @@ let test_blob_marker_preserves_structure () =
   let redacted = Observability_redact.redact_preview marker in
   match Tool_output.decode_from_agent_core redacted with
   | Tool_output.Decoded { sha256; bytes; mime; _ } ->
-      Alcotest.(check string) "sha256 preserved" sha sha256;
+      Alcotest.check digest "sha256 preserved" sha sha256;
       Alcotest.(check int) "bytes preserved" 10523 bytes;
       Alcotest.(check string) "mime preserved" "text/plain" mime
   | Tool_output.Not_marker ->
@@ -379,7 +387,7 @@ let test_blob_marker_preserves_structure () =
       Alcotest.failf "marker structure destroyed by redaction: %s" detail
 
 let test_blob_marker_redacts_preview_body () =
-  let sha = String.make 64 'b' in
+  let sha = digest_of_digit 'b' in
   let preview = {|{"api_key": "sk-proj-abc123xyz456def789ghi012jkl345"}|} in
   let marker =
     Tool_output.encode_for_agent_core
@@ -391,10 +399,10 @@ let test_blob_marker_redacts_preview_body () =
   Alcotest.(check bool) "raw key scrubbed from preview" true
     (not (String_util.contains_substring redacted "abc123xyz456"));
   Alcotest.(check bool) "sha256 still present as structural field" true
-    (String_util.contains_substring redacted ("sha256=" ^ sha))
+    (String_util.contains_substring redacted ("sha256=" ^ Agent_core_sha256.to_hex sha))
 
 let test_structural_and_tool_paths_preserve_secret_bearing_markers () =
-  let sha = String.make 64 'd' in
+  let sha = digest_of_digit 'd' in
   let marker preview = Tool_output.encode_for_agent_core
     (Tool_output.Stored (artifact_ref_exn ~sha256:sha ~bytes:500
        ~preview ~mime:"text/plain")) in
@@ -402,7 +410,7 @@ let test_structural_and_tool_paths_preserve_secret_bearing_markers () =
     | Some (`String text) ->
       (match Tool_output.decode_from_agent_core text with
        | Tool_output.Decoded { sha256; bytes; mime; preview } ->
-         Alcotest.(check string) (label ^ ": sha") sha sha256;
+         Alcotest.check digest (label ^ ": sha") sha sha256;
          Alcotest.(check int) (label ^ ": bytes") 500 bytes;
          Alcotest.(check string) (label ^ ": mime") "text/plain" mime;
          Alcotest.(check string) (label ^ ": preview") expected preview
@@ -428,7 +436,7 @@ let test_structural_and_tool_paths_preserve_secret_bearing_markers () =
    ate sha256. [preview_json_strings] walks leaves instead. (That scrubber is
    gone now, but leaf-walking remains the correct structural traversal.) *)
 let test_preview_json_strings_preserves_embedded_marker () =
-  let sha = String.make 64 'c' in
+  let sha = digest_of_digit 'c' in
   let marker =
     Tool_output.encode_for_agent_core
       (Tool_output.Stored
@@ -443,7 +451,7 @@ let test_preview_json_strings_preserves_embedded_marker () =
        | Some (`String s) ->
            (match Tool_output.decode_from_agent_core s with
             | Tool_output.Decoded { sha256; bytes; mime; _ } ->
-                Alcotest.(check string) "sha256 preserved in leaf" sha sha256;
+                Alcotest.check digest "sha256 preserved in leaf" sha sha256;
                 Alcotest.(check int) "bytes preserved in leaf" 500 bytes;
                 Alcotest.(check string) "mime preserved in leaf" "text/plain" mime
             | Tool_output.Not_marker ->

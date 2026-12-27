@@ -1723,9 +1723,10 @@ let test_private_broadcast_retry_uses_saved_visibility () = with_fixture (fun en
     (inner_reference.sha256 <> reference.sha256);
   let inner_bytes = read_artifact inner_reference in
   let outer_bytes = read_artifact reference in
+  let outer_hex = Agent_core_sha256.to_hex reference.sha256 in
   let outer_path = Filename.concat
-    (Filename.concat (Tool_blob_store.root_dir blobs) (String.sub reference.sha256 0 2))
-    reference.sha256 in
+    (Filename.concat (Tool_blob_store.root_dir blobs) (String.sub outer_hex 0 2))
+    outer_hex in
   let saved_path = Filename.temp_file ~temp_dir:(Filename.dirname outer_path)
     "lane-result-manifest-" ".saved" in
   let moved = ref false in
@@ -2884,8 +2885,9 @@ let test_a_file_in_an_answer_is_a_stored_file () = with_fixture (fun env _ confi
     | [file] ->
         check string "its type" mime file.mime;
         check Alcotest.int "its size" (String.length bytes) file.bytes;
-        check bool "its sha256 is told" true (String_util.contains_substring whole file.sha256);
-        let artifact = unwrap (Keeper_peer_artifact.reference (`String file.sha256)) in
+        let sha256 = Agent_core_sha256.to_hex file.sha256 in
+        check bool "its sha256 is told" true (String_util.contains_substring whole sha256);
+        let artifact = unwrap (Keeper_peer_artifact.reference (`String sha256)) in
         (match Keeper_peer_artifact.fetch ~config artifact with
          | Ok fetched -> check string "the transfer tool finds its bytes" bytes fetched.content
          | Error error -> fail (Keeper_peer_artifact.fetch_error_to_string error));

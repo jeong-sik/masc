@@ -2,6 +2,9 @@ open Test_keeper_chat_store_fixture
 
 module K = Masc.Keeper_chat_store
 
+let digest_of_digit digit =
+  Result.get_ok (Agent_core_sha256.of_hex (String.make 64 digit))
+
 let test_approval_lifecycle_rows_are_typed_idempotent_system_receipts () =
   let base_dir = temp_base_path "keeper-chat-approval-lifecycle" in
   Fun.protect
@@ -41,7 +44,7 @@ let test_approval_lifecycle_rows_are_typed_idempotent_system_receipts () =
        | Ok _ -> Alcotest.fail "conflicting resolution reused the lifecycle slot");
       let artifact_ref =
         Tool_output.make_artifact_ref
-          ~sha256:(String.make 64 'a')
+          ~sha256:(digest_of_digit 'a')
           ~bytes:7
           ~preview:"applied"
           ~mime:"text/plain"
@@ -111,7 +114,7 @@ let test_approval_lifecycle_redacts_and_compares_artifact_preview () =
       write_file (Filename.concat (Filename.concat root "env") "APPROVAL_SECRET") secret;
       let artifact_ref =
         Tool_output.make_artifact_ref
-          ~sha256:(String.make 64 'c')
+          ~sha256:(digest_of_digit 'c')
           ~bytes:23
           ~preview:("result " ^ secret)
           ~mime:"text/plain"
@@ -205,7 +208,7 @@ let test_approval_replay_reconciliation_appends_one_typed_correction () =
       let keeper_name = "keeper-chat-approval-replay-correction" in
       let artifact_ref character bytes =
         Tool_output.make_artifact_ref
-          ~sha256:(String.make 64 character)
+          ~sha256:(digest_of_digit character)
           ~bytes
           ~preview:""
           ~mime:"text/plain"
@@ -327,7 +330,7 @@ let test_all_replay_terminal_phases_roundtrip () =
       let keeper_name = "keeper-chat-approval-terminal-phases" in
       let artifact_ref =
         Tool_output.make_artifact_ref
-          ~sha256:(String.make 64 'b')
+          ~sha256:(digest_of_digit 'b')
           ~bytes:9
           ~preview:"terminal"
           ~mime:"text/plain"

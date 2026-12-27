@@ -397,8 +397,8 @@ let test_approved_web_search_replays_without_model_resubmission () =
           | Tool_output.Decoded_normalized_artifact_ref decoded ->
             check string
               "provider-only projection keeps the durable replay identity"
-              output_ref.sha256
-              decoded.sha256
+              (Agent_core_sha256.to_hex output_ref.sha256)
+              (Agent_core_sha256.to_hex decoded.sha256)
           | Tool_output.Not_normalized_artifact_ref ->
             fail "provider replay evidence lost its artifact reference"
           | Tool_output.Invalid_normalized_artifact_ref { detail } ->

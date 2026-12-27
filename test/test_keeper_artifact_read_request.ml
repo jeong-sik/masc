@@ -262,9 +262,7 @@ let legacy_accepts (json : Yojson.Safe.t) =
        when offset >= 0
             && max_bytes >= R.minimum_max_bytes
             && max_bytes <= R.maximum_max_bytes ->
-       (match Tool_output.validate_sha256 sha256 with
-        | Ok () -> true
-        | Error _ -> false)
+       Result.is_ok (Agent_core_sha256.of_hex sha256)
      | _ -> false)
   | _ -> false
 ;;
@@ -359,7 +357,8 @@ let test_accepted_request_fields () =
       "expected an in-range request to parse, got %s"
       (R.invalid_request_to_string invalid)
   | Ok request ->
-    Alcotest.(check string) "sha256" production_sha256 request.sha256;
+    Alcotest.(check string) "sha256" production_sha256
+      (Agent_core_sha256.to_hex request.sha256);
     Alcotest.(check int) "offset defaults to the minimum" R.minimum_offset request.offset;
     Alcotest.(check int) "max_bytes" 1024 request.max_bytes
 ;;

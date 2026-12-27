@@ -1266,7 +1266,7 @@ let test_posts_that_continue_each_other_both_stay () =
 
 let test_media_a_post_carries () =
   with_board_workspace @@ fun ~base_path:_ ~config ->
-  let sha256 = String.make 64 'a' in
+  let sha256 = Agent_core_sha256.digest_string "a song's notes" in
   let reference =
     match
       Tool_output.make_artifact_ref ~sha256 ~bytes:42 ~preview:""
@@ -1314,7 +1314,7 @@ let test_media_a_post_carries () =
            [ ("__typename", `String "BoardPostMediaArtifact")
            ; ("kind", `String "MIDI")
            ; ("name", `Null)
-           ; ("sha256", `String sha256)
+           ; ("sha256", `String (Agent_core_sha256.to_hex sha256))
            ; ("bytes", `Int 42)
            ]
        ])

@@ -328,7 +328,8 @@ let stored_bytes ~base_path field result =
   | `Null -> Alcotest.failf "%s is missing" field
   | reference ->
     let sha256 = Json.(reference |> member "_blob" |> member "sha256" |> to_string) in
-    (match Tool_blob_store.fetch (Tool_blob_store.create ~base_path) ~sha256 with
+    (match Tool_blob_store.fetch (Tool_blob_store.create ~base_path)
+             ~sha256:(Result.get_ok (Agent_core_sha256.of_hex sha256)) with
      | Ok (Some bytes) -> bytes
      | Ok None -> Alcotest.failf "%s names a blob the store does not hold" field
      | Error error -> Alcotest.fail (Tool_blob_store.fetch_error_to_string error))
@@ -451,9 +452,9 @@ let test_manifest_preserves_execute_answer_identity () =
     let store = Tool_blob_store.create ~base_path in
     let forged manifest mime =
       let reference = Tool_blob_store.put_durable store ~bytes:(Yojson.Safe.to_string manifest) ~mime in
-      match Tool_output.with_answer_fingerprint reference second_reference.answer_fingerprint with
-      | Ok reference -> Tool_output.encode_for_agent_core (Tool_output.Stored reference)
-      | Error error -> fail (Tool_output.make_error_to_string error) in
+      Tool_output.encode_for_agent_core
+        (Tool_output.Stored
+           (Tool_output.with_answer_fingerprint reference second_reference.answer_fingerprint)) in
     let mismatch = Tool_output.artifact_manifest_to_json
         ~content:(Yojson.Safe.to_string changed_time) ~structured_content:original in
     let malformed = `Assoc ["schema",`String "masc.tool-result-artifact-manifest.v1"] in

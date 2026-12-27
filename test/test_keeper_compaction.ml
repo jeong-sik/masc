@@ -569,7 +569,8 @@ let test_tool_output_structured_handle_and_head_tail_preview () =
   (match Tool_output.decode_from_agent_core marker with
    | Tool_output.Decoded decoded ->
      let (Tool_output.Stored orig) = tricky_stored in
-     check string "marker sha256 roundtrip" orig.sha256 decoded.sha256;
+     check bool "marker sha256 roundtrip" true
+       (Agent_core_sha256.equal orig.sha256 decoded.sha256);
      check int "marker bytes roundtrip" orig.bytes decoded.bytes;
      check string "marker preview roundtrip" orig.preview decoded.preview
    | Tool_output.Not_marker | Tool_output.Invalid_marker _ ->
@@ -578,7 +579,8 @@ let test_tool_output_structured_handle_and_head_tail_preview () =
   let structured = Tool_output.encode_structured_handle stored in
   (match Tool_output.decode_structured_reference structured with
    | Tool_output.Structured_handle decoded ->
-     check string "structured sha256" ref_.sha256 decoded.sha256;
+     check bool "structured sha256" true
+       (Agent_core_sha256.equal ref_.sha256 decoded.sha256);
      check int "structured bytes" ref_.bytes decoded.bytes;
      check bool "structured preview retains tail" true (contains ~needle:tail_marker decoded.preview)
    | Tool_output.No_structured_reference

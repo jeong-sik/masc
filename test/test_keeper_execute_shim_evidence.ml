@@ -558,7 +558,9 @@ let test_recorded_shim_refusal_proves_nothing_ran () =
     (List.map (text "outcome") !recorded)
 
 let store ~base_path content =
-  (Tool_blob_store.put_durable (Tool_blob_store.create ~base_path) ~bytes:content ~mime:"text/plain").sha256
+  Agent_core_sha256.to_hex
+    (Tool_blob_store.put_durable (Tool_blob_store.create ~base_path)
+       ~bytes:content ~mime:"text/plain").sha256
 
 let stdin_result sha256 = ["stdin_result", `String sha256]
 
@@ -583,7 +585,8 @@ let test_a_long_output_is_stored_whole () =
     check (list (pair string int)) (label "the stored stream is every byte the command printed")
       [store ~base_path printed, String.length printed]
       (Tool_output.normalized_artifact_refs_in_json (field "stdout_artifact" payload)
-       |> List.map (fun (reference : Tool_output.artifact_ref) -> reference.sha256, reference.bytes));
+       |> List.map (fun (reference : Tool_output.artifact_ref) ->
+            Agent_core_sha256.to_hex reference.sha256, reference.bytes));
     check (list string) (label "its files are released once the result is stored") []
       (capture_files ~base_path))
     [ "recorded-long", "effect", true, false
@@ -639,7 +642,8 @@ let test_an_approved_call_reads_the_stored_result_it_named () =
   check (list (pair string int)) "the request carries the store's reference to its input"
     [sha256, String.length long_result]
     (Tool_output.normalized_artifact_refs_in_json entry.input
-     |> List.map (fun (reference : Tool_output.artifact_ref) -> reference.sha256, reference.bytes));
+     |> List.map (fun (reference : Tool_output.artifact_ref) ->
+          Agent_core_sha256.to_hex reference.sha256, reference.bytes));
   check bool "the request names this host's folder and not the endpoint's, as stored approvals do" false
     (String.starts_with ~prefix:"/srv/masc/playground" (text "cwd" entry.input));
   ignore (Keeper_approval_queue.resolve_with_policy ~base_path ~id:entry.id

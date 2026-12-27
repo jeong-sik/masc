@@ -79,7 +79,8 @@ let test_changed_eof_source_is_not_published () =
     Alcotest.(check string) "failed publication retains the untouched stream" stderr
       (In_channel.with_open_bin stderr_path In_channel.input_all);
     Alcotest.(check (list string)) "failed publication issued no artifact address" []
-      (Result.get_ok (Tool_blob_store.list_all (Tool_blob_store.create ~base_path))))
+      (List.map Agent_core_sha256.to_hex
+         (Result.get_ok (Tool_blob_store.list_all (Tool_blob_store.create ~base_path)))))
 
 let test_publication_retains_sources_until_release () =
   with_process_output (fun ~base_path ~redaction ~stdout_path ~stderr_path files ->
@@ -143,7 +144,8 @@ let blob_bytes ~base_path field fields =
     let sha256 =
       Yojson.Safe.Util.(reference |> member "_blob" |> member "sha256" |> to_string)
     in
-    (match Tool_blob_store.fetch (Tool_blob_store.create ~base_path) ~sha256 with
+    (match Tool_blob_store.fetch (Tool_blob_store.create ~base_path)
+             ~sha256:(Result.get_ok (Agent_core_sha256.of_hex sha256)) with
      | Ok (Some bytes) -> bytes
      | Ok None -> Alcotest.failf "%s names a blob the store does not hold" field
      | Error error -> Alcotest.fail (Tool_blob_store.fetch_error_to_string error))

@@ -93,7 +93,7 @@ let read_all reader reference =
   let buffer = Buffer.create reference.Tool_output.bytes in
   let rec loop offset =
     let output = match Agent_core.Tool.execute reader
-      (`Assoc ["sha256",`String reference.sha256;"offset",`Int offset]) with
+      (`Assoc ["sha256",`String (Agent_core_sha256.to_hex reference.sha256);"offset",`Int offset]) with
       | Ok output -> output | Error error -> fail error.message in
     let page = Yojson.Safe.from_string output.content in
     let open Yojson.Safe.Util in

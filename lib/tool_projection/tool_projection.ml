@@ -21,7 +21,8 @@ let semantic_answer_fingerprint reader output_text =
     | None -> None
     | Some answer ->
       Some
-        (Agent_core_sha256.hex (answer |> Yojson.Safe.sort |> Yojson.Safe.to_string)))
+        (Agent_core_sha256.digest_string
+           (answer |> Yojson.Safe.sort |> Yojson.Safe.to_string)))
 
 type projection_error_kind =
   | Artifact_storage_failure
@@ -157,11 +158,9 @@ let maybe_externalize ?base_path ?stored_preview ?answer_fingerprint ?(mime = "t
     | Some store ->
         (try
            let reference =
-             Tool_blob_store.put_durable store ~bytes:msg ~mime
-             |> fun reference ->
-             (match Tool_output.with_answer_fingerprint reference answer_fingerprint with
-              | Ok reference -> reference
-              | Error error -> invalid_arg (Tool_output.make_error_to_string error))
+             Tool_output.with_answer_fingerprint
+               (Tool_blob_store.put_durable store ~bytes:msg ~mime)
+               answer_fingerprint
            in
            Ok
              (Tool_output.encode_for_agent_core
@@ -319,18 +318,12 @@ let project_result
                call keeps one identity even while the manifest bytes —
                execution time included — differ between runs. *)
             let marker () =
-              match
-                Tool_output.with_answer_fingerprint reference (answer_fingerprint ())
-              with
-              | Ok reference ->
-                Ok (Tool_output.encode_for_agent_core (Tool_output.Stored reference))
-              | Error error ->
-                Error
-                  { kind = Artifact_storage_failure
-                  ; message = Tool_output.make_error_to_string error }
+              Tool_output.encode_for_agent_core
+                (Tool_output.Stored
+                   (Tool_output.with_answer_fingerprint reference (answer_fingerprint ())))
             in
             (match artifact_projection with
-             | Tool_output.Reference_only -> marker ()
+             | Tool_output.Reference_only -> Ok (marker ())
              | Tool_output.Inline_with_reference
              | Tool_output.Inline_with_structured_diagnostic ->
                let inline_content = match artifact_projection with
@@ -344,13 +337,13 @@ let project_result
                if within_ceiling ~model_projection envelope
                then Ok envelope
                else
-                 Result.bind (marker ()) (fun content ->
-                   if within_ceiling ~model_projection content then Ok content
-                   else Error
-                     { kind = Inline_budget_exceeded
-                     ; message = Printf.sprintf
-                         "artifact reference exceeds descriptor budget (%d > %d bytes)"
-                         (String.length content) ceiling }))
+                 let content = marker () in
+                 if within_ceiling ~model_projection content then Ok content
+                 else Error
+                   { kind = Inline_budget_exceeded
+                   ; message = Printf.sprintf
+                       "artifact reference exceeds descriptor budget (%d > %d bytes)"
+                       (String.length content) ceiling })
           | Error message -> Error { kind = Artifact_storage_failure; message }))
   in
   match projected with

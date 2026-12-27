@@ -68,7 +68,7 @@ function converted(tree, clip, take, plan, index, beat, bar) {
   tree.setLinks(pulse, 'Rhythms', [take('Rhythms', attr(one(original, 'Rhythm'), 'ref'))])
   const ids = refs(original, 'Notes').map(id => {
     if (id === '-1') return id
-    const head = tree.create('Notes', clip.tree.row('Notes', id))
+    const head = tree.create('Notes', clip.tree.row('Notes', id), clip.tree)
     heads.push(head)
     return attr(head, 'id')
   })

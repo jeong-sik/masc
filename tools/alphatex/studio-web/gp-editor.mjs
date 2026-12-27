@@ -10,6 +10,8 @@ import { gpInspector, inspectorTabs } from './gp-inspector.mjs'
 import { showDiagrams } from './gp-scale-panel.mjs'
 import { pendingLyrics } from './gp-lyrics-panel.mjs'
 import { pendingDiagrams } from './gp-diagram-drafts.mjs'
+import { pendingPerformance } from './gp-performance-panel.mjs'
+import { pendingDrumMix } from './gp-drum-mix.mjs'
 import { previewSurface, writtenPosition } from './gp-preview.mjs'
 import { noteAt } from './gp-pitches.mjs'
 import { mixer } from './gp-mixer.mjs'
@@ -80,7 +82,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   })
   const palette = commandPalette(host, {
     commands: () => writtenCommands({ current: archive.current, pos, ui, select, apply, selection, passage }),
-    focus: focusPaper, commit: entry.commit, fail,
+    focus: focusPaper, commit: entry.commit, fail, keysChanged: tabKeys,
   })
   const rememberCursor = () => positions.set(archive.current.id, { ...pos, inputString: entry.state().string, unit: ui.unit.value })
   const repeatLabel = () => isBeatRange(pos) ? '선택 박 반복' : pos?.anchor !== pos?.bar ? '구간 반복' : '마디 반복'
@@ -361,7 +363,8 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   }
   function hasDrafts() {
     const { tree } = archive.current
-    return pendingLyrics(ui.tools, tree) || pendingDiagrams(ui.tools, tree)
+    return pendingLyrics(ui.tools, tree) || pendingDiagrams(ui.tools, tree) ||
+      pendingPerformance(ui.tools, tree) || pendingDrumMix(ui.tools, tree)
   }
   function leave() {
     if (pending) return
@@ -372,13 +375,34 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     }
     dispose()
   }
+  function tabKeys(keys) {
+    for (const tab of ui.tabs.children) {
+      const key = keys.get('panel.' + tab.dataset.panel)?.toUpperCase().replace('SHIFT+', 'Shift+')
+      if (key) tab.setAttribute('aria-keyshortcuts', key)
+      else tab.removeAttribute('aria-keyshortcuts')
+      tab.title = key ? tab.textContent + ' · ' + key : tab.textContent
+    }
+  }
   for (const [key, title] of Object.entries({ compose: '작곡', mix: '믹서', practice: '연습', view: '보기', ...inspectorTabs, range: '구간', passage: '박 · 성부' })) {
     const button = document.createElement('button')
     button.dataset.panel = key
     button.textContent = title
-    button.onclick = () => { screen.exitFocus(); page = key; inspect(); (lower[key] ?? ui.tools).scrollTop = 0 }
+    button.onclick = () => {
+      screen.exitFocus()
+      page = key
+      inspect()
+      const panel = lower[key] ?? ui.tools
+      panel.scrollTop = 0
+      if (key === 'performance') {
+        const duration = ui.tools.querySelector('[data-gp-field=performanceDuration]:enabled')
+        const target = duration ?? ui.tools.querySelector('[data-gp-field=performanceScope]')
+        target?.focus({ preventScroll: true })
+        duration?.select()
+      }
+    }
     ui.tabs.append(button)
   }
+  tabKeys(palette.keys)
   for (const [i, key] of ['track', 'staff', 'bar', 'voice', 'beat', 'note'].entries()) {
     ui[key].onchange = () => {
       const next = { [key]: Number(ui[key].value) - Number(key === 'bar') }

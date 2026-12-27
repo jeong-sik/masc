@@ -1,8 +1,8 @@
 (* Live proof that an OpenRouter row reaches the wire and comes back whole.
 
    Not wired into any test alias: it needs OPENROUTER_API_KEY and spends real
-   money, the same shape as test_local_llm needing a llama-server. Run it after
-   changing the OpenRouter rows or the reasoning streaming axis:
+   money. Run it after changing the OpenRouter rows or the reasoning streaming
+   axis:
 
      OPENROUTER_LIVE=1 dune exec \
        packages/agent_core/test/openrouter_live_proof.exe

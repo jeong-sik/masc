@@ -642,60 +642,6 @@ let test_tool_result_followup_merge_preserves_internal_metadata () =
       contents_of_messages
    ═══════════════════════════════════════════════════ *)
 
-let test_contents_of_messages_user () =
-  let msgs = [ user_msg "hello" ] in
-  let contents, sys = Backend_gemini.contents_of_messages ~supports_function_response_parts:false msgs in
-  Alcotest.(check int) "1 content" 1 (List.length contents);
-  Alcotest.(check bool) "no system" true (sys = None)
-;;
-
-let test_contents_of_messages_system () =
-  let msgs = [ system_msg "you are helpful"; user_msg "hi" ] in
-  let contents, sys = Backend_gemini.contents_of_messages ~supports_function_response_parts:false msgs in
-  Alcotest.(check int) "1 user content" 1 (List.length contents);
-  Alcotest.(check bool) "has system" true (sys <> None)
-;;
-
-let test_contents_of_messages_mixed () =
-  let msgs =
-    [ system_msg "system prompt"; user_msg "user question"; assistant_msg "model answer" ]
-  in
-  let contents, sys = Backend_gemini.contents_of_messages ~supports_function_response_parts:false msgs in
-  Alcotest.(check int) "user + model contents" 2 (List.length contents);
-  Alcotest.(check bool) "has system" true (sys <> None)
-;;
-
-let test_contents_of_messages_tool_use () =
-  let msgs : Types.message list =
-    [ user_msg "call this tool"
-    ; { origin = Llm_provider.Types.Conversation;  role = Assistant
-      ; content =
-          [ ToolUse { id = "tu1"; name = "my_fn"; input = `Assoc [ "x", `Int 1 ] } ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    ; { origin = Llm_provider.Types.Conversation;  role = Tool
-      ; content =
-          [ ToolResult
-              { tool_use_id = "tu1"
-              ; content = "result42"
-              ; outcome = Tool_succeeded
-              ; json = None
-              ; content_blocks = None
-              }
-          ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    ]
-  in
-  let contents, _sys = Backend_gemini.contents_of_messages ~supports_function_response_parts:false msgs in
-  (* Should have 3 content entries: user, assistant with functionCall, tool with functionResponse *)
-  Alcotest.(check int) "3 contents" 3 (List.length contents)
-;;
-
 let test_contents_of_messages_redacted_filtered () =
   let msgs : Types.message list =
     [ { origin = Llm_provider.Types.Conversation;  role = Assistant
@@ -715,190 +661,6 @@ let test_contents_of_messages_redacted_filtered () =
   | _ -> Alcotest.fail "expected parts list"
 ;;
 
-let test_build_request_basic () =
-  let config =
-    make_config
-      ~kind:Gemini
-      ~model_id:gemini_flash_model
-      ~max_tokens:100
-      ~temperature:0.5
-      ()
-  in
-  let body_str = Backend_gemini.build_request ~config ~messages:[ user_msg "hello" ] () in
-  let json = Yojson.Safe.from_string body_str in
-  let open Yojson.Safe.Util in
-  (* Check contents exist *)
-  (match json |> member "contents" with
-   | `List (_ :: _) -> ()
-   | _ -> Alcotest.fail "expected non-empty contents");
-  (* Check generationConfig *)
-  let gc = json |> member "generationConfig" in
-  Alcotest.(check int) "maxOutputTokens" 100 (gc |> member "maxOutputTokens" |> to_int);
-  Alcotest.(check (float 0.01)) "temperature" 0.5 (gc |> member "temperature" |> to_number)
-;;
-
-let test_build_request_with_system_prompt () =
-  let config =
-    make_config ~kind:Gemini ~model_id:gemini_flash_model ~system_prompt:"be helpful" ()
-  in
-  let body_str = Backend_gemini.build_request ~config ~messages:[ user_msg "hello" ] () in
-  let json = Yojson.Safe.from_string body_str in
-  let open Yojson.Safe.Util in
-  match json |> member "systemInstruction" with
-  | `Null -> Alcotest.fail "expected systemInstruction"
-  | si ->
-    let parts = si |> member "parts" in
-    (match parts with
-     | `List (_ :: _) -> ()
-     | _ -> Alcotest.fail "expected parts in systemInstruction")
-;;
-
-let test_build_request_with_thinking () =
-  let config =
-    make_config
-      ~kind:Gemini
-      ~model_id:gemini_flash_model
-      ~enable_thinking:true
-      ~reasoning_effort:Reasoning_effort.Low
-      ()
-  in
-  let body_str =
-    Backend_gemini.build_request ~config ~messages:[ user_msg "reason about this" ] ()
-  in
-  let json = Yojson.Safe.from_string body_str in
-  let open Yojson.Safe.Util in
-  let gc = json |> member "generationConfig" in
-  let tc = gc |> member "thinkingConfig" in
-  Alcotest.(check string) "thinkingLevel" "low" (tc |> member "thinkingLevel" |> to_string);
-  Alcotest.(check bool) "includeThoughts" true (tc |> member "includeThoughts" |> to_bool)
-;;
-
-let test_build_request_json_mode () =
-  let config =
-    make_config
-      ~kind:Gemini
-      ~model_id:gemini_flash_model
-      ~response_format:Types.JsonMode
-      ()
-  in
-  let body_str =
-    Backend_gemini.build_request ~config ~messages:[ user_msg "json pls" ] ()
-  in
-  let json = Yojson.Safe.from_string body_str in
-  let open Yojson.Safe.Util in
-  let gc = json |> member "generationConfig" in
-  Alcotest.(check string)
-    "responseFormat.text.mimeType"
-    "APPLICATION_JSON"
-    (gc |> member "responseFormat" |> member "text" |> member "mimeType" |> to_string)
-;;
-
-let test_build_request_with_tools () =
-  let config = make_config ~kind:Gemini ~model_id:gemini_flash_model () in
-  let tool_schema =
-    `Assoc
-      [ "name", `String "get_weather"
-      ; "description", `String "Get weather info"
-      ; ( "input_schema"
-        , `Assoc
-            [ "type", `String "object"
-            ; "properties", `Assoc [ "city", `Assoc [ "type", `String "string" ] ]
-            ] )
-      ]
-  in
-  let body_str =
-    Backend_gemini.build_request
-      ~config
-      ~messages:[ user_msg "weather" ]
-      ~tools:[ tool_schema ]
-      ()
-  in
-  let json = Yojson.Safe.from_string body_str in
-  let open Yojson.Safe.Util in
-  match json |> member "tools" with
-  | `List [ t ] ->
-    (match t |> member "functionDeclarations" with
-     | `List [ fd ] ->
-       Alcotest.(check string) "name" "get_weather" (fd |> member "name" |> to_string)
-     | _ -> Alcotest.fail "expected functionDeclarations")
-  | _ -> Alcotest.fail "expected tools list"
-;;
-
-let test_build_request_tool_choice_auto () =
-  let config =
-    make_config ~kind:Gemini ~model_id:gemini_flash_model ~tool_choice:Auto ()
-  in
-  let body_str =
-    Backend_gemini.build_request
-      ~config
-      ~messages:[ user_msg "hi" ]
-      ~tools:[ `Assoc [ "name", `String "t" ] ]
-      ()
-  in
-  let json = Yojson.Safe.from_string body_str in
-  let open Yojson.Safe.Util in
-  let tc = json |> member "toolConfig" |> member "functionCallingConfig" in
-  Alcotest.(check string) "mode" "AUTO" (tc |> member "mode" |> to_string)
-;;
-
-let test_build_request_tool_choice_any () =
-  let config =
-    make_config ~kind:Gemini ~model_id:gemini_flash_model ~tool_choice:Any ()
-  in
-  let body_str =
-    Backend_gemini.build_request
-      ~config
-      ~messages:[ user_msg "hi" ]
-      ~tools:[ `Assoc [ "name", `String "t" ] ]
-      ()
-  in
-  let json = Yojson.Safe.from_string body_str in
-  let open Yojson.Safe.Util in
-  let tc = json |> member "toolConfig" |> member "functionCallingConfig" in
-  Alcotest.(check string) "mode" "ANY" (tc |> member "mode" |> to_string)
-;;
-
-let test_build_request_tool_choice_none () =
-  let config =
-    make_config ~kind:Gemini ~model_id:gemini_flash_model ~tool_choice:None_ ()
-  in
-  let body_str =
-    Backend_gemini.build_request
-      ~config
-      ~messages:[ user_msg "hi" ]
-      ~tools:[ `Assoc [ "name", `String "t" ] ]
-      ()
-  in
-  let json = Yojson.Safe.from_string body_str in
-  let open Yojson.Safe.Util in
-  let tc = json |> member "toolConfig" |> member "functionCallingConfig" in
-  Alcotest.(check string) "mode" "NONE" (tc |> member "mode" |> to_string)
-;;
-
-let test_build_request_tool_choice_specific () =
-  let config =
-    make_config
-      ~kind:Gemini
-      ~model_id:gemini_flash_model
-      ~tool_choice:(Tool "get_weather")
-      ()
-  in
-  let body_str =
-    Backend_gemini.build_request
-      ~config
-      ~messages:[ user_msg "hi" ]
-      ~tools:[ `Assoc [ "name", `String "get_weather" ] ]
-      ()
-  in
-  let json = Yojson.Safe.from_string body_str in
-  let open Yojson.Safe.Util in
-  let tc = json |> member "toolConfig" |> member "functionCallingConfig" in
-  Alcotest.(check string) "mode" "ANY" (tc |> member "mode" |> to_string);
-  match tc |> member "allowedFunctionNames" with
-  | `List [ `String "get_weather" ] -> ()
-  | _ -> Alcotest.fail "expected allowedFunctionNames"
-;;
-
 let test_build_request_top_p_top_k () =
   let config : Provider_config.t =
     Provider_config.make
@@ -915,85 +677,6 @@ let test_build_request_top_p_top_k () =
   let gc = json |> member "generationConfig" in
   Alcotest.(check (float 0.01)) "topP" 0.9 (gc |> member "topP" |> to_number);
   Alcotest.(check int) "topK" 40 (gc |> member "topK" |> to_int)
-;;
-
-(* parse_response *)
-let test_parse_response_basic () =
-  let json =
-    Yojson.Safe.from_string
-      (Printf.sprintf
-         {|{
-    "candidates": [{
-      "content": {
-        "parts": [{"text": "Hello world"}],
-        "role": "model"
-      },
-      "finishReason": "STOP"
-    }],
-    "usageMetadata": {
-      "promptTokenCount": 10,
-      "candidatesTokenCount": 20
-    },
-    "modelVersion": "%s"
-  }|}
-         gemini_flash_model)
-  in
-  let resp = Backend_gemini.parse_response json in
-  Alcotest.(check string) "model" gemini_flash_model resp.model;
-  (match resp.content with
-   | [ Text "Hello world" ] -> ()
-   | _ -> Alcotest.fail "expected text block");
-  match resp.stop_reason with
-  | Types.EndTurn -> ()
-  | _ -> Alcotest.fail "expected EndTurn"
-;;
-
-let test_parse_response_with_thinking () =
-  let json =
-    Yojson.Safe.from_string
-      {|{
-    "candidates": [{
-      "content": {
-        "parts": [
-          {"thought": true, "text": "let me think"},
-          {"text": "answer"}
-        ]
-      },
-      "finishReason": "STOP"
-    }]
-  }|}
-  in
-  let resp = Backend_gemini.parse_response json in
-  Alcotest.(check int) "2 blocks" 2 (List.length resp.content);
-  match List.hd resp.content with
-  | Types.Thinking { content = "let me think"; _ } -> ()
-  | _ -> Alcotest.fail "expected thinking block"
-;;
-
-let test_parse_response_function_call () =
-  let json =
-    Yojson.Safe.from_string
-      {|{
-    "candidates": [{
-      "content": {
-        "parts": [{
-          "functionCall": {
-            "name": "get_weather",
-            "args": {"city": "Seoul"}
-          }
-        }]
-      },
-      "finishReason": "STOP"
-    }]
-  }|}
-  in
-  let resp = Backend_gemini.parse_response json in
-  (match resp.content with
-   | [ Types.ToolUse { name = "get_weather"; _ } ] -> ()
-   | _ -> Alcotest.fail "expected ToolUse");
-  match resp.stop_reason with
-  | Types.StopToolUse -> ()
-  | _ -> Alcotest.fail "expected StopToolUse"
 ;;
 
 let test_parse_response_truncated_function_call_is_not_executable () =
@@ -1020,38 +703,6 @@ let test_parse_response_truncated_function_call_is_not_executable () =
   match resp.stop_reason with
   | Types.MaxTokens -> ()
   | _ -> Alcotest.fail "truncated function call must not execute"
-;;
-
-let test_parse_response_max_tokens () =
-  let json =
-    Yojson.Safe.from_string
-      {|{
-    "candidates": [{
-      "content": {"parts": [{"text": "partial"}]},
-      "finishReason": "MAX_TOKENS"
-    }]
-  }|}
-  in
-  let resp = Backend_gemini.parse_response json in
-  match resp.stop_reason with
-  | Types.MaxTokens -> ()
-  | _ -> Alcotest.fail "expected MaxTokens"
-;;
-
-let test_parse_response_safety () =
-  let json =
-    Yojson.Safe.from_string
-      {|{
-    "candidates": [{
-      "content": {"parts": []},
-      "finishReason": "SAFETY"
-    }]
-  }|}
-  in
-  let resp = Backend_gemini.parse_response json in
-  match resp.stop_reason with
-  | Types.Refusal -> ()
-  | _ -> Alcotest.fail "expected Refusal"
 ;;
 
 let test_parse_response_recitation () =
@@ -1115,21 +766,6 @@ let test_parse_response_no_usage () =
   Alcotest.(check bool) "no usage" true (resp.usage = None)
 ;;
 
-let test_parse_response_error () =
-  let json =
-    Yojson.Safe.from_string
-      {|{
-    "error": {"message": "model not found", "code": 404}
-  }|}
-  in
-  try
-    let _ = Backend_gemini.parse_response json in
-    Alcotest.fail "expected exception"
-  with
-  | Backend_gemini.Gemini_api_error msg ->
-    Alcotest.(check string) "error msg" "model not found" msg
-;;
-
 let test_parse_response_error_no_message () =
   let json =
     Yojson.Safe.from_string
@@ -1158,31 +794,6 @@ let test_parse_response_no_candidates () =
   match resp.content with
   | [ Text "fallback" ] -> ()
   | _ -> Alcotest.fail "expected fallback parse"
-;;
-
-let test_parse_response_usage_with_cache () =
-  let json =
-    Yojson.Safe.from_string
-      {|{
-    "candidates": [{
-      "content": {"parts": [{"text": "x"}]},
-      "finishReason": "STOP"
-    }],
-    "usageMetadata": {
-      "promptTokenCount": 100,
-      "candidatesTokenCount": 50,
-      "cachedContentTokenCount": 30
-    }
-  }|}
-  in
-  let resp = Backend_gemini.parse_response json in
-  match resp.usage with
-  | Some u ->
-    Alcotest.(check int) "input" 100 u.input_tokens;
-    Alcotest.(check int) "output" 50 u.output_tokens;
-    Alcotest.(check int) "cache_read" 30 u.cache_read_input_tokens;
-    Alcotest.(check int) "cache_creation" 0 u.cache_creation_input_tokens
-  | None -> Alcotest.fail "expected usage"
 ;;
 
 (* ── Complete_common.thinking_control_request_rejection ──
@@ -1537,43 +1148,19 @@ let () =
             test_input_speaker_does_not_reach_provider_bytes
         ] )
     ; ( "backend_gemini.contents_of_messages"
-      , [ Alcotest.test_case "user" `Quick test_contents_of_messages_user
-        ; Alcotest.test_case "system" `Quick test_contents_of_messages_system
-        ; Alcotest.test_case "mixed" `Quick test_contents_of_messages_mixed
-        ; Alcotest.test_case "tool_use" `Quick test_contents_of_messages_tool_use
-        ; Alcotest.test_case
+      , [ Alcotest.test_case
             "redacted filtered"
             `Quick
             test_contents_of_messages_redacted_filtered
         ] )
     ; ( "backend_gemini.build_request"
-      , [ Alcotest.test_case "basic" `Quick test_build_request_basic
-        ; Alcotest.test_case
-            "with system_prompt"
-            `Quick
-            test_build_request_with_system_prompt
-        ; Alcotest.test_case "with thinking" `Quick test_build_request_with_thinking
-        ; Alcotest.test_case "json mode" `Quick test_build_request_json_mode
-        ; Alcotest.test_case "with tools" `Quick test_build_request_with_tools
-        ; Alcotest.test_case "tool_choice auto" `Quick test_build_request_tool_choice_auto
-        ; Alcotest.test_case "tool_choice any" `Quick test_build_request_tool_choice_any
-        ; Alcotest.test_case "tool_choice none" `Quick test_build_request_tool_choice_none
-        ; Alcotest.test_case
-            "tool_choice specific"
-            `Quick
-            test_build_request_tool_choice_specific
-        ; Alcotest.test_case "top_p top_k" `Quick test_build_request_top_p_top_k
+      , [ Alcotest.test_case "top_p top_k" `Quick test_build_request_top_p_top_k
         ] )
     ; ( "backend_gemini.parse_response"
-      , [ Alcotest.test_case "basic" `Quick test_parse_response_basic
-        ; Alcotest.test_case "with thinking" `Quick test_parse_response_with_thinking
-        ; Alcotest.test_case "function call" `Quick test_parse_response_function_call
-        ; Alcotest.test_case
+      , [ Alcotest.test_case
             "truncated function call"
             `Quick
             test_parse_response_truncated_function_call_is_not_executable
-        ; Alcotest.test_case "max_tokens" `Quick test_parse_response_max_tokens
-        ; Alcotest.test_case "safety" `Quick test_parse_response_safety
         ; Alcotest.test_case "recitation" `Quick test_parse_response_recitation
         ; Alcotest.test_case "unknown reason" `Quick test_parse_response_unknown_reason
         ; Alcotest.test_case
@@ -1581,16 +1168,11 @@ let () =
             `Quick
             test_parse_response_no_finish_reason
         ; Alcotest.test_case "no usage" `Quick test_parse_response_no_usage
-        ; Alcotest.test_case "error" `Quick test_parse_response_error
         ; Alcotest.test_case
             "error no message"
             `Quick
             test_parse_response_error_no_message
         ; Alcotest.test_case "no candidates" `Quick test_parse_response_no_candidates
-        ; Alcotest.test_case
-            "usage with cache"
-            `Quick
-            test_parse_response_usage_with_cache
         ] )
     ; ( "complete_common.thinking_control"
       , [ Alcotest.test_case

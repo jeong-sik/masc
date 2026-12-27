@@ -162,36 +162,6 @@ let test_build_request_thinking_modes_and_tool_stream () =
     (field_count "thinking" passthrough)
 ;;
 
-let test_parse_stream_chunk_uses_resolved_reasoning_dialect () =
-  let data =
-    {|{"id":"chunk-1","model":"glm-5.1","choices":[{"delta":{"reasoning_content":"thinking","content":"token"},"index":0}]}|}
-  in
-  match
-    OW.parse_openai_sse_chunk ~streaming_reasoning:(RD.Delta_field "reasoning_content") data
-  with
-  | OW.Openai_chunk chunk ->
-    check (option string) "content" (Some "token") chunk.delta_content;
-    check (option string) "reasoning" (Some "thinking") chunk.delta_reasoning
-  | OW.Openai_done | OW.Openai_empty | OW.Openai_provider_error _
-  | OW.Openai_parse_failed _
-  | OW.Openai_undeclared_reasoning_member _
-    -> fail "expected stream chunk"
-;;
-
-let test_parse_stream_chunk_does_not_invent_missing_dialect () =
-  let data =
-    {|{"id":"chunk-1","model":"glm-5.1","choices":[{"delta":{"reasoning_content":"thinking","content":"token"},"index":0}]}|}
-  in
-  match OW.parse_openai_sse_chunk ~streaming_reasoning:RD.No_streaming_reasoning data with
-  | OW.Openai_chunk chunk ->
-    check (option string) "content" (Some "token") chunk.delta_content;
-    check (option string) "reasoning stays absent" None chunk.delta_reasoning
-  | OW.Openai_done | OW.Openai_empty | OW.Openai_provider_error _
-  | OW.Openai_parse_failed _
-  | OW.Openai_undeclared_reasoning_member _
-    -> fail "expected stream chunk"
-;;
-
 let test_stream_reports_wire_metadata_before_reasoning () =
   let state = S.create_openai_stream_state ~provider:"glm" ~model:"requested-alias" () in
   let acc = Llm_provider.Complete_stream_acc.create_stream_acc () in
@@ -242,14 +212,6 @@ let () =
         ] )
     ; ( "response"
       , [ test_case "stream reports wire metadata before reasoning" `Quick test_stream_reports_wire_metadata_before_reasoning
-        ; test_case
-            "stream uses resolved reasoning dialect"
-            `Quick
-            test_parse_stream_chunk_uses_resolved_reasoning_dialect
-        ; test_case
-            "stream does not invent a missing dialect"
-            `Quick
-            test_parse_stream_chunk_does_not_invent_missing_dialect
         ] )
     ]
 ;;

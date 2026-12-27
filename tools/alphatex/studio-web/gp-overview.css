@@ -126,39 +126,40 @@
 }
 .music-studio .ms-gp-overview [data-compact=true] [data-overview=level] { display: none }
 
-.music-studio .ms-gp-overview button:is([data-overview=cell], [data-overview=bar]) {
+.ms-gp-overview :is([data-overview=cell], [data-overview=bar]) {
   position: absolute;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  cursor: pointer;
   inset-inline-start: calc(var(--mix-width) + var(--column) * var(--step));
   top: 0;
   width: var(--step);
   height: var(--step);
-  padding: 0;
-  border-radius: 0;
-  border: 0;
   border-inline-end: 1px solid var(--bg-0);
   border-block-end: 1px solid var(--bg-0);
   background: var(--bg-2);
   touch-action: pan-y pinch-zoom;
 }
-.music-studio .ms-gp-overview button[data-overview=bar] {
+.ms-gp-overview [data-overview=bar] {
   font-size: 11px;
   color: var(--fg-2);
   background: var(--bg-0);
   touch-action: pan-x pan-y pinch-zoom;
 }
-.music-studio .ms-gp-overview button[data-section=true] { border-inline-start: 2px solid var(--brass-1) }
-.music-studio .ms-gp-overview button[data-filled=true] {
+.ms-gp-overview [data-section=true] { border-inline-start: 2px solid var(--brass-1) }
+.ms-gp-overview [data-filled=true] {
   background: color-mix(in oklab, var(--track-tint) 76%, var(--fg-1));
   border-block-start: 2px solid color-mix(in oklab, var(--track-tint), var(--fg-1));
 }
-.music-studio .ms-gp-overview button[data-overview=bar][aria-selected=true] {
+.ms-gp-overview [data-overview=bar][aria-selected=true] {
   background: var(--selection-bg);
   color: var(--fg-1);
 }
 .ms-gp-overview [data-overview=cell][aria-selected=true] {
   box-shadow: inset 0 0 0 2px var(--focus);
 }
-.music-studio .ms-gp-overview button[data-bar]:hover {
+.ms-gp-overview [data-bar]:hover {
   outline: 1px solid var(--fg-1);
   outline-offset: -2px;
 }
@@ -196,7 +197,7 @@
   .ms-gp-overview [data-overview=level] output { display: none }
 }
 @media (forced-colors: active) {
-  .music-studio .ms-gp-overview button[data-filled=true] { border-block-start: 6px solid CanvasText }
+  .ms-gp-overview [data-filled=true] { border-block-start: 6px solid CanvasText }
   .ms-gp-overview [data-playing=true]::after { border-color: LinkText }
   .ms-gp-overview [aria-selected=true], .ms-gp-overview [aria-pressed=true] {
     outline: 2px solid Highlight;

@@ -6,19 +6,20 @@ export function overviewGesture(scroll, grid, { state, ready, choose, returnToSc
   const options = { signal }
   let drag, frame, suppressClick = false
   function cell(target) {
-    const button = target.closest?.('[data-overview=bar],[data-overview=cell]')
-    return button && scroll.contains(button) ? button : null
+    const node = target.closest?.('[data-overview=bar],[data-overview=cell]')
+    return node && scroll.contains(node) ? node : null
   }
-  function address(button, extend) {
+  function address(node, extend) {
     const { pos } = state()
-    const bar = Number(button.dataset.bar)
-    return { track: Number(button.dataset.track ?? pos.track), bar, anchor: extend ? pos.anchor ?? pos.bar : bar }
+    const bar = Number(node.dataset.bar)
+    return { track: Number(node.dataset.track ?? pos.track), bar, anchor: extend ? pos.anchor ?? pos.bar : bar }
   }
   const finalBar = () => state().current.score.masterBars.length - 1
   const all = track => ({ track, anchor: 0, bar: finalBar() })
 
-  function cancel() {
+  function cancel(blockClick = true) {
     if (!drag) return
+    if (blockClick) suppressClick = true
     const { id, moved } = drag
     drag = undefined
     if (frame !== undefined) view.cancelAnimationFrame(frame)
@@ -53,15 +54,15 @@ export function overviewGesture(scroll, grid, { state, ready, choose, returnToSc
   }, options)
 
   // Capture only after leaving the first cell. Native clicks, including
-  // triple clicks, then keep the original button and click count.
+  // triple clicks, then keep the original cell and click count.
   function move(event) {
     if (!drag || event.pointerId !== drag.id) return
     if (!ready()) return cancel()
-    // Touch pointers implicitly capture their original button.
+    // Touch pointers implicitly capture their original cell.
     const over = event.pointerType === 'touch' && scroll.clientWidth ? null : cell(event.target)
     const { bar, direction } = over ? { bar: Number(over.dataset.bar), direction: 0 } : grid.point(event.clientX)
     if (!drag.moved) {
-      if (bar === drag.bar) return
+      if (bar === drag.bar && !direction) return
       try { scroll.setPointerCapture?.(drag.id) }
       catch (error) {
         if (error.name !== 'NotFoundError') { cancel(); fail(error); return }
@@ -79,7 +80,7 @@ export function overviewGesture(scroll, grid, { state, ready, choose, returnToSc
     if (cell(event.target) || event.target === scroll && !drag.direction) move(event)
     if (!drag) return
     const { track, anchor, moved, end } = drag
-    cancel()
+    cancel(false)
     if (moved && ready()) choose({ track, anchor, bar: end })
   }, options)
   for (const type of ['pointercancel', 'lostpointercapture']) {

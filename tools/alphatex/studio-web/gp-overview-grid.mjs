@@ -20,30 +20,29 @@ function playedBar(staff, index) {
 }
 
 function cell(document, score, track, index) {
-  const button = document.createElement('button')
-  button.type = 'button'
-  button.tabIndex = -1
-  button.style.setProperty('--column', index)
-  button.dataset.bar = index
-  button.setAttribute('aria-colindex', index + 2)
+  const node = document.createElement('div')
+  node.tabIndex = -1
+  node.style.setProperty('--column', index)
+  node.dataset.bar = index
+  node.setAttribute('aria-colindex', index + 2)
   const number = index + 1
   if (track) {
     const filled = track.staves.some(staff => playedBar(staff, index)?.isRestOnly === false)
-    button.setAttribute('role', 'gridcell')
-    button.dataset.overview = 'cell'
-    button.dataset.track = track.index
-    button.dataset.filled = filled
-    button.title = (track.index + 1) + ' · ' + track.name + ' · ' + number + '마디 · ' + (filled ? '연주' : '쉼')
+    node.setAttribute('role', 'gridcell')
+    node.dataset.overview = 'cell'
+    node.dataset.track = track.index
+    node.dataset.filled = filled
+    node.title = (track.index + 1) + ' · ' + track.name + ' · ' + number + '마디 · ' + (filled ? '연주' : '쉼')
   } else {
     const section = score.masterBars[index].section
-    button.setAttribute('role', 'columnheader')
-    button.dataset.overview = 'bar'
-    button.textContent = number
-    button.title = [number + '마디', section?.marker, section?.text].filter(Boolean).join(' · ')
-    if (section) button.dataset.section = 'true'
+    node.setAttribute('role', 'columnheader')
+    node.dataset.overview = 'bar'
+    node.textContent = number
+    node.title = [number + '마디', section?.marker, section?.text].filter(Boolean).join(' · ')
+    if (section) node.dataset.section = 'true'
   }
-  button.setAttribute('aria-label', button.title)
-  return button
+  node.setAttribute('aria-label', node.title)
+  return node
 }
 
 function row(label, index) {
@@ -56,16 +55,16 @@ function row(label, index) {
   return { node, cells: new Map(), index, name: label.querySelector('[data-overview=name]') }
 }
 
-function paint(button, current, selected, playing) {
-  if (button.getAttribute('aria-selected') !== String(selected)) button.setAttribute('aria-selected', selected)
-  if (button.hasAttribute('aria-current') !== current) {
-    if (current) button.setAttribute('aria-current', 'true')
-    else button.removeAttribute('aria-current')
-    button.tabIndex = current && button.dataset.overview === 'cell' ? 0 : -1
+function paint(node, current, selected, playing) {
+  if (node.getAttribute('aria-selected') !== String(selected)) node.setAttribute('aria-selected', selected)
+  if (node.hasAttribute('aria-current') !== current) {
+    if (current) node.setAttribute('aria-current', 'true')
+    else node.removeAttribute('aria-current')
+    node.tabIndex = current && node.dataset.overview === 'cell' ? 0 : -1
   }
-  if (button.hasAttribute('data-playing') !== playing) {
-    if (playing) button.dataset.playing = 'true'
-    else delete button.dataset.playing
+  if (node.hasAttribute('data-playing') !== playing) {
+    if (playing) node.dataset.playing = 'true'
+    else delete node.dataset.playing
   }
 }
 
@@ -121,21 +120,21 @@ export function overviewGrid(scroll, corner, strip, signal) {
       if (shown) for (let col = left; col < right; col++) keep.add(col)
       if (header || index === pos.track) keep.add(pos.bar)
       if (node.contains(focused) && focused.hasAttribute('data-bar')) keep.add(Number(focused.dataset.bar))
-      for (const [col, button] of cells) if (!keep.has(col)) {
-        button.remove()
+      for (const [col, item] of cells) if (!keep.has(col)) {
+        item.remove()
         cells.delete(col)
       }
       let next = null
       for (const col of [...keep].sort((a, b) => b - a)) {
         if (!cells.has(col)) {
-          const button = cell(doc, score, score.tracks[index], col)
-          node.insertBefore(button, next)
-          cells.set(col, button)
+          const item = cell(doc, score, score.tracks[index], col)
+          node.insertBefore(item, next)
+          cells.set(col, item)
         }
-        const button = cells.get(col)
+        const item = cells.get(col)
         const selected = (header || active || shared) && first <= col && col <= last
-        paint(button, (header || index === pos.track) && col === pos.bar, selected, playing === col)
-        next = button
+        paint(item, (header || index === pos.track) && col === pos.bar, selected, playing === col)
+        next = item
       }
     }
   }
@@ -161,7 +160,7 @@ export function overviewGrid(scroll, corner, strip, signal) {
       sheet.style.setProperty('--bars', score.masterBars.length)
       sheet.setAttribute('aria-rowcount', score.tracks.length + 1)
       sheet.setAttribute('aria-colcount', score.masterBars.length + 1)
-      for (const button of head.cells.values()) button.remove()
+      for (const item of head.cells.values()) item.remove()
       head.cells.clear()
       for (const item of rows) item.node.remove()
       rows = score.tracks.map(track => {
@@ -189,9 +188,10 @@ export function overviewGrid(scroll, corner, strip, signal) {
   }
   function point(clientX) {
     const start = scroll.getBoundingClientRect().left + scroll.clientLeft + corner.offsetWidth
-    const x = clientX - start
-    const bar = bound(Math.floor((scroll.scrollLeft + x) / step), current.score.masterBars.length)
-    return { bar, direction: x < 0 ? -1 : x >= width() ? 1 : 0 }
+    const x = clientX - start, span = width()
+    // Dragging over the pinned mixer starts panning from the visible edge.
+    const bar = bound(Math.floor((scroll.scrollLeft + bound(x, span)) / step), current.score.masterBars.length)
+    return { bar, direction: x < 0 ? -1 : x >= span ? 1 : 0 }
   }
   function resize() {
     if (!visible()) return

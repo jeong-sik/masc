@@ -7,6 +7,12 @@ let ensure_parent ~ownership_root directory =
     Fs_compat.owned_directory_paths ~ownership_root directory
     |> Result.map_error Fs_compat.owned_directory_chain_rejection_to_string
   in
+  let owned_directory stats =
+    if stats.Unix.st_kind <> Unix.S_DIR || stats.st_uid <> Unix.geteuid ()
+       || stats.st_perm land 0o022 <> 0
+    then Error "Skill history needs a directory owned and writable only by the server"
+    else Ok ()
+  in
   let rec prepare = function
     | [] -> Ok ()
     | path :: rest ->
@@ -19,13 +25,13 @@ let ensure_parent ~ownership_root directory =
           Directory_fsync.run (Filename.dirname path);
           Unix.lstat path
       in
-      if stats.st_kind <> Unix.S_DIR || stats.st_uid <> Unix.geteuid ()
-         || stats.st_perm land 0o022 <> 0
-      then Error "Skill history needs a directory owned and writable only by the server"
-      else prepare rest
+      let* () = owned_directory stats in
+      prepare rest
   in
   let result =
-    Eio_guard.run_in_systhread ~label:"skill-history-directory" (fun () -> prepare chain)
+    Eio_guard.run_in_systhread ~label:"skill-history-directory" (fun () ->
+      let* () = owned_directory (Unix.lstat ownership_root) in
+      prepare chain)
   in
   Eio_guard.check_if_ready ();
   result
@@ -40,12 +46,13 @@ let store ~ownership_root (previous : Update.previous_body) bytes =
     |> Result.map_error Fs_compat.owned_regular_file_read_error_to_string
   in
   match existing with
-  | Some file ->
-    if file.snapshot.permissions land 0o077 <> 0
-    then Error "The existing Skill history file is not private"
-    else if String.equal file.content bytes then Ok ()
-    else Error "The stored Skill text differs from the bytes its revision names"
-  | None ->
+  | Some file when file.snapshot.permissions land 0o077 <> 0 ->
+    Error "The existing Skill history file is not private"
+  | Some file when not (String.equal file.content bytes) ->
+    Error "The stored Skill text differs from the bytes its revision names"
+  | Some _ | None ->
+    (* A previous rename may have succeeded while the directory sync failed.
+       Recommit matching bytes through the same file and directory syncs. *)
     Keeper_fs.save_bytes_durable_atomic ~ownership_root path bytes
     |> Result.map_error Keeper_fs.durable_write_error_to_string
 ;;

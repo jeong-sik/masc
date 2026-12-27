@@ -690,6 +690,46 @@ let test_history_refusal () =
     [ `Directory_link; `Leaf_link; `Wrong_contents ]
 ;;
 
+let test_retry_unconfirmed_archive () =
+  with_workspace @@ fun base_path ->
+  let skill_path, original, reference, refresh = setup base_path ~access:"read-write" in
+  let revision = Skill_reference.content_revision_to_string reference.content_revision in
+  let path = Filename.concat (workspace_history base_path) (revision ^ ".md") in
+  let module KF = Masc.Keeper_fs in
+  let stage = KF.Parent_directory_fsync_after_rename in
+  (match KF.For_testing.save_bytes_durable_atomic ~ownership_root:base_path
+           ~before_stage:(fun step -> if step = stage then failwith "injected sync failure")
+           path original with
+   | Error { renamed = true; stage = KF.Parent_directory_fsync_after_rename; _ } -> ()
+   | Error error -> fail (KF.durable_write_error_to_string error)
+   | Ok () -> fail "injected sync failure did not reach the archive");
+  let before = Unix.lstat path in
+  check string "an unconfirmed rename is already readable" original (read_file path);
+  let source_text = skill_text "Retry." "# After retry" in
+  match Editor.save ~base_path ~reference ~source_text ~refresh with
+  | Ok (Editor.Saved_and_published _ as result) ->
+    check bool "retry committed a fresh file" true ((Unix.lstat path).st_ino <> before.st_ino);
+    check_previous ~root:base_path ~relative_to:"workspace" ~original
+      (Editor.save_outcome_to_yojson result);
+    check string "the requested edit is installed" source_text (read_file skill_path)
+  | Ok (Unchanged _ | Saved_but_unpublished _) -> fail "retry did not publish"
+  | Error error -> fail (Editor.error_to_string error)
+;;
+
+let test_history_refuses_a_linked_root_before_mkdir () =
+  with_workspace @@ fun base_path ->
+  with_workspace @@ fun elsewhere ->
+  let link = Filename.concat base_path "linked-root" in
+  Unix.symlink elsewhere link;
+  let original = skill_text "Private." "# Original" in
+  let revision = Skill_reference.content_revision_of_source_text original in
+  (match Server_skill_history.keep ~base_path:link ~source_root:base_path
+           ~anchor:Skill_source_config.Base_path ~revision original with
+   | Error _ -> ()
+   | Ok _ -> fail "accepted a symbolic link in place of the history root");
+  check int "no subfolder created through a link" 0 (Array.length (Sys.readdir elsewhere))
+;;
+
 let test_two_edits_from_same_revision () =
   with_workspace @@ fun base_path ->
   let skill_path, original, reference, refresh = setup base_path ~access:"read-write" in
@@ -1431,6 +1471,10 @@ let () =
         ; test_case "unchanged writes no history" `Quick test_unchanged_skips_history
         ; test_case "user and absolute history stay with the source" `Quick test_private_history
         ; test_case "missing trustworthy archive refuses replacement" `Quick test_history_refusal
+        ; test_case "retry re-commits an archive left visible after sync failed" `Quick
+            test_retry_unconfirmed_archive
+        ; test_case "no directory creation under a linked root" `Quick
+            test_history_refuses_a_linked_root_before_mkdir
         ; test_case "two edits from one revision" `Quick test_two_edits_from_same_revision
         ; test_case "source changes while waiting for the lock" `Quick test_source_rebound_under_lock
         ; test_case "invalid candidate is never written" `Quick test_invalid_candidate_is_never_written

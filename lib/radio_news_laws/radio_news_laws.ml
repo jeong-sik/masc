@@ -484,3 +484,19 @@ let reading_for ready fits may_record =
   if ready
   then if fits then Read_now else Leave_out
   else if may_record then Record_again else Leave_out
+
+(** val current_notice : bool -> bool -> bool **)
+
+let current_notice =
+  (&&)
+
+(** val as_aired :
+    string list -> int -> bool -> bool -> bool -> credit -> bool **)
+
+let as_aired names now whole checked corrected original =
+  (&&)
+    ((&&)
+      ((&&) (current_notice whole (in_time now original))
+        (one_of names original))
+      checked)
+    (negb corrected)

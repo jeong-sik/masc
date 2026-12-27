@@ -1,6 +1,9 @@
 (** Read finished microphone turns in start order. This internal module
     shares the exact same evidence with current scripts and past shifts. *)
 
+val complete : finished:bool -> seconds:float -> started:float -> ended:float -> through:float -> bool
+(** Compare the actual end with the full duration at the time of recording. *)
+
 type span = {
   channel : string;
   host : string;

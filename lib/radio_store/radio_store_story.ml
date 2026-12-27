@@ -78,6 +78,11 @@ let archived text =
   | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
     Error "the archive of a story does not name its source"
 
+let source_columns alias =
+  [ "source_id"; "publisher"; "url"; "published_at"; "expires_at"; "verified_at" ]
+  |> List.map (fun name -> alias ^ "." ^ name)
+  |> String.concat ", "
+
 let source_at row column =
   let* id = Db.text_or_null_at row column in
   match id with
@@ -93,8 +98,8 @@ let source_at row column =
 
 let columns =
   "n.id, n.channel, n.kind, n.author, n.title, n.body, n.spoken_text, n.priority, n.status, n.handled_by, \
-   n.aired_segment_id, n.created_at, n.updated_at, s.source_id, s.publisher, s.url, s.published_at, s.expires_at, \
-   s.verified_at, c.source_json, c.superseded_by, p.item_id"
+   n.aired_segment_id, n.created_at, n.updated_at, " ^
+   source_columns "s" ^ ", c.source_json, c.superseded_by, p.item_id"
 
 let read others row =
   let* id = Db.text_at row 0 in

@@ -77,6 +77,15 @@ let checked t channel = List.assoc_opt channel t.checks
 
 let feeds_of taken channel = List.assoc_opt channel taken
 
+let identifiers chosen =
+  List.map (fun (channel, feeds) -> channel, List.map (fun (feed : Feeds.t) -> feed.id) feeds) chosen
+
+let sources t = Option.map identifiers (Result.to_option (Settings.feeds t.file))
+
+let today db ctx ~feeds =
+  Radio_store.Today.read db ctx ~feeds
+    ~weather:Radio_reports.Weather.source ~traffic:Radio_reports.Traffic.source
+
 let follow t taken =
   let at = t.station.now () in
   let+ () = Database.transaction t.station.records (fun db -> Wire.follow db taken ~at ~cancel:t.station.cancel) in
@@ -98,7 +107,7 @@ let sync t =
       if channel.air.ch_enabled then Option.map (fun feeds -> channel.id, feeds) (List.assoc_opt channel.id chosen)
       else None in
     let feeds = List.filter_map of_channel (t.station.config ()).channels in
-    let taken = List.map (fun (channel, feeds) -> channel, List.map (fun (feed : Feeds.t) -> feed.id) feeds) feeds in
+    let taken = identifiers feeds in
     let+ () = if t.takes = Some taken then Ok () else follow t taken in
     t.settings <- Read;
     Some feeds
@@ -139,7 +148,7 @@ let tell_editor db channel (editor, binding) reason ~edition items ?coalesce ~at
       "reason", `String reason; "edition", `String edition; "items", items; tools ]
     ~key:(String.concat ":" [ reason; channel; edition ]) ?coalesce ~again:true ~returns ~at ()
 
-let today (config : Config.t) ~at = Result.map Date.to_string (Date.at config.zone (Instant.second at))
+let local_date (config : Config.t) ~at = Result.map Date.to_string (Date.at config.zone (Instant.second at))
 
 let call t db config (now : Presenters.t) presenter desk ~at (call : string Laws.call) =
   let channel = now.channel.id in
@@ -152,7 +161,7 @@ let call t db config (now : Presenters.t) presenter desk ~at (call : string Laws
     let* edition = Signal.digest [ items ] in
     Result.map Option.some (tell_editor db channel desk Alert.review ~edition items ~at ())
   | Silent, Some desk ->
-    let* edition = today config ~at in
+    let* edition = local_date config ~at in
     Result.map Option.some
       (tell_editor db channel desk Alert.unavailable ~edition `Null ~coalesce:(Alert.unavailable ^ ":" ^ channel) ~at ())
 
@@ -317,9 +326,9 @@ let for_editor t db config channel (alert : Signal.kept) recipient notice ~at =
         let+ undecided = still_open db channel (Some items) ~at in
         Laws.News undecided
       | Alert.Silence edition ->
-        let+ today = today config ~at in
+        let+ date = local_date config ~at in
         Laws.Silence
-          (String.equal edition today, Option.map (fun check -> check.silent <> []) (checked t channel.id)) in
+          (String.equal edition date, Option.map (fun check -> check.silent <> []) (checked t channel.id)) in
     let taken = Option.fold ~none:false ~some:(List.mem_assoc channel.id) t.takes in
     Laws.News_desk (theirs, t.settings = Read && t.station.current (), taken, matter),
     leave_the_desk channel.id alert

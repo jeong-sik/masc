@@ -1,6 +1,7 @@
 open Lane_addon_types
 module Host_progress = Lane_host_progress_laws
 module String_set = Set.Make (String)
+module Study_by_id = Map.Make (String)
 open Result.Syntax
 
 exception Host_cycle_stopped
@@ -464,7 +465,7 @@ let answer_installation_question ~config ~declaration_id ~ask_id ~submissions ~r
     result)
 
 type study_address = string * Lane_addon_presentation.study
-type question_target = Study of study_address | Study_waiting | Package of string
+type question_target = Study of study_address | Study_waiting | Study_disabled | Package of string
 type question_group = {
   declaration_id : string;
   rows : Lane_addon_asks.row list;
@@ -492,19 +493,21 @@ let study_of_worker (entry : Lane_addon_instance.entry) =
    already omits ambiguous ids. *)
 let declared_studies (m : Lane_addon_instance.manager) =
   match m.configuration_status with
-  | None -> String_set.empty
+  | None -> Study_by_id.empty
   | Some reading ->
-      List.fold_left (fun ids (d : Lane_addon_config.declaration) ->
-          if d.package.operator_asks && Option.is_some d.package.presentation.study
-          then String_set.add d.id ids else ids) String_set.empty reading.snapshot.declarations
+      List.fold_left (fun studies (d : Lane_addon_config.declaration) ->
+          if d.package.operator_asks && Option.is_some d.package.presentation.study then
+            Study_by_id.add d.id (if d.enabled then Study_waiting else Study_disabled) studies
+          else studies) Study_by_id.empty reading.snapshot.declarations
 
 let question_group ~(reader : Lane_addon_visibility.reader) ~studies live declaration_id rows =
   let readable = Lane_addon_visibility.reads reader in
   let target =
     match serving_question_worker ~readable live declaration_id with
-    | None when reader.access = Lane_addon_sources.Operator_configuration
-                && String_set.mem declaration_id studies -> Some Study_waiting
-    | None -> None
+    | None ->
+        (match reader.access with
+         | Lane_addon_sources.Operator_configuration -> Study_by_id.find_opt declaration_id studies
+         | Keeper _ | Unauthenticated -> None)
     | Some entry ->
         match study_of_worker entry, reader.access with
         | Some address, Lane_addon_sources.Operator_configuration -> Some (Study address)
@@ -548,7 +551,7 @@ let installation_questions ~config ~(reader : Lane_addon_visibility.reader) =
                   Lane_addon_visibility.reads reader ask.visibility) rows in
               match rows with
               | [] -> None
-              | _ :: _ -> Some (question_group ~reader ~studies:String_set.empty live declaration_id rows)) groups))
+              | _ :: _ -> Some (question_group ~reader ~studies:Study_by_id.empty live declaration_id rows)) groups))
 
 type study_status =
   | Installation of study_address option

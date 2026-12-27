@@ -152,6 +152,11 @@ let test_the_list_shows_open_questions_in_the_keeper_form () =
            (text "state" (member "study" waiting));
          check bool "no address to read until the worker is ready" true
            (member "instance_id" (member "study" waiting) = `Null);
+         let disabled = Routes.installation_ask_json
+             ~target:Masc.Lane_addon_host_cycle.Study_disabled
+             ~declaration_id:"quiz" ("q", (ask "q", Ask.Open)) in
+         check string "an operator must restart a disabled installation" "disabled"
+           (text "state" (member "study" disabled));
          let at_board = Routes.installation_ask_json
              ~target:(Masc.Lane_addon_host_cycle.Package "design-studio")
              ~declaration_id:"studio" ("q", (ask ~declaration_id:"studio" "q", Ask.Open)) in

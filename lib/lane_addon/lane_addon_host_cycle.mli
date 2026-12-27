@@ -39,7 +39,7 @@ val answer_installation_question :
     a second answer never gets here. *)
 
 type study_address = string * Lane_addon_presentation.study
-type question_target = Study of study_address | Study_waiting | Package of string
+type question_target = Study of study_address | Study_waiting | Study_disabled | Package of string
 type question_group = {
   declaration_id : string;
   rows : Lane_addon_asks.row list;

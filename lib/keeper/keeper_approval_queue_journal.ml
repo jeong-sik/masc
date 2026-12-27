@@ -120,13 +120,15 @@ let journal_resolution ~(expected : pending_approval) ~origin ~base_path ~id ~de
     match resolution_target_unlocked ~base_path ~id with
     | Error _ as error -> error
     | Ok (Pending_resolution entry | Journaled_resolution { entry; _ })
+      (* A review can be recorded for work with no reply address. Recording
+         it must never turn that missing address into a usable grant route. *)
       when not
-        (String.equal entry.keeper_name expected.keeper_name
+        (Int.equal entry.sequence expected.sequence
+         && String.equal entry.keeper_name expected.keeper_name
          && String.equal entry.tool_name expected.tool_name
          && String.equal entry.input_hash expected.input_hash
-         && (not (Keeper_gate_types.is_scoped_review entry.tool_name)
-             || Keeper_continuation_channel.same_route
-                  entry.continuation_channel expected.continuation_channel)) ->
+         && Keeper_continuation_channel.same_record
+              entry.continuation_channel expected.continuation_channel) ->
       Error (Not_found id)
     | Ok (Pending_resolution entry | Journaled_resolution { entry; _ })
       when Keeper_gate_types.is_scoped_review entry.tool_name

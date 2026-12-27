@@ -714,6 +714,8 @@ let accepting_a_message_and_sending_its_answer_are_independent () =
       ~answer_when:"writer:stranger" ~answer_gate:"false" ();
     check string "the guest can submit a request" "into the turn" (arrives keeper);
     check outcome "its answer has no matching cable" held_and_told (asked keeper);
+    check (list string) "no draft is attributed to another writer's cable" []
+      (answers_of keeper "channel");
     check outcome "an unselected owner has no draft to hold" ("not asked", [])
       (asked ~chat_writer:(Allowed keeper.fx.admin_user_id) keeper);
     save_patch keeper ~name:"channel" ~answer_when:"writer:guest" ~answer_gate:"false"
@@ -1441,9 +1443,8 @@ let disjoint_writers_share_a_keeper () =
       save_patch keeper ~name:guest ~enabled ~message_when:"writer:guest"
         ~answer_when:"writer:guest,linked_person" ~reviewed:true ()
     in
-    let change guest other = wire ~guest ~other () in
     let run guest other =
-      change guest other;
+      wire ~guest ~other ();
       check string "the guest card reads the selected path" "open" (path_state keeper);
       check string "only the guest's request gate" "into the turn" (arrives keeper);
       check outcome "its own reviewer" ("goes", []) (asked ~ground:(judged_by keeper passes) keeper);
@@ -1460,11 +1461,15 @@ let disjoint_writers_share_a_keeper () =
     in
     run "a" "b";
     run "b" "a";
-    let ground = judged_by ~meanwhile:(fun () -> change "a" "b") keeper passes in
+    let ground = judged_by ~meanwhile:(wire ~guest:"a" ~other:"b") keeper passes in
     check outcome "a new path needs its own review" held_and_told (asked ~ground keeper);
     wire ~enabled:false ~guest:"a" ~other:"b" ();
     check string "the card names the disabled path for this writer" "a is off" (path_state keeper);
-    check string "no other path takes its place" "a is off" (arrives keeper))
+    check string "no other path takes its place" "a is off" (arrives keeper);
+    save_patch keeper ~name:"a" ~message_when:"writer:guest" ~answer_when:"writer:guest" ();
+    save_patch keeper ~name:"conflict" ~message_when:"writer:guest" ~answer_when:"writer:guest" ();
+    check string "a manual conflict cannot select a winner" "unreadable" (arrives keeper);
+    check outcome "an ambiguous answer is withheld" held_and_told (asked keeper))
 ;;
 
 let the_card_reads_how_the_path_stands () =

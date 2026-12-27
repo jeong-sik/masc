@@ -982,6 +982,13 @@ let test_a_tool_cable_is_read_for_its_own_keeper () =
           found "another selection on the same jack" kinds (read Posts_elsewhere);
           absent "an unmatched effect" (read Hands_off))
         [ code ^ publish; publish ^ code ];
+      let overlap =
+        call_cable ~id:"other"
+          ("when = \"effect:writes_outside,runs_code\"\n" ^ judged_by_check)
+      in
+      calls (call_judge ^ publish ^ overlap);
+      unread "one effect shared by two cables stops the call" (read Writes_outside);
+      absent "an unrelated effect stays with the Gate" (read Persists);
       calls (call_judge ^ publish);
       absent "a call no rule may name" (read Within);
       absent "another Keeper" (read ~keeper_name:"pat" Posts_elsewhere);

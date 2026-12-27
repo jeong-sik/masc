@@ -31,7 +31,7 @@ const WALK_LAW_TEXT = {
   TOOL_RUN_OTHER_INPUT: '도구 실행은 같은 Keeper의 도구 호출만 받습니다.',
   TOOL_INPUT_UNJUDGED: '도구 호출 케이블에 심판을 골라 주세요.',
   TOOL_JUDGE_UNKNOWN: '도구 호출 케이블에 적힌 심판이 이 패치에 없습니다.',
-  TOOL_INPUT_TWICE: '같은 작업을 여러 심판에게 보낼 수 있습니다. 켜진 패치에서 도구 호출 케이블마다 작업 종류를 나눠 주세요.',
+  TOOL_INPUT_TWICE: '도구 호출 케이블의 작업 종류가 겹칩니다. 켜진 패치에서 작업 종류를 나눠 주세요.',
 } as const satisfies Record<Exclude<PatchbayWalkLaw, '%future added value'>, string>
 
 export type WalkLaw = keyof typeof WALK_LAW_TEXT

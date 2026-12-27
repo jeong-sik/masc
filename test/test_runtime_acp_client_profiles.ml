@@ -1987,7 +1987,7 @@ let test_child_env_allowlist_strips_secrets_for_all_drivers () =
 
 let test_official_client_environment_strips_live_process_secrets () =
   let secrets =
-    [ "SLACK_BOT_TOKEN", "xoxb-live-secret"
+    [ "SLACK_BOT_TOKEN", "parent-only-slack-value"
     ; "MASC_ADMIN_TOKEN", "masc-live-admin-secret"
     ; "GH_TOKEN", "ghp-live-secret"
     ; "OPENAI_API_KEY", "sk-openai-live-secret"

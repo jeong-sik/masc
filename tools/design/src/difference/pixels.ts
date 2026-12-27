@@ -78,8 +78,10 @@ function nudged({ was, is }: Thing): boolean {
 export function unexplained(laid: Laid, findings: readonly Finding[]): Finding[] {
   const { before, after, things, page } = laid
   const tiles = differing(before, after)
-  // How the page itself looks shows everywhere, and a picture behind it is stretched with it. How it lays out what it holds shows in where that lies.
-  const stretched = before.long !== after.long && page.some(t => t.is?.dress.style['background-image'] !== undefined)
+  // How the page itself looks shows everywhere, and a picture behind it is stretched with it, as is what it draws beside its words, such
+  // as a frame around all that it holds. How it lays that out shows in where it lies.
+  const beside = (one: One | undefined) => JSON.stringify([one?.dress.before, one?.dress.after])
+  const stretched = page.some(t => (before.long !== after.long && t.is?.dress.style['background-image'] !== undefined) || beside(t.was) !== beside(t.is))
   if (!tiles.length || stretched || findings.some(f => f.thing && page.includes(f.thing) && WHOLE.has(f.kind))) return []
 
   const told = findings.flatMap(({ thing, kind }) => (thing ? (['was', 'is'] as const).flatMap(side => {

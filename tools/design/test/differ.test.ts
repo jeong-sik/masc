@@ -133,6 +133,17 @@ test('whatever comes of a change leads back to it', PATIENT, async t => {
   })
 })
 
+test('what the page draws around all that it holds leads back to the change, too', PATIENT, async t => {
+  // Longer than the screen, which such a frame is as high as while the page itself is not placed.
+  const around = (body: string, ground: string) => `<style>body{margin:0;${body}} body::before{content:"";position:absolute;inset:0;z-index:-1;${ground}} p{margin:0 0 600px}</style><main><p>Open on Thursday</p><p>Since 1987</p></main>`
+  const framed = await studio(t, { html: around('', 'border:6px solid #b3401a') }, ['390']), placed: Change = { edits: [{ old: 'body{margin:0', new: 'body{margin:0;position:relative' }] }
+  await leadBack(t, framed, { 'a page that is placed now, and its frame is as high as all of it': placed })
+  assert.ok(keys((await framed.after(placed)).followed).includes('body look'))
+  await leadBack(t, await studio(t, { html: around('position:relative', 'background:linear-gradient(#fff,#b3401a)') }, ['390']), {
+    'a page that is longer now, and its gradient with it': { edits: [{ in: 'e2', old: 'Thursday', new: 'Thursday, on Friday and on Saturday until the last loaf is gone' }] },
+  })
+})
+
 test('what parts make of each other leads back to whoever wrote it', PATIENT, async t => {
   // One part asks for another twice, and one is nothing but another.
   await leadBack(t, await studio(t, {

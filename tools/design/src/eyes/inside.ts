@@ -31,6 +31,15 @@ export function inside(mark: string, held?: string) {
     const a = top[3], one = (i: 0 | 1 | 2) => top[i] * a + under[i] * (1 - a)
     return [one(0), one(1), one(2), 1]
   }
+  /** Whether nothing is seen of a picture that came. Of some files a browser tells the size and that it decoded them, and draws
+   *  nothing, such as an AVIF laid in tiles whose height is odd, which the tools of macOS write. */
+  const isClear = (picture: HTMLImageElement): boolean => {
+    const SIDE = 64, small = Object.assign(document.createElement('canvas'), { width: SIDE, height: SIDE }).getContext('2d', { willReadFrequently: true })!
+    // This takes the mean of the points that fall together. The other two can pass over the thin lines of a large picture.
+    small.imageSmoothingQuality = 'medium'
+    small.drawImage(picture, 0, 0, SIDE, SIDE)
+    return small.getImageData(0, 0, SIDE, SIDE).data.every(v => !v)
+  }
   const hex = (c: Paint): Hex => `#${[c[0], c[1], c[2]].map(v => Math.round(v).toString(16).padStart(2, '0')).join('')}`
 
   const styles = new Map<Element, CSSStyleDeclaration>()
@@ -197,7 +206,7 @@ export function inside(mark: string, held?: string) {
   const marked = () => [...document.body.querySelectorAll(MEANT)].flatMap(e => saidOn(e).map(say => ({ at: placeOf(e), say })))
 
   return {
-    root, width, back, stays, end, screen, tenth, paint, over, hex, style, shown, hidden, isDrawn, isIdle, isKept, ground, under,
+    root, width, back, stays, end, screen, tenth, paint, over, isClear, hex, style, shown, hidden, isDrawn, isIdle, isKept, ground, under,
     onPage, areaOf, both, extent, viewIn, viewOf, isBehind, kids, meant, marked, placeOf,
   }
 }

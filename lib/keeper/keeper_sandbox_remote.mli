@@ -396,8 +396,9 @@ type lane_report =
 val outdated_shim_repair : t -> string
 (** What an operator does when this endpoint's shim came from another release
     than this server, as the [remote_shim_outdated] WARN says it. The shim is
-    installed in a different place per transport: on the remote host for
-    OpenSSH and in this host's microVM shim directory for a microVM guest.
+    installed on the OpenSSH host or in this host's microVM shim directory.
+    Firecracker copies it onto a read-only disk at boot. Container runtimes
+    mount the host directory.
     For Docker the server knows only the path it execs in the container, and
     the sentence says no more than that. *)
 

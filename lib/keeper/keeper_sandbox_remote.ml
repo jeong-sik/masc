@@ -1,4 +1,4 @@
-(** Framed exec-shim transport for OpenSSH, MicroVM container exec, and
+(** Framed exec-shim transport for OpenSSH, microVM agents, container exec and
     Docker Observe. Transport identity remains explicit in reports and errors.
     Docker uses already mapped guest paths and preserves its output paths;
     its shared host mounts permit only the filesystem-and-network Observe
@@ -817,14 +817,8 @@ let request_not_ready ?connection ~waited_sec (cause : Keeper_ssh_connection.unr
      :: Option.to_list (Option.map connection_ended connection))
 ;;
 
-(* Where a shim is installed is the transport's, so the repair is too. An
-   OpenSSH endpoint keeps its shim on the remote host and the bootstrap
-   uploads it. A microVM guest runs the host's copy through a read-only mount
-   ({!Config_dir_resolver.microvm_shim_dir}), so the repair is on this host
-   and reaches a running guest's next request, which execs the shim anew
-   ([carrier]). For a Docker container the server knows only the path
-   it execs: nothing in this tree starts one or places its shim. One line for
-   all three sent the operator of a microVM to the SSH bootstrap (#42726). *)
+(* The transport determines where the operator replaces the shim and
+   whether the running guest can see the replacement. *)
 let outdated_shim_repair t =
   let asset =
     Printf.sprintf "the masc-exec-shim-linux-ARCH asset of %s" Build_version.current
@@ -840,11 +834,18 @@ let outdated_shim_repair t =
         (Config_dir_resolver.microvm_shim_dir ~base_path:t.base_path)
         (Filename.basename m.shim_path)
     in
+    let activate =
+      match m.delivery with
+      | Agent_socket { connection = Keeper_guest_socket.Firecracker_vsock; _ } ->
+        "Restart the Firecracker guest to load the new read-only shim disk"
+      | Agent_socket { connection = Keeper_guest_socket.Published_socket; _ }
+      | Exec_per_request _ ->
+        "The next request runs the updated shim through the guest mount"
+    in
     Printf.sprintf
       "on this host, replace %s with %s and the .sha256 beside it with that \
-       asset's SHA256SUMS line (docs/MICROVM-REMOTE-RUNBOOK.md); guests run \
-       that copy through a mount, so their next request uses it"
-      host_shim asset
+       asset's SHA256SUMS line (docs/MICROVM-REMOTE-RUNBOOK.md). %s"
+      host_shim asset activate
   | Docker_exec c ->
     Printf.sprintf
       "replace the shim container %s runs at %s with %s; whatever started that \

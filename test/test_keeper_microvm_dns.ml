@@ -244,40 +244,42 @@ let test_a_blank_nameserver_has_the_reason_an_absent_one_has () =
 
 (* ── the boot ───────────────────────────────────────────────────────── *)
 
-let boot_nameserver ~backend ~network_mode =
-  match Runtime.For_testing.microvm_boot_nameserver ~backend ~network_mode with
-  | Ok None -> "none"
-  | Ok (Some address) -> "ok " ^ Ipaddr.to_string address
-  | Error _ -> "error"
-;;
-
-(* [Network_none] has nothing to resolve on and [Network_policy] boots with
-   [--no-dns]. A keeper on either must still start when the workspace's value
-   is wrong: its boot never reads it. Microsandbox spells its own flag and
-   refuses the default network later, with a refusal about msb: a nameserver
-   requirement must not come first. *)
+(* Resolver selection happens before constructing a container command or
+   provisioning the Firecracker disk. A closed guest ignores invalid DNS. *)
 let test_only_a_boot_that_spells_dns_reads_the_setting () =
+  let boot = Runtime.For_testing.microvm_boot_nameserver in
+  let uses_dns (backend : Backend.t) =
+    match backend with
+    | Backend.Apple_container | Backend.Nerdctl_kata | Backend.Firecracker -> true
+    | Backend.Microsandbox -> false
+  in
+  let no_resolver backend network_mode =
+    match boot ~backend ~network_mode with
+    | Ok None -> ()
+    | Ok (Some _) -> failf "%s unexpectedly received DNS" (Backend.to_string backend)
+    | Error detail -> fail detail
+  in
   with_file_dns "fe80::1%en0" (fun () ->
     List.iter
       (fun backend ->
-         check string "inherit refuses" "error"
-           (boot_nameserver ~backend ~network_mode:Profile.Network_inherit))
-      [ Backend.Apple_container; Backend.Nerdctl_kata ];
+         List.iter (no_resolver backend) [ Profile.Network_none; Profile.Network_policy ];
+         if uses_dns backend then
+           check bool (Backend.to_string backend ^ " refuses invalid DNS") true
+             (Result.is_error (boot ~backend ~network_mode:Profile.Network_inherit))
+         else no_resolver backend Profile.Network_inherit)
+      Backend.all);
+  let nameserver = "168.126.63.1" in
+  with_file_dns nameserver (fun () ->
     List.iter
       (fun backend ->
-         List.iter
-           (fun network_mode ->
-              check string "no --dns here" "none" (boot_nameserver ~backend ~network_mode))
-           [ Profile.Network_none; Profile.Network_policy ])
-      [ Backend.Apple_container; Backend.Nerdctl_kata; Backend.Microsandbox ];
-    check string "microsandbox is not asked" "none"
-      (boot_nameserver ~backend:Backend.Microsandbox ~network_mode:Profile.Network_inherit));
-  with_file_dns "168.126.63.1" (fun () ->
-    List.iter
-      (fun backend ->
-         check string "the named nameserver is handed on" "ok 168.126.63.1"
-           (boot_nameserver ~backend ~network_mode:Profile.Network_inherit))
-      [ Backend.Apple_container; Backend.Nerdctl_kata ])
+         if uses_dns backend then
+           match boot ~backend ~network_mode:Profile.Network_inherit with
+           | Ok (Some address) ->
+             check string (Backend.to_string backend) nameserver (Ipaddr.to_string address)
+           | Ok None -> failf "%s omitted DNS" (Backend.to_string backend)
+           | Error detail -> fail detail
+         else no_resolver backend Profile.Network_inherit)
+      Backend.all)
 ;;
 
 let () =

@@ -9,6 +9,7 @@ import {
   brief, catalog, closed, controls, coverage, delivery, fixed, instance, options, progress, revision, run, schema, scope,
 } from './addon-workshop.test-fixture'
 import { referenceSchema } from './addon-workshop-reference'
+import { WorkshopJournal } from './addon-workshop-journal'
 import { readReceipt, workshopOffer, workshopRuns } from './addon-workshop-model'
 
 const loadWiring = vi.hoisted(() => vi.fn())
@@ -487,15 +488,41 @@ it.each(['unchanged', 'observation first', 'refusal first'])('reopens a refusal 
     note: '그림 2의 화살표를 크게' })
 })
 
+it('keeps original feedback private until opened and rejects another attempt under the same title', async () => {
+  const note = '<b>이번엔 새가 되어 조종해 보면 어떨까요?</b>'
+  const target = { epoch: sessionEpoch.peek(), instance, offer: workshopOffer(schema), refresh }
+  const opinion = (n: number) => html`<${WorkshopJournal} target=${target} run="source" sequence=${17} opinionForAttempt=${n} />`
+  const attempt = (n: number, opinion: string) => ({ attempt: n, opinion, rounds: [], sessions: [] })
+  for (let i = 0; i < 2; i++) post.mockImplementationOnce(async () => Response.json({ status: 'confirmed', result: {
+    schema: journalSchema, run: 'source', sequence: 17,
+    attempts: [attempt(1, '이전 의견'), { ...attempt(2, note), suggestion: '제작 메모' }],
+  } }))
+  const view = render(opinion(2))
+  const toggle = () => open(screen.getByText('원안에 남긴 의견'))
+  expect(post).not.toHaveBeenCalled()
+  await toggle()
+  expect((await screen.findByText(note)).querySelector('b')).toBeNull()
+  expect(screen.queryByText('이전 의견')).toBeNull()
+  expect(screen.queryByText('제작 메모')).toBeNull()
+  await toggle()
+  expect(screen.queryByText(note)).toBeNull()
+  view.rerender(opinion(1))
+  await toggle()
+  await screen.findByRole('alert')
+  expect(screen.queryByText(note)).toBeNull()
+  expect(screen.queryByText('이전 의견')).toBeNull()
+  expect(post).toHaveBeenCalledTimes(2)
+})
+
 it('shows a saved opinion only inside its journal and reopens choices without commissioning', async () => {
   const opinion = '<b>새로운 첫 장면은 없을까요?</b>'
   post.mockImplementationOnce(async () => Response.json({ status: 'confirmed', result: {
     schema: journalSchema, run: 'r1', sequence: 17, attempts: [{ attempt: 1, opinion, rounds: [], sessions: [] }],
   } }))
-  const saved = { ...progress, written_reply: 'save_and_pause', can_compare: true, controls: { ...controls, operations: ['reopen'] } }
+  const saved = { ...progress, written_reply: 'save_and_pause', opinion_saved: true, can_compare: true, controls: { ...controls, operations: ['reopen'] } }
   render(mount([{ ...run, fields: { ...run.fields, workshop: saved } }]))
   expect(screen.queryByText(opinion)).toBeNull()
-  await open(screen.getByText(/담당자별 작업/))
+  await open(screen.getByText(/남긴 의견 · 담당자별 작업/))
   const words = await screen.findByText(opinion)
   expect(words.querySelector('b')).toBeNull()
   click(/다른 방향·공개 여부 선택/)

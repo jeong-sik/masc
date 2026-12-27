@@ -35,9 +35,10 @@ export async function checkWorkshopChoices({ page, capture, size, origin }) {
   const rows = [
     { ...options, id: 'options', observed_at: 55 },
     row('review', '깃털에 빗방울이 맺히는 까닭은?', { ...pending, ask_id: 'release' }),
-    row('source', question, { ...progress, comparison_run: 'plans',
-      preview: { schema: 'masc.lane.workshop.preview.v1', revision: 'd'.repeat(64) } }, 'not_submitted'),
+    row('source', question, { ...progress, written_reply: 'save_and_pause', opinion_saved: true, comparison_run: 'plans',
+      preview: { schema: 'masc.lane.workshop.preview.v1', revision: 'd'.repeat(64), view_count: 2 } }, 'not_submitted'),
     row('plans', question, { ...pending, plan_id: 'pick', step: 'intake', plans,
+      journal: undefined, can_compare: undefined, controls: { ...progress.controls, operations: ['stop'] },
       original: { run: 'source', title: '바람을 타는 새', attempt: 1 },
       brief: { schema: briefSchema, revision, mode: 'propose' },
       delivery: { ...pending.delivery, page: false, gate: 'pending', review: 'pending' },
@@ -68,6 +69,17 @@ export async function checkWorkshopChoices({ page, capture, size, origin }) {
     asks.splice(i, 1)
     return route.fulfill({ json: { recorded: true, declaration_id: body.declaration_id, ask_id: body.ask_id, answer_count: 1 } })
   })
+  const privateReads = []
+  const opinion = '이번에는 방향을 손으로 바꾸면 좋겠어요.'
+  await page.route(url => url.origin === origin && url.pathname === '/api/v1/lane-addons/operator', route => {
+    const { tool, arguments: args } = route.request().postDataJSON().arguments
+    privateReads.push([tool, args])
+    if (tool === 'workshop_journal_v1') return route.fulfill({ json: { status: 'confirmed', result: {
+      schema: progress.journal.schema, run: 'source', sequence: progress.journal.sequence,
+      attempts: [{ attempt: 1, opinion, sessions: [], rounds: [] }],
+    } } })
+    return route.fulfill({ json: { status: 'failed_before_effect', result: { code: 'stale_preview' } } })
+  })
   const actions = []
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/lane-addons/actions', route => {
     actions.push(route.request().method())
@@ -96,18 +108,34 @@ export async function checkWorkshopChoices({ page, capture, size, origin }) {
   await visibility.waitFor({ state: 'detached' })
   assert.deepEqual(posted.map(b => [b.ask_id, b.answers]), [['release', [{ question_id: 'visibility', response: { kind: 'wrote', text: note } }]]])
   const choose = page.locator('.lw-answer[data-reply="choose"]')
-  await byName(choose, '원안 미리보기').waitFor()
+  const baseline = byName(choose, '원안 미리보기')
+  await baseline.waitFor()
+  assert.deepEqual(privateReads, [])
+  const saved = choose.getByText('원안에 남긴 의견', { exact: true })
+  await saved.click()
+  await choose.getByText(opinion, { exact: true }).waitFor()
+  await saved.click()
+  await choose.getByText(opinion, { exact: true }).waitFor({ state: 'detached' })
+  await baseline.click()
+  const original = page.getByRole('dialog', { name: '페이지 미리보기' })
+  await original.getByText(/미리볼 페이지가 바뀌었습니다/).waitFor()
+  await byName(original, '닫기').click()
+  assert.deepEqual(privateReads, [
+    ['workshop_journal_v1', { operation: 'inspect', run: 'source', expected_seq: progress.journal.sequence }],
+    ['workshop_preview_v1', { operation: 'read', run: 'source', expected_revision: 'd'.repeat(64), view: 0 }],
+  ])
+  assert.equal(posted.length, 1)
   await byName(choose, plans.alternative.label).click()
   const start = byName(choose, '제작 비용과 기록 전송에 동의하고 시작')
   await start.waitFor()
   assert(await fits(choose))
   assert.equal(posted.length, 1)
-  await choose.locator('.wk-ask-choices').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await start.evaluate(el => el.scrollIntoView({ block: 'end', behavior: 'instant' }))
   await capture(page, size + '-workshop-directions')
   await start.click()
   await choose.waitFor({ state: 'detached' })
   assert.deepEqual(posted[1].answers, [{ question_id: 'approach', response: { kind: 'chose', choice_ids: ['alternative'] } }])
   assert.deepEqual(actions, [])
   assert.equal(posted.length, 2)
-  console.info('workshop decisions', size, 'compare, private, public, written opinion only, explicit plan selected, no direct action')
+  console.info('workshop decisions', size, 'compare, private, public, written opinion only, saved feedback, stale original refused, explicit plan selected, no direct action')
 }

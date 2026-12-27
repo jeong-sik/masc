@@ -15,7 +15,7 @@ export interface Props { readonly given: ReadonlyMap<string, Prop>; readonly slo
 
 // Words that cannot name a variable, and those that React keeps for itself.
 const KEPT = new Set(('arguments await break case catch class const continue debugger default delete do else enum eval export extends false finally for function if implements import in ' +
-  'instanceof interface let new null package private protected public return static super switch this throw true try typeof var void while with yield children key ref').split(' '))
+  'instanceof interface let new null package private protected public return static super switch this throw true try typeof undefined var void while with yield children key ref').split(' '))
 const inCapitals = (name: string) => name.replace(/[^a-z\d]+(\w?)/gi, (_, c: string) => c.toUpperCase())
 /** A name in code that nothing else has. It can be the name of a file too, and many disks take Card and card for one. */
 export function nameIn(taken: Set<string>, words: string, first: 'small' | 'capital'): string {

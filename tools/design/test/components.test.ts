@@ -59,6 +59,14 @@ test('the page is a component too, in which a brace is a letter and a slot an el
   assert.deepEqual([wordsIn(list), wordsIn(line), line!.props['title']], ['Thu {day}Fri closed', '{day} 10 to 6', '{a=b}'])
 })
 
+test('no part takes a name that a file for React has for something else', () => {
+  const { react } = made({ 'react-node': '<b><slot></slot></b>', 'component-props': '<button type="{type}"></button>', 'a-card': '<p title="{t}"><a-card-props></a-card-props></p>', 'a-card-props': '<i>{x}</i>' })
+  for (const [file, text] of react) {
+    const names = [...text.matchAll(/^(?:import (?:type )?\{ (.+) \}|export (?:interface|function) (\w+))/gm)].flatMap(m => (m[1] ?? m[2]!).split(', '))
+    assert.deepEqual(names, [...new Set(names)], file)
+  }
+})
+
 test('a part that would never end is left out of itself, and told', () => {
   const { lost, react } = made({ 'a-b': '<p><c-d></c-d>a</p>', 'c-d': '<p><a-b></a-b>c</p>' })
   assert.deepEqual(run(react, 'AB', {}).inside, ['a'])

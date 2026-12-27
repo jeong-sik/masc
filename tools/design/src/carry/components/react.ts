@@ -29,6 +29,8 @@ const isLiteral = (text: string) => !/[{}<>&\\"]/.test(text) && escaped(text) ==
 const indented = (text: string, by: string) => by + text.replaceAll('\n', `\n${by}`)
 /** A space that is drawn. JSX leaves out the white space at the ends of a line. */
 const SPACE = "{' '}"
+/** What a file here takes from React and from the browser. A part that is called react-node cannot have that name. */
+const TAKEN = ['ReactNode', 'ComponentProps', 'CSSProperties', 'URL']
 /** Two texts meet where something between them was taken out, and then they are one. */
 function merged(nodes: readonly Tree.ChildNode[]): readonly Tree.ChildNode[] {
   const all: Tree.ChildNode[] = []
@@ -41,9 +43,9 @@ function merged(nodes: readonly Tree.ChildNode[]): readonly Tree.ChildNode[] {
 }
 
 export function reactFiles(components: Components, design: string, pictures: ReadonlyMap<string, string>): { readonly files: readonly Written[]; /** What each of them is called there. */ readonly called: ReadonlyMap<string, string>; readonly lost: readonly Loss[] } {
-  const propsOf = openProps(components), lost: Loss[] = [], taken = new Set<string>(), called = new Map([...components.keys()].map(name => [name, nameIn(taken, name, 'capital')])), space = spaceIn(components)
+  const propsOf = openProps(components), lost: Loss[] = [], taken = new Set(TAKEN.map(name => name.toLowerCase())), called = new Map([...components.keys()].map(name => [name, nameIn(taken, name, 'capital')])), space = spaceIn(components)
   const files = [...components.values()].map((component): Written => {
-    const { name, about, css, needs, tree } = component, { given, slots } = propsOf(name), inReact = called.get(name)!, file = `${inReact}.tsx`, types = new Set<string>(), others = new Map<string, string>(), names = new Set(taken)
+    const { name, about, css, needs, tree } = component, { given, slots } = propsOf(name), inReact = called.get(name)!, file = `${inReact}.tsx`, types = new Set<string>(), others = new Map<string, string>(), names = new Set(taken), typed = nameIn(names, `${inReact}Props`, 'capital')
     const apart = (text: string) => piecesOf(text, component), slotIn = (node: Tree.Node) => { const slot = slotOf(node); return slot === undefined ? undefined : slots.get(slot) }
     const lose = (what: string, outcome: Loss['outcome'], say: string) => { lost.push({ in: `components/${file}`, what: `${name}: ${what}`, outcome, say }) }
     let Pictures: string | undefined
@@ -230,8 +232,8 @@ export function reactFiles(components: Components, design: string, pictures: Rea
       ...[...needs].map(n => `import { ${called.get(n)} } from './${called.get(n)}'`),
       ...[...others].map(([tag, constant]) => `\n/** React's types have no such element. */\nconst ${constant} = ${JSON.stringify(tag)} as string as 'div'`),
       ...(Pictures ? [`\n/** Where the pictures are, by the names that they have in the design. */\nconst ${Pictures}: Readonly<Record<string, string>> = {\n${[...pictures].map(([name, file]) => `  ${quoted(name)}: ${addressOf(file)},`).join('\n')}\n}`] : []),
-      ...(shape.length ? [`\nexport interface ${inReact}Props {\n${shape.join('\n')}\n}`] : []),
-      `\n${about.map(say => `/** ${commented(say)} */\n`).join('')}export function ${inReact}(${taking.length ? `{ ${taking.join(', ')} }: ${inReact}Props` : ''}) {`,
+      ...(shape.length ? [`\nexport interface ${typed} {\n${shape.join('\n')}\n}`] : []),
+      `\n${about.map(say => `/** ${commented(say)} */\n`).join('')}export function ${inReact}(${taking.length ? `{ ${taking.join(', ')} }: ${typed}` : ''}) {`,
       `  return ${drawn.includes('\n') ? `(\n${indented(drawn, '    ')}\n  )` : drawn}`,
       '}', '',
     ].join('\n') }

@@ -750,6 +750,7 @@ let test_update_edits_a_skill_outside_the_selection () =
        check string "update status" "updated_and_published" (string_field "status" data);
        check string "file holds the corrected text" corrected (read_file path);
        let previous_body_path = string_field "previous_body_path" data in
+       check string "receipt root" "workspace" (string_field "previous_body_root" data);
        check string "the overwritten text is kept in skill-history" "skill-history"
          (Filename.basename (Filename.dirname previous_body_path));
        check string "the kept text is the overwritten body" original
@@ -782,6 +783,8 @@ let test_update_unchanged_writes_nothing () =
        check bool "unchanged completed" true
          (result.Keeper_tool_execution.disposition = Tool_result.Completed ());
        check string "unchanged status" "unchanged" (string_field "status" data);
+       check bool "no previous body for a no-op" true
+         (Yojson.Safe.Util.member "previous_body_path" data = `Null);
        check string "bytes still the original" original (read_file path);
        check bool "no write happened" true ((Unix.stat path).Unix.st_mtime = before))
 ;;
@@ -943,6 +946,8 @@ let test_update_leaves_a_board_receipt () =
       (string_field "previous_revision" receipt);
     check string "receipt names the kept file" (string_field "previous_body_path" data)
       (string_field "previous_body" receipt);
+    check string "Board identifies the same history root" (string_field "previous_body_root" data)
+      (string_field "previous_body_root" receipt);
     check string "receipt editor" keeper_name (string_field "editor" receipt)
   | receipts ->
     fail (Printf.sprintf "expected one receipt, got %d" (List.length receipts))

@@ -903,7 +903,7 @@ Theorem an_open_question_can_continue :
 Proof.
   intros first stopped closed e q A B S Q D R.
   apply Nat.ltb_lt in A. apply Nat.ltb_lt in B.
-  unfold continues, latest_intact. cbv zeta.
+  unfold continues, since_close, latest_intact. cbv zeta.
   rewrite A, B, S, Q, R. unfold survives. rewrite D. reflexivity.
 Qed.
 
@@ -917,7 +917,7 @@ Theorem an_answered_question_can_continue :
 Proof.
   intros first stopped closed e q r id A B S Q N R D E.
   apply Nat.ltb_lt in A. apply Nat.ltb_lt in B.
-  unfold continues, latest_intact. cbv zeta.
+  unfold continues, since_close, latest_intact. cbv zeta.
   rewrite A, B, S, Q, N, R. unfold survives. rewrite D, E. reflexivity.
 Qed.
 
@@ -1152,7 +1152,8 @@ Proof.
   - destruct (on_record p && (stamp <? past) && follows_question q p at_time stamp)
       eqn:P; [| discriminate].
     injection H as H. subst r. rewrite !andb_true_iff, Nat.ltb_lt in P.
-    split; [reflexivity|]. split; [tauto|]. exists stamp. tauto.
+    split; [reflexivity|]. split; [tauto|]. exists stamp.
+    split; [first [reflexivity | exact T] | tauto].
   - destruct (queued p && recorded_words p && during first past (pc_created p)); discriminate.
 Qed.
 
@@ -1164,8 +1165,10 @@ Proof.
   intros key first past e q a H. unfold recap_turn in H.
   destruct (question e) as [asked |]; [| discriminate].
   destruct (pc_started asked); [| discriminate]. cbv zeta in H.
-  match type of H with (if ?b then _ else _) = _ => destruct b eqn:B end; [| discriminate].
-  injection H as H1 H2. subst q. split; [reflexivity |].
+  match type of H with
+  | (if ?b then _ else _) = _ => destruct b eqn:B
+  end; [| discriminate].
+  inversion H. subst. split; [reflexivity |].
   rewrite !andb_true_iff in B. tauto.
 Qed.
 

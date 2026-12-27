@@ -55,7 +55,8 @@ finish() {
 }
 trap finish EXIT
 trap 'exit 1' HUP INT TERM
-_build/default/test/firecracker/firecracker_smoke.exe "$base"
+driver="$PWD/_build/default/test/firecracker/test_firecracker_smoke.exe"
+(cd "$base" && "$driver" "$base")
 masc-firecracker list "${scope[@]}" | jq -e 'length == 0'
 disk="$(getent passwd "$(id -u)" | cut -d: -f6)/.local/share/masc/firecracker/volumes/$workspace/firecracker-proof.ext4"
 test ! -e "$disk"

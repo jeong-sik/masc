@@ -35,7 +35,7 @@ tar -C "$temp" -xzf "$temp/release.tgz" --strip-components=1 "release-$version-x
 install -m 0755 "$temp/$binary" "$temp/bin/firecracker"
 firecracker --version
 
-opam exec -- dune build -j 4 bin/main_eio.exe bin/masc_exec_shim.exe test/firecracker/firecracker_smoke.exe
+opam exec -- dune build -j 4 bin/main_eio.exe bin/masc_exec_shim.exe test/firecracker/test_firecracker_smoke.exe
 # A minimal root of trusted runner programs, including the dependencies of
 # this checkout's native shim. Do not copy any host configuration or HOME.
 root="$temp/root"

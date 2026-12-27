@@ -169,6 +169,7 @@ let () =
     expect "this test requires a fresh, disposable workspace"
       (In_channel.with_open_text disposable In_channel.input_line = Some base_path);
     Unix.unlink disposable;
+    Masc_test_deps.adopt_workspace base_path;
     Eio_main.run @@ fun env ->
     Eio.Switch.run @@ fun sw ->
     let fs = Eio.Stdenv.fs env in
@@ -176,5 +177,6 @@ let () =
     Process_eio.init ~cwd_default:Eio.Path.(fs / base_path)
       ~proc_mgr:(Eio.Stdenv.process_mgr env) ~clock:(Eio.Stdenv.clock env);
     Eio_context.with_test_env ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env)
-      ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw (fun () -> exercise ~base_path ~fs)
+      ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw (fun () ->
+        Masc_test_deps.with_server_eio_ready (fun () -> exercise ~base_path ~fs))
   | _ -> failwith "expected a disposable Firecracker test workspace"

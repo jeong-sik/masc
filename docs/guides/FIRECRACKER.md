@@ -189,10 +189,10 @@ GitHub의 수동 `Test` 워크플로에서 `suite`에
 `/dev/kvm`을 쓸 수 없으면 실패한다. 일반 PR에서는 실행하지 않는다.
 
 직접 확인할 때는 **일회용 Linux 계정**과 위에서 만든 커널·루트 디스크를 쓴다.
-동적 링크로 만든 shim이라면 게스트에도 같은 라이브러리가 필요하다.
+시험 스크립트는 `jq`와 `getent`를 사용한다. 동적 링크로 만든 shim이라면 게스트에도 같은 라이브러리가 필요하다.
 
 ```bash
-opam exec -- dune build bin/main_eio.exe bin/masc_exec_shim.exe test/firecracker/firecracker_smoke.exe
+opam exec -- dune build bin/main_eio.exe bin/masc_exec_shim.exe test/firecracker/test_firecracker_smoke.exe
 bash scripts/firecracker/smoke.sh "$kernel" "$rootfs"
 ```
 

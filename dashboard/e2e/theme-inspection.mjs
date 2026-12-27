@@ -51,7 +51,7 @@ export async function setContrast(page, contrast) {
       light: matchMedia('(prefers-color-scheme: light)').matches,
       fresh: matchMedia(query.media).matches, mounted: query.matches, events: values,
     })
-    return { query, read, observe }
+    return { query, values, read, observe }
   })
   try {
     // The Firefox protocol sets the colour scheme first when both values
@@ -66,12 +66,11 @@ export async function setContrast(page, contrast) {
       assert.equal(await probe.evaluate(({ query }) => matchMedia(query.media).matches), high)
     }
     await page.emulateMedia(options)
-    const change = await page.waitForFunction(({ probe, targetLight, high }) => {
-      const state = probe.read()
-      return state.light === targetLight && state.mounted === high && state.events.length > 1 && state
-    }, { probe, targetLight, high })
-    const result = await change.jsonValue()
+    // Reading the live query's matches property can update its cached value
+    // before the browser dispatches change. Observe the event first.
+    const change = await page.waitForFunction(({ values }) => values.length > 1, probe)
     await change.dispose()
+    const result = await probe.evaluate(p => p.read())
     assert.deepEqual(result, { light: targetLight, fresh: high, mounted: high, events: [!high, high] },
       'Changing native contrast to ' + contrast + ': ' + JSON.stringify(result))
     console.info('System display', options, result)

@@ -29,6 +29,26 @@ let meta ~base_path =
   declared
 ;;
 
+(* The smoke driver hosts the Keeper runtime. Compare its lane report with
+   the CLI that set up this workspace and the probe from the running guest. *)
+let check_guest_release endpoint =
+  let status, stdout, _ =
+    Process_eio.run_argv_with_status_split ~timeout_sec ["masc"; "--version"] in
+  let expected = String.trim stdout in
+  expect "the server binary did not report its release"
+    (status = Unix.WEXITED 0 && expected <> "");
+  let open Yojson.Safe.Util in
+  let lane = Keeper_tool_lane_status.json_of_report (Remote.report endpoint) in
+  let probe = member "probe" lane in
+  let server = member "server_release" probe |> to_string in
+  let shim = member "shim_release" probe |> to_string in
+  if server <> expected || shim <> expected then
+    failwith (Printf.sprintf "release mismatch (masc=%s, driver=%s, guest=%s)" expected server shim);
+  expect "a matching guest release still requires operator action"
+    (member "operator_action" lane = `Null);
+  report (Printf.sprintf "masc, Keeper runtime and guest shim agree on release %s" expected)
+;;
+
 let check_inventory ~base_path ~running =
   let open Sandbox_fleet_types in
   let inventory = Sandbox_fleet.read_firecracker_inventory ~base_path ~timeout_sec
@@ -219,6 +239,7 @@ let exercise ~base_path ~fs ~stage =
     report "another process reclaimed the previous guest and preserved work";
     Remote.check_preflight first |> Result.map_error Remote.preflight_failure_text
     |> require "guest preflight";
+    check_guest_release first;
     let out, err = command ~exit:17 first
         ["sh"; "-c"; "id -u; printf error >&2; exit 17"] in
     expect "guest uid or stderr changed"

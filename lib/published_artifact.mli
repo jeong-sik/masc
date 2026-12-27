@@ -96,6 +96,11 @@ val share_url : public_base:string -> string -> string
     reader without an account opens. It answers only while the artifact is
     shared. *)
 
+val configured_share_url : shared:bool -> string -> string option
+(** The reader link on the workspace's configured public address. Derive it
+    from the current share and address, never from a previous operation or
+    the address on which the server accepted a connection. *)
+
 val public_link_fields :
   public_base:string option -> ?revision:int -> string -> (string * Yojson.Safe.t) list
 (** [public_url] of the artifact's latest page, and with [revision] also

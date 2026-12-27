@@ -4,6 +4,19 @@ open Result.Syntax
 module Form = Update_submit_form
 
 let reject_gate (form : Form.t) id =
+  (* A decision may have arrived while the reason form was open. Only
+     the same pending row can still supply the route for this session. *)
+  let* via =
+    List.find_map
+      (fun (entry : Attention.entry) ->
+        match entry.payload with
+        | Attention.Payload_gate gate when String.equal gate.id id
+              && Rbac.is_allowed form.m.auth_session (Fast_approval_strip.fast_approval_entry_access entry) ->
+            gate.decision_route
+        | Payload_gate _ | Payload_tool_approval _ | Payload_ask _ | Payload_goal_confirmation _ -> None)
+      form.m.attention.items
+    |> Option.to_result ~none:"The request is no longer waiting for your decision."
+  in
   let query =
     Attention_answers.active_attention_query
       { form.m with nav = { form.m.nav with overlay = None } }
@@ -18,7 +31,7 @@ let reject_gate (form : Form.t) id =
        ~ko:("게이트 거절 전송 중: " ^ id)
        ~en:("Submitting gate rejection: " ^ id))
     (Cmd.Post_gate_resolution
-       { id; approved = false; reason = Some (Form.text form "reason") })
+       { id; via; approved = false; reason = Some (Form.text form "reason") })
 
 let reject_verification (form : Form.t) verification_id =
   let* v =
@@ -195,6 +208,27 @@ let save_goal (form : Form.t) ~id =
          due_date = Form.optional_text form "goal_due_date";
          expected_workspace = Model.expected_workspace_of form.m;
        })
+
+let record_goal_measurement (form : Form.t) (target : Nav.goal_measure_target) =
+  let say = Say.resolve form.m.lang in
+  let* current = Work_decisions.goal_measure_target form.m |> Result.map_error say in
+  let* () =
+    Form.require
+      (Nav.equal_inline_action_kind (Nav.Goal_measure_form current) (Nav.Goal_measure_form target))
+      (say (Say.make
+        ~ko:"목표, 성공 기준 또는 작업 공간이 바뀌었습니다. 내용을 확인한 뒤 다시 여세요."
+        ~en:"The goal, criterion or workspace changed. Check it and reopen the form."))
+  in
+  let expected_workspace : Wire_common.expected_workspace =
+    { base_path = target.workspace_base_path; masc_root = target.workspace_masc_root }
+  in
+  let* request =
+    Wire_goal_record.make ~goal_id:target.goal_id ~criterion_revision:target.criterion_revision
+      ~observed_value:(Form.text form "goal_observed_value")
+      ~evidence:(Form.text form "goal_evidence") ~expected_workspace
+  in
+  Form.post_numbered form (fun modal_submission_id ->
+    Cmd.Post_goal_measure { modal_submission_id; request })
 
 let drop_goal form ~goal_id =
   let* expected_workspace =

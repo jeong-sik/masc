@@ -24,11 +24,10 @@ function visible(rows: readonly Row[], prefs: ChatBlockPrefs = DEFAULT_CHAT_BLOC
 describe('destinations within the visible conversation', () => {
   it('keeps an empty window empty and never derives a destination from the display text', () => {
     const chat = visible([{ role: 'user', speakerLabel: 'Operator' }])
-    for (const id of PICTURE_IDS) expect(chatLandmark(id, visible([]))).toBeNull()
+    for (const id of PICTURE_IDS) expect(chatLandmark(id, visible([])).target).toBeUndefined()
     for (const id of ['glass', 'lodge', 'news', 'metro', 'najeon', 'city', 'btop', 'stitch'] as const) {
-      expect(chatLandmark(id, chat)).toBeNull()
+      expect(chatLandmark(id, chat).target).toBeUndefined()
     }
-    expect(chatLandmark(null, chat)).toBeNull()
   })
 
   it('navigates by typed authority, transport, channel and delivery outcome with identical content and timestamps', () => {
@@ -45,31 +44,31 @@ describe('destinations within the visible conversation', () => {
     ]
     for (const [id, index] of targets) {
       expect(chat.items[index]).toBeDefined()
-      expect(chatLandmark(id, chat)?.target).toBe(chat.items[index])
+      expect(chatLandmark(id, chat).target).toBe(chat.items[index])
     }
-    expect(chatLandmark('lodge', visible([{ stoppedTurn: true }]))).toBeNull()
-    expect(chatLandmark('cult', { ...chat, activeTurn: 'live-card' })?.target).toBe('live-card')
-    expect(chatLandmark('cult', { ...chat, activeTurn: 'progress' })?.target).toBe(chat.items[5])
-    expect(chatLandmark('cult', { ...visible([]), activeTurn: 'progress' })?.target).toBe('progress')
-    expect(chatLandmark('lodge', { ...chat, failedCard: true })?.target).toBe('live-card')
-    expect(chatLandmark('machine', { ...chat, hasQueue: true })?.target).toBe('queue')
+    expect(chatLandmark('lodge', visible([{ stoppedTurn: true }])).target).toBeUndefined()
+    expect(chatLandmark('cult', { ...chat, activeTurn: 'live-card' }).target).toBe('live-card')
+    expect(chatLandmark('cult', { ...chat, activeTurn: 'progress' }).target).toBe(chat.items[5])
+    expect(chatLandmark('cult', { ...visible([]), activeTurn: 'progress' }).target).toBe('progress')
+    expect(chatLandmark('lodge', { ...chat, failedCard: true }).target).toBe('live-card')
+    expect(chatLandmark('machine', { ...chat, hasQueue: true }).target).toBe('queue')
   })
 
   it('targets the actual tool group while ignoring a pasted example and hidden tools', () => {
     const content = JSON.stringify({ tool_name: 'Read', args: { path: 'file' } })
-    expect(chatLandmark('btop', visible([{ content }]))).toBeNull()
+    expect(chatLandmark('btop', visible([{ content }])).target).toBeUndefined()
     const calls: Row[] = [{ role: 'tool', toolName: 'Read', content }, { role: 'tool', toolName: 'Write' }]
     const chat = visible(calls)
     expect(chat.items[0]?.kind).toBe('tool_group')
-    expect(chatLandmark('btop', chat)?.target).toBe(chat.items[0])
-    expect(chatLandmark('btop', visible(calls, { ...chat.prefs, tools: 'hidden' }))).toBeNull()
+    expect(chatLandmark('btop', chat).target).toBe(chat.items[0])
+    expect(chatLandmark('btop', visible(calls, { ...chat.prefs, tools: 'hidden' })).target).toBeUndefined()
   })
 
   it('uses only attachments actually available for the message', () => {
     const chat = visible([{ attachments: [{
       id: 'x', attachment_id: 'x', sha256: '', url: '/example', mime_type: 'image/png', bytes: 10, kind: 'image',
     }] }, { attachments: [] }])
-    expect(chatLandmark('stitch', chat)?.target).toBe(chat.items[0])
+    expect(chatLandmark('stitch', chat).target).toBe(chat.items[0])
   })
 
   it('cannot reveal hidden history, internal cards or private reply evidence', () => {
@@ -80,10 +79,10 @@ describe('destinations within the visible conversation', () => {
     const hidden = visible(rows)
     const shown = visible(rows, { ...hidden.prefs, internal: 'shown', broadcast: 'shown' })
     for (const id of ['news', 'najeon', 'city'] as const) {
-      expect(chatLandmark(id, hidden)).toBeNull()
-      expect(chatLandmark(id, shown)).not.toBeNull()
+      expect(chatLandmark(id, hidden).target).toBeUndefined()
+      expect(chatLandmark(id, shown).target).toBeDefined()
     }
-    expect(chatLandmark('samguk', shown)).toBeNull()
-    expect(chatLandmark('samguk', { ...shown, canReadPrivate: true })?.target).toBe(shown.items.at(-1))
+    expect(chatLandmark('samguk', shown).target).toBeUndefined()
+    expect(chatLandmark('samguk', { ...shown, canReadPrivate: true }).target).toBe(shown.items.at(-1))
   })
 })

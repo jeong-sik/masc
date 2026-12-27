@@ -51,6 +51,11 @@ val calendar : view -> Calendar.t
 val clips : view -> clip list
 (** In declaration order. Empty if the list has been suspended. *)
 
+val in_use : t -> bool option
+(** [None] until the first completed refresh attempt. [Some false] for
+    an optional library that was checked and is absent. Interrupted
+    supply still needs the editor's attention. *)
+
 val installed : view -> bool
 (** A validated, active library is installed. *)
 
@@ -70,6 +75,19 @@ val forecast : view -> (forecast option, string) result
     transaction after the first {!refresh} attempt. Before that attempt
     the initial empty library is suspended. [None] means a successful
     refresh found no library and the station has never required one. *)
+
+type supply = private
+  | Unpublished
+  | Interrupted_supply
+  | Available of { ready : bool; eligible : Yojson.Safe.t; expires_at : float option }
+
+val counts : clip list -> Yojson.Safe.t
+(** Counts by the same kinds used in the published manifest. *)
+
+val supply : view -> channel:string -> at:float -> (supply, string) result
+(** Only validated play copies whose entire recording fits its calendar
+    window. A booked announcement does not supply an untimed gap.
+    No repairs, writes or master reads. *)
 
 val ready : view -> clip -> channel:string -> at:float -> (bool, string) result
 (** The original list, file and calendar must still cover this start. *)

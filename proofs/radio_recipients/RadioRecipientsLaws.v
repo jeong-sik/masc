@@ -272,3 +272,75 @@ Proof. intros. reflexivity. Qed.
 Theorem a_private_line_identifies_its_active_reader :
   forall mic desk, mic || desk = true -> story_for Unnamed true mic desk false = Deliver.
 Proof. intros mic desk H. unfold story_for. rewrite H. reflexivity. Qed.
+
+(** A calendar notice belongs to one editor and channel.
+    A recovery to an older edition is a real change. Compare with
+    the last delivery on this desk, never with a queued notice. *)
+Inductive mailing := No_letter | First_edition | After_receipt.
+
+Definition announce (live assigned : bool) (unchanged : option bool) : mailing :=
+  if live && assigned then
+    match unchanged with
+    | None => First_edition
+    | Some same => if same then No_letter else After_receipt
+    end
+  else No_letter.
+
+Theorem a_calendar_never_calls_an_unassigned_desk :
+  forall live unchanged, announce live false unchanged = No_letter.
+Proof. destruct live; reflexivity. Qed.
+
+Theorem the_first_edition_has_no_predecessor :
+  forall live assigned unchanged,
+    announce live assigned unchanged = First_edition <->
+    live = true /\ assigned = true /\ unchanged = None.
+Proof.
+  intros live assigned [[|]|]; destruct live, assigned; cbn; intuition discriminate.
+Qed.
+
+Theorem an_unchanged_forecast_makes_no_new_call :
+  forall live assigned, announce live assigned (Some true) = No_letter.
+Proof. destruct live, assigned; reflexivity. Qed.
+
+Theorem only_a_changed_edition_follows_a_receipt :
+  forall live assigned unchanged,
+    announce live assigned unchanged = After_receipt <->
+    live = true /\ assigned = true /\ unchanged = Some false.
+Proof.
+  intros live assigned [[|]|]; destruct live, assigned; cbn; intuition discriminate.
+Qed.
+
+(** A restart can leave an intact notice awaiting today's forecast.
+    If the station no longer has the library or the intended desk,
+    that same notice can no longer be addressed to its recipient. *)
+Definition calendar (fresh intended enabled : bool) (known : option bool) : decision :=
+  if fresh then
+    if intended && enabled then
+      match known with
+      | None => Wait
+      | Some same => route same true
+      end
+    else Retire
+  else Wait.
+
+Theorem a_calendar_waits_for_readable_settings :
+  forall intended enabled known,
+    calendar false intended enabled known = Wait.
+Proof. reflexivity. Qed.
+
+Theorem a_calendar_waits_for_its_first_forecast :
+  calendar true true true None = Wait.
+Proof. reflexivity. Qed.
+
+Theorem a_reassigned_desk_does_not_inherit_a_calendar :
+  forall enabled known, calendar true false enabled known = Retire.
+Proof. reflexivity. Qed.
+
+Theorem only_the_current_forecast_can_be_delivered :
+  forall fresh intended enabled known,
+    calendar fresh intended enabled known = Deliver <->
+    fresh = true /\ intended = true /\ enabled = true /\ known = Some true.
+Proof.
+  intros fresh intended enabled [[|]|].
+  all: destruct fresh, intended, enabled; cbn; intuition discriminate.
+Qed.

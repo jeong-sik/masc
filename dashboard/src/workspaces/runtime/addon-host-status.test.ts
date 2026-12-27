@@ -51,6 +51,25 @@ it('identifies a failed worker separately from the last known queue without leak
   expect(refresh).not.toHaveBeenCalled()
 })
 
+it('keeps retry times attached to their own requests as the host updates', () => {
+  const first = Date.UTC(2030, 0, 2, 15) / 1000
+  const held = (request_id: string, until: unknown) => ({ request_id, reason: { reason: 'every_slot_held', until } })
+  const renderWaits = (waiting: ReturnType<typeof held>[]) => html`<${AddonHostStatus}
+    instance=${{ ...worker, host_requests: { waiting } }} refresh=${vi.fn()} />`
+  const view = render(renderWaits([held('a', first), held('b', first + 60), held('c', first), held('d', 'bad')]))
+  const group = (id: string) => screen.getByText(id).closest('details')!
+  const clock = (id: string) => screen.getByText(id).closest('li')!.querySelector('time')?.dateTime
+  expect(group('a')).toBe(group('c'))
+  expect(clock('a')).toBe(new Date(first * 1000).toISOString())
+  expect(clock('b')).toBe(new Date((first + 60) * 1000).toISOString())
+  expect(clock('d')).toBeUndefined()
+  fireEvent.click(group('b').querySelector('summary')!)
+  view.rerender(renderWaits([held('b', first + 120)]))
+  expect(group('b').open).toBe(true)
+  expect(group('b').querySelector<HTMLTimeElement>('summary time')?.dateTime).toBe(new Date((first + 120) * 1000).toISOString())
+  expect(screen.queryByText('a')).toBeNull()
+})
+
 it('separates a delivery failure from account waits and keeps request numbers in details', () => {
   const refresh = vi.fn()
   const issue = { kind: 'result_delivery_failed', detail: 'private error' }

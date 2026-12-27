@@ -13,6 +13,10 @@ import subprocess
 import sys
 
 
+class MergedDuringRead(ValueError):
+    """The selected main PR landed at the expected head before the scope froze."""
+
+
 def require(condition, message):
     if not condition:
         raise ValueError(message)
@@ -164,10 +168,15 @@ def read_scope(repo, selected, expected_head, *, get=None, opened=None, armed=No
                 [os.environ.get('MASC_REVIEW_GH', 'gh'), 'api', path, '--jq', '.'], text=True))
 
     row = get(f'repos/{repo}/pulls/{selected}')
+    require(row['number'] == selected, 'wrong pull request')
+    require(row['head']['sha'] == expected_head, f'#{selected} head moved')
+    if (row['state'] == 'closed' and row['merged'] is True and row['draft'] is False
+            and row['base']['ref'] == 'main' and row['base']['repo']['full_name'] == repo
+            and isinstance(row.get('merge_commit_sha'), str)
+            and re.fullmatch('[0-9a-f]{40}', row['merge_commit_sha'])):
+        raise MergedDuringRead(f'#{selected} merged during scope discovery')
     require(row['state'] == 'open' and row['draft'] is False and row['merged'] is False,
             f'#{selected} is not open and ready')
-    require(row['head']['sha'] == expected_head, f'#{selected} head moved')
-    require(row['number'] == selected, 'wrong pull request')
     stack, live, _ = membership(repo, row, get=get, armed=armed,
                                 opened=opened or (lambda: open_pulls(repo)))
     return freeze_scope(row, stack, live)

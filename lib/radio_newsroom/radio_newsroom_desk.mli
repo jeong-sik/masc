@@ -50,6 +50,18 @@ type check = {
 
 val checked : t -> string -> check option
 
+val sources : t -> Radio_store.Story.feeds
+(** Read the publisher selection once before opening the station snapshot.
+    A rejected file cannot supply a credit for today's bulletin. *)
+
+val today :
+  Radio_store.Database.t -> Radio_store.Clock.context -> feeds:Radio_store.Story.feeds ->
+  (Yojson.Safe.t, string) result
+(** Inside that snapshot, report only completed broadcasts on this channel.
+    The last song keeps the credit under which it aired. The bulletin must
+    have been verified before broadcast and still be current and uncorrected.
+    Reading the notes does not fetch any reports or advance the desk. *)
+
 type decision =
   | Send  (** Current news, for this recipient. *)
   | Handled  (** Waiting, stopped, already handled or handed over. *)
@@ -84,6 +96,16 @@ type check_owner =
   outputs:string list -> current:bool -> (Radio_store.Recipients.decision, string) result
 
 type desks = { calendar : check_owner; music : check_owner }
+
+val unconfirmed :
+  t -> sender:Radio_calls.Dispatch.t -> config:Radio_station.Config.t -> desks:desks ->
+  heartbeat:float option -> Radio_store.Database.t -> at:float ->
+  other:(Radio_store.Database.t -> Radio_store.Signal.kept -> (bool, string) result) ->
+  (int, string) result
+(** Count mismatched receipts of the station's sender in the caller's
+    read transaction. Look up each waiting newsroom notice at its own
+    desk. [other] checks the non-newsroom assignments in that same
+    snapshot. Neither path may move a deadline or contact a replacement. *)
 
 val reserve :
   t -> config:Radio_station.Config.t -> desks:desks -> heartbeat:float option -> Radio_calls.Line.inspect

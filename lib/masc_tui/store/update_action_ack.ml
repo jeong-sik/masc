@@ -27,6 +27,7 @@ let ack_matches_modal ~for_modal (modal : Model.inline_modal_state) =
        | Nav.Verification_reject _
        | Nav.Task_cancel _
        | Nav.Goal_drop _
+       | Nav.Goal_measure_form _
        | Nav.Schedule_form
        | Nav.Connector_form
        | Nav.Repo_add_form
@@ -36,6 +37,7 @@ let ack_matches_modal ~for_modal (modal : Model.inline_modal_state) =
        | Nav.Memory_act_form
        | Nav.Wiki_edit_form
        | Nav.Board_comment _
+       | Nav.Board_author_form _
        | Nav.Github_token_form _
        | Nav.Code_finder_form
        | Nav.Code_search_form
@@ -224,19 +226,25 @@ let board_create ~now ~modal_submission_id result m =
   apply ~now ~label:(Say.make ~ko:"게시글 작성 완료" ~en:"Board post created")
     ~ack_scope:Msg.Ack_close_modal_and_refresh ~for_modal result m
 
-let task_create ~now ~modal_submission_id result m =
+let numbered_mcp ~now ~modal_submission_id ~kind ~label result m =
   let for_modal =
-    submitted_modal ~modal_submission_id ~accept:(Nav.equal_inline_action_kind Nav.Task_create_form) m
+    submitted_modal ~modal_submission_id ~accept:(Nav.equal_inline_action_kind kind) m
   in
-  let acknowledge result =
-    apply ~now ~label:(Say.make ~ko:"작업 생성 완료" ~en:"Task created")
-      ~ack_scope:Msg.Ack_close_modal_and_refresh ~for_modal result m
-  in
+  let acknowledge = apply ~now ~ack_scope:Msg.Ack_close_modal_and_refresh ~for_modal in
   match result with
-  | Ok Masc_tui_protocol.Wire_goals.Accepted -> acknowledge (Ok ())
+  | Ok Masc_tui_protocol.Wire_goals.Accepted -> acknowledge ~label (Ok ()) m
   | Ok (Masc_tui_protocol.Wire_goals.Refused reason) ->
       refused ~now ~for_modal ~reason m
-  | Error err -> acknowledge (Error err)
+  | Error err -> acknowledge ~label:(Msg.http_error_summary err) (Error err) m
+
+let task_create ~now ~modal_submission_id =
+  numbered_mcp ~now ~modal_submission_id ~kind:Nav.Task_create_form
+    ~label:(Say.make ~ko:"작업 생성 완료" ~en:"Task created")
+
+let goal_measure ~now ~modal_submission_id ~(target : Nav.goal_measure_target) =
+  numbered_mcp ~now ~modal_submission_id ~kind:(Nav.Goal_measure_form target)
+    ~label:(Say.make ~ko:("측정값을 기록했습니다 · " ^ target.goal_id)
+              ~en:("Measurement recorded · " ^ target.goal_id))
 
 let refresh_group_choices ((next : Model.t), cmds) =
   let open Masc_tui_protocol in

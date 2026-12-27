@@ -25,6 +25,7 @@ export type ServerRead =
   | 'lane_addon_impact'
   | 'goals'
   | 'verification_requests'
+  | 'harness_corrections'
   /** The Task backlog: `Query.tasks`, the Task feed and the read of one Task. */
   | 'tasks'
   /** The schedule ledger: its pages and the history of one schedule. */
@@ -129,7 +130,7 @@ export const DATASET_READS: ReadsByName = {
   backlog: ['goals', 'tasks', 'verification_requests'],
   verification_requests: ['verification_requests', 'goals', 'tasks'],
   keeper_metrics: [],
-  harness_verdicts: [],
+  harness_verdicts: ['harness_corrections'],
   goals: ['goals'],
   runtime_config: [],
   keeper_oauth_attempts: [],
@@ -147,7 +148,9 @@ export const DATASET_READS: ReadsByName = {
   play_seats: [],
   play_room: [],
   lane_addons: [],
-  lane_addon_declarations: [],
+  // Current installation visibility and the worker that holds a study
+  // result can change without a new question.
+  lane_addon_declarations: ['lane_addon_asks'],
   browser_observation: [],
   patchbay: ['patchbay', 'lane_addon_impact'],
 }

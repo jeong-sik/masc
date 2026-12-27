@@ -216,6 +216,7 @@ type BoardPost implements BoardEntry & Node {
   id: ID!
   postId: String!
   author: String!
+  authorRevision: String
   title: String!
   body: String!
   flair: BoardFlair
@@ -278,6 +279,11 @@ type BoardPostDeletionPending {
 type BoardPostEdge {
   cursor: String!
   node: BoardPost!
+}
+
+type BoardPostEdited {
+  post: BoardPost!
+  unresolvedRecipients: [String!]!
 }
 
 enum BoardPostKind {
@@ -372,6 +378,16 @@ type BoardSubBoard implements Node {
   name: String!
   description: String!
   postCount: Int!
+}
+
+enum BoardSubBoardAccess {
+  OPEN
+  MEMBERS_ONLY
+  OWNER_ONLY
+}
+
+type BoardSubBoardCreationUnconfirmed {
+  detail: String!
 }
 
 type BoardSubBoardsReady {
@@ -601,6 +617,13 @@ enum CheckpointStatus {
   UNAVAILABLE
 }
 
+input CloseBoardPostInput {
+  expectedAuthorRevision: String!
+  postId: ID!
+  successorPostId: String
+  summary: String!
+}
+
 enum CompletionAuthorityKind {
   SYSTEM_LLM_AGENT
   HUMAN_OPERATOR
@@ -805,6 +828,16 @@ input CreateBoardPostInput {
 
 union CreateBoardPostResult = BoardPostCreated | BoardPostCreationUnconfirmed | BoardWriteFailed
 
+input CreateBoardSubBoardInput {
+  access: BoardSubBoardAccess!
+  description: String
+  members: [String!]!
+  name: String!
+  slug: String!
+}
+
+union CreateBoardSubBoardResult = BoardSubBoard | BoardSubBoardCreationUnconfirmed | BoardWriteFailed
+
 union DashboardEffectiveKeeperSurface = DashboardEffectiveKeeperSurfaceAvailable | DashboardEffectiveKeeperSurfaceUnavailable
 
 type DashboardEffectiveKeeperSurfaceAvailable {
@@ -982,6 +1015,11 @@ enum DashboardGateDecisionKind {
   REJECT
 }
 
+enum DashboardGateDecisionRoute {
+  DASHBOARD_GATE
+  KEEPER_REVIEW
+}
+
 enum DashboardGateDecisionSource {
   ALWAYS_ALLOWED
   AUTO_JUDGE
@@ -1113,6 +1151,7 @@ union DashboardGateOriginSource = DashboardGateOriginAdmittedSources | Dashboard
 
 type DashboardGatePendingApproval {
   approvalId: String!
+  decisionRoute: DashboardGateDecisionRoute
   keeperName: String!
   keeper: Keeper
   toolName: String!
@@ -1395,6 +1434,15 @@ union DeletePatchResult = DeletePatchSuccess | PatchAuthorityDenied | PatchNotFo
 type DeletePatchSuccess {
   id: String!
 }
+
+input EditBoardPostInput {
+  body: String!
+  expectedAuthorRevision: String!
+  postId: ID!
+  title: String!
+}
+
+union EditBoardPostResult = BoardPostEdited | BoardWriteFailed
 
 type EvidenceArtifact {
   reference: String!
@@ -2312,6 +2360,17 @@ type HarnessCalibrationStats {
   unreadableRecordCount: Int!
 }
 
+type HarnessCorrection {
+  verdict: HarnessVerdictRow!
+  latestReadableLabel: HarnessHumanLabel
+}
+
+type HarnessCorrections {
+  recent: [HarnessCorrection!]!
+  unreadableRecordCount: Int!
+  submittedNote(notesHash: String!): String
+}
+
 enum HarnessEvaluationGate {
   STRUCTURED_TOOL
   INVALID_VERDICT
@@ -2331,6 +2390,12 @@ type HarnessHealthSnapshot {
   recentVerdictsUnreadableCount: Int!
 }
 
+type HarnessHumanLabel {
+  decision: HarnessVerdictDecision!
+  timestamp: Float!
+  sharesSubmittedNote: Boolean!
+}
+
 enum HarnessVerdictDecision {
   APPROVE
   REJECT
@@ -2345,6 +2410,7 @@ type HarnessVerdictRow {
   reason: String!
   evaluatorRuntime: String!
   notesHash: String!
+  verificationId: String
 }
 
 type Keeper implements Node {
@@ -5290,9 +5356,13 @@ type Mutation {
   saveWebPushSubscription(auth: String!, endpoint: String!, p256dh: String!): WebPushSubscription!
   deleteWebPushSubscription(id: String!): Boolean!
   createBoardPost(input: CreateBoardPostInput!): CreateBoardPostResult!
+  createBoardSubBoard(input: CreateBoardSubBoardInput!): CreateBoardSubBoardResult!
+  editBoardPost(input: EditBoardPostInput!): EditBoardPostResult!
   addBoardComment(input: AddBoardCommentInput!): AddBoardCommentResult!
   castBoardVote(input: CastBoardVoteInput!): BoardEntryWriteResult!
   toggleBoardReaction(input: ToggleBoardReactionInput!): BoardEntryWriteResult!
+  closeBoardPost(input: CloseBoardPostInput!): BoardEntryWriteResult!
+  reopenBoardPost(input: ReopenBoardPostInput!): BoardEntryWriteResult!
   setBoardPostPinned(input: SetBoardPostPinnedInput!): BoardEntryWriteResult!
   deleteBoardPost(input: DeleteBoardPostInput!): DeleteBoardPostResult!
   confirmGoal(input: ConfirmGoalInput!): ConfirmGoalResult!
@@ -6411,6 +6481,7 @@ type PublishedArtifactDocument {
   revisions: [PublishedArtifactRevision!]!
   shared: Boolean!
   shareVersion: Int!
+  shareUrl: String
   workspaceMatched: Boolean!
   publishedArtifact: PublishedArtifact!
   selectedRevision: PublishedArtifactRevision!
@@ -6651,6 +6722,7 @@ type Query {
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!
   setupInventory: SetupInventory!
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
+  harnessCorrections: HarnessCorrections!
   gateToolEvents(windowMinutes: Int): GateToolEvents!
   tuiPreferences: TuiPreferences!
   toolQuality(n: Int, windowHours: Float): ToolQuality!
@@ -6726,6 +6798,11 @@ type Query {
   connectorTurns(after: String, before: String, first: Int, keepers: [String!], last: Int): ConnectorTurnsConnection!
   webPushKey: String!
   webPushSubscriptions: [WebPushSubscription!]!
+}
+
+input ReopenBoardPostInput {
+  expectedAuthorRevision: String!
+  postId: ID!
 }
 
 type Repository implements Node {

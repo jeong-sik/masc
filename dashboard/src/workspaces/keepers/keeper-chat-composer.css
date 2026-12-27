@@ -27,6 +27,32 @@
   min-width: 0;
 }
 
+.kp-scroll-bottom-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-2);
+  background: var(--bg-3);
+  color: var(--fg-1);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.kp-scroll-bottom-btn:hover {
+  background: var(--bg-4);
+  border-color: var(--line-3);
+}
+
+.kp-scroll-bottom-btn[data-has-unseen="true"] {
+  border-color: var(--brass-border);
+  background: var(--brass-soft);
+  color: var(--brass-1);
+}
+
 /* A message that did not go out, while another one is written in the box. */
 .kp-unsent-list {
   display: grid;
@@ -84,9 +110,6 @@
   }
 }
 
-/* A phone conversation: the message list is the one thing that scrolls, and
-   the composer is a single row under it: attach, the growing field, send.
-   Rows the composer adds (turn progress, attachments) sit above that row. */
 /* The history's first row, the toolbar, brings its own space, so the history starts at its top
    edge and a section bar that sticks there hides everything scrolled under it. */
 .ap-shell[data-mobile="true"] .kp-chat-list {
@@ -212,10 +235,6 @@
   flex: 1 1 100%;
 }
 
-.ap-shell[data-mobile="true"] .kp-composer-footer {
-  display: contents;
-}
-
 .ap-shell[data-mobile="true"] .kp-composer-meta,
 .ap-shell[data-mobile="true"] .kp-composer-actions {
   flex: none;
@@ -223,13 +242,26 @@
   gap: var(--sp-1);
 }
 
-.ap-shell[data-mobile="true"] .kp-composer-meta {
-  order: 1;
+/* Measure the actions as a group. Their middle column holds a touch
+   target even when following, so scrolling never moves Send or Attach. */
+.ap-shell[data-mobile="true"] .kp-composer > .kp-composer-footer {
+  display: grid;
+  grid-template-columns: auto minmax(var(--mobile-touch-target-min), 1fr) auto;
+  flex: 1 1 max-content;
+  gap: var(--sp-1);
 }
 
+.ap-shell[data-mobile="true"] .kp-scroll-bottom-btn {
+  justify-self: center;
+  width: var(--mobile-touch-target-min);
+  padding: 0;
+  touch-action: manipulation;
+}
+
+/* When the actions would squeeze the field below its writing width,
+   let them wrap together below a full-width draft. */
 .ap-shell[data-mobile="true"] .kp-composer .kp-textarea {
-  order: 2;
-  flex: 1 1 0;
+  flex: 1 1 12em;
   min-height: var(--mobile-touch-target-min);
   max-height: 40dvh;
   padding: var(--sp-2) var(--sp-3);
@@ -238,7 +270,7 @@
 }
 
 .ap-shell[data-mobile="true"] .kp-composer-actions {
-  order: 3;
+  grid-column: 3;
 }
 
 .ap-shell[data-mobile="true"] .kp-composer-send {

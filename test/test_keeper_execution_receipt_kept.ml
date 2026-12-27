@@ -278,8 +278,10 @@ let test_midnight () =
   let midnight = Float.floor (Unix.gettimeofday () /. 86400.) *. 86400. in
   let append_at ts ended_at =
     let paths = ref [] in
-    Receipt.append_notifying_commit ~ts config (receipt ~ended_at)
-      ~on_committed:(fun path -> paths := path :: !paths);
+    ignore
+      (Receipt.append_notifying_commit ~ts config (receipt ~ended_at)
+         ~on_committed:(fun path -> paths := path :: !paths)
+       : Receipt.operator_disposition);
     match !paths with
     | [path] -> path
     | _ -> fail "expected one commit"
@@ -315,8 +317,53 @@ let test_manifest_failure () =
   with_workspace @@ fun config ->
   let outcome = append_with_gap config ~on_committed:ignore
       ~on_appended:(fun () -> failwith "manifest I/O") in
-  check (result unit string) "receipt still published" (Ok ()) outcome;
+  check bool "receipt still published with healthy disposition" true
+    (outcome = Ok (Receipt.Disp_pass, Receipt.Reason_healthy));
   check_both_readers config "confirmed receipt" (Some first)
+;;
+
+let test_append_notifying_commit_evaluates_disposition_once () =
+  with_workspace @@ fun config ->
+  Log.set_level Log.Info;
+  let unmapped_metric = Keeper_metrics.(to_string ReceiptUnmappedDisposition) in
+  let failures_metric = Keeper_metrics.(to_string ExecutionReceiptFailures) in
+  let failure_labels =
+    [ "keeper", keeper_name
+    ; "site", Keeper_execution_receipt_failure_site.(to_label Unmapped_disposition)
+    ]
+  in
+  let unmapped_before = Otel_metric_store.metric_value_or_zero unmapped_metric () in
+  let failures_before =
+    Otel_metric_store.metric_value_or_zero failures_metric ~labels:failure_labels ()
+  in
+  let since_seq = (Log.Ring.bounds ()).total - 1 in
+  let row =
+    { (receipt ~ended_at:first) with
+      outcome = `Ok
+    ; terminal_reason = Keeper_terminal_reason.Completed
+    ; runtime_outcome = Receipt.Runtime_not_observed
+    }
+  in
+  let disposition =
+    Receipt.append_notifying_commit config row ~on_committed:ignore
+  in
+  check bool "append_notifying_commit returns the unmapped disposition" true
+    (disposition = (Receipt.Disp_unknown, Receipt.Reason_unmapped_runtime_state));
+  let unmapped_after = Otel_metric_store.metric_value_or_zero unmapped_metric () in
+  let failures_after =
+    Otel_metric_store.metric_value_or_zero failures_metric ~labels:failure_labels ()
+  in
+  check (float 0.0) "ReceiptUnmappedDisposition incremented once"
+    (unmapped_before +. 1.0) unmapped_after;
+  check (float 0.0) "ExecutionReceiptFailures incremented once"
+    (failures_before +. 1.0) failures_after;
+  let unmapped_warns =
+    Log.Ring.recent ~since_seq ~module_filter:"Keeper" ~order:`Oldest_first ()
+    |> List.filter (fun (entry : Log.Ring.entry) ->
+      entry.level = Log.Warn
+      && String.starts_with ~prefix:"operator_disposition: unmapped" entry.message)
+  in
+  check int "operator_disposition unmapped warning logged once" 1 (List.length unmapped_warns)
 ;;
 
 let interrupted_receipt_path config (receipt : Receipt.t) =
@@ -379,8 +426,11 @@ let test_interrupted_backfill () =
   with_workspace @@ fun config ->
   let midnight = Float.floor (Unix.gettimeofday () /. 86400.) *. 86400. in
   let newer_day trace_id ended_at =
-    Receipt.append_notifying_commit ~ts:(midnight +. 0.5) config
-      { (receipt ~ended_at) with trace_id } ~on_committed:ignore in
+    ignore
+      (Receipt.append_notifying_commit ~ts:(midnight +. 0.5) config
+         { (receipt ~ended_at) with trace_id } ~on_committed:ignore
+       : Receipt.operator_disposition)
+  in
   newer_day "middle" first;
   newer_day "latest" second;
   check_both_readers config "newer day retained" (Some second);
@@ -391,9 +441,11 @@ let test_interrupted_backfill () =
   (match Finish.with_run ~config ~keeper_name ~trace_id:earlier.trace_id ~keeper_turn_id:7
      (fun state ->
        Finish.enter_driver state;
-       Receipt.append_notifying_commit ~ts:(midnight -. 0.5) config earlier
-         ~on_committed:(fun receipt_path ->
-           Finish.published state ~runtime_id:earlier.runtime_id ~receipt_path);
+       ignore
+         (Receipt.append_notifying_commit ~ts:(midnight -. 0.5) config earlier
+            ~on_committed:(fun receipt_path ->
+              Finish.published state ~runtime_id:earlier.runtime_id ~receipt_path)
+          : Receipt.operator_disposition);
        Finish.attempt state ~runtime_id:"delayed";
        raise cause) with
    | _ -> fail "operator interrupt swallowed"
@@ -550,6 +602,8 @@ let () =
         ; test_case "one link per day across midnight" `Quick test_midnight
         ; test_case "declined guard has no publication" `Quick test_guard_declines
         ; test_case "manifest failure preserves publication" `Quick test_manifest_failure
+        ; test_case "append_notifying_commit evaluates disposition once" `Quick
+            test_append_notifying_commit_evaluates_disposition_once
         ; test_case "commit survives interruption before notification" `Quick test_interrupt_committed
         ; test_case "an interrupted backfill links its own day" `Quick test_interrupted_backfill
         ; test_case "a broadcast leaves out the error's words" `Quick

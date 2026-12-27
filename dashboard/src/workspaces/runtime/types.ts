@@ -400,7 +400,27 @@ export interface MultiAccountIntegrationsResponse {
   readonly integrations?: readonly MultiAccountIntegration[]
 }
 
-export interface LaneAddonAskRow {
+/** Relative lanes advertised by the installation's presentation. */
+export interface StudyLanes {
+  readonly questions_lane: string
+  readonly measures_lane: string
+  readonly review_lane: string
+  readonly scorecard_lane: string
+  readonly topics_lane: string
+  readonly sessions_lane: string
+}
+
+export interface StudyAddress extends StudyLanes {
+  readonly instance_id: string
+}
+
+/** The declaration can offer a quiz before any worker can show its results. */
+export type LaneAddonAskTarget =
+  | { readonly study: StudyAddress | { readonly state: 'waiting_for_worker' | 'disabled' }; readonly addon_id?: never; readonly answer_instance_id?: never }
+  | { readonly study?: never; readonly addon_id: string; readonly answer_instance_id?: string }
+  | { readonly study?: never; readonly addon_id?: never; readonly answer_instance_id?: never }
+
+export type LaneAddonAskRow = LaneAddonAskTarget & {
   readonly declaration_id: string
   /** The title of the Add-on's package, which names who asks. */
   readonly title: string
@@ -520,6 +540,7 @@ export interface LaneAddonInstanceRow {
       readonly readings: readonly LaneAddonReadingSpec[]
       /** Absent when the package declares no row action; parsed by `addon-row-actions.ts`. */
       readonly actions?: unknown
+      readonly study?: unknown
     }
     /** Wire values the rack model parses (`addon-rack.ts`); nothing reads them before that. */
     readonly outputs?: unknown

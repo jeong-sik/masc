@@ -116,7 +116,7 @@ let submit_ask_modal ~now (m : Model.t) =
           (Rbac.deny_reason_say reason) m
       , [] )
   | Some (Rbac.Allowed, modal) -> (
-      match Ask_modal_draft.ask_live_status m modal.ask.ask_id with
+      match Ask_modal_draft.ask_live_status m modal with
       | Model.Ask_live_closed ->
           ( Model.with_toast ~now ~level:Model.Toast_warning
               (Say.make ~ko:"이미 응답되었거나 철회된 질문입니다"
@@ -231,28 +231,14 @@ let fast_approve_top ~now (m : Model.t) =
               }
           in
           ({ m with attention }, [ cmd ])
-      | Attention.Payload_gate g -> (
-          match Rbac.decide m.auth_session Rbac.Admin_only with
-          | Rbac.Denied reason ->
-              ( Model.with_toast ~now ~level:Model.Toast_warning
-                  (Rbac.deny_reason_say reason) m
-              , [] )
-          | Rbac.Allowed ->
-              let attention =
-                Attention.mark_in_flight ~id:entry.id m.attention
-                |> Attention.advance_past_in_flight
-                     ~query:(active_attention_query m)
-              in
-              let cmd =
-                Cmd.Http_post
-                  {
-                    epoch = m.epoch;
-                    req =
-                      Cmd.Post_gate_resolution
-                        { id = g.id; approved = true; reason = None };
-                  }
-              in
-              ({ m with attention }, [ cmd ]))
+      | Attention.Payload_gate { decision_route = None; _ } -> (m, [])
+      | Attention.Payload_gate { id; decision_route = Some via; _ } ->
+          let attention =
+            Attention.mark_in_flight ~id:entry.id m.attention
+            |> Attention.advance_past_in_flight ~query:(active_attention_query m)
+          in
+          let req = Cmd.Post_gate_resolution { id; via; approved = true; reason = None } in
+          ({ m with attention }, [ Cmd.Http_post { epoch = m.epoch; req } ])
       | Attention.Payload_ask ask ->
           (* NEVER blindly submit choice #1 on Y / Alt+Y — open the dedicated
              Ask Answer Modal while preserving any composer draft. *)

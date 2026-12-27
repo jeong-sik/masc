@@ -21,9 +21,14 @@ val label_verdict_to_string : label_verdict -> string
 val verdict_to_string : Task.Anti_rationalization.verdict -> string
 val verdict_of_string : string -> Task.Anti_rationalization.verdict option
 
+type notes_hash = private string
+
+type review_source = private { verification_id : string; attempt : int }
+
 type verdict_record = {
   record_type : record_type;
-  notes_hash : string;
+  notes_hash : notes_hash;
+  review_source : review_source option;
   task_id : string;
   task_title : string;
   agent_name : string;
@@ -37,18 +42,20 @@ type verdict_record = {
 
 type label_record = {
   record_type : record_type;
-  notes_hash : string;
+  notes_hash : notes_hash;
   human_verdict : label_verdict;
   labeler : string;
   reason : string;
+  shared_note : Harness_note.t option;
   timestamp : float;
 }
 
 type divergence = {
-  notes_hash : string;
+  notes_hash : notes_hash;
   evaluator_verdict : Task.Anti_rationalization.verdict;
   human_verdict : label_verdict;
   task_title : string;
+  shared_note : Harness_note.t option;
 }
 
 (** One row of the store, as one of its two writers wrote it. *)
@@ -56,9 +63,8 @@ type stored_record =
   | Verdict of verdict_record
   | Label of label_record
 
-(** The newest rows of the store, oldest first. [unreadable_rows] counts the
-    rows of the window {!stored_record_of_json} refused; they are in neither
-    list. *)
+(** The newest rows of the store, oldest first. [unreadable_rows] counts
+    malformed JSON and rows the record decoder refused. *)
 type window = {
   verdicts : verdict_record list;
   labels : label_record list;
@@ -70,6 +76,10 @@ type divergence_scan = {
   unreadable_rows : int;  (** As in {!window}. *)
 }
 
+type examples_unavailable =
+  | Read_failed of Dated_jsonl.read_error
+  | Incomplete_history of int
+
 type correct_verdict =
   | Verdict_approve
   | Verdict_reject of string
@@ -78,7 +88,7 @@ val correct_verdict_to_string : correct_verdict -> string
 
 type calibration_example = {
   task_title : string;
-  notes_excerpt : string;
+  notes_excerpt : Harness_note.t option;
   correct_verdict : correct_verdict;
 }
 
@@ -91,7 +101,10 @@ val store : base_path:string -> Dated_jsonl.t
 
 (** {1 Hashing} *)
 
-val notes_hash : task_title:string -> notes:string -> string
+val notes_hash_of_string : string -> (notes_hash, string) result
+(** The same canonical submission identifier for stored rows and operator input. *)
+
+val notes_hash : task_title:string -> notes:string -> notes_hash
 (** SHA256 hex digest of [(task_title ^ "\n" ^ notes)].
     Used to cross-reference verdict and label records. *)
 
@@ -102,6 +115,14 @@ val install_written_observer : (base_path:string -> unit) -> unit
     {!record_human_label} call after they append a record (RFC-0480 §3.4).
     An append that raises calls nothing. The observer must not raise. *)
 
+val record_review_verdict :
+  base_path:string ->
+  original:Verifier_review_original.t ->
+  result:Task.Anti_rationalization.review_result ->
+  unit
+(** A retained review supplies both the request and its exact attempt.
+    The verdict holds a reference. It does not copy the submission body. *)
+
 val record_verdict :
   base_path:string ->
   task_id:string ->
@@ -109,7 +130,7 @@ val record_verdict :
   result:Task.Anti_rationalization.review_result ->
   unit ->
   unit
-(** Append a verdict record to the JSONL store. A result without a verdict is
+(** Append a standalone verdict without a retained review. A result without a verdict is
     a no-op: nobody judged, so there is nothing to remember. The row's
     [producer_execution] is [null]: a retained review original freezes the
     generator runtime, not the identity of the submitting response, so the
@@ -117,38 +138,61 @@ val record_verdict :
 
 val record_human_label :
   base_path:string ->
-  notes_hash:string ->
+  shared_note:Harness_note.t option ->
+  notes_hash:notes_hash ->
   human_verdict:label_verdict ->
   labeler:string ->
   reason:string ->
   unit
-(** Append a human label for ground-truth tracking. *)
+(** Append a human judgment. A new judgment replaces the previous
+    quotation even when [shared_note] is [None]. The reason stays private. *)
 
 (** {1 Reading} *)
 
 val stored_record_of_json : Yojson.Safe.t -> (stored_record, string) result
-(** The inverse of the two writers above, and the only decoder of a stored
-    row. Every key a writer writes is required, and [generator_runtime],
+(** The inverse of the writers above, and the only decoder of a stored
+    row. Only an explicit share writes [shared_note].
+    Only a retained review writes [review_source]. When present it
+    must name a verification and an attempt. [generator_runtime],
     [producer_execution] and [evaluator_execution] are [null] for [None]. A
     row with such a key missing or repeated, a value of another JSON type, or
     a verdict, label or record type outside the current vocabulary is an
     [Error] naming the key. A key no writer writes is not looked at. *)
 
-val read_window :
-  ?since:string -> ?until:string -> base_path:string -> max_rows:int -> unit -> window
-(** Decode at most the newest [max_rows] rows, within the ["YYYY-MM-DD"] date
-    filters when given. Every reader of the store goes through this. *)
+type history
+
+val read_history :
+  ?since:string -> ?until:string -> base_path:string -> max_rows:int -> unit ->
+  (history, Dated_jsonl.read_error) result
+(** Read the newest [max_rows] physical rows within the inclusive UTC dates
+    supplied. A missing store has no entries. A failed read has no answer. *)
+
+val window : ?max_rows:int -> history -> window
+(** Select the newest [max_rows] rows before separating verdicts and labels.
+    Omit the limit for all rows from the same read. *)
 
 (** {1 Analysis} *)
 
+val read_evaluator_window :
+  ?since:string -> ?until:string -> base_path:string -> unit ->
+  (window, Dated_jsonl.read_error) result
+(** The physical rows used to select calibration examples. *)
+
+val latest_judgments : window -> (verdict_record * label_record option) list
+(** The last recorded machine verdict for each title and submission, paired
+    with the last human judgment in this window. Labels alone have no case. *)
+
 val find_divergences :
-  ?since:string -> ?until:string -> base_path:string -> unit -> divergence_scan
+  ?since:string -> ?until:string -> base_path:string -> unit ->
+  (divergence_scan, Dated_jsonl.read_error) result
 (** Find cases where evaluator and human verdicts disagree.
     Date filters use ["YYYY-MM-DD"] format. *)
 
-val select_examples : base_path:string -> max_examples:int -> calibration_example list
+val select_examples : base_path:string -> max_examples:int ->
+  (calibration_example list, examples_unavailable) result
 (** Select few-shot calibration examples from recent divergences.
-    Prioritizes false positives (evaluator approve + human reject). *)
+    Prioritizes false positives (evaluator approve + human reject). An incomplete
+    read cannot establish which human verdict is current. *)
 
 val format_few_shot_block : calibration_example list -> string
 (** Format examples into a text block for prompt injection.

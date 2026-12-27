@@ -13,6 +13,7 @@ export interface Shot {
   /** The page as a person sees it, by the SHA-256 of its bytes. `glance` is the page folded for a model. */
   readonly picture: string
   readonly glance: string
+  readonly render?: string
 }
 
 export interface DraftPromise {
@@ -75,6 +76,8 @@ export interface Round {
 export interface Word {
   readonly draft: number
   readonly frame: string
+  /** A position by itself does not identify a drawing. */
+  readonly picture?: string
   readonly x: number
   readonly y: number
   readonly say: string
@@ -152,7 +155,7 @@ const FacetWord = Schema.Literal(...FACETS)
 const Offset = Schema.optional(FromOne)
 
 const ShotShape: WireSchema<Shot> = Schema.Struct({
-  frame: Schema.NonEmptyString, width: Schema.Positive, height: Schema.Positive, picture: Sha, glance: Sha,
+  frame: Schema.NonEmptyString, width: Schema.Positive, height: Schema.Positive, picture: Sha, glance: Sha, render: Schema.optional(Sha),
 })
 
 const DraftShape: WireSchema<Draft> = Schema.Struct({
@@ -194,9 +197,14 @@ const RoundShape: WireSchema<Round> = Schema.Struct({
 }).pipe(Schema.filter<Round>(({ order, answer }) => answer?.answer !== 'this' || order.includes(answer.draft)
   || 'The answer names a draft that was not shown'))
 
+const wordFields = {
+  draft: FromOne, frame: Schema.NonEmptyString, picture: Schema.optional(Sha),
+  x: Schema.NonNegativeInt, y: Schema.NonNegativeInt, say: Schema.String,
+}
+export const readWord = Schema.decodeUnknownSync(Schema.Struct(wordFields))
+
 const PinShape: WireSchema<Pin> = Schema.Struct({
-  id: FromOne, draft: FromOne, frame: Schema.NonEmptyString, x: Schema.NonNegativeInt, y: Schema.NonNegativeInt,
-  mark: Schema.optional(Schema.String), on: Schema.optional(Schema.String), say: Schema.String, at: Seconds,
+  ...wordFields, id: FromOne, mark: Schema.optional(Schema.String), on: Schema.optional(Schema.String), at: Seconds,
 })
 
 const CardShape: WireSchema<Card> = Schema.Struct({
@@ -236,11 +244,33 @@ const PieceShape: WireSchema<Piece> = Schema.Struct({
   base64: Schema.NonEmptyString, next: Offset,
 })
 
+// Only these two patterns and measured hex colours can reach a swatch.
+const Paint = Schema.String.pipe(Schema.pattern(/^(?:#[0-9a-f]{6}(?:[0-9a-f]{2})?|gradient|picture)$/i))
+const Length = Schema.Finite.pipe(Schema.nonNegative())
+const ElementShape = Schema.Struct({
+  mark: Schema.NonEmptyString, tag: Schema.NonEmptyString, label: Schema.String, part: Schema.optional(Schema.NonEmptyString),
+  x: Schema.Finite, y: Schema.Finite, width: Length, height: Length, fill: Schema.optional(Paint),
+  font: Schema.optional(Schema.Struct({
+    family: Schema.NonEmptyString, size: Length, weight: Length, style: Schema.optional(Schema.NonEmptyString),
+    ink: Schema.optional(Paint),
+  })),
+})
+export type MeasuredElement = typeof ElementShape.Type
+const Inspection = Schema.Struct({ path: Schema.Array(ElementShape) })
+
+const Lines = Schema.Array(Schema.String)
+const Difference = Schema.Union(
+  Schema.Struct({ changes: Lines, same: Lines }),
+  Schema.Struct({ asked: Lines, followed: Lines, unasked: Lines, same: Lines }),
+)
+
 /** What the worker answers when a reading or an act is confirmed. */
 export interface Results {
   readonly board: FrontPage
   readonly design: DesignPage
   readonly picture: Piece
+  readonly inspect: typeof Inspection.Type
+  readonly compare: typeof Difference.Type
   readonly pin: Pin
   readonly unpin: null
   readonly reader: Pick<DesignPage, 'readers'>
@@ -250,6 +280,8 @@ export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results
   board: Schema.decodeUnknownSync(FrontShape),
   design: Schema.decodeUnknownSync(DesignShape),
   picture: Schema.decodeUnknownSync(PieceShape),
+  inspect: Schema.decodeUnknownSync(Inspection),
+  compare: Schema.decodeUnknownSync(Difference),
   pin: Schema.decodeUnknownSync(PinShape),
   unpin: () => null,
   reader: Schema.decodeUnknownSync(Schema.Struct({ readers: Schema.Array(Schema.String) })),

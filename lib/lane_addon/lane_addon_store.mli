@@ -48,6 +48,12 @@ val preserve : t -> Lane_addon_types.evidence -> (unit, string) result
     durable record that names the evidence below {!preserved_directory}, so the
     evidence, and everything it names, stays until that record is deleted, which
     MASC never does. Write the evidence first. *)
+val keep_record_cursor : t -> scope:Yojson.Safe.t -> Yojson.Safe.t -> (string, string) result
+(** Preserve a collection's positions under the supplied record grant.
+    The returned cursor is the digest of the positions. *)
+val read_record_cursor : t -> scope:Yojson.Safe.t -> string -> (Yojson.Safe.t option, string) result
+(** [None] for an unknown cursor in this grant. A damaged link or an
+    unreadable position blob returns [Error]. *)
 val read_blob : ?max_bytes:int -> t -> Lane_addon_types.evidence -> (string, string) result
 (** [max_bytes] rejects a retained file before allocating its complete body.
     When the canonical 2-hex shard is absent, a verified pre-existing flat file

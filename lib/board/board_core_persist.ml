@@ -875,6 +875,7 @@ let create_post_with_audience
                 ; audience = Some audience
                 ; created_at = now
                 ; content_updated_at = now
+                ; author_change_id = None
                 ; updated_at = now
                 ; expires_at
                 ; votes_up = 0
@@ -992,6 +993,7 @@ let update_post_with_outcome
       ~post_id
       ~editor
       ~content
+      ?(check_current = fun _ -> Ok ())
       ?title
       ?body
       ?new_author
@@ -1085,6 +1087,10 @@ let update_post_with_outcome
                        (Agent_id.to_string existing.author))))
           | Some existing ->
             let next_author_result =
+              (* Replanning can adapt the recipient lookup to new inputs.
+                 It cannot decide that an author saw a concurrent edit.
+                 Check every attempt while this writer owns the post. *)
+              let* () = check_current existing in
               match new_author with
               | None -> Ok existing.author
               | Some value -> Agent_id.of_string value
@@ -1125,6 +1131,7 @@ let update_post_with_outcome
                         ; updated_at = now
                         }
                       in
+                      let edited = if content_changed then record_author_change edited else edited in
                       replace_post store edited
                       |> Result.map (fun () ->
                         { edited; recorded_audience = audience; unresolved; content_changed }))

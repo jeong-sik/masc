@@ -142,8 +142,11 @@ it('says before the answer is handed in whether the Keeper will hear of it', asy
 })
 
 it('says why when the answer is written down and the Keeper did not hear of it', async () => {
-  between = async (path) => path.endsWith('/ask-answer')
-    ? Response.json({ recorded: true, told: { keeper: 'bakery', delivered: false, detail: 'its queue is closed' } })
+  between = async (path, body) => path.endsWith('/ask-answer') && Array.isArray(body.answers)
+    ? Response.json({
+        recorded: true, declaration_id: board, ask_id: body.ask_id, answer_count: body.answers.length,
+        told: { keeper: 'bakery', delivered: false, detail: 'its queue is closed' },
+      })
     : undefined
   openQuestion()
   await press('비슷합니다')

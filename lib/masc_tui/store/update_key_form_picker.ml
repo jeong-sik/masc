@@ -108,6 +108,8 @@ let step_field ~delta (m : Model.t) (modal : Model.inline_modal_state)
       pick
         [ "boot"; "pause"; "resume"; "shutdown"; "reset" ]
         (String.lowercase_ascii value)
+  | Nav.Addon_decl_form { mode = `Create; _ }, key when Study_registration.is_source key ->
+      pick Study_registration.switches value
   | Nav.Addon_invoke_action { action_names; _ }, "addon_action_name" ->
       pick action_names value
   | Nav.Ma_keeper_assign_form _, "ma_runtime_id" ->
@@ -135,6 +137,7 @@ let step_field ~delta (m : Model.t) (modal : Model.inline_modal_state)
       | Nav.Harness_overrule _
       | Nav.Task_cancel _
       | Nav.Goal_drop _
+      | Nav.Goal_measure_form _
       | Nav.Schedule_form
       | Nav.Repo_add_form
       | Nav.Board_new_post
@@ -150,6 +153,7 @@ let step_field ~delta (m : Model.t) (modal : Model.inline_modal_state)
       | Nav.Ma_keeper_create_form
       | Nav.Ma_keeper_turn_form _
       | Nav.Board_comment _
+      | Nav.Board_author_form _
       | Nav.Github_token_form _
       | Nav.Code_finder_form
       | Nav.Code_search_form

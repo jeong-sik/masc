@@ -267,7 +267,6 @@ let deferred_names_absent_from ~declared_names ~actual_names =
 ;;
 
 let prepare_agent_setup
-      ~outside_text
       ?preview
       ?observation_token
       ?(answer_source_ids = [])
@@ -309,7 +308,8 @@ let prepare_agent_setup
       ?hitl_resolutions
       ?on_gate_deferred
       ()
-  : (Keeper_run_tools_hooks.agent_setup, Agent_core.Error.t) result
+  : (Keeper_run_tools_hooks.agent_setup * Keeper_outside_text.review_handler,
+     Agent_core.Error.t) result
   =
   let open Result.Syntax in
   let runtime_id_string = runtime_id in
@@ -919,12 +919,6 @@ let prepare_agent_setup
     ~skill_projection_diagnostics:preparation.diagnostics
     ?runtime_manifest_context ?runtime_manifest_append ()
   in
-  (* Official clients invoke the host with no chat approval callback.
-     A chat gate on Agent Core runs first and settles its own question.
-     Only a call that has not been held can reach this durable path. *)
-  let pre_tool_use = Keeper_outside_text.before_call ?clock:(Eio_context.get_clock_opt ()) outside_text
-    ~identity_tool_index:setup.Keeper_run_tools_hooks.identity_tool_index
-    ~on_review:gate_outside_text in
-  let outer = { Agent_core.Hooks.empty with pre_tool_use = Some pre_tool_use } in
-  let hooks = Agent_core.Hooks.compose ~outer ~inner:setup.hooks in
-  Ok { setup with hooks }
+  (* The selected host installs one guard. Both share the same continuation,
+     held grants and deferral callback from this tool bundle. *)
+  Ok (setup, gate_outside_text)

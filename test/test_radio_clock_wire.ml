@@ -108,6 +108,23 @@ let program () =
     [ W.names_line; action "song"; error "the line is not JSON"; action "ambience" ]
     lines
 
+let source_id () =
+  let out = Unix.open_process_args_in "../bin/masc_radio_decide.exe" [| "masc-radio-decide"; "--source-id" |] in
+  let lines = In_channel.input_lines out in
+  let status = Unix.close_process_in out in
+  match Radio_source_generated.stamp with
+  | Some expected ->
+      (match status with
+       | Unix.WEXITED 0 -> ()
+       | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
+           Alcotest.fail "the program did not exit 0 on --source-id");
+      Alcotest.(check (list string)) "source id" [ expected ] lines
+  | None ->
+      (match status with
+       | Unix.WEXITED 1 -> ()
+       | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
+           Alcotest.fail "the program did not exit 1 when radio source ID is unavailable")
+
 (* The radio worker builds its names from its own types and refuses a
    decider whose first line differs, so a change on one side alone would stop
    every comparison in production. *)
@@ -200,4 +217,5 @@ let () =
           Alcotest.test_case "refusals" `Quick refusals;
           Alcotest.test_case "verify the shadow before explaining a difference" `Quick verify_shadow;
           Alcotest.test_case "program" `Quick program;
+          Alcotest.test_case "source id" `Quick source_id;
           Alcotest.test_case "the radio worker writes the same names" `Quick python_names ] ) ]

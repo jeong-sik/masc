@@ -6,9 +6,11 @@ import { differ } from '../difference/differ.ts'
 import { MARK, TooMuch } from '../expand.ts'
 import type { Eyes } from './browser.ts'
 import type { Bytes } from './bytes.ts'
+import { Refusal } from '../expression.ts'
 import type { Fetcher } from '../fetch.ts'
 import type { FontFolder } from '../fonts.ts'
 import { nameOf } from '../frames.ts'
+import { lift } from '../lift/lift.ts'
 import { outline } from '../outline.ts'
 import type { Answers, Ask, Piece, Question, Shown } from '../protocol.ts'
 import { remember, type Remembered } from '../remember.ts'
@@ -24,7 +26,7 @@ import { edited } from './edits.ts'
 import { elementAt } from './element.ts'
 import { within } from './limits.ts'
 import { readChanges, readLines } from './lines.ts'
-import { placeAt } from './place.ts'
+import { inspectAt, placeAt } from './place.ts'
 import { refuse, Refused } from './refused.ts'
 
 export interface Kit { readonly bytes: Bytes; readonly eyes: Eyes; readonly fonts: FontFolder; readonly fetcher: Fetcher; readonly ending: AbortSignal }
@@ -34,6 +36,7 @@ export type Answerer = { readonly [A in Asked]: (question: Extract<Question, { r
 
 const MARKED = /^e\d+(\/e\d+)*$/
 const heavy = (problem: unknown): never => { throw problem instanceof TooMuch ? new Refused('too_heavy', [problem.message]) : problem }
+const unread = (problem: unknown): never => { throw problem instanceof Refusal ? new Refused('unreadable', [problem.message]) : problem }
 
 export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answerer {
   const facts = async (name: string): Promise<Remembered> => JSON.parse((await bytes.find(name, 'the facts of a drawing')).toString('utf8')) as Remembered
@@ -80,6 +83,7 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
     }),
     differ: async ({ before, after, marks }) => differ(await Promise.all(before.map(facts)), await Promise.all(after.map(facts)), marks),
     place: async question => placeAt(await facts(question.facts), question.x, question.y),
+    inspect: async question => inspectAt(await facts(question.facts), question.x, question.y),
     look: ({ draft, frame, at, scale, state, stress, moments, cases }) => inTurn(async hand => {
       if ([state, stress, moments, cases].filter(Boolean).length > 1) return refuse('bad_question', 'look at a state, at other content, at moments or at cases, one at a time')
       const odd = [at, ...(cases ?? []).map(one => one.at)].find(mark => mark !== undefined && !MARKED.test(mark))
@@ -128,6 +132,6 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
       const { files, lost } = await carry({ name, version, story, lang, foundation, sheet: specimen ? undefined : html, parts, assets, page: drawn, drawings }, fonts).catch(heavy), packed = tar(files)
       return { tar: await bytes.put(packed), bytes: packed.length, files: files.map(f => ({ name: f.name, bytes: f.data.length })), lost }
     },
-    lift: async () => refuse('bad_question', 'this program does not read other formats yet'),
+    lift: ({ from, bytes: name, name: called, lang }) => inTurn(async () => lift(from, await bytes.find(name, 'what is to be read'), called, lang, eyes).catch(unread)),
   }
 }

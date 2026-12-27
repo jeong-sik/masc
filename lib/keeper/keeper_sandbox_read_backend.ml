@@ -89,8 +89,9 @@ let confined_path_of_host ~config ~meta ~host_path =
    argv to avoid coupling the two surfaces. The trailing
    [program ; arg1 ; ... ] is appended by the caller via
    [build_docker_argv ~command_argv]. *)
-let build_docker_argv ~image ~container_name ~base_path ~host_root ~croot
+let build_docker_argv ~image ~limits ~container_name ~base_path ~host_root ~croot
     ~uid ~gid ~seccomp_args ~secret_args ~command_argv =
+  let launch = Keeper_sandbox_docker_launch.resolve ~image ~limits in
   Keeper_sandbox_runtime.docker_command_argv ()
   @ [
       "run";
@@ -104,19 +105,14 @@ let build_docker_argv ~image ~container_name ~base_path ~host_root ~croot
   @ Keeper_sandbox_runtime.docker_run_pull_never_args ()
   @ Keeper_sandbox_runtime.docker_sandbox_env_args
       ~base_path
-  @ Keeper_sandbox_runtime.docker_nofile_args ()
+  @ launch.resource_args
   @ Env_config_sandbox.Hardening.read_only_rootfs_args
-  @ [ "--tmpfs"
-    ; Env_config_sandbox.Hardening.tmpfs_mount ()
-    ; "--cap-drop=ALL"
+  @ [ "--cap-drop=ALL"
     ; "--security-opt"
     ; "no-new-privileges"
   ]
   @ seccomp_args
   @ [
-    "--pids-limit";
-    string_of_int (Env_config_sandbox.Hardening.pids_limit ());
-    "--memory"; Env_config_sandbox.Hardening.memory ();
     "-v"; host_root ^ ":" ^ croot ^ ":ro";
     "--workdir"; croot;
     "--network"; "none";
@@ -128,7 +124,7 @@ let build_docker_argv ~image ~container_name ~base_path ~host_root ~croot
   @ secret_args
   @ [
     "--entrypoint"; "";
-    image;
+    launch.image;
   ]
   @ command_argv
 
@@ -443,7 +439,7 @@ let run_captured ?read_authority ?turn_sandbox_factory
           | Ok secret_projection ->
           Eio_guard.protect ~finally:secret_projection.cleanup (fun () ->
             docker request (fun ~command_argv ->
-              Ok (build_docker_argv ~image ~container_name ~base_path:config.base_path
+              Ok (build_docker_argv ~image ~limits:meta.docker_limits ~container_name ~base_path:config.base_path
                 ~host_root ~croot ~uid ~gid ~seccomp_args
                 ~secret_args:secret_projection.docker_args ~command_argv)))
 

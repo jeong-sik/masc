@@ -123,6 +123,7 @@ type get_request =
   | Get_addon_history
   | Get_addon_impact of Wire_addon_impact.target
   | Get_addon_logs of Wire_addon_impact.log_target
+  | Get_study of Wire_study.request
   | Get_mcp_clients
   | Get_sandboxes
   | Get_keeper_sandbox of { keeper : string }
@@ -241,6 +242,7 @@ type post_request =
     }
   | Post_gate_resolution of {
       id : string;
+      via : Wire_gate.decision_route;
       approved : bool;
       reason : string option;
     }
@@ -425,6 +427,10 @@ type post_request =
       goal_id : string;
       expected_workspace : Wire_common.expected_workspace;
     }
+  | Post_goal_measure of {
+      modal_submission_id : int;
+      request : Wire_goal_record.request;
+    }
   | Post_goal_upsert of {
       id : string option;
       title : string;
@@ -433,6 +439,12 @@ type post_request =
       priority : int option;
       due_date : string option;
       expected_workspace : Wire_common.expected_workspace option;
+    }
+  | Post_board_author of {
+      post_id : string;
+      modal_submission_id : int;
+      version : Wire_board.author_version;
+      change : Wire_board.author_change;
     }
   | Post_board_pin of {
       post_id : string;
@@ -872,6 +884,7 @@ let get_request_path = function
   | Get_addon_history -> Wire_lane_addons.lane_addon_history_path
   | Get_addon_impact target -> Wire_addon_impact.path target
   | Get_addon_logs target -> Wire_addon_impact.logs_path target
+  | Get_study request -> Wire_study.path request.query
   | Get_mcp_clients -> Wire_mcp_clients.mcp_clients_path
   | Get_sandboxes -> Wire_infra.infra_sandboxes_path
   | Get_keeper_sandbox { keeper } ->
@@ -968,9 +981,9 @@ let get_request_path = function
 let post_request_path = function
   | Post_ask_answer _ -> Wire_approvals.keeper_ask_answer_path
   | Post_tool_approval _ -> Wire_approvals.keeper_tool_approval_path
-  | Post_gate_resolution _ -> "/api/v1/dashboard/gate/resolve"
+  | Post_gate_resolution { via; _ } -> Wire_gate.decision_path via
   | Post_goal_transition _ -> "/api/v1/tools/masc_goal_transition"
-  | Post_goal_confirmation _ -> "/graphql"
+  | Post_goal_confirmation _ | Post_board_author _ -> "/graphql"
   | Post_verification_verdict _ -> Wire_verification.verification_verdict_path
   | Post_memory_act { keeper; _ } ->
       Wire_world_memory.keeper_memory_act_path ~keeper
@@ -1024,6 +1037,7 @@ let post_request_path = function
       Wire_keeper_oauth.github_token_path ~keeper
   | Post_task_create _
   | Post_task_transition _
+  | Post_goal_measure _
   | Post_goal_upsert _ ->
       Wire_mcp_tools.mcp_rpc_path
   | Post_task_link_goal { task_id; _ } ->
@@ -1091,6 +1105,7 @@ let post_request_path = function
 let mcp_tool_name_of_post_request = function
   | Post_task_create _ -> Some "masc_add_task"
   | Post_task_transition _ -> Some "masc_transition"
+  | Post_goal_measure _ -> Some Wire_goal_record.tool_name
   | Post_goal_upsert _ -> Some "masc_goal_upsert"
   | Post_mcp_tools_call { tool_name; _ } -> Some tool_name
   | Post_skills_refresh
@@ -1159,6 +1174,7 @@ let mcp_tool_name_of_post_request = function
   | Post_keeper_personal_memory_retraction _
   | Post_github_token _
   | Post_task_link_goal _
+  | Post_board_author _
   | Post_board_pin _
   | Post_board_delete _
   | Post_keeper_lifecycle _
@@ -1193,7 +1209,7 @@ let post_request_body = function
       { keeper; tool_call_id; approval_id; decision; expected_workspace } ->
       Wire_approvals.encode_tool_approval_decision ~keeper ~tool_call_id ~approval_id
         ~decision ?expected_workspace ()
-  | Post_gate_resolution { id; approved; reason } ->
+  | Post_gate_resolution { id; approved; reason; via = _ } ->
       Wire_gate.encode_gate_resolution ~id ~approved ~reason
   | Post_goal_transition { goal_id; action; note; expected_workspace } ->
       Wire_goals.encode_goal_transition ~goal_id ~action ~note
@@ -1335,6 +1351,7 @@ let post_request_body = function
         ~tool_name:"masc_transition" ~arguments
   | Post_task_link_goal { task_id = _; goal_id; expected_workspace } ->
       Wire_tasks.encode_task_link_goal ~goal_id ~expected_workspace
+  | Post_goal_measure { request; _ } -> Wire_goal_record.body request
   | Post_goal_upsert
       { id; title; measure; procedure; priority; due_date; expected_workspace }
     ->
@@ -1344,6 +1361,7 @@ let post_request_body = function
       in
       Wire_mcp_tools.encode_mcp_tools_call_body ~id:(`String "tui-goal-upsert")
         ~tool_name:"masc_goal_upsert" ~arguments
+  | Post_board_author { version; change; _ } -> Wire_board.author_body version change
   | Post_board_pin { post_id; pinned } ->
       Wire_board.encode_board_pin ~post_id ~pinned
   | Post_board_delete { post_id; modal_submission_id = _ } ->
@@ -1605,6 +1623,7 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_addon_history
   | Get_addon_impact _
   | Get_addon_logs _
+  | Get_study _
   | Get_sandboxes
   | Get_keeper_sandbox _
   | Get_repositories
@@ -1662,7 +1681,9 @@ let wait_for_post : post_request -> post_wait = function
   | Post_task_create _
   | Post_task_transition _
   | Post_task_link_goal _
+  | Post_goal_measure _
   | Post_goal_upsert _
+  | Post_board_author _
   | Post_board_pin _
   | Post_board_delete _
   | Post_verification_verdict _
@@ -1816,7 +1837,9 @@ let request_answered_by : post_request -> Answer_guard.request option = function
   | Post_task_create _
   | Post_task_transition _
   | Post_task_link_goal _
+  | Post_goal_measure _
   | Post_goal_upsert _
+  | Post_board_author _
   | Post_board_pin _
   | Post_board_delete _
   | Post_keeper_lifecycle _

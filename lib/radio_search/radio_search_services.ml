@@ -66,6 +66,9 @@ let read service reply =
 (* What anybody may ask. *)
 let public t service address fields = Result.bind (t.send (get address fields)) (read service)
 
+let apple_chart t station =
+  Radio_search_chart.apple station ~get:(fun url -> public t "Apple Music chart" url [])
+
 let bearer token = "Authorization", "Bearer " ^ token
 
 (* A service that does not have the song says that there is no such page. *)

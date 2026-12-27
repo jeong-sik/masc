@@ -23,25 +23,37 @@ Only "position < size" checks less than a pull request on its own would.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
+from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass
 from functools import cache
 from pathlib import Path
-from typing import Iterable, assert_never, cast
+from types import ModuleType
+from typing import Protocol, assert_never, cast
 
 _SHA = re.compile(r"[0-9a-f]{40}")
-# The directories whose files no build rule reads. Everything outside them is
-# a source: `dune build @check` runs each rule a compiled module depends on,
+# Default to compiling. `dune build @check` runs each rule a module depends on,
 # and a rule names its inputs by path, in any directory and with any
 # extension (lib/exec/parser/bash_subset.mly, config/tools/*.toml,
 # scripts/embed-setup.py, masc.opam.locked). A list of source extensions
 # missed those and skipped the check (#51595), so the list is of what is
 # known not to be read.
 NOT_BUILD_INPUTS = ("changelog.d/", "dashboard/", "docs/", "proofs/")
+# The merge worker has no Dune checkout. The full-checkout test compares
+# these paths with the inputs of the rules that generate OCaml sources.
+DASHBOARD_BUILD_INPUTS = frozenset({
+    "dashboard/src/lib/artifact-foundation/components.css",
+    "dashboard/src/lib/artifact-foundation/elements.css",
+    "dashboard/src/lib/artifact-foundation/fonts.css",
+    "dashboard/src/lib/artifact-foundation/tokens.json",
+    "dashboard/src/lib/diagram-fence-tags.json",
+    "dashboard/src/lib/sse-wire.mjs",
+})
 # The files no build rule reads. `CHANGELOG.md` is the folded changelog at the
 # root of the tree, and a release refold pull request rewrites it while it
 # deletes fragments, which ran `dune build @check` for 7 to 9 minutes on each
@@ -55,6 +67,12 @@ NOT_BUILD_INPUTS = ("changelog.d/", "dashboard/", "docs/", "proofs/")
 NOT_BUILD_INPUT_FILES = ("CHANGELOG.md",)
 # A change to the shared action should exercise it on the PR checkout too.
 DASHBOARD_INPUTS = ("dashboard/", ".github/actions/check-dashboard/")
+DESIGN_ENGINE_DIRS = (
+    "tools/design/",
+    "addons/design-studio/",
+    ".github/actions/check-design-engine/",
+)
+DESIGN_ENGINE_FILES = ("scripts/build-design-studio.sh",)
 GRAPHQL_SCHEMA = "schema.graphql"
 # The package files that pin the Hive CLI the schema check runs.
 HIVE_CLI = "scripts/ci/hive-cli/"
@@ -75,15 +93,45 @@ BINARY_FREE_DIRS = (
 )
 BINARY_FREE_FILES = (*CHECK_DEFINITIONS, ".github/workflows/pr-python-bin-free.yml", "masc.opam", "dune-project")
 # Radio test registrations belong to the radio jobs. Changing the manifest
-# exercises both jobs without changing the shared proof selector.
+# or the shared Dune dependency parser exercises the radio jobs without
+# changing the shared proof selector.
 RADIO_MANIFEST = "scripts/ci/radio-pr.json"
+DUNE_DEPS_SCRIPT = "scripts/ci/dune_deps.py"
 RADIO_PACKAGE = "addons/radio/"
 RADIO_PLAYER_TESTS = "addons/tests/radio_player/"
 RADIO_IN_OCAML = re.compile(r"addons/tests/test_radio_[^/]*_in_ocaml\.py")
-# type-check builds masc-radio-recording, masc-addon-worker and radio-store-driver.
-RADIO_PROGRAMS = ("lib/radio_", "bin/masc_radio_recording.ml", "lib/iana_zone/", "lib/addon_database/",
-                  "lib/addon_records/", "lib/otoml_strings/", "lib/sqlite_file/", "lib/result_list/",
-                  "bin/masc_addon_worker.ml")
+# Exact OCaml executables built by `.github/workflows/pr-type-check.yml` when
+# `radio_web == 'true'`. Their local OCaml inputs are derived from Dune's
+# transitive dependency graph rather than maintained as a manual path list.
+RADIO_PROGRAM_TARGETS: tuple[str, ...] = (
+    "bin/masc_radio_recording.exe",
+    "bin/masc_addon_worker.exe",
+    "lib/radio_store/test/radio_store_driver.exe",
+)
+_RADIO_PROGRAM_ROOTS = ("bin/", "lib/", "packages/")
+
+
+class _ProgramInputs(Protocol):
+    @property
+    def directories(self) -> tuple[str, ...]: ...
+
+    @property
+    def files(self) -> tuple[str, ...]: ...
+
+    @property
+    def module_prefixes(self) -> tuple[str, ...]: ...
+
+    def matches(self, path: str) -> bool: ...
+
+
+class _DuneDepsModule(Protocol):
+    def program_inputs_from_repo(
+        self, repo_root: Path, targets: Sequence[str]
+    ) -> _ProgramInputs: ...
+
+    def program_inputs_from_git(
+        self, git_dir: str, commit: str, targets: Sequence[str]
+    ) -> _ProgramInputs: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,12 +164,15 @@ type Plan = Alone | Lower | Top
 def is_source(path: str) -> bool:
     """True when a change to `path` can change what `dune build @check` reads.
 
-    The root `dune` file builds every tracked directory (#48323), so a path is
-    a source unless it sits in a directory no build rule reads or is a file
-    no rule reads. The workflow, this script and the reusable actions are
-    sources by the same rule, so a change to any of them starts the job that
-    runs them.
+    A few dashboard files also supply the server. The review worker's
+    Python modules have their own tests and no compiled consumer. Other
+    scripts, including generators and embedded programs, still compile.
     """
+    if path in DASHBOARD_BUILD_INPUTS:
+        return True
+    directory, _, name = path.rpartition("/")
+    if directory == "scripts/review" and name.endswith(".py"):
+        return False
     return not path.startswith(NOT_BUILD_INPUTS) and path not in NOT_BUILD_INPUT_FILES
 
 
@@ -131,6 +182,13 @@ def needs_type_check(paths: Iterable[str]) -> bool:
 
 def needs_dashboard_check(paths: Iterable[str]) -> bool:
     return any(path.startswith(DASHBOARD_INPUTS) or path == GRAPHQL_SCHEMA for path in paths)
+
+
+def needs_design_engine_check(paths: Iterable[str]) -> bool:
+    return any(
+        path.startswith(DESIGN_ENGINE_DIRS) or path in DESIGN_ENGINE_FILES
+        for path in paths
+    )
 
 
 def is_rocq_input(path: str) -> bool:
@@ -180,13 +238,40 @@ def radio_inputs() -> RadioInputs:
     return RadioInputs(tests, paths("inputs"))
 
 
-def is_radio_web_input(path: str) -> bool:
-    radio = radio_inputs()
+@cache
+def _load_dune_deps() -> _DuneDepsModule:
+    # `changes` runs this script under `python3 -I`, which omits the script's
+    # directory from `sys.path`. Load the adjacent helper by path and register
+    # it before exec so its dataclasses resolve their module namespace.
+    helper = Path(__file__).with_name(Path(DUNE_DEPS_SCRIPT).name)
+    if not helper.is_file():
+        raise RuntimeError(f"dune dependency helper not found: {helper}")
+    module_name = "_pr_source_changes_dune_deps"
+    spec = importlib.util.spec_from_file_location(module_name, helper)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"unable to load dune dependency helper from {helper}")
+    module: ModuleType = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return cast(_DuneDepsModule, module)
+
+
+@cache
+def _radio_program_inputs_for_root(repo_root: Path) -> _ProgramInputs:
+    return _load_dune_deps().program_inputs_from_repo(repo_root, RADIO_PROGRAM_TARGETS)
+
+
+def radio_program_inputs(repo_root: Path | None = None) -> _ProgramInputs:
+    root = Path(__file__).resolve().parents[2] if repo_root is None else repo_root.resolve()
+    return _radio_program_inputs_for_root(root)
+
+
+def _is_static_radio_web_input(path: str, radio: RadioInputs) -> bool:
     return (
         path == RADIO_MANIFEST
+        or path == DUNE_DEPS_SCRIPT
         or path.startswith(RADIO_PACKAGE)
         or path.startswith(RADIO_PLAYER_TESTS)
-        or path.startswith(RADIO_PROGRAMS)
         or path in radio.tests
         or RADIO_IN_OCAML.fullmatch(path) is not None
         or path in radio.inputs
@@ -194,8 +279,52 @@ def is_radio_web_input(path: str) -> bool:
     )
 
 
-def needs_radio_web_check(paths: Iterable[str]) -> bool:
-    return any(is_radio_web_input(path) for path in paths)
+def _could_be_radio_program_input(path: str) -> bool:
+    return path.startswith(_RADIO_PROGRAM_ROOTS)
+
+
+def is_radio_web_input(
+    path: str,
+    *,
+    program_inputs: _ProgramInputs | None = None,
+) -> bool:
+    radio = radio_inputs()
+    if _is_static_radio_web_input(path, radio):
+        return True
+    if not _could_be_radio_program_input(path):
+        return False
+    inputs = radio_program_inputs() if program_inputs is None else program_inputs
+    return inputs.matches(path)
+
+
+def needs_radio_web_check(
+    paths: Iterable[str],
+    *,
+    program_inputs: _ProgramInputs | None = None,
+) -> bool:
+    return any(is_radio_web_input(path, program_inputs=program_inputs) for path in paths)
+
+
+def needs_pr_radio_web_check(found: Scope, git_dir: str, merge: str) -> bool:
+    if not found.paths:
+        return False
+    radio = radio_inputs()
+    if any(_is_static_radio_web_input(path, radio) for path in found.paths):
+        return True
+    if not any(_could_be_radio_program_input(path) for path in found.paths):
+        return False
+    program_inputs = _load_dune_deps().program_inputs_from_git(
+        git_dir, merge, RADIO_PROGRAM_TARGETS
+    )
+    return any(program_inputs.matches(path) for path in found.paths)
+
+
+def needs_alphatex_check(paths: Iterable[str]) -> bool:
+    return any(
+        path.startswith("tools/alphatex/")
+        or path in (".github/workflows/alphatex-native.yml", "scripts/ci/alphatex_native_scope.py")
+        for path in paths
+    )
 
 
 def needs_graphql_schema_check(paths: Iterable[str]) -> bool:
@@ -363,18 +492,22 @@ class Checks:
     src: bool
     rocq: bool
     radio_web: bool
+    alphatex: bool
+    design_engine: bool
     graphql_schema: bool
     binary_free: bool
     dashboard_since: str | None
     suite_since: str | None
 
 
-def checks(found: Scope, *, rocq: bool) -> Checks:
+def checks(found: Scope, *, rocq: bool, radio_web: bool | None = None) -> Checks:
     paths = found.paths
     return Checks(
         src=needs_type_check(paths),
         rocq=rocq,
-        radio_web=needs_radio_web_check(paths),
+        radio_web=needs_radio_web_check(paths) if radio_web is None else radio_web,
+        alphatex=needs_alphatex_check(paths),
+        design_engine=needs_design_engine_check(paths),
         graphql_schema=needs_graphql_schema_check(paths),
         binary_free=needs_binary_free(paths),
         dashboard_since=found.since if needs_dashboard_check(paths) else None,
@@ -408,7 +541,8 @@ def main() -> int:
     if isinstance(chosen, Top):
         refs = (*refs, chosen.base_ref)
     rocq = needs_pr_rocq_check(found, git_dir, merge, refs)
-    print(json.dumps(asdict(checks(found, rocq=rocq))))
+    radio_web = needs_pr_radio_web_check(found, git_dir, merge)
+    print(json.dumps(asdict(checks(found, rocq=rocq, radio_web=radio_web))))
     return 0
 
 

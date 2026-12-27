@@ -1,6 +1,6 @@
 import { graphqlOperation, parseGraphqlRequest } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
-import { act, render, within } from '@testing-library/react'
+import { act, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('uplot', () => {
@@ -573,10 +573,15 @@ describe('workspaces/knowledge', () => {
     expect(container.textContent).not.toContain('STALE BODY A')
   })
 
-  it('Librarian Wiki recovers from a CAS conflict with the returned page and local diff', async () => {
+  it.each(['retry unchanged', 'combine both edits', 'keep the server body'])('compares the current Wiki draft before retry (%s)', async mode => {
     const putBodies: unknown[] = []
     let putCount = 0
     let pageVersion = 1
+    const serverBody = 'Line 1\nServer Updated Line 2'
+    const submitted = 'Line 1\nMy Local Line 2'
+    const combining = mode === 'combine both edits'
+    const resolved = combining ? 'Line 1\nCombined detail\nServer Updated Line 2'
+      : mode === 'keep the server body' ? serverBody : submitted
 
     const makePage = (rev: number, sha: string, body: string) => ({
       id: btoa('WikiPage:arch-notes'),
@@ -606,7 +611,7 @@ describe('workspaces/knowledge', () => {
               saveWikiPage: {
                 __typename: 'SaveWikiPageConflict',
                 message: 'expected_sha256 mismatch',
-                currentPage: makePage(2, 'sha-v2', 'Line 1\nServer Updated Line 2'),
+                currentPage: makePage(2, 'sha-v2', serverBody),
               },
             },
           })
@@ -621,7 +626,7 @@ describe('workspaces/knowledge', () => {
               sha256: 'sha-v3',
               warnings: [],
               missingMediaRefs: [],
-              savedPage: makePage(3, 'sha-v3', 'Line 1\nMy Local Line 2'),
+              savedPage: makePage(3, 'sha-v3', resolved),
             },
           },
         })
@@ -629,7 +634,7 @@ describe('workspaces/knowledge', () => {
       if (gql?.op === 'WikiPageDetailQuery' && gql.vars.slug === 'arch-notes') {
         const page = pageVersion === 1
           ? makePage(1, 'sha-v1', 'Line 1\nOriginal Line 2')
-          : makePage(2, 'sha-v2', 'Line 1\nServer Updated Line 2')
+          : makePage(2, 'sha-v2', serverBody)
         return jsonResponse({ data: { wikiPage: page } })
       }
       if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
@@ -652,48 +657,68 @@ describe('workspaces/knowledge', () => {
     )
     await flushUi()
 
-    // Enter CAS Editor
-    const editBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.trim() === '편집',
-    ) as HTMLButtonElement
-    editBtn.click()
+    const form = within(container)
+    fireEvent.click(form.getByRole('button', { name: '편집' }))
     await flushUi(2)
 
-    const textarea = container.querySelector('textarea[aria-label="Markdown 본문 편집기"]') as HTMLTextAreaElement
-    textarea.value = 'Line 1\nMy Local Line 2'
-    textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    const fill = (label: string, value: string) => fireEvent.input(form.getByLabelText(label), { target: { value } })
+    const body = 'Markdown 본문 편집기'
+    fill(body, submitted)
     await flushUi(2)
 
     // First mutation sends the original CAS values and returns the latest page in the same response.
-    const saveBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.trim() === '저장',
-    ) as HTMLButtonElement
-    saveBtn.click()
+    fireEvent.click(form.getByRole('button', { name: '저장' }))
     await flushUi()
 
     expect(putBodies[0]).toMatchObject({
       expectedSha256: 'sha-v1',
       expectedRevision: 1,
-      body: 'Line 1\nMy Local Line 2',
+      body: submitted,
     })
 
-    // Conflict recovery UI shows diff between server v2 and local draft
-    expect(container.querySelector('.kn-conflict-box')).not.toBeNull()
-    expect(container.querySelector('.kn-diff-box')!.textContent).toContain('Server Updated Line 2')
-    expect(container.querySelector('.kn-diff-box')!.textContent).toContain('My Local Line 2')
-
-    // Click "Rebase & Retry" -> sends new expected_sha256: 'sha-v2', expected_revision: 2
-    const rebaseBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('Rebase & Retry'),
-    ) as HTMLButtonElement
-    rebaseBtn.click()
+    const comparison = () => container.querySelector('.kn-conflict-box')
+    expect(comparison()?.textContent).toContain('Server Updated Line 2')
+    expect(comparison()?.textContent).toContain('My Local Line 2')
+    if (combining) {
+      fill('제목', '  Combined notes  ')
+      fill('페이지 요약', '  Both drafts  ')
+      fill('태그', ' core, , review ')
+    } else if (mode === 'keep the server body') {
+      fill('태그', '')
+    }
+    if (resolved !== submitted) fill(body, resolved)
+    await flushUi()
+    expect(putBodies).toHaveLength(1)
+    const shown = comparison()?.textContent
+    const metadata = (selector: string) => [...container.querySelectorAll('.kn-conflict-box ' + selector)]
+      .map(item => item.textContent)
+    const replaced = metadata('del')
+    const included = metadata('ins')
+    fireEvent.click(form.getByRole('button', { name: /내 수정본 저장/ }))
     await flushUi()
 
+    expect(putBodies).toHaveLength(2)
     expect(putBodies[1]).toMatchObject({
       expectedSha256: 'sha-v2',
       expectedRevision: 2,
-      body: 'Line 1\nMy Local Line 2',
+      body: resolved,
     })
+    if (mode === 'retry unchanged') {
+      expect(replaced).toEqual([])
+      expect(included).toEqual([])
+      return
+    }
+    expect(shown).not.toContain('My Local Line 2')
+    if (combining) {
+      expect(shown).toContain('Combined detail')
+      expect(shown).toContain('Server Updated Line 2')
+      expect(replaced).toEqual(['Architecture Notes', 'Core invariants', 'core'])
+      expect(included).toEqual(['Combined notes', 'Both drafts', 'core, review'])
+      expect(putBodies[1]).toMatchObject({ title: included[0], summary: included[1], tags: ['core', 'review'] })
+    } else {
+      expect(replaced).toEqual(['core'])
+      expect(putBodies[1]).toMatchObject({ tags: [] })
+    }
   })
 
   it('Lean Artifacts renders HTML inside strict sandbox="" iframe with SHA-256 display', async () => {

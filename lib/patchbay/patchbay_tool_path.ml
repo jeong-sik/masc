@@ -7,21 +7,16 @@ type t = {
   takes : Outside_text_laws.effect_kind list;
 }
 
-let takes_of = function
-  | Patchbay_signal.Filter_any -> Outside_text_vocabulary.askable_effects
-  | Filter_effects kinds -> kinds
-  | Filter_writers _ | Filter_channels _ | Filter_verdict _ | Filter_tool_name _
-  | Filter_goal_id _ | Filter_has_ref _ ->
-      []
-
 let source ~keeper_name (jack : FC.out_jack) =
   FC.equal_module_addr jack.owner (FC.Mod_keeper keeper_name)
   && FC.is_tool_source jack.port
 
-let cable_of ~keeper_name (patch : Patchbay_toml.patch_doc) =
+let cable_of ~keeper_name ~does (patch : Patchbay_toml.patch_doc) =
   if patch.enabled then
     List.find_opt
-      (fun (cable : Patchbay_signal.cable) -> source ~keeper_name cable.from_jack)
+      (fun (cable : Patchbay_signal.cable) ->
+        source ~keeper_name cable.from_jack
+        && Option.fold ~none:true ~some:(Patchbay_signal.selects_effect cable.filter) does)
       patch.cables
     |> Option.map (fun cable -> (patch, cable))
   else None
@@ -41,8 +36,8 @@ let scan ~config_root ~keeper_name ~does =
   in
   let concerns ~from_jack ~to_jack ~filter =
     (match filter with
-     | Some (Patchbay_signal.Filter_effects kinds) ->
-         Option.fold ~none:true ~some:(Outside_text_laws.mem_effect kinds) does
+     | Some (Patchbay_signal.Filter_effects _ as selected) ->
+         Option.fold ~none:true ~some:(Patchbay_signal.selects_effect selected) does
      | Some
          ( Filter_any | Filter_writers _ | Filter_channels _ | Filter_verdict _
          | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _ )
@@ -64,7 +59,7 @@ let scan ~config_root ~keeper_name ~does =
 let may_judge ~config_root ~keeper_name =
   match scan ~config_root ~keeper_name ~does:None with
   | Error () -> true
-  | Ok patches -> Option.is_some (List.find_map (cable_of ~keeper_name) patches)
+  | Ok patches -> Option.is_some (List.find_map (cable_of ~keeper_name ~does:None) patches)
 
 let read ~config_root ~keeper_name ~does =
   if not (Outside_text_laws.askable does) then Ok None
@@ -72,12 +67,12 @@ let read ~config_root ~keeper_name ~does =
     Result.bind
       (scan ~config_root ~keeper_name ~does:(Some does))
       (fun patches ->
-        match List.find_map (cable_of ~keeper_name) patches with
+        match List.find_map (cable_of ~keeper_name ~does:(Some does)) patches with
         | None -> Ok None
         | Some (patch, cable) ->
             judge_of patch cable
             |> Option.map (fun judge ->
-                   Some { patch; cable; judge; takes = takes_of cable.filter })
+                   Some { patch; cable; judge; takes = Patchbay_signal.tool_effects cable.filter })
             |> Option.to_result ~none:())
 
 let event ~keeper_name ~call_id ~tool_name ~does : Patchbay_signal.trigger_envelope =

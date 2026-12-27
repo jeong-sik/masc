@@ -3,7 +3,8 @@
 val scoped_json :
   base_path:string ->
   keepers:string list ->
-  decides:(string -> bool) ->
+  decision_route:(Keeper_approval_queue_rules_types.pending_approval ->
+                  Keeper_approval_reviewer.route option) ->
   principal:(string -> string option) ->
   limit:int ->
   window_minutes:int ->
@@ -11,8 +12,8 @@ val scoped_json :
 (** The Gate queue and the decisions of the last [window_minutes], capped at
     [limit] rows, of [keepers]: the Keepers the caller may read. A part that
     could not be read is [null]; storage diagnostics are left out. Every row
-    holds the masked input. It holds the original only when [decides] says of
-    its Keeper that the caller may decide its requests.
+    holds the masked input. [decision_route] decides for each entry which
+    controls and, for a dashboard Gate decision, original input it may show.
     [principal] names whom each Keeper acts as, for the identity labels in
     ["identity_operations"].
 

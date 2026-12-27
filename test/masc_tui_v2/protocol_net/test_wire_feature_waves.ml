@@ -79,6 +79,7 @@ let test_round2_wire_regressions () =
                  "items": [
                    {
                      "approvalId": "gate-42",
+                     "decisionRoute": "KEEPER_REVIEW",
                      "keeperName": "wkbl-growth",
                      "toolName": "masc_shell",
                      "heldTool": null,
@@ -105,6 +106,8 @@ let test_round2_wire_regressions () =
   Alcotest.(check int) "1 live gate decoded" 1 (List.length live_gate.pending);
   let g0 = List.hd live_gate.pending in
   Alcotest.(check string) "gate id" "gate-42" g0.id;
+  Alcotest.(check bool) "this row takes a Keeper review" true
+    (g0.decision_route = Some Wire_gate.Keeper_review);
   Alcotest.(check string) "gate keeper" "wkbl-growth" g0.keeper;
   Alcotest.(check string) "gate tool_name" "masc_shell" g0.tool_name;
   Alcotest.(check string) "gate phase" "human_required" g0.phase;
@@ -893,7 +896,8 @@ let test_feature_wave1_wire_decoders () =
                     }
                   ],
                   "shared": true,
-                  "shareVersion": 2
+                  "shareVersion": 2,
+                  "shareUrl": null
                 }
               }
             }|}))
@@ -905,8 +909,31 @@ let test_feature_wave1_wire_decoders () =
     (List.hd detail.revisions).sha256;
   Alcotest.(check (option (pair bool int))) "detail sharing includes its version"
     (Some (true, 2))
-    (Option.map (fun (s : Wire_artifacts.artifact_sharing) -> (s.shared, s.version))
+    (Option.map (fun (s : Wire_artifacts.artifact_sharing) -> (Wire_artifacts.is_shared s, s.version))
        detail.sharing);
+  let id = detail.artifact.id in
+  let url = "https://docs.example.test/shared/artifacts/" ^ id in
+  let receipt ~shared ~link =
+    `Assoc [ "id", `String id
+           ; "current", `Assoc [ "shared", `Bool shared; "version", `Int 4 ]
+           ; "current_share_url", link
+           ; "receipt", `Assoc [ "outcome", `String "applied"
+                               ; "snapshot", `Assoc [ "shared", `Bool true; "version", `Int 3 ] ] ]
+  in
+  let decode = Wire_artifacts.decode_artifact_share_response ~expected_id:id in
+  let enabled = receipt ~shared:true ~link:(`String url) in
+  (match (expect_ok "share link" (decode enabled)).current.access with
+   | Wire_artifacts.Shared_at address ->
+       Alcotest.(check string) "rendered reader address" url (address :> string)
+   | Private | Shared_without_address -> Alcotest.fail "missing reader address");
+  let replay = expect_ok "revoked share" (decode (receipt ~shared:false ~link:`Null)) in
+  Alcotest.(check bool) "replay uses the current share" false (Wire_artifacts.is_shared replay.current);
+  Alcotest.(check bool) "different artifact" true
+    (Result.is_error (Wire_artifacts.decode_artifact_share_response ~expected_id:"another" enabled));
+  Alcotest.(check bool) "a private artifact cannot carry a link" true
+    (Result.is_error (decode (receipt ~shared:false ~link:(`String url))));
+  Alcotest.(check bool) "a relative path is not a reader URL" true
+    (Result.is_error (decode (receipt ~shared:true ~link:(`String ("/shared/artifacts/" ^ id)))));
 
   (* 2. Rich Browser Lane clients + inventoryIssues + per-tab read *)
   let bl =
@@ -1133,6 +1160,7 @@ let test_wave3_live_wire_codecs () =
                   reason = "";
                   evaluator_runtime = "opus";
                   notes_hash = valid_hash;
+                  verification_id = Some "review-wave-3";
                 };
               ];
             recent_verdicts_unreadable_count = 0;
@@ -1161,6 +1189,8 @@ let test_wave3_live_wire_codecs () =
     (Wire_verification.harness_verdict_label (List.hd hh.recent_verdicts));
   Alcotest.(check string) "harness notes_hash exact" valid_hash
     (List.hd hh.recent_verdicts).notes_hash;
+  Alcotest.(check (option string)) "harness review request"
+    (Some "review-wave-3") (List.hd hh.recent_verdicts).review_request_id;
   let vev =
     expect_ok "decode_verification_evidence"
       (Wire_verification.decode_verification_evidence

@@ -281,7 +281,7 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
   let backend = Keeper_microvm_backend.Apple_container in
   let* () = microvm_build_cleanup_admission ~backend ~keeper_name:t.meta.name
     |> Result.map_error (fun detail -> Build_cleanup_unresolved detail) in
-  let* image = t.image |> Result.map_error (fun error -> Image_unresolved error) in
+  let* image = image t |> Result.map_error (fun error -> Image_unresolved error) in
   let* guest_size = Env_config_sandbox.Runtime.microvm_guest_size
       ~memory:t.meta.microvm_memory ~cpus:t.meta.microvm_cpus
     |> Result.map_error (fun detail -> Guest_size_invalid detail) in

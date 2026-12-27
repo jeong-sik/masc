@@ -34,6 +34,7 @@ export interface FakePost extends Entry {
   readonly postKind: 'HUMAN' | 'AUTOMATION' | 'SYSTEM'
   readonly turnRef: string | null
   readonly media: readonly Fields[]
+  authorChanges: number
   closed: {
     readonly closedBy: string
     readonly summary: string | null
@@ -65,6 +66,7 @@ export const fakePost = (postId: string, over: Partial<FakePost> = {}): FakePost
   postKind: 'HUMAN',
   turnRef: null,
   media: [],
+  authorChanges: 0,
   closed: null,
   comments: [],
   pinned: false,
@@ -95,13 +97,17 @@ function connection<T>(rows: readonly T[], key: (row: T) => string, node: (row: 
  * or an answer that the schema does not allow shows up in `faults`.
  */
 export function fakeBoard(posts: readonly FakePost[]) {
+  const subBoards = new Map<string, Fields>()
   const board = {
     posts: [...posts],
+    /** The total the server gives this reader, including posts off this page. */
+    credits: new Map<string, number>(),
     /** The Board's files that the server could not read whole. */
     unreadableSources: [] as readonly ('POSTS' | 'COMMENTS' | 'VOTES' | 'REACTIONS')[],
-    subBoards: (): Fields => ({ __typename: 'BoardSubBoardsReady', subBoards: [] }),
+    subBoards: (): Fields => ({ __typename: 'BoardSubBoardsReady', subBoards: [...subBoards.values()] }),
     /** Every write is refused with this. */
     refusal: null as string | null,
+    unresolvedRecipients: [] as readonly string[],
     asked: [] as { readonly operation: string; readonly variables: Fields }[],
     faults: [] as string[],
     /** Answers one operation in the Board's place. `answer` gives what the Board would have said. */
@@ -128,6 +134,8 @@ export function fakeBoard(posts: readonly FakePost[]) {
 
   const common = (row: Entry): Fields => ({
     ...row,
+    authorKarma: board.credits.get(row.author) ?? 0,
+    unreadableKarmaSources: board.unreadableSources.filter((source) => source !== 'REACTIONS'),
     createdAt: seconds(row.createdAtIso),
     supportedReactionEmojis: ['👍', '🔥'],
   })
@@ -147,11 +155,12 @@ export function fakeBoard(posts: readonly FakePost[]) {
   }
   const predecessorsOf = (post: FakePost): readonly FakePost[] =>
     board.posts.filter((one) => one.closed?.successorId === post.postId).flatMap((one) => [one, ...predecessorsOf(one)])
+  const revision = (post: FakePost) => JSON.stringify([post.author, post.title, post.body, post.closed, post.authorChanges])
   const postNode = (post: FakePost): Fields => ({
     ...common(post),
     __typename: 'BoardPost',
     id: nodeId('BoardPost', post.postId),
-    authorKarma: 0,
+    authorRevision: revision(post),
     visibility: 'INTERNAL',
     origin: post.turnRef === null ? null : { turnRef: post.turnRef },
     updatedAt: seconds(post.createdAtIso),
@@ -184,6 +193,12 @@ export function fakeBoard(posts: readonly FakePost[]) {
       : found === undefined ? { __typename: 'BoardWriteFailed', detail: 'no such entry' }
         : change(found)
   type Input = { readonly input: Fields }
+  const changeClosure = (input: Fields, closed: FakePost['closed']) => write(postById(input.postId), (post) => {
+    if (input.expectedAuthorRevision !== revision(post)) return { __typename: 'BoardWriteFailed', detail: 'post changed' }
+    post.closed = closed
+    post.authorChanges++
+    return { __typename: 'BoardEntryWritten', entry: postNode(post) }
+  })
   const root = {
     boardPosts: (asked: Fields) => ({
       ...connection(
@@ -206,6 +221,16 @@ export function fakeBoard(posts: readonly FakePost[]) {
       return [...counts].map(([name, count]) => ({ name, count }))
     },
     boardSubBoards: () => board.subBoards(),
+    createBoardSubBoard: ({ input }: Input) => write(input, () => {
+      const slug = String(input.slug).trim().toLowerCase()
+      if (subBoards.has(slug)) return { __typename: 'BoardWriteFailed', detail: 'address in use' }
+      const row = {
+        __typename: 'BoardSubBoard', id: nodeId('BoardSubBoard', slug), slug,
+        name: input.name, description: input.description, postCount: board.posts.filter(post => post.hearth === slug).length,
+      }
+      subBoards.set(slug, row)
+      return row
+    }),
     node: ({ id }: { id: string }) => entryById(id)?.node() ?? null,
     createBoardPost: ({ input }: Input) => write(input, () => {
       const post = fakePost(`p-new-${board.posts.length}`, {
@@ -214,6 +239,14 @@ export function fakeBoard(posts: readonly FakePost[]) {
       })
       board.posts.unshift(post)
       return { __typename: 'BoardPostCreated', post: postNode(post) }
+    }),
+    editBoardPost: ({ input }: Input) => write(postById(input.postId), (post) => {
+      if (input.expectedAuthorRevision !== revision(post)) return { __typename: 'BoardWriteFailed', detail: 'post changed' }
+      const edited = {
+        ...post, title: String(input.title).trim(), body: String(input.body).trim(), authorChanges: post.authorChanges + 1,
+      }
+      board.posts[board.posts.indexOf(post)] = edited
+      return { __typename: 'BoardPostEdited', post: postNode(edited), unresolvedRecipients: board.unresolvedRecipients }
     }),
     addBoardComment: ({ input }: Input) => write(postById(input.postId), (post) => {
       if (post.closed) return { __typename: 'BoardWriteFailed', detail: 'the post is closed' }
@@ -244,6 +277,12 @@ export function fakeBoard(posts: readonly FakePost[]) {
       row.reactions = reactions.filter((one) => one.count > 0)
       return { __typename: 'BoardEntryWritten', entry: node() }
     }),
+    closeBoardPost: ({ input }: Input) => changeClosure(input, {
+      closedBy: 'acct-admin-1',
+      summary: String(input.summary),
+      successorId: typeof input.successorPostId === 'string' ? input.successorPostId : null,
+    }),
+    reopenBoardPost: ({ input }: Input) => changeClosure(input, null),
     setBoardPostPinned: ({ input }: Input) => write(postById(input.postId), (post) => {
       post.pinned = input.pinned === true
       return { __typename: 'BoardEntryWritten', entry: postNode(post) }

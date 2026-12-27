@@ -336,6 +336,21 @@ let current_config_revision_at_base_path ~base_path ~keeper_name =
   with_current_config_revision_at_base_path ~base_path ~keeper_name Fun.id
   |> Result.map (fun receipt -> receipt.value)
 
+let add_docker_limits (limits : Keeper_docker_limits.t) fields =
+  let add key encode value fields =
+    match value with
+    | None -> fields
+    | Some value -> (snd (Keeper_toml_key.table_and_key key), encode value) :: fields
+  in
+  let size value = Keeper_toml_loader.Toml_string value in
+  let count value = Keeper_toml_loader.Toml_int value in
+  fields
+  |> add Docker_memory size (limits.memory :> string option)
+  |> add Docker_pids_limit count (limits.pids_limit :> int option)
+  |> add Docker_nofile_limit count (limits.nofile_limit :> int option)
+  |> add Docker_tmpfs_size size (limits.tmpfs_size :> string option)
+;;
+
 let full_fields ~group
       (parsed : Keeper_turn_up_args.parsed_args)
       (meta : keeper_meta)
@@ -357,6 +372,7 @@ let full_fields ~group
   let fields = match meta.sandbox_image with
     | None -> fields
     | Some image -> ("sandbox_image", Keeper_toml_loader.Toml_string image) :: fields in
+  let fields = add_docker_limits parsed.profile_defaults.docker_limits fields in
   let fields =
     match meta.microvm_backend with
     | None -> fields

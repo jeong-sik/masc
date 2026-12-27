@@ -169,10 +169,6 @@ val docker_mount_failure_context_suffix :
 val docker_network_args :
   Keeper_types_profile_sandbox.network_mode -> (string list * string, string) result
 
-(** Docker [--ulimit nofile=<soft>:<hard>] argv fragment for keeper
-    sandbox containers. *)
-val docker_nofile_args : unit -> string list
-
 (** Where a Keeper's container finds the config root. *)
 val container_masc_config_dir : string
 
@@ -237,6 +233,7 @@ val rewrite_host_root_to_container_root
 val list_containers
   :  ?keeper_name:string
   -> ?container_kind:container_kind
+  -> ?managed_launch:Keeper_sandbox_docker_launch.t
   -> base_path:string
   -> timeout_sec:float
   -> unit

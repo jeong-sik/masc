@@ -442,6 +442,8 @@ let read_declared_meta config name =
         board_interests = target_board_interests;
         sandbox_profile = target_sandbox_profile;
         sandbox_image = target_sandbox_image;
+        docker_limits = Keeper_meta_contract.docker_limits_for
+            ~sandbox_profile:target_sandbox_profile defaults;
         network_mode = target_network_mode;
         telemetry_feedback_enabled = target_tf_enabled;
         telemetry_feedback_window_hours = target_tf_window;
@@ -514,6 +516,7 @@ let write_declared_meta
          ; microvm_backend = persisted_updated.microvm_backend
          ; microvm_memory = persisted_updated.microvm_memory
          ; microvm_cpus = persisted_updated.microvm_cpus
+         ; docker_limits = persisted_updated.docker_limits
          ; network_mode = persisted_updated.network_mode
          ; mention_targets = persisted_updated.mention_targets
          ; board_interests = persisted_updated.board_interests

@@ -11,12 +11,14 @@ import type { LiveQuery } from '../../../core/relay-live-query'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../../lib/copy'
 import { html } from '../../../lib/html'
 import { useShortcutSearchTarget } from '../../../lib/shortcut-search'
+import { ShellIcon } from '../../../shell/icons'
 import { isMobileViewport } from '../../../shell/shell-state'
 import { BoardFeed, BoardFeedSize, boardFeedConnection, type BoardFeedPost } from './board-feed'
 import { BoardFilterBar } from './board-filter-bar'
 import type { BoardFilters } from './board-filters'
 import { BoardHearths } from './board-hearths'
 import { BoardPostComposer } from './board-post-composer'
+import { BoardSubBoard } from './board-sub-board'
 
 export const boardListQuery = graphql`
   query BoardListQuery(
@@ -82,13 +84,21 @@ export function BoardList(props: BoardListProps) {
   const canWrite = canWriteWorkspaceContent(authSession.value)
   // A blank destination is a valid choice. Only null closes the form.
   const [openedAt, setOpenedAt] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
   const writing = openedAt !== null
   const destinations = useId()
   const pane = useRef<HTMLDivElement>(null)
   useShortcutSearchTarget(pane)
 
-  const create = createButtonFace(isMobileViewport.value, writing, '새 글')
+  const mobile = isMobileViewport.value
+  const create = createButtonFace(mobile, writing, '새 글')
+  const subBoardLabel = creating ? '하위 게시판 양식 접기' : '하위 게시판 만들기'
   const createButton = canWrite && html`
+    <button type="button" className=${mobile ? 'btn-ghost btn-icon' : 'btn-ghost btn-sm'}
+      aria-expanded=${creating} aria-label=${subBoardLabel} title=${subBoardLabel}
+      onClick=${() => setCreating(now => !now)}>
+      ${mobile ? html`<${ShellIcon} name="layers" size=${20} />` : creating ? '접기' : '+ 하위 게시판'}
+    </button>
     <button type="button" className=${create.className} aria-label=${create.ariaLabel}
       onClick=${() => setOpenedAt(writing ? null : filters.hearth)}>
       ${create.content}
@@ -103,6 +113,12 @@ export function BoardList(props: BoardListProps) {
           : html`<${BoardHearths} query=${null} picked=${filters.hearth} onPick=${(hearth: string) => onFilter({ hearth })} />`}
       <//>
       ${canWrite && html`
+        <${BoardSubBoard} open=${creating} onClose=${() => setCreating(false)}
+          onRefresh=${(reason: 'press' | 'uncertain-write') => void list.reread(reason)}
+          onPick=${(hearth: string) => {
+            setCreating(false)
+            onFilter({ hearth })
+          }} />
         <${BoardPostComposer} openedAt=${openedAt} picked=${filters.hearth} destinations=${destinations}
           onClose=${() => setOpenedAt(null)} onPosted=${() => void list.reread('press')} />
       `}

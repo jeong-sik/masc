@@ -1259,50 +1259,76 @@ let resolved_history_bounds ~limit ~window_minutes =
 
 let newest_resolution (left, _) (right, _) = Float.compare right left
 
+let collect_recent_resolved ~captured ~now_ts ~keepers ~limit ~window_minutes
+  : (resolved_history, read_error) result
+  =
+  let empty = resolved_history_empty ~limit ~window_minutes in
+  let window_start = now_ts -. (float_of_int window_minutes *. Masc_time_constants.minute) in
+  let rec collect history newest = function
+    | [] ->
+      project_resolved_rows (List.map snd newest)
+      |> Result.map (fun resolved_rows -> { history with resolved_rows })
+    | name :: rest ->
+      let page =
+        Result.bind captured (fun (index, refused) ->
+          Audit_recent_index.select_with_omission
+            index
+            ~refused
+            ~keeper_name:(Some name)
+            ~n:read_recent_max_rows)
+      in
+      (match page with
+       | Error detail -> Error ({ stage = List_recent_resolved; detail } : read_error)
+       | Ok (rows, omitted) ->
+         let exhausted = Option.exists (fun ts -> ts >= window_start) omitted in
+         let matches =
+           rows
+           |> List.filter_map (fun json ->
+             match Safe_ops.json_float_opt "ts" json with
+             | Some ts when ts >= window_start && resolved_history_event json -> Some (ts, json)
+             | Some _ | None -> None)
+           |> List.stable_sort newest_resolution
+         in
+         collect
+           { history with
+             resolved_matched = history.resolved_matched + List.length matches
+           ; resolved_scan_exhausted = history.resolved_scan_exhausted || exhausted
+           }
+           (List.take limit (List.merge newest_resolution newest matches))
+           rest)
+  in
+  collect empty [] (List.sort_uniq String.compare keepers)
+;;
+
 let list_recent_resolved_for_keepers ~base_path ~now_ts ~keepers ~limit ~window_minutes =
   let limit, window_minutes = resolved_history_bounds ~limit ~window_minutes in
-  let empty = resolved_history_empty ~limit ~window_minutes in
   if limit = 0 || List.is_empty keepers
-  then Ok empty
+  then Ok (resolved_history_empty ~limit ~window_minutes)
   else (
     (* A busy neighbor must neither displace our decisions nor change the
        counts. Capture one consistent index and merge only authorized tails. *)
     let captured = capture_recent_index ~base_path in
-    let window_start = now_ts -. (float_of_int window_minutes *. Masc_time_constants.minute) in
-    let rec collect history newest = function
-      | [] ->
-        project_resolved_rows (List.map snd newest)
-        |> Result.map (fun resolved_rows -> { history with resolved_rows })
-      | name :: rest ->
-        let page =
-          Result.bind captured (fun (index, refused) ->
-            Audit_recent_index.select_with_omission
-              index
-              ~refused
-              ~keeper_name:(Some name)
-              ~n:read_recent_max_rows)
-        in
-        (match page with
-         | Error detail -> Error { stage = List_recent_resolved; detail }
-         | Ok (rows, omitted) ->
-           let exhausted = Option.exists (fun ts -> ts >= window_start) omitted in
-           let matches =
-             rows
-             |> List.filter_map (fun json ->
-               match Safe_ops.json_float_opt "ts" json with
-               | Some ts when ts >= window_start && resolved_history_event json -> Some (ts, json)
-               | Some _ | None -> None)
-             |> List.stable_sort newest_resolution
-           in
-           collect
-             { history with
-               resolved_matched = history.resolved_matched + List.length matches
-             ; resolved_scan_exhausted = history.resolved_scan_exhausted || exhausted
-             }
-             (List.take limit (List.merge newest_resolution newest matches))
-             rest)
-    in
-    collect empty [] (List.sort_uniq String.compare keepers))
+    collect_recent_resolved ~captured ~now_ts ~keepers ~limit ~window_minutes)
+;;
+
+let list_recent_resolved_where ~base_path ~now_ts ~reads_keeper ~limit ~window_minutes
+  : (resolved_history, read_error) result
+  =
+  let limit, window_minutes = resolved_history_bounds ~limit ~window_minutes in
+  if limit = 0
+  then Ok (resolved_history_empty ~limit ~window_minutes)
+  else (
+    match capture_recent_index ~base_path with
+    | Error detail -> Error ({ stage = List_recent_resolved; detail } : read_error)
+    | Ok (index, refused) as captured ->
+      let keepers = List.filter reads_keeper (Audit_recent_index.keeper_names index) in
+      (match keepers with
+       | [] ->
+         (match Audit_recent_index.refusal_detail index ~refused with
+          | Some detail -> Error ({ stage = List_recent_resolved; detail } : read_error)
+          | None -> Ok (resolved_history_empty ~limit ~window_minutes))
+       | _ :: _ ->
+         collect_recent_resolved ~captured ~now_ts ~keepers ~limit ~window_minutes))
 ;;
 
 type resolved_tail =

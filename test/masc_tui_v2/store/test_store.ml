@@ -18,6 +18,8 @@ let () =
        ; Test_store_chat_turn.suites
        ; Test_store_chat_transcript.suites
        ; Test_store_memory.suites
+       ; Test_store_board_author.suites
+       ; Test_store_board_copy.suites
        ; Test_store_knowledge.suites
        ; Test_store_knowledge_tabs.suites
        ; Test_store_skills_and_addons.suites

@@ -16,4 +16,5 @@ Extraction Language OCaml.
 Extraction "radio_briefs_laws.ml"
   current last_number plan_of commission save songs_first is_a_part asked_now
   asked_before occurrence assignment editor_line active_desk open_to_edit unavailable
-  planning production_day still_ahead in_day.
+  planning production_day still_ahead in_day consult remind progress
+  may_read_brief include_guest.

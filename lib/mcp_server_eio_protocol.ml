@@ -345,7 +345,7 @@ let addon_exports_for_request ~profile ~(bearer : Request_principal.t) state =
       let serving = Lane_addon_exports.serving_now ~config ~access in
       (* Goes over every exported tool, for its name and for its permission. *)
       Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
-      let reading = Lane_addon_exports.exports_of_serving ~reserved serving in
+      let reading = Lane_addon_exports.exports_of_serving ~principal ~reserved serving in
       (* One role and permission-set narrowing, from the gate, answer every name below. *)
       (* Retained tool metadata owns known permissions even when execution is
          supplied by an Add-on. Unknown package tools use the generic Lane

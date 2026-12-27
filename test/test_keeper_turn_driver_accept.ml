@@ -1774,6 +1774,80 @@ let test_lost_capture_failure_does_not_log_another_execution () =
            Runtime_observation.execution_evidence_to_json observed.execution_evidence)
   | _ -> Alcotest.fail "expected the original terminal and one missing-capture diagnostic"
 
+let test_recovered_multi_attempt_observation_completes () =
+  let open Masc in
+  let recovered_capture =
+    Runtime_observation.create_attempt_capture
+      ~runtime_id:"provider.test" ~keeper_name:"test-keeper" ~turn_id:74 ()
+  in
+  Runtime_observation.record_attempt_terminal recovered_capture
+    ~latency_ms:(Some 15) ~error:(Some "transient provider failure");
+  Runtime_observation.record_attempt_terminal recovered_capture
+    ~latency_ms:(Some 20) ~error:None;
+  let recovered_obs =
+    Runtime_observation.runtime_observation_of_capture
+      ~selected_model:(Some "test-model")
+      ~attempt_details_source:"runtime_agent_transport"
+      ~capture:recovered_capture ()
+  in
+  (match recovered_obs.attempts with
+   | [ first; last ] ->
+     Alcotest.(check int) "first attempt index" 0 first.attempt_index;
+     Alcotest.(check bool) "first attempt recorded error" true (Option.is_some first.error);
+     Alcotest.(check int) "terminal attempt index" 1 last.attempt_index;
+     Alcotest.(check bool) "terminal attempt succeeded" true (Option.is_none last.error)
+   | _ -> Alcotest.fail "expected two chronological attempts");
+  Alcotest.(check bool) "recovered multi-attempt observation completes before host acceptance" true
+    (Keeper_agent_error.runtime_outcome_of_observation ~lane_failover_applied:false
+       (Some recovered_obs) = Keeper_execution_receipt.Runtime_completed);
+  let recovered_accepted =
+    Runtime_observation.record_host_acceptance
+      ~keeper_name:"test-keeper" ~turn_id:74 recovered_obs Runtime_observation.Accepted
+  in
+  Alcotest.(check bool) "recovered multi-attempt observation completes after host acceptance" true
+    (Keeper_agent_error.runtime_outcome_of_observation ~lane_failover_applied:false
+       (Some recovered_accepted) = Keeper_execution_receipt.Runtime_completed);
+  let empty_capture =
+    Runtime_observation.create_attempt_capture
+      ~runtime_id:"provider.test" ~keeper_name:"test-keeper" ~turn_id:75 ()
+  in
+  let empty_accepted =
+    Runtime_observation.runtime_observation_of_capture
+      ~selected_model:(Some "test-model")
+      ~attempt_details_source:"runtime_agent_transport"
+      ~capture:empty_capture ()
+    |> fun obs ->
+    Runtime_observation.record_host_acceptance
+      ~keeper_name:"test-keeper" ~turn_id:75 obs Runtime_observation.Accepted
+  in
+  Alcotest.(check bool) "empty captured attempts complete without raising" true
+    (Keeper_agent_error.runtime_outcome_of_observation ~lane_failover_applied:false
+       (Some empty_accepted) = Keeper_execution_receipt.Runtime_completed);
+  let failed_capture =
+    Runtime_observation.create_attempt_capture
+      ~runtime_id:"provider.test" ~keeper_name:"test-keeper" ~turn_id:76 ()
+  in
+  Runtime_observation.record_attempt_terminal failed_capture
+    ~latency_ms:(Some 10) ~error:None;
+  Runtime_observation.record_attempt_terminal failed_capture
+    ~latency_ms:(Some 25) ~error:(Some "terminal provider failure");
+  let failed_obs =
+    Runtime_observation.runtime_observation_of_capture
+      ~selected_model:None
+      ~attempt_details_source:"runtime_agent_transport"
+      ~capture:failed_capture ()
+  in
+  Alcotest.(check bool) "terminal failure after an earlier success remains failed" true
+    (Keeper_agent_error.runtime_outcome_of_observation ~lane_failover_applied:false
+       (Some failed_obs) = Keeper_execution_receipt.Runtime_failed);
+  let failed_with_acceptance =
+    Runtime_observation.record_host_acceptance
+      ~keeper_name:"test-keeper" ~turn_id:76 failed_obs Runtime_observation.Accepted
+  in
+  Alcotest.(check bool) "terminal failure remains failed even with host acceptance" true
+    (Keeper_agent_error.runtime_outcome_of_observation ~lane_failover_applied:false
+       (Some failed_with_acceptance) = Keeper_execution_receipt.Runtime_failed)
+
 let test_single_user_decoded_person_caller_is_refused () =
   let open Masc in
   let user_id =
@@ -1965,6 +2039,8 @@ let () =
       , [
           Alcotest.test_case "lost execution capture never fabricates a second attempt" `Quick
             test_lost_capture_failure_does_not_log_another_execution;
+          Alcotest.test_case "recovered multi-attempt observation completes while terminal failure fails"
+            `Quick test_recovered_multi_attempt_observation_completes;
           Alcotest.test_case "host rejection preserves execution evidence and stage identity" `Quick
             test_host_rejection_keeps_execution_identity_and_outcome;
           Alcotest.test_case "official failure reaches receipt after prompt transmission" `Quick

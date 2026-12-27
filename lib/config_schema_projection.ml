@@ -1531,6 +1531,22 @@ let keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime ~group_kind ~
     | Sandbox_image ->
       field key ~cat:Cat_sandbox_infra ~kind:sandbox_image_kind
         ~description:"Container or microVM image reference"
+    | Docker_memory ->
+      field key ~cat:Cat_sandbox_infra ~kind:Config_field_kind.Line
+        ~description:"Docker memory limit in m or g, at least 6m. Unset uses the workspace limit."
+    | Docker_pids_limit ->
+      field key ~cat:Cat_sandbox_infra
+        ~kind:(whole_number ~min_inclusive:Env_config_sandbox.Hardening.min_pids_limit
+                 Shared_types.Number_unit.Count)
+        ~description:"Docker PID limit. Unset uses the workspace limit."
+    | Docker_nofile_limit ->
+      field key ~cat:Cat_sandbox_infra
+        ~kind:(whole_number ~min_inclusive:Env_config_sandbox.Hardening.min_nofile_limit
+                 Shared_types.Number_unit.Count)
+        ~description:"Docker open file limit per process. Unset uses the workspace limit."
+    | Docker_tmpfs_size ->
+      field key ~cat:Cat_sandbox_infra ~kind:Config_field_kind.Line
+        ~description:"Docker /tmp size in m or g. Unset uses the workspace limit."
     | Microvm_backend ->
       field key ~cat:Cat_sandbox_infra ~kind:(enum Keeper_microvm_backend.valid_strings)
         ~description:"Choose a microVM runtime. Firecracker requires a Linux server with KVM."

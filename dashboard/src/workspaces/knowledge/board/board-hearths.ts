@@ -71,7 +71,7 @@ export function BoardHearths(props: {
   const { picked, onPick } = props
   const told = useFragment(hearthsFragment, props.query)
   const subBoards = told ? subBoardPlaces(told.boardSubBoards) : { places: [], failure: null }
-  const places: readonly Place[] = [
+  const sources: readonly Place[] = [
     ...[...told?.boardHearths ?? []]
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
       .map(({ name, count }) => ({ value: name, label: `#${name}`, count })),
@@ -79,7 +79,8 @@ export function BoardHearths(props: {
   ]
   // A Hearth and a sub-board can have the same name. The post takes a single
   // value, so show the sub-board's label for that destination.
-  const destinations = new Map(places.map(place => [place.value, place.label]))
+  const destinations = new Map(sources.map(place => [place.value, place]))
+  const places = Array.from(destinations.values())
   const about = subBoards.places.find((place) => place.value === picked)?.about ?? ''
   return html`
     ${(places.length > 0 || picked !== '') && html`
@@ -90,13 +91,13 @@ export function BoardHearths(props: {
         onChange=${(event: ChangeEvent<HTMLSelectElement>) => onPick(event.currentTarget.value)}
       >
         <option value="">전체 Hearth</option>
-        ${picked !== '' && !places.some((place) => place.value === picked) && html`<option value=${picked}>${picked}</option>`}
-        ${places.map((place) => html`<option key=${place.label} value=${place.value}>${place.label} (${place.count})</option>`)}
+        ${picked !== '' && !destinations.has(picked) && html`<option value=${picked}>${picked}</option>`}
+        ${places.map((place) => html`<option key=${place.value} value=${place.value}>${place.label} (${place.count})</option>`)}
       </select>
     `}
     ${props.destinations && html`
       <datalist id=${props.destinations}>
-        ${Array.from(destinations, ([value, label]) => html`<option key=${value} value=${value} label=${label} />`)}
+        ${places.map(({ value, label }) => html`<option key=${value} value=${value} label=${label} />`)}
       </datalist>
     `}
     ${about !== '' && html`<p className="kn-body-sm">${about}</p>`}

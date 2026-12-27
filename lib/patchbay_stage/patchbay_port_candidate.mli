@@ -38,9 +38,12 @@ val has_directed_path :
   cables:Patchbay_bay_layout.cable_edge list -> start:Patchbay_first_class.module_addr ->
   goal:Patchbay_first_class.module_addr -> bool
 
-val cable_exists :
+val duplicate_at_jacks :
   Patchbay_bay_layout.cable_edge list -> Patchbay_first_class.out_jack ->
   Patchbay_first_class.in_jack -> bool
+(** Whether the two jacks alone already imply a duplicate. A connector or
+    tool cable can still receive its own filter before the patch is enabled.
+    Only the save check can decide if two such cables take the same input. *)
 
 val group_out_options : Patchbay_drop_intake.intake_option list
 

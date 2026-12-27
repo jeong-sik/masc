@@ -12,7 +12,7 @@
 
 import { formatDisplayJson, parseDisplayJson } from '../../lib/display-json'
 import { html } from '../../lib/html'
-import { isSecretJsonKey } from '../../lib/secret-key-name'
+import { hasSensitiveHeaderValue, isSecretJsonKey } from '../../lib/secret-key-name'
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import type { CodeToken } from '../common/code-highlighter'
 import { copyToClipboard } from '../common/copyable-code'
@@ -65,14 +65,19 @@ const IDENTIFIER_KEY_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 const SECRET_VALUE_TOKEN_RES: readonly RegExp[] = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/i,
   /:\/\/[A-Za-z0-9\-._~%!$&'()*+,;=]*:[A-Za-z0-9\-._~%!$&'()*+,;=:@]+@/,
-  /\bsk-[A-Za-z0-9-]+/,
+  /\bsk-[A-Za-z0-9_-]+/,
   /\b(?:sk_live_|sk_test_|rk_live_)[A-Za-z0-9_]+/,
   /\bAKIA[A-Za-z0-9]{16}\b/,
   /\bASIA[A-Z0-9]{16}\b/,
-  /\bxox[baprs]-[A-Za-z0-9-]+/,
+  /\bxox[baprs]-[A-Za-z0-9_-]+/,
   /\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_.-]+/,
   /\b(?:mpat_|msvc_|mplay_)[A-Za-z0-9_.-]+/,
-  /\bBearer\s+[A-Za-z0-9][^\s]{5,}/i,
+  /\bBearer[ \t]+[A-Za-z0-9._~+/-]*[0-9][A-Za-z0-9._~+/=-]*/i,
+  // An opaque credential can be in a header, a quoted field, or mixed text.
+  // Keep ordinary multi-word phrases like "Bearer authentication header" visible.
+  /\b(?:proxy-)?authorization:[ \t]*Bearer[ \t]+[A-Za-z0-9._~+/-]+=*/i,
+  /\bBearer[ \t]+[A-Za-z0-9._~+/-]+=*(?:$|[^A-Za-z0-9._~+/= \t-])/i,
+  /\bBearer[ \t]+(?:[A-Za-z0-9]*[._~+/-]|[A-Za-z0-9]+=)/i,
 ]
 
 function formatPayloadBytes(bytes: number): string {
@@ -82,16 +87,27 @@ function formatPayloadBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
-/** Whether a key names a command, whose value is what runs. Mirrors OCaml `Command_secret_mask.names_command`. */
+/**
+ * Whether a key names a command, whose value is what runs. Mirrors OCaml `Command_secret_mask.names_command`.
+ *
+ * Used by approval views (`approval-input-preview.ts`), where the server has already masked inline
+ * CLI secrets via `Command_secret_mask`. Non-approval JSON views (`StructuredPayloadView`,
+ * `redactJsonValue`, matching TUI `Json_tree.flatten`) intentionally redact strings under secret
+ * command keys (`password_command`, `{ db_credentials: { command } }`) so inline CLI secrets such as
+ * `--password Hunter2` are not exposed.
+ */
 export function isCommandJsonKey(key: string): boolean {
   return /^arg[sv]$|(?:^|[_-])(?:command|cmd)$/.test(key.trim().toLowerCase())
 }
 
-/** Mirrors OCaml `Json_tree.is_secret_value` + `Secret_patterns.has_secret_token_shape`. */
+function hasSecretTokenShape(value: string): boolean {
+  return value.length >= 8 && SECRET_VALUE_TOKEN_RES.some((re) => re.test(value))
+}
+
+/** JSON fields can contain a complete HTTP header under an unrelated key. */
 export function isSecretJsonValue(raw: string): boolean {
-  const s = raw.trim()
-  if (s.length < 8) return false
-  return SECRET_VALUE_TOKEN_RES.some((re) => re.test(s))
+  const value = raw.trim()
+  return hasSecretTokenShape(value) || hasSensitiveHeaderValue(value)
 }
 
 // A name and what is given to it: `NAME=value`, `Name: value`, `--name=value`, `--name value`, and a JSON field
@@ -103,7 +119,7 @@ const FLAG_VALUE_RE = /(?<![\w-])--(\w[\w-]*)\s+(?!\[REDACTED\]|\s|$)/g
 /** Whether prose holds a secret, by its shape or by the name it is given to. It says nothing of where the secret
  *  ends: a pattern that stops one character early would leave the rest of a key in the open. */
 export function proseHoldsSecret(text: string): boolean {
-  return isSecretJsonValue(text) || [NAMED_VALUE_RE, FLAG_VALUE_RE].some((re) => (
+  return hasSecretTokenShape(text.trim()) || [NAMED_VALUE_RE, FLAG_VALUE_RE].some((re) => (
     [...text.matchAll(re)].some(([, name]) => isSecretJsonKey(name!))
   ))
 }

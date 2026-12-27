@@ -19,9 +19,10 @@ let ensure_attention_dir ~base_path =
 
 let persistence_surface = "keeper_external_attention"
 
-(* Bounded scans serve recent observations and [record]. Gateways that
-   admit a message for delivery use [record_original], since a single
-   intervening attachment description can displace an earlier row. *)
+(* Bounded scans serve [load_recent_events] best-effort roster hints.
+   Admission and recall lookup use full-history prefix-cached scans
+   ([record_original] / [confirm_original]), since a single large attachment
+   description can push an earlier row past 64 KB. *)
 let dedup_window_bytes = 64 * 1024
 
 (* The surface vocabulary moved to the shared [Surface_ref]
@@ -105,12 +106,6 @@ type item = {
   metadata : (string * string) list;
   attachments : attachment list option;
 }
-
-type record_result =
-  [ `Recorded
-  | `Duplicate of item
-  | `Error of string
-  ]
 
 type event = Recorded of item
 
@@ -481,15 +476,6 @@ let parse_line_result ~file_path ~line_no line =
         (Malformed_line
            { path = file_path; line_no; cause = Json_syntax_error detail })
 
-let parse_line ~file_path line =
-  match parse_line_result ~file_path ~line_no:0 line with
-  | Ok event -> Some event
-  | Error error ->
-      Log.Keeper.warn
-        "keeper_external_attention: %s"
-        (read_error_to_string error);
-      None
-
 type 'a snapshot =
   { value : 'a
   ; incomplete_tail : (int * int) option
@@ -628,22 +614,12 @@ let load_recent_events ~base_path ~keeper_name =
       (private_jsonl_operation_failure_to_string cleanup_failure);
     []
 
-let recorded_item_by_event_id events event_id =
-  List.find_map
-    (function
-      | Recorded item when String.equal item.event_id event_id -> Some item
-      | Recorded _ -> None)
-    events
-
-(* [load_events] parses the whole file on every call, exactly the
-   O(file)-per-call shape the [dedup_window_bytes] comment above already
-   warns against for [record]'s dedup scan. A caller resolving a *batch* of
-   event_ids (e.g. every stimulus admitted into one turn) must not call
-   [load_events] once per id — that reintroduces the same O(N * file) trap
-   on the read side. Load once, then resolve every id against that one
-   in-memory list via a single pass building an id -> item table (first
-   [Recorded] occurrence per id wins, matching [recorded_item_by_event_id]
-   exactly), so the whole batch costs one file read regardless of size. *)
+(* [load_events] parses the whole file on every call. A caller resolving a
+   *batch* of event_ids (e.g. every stimulus admitted into one turn) must not
+   call [load_events] once per id — that costs O(N * file). [first_items]
+   loads once and resolves every id against a SHA-256 validated prefix index
+   (first [Recorded] occurrence per id wins), so the whole batch costs one
+   file read regardless of size. *)
 module String_map = Map.Make (String)
 module String_set = Set.Make (String)
 
@@ -756,45 +732,17 @@ let discord_message_dedupe_key ~conversation_id ~message_id =
   Printf.sprintf "discord:%s:%s" conversation_id message_id
 ;;
 
-let recent_recorded_item ~base_path ~keeper_name ~event_id =
-  let path = attention_path ~base_path ~keeper_name in
-  let open Fs_compat in
-  match read_private_jsonl_tail_locked_result
-          ~include_crossing_row:true path ~max_bytes:dedup_window_bytes with
-  | Private_file_succeeded (Private_jsonl_tail.Tail_missing
-      | Tail_present { incomplete_tail = true; _ }) -> Ok None
-  | Private_file_succeeded (Private_jsonl_tail.Tail_present { rows; incomplete_tail = false; _ }) ->
-    events_of_rows ~path rows
-    |> Result.map (fun events -> recorded_item_by_event_id events event_id)
-    |> Result.map_error read_error_to_string
-  | Private_file_failed error ->
-    Error (Private_jsonl_tail.error_to_string error)
-  | Private_file_succeeded_with_cleanup_failure { cleanup_failure; _ }
-  | Private_file_failed_with_cleanup_failure { cleanup_failure; _ } ->
-    Error (private_jsonl_operation_failure_to_string cleanup_failure)
-;;
-
 (* Strict snapshots use the same path mutex and descriptor lock. The timestamp
    describes admission, but is not an ordering key: the Librarian consumes
    external evidence by its durable admission-row cursor even after rollback. *)
-type search = Recent | Entire
-
-let access ~search ~base_path ~keeper_name ~event_id ~when_missing =
+let access ~base_path ~keeper_name ~event_id ~when_missing =
   try
     ensure_attention_dir ~base_path;
     let path = attention_path ~base_path ~keeper_name in
     let find_existing bytes =
       if bytes <> "" && bytes.[String.length bytes - 1] <> '\n'
       then Error "external admission log has an incomplete final row"
-      else match search with
-      | Recent ->
-        let events =
-          bytes |> String.split_on_char '\n'
-          |> List.filter_map (fun line ->
-            if String.trim line = "" then None else parse_line ~file_path:path line)
-        in
-        Ok (recorded_item_by_event_id events event_id)
-      | Entire ->
+      else
         first_items ~path ~event_ids:[event_id] bytes
         |> Result.map (List.assoc_opt event_id)
         |> Result.map_error read_error_to_string
@@ -805,16 +753,7 @@ let access ~search ~base_path ~keeper_name ~event_id ~when_missing =
       | Ok (Some existing) -> Fs_compat.Confirm_existing (`Duplicate existing)
       | Ok None -> when_missing ()
     in
-    let outcome = match search with
-      | Entire -> Fs_compat.reconcile_private_file_durable_locked_result path decide
-      | Recent ->
-        Fs_compat.update_private_file_tail_durable_locked_result
-          ~include_crossing_row:true path ~max_bytes:dedup_window_bytes
-          (fun bytes -> match decide bytes with
-           | Fs_compat.Append_confirmed (row, result) -> Some row, result
-           | Confirm_existing result | Refuse_update result -> None, result)
-    in
-    match outcome with
+    match Fs_compat.reconcile_private_file_durable_locked_result path decide with
     | Fs_compat.Private_file_succeeded result -> result
     | Fs_compat.Private_file_succeeded_with_cleanup_failure { value; cleanup_failure } ->
       Log.Keeper.warn
@@ -833,29 +772,26 @@ let access ~search ~base_path ~keeper_name ~event_id ~when_missing =
 ;;
 
 let confirm_original ~base_path ~keeper_name ~event_id =
-  match access ~search:Entire ~base_path ~keeper_name ~event_id
+  match access ~base_path ~keeper_name ~event_id
           ~when_missing:(fun () -> Fs_compat.Refuse_update `Missing) with
   | `Duplicate item -> Ok (Some item)
   | `Missing -> Ok None
   | `Error detail -> Error detail
 ;;
 
-let admit_with_clock ~search ~now ~base_path item =
+let admit_with_clock ~now ~base_path item =
   match check_actor_account ~surface:item.conversation.surface
           ~external_message:item.external_message item.actor with
   | Ok () ->
-    access ~search ~base_path ~keeper_name:item.keeper_name ~event_id:item.event_id
+    access ~base_path ~keeper_name:item.keeper_name ~event_id:item.event_id
       ~when_missing:(fun () ->
         let item = { item with received_at = now () } in
         let row = Yojson.Safe.to_string (event_to_json (Recorded item)) ^ "\n" in
-        match search with
-        | Recent -> Fs_compat.Append_confirmed (row, `Added item)
-        | Entire ->
-          (* The first delivery must see the same optional fields and
-             admission time as a reader of the persisted bytes. *)
-          (match event_of_json (Yojson.Safe.from_string row) with
-           | Ok (Recorded original) -> Fs_compat.Append_confirmed (row, `Added original)
-           | Error detail -> Fs_compat.Refuse_update (`Error detail)))
+        (* The first delivery must see the same optional fields and
+           admission time as a reader of the persisted bytes. *)
+        match event_of_json (Yojson.Safe.from_string row) with
+        | Ok (Recorded original) -> Fs_compat.Append_confirmed (row, `Added original)
+        | Error detail -> Fs_compat.Refuse_update (`Error detail))
   | Error detail -> `Error detail
 ;;
 
@@ -924,7 +860,7 @@ let with_activity_facts ?slack_activity_team_id ?activity_text ?authored_text ~b
   let metadata = List.filter (fun (key, _) -> key <> authored_mentions_key) item.metadata in
   { item with metadata = metadata @ team @ masked @ mentions; attachments }
 
-let observe ~search ?slack_activity_team_id ?activity_text ?authored_text ~base_path item =
+let observe ?slack_activity_team_id ?activity_text ?authored_text ~base_path item =
   match with_activity_facts ?slack_activity_team_id ?activity_text ?authored_text ~base_path item with
   | exception (Eio.Cancel.Cancelled _ as cancellation) -> raise cancellation
   (* Without the masked text the item would read as holding no secret, so it
@@ -938,7 +874,7 @@ let observe ~search ?slack_activity_team_id ?activity_text ?authored_text ~base_
     let notify = match activity_channel item with
       | Some channel -> capture channel
       | None -> ignore in
-    let result = admit_with_clock ~search ~now:Time_compat.now ~base_path item in
+    let result = admit_with_clock ~now:Time_compat.now ~base_path item in
     (match result with
      | `Added original ->
          notify (match original.urgency with Ambient -> Ambient | Direct_message | Mention | System -> Message)
@@ -946,26 +882,19 @@ let observe ~search ?slack_activity_team_id ?activity_text ?authored_text ~base_
     result
 ;;
 
-let record_original ?slack_activity_team_id ?activity_text ?authored_text ~base_path item =
-  match observe ~search:Entire ?slack_activity_team_id ?activity_text ?authored_text ~base_path item with
+let original_result = function
   | `Added original -> Ok (`Recorded original)
   | `Duplicate original -> Ok (`Duplicate original)
   | `Error detail -> Error detail
-;;
 
-let recent_result = function
-  | `Added _ -> `Recorded
-  | `Duplicate original -> `Duplicate original
-  | `Error detail -> `Error detail
-
-let record ?slack_activity_team_id ?activity_text ?authored_text ~base_path item =
-  observe ~search:Recent ?slack_activity_team_id ?activity_text ?authored_text ~base_path item
-  |> recent_result
+let record_original ?slack_activity_team_id ?activity_text ?authored_text ~base_path item =
+  observe ?slack_activity_team_id ?activity_text ?authored_text ~base_path item
+  |> original_result
 ;;
 
 module For_testing = struct
   let record_with_clock ~now ~base_path item =
-    admit_with_clock ~search:Recent ~now ~base_path item |> recent_result
+    admit_with_clock ~now ~base_path item |> original_result
 end
 
 let store_read_error ~base_path ~keeper_name =

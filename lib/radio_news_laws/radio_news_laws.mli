@@ -161,3 +161,7 @@ type reading =
 | Leave_out
 
 val reading_for : bool -> bool -> bool -> reading
+
+val current_notice : bool -> bool -> bool
+
+val as_aired : string list -> int -> bool -> bool -> bool -> credit -> bool

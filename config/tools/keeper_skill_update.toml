@@ -21,8 +21,9 @@ read paired with the current revision passes the check and overwrites whatever \
 changed in between. A stale refusal returns current_source_text with \
 current_content_revision; redo the edit on that text. When it returns neither, \
 the file changed outside the published catalog and reading again will not fix \
-it; stop and tell the operator. The overwritten text is kept in the workspace \
-and named by previous_body_path, also when the write result is unknown. A body identical to the file already on \
+it; stop and tell the operator. The previous text is named by previous_body_path, \
+relative to the workspace or the configured source as indicated by previous_body_root, \
+also when the write result is unknown. A body identical to the file already on \
 disk answers unchanged and writes nothing. This tool cannot create a package and \
 cannot delete one; keeper_skill_publish creates (and refuses an existing \
 package), and an operator deletes. After a write or an uncertain write, an audit \

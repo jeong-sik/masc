@@ -133,6 +133,7 @@ type get_request =
   | Get_addon_history
   | Get_addon_impact of Wire_addon_impact.target
   | Get_addon_logs of Wire_addon_impact.log_target
+  | Get_study of Wire_study.request
   | Get_mcp_clients
   | Get_sandboxes
   | Get_keeper_sandbox of { keeper : string }
@@ -260,6 +261,7 @@ type post_request =
     }
   | Post_gate_resolution of {
       id : string;
+      via : Wire_gate.decision_route;
       approved : bool;
       reason : string option;
     }
@@ -446,6 +448,10 @@ type post_request =
       goal_id : string;
       expected_workspace : Wire_common.expected_workspace;
     }
+  | Post_goal_measure of {
+      modal_submission_id : int;
+      request : Wire_goal_record.request;
+    }
   | Post_goal_upsert of {
       id : string option;
       title : string;
@@ -454,6 +460,12 @@ type post_request =
       priority : int option;
       due_date : string option;
       expected_workspace : Wire_common.expected_workspace option;
+    }
+  | Post_board_author of {
+      post_id : string;
+      modal_submission_id : int;
+      version : Wire_board.author_version;
+      change : Wire_board.author_change;
     }
   | Post_board_pin of {
       post_id : string;

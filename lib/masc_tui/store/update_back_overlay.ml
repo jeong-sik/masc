@@ -104,8 +104,14 @@ let ask_answer (m : Model.t) =
   | Some modal when modal.editing_free_text ->
       ({ m with ask_modal = Some (Ask_modal_draft.ask_modal_set_editing_free_text false modal) }, [])
   | Some _ | None ->
+      let runtime =
+        match m.ask_modal with
+        | Some _ -> m.runtime
+        | None -> { m.runtime with study_session = Study_session.leave m.runtime.study_session }
+      in
       ( { m with
           nav = { m.nav with overlay = None; filter_focused = false };
+          runtime;
           ask_modal = preserved_ask m;
         }
       , [] )

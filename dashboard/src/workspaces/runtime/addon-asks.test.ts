@@ -1,69 +1,45 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import { authSession, bumpSessionEpoch } from '../../core'
 import { html } from '../../lib/html'
-import { resetShellStateForTests } from '../../shell/shell-state'
+import { effectiveHitlSourceStatus, inboxPendingCount, pendingAddonAsks } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { RoutedScreen } from '../../test-support/routed-screen'
-import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
-import { AddonsTab } from './addons-tab'
+import { StudyHost } from '../../shell/study-host'
+import { currentQuestion, studyWindow } from './study-session'
+import { readLaneAddonAsks } from './addon-asks-read'
+import { AddonAskCard } from './addon-asks'
+import { ask, choice, json, openTab, question, setupAskServer } from './addon-asks.test-fixture'
 
-/** One question as `Keeper_ask_operator_projection.ask_question_json` writes it. */
-const question = (id: string, fields: Record<string, unknown> = {}) => ({
-  question_id: id, header: `Header ${id}`, prompt: `Prompt ${id}`, mode: 'single', free_text: { allowed: true }, choices: [], ...fields,
+const server = setupAskServer()
+
+it('asks for planning consent only for the explicit option and preserves a written reply as text', async () => {
+  authSession.value = makeSignedInSession({ role: 'admin' })
+  server.asks = [ask('studio', 'Decision', [question('visibility', { choices: ['public', 'private', 'compare'].map(id => choice(id)) })])]
+  await readLaneAddonAsks('mount')
+  const current = pendingAddonAsks.value[0]!
+  const view = render(html`<${AddonAskCard} ask=${current} canAnswer=${true} reply="directions" />`)
+  const card = within(view.getByTestId('lane-addon-ask'))
+  const button = (name: string) => card.getByRole<HTMLButtonElement>('button', { name })
+  fireEvent.click(button('Label compare'))
+  expect(button('기획 비용에 동의하고 두 안 받기').disabled).toBe(false)
+  fireEvent.click(button('Label public'))
+  expect(button('공개 요청 보내기').disabled).toBe(false)
+  fireEvent.click(button('이 질문 건너뛰기'))
+  expect(button('선택 미루고 닫기').disabled).toBe(false)
+  fireEvent.click(button('건너뛰기 선택됨'))
+  const text = '공개하기 전에 다른 안도 궁금해요'
+  fireEvent.input(view.getByRole('textbox'), { target: { value: text } })
+  expect(button('Label public').getAttribute('aria-pressed')).toBe('false')
+  expect(server.answered).toHaveLength(0)
+  await act(async () => { fireEvent.click(button('의견만 저장하고 닫기')) })
+  expect(server.answered).toEqual([{ declaration_id: 'studio', ask_id: 'round-1',
+    answers: [{ question_id: 'visibility', response: { kind: 'wrote', text } }] }])
 })
-const choice = (id: string, description: string | null = null) => ({ choice_id: id, label: `Label ${id}`, description })
-const ask = (declarationId: string, title: string, questions: readonly unknown[], context: string | null = null) => ({
-  declaration_id: declarationId, title, ask_id: 'round-1', asked_at: 1_700_000_000, context, questions, resolution: { state: 'open' },
-})
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
-
-let asks: readonly unknown[]
-let answered: unknown[]
-/** What the server does with an answer. */
-let record: () => Promise<Response>
-const originalFetch = globalThis.fetch
-
-beforeEach(() => {
-  asks = []
-  answered = []
-  record = async () => {
-    asks = asks.slice(1)
-    return json({ recorded: true })
-  }
-  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input)
-    if (url === '/api/v1/lane-addons/ask-answer') {
-      answered.push(JSON.parse(String(init?.body)))
-      return record()
-    }
-    if (url === '/api/v1/lane-addons/asks') return json({ asks })
-    if (isLaneAddonsRelayUrl(url)) return json(laneAddonsRelayData({ configuration: null, instances: [], rows: [], coverage: [] }))
-    if (url === '/api/v1/lane-addons/subscriptions') return json({ revision: 'e'.repeat(64), subscriptions: [] })
-    if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) return json({ ok: false, error: 'not attached' }, 503)
-    return json({})
-  }) as typeof fetch
-})
-
-afterEach(() => {
-  cleanup()
-  resourceCache.clearAll()
-  resetShellStateForTests()
-  resetAuthStateForTests()
-  globalThis.fetch = originalFetch
-})
-
-function openTab(role: 'admin' | 'worker' = 'admin', installationId?: string) {
-  authSession.value = makeSignedInSession({ role })
-  return render(html`<${RoutedScreen} screen=${AddonsTab} entityId=${installationId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-}
 
 it('answers by choice, in words and by an explicit skip, and sends nothing while a question has no answer', async () => {
-  asks = [ask('table', 'The gate', [
+  server.asks = [ask('table', 'The gate', [
     question('act', { prompt: 'What do you do?', free_text: { allowed: true, hint: 'one sentence' } }),
     question('ability', { choices: [choice('str'), choice('dex')] }),
     question('tools', { mode: 'multi', choices: [choice('rope', 'Holds **two** people'), choice('lamp')] }),
@@ -97,7 +73,7 @@ it('answers by choice, in words and by an explicit skip, and sends nothing while
   fireEvent.click(within(inCard.getByRole('group', { name: 'Prompt note' })).getByRole('button', { name: '이 질문 건너뛰기' }))
   expect(send.disabled).toBe(false)
   await act(async () => { fireEvent.click(send) })
-  expect(answered).toEqual([{
+  expect(server.answered).toEqual([{
     declaration_id: 'table', ask_id: 'round-1',
     answers: [
       { question_id: 'act', response: { kind: 'wrote', text: 'Climb over' } },
@@ -113,7 +89,7 @@ it.each([
   { last: 'words', steps: ['choose', 'write'], response: { kind: 'wrote', text: 'Both hands' }, shown: ['false', 'Both hands'] },
   { last: 'choice', steps: ['write', 'choose'], response: { kind: 'chose', choice_ids: ['str'] }, shown: ['true', ''] },
 ])('answers with the $last when that came last: an Add-on acts on one of the two', async ({ steps, response, shown }) => {
-  asks = [ask('table', 'The gate', [question('ability', { choices: [choice('str')] })])]
+  server.asks = [ask('table', 'The gate', [question('ability', { choices: [choice('str')] })])]
   const view = openTab()
   const inCard = within(await view.findByTestId('lane-addon-ask'))
   const strength = inCard.getByRole('button', { name: 'Label str' })
@@ -124,17 +100,17 @@ it.each([
   }
   expect([strength.getAttribute('aria-pressed'), words.value]).toEqual(shown)
   await act(async () => { fireEvent.click(inCard.getByRole('button', { name: '질문 응답 제출' })) })
-  expect(answered).toMatchObject([{ answers: [{ question_id: 'ability', response }] }])
+  expect(server.answered).toMatchObject([{ answers: [{ question_id: 'ability', response }] }])
 })
 
 it('says before the answer whether it goes to the Keeper too, and afterwards when it did not get there', async () => {
   const forKeeper = (name: string, called: boolean) => ({
     ...ask(`table-${name}`, 'The gate', [question('ability', { choices: [choice('str')] })]), keeper: { name, called },
   })
-  asks = [forKeeper('alpha', true), forKeeper('beta', false)]
-  record = async () => {
-    asks = asks.slice(1)
-    return json({ recorded: true, told: { keeper: 'alpha', delivered: false, detail: 'its queue is closed' } })
+  server.asks = [forKeeper('alpha', true), forKeeper('beta', false)]
+  server.record = async () => {
+    server.asks = server.asks.slice(1)
+    return json({ recorded: true, declaration_id: 'table-alpha', ask_id: 'round-1', answer_count: 1, told: { keeper: 'alpha', delivered: false, detail: 'its queue is closed' } })
   }
   const view = openTab()
   const cards = await view.findAllByTestId('lane-addon-ask')
@@ -151,19 +127,19 @@ it('says before the answer whether it goes to the Keeper too, and afterwards whe
 
 it('takes the answer to a question whose installation is gone, at the address of that installation', async () => {
   const waiting = (id: string) => ask(id, 'The gate', [question('ability', { choices: [choice('str')] })])
-  asks = [waiting('gone'), waiting('table')]
+  server.asks = [waiting('gone'), waiting('table')]
   const view = openTab('admin', 'gone')
   const inCard = within(await view.findByTestId('lane-addon-ask'))
   // A phone shows one of the two panes: the one with the question.
   expect(view.container.querySelector('.md-split')?.getAttribute('data-pane')).toBe('detail')
   fireEvent.click(inCard.getByRole('button', { name: 'Label str' }))
   await act(async () => { fireEvent.click(inCard.getByRole('button', { name: '질문 응답 제출' })) })
-  expect(answered).toMatchObject([{ declaration_id: 'gone' }])
+  expect(server.answered).toMatchObject([{ declaration_id: 'gone' }])
   await waitFor(() => expect(view.queryByTestId('lane-addon-ask')).toBeNull())
 })
 
 it('keeps the answers of two installations that ask under one id apart', async () => {
-  asks = [ask('table-a', 'A', [question('act')]), ask('table-b', 'B', [question('act')])]
+  server.asks = [ask('table-a', 'A', [question('act')]), ask('table-b', 'B', [question('act')])]
   const view = openTab()
   const [a, b] = await waitFor(() => {
     const cards = view.getAllByTestId('lane-addon-ask')
@@ -177,9 +153,9 @@ it('keeps the answers of two installations that ask under one id apart', async (
 })
 
 it('takes nothing while an answer is on its way, and keeps it when the server refuses it', async () => {
-  asks = [ask('table', 'The gate', [question('ability', { choices: [choice('str')] }), question('act')])]
+  server.asks = [ask('table', 'The gate', [question('ability', { choices: [choice('str')] }), question('act')])]
   let refuse: () => void = () => {}
-  record = () => new Promise((resolve) => { refuse = () => resolve(json({ error: 'the store is busy' }, 500)) })
+  server.record = () => new Promise((resolve) => { refuse = () => resolve(json({ error: 'the store is busy' }, 500)) })
   const view = openTab()
   const inCard = within(await view.findByTestId('lane-addon-ask'))
   const controls = () => [...inCard.getAllByRole<HTMLButtonElement>('button'), ...inCard.getAllByRole<HTMLTextAreaElement>('textbox')]
@@ -193,11 +169,78 @@ it('takes nothing while an answer is on its way, and keeps it when the server re
   await act(async () => { refuse() })
   await view.findByText(/Add-on 질문 응답 실패/)
   expect(controls().some((control) => control.disabled)).toBe(false)
-  expect([pressed(), words().value, answered.length]).toEqual(['true', 'Run', 1])
+  expect([pressed(), words().value, server.answered.length]).toEqual(['true', 'Run', 1])
+})
+
+it('keeps the last queue count through a retryable failure and retires it when access is refused', async () => {
+  authSession.value = makeSignedInSession({ role: 'admin' })
+  server.asks = [ask('table', 'The gate', [question('act')])]
+  await readLaneAddonAsks('mount')
+  const first = pendingAddonAsks.value[0]!
+  expect(currentQuestion(first)).toBeDefined()
+  const failing = (status: number) =>
+    readLaneAddonAsks('manual', { fetchImpl: async () => json({ message: 'unavailable' }, status) })
+  await failing(503)
+  expect(effectiveHitlSourceStatus.value.addon_asks.kind).toBe('failed')
+  expect(inboxPendingCount.value).toBe(1)
+  expect(currentQuestion(first)).toBeUndefined()
+  await readLaneAddonAsks('manual')
+  expect(effectiveHitlSourceStatus.value.addon_asks.kind).toBe('ok')
+  expect(currentQuestion(first)).toBeDefined()
+  await failing(403)
+  expect(inboxPendingCount.value).toBe(0)
+  expect(pendingAddonAsks.value).toEqual([])
+})
+
+it('reads a question once across the rack and shell and drops it from the queue after recording', async () => {
+  server.asks = [ask('table', 'The gate', [question('act')])]
+  const reads = () => vi.mocked(globalThis.fetch).mock.calls.filter(([input]) => String(input) === '/api/v1/lane-addons/asks')
+  const view = openTab()
+  const host = render(html`<${StudyHost} />`)
+  const card = within(await view.findByTestId('lane-addon-ask'))
+  expect(await within(host.container).findByRole('button', { name: '답하기' })).toBeTruthy()
+  expect(reads()).toHaveLength(1)
+  expect(inboxPendingCount.value).toBe(1)
+  expect(pendingAddonAsks.value[0]?.declaration_id).toBe('table')
+  fireEvent.input(card.getByRole('textbox'), { target: { value: 'Leave' } })
+  fireEvent.click(card.getByRole('button', { name: '질문 응답 제출' }))
+  await waitFor(() => expect(inboxPendingCount.value).toBe(0))
+  expect(reads()).toHaveLength(2)
+  expect(pendingAddonAsks.value).toHaveLength(0)
+  expect(view.queryByTestId('lane-addon-ask')).toBeNull()
+  expect(within(host.container).queryByRole('button')).toBeNull()
+})
+
+it('shares a draft and one submission with the dialog even when the account changes mid-request', async () => {
+  server.asks = [ask('table', '한 설치', [question('act')])]
+  let finish!: (response: Response) => void
+  server.record = () => new Promise((resolve) => { finish = resolve })
+  const view = openTab()
+  const card = within(await view.findByTestId('lane-addon-ask'))
+  fireEvent.input(card.getByRole('textbox'), { target: { value: '남은 작업' } })
+  const host = render(html`<${StudyHost} />`)
+  fireEvent.click(await host.findByRole('button', { name: '이어 답하기' }))
+  const dialog = within(await host.findByRole('dialog'))
+  expect(dialog.getByRole<HTMLTextAreaElement>('textbox').value).toBe('남은 작업')
+  const send = (scope: typeof card) => scope.getByRole<HTMLButtonElement>('button', { name: '질문 응답 제출' })
+  fireEvent.click(send(dialog))
+  expect(send(card).disabled).toBe(true)
+  fireEvent.click(send(card))
+  expect(server.answered).toHaveLength(1)
+  act(() => {
+    authSession.value = makeSignedInSession({ accountId: 'another-admin' })
+    bumpSessionEpoch()
+  })
+  await act(async () => {
+    finish(json({ recorded: true, declaration_id: 'table', ask_id: 'round-1', answer_count: 1 }))
+  })
+  expect(studyWindow.peek()).toBeNull()
+  await waitFor(() => expect(within(view.getByTestId('lane-addon-ask')).getByRole<HTMLTextAreaElement>('textbox').value).toBe(''))
+  expect(server.answered).toHaveLength(1)
 })
 
 it('forgets what one session put down when another takes over', async () => {
-  asks = [ask('table', 'The gate', [question('act')])]
+  server.asks = [ask('table', 'The gate', [question('act')])]
   const view = openTab()
   const words = async () => within(await view.findByTestId('lane-addon-ask')).getByRole<HTMLTextAreaElement>('textbox')
   fireEvent.input(await words(), { target: { value: 'Run' } })
@@ -209,13 +252,17 @@ it('forgets what one session put down when another takes over', async () => {
   await waitFor(async () => expect((await words()).value).toBe(''))
 })
 
-it('shows a question to a session that may not answer it', async () => {
-  asks = [ask('table', 'The gate', [question('ability', { choices: [choice('str')] })])]
+it('lets a member read a shared question in the rack without sending or opening a draft', async () => {
+  server.asks = [ask('table', 'The gate', [question('ability', { choices: [choice('str')] })])]
   const view = openTab('worker')
-  const card = await view.findByTestId('lane-addon-ask')
-  expect(within(card).getByRole('button', { name: 'Label str' }).matches(':disabled')).toBe(true)
-  expect(within(card).queryByRole('button', { name: '질문 응답 제출' })).toBeNull()
-  expect(card.textContent).toContain('관리자 전용')
+  const card = within(await view.findByTestId('lane-addon-ask'))
+  expect(card.getByRole('group', { name: 'Prompt ability' })).toBeTruthy()
+  const button = card.getByRole<HTMLButtonElement>('button', { name: 'Label str' })
+  expect(button.disabled).toBe(true)
+  fireEvent.click(button)
+  expect(card.queryByRole('button', { name: '질문 응답 제출' })).toBeNull()
+  expect(studyWindow.value).toBeNull()
+  expect(server.answered).toEqual([])
 })
 
 it.each([
@@ -223,7 +270,7 @@ it.each([
   ['an answer mode this build does not know', { mode: 'ranked' }, 'ranked'],
   ['a choice with no id', { choices: [{ label: 'Go', description: null }] }, 'choice_id'],
 ])('reports a question that came with %s', async (_case, fields, named) => {
-  asks = [ask('table', 'The gate', [question('act', fields)])]
+  server.asks = [ask('table', 'The gate', [question('act', fields)])]
   const view = openTab()
   const alert = await view.findByText(/Add-on 질문 조회 실패/)
   expect(alert.textContent).toContain(named)

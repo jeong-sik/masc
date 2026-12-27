@@ -10,7 +10,9 @@ let path_for_keepers_dir ~keepers_dir ~keeper_id =
   Filename.concat keepers_dir (keeper_id ^ suffix)
 ;;
 
-type event_kind = Retrieved of { query : string }
+type event_kind =
+  | Retrieved of { query : string }
+  | Browsed
 
 type observed_version =
   { retrieval_id : string
@@ -42,14 +44,17 @@ let field_snapshot_sha256 = "snapshot_sha256"
 let observed_fields =
   [ field_retrieval_id; field_fact_version; field_snapshot_revision; field_snapshot_updated_at ]
 let kind_retrieved = "retrieved"
+let kind_browsed = "browsed"
 let common_fields = [ field_recorded_at; field_memory_id; field_trace_id; field_kind ]
 
 let kind_token = function
   | Retrieved _ -> kind_retrieved
+  | Browsed -> kind_browsed
 ;;
 
 let payload = function
   | Retrieved { query } -> [ field_query, `String query ]
+  | Browsed -> []
 ;;
 
 let observed_version_to_json version =
@@ -139,6 +144,7 @@ let validate (e : event) : (event, W.wire_error) result =
       if non_blank query
       then Ok ()
       else W.wire_fail [ W.Wire_field field_query ] W.Blank_string
+    | Browsed -> Ok ()
   in
   let+ () =
     match e.observed_version with
@@ -154,6 +160,7 @@ let kind_of_token token =
   | "retrieved" ->
     Ok ([ field_query ], fun fields ->
       let+ query = W.wire_string_field field_query fields in Retrieved { query })
+  | "browsed" -> Ok ([], fun _fields -> Ok Browsed)
   | unknown -> W.wire_fail [ W.Wire_field field_kind ] (W.Unknown_token unknown)
 ;;
 
@@ -405,7 +412,7 @@ let summaries_for ~memory_ids ~(revisions : W.revision list) ~retracted_count
          | None -> summaries
          | Some current ->
            match event.kind with
-           | Retrieved _ ->
+           | Retrieved _ | Browsed ->
              Memory_id_map.add event.memory_id
                { retrievals = current.retrievals + 1
                ; days = Day_set.add (utc_day event.recorded_at) current.days

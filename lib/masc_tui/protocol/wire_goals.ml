@@ -37,6 +37,17 @@ type goal_proof_refusal =
   | Proof_refused of string
   | Proof_unreadable of string
 
+type goal_measurement =
+  | Measurement_not_recorded
+  | Measurement_reported of {
+      observed_value : string;
+      evidence : string;
+      actor : string;
+      recorded_at : string;
+    }
+  | Measurement_unavailable of string
+  | Measurement_criterion_mismatch
+
 type goal = {
   id : string;
   node_id : string;
@@ -45,6 +56,7 @@ type goal = {
   priority : int;
   due_date : string option;
   measure : string;
+  measurement : goal_measurement;
   procedure : string;
   criterion_revision : string option;
   criterion_verdict : goal_criterion_verdict;
@@ -197,12 +209,38 @@ let review_text (goal : goal) =
   | None, (Proof_refused text | Proof_unreadable text) -> Some text
   | None, Proof_not_refused -> None
 
+let map_measurement ~revision (measurement : Planning_graphql_t.goal_measurement) =
+  let open Planning_graphql_t in
+  let current recorded =
+    Option.equal String.equal revision (Some recorded)
+  in
+  match measurement with
+  | GoalMeasurementUnavailable e -> Measurement_unavailable e.detail
+  | GoalMeasurementNotRecorded m ->
+      if current m.criterion_revision then Measurement_not_recorded
+      else Measurement_criterion_mismatch
+  | GoalMeasurementReported m ->
+      if not (current m.criterion_revision) then Measurement_criterion_mismatch
+      else
+        let evidence =
+          match m.evidence with
+          | EvidenceArtifact e | EvidenceBoardPost e | EvidenceNote e
+          | EvidenceTask e | EvidenceUnresolvable e -> e.reference
+        in
+        Measurement_reported {
+          observed_value = m.observed_value;
+          evidence;
+          actor = m.actor;
+          recorded_at = m.recorded_at;
+        }
+
 let map_graphql_goal (g : Planning_graphql_t.goal) : (goal, string) result =
   let* id = require_nonblank_str "goalId" g.Planning_graphql_t.goal_id in
   let* node_id = require_nonblank_str "id" g.Planning_graphql_t.id in
   let* title = require_nonblank_str "title" g.Planning_graphql_t.title in
   let* phase = map_graphql_goal_phase g.Planning_graphql_t.phase in
   let* measure = map_graphql_measure g.Planning_graphql_t.measure in
+  let criterion_revision = nonblank_opt (Some g.Planning_graphql_t.criterion_revision) in
   let* procedure =
     require_nonblank_str "procedure" g.Planning_graphql_t.procedure
   in
@@ -215,9 +253,9 @@ let map_graphql_goal (g : Planning_graphql_t.goal) : (goal, string) result =
       priority = g.Planning_graphql_t.priority;
       due_date = nonblank_opt g.Planning_graphql_t.due_date;
       measure;
+      measurement = map_measurement ~revision:criterion_revision g.measurement;
       procedure;
-      criterion_revision =
-        nonblank_opt (Some g.Planning_graphql_t.criterion_revision);
+      criterion_revision;
       criterion_verdict =
         map_graphql_criterion_review g.Planning_graphql_t.criterion_review;
       last_review_note = nonblank_opt g.Planning_graphql_t.last_review_note;

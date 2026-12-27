@@ -2574,6 +2574,7 @@ let test_wave2_tools_artifacts_board_renders () =
              ask_id = "ask-1";
              asked_at = 1700000000.0;
              context = None;
+             study = None;
              asked_for = None;
              questions =
                [
@@ -2636,7 +2637,7 @@ let test_wave2_tools_artifacts_board_renders () =
             goal_id = None;
           };
         ];
-      sharing = Some { shared = true; version = 1 };
+      sharing = Some { access = Wire_artifacts.Shared_without_address; version = 1 };
     }
   in
   let chk : Wire_artifacts.artifact_check =
@@ -3623,7 +3624,9 @@ let test_put_clipped_keeps_spaces () =
 let closed_for closed_successor : Wire_board.board_post_extras =
   {
     audience_label = None;
+    author_version = None;
     closed_by = Some "alpha";
+    closed_summary = None;
     closed_successor;
     flair_label = None;
     reactions = None;

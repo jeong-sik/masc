@@ -1,16 +1,19 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { formatTimestampKo } from '../../lib/format-time'
+import { ModelWaitNotice } from './addon-host-status'
 import { costNote, matchesQuestion, sameTopic, steps, submissionNote, workshopRuns, type Progress, type WorkshopRun } from './addon-workshop-model'
 import { BriefEditor, BriefSummary, PlanReader, briefProblem, freshBrief, preparedBrief } from './addon-workshop-brief'
 import { WorkshopFollowUp } from './addon-workshop-followup'
+import { WorkshopJournal } from './addon-workshop-journal'
 import { catalogOf, sameBrief, type Brief, type Catalog } from './addon-workshop-contract'
 import { requestKey, useQuestionRequest, useWriting, type Draft, type QuestionTarget } from './addon-workshop-request'
 import { LibraryPanel, libraryOf, matches, type Library } from './addon-library'
 import './addon-workshop.css'
-import { WorkshopDeliverySteps, WorkshopLinks, WorkshopPreviews } from './addon-workshop-preview'
-import type { LaneAddonAskRow } from './types'
+import { OriginalPreview, WorkshopDeliverySteps, WorkshopLinks, WorkshopPreviews } from './addon-workshop-preview'
+import type { LaneAddonAskRow, LaneAddonInstanceRow } from './types'
 import { addonAskKey } from './addon-asks-read'
+import { configurationOf } from './addon-rack'
 import { Connections, type ConnectionTarget } from './addon-setup'
 
 const stepNames = { intake: '접수', plan: '기획', make: '제작', review: '검수', result: '결과' }
@@ -19,7 +22,8 @@ const stageNames = { waiting: '대기', assigned: '배정됨', processing: '처�
 const milestones = { started: '접수', review: '검수', repair: '수정', filed: '결과' }
 const deliveries = { pending: '알림 대기', reserved: '발송 확인 전', queued: '전송 대기열 접수', posted: '발송 확인' }
 
-function statusLabel({ step, kind, delivery }: Progress) {
+function statusLabel({ step, kind, delivery, modelWait }: Progress) {
+  if (modelWait) return modelWait.atRisk ? '기한 초과 위험' : modelWait.label
   if (kind !== 'checking') return stageNames[kind]
   if (step === 'plan') return '조사·설계 검토 중'
   if (step === 'make') return '초안 검사 중'
@@ -27,14 +31,44 @@ function statusLabel({ step, kind, delivery }: Progress) {
   return stageNames[kind]
 }
 
+export type WorkshopReply = 'choose' | 'choose_local' | 'visibility' | 'directions'
+
+/** The message shown before answering is only a promise made by this
+ * revision of the worker. Never infer it from a label or a question ID. */
+export function workshopReply(ask: LaneAddonAskRow, run: WorkshopRun): WorkshopReply | undefined {
+  const { progress } = run
+  const [q] = ask.questions
+  if (!progress.saveAndPause || ask.ask_id !== progress.askId || ask.keeper || ask.study
+    || ask.questions.length !== 1 || !q || q.mode !== 'single') return
+  const ids = q.choices.map(choice => choice.choiceId)
+  const has = (...expected: string[]) => ids.length === expected.length && expected.every(id => ids.includes(id))
+  if (q.questionId === 'approach' && progress.plans?.choice === null && has('recommended', 'alternative'))
+    return progress.delivery?.service === 'enabled' ? 'choose' : 'choose_local'
+  if (q.questionId !== 'visibility' || progress.step !== 'result' || progress.delivery?.service !== 'enabled') return
+  if (has('public', 'private')) return 'visibility'
+  return progress.controls?.canCompare && has('public', 'private', 'compare') ? 'directions' : undefined
+}
+
 interface Decision {
   readonly run: WorkshopRun
+  readonly original?: WorkshopRun
+  readonly reply?: WorkshopReply
   readonly anchor: string
 }
 type Decisions = ReadonlyMap<string, Decision>
 
+type AnswerWorker = Pick<LaneAddonInstanceRow, 'instance_id' | 'addon_id'>
+
+/** Questions and observations can refresh on either side of a worker replacement. */
+export function matchesAnswerWorker(ask: LaneAddonAskRow, worker?: AnswerWorker): boolean {
+  return (ask.addon_id === undefined || ask.addon_id === worker?.addon_id)
+    && (ask.answer_instance_id === undefined || ask.answer_instance_id === worker?.instance_id)
+}
+
 /** Bind a live card only to one explicitly identified run of this installation. Two runs may have identical titles. */
-export function workshopDecisions(installation: string, asks: readonly LaneAddonAskRow[], runs: readonly WorkshopRun[]): Decisions {
+export function workshopDecisions(
+  installation: string, asks: readonly LaneAddonAskRow[], runs: readonly WorkshopRun[], worker?: AnswerWorker,
+): Decisions {
   const matches = new Map<string, WorkshopRun | null>()
   for (const run of runs) {
     const key = run.progress.askId
@@ -42,6 +76,7 @@ export function workshopDecisions(installation: string, asks: readonly LaneAddon
   }
   const decisions = new Map<string, Decision>()
   for (const ask of asks) {
+    if (!matchesAnswerWorker(ask, worker)) continue
     const run = matches.get(ask.ask_id)
     if (run?.progress.plans?.choice === null) {
       const [q] = ask.questions
@@ -49,7 +84,16 @@ export function workshopDecisions(installation: string, asks: readonly LaneAddon
         || !['recommended', 'alternative'].every(id => q.choices.some(c => c.choiceId === id))) continue
     }
     if (run && ask.declaration_id === installation) {
-      decisions.set(ask.ask_id, { run, anchor: 'lw-ask-' + encodeURIComponent(addonAskKey(ask)) })
+      const askKey = addonAskKey(ask)
+      // A shared title is insufficient to link two private pages. Both
+      // observations must identify one another, on this installation.
+      const originalId = run.progress.original?.run
+      const original = originalId && originalId !== run.id && run.progress.plans?.originalMove && run.progress.plans.choice === null
+        ? runs.find(item => item.id === originalId && item.progress.comparisonRun === run.id
+          && (item.progress.preview || (item.progress.opinionSaved && item.progress.journal))
+          && !item.progress.deliveryConflict && !item.progress.deliveryUnreadable)
+        : undefined
+      decisions.set(ask.ask_id, { run, original, reply: workshopReply(ask, run), anchor: 'lw-ask-' + encodeURIComponent(askKey) })
     }
   }
   return decisions
@@ -78,17 +122,25 @@ interface WorkshopTarget extends QuestionTarget {
 }
 function MoreForRun({ target, run, subject, progress }: { target: WorkshopTarget; run: string; subject: string; progress: Progress }) {
   const { journal, controls, brief, plans, awaiting } = progress
+  // The run still owns its question when the list of open questions is unavailable.
+  const installation = configurationOf(target.instance)
+  const askKey = progress.askId && installation
+    ? addonAskKey({ declaration_id: installation.id, ask_id: progress.askId }) : undefined
   const outlet = awaiting && target.catalog?.outlets.find(item => item.port === awaiting.port)
   const sameScope = progress.delivery?.service === (target.offer.scope === 'external_review_and_submit' ? 'enabled' : 'disabled')
   return html`
     ${awaiting && outlet && target.wiring && html`<${Connections} key=${JSON.stringify([run, outlet.port, awaiting.since, target.wiring])}
       epoch=${target.epoch} target=${target.wiring} outlets=${[outlet]} since=${awaiting.since} />`}
     ${plans && html`<details className="lw-plans">
-      <summary>${plans.choice ? '선택한 기획 · ' + plans[plans.choice].label : '두 기획안과 추천 이유'}</summary>
+      <summary>${plans.choice ? '선택한 기획 · ' + plans[plans.choice].label
+        : plans.originalMove ? '원안과 두 기획의 차이' : '두 기획안과 추천 이유'}</summary>
+      ${plans.originalMove && html`<p className="lw-original-move"><b>원안에서</b> ${plans.originalMove}</p>`}
       <div className="lw-pair">${(['recommended', 'alternative'] as const).map(id => html`
         <section className="lw-reader" key=${id} data-chosen=${id === plans.choice || undefined}>
           <small>${id === 'recommended' ? '추천' : '대안'}${id === plans.choice ? ' · 선택됨' : ''}</small>
-          <b>${plans[id].label}</b><p>${plans[id].approach}</p>
+          <b>${plans[id].label}</b>
+          ${plans[id].move && html`<strong className="lw-move">${plans[id].move}</strong>`}
+          <p>${plans[id].approach}</p>
           ${plans[id].reader && html`<${PlanReader} reader=${plans[id].reader}
             catalog=${target.catalog?.revision === brief?.revision ? target.catalog : null} />`}
         </section>`)}
@@ -98,7 +150,7 @@ function MoreForRun({ target, run, subject, progress }: { target: WorkshopTarget
     ${brief && html`<details><summary>맡긴 조건과 이해 목표</summary>
       <${BriefSummary} brief=${brief} catalog=${target.catalog ?? null} library=${target.library ?? null} /></details>`}
     <${WorkshopFollowUp} target=${target} run=${run} subject=${subject} controls=${controls} sameScope=${sameScope}
-      journal=${journal} suggested=${progress.suggested} />
+      askKey=${askKey} journal=${journal} suggested=${progress.suggested} opinionSaved=${progress.opinionSaved} />
   `
 }
 
@@ -107,10 +159,18 @@ export function observedWorkshop(id: string, coverage?: readonly Record<string, 
   return observations?.length === 1 && observations[0]?.complete === true
 }
 
-export function DecisionPreview({ target, run }: { target: WorkshopTarget; run: WorkshopRun }) {
+export function DecisionPreview({ target, run, original }: { target: WorkshopTarget; run: WorkshopRun; original?: WorkshopRun }) {
   return html`
-    <${WorkshopPreviews} target=${target} runs=${[run]} current=${run.id} progress=${run.progress}>
+    <${WorkshopPreviews} target=${target} runs=${original ? [run, original] : [run]} current=${run.id} progress=${run.progress}>
       <div className="lw-decision">
+        ${original && html`<div className="lw-baseline">
+          <span>원안 · ${run.progress.original?.title}</span>
+          <${OriginalPreview} run=${original.id} progress=${original.progress} />
+        </div>`}
+        ${original?.progress.opinionSaved && original.progress.journal && run.progress.original && html`
+          <${WorkshopJournal} key=${JSON.stringify([original.id, original.progress.journal, run.progress.original.attempt])}
+            target=${target} run=${original.id} sequence=${original.progress.journal}
+            opinionForAttempt=${run.progress.original.attempt} />`}
         <${WorkshopLinks} progress=${run.progress} run=${run.id} />
         <${RunHistory} rounds=${run.progress.rounds} />
         <${MoreForRun} target=${target} run=${run.id} subject=${questionTitle(run.topic)} progress=${run.progress} />
@@ -129,7 +189,7 @@ function ProgressCard({ progress, target, run, subject, receiptId = run }: {
     card?.scrollIntoView({ block: 'center' })
   }
   return html`
-    <section className="lw-progress" data-state=${progress.failed ? 'failed' : progress.kind} aria-label="진행 상황">
+    <section className="lw-progress" data-state=${progress.failed ? 'failed' : progress.modelWait?.atRisk ? 'blocked' : progress.kind} aria-label="진행 상황">
       <div className="lw-row" role="status" aria-live="polite" aria-atomic="true">
         <b>${progress.headline}</b>
         <span className="sr-only"> · 현재 단계 ${stepNames[progress.step]} · </span>
@@ -144,7 +204,9 @@ function ProgressCard({ progress, target, run, subject, receiptId = run }: {
           </li>
         `)}
       </ol>`}
-      <p>${progress.detail}</p>
+      ${progress.modelWait
+        ? html`<${ModelWaitNotice} wait=${progress.modelWait} />`
+        : html`<p>${progress.detail}</p>`}
       ${decision && decision.run.id === run && html`
         <button type="button" className="btn-primary lw-choose" aria-controls=${decision.anchor}
           onClick=${() => showDecision(decision.anchor)}>답변 선택하기 ↑</button>`}
@@ -225,7 +287,7 @@ function RunList({ runs, target, numbers }: {
           <${HistoryDetails} summary=${html`
             <summary className="lw-run-summary">
               <b>${questionTitle(topic)}</b>
-              <small data-attention=${progress.failed || progress.kind === 'blocked' || undefined}>
+              <small data-attention=${progress.failed || progress.kind === 'blocked' || progress.modelWait?.atRisk || undefined}>
                 ${statusLabel(progress)} · ${progress.headline}${progress.preview && ' · 제작본 있음'}
               </small>
               <${WorkNumber} label=${numbers.get(id)} />
@@ -306,7 +368,8 @@ function WorkshopSession(props: Props) {
   const problem = brief ? briefProblem(brief, catalog) : null
   const count = offer.planning ? draft.length : Array.from(draft).length
   const canReview = enabled && draft.trim().length > 0 && count <= offer.max && !problem
-  const runs = workshopRuns(instance.instance_id, props.rows)
+  const observed = observedWorkshop(instance.instance_id, props.coverage)
+  const runs = workshopRuns(instance.instance_id, props.rows, observed && !props.unavailable ? instance : undefined)
   const receipt = attempt?.receipt
   const runId = receipt?.state === 'confirmed' || receipt?.state === 'unknown' ? receipt.run : null
   const current = runId ? runs.find(row => row.id === runId) : undefined
@@ -325,7 +388,6 @@ function WorkshopSession(props: Props) {
   const stale = library && (!sources || sources.length !== 1 || sources[0]?.complete !== true)
   // The snapshot also includes other installations and their input sources.
   // Only the host's status for this instance describes its last observation.
-  const observed = observedWorkshop(instance.instance_id, props.coverage)
   const workshop: WorkshopTarget = { ...props, catalog, library, wiring: observed ? props.wiring : undefined, enabled: enabled && observed }
   const history = page === 'history'
   const composing = !browsing && !history

@@ -962,7 +962,7 @@ let suites =
                   artifact = art;
                   content = art_body;
                   revisions = [];
-                  sharing = Some { shared = false; version = 1 };
+                  sharing = Some { access = Wire_artifacts.Private; version = 1 };
                 }
               in
               let base0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_en () in

@@ -1,3 +1,35 @@
+/* The primary draft and its comparison. */
+.db-versions,
+.db-versions label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+}
+
+.db-versions h1 {
+  overflow-wrap: anywhere;
+  font-size: var(--fs-28);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.db-versions label {
+  min-width: 0;
+  font-size: var(--fs-14);
+  font-weight: 600;
+}
+
+.db-versions select {
+  max-width: min(60cqi, 22em);
+  min-height: 44px;
+  padding-inline: var(--sp-3);
+  color: var(--db-ink);
+  background-color: var(--db-beam);
+  border-radius: 4px;
+  font-size: var(--fs-16);
+}
+
 /* What the engine found in a draft: its promises, and its own words. */
 
 .db-findings {
@@ -34,8 +66,129 @@
   overflow-wrap: anywhere;
 }
 
-.db-bar > .db-key {
+.db-versions a {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.db-asked > .db-edition {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-3);
+  font-size: var(--fs-14);
+}
+
+/* Only voting needs the clip within reach on a long page. While reading a draft,
+   it belongs after the drawing, even when a panel has reduced the available height. */
+.db-view:has(.db-versions) .db-foot {
+  position: static;
+}
+
+.db-asked:has(.db-versions[data-writing]) {
+  padding-block: var(--sp-2);
+}
+
+.db-asked:has(.db-versions[data-writing]) > p,
+.db-versions[data-writing] > :is(button, a),
+.db-view:has(.db-versions[data-writing]) > :is(.db-cushion, .db-seam) {
+  display: none;
+}
+
+.db-revision-actions,
+.db-reference-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.db-revision-actions {
   margin-left: auto;
+}
+
+.db-beam:has(.db-revision-actions) {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.db-beam:has(.db-revision-actions) > .db-bar {
+  flex: none;
+}
+
+.db-room :is(.db-reference, .db-revision) {
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+  color: var(--db-ink);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.db-reference input[type="url"] {
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: var(--sp-3);
+  color: var(--db-ink);
+  background: var(--db-beam);
+  border: 1px solid var(--db-quiet);
+  border-radius: 4px;
+}
+
+.db-file {
+  position: relative;
+  overflow: hidden;
+}
+
+.db-file input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.db-file:focus-within {
+  outline: 3px solid var(--db-focus);
+}
+
+.db-revision label {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.db-revision input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.db-revision select {
+  min-height: 44px;
+  max-width: min(60cqi, 22em);
+  padding-inline: var(--sp-3);
+  color: var(--db-ink);
+  background-color: var(--db-soft);
+  border-radius: 4px;
+  font-size: var(--fs-16);
+}
+
+@container db-room (width < 720px) {
+  .db-bar:has(.db-revision-actions) > .db-thumbs {
+    /* Both thumbnails, the gap and their focus rings. */
+    flex-basis: calc(2 * 44px + var(--db-gap) + 10px);
+  }
+
+  .db-revision-actions {
+    flex: 1 0 auto;
+  }
+
+  .db-revision-actions > .db-key {
+    flex: 1;
+    padding-inline: var(--sp-2);
+  }
 }
 
 @container db-room (width >= 1000px) {

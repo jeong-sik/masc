@@ -39,7 +39,7 @@ import {
   type HitlSourceState,
 } from './shell-state'
 import { VerificationMeta } from './verification-meta'
-import { ROUTE } from '../routes/paths'
+import { inboxItemPath, ROUTE } from '../routes/paths'
 import { menuPath, openScreenLabel } from '../routes/screen-name'
 import { addonAskKey } from '../workspaces/runtime/addon-asks-read'
 import type { ScheduleRow } from '../workspaces/work/schedule-observation'
@@ -409,7 +409,10 @@ export function QueueContextOverlayBody(): ReactElement {
                     ${addonAsks.slice(0, MAX_QPEEK_PREVIEW).map((ask) => html`
                       <li key=${addonAskKey(ask)} className="ap-qpeek-card" title=${ask.ask_id}>
                         <div className="ap-qpeek-card-top">
-                          <strong>${ask.title}</strong>
+                          <button type="button" className="btn-ghost"
+                            onClick=${() => { closeActiveOverlay(); navigate(inboxItemPath('addon_ask', addonAskKey(ask))) }}>
+                            ${ask.title} · ${ask.declaration_id} · ${ask.questions.length}개
+                          </button>
                         </div>
                         ${ask.questions[0] && html`<${MarkdownContent} class="ap-qpeek-card-text" text=${ask.questions[0].prompt} />`}
                       </li>

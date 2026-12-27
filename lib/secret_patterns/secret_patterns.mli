@@ -126,6 +126,10 @@ val sensitive_header_names : string list
 (** Lowercase names of the HTTP headers whose value {!redact_text} masks. A name
     that ends in another comes before it. *)
 
+val has_sensitive_header_value : string -> bool
+(** Whether the text contains a populated sensitive HTTP header. An empty
+    Bearer scheme or the redaction marker alone carries no credential. *)
+
 val find_header_name : string -> (int * int) option
 (** Where the first of {!sensitive_header_names} with its colon starts in the text,
     and where the value behind it starts. {!redact_text} masks that value up to the

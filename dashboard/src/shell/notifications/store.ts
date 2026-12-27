@@ -8,6 +8,7 @@
 
 import { computed, signal, type ReadonlySignal } from '@preact/signals-react'
 import type { ShellNotification, ShellNotificationKind, ShellNotificationSeed } from './model'
+import type { WaitSource } from './wait-notice'
 
 export const MAX_SHELL_NOTIFICATIONS = 100
 
@@ -59,6 +60,13 @@ export function markAllShellNotificationsRead(): void {
   const cur = items.peek()
   if (!cur.some((item) => !item.read)) return
   items.value = cur.map((item) => (item.read ? item : { ...item, read: true }))
+}
+
+export function clearWaitNotifications(source: WaitSource): void {
+  const current = items.peek()
+  if (current.some(item => item.waitSource === source)) {
+    items.value = current.filter(item => item.waitSource !== source)
+  }
 }
 
 export function clearShellNotifications(kind?: ShellNotificationKind): void {

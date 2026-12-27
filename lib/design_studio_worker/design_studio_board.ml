@@ -87,7 +87,11 @@ let draft (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) : Yojson.Safe.t 
     | Not_drawn trouble -> "not_drawn", Some (why_not trouble), None
     | Never_drawn -> "never_drawn", Some never_drawn, None in
   let all_of read = Option.fold drawn ~none:[] ~some:read in
-  let shots (drawn : Protocol.drawn) = List.map (fun shown -> Rounds.shot_json (Rounds.shot shown)) drawn.shown in
+  let shots (drawn : Protocol.drawn) =
+    List.map (fun (shown : Protocol.shown) ->
+        `Assoc [ "frame", `String shown.frame; "width", `Int shown.width; "height", `Int shown.height;
+                 "picture", `String shown.picture; "glance", `String shown.glance;
+                 "render", `String (Design_studio_places.render shown) ]) drawn.shown in
   `Assoc ([
       "n", `Int draft.n; "from", or_null (fun n -> `Int n) draft.parent; "took", Drafts.took_json draft.took;
       "wears", or_null (fun address -> `String address) draft.wears; "note", `String draft.note;
@@ -164,12 +168,12 @@ let front (kit : Kit.t) ~from =
 
 (* -- One design. -- *)
 
-let pin ({ id; place = { draft; frame; x; y }; say; at; there; design = _ } : Pins.t) : Yojson.Safe.t =
+let pin ({ id; place = { draft; frame; x; y }; picture; say; at; there; design = _ } : Pins.t) : Yojson.Safe.t =
   let on = match there with
     | Some { mark = Some mark; words } -> [ "mark", `String mark; "on", `String words ]
     | Some { mark = None; words = _ } | None -> [] in
   `Assoc ([ "id", `Int id; "draft", `Int draft; "frame", `String frame; "x", `Int x; "y", `Int y; "say", `String say;
-            "at", `Float at ] @ on)
+            "at", `Float at ] @ Option.fold ~none:[] ~some:(fun sha -> [ "picture", `String sha ]) picture @ on)
 
 let design (kit : Kit.t) (design : Designs.t) ~from =
   let+ drafts, rounds, pins, releases, readers = Store.read kit.store (fun db ->

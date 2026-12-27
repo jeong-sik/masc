@@ -26,11 +26,13 @@ type clip = {
   checked : Fs_compat.owned_regular_file_snapshot;
 }
 
+type inspection = Unchecked | Interrupted | Validated
+
 type library = {
   revision : Fs_compat.owned_regular_file_snapshot option;
   minutes : int list;
   recordings : clip list;
-  suspended : bool;
+  inspection : inspection;
 }
 
 type t = {
@@ -47,7 +49,7 @@ let most_bytes = 512 * 1024
 let required = "station_reel_required"
 
 let create ~manifest ~folder =
-  let empty = { revision = None; minutes = []; recordings = []; suspended = true } in
+  let empty = { revision = None; minutes = []; recordings = []; inspection = Unchecked } in
   let masters = Filename.concat (Filename.dirname manifest) "station-breaks" in
   { manifest; masters; folder; library = Atomic.make empty }
 
@@ -213,17 +215,17 @@ let refresh t db (station : Config.t) =
   let minutes = station.timed_minutes in
   let read () =
     let* revision = seen t in
-    if not previous.suspended && same revision previous.revision && minutes = previous.minutes then Ok previous
+    if previous.inspection = Validated && same revision previous.revision && minutes = previous.minutes then Ok previous
     else
       let* () = published db (Option.is_some revision) in
       let* recordings = load t minutes revision in
       let* later = seen t in
-      if same revision later then Ok { revision; minutes; recordings; suspended = false }
+      if same revision later then Ok { revision; minutes; recordings; inspection = Validated }
       else Error "the station library changed during validation" in
   match read () with
   | Error why ->
-    if not previous.suspended then
-      ignore (Atomic.compare_and_set t.library previous { previous with suspended = true } : bool);
+    if previous.inspection <> Interrupted then
+      ignore (Atomic.compare_and_set t.library previous { previous with inspection = Interrupted } : bool);
     Error why
   | Ok book ->
     if Atomic.compare_and_set t.library previous book then Ok ()
@@ -263,19 +265,26 @@ let view reel (station : Config.t) =
 let calendar view = view.schedule
 
 let suspended view =
-  view.book.suspended || not view.matched || Atomic.get view.reel.library != view.book ||
+  view.book.inspection <> Validated || not view.matched || Atomic.get view.reel.library != view.book ||
   match seen view.reel with
   | Ok current -> not (same current view.book.revision)
   | Error _ -> true
 
 let clips view = if suspended view then [] else view.book.recordings
 
+let in_use t =
+  let book = Atomic.get t.library in
+  match book.inspection with
+  | Unchecked -> None
+  | Interrupted -> Some true
+  | Validated -> Some (Option.is_some book.revision)
+
 let installed view =
   Option.is_some view.book.revision && not (suspended view)
 
 let current view =
   Atomic.get view.reel.library == view.book &&
-  (view.book.suspended || not (suspended view))
+  (view.book.inspection = Interrupted || not (suspended view))
 
 type forecast = {
   interrupted : bool;
@@ -284,7 +293,7 @@ type forecast = {
 
 let forecast view =
   if not (current view) then Error "the station library is changing"
-  else if view.book.suspended then
+  else if view.book.inspection = Interrupted then
     let stock = List.map (fun clip -> clip, false) view.book.recordings in
     Ok (Some { interrupted = true; stock })
   else if Option.is_none view.book.revision then Ok None
@@ -298,10 +307,53 @@ let forecast view =
     if current view then Ok (Some { interrupted = false; stock })
     else Error "the station library changed during the forecast"
 
-let allowed view clip ~channel ~at ~seconds ~continuing =
-  if not (Laws.permitted (suspended view) continuing (unrestricted clip) && cached view.reel clip)
+let playable view clip ~paused ~channel ~at ~seconds ~continuing =
+  if not (Laws.permitted paused continuing (unrestricted clip) && cached view.reel clip)
   then Ok false
   else Calendar.covers view.schedule clip.rule ~channel ~at ~seconds
+
+let allowed view clip ~channel ~at ~seconds ~continuing =
+  playable view clip ~paused:(suspended view) ~channel ~at ~seconds ~continuing
+
+type supply =
+  | Unpublished
+  | Interrupted_supply
+  | Available of { ready : bool; eligible : Yojson.Safe.t; expires_at : float option }
+
+let counts clips =
+  let add known (clip : clip) =
+    let name = kind_name clip.kind in
+    let before = Option.value ~default:0 (List.assoc_opt name known) in
+    (name, before + 1) :: List.remove_assoc name known in
+  `Assoc (List.rev_map (fun (name, n) -> name, `Int n) (List.fold_left add [] clips))
+
+let inventory clips =
+  let add seen clip = Laws.include_kind seen clip.kind in
+  let ready = Laws.ready (List.fold_left add Laws.empty_supply clips) in
+  let earlier known clip = match known, clip.rule.past with
+    | None, bound | bound, None -> bound
+    | Some a, Some b -> Some (Float.min a b) in
+  let expires_at = List.fold_left earlier None clips in
+  Available { ready; eligible = counts clips; expires_at }
+
+(* The forecast may use a master recoverable later. This inventory
+   checks the actual play copy. Check the same publication again after
+   the last file rather than reopening the manifest for each clip. *)
+let supply view ~channel ~at =
+  let* _ = Radio_store.Instant.exact "station supply" at in
+  let changed () = Error "the station library changed during the report" in
+  if not (current view) then changed ()
+  else match view.book.inspection, view.book.revision with
+    | Unchecked, _ -> Error "the station library has not been checked"
+    | Interrupted, _ -> Ok Interrupted_supply
+    | Validated, None -> Ok Unpublished
+    | Validated, Some _ ->
+      let check clip =
+        let+ ok = playable view clip ~paused:false ~channel ~at ~seconds:clip.seconds ~continuing:false in
+        if ok then Some clip else None in
+      let* eligible = Masc_result_list.map check view.book.recordings in
+      let report = inventory (List.filter_map Fun.id eligible) in
+      if current view then Ok report else changed ()
 
 let ready view clip ~channel ~at =
   if not (List.memq clip view.book.recordings) then Ok false

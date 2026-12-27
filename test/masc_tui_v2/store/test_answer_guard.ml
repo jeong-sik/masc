@@ -68,6 +68,7 @@ let gate id : Wire_gate.gate_pending =
     keeper = "alpha";
     tool_name = "Bash";
     input_json = "{}";
+    decision_route = Some Dashboard_gate;
     waiting_s = Some 4.0;
     phase = "blocked";
   }
@@ -88,11 +89,11 @@ let with_tools approvals m =
 let with_asks asks m = reply ~now:loaded_at m (Msg.Reply_asks (Ok asks))
 let with_questions ids = with_asks (List.map question ids)
 
-let with_gates ids m =
+let with_gates ?(via = Some Wire_gate.Dashboard_gate) ids m =
   let gates : Wire_gate.gate_snapshot =
     {
       generated_at = None;
-      pending = List.map gate ids;
+      pending = List.map (fun id -> { (gate id) with decision_route = via }) ids;
       pending_error = None;
       retry_meta = [];
       rules = [];
@@ -221,6 +222,36 @@ let test_a_held_key_answers_one_request () =
       check_sent (label "Y on gates") [ "approve g1" ]
         (snd (press_at moments (char_key "Y") (gates ()))))
     [ 0.25; 0.5; 0.75; 1.0 ]
+
+let test_gate_uses_the_viewers_route () =
+  let screen auth_session via =
+    Model.initial ~auth_session ~cols:140 ~rows:40 ()
+    |> with_gates ~via [ "question" ]
+    |> in_the_inbox
+  in
+  let press m event = Update.step ~now:(at 0.) m (Msg.Key_event event) in
+  let writes cmds =
+    List.filter_map (function
+      | Cmd.Http_post { req = (Cmd.Post_gate_resolution { approved; _ } as req); _ } ->
+          Some (Cmd.post_request_path req, approved)
+      | _ -> None) cmds
+  in
+  let check_decisions = Alcotest.(check (list (pair string bool))) in
+  let owner = screen Rbac.worker_session (Some Wire_gate.Keeper_review) in
+  let path = Wire_gate.decision_path Wire_gate.Keeper_review in
+  check_decisions "an owner can answer this Keeper"
+    [path, true] (writes (snd (press owner (char_key "Y"))));
+  let reason, _ = press owner (char_key "N") in
+  let typed, _ = Update.step ~now:(at 1.) reason (Msg.Key_event (char_key "x")) in
+  let send m = Update.step ~now:(at 2.) m (Msg.Key_event enter) |> snd |> writes in
+  check_decisions "rejection uses the same route" [path, false] (send typed);
+  check_decisions "a vanished request is not rejected" [] (send (with_gates [] typed));
+  List.iter (fun m ->
+    check_decisions "no approval" [] (writes (snd (press m (char_key "Y"))));
+    let after, _ = press m (char_key "N") in
+    Alcotest.(check bool) "no rejection form" true (Option.is_none after.inline_modal))
+    [ screen Rbac.worker_session (Some Wire_gate.Dashboard_gate)
+    ; screen Rbac.admin_session None ]
 
 let test_a_held_key_answers_one_question () =
   let waiting () = first_screen () |> with_questions [ "q1"; "q2"; "q3" ] in
@@ -527,6 +558,7 @@ let () =
   Alcotest.run "TUI answer guard"
     [ ( "a key that stays down"
       , [ case "answers one request" test_a_held_key_answers_one_request
+        ; case "Gate actions stay with the viewer and the request" test_gate_uses_the_viewers_route
         ; case "answers one question" test_a_held_key_answers_one_question
         ; case "Enter opens a question and does not answer it"
             test_a_held_enter_opens_a_question_and_does_not_answer_it

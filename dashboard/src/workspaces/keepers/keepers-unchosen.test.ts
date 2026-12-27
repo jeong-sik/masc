@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
+import { chooseChatPicture } from '../../test-support/chat-pictures'
 import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { resetShellStateForTests, viewportWidth } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -68,8 +69,7 @@ it('opens with the first Keeper of the list while none is chosen, and stays with
   await waitFor(() => expect(names()).toEqual(['ada', 'moe', 'zoe']))
   expect(shown()).toBe('moe')
 
-  const picture = await view.findByRole('combobox', { name: '대화 그림' })
-  fireEvent.change(picture, { target: { value: 'lodge' } })
+  chooseChatPicture('lodge')
   expect(currentRoute.value.path).toBe('/keepers/moe/chat')
   expect(currentRoute.value.query).toEqual({ scope: 'operator', chatPicture: 'lodge' })
   view.rerender(screen())
@@ -78,5 +78,5 @@ it('opens with the first Keeper of the list while none is chosen, and stays with
   await act(async () => { await loadKeeperRosterSource('listing', 'manual') })
   await waitFor(() => expect(names()).toEqual(['ada', 'zoe']))
   expect(shown()).toBeUndefined()
-  expect(view.queryByRole('combobox', { name: '대화 그림' })).toBeNull()
+  expect(view.queryByRole('button', { name: /^대화 그림/ })).toBeNull()
 })

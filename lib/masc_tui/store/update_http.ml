@@ -94,6 +94,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_knowledge.board_thread ~now ~post_id result m
   | Msg.Reply_board_hearths result ->
       Update_http_knowledge.board_hearths ~now result m
+  | Msg.Reply_board_author { post_id; modal_submission_id; result } ->
+      Update_board_mutation.author ~now ~post_id ~modal_submission_id result m
   | Msg.Reply_board_comment { post_id; modal_submission_id; result } ->
       Update_board_mutation.comment ~now ~post_id ~modal_submission_id result m
   | Msg.Reply_board_vote { post_id; result } ->
@@ -114,8 +116,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_knowledge.wiki_put ~now ~page result m
   | Msg.Reply_artifacts { generation; result } ->
       Update_http_knowledge.artifacts ~now ~generation result m
-  | Msg.Reply_artifact_detail { id; result } ->
-      Update_http_knowledge.artifact_detail ~now ~id result m
+  | Msg.Reply_artifact_detail { id; requested_at; result } ->
+      Update_http_knowledge.artifact_detail ~now ~id ~requested_at result m
   | Msg.Reply_artifact_checks result ->
       Update_http_knowledge.artifact_checks ~now result m
   | Msg.Reply_artifact_check { id = _; result } ->
@@ -229,6 +231,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Addon_inspector_reads.impact ~now ~target ~started_at result m
   | Msg.Reply_addon_logs { target; started_at; result } ->
       Addon_inspector_reads.logs ~now ~target ~started_at result m
+  | Msg.Reply_study { generation; result } ->
+      Study_window.receive ~now ~generation result m
   | Msg.Reply_lane_addon_asks result ->
       Update_http_lanes.lane_addon_asks ~now result m
   | Msg.Reply_lane_addon_ask_answer { declaration_id; ask_id; result } ->
@@ -259,6 +263,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_settings.config_patch ~now ~submission result m
   | Msg.Reply_board_create { modal_submission_id; result } ->
       Update_action_ack.board_create ~now ~modal_submission_id result m
+  | Msg.Reply_goal_measure { modal_submission_id; target; result } ->
+      Update_action_ack.goal_measure ~now ~modal_submission_id ~target result m
   | Msg.Reply_task_create { modal_submission_id; result } ->
       Update_action_ack.task_create ~now ~modal_submission_id result m
   | Msg.Reply_keeper_group_create { modal_submission_id; group_id; result } ->

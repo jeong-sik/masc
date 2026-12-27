@@ -314,7 +314,7 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
       reply (Reply_artifacts { generation; result })
   | Get_artifact_detail { id; _ } ->
       let result = artifact (read Wire_artifacts.decode_published_artifact_detail_read) in
-      reply (Reply_artifact_detail { id; result })
+      reply (Reply_artifact_detail { id; requested_at; result })
   | Get_artifact_checks ->
       reply (Reply_artifact_checks (read Wire_artifacts.decode_artifact_checks))
   | Get_world_memory -> reply (Reply_world_memory (read Wire_world_memory.decode_world_memory))
@@ -444,6 +444,9 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
   | Get_addon_logs target ->
       let result = read (Wire_addon_impact.decode_logs target) in
       reply (Reply_addon_logs { target; started_at = requested_at; result })
+  | Get_study request ->
+      let result = read (Wire_study.decode request.query) in
+      reply (Reply_study { generation = request.generation; result })
   | Get_mcp_clients -> reply (Reply_mcp_clients (read Wire_mcp_clients.decode_mcp_clients))
   | Get_sandboxes ->
       reply (Reply_sandboxes (read (Wire_infra.decode_sandboxes_fleet_read ~observed_at)))

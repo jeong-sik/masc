@@ -4,7 +4,7 @@ import { html } from '../../lib/html'
 import { useState } from 'react'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { authSession, bumpSessionEpoch, currentSessionEpoch } from '../../core/auth'
+import { activeWorkspaceId, authSession, bumpSessionEpoch, currentSessionEpoch, workspaceTargets } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -15,9 +15,11 @@ import {
 } from '../../test-support/published-artifacts-graphql'
 import { isWorkspacePathsRead, workspacePathsReply } from '../../test-support/workspace-paths-graphql'
 import { ArtifactShareControl, artifactShareUrl, changeArtifactShare, opensOnlyOnThisComputer } from './artifact-share'
+import { shareSnapshot } from './artifact-share-state'
 import type { ArtifactRevisionRef, ArtifactShareState } from './types'
 
 const ID = `artifact-${'a'.repeat(32)}`
+const READER_URL = `https://reports.example.test:9443/shared/artifacts/${ID}`
 const SHA = 'b'.repeat(64)
 const NEWER_SHA = 'c'.repeat(64)
 
@@ -43,6 +45,7 @@ interface Server {
   readonly csrfSent: (string | null)[]
   shared: boolean
   version: number
+  reader: string | null
   latest: { number: number; sha256: string }
   /** The status of the reply to a share POST. Anything but 200 still applies the change: a reply lost on the way back. */
   postStatus: number
@@ -63,7 +66,7 @@ interface Server {
 function startServer(initial: Partial<Server> = {}): Server {
   const server: Server = {
     posts: [], csrfSent: [], shared: false, version: 0, latest: { number: 1, sha256: SHA }, postStatus: 200,
-    failReads: false, omitShare: false, reads: [], beforePost: null, onBoundRead: null, hold: null, ...initial,
+    reader: null, failReads: false, omitShare: false, reads: [], beforePost: null, onBoundRead: null, hold: null, ...initial,
   }
   vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (input, init) => {
     const url = String(input)
@@ -86,13 +89,15 @@ function startServer(initial: Partial<Server> = {}): Server {
       }
       if (!publicationMatches || sent.expected_version !== server.version) {
         const snapshot = { version: server.version, shared: server.shared }
-        return reply({ id: ID, receipt: { ...receipt, outcome: 'conflict', snapshot }, current: snapshot }, 409)
+        return reply({ id: ID, receipt: { ...receipt, outcome: 'conflict', snapshot },
+          current: snapshot, current_share_url: server.shared ? server.reader : null }, 409)
       }
       server.shared = sent.shared as boolean
       server.version += 1
       if (server.postStatus !== 200) return reply({ error: 'no' }, server.postStatus)
       const snapshot = { version: server.version, shared: server.shared }
-      return reply({ id: ID, receipt: { ...receipt, outcome: 'applied', snapshot }, current: snapshot })
+      return reply({ id: ID, receipt: { ...receipt, outcome: 'applied', snapshot },
+        current: snapshot, current_share_url: server.shared ? server.reader : null })
     }
     if (isPublishedArtifactDetailGqlUrl(url)) {
       const vars = parseGqlVariables(url)
@@ -104,6 +109,7 @@ function startServer(initial: Partial<Server> = {}): Server {
         return reply(
           makePublishedArtifactDocumentGqlEnvelope({
             ...documentBody(server.shared, server.version, server.latest, server.omitShare),
+            share_url: server.shared ? server.reader : null,
             workspaceMatched: isBound,
           }),
           200,
@@ -195,7 +201,7 @@ describe('ArtifactShareControl turning sharing on and off', () => {
       expected_workspace: { base_path: '/ws', masc_root: '/ws/.masc' },
     })
     expect(view.queryByTestId('artifact-share-copy')).not.toBeNull()
-    expect(onShare).toHaveBeenCalledWith(ID, { shared: true, version: 8 })
+    expect(onShare).toHaveBeenCalledWith(ID, { shared: true, version: 8, reader: 'workspace' })
     expect(onReread).not.toHaveBeenCalled()
   })
 
@@ -240,7 +246,7 @@ describe('ArtifactShareControl turning sharing on and off', () => {
 
   it('turns sharing off even when a newer revision exists', async () => {
     const server = startServer({ shared: true, version: 3, latest: { number: 2, sha256: NEWER_SHA } })
-    const { view } = renderControl({ initial: { shared: true, version: 3 } })
+    const { view } = renderControl({ initial: { shared: true, version: 3, reader: 'workspace' } })
     fireEvent.click(view.getByTestId('artifact-share-toggle'))
 
     await waitFor(() => expect(pressed(view.getByTestId('artifact-share-toggle'))).toBe('false'))
@@ -249,7 +255,7 @@ describe('ArtifactShareControl turning sharing on and off', () => {
 
   it('turns sharing off for a document whose body hash the page does not know, and cannot turn it on', async () => {
     const server = startServer({ shared: true, version: 3 })
-    const off = renderControl({ initial: { shared: true, version: 3 }, latestShown: null })
+    const off = renderControl({ initial: { shared: true, version: 3, reader: 'workspace' }, latestShown: null })
     expect((off.view.getByTestId('artifact-share-toggle') as HTMLButtonElement).disabled).toBe(false)
     fireEvent.click(off.view.getByTestId('artifact-share-toggle'))
     await waitFor(() => expect(pressed(off.view.getByTestId('artifact-share-toggle'))).toBe('false'))
@@ -280,7 +286,7 @@ describe('ArtifactShareControl turning sharing on and off', () => {
 
     await waitFor(() => expect(pressed(view.getByTestId('artifact-share-toggle'))).toBe('true'))
     expect(server.posts).toHaveLength(0)
-    expect(onShare).toHaveBeenCalledWith(ID, { shared: true, version: 3 })
+    expect(onShare).toHaveBeenCalledWith(ID, { shared: true, version: 3, reader: 'workspace' })
   })
 
   it('uses a new operation id and the version the last change left for each change', async () => {
@@ -304,7 +310,7 @@ describe('ArtifactShareControl turning sharing on and off', () => {
     await waitFor(() => expect(pressed(view.getByTestId('artifact-share-toggle'))).toBe('true'))
     expect(server.posts).toHaveLength(1)
     expect(onReread).not.toHaveBeenCalled()
-    expect(onShare).toHaveBeenLastCalledWith(ID, { shared: true, version: 1 })
+    expect(onShare).toHaveBeenLastCalledWith(ID, { shared: true, version: 1, reader: 'workspace' })
     // The reader is told what comes next, not the name of the request that failed. The name goes to the console.
     expect(toasts()).toEqual(['공유 변경 결과를 확인하지 못했습니다. 서버의 현재 상태를 다시 읽습니다.'])
     expect(warn).toHaveBeenCalledTimes(1)
@@ -341,7 +347,7 @@ describe('ArtifactShareControl when the server answers differently than the page
   it('says a second press turns sharing off when a revision was published while it was being turned off', async () => {
     const server = startServer({ shared: true, version: 3 })
     server.beforePost = () => { server.latest = { number: 2, sha256: NEWER_SHA } }
-    const { view, onReread } = renderControl({ initial: { shared: true, version: 3 } })
+    const { view, onReread } = renderControl({ initial: { shared: true, version: 3, reader: 'workspace' } })
     fireEvent.click(view.getByTestId('artifact-share-toggle'))
 
     await waitFor(() => expect(onReread).toHaveBeenCalledWith(ID))
@@ -362,7 +368,7 @@ describe('ArtifactShareControl when the server answers differently than the page
 
     await waitFor(() => expect(onReread).toHaveBeenCalledWith(ID))
     expect(server.shared).toBe(true)
-    expect(onShare).toHaveBeenCalledWith(ID, { shared: true, version: 1 })
+    expect(onShare).toHaveBeenCalledWith(ID, { shared: true, version: 1, reader: 'workspace' })
   })
 
   it('sends nothing when the session that clicked is no longer the one signed in', async () => {
@@ -467,7 +473,7 @@ describe('ArtifactShareControl when the server answers differently than the page
 
     await waitFor(() => expect(pressed(view.getByTestId('artifact-share-toggle'))).toBe('true'))
     expect(view.queryByTestId('artifact-share-unknown')).toBeNull()
-    expect(onShare).toHaveBeenLastCalledWith(ID, { shared: true, version: 3 })
+    expect(onShare).toHaveBeenLastCalledWith(ID, { shared: true, version: 3, reader: 'workspace' })
   })
 
   it('starts unknown when the answer carried no readable share state', () => {
@@ -481,7 +487,7 @@ describe('ArtifactShareControl when the server answers differently than the page
 
 describe('ArtifactShareControl for a reader who cannot manage', () => {
   it('gives a member the badge and link of a shared artifact but no toggle', () => {
-    const { view } = renderControl({ canManage: false, initial: { shared: true, version: 1 } })
+    const { view } = renderControl({ canManage: false, initial: { shared: true, version: 1, reader: 'workspace' } })
     expect(view.queryByTestId('artifact-share-toggle')).toBeNull()
     expect(view.queryByTestId('artifact-share-badge')).not.toBeNull()
     expect(view.queryByTestId('artifact-share-copy')).not.toBeNull()
@@ -498,12 +504,73 @@ describe('changeArtifactShare', () => {
 })
 
 describe('the link', () => {
+  function recordCopies() {
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined)
+    Object.defineProperty(window.navigator, 'clipboard', { configurable: true, value: { writeText } })
+    return writeText
+  }
+
   afterEach(() => {
     Reflect.deleteProperty(window.navigator, 'clipboard')
   })
 
   it('points readers at the rendered artifact', () => {
     expect(artifactShareUrl(ID, 'https://example.test')).toBe(`https://example.test/shared/artifacts/${ID}`)
+  })
+
+  it.each(['applied', 'conflict', 'unchanged', 'recheck'])('uses the current public origin after %s', async (mode) => {
+    const writeText = recordCopies()
+    const server = startServer({ reader: READER_URL, shared: mode === 'unchanged' || mode === 'recheck' })
+    if (mode === 'conflict') server.beforePost = () => { server.shared = true; server.version += 1 }
+    const { view } = renderControl({ initial: mode === 'recheck' ? 'unknown' : { shared: false, version: 0 } })
+    fireEvent.click(view.getByTestId(mode === 'recheck' ? 'artifact-share-recheck' : 'artifact-share-toggle'))
+    const copy = await view.findByTestId('artifact-share-copy')
+    fireEvent.click(copy)
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(READER_URL))
+    expect(server.posts).toHaveLength(mode === 'applied' || mode === 'conflict' ? 1 : 0)
+    expect(writeText).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(shellToasts.value.at(-1)?.message).toBe('공유 링크를 복사했습니다.'))
+  })
+
+  it.each([
+    'unreadable address', 'file:///shared/artifacts/' + ID, 'https://example.test/dashboard',
+    READER_URL + '?revision=1', READER_URL + '#other', READER_URL.replace(ID, `artifact-${'c'.repeat(32)}`),
+  ])('keeps revoke available with an unusable address (%s)', async (address) => {
+    const server = startServer({ shared: true, version: 2, reader: address })
+    const { view } = renderControl({ initial: shareSnapshot(ID, true, 2, address) })
+    expect(view.queryByTestId('artifact-share-copy')).toBeNull()
+    fireEvent.click(view.getByTestId('artifact-share-toggle'))
+    await waitFor(() => expect(server.shared).toBe(false))
+    expect(server.posts[0]).toMatchObject({ id: ID, expected_version: 2, shared: false })
+  })
+
+  it('does not copy the previous address while revoking', async () => {
+    const writeText = recordCopies()
+    let release = () => {}
+    const server = startServer({ shared: true, version: 3, reader: READER_URL,
+      hold: new Promise<void>((resolve) => { release = resolve }) })
+    const { view } = renderControl({ initial: shareSnapshot(ID, true, 3, READER_URL) })
+    fireEvent.click(view.getByTestId('artifact-share-toggle'))
+    await waitFor(() => expect(server.posts).toHaveLength(1))
+    fireEvent.click(view.getByTestId('artifact-share-copy'))
+    release()
+    await waitFor(() => expect(view.queryByTestId('artifact-share-copy')).toBeNull())
+    expect(writeText).not.toHaveBeenCalled()
+  })
+
+  it('keeps the workspace prefix when the operator did not configure a public origin', async () => {
+    const targets = workspaceTargets.peek()
+    const writeText = recordCopies()
+    try {
+      workspaceTargets.value = [{ id: activeWorkspaceId.peek(), label: 'Reports', baseUrl: '/ws/alpha' }]
+      const { view } = renderControl({ initial: shareSnapshot(ID, true, 1, null) })
+      fireEvent.click(view.getByTestId('artifact-share-copy'))
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith(
+        `${window.location.origin}/ws/alpha/shared/artifacts/${ID}`,
+      ))
+    } finally {
+      workspaceTargets.value = targets
+    }
   })
 
   it.each([
@@ -515,9 +582,8 @@ describe('the link', () => {
   })
 
   it('copies the link and warns that a localhost address does not open elsewhere', async () => {
-    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined)
-    Object.defineProperty(window.navigator, 'clipboard', { configurable: true, value: { writeText } })
-    const { view } = renderControl({ initial: { shared: true, version: 1 } })
+    const writeText = recordCopies()
+    const { view } = renderControl({ initial: { shared: true, version: 1, reader: 'workspace' } })
     fireEvent.click(view.getByTestId('artifact-share-copy'))
 
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))

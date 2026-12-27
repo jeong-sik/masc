@@ -12,11 +12,11 @@ let validate_max_context_override_value value =
 
 include Keeper_config_text
 
-(* How long a held tool call waits for an operator before the gate times it out
-   (design D3, task-1665); [None] waits without an end. *)
+(* A Patchbay question for a person needs a finite deadline to wait in
+   chat. The unbounded setting leaves it in the Gate queue. *)
 let keeper_tool_approval_timeout_sec_opt () : float option =
   let secs = File_setting.(read approval_wait_sec) in
-  if secs > 0.0 then Some secs else None
+  if Float.is_finite secs && secs > 0.0 then Some secs else None
 
 let keeper_batch_limit = Env_config_keeper.KeeperTurn.batch_limit
 

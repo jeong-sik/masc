@@ -9,15 +9,13 @@
  * either while one holds a change, as it does for the settings drafts.
  */
 
-import { signal } from '@preact/signals-react'
+import { batch, signal } from '@preact/signals-react'
+import type { WikiTabSaveMutation$data } from '../../__generated__/WikiTabSaveMutation.graphql'
 import { holdUnsaved } from '../../core/unsaved'
 import type { WikiPageData, WikiSource } from './types'
 
 export interface CasConflictState {
   readonly serverPage: WikiPageData
-  readonly localBody: string
-  readonly localTitle: string
-  readonly localSummary: string
   readonly message: string
 }
 
@@ -29,8 +27,13 @@ export interface WikiDraftState {
   readonly tags: string
   readonly body: string
   readonly note: string
-  readonly expectedSha: string | null
-  readonly expectedRev: number | null
+  /** A new page keeps its original editor while its slug and revision change. */
+  readonly creationIdentity?: object
+  /** Edits share this object until a save commits. Reopening starts a new
+   * base even if the page still has exactly the same revision and hash. */
+  readonly base:
+    | { readonly kind: 'new' }
+    | { readonly kind: 'saved'; readonly revision: number; readonly sha256: string }
   readonly casConflict: CasConflictState | null
   /** False until something is typed: an editor only opened has nothing to lose. */
   readonly changed: boolean
@@ -73,6 +76,34 @@ export function updateNewWikiPageDraft(
   update: (current: WikiDraftState | null) => WikiDraftState | null,
 ): void {
   newPage.value = update(newPage.peek())
+}
+
+/** Commit metadata belongs to the write. A later page read may already
+ * include someone else's changes, which this editor has never seen. */
+export function acceptWikiSave(
+  submitted: WikiDraftState,
+  { action, slug, revision, sha256 }: Extract<WikiTabSaveMutation$data['saveWikiPage'], { __typename: 'SaveWikiPageSuccess' }>,
+): void {
+  const creating = submitted.base.kind === 'new'
+  const current = creating ? newPage.peek() : drafts.peek().get(slug)
+  if (!current || current.base !== submitted.base || current.slug.trim() !== slug) return
+  if (current === submitted) {
+    if (creating) newPage.value = null
+    else updateWikiDraft(slug, () => null)
+    return
+  }
+  // Never replace an independently opened editor with the new page draft.
+  if (creating && drafts.peek().has(slug)) return
+  const source = action === 'UPDATED' && submitted.casConflict
+    ? submitted.casConflict.serverPage.frontmatter.source
+    : submitted.source
+  if (source === null) return
+  batch(() => {
+    if (creating) newPage.value = null
+    updateWikiDraft(slug, () => ({
+      ...current, slug, source, base: { kind: 'saved', revision, sha256 }, casConflict: null,
+    }))
+  })
 }
 
 export function forgetWikiDrafts(): void {

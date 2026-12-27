@@ -129,4 +129,6 @@ let entity_reject_or_cancel ~now (m : Model.t) =
         | Work -> in_work ~now m
         | Runtime -> in_runtime ~now m
         | Keepers -> in_keepers m
+        | Knowledge when Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_board ->
+            open_board_author ~now ~operation:`Closure m
         | Pulse | Knowledge | Infra -> (m, []))

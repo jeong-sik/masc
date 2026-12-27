@@ -354,31 +354,49 @@ let check_gate_scope ~base_path ~(fx : Masc_test_rbac_fixture.t) ~send ~target ~
     let admins = [stranger; admin_keeper] in
     check_rows ~originals:[admin_keeper] [admin_keeper] (read personal admin);
     check_rows ~originals:admins admins (read (operators ^ "?force=1") admin);
-    (* GraphQL lists every Keeper's request. An admin sees that another
-       person's own Keeper waits, and that person alone decides, so the row
-       holds no original. *)
+    (* GraphQL lists only the Keepers the caller's Private_read right admits:
+       an admin never sees another person's unshared Person Keeper, and only
+       receives originalInputJson for Keepers it may also decide. *)
     let graphql headers =
       let open Yojson.Safe.Util in
       let query =
         "{ dashboardGate { approvalQueue { ... on DashboardGateApprovalQueueReady { items { \
          keeperName inputJson originalInputJson } } } } }" in
-      read ("/graphql?query=" ^ Uri.pct_encode ~component:`Query_value query) headers
-      |> member "data" |> member "dashboardGate" |> member "approvalQueue" |> member "items" |> to_list
-      |> List.filter_map (fun row ->
-        check bool "GraphQL: the input is masked" false
-          (String_util.contains_substring (member "inputJson" row |> to_string) "Hunter2");
-        Option.map (fun original ->
-            check bool "GraphQL: the original" true (String_util.contains_substring original "Hunter2");
-            member "keeperName" row |> to_string)
-          (member "originalInputJson" row |> to_string_option))
-      |> List.sort String.compare in
-    check (list string) "GraphQL: an admin's originals" (List.sort String.compare admins) (graphql admin);
-    (* Another admin decides for other Keepers. *)
+      let items =
+        read ("/graphql?query=" ^ Uri.pct_encode ~component:`Query_value query) headers
+        |> member "data" |> member "dashboardGate" |> member "approvalQueue" |> member "items" |> to_list
+      in
+      let visible =
+        items
+        |> List.map (fun row -> member "keeperName" row |> to_string)
+        |> List.sort String.compare
+      in
+      let originals =
+        items
+        |> List.filter_map (fun row ->
+          check bool "GraphQL: the input is masked" false
+            (String_util.contains_substring (member "inputJson" row |> to_string) "Hunter2");
+          Option.map (fun original ->
+              check bool "GraphQL: the original" true (String_util.contains_substring original "Hunter2");
+              member "keeperName" row |> to_string)
+            (member "originalInputJson" row |> to_string_option))
+        |> List.sort String.compare
+      in
+      (visible, originals)
+    in
+    let sorted_admins = List.sort String.compare admins in
+    check (pair (list string) (list string)) "GraphQL: admin sees and decides only its own and operator Keepers"
+      (sorted_admins, sorted_admins) (graphql admin);
+    check (pair (list string) (list string)) "GraphQL: worker sees only its own Keeper without originals"
+      ([target], []) (graphql worker);
+    (* Another admin sees and decides its own and operator Keepers, never the
+       first admin's unshared Person Keeper. *)
     (match Masc_test_rbac_fixture.grant_worker_admin fx with
      | Ok (_ : Authz_zone.committed) -> ()
      | Error error -> fail (Authz_zone.error_detail error));
-    check (list string) "GraphQL: the other admin's originals"
-      (List.sort String.compare [target; stranger]) (graphql worker))
+    let sorted_other_admin = List.sort String.compare [target; stranger] in
+    check (pair (list string) (list string)) "GraphQL: the other admin's visible rows and originals"
+      (sorted_other_admin, sorted_other_admin) (graphql worker))
 
 let check_cloud ~config ~send ~url ~key ~admin ~await ~queued =
   let open Yojson.Safe.Util in
@@ -511,9 +529,9 @@ let record_slack_message ~base_path ~keeper_name =
       urgency = Mention; content_preview = text secret; content_ref = None;
       received_at = 1.; metadata = []; attachments = None } in
   (* Recording the original also links its activity receipt to this event. *)
-  match Attention.record ~base_path item with
-  | `Recorded -> text "[REDACTED]"
-  | `Duplicate _ | `Error _ -> fail "could not record the Slack message"
+  match Attention.record_original ~base_path item with
+  | Ok (`Recorded _) -> text "[REDACTED]"
+  | Ok (`Duplicate _) | Error _ -> fail "could not record the Slack message"
 
 let check_installed ~protocol ~await ~one_live ~reconcile clock config directory base_path =
   let installation,port,protocol_id = match protocol with

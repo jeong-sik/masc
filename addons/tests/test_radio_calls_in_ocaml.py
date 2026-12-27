@@ -363,6 +363,82 @@ class CallsInOcaml(unittest.TestCase):
     def called(self, server: Masc, signal_id: object, now: float) -> Request:
         return ["make a call", str(self.workspace), server.server_port, signal_id, now, False]
 
+    def test_a_controller_return_survives_rehearsal_and_rollback_but_is_consumed_only_once(self) -> None:
+        # The live call is not due during this run unless a return advances it.
+        until = float(int(time.time()) + 3600)
+        live, probe, fresh = self.done([
+            self.signals("live", SignalKind.SHIFT_START, now=1.0),
+            self.signals("edit", SignalKind.SCRIPT_CHANGES, now=1.0),
+            self.signals("not tried", SignalKind.SHIFT_START, now=1.0),
+        ])
+        assert isinstance(live, dict) and isinstance(probe, dict) and isinstance(fresh, dict)
+        with answering(Masc(["busy", "kept before"])) as server:
+            first, _, _, waiting = self.done([
+                self.called(server, live["id"], 2.0),
+                ["put off", live["id"], until],
+                ["put off", fresh["id"], until],
+                ["signal", live["id"]],
+            ])
+            assert isinstance(first, list) and isinstance(waiting, dict)
+            self.assertEqual(first[:2], ["unknown", False])
+            self.assertEqual(waiting["attempts"], 1)
+            self.assertIsNone(waiting["receipt"])
+            [result] = records.ask(self.state, [
+                ["controller return", str(self.workspace), server.server_port, live["id"], probe["id"], until],
+            ])
+            self.assertIn("ok", result, result)
+            report = result["ok"]
+            assert isinstance(report, dict)
+            self.assertIn("cannot advance this call", report["refused"])
+            for when in ("rehearsing", "rolled_back", "duplicate"):
+                self.assertEqual(report[when], until, when)
+            self.assertEqual([json.loads(body)["delivery_id"] for _, _, _, body in server.calls],
+                             [live["id"], live["id"]])
+
+        # Even another return after reopening cannot requeue a receipt or an untried call.
+        _, saved, untouched = self.done([
+            ["masc is back", time.time()], ["signal", live["id"]], ["signal", fresh["id"]],
+        ])
+        assert isinstance(saved, dict) and isinstance(untouched, dict)
+        self.assertEqual(saved["receipt"], patchbay_signal.event_id(STATION, "cue", live["id"]))
+        self.assertIsNone(saved["stopped"])
+        self.assertEqual((untouched["attempts"], untouched["next"]), (0, until))
+
+    def check_newsroom_receipt(self, *, dismiss: bool) -> None:
+        until = float(int(time.time()) + 3600)
+        with answering(Masc(["another", "kept before"])) as server:
+            [result] = records.ask(self.state, [
+                ["newsroom receipt", str(self.workspace), server.server_port, until, dismiss],
+            ])
+            self.assertIn("ok", result, result)
+            report = result["ok"]
+            assert isinstance(report, dict)
+            self.assertEqual((report["current"], report["reassigned"], report["again"]), (1, 0, 1))
+            self.assertTrue(report["unchanged"])
+            self.assertFalse(report["woken"])
+            self.assertFalse(report["acknowledged"])
+            self.assertEqual(report["retry_at"], until)
+            self.assertEqual(report["before_retry"], 1)
+            self.assertEqual((report["restarted"], report["remaining"], report["final"]), (0, 0, 0))
+            deliveries = [json.loads(body)["delivery_id"] for _, _, _, body in server.calls]
+            self.assertEqual(deliveries, [report["id"]] * (1 if dismiss else 2))
+        [saved] = self.done([["signal", report["id"]]])
+        assert isinstance(saved, dict)
+        if dismiss:
+            self.assertIsNone(saved["receipt"])
+            # Both stores count the terminal refusal. It sends no HTTP request.
+            self.assertEqual((saved["stopped"], saved["attempts"]), ("superseded", 2))
+            self.assertEqual(saved["next"], until)
+        else:
+            self.assertEqual((saved["stopped"], saved["attempts"]), (None, 1))
+            self.assertEqual(saved["receipt"], patchbay_signal.event_id(STATION, "cue", report["id"]))
+
+    def test_a_mismatched_receipt_is_counted_until_the_controller_accepts_the_notice(self) -> None:
+        self.check_newsroom_receipt(dismiss=False)
+
+    def test_dismissing_the_story_ends_the_watch_and_retires_the_due_call_without_resending(self) -> None:
+        self.check_newsroom_receipt(dismiss=True)
+
     def test_only_a_committed_reservation_publishes_its_new_time(self) -> None:
         before, now, later = 1.0, 5.0, 60.0
         with answering(Masc(["kept"])) as server:

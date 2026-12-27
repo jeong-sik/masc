@@ -12,16 +12,14 @@ module Channel = Keeper_continuation_channel
 module Registry = Runtime_exact_output_registry
 open Result.Syntax
 
-(* Whose rows a caller gets. An administrator sees that any Keeper waits, also a
-   person's own Keeper, whose requests only that person decides. Such a row holds
-   the masked input alone. Anyone else sees the rows of the Keepers it may read. *)
-type reader =
-  | Decides_requests of { decides : string -> bool }
-  | Reads_keepers of (string -> bool)
-
+(* Per-Keeper access for one request. [reads_keeper] always gates row
+   visibility across [approvalQueue], [recentResolved], and [approvalRules],
+   matching {!Keeper_access} and [Query.keeperToolApprovals]. [decision_route] determines
+   who can answer a visible request and read the original input. *)
 type authorized =
   { config : Workspace.config
-  ; reader : reader
+  ; reads_keeper : string -> bool
+  ; decision_route : Rules_types.pending_approval -> Keeper_approval_reviewer.route option
   }
 
 let gate_note =
@@ -125,6 +123,7 @@ let sanitize_workspace_detail ~base_path ~fallback text =
 
 type pending_item =
   { entry : Rules_types.pending_approval
+  ; decision_route : Keeper_approval_reviewer.route option Lazy.t
   ; waiting_sec : float
   ; waits_for_person : bool
   ; shown_input : Keeper_approval_queue_projection.shown_input Lazy.t
@@ -541,31 +540,30 @@ let read_hitl_status ~force ~base_path : hitl_status =
   }
 ;;
 
-let read_approval_queue ~base_path ~now_ts ~reader : queue_result =
+let read_approval_queue ~base_path ~now_ts ~reads_keeper ~decision_route : queue_result =
   match Keeper_approval_queue.list_pending_entries_for_workspace ~base_path with
   | Ok entries ->
     let waits_for_person = Keeper_gate_person.waits_for_person ~base_path in
     let shown =
-      match reader with
-      | Decides_requests _ -> entries
-      | Reads_keepers reads_keeper ->
-        List.filter
-          (fun (entry : Rules_types.pending_approval) -> reads_keeper entry.keeper_name)
-          entries
+      List.filter
+        (fun (entry : Rules_types.pending_approval) -> reads_keeper entry.keeper_name)
+        entries
     in
-    let shown_input (entry : Rules_types.pending_approval) =
+    let shown_input access (entry : Rules_types.pending_approval) =
       let shown = Keeper_approval_queue_projection.shown_input entry in
-      match reader with
-      | Decides_requests { decides } when decides entry.keeper_name -> shown
-      | Decides_requests _ | Reads_keepers _ -> { shown with original = None }
+      if Keeper_approval_reviewer.may_read_original (Lazy.force access)
+      then shown
+      else { shown with original = None }
     in
     let items =
       List.map
         (fun (entry : Rules_types.pending_approval) ->
+           let access = lazy (decision_route entry) in
            { entry
+           ; decision_route = access
            ; waiting_sec = now_ts -. entry.requested_at
            ; waits_for_person = waits_for_person entry
-           ; shown_input = lazy (shown_input entry)
+           ; shown_input = lazy (shown_input access entry)
            })
         shown
     in
@@ -664,55 +662,32 @@ let resolved_unavailable ~base_path (error : Audit.read_error) =
 
 (* The decisions of the Keepers this reader may read. The bounds count their
    rows alone, so neither the counts nor the cut-off tell of anyone else's. *)
-let read_recent_resolved_of ~(config : Workspace.config) ~now_ts ~limit ~window_minutes
-      ~reads_keeper : resolved_result =
-  let base_path = config.base_path in
-  let names =
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Keeper_meta_store.persisted_keeper_names_read_only_result config)
-  in
+let read_recent_resolved_of ~base_path ~now_ts ~limit ~window_minutes ~reads_keeper :
+    resolved_result =
   let history =
-    match names with
-    | Error detail -> Error (unread_history detail)
-    | Ok names ->
-      let keepers = List.filter reads_keeper names in
-      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        Audit.list_recent_resolved_for_keepers
-          ~base_path ~now_ts ~keepers ~limit ~window_minutes
-        |> decode_history)
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Audit.list_recent_resolved_where
+        ~base_path ~now_ts ~reads_keeper ~limit ~window_minutes
+      |> decode_history)
   in
   match history with
   | Ok value -> Resolved_ready value
   | Error error -> resolved_unavailable ~base_path error
 ;;
 
-let read_recent_resolved ~base_path ~now_ts ~limit ~window_minutes : resolved_result =
-  match
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Audit.list_recent_resolved ~base_path ~now_ts ~limit ~window_minutes ()
-      |> decode_history)
-  with
-  | Ok value -> Resolved_ready value
-  | Error error -> resolved_unavailable ~base_path error
-;;
-
-let read_snapshot { config; reader } ~limit ~window_minutes ~force : gate_snapshot =
+let read_snapshot { config; reads_keeper; decision_route } ~limit ~window_minutes ~force :
+    gate_snapshot =
   Eio_guard.check_if_ready ();
   let base_path = config.Workspace.base_path in
   let now_ts = Unix.gettimeofday () in
-  let approval_queue = read_approval_queue ~base_path ~now_ts ~reader in
+  let approval_queue = read_approval_queue ~base_path ~now_ts ~reads_keeper ~decision_route in
   let recent_resolved =
-    match reader with
-    | Decides_requests _ ->
-      read_recent_resolved ~base_path ~now_ts ~limit ~window_minutes
-    | Reads_keepers reads_keeper ->
-      read_recent_resolved_of ~config ~now_ts ~limit ~window_minutes ~reads_keeper
+    read_recent_resolved_of ~base_path ~now_ts ~limit ~window_minutes ~reads_keeper
   in
   let approval_rules =
-    match reader, read_approval_rules ~force ~base_path with
-    | Decides_requests _, rules -> rules
-    | Reads_keepers _, (Rules_unavailable _ as unavailable) -> unavailable
-    | Reads_keepers reads_keeper, Rules_ready rules ->
+    match read_approval_rules ~force ~base_path with
+    | Rules_unavailable _ as unavailable -> unavailable
+    | Rules_ready rules ->
       Rules_ready
         (List.filter
            (fun (rule : Rules_types.approval_rule) -> reads_keeper rule.keeper_name)
@@ -742,6 +717,11 @@ let make_fields (type ctx)
         ; Schema.enum_value "AUTO_JUDGE" ~value:Keeper_gate_mode.Auto_judge
         ; Schema.enum_value "ALWAYS_ALLOW" ~value:Keeper_gate_mode.Always_allow
         ]
+  in
+  let decision_route_enum =
+    let value route = Schema.enum_value (Keeper_approval_reviewer.route_name route) ~value:route in
+    Schema.enum "DashboardGateDecisionRoute"
+      ~values:[value Dashboard_gate; value Keeper_review]
   in
   let queue_phase_enum =
     Schema.enum "DashboardGateApprovalQueuePhase"
@@ -1459,6 +1439,11 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (p : pending_item) -> p.entry.id)
+        ; Schema.field "decisionRoute"
+            ~doc:"The route this viewer can use to approve or reject this request. Null for a reader."
+            ~typ:decision_route_enum
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : pending_item) -> Lazy.force p.decision_route)
         ; Schema.field "keeperName"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]

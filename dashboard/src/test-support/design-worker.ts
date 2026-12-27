@@ -136,12 +136,18 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
         }
       case 'design':
         return { pins: [], releases: [], readers: [], ...designOf(action.design), lang: 'ko' }
+      case 'inspect': {
+        const one = designOf(action.design)
+        const shot = one.drafts.find(({ n }) => n === action.draft)?.shots.find(item => item.frame === action.frame)
+        if (!shot || shot.picture !== action.picture) throw new Refused('이 화면의 측정값이 없습니다.')
+        return { path: [] }
+      }
       case 'pin': {
         const one = designOf(action.design)
-        const { draft, frame, x, y, say } = action as unknown as Pin
+        const { draft, frame, picture, x, y, say } = action as unknown as Pin
         const shot = one.drafts.find(({ n }) => n === draft)?.shots.find(shown => shown.frame === frame)
         if (shot === undefined || x >= shot.width || y >= shot.height) throw new Refused('그런 자리가 없습니다.')
-        const pin: Pin = { id: lastPin += 1, draft, frame, x, y, say, on: '매일 아침 7시', at: Date.now() / 1000 }
+        const pin: Pin = { id: lastPin += 1, draft, frame, picture, x, y, say, on: '매일 아침 7시', at: Date.now() / 1000 }
         one.pins = [...one.pins ?? [], pin]
         return pin
       }
@@ -240,7 +246,7 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
         case '/api/v1/lane-addons/asks':
           return await between(path, body) ?? reply({
             asks: rounds().filter(round => open(round) && !kept.has(round.ask)).map(round => ({
-              declaration_id: installation, title: 'Design Studio', ask_id: round.ask, asked_at: round.at,
+              declaration_id: installation, addon_id: 'design-studio', title: 'Design Studio', ask_id: round.ask, asked_at: round.at,
               context: `**${round.design}** · ${designs.find(one => one.design === round.design)?.brief ?? ''}`,
               keeper: { name: round.who, called },
               questions: questionsOf(round),

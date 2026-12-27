@@ -3,13 +3,14 @@ type path =
       patch : Patchbay_toml.patch_doc;
       cable : Patchbay_signal.cable;
     }
+  | Filtered of Patchbay_toml.patch_doc
   | Turned_off of Patchbay_toml.patch_doc
   | Not_wired
 
 (* A cable is read as the laws read it, so the host follows the cable the
    proof is about. [connector_endpoint] is the law's own reading of which Keeper a
    cable is for: [message_keeper] or [answer_keeper]. *)
-let path_of connector_endpoint ~keeper_name patches =
+let path_of connector_endpoint ~keeper_name ~writer patches =
   let carries (patch : Patchbay_toml.patch_doc) cable =
     match
       connector_endpoint
@@ -19,38 +20,41 @@ let path_of connector_endpoint ~keeper_name patches =
         String.equal connector_keeper keeper_name
     | None -> false
   in
-  let carried (patch : Patchbay_toml.patch_doc) =
-    if patch.enabled then
-      List.find_opt (carries patch) patch.cables
-      |> Option.map (fun cable -> Carried { patch; cable })
-    else None
+  let selected patch (cable : Patchbay_signal.cable) =
+    carries patch cable && Patchbay_signal.selects_writer cable.filter writer
   in
   let wires patch =
     List.exists (String.equal keeper_name)
       (Patchbay_toml.connector_path_keepers patch)
   in
-  match (List.find_map carried patches, List.find_opt wires patches) with
-  | Some path, (_ : Patchbay_toml.patch_doc option) -> path
-  | None, Some patch -> Turned_off patch
-  | None, None -> Not_wired
+  let enabled, disabled =
+    List.partition (fun (patch : Patchbay_toml.patch_doc) -> patch.enabled) patches
+  in
+  let active (patch : Patchbay_toml.patch_doc) =
+    Option.map (fun cable -> Carried { patch; cable })
+      (List.find_opt (selected patch) patch.cables)
+  in
+  let off (patch : Patchbay_toml.patch_doc) = List.exists (selected patch) patch.cables in
+  (* The other cases only explain a stopped path. A disabled matching path
+     remains visible while another writer's cable is active. *)
+  match List.find_map active enabled with
+  | Some path -> path
+  | None ->
+      match List.find_opt off disabled, List.find_opt wires enabled, List.find_opt wires disabled with
+      | Some patch, _, _ -> Turned_off patch
+      | None, Some patch, _ -> Filtered patch
+      | None, None, Some patch -> Turned_off patch
+      | None, None, None -> Not_wired
 
-let message_path ~keeper_name patches =
-  path_of Patch_walk_laws.message_keeper ~keeper_name patches
+let message_path = path_of Patch_walk_laws.message_keeper
 
-let answer_path ~keeper_name patches =
-  path_of Patch_walk_laws.answer_keeper ~keeper_name patches
+let answer_path = path_of Patch_walk_laws.answer_keeper
 
 let selection_of path =
   let open Outside_text_laws in
   match path with
-  | Not_wired | Turned_off _ -> No_connector_cable
-  | Carried { cable; _ } -> (
-      match cable.filter with
-      | Patchbay_signal.Filter_any -> All_channel_writers
-      | Filter_writers writers -> Selected_writers writers
-      | Filter_channels _ | Filter_effects _ | Filter_verdict _
-      | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _ ->
-          Selected_writers [])
+  | Not_wired | Filtered _ | Turned_off _ -> No_connector_cable
+  | Carried { cable; _ } -> Patchbay_signal.connector_selection cable.filter
 
 let choose ~required ~writer path =
   Outside_text_laws.choose_connector required (selection_of path) writer
@@ -62,7 +66,7 @@ let answer_route ~required ~writer ~authorized path =
       route (Option.is_some cable.gate)
         (Option.is_some (Patchbay_first_class.connector_review cable.from_jack))
         (authorized patch)
-  | Not_wired | Turned_off (_ : Patchbay_toml.patch_doc) ->
+  | Not_wired | Filtered _ | Turned_off (_ : Patchbay_toml.patch_doc) ->
       (* No cable holds anything. *)
       route false false true
 
@@ -81,11 +85,10 @@ let read ~config_root ~keeper_name ~writer side =
     here jack.target && equal_in_port in_port jack.port
   in
   let concerns ~from_jack ~to_jack ~filter =
-    let module Laws = Outside_text_laws in
     let selected =
       match filter with
-      | Some (Patchbay_signal.Filter_writers writers) ->
-          Laws.choose_connector false (Selected_writers writers) writer = Laws.Test_gate
+      | Some (Patchbay_signal.Filter_writers _ as filter) ->
+          Patchbay_signal.selects_writer filter writer
       | Some (Filter_any | Filter_channels _ | Filter_effects _ | Filter_verdict _
              | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _)
       | None -> true
@@ -97,7 +100,7 @@ let read ~config_root ~keeper_name ~writer side =
     | None, Some last -> target last || not (is_connector_target last.port)
     | None, None -> true
   in
-  Result.map (path ~keeper_name) (Patchbay_toml.scan_for_cable ~config_root ~concerns)
+  Result.map (path ~keeper_name ~writer) (Patchbay_toml.scan_for_cable ~config_root ~concerns)
 
 type owner_mention = {
   patch : Patchbay_toml.patch_doc;

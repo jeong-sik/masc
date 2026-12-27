@@ -2,8 +2,8 @@
     a-patch-chooses-what-sits-in-an-agent-core-hook §2.3).
 
     The engine routes no event through the tool jacks. For each call that
-    reaches the Gate, the host reads the patches and follows the one cable
-    out of the Keeper's [out.tool_input]. *)
+    reaches the Gate, the host follows the cable that selects this effect
+    on the Keeper's [out.tool_input]. *)
 
 type t = {
   patch : Patchbay_toml.patch_doc;  (** The enabled patch that holds it. *)
@@ -20,9 +20,8 @@ val read :
   keeper_name:string ->
   does:Outside_text_laws.effect_kind ->
   (t option, unit) result
-(** The cable out of [keeper:<keeper_name>.out.tool_input], whether or not it
-    takes calls that do [does]. The enabled patches of a scan hold at most one,
-    and its judge is declared in its patch
+(** The cable out of [keeper:<keeper_name>.out.tool_input] that takes [does].
+    A scan holds at most one for this effect. Its judge belongs to its patch
     ([the_check_passes_exactly_the_sound_cables] of [proofs/tool_cable]).
 
     [Ok None] is a known absence, and the answer for a kind no cable can name.

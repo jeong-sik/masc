@@ -64,12 +64,19 @@ type update_outcome =
       (** The file was written, but the catalog snapshot that would make it
           visible was not published. *)
 
-(** The text an update overwrote, kept before the write. [path] is relative to
-    the workspace base path. *)
-type previous_body =
+type history_root = Workspace_root | Source_root
+
+(** [path] is relative to [root]. An external source's history stays at
+    the source. Neither the receipt nor the tool needs a host path. *)
+type previous_body = private
   { content_revision : string
+  ; root : history_root
   ; path : string
   }
+
+val previous_body : history_root -> Skill_reference.content_revision -> previous_body
+val history_root_to_string : history_root -> string
+val previous_fields : previous_body -> (string * Yojson.Safe.t) list
 
 type outcome =
   { update : update_outcome

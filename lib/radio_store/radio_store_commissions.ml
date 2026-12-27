@@ -31,8 +31,7 @@ let call db ~binding payload ~key ~coalesce ~returns ~at =
 
 type desk = { slot : Briefs.slot; editor : string; binding : string }
 
-let commission db { slot; editor; _ } =
-  let* versions = Briefs.versions db slot in
+let commission { slot; editor; _ } versions =
   match Laws.commission slot.name versions with
   | None -> Ok None
   | Some number -> Result.map Option.some (Signal.digest [ `String slot.name; `String editor; `Int number ])
@@ -71,7 +70,8 @@ let channel_of { by; _ } = match String.index_opt by ':' with
   | None -> by
 
 let to_be_asked db desk =
-  let* about = commission db desk in
+  let* versions = Briefs.versions db desk.slot in
+  let* about = commission desk versions in
   Ok (Option.map (fun about -> { Laws.dk_start = desk.slot.start; dk_commission = about }) about)
 
 let place db = function
@@ -111,13 +111,23 @@ let ask_editors db lineup ~returns ~at =
   let now = List.concat now in
   if List.equal same_request (in_order before) (in_order now) then Ok () else remember db now
 
-let asked db desk =
+let assignment db desk =
   let* requests = requests db in
   match List.find_opt (fun request -> String.equal request.by desk.slot.channel) requests with
   | None -> Ok None
   | Some { about; edition; _ } ->
-    let* now = commission db desk in
-    Ok (if now = Some about then Some { Briefs.editor = desk.editor; edition } else None)
+    let* versions = Briefs.versions db desk.slot in
+    let* now = commission desk versions in
+    Ok (if now = Some about then Some ({ Briefs.editor = desk.editor; edition }, versions) else None)
+
+let asked db desk = Result.map (Option.map fst) (assignment db desk)
+
+let progress db desk ~active =
+  let* current = if active then assignment db desk else Ok None in
+  let evidence = match current with
+    | None -> Laws.Nothing_yet
+    | Some (_, versions) -> Laws.research_now desk.slot.name versions in
+  Ok (Laws.progress active (Option.is_some current) evidence)
 
 let still_asks db desk ~binding payload = match desk with
   | None -> Ok false
@@ -181,12 +191,16 @@ let was_received db day =
        "SELECT 1 FROM signals WHERE coalesce_key GLOB 'day_plan:*' AND delivered_at IS NOT NULL \
         AND json_extract(payload_json, '$.edition') = ? LIMIT 1" [ Db.text day.id ] (fun row -> Db.number_at row 0))
 
+let missing db day slots =
+  let* entries = Masc_result_list.map (entry db day) slots in
+  Ok (List.fold_left (fun n -> function Missing _ -> n + 1 | Prepared | Withdrawn -> n) 0 entries)
+
 let lacks_something db day slots =
   let* received = was_received db day in
   if received then Ok false
   else
-    let* entries = Masc_result_list.map (entry db day) slots in
-    Ok (List.exists (function Missing _ -> true | Prepared | Withdrawn -> false) entries)
+    let* count = missing db day slots in
+    Ok (Laws.remind true count)
 
 let ask_for_plan db day ~binding slots ~returns ~at =
   let* lacks = lacks_something (Database.reading db) day slots in

@@ -3,10 +3,13 @@ module Flow = Operator_quiz.Flow
 module Projection = Operator_quiz.Projection
 module Json = Addon_records.Json
 module Store = Operator_quiz.Store
+module Study = Operator_quiz.Parts.Study
 module Sizes = Map.Make (struct
   type t = string * string * string
   let compare = Stdlib.compare
 end)
+
+type binding = { fields : (string * Yojson.Safe.t) list; zone : Iana_zone.t; scopes : Study.scopes }
 
 type t = {
   flow : Flow.t;
@@ -14,13 +17,15 @@ type t = {
   now : unit -> float;
   fsync : Unix.file_descr -> unit;
   mutable grade_sizes : int Sizes.t;
-  mutable binding : ((string * Yojson.Safe.t) list * Iana_zone.t) option;
+  mutable binding : binding option;
   mutable context : (string * Yojson.Safe.t) list option;
 }
 
 open Result.Syntax
 
 let max_reply_bytes worker = worker.max_reply_bytes
+
+let active_scopes worker = match worker.binding with None -> [] | Some binding -> binding.scopes
 
 let create ?(fsync = Unix.fsync) ~state (manifest : Operator_quiz_worker_manifest.t) ~now =
   let max_reply_bytes = manifest.max_reply_bytes in
@@ -81,12 +86,12 @@ let grade_delivery worker next requested =
 let observation ?export ?fits worker =
   match worker.binding with
   | None -> Error unbound
-  | Some (_, zone) ->
+  | Some { zone; scopes = grant_scopes; _ } ->
     let read =
       let* sessions = Flow.sessions worker.flow in
       let now = worker.now () in
       let project ?grade_delivery () =
-        let* output = Projection.observation ?grade_delivery ~zone ~now ?export sessions in
+        let* output = Projection.observation ~grant_scopes ?grade_delivery ~zone ~now ?export sessions in
         Ok (Projection.output_to_json output) in
       match fits with
       | None -> project ()
@@ -113,16 +118,19 @@ let observe ?id worker args =
   let* args = Json_decode_fields.object_fields ~context:"observe arguments"
     ~required:[ "context"; "binding"; "sources" ] (as_loaded args) in
   let* () = bind worker (field args "context") in
+  (* Once this instance sends a new binding, an invalid replacement
+     cannot leave the old grants active for pending model requests. *)
+  worker.binding <- None;
   let* binding = object_value (field args "binding") "binding" in
   let binding_error result = Result.map_error Addon_records.Errors.message result in
-  let* _ = binding_error (Addon_records.Grant.of_binding binding) in
+  let* scopes = binding_error (Addon_records.Grant.scopes_of_binding binding) in
   let* _ = binding_error (Flow.language_of_binding binding) in
   let* zone = timezone binding in
   let* () = match field args "sources" with
     | `List _ -> Ok ()
     | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> Error "sources must be an array" in
   let* () = binding_error (Flow.no_sources binding) in
-  worker.binding <- Some (binding, zone);
+  worker.binding <- Some { fields = binding; zone; scopes };
   let fits output =
     Lane_worker_reply.bytes ?id (Reply.observation output) <= worker.max_reply_bytes in
   observation ~fits worker
@@ -146,20 +154,42 @@ let read_log path =
     | exception Sys_error problem -> Error (`Io_error problem)
   else Ok ""
 
+let study_plan action =
+  let* questions = match field action "questions" with
+    | `Int n when n >= 1 -> Ok n
+    | `Int _ | `Assoc _ | `Bool _ | `Float _ | `Intlit _ | `List _ | `Null | `String _ ->
+      Error "compose names how many questions to write" in
+  let* () = Json_decode_fields.object_members ~context:"compose" ~required:[ "kind"; "questions" ]
+      ~optional:[ "mode"; "initial_window_hours" ] action in
+  let* mode = match List.assoc_opt "mode" action with
+    | None -> Ok Study.mixed
+    | Some (`String name) -> Option.to_result ~none:"unknown quiz mode" (Study.of_string name)
+    | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) ->
+      Error "compose.mode must be a string" in
+  match mode, List.assoc_opt "initial_window_hours" action with
+  | _, None -> Ok (questions, mode)
+  | Study.Review (), Some _ -> Error "review never reads a new time window"
+  | Study.Read { format; _ }, Some (`Int n) when n >= 1 ->
+    Ok (questions, Study.Read { format; initial_window_hours = Some n })
+  | Study.Read _, Some _ -> Error "compose.initial_window_hours must be a positive integer"
+
 let compose worker request_id ~binding action =
-  match List.sort String.compare (List.map fst action), field action "questions" with
-  | [ "kind"; "questions" ], `Int questions when questions >= 1 ->
-    (match Flow.compose worker.flow ~action_request_id:request_id ~questions ~binding ~opened_at:(worker.now ()) with
-     | Ok session_id -> answered worker [ "session_id", `String session_id ]
-     | Error error -> refuse worker (Some request_id) (reason error))
-  | _, (`Int _ | `Assoc _ | `Bool _ | `Float _ | `Intlit _ | `List _ | `Null | `String _) ->
-    refuse worker (Some request_id) "compose names how many questions to write"
+  let refused = refuse worker (Some request_id) in
+  match study_plan action with
+  | Error problem -> refused problem
+  | Ok (questions, mode) ->
+    match Flow.compose ~mode worker.flow ~action_request_id:request_id ~questions ~binding ~opened_at:(worker.now ()) with
+    | Ok (Flow.Writing id) -> answered worker [ "session_id", `String id ]
+    | Ok (Flow.Reviewing id) -> answered worker [ "session_id", `String id; "review", `String "asked" ]
+    | Ok Flow.Nothing_due -> answered worker [ "review", `String "empty" ]
+    | Error (`Review_refused detail) -> refused detail
+    | Error (#Addon_records.Errors.t as error) -> refused (reason error)
 
 let dispute worker request_id action =
   match List.sort String.compare (List.map fst action),
         field action "ask_id", field action "question_id", field action "note" with
   | [ "ask_id"; "kind"; "note"; "question_id" ], `String ask_id, `String question_id, `String note ->
-    (match Flow.dispute worker.flow ~action_request_id:request_id ~ask_id ~question_id ~note with
+    (match Flow.dispute ~scopes:(active_scopes worker) worker.flow ~action_request_id:request_id ~ask_id ~question_id ~note with
      | Ok grade_request_id -> answered worker [ "grade_request_id", `String grade_request_id ]
      | Error (`Dispute_refused refusal) -> refuse worker (Some request_id) refusal
      | Error (#Addon_records.Errors.t as error) -> refuse worker (Some request_id) (reason error))
@@ -199,7 +229,7 @@ let dispatch writes worker args =
   | Ok (request_id, action) ->
     match worker.binding with
     | None -> refuse worker (Some request_id) unbound
-    | Some (binding, _) ->
+    | Some { fields = binding; _ } ->
       let worker = { worker with flow = Flow.with_writes writes worker.flow } in
       match field action "kind" with
       | `String "compose" -> compose worker request_id ~binding action
@@ -215,7 +245,7 @@ let act worker args =
 
 let host_requests ?id worker args =
   let* _ = Json_decode_fields.object_fields ~context:"lane_host_requests arguments" ~required:[] (as_loaded args) in
-  let* listing = Result.map_error reason (Flow.listing worker.flow) in
+  let* listing = Result.map_error reason (Flow.listing ~scopes:(active_scopes worker) worker.flow) in
   let listed = Reply.select ?id ~max_reply_bytes:worker.max_reply_bytes listing in
   match listing, listed with
   | _ :: _, [] -> Error "pending host requests cannot fit individually in max_reply_bytes"
@@ -227,6 +257,6 @@ let host_result worker args =
   let* request_id = match field args "request_id" with
     | `String id -> Ok id
     | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null -> Error "request_id must be a string" in
-  match Flow.deliver worker.flow ~request_id (field args "result") with
+  match Flow.deliver ~scopes:(active_scopes worker) worker.flow ~request_id (field args "result") with
   | Ok accepted -> Ok (`Assoc [ "accepted", `Bool accepted ])
   | Error (`Invalid_result text | `Log_error text | `Invalid_binding text | `Io_error text) -> Error text

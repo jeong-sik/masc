@@ -808,6 +808,137 @@ for wording or `reselect` with feedback to return a presenter's song. To replace
 `radio_script_revise` with a different `replacement_track_id`, new spoken copy, a fresh `break_note`
 and consent. A new receipt and independent review are required. Listener requests stay bound to their song.
 
+## Private voice on the local receiver
+
+On the Mac running the station, open its loopback receiver in a browser.
+Use the numeric `http://127.0.0.1:<local-port>` mirror when the primary
+origin is a public address. Keep this mirror private to the operator.
+The public receiver and proxied requests do not offer the preview or
+calls. No new service, ESP32 board or frontend API key is needed.
+
+### Try the receiver without a key
+
+On the direct Python receiver, pick a channel and open **Free preview**.
+The preview never opens the microphone or sends a Live offer.
+
+- **Songs** reads the station clock. Choose the current or previous song,
+  edit the title and message, then select **Review in request form**. Review
+  or replace an existing draft there. Only **Send request** submits it.
+  Use **Refresh** to check the channel again. A failed lookup or a reading
+  prevents moving a draft.
+- **Rehearse** lets you edit a host line and a guest line. Step through them
+  or choose **Listen on device**. The receiver uses only built-in voices
+  for its language, reusing one voice if that is all the browser offers.
+  Listening pauses this tab's radio. Hiding the tab stops the voices.
+- **Device** reports whether the private settings file is missing, unreadable
+  or parsed. **Check audio** sends a generated signal through the browser's
+  audio stream and reads it back without a speaker or network connection.
+  **Check connection** creates two WebRTC peers in the same tab. They share
+  addresses as the browser discovers them. A temporary disconnect leaves
+  the check running until its original deadline. After reconnecting, a new
+  data round trip and new silent audio packets in both directions must arrive.
+  On Mac, if no address appears or the first connection fails, check the
+  browser under **System Settings → Privacy & Security → Local Network**.
+  The check cannot read that permission or change it. Retry after checking
+  the setting. The browser audio check works without the network.
+  Stopping the check, switching panels or leaving the page releases the
+  connections. Neither check tests microphone permission, speaker output,
+  external routing or account access.
+
+### Enable paid calls
+
+To opt in, save `openai-live.toml` in the station's external `--data-dir`.
+Use a private file owned by the worker account with mode `0600`. The file
+contains exactly three top-level TOML strings. Set `model` to the Live model
+available to the project (for example `gpt-live-1.2`), `responses_model` to
+its tool backend (for example `gpt-6-luna`), and `api_key` to the project's
+private key. Keep the file outside source control, published packages and
+browser storage. Reload the local page after changing it. Remove it to
+disable new calls. End existing calls in the browser.
+
+1. Choose the channel and **Voice call · Paid**. Opening the panel does
+   not request microphone access or start a paid call.
+2. Choose **Listener** and start a call. Use headphones. This tab stops
+   playing the station while talking. The microphone goes to OpenAI. Ask
+   what is on air or what played before it. The answer follows the station
+   clock, so a buffered player can still be finishing the preceding song.
+3. Dictate a song and a message. Review the draft and move it into the
+   ordinary request form. A message alone still needs a song. Choose **Send
+   request** to submit it. If the station refuses the request you may retry
+   when it reopens. If the receipt is missing, the station may already have
+   saved it. Use **Retry same request** to recover the receipt or submit
+   the request if the station never received it. The form keeps the draft
+   and blocks an ordinary second submit even if you undo an edit.
+   Acceptance does not promise playback.
+4. For an off-air conversation choose **AI rehearsal**, enter an opening
+   remark and start. Two Live sessions hear one another and play into the
+   local monitor. The microphone stays closed. Neither speaker can send
+   requests, queue a segment or interrupt the station.
+
+### Retrying a listener request
+
+Before sending, the receiver reserves a random submission ID in IndexedDB.
+The same browser profile and station origin share pending IDs across tabs.
+After reloading, enter the same name, channel, song or selection, and message
+to reuse a pending ID. Leave the name blank again for an anonymous request,
+even if the language has changed. Composed and decomposed Korean text match.
+A selection from the station catalogue keeps its track ID through a title
+change. The page stores keyed digests with pending IDs, without draft text.
+If it cannot read or store an ID it stops before sending. Allow site storage
+for typed and voice drafts.
+
+HTTPS and loopback receivers use a non-exportable Web Crypto key. An
+ordinary HTTP receiver can still take typed requests. It keeps random key
+bytes in site storage and loads the bundled js-sha256 modules on demand.
+Anyone with access to that storage can read those bytes. Use HTTPS to
+protect requests in transit. Voice calls remain local to the station Mac.
+
+The station returns the original receipt for a repeated ID. The form explains
+that it found an earlier request and leaves your entries in place. To request
+the same song again, choose **Send request** once more. A fresh acceptance
+clears the submitted song and message. Edits made during a send stay in place.
+
+While the station is reading, **Check receipt only** appears when the browser
+finds a pending ID for the form. A tab that sent a request can check its own
+unconfirmed ID. A tab that only showed the button reads the shared ID again
+when you press it. If the reading ends while you hold Space on the check
+button, release it and choose the next action. Releasing Space cannot submit
+a request. If another tab has cleared that ID and no new one exists,
+nothing is sent. A check cannot add a request, even if the reading ends
+before the station answers. A missing receipt or a temporary refusal
+keeps the ID available. A confirmed receipt releases only its own ID. If
+the station reports that the details no longer match, the browser releases
+that ID too. Review the details before sending a new request. If the browser
+cannot clear the ID, the same details may return the previous receipt.
+Changing browser profiles, clearing site data, or switching between a private
+and a public address breaks this continuity. Check with the station before
+repeating an unconfirmed request in those cases.
+
+The web receiver sends a random 32-digit lowercase hexadecimal
+`submission_id` with `POST /request`. The listener request and its
+presenter notification commit together. A 201 response includes the
+`request_id` and a `repeated` flag. A replay returns the same `request_id`
+without another notification. A different request using that submission ID
+returns 409 (`submission_mismatch`). With `receipt_only: true` an unknown ID
+returns 404 (`receipt_not_found`) without creating anything.
+
+### Voice sessions and costs
+
+The start buttons inside **Voice call · Paid** use paid [OpenAI Live](https://developers.openai.com/api/docs/guides/live)
+sessions. Voice time accumulates per session. Listener tools can incur
+additional Responses charges. Muting the mic keeps the session open.
+Stop the call before leaving the tab. Hiding the tab ends the call too.
+An incomplete close leaves final usage unknown. The tab never reconnects
+automatically. The station does not save captions, audio or offers from
+these calls. A confirmed song request follows the existing retention rules.
+
+Only the local server creates sessions through `POST /live/session`.
+The browser sends an SDP offer, a channel and a role. The server chooses
+the tools, voice and models. `GET /live/context?ch=<id>` supplies the title
+of the current show, the on-air item and current and previous songs.
+The browser exchanges audio with OpenAI over WebRTC. The radio worker
+never streams station audio to the model.
+
 ## Listener buffering
 
 The web receiver uses `aiohttp`. Install `cryptography` in the same Python
@@ -1433,14 +1564,15 @@ The saved `my_aircheck.reflection` stays private to that author. It never queues
 speech, edits a script, or becomes a booking note. Earlier script feedback and
 the author's after-show observation remain separate. The clock records the
 start sequence at both ends of an assignment, so resuming the same programme
-after a clock reset isolates the resumed portion. Older observations without
-sequence boundaries are omitted if the assignment is ambiguous.
+after a clock reset isolates the resumed portion. A line must start after the
+opening sequence and at or before the closing sequence. If either boundary
+is missing, the report omits `my_aircheck` and `reflect` rejects the note
+with `stale_self_review`. Zero is a valid opening sequence.
 
 `clock.identity_source` is `airtime` when the worker recorded the programme
-key on duty. For older shifts, `booking` means the report reconstructs the
-scheduled identity from the stored assignment. It excludes segments without
-a matching key. In particular, very old recordings without programme keys
-and old continuous schedules can have incomplete coverage.
+key on duty. A booked shift can also end without a microphone observation.
+In that case `booking` means the shared report uses the programme key of
+the stored assignment. Both sources exclude segments without a matching key.
 
 - Compare the booking in `slot` with `presenter_starts` for each actual speaker.
   Counts include relief and presenter-read news. A desk bulletin does not
@@ -2317,9 +2449,17 @@ The upgrade publishes the checkout's radio with the options of the installed
 one. Its webhooks and the patch stay as they are. It leaves the station alone
 and says why when the checkout is not merged into `origin/main`, when the
 installed radio has a commit that the checkout lacks, when an option would
-change, when a webhook would be gone, or when the station runs as a separate
-service. The MASC install then prints a
-warning and goes on. A running MASC starts the published station at once, which
+change, when the station's webhooks would change, or when the station runs as a
+separate service. The MASC install then prints a warning and goes on.
+
+A new or removed presenter, guest or editor in `station.toml` changes the
+webhooks. The warning names them. Publish the station once by hand with its
+options, as described below, and it follows MASC again. That publish writes the
+station's own list, so a webhook you removed comes back and one you added goes.
+The patch keeps its cables. `--steer` connects a new return line; connect any
+other new output in Patchbay.
+
+A running MASC starts the published station at once, which
 pauses the programme for about half a minute, so install between presenter turns.
 An upgrade removes no older package. The next publish by hand does.
 Everything below is for a first installation, for changed options and for a

@@ -370,6 +370,7 @@ let test_planning_retains_completed_tasks_across_refresh () =
                       Pg_t.id = "node-" ^ id;
                       goal_id = id;
                       criterion_revision = "rev-1";
+                      measurement = Pg_t.GoalMeasurementNotRecorded { criterion_revision = "rev-1" };
                       title = "Goal";
                       measure =
                         Pg_t.GoalDoneWhenMeasure
@@ -1315,6 +1316,7 @@ let test_harness_followup_preserves_undrained_sample () =
                       reason = "";
                       evaluator_runtime = "";
                       notes_hash = "";
+                      verification_id = None;
                     };
                   ];
                 recent_verdicts_unreadable_count = 0;
@@ -1561,7 +1563,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
           } );
       ( "Post_gate_resolution"
       , Cmd.Post_gate_resolution
-          { id = "g-1"; approved = true; reason = None } );
+          { id = "g-1"; via = Dashboard_gate; approved = true; reason = None } );
       ( "Post_keeper_lifecycle(wakeup)"
       , Cmd.Post_keeper_lifecycle
           {

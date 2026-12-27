@@ -1628,10 +1628,62 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     "#20c: has_active_memory_reading is false outside Memory scope" false
     (Pane_layout.has_active_memory_reading m_stale_mr)
 
+let test_ungrouped_dash_prefix_keepers_stay_in_other_across_fleet_spend_palette () =
+  let ungrouped name =
+    { (sample_keeper name) with group = None; company = "Other" }
+  in
+  let ks =
+    [
+      ungrouped "foo-a";
+      ungrouped "foo-b";
+      grouped_keeper ~group:"Platform" "eng-1";
+    ]
+  in
+  let fleet = Fleet_roster.apply_keepers ~observed_at:t0 ks Fleet_state.empty in
+  let groups = Fleet_roster.company_groups fleet in
+  Alcotest.(check (list string))
+    "Fleet company_groups keeps shared dash-prefix ungrouped keepers in Other"
+    [ "Platform"; "Other" ]
+    (List.map (fun (g : Keeper_companies.company_group) -> g.company) groups);
+  let rt = Runtime_spend_store.sync_keeper_companies ks Runtime_state.empty in
+  Alcotest.(check (list (pair string (option string))))
+    "Runtime_spend_store maps ungrouped dash-prefix keepers to Other"
+    [
+      ("foo-a", Some "Other");
+      ("foo-b", Some "Other");
+      ("eng-1", Some "Platform");
+    ]
+    (List.map
+       (fun name -> (name, Runtime_state.String_map.find_opt name rt.keeper_companies))
+       [ "foo-a"; "foo-b"; "eng-1" ]);
+  let m =
+    { (Model.initial ~auth_session:Rbac.admin_session ()) with fleet; runtime = rt }
+  in
+  let company_titles =
+    Palette_search.palette_entries m
+    |> List.filter_map (fun (e : Palette_search.palette_entry) ->
+           match e.section with
+           | Palette_search.Pal_sec_companies -> Some e.title
+           | Palette_search.Pal_sec_commands
+           | Palette_search.Pal_sec_workspaces
+           | Palette_search.Pal_sec_keepers
+           | Palette_search.Pal_sec_goals_tasks
+           | Palette_search.Pal_sec_board_wiki
+           | Palette_search.Pal_sec_sandboxes
+           | Palette_search.Pal_sec_settings
+           | Palette_search.Pal_sec_slash -> None)
+  in
+  Alcotest.(check (list string))
+    "Palette company entries list server groups and Other without synthetic prefix group"
+    [ "Platform"; "Other" ]
+    company_titles
+
 let suites =
   [ ( "arrow_navigation"
     , [ Alcotest.test_case "Fix 1: Keepers grouped visual order, collapse & poll/mode re-sync"
             `Quick test_nav_fix1_keepers_grouped_order_collapse_and_resync
+      ; Alcotest.test_case "Ungrouped dash-prefix keepers stay in Other across Fleet, Spend & Palette"
+            `Quick test_ungrouped_dash_prefix_keepers_stay_in_other_across_fleet_spend_palette
       ; Alcotest.test_case "Fix 7: Smooth symmetric viewport scrolling across all stores"
             `Quick test_nav_fix7_symmetric_viewport_scrolling_all_stores
       ; Alcotest.test_case "Left/Right sub-tab cycling & composer/Settings guards"

@@ -104,6 +104,111 @@ let signal_number db number =
     | [] -> Ok None in
   Option.to_result found ~none:"no such signal"
 
+(* Keep the queued copy across dismissal. At the exact deadline the line
+   must consult the desk and retire it, even if a second pump saw it too. *)
+let retry_dismissed env db line ~check (notice : Signal.kept) =
+  let module Line = Radio_calls.Line in
+  let now () = notice.next_attempt_at in
+  let eligible () = Radio_store.Signals.eligible db notice.id ~early:false ~now:(now ()) in
+  let try_once () =
+    let stop, _ = Eio.Promise.create () in
+    let* result = Line.inspected (Eio.Stdenv.clock env) db line ~now
+        ~connections:(fun () -> 2) ~check ~stop notice in
+    match result with
+    | Line.Not_now -> Ok ()
+    | Line.Too_late -> Error "the deadline expired without consulting the desk"
+    | Line.Called _ -> Error "a dismissed bulletin reached the receiver" in
+  let* due = eligible () in
+  if not due then Error "the dismissed bulletin never reached its retry"
+  else
+    Eio.Switch.run (fun sw -> Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
+      let* () = try_once () in
+      let* retired = Radio_return_case.find db notice.id in
+      let* queued = eligible () in
+      if queued || retired.stopped <> Some Signal.superseded then
+        Error "the desk did not retire the dismissed bulletin"
+      else
+        let* () = try_once () in
+        let* after = Radio_return_case.find db notice.id in
+        if after = retired then Ok () else Error "a stale reservation changed a retired call"))
+
+(* A bulletin gets another event's receipt. After reconnecting, read the
+   same call with both lineups without changing its retry schedule. *)
+let receipt_watch db ~workspace ~port ~until ~dismiss =
+  let module Dispatch = Radio_calls.Dispatch in
+  let module Return = Radio_return_case in
+  let at = 120. and outputs = [ Signal.cue ] in
+  let station host = Config.of_toml (Printf.sprintf {|
+station = { timezone = "UTC" }
+[[channels]]
+id = "main"
+name = "Main"
+default_host = "%s"
+|} host) in
+  let* config = station "rin" in
+  let* replacement = station "sol" in
+  let* channel = List.find_opt (fun (ch : Config.channel) -> ch.id = "main") config.channels
+    |> Option.to_result ~none:"missing channel" in
+  let* story, _ = Database.transaction db (fun w ->
+    let* ctx = Radio_store.Clock.inspect (Database.reading w) config channel ~at in
+    Radio_store.News_alerts.add w ctx ~outputs ~kind:Story.Laws.Bulletin ~actor:None
+      ~title:"Notice" ~body:"A message for the presenter" ~priority:1 ()) in
+  let* notice = signal_number db 0 in
+  let newsroom, around = desk db (Filename.concat workspace "news-feeds.json") config in
+  around.outputs <- outputs;
+  around.at <- at;
+  let unexpected _ _ _ ~outputs:_ ~current:_ = Error "submission sent to a different desk" in
+  let desks = { Desk.calendar = unexpected; music = unexpected } in
+  let count sender config = Database.snapshot db (fun reading ->
+    Desk.unconfirmed newsroom ~sender ~config ~desks ~heartbeat:None reading ~at
+      ~other:(fun _ _ -> Error "submission left the newsroom")) in
+  Eio_main.run (fun env ->
+    let sender = Dispatch.create () in
+    let line = { Radio_calls.Line.workspace; port; installation = "radio" } in
+    let send = Return.run env db line sender ~until in
+    Dispatch.controller_ready sender ~generation:1;
+    let* () = match send ~generation:1 (Return.Deliver notice.id) with
+      | Ok () -> Error "a mismatched receipt was accepted"
+      | Error _ -> Ok () in
+    let* () = Database.transaction db (fun w -> Radio_store.Signals.put_off w notice.id ~until) in
+    (* A newsroom brief requires live mode but has no immediate retry on
+       reconnect. Finish that batch with another due item, without sleeping. *)
+    let* probe = Database.transaction db (fun w ->
+      Radio_store.Signals.post w ~binding:Signal.cue Signal.Laws.Script_changes []
+        ~key:"check the second connection" ~returns:(fun _ -> None) ~at ()) in
+    Dispatch.controller_ready sender ~generation:2;
+    let* () = send ~generation:2 (Return.Postpone probe.id) in
+    let* before = Return.find db notice.id in
+    let* current = count sender config in
+    let* reassigned = count sender replacement in
+    let* again = count sender config in
+    let* restarted = count (Dispatch.create ()) config in
+    let* after = Return.find db notice.id in
+    let* remaining = if dismiss then
+      let* changed = Database.transaction db (fun w ->
+        Story.decide w story.id Story.Laws.Dismissed ~by:"rin" ~at ()) in
+      if not changed then Error "the presenter could not dismiss the bulletin"
+      else
+        let* remaining = count sender config in
+        let* queued = Return.find db notice.id in
+        if queued <> after then Error "dismissal or the count changed the queued call"
+        else
+          let check = Desk.reserve newsroom ~config ~desks ~heartbeat:None in
+          let+ () = retry_dismissed env db line ~check queued in
+          remaining
+    else
+      let* () = Database.transaction db (fun w ->
+        Radio_store.Signals.put_off w notice.id ~until:0.) in
+      let* () = send ~generation:2 (Return.Deliver notice.id) in
+      count sender config in
+    let+ final = count sender config in
+    `Assoc [ "id", `String notice.id; "current", `Int current; "reassigned", `Int reassigned;
+             "again", `Int again; "restarted", `Int restarted; "remaining", `Int remaining;
+             "final", `Int final; "before_retry", `Int after.signal.sg_attempts;
+             "unchanged", `Bool (before = after); "woken", `Bool around.woken;
+             "acknowledged", `Bool (Option.is_some before.receipt);
+             "retry_at", `Float before.next_attempt_at ])
+
 (* -- Pages of articles. A page stays open until the test says what is on it. -- *)
 
 type reading = { address : string; answers : string option Eio.Promise.u }
@@ -158,6 +263,8 @@ let pages steps =
       Result.map (fun said -> `List said) (Masc_result_list.map step steps)))
 
 let act db : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
+  | `List [ `String "newsroom receipt"; `String workspace; `Int port; `Float until; `Bool dismiss ] ->
+    receipt_watch db ~workspace ~port ~until ~dismiss
   | `List [ `String "the desk looks"; `String settings; `String file; `List outputs; `Float at; `Assoc answers;
             later ] ->
     let* desk, around = arrives db ~settings ~file ~current:true outputs ~at in

@@ -540,10 +540,243 @@ wake = "carry"
     "the outbox drains cleanly after the later Task event" true
     (Option.is_none (outbox_head ()))
 
+let test_delayed_deliberation_reads_the_archived_task () =
+  with_workspace @@ fun ~base_path:_ ~config_root:_ ~config ->
+  let task_id = create_one config "Check the tide" in
+  let verification_id = submit_for_review config ~producer:"builder" ~task_id in
+  let event = task_submitted ~event_id:"ev-delayed" ~task_id in
+  let pending = ref None in
+  let asked, ground = answering_ground ~fork:(fun start -> pending := Some start) () in
+  let endings = ref [] in
+  let emit ~patch_id:_ ~happened_at:_ ~outcome:_ (signal : S.trigger_envelope) =
+    endings := (signal.subject_key, signal.fact) :: !endings;
+    Ok ()
+  in
+  let dispatch () =
+    Masc.Patchbay_fusion_host.dispatch_deliberate ~ground ~config ~emit
+      ~headline:"The Task was submitted." ~patch_id:"p" ~cable_id:"c"
+      ~wiring:(panel_wiring ()) event
+  in
+  (match dispatch () with
+   | Patchbay_passage.Delivered { row_id = Some _ } -> ()
+   | Delivered { row_id = None } | Already_held _ | Refused _ | Not_delivered _ ->
+       Alcotest.fail "the delayed request was not admitted");
+  decide_task config ~task_id ~verification_id ~verdict:Masc_domain.Verdict_approved;
+  (* Move the completed Task beyond the retention window before the fork runs. *)
+  let backlog = Workspace_backlog.read_backlog config in
+  let age (task : Masc_domain.task) =
+    match task.task_status with
+    | Done done_task when task.id = task_id ->
+        { task with task_status = Done { done_task with completed_at = "2000-01-02T00:00:00Z" } }
+    | Done _ | Todo | Claimed _ | InProgress _ | AwaitingVerification _ | Cancelled _ -> task
+  in
+  Workspace.write_backlog config { backlog with tasks = List.map age backlog.tasks };
+  ignore (Workspace.archive_terminal_tasks config ~days:1 ());
+  let archived =
+    match Workspace.read_task_inspection_r config ~task_id with
+    | Ok (Workspace.Inspected_task { task; location = Task_archive }) -> task
+    | Ok (Inspected_task { location = Task_backlog; _ } | Task_deletion_recorded _ | Task_unobserved) ->
+        Alcotest.fail "the completed Task was not archived"
+    | Error detail -> Alcotest.fail detail
+  in
+  ignore (create_one config "Different live Task");
+  (match !pending with
+   | Some start -> start ()
+   | None -> Alcotest.fail "no deliberation was scheduled");
+  (match !asked, !endings with
+   | [ request ], [ (subject, S.Fusion_settled) ] ->
+       Alcotest.(check string) "published about the archived Task" task_id subject;
+       let lines = String.split_on_char '\n' request.prompt in
+       Alcotest.(check bool) "the panel reads the original Task" true
+         (List.mem (Printf.sprintf "Task %s: %s" task_id archived.title) lines);
+       Alcotest.(check bool) "the panel reads its completed state" true
+         (List.mem ("Status: " ^ Masc_domain.task_status_to_string archived.task_status) lines)
+   | _ -> Alcotest.fail "expected one question and its settled answer");
+  match dispatch () with
+  | Patchbay_passage.Already_held _ -> ()
+  | Delivered _ | Refused _ | Not_delivered _ ->
+      Alcotest.fail "the same event must not start a second deliberation"
+
+let test_missing_and_unreadable_task_pointers () =
+  with_workspace @@ fun ~base_path:_ ~config_root:_ ~config ->
+  let module Brief = Masc.Patchbay_fusion_brief in
+  let task_id = create_one config "Withdrawn question" in
+  let event = task_submitted ~event_id:"ev-gone" ~task_id in
+  let read_cause () =
+    match event.refs with
+    | [] -> Alcotest.fail "missing Task pointer"
+    | first :: rest ->
+        match Brief.read ~config ~headline:"Review" ~event first rest with
+        | Ok _ -> Alcotest.fail "an unread Task gave the panel a prompt"
+        | Error { pointer; cause } ->
+            Alcotest.(check string) "the exact missing Task" task_id pointer.id;
+            cause
+  in
+  (match Workspace.delete_task_r config ~task_id with
+   | Ok Workspace.Task_deleted -> ()
+   | Ok (Task_already_absent | Task_delete_cleanup_failed _) -> Alcotest.fail "Task was not deleted"
+   | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error));
+  Alcotest.(check bool) "the Task was deleted" true (read_cause () = Brief.Record_absent);
+  write_raw (Workspace_utils_paths_backend.archive_path config) "{";
+  Alcotest.(check bool) "cannot inspect the archive" true
+    (read_cause () = Brief.Record_unreadable)
+
+(* Hold the actual Task outbox until a later verdict has already landed. *)
+let test_a_panel_receives_only_the_rejection_named_by_the_verdict () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  let module Input = Patchbay_task_input in
+  let module Producer = Patchbay_producer in
+  let contract : Masc_domain.task_contract =
+    { completion_contract = [ "Keep the rows"; "Show \"no results\" when empty" ]
+    ; required_evidence = [ "Import report" ]
+    ; inspect_gate_evidence = [ "internal inspection" ]
+    ; verify_gate_evidence = [ "internal verification" ] }
+  in
+  let reject task_id verification_id id =
+    let flaws = Rejection_flaws.of_list [ { id; description = "fix " ^ id } ]
+      |> Result.map_error Rejection_flaws.refusal_to_string |> Result.get_ok
+    in
+    decide_task config ~task_id ~verification_id
+      ~verdict:(Masc_domain.Verdict_rejected { reason = "review " ^ id; flaws = Some flaws })
+  in
+  let plain_reason = "Check the last page.\nIt says \"pending\"." in
+  let producer = "builder-a" in
+  let patches = Filename.concat config_root "patches" in
+  write_raw patches "temporarily unreadable rack";
+  let first, second, plain =
+    with_installed_runtime ~config (fun () ->
+        let created =
+          Workspace.add_task_with_result config ~contract ~title:"Check the import"
+            ~priority:2 ~description:"Inspect the results"
+          |> Result.map_error Workspace.add_task_error_to_string |> Result.get_ok
+        in
+        let task_id = created.Workspace.task_id in
+        let first = submit_for_review config ~producer ~task_id in
+        reject task_id first "missing-row";
+        let second = resubmit config ~producer ~task_id in
+        reject task_id second "empty-view";
+        let plain = resubmit config ~producer ~task_id in
+        task_moved
+          (Workspace_task.commit_verdict_r config ~task_id ~verification_id:plain
+             ~authority:(Masc_domain.System_llm_agent { agent_run_id = "judge-9" })
+             ~evidence_reads:(`Assoc [ "reason", `String "private evaluator notes" ])
+             ~verdict:(Masc_domain.Verdict_rejected { reason = plain_reason; flaws = None }) ());
+        first, second, plain)
+  in
+  let pending = ref None in
+  let asked, ground = answering_ground ~fork:(fun start -> pending := Some start) () in
+  let emit ~patch_id:_ ~happened_at:_ ~outcome:_ (_ : S.trigger_envelope) = Ok () in
+  let events = ref [] in
+  let accept (row : Input.committed) =
+    let input = row.input in
+    let rejection = Input.rejection row |> Result.get_ok in
+    let event =
+      Producer.of_task_work ~event_id:input.event_id ~task_id:input.task_id
+        ~work:input.work ~goals:(Producer.Goals_linked [])
+        ~revision_digest:input.revision_digest ~actor:input.actor
+      |> Producer.envelope
+    in
+    events := (event, rejection) :: !events;
+    if String.equal input.event_id plain then (
+      let _, inconsistent =
+        Input.record ~sequence:1 { input with actor = Some "another judge" } Input.empty
+      in
+      Alcotest.(check bool) "an inconsistent source cannot supply the reason" true
+        (Result.is_error (Input.rejection inconsistent));
+      match Masc.Patchbay_fusion_host.dispatch_deliberate ~ground ~config ~emit
+              ~headline:"Review" ?rejection ~patch_id:"p" ~cable_id:"c"
+              ~wiring:(panel_wiring ()) event with
+      | Patchbay_passage.Delivered { row_id = Some _ } -> ()
+      | Delivered { row_id = None } | Already_held _ | Refused _ | Not_delivered _ ->
+          Alcotest.fail "the plain rejection was not admitted");
+    Ok ()
+  in
+  (match Workspace_patchbay_task_outbox.drain config ~accept with
+   | Ok () -> ()
+   | Error detail -> Alcotest.fail detail);
+  let review_json prompt =
+    let rec review = function
+      | "Task review" :: json :: _ -> Yojson.Safe.from_string json
+      | _ :: tail -> review tail
+      | [] -> Alcotest.fail "the question omits the review criteria"
+    in
+    review (String.split_on_char '\n' prompt)
+  in
+  let facts ((event : S.trigger_envelope), rejection) =
+    let first, rest = match event.refs with
+      | [] -> Alcotest.fail "no Task pointer"
+      | first :: rest -> first, rest
+    in
+    let prompt =
+      match Masc.Patchbay_fusion_brief.read ~config ~headline:"Review" ~event ?rejection first rest with
+      | Ok text -> text
+      | Error unread -> Alcotest.fail (Masc.Patchbay_fusion_brief.cause_to_string unread.cause)
+    in
+    review_json prompt
+  in
+  let find matches =
+    match List.find_opt (fun (event, _) -> matches event) !events with
+    | Some event -> event
+    | None -> Alcotest.fail "no matching Task outbox event"
+  in
+  let submitted = find (fun event -> event.fact = S.Task_submitted) in
+  let criteria = facts submitted in
+  let open Yojson.Safe.Util in
+  Alcotest.(check bool) "a submission has no reason" true (Option.is_none (snd submitted));
+  Alcotest.(check (list string)) "only the two public criteria lists"
+    [ "completion_contract"; "required_evidence" ]
+    (List.sort String.compare (keys criteria));
+  let list_field name = criteria |> member name |> to_list |> List.map to_string in
+  Alcotest.(check (list string)) "completion criteria" contract.completion_contract
+    (list_field "completion_contract");
+  Alcotest.(check (list string)) "evidence requirements" contract.required_evidence
+    (list_field "required_evidence");
+  let check_verdict verification_id expected =
+    let event, source = find (fun item -> item.event_id = verification_id) in
+    let rejection = facts (event, source) |> member "rejection" in
+    Alcotest.(check string) "the exact verification" verification_id
+      (rejection |> member "verification_id" |> to_string);
+    Alcotest.(check string) "the original reason" ("review " ^ expected)
+      (rejection |> member "reason" |> to_string);
+    let flaws = rejection |> member "flaws" |> Rejection_flaws.of_yojson
+      |> Result.get_ok |> Rejection_flaws.to_list in
+    Alcotest.(check (list (pair string string))) "only its own flaws"
+      [ expected, "fix " ^ expected ]
+      (List.map (fun (flaw : Rejection_flaws.flaw) -> flaw.id, flaw.description) flaws);
+    let other = { event with subject_key = "another-task" } in
+    Alcotest.(check bool) "a different subject receives no rejection" true
+      (member "rejection" (facts (other, source)) = `Null);
+    let _, later = find (fun item -> item.event_id = plain) in
+    Alcotest.(check bool) "a later verdict cannot supply an earlier reason" true
+      (facts (event, later) |> member "rejection" |> member "reason" = `Null)
+  in
+  check_verdict first "missing-row";
+  check_verdict second "empty-view";
+  (* The outbox has released the source by the time the panel starts. *)
+  (match !pending with
+   | Some start -> start ()
+   | None -> Alcotest.fail "no deliberation was scheduled");
+  match !asked with
+  | [ request ] ->
+      let rejection = review_json request.prompt |> member "rejection" in
+      Alcotest.(check (list string)) "plain verdict has no flaws or evaluator reads"
+        [ "reason"; "verification_id" ] (List.sort String.compare (keys rejection));
+      Alcotest.(check string) "plain verification" plain
+        (rejection |> member "verification_id" |> to_string);
+      Alcotest.(check string) "the public reason survives the fork" plain_reason
+        (rejection |> member "reason" |> to_string)
+  | [] | _ :: _ -> Alcotest.fail "expected one deliberation"
+
 let suites =
   [ ( "fusion"
     , [ Alcotest.test_case "a cable runs one deliberation for one event"
             `Quick test_a_cable_runs_one_deliberation_for_one_event
+      ; Alcotest.test_case "a delayed panel reads the archived Task once"
+          `Quick test_delayed_deliberation_reads_the_archived_task
+      ; Alcotest.test_case "each verdict selects its own reason and flaws after resubmission"
+          `Quick test_a_panel_receives_only_the_rejection_named_by_the_verdict
+      ; Alcotest.test_case "a deleted Task and an archive read failure give different causes"
+          `Quick test_missing_and_unreadable_task_pointers
       ; Alcotest.test_case "edits and receipt replay stay with one panel"
           `Quick test_panel_snapshot_and_replay
       ; Alcotest.test_case "a rejected patch keeps its signal until repaired after restart"

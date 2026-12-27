@@ -41,8 +41,8 @@ val group_by_company :
   ?turn_pulses:(string * Wire_turn_pulse.turn_pulse) list ->
   Wire_keepers_roster.keeper_summary list ->
   company_group list
-(** Group Keepers by explicit [keeper.group] metadata (falling back to shared
-    dash-prefix families when 2+ keepers share a prefix, otherwise ["Other"]),
-    enriched with infra mix, 24h turn counts, 24h USD cost rollup, and
-    aggregated 24h sparkline. Named groups sort alphabetically with ["Other"]
-    last. *)
+(** Group Keepers strictly by explicit server [keeper.group] metadata
+    (trimmed, falling back to ["Other"] when absent or blank), matching
+    Dashboard [keeper-group.ts]. Enriched with infra mix, 24h turn counts,
+    24h USD cost rollup, and aggregated 24h sparkline. Named groups sort
+    alphabetically with ["Other"] last. *)

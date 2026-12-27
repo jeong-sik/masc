@@ -187,6 +187,10 @@ let set_filter filter_query t =
     Knowledge_state.memory_diagram = None;
     Knowledge_state.pending_wiki_edit_slug = None;
   }
+  |> (fun next ->
+        if Nav.equal_knowledge_tab next.Knowledge_state.active_tab Nav.Knowledge_board then
+          Knowledge_board_store.follow_highlight next
+        else next)
   |> Knowledge_documents_store.sync_active_doc_tab_to_selection
 
 let mark_stale_all t =

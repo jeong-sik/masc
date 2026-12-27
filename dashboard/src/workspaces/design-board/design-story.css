@@ -61,9 +61,37 @@
     transform: translateY(-4px);
   }
 
-  a.db-from:hover {
+  a.db-from:hover,
+  a.db-branch-link:hover,
+  a.db-remark:hover {
     text-decoration: underline;
   }
+}
+
+.db-lineage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+}
+
+.db-branch-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--sp-2);
+  border-radius: 3px;
+  color: var(--db-ink);
+  background: var(--db-beam);
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+.db-branch-link {
+  color: var(--db-on-mat);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  text-decoration: underline 1.5px;
+  text-underline-offset: 3px;
 }
 
 /* What it comes from: the sheet before it, or a strap that was cut from another one. */
@@ -95,8 +123,15 @@
   list-style: none;
 }
 
+.db-remark-quote-item {
+  flex: 1 1 100%;
+}
+
 /* One of the ready words: a chip, on the paper of the pins. */
 .db-remark.kp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
   color: #191c1b;
   background: #fffdf6;
 }
@@ -111,12 +146,22 @@
 .db-remark.db-quote {
   display: flex;
   flex: 1 1 100%;
+  align-items: flex-start;
   gap: var(--sp-2);
+  color: inherit;
   overflow-wrap: anywhere;
 }
 
 .db-remark.db-quote > i {
   margin-top: 4px;
+}
+
+.db-remark-frame {
+  flex: none;
+  margin-left: var(--sp-1);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
 }
 
 /* ── A question ── */

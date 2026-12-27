@@ -1,10 +1,10 @@
 // The studio answers in pages. When a later one cannot be read, the screen says so, and reads again when asked.
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
-import { designAskLink, designQuestionLink, designStoryLink } from '../../routes/paths'
+import { designAskLink, designDraftLink, designQuestionLink, designStoryLink } from '../../routes/paths'
 import { resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { aDraft, aRound, designStudio, type Between, type KeptDesign } from '../../test-support/design-worker'
@@ -31,12 +31,6 @@ beforeEach(() => {
     design: 'slow-bread', brief: '동네 빵집', owner: 'bakery', frames: ['390'],
     drafts: [aDraft(2, shot(2), { from: 1 }), aDraft(1, shot(1))], rounds: [asked],
   }
-  const studio = designStudio({ designs: [bread], installation: board, between: (path, body) => between(path, body) })
-  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input)
-    return isLaneAddonsRelayUrl(url) ? Response.json(studio.addons()) : await studio.fetch(url, init) ?? Response.json({})
-  }) as typeof fetch
-  authSession.value = makeSignedInSession()
 })
 
 afterEach(() => {
@@ -61,7 +55,13 @@ function loseAllBut(kind: 'board' | 'design', page: object): void {
 }
 const lastDraft = () => ({ ...bread, lang: 'ko', readers: [], drafts: bread.drafts.slice(0, 1), rounds: [], pins: [], releases: [] })
 
-function openAt(link: string) {
+function openAt(link: string, design: KeptDesign = bread) {
+  const studio = designStudio({ designs: [design], installation: board, between: (path, body) => between(path, body) })
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    return isLaneAddonsRelayUrl(url) ? Response.json(studio.addons()) : await studio.fetch(url, init) ?? Response.json({})
+  }) as typeof fetch
+  authSession.value = makeSignedInSession()
   resetRouterForTests(link)
   return render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${board} />`)
 }
@@ -80,6 +80,36 @@ it('shows the drafts that were read beside the reason why the others are missing
 
   await screen.findByRole('heading', { name: '시안 1' })
   expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('keeps a late difference out of a different pair of drafts', async () => {
+  const rendered = (n: number) => shot(n).map(frame => ({ ...frame, render: String(n + 3).repeat(64) }))
+  const design: KeptDesign = {
+    ...bread,
+    drafts: [aDraft(3, rendered(3)), aDraft(2, rendered(2), { from: 1 }), aDraft(1, rendered(1))],
+  }
+  let finishOld: ((response: Response) => void) | undefined
+  let selected: unknown
+  between = (_, body) => {
+    const action = (body.arguments as { action?: { kind: string; before?: { draft: number } } } | undefined)?.action
+    if (action?.kind !== 'compare') return undefined
+    if (action.before?.draft === 1) return new Promise<Response>(resolve => { finishOld = resolve })
+    selected = action
+    return Promise.resolve(Response.json({ status: 'confirmed', result: { changes: ['현재 비교 결과'], same: [] } }))
+  }
+  openAt(designDraftLink(board, 'slow-bread', 2), design)
+  fireEvent.click(await screen.findByRole('button', { name: '자세히' }))
+  await waitFor(() => expect(finishOld).toBeDefined())
+  fireEvent.change(screen.getByRole('combobox', { name: '비교할 버전' }), { target: { value: '3' } })
+  fireEvent.click(await screen.findByRole('button', { name: '자세히' }))
+  await act(async () => finishOld?.(Response.json({
+    status: 'confirmed', result: { asked: ['이전 비교 결과'], followed: [], unasked: [], same: [] },
+  })))
+  await screen.findByText('현재 비교 결과')
+  expect(screen.queryByText('이전 비교 결과')).toBeNull()
+  expect(selected).toMatchObject({
+    frame: '390', before: { draft: 3, render: '6'.repeat(64) }, after: { draft: 2, render: '5'.repeat(64) },
+  })
 })
 
 it('finds a question on a later page of the design', async () => {

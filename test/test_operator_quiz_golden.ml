@@ -1,5 +1,5 @@
-(* Observations of three logs, byte for byte as the Python worker at
-   8b99be90f7c wrote them. Each fixtures/operator_quiz/<case>/ holds the
+(* Observations based on three logs of the Python worker at
+   8b99be90f7c. Each fixtures/operator_quiz/<case>/ holds the
    log that worker wrote (operator-quiz/log.jsonl), the observation's
    inputs (input.json: zone, now, scopes and export) and Python's output
    (observation.json: json.dumps with ensure_ascii=False, compact
@@ -13,7 +13,10 @@
      skip, a failed grade with its detail, a void judgment, a dispute judged
      right and a second one whose grade waits, one question answered twice
      in one answer (judged, and not), an author refusal, an asked session,
-     a refused ask, a superseded session and two scopes.
+     a refused ask, a superseded session and two scopes. For twice and
+     twice-judged the two review responses were corrected to match the
+     last answers graded from the log, as in the question rows.
+     The log and question row use the worker's [multi] mode for [s01-ask/q1].
    - ties: UTC. Two sessions answering one item at one time, more missed
      topics than the scorecard lists with tied counts, sources posed twice
      and two quotes of one blob, a topic whose last item was judged void,
@@ -60,12 +63,12 @@ let first_difference expected actual =
     | left :: more, right :: rest ->
       let left = dumps left and right = dumps right in
       if String.equal left right then go (index + 1) (more, rest)
-      else Printf.sprintf "row %d\n  python: %s\n  ocaml:  %s" index left right
+      else Printf.sprintf "row %d\n  expected: %s\n  actual:   %s" index left right
     | [], [] -> "the rows are equal; the rest differs"
     | _, [] | [], _ -> Printf.sprintf "row %d: one output ends there" index in
   go 0 (rows expected, rows actual)
 
-let observation_is_pythons case () =
+let observation_matches_fixture case () =
   let case = Filename.concat fixtures case in
   let input = match parse "input.json" (read_file (Filename.concat case "input.json")) with
     | `Assoc fields -> fields
@@ -95,10 +98,10 @@ let observation_is_pythons case () =
   let actual = dumps (Q.Projection.output_to_json output) ^ "\n" in
   let expected = read_file (Filename.concat case "observation.json") in
   if not (String.equal actual expected) then
-    Alcotest.failf "the observation is not Python's: %s"
+    Alcotest.failf "observation differs from the fixture: %s"
       (first_difference (parse "observation.json" expected) (parse "the observation" actual))
 
 let () =
   Alcotest.run "operator_quiz_golden"
     [ "observation",
-      List.map (fun case -> Alcotest.test_case case `Quick (observation_is_pythons case)) [ "export"; "grading"; "ties" ] ]
+      List.map (fun case -> Alcotest.test_case case `Quick (observation_matches_fixture case)) [ "export"; "grading"; "ties" ] ]

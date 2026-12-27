@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { keeperPath, patchbayPath, ROUTE } from '../src/routes/paths.ts'
 import { waitForColours } from './theme-inspection.mjs'
+import { checkAccentPreviews } from './theme-accent-previews.mjs'
 
 async function download(page, button) {
   const [file] = await Promise.all([page.waitForEvent('download'), button.click()])
@@ -14,6 +15,29 @@ async function upload(details, data) {
   await details.locator('input[type=file]').setInputFiles({
     name: data.id + '.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)),
   })
+}
+
+const tide = example => ({ ...example, id: 'tide', name: '새벽 물결', accent: '#93fdea' })
+
+async function galleryExample(page) {
+  await page.locator('.dl-trigger').click()
+  const dialog = page.locator('[role=dialog].dl-gallery')
+  await dialog.locator('.dl-files summary').click()
+  const example = await download(page, dialog.getByRole('button', { name: '예제 받기' }))
+  return { dialog, example }
+}
+
+// A separate browser context can install the same example while a draft
+// stays on screen. No account navigation or shared storage is needed.
+export async function useGalleryPalette(page) {
+  const { dialog, example } = await galleryExample(page)
+  const palette = tide(example)
+  await upload(dialog.locator('.dl-files'), palette)
+  await dialog.locator(`[data-theme-option="palette:${palette.id}"][aria-pressed=true]`).waitFor()
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
+  await page.locator(`html[data-local-palette="${palette.id}"]`).waitFor()
+  return palette
 }
 
 async function checkRecovery(page, details, file, capture) {
@@ -41,11 +65,7 @@ async function checkRecovery(page, details, file, capture) {
 
 export async function checkCustomPalettes(page, choose, size, capture) {
   const visit = path => page.evaluate(address => { location.hash = address }, path)
-  const trigger = page.locator('.dl-trigger')
-  await trigger.click()
-  const dialog = page.locator('[role=dialog].dl-gallery')
-  await dialog.locator('.dl-files summary').click()
-  const example = await download(page, dialog.getByRole('button', { name: '예제 받기' }))
+  const { dialog, example } = await galleryExample(page)
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'detached' })
   await visit(ROUTE.accountProfile)
@@ -53,7 +73,7 @@ export async function checkCustomPalettes(page, choose, size, capture) {
   const details = profile.locator('.dl-files')
   const button = name => details.getByRole('button', { name, exact: true })
   await details.locator('summary').click()
-  const palette = { ...example, id: 'tide', name: '새벽 물결', accent: '#93fdea' }
+  const palette = tide(example)
   const swatch = profile.locator('[data-theme-option="palette:tide"]')
   await upload(details, palette)
   await swatch.waitFor()
@@ -75,6 +95,10 @@ export async function checkCustomPalettes(page, choose, size, capture) {
     assert.deepEqual(current, { id, base, accent, action, background, chrome: background })
   }
   await check()
+  if (size === 'phone') {
+    await checkAccentPreviews(page, profile, choose, capture, 'palette:' + palette.id)
+    await check()
+  }
   await details.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
   await capture(page, 'routes/' + size + '/palette')
   await upload(details, { ...palette, id: 'bad', action: palette.panel })

@@ -18,21 +18,9 @@ let format_of_json = function
   | `String "html" -> Ok Html
   | _ -> Error "format must be markdown or html"
 
-let id_prefix = "artifact-"
-let id_hex_digits = 32
-
-let valid_id id =
-  let prefix_length = String.length id_prefix in
-  String.length id = prefix_length + id_hex_digits
-  && String.starts_with ~prefix:id_prefix id
-  && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false)
-       (String.sub id prefix_length id_hex_digits)
-
-let fresh_id () = Random_id.prefixed ~prefix:id_prefix ~bytes:(id_hex_digits / 2)
-
-let invalid_id_message =
-  Printf.sprintf "invalid artifact id: expected %S followed by %d lowercase hex digits"
-    id_prefix id_hex_digits
+let valid_id = Shared_types.Published_artifact_id.valid
+let fresh_id = Shared_types.Published_artifact_id.fresh
+let invalid_id_message = Shared_types.Published_artifact_id.invalid_message
 
 let extract_media_refs format content =
   match format with
@@ -47,6 +35,17 @@ let public_url ~public_base ?revision id = public_base ^ url ?revision id
 
 let share_url ~public_base id = public_base ^ shared_view_prefix ^ id
 
+let shared_link ~public_base ~shared id =
+  if shared then Option.map (fun base -> share_url ~public_base:base id) public_base
+  else None
+
+let configured_share_url ~shared id =
+  let public_base =
+    Env_config_core.masc_http_base_url_opt ()
+    |> Option.map (fun (base : Public_base_url.t) -> base.text)
+  in
+  shared_link ~public_base ~shared id
+
 let public_link_fields ~public_base ?revision id =
   match public_base with
   | None -> []
@@ -59,9 +58,9 @@ let public_link_fields ~public_base ?revision id =
 
 let share_fields ~public_base ~shared id =
   ("shared", `Bool shared)
-  :: (match public_base, shared with
-      | Some public_base, true -> [ "share_url", `String (share_url ~public_base id) ]
-      | Some _, false | None, (true | false) -> [])
+  :: (match shared_link ~public_base ~shared id with
+      | Some url -> [ "share_url", `String url ]
+      | None -> [])
 
 let fields allowed json =
   Json_decode_fields.object_fields ~context:"published artifact" ~required:[] ~optional:allowed json

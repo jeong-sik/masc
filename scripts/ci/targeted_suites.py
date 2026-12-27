@@ -7,9 +7,9 @@ independent of `alias_prebuild_deps.py` so stubbing the prebuild reader never
 affects suite discovery or resolution) so `TARGET_SUITES` resolution and the
 pull-request suite selection (`pr_targeted_suites.py`) agree with Dune's actual
 declarations:
-  - Only `(test (name X))` and `(tests (names ...))` stanzas are enumerated for
-    OCaml suites — helper `.ml` modules (like `test_operator_control_support.ml`
-    or `test_exact_output_catalog_precedence_fixture.ml`) are never emitted.
+  - OCaml suites use `(test (name X))` or `(tests (names ...))`. Manual runs
+    also accept an executable X in test/ when its runtest-X rule runs X.exe
+    directly. Helper modules and tools passed as arguments stay out.
   - Subdirectory paths are preserved (`test/<dir>/<name>`,
     `packages/agent_core/test/<name>`, `lib/exec/test/<name>`,
     `tools/rtev_trace/<name>`) instead of stripping `<dir>/` or emitting bare
@@ -32,147 +32,24 @@ import os
 import pathlib
 import re
 import sys
-from collections.abc import Iterator
-from typing import TypeAlias
-
+from dune_deps import (
+    Sexp,
+    StanzaError,
+    atoms,
+    fields,
+    included_forms,
+    skip_dir,
+)
 from ocaml_module_references import references_in
 
-Sexp: TypeAlias = "str | list[Sexp]"
+_skip_dir = skip_dir
 
 _SEARCH_ROOTS = ("test", "lib", "packages", "tools")
-_SKIP_DIR_NAMES = frozenset(
-    {
-        ".git",
-        ".worktrees",
-        "worktrees",
-        "_build",
-        "vendor",
-        "artifacts",
-        "logs",
-        "refute_tmp",
-        "node_modules",
-    }
-)
 _VAR_RE = re.compile(r"%\{")
 _TARGET_VAR_RE = re.compile(r"%\{(?:exe|dep):([^}]+)\}")
 _RUNTIME_SOURCE_SUFFIXES = frozenset({".cjs", ".css", ".html", ".js", ".mjs", ".py", ".sh"})
 _ROOT_VARS = ("%{project_root}/", "%{workspace_root}/")
 _SANDBOX_SOURCE_MARKERS = ("live_sandbox_image_tag", "MASC_TEST_ALLOW_REAL_DOCKER")
-
-
-class StanzaError(Exception):
-    pass
-
-
-class _Delimiter:
-    __slots__ = ("kind",)
-
-    def __init__(self, kind: str) -> None:
-        self.kind = kind
-
-
-_LPAREN = _Delimiter("(")
-_RPAREN = _Delimiter(")")
-_Token: TypeAlias = "str | _Delimiter"
-
-
-def _tokenize(text: str) -> list[_Token]:
-    """Tokenize Dune S-expressions, skipping `;` comments and handling quoted strings.
-
-    Structural parentheses are emitted as distinct `_LPAREN`/`_RPAREN` sentinel
-    tokens so literal quoted `"("` or `")"` strings never corrupt the AST.
-    """
-    tokens: list[_Token] = []
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        if c == ";":
-            while i < n and text[i] != "\n":
-                i += 1
-        elif c == "(":
-            tokens.append(_LPAREN)
-            i += 1
-        elif c == ")":
-            tokens.append(_RPAREN)
-            i += 1
-        elif c.isspace():
-            i += 1
-        elif c == '"':
-            i += 1
-            start = i
-            while i < n and text[i] != '"':
-                if text[i] == "\\":
-                    i += 1
-                i += 1
-            if i >= n:
-                raise StanzaError("unterminated string in stanza")
-            tokens.append(text[start:i])
-            i += 1
-        else:
-            start = i
-            while i < n and not text[i].isspace() and text[i] not in '();"':
-                i += 1
-            tokens.append(text[start:i])
-    return tokens
-
-
-def _parse(tokens: list[_Token]) -> list[Sexp]:
-    pos = 0
-
-    def walk(depth: int) -> list[Sexp]:
-        nonlocal pos
-        out: list[Sexp] = []
-        while pos < len(tokens):
-            tok = tokens[pos]
-            pos += 1
-            if tok is _LPAREN:
-                out.append(walk(depth + 1))
-            elif tok is _RPAREN:
-                if depth == 0:
-                    raise StanzaError("unexpected ')' in stanza")
-                return out
-            elif isinstance(tok, str):
-                out.append(tok)
-        if depth > 0:
-            raise StanzaError("unclosed '(' in stanza")
-        return out
-
-    return walk(0)
-
-
-def fields(form: list[Sexp], head: str) -> list[list[Sexp]]:
-    return [
-        field
-        for field in form[1:]
-        if isinstance(field, list) and field and field[0] == head
-    ]
-
-
-def atoms(form: list[Sexp]) -> list[str]:
-    return [item for item in form[1:] if isinstance(item, str)]
-
-
-def included_forms(path: str, ancestors: tuple[str, ...] = ()) -> Iterator[list[Sexp]]:
-    """Yield every top-level list form of `path` and each file it literally includes."""
-    real = os.path.realpath(path)
-    if real in ancestors:
-        raise StanzaError("include cycle: " + " -> ".join((*ancestors, real)))
-    try:
-        with open(real, encoding="utf-8") as handle:
-            text = handle.read()
-    except OSError as exc:
-        raise StanzaError(f"cannot read {real}: {exc}") from exc
-    forms = [form for form in _parse(_tokenize(text)) if isinstance(form, list) and form]
-    yield from forms
-    for form in forms:
-        if form[0] != "include":
-            continue
-        target = form[1] if len(form) == 2 else None
-        if not isinstance(target, str) or _VAR_RE.search(target):
-            raise StanzaError(f"unsupported include in {real}: {form}")
-        yield from included_forms(
-            os.path.join(os.path.dirname(real), target), (*ancestors, real)
-        )
 
 
 def literal_target(path: str, suite_dir: str) -> str | None:
@@ -277,14 +154,6 @@ def stanza_enabled(form: list[Sexp], *, system: str) -> bool:
         if verdict is False:
             return False
     return True
-
-
-def _skip_dir(dirname: str) -> bool:
-    return (
-        dirname in _SKIP_DIR_NAMES
-        or dirname.startswith(".")
-        or dirname.startswith("_build")
-    )
 
 
 def discover_dune_dirs(repo_root: pathlib.Path) -> list[str]:
@@ -500,30 +369,53 @@ def suites_naming(repo_root: pathlib.Path, changed: list[str]) -> dict[str, set[
     return selected
 
 
-def declared_tests_in_dir(repo_root: pathlib.Path, rel_dir: str) -> dict[str, list[Sexp]]:
-    """Return the `(test)`/`(tests)` stanza of every OCaml test in `rel_dir/dune`."""
+def _runs_driver(action: Sexp, name: str) -> bool:
+    if isinstance(action, str):
+        return False
+    if len(action) >= 2 and action[0] == "run":
+        return action[1] == f"%{{exe:{name}.exe}}"
+    return any(_runs_driver(child, name) for child in action[1:])
+
+
+def _manual_suites(
+    repo_root: pathlib.Path, rel_dir: str
+) -> tuple[dict[str, list[Sexp]], set[str]]:
+    """Map OCaml drivers and the remaining named root rules for manual runs."""
     dune_file = repo_root / rel_dir / "dune"
     if not dune_file.is_file():
-        return {}
-    return {
-        name: form
-        for form in included_forms(str(dune_file))
-        for name in stanza_test_names(form)
+        return {}, set()
+    forms = list(included_forms(str(dune_file)))
+    tests = {name: form for form in forms for name in stanza_test_names(form)}
+    if rel_dir != "test":
+        return tests, set()
+
+    # A driver that needs package metadata is an executable with its own
+    # runtest rule. Give both spellings the directory-local OCaml alias.
+    # A tool passed as an argument to a script is still just a dependency.
+    executables = {
+        name: form for form in forms for name in _declared_names(form, "executable")
     }
+    aliases: set[str] = set()
+    for form in forms:
+        if form[0] != "rule":
+            continue
+        for field in fields(form, "alias"):
+            for alias in atoms(field):
+                if not alias.startswith("runtest-"):
+                    continue
+                name = alias.removeprefix("runtest-")
+                if name in executables and any(
+                    _runs_driver(action, name) for action in fields(form, "action")
+                ):
+                    tests[name] = executables[name]
+                else:
+                    aliases.add(name)
+    return tests, aliases.difference(tests)
 
 
 def declared_runtest_aliases(repo_root: pathlib.Path) -> list[str]:
-    """Return sorted `runtest-<name>` suffixes declared as rules in `test/dune`."""
-    dune_file = repo_root / "test" / "dune"
-    if not dune_file.is_file():
-        return []
-    aliases: set[str] = set()
-    for form in included_forms(str(dune_file)):
-        if form and form[0] == "rule":
-            for af in fields(form, "alias"):
-                for alias_name in atoms(af):
-                    if alias_name.startswith("runtest-"):
-                        aliases.add(alias_name[len("runtest-") :])
+    """Root rules dispatched by name without looking up an OCaml driver."""
+    _, aliases = _manual_suites(repo_root, "test")
     return sorted(aliases)
 
 
@@ -536,7 +428,7 @@ def ocaml_suite_sources(
     for suite_path in suite_paths:
         rel_dir, name = os.path.split(suite_path)
         if rel_dir and rel_dir not in declared:
-            declared[rel_dir] = declared_tests_in_dir(repo_root, rel_dir)
+            declared[rel_dir], _ = _manual_suites(repo_root, rel_dir)
         form = declared.get(rel_dir, {}).get(name)
         sources = (
             () if form is None
@@ -637,7 +529,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_aliases = sub.add_parser("list-runtest-aliases", help="list test/ runtest-* rule suffixes")
+    p_aliases = sub.add_parser("list-runtest-aliases", help="list test/ rule aliases without an OCaml driver")
     p_aliases.add_argument("--repo-root", default=".", help="repository checkout root")
 
     p_shards = sub.add_parser("root-shard-targets", help="print the default test/dune targets for sharding")

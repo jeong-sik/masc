@@ -1,6 +1,7 @@
 open Lane_addon_types
 module Host_progress = Lane_host_progress_laws
 module String_set = Set.Make (String)
+module Study_by_id = Map.Make (String)
 open Result.Syntax
 
 exception Host_cycle_stopped
@@ -54,10 +55,17 @@ let host_wait_reason_json = function
       `Assoc ["reason", `String "source_unavailable"; "detail", `String detail]
   | Lane_addon_instance.Exact_waiting exact -> Lane_addon_exact.not_final_to_json exact.Lane_addon_instance.reason
 
-let host_status_json status =
-  `Assoc ["cycles", `Int status.Lane_addon_instance.cycles;
-    "waiting", `List (List.map (fun (request_id, reason) ->
-      `Assoc ["request_id", `String request_id; "reason", host_wait_reason_json reason]) status.Lane_addon_instance.waiting);
+let host_status_json (status : Lane_addon_instance.host_status) =
+  let current = function
+    | Lane_addon_instance.Exact_waiting exact as prior ->
+      (match Hashtbl.find_opt status.rechecked exact.request_id with
+       | None -> Some prior
+       | Some updated -> Option.map (fun wait -> Lane_addon_instance.Exact_waiting wait) updated)
+    | (Lane_addon_instance.Awaiting_operator | Lane_addon_instance.Source_unavailable _) as reason -> Some reason in
+  `Assoc ["cycles", `Int status.cycles;
+    "waiting", `List (List.filter_map (fun (request_id, reason) ->
+      Option.map (fun live ->
+        `Assoc ["request_id", `String request_id; "reason", host_wait_reason_json live]) (current reason)) status.waiting);
     "issue", Option.fold ~none:`Null ~some:host_issue_to_json status.Lane_addon_instance.issue]
 
 let record_resolved_host_ask e ask_id =
@@ -107,7 +115,16 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
   (* A cycle can read an open ask before the operator answers and settle after
      that answer. Remember terminal asks until this cycle publishes its view. *)
   e.Lane_addon_instance.host_cycle_resolved_asks <- Some String_set.empty;
-  Fun.protect ~finally:(fun () -> e.Lane_addon_instance.host_cycle_resolved_asks <- None) @@ fun () ->
+  (* A slow sibling can keep the cycle open long after an earlier request
+     resumed. Invalidate just that wait on the wire, keeping the completed
+     cycle's scheduling and export evidence intact. *)
+  let previous = e.Lane_addon_instance.host_status in
+  let rechecked = previous.rechecked in
+  let revise_wait id wait =
+    if not (List.is_empty previous.exact_waiting) then Hashtbl.replace rechecked id wait in
+  Fun.protect ~finally:(fun () ->
+    Hashtbl.clear rechecked;
+    e.Lane_addon_instance.host_cycle_resolved_asks <- None) @@ fun () ->
   let delivered = Hashtbl.create 8 and tried = Hashtbl.create 8 in
   (* Each ended request with the position the walk reached it at, counted
      across the listings of this cycle. *)
@@ -160,6 +177,12 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
                  "Lane Add-on exact attempt ended installation=%s output=%s result=%s elapsed_ms=%.0f running_at_start=%d"
                  owner.Lane_addon_retained_binding.id output result
                  (Monotonic_deadline.elapsed_ms stopwatch) running_at_start in
+             (* A routine reread may find the very same hold. Keep the notice
+                stable through resolution and retire it only on a callable path. *)
+             let runner ~before_dispatch ~after_failed_call ~lane_key ~schema ~size_refused request =
+               let+ call = runner ~before_dispatch ~after_failed_call ~lane_key ~schema ~size_refused request in
+               revise_wait exact.request_id None;
+               call in
              let result =
                try Eio.Cancel.sub (fun cancellation ->
                  Hashtbl.replace e.Lane_addon_instance.cancel_exact exact.request_id (Eio.Cancel.cancel cancellation);
@@ -208,7 +231,7 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
          | Ok grants ->
              let measure result = String.length (Yojson.Safe.to_string
                (Lane_addon_host_request.result_arguments ~request_id ~result)) in
-             read_answer (Lane_addon_records.read_records ~base_path:m.Lane_addon_instance.base_path ~store:m.Lane_addon_instance.store ~grants
+             read_answer (Lane_addon_records.read_records ~config:m.Lane_addon_instance.workspace ~store:m.Lane_addon_instance.store ~grants
                ~github:!github_reader ~measure
                ~max_bytes:(Lane_addon_types.max_reply_bytes e.Lane_addon_instance.package) ~source_id ~start))
     | Lane_addon_host_request.Ask {request_id; questions; context; keeper} ->
@@ -334,7 +357,10 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
     let request_id = Lane_addon_host_request.request_id request in
     let settled request_end =
       (match request_end with
-       | Request_delivered -> Hashtbl.replace delivered request_id ()
+       | Request_delivered ->
+           (* Delivery can come straight from a saved result. *)
+           revise_wait request_id None;
+           Hashtbl.replace delivered request_id ()
        | Request_waiting _ | Request_failed _ ->
            (* Tried at most once per cycle, so it cannot keep a cycle running. *)
            Hashtbl.replace tried request_id ());
@@ -347,12 +373,17 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
           Result.map (fun () -> Request_delivered) (deliver_arguments request arguments)
       | Deliver result ->
           Result.map (fun () -> Request_delivered) (deliver request result)
-      | Wait reason -> Ok (Request_waiting {request_id; reason}) in
+      | Wait reason ->
+          (match reason with
+           | Lane_addon_instance.Exact_waiting exact -> revise_wait request_id (Some exact)
+           | Lane_addon_instance.Awaiting_operator | Lane_addon_instance.Source_unavailable _ -> ());
+          Ok (Request_waiting {request_id; reason}) in
     match attempted with
     | Ok request_end -> settled request_end
     | Error ((Lane_addon_instance.Exact_record_failed _ | Lane_addon_instance.Ask_record_failed _ | Lane_addon_instance.Result_delivery_failed _) as issue) ->
-        (* Preserve the failure without delivering a fabricated terminal or
-           retrying it in this cycle. Other original requests remain independent. *)
+        (* Restoring a retained result can fail before reaching the runner.
+           This request is no longer on its previous hold. Leave its siblings alone. *)
+        revise_wait request_id None;
         settled (Request_failed issue)
     | Error ((Lane_addon_instance.Listing_failed _ | Lane_addon_instance.Listing_refused _ | Lane_addon_instance.Relisted_delivered_request _
             | Lane_addon_instance.No_exact_runner | Lane_addon_instance.No_web_search_runner) as issue) ->
@@ -436,7 +467,7 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
   let previous = e.Lane_addon_instance.host_status.Lane_addon_instance.issue in
   let current = match outcome with Ok () -> request_issue | Error issue -> Some issue in
   e.Lane_addon_instance.host_status <- { Lane_addon_instance.cycles = e.Lane_addon_instance.host_status.Lane_addon_instance.cycles + 1; waiting; exact_waiting;
-    observed_at = Some (Time_compat.now ()); issue = current };
+    observed_at = Some (Time_compat.now ()); issue = current; rechecked = Hashtbl.create 4 };
   log_host_issue_change e ~previous ~current;
   if !more_work && Result.is_ok outcome && not e.Lane_addon_instance.stopping then
     if Hashtbl.length delivered > 0 then Lane_addon_instance.wake_host e
@@ -463,30 +494,133 @@ let answer_installation_question ~config ~declaration_id ~ask_id ~submissions ~r
      | Error _ -> ());
     result)
 
-(* A question can quote what only the operator may read, so only a reader of
-   its installation gets it. That is decided before a log is opened, because
-   the error of a damaged log quotes the broken line. Questions stay when their
-   declaration is removed. Only the operator still reads those, so no other
-   read looks on disk for the logs there are. *)
+type study_address = string * Lane_addon_presentation.study
+type question_target =
+  | Study of study_address
+  | Study_waiting
+  | Study_disabled
+  | Package of { addon_id : string; answer_instance_id : string option }
+type question_group = {
+  declaration_id : string;
+  rows : Lane_addon_asks.row list;
+  target : question_target option;
+}
+
+let serving_question_worker ~readable live declaration_id =
+  let belongs (entry : Lane_addon_instance.entry) =
+    match entry.configuration with
+    | Some owner -> String.equal owner.id declaration_id
+        && readable entry.visibility
+    | None -> false in
+  match List.filter belongs live with
+  | [] | _ :: _ :: _ -> None
+  | [entry] ->
+    match Lane_addon_instance.readiness entry with
+    | Ready _ when not entry.observation_failed -> Some entry
+    | Ready _ | Unready _ | Gone -> None
+
+let study_of_worker (entry : Lane_addon_instance.entry) =
+  Option.map (fun study -> entry.instance_id, study) entry.package.presentation.study
+
+(* A declaration describes the answering screen even before a worker
+   starts. It never supplies a result address. The configuration reader
+   already omits ambiguous ids. *)
+let declared_studies (m : Lane_addon_instance.manager) =
+  match m.configuration_status with
+  | None -> Study_by_id.empty
+  | Some reading ->
+      List.fold_left (fun studies (d : Lane_addon_config.declaration) ->
+          if d.package.operator_asks && Option.is_some d.package.presentation.study then
+            Study_by_id.add d.id (if d.enabled then Study_waiting else Study_disabled) studies
+          else studies) Study_by_id.empty reading.snapshot.declarations
+
+let question_group ~(reader : Lane_addon_visibility.reader) ~studies live declaration_id rows =
+  let readable = Lane_addon_visibility.reads reader in
+  let target =
+    match serving_question_worker ~readable live declaration_id with
+    | None ->
+        (match reader.access with
+         | Lane_addon_sources.Operator_configuration -> Study_by_id.find_opt declaration_id studies
+         | Keeper _ | Unauthenticated -> None)
+    | Some entry ->
+        match study_of_worker entry, reader.access with
+        | Some address, Lane_addon_sources.Operator_configuration -> Some (Study address)
+        | Some _, (Keeper _ | Unauthenticated) -> None
+        | None, access ->
+            (* The package link is public on a shared question. An operator
+               may also need to distinguish a replacement from a worker that
+               has started but has not yet published its first observation. *)
+            let answer_instance_id = match access with
+              | Operator_configuration when entry.seq > 0 -> Some entry.instance_id
+              | Operator_configuration | Keeper _ | Unauthenticated -> None in
+            Some (Package {addon_id = entry.package.id; answer_instance_id})
+  in
+  {declaration_id; rows; target}
+
 let installation_questions ~config ~(reader : Lane_addon_visibility.reader) =
   Eio_context.run_on_owner_domain (fun () ->
     let m = Lane_addon_instance.manager config in
     let store = m.Lane_addon_instance.store in
-    let* ids = match reader.access with
-      | Lane_addon_sources.Operator_configuration ->
-          Lane_addon_instance.offload (fun () -> Lane_addon_asks.declarations store)
-      | Keeper _ | Unauthenticated ->
-          Ok (m.Lane_addon_instance.configuration_visibility
-              |> List.filter (fun ((_ : string), visibility) -> Lane_addon_visibility.reads reader visibility)
-              |> List.map fst
-              |> List.sort_uniq String.compare) in
-    let* questions = Lane_addon_instance.offload (fun () ->
-      Masc_result_list.map (fun declaration_id ->
-        let* rows = Lane_addon_asks.rows store ~declaration_id
-          |> Result.map_error (fun detail -> match reader.access with
-            | Lane_addon_sources.Operator_configuration -> detail
-            | Keeper _ | Unauthenticated -> "could not read installation questions") in
-        Ok (declaration_id, rows)) ids) in
-    Ok (List.map (fun (declaration_id, rows) ->
-      declaration_id, List.filter (fun (_, ((ask : Lane_addon_asks.ask), _)) ->
-        Lane_addon_visibility.reads reader ask.visibility) rows) questions))
+    match reader.access with
+    | Lane_addon_sources.Operator_configuration ->
+        let* groups = Lane_addon_instance.offload (fun () -> Lane_addon_asks.all_rows store) in
+        let live = Lane_addon_instance.entries m in
+        let studies = declared_studies m in
+        Ok (List.map (fun (declaration_id, rows) ->
+            question_group ~reader ~studies live declaration_id rows) groups)
+    | Keeper _ | Unauthenticated ->
+        (* Do not open a log for an installation the reader cannot see.
+           A public replacement may share a log with private questions. *)
+        let visible () =
+          List.fold_left (fun ids (id, visibility) ->
+              if Lane_addon_visibility.reads reader visibility then String_set.add id ids else ids)
+            String_set.empty m.configuration_visibility in
+        let ids = String_set.elements (visible ()) in
+        let* groups = Lane_addon_instance.offload (fun () ->
+            Masc_result_list.map (fun declaration_id ->
+                let* rows = Lane_addon_asks.rows store ~declaration_id
+                  |> Result.map_error (fun _ -> "could not read installation questions") in
+                Ok (declaration_id, rows)) ids) in
+        (* The configuration may have changed during I/O. No study addresses
+           or individual answer receipts leave the operator's session. *)
+        let current = visible () in
+        let live = Lane_addon_instance.entries m in
+        Ok (List.filter_map (fun (declaration_id, rows) ->
+            if not (String_set.mem declaration_id current) then None
+            else
+              let rows = List.filter (fun (_, ((ask : Lane_addon_asks.ask), _)) ->
+                  Lane_addon_visibility.reads reader ask.visibility) rows in
+              match rows with
+              | [] -> None
+              | _ :: _ -> Some (question_group ~reader ~studies:Study_by_id.empty live declaration_id rows)) groups))
+
+type study_status =
+  | Installation of study_address option
+  | Missing_question
+  | Open_question
+  | Withdrawn_question
+  | Answered_question of study_address option
+
+let installation_study ~config ~access ~declaration_id ~ask_id =
+  match access with
+  | Lane_addon_sources.Keeper _ | Unauthenticated -> Ok Missing_question
+  | Operator_configuration ->
+    Eio_context.run_on_owner_domain (fun () ->
+      let m = Lane_addon_instance.manager config in
+      (* Read the worker after any log I/O. A replacement may have taken
+         over while the owner domain was free to handle another request. *)
+      let current () =
+        let readable = Lane_addon_visibility.can_read access in
+        Option.bind (serving_question_worker ~readable (Lane_addon_instance.entries m) declaration_id)
+          study_of_worker in
+      match ask_id with
+      | None -> Ok (Installation (current ()))
+      | Some id ->
+        let* question = Lane_addon_instance.offload (fun () ->
+          let* rows = Lane_addon_asks.rows m.store ~declaration_id in
+          Ok (List.assoc_opt id rows)) in
+        Ok (match question with
+          | None -> Missing_question
+          | Some (_, Keeper_ask.Open) -> Open_question
+          | Some (_, Keeper_ask.Withdrawn_because _) -> Withdrawn_question
+          | Some (_, Keeper_ask.Answered_by _) -> Answered_question (current ())))

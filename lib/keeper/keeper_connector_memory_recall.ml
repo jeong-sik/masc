@@ -126,7 +126,7 @@ let select_direct_operation ~base_path ~keeper_id ~route
       |> Keeper_external_attention.event_id_of_dedupe_key
     in
     let* recorded =
-      Keeper_external_attention.recent_recorded_item ~base_path ~keeper_name:keeper_id ~event_id
+      Keeper_external_attention.confirm_original ~base_path ~keeper_name:keeper_id ~event_id
     in
     Ok (
       let*? item = recorded in

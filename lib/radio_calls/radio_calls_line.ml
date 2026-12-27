@@ -155,7 +155,7 @@ let record db (kept : Signal.kept) ~event ~reconnected ~at outcome =
     | Laws.O_taken_for_another | Laws.O_unknown | Laws.O_never_left ->
       let free = Laws.unsent_yet kept.signal.sg_unsent outcome in
       let never_left = if free then Some kept.signal.sg_attempts else None in
-      failed (Signals.Lost { reconnected; never_left }))
+      failed (Signals.Lost { reconnected = reconnected (); never_left }))
 
 type transmission = Preempted | Deadline | Timed_out | Answer of Laws.answer * string
 
@@ -216,7 +216,11 @@ let send clock db t ~now ~connections ~check ~stop (kept : Signal.kept) =
     let stop = if Kinds.preparation kept.signal.sg_call then stop else None in
     let finish answer trouble =
       let outcome = Laws.learned answer in
-      let reconnected = connections () <> before in
+      let crossed = connections () <> before in
+      (* A return can be committed while a failed request is waiting
+         for the writer. Check again inside that writer before setting
+         its next attempt. A receipt always wins regardless of return. *)
+      let reconnected () = crossed || connections () <> before in
       (* Preemption can win the lock after the HTTP response arrives.
          Cancellation may interrupt the request, but must not discard
          the outcome while its transaction waits behind the sender. *)

@@ -424,6 +424,7 @@ let profile_update_command (meta : keeper_meta) =
     ; microvm_backend = meta.microvm_backend
     ; microvm_memory = meta.microvm_memory
     ; microvm_cpus = meta.microvm_cpus
+    ; docker_limits = meta.docker_limits
     ; network_mode = meta.network_mode
     ; mention_targets = meta.mention_targets
     ; board_interests = meta.board_interests
@@ -625,6 +626,7 @@ let update_keeper_with ~apply_profile ?(preserve_prompt_defaults = false)
     microvm_backend = p.profile_defaults.microvm_backend;
     microvm_memory = p.profile_defaults.microvm_memory;
     microvm_cpus = p.profile_defaults.microvm_cpus;
+    docker_limits = Keeper_meta_contract.docker_limits_for ~sandbox_profile p.profile_defaults;
     activation_mode;
     paused = old.paused;
     latched_reason = source_meta.latched_reason;

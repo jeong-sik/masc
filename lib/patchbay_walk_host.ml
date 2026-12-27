@@ -389,11 +389,11 @@ let policy_of { walk; memory; reviewer } =
    first: the receipt keeps the text the walk is given and which memory it
    and its reviewer were taken with, and a walk run again after a restart
    gets that text. *)
-let take ~ground ~config ~masc_dir ~exits ~headline ~key ~walk ~reviewer
+let take ~ground ~config ~masc_dir ~exits ~headline ~rejection ~key ~walk ~reviewer
     ~(event : Patchbay_signal.trigger_envelope) first rest =
   let* ground = ground () in
   let* text =
-    Patchbay_fusion_brief.read ~config ~headline ~event first rest
+    Patchbay_fusion_brief.read ~config ~headline ~event ?rejection first rest
     |> Result.map_error
          (fun ({ pointer; cause } : Patchbay_fusion_brief.unread) ->
            Printf.sprintf "%s %s gave no text: %s"
@@ -461,7 +461,7 @@ let connector_answer ~ground ~config ~patch_id ~(reviewer : Patchbay_walks.revie
             patch_id operation_id detail;
           Laws.Failed Laws.Review_error)
 
-let dispatch_run ~ground ~(config : Workspace.config) ~exits ~headline
+let dispatch_run ~ground ~(config : Workspace.config) ~exits ~headline ?rejection
     ~patch_id ~(walk : Patchbay_walks.walk) ~reviewer
     (envelope : Patchbay_signal.trigger_envelope) : Patchbay_passage.outcome =
   match envelope.refs with
@@ -478,7 +478,7 @@ let dispatch_run ~ground ~(config : Workspace.config) ~exits ~headline
         match receipt with
         | Some receipt -> Ok (held ~masc_dir ~exits receipt)
         | None ->
-            take ~ground ~config ~masc_dir ~exits ~headline ~key ~walk
+            take ~ground ~config ~masc_dir ~exits ~headline ~rejection ~key ~walk
               ~reviewer ~event:envelope first rest
       with
       | Ok outcome -> outcome

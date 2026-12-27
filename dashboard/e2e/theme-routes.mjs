@@ -6,10 +6,12 @@ import { PICTURE_THEMES } from '../src/lib/appearance-names.ts'
 import { entityPath, patchbayPath, ROUTE } from '../src/routes/paths.ts'
 import { ROUTE_MANIFEST } from '../src/routes/router.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
-import { boardSearch, missingPortraits, searchTerm } from './theme-fixtures.mjs'
+import { boardSearch, missingPortraits, reviewedSubmission, searchTerm } from './theme-fixtures.mjs'
 import { waitForColours } from './theme-inspection.mjs'
-import { documentId } from './theme-route-fixtures.mjs'
+import { documentId, documentReaderUrl } from './theme-route-fixtures.mjs'
 import { checkLegibility } from './theme-legibility.mjs'
+import { checkKeeperLimits } from './theme-keeper-limits.mjs'
+import { checkSkillEditor } from './theme-skill-editor.mjs'
 
 // Wait inside the workspace for its own data, a filter, or an action. The
 // navigation and the address both change before the previous view unmounts.
@@ -107,6 +109,14 @@ async function searchBoard(main, input, result) {
     async openDetail() {
       await match.click(wait)
       await article.waitFor(wait)
+      const detail = main.locator('.kn-detail-pad').filter({ hasText: boardSearch.match.body })
+      const readCredits = async selector => {
+        const total = detail.locator(selector)
+        await total.waitFor(wait)
+        return total.evaluate(el => ({ value: el.value, clipped: el.scrollWidth > el.clientWidth }))
+      }
+      assert.deepEqual(await readCredits('.kn-section-head data'), { value: String(boardSearch.credits.post), clipped: false })
+      assert.deepEqual(await readCredits('.kn-comment data'), { value: String(boardSearch.credits.comment), clipped: false })
       result.board.detail = await article.evaluate(el => ({
         width: el.getBoundingClientRect().width,
         overflow: el.scrollWidth - el.clientWidth,
@@ -181,6 +191,35 @@ async function measure(target) {
       chassis: token('--pb-chassis-bg') === token('--bg-0'),
     }
   }, undefined, wait)
+}
+
+async function copyDocumentLink(page, main, screenshot) {
+  const copy = main.getByTestId('artifact-share-copy')
+  await copy.waitFor(wait)
+  // Keep the host clipboard untouched when the gallery also runs on a laptop.
+  const clipboard = await page.evaluateHandle(() => {
+    const held = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    const writes = []
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { async writeText(text) { writes.push(text) } },
+    })
+    return {
+      writes,
+      restore() {
+        if (held) Object.defineProperty(navigator, 'clipboard', held)
+        else Reflect.deleteProperty(navigator, 'clipboard')
+      },
+    }
+  })
+  try {
+    await copy.click(wait)
+    assert.deepEqual(await clipboard.evaluate(probe => probe.writes), [documentReaderUrl])
+    await screenshot('-share')
+  } finally {
+    await clipboard.evaluate(probe => probe.restore())
+    await clipboard.dispose()
+  }
 }
 
 async function readDocument(page, main) {
@@ -262,6 +301,85 @@ const additionalViews = [
   },
 ]
 
+async function checkHarness(page, main, screenshot) {
+  const name = '모델 판정 바로잡기'
+  await main.getByRole('button', { name }).click(wait)
+  const dialog = page.getByRole('dialog', { name })
+  await dialog.getByText(/관리자 판정 · 반려/).waitFor(wait)
+  const submit = dialog.getByRole('button', { name: '판정 기록' })
+  await dialog.getByRole('radio', { name: '승인' }).check(wait)
+  assert(await submit.isDisabled(wait))
+  const reason = '일지 뒷장에 같은 날짜의 자료가 있습니다.'
+  await dialog.getByRole('textbox', { name: /판정 이유/ }).fill(reason, wait)
+  assert(await submit.isEnabled(wait))
+  await dialog.locator('details').evaluate(node => { node.open = true })
+  assert(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), 'Submission identity overflows the dialog')
+  await dialog.locator('details').evaluate(node => { node.open = false })
+  await dialog.evaluate(node => { node.scrollTop = 0 })
+  await screenshot('-harness')
+  await dialog.getByRole('button', { name: '제출문 확인' }).press('Enter', wait)
+  const share = dialog.getByRole('checkbox', { name: '이 글을 다음 심사 예시에 함께 보내기' })
+  await share.waitFor(wait)
+  assert.equal(await share.isChecked(), false)
+  assert.equal(await dialog.locator('blockquote').textContent(), reviewedSubmission.note)
+  await page.keyboard.press('Tab')
+  assert(await share.evaluate(node => node === document.activeElement), 'Tab should reach the sharing checkbox from the preview')
+  await page.keyboard.press('Space')
+  assert(await share.isChecked())
+  assert(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), 'Preview overflows the dialog')
+  // The two-line fixture and the full action fit without scrolling. A
+  // locator click would silently scroll a clipped button into view.
+  assert(await submit.evaluate(button => {
+    const panel = button.closest('[role="dialog"]')
+    const quote = panel?.querySelector('blockquote')
+    if (!panel || !quote) return false
+    const bounds = panel.getBoundingClientRect()
+    return quote.getBoundingClientRect().top >= Math.max(0, bounds.top)
+      && button.getBoundingClientRect().bottom <= Math.min(window.innerHeight, bounds.bottom)
+  }), 'The short submission and save action should be visible together')
+  await screenshot('-harness-share')
+  const writes = []
+  const path = '**/api/v1/dashboard/harness-label'
+  const record = route => {
+    writes.push({ method: route.request().method(), body: route.request().postDataJSON() })
+    return route.fulfill({ json: { ok: true } })
+  }
+  // The fixture keeps the prior decision on readback, as if a different
+  // administrator had since written it. Capture the requested write here.
+  await page.route(path, record)
+  try {
+    await submit.click(wait)
+    await dialog.getByText(/최근에 읽은 판정은 다릅니다/).waitFor(wait)
+    assert.deepEqual(writes, [{
+      method: 'POST',
+      body: { notes_hash: reviewedSubmission.hash, verdict: 'approve', reason, shared_note: reviewedSubmission.note },
+    }])
+    assert.equal(await share.count(), 0)
+  } finally {
+    await page.unroute(path, record)
+  }
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ ...wait, state: 'hidden' })
+}
+
+// Choose the connection in an empty workspace. No token or external account is needed.
+async function checkCalendarChoice(page, main, screenshot) {
+  // The stage toolbar belongs to an open patch. New users start at the rack header.
+  await main.getByTestId('pb-webhooks-btn').click(wait)
+  const drawer = page.getByTestId('patchbay-webhooks-drawer')
+  await drawer.getByTestId('pb-wiz-search').fill('캘린더', wait)
+  const choice = drawer.getByTestId('pb-wiz-choice-wh-google-calendar')
+  await choice.scrollIntoViewIfNeeded(wait)
+  await screenshot('-calendar')
+  await choice.click(wait)
+  const form = drawer.getByTestId('pb-trigger-wizard-step2')
+  await form.getByTestId('pb-wiz-advanced-toggle').click(wait)
+  assert.equal(await form.getByLabel('연결 ID (binding id)').inputValue(wait), 'google-calendar')
+  assert.equal(await form.getByLabel('Patchbay 포트 이름').inputValue(wait), 'calendar_event')
+  await drawer.getByTestId('pb-webhooks-drawer-close').click(wait)
+  await drawer.waitFor({ ...wait, state: 'hidden' })
+}
+
 async function checkView(page, choose, view, result, captureTheme, screenshot) {
   const { workspace, path, selector } = view
   assert(selector, 'A manifest entry needs a content selector for ' + path)
@@ -309,11 +427,41 @@ async function checkView(page, choose, view, result, captureTheme, screenshot) {
   }
   delete result.current
   assert.equal(colours.size, PICTURE_THEMES.length, 'Content colours must change with each theme')
+  if (view.id === 'document') await copyDocumentLink(page, main, screenshot)
+  if (path === ROUTE.workTasks) {
+    await checkHarness(page, main, screenshot)
+    assert.equal(await target.inputValue(wait), 'todo')
+  }
+  if (view.id === 'patchbay') await checkCalendarChoice(page, main, screenshot)
   if (board) {
     await board.checkDestination(() => screenshot('-draft'))
     await board.openDetail()
     await screenshot('-detail')
+    await page.evaluate(address => { location.hash = address }, entityPath(ROUTE.knowledgeBoard, boardSearch.other.postId))
+    const other = main.locator('.kn-detail-pad').filter({ hasText: boardSearch.other.body })
+    const notice = other.locator('.kn-section-head details').filter({ hasText: '추천 합계 확인 불가' })
+    const summary = notice.locator('summary')
+    const reason = notice.getByText(/서버가 Board의 투표 기록/)
+    await summary.waitFor(wait)
+    assert.equal(await reason.isVisible(), false)
+    await summary.press('Enter', wait)
+    await reason.waitFor(wait)
+    assert(await reason.evaluate(node => node.scrollWidth <= node.clientWidth))
+    assert(await summary.evaluate(node => {
+      const style = getComputedStyle(node)
+      const box = node.getBoundingClientRect()
+      const ring = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth)
+      const text = node.nextElementSibling.getBoundingClientRect()
+      const touch = document.querySelector('.ap-shell[data-mobile="true"]')
+      return (!touch || box.height >= parseFloat(style.getPropertyValue('--mobile-touch-target-min')))
+        && text.top > box.bottom + ring
+    }), 'The disclosure needs room for focus and touch')
+    await screenshot('-credits')
+    await summary.press('Space', wait)
+    await reason.waitFor({ ...wait, state: 'hidden' })
   }
+  if (path === ROUTE.keepers) await checkKeeperLimits(page, screenshot, wait)
+  if (path === ROUTE.runtimeTools) await checkSkillEditor(page, main, screenshot, wait)
   const failures = await main.locator(
     '.ap-error[role=alert]:visible, .ap-inline-alert--err:visible, .kn-notice--err:visible, .wk-notice--err:visible, ' +
     '[data-testid=addon-subscriptions-unread]:visible, [data-testid=connector-load-error-panel]:visible',

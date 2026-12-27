@@ -41,6 +41,7 @@ const envelope = (request: QuestionRequest, state: string, result?: Record<strin
 
 let posts: QuestionRequest[]
 let instances: Record<string, unknown>[]
+let observations: Record<string, unknown>[]
 let reads: URLSearchParams[]
 let submit: (request: QuestionRequest) => Promise<Response>
 let lookup: (request: QuestionRequest) => Promise<Response>
@@ -53,6 +54,7 @@ beforeEach(() => {
   authSession.value = makeSignedInSession({ role: 'worker' })
   posts = []
   instances = [instance]
+  observations = []
   reads = []
   refresh.mockClear()
   submit = async request => json(envelope(request, 'queued'))
@@ -70,7 +72,8 @@ beforeEach(() => {
       const requested = posts.find(body => body.request_id === target.searchParams.get('request_id'))
       return requested ? lookup(requested) : json({}, 404)
     }
-    if (isLaneAddonsRelayUrl(url)) return json(laneAddonsRelayData({ configuration: null, rows: [], coverage: [], instances }))
+    if (isLaneAddonsRelayUrl(url)) return json(laneAddonsRelayData({ configuration: null, rows: observations,
+      coverage: observations.length ? [{ source_id: 'studio', incarnation: 'studio', complete: true }] : [], instances }))
     if (url.endsWith('/asks')) return json({ asks: [] })
     return json({})
   }) as typeof fetch
@@ -290,6 +293,27 @@ it('does not expose the generic form when a named choice is the approval', async
   const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
   await view.findByRole('alert')
   expect(view.queryByTestId('addon-action-form')).toBeNull()
+})
+
+it('keeps a delivery failure visible outside settings while another run owns the only wait', async () => {
+  const deadline = Date.UTC(2030, 0, 3) / 1000
+  instances = [{ ...instance, rows_count: 1, host_requests: {
+    issue: { kind: 'result_delivery_failed', request_id: 'first', detail: 'private output' },
+    waiting: [{ request_id: 'second', reason: { reason: 'every_slot_held', until: deadline + 60 } }],
+  } }]
+  observations = [{ ...row, id: 'waiting', fields: { ...row.fields, publication: null,
+    workshop: { schema: progress.schema, kind: 'waiting', step: 'review', headline: 'Waiting', detail: 'Review queued',
+      host_request: { request_id: 'second', deadline },
+      delivery: { service: 'enabled', page: true, gate: 'passed', review: 'pending', upload: 'pending', publication: 'none' } },
+  } }]
+  const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+  const panel = await view.findByTestId('addon-workshop')
+  const warning = await view.findByText(/결과의 전달을 확인하지 못했습니다/)
+  expect(warning.closest('details:not([open])')).toBeNull()
+  expect(view.container.textContent).not.toContain('private output')
+  fireEvent.click(within(panel).getByRole('button', { name: /진행 상황/ }))
+  expect(await within(panel).findByText(/기한 안에 답을 받기 어렵습니다/)).toBeTruthy()
+  expect(posts).toEqual([])
 })
 
 it('requires an explicit confirmation on the real Add-ons tab and reads the same receipt after admission', async () => {

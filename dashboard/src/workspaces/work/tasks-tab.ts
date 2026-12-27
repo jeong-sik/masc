@@ -35,6 +35,7 @@ import { useLateRead } from '../../core/late-read'
 import { resourceCache } from '../../core/resource-cache'
 import { apiMutate } from '../../core/transport'
 import { VerificationEvidenceFiles } from './verification-evidence-files'
+import { HarnessCorrections } from './harness-corrections'
 import { TaskCriteria, VerificationSubmission } from './verification-submission'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -919,6 +920,7 @@ export function TasksTab(props: TasksTabProps) {
           />
           ${canWriteTasks && html`<button type="button" className=${createFace.className} aria-label=${createFace.ariaLabel} onClick=${() => setShowCreateTask((v) => !v)}>${createFace.content}</button>`}
         </div>
+        <${HarnessCorrections} />
       </div>
 
       ${canWriteTasks && showCreateTask && html`

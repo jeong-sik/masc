@@ -493,7 +493,10 @@ let test_registered_post_context () =
       ; actor = { actor_id = Some "U1"; display_name = None; authority = Store.External; account = None }
       ; urgency = Mention; content_preview; content_ref = None; received_at = 1.
       ; metadata = []; attachments = None } in
-    check bool content_preview true (Attention.record ~base_path item = `Recorded) in
+    (match Attention.record_original ~base_path item with
+     | Ok (`Recorded _) -> ()
+     | Ok (`Duplicate _) -> fail (content_preview ^ ": duplicate")
+     | Error detail -> fail (content_preview ^ ": " ^ detail)) in
   let discord_surface channel_id parent_channel_id =
     Masc.Surface_ref.Discord { guild_id = Some guild; channel_id; channel_name = None
       ; parent_channel_id; thread_id = Option.map (fun _ -> channel_id) parent_channel_id } in

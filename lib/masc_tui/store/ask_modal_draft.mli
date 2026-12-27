@@ -41,12 +41,15 @@ val ask_question_response :
 
 val ask_modal_all_answered : Model.ask_modal -> bool
 
+val escape_discards_draft : Model.ask_modal -> bool
+(** Esc in a text editor returns to the choices. Closing the Add-on sheet
+    from the choices discards the answers to all its questions. *)
+
 val ask_modal_build_answers :
   Model.ask_modal -> ((string * Wire_approvals.ask_response) list, int) result
 
-val ask_live_status : Model.t -> string -> Model.ask_live_status
-(** Derive whether [ask_id] is still open, in-flight, or already
-    answered/withdrawn in live [m.attention]. *)
+val ask_live_status : Model.t -> Model.ask_modal -> Model.ask_live_status
+(** Look up this window's question at its Keeper or installation. *)
 
 val ask_modal_move_cursor : delta:int -> Model.ask_modal -> Model.ask_modal
 

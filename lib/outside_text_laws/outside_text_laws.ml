@@ -123,6 +123,14 @@ type answerer =
 | Asks_judge
 | Asks_person
 
+(** val queue_chat_review : answerer -> bool -> bool **)
+
+let queue_chat_review who bounded =
+  match who with
+  | No_question -> false
+  | Asks_judge -> false
+  | Asks_person -> negb bounded
+
 type ('p, 's) tool_ref =
 | Known of effect_kind * ('p, 's) identity list
 | Unresolved

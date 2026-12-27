@@ -7,6 +7,7 @@ let wire = "wire"
 let editorial = "editorial"
 let review = "news_review"
 let unavailable = "news_unavailable"
+let calendar = Signal.calendar_review
 
 type microphone = { host : string; starts : int; ends : int; items : string list option }
 type notice = Review of string list | Silence of string
@@ -38,7 +39,7 @@ let to_editor (alert : Signal.kept) =
   let* reason = text payload "reason" in
   match alert.signal.sg_call.cl_reason with
   | Day_plan | Music_research -> Ok (Other Planning)
-  | Another_reason when String.equal reason "calendar_review" -> Ok (Other Calendar)
+  | Calendar_review -> Ok (Other Calendar)
   | Idle | Station_fill | Prepare_script | Pre_break | Pre_break_reminder | Panel_timeout
   | Panel_unavailable | Reserve_needed | Another_reason ->
     let* channel = text payload "channel" in

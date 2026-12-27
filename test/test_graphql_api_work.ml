@@ -240,7 +240,7 @@ let test_harness_health_query () =
     Masc.Eval_calibration.notes_hash ~task_title:req1.task_title
       ~notes:req1.completion_notes
   in
-  Masc.Eval_calibration.record_human_label ~base_path ~notes_hash:hash1
+  Masc.Eval_calibration.record_human_label ~shared_note:None ~base_path ~notes_hash:hash1
     ~human_verdict:Masc.Eval_calibration.Reject_label ~labeler:"op-1"
     ~reason:"actually incomplete";
   Graphql_harness_health.invalidate_harness_health_cache ~base_path ();
@@ -299,6 +299,225 @@ let test_harness_health_query () =
   in
   Alcotest.(check int) "out-of-range window has 0 verdicts" 0
     (empty_window |> member "calibration" |> member "totalVerdicts" |> to_int)
+
+let test_harness_corrections () =
+  with_workspace @@ fun ~base_path ~config ->
+  let module Review = Masc.Task.Anti_rationalization in
+  let module Cal = Masc.Eval_calibration in
+  let open Yojson.Safe.Util in
+  let query = {|{
+    harnessCorrections {
+      recent {
+        verdict { taskId notesHash decision reason }
+        latestReadableLabel { decision timestamp sharesSubmittedNote }
+      }
+      unreadableRecordCount
+    }
+  }|} in
+  let read () =
+    exec_ok ~config ~allow_mutations:false query |> member "data" |> member "harnessCorrections"
+  in
+  let recent snapshot = snapshot |> member "recent" |> to_list in
+  let judge task_id notes verdict =
+    let req : Review.review_request =
+      { task_title = "same title"; task_description = "review"; task_id;
+        completion_notes = notes; agent_name = "producer"; evidence_refs = []; evidence_images = [] }
+    in
+    let result : Review.review_result =
+      { verdict = Some verdict; evaluator_runtime = "judge"; generator_runtime = None;
+        evaluator_execution = None; gate = Review.Structured_tool; fallback_reason = None;
+        retryable_runtimes = []; model_absent_runtimes = [] }
+    in
+    Cal.record_verdict ~base_path ~task_id ~req ~result ()
+  in
+  let notes_hash = Cal.notes_hash ~task_title:"same title" ~notes:"first submission" in
+  let label human_verdict =
+    Cal.record_human_label ~shared_note:None ~base_path ~notes_hash ~human_verdict
+      ~labeler:"operator" ~reason:"reviewed privately"
+  in
+  Alcotest.(check int) "empty correction list" 0 (List.length (recent (read ())));
+  judge "first" "first submission" (Review.Approve "old");
+  label Cal.Reject_label;
+  judge "other" "different submission" (Review.Approve "independent");
+  judge "second" "first submission" (Review.Reject { reason = "missing file"; flaws = None });
+  let rows = recent (read ()) in
+  let find id rows =
+    match List.find_opt (fun item -> item |> member "verdict" |> member "taskId" |> to_string = id) rows with
+    | Some item -> item
+    | None -> Alcotest.failf "missing correction for %s" id
+  in
+  Alcotest.(check int) "two submissions, three reviews" 2 (List.length rows);
+  Alcotest.(check bool) "different notes have no label" true
+    (member "latestReadableLabel" (find "other" rows) = `Null);
+  let latest = find "second" rows in
+  Alcotest.(check string) "last machine reason" "missing file"
+    (latest |> member "verdict" |> member "reason" |> to_string);
+  Alcotest.(check string) "same target" (notes_hash :> string)
+    (latest |> member "verdict" |> member "notesHash" |> to_string);
+  let human row = row |> member "latestReadableLabel" |> member "decision" |> to_string in
+  Alcotest.(check string) "latest human judgment" "REJECT" (human latest);
+  Alcotest.(check bool) "a judgment alone does not share the note" false
+    (latest |> member "latestReadableLabel" |> member "sharesSubmittedNote" |> to_bool);
+  label Cal.Approve_label;
+  let reread = find "second" (recent (read ())) in
+  Alcotest.(check string) "reread after a correction" "APPROVE" (human reread);
+  Alcotest.(check bool) "recording time" true
+    (reread |> member "latestReadableLabel" |> member "timestamp" |> to_float > 0.);
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let refused = exec_ok ~config ~caller:worker ~allow_mutations:false query in
+  Alcotest.(check bool) "a member cannot reuse the administrator response" true
+    (member "data" refused = `Null && to_list (member "errors" refused) <> []);
+  let store = Cal.store ~base_path in
+  let written =
+    match Dated_jsonl.read_recent store 2 with
+    | [ `Assoc machine; _ ] -> machine
+    | _ -> Alcotest.fail "expected the last machine and human rows"
+  in
+  Dated_jsonl.append store (`Assoc (("notes_hash", `String "abc") :: List.remove_assoc "notes_hash" written));
+  let partial = read () in
+  Alcotest.(check int) "unreadable record in the evaluator window" 1
+    (partial |> member "unreadableRecordCount" |> to_int);
+  Alcotest.(check int) "readable judgments remain" 2 (List.length (recent partial));
+  let directory = Dated_jsonl.base_dir store in
+  let original = directory ^ "-held" in
+  Sys.rename directory original;
+  write_raw directory "not a directory";
+  let blocked = exec_ok ~config ~allow_mutations:false query in
+  Alcotest.(check bool) "a failed read is neither cached history nor an empty list"
+    true (member "data" blocked = `Null && to_list (member "errors" blocked) <> []);
+  Alcotest.(check bool) "the response omits the workspace path"
+    false (String_util.contains_substring (Yojson.Safe.to_string blocked) base_path);
+  Sys.rename directory (directory ^ "-obstruction");
+  Sys.rename original directory;
+  Alcotest.(check int) "the same query sees the restored directory" 2
+    (List.length (recent (read ())))
+
+let test_harness_submission_preview () =
+  with_workspace @@ fun ~base_path ~config ->
+  let module Review = Masc.Task.Anti_rationalization in
+  let module Original = Masc.Verifier_review_original in
+  let module Owner = Masc.Verifier_review_owner in
+  let module Cal = Masc.Eval_calibration in
+  let store = Masc.Lane_addon_store.of_config config in
+  let judge ~retain verification_id evidence_refs =
+    let req : Review.review_request =
+      { task_title = "Review the date DB_PASSWORD=titlefixture"; task_description = "private description"
+      ; task_id = "task-preview"; agent_name = "writer"
+      ; completion_notes = "private envelope " ^ verification_id
+      ; evidence_refs; evidence_images = [] }
+    in
+    let question : Review.verdict_question =
+      { completion_contract = None; required_evidence = []; evidence_posture = Review.Note_only
+      ; few_shot_block = ""; confirmation = None }
+    in
+    let lookup : Original.lookup =
+      { granted_root = Review.Producer_tree [ "docs" ]; granted_tools = [ "lookup_read" ]
+      ; question_digest = String.make 64 'a'; authority_digest = String.make 64 'b' }
+    in
+    let attempt = 2 in
+    let original =
+      match Original.prepare ~generator_runtime:None ~verification_id ~attempt ~question ~lookup req with
+      | Ok original -> original
+      | Error detail -> Alcotest.fail detail
+    in
+    if retain then (
+      match Owner.retain ~store ~verification_id ~attempt ~installation_id:"masc.verifier"
+              ~package_id:"masc.verifier.review" original with
+      | Ok () -> ()
+      | Error _ -> Alcotest.fail "could not retain the submitted evidence");
+    let result : Review.review_result =
+      { verdict = Some (Review.Approve "Dates agree\nDB_PASSWORD=reasonfixture")
+      ; evaluator_runtime = "judge"; generator_runtime = None; evaluator_execution = None
+      ; gate = Review.Structured_tool; fallback_reason = None
+      ; retryable_runtimes = []; model_absent_runtimes = [] }
+    in
+    Cal.record_review_verdict ~base_path ~original ~result;
+    Cal.notes_hash ~task_title:req.task_title ~notes:req.completion_notes
+  in
+  let open Yojson.Safe.Util in
+  let preview ?caller (key : Cal.notes_hash) =
+    exec_ok ~config ?caller ~allow_mutations:false
+      ~variables_json:(`Assoc [ "key", `String (key :> string) ])
+      {|query Preview($key: String!) {
+        harnessCorrections { submittedNote(notesHash: $key) }
+      }|}
+  in
+  let read key =
+    let response = preview key in
+    Alcotest.(check bool) "successful preview" true (member "errors" response = `Null);
+    response |> member "data" |> member "harnessCorrections" |> member "submittedNote"
+  in
+  let original =
+    judge ~retain:true "vrf-public"
+      [ "artifact:private/file"; "note:첫째 줄"; "task:other"; "check:other"
+      ; "note:둘째 줄"; "unresolved text" ]
+  in
+  let only_file = judge ~retain:true "vrf-file" [ "artifact:private/other" ] in
+  let missing = judge ~retain:false "vrf-gone" [ "note:unavailable" ] in
+  Alcotest.(check string) "only the selected submitted notes survive"
+    "첫째 줄\n둘째 줄" (read original |> to_string);
+  Alcotest.(check bool) "no note for a file" true (read only_file = `Null);
+  let refused label response =
+    Alcotest.(check bool) label true (response |> member "errors" |> to_list <> []);
+    let body = Yojson.Safe.to_string response in
+    List.iter (fun text ->
+        Alcotest.(check bool) "no leaked contents or path" false
+          (String_util.contains_substring body text))
+      [ base_path; "첫째 줄"; "private envelope"; "private/file"; "private description" ]
+  in
+  refused "no cached note for a member"
+    (preview ~caller:(make_worker_caller ~narrowing:Auth.Unnarrowed ()) original);
+  refused "a missing original is different from no note" (preview missing);
+  let masked = judge ~retain:true "vrf-mask" [ "note:Cookie: example=private_fixture" ] in
+  let shown = read masked |> to_string in
+  Alcotest.(check bool) "masked before preview" false
+    (String_util.contains_substring shown "private_fixture");
+  let named = judge ~retain:true "vrf-named"
+      [ {|note:{"service":{"dbPassword":"exampleonly","input_tokens":17},"result":"ready"}|} ] in
+  let details = read named |> to_string |> Yojson.Safe.from_string in
+  let service = member "service" details in
+  Alcotest.(check int) "a token count is still a number" 17 (member "input_tokens" service |> to_int);
+  Alcotest.(check string) "ordinary result survives masking" "ready" (member "result" details |> to_string);
+  Alcotest.(check string) "a nested credential is masked in the preview"
+    "[REDACTED]" (member "dbPassword" service |> to_string);
+  let long = String.concat "" (List.init 200 (fun _ -> "날")) in
+  let clipped = judge ~retain:true "vrf-long" [ "note:" ^ long ^ "짜" ] in
+  Alcotest.(check string) "the cut is in characters" long (read clipped |> to_string);
+  let shared_note = match Masc.Harness_note.of_string (read original |> to_string) with
+    | Ok note -> Some note
+    | Error detail -> Alcotest.fail detail
+  in
+  let read_sharing expected =
+    let snapshot = exec_ok ~config ~allow_mutations:false
+      {|{ harnessCorrections { recent {
+        verdict { taskTitle reason }
+        latestReadableLabel { sharesSubmittedNote }
+      } } }|} in
+    let rows = snapshot |> member "data" |> member "harnessCorrections" |> member "recent" |> to_list in
+    let visible = Yojson.Safe.to_string snapshot in
+    List.iter (fun text ->
+      Alcotest.(check bool) "ordinary verdict text remains readable" true
+        (String_util.contains_substring visible text)) [ "Review the date"; "Dates agree" ];
+    List.iter (fun text ->
+      Alcotest.(check bool) "the list omits named values" false
+        (String_util.contains_substring visible text)) [ "titlefixture"; "reasonfixture" ];
+    let sharing = List.filter_map (fun row ->
+      match member "latestReadableLabel" row with
+      | `Null -> None
+      | label -> Some (label |> member "sharesSubmittedNote" |> to_bool)) rows
+    in
+    Alcotest.(check (list bool)) "latest sharing choice" [ expected ] sharing;
+    Alcotest.(check bool) "the list alone contains no note" false
+      (String_util.contains_substring visible "첫째 줄")
+  in
+  let correct shared_note =
+    Cal.record_human_label ~base_path ~shared_note ~notes_hash:original
+      ~human_verdict:Cal.Reject_label ~labeler:"operator" ~reason:"private"
+  in
+  correct shared_note;
+  read_sharing true;
+  correct None;
+  read_sharing false
 
 let test_harness_health_validation_and_cache () =
   with_workspace @@ fun ~base_path ~config ->
@@ -437,7 +656,7 @@ let test_harness_health_validation_and_cache () =
         Masc.Eval_calibration.notes_hash ~task_title:req1.task_title
           ~notes:req1.completion_notes
       in
-      Masc.Eval_calibration.record_human_label ~base_path ~notes_hash:hash1
+      Masc.Eval_calibration.record_human_label ~shared_note:None ~base_path ~notes_hash:hash1
         ~human_verdict:Masc.Eval_calibration.Approve_label ~labeler:"op-1"
         ~reason:"confirmed";
       Alcotest.(check (pair int int)) "written observer invalidates on record_human_label"
@@ -1387,6 +1606,10 @@ let suites =
             `Quick test_harness_health_query
       ; test_case "strict YYYY-MM-DD validation, one-sided bounds, TTL cache, observer invalidation"
             `Quick test_harness_health_validation_and_cache
+      ; test_case "administrators see the latest correction per submission"
+            `Quick test_harness_corrections
+      ; test_case "only an administrator can preview a selected submission"
+            `Quick test_harness_submission_preview
       ; test_case "bounded 64-entry cache deterministically evicts oldest entry"
             `Quick test_harness_health_cache_bounded_eviction
       ] )

@@ -28,7 +28,8 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
     match m.ask_modal with
     | Some modal ->
         Rbac.is_allowed session (Rbac_policy.route_access_of_ask_modal modal)
-    | None -> Rbac_policy.can_access_overlay session Nav.Ask_answer
+    (* The study sheet uses Ask_answer without a Keeper answer draft. *)
+    | None -> Rbac.can_admin session
   in
   let can_access_overlay overlay =
     if Nav.equal_overlay overlay Nav.Ask_answer then can_answer_ask
@@ -132,6 +133,8 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           skill_editor_preview = Observed.unreported;
           async_requests = Observed.unreported;
           async_requests_auth_denied = false;
+          lane_addon_asks = Observed.unreported;
+          study_session = Study_session.empty;
           addon_last_action_receipt = Observed.unreported;
           browser_last_receipt = Observed.unreported;
         }

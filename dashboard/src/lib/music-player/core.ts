@@ -242,6 +242,7 @@ export class PlayerCore {
       const { timeline, training } = now
       const audio = this.backing
       const path = audio && audio.gain > 0 && now.song.backing?.id === audio.id ? now.song.backing : null
+      const songEnd = now.song.repeat?.upto ?? now.song.line.end
       let start = 0
       while (start < frames) {
         let length = frames - start
@@ -255,7 +256,7 @@ export class PlayerCore {
           const [lane, whole, part] = place
           // Stop the request at the first frame of the next pass. The proved
           // timeline still places every event and owns the wrap itself.
-          const end = lane === SONG ? now.song.repeat?.upto ?? now.song.line.end : now.song.countIn.end
+          const end = lane === SONG ? songEnd : now.song.countIn.end
           const until = Math.ceil(((end - whole) * FULL_SPEED - part) / speed)
           length = Math.min(length, until)
           if (lane === SONG) {
@@ -271,7 +272,7 @@ export class PlayerCore {
         if (audio && path && position !== null) {
           this.sound(left, right, done, start + length)
           done = start + length
-          mixBacking(audio, path, left, right, start, length, position, speed)
+          mixBacking(audio, path, left, right, start, length, position, speed, songEnd)
         }
         start += length
         if (training && completed) completePass(timeline, training)

@@ -2,6 +2,7 @@ module Account = Design_studio_account
 module Address = Design_studio_address
 module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
+module Imports = Design_studio_imports
 module Kit = Design_studio_kit
 module Protocol = Design_studio_protocol
 module Reply = Design_studio_reply
@@ -33,10 +34,29 @@ let also_from (kit : Kit.t) (draft : Drafts.t) = match draft.parent with
      | [] -> []
      | _ :: _ -> [ Printf.sprintf "Also from %s: %s." (address parent) (Reply.some (List.map address others)) ])
 
+(* What was made elsewhere, in the words of the engine, and where all of it is. *)
+let import (kit : Kit.t) (draft : Drafts.t) =
+  match Store.read kit.store (fun db -> Imports.of_draft db ~design:draft.design draft.n) with
+  | Ok None -> None
+  (* The store tells its own trouble, and the draft is kept. *)
+  | Error (_ : string) -> None
+  | Ok (Some { source; told; lost; bytes = _ }) ->
+    let read what = Tools.to_read (Kit.address draft) ~what in
+    let whole = read Tools.Foundation_text in
+    let losses = match lost with
+      | [] -> []
+      | _ :: _ -> [ "All that did not come along: " ^ read Losses ] in
+    Some (
+      ", read off " ^ Imports.called source,
+      [ Reply.Long { title = None; text = String.concat "\n" told; from = 0; call = Fun.const whole };
+        Lines (("The whole foundation: " ^ whole) :: losses) ])
+
 let answer (kit : Kit.t) design (draft : Drafts.t) ~is_kept ~see ~remarks =
   let address = Kit.address draft in
   let account = Account.of_draft kit { design; draft; address } ~fetch:true in
-  let from, others = also_from kit draft in
+  let from, others, told = match import kit draft with
+    | Some (from, told) -> from, [], told
+    | None -> let from, others = also_from kit draft in from, others, [] in
   let first = Printf.sprintf "%s %s%s" address is_kept from in
   let first, pictures, unseen = match Account.drawn account with
     | Ok drawn ->
@@ -47,4 +67,4 @@ let answer (kit : Kit.t) design (draft : Drafts.t) ~is_kept ~see ~remarks =
     | Error ((Records _ | Flawed _ | Unanswered _) as trouble) ->
       Printf.sprintf "%s, not drawn: %s." first (fst (Account.not_drawn address trouble)), [], [] in
   let lines = (first :: Reply.pictured (List.map fst pictures)) @ others @ remarks @ unseen in
-  { Reply.parts = Reply.Lines lines :: Account.short account; pictures = List.map snd pictures; files = [] }
+  { Reply.parts = (Reply.Lines lines :: told) @ Account.short account; pictures = List.map snd pictures; files = [] }

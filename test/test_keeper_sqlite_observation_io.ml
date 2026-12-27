@@ -114,6 +114,62 @@ let test_scalar_prepare_failure () =
     | Ok _ -> Alcotest.fail "bad SQL must be Error"
     | Error failure -> Alcotest.(check string) "operation" "scalar" failure.operation)
 
+let with_locked_db f =
+  let path = Filename.temp_file "keeper_sqlite_observation_io_" ".sqlite3" in
+  let holder = Sqlite3.db_open path in
+  let writer = Sqlite3.db_open path in
+  Fun.protect ~finally:(fun () ->
+    ignore (Sqlite3.db_close writer : bool);
+    ignore (Sqlite3.db_close holder : bool);
+    Sys.remove path) (fun () ->
+    run holder "CREATE TABLE t(v INTEGER)";
+    run holder "BEGIN IMMEDIATE";
+    f writer)
+
+let test_busy_suppresses_duplicate_finalize_cleanup () =
+  with_locked_db (fun writer ->
+    let cleanups = ref [] in
+    let record_cleanup ~operation ~detail =
+      cleanups := (operation, detail) :: !cleanups
+    in
+    (match
+       Io.statement ~error ~on_cleanup:record_cleanup writer ~operation:"insert"
+         "INSERT INTO t VALUES(1)" (fun stmt ->
+           Io.done_ ~error writer stmt ~operation:"insert")
+     with
+     | Ok () -> Alcotest.fail "BUSY insert must be Error"
+     | Error failure ->
+         Alcotest.(check bool) "insert reports BUSY" true
+           (starts_with ~prefix:"BUSY:" failure.detail));
+    Alcotest.(check (list (pair string string)))
+      "statement suppresses duplicate BUSY finalize warning" [] !cleanups;
+    (match Io.scalar ~error ~on_cleanup:record_cleanup writer "INSERT INTO t VALUES(1) RETURNING v" with
+     | Ok _ -> Alcotest.fail "BUSY scalar must be Error"
+     | Error failure ->
+         Alcotest.(check string) "scalar operation" "scalar" failure.operation;
+         Alcotest.(check bool) "scalar reports BUSY" true
+           (starts_with ~prefix:"BUSY:" failure.detail));
+    Alcotest.(check (list (pair string string)))
+      "scalar suppresses duplicate BUSY finalize warning" [] !cleanups)
+
+let test_finalize_only_error_still_calls_on_cleanup () =
+  with_locked_db (fun writer ->
+    let cleanups = ref [] in
+    let record_cleanup ~operation ~detail =
+      cleanups := (operation, detail) :: !cleanups
+    in
+    (match
+       Io.statement ~error ~on_cleanup:record_cleanup writer ~operation:"swallowed"
+         "INSERT INTO t VALUES(1)" (fun stmt ->
+           ignore (Io.step stmt : Io.step);
+           Ok ())
+     with
+     | Ok () -> ()
+     | Error failure -> Alcotest.failf "unexpected error: %s" failure.detail);
+    Alcotest.(check (list (pair string string)))
+      "finalize-only BUSY still fires on_cleanup"
+      [ "finalize swallowed", "BUSY" ] !cleanups)
+
 let () =
   Alcotest.run "keeper_sqlite_observation_io"
     [ ( "step",
@@ -125,4 +181,9 @@ let () =
         [ Alcotest.test_case "one row" `Quick test_scalar_one_row;
           Alcotest.test_case "zero and extra rows" `Quick
             test_scalar_rejects_zero_and_extra_rows;
-          Alcotest.test_case "prepare failure" `Quick test_scalar_prepare_failure ] ) ]
+          Alcotest.test_case "prepare failure" `Quick test_scalar_prepare_failure ] );
+      ( "finalize",
+        [ Alcotest.test_case "suppresses duplicate BUSY finalize cleanup" `Quick
+            test_busy_suppresses_duplicate_finalize_cleanup;
+          Alcotest.test_case "keeps genuine finalize-only cleanup error" `Quick
+            test_finalize_only_error_still_calls_on_cleanup ] ) ]

@@ -51,10 +51,12 @@ type save_outcome =
       }
   | Saved_and_published of
       { preview : preview
+      ; previous : Workspace_skill_update.previous_body
       ; snapshot_revision : Skill_catalog_snapshot.snapshot_revision
       }
   | Saved_but_unpublished of
       { preview : preview
+      ; previous : Workspace_skill_update.previous_body
       ; reason : string
       }
 
@@ -169,6 +171,11 @@ type error =
       }
   | Source_too_large of { bytes : int; max_bytes : int }
   | Validation_failed of string
+  | Previous_body_not_saved
+  | Replacement_failed of
+      { previous : Workspace_skill_update.previous_body
+      ; detail : string
+      }
   | Write_failed of string
   | Quarantine_failed of
       { candidate_moved : bool
@@ -209,6 +216,8 @@ val preview_new :
     capability; preview/create revalidate. *)
 val authoring_tools_to_yojson : Keeper_tool_descriptor.t list -> Yojson.Safe.t
 
+(** Validate the expected revision under the file lock. Keep the original
+    bytes before any replacement, also when publication later fails. *)
 val save :
   base_path:string ->
   reference:Skill_reference.t ->
@@ -248,6 +257,7 @@ val access_to_string : access -> string
 val recovery_disposition_to_string : recovery_disposition -> string
 val delete_unpublished_reason_to_string : delete_unpublished_reason -> string
 val error_recovery : error -> (string * recovery_disposition) option
+val error_previous : error -> Workspace_skill_update.previous_body option
 val error_code : error -> string
 val error_to_string : error -> string
 val loaded_to_yojson : loaded -> Yojson.Safe.t

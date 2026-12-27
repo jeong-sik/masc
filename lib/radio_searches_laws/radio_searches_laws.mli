@@ -66,3 +66,9 @@ val choices :
   ('a1 -> 'a1 -> bool) -> ('a1, 'a2) found list -> ('a1, 'a2) found list list
 
 val first_known : ('a1 -> 'a2 option) -> 'a1 list -> 'a2 option
+
+val chart_page : bool -> bool -> int -> int -> bool
+
+val chart_song : bool -> bool -> bool
+
+val numbered : int -> 'a1 list -> (int * 'a1) list

@@ -19,7 +19,7 @@ let a_restart_lists_the_same_request_with_the_same_body state =
   run quiz.host quiz.flow;
   let request = one "listing" (listing quiz) in
   check_string "author" (session_id ^ "-author-0") (str (get "request_id" request));
-  let restarted = ok "listing" (Flow.listing (Flow.create ~state ~prompts ~fits:all_fit)) in
+  let restarted = restarted_listing quiz in
   check_strings "same" [ Yojson.Safe.to_string request ] (List.map Yojson.Safe.to_string restarted);
   check_string "digest" (List.hd (session quiz session_id).requests).digest
     (match Addon_records.Json.digest request with Ok d -> d | Error _ -> Alcotest.fail "digest")
@@ -81,7 +81,7 @@ let a_page_without_a_field_the_listing_reads_is_refused_and_read_again state =
     check_strings (field ^ " listed") [ Yojson.Safe.to_string request ] (List.map Yojson.Safe.to_string (listing quiz)))
     [ "complete"; "next_cursor"; "records"; "sha256" ];
   check_strings "after a restart" [ Yojson.Safe.to_string request ]
-    (List.map Yojson.Safe.to_string (ok "listing" (Flow.listing (Flow.create ~state ~prompts ~fits:all_fit))))
+    (List.map Yojson.Safe.to_string (restarted_listing quiz))
 
 let a_record_without_its_body_is_refused_and_the_session_goes_on state =
   let quiz = quiz state in
@@ -314,7 +314,7 @@ let question = [ "question_id", `String "q1"; "header", `String "h"; "prompt", `
 
 let posed ?(session_id = "s1") key =
   { Event.Posed.session_id; ask_id = session_id ^ "-ask"; question_id = "q1"; item_id = "i-1"; topic = "t";
-    question; key = Q.Parts.Key.Choices key; sources = [] }
+    question; key = Q.Parts.Key.Choices key; explanation = None; sources = [] }
 
 let opened session_id =
   let grant = ok "grant" (Addon_records.Grant.of_json (`Assoc [ "source_id", `String "board"; "kind", `String "board"; "paths", `List [] ])) in

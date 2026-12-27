@@ -50,7 +50,7 @@ import { openScreenLabel } from '../../routes/screen-name'
 import { isImeComposing } from '../../lib/keyboard'
 import { pictureChoice } from '../../lib/user-prefs'
 import { ChatPictureControls, type ChatPictureChoice } from './keeper-chat-picture'
-import { personalInterest, personalLandmark } from './personal-chat-landmarks'
+import { personalLandmark } from './personal-chat-landmarks'
 import { useChatLandmark } from './use-chat-landmark'
 
 export interface PersonalKeeperChatPanelProps {
@@ -409,9 +409,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
   const conversations = conversation?.conversations ?? []
   const turns = conversation?.turns ?? []
   const picture = pictureChoice(props.picture.requested)
-  // While a different conversation opens the previous rows may still be
-  // visible. They cannot be the destination of a jump in the new one.
-  const { mark, jump } = useChatLandmark(loading ? null : personalLandmark(picture.selected, {
+  const { mark, shortcuts } = useChatLandmark(picture.selected, id => personalLandmark(id, loading ? null : {
     turns, sending: sendingMessage !== null, ephemeral: ephemeralReply !== null,
   }))
 
@@ -506,7 +504,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
         `}
       </div>
       <div className="kp-pill-row">
-        <${ChatPictureControls} picture=${props.picture} jump=${jump} describe=${personalInterest} />
+        <${ChatPictureControls} picture=${props.picture} shortcuts=${shortcuts} />
         <button
           type="button"
           className="btn-ghost"

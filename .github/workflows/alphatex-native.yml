@@ -2,25 +2,27 @@ name: Alphatex native harnesses
 
 # tools/alphatex/native holds the macOS audio/MIDI Swift sources. They are
 # compiled by their own Node harnesses, which invoke `xcrun swiftc`; nothing
-# else in CI compiles them, so this macOS job is the only place those sources
-# are built and exercised. It is not a required check for unrelated pull
-# requests: only changes under tools/alphatex/** (or to this workflow itself)
-# trigger it.
+# else in CI runs this set of probes. The JavaScript suite exercises Studio
+# imports and the installed bundle, including on browser-only pull requests.
 on:
   workflow_dispatch: {}
-  pull_request:
-    paths:
-      - "tools/alphatex/**"
-      # Run when this workflow itself changes, so a pull request that adds or
-      # edits it is exercised before merge.
-      - ".github/workflows/alphatex-native.yml"
+  # PR type-check selects the entire stack's diff at the top, including
+  # when only a lower layer touches this package.
+  workflow_call:
+    inputs:
+      since:
+        description: Base of the merge diff used to select this job
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: alphatex-native-${{ github.ref }}
-  cancel-in-progress: true
+  # Cancelling a caller on the same head can cancel required PR checks.
+  # Only independent manual runs can replace one another.
+  group: alphatex-native-${{ github.event_name == 'workflow_dispatch' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 jobs:
   native:
@@ -29,6 +31,17 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Read the actual PR merge and both parents without a file-list API.
+          fetch-depth: 2
+      - name: Check the inputs to the Swift probes
+        id: scope
+        env:
+          # The event can still name an older main than the merge GitHub built.
+          SINCE: ${{ inputs.since }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          STACK_JSON: ${{ toJSON(github.event.pull_request.stack) }}
+        run: python3 scripts/ci/alphatex_native_scope.py >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
@@ -55,6 +68,8 @@ jobs:
           corepack prepare pnpm@12.26.0 --activate
           pnpm install --frozen-lockfile
       - name: Native Swift harnesses
+        if: steps.scope.outputs.web_only != 'true'
+        shell: xcrun swift tools/alphatex/test/helpers/with-core-midi.swift "{0}"
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -66,26 +81,38 @@ jobs:
             echo "#43719 music stack; this step runs them as soon as they are on the ref."
             exit 0
           fi
-          run_harness() (
-            if [[ "$1" == tools/alphatex/native/test-wave-export.mjs \
-               || "$1" == tools/alphatex/native/test-soundfont-wave-export.mjs ]]; then
-              wave_export_root="$(mktemp -d)" || return
-              trap 'rm -rf -- "$wave_export_root"' EXIT
-              native=tools/alphatex/native
-              xcrun swiftc -parse-as-library -D MIDI_LIBRARY -O \
-                "$native/WaveArrangement.swift" "$native/WaveLoopClock.swift" \
-                "$native/SourceAudioClock.swift" "$native/CaptureAudioClock.swift" \
-                "$native/PulseAudioClock.swift" "$native/PulseLoopClock.swift" \
-                "$native/MidiTransport.swift" "$native/UmpTransport.swift" \
-                "$native/UmpOutput.swift" "$native/UmpRegions.swift" \
-                "$native/HybridMidiTransport.swift" "$native/UmpLoopTransport.swift" \
-                "$native/UmpState.swift" -o "$wave_export_root/music-arrangement" \
-                -framework AVFoundation -framework CoreAudio -framework CoreMIDI || return
-              node "$1" "$wave_export_root/music-arrangement" "$wave_export_root/results"
-            else
-              node "$1"
-            fi
-          )
+          build_wave_exporter() {
+            local native=tools/alphatex/native
+            xcrun swiftc -parse-as-library -D MIDI_LIBRARY -O \
+              "$native/WaveArrangement.swift" "$native/WaveLoopClock.swift" \
+              "$native/SourceAudioClock.swift" "$native/CaptureAudioClock.swift" \
+              "$native/PulseAudioClock.swift" "$native/PulseLoopClock.swift" \
+              "$native/MidiTransport.swift" "$native/UmpTransport.swift" \
+              "$native/UmpOutput.swift" "$native/UmpRegions.swift" \
+              "$native/HybridMidiTransport.swift" "$native/UmpLoopTransport.swift" \
+              "$native/UmpState.swift" -o "$1" \
+              -framework AVFoundation -framework CoreAudio -framework CoreMIDI
+          }
+          wave_root=
+          wave_binary=
+          run_harness() {
+            case "${1##*/}" in
+              test-wave-export.mjs|test-soundfont-wave-export.mjs)
+                # Share one build in this job. Each Node process creates its own results.
+                if [[ -z "$wave_root" ]]; then
+                  wave_root="$(mktemp -d)" || return
+                  trap 'rm -rf -- "$wave_root"' EXIT
+                  echo "Building the shared Wave exporter"
+                  time build_wave_exporter "$wave_root/music-arrangement" || return 1
+                  wave_binary="$wave_root/music-arrangement"
+                fi
+                # A failed compiler can leave a partial file behind.
+                [[ -n "$wave_binary" ]] || return 1
+                node "$1" "$wave_binary" "$wave_root/${1##*/}.results"
+                ;;
+              *) node "$1" ;;
+            esac
+          }
           status=0
           for harness in "${harnesses[@]}"; do
             name="$(basename "$harness")"

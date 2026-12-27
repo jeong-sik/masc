@@ -214,3 +214,120 @@ it('distinguishes repeated GP bars and suspends an invalid alignment until the s
   expect(tracks.at(-1)).toEqual({ clip: tracks[0].clip, points: [{ tick: 0, seconds: 0 }] })
   expect(error.textContent).toBe('')
 })
+
+it('applies tuning, pan and trim and keeps later live volume through undo and redo', async () => {
+  const { ui, field, tracks, load, gains, changes, mark, error, command } = await editor()
+  const requests = command.mock.calls.length
+  ui('play').click()
+  await load()
+  const clip = tracks.at(-1).clip
+  const sound = field('sound')
+  field('mode').value = 'elastic'
+  field('mode').dispatchEvent(new Event('change'))
+  expect(field('semitones').disabled).toBe(false)
+  field('semitones').value = '-2'
+  field('cents').value = '12'
+  field('pan').value = '25'
+  field('inSeconds').value = '0.5'
+  field('outSeconds').value = '6'
+  sound.requestSubmit()
+  const settings = { mode: 'elastic', cents: -188, pan: 0.25, inSeconds: 0.5, outSeconds: 6 }
+  expect(tracks.at(-1).settings).toEqual(settings)
+  expect(tracks.at(-1).clip).toBe(clip)
+  const tuned = tracks.at(-1)
+  field('inSeconds').value = '6'
+  sound.requestSubmit()
+  expect(tracks.at(-1)).toBe(tuned)
+  expect(error.textContent).not.toBe('')
+  mark(2, 1.5)
+  field('volume').value = '47'
+  field('volume').dispatchEvent(new Event('input'))
+  field('undo').click()
+  expect(tracks.at(-1).points).toHaveLength(1)
+  expect(tracks.at(-1).settings).toEqual(settings)
+  field('undo').click()
+  expect(tracks.at(-1).settings).toBeUndefined()
+  expect(field('cents').disabled).toBe(true)
+  field('redo').click()
+  expect(tracks.at(-1).settings).toEqual(settings)
+  expect(field('volume').valueAsNumber).toBe(47)
+  expect(gains.at(-1)).toBe(0.47)
+  field('solo').click()
+  expect(tracks.at(-1).solo).toBe(true)
+  field('mute').click()
+  expect(tracks.at(-1).solo).toBeUndefined()
+  expect(gains.at(-1)).toBe(0)
+  field('solo').click()
+  expect(gains.at(-1)).toBe(0.47)
+  const beforeDetach = changes.length
+  field('remove').click()
+  expect(tracks.at(-1)).toBeNull()
+  expect(changes.length).toBe(beforeDetach + 1)
+  expect(command.mock.calls).toHaveLength(requests)
+  expect(ui('save').disabled).toBe(true)
+})
+
+it('restores a settings file atomically and ignores late reads after changing the recording', async () => {
+  const { field, tracks, gains, load, error } = await editor()
+  await load()
+  const first = tracks.at(-1).clip
+  const { originalSound, encodeAlignment } = await import('../../../../tools/alphatex/studio-web/backing-sound.mjs')
+  const clock = { timing: { ppq: 480, meters: [{ tick: 0, numerator: 4, denominator: 4 }] }, maxTick: 5760 }
+  const sound = { ...originalSound(8), mode: 'elastic', cents: 23, pan: -0.7 }
+  const markers = [{ bar: 1, seconds: -0.1 }, { bar: 3, seconds: 6 }]
+  const file = encodeAlignment({ clip: first, markers, settings: sound }, clock, 31, true)
+  const read = text => {
+    const input = field('settingsFile')
+    Object.defineProperty(input, 'files', { configurable: true, value: [{ text }] })
+    return input.onchange()
+  }
+  await read(() => file.text())
+  const valid = tracks.at(-1)
+  expect(valid.clip).toBe(first)
+  expect(valid.points).toEqual([{ tick: 0, seconds: -0.1 }, { tick: 3840, seconds: 6 }])
+  expect(valid.settings).toMatchObject({ cents: 23, pan: -0.7 })
+  expect(gains.at(-1)).toBe(0)
+  expect(field('volume').value).toBe('31')
+  await read(async () => JSON.stringify({ ...JSON.parse(await file.text()), frames: 90 }))
+  expect(error.textContent).not.toBe('')
+  expect(tracks.at(-1)).toBe(valid)
+  field('undo').click()
+  expect(tracks.at(-1).points).toHaveLength(1)
+  expect(gains.at(-1)).toBe(0.65)
+  field('redo').click()
+  expect(tracks.at(-1).points).toEqual(valid.points)
+  let complete
+  const pending = read(() => new Promise(resolve => { complete = resolve }))
+  await load('replacement.wav')
+  const next = tracks.at(-1)
+  complete(await file.text())
+  await pending
+  expect(tracks.at(-1)).toBe(next)
+  expect(next.settings).toBeUndefined()
+  expect(next.points).toHaveLength(1)
+  expect(field('undo').disabled).toBe(true)
+})
+
+it('drops an offline filter result when the recording or project changes during rendering', async () => {
+  const { tracks, load, field } = await editor()
+  await load()
+  let finish
+  const output = { connect() {}, start() {} }
+  vi.stubGlobal('OfflineAudioContext', class {
+    decodeAudioData(bytes) { return decode(bytes) }
+    createBufferSource() { return output }
+    createBuffer() { return { copyToChannel() {} } }
+    createBiquadFilter() { return { connect() {}, frequency: {}, gain: {}, Q: {} } }
+    startRendering() { return new Promise(resolve => { finish = resolve }) }
+  })
+  field('filter').value = 'cutBass'
+  const task = field('sound').onsubmit(new Event('submit'))
+  expect(finish).toBeTypeOf('function')
+  await load('fresh.wav')
+  const latest = tracks.at(-1)
+  finish(audio())
+  await task
+  expect(tracks.at(-1)).toBe(latest)
+  expect(field('filter').value).toBe('dry')
+  expect(field('undo').disabled).toBe(true)
+})

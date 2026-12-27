@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Find optional tests already running for this PR's merge commit and diff base.
+"""Find tests of this PR's merge commit and diff base.
 
 The workflow lists runs of pr-type-check.yml for one PR head. A reusable
 workflow reference identifies the merge commit even when its job was
@@ -12,10 +12,12 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
+import hashlib
 import json
+from pathlib import Path
 import subprocess
 import sys
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 ACTIVE = frozenset(("queued", "in_progress", "waiting", "pending"))
 
@@ -26,6 +28,10 @@ class Reference(TypedDict):
     ref: str
 
 
+class Repository(TypedDict):
+    full_name: str
+
+
 class Run(TypedDict):
     id: int
     run_number: int
@@ -34,6 +40,10 @@ class Run(TypedDict):
     conclusion: str | None
     html_url: str
     referenced_workflows: list[Reference] | None
+    head_repository: NotRequired[Repository]
+    head_sha: NotRequired[str]
+    event: NotRequired[str]
+    path: NotRequired[str]
 
 
 class Step(TypedDict):
@@ -48,9 +58,19 @@ class Job(Step):
 
 
 @dataclass(frozen=True, slots=True)
+class Comparison:
+    run: Run
+    records: list[Job]
+    selection: Job
+    suite: str
+
+
+@dataclass(frozen=True, slots=True)
 class Coverage:
     ocaml: str | None = None
     dashboard: str | None = None
+    alphatex: str | None = None
+    design_engine: str | None = None
 
 
 def run_jobs(repo: str, run_id: int) -> list[Job]:
@@ -67,13 +87,16 @@ def single_job(jobs: list[Job], name: str) -> Job | None:
     return matching[0]
 
 
+def passed_step(job: Job, name: str) -> bool:
+    matches = [step for step in job.get("steps") or [] if step["name"] == name]
+    return len(matches) == 1 and matches[0]["status"] == "completed" and matches[0]["conclusion"] == "success"
+
+
 def selected_suites(selection: Job) -> bool:
     # A checkout or selector failure still queues a job with an empty
     # suite list to report the error. Only a successful selection reaches
     # this step. Keep the called job name stable across retries.
-    lookup = [step for step in selection.get("steps") or []
-              if step["name"] == "Check for duplicate optional tests"]
-    return len(lookup) == 1 and lookup[0]["status"] == "completed" and lookup[0]["conclusion"] == "success"
+    return passed_step(selection, "Check for duplicate optional tests")
 
 
 def covered_by(run: Run, jobs: list[Job], name: str) -> str | None:
@@ -87,30 +110,30 @@ def covered_by(run: Run, jobs: list[Job], name: str) -> str | None:
     return None
 
 
-def first_run_coverage(runs: list[Run], merge: str, run_number: int, repo: str, ref: str,
-                       since: str, jobs: Callable[[str, int], list[Job]]) -> Coverage:
+def same_comparison(runs: list[Run], merge: str, run_number: int, repo: str, ref: str,
+                    since: str, jobs: Callable[[str, int], list[Job]]) -> Comparison | None:
     workflow = f"{repo}/.github/workflows/test.yml@{merge}"
     peers = [run for run in runs
              if run["run_number"] != run_number and any(
                  item["sha"] == merge and item["path"] == workflow and item.get("ref") == ref
                  for item in run.get("referenced_workflows") or [])]
     if not peers:
-        return Coverage()
+        return None
     # Check one peer. With several, keep the earliest dispatch as before.
     peer = min(peers, key=lambda run: run["run_number"])
     if peer.get("run_attempt") != 1:
-        return Coverage()
+        return None
     if peer["status"] == "completed":
         if peer["conclusion"] != "success":
-            return Coverage()
+            return None
     elif peer["status"] not in ACTIVE or peer["conclusion"] is not None:
-        return Coverage()
+        return None
     records = jobs(repo, peer["id"])
     # A selection in progress cannot have committed to any test yet.
     # Requiring it to be finished prevents two runs relying on each other.
     selection = single_job(records, "changes")
     if selection is None or selection["status"] != "completed" or selection["conclusion"] != "success":
-        return Coverage()
+        return None
     # A restack can change the diff base without changing the merge commit.
     # Both selectors use the same base. With no Dune suites GitHub still
     # records the caller's name, without the called workflow's suffix.
@@ -118,9 +141,65 @@ def first_run_coverage(runs: list[Run], merge: str, run_number: int, repo: str, 
     suite = f"{caller} / test suite"
     markers = [job for job in records if job["name"] in (caller, suite)]
     if len(markers) != 1 or markers[0].get("run_attempt") != 1:
+        return None
+    return Comparison(peer, records, selection, suite)
+
+
+def first_run_coverage(runs: list[Run], merge: str, run_number: int, repo: str, ref: str,
+                       since: str, jobs: Callable[[str, int], list[Job]]) -> Coverage:
+    comparison = same_comparison(runs, merge, run_number, repo, ref, since, jobs)
+    if comparison is None:
         return Coverage()
-    return Coverage(ocaml=covered_by(peer, records, suite) if selected_suites(selection) else None,
-                    dashboard=covered_by(peer, records, "dashboard"))
+    peer, records = comparison.run, comparison.records
+    # An ordinary PR can omit Swift probes. Only the full stack job can
+    # cover another stack event, even for the very same checkout.
+    return Coverage(
+        ocaml=covered_by(peer, records, comparison.suite) if selected_suites(comparison.selection) else None,
+        dashboard=covered_by(peer, records, "dashboard"),
+        alphatex=covered_by(peer, records, "alphatex-stack / Compile and run the alphatex native harnesses"),
+        design_engine=covered_by(peer, records, "design-engine"),
+    )
+
+
+class Artifact(TypedDict):
+    name: str
+    expired: bool
+    digest: str
+
+
+def compiled_run(runs: list[Run], merge: str, run_number: int, repo: str, ref: str,
+                 since: str, head: str, inputs: Path) -> int | None:
+    """Only a real, completed compilation can satisfy a matching second job."""
+    if (len(runs) != 2 or len({r["id"] for r in runs}) != 2
+            or sum(r["run_number"] == run_number for r in runs) != 1):
+        return None
+    for run in runs:
+        source = run.get("head_repository")
+        if (run.get("event") != "pull_request" or run.get("head_sha") != head
+                or run.get("path") != ".github/workflows/pr-type-check.yml"
+                or not source or source["full_name"] != repo or run["run_attempt"] != 1):
+            return None
+    comparison = same_comparison(runs, merge, run_number, repo, ref, since, run_jobs)
+    if comparison is None:
+        return None
+    build = single_job(comparison.records, "type-check")
+    if (not build or build["status"] != "completed" or build["conclusion"] != "success"
+            or not passed_step(build, "Type-check the tree (dune build @check)")
+            or not passed_step(build, "Publish the stack type-check inputs")):
+        return None
+
+    # GitHub hashes the unarchived file. Never download or execute the peer's files.
+    run_id = comparison.run["id"]
+    endpoint = f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100"
+    page = json.loads(subprocess.check_output(["gh", "api", endpoint], text=True))
+    artifacts: list[Artifact] = page["artifacts"]
+    if len(artifacts) != page["total_count"]:
+        return None
+    matches = [a for a in artifacts if a["name"] == inputs.name]
+    if len(matches) != 1 or matches[0]["expired"] is not False:
+        return None
+    digest = "sha256:" + hashlib.sha256(inputs.read_bytes()).hexdigest()
+    return run_id if matches[0]["digest"] == digest else None
 
 
 def main() -> None:
@@ -130,9 +209,20 @@ def main() -> None:
     parser.add_argument("--repo", required=True)
     parser.add_argument("--ref", required=True, help="the PR's merge ref")
     parser.add_argument("--since", required=True, help="the base used for suite selection")
+    parser.add_argument("--compiled", type=Path, help="compare a completed type-check with this input file")
+    parser.add_argument("--head", help="the PR head for --compiled")
     args = parser.parse_args()
     page = json.load(sys.stdin)
     runs: list[Run] = page["workflow_runs"]
+    if args.compiled is not None:
+        if not args.head:
+            parser.error("--compiled needs --head")
+        if len(runs) == page["total_count"]:
+            run_id = compiled_run(runs, args.merge, args.run_number, args.repo, args.ref,
+                                  args.since, args.head, args.compiled)
+            if run_id is not None:
+                print(run_id)
+        return
     coverage = Coverage()
     if len(runs) == page["total_count"]:
         coverage = first_run_coverage(runs, args.merge, args.run_number, args.repo, args.ref, args.since, run_jobs)

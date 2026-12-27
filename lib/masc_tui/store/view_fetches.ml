@@ -1218,8 +1218,7 @@ let fetches_for_workspace ~force (m : Model.t) =
                   | Observed.Failed { retryable = false; _ }
                   | Observed.Loading _
                     when not force ->
-                      Option.equal String.equal m.knowledge.active_thread_target
-                        (Some post_id)
+                      Knowledge_state.targets_post ~post_id m.knowledge
                   | Observed.Loading _
                   | Observed.Value { freshness = Observed.Stale; _ }
                   | Observed.Absent
@@ -1807,6 +1806,9 @@ let plan_view ~force ~also (m : Model.t) =
     @ fetches_for_inspector ~force m
     @ fetches_for_overlay ~force m
     @ also
+    |> add_if
+         (Observed.is_stale m.runtime.lane_addon_asks && needs_read ~force m m.runtime.lane_addon_asks)
+         (Cmd.Get_lane_addon_asks { include_resolved = false })
     |> dedup_reqs
   in
   let get_cmds = List.map (fun req -> Cmd.Http_get { epoch = m.epoch; req }) reqs in

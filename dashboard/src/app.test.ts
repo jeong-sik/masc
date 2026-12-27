@@ -315,6 +315,10 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       expect(authSession.value).toMatchObject({ kind: 'signed_in', role: 'player' })
       expect(container.querySelector('[data-testid="route-gate-role-restricted"]')).not.toBeNull()
     })
+    for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
+      expect(fireEvent.keyDown(document, { key: 't', ...modifier })).toBe(true)
+      expect(activeOverlay.value).toBeNull()
+    }
     expect(requestedUrls.some((u) => u.includes('/api/v1/auth/events'))).toBe(false)
     expect(requestedUrls.some(isKeeperToolApprovalsRead)).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(false)
@@ -412,7 +416,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     expect(activeOverlay.value?.kind).toBe('incidents')
 
     await act(async () => {
-      fireEvent.keyDown(document, { key: 't', ctrlKey: true })
+      expect(fireEvent.keyDown(document, { key: 't', ctrlKey: true })).toBe(false)
     })
     expect(activeOverlay.value?.kind).toBe('queue_context')
 

@@ -18,7 +18,7 @@ let call = function
 
 let reasons =
   Laws.[ "prepare_script", R_ready; "pre_break", R_ready; "pre_break_reminder", R_now; "idle", R_now;
-         "calendar_review", R_now; "news_review", R_now; "news_unavailable", R_now; "music_research", R_desk;
+         Signal.calendar_review, R_now; "news_review", R_now; "news_unavailable", R_now; "music_research", R_desk;
          "day_plan", R_desk; "reserve_needed", R_desk; "reserve_offer", R_desk; "station_fill", R_fill ]
 
 let name = function

@@ -14,3 +14,8 @@ Print Assumptions a_choice_is_one_recording.
 Print Assumptions a_recording_is_one_choice.
 Print Assumptions choices_keep_the_order.
 Print Assumptions what_one_song_says_is_known.
+Print Assumptions the_chart_is_local_dated_and_bounded.
+Print Assumptions other_storefronts_are_not_a_chart.
+Print Assumptions each_chart_entry_identifies_a_song.
+Print Assumptions numbering_keeps_the_provider_order.
+Print Assumptions ranks_are_consecutive.

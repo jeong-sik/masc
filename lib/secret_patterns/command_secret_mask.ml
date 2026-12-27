@@ -34,6 +34,10 @@ let starts_at text i prefix =
    characters is not read again for each of them. *)
 let longest_name = 64
 
+(* Key names recognized by {!Secret_key_name} that are not in
+   {!Secret_patterns.sensitive_field_names} because logs mask fewer keys. *)
+let extra_secret_key_names = [ "signing_key"; "encryption_key" ]
+
 let is_secret_name =
   (* The longest known name has four words. *)
   let last_words words =
@@ -43,7 +47,10 @@ let is_secret_name =
   let rec any_tail = function
     | [] -> false
     | _ :: rest as words ->
-      Secret_patterns.is_sensitive_key (String.concat "_" words) || any_tail rest
+      let joined = String.concat "_" words in
+      Secret_patterns.is_sensitive_key joined
+      || List.exists (String.equal joined) extra_secret_key_names
+      || any_tail rest
   in
   fun name ->
     (* [db-password] is a password and [github_token] a token: the name is read
@@ -302,16 +309,6 @@ let masked text ~first ~last =
 ;;
 
 (* {1 [name: value]} *)
-
-(* The names of {!Secret_key_name} that no assignment has. *)
-let is_mapped_to_a_secret name =
-  is_assigned_a_secret name
-  ||
-  let lower = String.lowercase_ascii name in
-  List.exists
-    (fun suffix -> String.ends_with ~suffix lower)
-    [ "signing_key"; "signing-key"; "encryption_key"; "encryption-key" ]
-;;
 
 let rec back_while text accepts i =
   if i > 0 && accepts text.[i - 1] then back_while text accepts (i - 1) else i
@@ -934,7 +931,7 @@ let mapping text ~cut ~reading i =
     let rec skip_spaces i = if i < len && is_space text.[i] then skip_spaces (i + 1) else i in
     let from = skip_spaces (i + 1) in
     let is_one_word = from = i + 1 in
-    if (not (is_mapped_to_a_secret name))
+    if (not (is_assigned_a_secret name))
        (* [docker run token:v1] *)
        || (is_one_word && not has_closing)
        (* {!Approval_text_mask} and [redact_text] read a header. *)

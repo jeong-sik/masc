@@ -76,7 +76,8 @@ module Docker_start = struct
     | None -> share name prepare
 end
 
-let prepare_docker ?timeout_sec ~image ~container_name (t : t) =
+let prepare_docker ?timeout_sec ~(launch : Keeper_sandbox_docker_launch.t) ~container_name (t : t) =
+  let image = launch.image in
   (* Only the two refusals of the GitHub identity below blame the Keeper's
      login; every other failure is the container's. *)
   let sandbox_failed detail = Error (Sandbox_unavailable detail) in
@@ -103,8 +104,7 @@ let prepare_docker ?timeout_sec ~image ~container_name (t : t) =
            ("docker_container_adopt_failed: github_identity_invalid: " ^ err))
     | Ok _has_git_wiring -> Ok ()
   in
-  (* Creation is the only path that needs the image, the runtime hardening
-     args, and the projections; adoption amortises all of it. *)
+  (* Only creation needs image preflight and the live projections. *)
   let create () =
     (
       match
@@ -177,20 +177,14 @@ let prepare_docker ?timeout_sec ~image ~container_name (t : t) =
                 @ [ "--user"; Printf.sprintf "%d:%d" t.uid t.gid ]
                 @ Keeper_sandbox_runtime.docker_sandbox_env_args
                     ~base_path:t.config.base_path
-                @ Keeper_sandbox_runtime.docker_nofile_args ()
+                @ launch.resource_args
                 @ Env_config_sandbox.Hardening.read_only_rootfs_args
-                @ [ "--tmpfs"
-                  ; Env_config_sandbox.Hardening.tmpfs_mount ()
-                  ; "--cap-drop=ALL"
+                @ [ "--cap-drop=ALL"
                   ; "--security-opt"
                   ; "no-new-privileges"
                   ]
                 @ seccomp_args
-                @ [ "--pids-limit"
-                  ; string_of_int (Env_config_sandbox.Hardening.pids_limit ())
-                  ; "--memory"
-                  ; Env_config_sandbox.Hardening.memory ()
-                  ; "-v"
+                @ [ "-v"
                   ; t.host_root ^ ":" ^ t.container_root ^ ":rw"
                   ; "--workdir"
                   ; t.container_root
@@ -324,18 +318,16 @@ let prepare_docker ?timeout_sec ~image ~container_name (t : t) =
 ;;
 
 let start_container ?timeout_sec (t : t) =
-  if is_microvm t
-  then start_microvm_container ?timeout_sec t
-  else
-    match t.image with
-    | Error error -> Error (Sandbox_unavailable (image_unresolved_message error))
-    | Ok image ->
-      let container_name = docker_container_name_for_image t ~image in
-      Docker_start.share container_name (fun () ->
-        prepare_docker ?timeout_sec ~image ~container_name t)
-      |> Result.map (fun () ->
-        set_state t (Running { container_name });
-        container_name)
+  match t.launch with
+  | Microvm_image _ -> start_microvm_container ?timeout_sec t
+  | Launch_unavailable error -> Error (Sandbox_unavailable (image_unresolved_message error))
+  | Docker_launch launch ->
+    let container_name = docker_container_name t ~launch in
+    Docker_start.share container_name (fun () ->
+      prepare_docker ?timeout_sec ~launch ~container_name t)
+    |> Result.map (fun () ->
+      set_state t (Running { container_name });
+      container_name)
 ;;
 
 let ensure_started_with_cause ?(validate_running = false) ?timeout_sec (t : t) =

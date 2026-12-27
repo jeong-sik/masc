@@ -53,6 +53,9 @@ import { menuPath, screenName } from '../routes/screen-name'
 import type { WorkspaceId } from '../workspaces/types'
 import { ShellIcon } from './icons'
 import {
+  DEFAULT_USER_PREFS,
+  DENSITY_PREFS,
+  USER_PREFS_LIMITS,
   cycleDensityPref,
   stepUiScale,
   updateUserPrefs,
@@ -61,7 +64,7 @@ import {
   activeTheme,
   contrastHidesArtwork,
 } from '../lib/user-prefs'
-import { DENSITY_NAME, isPictureTheme } from '../lib/appearance-names'
+import { DENSITY_NAME, THEME_LABEL, isPictureTheme, scalePercent } from '../lib/appearance-names'
 import { selectedChoice, themeMenu } from '../lib/local-palettes'
 import {
   closeCommandPalette,
@@ -250,13 +253,19 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
   const currentTheme = activeTheme.peek()
   const currentContrast = activeContrast.peek()
   const currentPrefs = userPrefs.peek()
+  const { step, min, max } = USER_PREFS_LIMITS.uiScale
+  const scale = scalePercent(currentPrefs.uiScale)
+  const announceScale = (value: number) => pushShellToast(resolveCopy({
+    ko: `전체 크기 ${scalePercent(value)}`,
+    en: `Interface size ${scalePercent(value)}`,
+  }), 'info')
 
   cmds.push(
     {
       id: 'theme:toggle',
       label: currentTheme === 'dark'
-        ? '밝은 테마로 전환'
-        : '어두운 테마로 전환',
+        ? resolveCopy({ ko: '밝은 테마로 전환', en: 'Switch to light theme' })
+        : resolveCopy({ ko: '어두운 테마로 전환', en: 'Switch to dark theme' }),
       category: resolveCopy(GROUP_NAME.Theme),
       keywords: ['theme', 'switch', 'dark', 'light', 'paper', 'slate', '테마', '라이트', '다크'],
       group: 'Theme',
@@ -267,7 +276,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     },
     ...themeMenu(currentPrefs.palettes).map(({ key: theme, name, keywords }) => ({
       id: `theme:preset-${theme}`,
-      label: `${resolveCopy({ ko: '테마', en: 'Theme' })} · ${resolveCopy(name)}`,
+      label: `${resolveCopy(THEME_LABEL)} · ${resolveCopy(name)}`,
       category: resolveCopy(GROUP_NAME.Theme),
       keywords: ['theme', '테마', theme, name.ko, name.en, ...keywords],
       group: 'Theme' as const,
@@ -280,62 +289,64 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     {
       id: 'theme:high-contrast',
       label: currentContrast === 'high'
-        ? '고대비 끄기'
-        : '고대비 켜기',
+        ? resolveCopy({ ko: '고대비 끄기', en: 'Turn off high contrast' })
+        : resolveCopy({ ko: '고대비 켜기', en: 'Turn on high contrast' }),
       category: resolveCopy(GROUP_NAME.Theme),
       keywords: ['high-contrast', 'contrast', 'hc', 'high contrast', 'accessibility', 'a11y', '고대비'],
       group: 'Theme',
       run: () => {
         const next = toggleHighContrast()
-        pushShellToast(`고대비 모드: ${next === 'high' ? '켜짐' : '기본'}`, 'info')
+        pushShellToast(resolveCopy(next === 'high'
+          ? { ko: '고대비 켜짐', en: 'High contrast on' }
+          : { ko: '고대비 꺼짐', en: 'High contrast off' }), 'info')
       },
     },
     {
       id: 'theme:cycle-density',
-      label: `화면 간격 바꾸기 (${DENSITY_NAME[currentPrefs.density]})`,
+      label: `${resolveCopy({ ko: '화면 간격 바꾸기', en: 'Change spacing' })} (${resolveCopy(DENSITY_NAME[currentPrefs.density])})`,
       category: resolveCopy(GROUP_NAME.Theme),
       keywords: ['density', 'compact', 'normal', 'comfortable', 'spacing', '밀도'],
       group: 'Theme',
-      subtitle: `${DENSITY_NAME.compact} → ${DENSITY_NAME.normal} → ${DENSITY_NAME.comfortable}`,
+      subtitle: DENSITY_PREFS.map(key => resolveCopy(DENSITY_NAME[key])).join(' → '),
       run: () => {
-        const next = cycleDensityPref()
-        pushShellToast(`화면 간격: ${DENSITY_NAME[next]}`, 'info')
+        const next = resolveCopy(DENSITY_NAME[cycleDensityPref()])
+        pushShellToast(resolveCopy({ ko: `화면 간격 ${next}`, en: `Spacing · ${next}` }), 'info')
       },
     },
     {
       id: 'theme:zoom-in',
-      label: `화면 확대 (${Math.round(currentPrefs.uiScale * 100)}%)`,
+      label: resolveCopy({ ko: `화면 확대 (${scale})`, en: `Zoom in (${scale})` }),
       category: resolveCopy(GROUP_NAME.Theme),
       keywords: ['zoom', 'scale', 'font', 'bigger', '확대', '글꼴'],
       group: 'Theme',
-      subtitle: '+5% (최대 135%)',
-      run: () => {
-        const next = stepUiScale(0.05)
-        pushShellToast(`전체 크기: ${Math.round(next * 100)}%`, 'info')
-      },
+      subtitle: resolveCopy({
+        ko: `+${scalePercent(step)} (최대 ${scalePercent(max)})`,
+        en: `+${scalePercent(step)} (up to ${scalePercent(max)})`,
+      }),
+      run: () => announceScale(stepUiScale(step)),
     },
     {
       id: 'theme:zoom-out',
-      label: `화면 축소 (${Math.round(currentPrefs.uiScale * 100)}%)`,
+      label: resolveCopy({ ko: `화면 축소 (${scale})`, en: `Zoom out (${scale})` }),
       category: resolveCopy(GROUP_NAME.Theme),
       keywords: ['zoom', 'scale', 'font', 'smaller', '축소', '글꼴'],
       group: 'Theme',
-      subtitle: '-5% (최소 85%)',
-      run: () => {
-        const next = stepUiScale(-0.05)
-        pushShellToast(`전체 크기: ${Math.round(next * 100)}%`, 'info')
-      },
+      subtitle: resolveCopy({
+        ko: `-${scalePercent(step)} (최소 ${scalePercent(min)})`,
+        en: `-${scalePercent(step)} (down to ${scalePercent(min)})`,
+      }),
+      run: () => announceScale(stepUiScale(-step)),
     },
     {
       id: 'theme:zoom-reset',
-      label: '화면 배율 초기화',
+      label: resolveCopy({ ko: '화면 배율 초기화', en: 'Reset zoom' }),
       category: resolveCopy(GROUP_NAME.Theme),
-      keywords: ['zoom', 'scale', 'reset', '100%', '초기화'],
+      keywords: ['zoom', 'scale', 'reset', scalePercent(DEFAULT_USER_PREFS.uiScale), '초기화'],
       group: 'Theme',
-      subtitle: `현재 ${Math.round(currentPrefs.uiScale * 100)}%`,
+      subtitle: resolveCopy({ ko: `현재 ${scale}`, en: `Currently ${scale}` }),
       run: () => {
-        updateUserPrefs({ uiScale: 1 })
-        pushShellToast('전체 크기: 100%', 'info')
+        const updated = updateUserPrefs({ uiScale: DEFAULT_USER_PREFS.uiScale })
+        announceScale(updated.uiScale)
       },
     },
   )
@@ -367,19 +378,16 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     ...(canAccessMemberWorkspace(session)
       ? [{
           id: 'action:queue-context',
-          label: '대기열 · 컨텍스트',
+          label: resolveCopy(NAV_ACCESS_COPY.queueContext),
           category: resolveCopy(GROUP_NAME.Action),
           keywords: ['quick-peek', 'queue', 'context', 'ctx', 'peek', '큐', '컨텍스트'],
           group: 'Action' as const,
-          run: () => {
-            if (!canAccessMemberWorkspace(authSession.peek())) return
-            toggleQueueContextOverlay()
-          },
+          run: toggleQueueContextOverlay,
         }]
       : []),
     {
       id: 'action:incidents',
-      label: '장애 이력',
+      label: resolveCopy(NAV_ACCESS_COPY.incidents),
       category: resolveCopy(GROUP_NAME.Action),
       keywords: ['incidents', 'incident', 'error', 'alert', 'ch3', '장애', '이력'],
       group: 'Action',
@@ -388,7 +396,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     },
     {
       id: 'action:notifications',
-      label: '알림',
+      label: resolveCopy(NAV_ACCESS_COPY.notifications),
       category: resolveCopy(GROUP_NAME.Action),
       keywords: ['notification', 'notifications', 'news', 'bell', '소식'],
       group: 'Action',

@@ -3688,7 +3688,7 @@
 
 (test
  (name test_keeper_tool_read_window)
- (modules test_keeper_tool_read_window)
+ (modules test_keeper_tool_read_window test_keeper_tool_docker_limits)
  (libraries masc_test_deps))
 
 ; Manual Test workflow suite=test_keeper_tool_read_window,keeper_docker_read_series
@@ -4382,15 +4382,25 @@
  (action
   (setenv EIO_BACKEND posix (run %{test} %{dep:../bin/masc_exec_shim.exe}))))
 
-; The Agent_socket delivery of Keeper_sandbox_remote: runner and probe
-; through the guest agent relay to the real shim.
-(test
+; A test stanza leaves the driver unversioned. The real guest shim names
+; its package, so the Keeper that probes it needs the same build metadata.
+(executable
  (name test_keeper_sandbox_remote_agent_socket)
+ (public_name -)
+ (package masc)
  (modules test_keeper_sandbox_remote_agent_socket)
- (libraries masc_test_deps shim_agent exec_shim exec_ssh_protocol eio_main cstruct unix)
+ (libraries masc_test_deps masc.build_version shim_agent exec_shim exec_ssh_protocol eio_main cstruct unix))
+
+(rule
+ (alias runtest-test_keeper_sandbox_remote_agent_socket)
  (deps ../bin/masc_exec_shim.exe)
  (action
-  (setenv EIO_BACKEND posix (run %{test} %{dep:../bin/masc_exec_shim.exe}))))
+  (setenv EIO_BACKEND posix
+   (run %{exe:test_keeper_sandbox_remote_agent_socket.exe} %{dep:../bin/masc_exec_shim.exe}))))
+
+(alias
+ (name runtest)
+ (deps (alias runtest-test_keeper_sandbox_remote_agent_socket)))
 
 (test
  (name test_shim_clock)
@@ -4688,6 +4698,7 @@
   test_install_local_build.py
   ../start-masc.sh
   ../scripts/install-local-build.sh
+  ../scripts/release-companions.json
   ../scripts/check-runtime-deployment-preflight.sh
   ../scripts/dune-local.sh
   ../scripts/lib/install-dashboard-beside-binary.sh)
@@ -4708,6 +4719,7 @@
   test_install_local_build_checkout_shim.py
   test_install_local_build.py
   ../scripts/install-local-build.sh
+  ../scripts/release-companions.json
   ../scripts/lib/install-dashboard-beside-binary.sh)
  (action
   (run python3 %{dep:test_install_local_build_checkout_shim.py})))
@@ -4724,6 +4736,7 @@
   test_install_local_build_pele.py
   test_install_local_build.py
   ../scripts/install-local-build.sh
+  ../scripts/release-companions.json
   ../scripts/lib/install-dashboard-beside-binary.sh)
  (action
   (run python3 %{dep:test_install_local_build_pele.py})))
@@ -4742,6 +4755,7 @@
   test_install_local_build_pele.py
   test_install_local_build.py
   ../scripts/install-local-build.sh
+  ../scripts/release-companions.json
   ../scripts/lib/install-dashboard-beside-binary.sh)
  (action
   (run python3 %{dep:test_install_local_build_radio.py})))
@@ -4759,6 +4773,7 @@
   test_install_local_build_alphatex.py
   test_install_local_build.py
   ../scripts/install-local-build.sh
+  ../scripts/release-companions.json
   ../scripts/lib/install-dashboard-beside-binary.sh)
  (action
   (run python3 %{dep:test_install_local_build_alphatex.py})))
@@ -4777,6 +4792,7 @@
   ../lib/build_commit/probe-commit.sh
   ../mk/build.mk
   ../scripts/install-local-build.sh
+  ../scripts/release-companions.json
   ../scripts/build-dashboard-if-needed.sh
   ../scripts/check-runtime-deployment-preflight.sh
   ../scripts/lib/install-dashboard-beside-binary.sh)
@@ -4796,7 +4812,8 @@
   test_deploy_preflight.sh
   ../scripts/check-runtime-deployment-preflight.sh
   ; The fixture copies the installer, so its list of programs is read here.
-  ../scripts/install-local-build.sh)
+  ../scripts/install-local-build.sh
+  ../scripts/release-companions.json)
  (action
   (run bash %{dep:test_deploy_preflight.sh})))
 
@@ -4808,7 +4825,8 @@
  (alias runtest-test_install_local_build_from_ref)
  (deps
   test_install_local_build_from_ref.sh
-  ../scripts/install-local-build.sh)
+  ../scripts/install-local-build.sh
+  ../scripts/release-companions.json)
  (action
   (run bash %{dep:test_install_local_build_from_ref.sh})))
 
@@ -4837,6 +4855,7 @@
   test_install_local_build.py
   ../scripts/ci/runtime-install-artifact.py
   ../scripts/install-local-build.sh
+  ../scripts/release-companions.json
   ../scripts/check-runtime-deployment-preflight.sh
   ../scripts/lib/install-dashboard-beside-binary.sh)
  (action
@@ -5256,8 +5275,8 @@
 
 (test
  (name test_lane_addon_records)
- (modules test_lane_addon_records)
- (libraries masc_test_deps))
+ (modules test_lane_addon_records lane_addon_record_fixture lane_addon_record_cursors lane_addon_record_memory)
+ (libraries masc_test_deps masc.addon_records masc.time_codec goal_measure_fixture masc.goal_measure masc.sqlite_file))
 
 (test
  (name test_candle_appraiser_contract)
@@ -5932,6 +5951,7 @@
 (include stanzas/test_design_studio_releases.inc)
 (include stanzas/test_design_studio_went_out.inc)
 (include stanzas/test_design_studio_pack.inc)
+(include stanzas/test_design_studio_import.inc)
 (include stanzas/test_operator_quiz_projection.inc)
 (include stanzas/test_operator_quiz_golden.inc)
 (include stanzas/test_operator_quiz_flow.inc)

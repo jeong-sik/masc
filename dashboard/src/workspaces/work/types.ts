@@ -13,6 +13,7 @@ import { isRecord, isStringArray } from '../../lib/type-guards'
  */
 
 import type { OpenKeeperAsk, OpenKeeperAskChoice, OpenKeeperAskQuestion } from '../../api/keeper-asks-read'
+import type { GateDecisionRoute } from '../../lib/gate-decision-route'
 import type { StoredHandoff } from '../../store-normalizers'
 import type {
   ApprovalQueuePhase,
@@ -784,6 +785,7 @@ export type KeeperAskItem = OpenKeeperAsk
 
 export interface GatePendingItem {
   readonly id: string
+  readonly decisionRoute: GateDecisionRoute
   readonly keeper: string
   readonly toolName: string
   /** Set when a Patchbay rule holds the call because of text others wrote. */

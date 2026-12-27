@@ -7,12 +7,16 @@ type state =
   | Not_started
   | Running of { container_name : string }
 
+type launch =
+  | Docker_launch of Keeper_sandbox_docker_launch.t
+  | Microvm_image of (string, Keeper_sandbox_image_resolver.error) result
+  | Launch_unavailable of Keeper_sandbox_image_resolver.error
+
 type t =
   { config : Workspace.config
   ; meta : keeper_meta
-  ; image : (string, Keeper_sandbox_image_resolver.error) result
-      (** Resolved once for the turn that made this runtime, so every start in
-          the turn uses the same build even if a promote lands meanwhile. *)
+  ; launch : launch
+      (** All starts and retries in the turn use the same image and Docker limits. *)
   ; raw_host_root : string
   ; host_root : string
   ; container_root : string
@@ -65,20 +69,32 @@ let container_root_of_meta (meta : keeper_meta) =
   |> Keeper_alerting_path.strip_trailing_slashes
 ;;
 
-let create
+let select_launch (meta : keeper_meta) image =
+  match meta.sandbox_profile, image with
+  | Micro_vm, image -> Microvm_image image
+  | Docker, Ok image ->
+    Docker_launch (Keeper_sandbox_docker_launch.resolve ~image ~limits:meta.docker_limits)
+  | (Docker | Remote_ssh), Error error -> Launch_unavailable error
+  | Remote_ssh, Ok _ ->
+    Launch_unavailable
+      (Keeper_sandbox_image_resolver.No_image_store
+         { keeper = meta.name; sandbox_profile = meta.sandbox_profile })
+;;
+
+let prepare_turn
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
       ~image
-      ?(network_mode = Network_none)
-      ()
   =
+  let launch = select_launch meta image in
+  fun ~network_mode ->
   let raw_host_root =
     Keeper_sandbox.host_root_abs_of_meta ~config meta
     |> Keeper_alerting_path.strip_trailing_slashes
   in
   { config
   ; meta
-  ; image
+  ; launch
   ; raw_host_root
   ; host_root = raw_host_root |> normalize_path
   ; container_root = container_root_of_meta meta
@@ -90,13 +106,22 @@ let create
   }
 ;;
 
+let create ~config ~meta ~image ?(network_mode = Network_none) () =
+  prepare_turn ~config ~meta ~image ~network_mode
+;;
+
 (* A Keeper whose image cannot be resolved starts no container. The catalog's
    reason carries the commands that fix it. *)
 let image_unresolved_message error =
   "sandbox_image_unresolved: " ^ Keeper_sandbox_image_resolver.error_to_string error
 ;;
 
-let image t = t.image
+let image t =
+  match t.launch with
+  | Docker_launch launch -> Ok launch.image
+  | Microvm_image image -> image
+  | Launch_unavailable error -> Error error
+;;
 
 (* One container per keeper configuration, not per turn: the name is stable, an already
    running container is adopted instead of created (amortising the container
@@ -111,7 +136,9 @@ let image t = t.image
    a keeper whose network config changed must not adopt a container wired to
    the old network. The resolved image reference is also part of the
    coordinate: a newly promoted build must not adopt the old image. This
-   distinguishes references, not mutations behind the same tag. So is the host
+   distinguishes references, not mutations behind the same tag. The resource
+   arguments belong to the same coordinate because starting a stopped guest
+   retains its creation limits. The name also includes the host
    folder of the mounted account files: Docker looks the mounts of a container
    up again, by their names, each time it starts the container. An earlier
    version mounted those files from the tree that the Keeper writes, and what
@@ -120,13 +147,13 @@ let image t = t.image
    turn runtimes keep their cached container until that turn ends. Teardown
    lists by label rather than by name and takes all builds that remain: a new
    turn cannot know whether another turn still uses an older container. *)
-let docker_container_name_for_image (t : t) ~image =
+let docker_container_name (t : t) ~launch =
   Keeper_sandbox_container_name.make
     (Keeper_sandbox_container_name.Docker_persistent
        { keeper_name = t.meta.name
        ; network_mode = t.network_mode
        ; base_path = t.config.base_path
-       ; image
+       ; launch
        ; user_identity_dir =
            Keeper_sandbox_runtime.docker_user_identity_dir
              ~base_path:t.config.base_path
@@ -142,7 +169,7 @@ module For_testing = struct
   let create_minimal ~config ~meta ~state =
     { config
     ; meta
-    ; image = Ok minimal_image
+    ; launch = select_launch meta (Ok minimal_image)
     ; raw_host_root = ""
     ; host_root = ""
     ; container_root = ""
@@ -158,9 +185,10 @@ module For_testing = struct
   let set_state = set_state
 
   let keeper_docker_container_name t =
-    match t.image with
-    | Ok image -> docker_container_name_for_image t ~image
-    | Error error -> invalid_arg (image_unresolved_message error)
+    match t.launch with
+    | Docker_launch launch -> docker_container_name t ~launch
+    | Microvm_image _ -> invalid_arg "the turn uses a microVM"
+    | Launch_unavailable error -> invalid_arg (image_unresolved_message error)
   let policy_route_holds = policy_route_holds
   let microvm_adoption = microvm_adoption
   let microvm_boot_nameserver = microvm_boot_nameserver

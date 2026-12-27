@@ -62,8 +62,16 @@ val inbox :
 
 (** {1 Changes} *)
 
+type submission
+val submission : string -> (submission, string) result
+(** The listener chooses a random 16-byte value before sending. The same
+    attempt keeps it across pages. A separate request gets a new value. *)
+
 type added =
   | Added of kept
+  | Repeated of kept
+  | Submission_mismatch
+  | Closed
   | Full  (** The channel has two hundred open ones. *)
 
 val full_message : string
@@ -71,7 +79,9 @@ val full_message : string
 
 val add :
   Radio_store_database.writing -> channel:string -> listener:string -> query:string -> note:string ->
-  ?song:string -> at:float -> unit -> (added, string) result
+  ?song:string -> ?submission:submission -> accepting:bool -> at:float -> unit -> (added, string) result
+(** Read a previous receipt before considering a new admission. Only [Added]
+    calls for a notification in the same transaction. *)
 
 val check :
   Radio_store_database.t -> string -> channel:string -> ?song:string -> unit -> (kept, string) result

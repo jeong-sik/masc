@@ -247,6 +247,24 @@ type cable_filter =
   | Filter_goal_id of string
   | Filter_has_ref of FC.payload_ref_kind
 
+let connector_selection = function
+  | Filter_any -> Outside_text_laws.All_channel_writers
+  | Filter_writers writers -> Outside_text_laws.Selected_writers writers
+  | Filter_channels _ | Filter_effects _ | Filter_verdict _ | Filter_tool_name _
+  | Filter_goal_id _ | Filter_has_ref _ -> Outside_text_laws.No_connector_cable
+
+let selects_writer filter writer =
+  Outside_text_laws.choose_connector false (connector_selection filter) writer
+  = Outside_text_laws.Test_gate
+
+let tool_effects = function
+  | Filter_any -> Outside_text_vocabulary.askable_effects
+  | Filter_effects effects -> effects
+  | Filter_channels _ | Filter_writers _ | Filter_verdict _ | Filter_tool_name _
+  | Filter_goal_id _ | Filter_has_ref _ -> []
+
+let selects_effect filter = Outside_text_laws.mem_effect (tool_effects filter)
+
 type cable = {
   id : string;
   from_jack : FC.out_jack;
@@ -515,10 +533,10 @@ let heard_at ~groups_of_keeper (env : trigger_envelope) =
 let filter_matches_envelope filter (env : trigger_envelope) =
   match filter with
   | Filter_any -> true
-  | Filter_writers writers -> (
+  | Filter_writers _ -> (
       match env.fact with
       | Connector_message writer | Connector_answer writer ->
-          Outside_text_laws.mem_standing writers writer
+          selects_writer filter writer
       | Tool_called _ | Tool_succeeded _ | Tool_failed _
       | Turn_closed | Approval _ | Task_submitted | Task_created
       | Task_transitioned _ | Verification_verdict _
@@ -539,9 +557,9 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Board_post_published | Board_comment_published | Board_upvoted
       | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _
       | Connector_message _ | Connector_answer _ | Tool_input _ -> false)
-  | Filter_effects kinds -> (
+  | Filter_effects _ -> (
       match env.fact with
-      | Tool_input { tool_name = _; does } -> Outside_text_laws.mem_effect kinds does
+      | Tool_input { tool_name = _; does } -> selects_effect filter does
       | Tool_called _ | Tool_succeeded _ | Tool_failed _
       | Turn_closed | Approval _ | Task_submitted | Task_created
       | Task_transitioned _ | Verification_verdict _

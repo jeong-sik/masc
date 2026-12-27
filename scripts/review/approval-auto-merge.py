@@ -290,12 +290,14 @@ def auto_merge_default(repo, number, *, expected_stack=None):
     try:
         reservation, disabled = stable_reads(
             lambda: reservation_reads(repo, number, seen, expected_stack=expected_stack))
-    except (ValueError, KeyError, TypeError, OSError):
+    except (ValueError, KeyError, TypeError, OSError) as error:
         # A reservation is GitHub's own promise to merge on the required
         # checks. It must not outlive a run that could not confirm the
         # type-check, whatever ended the reads: a hold, an HTTP error, an
         # answer that cannot be read, or a quota.
         for row in seen.values():
+            if isinstance(error, STACKS.MergedDuringRead) and row['number'] == number:
+                continue  # The previous open row no longer owns a reservation.
             disable_reservation(repo, row)
         raise
     for row in disabled:
@@ -784,6 +786,51 @@ def reports_a_completed_merge(result):
     return isinstance(inner, dict) and inner.get('status') == 'merged'
 
 
+def existing_main_build(repo: str, commit: str) -> int | None:
+    """Check an exact main commit, never the PR head or a branch proof run."""
+    data = read(f'repos/{repo}/actions/workflows/{MAIN_BUILD_WORKFLOW}/runs'
+                f'?branch=main&head_sha={commit}')
+    if not isinstance(data, dict) or not isinstance(data.get('workflow_runs'), list):
+        raise ValueError('expected a main build run list')
+    for run in data['workflow_runs']:
+        if (not isinstance(run, dict) or run.get('head_sha') != commit
+                or run.get('head_branch') != 'main'
+                or run.get('path') != f'.github/workflows/{MAIN_BUILD_WORKFLOW}'
+                or run.get('event') not in ('push', 'schedule', 'workflow_dispatch')
+                or type(run.get('id')) is not int or run['id'] <= 0):
+            continue
+        active = (run.get('status') in ('pending', 'queued', 'in_progress')
+                  and 'conclusion' in run and run['conclusion'] is None)
+        passed = run.get('status') == 'completed' and run.get('conclusion') == 'success'
+        if active or passed:
+            return run['id']
+    return None
+
+
+def newer_main(repo: str, merge_sha: str) -> str | None:
+    """Resolve the dispatch target only if it includes this earlier merge."""
+    # main is the base here. A merge behind it has no commits to paginate,
+    # and the response gives us both the resolved main SHA and the ancestor.
+    comparison = read(f'repos/{repo}/compare/main...{merge_sha}?per_page=1')
+    if not isinstance(comparison, dict):
+        raise ValueError('expected the comparison of main and the merge')
+    if comparison.get('status') in ('identical', 'ahead', 'diverged'):
+        return None
+    if comparison.get('status') != 'behind':
+        raise ValueError('unknown comparison status for main and the merge')
+    base = comparison.get('base_commit')
+    ancestor = comparison.get('merge_base_commit')
+    behind = comparison.get('behind_by')
+    if (not isinstance(base, dict) or not isinstance(ancestor, dict)
+            or ancestor.get('sha') != merge_sha or type(behind) is not int or behind <= 0
+            or type(comparison.get('ahead_by')) is not int or comparison['ahead_by'] != 0):
+        raise ValueError('cannot confirm the earlier merge is an ancestor of main')
+    tip = base.get('sha')
+    if not isinstance(tip, str) or not SHA.fullmatch(tip) or tip == merge_sha:
+        raise ValueError('invalid successor of the merge on main')
+    return tip
+
+
 def wake_if_already_merged(repo, number):
     '''Wake the main build for a merge that finished before this run looked.
 
@@ -793,9 +840,8 @@ def wake_if_already_merged(repo, number):
     A bot merge emits no push event either, so the merge commit reaches main
     with no build run at all.
 
-    The merge is real regardless of which check noticed it, so read the pull
-    request back and dispatch for it. A read that cannot run, and a pull
-    request that is not merged, record nothing: holding is still not a merge.
+    A manual merge also produces a push run. Reuse it or an earlier wake
+    for this commit. Only dispatch on a confirmed merge.
     '''
     try:
         current = pull(repo, number)
@@ -807,6 +853,23 @@ def wake_if_already_merged(repo, number):
                 'stderr': f'{type(error).__name__}: {error}'[:300]}
     if current.get('merged') is not True:
         return None
+    merge_sha = current.get('merge_commit_sha')
+    if isinstance(merge_sha, str) and SHA.fullmatch(merge_sha):
+        try:
+            target = merge_sha
+            run = existing_main_build(repo, target)
+            if run is None:
+                # A newer push can replace the pending build of this merge.
+                # Dispatching ref=main would replace the newer build in turn.
+                tip = newer_main(repo, merge_sha)
+                if tip is not None:
+                    target = tip
+                    run = existing_main_build(repo, target)
+        except (ValueError, TypeError, KeyError, OSError, subprocess.SubprocessError) as error:
+            # A failed lookup says nothing about whether a bot merge has a build.
+            return dict(wake_main_build(repo), lookup_error=f'{type(error).__name__}: {error}'[:300])
+        if run is not None:
+            return {'dispatched': False, 'existing_run': run, 'existing_sha': target}
     return wake_main_build(repo)
 
 
@@ -1006,7 +1069,7 @@ def main():
         result = {'status': 'workflow_merge_needs_human', 'pr': error.pr,
                   'head': error.head, 'workflow_pr': error.number,
                   'files': error.files, 'reason': str(error)}
-    except Hold as error:
+    except (Hold, STACKS.MergedDuringRead) as error:
         result = {'status': 'held', 'reason': str(error)}
         if _WAKE['enabled']:
             if _ADMISSION['ends_at_quota']:

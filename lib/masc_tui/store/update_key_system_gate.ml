@@ -230,6 +230,10 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
             , [] ))
   | Nav.Media_viewer, Keymap.Input.Char "y" when Update_key_text.is_printable_key norm ->
       Some (Update_actions.execute_action ~now m Keymap.Copy_selected)
+  | Nav.Media_viewer, Keymap.Input.Char "Y" when Update_key_text.is_printable_key norm ->
+      Some (Update_actions.execute_action ~now m Keymap.Copy_public_url)
+  | Nav.Media_viewer, Keymap.Input.Char "P" when Update_key_text.is_printable_key norm ->
+      Some (Update_actions.execute_action ~now m Keymap.Toggle_artifact_share)
   | Nav.Media_viewer, Keymap.Input.Char "H" when Update_key_text.is_printable_key norm ->
       Some (Update_actions.execute_action ~now m Keymap.Copy_hash)
   | Nav.Media_viewer, Keymap.Input.Char "e" when Update_key_text.is_printable_key norm ->

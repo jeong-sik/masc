@@ -37,7 +37,7 @@ export function BoardVotes(props: {
 }) {
   const { id, votes, currentVote } = useFragment(votesFragment, props.entry)
   const [commit, voting] = useMutation<BoardVotesCastMutation>(castMutation)
-  const { tellError, tellRefusal } = useBoardWriteFeedback()
+  const { tellError, tellVote } = useBoardWriteFeedback()
   // The Board compares the signed-in principal with each entry's author.
   // A comment can have a different author from its post.
   const session = authSession.value
@@ -51,7 +51,7 @@ export function BoardVotes(props: {
   const vote = (direction: BoardVoteDirection) => commit({
     variables: { input: { targetId: id, direction } },
     onError: (error) => tellError('투표 실패', error),
-    onCompleted: ({ castBoardVote }) => tellRefusal('투표 실패', castBoardVote),
+    onCompleted: ({ castBoardVote }) => tellVote(castBoardVote),
   })
   const className = props.compact ? 'btn-ghost kn-btn-compact' : 'btn-ghost'
   return html`

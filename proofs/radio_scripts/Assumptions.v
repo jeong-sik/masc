@@ -19,3 +19,11 @@ Print Assumptions an_author_cannot_clear_their_own_reserve.
 Print Assumptions clearance_precedes_the_introduction.
 Print Assumptions the_recording_finished_before_the_cut.
 Print Assumptions no_substitute_inherits_approval.
+Print Assumptions the_shelf_of_a_participant_is_private.
+Print Assumptions the_live_shelf_contains_only_current_drafts.
+Print Assumptions a_stale_notice_does_not_open_a_copy.
+Print Assumptions only_the_first_review_can_be_opened.
+Print Assumptions results_return_to_the_writer.
+Print Assumptions an_invitation_shows_one_revision.
+Print Assumptions an_invitation_cannot_page_back.
+Print Assumptions a_history_cursor_requires_an_earlier_version.

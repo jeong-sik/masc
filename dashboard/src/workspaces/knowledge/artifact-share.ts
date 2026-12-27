@@ -8,10 +8,10 @@
 
 import { html } from '../../lib/html'
 import { tCommon } from '../../lib/copy'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { isLoopbackHostname } from '../../api/core'
 import {
-  fetchPublishedArtifact,
+  fetchPublishedArtifactGql,
   fetchWorkspacePublishedArtifact,
   setPublishedArtifactShared,
 } from '../../api/published-artifacts'
@@ -20,6 +20,8 @@ import { currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl } from '../../
 import { uuidV7 } from '../../lib/uuid'
 import { pushShellToast } from '../../shell/shell-state'
 import { readWorkspacePrecondition } from '../work/types'
+import { artifactReaderPath, documentShare, shareSnapshot } from './artifact-share-state'
+import { beginShareRequest, sharePending } from './artifact-share-requests'
 import type { ArtifactRevisionRef, ArtifactShareSnapshot, ArtifactShareState } from './types'
 
 export type ArtifactShareOutcome =
@@ -50,7 +52,7 @@ export function opensOnlyOnThisComputer(hostname: string): boolean {
 
 /** The link a reader without an account uses. It opens the rendered document. */
 export function artifactShareUrl(id: string, origin: string = window.location.origin): string {
-  return new URL(resolveWorkspaceUrl(`/shared/artifacts/${encodeURIComponent(id)}`), origin).href
+  return new URL(resolveWorkspaceUrl(artifactReaderPath(id)), origin).href
 }
 
 export async function changeArtifactShare(
@@ -67,7 +69,7 @@ export async function changeArtifactShare(
     throw new ShareNotSent('서버가 이 문서의 공유 상태를 알려 주지 않았습니다.')
   }
   if (latest.shared === shared) {
-    return { kind: 'unchanged', current: { shared: latest.shared, version: latest.share_version } }
+    return { kind: 'unchanged', current: shareSnapshot(id, latest.shared, latest.share_version, latest.share_url) }
   }
   const sha256 = latest.artifact.body._blob.sha256
   if (shared) {
@@ -87,17 +89,19 @@ export async function changeArtifactShare(
     expectedArtifactRevision: latest.artifact.revision,
     expectedArtifactSha256: sha256,
   }, workspace)
+  const current = shareSnapshot(id, result.current.shared, result.current.version, result.current_share_url)
   return result.receipt.outcome === 'conflict'
-    ? { kind: 'conflict', current: result.current, publicationMoved: !result.receipt.publication_matches }
-    : { kind: 'applied', current: result.current }
+    ? { kind: 'conflict', current, publicationMoved: !result.receipt.publication_matches }
+    : { kind: 'applied', current }
 }
 
 async function readArtifactShare(id: string): Promise<ArtifactShareState> {
   try {
-    const doc = await fetchPublishedArtifact(id, undefined)
-    return doc.shared === undefined || doc.share_version === undefined
-      ? 'unknown'
-      : { shared: doc.shared, version: doc.share_version }
+    // A POST may have committed despite a lost reply. This read must not
+    // join a request made before the POST, even when both ask for latest.
+    const result = await fetchPublishedArtifactGql(id, undefined, { noStore: true })
+    if (!result.ok || result.value.publishedArtifact?.artifactId !== id) return 'unknown'
+    return documentShare(id, result.value)
   } catch {
     return 'unknown'
   }
@@ -116,10 +120,15 @@ function outcomeNotice(
     }
     return { message: turningOn ? NEWER_REVISION_ON : NEWER_REVISION_OFF, tone: 'warning' }
   }
-  if (outcome.current.shared) {
-    return { message: `외부 공유가 켜져 있습니다. ${REACH_OF_A_SHARE}`, tone: 'success' }
+  if (outcome.current.shared !== turningOn) {
+    return { message: '요청을 적용한 뒤 공유 상태가 다시 바뀌었습니다.', tone: 'warning' }
   }
-  return { message: '외부 공유가 꺼져 있습니다.', tone: 'success' }
+  if (outcome.kind === 'unchanged') {
+    return { message: '이미 요청한 상태여서 공유 설정을 바꾸지 않았습니다.', tone: 'success' }
+  }
+  return turningOn
+    ? { message: `공유 켜기 요청을 적용했습니다. ${REACH_OF_A_SHARE}`, tone: 'success' }
+    : { message: '공유 끄기 요청을 적용했습니다.', tone: 'success' }
 }
 
 export function ArtifactShareControl(props: {
@@ -144,9 +153,7 @@ export function ArtifactShareControl(props: {
   readonly onReread: (artifactId: string) => void
 }) {
   const share = props.share
-  const [busy, setBusy] = useState(false)
-  // Two clicks can arrive before the render that disables the button.
-  const inFlight = useRef(false)
+  const busy = sharePending(props.artifactId)
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -155,64 +162,67 @@ export function ArtifactShareControl(props: {
   const shared = share !== 'unknown' && share.shared
 
   const toggle = async () => {
-    if (inFlight.current || share === 'unknown') return
+    if (share === 'unknown') return
+    const finish = beginShareRequest(props.artifactId)
+    if (!finish) return
     const turningOn = !share.shared
     const epoch = currentSessionEpoch()
     const sameSession = () => isEpochCurrent(epoch)
-    inFlight.current = true
-    setBusy(true)
+    const noticeFor = (message: string) => mounted.current ? message : `${props.artifactId} · ${message}`
     let reread = false
     try {
       const outcome = await changeArtifactShare(props.artifactId, props.latestShown, turningOn, epoch)
       if (!sameSession()) return
       if (outcome.kind === 'newer_revision') {
         reread = true
-        pushShellToast(NEWER_REVISION_ON, 'warning')
+        pushShellToast(noticeFor(NEWER_REVISION_ON), 'warning')
         return
       }
       reread = outcome.kind === 'conflict'
       props.onShare(props.artifactId, outcome.current)
       const notice = outcomeNotice(outcome, turningOn)
-      pushShellToast(notice.message, notice.tone)
+      pushShellToast(noticeFor(notice.message), notice.tone)
     } catch (error) {
       if (!sameSession()) return
       if (error instanceof ShareNotSent) {
-        pushShellToast(error.message, 'error')
+        pushShellToast(noticeFor(error.message), 'error')
       } else {
         // A transport error names the request and its status. The reader gets what to expect next.
         console.warn('[artifact-share] the change could not be confirmed', error)
-        pushShellToast(CHANGE_UNCONFIRMED, 'error')
+        pushShellToast(noticeFor(CHANGE_UNCONFIRMED), 'error')
       }
       // The request may have reached the server, so show what it holds now.
       const now = await readArtifactShare(props.artifactId)
       if (sameSession()) props.onShare(props.artifactId, now)
     } finally {
-      inFlight.current = false
-      if (mounted.current) setBusy(false)
+      finish()
       // Gone before the answer came: the page may show the document as it was before the change.
-      else if (sameSession()) reread = true
-      if (reread) props.onReread(props.artifactId)
+      if (!mounted.current && sameSession()) reread = true
+      if (reread && sameSession()) props.onReread(props.artifactId)
     }
   }
 
   const recheck = async () => {
-    if (inFlight.current) return
+    const finish = beginShareRequest(props.artifactId)
+    if (!finish) return
     const epoch = currentSessionEpoch()
-    inFlight.current = true
-    setBusy(true)
-    const now = await readArtifactShare(props.artifactId)
-    inFlight.current = false
-    if (!mounted.current || !isEpochCurrent(epoch)) return
-    props.onShare(props.artifactId, now)
-    setBusy(false)
+    try {
+      const now = await readArtifactShare(props.artifactId)
+      if (isEpochCurrent(epoch)) props.onShare(props.artifactId, now)
+    } finally {
+      finish()
+    }
   }
 
   const copyLink = async () => {
-    const copied = await copyToClipboard(artifactShareUrl(props.artifactId))
-    if (!mounted.current) return
+    if (sharePending(props.artifactId) || share === 'unknown' || !share.shared || share.reader === 'invalid') return
+    const epoch = currentSessionEpoch()
+    const href = share.reader === 'workspace' ? artifactShareUrl(props.artifactId) : share.reader.href
+    const copied = await copyToClipboard(href)
+    if (!mounted.current || !isEpochCurrent(epoch)) return
     if (!copied) {
       pushShellToast(tCommon('clipboardUnsupported'), 'warning')
-    } else if (opensOnlyOnThisComputer(window.location.hostname)) {
+    } else if (opensOnlyOnThisComputer(new URL(href).hostname)) {
       pushShellToast('공유 링크를 복사했습니다. 이 주소는 이 컴퓨터에서만 열립니다. 바깥 사람에게는 바깥에서 열리는 주소로 바꿔 보내세요.', 'warning')
     } else {
       pushShellToast('공유 링크를 복사했습니다.', 'success')
@@ -250,10 +260,13 @@ export function ArtifactShareControl(props: {
         ${busy ? '공유 변경 중…' : shared ? '외부 공유 끄기' : '외부 공유 켜기'}
       </button>
     `}
-    ${shared && html`
-      <button type="button" className="btn-ghost" data-testid="artifact-share-copy" onClick=${() => void copyLink()}>
-        공유 링크 복사
-      </button>
-    `}
+    ${shared && (share.reader === 'invalid'
+      ? html`<span className="kn-badge kn-badge--warn" role="status">이 문서의 공유 주소를 확인할 수 없습니다.</span>`
+      : html`
+        <button type="button" className="btn-ghost" data-testid="artifact-share-copy"
+          disabled=${busy} onClick=${() => void copyLink()}>
+          공유 링크 복사
+        </button>
+      `)}
   `
 }

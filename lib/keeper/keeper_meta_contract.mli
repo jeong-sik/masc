@@ -114,6 +114,7 @@ type keeper_meta = {
   microvm_backend : Keeper_microvm_backend.t option;
   microvm_memory : Keeper_microvm_guest_size.memory option;
   microvm_cpus : Keeper_microvm_guest_size.cpus option;
+  docker_limits : Keeper_docker_limits.t;
   mention_targets : string list;
   board_interests : string list;
   (* Lifecycle *)
@@ -189,6 +190,11 @@ val sandbox_profile_admission :
     runtime on this host, or a container profile without [sandbox_image].
     {!effective_meta_of_profile_defaults} asks this first; the dashboard's
     create asks it before writing a new Keeper. *)
+
+val docker_limits_for :
+     sandbox_profile:Keeper_types_profile.sandbox_profile
+  -> Keeper_types_profile.keeper_profile_defaults
+  -> Keeper_docker_limits.t
 
 val effective_meta_of_profile_defaults :
      Keeper_types_profile.keeper_profile_defaults

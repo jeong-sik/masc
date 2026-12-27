@@ -82,13 +82,18 @@ let private_mutation_subject { request; _ } ~keeper =
       | Session _ | Pat _ | Service_credential _ | Player_credential _ -> None)
 ;;
 
-let gate_reviewer { request; _ } ~keeper =
-  judged_now ~missing:None (fun trusted now_ms ->
-    match authenticated_on ~trusted ~now_ms (Route_access.Token_permission Masc_domain.CanAdmin) request with
-    | None -> None
-    | Some caller ->
-      let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
-      Keeper_access.gate_decider ~state ~caller ~keeper)
+let gate_reviewer via admission =
+  Keeper_approval_reviewer.from_session via (fun () ->
+    Option.bind admission (fun { request; _ } ->
+      judged_now ~missing:None (fun trusted now_ms ->
+        let access =
+          match via with
+          | Dashboard_gate -> Route_access.Token_permission Masc_domain.CanAdmin
+          | Keeper_review -> Route_access.Read_auth
+        in
+        Option.map
+          (fun caller -> (trusted :> Authz_zone.snapshot).Authz_zone.state, caller)
+          (authenticated_on ~trusted ~now_ms access request))))
 ;;
 
 let manages_operator { request; _ } ~keeper =

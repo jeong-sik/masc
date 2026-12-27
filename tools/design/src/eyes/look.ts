@@ -1,7 +1,7 @@
 // Draws a page at the sizes it is meant for, and tells what came out: the
 // picture, and the facts read from the page and from its pixels.
 import { LOST, MARK, MEANT, OF, OURS } from '../expand.ts'
-import { lengthOf } from '../frames.ts'
+import { isPhone, lengthOf } from '../frames.ts'
 import type { Browser, Page } from './browser.ts'
 import { type Counts, countsOf } from './counts.ts'
 import type { Measured } from './checks.ts'
@@ -132,20 +132,64 @@ export function asWritten(url: string): string {
   try { return decodeURI(own) } catch { return own }
 }
 
+const MAX_TOUCH_POINTS = 5
+
+export type Emulation = {
+  metrics: { width: number; height: number; deviceScaleFactor: number; mobile: boolean }
+  touch: { enabled: true; maxTouchPoints: number } | { enabled: false }
+  mouseTouch: { enabled: true; configuration: 'mobile' } | { enabled: false; configuration: 'desktop' }
+  media: { features: { name: string; value: string }[] }
+}
+
+/**
+ * CDP emulation settings for a frame. Phone frames enable touch and coarse-pointer/no-hover input via
+ * `setTouchEmulationEnabled` + `setEmitTouchEventsForMouse`; non-phone frames reset both so nothing leaks
+ * across frames. `mobile` stays `false` in `setDeviceMetricsOverride` so Blink does not enable
+ * `shrinks_viewport_contents_to_fit`, which silently scales down overflowing phone pages and hides `spill`.
+ */
+export function emulationOf(frame: Frame): Emulation {
+  const phone = isPhone(frame)
+  return {
+    // Keep deviceScaleFactor at 1 so PNG pixel dimensions stay 1:1 with CSS pixels for readPng/measure/find; `fineness` scales output pictures.
+    metrics: { width: frame.width, height: frame.height, deviceScaleFactor: 1, mobile: false },
+    touch: phone ? { enabled: true, maxTouchPoints: MAX_TOUCH_POINTS } : { enabled: false },
+    mouseTouch: phone ? { enabled: true, configuration: 'mobile' } : { enabled: false, configuration: 'desktop' },
+    media: { features: [{ name: 'prefers-color-scheme', value: frame.dark ? 'dark' : 'light' }] },
+  }
+}
+
+export async function emulate(page: Pick<Page, 'call'>, frame: Frame): Promise<void> {
+  const { metrics, touch, mouseTouch, media } = emulationOf(frame)
+  await page.call('Emulation.setDeviceMetricsOverride', metrics)
+  await page.call('Emulation.setTouchEmulationEnabled', touch)
+  await page.call('Emulation.setEmitTouchEventsForMouse', mouseTouch)
+  await page.call('Emulation.setEmulatedMedia', media)
+}
+
 export async function draw(browser: Browser, html: string): Promise<Drawing> {
   const page: Page = await browser.open()
   const refused: string[] = []
+  let active: Frame | undefined
   const shoot = async (clip: Region, scale: number, format: Record<string, unknown>) => {
     const left = await page.run(holdLeft, FAR)
     const { data } = await page.call('Page.captureScreenshot', { ...format, captureBeyondViewport: true, clip: { ...clip, x: clip.x + left, scale } })
+    // WORKAROUND: Chromium <= 158 (crbug.com/581922008, fixed in M159) applies --blink-settings directly to Settings
+    // whenever captureBeyondViewport refreshes WebPreferences, clobbering DevToolsEmulator pointer/hover overrides;
+    // re-apply touch emulation so phone frames keep (pointer: coarse) and (hover: none).
+    if (active && isPhone(active)) await page.call('Emulation.setTouchEmulationEnabled', emulationOf(active).touch)
     if (left) await page.run(letGo)
     return Buffer.from(String(data), 'base64')
   }
   const points = async (clip: Region, scale: number) =>
     readPng(await shoot({ ...clip, width: filling(clip.width, scale), height: filling(clip.height, scale) }, scale, { format: 'png', optimizeForSpeed: true }))
-  const lay = async ({ width, height, dark }: Frame) => {
-    await page.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
-    await page.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] })
+  const lay = async (frame: Frame) => {
+    active = frame
+    await emulate(page, frame)
+    if (!isPhone(frame) && !(await page.run(() => matchMedia('(pointer: fine)').matches))) {
+      // WORKAROUND: Chromium <= 158 (crbug.com/581922008) bypasses DevToolsEmulator when applying --blink-settings,
+      // so disabling touch on a mouseless Linux host reverts to pointer: none until WebPreferences are refreshed.
+      await page.call('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true, captureBeyondViewport: true, clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 } })
+    }
     await page.run(rest)
     // Another width can need letters that no earlier one did.
     await page.run(async () => { await document.fonts.ready })

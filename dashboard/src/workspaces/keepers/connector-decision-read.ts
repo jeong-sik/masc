@@ -3,7 +3,9 @@ import { decodeGateTimeline, resolveGateApproval } from '../../api/dashboard-gat
 import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
 import { decisionFailureText, mayBeDecided, readKeeperToolApprovals } from '../../api/keeper-tool-approvals'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
-import { authSession, canManageWorkspaceContent, canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { authSession, canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { gateDecisionPath } from '../../lib/gate-decision-route'
+import { GATE_DECISION_LOCKED } from '../../lib/gate-approval-labels'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { followReads, type ServerRead } from '../../core/observer-notice'
 import { resourceCache } from '../../core/resource-cache'
@@ -235,8 +237,10 @@ async function send({ decision, keeper, requestId }: TimelineDecision, submissio
     return unconfirmed
   }
   if (decision.kind === 'gate' && submission.kind === 'gate') {
+    const path = gateDecisionPath(decision.item.decisionRoute, authSession.peek())
+    if (path === null) return { ok: false, message: GATE_DECISION_LOCKED }
     const res = await resolveGateApproval(requestId, submission.decision === 'approve'
-      ? { decision: 'approve', rememberRule: false } : { decision: 'reject', reason: submission.reason })
+      ? { decision: 'approve', rememberRule: false } : { decision: 'reject', reason: submission.reason }, path)
     const message = res.decision === 'approve' ? 'Gate 승인' : 'Gate 거절'
     const audited = res.audit_receipts.every(r => r.recorded)
     return { ok: audited, gateResolved: true, message: message + (audited ? ' 처리됨' : ' 처리됨 · 감사 기록 저장 실패') }
@@ -299,7 +303,7 @@ export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boo
   const canWrite = (row: TimelineDecision) => row.outcome === 'waiting' && readers.has(row.keeper) && !settled.has(row.id)
     && (row.decision.kind !== 'input' || row.decision.item.expires > performance.now())
     && (row.decision.kind === 'gate'
-      ? row.decision.inputSource !== null && canManageWorkspaceContent(authSession.peek())
+      ? row.decision.inputSource !== null && gateDecisionPath(row.decision.item.decisionRoute, authSession.peek()) !== null
       : canWriteWorkspaceContent(authSession.peek()))
   const submit = async (row: TimelineDecision, submission: Submission) => {
     const read = sources[row.source]

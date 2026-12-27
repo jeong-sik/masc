@@ -171,6 +171,9 @@ val speech : (string * voice_engine) list -> string -> Otoml.t -> (speech, strin
 (** The table of one speaker, with the station's own speech models. The text is what
     an error calls the table. *)
 
+val country : string -> (string, string) result
+(** The station's two-letter storefront, in uppercase. *)
+
 val with_channels : t -> channel list -> (t, string) result
 (** The station with these channels. Refused when two have the same id, or
     somebody would present two of them in the same hour. *)

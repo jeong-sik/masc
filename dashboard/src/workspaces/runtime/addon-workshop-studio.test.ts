@@ -3,12 +3,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { AddonWorkshop, workshopDecisions } from './addon-workshop'
+import { AddonWorkshop, workshopDecisions, workshopReply } from './addon-workshop'
 import { briefSchema, followKind, journalSchema } from './addon-workshop-contract'
 import {
   brief, catalog, closed, controls, coverage, delivery, fixed, instance, options, progress, revision, run, schema, scope,
 } from './addon-workshop.test-fixture'
 import { referenceSchema } from './addon-workshop-reference'
+import { WorkshopJournal } from './addon-workshop-journal'
 import { readReceipt, workshopOffer, workshopRuns } from './addon-workshop-model'
 
 const loadWiring = vi.hoisted(() => vi.fn())
@@ -151,6 +152,111 @@ it('does not silently rebind a reviewed brief to another catalogue or worker', (
   view.rerender(mount([{ ...options, lane_id: 'elsewhere/catalog' }]))
   expect((screen.getByRole('button', { name: /동의하고 의뢰/ }) as HTMLButtonElement).disabled).toBe(true)
   expect(post).not.toHaveBeenCalled()
+})
+
+it('compares the active request with its own deadline and drops a stale warning on retry', async () => {
+  const until = Date.UTC(2030, 0, 3, 5, 30) / 1000
+  const held = (request_id: string) => ({ request_id, reason: { reason: 'every_slot_held', until, detail: 'private diagnostic' } })
+  const row = (id: string, request_id: string, deadline: unknown) => ({
+    ...run, subject_id: id, fields: { ...run.fields, run: id, publication: null, workshop: {
+      schema: progress.schema, kind: 'waiting', step: 'review', headline: progress.headline, detail: progress.detail,
+      delivery: { ...delivery, review: 'pending', upload: 'pending' }, host_request: { request_id, deadline },
+    } },
+  })
+  const request = row('one', 'opaque-1', until)
+  const show = (rows: unknown[], waiting = [held('opaque-1')], source = coverage, worker = instance, issue?: Record<string, unknown>) =>
+    html`<${AddonWorkshop} epoch=${sessionEpoch.peek()} rows=${rows} coverage=${source}
+      instance=${{ ...worker, host_requests: { waiting, issue } }} offer=${workshopOffer(schema)}
+      enabled=${true} unavailable=${null} refresh=${refresh} showSettings=${vi.fn()} />`
+  const view = render(show([request, row('two', 'opaque-2', until - 100)]))
+  const times = () => Array.from(view.container.querySelectorAll('time'), date => date.dateTime)
+  const risk = () => view.container.querySelector('[data-risk]')
+  const iso = (seconds: number) => new Date(seconds * 1000).toISOString()
+  expect(times()).toEqual([iso(until), iso(until)])
+  expect(risk()?.querySelector('a')?.getAttribute('href')).toBe('#/models')
+  expect(view.container.textContent).not.toContain('private diagnostic')
+  const pair = [request, row('two', 'opaque-2', until - 100)]
+  const both = [held('opaque-1'), held('opaque-2')]
+  // The second card mounts its details only when the operator expands it.
+  const summary = view.container.querySelector<HTMLElement>('.lw-run-summary')!
+  await open(summary)
+  for (const kind of ['result_delivery_failed', 'exact_record_failed', 'ask_record_failed']) {
+    view.rerender(show(pair, both, coverage, instance, { kind, request_id: 'opaque-1' }))
+    const failed = view.container.querySelector('.lw-progress')!
+    expect(failed.querySelector('time, [data-risk]')).toBeNull()
+    const waiting = summary.closest('details')!
+    expect(Array.from(waiting.querySelectorAll('time'), t => t.dateTime)).toEqual([iso(until), iso(until - 100)])
+    expect(waiting.querySelector('[data-risk] a')?.getAttribute('href')).toBe('#/models')
+  }
+  for (const issue of [{ kind: 'result_delivery_failed' }, { kind: 'listing_failed' }, { kind: 'unknown', request_id: 'opaque-1' }]) {
+    view.rerender(show(pair, both, coverage, instance, issue))
+    expect(times()).toEqual([])
+    expect(risk()).toBeNull()
+  }
+  view.rerender(show([row('one', 'opaque-1', until + 10)]))
+  expect(times()).toEqual([iso(until), iso(until + 10)])
+  expect(risk()).toBeNull()
+  view.rerender(show([row('one', 'opaque-1', 'unknown')]))
+  expect(times()).toEqual([iso(until)])
+  expect(risk()).toBeNull()
+  view.rerender(show([row('one', 'opaque-2', until - 10)]))
+  expect(times()).toEqual([])
+  view.rerender(show([request, row('two', 'opaque-1', until + 10)]))
+  expect(times()).toEqual([])
+  view.rerender(show([request], [held('opaque-1'), held('opaque-1')]))
+  expect(times()).toEqual([])
+  view.rerender(show([request], undefined, []))
+  expect(times()).toEqual([])
+  view.rerender(show([request], undefined, coverage, { ...instance, runtime_presence: 'retained' }))
+  expect(times()).toEqual([])
+  view.rerender(show([request], []))
+  expect(times()).toEqual([])
+  expect(post).not.toHaveBeenCalled()
+})
+
+it('reads the worker’s consent boundary and the three starting actions without interpreting the opinion', () => {
+  const item = { ...progress, kind: 'waiting', ask_id: 'decision', written_reply: 'save_and_pause', can_compare: true,
+    delivery: { ...delivery, upload: 'pending' } }
+  const record = (workshop: unknown) => ({ ...run, fields: { ...run.fields, publication: null, workshop } })
+  const button = (choiceId: string) => ({ choiceId, label: choiceId, description: null })
+  const q = { questionId: 'visibility', header: '보관', prompt: '다음 단계', mode: 'single' as const, freeTextHint: null,
+    choices: ['private', 'compare', 'public'].map(button) }
+  const ask = { declaration_id: 'install-1', title: '그림', ask_id: 'decision', asked_at: 1, keeper: null, context: null, questions: [q] }
+  const current = (workshop: unknown) => workshopRuns('studio', [record(workshop)])[0]!
+  expect(workshopReply(ask, current(item))).toBe('directions')
+  expect(workshopReply(ask, current({ ...item, written_reply: undefined }))).toBeUndefined()
+  expect(workshopReply(ask, current({ ...item, can_compare: false }))).toBeUndefined()
+  expect(workshopReply(ask, current({ ...item, ask_id: 'stale' }))).toBeUndefined()
+  expect(workshopReply({ ...ask, keeper: { name: 'someone', called: true } }, current(item))).toBeUndefined()
+  const plans = { recommended: { label: '하늘', approach: '지도를 그린다', move: '경로를 잇는다' },
+    alternative: { label: '땅', approach: '착륙점을 찾는다', move: '깃털을 놓는다' }, reason: '각도', choice: null, original_move: '순서대로 넘긴다' }
+  const other = { ...item, step: 'intake', ask_id: undefined, plan_id: 'decision', plans,
+    original: { run: 'source', attempt: 1, title: '원안' }, brief: { schema: briefSchema, revision, mode: 'propose' },
+    delivery: { ...item.delivery, page: false, gate: 'pending', review: 'pending' } }
+  const planAsk = { ...ask, questions: [{ ...q, questionId: 'approach', choices: ['recommended', 'alternative'].map(button) }] }
+  expect(workshopReply(planAsk, current(other))).toBe('choose')
+  expect(current(other).progress.plans?.originalMove).toBe('순서대로 넘긴다')
+  expect(current({ ...other, plans: { ...plans, recommended: { ...plans.recommended, move: undefined } } }).progress.askId).toBeUndefined()
+  const original = { ...run, subject_id: 'source', fields: { ...run.fields, run: 'source', workshop: { ...progress, comparison_run: 'r1',
+    preview: { schema: 'masc.lane.workshop.preview.v1', revision: 'c'.repeat(64) } } } }
+  const link = (rows: typeof original[]) => workshopDecisions('install-1', [planAsk], workshopRuns('studio', [record(other), ...rows]))
+    .get('decision')?.original?.id
+  expect(link([original])).toBe('source')
+  const observed = workshopRuns('studio', [record(other), original])
+  const bound = (addon_id: string, answer_instance_id: string) =>
+    workshopDecisions('install-1', [{ ...planAsk, addon_id, answer_instance_id }], observed, instance)
+  expect(bound(instance.addon_id, instance.instance_id).get('decision')?.original?.id).toBe('source')
+  expect(bound(instance.addon_id, 'replacement').size).toBe(0)
+  expect(bound('other', instance.instance_id).size).toBe(0)
+  const feedback = { ...original, fields: { ...original.fields, workshop: { ...progress,
+    comparison_run: 'r1', opinion_saved: true } } }
+  const linked = workshopDecisions('install-1', [planAsk], workshopRuns('studio', [record(other), feedback]))
+    .get('decision')?.original
+  expect(linked?.progress.preview).toBeUndefined()
+  expect(linked?.progress.opinionSaved).toBe(true)
+  expect(linked?.progress.saveAndPause).toBe(false)
+  expect(link([original, original])).toBeUndefined()
+  expect(link([{ ...original, fields: { ...original.fields, workshop: { ...original.fields.workshop, comparison_run: 'different' } } }])).toBeUndefined()
 })
 
 it('ties the plan to its own pending card and drops the link after the decision', () => {
@@ -393,6 +499,51 @@ it.each(['unchanged', 'observation first', 'refusal first'])('reopens a refusal 
   expect(calls[1].request_id).not.toBe(calls[0].request_id)
   expect(calls[1].action).toEqual({ ...calls[0].action, expected_seq: latest.fields.workshop.controls.sequence,
     note: '그림 2의 화살표를 크게' })
+})
+
+it('keeps original feedback private until opened and rejects another attempt under the same title', async () => {
+  const note = '<b>이번엔 새가 되어 조종해 보면 어떨까요?</b>'
+  const target = { epoch: sessionEpoch.peek(), instance, offer: workshopOffer(schema), refresh }
+  const opinion = (n: number) => html`<${WorkshopJournal} target=${target} run="source" sequence=${17} opinionForAttempt=${n} />`
+  const attempt = (n: number, opinion: string) => ({ attempt: n, opinion, rounds: [], sessions: [] })
+  for (let i = 0; i < 2; i++) post.mockImplementationOnce(async () => Response.json({ status: 'confirmed', result: {
+    schema: journalSchema, run: 'source', sequence: 17,
+    attempts: [attempt(1, '이전 의견'), { ...attempt(2, note), suggestion: '제작 메모' }],
+  } }))
+  const view = render(opinion(2))
+  const toggle = () => open(screen.getByText('원안에 남긴 의견'))
+  expect(post).not.toHaveBeenCalled()
+  await toggle()
+  expect((await screen.findByText(note)).querySelector('b')).toBeNull()
+  expect(screen.queryByText('이전 의견')).toBeNull()
+  expect(screen.queryByText('제작 메모')).toBeNull()
+  await toggle()
+  expect(screen.queryByText(note)).toBeNull()
+  view.rerender(opinion(1))
+  await toggle()
+  await screen.findByRole('alert')
+  expect(screen.queryByText(note)).toBeNull()
+  expect(screen.queryByText('이전 의견')).toBeNull()
+  expect(post).toHaveBeenCalledTimes(2)
+})
+
+it('shows a saved opinion only inside its journal and reopens choices without commissioning', async () => {
+  const opinion = '<b>새로운 첫 장면은 없을까요?</b>'
+  post.mockImplementationOnce(async () => Response.json({ status: 'confirmed', result: {
+    schema: journalSchema, run: 'r1', sequence: 17, attempts: [{ attempt: 1, opinion, rounds: [], sessions: [] }],
+  } }))
+  const saved = { ...progress, written_reply: 'save_and_pause', opinion_saved: true, can_compare: true, controls: { ...controls, operations: ['reopen'] } }
+  render(mount([{ ...run, fields: { ...run.fields, workshop: saved } }]))
+  expect(screen.queryByText(opinion)).toBeNull()
+  await open(screen.getByText(/남긴 의견 · 담당자별 작업/))
+  const words = await screen.findByText(opinion)
+  expect(words.querySelector('b')).toBeNull()
+  click(/다른 방향·공개 여부 선택/)
+  expect(post).toHaveBeenCalledTimes(1)
+  click(/^선택지 열기$/)
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+  const action = JSON.parse(String(post.mock.calls[1]![1].body)).action
+  expect(action).toEqual({ kind: followKind, operation: 'reopen', run: 'r1', expected_seq: 17, confirm: 'confirm_action' })
 })
 
 it('offers a journal suggestion again after the refusal has been dismissed', async () => {

@@ -8,6 +8,9 @@ module Pins = Design_studio_pins
 module Protocol = Design_studio_protocol
 module Store = Design_studio_store
 
+let render (shown : Protocol.shown) =
+  Design_studio_bytes.name (shown.picture ^ shown.facts)
+
 let picture (kit : Kit.t) (design : Designs.t) draft frame =
   match Drawings.state kit.drawings { draft; brief = design.brief } with
   | Drawings.Drawn drawn -> List.find_opt (fun (shown : Protocol.shown) -> String.equal shown.frame frame) drawn.shown
@@ -38,14 +41,14 @@ let ask (kit : Kit.t) ({ place = { x; y; _ }; _ } as pin : Pins.t) (shown : Prot
   Option.join (Jobs.ask kit.places name ~until act)
 
 let known (kit : Kit.t) (design : Designs.t) ~until ({ place = { draft; frame; _ }; there; _ } as pin : Pins.t) =
-  match there with
-  | Some _ -> pin
-  | None ->
+  match there, pin.picture with
+  | Some _, _ | None, None -> pin
+  | None, Some original ->
     (match Store.read kit.store (fun db -> Drafts.find db ~design:design.name draft) with
      | Ok (Some draft) ->
        (match picture kit design draft frame with
-        | Some shown -> { pin with there = ask kit pin shown ~until }
-        | None -> pin)
+        | Some shown when String.equal original shown.picture -> { pin with there = ask kit pin shown ~until }
+        | Some _ | None -> pin)
      (* The store tells its own trouble. *)
      | Ok None | Error (_ : string) -> pin)
 

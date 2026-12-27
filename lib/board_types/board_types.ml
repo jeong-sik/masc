@@ -149,6 +149,13 @@ end = struct
   let generate () = Random_id.prefixed ~prefix ~bytes:random_bytes
 end
 
+module Author_change_id = struct
+  type t = string
+  let of_string = Random_id.parse_uuid_v7
+  let to_string (id : t) = id
+  let generate = Random_id.uuid_v7
+end
+
 module Agent_id : sig
   type t
   val parse : string -> (t, board_error) result
@@ -242,6 +249,7 @@ type post = {
   audience: audience option; (* None means no recorded audience; never infer it on read. *)
   created_at: float;
   content_updated_at: float; (* Last title, body or author change. *)
+  author_change_id: Author_change_id.t option;
   updated_at: float;   (* Last activity: vote, comment, edit *)
   expires_at: float;   (* 0.0 is permanent; the sweeper removes only a positive time already past. *)
   votes_up: int;
@@ -254,6 +262,9 @@ type post = {
   closed: post_close_state option; (* None = open; absent key on read = open *)
   attachment_ids: string list; (* Canonical att_<64hex> ids; absent key on read = [] *)
 }
+
+let record_author_change post =
+  { post with author_change_id = Some (Author_change_id.generate ()) }
 
 type comment_intake =
   | Takes_comments

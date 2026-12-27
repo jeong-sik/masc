@@ -60,6 +60,14 @@ name: PR type-check (dune build @check)
 # approved in Hive. A pull request from a fork cannot read the check token and
 # shows the job skipped. A native stack is checked at its top, like
 # `type-check`.
+#
+# 2026-12-27: the `design-engine` job. `tools/design` had no pull-request CI
+# gate, so TypeScript or Chromium drawing regressions only surfaced later or in
+# release builds. Changes to `tools/design/`, `addons/design-studio/`,
+# `scripts/build-design-studio.sh` or `.github/actions/check-design-engine/`
+# run `pnpm --dir tools/design typecheck`, `scripts/build-design-studio.sh`,
+# Chromium sandbox verification and `pnpm --dir tools/design test`. A native
+# stack is checked once at its top, like `dashboard` and `type-check`.
 on:
   # workflow_dispatch lets a maintainer re-check a branch on demand, and is the
   # only way to time this job without opening a throwaway source change.
@@ -70,6 +78,11 @@ on:
         required: false
         default: ''
         type: string
+      force_rocq:
+        description: Verify proofs even when this branch has no changes to Rocq inputs
+        required: false
+        default: false
+        type: boolean
       rocq_composition:
         description: Include dependencies between extracted Rocq decisions in the verification run
         required: false
@@ -80,8 +93,8 @@ on:
 permissions:
   contents: read
 
-# No workflow-level concurrency group. Only `changes` queues duplicate
-# stack selections, without replacing a pending run.
+# No workflow-level concurrency group. The selection and type-check jobs
+# queue duplicate stack events separately, without replacing a pending run.
 #
 # A cancelled run leaves `changes` and `type-check` check runs with a
 # cancelled conclusion on its head, and when one head has several check
@@ -94,9 +107,9 @@ permissions:
 # cancelled", task-4888). With the default queue, even a third run of
 # the same head can replace a pending run.
 #
-# A new head does stop the runs of the heads before it: `stop-older-heads`
-# cancels them by run id. Their check runs sit on commits the pull
-# request has left, so none of them is a required check of the new head.
+# Stop older heads immediately on ordinary PRs and stack tops. A lower
+# layer has a short selection job that can rule out work before starting
+# a separate runner. Both paths cancel by run id, never by branch alone.
 
 jobs:
   # A job of its own, because its token can cancel and start workflow runs.
@@ -111,18 +124,21 @@ jobs:
     if: >-
       github.event.action == 'synchronize'
       && github.event.pull_request.head.repo.full_name == github.repository
+      && !(github.event.pull_request.stack.number
+           && github.event.pull_request.stack.position > 0
+           && github.event.pull_request.stack.position < github.event.pull_request.stack.size)
     runs-on: macos-26
     timeout-minutes: 5
     permissions:
       actions: write
-    steps:
+    steps: &stop-older-heads
       # A lower run number keeps a late run from stopping a newer one, and the
       # head comparison leaves the second run of this same head alone. A refused
       # API call shows on this step and does not fail the job: a run that goes on
       # costs a runner and nothing else. A fork's token cannot cancel runs.
       - name: Stop the runs of this pull request's older heads
         continue-on-error: true
-        env:
+        env: &older-head-query
           GH_TOKEN: ${{ github.token }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -130,7 +146,7 @@ jobs:
         run: |
           set -euo pipefail
           older="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/pr-type-check.yml/runs" \
-              -f branch="$HEAD_REF" -f event=pull_request -F per_page=50 \
+              -f branch="$HEAD_REF" -f event=pull_request -F per_page=100 \
             | jq -r --arg repo "$GITHUB_REPOSITORY" --arg head "$HEAD_SHA" --argjson run "$GITHUB_RUN_NUMBER" '
                 .workflow_runs[]
                 | select(.head_repository.full_name == $repo and .head_sha != $head
@@ -143,6 +159,23 @@ jobs:
             gh api --silent --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel" || failed=1
           done <<<"$older"
           exit "$failed"
+
+  stop-older-layer-heads:
+    # Re-read the branch with the original write job. Never pass run ids
+    # or a branch name from the read-only job that handles the PR's code.
+    needs: changes
+    if: >-
+      ${{ !cancelled() && github.event.action == 'synchronize'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.pull_request.stack.number
+      && github.event.pull_request.stack.position > 0
+      && github.event.pull_request.stack.position < github.event.pull_request.stack.size
+      && (needs.changes.result != 'success' || needs.changes.outputs.layer_idle != 'true') }}
+    runs-on: macos-26
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps: *stop-older-heads
 
   changes:
     # A restack sends two synchronize events. Let one selection finish
@@ -162,14 +195,32 @@ jobs:
     timeout-minutes: 9
     permissions:
       contents: read
-      # Look up other jobs only when this diff selects optional tests.
+      # Look up other jobs for optional tests and lower-layer cleanup.
       actions: read
     outputs:
+      # This is a concurrency key, never a reason to pass or skip a check.
+      stack_compile: >-
+        ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize'
+            && github.event.pull_request.head.repo.full_name == github.repository
+            && !startsWith(github.head_ref, 'release/')
+            && github.event.pull_request.stack.number
+            && github.event.pull_request.stack.position > 0
+            && github.event.pull_request.stack.position == github.event.pull_request.stack.size
+            && github.event.pull_request.stack.base.ref == 'main' && steps.filter.outputs.suite_since != ''
+            && format('stack-compile-{0}-{1}-{2}', github.ref, github.sha, steps.filter.outputs.suite_since) || '' }}
+      layer_idle: ${{ steps.layer_runs.outcome == 'success' && steps.layer_runs.outputs.idle == 'true' }}
       src: ${{ steps.filter.outputs.src }}
       dashboard_since: ${{ steps.filter.outputs.dashboard_since }}
       dashboard_elsewhere: ${{ steps.share.outcome == 'success' && steps.share.outputs.dashboard_elsewhere == 'true' }}
-      rocq: ${{ steps.filter.outputs.rocq }}
+      rocq: >-
+        ${{ steps.filter.outputs.rocq == 'true' &&
+            (steps.manual_proofs.outcome != 'success' || steps.manual_proofs.outputs.unchanged != 'true') }}
       radio_web: ${{ steps.filter.outputs.radio_web }}
+      run_alphatex: >-
+        ${{ steps.filter.outputs.alphatex == 'true' &&
+            (steps.share.outcome != 'success' || steps.share.outputs.alphatex_elsewhere != 'true') }}
+      design_engine: ${{ steps.filter.outputs.design_engine }}
+      design_engine_elsewhere: ${{ steps.share.outcome == 'success' && steps.share.outputs.design_engine_elsewhere == 'true' }}
       graphql_schema: ${{ steps.filter.outputs.graphql_schema }}
       binary_free: ${{ steps.filter.outputs.binary_free }}
       suite_since: ${{ steps.filter.outputs.suite_since }}
@@ -182,6 +233,32 @@ jobs:
              (steps.select.outputs.suites != '' &&
               (steps.share.outcome != 'success' || steps.share.outputs.ocaml_elsewhere != 'true'))) }}
     steps:
+      # A restack can queue two jobs per layer even when only the current
+      # head is active. Only a complete page including this run proves that
+      # there is no earlier head left to stop.
+      - name: Check for unfinished runs on a lower layer
+        id: layer_runs
+        if: >-
+          github.event.action == 'synchronize'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && github.event.pull_request.stack.number
+          && github.event.pull_request.stack.position > 0
+          && github.event.pull_request.stack.position < github.event.pull_request.stack.size
+        continue-on-error: true
+        timeout-minutes: 1
+        env: *older-head-query
+        shell: bash
+        run: |
+          set -euo pipefail
+          idle="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/pr-type-check.yml/runs" \
+              -f branch="$HEAD_REF" -f event=pull_request -F per_page=100 \
+            | jq -sr --arg head "$HEAD_SHA" --argjson id "$GITHUB_RUN_ID" '
+                length == 1 and (.[0] |
+                  (.workflow_runs | type == "array") and .total_count == (.workflow_runs | length)
+                  and any(.workflow_runs[]; .id == $id and .head_sha == $head)
+                  and all(.workflow_runs[]; .head_sha == $head or .status == "completed"))')"
+          echo "idle=$idle" >> "$GITHUB_OUTPUT"
+
       # The filter needs no checkout or REST call. The file list is the difference between
       # the pull request's merge commit and its first parent (the base branch,
       # lower stack layers included), read with a blobless two-commit fetch:
@@ -215,10 +292,14 @@ jobs:
           printf 'payload base.sha: %s\n' "${BASE_SHA:-none}"
           printf 'payload stack: %s\n' "${STACK_JSON:-none}"
           if [ -z "${PR_NUMBER:-}" ]; then
-            echo "workflow_dispatch — no PR to filter, running the check"
+            echo "workflow_dispatch — check server and radio, then compare proof inputs on topic branches"
             echo "src=true" >> "$GITHUB_OUTPUT"
             echo "rocq=true" >> "$GITHUB_OUTPUT"
             echo "radio_web=true" >> "$GITHUB_OUTPUT"
+            # Alphatex has its own full manual dispatch.
+            echo "alphatex=false" >> "$GITHUB_OUTPUT"
+            # Design Studio engine has its own manual dispatch input in pr-check.yml.
+            echo "design_engine=false" >> "$GITHUB_OUTPUT"
             # The Hive check groups its result under the pull request number
             # (--contextId), which a dispatch does not have.
             echo "graphql_schema=false" >> "$GITHUB_OUTPUT"
@@ -248,12 +329,13 @@ jobs:
           export GIT_CONFIG_KEY_0=http.extraheader
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
           git -C "$work" fetch -q --depth=2 --filter=blob:none origin "$GITHUB_SHA"
-          # Read the selector and its radio inputs from the same merge
-          # commit as the workflow and both test jobs.
+          # Read the selector, Dune dependency helper and radio inputs from the
+          # same merge commit as the workflow and both test jobs.
           decider="$RUNNER_TEMP/pr-source-changes"
           mkdir -p "$decider"
           decide="$decider/pr_source_changes.py"
           git -C "$work" show "$GITHUB_SHA:scripts/ci/pr_source_changes.py" > "$decide"
+          git -C "$work" show "$GITHUB_SHA:scripts/ci/dune_deps.py" > "$decider/dune_deps.py"
           git -C "$work" show "$GITHUB_SHA:scripts/ci/radio-pr.json" > "$decider/radio-pr.json"
           # Resolve and diff a stack base once. An incomplete decision must
           # fail this required job, since skipped checks satisfy the ruleset.
@@ -269,6 +351,8 @@ jobs:
               "src=\(.src|flag)",
               "rocq=\(.rocq|flag)",
               "radio_web=\(.radio_web|flag)",
+              "alphatex=\(.alphatex|flag)",
+              "design_engine=\(.design_engine|flag)",
               "graphql_schema=\(.graphql_schema|flag)",
               "binary_free=\(.binary_free|flag)",
               "dashboard_since=\(.dashboard_since|base)",
@@ -382,6 +466,26 @@ jobs:
         with:
           persist-credentials: false
 
+      # Only a successful comparison can narrow a manual run. A timeout or
+      # missing result leaves rocq=true. PRs keep the merge-tree decision.
+      - name: Compare proof inputs on a manually selected branch
+        id: manual_proofs
+        if: github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_ROCQ: ${{ inputs.force_rocq }}
+          ROCQ_COMPOSITION: ${{ inputs.rocq_composition }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          python3 scripts/ci/manual_rocq.py >> "$GITHUB_OUTPUT"
+
       # Wheels only, each pinned by hash, nothing resolved on the runner.
       - name: Install the radio add-on's Python packages
         if: steps.filter.outputs.radio_web == 'true'
@@ -419,7 +523,9 @@ jobs:
         id: share
         if: >-
           steps.select.outcome == 'success' && github.run_attempt == '1'
-          && (steps.select.outputs.suites != '' || steps.filter.outputs.dashboard_since != '')
+          && (steps.select.outputs.suites != '' || steps.filter.outputs.dashboard_since != ''
+              || steps.filter.outputs.design_engine == 'true'
+              || (steps.filter.outputs.alphatex == 'true' && github.event.pull_request.stack.number))
         continue-on-error: true
         timeout-minutes: 2
         env:
@@ -427,7 +533,9 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SINCE: ${{ steps.filter.outputs.suite_since }}
           HAS_SUITES: ${{ steps.select.outputs.suites != '' }}
+          ALPHATEX_STACK: ${{ steps.filter.outputs.alphatex == 'true' && github.event.pull_request.stack.number != null }}
           DASHBOARD_SINCE: ${{ steps.filter.outputs.dashboard_since }}
+          DESIGN_ENGINE: ${{ steps.filter.outputs.design_engine }}
         shell: bash
         run: |
           set -euo pipefail
@@ -437,6 +545,12 @@ jobs:
               --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --since "$SINCE" < "$runs")"; then
             ocaml="$(jq -r '.ocaml // ""' <<< "$coverage")"
             dashboard="$(jq -r '.dashboard // ""' <<< "$coverage")"
+            alphatex="$(jq -r '.alphatex // ""' <<< "$coverage")"
+            design_engine="$(jq -r '.design_engine // ""' <<< "$coverage")"
+            if [ -n "$alphatex" ] && [ "$ALPHATEX_STACK" = true ]; then
+              printf 'The Alphatex stack tests from `%s` to `%s` run in %s.\n' "$SINCE" "$GITHUB_SHA" "$alphatex" >> "$GITHUB_STEP_SUMMARY"
+              echo "alphatex_elsewhere=true" >> "$GITHUB_OUTPUT"
+            fi
             if [ -n "$ocaml" ] && [ "$HAS_SUITES" = true ]; then
               printf 'The OCaml suites from `%s` to `%s` run in %s.\n' "$SINCE" "$GITHUB_SHA" "$ocaml" >> "$GITHUB_STEP_SUMMARY"
               echo "ocaml_elsewhere=true" >> "$GITHUB_OUTPUT"
@@ -445,9 +559,23 @@ jobs:
               printf 'The dashboard checks from `%s` to `%s` run in %s.\n' "$SINCE" "$GITHUB_SHA" "$dashboard" >> "$GITHUB_STEP_SUMMARY"
               echo "dashboard_elsewhere=true" >> "$GITHUB_OUTPUT"
             fi
+            if [ -n "$design_engine" ] && [ "$DESIGN_ENGINE" = true ]; then
+              printf 'The Design Studio engine checks from `%s` to `%s` run in %s.\n' "$SINCE" "$GITHUB_SHA" "$design_engine" >> "$GITHUB_STEP_SUMMARY"
+              echo "design_engine_elsewhere=true" >> "$GITHUB_OUTPUT"
+            fi
           else
             echo "::warning::could not tell whether another run tests this merge commit; testing it here"
           fi
+
+  alphatex-native:
+    # Only stack events always include Swift. Match the full job name in
+    # pr_first_run.py so an ordinary web-only run cannot cover a stack.
+    name: ${{ github.event.pull_request.stack.number && 'alphatex-stack' || 'alphatex-native' }}
+    needs: changes
+    if: needs.changes.outputs.run_alphatex == 'true'
+    uses: ./.github/workflows/alphatex-native.yml
+    with:
+      since: ${{ needs.changes.outputs.suite_since }}
 
   binary-free:
     needs: changes
@@ -465,6 +593,16 @@ jobs:
 
   type-check:
     needs: [changes]
+    # Both required jobs run. Only a duplicate of the very same stack
+    # checkout waits, without occupying a runner while the first compiles.
+    concurrency:
+      group: >-
+        ${{ github.run_attempt == '1' && needs.changes.outputs.stack_compile
+            || format('compile-single-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
+    permissions:
+      contents: read
+      actions: read
     # Skipped here rather than at the workflow level so the check context
     # always exists; a skipped conclusion satisfies a required status check —
     # which is exactly why `changes` must be required alongside this job
@@ -521,7 +659,58 @@ jobs:
         with:
           install-flags: --with-test
 
+      # A second job still installs its own dependencies. A new runner
+      # image, different packages, lookup errors or a failed build all
+      # require the actual compiler. Never share a queued type-check.
+      - name: Identify the stack type-check inputs
+        id: compile_inputs
+        if: github.run_attempt == '1' && needs.changes.outputs.stack_compile != ''
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SINCE: ${{ needs.changes.outputs.suite_since }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          inventory="$RUNNER_TEMP/stack-dune-inventory"
+          {
+            printf '%s\n' "$GITHUB_REPOSITORY" "$GITHUB_REF" "$GITHUB_SHA" "$HEAD_SHA" "$SINCE" \
+              "${ImageOS:?}" "${ImageVersion:?}" "${RUNNER_ARCH:?}" "$DUNE_JOBS"
+            dpkg-query -W
+            opam --version
+            opam list --installed --short --columns=package,source-hash,vc-ref --color=never
+            opam exec -- ocamlc -config
+            opam exec -- dune --version
+          } > "$inventory"
+          sha256sum < "$inventory" > "$RUNNER_TEMP/stack-dune-inputs.sha256"
+
+      - name: Check for a completed stack compilation
+        id: compiled
+        if: steps.compile_inputs.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SINCE: ${{ needs.changes.outputs.suite_since }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          peer="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pr-type-check.yml/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=100" \
+            | python3 -I scripts/ci/pr_first_run.py --merge "$GITHUB_SHA" --run-number "$GITHUB_RUN_NUMBER" \
+              --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --since "$SINCE" --head "$HEAD_SHA" \
+              --compiled "$RUNNER_TEMP/stack-dune-inputs.sha256")"
+          if [[ "$peer" =~ ^[1-9][0-9]*$ ]]; then
+            printf 'Verified the completed `dune build @check` for `%s` and these dependencies in %s/%s/actions/runs/%s.\n' \
+              "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$peer" >> "$GITHUB_STEP_SUMMARY"
+            echo "verified=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Type-check the tree (dune build @check)
+        id: compile
+        if: steps.compiled.outcome != 'success' || steps.compiled.outputs.verified != 'true'
         run: |
           checked_commit=$(git rev-parse HEAD)
           if [ "$checked_commit" != "$GITHUB_SHA" ]; then
@@ -530,6 +719,16 @@ jobs:
           fi
           echo "Type-checking $checked_commit"
           opam exec -- dune build --root . @check
+
+      - name: Publish the stack type-check inputs
+        if: steps.compile_inputs.outcome == 'success' && steps.compile.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/stack-dune-inputs.sha256
+          archive: false
+          retention-days: 1
+          if-no-files-found: error
 
       # The radio add-on asks masc-radio-recording which recording is the same
       # song, and nothing else judges it. masc-addon-worker reads the station's
@@ -741,3 +940,21 @@ jobs:
       - uses: ./.github/actions/check-dashboard
         with:
           since: ${{ needs.changes.outputs.dashboard_since }}
+
+  design-engine:
+    # The merge sweep reads the newest check of each name. A skipped copy
+    # must leave the original design-engine result visible if it later fails.
+    name: ${{ needs.changes.outputs.design_engine_elsewhere == 'true' && 'design-engine (duplicate)' || 'design-engine' }}
+    needs: [changes]
+    if: needs.changes.outputs.design_engine == 'true' && needs.changes.outputs.design_engine_elsewhere != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      # The steps below install packages and execute PR test code; keep the
+      # job token out of .git/config, as in type-check and dashboard.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/check-design-engine

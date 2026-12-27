@@ -7,19 +7,23 @@
 (** {1 Operator labels} *)
 
 type label_request =
-  { label_notes_hash : string
+  { label_notes_hash : Eval_calibration.notes_hash
   ; label_verdict : Eval_calibration.label_verdict
   ; label_reason : string
+  ; selected_note : Harness_note.t option
   }
+
+type write_error = Note_changed | Source_unavailable
 
 val parse_label_body : string -> (label_request, string) result
 (** Parse the harness-label POST body:
     [{"notes_hash": <64 hex>, "verdict": "approve" | "reject",
-      "reason": <string>}].
+      "reason": <string>, "shared_note"?: <exact submission preview>}].
     The verdict is the one the human holds, not agreement with the machine:
     divergence mining compares it against the evaluator's verdict under the
     same notes hash. *)
 
-val record_operator_label : base_path:string -> labeler:string -> label_request -> unit
-(** Append the label to the calibration ledger, joined to its verdict by
-    [label_notes_hash]. *)
+val record_operator_label :
+  config:Workspace.config -> labeler:string -> label_request -> (unit, write_error) result
+(** Verify an optional quotation against the retained submission before
+    appending the judgment. A mismatch writes nothing. *)

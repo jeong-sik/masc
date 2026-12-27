@@ -282,12 +282,22 @@ type http_reply =
         result;
     }
   | Reply_board_create of { modal_submission_id : int; result : (unit, http_error) result }
+  | Reply_goal_measure of {
+      modal_submission_id : int;
+      target : Nav.goal_measure_target;
+      result : (Wire_goals.mcp_tool_ack, http_error) result;
+    }
   | Reply_task_create of {
       modal_submission_id : int;
       result : (Wire_goals.mcp_tool_ack, http_error) result;
     }
   | Reply_board_comment of { post_id : string; modal_submission_id : int; result : (unit, http_error) result }
   | Reply_board_vote of { post_id : string; result : (unit, http_error) result }
+  | Reply_board_author of {
+      post_id : string;
+      modal_submission_id : int;
+      result : (Wire_board.author_receipt, http_error) result;
+    }
   | Reply_board_delete of { post_id : string; modal_submission_id : int; result : (unit, http_error) result }
   | Reply_wiki_index of (Wire_wiki.wiki_index, http_error) result
   | Reply_wiki_page of {
@@ -308,6 +318,7 @@ type http_reply =
     }
   | Reply_artifact_detail of {
       id : string;
+      requested_at : Clock.Mono.t;
       result : (Wire_artifacts.published_artifact_detail, http_error) result;
     }
   | Reply_artifact_checks of
@@ -528,6 +539,10 @@ type http_reply =
       target : Wire_addon_impact.log_target;
       started_at : Clock.Mono.t;
       result : (Wire_addon_impact.logs, http_error) result;
+    }
+  | Reply_study of {
+      generation : int;
+      result : (Wire_study.reply, http_error) result;
     }
   | Reply_lane_addon_asks of
       (Wire_lane_addons.lane_addon_ask_row list, http_error) result

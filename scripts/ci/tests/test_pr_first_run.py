@@ -1,11 +1,14 @@
-"""Which run of a PR merge commit does each optional check."""
+"""Which run of a PR merge commit does the work for each check."""
 
+from collections.abc import Mapping
 from contextlib import redirect_stdout
+import hashlib
 from io import StringIO
 import json
 from pathlib import Path
 import runpy
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -70,24 +73,61 @@ def answer(runs: list[dict[str, object]], run_number: int,
 
 
 class FirstRunTests(unittest.TestCase):
+    def test_only_a_real_full_stack_job_can_cover_the_alphatex_tests(self) -> None:
+        caller = job(name=f"targeted-ocaml {SINCE}", conclusion="skipped")
+        name = "alphatex-stack / Compile and run the alphatex native harnesses"
+        for state in ("queued", "in_progress", "completed"):
+            with self.subTest(state=state):
+                native = job(state, "success" if state == "completed" else None, name=name)
+                result = coverage([run(8), run(7)], 7, [caller, native], peer=8)
+                self.assertEqual(result, {"ocaml": None, "dashboard": None, "alphatex": run(8)["html_url"], "design_engine": None})
+
+        full = job(name=name)
+        browser = job(name="alphatex-native / Compile and run the alphatex native harnesses")
+        for jobs in ([caller, browser], [caller, job(name="alphatex-stack", conclusion="skipped")],
+                     [caller, full, full], [job(since=OTHER_MERGE), full],
+                     [caller, job(name=name, attempt=2)], [caller, job(name=name, conclusion="cancelled")],
+                     [caller, job(name=name, conclusion="failure")]):
+            with self.subTest(jobs=jobs):
+                self.assertIsNone(coverage([run(7)], 8, jobs)["alphatex"])
+        self.assertIsNone(coverage([run(7)], 8, [caller, full], incomplete=True)["alphatex"])
+        self.assertIsNone(coverage([run(7, merge=OTHER_MERGE)], 8, [caller, full])["alphatex"])
+
     def test_dashboard_without_dune_suites_still_has_a_comparison_base(self) -> None:
         caller = job(name=f"targeted-ocaml {SINCE}", conclusion="skipped")
         for state in ("queued", "in_progress", "completed"):
             with self.subTest(state=state):
                 dashboard = job(state, "success" if state == "completed" else None, name="dashboard")
                 self.assertEqual(coverage([run(8), run(7)], 8, [caller, dashboard]),
-                                 {"ocaml": None, "dashboard": run(7)["html_url"]})
+                                 {"ocaml": None, "dashboard": run(7)["html_url"], "alphatex": None, "design_engine": None})
+
+    def test_design_engine_without_dune_suites_can_be_shared_from_one_real_job(self) -> None:
+        caller = job(name=f"targeted-ocaml {SINCE}", conclusion="skipped")
+        for state in ("queued", "in_progress", "completed"):
+            with self.subTest(state=state):
+                engine = job(state, "success" if state == "completed" else None, name="design-engine")
+                self.assertEqual(coverage([run(8), run(7)], 8, [caller, engine]),
+                                 {"ocaml": None, "dashboard": None, "alphatex": None, "design_engine": run(7)["html_url"]})
+        for rows in (
+            [caller, job(name="design-engine (duplicate)")],
+            [caller, job(name="design-engine", conclusion="failure")],
+            [caller, job(name="design-engine", conclusion="skipped")],
+            [caller, job(name="design-engine", attempt=2)],
+            [job(since=OTHER_MERGE), job(name="design-engine")],
+        ):
+            with self.subTest(rows=rows):
+                self.assertIsNone(coverage([run(7)], 8, rows)["design_engine"])
 
     def test_ocaml_and_dashboard_have_independent_results(self) -> None:
         url = run(7)["html_url"]
         for conclusion in ("cancelled", "failure", "skipped", "timed_out"):
             with self.subTest(conclusion=conclusion):
                 self.assertEqual(coverage([run(7)], 8, [job(), job(name="dashboard", conclusion=conclusion)]),
-                                 {"ocaml": url, "dashboard": None})
+                                 {"ocaml": url, "dashboard": None, "alphatex": None, "design_engine": None})
                 self.assertEqual(coverage([run(7)], 8, [job(conclusion=conclusion), job(name="dashboard")]),
-                                 {"ocaml": None, "dashboard": url})
+                                 {"ocaml": None, "dashboard": url, "alphatex": None, "design_engine": None})
         self.assertEqual(coverage([run(7)], 8, [job(), job(name="dashboard")]),
-                         {"ocaml": url, "dashboard": url})
+                         {"ocaml": url, "dashboard": url, "alphatex": None, "design_engine": None})
 
     def test_dashboard_needs_one_actual_job_and_an_unambiguous_base(self) -> None:
         dashboard = job(name="dashboard")
@@ -100,7 +140,7 @@ class FirstRunTests(unittest.TestCase):
 
     def test_reruns_other_refs_incomplete_pages_and_failed_runs_do_not_cover_either_job(self) -> None:
         jobs = [job(), job(name="dashboard")]
-        neither = {"ocaml": None, "dashboard": None}
+        neither = {"ocaml": None, "dashboard": None, "alphatex": None, "design_engine": None}
         for candidate in (run(7, attempt=2), run(7, ref="refs/pull/43/merge"), run(7, merge=OTHER_MERGE),
                           run(7, "completed", "failure"), run(7, "completed", "cancelled"),
                           run(7, "unknown"), run(7, "queued", "cancelled"), run(8)):
@@ -131,9 +171,9 @@ class FirstRunTests(unittest.TestCase):
         tests = [job("queued", None), job("in_progress", None, name="dashboard")]
         selecting = [job("in_progress", None, name="changes")]
         self.assertEqual(coverage(runs, 8, [], selections=selecting),
-                         {"ocaml": None, "dashboard": None})
+                         {"ocaml": None, "dashboard": None, "alphatex": None, "design_engine": None})
         self.assertEqual(coverage(runs, 7, tests, peer=8),
-                         {"ocaml": run(8)["html_url"], "dashboard": run(8)["html_url"]})
+                         {"ocaml": run(8)["html_url"], "dashboard": run(8)["html_url"], "alphatex": None, "design_engine": None})
 
     def test_a_peer_must_have_finished_its_own_selection(self) -> None:
         tests = [job("queued", None), job("queued", None, name="dashboard")]
@@ -143,22 +183,22 @@ class FirstRunTests(unittest.TestCase):
                            [job(name="changes", conclusion="failure")]):
             with self.subTest(selections=selections):
                 self.assertEqual(coverage([run(8), run(7)], 7, tests, peer=8, selections=selections),
-                                 {"ocaml": None, "dashboard": None})
+                                 {"ocaml": None, "dashboard": None, "alphatex": None, "design_engine": None})
 
     def test_queued_failure_report_cannot_replace_a_real_test(self) -> None:
         tests = [job("queued", None), job(name="dashboard")]
         for selection in (selected("skipped"), selected("failure"), job(name="changes")):
             with self.subTest(selection=selection):
                 self.assertEqual(coverage([run(8)], 7, tests, peer=8, selections=[selection]),
-                                 {"ocaml": None, "dashboard": run(8)["html_url"]})
+                                 {"ocaml": None, "dashboard": run(8)["html_url"], "alphatex": None, "design_engine": None})
 
     def test_missing_and_unsettled_jobs_do_not_cover_a_reversed_pair(self) -> None:
         for state in ("pending", "waiting"):
             with self.subTest(state=state):
                 jobs = [job(state, None), job(state, None, name="dashboard")]
                 self.assertEqual(coverage([run(8)], 7, jobs, peer=8),
-                                 {"ocaml": None, "dashboard": None})
-        self.assertEqual(coverage([run(8)], 7, [], peer=8), {"ocaml": None, "dashboard": None})
+                                 {"ocaml": None, "dashboard": None, "alphatex": None, "design_engine": None})
+        self.assertEqual(coverage([run(8)], 7, [], peer=8), {"ocaml": None, "dashboard": None, "alphatex": None, "design_engine": None})
 
     def test_a_first_run_that_ended_without_success_leaves_nothing_to_rely_on(self):
         for conclusion in ("failure", "cancelled", "timed_out", "startup_failure"):
@@ -174,6 +214,81 @@ class FirstRunTests(unittest.TestCase):
     def test_a_skipping_second_run_does_not_stand_in_for_a_cancelled_first(self):
         runs = [run(9), run(8, "completed", "success"), run(7, "completed", "cancelled")]
         self.assertEqual(answer(runs, 9), "")
+
+
+class CompiledRunTests(unittest.TestCase):
+    head = "d" * 40
+    data = b"inputs for this compiler and switch\n"
+    file = "stack-dune-inputs.sha256"
+    digest = "sha256:" + hashlib.sha256(data).hexdigest()
+    owner = {"head_repository": {"full_name": REPO}, "event": "pull_request",
+             "path": ".github/workflows/pr-type-check.yml", "head_sha": head}
+    compiler = job(name="Type-check the tree (dune build @check)")
+    publish = job(name="Publish the stack type-check inputs")
+    built = {**job(name="type-check"), "steps": [compiler, publish]}
+    upload = {"name": file, "expired": False, "digest": digest}
+
+    def source(self, *, peer: int = 7, extra_runs: int = 0, extra_jobs: int = 0,
+               extra_artifacts: int = 0, attributes: Mapping[str, object] | None = None,
+               jobs: list[dict[str, object]] | None = None,
+               artifacts: list[dict[str, object]] | None = None) -> str:
+        runs = [{**run(8), **self.owner}, {**run(peer), **self.owner, **(attributes or {})}]
+        records = [selected(), job(), self.built] if jobs is None else jobs
+        files = [self.upload] if artifacts is None else artifacts
+        page = json.dumps({"total_count": len(runs) + extra_runs, "workflow_runs": runs})
+
+        def api(command: list[str], *, text: bool) -> str:
+            prefix = f"repos/{REPO}/actions/runs/{100 + peer}/"
+            self.assertEqual(command[:2], ["gh", "api"])
+            self.assertTrue(text)
+            if command[2] == prefix + "jobs?filter=latest&per_page=100":
+                return json.dumps({"total_count": len(records) + extra_jobs, "jobs": records})
+            self.assertEqual(command[2], prefix + "artifacts?per_page=100")
+            return json.dumps({"total_count": len(files) + extra_artifacts, "artifacts": files})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, self.file)
+            path.write_bytes(self.data)
+            args = [str(SCRIPT), "--merge", MERGE, "--run-number", "8", "--repo", REPO,
+                    "--ref", REF, "--since", SINCE, "--head", self.head, "--compiled", str(path)]
+            output = StringIO()
+            with (patch.object(sys, "argv", args), patch.object(sys, "stdin", StringIO(page)),
+                  patch("subprocess.check_output", side_effect=api), redirect_stdout(output)):
+                runpy.run_path(str(SCRIPT), run_name="__main__")
+            return output.getvalue().strip()
+
+    def test_either_dispatch_can_compile_first(self) -> None:
+        self.assertEqual(self.source(), "107")
+        self.assertEqual(self.source(peer=9), "109")
+        self.assertEqual(self.source(attributes=run(7, "completed", "success")), "107")
+        marker = job(name=f"targeted-ocaml {SINCE}", conclusion="skipped")
+        self.assertEqual(self.source(jobs=[selected("skipped"), marker, self.built]), "107")
+
+    def test_wrong_source_and_incomplete_pages_require_compiling(self) -> None:
+        for attributes in ({"head_sha": OTHER_MERGE}, {"head_repository": {"full_name": "fork/repo"}},
+                           {"event": "workflow_dispatch"}, {"path": "other.yml"}, {"id": 108},
+                           run(7, attempt=2), run(7, merge=OTHER_MERGE), run(7, ref="refs/pull/9/merge"),
+                           run(7, "completed", "cancelled"), run(7, "completed", "failure")):
+            with self.subTest(attributes=attributes):
+                self.assertEqual(self.source(attributes=attributes), "")
+        self.assertEqual(self.source(extra_runs=1), "")
+        self.assertEqual(self.source(extra_jobs=1), "")
+        self.assertEqual(self.source(extra_artifacts=1), "")
+        self.assertEqual(self.source(jobs=[selected(), job(since=OTHER_MERGE), self.built]), "")
+
+    def test_pending_failed_and_reused_jobs_cannot_supply_a_compilation(self) -> None:
+        for change in ({"status": "in_progress"}, {"conclusion": "failure"}, {"run_attempt": 2},
+                       {"steps": [self.compiler]}, {"steps": [self.compiler, self.compiler, self.publish]},
+                       {"steps": [{**self.compiler, "conclusion": "skipped"}, self.publish]},
+                       {"steps": [self.compiler, {**self.publish, "conclusion": "skipped"}]}):
+            with self.subTest(change=change):
+                self.assertEqual(self.source(jobs=[selected(), job(), {**self.built, **change}]), "")
+
+    def test_a_filename_alone_cannot_supply_the_compilation(self) -> None:
+        for files in ([], [self.upload, self.upload], [{**self.upload, "digest": "sha256:other"}],
+                      [{**self.upload, "expired": True}], [{**self.upload, "name": "other.sha256"}]):
+            with self.subTest(files=files):
+                self.assertEqual(self.source(artifacts=files), "")
 
 
 if __name__ == "__main__":

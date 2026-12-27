@@ -280,10 +280,17 @@ async function everything(): Promise<Record<string, number>> {
 
 // -- Calls of which it is known what they keep. --
 
-/** A call that makes one draft of a design. Gives its number. */
+/**
+ * A call that makes one draft of a design. Gives its number. A program that draws and is still starting can take
+ * longer than a call waits. Then the call is refused and nothing is kept, and the Keeper sends it again, as it was
+ * told to. A call that kept its draft is never sent again.
+ */
 export async function keeps(name: string, keeper: string, tool: string, args: object, design: string): Promise<number> {
-  const before = await newest(design), { refused } = await call(name, keeper, tool, args), after = await newest(design)
-  check(`${name}: makes one draft`, !refused && after === before + 1, `${before} before, ${after} after`)
+  const MOST_CALLS = 10, before = await newest(design)
+  let told = await call(name, keeper, tool, args)
+  for (let count = 2; told.refused && told.text.includes('Send the same call again') && count <= MOST_CALLS; count++) told = await call(`${name}-${count}`, keeper, tool, args)
+  const after = await newest(design)
+  check(`${name}: makes one draft`, !told.refused && after === before + 1, `${before} before, ${after} after`)
   return after
 }
 

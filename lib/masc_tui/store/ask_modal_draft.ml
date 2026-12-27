@@ -92,6 +92,11 @@ let ask_modal_all_answered (modal : Model.ask_modal) =
        (fun q -> Option.is_some (ask_question_response modal q))
        modal.Model.ask.questions
 
+let escape_discards_draft (modal : Model.ask_modal) =
+  Option.is_some modal.lane_addon_declaration_id && not modal.editing_free_text
+  && List.exists (fun question -> Option.is_some (ask_question_response modal question))
+       modal.ask.questions
+
 let ask_modal_build_answers (modal : Model.ask_modal) =
   let rec loop idx acc = function
     | [] ->
@@ -103,22 +108,10 @@ let ask_modal_build_answers (modal : Model.ask_modal) =
   in
   loop 0 [] modal.Model.ask.questions
 
-let ask_live_status (m : Model.t) (ask_id : string) : Model.ask_live_status =
+let keeper_ask_status (m : Model.t) (ask_id : string) : Model.ask_live_status =
   let attn_id = "ask:" ^ ask_id in
-  let installation =
-    match m.ask_modal with
-    | Some modal when String.equal modal.ask.ask_id ask_id -> modal.lane_addon_declaration_id
-    | Some _ | None -> None
-  in
-  match installation with
-  | Some id ->
-      let matches (row : Wire_lane_addons.lane_addon_ask_row) =
-        String.equal row.ask_id ask_id && String.equal row.declaration_id id
-      in
-      if List.exists matches (Runtime_addons_store.open_lane_addon_asks m.runtime)
-      then Model.Ask_live_open else Model.Ask_live_closed
-  | None when Attention.is_in_flight ~id:attn_id m.Model.attention -> Model.Ask_live_in_flight
-  | None ->
+  if Attention.is_in_flight ~id:attn_id m.Model.attention then Model.Ask_live_in_flight
+  else
     let open_in_attention =
       List.exists
         (fun (e : Attention.entry) ->
@@ -135,7 +128,22 @@ let ask_live_status (m : Model.t) (ask_id : string) : Model.ask_live_status =
               false)
         m.Model.attention.items
     in
-    if open_in_attention then Model.Ask_live_open else Model.Ask_live_closed
+    if open_in_attention then Model.Ask_live_open
+    else Model.Ask_live_closed
+
+(* Each installation chooses its own ask ids. The same id from another
+   installation or a Keeper cannot keep this sheet open for submission. *)
+let ask_live_status (m : Model.t) (modal : Model.ask_modal) =
+  match modal.lane_addon_declaration_id with
+  | None -> keeper_ask_status m modal.ask.ask_id
+  | Some declaration_id ->
+      let matches (row : Wire_lane_addons.lane_addon_ask_row) =
+        String.equal row.declaration_id declaration_id
+        && String.equal row.ask_id modal.ask.ask_id
+      in
+      if List.exists matches (Runtime_addons_store.open_lane_addon_asks m.runtime)
+      then Model.Ask_live_open
+      else Model.Ask_live_closed
 
 let ask_modal_for ?preselect_choice_1based (ask : Wire_approvals.ask_row) : Model.ask_modal =
   let per_question, cursor =
@@ -158,6 +166,7 @@ let ask_modal_for ?preselect_choice_1based (ask : Wire_approvals.ask_row) : Mode
   {
     ask;
     Model.lane_addon_declaration_id = None;
+    opens_study = false;
     Model.question_idx = 0;
     cursor;
     Model.prompt_scroll = 0;
@@ -184,6 +193,15 @@ let ask_modal_for_lane_addon ~lang (row : Wire_lane_addons.lane_addon_ask_row) :
     if String.equal (String.trim row.title) "" then row.declaration_id
     else row.title
   in
+  let append context note =
+    let message = Say.resolve lang note in
+    Some (match context with None -> message | Some text -> text ^ "\n\n" ^ message) in
+  let context = match row.study with
+    | Some Wire_lane_addons.Study_disabled ->
+        append row.context (Say.make
+          ~ko:"꺼 둔 퀴즈에도 답을 저장할 수 있어요. 풀이를 받으려면 Add-on에서 다시 켜세요."
+          ~en:"You can save an answer while this quiz is off. Enable it in Add-ons to get your results.")
+    | Some (Serving _ | Waiting_for_worker) | None -> row.context in
   let ask : Wire_approvals.ask_row =
     {
       ask_id = row.ask_id;
@@ -191,13 +209,8 @@ let ask_modal_for_lane_addon ~lang (row : Wire_lane_addons.lane_addon_ask_row) :
       asked_at = row.asked_at;
       context =
         (match row.asked_for with
-        | None -> row.context
-        | Some asked_for ->
-            let goes_to = Say.resolve lang (lane_addon_answer_goes_to asked_for) in
-            Some
-              (match row.context with
-              | None -> goes_to
-              | Some context -> context ^ "\n\n" ^ goes_to));
+        | None -> context
+        | Some asked_for -> append context (lane_addon_answer_goes_to asked_for));
       questions = row.questions;
       resolution = row.resolution;
       (* An Add-on's question is an Admin's to answer
@@ -205,7 +218,9 @@ let ask_modal_for_lane_addon ~lang (row : Wire_lane_addons.lane_addon_ask_row) :
       viewer_can_answer = false;
     }
   in
-  { (ask_modal_for ask) with Model.lane_addon_declaration_id = Some row.declaration_id }
+  { (ask_modal_for ask) with
+    Model.lane_addon_declaration_id = Some row.declaration_id;
+    opens_study = Option.is_some row.study }
 
 let with_current_ask_draft f (modal : Model.ask_modal) : Model.ask_modal =
   match ask_modal_current_question modal with

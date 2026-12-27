@@ -1,0 +1,116 @@
+.music-studio .ms-batch-dialog {
+  container:music-batch / inline-size;
+  box-sizing:border-box;
+  width:min(51rem,calc(100vw - 1.5rem));
+  max-width:100%;
+  max-height:92dvh;
+  padding:0;
+  overflow:hidden;
+  color:var(--fg-1);
+  background:var(--bg-1);
+  border:1px solid var(--line-2);
+  border-radius:9px;
+  box-shadow:var(--shadow-2);
+  font-size:13px;
+  line-height:1.5;
+}
+.ms-batch-dialog[open] {display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+.ms-batch-dialog::backdrop {background:color-mix(in srgb,var(--bg-0) 65%,transparent)}
+.ms-batch-dialog > :is(header,footer) {
+  padding:13px 16px;
+  background:var(--bg-2);
+  gap:10px;
+  align-items:center;
+}
+.ms-batch-dialog > header {display:flex;justify-content:space-between;border-bottom:1px solid var(--line-2)}
+.ms-batch-dialog > footer {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  border-top:1px solid var(--line-2);
+}
+.ms-batch-dialog h2 {font-size:17px}
+.ms-batch-dialog h3 {font-size:14px}
+.ms-batch-dialog h4 {font-size:13px}
+.ms-batch-dialog p {color:var(--fg-2)}
+.ms-batch-dialog :is(bdi,li,p,output) {overflow-wrap:anywhere}
+.ms-batch-dialog :is(button,summary) {flex:none}
+.ms-batch-dialog .ms-batch-row {display:flex;gap:6px;flex-wrap:wrap}
+.ms-batch-dialog [data-batch=body] {
+  position:relative;
+  min-height:0;
+  overflow:auto;
+  overscroll-behavior:contain;
+  padding:16px;
+}
+.ms-batch-dialog fieldset {min-width:0;margin:0;padding:0;border:0}
+.ms-batch-dialog [data-batch=setup] {
+  display:grid;
+  align-items:start;
+  gap:16px;
+  grid-template-columns:minmax(17rem,20rem) minmax(0,1fr);
+}
+.ms-batch-dialog section {display:grid;gap:8px;min-width:0}
+.ms-batch-dialog legend {font-weight:600;padding:6px 0 3px}
+.ms-batch-dialog [data-batch=extensions] {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(5.5rem,1fr));
+  margin-bottom:7px;
+}
+.music-studio .ms-batch-dialog label {min-height:28px;color:var(--fg-1);gap:7px}
+.music-studio .ms-batch-dialog input[type=checkbox] {
+  width:16px;height:16px;min-height:16px;margin:0;
+  accent-color:var(--button-primary-bg);
+}
+.music-studio .ms-batch-files summary {padding:8px 10px}
+.ms-batch-files summary strong {color:var(--brass-1);font-variant-numeric:tabular-nums}
+.ms-batch-files ol {
+  margin:0;
+  padding:0;
+  max-height:min(13rem,35dvh);
+  overflow:auto;
+  overscroll-behavior:contain;
+  list-style:none;
+}
+.ms-batch-files li {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:6px;
+  padding:5px;
+  border-bottom:1px solid var(--line-1);
+}
+.ms-batch-files small {color:var(--fg-3)}
+.ms-batch-format {
+  grid-column:1/-1;
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:8px 14px;
+  padding-top:12px;
+  border-top:1px solid var(--line-1);
+}
+.ms-batch-format p {flex:1 1 14rem}
+.ms-batch-format label {max-width:100%;flex-wrap:wrap}
+.ms-batch-dialog [data-batch=report] {margin-top:16px;gap:4px}
+.ms-batch-dialog [data-batch=results] {padding:0;margin:0;list-style:none}
+.ms-batch-dialog [data-batch-result] {border-top:1px solid var(--line-2);padding-block:10px}
+.ms-batch-dialog [data-batch-result] h4 {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;margin-bottom:5px;
+}
+.ms-batch-dialog [data-batch-result] ul {margin:0;padding-inline-start:20px;color:var(--fg-2)}
+.ms-batch-dialog :is([data-batch-warning],[data-batch=folderNote]) {color:var(--warn-fg)}
+.ms-batch-dialog :is([data-batch-error],[data-batch=problem],[data-batch-result=failed] h4 span) {color:var(--err-fg)}
+.ms-batch-dialog progress {grid-column:1/-1;width:100%;accent-color:var(--button-primary-bg)}
+.ms-batch-status {display:grid;min-width:0;font-variant-numeric:tabular-nums}
+.ms-batch-status :is(bdi,[role=alert]) {max-height:5em;overflow:auto}
+.ms-batch-status bdi {color:var(--fg-2)}
+@container music-batch (max-width:42rem) {
+  .ms-batch-dialog [data-batch=setup], .ms-batch-dialog > footer {grid-template-columns:minmax(0,1fr)}
+  .ms-batch-dialog > :is(header,footer,[data-batch=body]) {padding:12px}
+  .ms-batch-dialog > footer button {flex:auto}
+  .ms-batch-dialog h2 {font-size:15px}
+}
+@media (max-height:26rem) {
+  .music-studio .ms-batch-dialog[open] {display:block;overflow:auto;overscroll-behavior:contain}
+  .ms-batch-dialog [data-batch=body] {overflow:visible}
+}

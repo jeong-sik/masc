@@ -297,9 +297,10 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      completion verification (when `Executing`), `x` pause (or opens the
      drop-reason modal when already `Paused`).
    - Verification hotkeys: `a` approve verdict, `x` reject modal (both guarded
-     locally when already resolved or superseded), `h` / `X` context-aware
-     harness overrule modal (auto-fills a linked 64-hex `notes_hash` and places
-     the cursor on `reason`, or warns if no valid verdict is linked). Inside
+     locally when already resolved or superseded). Press `h` or `X` to
+     correct the model verdict for the selected verification request.
+     The task and request IDs must both match. A pending submission with no
+     verdict cannot open a correction for an earlier submission. Inside
      **Verification Dive**, press `v` to switch between **Evidence**
      (GraphQL `Query.verificationEvidence`, which needs `CanAdmin`), **Summary**
      (GraphQL `Query.verificationSummary`), and **Rocq**
@@ -308,8 +309,11 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
 2. **Tasks**: workspace task backlog (`Space` cycles the status chip
    All → Active → AwaitingVerify → Todo → Unlinked → Done, `/` narrows by title
    or id within the chip, `Enter` dives into Task detail, `n` opens new
-   Task form, `x` opens Task cancel modal, `h` / `X` opens harness overrule
-   modal).
+   Task form, `x` opens Task cancel modal). Press `h` or `X` to correct a
+   verdict. A task awaiting verification uses its current request. Otherwise,
+   the shortcut needs a complete sample with one matching submission.
+   Use **Harness** to choose among recent verdicts. Selecting a task inside
+   a Goal never opens a correction for another task in the same Goal.
 3. **Schedules**: dedicated 1st-class scheduled automations list (always
    reachable even when tasks or schedules are empty; `n` opens new Schedule
    form).
@@ -337,14 +341,24 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    metrics with the time of the last verdict, and selected verdict detail (`Query.harnessHealth` via `GET /graphql`)
    including exact 64-hex `notes_hash`. A review that ended without a verdict is
    not on this tab; its request says so in the Verification pane of **Goals**.
-   Press `y` (approve) or `n` (reject) to
-   open the `Harness_overrule` modal (pre-seeded only when the selected verdict
-   carries a valid 64-char lowercase hex `notes_hash`; strict 64-hex validation
-   enforced on submit).
+   Press `/` to find a verdict by verification request ID when the review
+   recorded one. Select the verdict and press `y` (approve) or `n` (reject).
+   Enter your reason. The correction stays attached to the selected
+   `notes_hash` even if the list changes while you type. It leaves task
+   status unchanged. Saving from the terminal withdraws any previously
+   shared excerpt for that submission from future examples. The title and
+   verdict can still appear. To share an excerpt, open **Work → Tasks** in
+   the dashboard, preview the submission and select it before you save.
 
 #### Approvals
 
-Pending operator decisions appear in two places:
+When Patchbay asks a person to approve a tool and `[approval].wait_sec` is
+zero, the Keeper leaves the question in Gate and releases the turn. The
+server checks who can decide each request. A personal Keeper owner can
+answer a human review for that Keeper. Slack reviews require the registered
+owner. Ordinary Gate decisions still require administrator access.
+
+Pending decisions appear in two places.
 
 - **Fast Approval Strip**: whenever an actionable item is waiting (held Tool
   Approval, Gate request, Ask, or Goal confirmation), a 1-row strip appears
@@ -406,10 +420,20 @@ Four 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    badges), rich Markdown (`Markdown`), and pretty-printed JSON. Press `v` to
    toggle Rendered Document vs Raw Source, `< / >` (`{` / `}` alias) to step revisions, `c` to
    toggle confirmation check (`/api/v1/published-artifact-checks`), `P` to
-   toggle CAS external share (`/api/v1/published-artifact-shares`), `Y` to copy
-   Public URL, `y` to copy raw body, `e` to export locally, `o` to export and
+   toggle external sharing (`/api/v1/published-artifact-shares`), `Y` to copy
+   the reader link, `y` to copy raw body, `e` to export locally, `o` to export and
    open in browser, `H` to copy SHA-256, `z` to zoom, and `Enter` for
    **Artifact Dive** (`/` + `n`/`N` in-document search).
+
+   An administrator can press `P` in the artifact viewer to share the
+   publication. Anyone with the link can read the latest revision while
+   sharing is on. `Y` copies the server's `/shared/artifacts/<id>` link
+   using `http_base_url` in the `[transport]` section of `runtime.toml`.
+   Copying leaves sharing unchanged. Private documents and servers without
+   a configured address leave the clipboard alone. If the viewer needs a
+   fresh reading, try `Y` again after the document loads. Press `P` again
+   to revoke access. This does not erase copies already made.
+
 4. **Memory**: World Memory overview, Claims/Conflicts, Librarian writer status
    (`a` quick `resume`, `A` recovery act modal supporting `resume`, `adopt`,
    `restart_reading`, `skip_item`, `skip_line`), plus `[v]` sub-views:

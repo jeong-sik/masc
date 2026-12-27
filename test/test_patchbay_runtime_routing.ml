@@ -964,7 +964,7 @@ let write_idle_watch ~base_path ~config_root =
 let record_channel_message ~base_path ~keeper_name ~event_id =
   let module Attention = Masc.Keeper_external_attention in
   match
-    Attention.record ~base_path
+    Attention.record_original ~base_path
       {
         Attention.event_id;
         dedupe_key = event_id;
@@ -991,9 +991,9 @@ let record_channel_message ~base_path ~keeper_name ~event_id =
         attachments = None;
       }
   with
-  | `Recorded -> ()
-  | `Duplicate _ -> Alcotest.failf "%s was already recorded" event_id
-  | `Error detail -> Alcotest.failf "%s was not recorded: %s" event_id detail
+  | Ok (`Recorded _) -> ()
+  | Ok (`Duplicate _) -> Alcotest.failf "%s was already recorded" event_id
+  | Error detail -> Alcotest.failf "%s was not recorded: %s" event_id detail
 
 (* Queues a Task event for [keeper_name], as a cable with [wake] delivers it. *)
 let deliver_row ~config ~now ~keeper_name ~event_id ~wake =

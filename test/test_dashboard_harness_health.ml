@@ -3,7 +3,7 @@ open Alcotest
 module Calibration = Masc.Eval_calibration
 module Review = Masc.Task.Anti_rationalization
 
-let query_harness_health ~base_path query =
+let harness_response ~base_path query =
   let resp =
     Masc_test_graphql.handle_query
       ~config:(Masc.Workspace.default_config base_path)
@@ -13,7 +13,10 @@ let query_harness_health ~base_path query =
   (match resp.status with
    | `OK -> ()
    | `Bad_request -> Alcotest.failf "expected OK response, got 400: %s" resp.body);
-  let json = Yojson.Safe.from_string resp.body in
+  Yojson.Safe.from_string resp.body
+
+let query_harness_health ~base_path query =
+  let json = harness_response ~base_path query in
   check bool "no GraphQL errors" true
     (Yojson.Safe.Util.member "errors" json = `Null);
   Yojson.Safe.Util.(json |> member "data" |> member "harnessHealth")
@@ -70,11 +73,18 @@ let test_recent_verdicts_list_only_rows_the_writer_produces () =
       written
   in
   Dated_jsonl.append store (`Assoc renamed);
+  let path =
+    match Dated_jsonl.read_recent_lines_result store 1 with
+    | Ok [ path, _ ] -> path
+    | Ok _ -> fail "missing verdict file"
+    | Error error -> fail (Dated_jsonl.read_error_to_string error)
+  in
+  Fs_compat.append_lines path "{\n";
   let json =
     query_harness_health ~base_path:dir
       {|{
           harnessHealth {
-            calibration { totalVerdicts }
+            calibration { totalVerdicts unreadableRecordCount }
             recentVerdicts {
               taskId
               decision
@@ -93,10 +103,31 @@ let test_recent_verdicts_list_only_rows_the_writer_produces () =
      check string "reason" "no evidence" (text "reason");
      check string "evaluator" "judge-alias" (text "evaluatorRuntime")
    | rows -> Alcotest.failf "expected one listed verdict, got %d" (List.length rows));
-  check int "the envelope reports the passed-over row" 1
+  check int "a malformed document and a record with an unknown shape" 2
     Yojson.Safe.Util.(json |> member "recentVerdictsUnreadableCount" |> to_int);
+  check int "the statistics saw both unreadable rows" 2
+    Yojson.Safe.Util.(json |> member "calibration" |> member "unreadableRecordCount" |> to_int);
   check int "the statistics count the written verdict only" 1
-    Yojson.Safe.Util.(json |> member "calibration" |> member "totalVerdicts" |> to_int)
+    Yojson.Safe.Util.(json |> member "calibration" |> member "totalVerdicts" |> to_int);
+  let dated = query_harness_health ~base_path:dir
+      {|{ harnessHealth(since: "2000-01-01") { recentVerdictsUnreadableCount } }|} in
+  check int "date filters also retain unreadable positions" 2
+    Yojson.Safe.Util.(dated |> member "recentVerdictsUnreadableCount" |> to_int)
+
+let test_unreadable_store_is_not_cached_as_empty () =
+  with_temp_dir "harness-unreadable-store" @@ fun base_path ->
+  let root = Dated_jsonl.base_dir (Calibration.store ~base_path) in
+  let bad = Filename.concat root "2026-01/01.jsonl" in
+  Fs_compat.mkdir_p bad;
+  let query = {|{ harnessHealth { calibration { totalVerdicts } } }|} in
+  let failed = harness_response ~base_path query in
+  let open Yojson.Safe.Util in
+  check bool "no successful snapshot on a failed read" true (member "data" failed = `Null);
+  check bool "caller sees a read error" true (to_list (member "errors" failed) <> []);
+  Unix.rename bad (Filename.concat base_path "aside");
+  let recovered = query_harness_health ~base_path query in
+  check int "retry sees the now empty directory without cache expiry" 0
+    (recovered |> member "calibration" |> member "totalVerdicts" |> to_int)
 
 let test_label_body_approve_parses () =
   match
@@ -105,8 +136,9 @@ let test_label_body_approve_parses () =
          {|{"notes_hash": "%s", "verdict": "approve", "reason": ""}|}
          sample_hash)
   with
-  | Ok { label_notes_hash; label_verdict; label_reason } ->
-      Alcotest.(check string) "hash" sample_hash label_notes_hash;
+  | Ok { label_notes_hash; label_verdict; label_reason; selected_note } ->
+      Alcotest.(check bool) "no implicit share" true (Option.is_none selected_note);
+      Alcotest.(check string) "hash" sample_hash (label_notes_hash :> string);
       Alcotest.(check bool) "approve side" true
         (match label_verdict with
          | Masc.Eval_calibration.Approve_label -> true
@@ -140,6 +172,28 @@ let test_label_body_bad_hash_refused () =
       Alcotest.(check bool) "names the hash rule" true
         (Astring.String.is_infix ~affix:"hex" e)
 
+let test_label_quotation_must_be_explicit () =
+  let fields =
+    [ "notes_hash", `String sample_hash; "verdict", `String "reject"; "reason", `String "private" ]
+  in
+  let parse extra =
+    Dashboard_harness_health.parse_label_body (Yojson.Safe.to_string (`Assoc (fields @ extra)))
+  in
+  let quote = "The date is absent.\n\"Table 2\" " in
+  let chosen = "shared_note", `String quote in
+  (match parse [ chosen ] with
+   | Error detail -> fail detail
+   | Ok { selected_note = Some text; label_reason; _ } ->
+       check string "quote is preserved" quote (text :> string);
+       check string "the reason stays separate" "private" label_reason
+   | Ok _ -> fail "a chosen note must be explicit");
+  List.iter (fun extra ->
+    check bool "an ambiguous or invalid quotation is refused" true
+      (Result.is_error (parse extra)))
+    [ [ chosen; chosen ]; [ "shared_note", `Bool true ]; [ "shared_note", `Null ]
+    ; [ "shared_note", `String " " ]; [ "shared_note", `String (String.make 201 'n') ]
+    ; [ "notes_hash", `String sample_hash ]; [ "share_all", `Bool true ] ]
+
 let test_label_body_unknown_verdict_refused () =
   match
     Dashboard_harness_health.parse_label_body
@@ -159,7 +213,9 @@ let () =
     [
       ( "recent_verdicts",
         [ test_case "only rows the writer produces are listed" `Quick
-            test_recent_verdicts_list_only_rows_the_writer_produces ] );
+            test_recent_verdicts_list_only_rows_the_writer_produces;
+          test_case "a failed read is distinct from an empty store" `Quick
+            test_unreadable_store_is_not_cached_as_empty ] );
       ( "operator_labels",
         [
           test_case "a well-formed approve label parses" `Quick
@@ -170,5 +226,7 @@ let () =
             test_label_body_bad_hash_refused;
           test_case "an unknown verdict word is refused" `Quick
             test_label_body_unknown_verdict_refused;
+          test_case "an optional quotation is unambiguous" `Quick
+            test_label_quotation_must_be_explicit;
         ] );
     ]

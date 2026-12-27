@@ -17,10 +17,67 @@ type part =
   | Text of string
   | Name_only
 
-let task_text (task : Masc_domain.task) =
-  Printf.sprintf "Task %s: %s\nStatus: %s\n%s" task.id task.title
-    (Masc_domain.task_status_to_string task.task_status)
-    task.description
+(* Project the same two lists a Task reader sees. The other contract
+   fields describe internal checks, and a handoff is private to its reader. *)
+let task_criteria (task : Masc_domain.task) =
+  let lines name = function
+    | [] -> []
+    | items -> [ name, `List (List.map (fun item -> `String item) items) ]
+  in
+  match task.contract with
+  | None -> []
+  | Some contract ->
+      lines "completion_contract" contract.completion_contract
+      @ lines "required_evidence" contract.required_evidence
+
+(* The Task holds the flaws. Its outbox row holds the reason, even when
+   the reviewer did not enumerate any flaws. Join only the named verdict. *)
+let task_rejection ~(event : Patchbay_signal.trigger_envelope)
+    ~(pointer : FC.payload_ref) ~(rejection : Patchbay_task_input.rejection option)
+    (task : Masc_domain.task) =
+  let verification_id = pointer.revision_digest in
+  let names_verification (reference : FC.payload_ref) =
+    reference.kind = FC.Verification_ref
+    && String.equal reference.id verification_id
+    && String.equal reference.revision_digest
+         (Patchbay_signal.verdict_to_string Patchbay_signal.Verdict_rejected)
+  in
+  if Patchbay_signal.out_port_matches_fact FC.Out_verdict_rejected event.fact
+     && String.equal event.subject_key task.id
+     && List.exists names_verification event.refs
+  then
+    let reason =
+      match rejection with
+      | Some row when String.equal row.rejected_task task.id
+                      && String.equal row.verification_id verification_id
+                      && String.equal event.event_id verification_id ->
+          [ "reason", `String row.reason ]
+      | Some _ | None -> []
+    in
+    let flaws =
+      match
+        List.find_opt
+          (fun (row : Masc_domain.Flaw_rejection.t) ->
+            String.equal row.verification_id verification_id)
+          task.flaw_rejections
+      with
+      | Some row -> [ "flaws", Rejection_flaws.to_yojson row.flaws ]
+      | None -> []
+    in
+    (match reason @ flaws with
+     | [] -> []
+     | fields -> [ "rejection", `Assoc (("verification_id", `String verification_id) :: fields) ])
+  else []
+
+let task_text ~event ~pointer ~rejection (task : Masc_domain.task) =
+  let summary =
+    Printf.sprintf "Task %s: %s\nStatus: %s\n%s" task.id task.title
+      (Masc_domain.task_status_to_string task.task_status)
+      task.description
+  in
+  match task_criteria task @ task_rejection ~event ~pointer ~rejection task with
+  | [] -> summary
+  | facts -> summary ^ "\nTask review\n" ^ Yojson.Safe.to_string (`Assoc facts)
 
 (* The verdict on the criterion the Goal has now. A request still waiting and a
    verdict on an earlier criterion say nothing here. *)
@@ -128,18 +185,21 @@ let board_cause ~(pointer : FC.payload_ref) = function
         (Board.show_board_read_error error);
       Record_unreadable
 
-let read_pointer ~(config : Workspace.config)
+let read_pointer ~(config : Workspace.config) ~rejection
     ~(event : Patchbay_signal.trigger_envelope) (pointer : FC.payload_ref) :
     (part, cause) result =
   match pointer.kind with
   | FC.Task_ref -> (
-      match
-        List.find_opt
-          (fun (task : Masc_domain.task) -> String.equal task.id pointer.id)
-          (Workspace.get_tasks_safe config)
-      with
-      | Some task -> Ok (Text (task_text task))
-      | None -> Error Record_absent)
+      (* A queued event can outlive the Task's stay in the backlog. *)
+      match Workspace.read_task_inspection_r config ~task_id:pointer.id with
+      | Ok (Workspace.Inspected_task { task; _ }) ->
+          Ok (Text (task_text ~event ~pointer ~rejection task))
+      | Ok (Workspace.Task_unobserved | Workspace.Task_deletion_recorded _) ->
+          Error Record_absent
+      | Error detail ->
+          Log.Keeper.warn "patchbay_fusion_brief: Task %s not read: %s"
+            pointer.id detail;
+          Error Record_unreadable)
   | FC.Goal_ref -> (
       match Goal_store.find_goal config ~goal_id:pointer.id with
       | Goal_store.Goal_found goal -> Ok (Text (goal_text ~config goal))
@@ -231,11 +291,11 @@ let name_only (pointer : FC.payload_ref) =
     (FC.payload_ref_kind_to_string pointer.kind)
     pointer.id pointer.revision_digest
 
-let read ~config ~headline ~event first rest =
+let read ~config ~headline ~event ?rejection first rest =
   let rec gather texts names = function
     | [] -> Ok (List.rev texts, List.rev names)
     | pointer :: more -> (
-        match read_pointer ~config ~event pointer with
+        match read_pointer ~config ~event ~rejection pointer with
         | Ok (Text text) -> gather (text :: texts) names more
         | Ok Name_only -> gather texts (name_only pointer :: names) more
         | Error cause -> Error { pointer; cause })

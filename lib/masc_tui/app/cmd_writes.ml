@@ -241,7 +241,7 @@ let post t ~epoch (req : Cmd.post_request) =
       let result = read Wire_artifacts.decode_artifact_check_reply in
       say (Reply_artifact_check { id; result })
   | Post_artifact_share { id; _ } ->
-      let decode = Wire_artifacts.decode_artifact_share_response in
+      let decode = Wire_artifacts.decode_artifact_share_response ~expected_id:id in
       (* 409 answers with the version that is there. *)
       let refusal status = if status = 409 then Some decode else None in
       say (Reply_artifact_share { id; result = read_refusals decode ~refusal })
@@ -315,11 +315,25 @@ let post t ~epoch (req : Cmd.post_request) =
       from_modal
         (Nav.Task_link_goal { task_id })
         (Say.make ~ko:"작업-목표 연결 완료" ~en:"Task linked to goal")
+  | Post_goal_measure { request; modal_submission_id } ->
+      let result =
+        read_mcp ~method_:"tools/call" ~tool_name:(Some Wire_goal_record.tool_name)
+          (Wire_goal_record.decode request)
+      in
+      let target : Nav.goal_measure_target =
+        { goal_id = request.goal_id; criterion_revision = request.criterion_revision;
+          workspace_base_path = request.expected_workspace.base_path;
+          workspace_masc_root = request.expected_workspace.masc_root }
+      in
+      say (Reply_goal_measure { modal_submission_id; target; result })
   | Post_goal_upsert { id; _ } ->
       mcp_from_modal "masc_goal_upsert" (Nav.Goal_upsert_form id)
         (match id with
         | Some _ -> Say.make ~ko:"목표 수정 완료" ~en:"Goal updated"
         | None -> Say.make ~ko:"목표 생성 완료" ~en:"Goal created")
+  | Post_board_author { post_id; modal_submission_id; version; change } ->
+      let result = read (Wire_board.decode_author_change version change) in
+      say (Reply_board_author { post_id; modal_submission_id; result })
   | Post_board_pin { pinned; _ } ->
       from_screen
         (if pinned then Say.make ~ko:"게시글 고정됨" ~en:"Post pinned"

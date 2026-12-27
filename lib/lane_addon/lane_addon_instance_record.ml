@@ -116,7 +116,17 @@ let persist ?(attaching = false) m e =
       if refresh_dependents then Lane_addon_instance_inputs.wake_dependents m e;
       committed := Some (seq, row.Lane_addon_instance.changed_ports)) held in
     match Lane_addon_instance.offload (fun () -> write ~store:m.Lane_addon_instance.store ~instance_id:e.Lane_addon_instance.instance_id json) with
-    | Ok () -> commit ~unconfirmed:Fun.id; notify_commit m e; Ok ()
+    | Ok () ->
+        commit ~unconfirmed:Fun.id;
+        (* The first publication identifies a replacement for open package
+           questions. A retry also restores any withdrawn result address. *)
+        let first_publication = seq = 1 && Option.is_none e.Lane_addon_instance.package.presentation.study in
+        if Option.is_some !committed && (first_publication || e.Lane_addon_instance.observation_failed)
+           && not e.Lane_addon_instance.stopping && e.Lane_addon_instance.state = Lifecycle.Attached then (
+          e.Lane_addon_instance.observation_failed <- false;
+          Lane_addon_instance.notify_question_target e);
+        notify_commit m e;
+        Ok ()
     | Error (Lane_addon_store.Binding_rejected detail) ->
         Lane_addon_instance.log_event e Log.Error ~event:"binding" ~outcome:"rejected"
           "worker record rejected before publication";

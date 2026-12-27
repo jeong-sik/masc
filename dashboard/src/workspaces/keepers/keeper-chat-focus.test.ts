@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { html } from '../../lib/html'
+import { chooseChatPicture, openChatPictures } from '../../test-support/chat-pictures'
 import { PICTURE_IDS } from '../../lib/picture-names'
 import { resetUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
 import { chatPictureOf, resolveRoute } from '../../routes/router'
@@ -61,11 +62,19 @@ it('changes only this conversation and respects contrast, the current draft and 
   const view = await act(async () => render(chat()))
   const draft = box() as HTMLTextAreaElement
   const theme = () => draft.closest<HTMLElement>('.kp-chat-main')?.dataset.illustration
-  const select = screen.getByRole('combobox', { name: '대화 그림' })
   expect(theme()).toBe('cult')
   fireEvent.input(draft, { target: { value: '전송 전 입력' } })
+  const { tile, opener } = openChatPictures()
+  expect(document.activeElement).toBe(tile(null))
+  fireEvent.keyDown(tile(null), { key: 'End' })
+  expect(document.activeElement).toBe(tile(PICTURE_IDS.at(-1)!))
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  expect(document.activeElement).toBe(opener)
+  expect(route.query.chatPicture).toBe('unknown')
+  expect(theme()).toBe('cult')
   for (const picture of PICTURE_IDS) {
-    fireEvent.change(select, { target: { value: picture } })
+    chooseChatPicture(picture)
+    expect(document.activeElement).toBe(opener)
     expect(theme()).toBe(picture)
     expect(route.query.scope).toBe('personal')
     expect(route.path).toBe('/keepers/scout/chat')
@@ -77,17 +86,62 @@ it('changes only this conversation and respects contrast, the current draft and 
   expect(theme()).toBeUndefined()
   act(() => { updateUserPrefs({ contrast: 'normal', theme: 'lodge' }) })
   expect(theme()).toBe(chatPictureOf(route.query))
-  fireEvent.change(select, { target: { value: '' } })
+  chooseChatPicture(null)
   expect(route.query).toEqual({ scope: 'personal' })
   expect(theme()).toBe('lodge')
   act(() => { updateUserPrefs({ theme: 'dark' }) })
   expect(theme()).toBeUndefined()
 })
 
+it('updates open picture choices when records arrive or access changes, without moving or fetching for the reader', async () => {
+  let answer!: (response: Response) => void
+  const page = new Promise<Response>(resolve => { answer = resolve })
+  const requests = vi.fn(async (input: RequestInfo | URL) => {
+    const { pathname } = new URL(String(input), window.location.origin)
+    return pathname === '/api/v1/keepers/scout/chat/history/page'
+      ? page : Response.json({ messages: [], rows: [], operations: [] })
+  })
+  vi.stubGlobal('fetch', requests)
+  const onSelect = vi.fn()
+  render(html`<${KeeperChatTab} keeper=${keeper} picture=${{ requested: 'samguk', onSelect }}
+    onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+  const { opener, tile, dialog } = openChatPictures()
+  const evidence = tile('samguk')
+  const available = (el: HTMLElement) => el.querySelector('[data-available=true]') !== null
+  expect(document.activeElement).toBe(evidence)
+  expect(available(evidence)).toBe(false)
+  const message = '내용에만 있는 전송 실패와 도구 실행'
+  answer(Response.json({ has_more: false, next_cursor: null,
+    messages: [{ id: 'row', ts: 1, role: 'assistant', content: message }] }))
+  await waitFor(() => expect(available(evidence)).toBe(true))
+  expect(available(tile('ink'))).toBe(true)
+  expect(available(tile('lodge'))).toBe(false)
+  expect(available(tile('btop'))).toBe(false)
+  expect(dialog.textContent).not.toContain(message)
+  expect(screen.getByTestId('chat-reply-evidence').closest('article')).toBe(document.querySelector('[data-chat-landmark]'))
+  expect(document.activeElement).toBe(evidence)
+  act(() => { authSession.value = makeSignedInSession({ role: 'worker' }) })
+  await waitFor(() => expect(available(evidence)).toBe(false))
+  expect(document.activeElement).toBe(evidence)
+  expect(available(tile('ink'))).toBe(true)
+  expect(document.querySelector('[data-chat-landmark]')).toBeNull()
+  fireEvent.keyDown(evidence, { key: 'Escape' })
+  expect(document.activeElement).toBe(opener)
+  expect(document.querySelector('.kp-chat-jump')).toBeNull()
+  expect(onSelect).not.toHaveBeenCalled()
+  requests.mockClear()
+  chooseChatPicture('ink')
+  expect(onSelect).toHaveBeenCalledWith('ink')
+  expect(requests).not.toHaveBeenCalled()
+})
+
 it('keeps keyboard focus and scroll when a new destination arrives before the scroll event', () => {
+  const hint = vi.fn()
   function Feed({ newest }: { newest: number }) {
     const scroll = useTranscriptScroll()
-    const { mark, jump } = useChatLandmark({ label: '오류', target: newest }, scroll.onScroll)
+    hint(scroll.latest?.hasUnseen)
+    const { mark, shortcuts: { jump } } = useChatLandmark('lodge',
+      () => ({ label: { ko: '오류', en: 'Error' }, target: newest }), scroll.onScroll)
     useFollowTail(scroll, { signature: String(newest), rowCount: newest + 1, isLoading: false })
     return html`
       <button onClick=${jump!.go}>${jump!.label}</button>
@@ -99,20 +153,75 @@ it('keeps keyboard focus and scroll when a new destination arrives before the sc
   const view = render(html`<${Feed} newest=${0} />`)
   const list = screen.getByRole('log')
   Object.defineProperties(list, { scrollHeight: { value: 1800 }, clientHeight: { value: 500 } })
-  list.scrollTop = 1300
+  const end = list.scrollHeight - list.clientHeight
+  list.scrollTop = end
   const first = screen.getByRole('article')
-  first.scrollIntoView = () => { list.scrollTop = 80 }
+  // Even the final whole pixel can contain content the reader has not reached.
+  first.scrollIntoView = () => { list.scrollTop = end - 1 }
   const jump = screen.getByRole('button')
   fireEvent.click(jump)
   expect(document.activeElement).toBe(first)
+  expect(hint).toHaveBeenLastCalledWith(false)
   view.rerender(html`<${Feed} newest=${1} />`)
   expect(document.activeElement).toBe(first)
-  expect(list.scrollTop).toBe(80)
+  expect(list.scrollTop).toBe(end - 1)
+  expect(hint).toHaveBeenLastCalledWith(true)
   const second = screen.getAllByRole('article')[1]!
-  second.scrollIntoView = () => { list.scrollTop = 1300 }
+  // scrollTop keeps subpixels that the two integer heights cannot express.
+  second.scrollIntoView = () => { list.scrollTop = end - 0.5 }
   fireEvent.click(jump)
   expect(document.activeElement).toBe(second)
-  expect(list.scrollTop).toBe(1300)
+  expect(hint).toHaveBeenLastCalledWith(undefined)
+  view.rerender(html`<${Feed} newest=${2} />`)
+  expect(list.scrollTop).toBe(list.scrollHeight)
+})
+
+it('follows a return across a draft resize but lets the reader interrupt it by one pixel', () => {
+  let resized: () => void
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { resized = callback }
+    observe() {}
+    disconnect() {}
+  })
+  function Feed({ turn }: { turn: number }) {
+    const scroll = useTranscriptScroll()
+    useFollowTail(scroll, { signature: String(turn), rowCount: turn, isLoading: false })
+    return html`
+      <div role="log" tabIndex=${0} ref=${scroll.listRef} onScroll=${scroll.onScroll}>
+        <div ref=${scroll.feedRef}>${turn}</div>
+      </div>
+      ${scroll.latest && html`<button onClick=${scroll.latest.go}>Latest</button>`}
+    `
+  }
+  const view = render(html`<${Feed} turn=${1} />`)
+  const list = screen.getByRole('log')
+  let height = 290
+  let top = 0
+  // The browser clamps writes immediately but delivers the scroll later.
+  Object.defineProperties(list, {
+    scrollHeight: { value: 477 },
+    clientHeight: { get: () => height },
+    scrollTop: { get: () => top, set: (value: number) => { top = Math.min(value, list.scrollHeight - height) } },
+  })
+  fireEvent.scroll(list)
+  fireEvent.click(screen.getByRole('button'))
+  expect(list.scrollTop).toBe(187)
+  height = 193
+  fireEvent.scroll(list)
+  act(() => resized())
+  expect(list.scrollTop).toBe(284)
+  expect(document.activeElement).toBe(list)
+  expect(screen.queryByRole('button')).toBeNull()
+
+  // A different position before the next notification belongs to the reader.
+  list.scrollTop -= 1
+  height -= 10
+  fireEvent.scroll(list)
+  act(() => resized())
+  view.rerender(html`<${Feed} turn=${2} />`)
+  expect(list.scrollTop).toBe(283)
+  fireEvent.click(screen.getByRole('button'))
+  expect(list.scrollTop).toBe(294)
 })
 
 it('takes what is typed once it opens, and Escape gives the keys back to the page', () => {

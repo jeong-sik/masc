@@ -279,7 +279,7 @@ let test_dashboard_gate_roundtrip () =
   ignore
     (ok_or_fail "set gate mode"
        (Keeper_gate_mode.set config ~actor:"op" Keeper_gate_mode.Auto_judge));
-  let json = exec_get_path ~config Wire_gate.gate_path in
+  let json = exec_get_path ~config ~reads_keeper:(Fun.const true) Wire_gate.gate_path in
   let snap = ok_or_fail "decode_gate_snapshot" (Wire_gate.decode_gate_snapshot json) in
   Alcotest.(check (option string)) "no pending_error" None snap.pending_error;
   Alcotest.(check int) "1 pending item" 1 (List.length snap.pending);
@@ -303,7 +303,7 @@ let test_dashboard_gate_roundtrip () =
           rm.summary_attempt_disposition));
   (* An operator waits for the judge only while it is at work. *)
   let summary () =
-    let json = exec_get_path ~config Wire_gate.gate_path in
+    let json = exec_get_path ~config ~reads_keeper:(Fun.const true) Wire_gate.gate_path in
     let snap = ok_or_fail "decode_gate_snapshot" (Wire_gate.decode_gate_snapshot json) in
     match snap.retry_meta with
     | [ meta ] -> meta.summary
@@ -336,7 +336,8 @@ let test_dashboard_gate_roundtrip () =
    | None -> Alcotest.fail "expected hitl status in GraphQL dashboardGate");
   (* Player caller without CanReadState fails closed. *)
   let denied_json =
-    exec_get_path ~config ~caller:(player_caller ()) Wire_gate.gate_path
+    exec_get_path ~config ~caller:(player_caller ()) ~reads_keeper:(Fun.const true)
+      Wire_gate.gate_path
   in
   ignore (expect_err "player denied dashboardGate" (Wire_gate.decode_gate_snapshot denied_json))
 
@@ -371,7 +372,8 @@ let test_dashboard_gate_names_held_tools () =
   let waiting = hold "WebSearch" in
   let snap =
     ok_or_fail "decode_gate_snapshot"
-      (Wire_gate.decode_gate_snapshot (exec_get_path ~config Wire_gate.gate_path))
+      (Wire_gate.decode_gate_snapshot
+         (exec_get_path ~config ~reads_keeper:(Fun.const true) Wire_gate.gate_path))
   in
   let rows = Alcotest.(list (pair string string)) in
   Alcotest.check rows "the call that waits" [ (waiting, "WebSearch") ]
@@ -437,7 +439,9 @@ let test_published_artifacts_roundtrip () =
   Alcotest.(check string) "listed author" "keeper-doc" e0.author;
   Alcotest.(check string) "listed mime" "text/markdown" e0.body.mime;
   (* 2. Latest detail read via Query.publishedArtifact *)
+  let origin = "https://reports.example.test:9443" in
   let detail_json =
+    Masc_test_deps.with_http_base_url (Some origin) @@ fun () ->
     exec_get_path ~config (Wire_artifacts.published_artifact_detail_path ~id ())
   in
   let detail =
@@ -446,10 +450,13 @@ let test_published_artifacts_roundtrip () =
   in
   Alcotest.(check string) "latest content" "# Sprint v2\n" detail.content;
   Alcotest.(check int) "2 revisions" 2 (List.length detail.revisions);
-  Alcotest.(check (option (pair bool int))) "sharing true"
-    (Some (true, 1))
-    (Option.map (fun (s : Wire_artifacts.artifact_sharing) -> (s.shared, s.version))
-       detail.sharing);
+  (match detail.sharing with
+   | Some { access = Wire_artifacts.Shared_at url; version } ->
+       Alcotest.(check int) "version of the shared link" 1 version;
+       Alcotest.(check string) "terminal receives the configured anonymous view"
+         (origin ^ "/shared/artifacts/" ^ id) (url :> string)
+   | Some { access = (Private | Shared_without_address); _ } | None ->
+       Alcotest.fail "expected a shared link from the server");
   (* 3. Pinned revision 1 read via Query.publishedArtifact(revision: 1) *)
   let rev1_json =
     exec_get_path ~config

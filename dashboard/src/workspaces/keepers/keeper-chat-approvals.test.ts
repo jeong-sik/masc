@@ -119,7 +119,7 @@ describe('approvals in the Keeper chat', () => {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
         posts.push({ path, body })
         if (answer !== null && path !== '/graphql' && !path.startsWith('/api/v1/keepers/chat')) return answer()
-        if (path === '/api/v1/dashboard/gate/resolve') {
+        if (path === '/api/v1/dashboard/gate/resolve' || path === '/api/v1/keepers/patchbay-review') {
           queue = queue.filter((row) => row.approvalId !== body.id)
           return Response.json({ ok: true, id: body.id, decision: body.decision, rule_id: null, rule_expires_at: null, audit_receipts: [] })
         }
@@ -375,7 +375,9 @@ describe('approvals in the Keeper chat', () => {
     await waitFor(() => expect(decisions()).toHaveLength(1))
     type('다음 일은')
     queue = []
-    await act(async () => { settle(Response.json({ ok: true, audit_receipts: [] })) })
+    await act(async () => { settle(Response.json({
+      ok: true, id: 'appr-1', decision: 'approve', rule_id: null, rule_expires_at: null, audit_receipts: [],
+    })) })
     await waitFor(() => expect(card('appr-1')).toBeNull())
     expect(composer.value).toBe('다음 일은')
   })
@@ -679,7 +681,34 @@ describe('approvals in the Keeper chat', () => {
     expect(posts).toHaveLength(1)
   })
 
-  it('gives a session that is not an admin no way to decide a Gate request', async () => {
+  it('uses the Keeper endpoint only for the review the server gave to its owner', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    queue = [{ ...queue[0], decisionRoute: 'KEEPER_REVIEW' }, { ...queue[1], decisionRoute: null }]
+    pendingGateApprovals.value = [gate('appr-1', 100), gate('appr-2', 200)]
+    const { card } = open()
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain('first post'))
+    expect(button(card('appr-2'), /^승인/)).toBeUndefined()
+    click(button(card('appr-1'), /^승인/))
+    await waitFor(() => expect(card('appr-1')).toBeNull())
+    expect(posts).toEqual([{
+      path: '/api/v1/keepers/patchbay-review',
+      body: expect.objectContaining({ id: 'appr-1', decision: 'approve', remember_rule: false }),
+    }])
+  })
+
+  it.each([null, 'NEW_ROUTE'])('keeps an admin from closing a review with route %s', async (decisionRoute) => {
+    queue = [{ ...queue[0], decisionRoute }]
+    pendingGateApprovals.value = [gate('appr-1', 100)]
+    const { card, type, send } = open()
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain('first post'))
+    expect(button(card('appr-1'), /^승인/)).toBeUndefined()
+    type('/거절 다른 주인의 요청')
+    send()
+    await act(async () => { await Promise.resolve() })
+    expect(posts).toEqual([])
+  })
+
+  it('does not let a worker answer an administrator Gate request', async () => {
     authSession.value = makeSignedInSession({ role: 'worker' })
     pendingGateApprovals.value = [gate('appr-1', 100)]
     const { card, type, send } = open()

@@ -55,6 +55,7 @@ val dispatch_deliberate :
   config:Workspace.config ->
   emit:emit ->
   headline:string ->
+  ?rejection:Patchbay_task_input.rejection ->
   patch_id:string ->
   cable_id:string ->
   wiring:Patchbay_fusion_wiring.t ->
@@ -62,7 +63,8 @@ val dispatch_deliberate :
   Patchbay_passage.outcome
 (** Starts the deliberation one [Trigger_fusion_deliberate] asks for.
     [headline] says in one sentence what happened; the prompt is that and
-    the records the event points at. [wiring] is captured with the event.
+    the records the event points at. [wiring] and the optional rejection
+    are captured before the outbox can release the event.
 
     The answer is what became of the request, for the passage record:
     - [Delivered] with the request id: a receipt was written and the

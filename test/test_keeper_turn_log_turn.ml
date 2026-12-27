@@ -4,6 +4,7 @@
    save and the log is read back from its file. *)
 
 open Alcotest
+module App_log = Log
 module Log = Masc.Keeper_turn_log
 module Codec = Masc.Keeper_turn_log_codec
 module Recorder = Masc.Keeper_turn_log_recorder
@@ -578,6 +579,210 @@ let test_returned_histories mode ~append () =
     | _ -> fail "one matching turn log end") ()
 ;;
 
+let run_finalize_with_observation (place : Recorder.place) ~runtime_observation =
+  let open Masc in
+  let module Finish = Keeper_turn_finish in
+  let config = Workspace.default_config place.base_path in
+  let meta =
+    match
+      Masc_test_deps.meta_of_json_fixture
+        (`Assoc [ "name", `String keeper_name; "trace_id", `String session_id ])
+    with
+    | Ok value -> value
+    | Error error -> fail error
+  in
+  let tool_surface : Keeper_agent_tool_surface.tool_surface_metrics =
+    { turn_lane = Lane_tool_optional; config_root = ""; runtime_config_path = None }
+  in
+  let acc =
+    Keeper_run_tools_hook_accumulator.create ~meta ~tool_surface
+      ~turn_started:(Mtime_clock.now ())
+  in
+  let n = 12 and runtime_id = "test-runtime" in
+  let turn_result : (Keeper_agent_result.run_result, Agent_core.Error.t) result =
+    Ok
+      { response_text = "done"
+      ; turn_outcome = Visible_reply
+      ; terminal_effect_receipt = None
+      ; model_used = "model"
+      ; runtime_id
+      ; max_context = 1000
+      ; prompt_metrics =
+          Keeper_agent_prompt_metrics.build_prompt_metrics
+            ~system_prompt:"" ~dynamic_context:"" ~user_message:""
+      ; ctx_composition =
+          { input_tokens = None
+          ; input_provenance = None
+          ; attribution = Not_measured Dispatch_not_reached
+          }
+      ; runtime_observation
+      ; turn_count = 1
+      ; final_agent_core_turn_ordinal = Some 0
+      ; usage = Inference_utils.zero_usage
+      ; usage_reported = false
+      ; usage_scope = Per_request
+      ; tool_calls = []
+      ; completion_contract_result = Completion_observation_unknown
+      ; operator_disposition = None
+      ; official_client_settlement = None
+      ; history = None
+      ; cooperative_boundary = None
+      ; trace_ref = None
+      ; run_validation = None
+      ; stop_reason = Completed { provider_turn_ordinal = 0 }
+      ; inference_telemetry = None
+      ; wire_prompt_tokens = None
+      ; tool_surface
+      }
+  in
+  let run = { Keeper_run_facts.none with runtime = runtime_observation } in
+  let settled =
+    Finish.with_run ~config ~keeper_name ~trace_id:session_id ~keeper_turn_id:n
+      (fun finish ->
+         Finish.enter_driver finish;
+         Keeper_agent_run_receipt.finalize ~finish ~execution_scope:None ~config ~meta
+           ~manifest_keeper_turn_id:n ~runtime_id ~keeper_visible_sandbox_root:place.base_path
+           ~receipt_started_at:(Masc_domain.now_iso ())
+           ~runtime_manifest_context:
+             { manifest_keeper_name = keeper_name
+             ; manifest_trace_id = session_id
+             ; manifest_keeper_turn_id = Some n
+             }
+           ~acc ~degraded_retry_hint:None ~turn_result ~run
+           ~spend:[] ~settled_start:None ())
+  in
+  config, settled
+;;
+
+let test_finalize_evaluates_operator_disposition_once =
+  in_workspace
+  @@ fun place ->
+  let open Masc in
+  App_log.set_level App_log.Info;
+  let unmapped_metric = Keeper_metrics.(to_string ReceiptUnmappedDisposition) in
+  let failures_metric = Keeper_metrics.(to_string ExecutionReceiptFailures) in
+  let failure_labels =
+    [ "keeper", keeper_name
+    ; "site", Keeper_execution_receipt_failure_site.(to_label Unmapped_disposition)
+    ]
+  in
+  let unmapped_before = Otel_metric_store.metric_value_or_zero unmapped_metric () in
+  let failures_before =
+    Otel_metric_store.metric_value_or_zero failures_metric ~labels:failure_labels ()
+  in
+  let since_seq = (App_log.Ring.bounds ()).total - 1 in
+  let config, settled = run_finalize_with_observation place ~runtime_observation:None in
+  (match settled.result with
+   | Ok r ->
+     check bool "unmapped disposition propagated to run_result" true
+       (r.operator_disposition
+        = Some
+            { Keeper_agent_result.disposition = Keeper_execution_receipt.Disp_unknown
+            ; reason = Keeper_execution_receipt.Reason_unmapped_runtime_state
+            })
+   | Error err -> fail (Agent_core.Error.to_string err));
+  let unmapped_after = Otel_metric_store.metric_value_or_zero unmapped_metric () in
+  let failures_after =
+    Otel_metric_store.metric_value_or_zero failures_metric ~labels:failure_labels ()
+  in
+  check (float 0.0) "ReceiptUnmappedDisposition incremented once on finalize"
+    (unmapped_before +. 1.0) unmapped_after;
+  check (float 0.0) "ExecutionReceiptFailures incremented once on finalize"
+    (failures_before +. 1.0) failures_after;
+  let unmapped_warns =
+    App_log.Ring.recent ~since_seq ~module_filter:"Keeper" ~order:`Oldest_first ()
+    |> List.filter (fun (entry : App_log.Ring.entry) ->
+      entry.level = App_log.Warn
+      && String.starts_with ~prefix:"operator_disposition: unmapped" entry.message)
+  in
+  check int "operator_disposition unmapped warning logged once on finalize"
+    1 (List.length unmapped_warns);
+  match Keeper_execution_receipt.latest_json config keeper_name with
+  | None -> fail "expected committed receipt row"
+  | Some json ->
+    check bool "persisted receipt carries matching unmapped disposition" true
+      (Keeper_execution_receipt.receipt_operator_disposition json
+       = Some
+           ( Keeper_execution_receipt.Disp_unknown
+           , Keeper_execution_receipt.Reason_unmapped_runtime_state ))
+;;
+
+let test_finalize_classifies_recovered_multi_attempt_turn_as_healthy =
+  in_workspace
+  @@ fun place ->
+  let open Masc in
+  App_log.set_level App_log.Info;
+  let capture =
+    Runtime_observation.create_attempt_capture
+      ~runtime_id:"test-runtime" ~keeper_name ~turn_id:12 ()
+  in
+  Runtime_observation.record_attempt_terminal capture
+    ~latency_ms:(Some 15) ~error:(Some "transient error");
+  Runtime_observation.record_attempt_terminal capture
+    ~latency_ms:(Some 20) ~error:None;
+  let recovered =
+    Runtime_observation.runtime_observation_of_capture
+      ~selected_model:(Some "model")
+      ~attempt_details_source:"runtime_agent_transport"
+      ~capture ()
+    |> fun obs ->
+    Runtime_observation.record_host_acceptance
+      ~keeper_name ~turn_id:12 obs Runtime_observation.Accepted
+  in
+  let unmapped_metric = Keeper_metrics.(to_string ReceiptUnmappedDisposition) in
+  let failures_metric = Keeper_metrics.(to_string ExecutionReceiptFailures) in
+  let failure_labels =
+    [ "keeper", keeper_name
+    ; "site", Keeper_execution_receipt_failure_site.(to_label Unmapped_disposition)
+    ]
+  in
+  let unmapped_before = Otel_metric_store.metric_value_or_zero unmapped_metric () in
+  let failures_before =
+    Otel_metric_store.metric_value_or_zero failures_metric ~labels:failure_labels ()
+  in
+  let since_seq = (App_log.Ring.bounds ()).total - 1 in
+  let config, settled =
+    run_finalize_with_observation place ~runtime_observation:(Some recovered)
+  in
+  (match settled.result with
+   | Ok r ->
+     check bool "recovered multi-attempt turn settles as healthy" true
+       (r.operator_disposition
+        = Some
+            { Keeper_agent_result.disposition = Keeper_execution_receipt.Disp_pass
+            ; reason = Keeper_execution_receipt.Reason_healthy
+            })
+   | Error err -> fail (Agent_core.Error.to_string err));
+  let unmapped_after = Otel_metric_store.metric_value_or_zero unmapped_metric () in
+  let failures_after =
+    Otel_metric_store.metric_value_or_zero failures_metric ~labels:failure_labels ()
+  in
+  check (float 0.0) "recovered turn does not increment ReceiptUnmappedDisposition"
+    unmapped_before unmapped_after;
+  check (float 0.0) "recovered turn does not increment ExecutionReceiptFailures"
+    failures_before failures_after;
+  let unmapped_warns =
+    App_log.Ring.recent ~since_seq ~module_filter:"Keeper" ~order:`Oldest_first ()
+    |> List.filter (fun (entry : App_log.Ring.entry) ->
+      entry.level = App_log.Warn
+      && String.starts_with ~prefix:"operator_disposition: unmapped" entry.message)
+  in
+  check int "recovered turn logs no unmapped disposition warning" 0 (List.length unmapped_warns);
+  match Keeper_execution_receipt.latest_json config keeper_name with
+  | None -> fail "expected committed receipt row"
+  | Some json ->
+    check bool "persisted receipt carries healthy disposition" true
+      (Keeper_execution_receipt.receipt_operator_disposition json
+       = Some
+           ( Keeper_execution_receipt.Disp_pass
+           , Keeper_execution_receipt.Reason_healthy ));
+    let runtime = Yojson.Safe.Util.member "runtime" json in
+    check (option string) "persisted runtime outcome is completed"
+      (Some (Keeper_execution_receipt.runtime_outcome_to_string
+               Keeper_execution_receipt.Runtime_completed))
+      (Json_util.assoc_string_opt "outcome" runtime)
+;;
+
 (* [around] closes the log before the turn switch and the guard
    release their resources. [with_run] observes the exception left
    after both switches have unwound. *)
@@ -1083,6 +1288,10 @@ let () =
         ; test_case "closing save fails the turn" `Quick (test_returned_histories `Save_error ~append:true)
         ; test_case "stale save and confirmed reply" `Quick (test_returned_histories `Stale ~append:true)
         ; test_case "stale save and declined receipt" `Quick (test_returned_histories `Stale ~append:false)
+        ; test_case "finalize evaluates operator_disposition once on commit" `Quick
+            test_finalize_evaluates_operator_disposition_once
+        ; test_case "finalize classifies recovered multi-attempt turn as completed and healthy"
+            `Quick test_finalize_classifies_recovered_multi_attempt_turn_as_healthy
         ; test_case "shutdown reaches both histories" `Quick (test_interrupted_histories `Shutdown)
         ; test_case "wrapped shutdown outranks a failed save" `Quick (test_interrupted_histories `Finalizer)
         ; test_case "combined shutdown" `Quick (test_interrupted_histories `Combined)

@@ -490,6 +490,12 @@ let test_saving_runs_the_walk_laws () =
    same Keeper's turn. Its answer can pass through a reviewer that borrows
    that Keeper. A refused save identifies both the Keeper and the patch. *)
 let test_saving_holds_the_guest_path_to_its_laws () =
+  let module Law = Patch_walk_laws in
+  let refusal =
+    Alcotest.testable
+      (fun fmt row -> Format.pp_print_string fmt (Patchbay_wiring.refusal_to_string row))
+      ( = )
+  in
   let save ~config_root ~id text =
     let doc =
       must_parse_patch ~id
@@ -505,17 +511,16 @@ let test_saving_holds_the_guest_path_to_its_laws () =
     with
     | Ok () -> []
     | Error (Patchbay_toml.Save_walk_refused refusals) ->
-        List.sort String.compare
-          (List.map Patchbay_wiring.refusal_to_string refusals)
+        List.sort Stdlib.compare refusals
     | Error other ->
         Alcotest.failf "%s: expected a save or a walk refusal, got %s" id
           (save_error_text other)
   in
   let check_save label expected text =
     with_temp_dir (fun config_root ->
-        Alcotest.(check (list string))
+        Alcotest.(check (list refusal))
           label
-          (List.sort String.compare expected)
+          (List.sort Stdlib.compare expected)
           (save ~config_root ~id:"guests" text))
   in
   let cable id from to_ =
@@ -532,46 +537,19 @@ let test_saving_holds_the_guest_path_to_its_laws () =
     ^ Printf.sprintf "review = %S\n" reviewer
   in
   let replies = reviewed_by "" in
-  let of_guests ?(keeper = "imp") ?(patch = "guests") rule =
-    Printf.sprintf "keeper:%s in patch '%s': %s" keeper patch rule
+  let owner ?(keeper = "imp") ?(patch = "guests") () =
+    { Patchbay_walks.connector_keeper = keeper; patch_id = patch }
   in
-  let of_walk walk_id rule =
-    Printf.sprintf "walk:%s of patch 'guests' %s" walk_id rule
-  in
-  let message_elsewhere =
-    of_guests "out.connector_message goes only to the same Keeper's in.connector_turn"
-  in
-  let turn_other_input ?keeper () =
-    of_guests ?keeper
-      "in.connector_turn takes only the same Keeper's out.connector_message"
-  in
-  let answer_elsewhere =
-    of_guests "out.connector_answer goes only to the same Keeper's in.connector_reply"
-  in
-  let reply_other_input =
-    of_guests
-      "in.connector_reply takes only the same Keeper's out.connector_answer, never a \
-       walk's answer"
-  in
-  let reviewer_elsewhere =
-    of_guests
-      "the walk that reviews connector answers must use the same Keeper"
-  in
-  let message_twice ?patch () =
-    of_guests ?patch
-      "out.connector_message already starts a cable in an enabled patch, and one \
-       connector message opens one turn"
-  in
-  let answer_twice ?patch () =
-    of_guests ?patch
-      "out.connector_answer already starts a cable in an enabled patch, and one \
-       answer reaches its conversation once"
-  in
-  let unpaired ?patch () =
-    of_guests ?patch
-      "a connector path needs both cables, out.connector_message to in.connector_turn and \
-       out.connector_answer to in.connector_reply"
-  in
+  let of_walk id = "guests", walk_slug id in
+  let refusal_of rule = Patchbay_wiring.Walk_law rule in
+  let message_elsewhere = refusal_of (Law.Connector_message_elsewhere (owner ())) in
+  let turn_other_input ?keeper () = refusal_of (Law.Connector_turn_other_input (owner ?keeper ())) in
+  let answer_elsewhere = refusal_of (Law.Connector_answer_elsewhere (owner ())) in
+  let reply_other_input = refusal_of (Law.Connector_reply_other_input (owner ())) in
+  let reviewer_elsewhere = refusal_of (Law.Connector_reviewer_elsewhere (owner ())) in
+  let message_twice ?patch () = refusal_of (Law.Connector_message_twice (owner ?patch ())) in
+  let answer_twice ?patch () = refusal_of (Law.Connector_answer_twice (owner ?patch ())) in
+  let unpaired ?patch () = refusal_of (Law.Connector_path_unpaired (owner ?patch ())) in
   check_save "a guest path straight to the guests" [] (asks ^ replies);
   check_save "a guest path through a reviewer" []
     (walk "check" "imp" ^ asks ^ reviewed_by "check");
@@ -604,20 +582,17 @@ let test_saving_holds_the_guest_path_to_its_laws () =
   check_save "a reviewer that borrows another Keeper" [ reviewer_elsewhere ]
     (walk "check" "pat" ^ asks ^ reviewed_by "check");
   check_save "a reviewer the patch does not declare"
-    [
-      "a cable names walk:check of patch 'guests', which the patch does not \
-       declare";
-    ]
+    [ refusal_of (Law.Unknown_walk (of_walk "check")) ]
     (asks ^ reviewed_by "check");
   check_save "a reviewer that no Operator Keeper lends"
     [
-      of_walk "check" "borrows a Keeper that is not a registered Operator Keeper";
+      refusal_of (Law.Host_not_operator (of_walk "check"));
       reviewer_elsewhere;
     ]
     (walk "check" "ana" ^ asks ^ reviewed_by "check");
   check_save "a reviewer that a cable also runs"
     [
-      of_walk "check" "is named as a reviewer, and a cable plugs into its jacks";
+      refusal_of (Law.Reviewer_wired (of_walk "check"));
     ]
     (walk "check" "imp" ^ asks ^ reviewed_by "check"
     ^ cable "runs" "domain:tasks.out.task_submitted" "walk:check.in.run");
@@ -645,21 +620,38 @@ let test_saving_holds_the_guest_path_to_its_laws () =
             ^ walk "answers" "imp"
             ^ cable "asks" "keeper:imp.out.connector_message" "walk:answers.in.run"
             ^ cable "replies" "walk:answers.out.answered" "keeper:imp.in.connector_reply"));
-      Alcotest.(check (list string))
+      Alcotest.(check (list refusal))
         "the guest answer half next to an old guest patch"
         [ unpaired ~patch:"half" () ]
         (save ~config_root ~id:"half" replies));
   (* Across enabled patches a Keeper's guests have one path, and the later
      save is the one refused. *)
   with_temp_dir (fun config_root ->
-      Alcotest.(check (list string))
+      Alcotest.(check (list refusal))
         "the first guest path saves" []
         (save ~config_root ~id:"first" (asks ^ replies));
-      Alcotest.(check (list string))
+      Alcotest.(check (list refusal))
         "a second guest path for the same Keeper"
-        (List.sort String.compare
+        (List.sort Stdlib.compare
            [ answer_twice ~patch:"second" (); message_twice ~patch:"second" () ])
         (save ~config_root ~id:"second" (asks ^ replies)));
+  with_temp_dir (fun config_root ->
+      let path id messages answers =
+        let for_writers names = Printf.sprintf "when = %S\n" ("writer:" ^ names) in
+        save ~config_root ~id
+          (asks ^ for_writers messages ^ replies ^ for_writers answers)
+      in
+      let open Alcotest in
+      check (list refusal) "first independent pair" []
+        (path "a" "guest,bot" "guest,linked_person");
+      check (list refusal) "the two directions need not have identical filters" []
+        (path "b" "stranger,linked_person" "stranger,bot");
+      check (list refusal) "only the request overlaps" [ message_twice ~patch:"c" () ]
+        (path "c" "unknown,guest" "unknown");
+      check (list refusal) "only the answer overlaps" [ answer_twice ~patch:"d" () ]
+        (path "d" "unknown" "bot,unknown");
+      check (list refusal) "an overlapping save replaced neither path" []
+        (path "last" "unknown" "unknown"));
   let head = "[patch]\nname = \"guard\"\noperator_authority = true\n" in
   let guarded = asks ^ "when = \"writer:guest,linked_person\"\ngate = \"false\"\n" in
   let doc = must_parse_patch ~id:"guard" (head ^ guarded ^ replies) in
@@ -981,7 +973,23 @@ let test_a_tool_cable_is_read_for_its_own_keeper () =
         (read Posts_elsewhere);
       calls (call_judge ^ call_cable (chosen ^ judged_by_check));
       found "a call it takes" kinds (read Posts_elsewhere);
-      found "a call it does not take" kinds (read Runs_code);
+      absent "a call it does not take" (read Runs_code);
+      let code = call_cable ~id:"code" ("when = \"effect:runs_code\"\n" ^ judged_by_check) in
+      let publish = call_cable (chosen ^ judged_by_check) in
+      List.iter (fun text ->
+          calls (call_judge ^ text);
+          found "the matching cable in the same patch" [ Runs_code ] (read Runs_code);
+          found "another selection on the same jack" kinds (read Posts_elsewhere);
+          absent "an unmatched effect" (read Hands_off))
+        [ code ^ publish; publish ^ code ];
+      let overlap =
+        call_cable ~id:"other"
+          ("when = \"effect:writes_outside,runs_code\"\n" ^ judged_by_check)
+      in
+      calls (call_judge ^ publish ^ overlap);
+      unread "one effect shared by two cables stops the call" (read Writes_outside);
+      absent "an unrelated effect stays with the Gate" (read Persists);
+      calls (call_judge ^ publish);
       absent "a call no rule may name" (read Within);
       absent "another Keeper" (read ~keeper_name:"pat" Posts_elsewhere);
       may_judge "a wired Keeper" true "imp";
@@ -1439,7 +1447,9 @@ to = "keeper:Foo.in.inbox"
     absent "unpaired request does not name an answer" (read `Answer);
     write (guard_header ^ asks ^ answers ^ "review = \"\"\n");
     Alcotest.(check bool) "a repair takes effect" true
-      (match read `Message with Ok (Carried _) -> true | Ok (Not_wired | Turned_off _) | Error () -> false);
+      (match read `Message with
+       | Ok (Carried _) -> true
+       | Ok (Not_wired | Filtered _ | Turned_off _) | Error () -> false);
     write "[patch";
     unread "damaged after a good read" (read `Answer);
     Unix.unlink file;

@@ -304,3 +304,48 @@ let still_ahead begun first heartbeat observed =
 
 let in_day first past start finish =
   (&&) ((&&) ((<=) first start) ((<) start finish)) ((<=) finish past)
+
+type consultation =
+| Private_plan
+| No_plan
+| Read_plan
+
+(** val consult : bool -> bool -> bool -> bool -> bool -> consultation **)
+
+let consult operator assigned member current_settings enabled =
+  if (||) operator ((&&) assigned member)
+  then if (&&) ((&&) current_settings enabled) member
+       then Read_plan
+       else No_plan
+  else Private_plan
+
+(** val remind : bool -> int -> bool **)
+
+let remind eligible missing =
+  (&&) eligible ((<) 0 missing)
+
+type research_status =
+| Unassigned
+| Assigned
+| In_progress
+
+(** val progress : bool -> bool -> research -> research_status **)
+
+let progress active asked evidence =
+  if (&&) active asked
+  then (match evidence with
+        | Nothing_yet -> Assigned
+        | Working -> In_progress
+        | Ready -> Unassigned
+        | Called_off -> Unassigned)
+  else Unassigned
+
+(** val may_read_brief : bool -> bool -> bool -> bool -> bool -> bool **)
+
+let may_read_brief operator newsroom host guest busy =
+  (||) ((||) ((||) operator newsroom) host) ((&&) guest (negb busy))
+
+(** val include_guest : bool -> bool -> bool -> bool **)
+
+let include_guest excluded busy repeated =
+  negb ((||) ((||) excluded busy) repeated)

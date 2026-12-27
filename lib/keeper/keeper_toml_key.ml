@@ -9,6 +9,10 @@ type t =
   | Sandbox_profile
   | Network_mode
   | Sandbox_image
+  | Docker_memory
+  | Docker_pids_limit
+  | Docker_nofile_limit
+  | Docker_tmpfs_size
   | Microvm_backend
   | Microvm_memory
   | Microvm_cpus
@@ -48,6 +52,10 @@ let table_and_key = function
   | Sandbox_profile -> keeper, "sandbox_profile"
   | Network_mode -> keeper, "network_mode"
   | Sandbox_image -> keeper, "sandbox_image"
+  | Docker_memory -> keeper, "docker_memory"
+  | Docker_pids_limit -> keeper, "docker_pids_limit"
+  | Docker_nofile_limit -> keeper, "docker_nofile_limit"
+  | Docker_tmpfs_size -> keeper, "docker_tmpfs_size"
   | Microvm_backend -> keeper, "microvm_backend"
   | Microvm_memory -> keeper, "microvm_memory"
   | Microvm_cpus -> keeper, "microvm_cpus"
@@ -81,6 +89,8 @@ let kind = function
   | Sandbox_profile
   | Network_mode
   | Sandbox_image
+  | Docker_memory
+  | Docker_tmpfs_size
   | Microvm_backend
   | Microvm_memory
   | Remote_endpoint
@@ -92,7 +102,8 @@ let kind = function
   | Telemetry_feedback_enabled
   | Meter
   | Owned_by_person -> Bool
-  | Max_context_override | Microvm_cpus | Telemetry_feedback_window_hours -> Int
+  | Max_context_override | Docker_pids_limit | Docker_nofile_limit
+  | Microvm_cpus | Telemetry_feedback_window_hours -> Int
   | Mention_targets | Board_interests | Tools_deny | Tools_attached_allow | Skills_names ->
     String_array
 ;;

@@ -147,7 +147,10 @@ type host_wait_reason =
   | Exact_waiting of exact_wait
 
 type host_status = { cycles : int; waiting : (string * host_wait_reason) list;
-  exact_waiting : exact_wait list; observed_at : float option; issue : host_issue option }
+  exact_waiting : exact_wait list; observed_at : float option; issue : host_issue option;
+  (* For Inspect only. While the next cycle runs, a visited id supersedes its
+     old wait. None means no wait has been established again. *)
+  rechecked : (string, exact_wait option) Hashtbl.t }
 
 type current_action =
   | Action_in_progress of { receipt : Lane_addon_action.receipt; saved : Lane_addon_action.state }
@@ -204,9 +207,9 @@ type entry = {
   mutable unchanged_source_refreshes : int;
   mutable running : bool; mutable started : bool; mutable active_tool_calls : int; persistence_mutex : Eio.Mutex.t;
   mutable deferred_captures : Set.Make(String).t;
-  (* The run loop's last observation failed and none has begun since. The
-     loop then waits to be asked again, unlike after a failure a command
-     reports, which asks for an observation itself. *)
+  (* The last completed observation failed. A retry is not a recovery
+     until it publishes new output. A command failure, in contrast,
+     asks the loop to observe the worker again. *)
   mutable observation_failed : bool;
   mutable coalesced_wakes : int;
   mutable cancel_worker : (unit -> unit) option;
@@ -265,7 +268,7 @@ type sweep_retry = {
 
 type machine_view = (string * (Yojson.Safe.t option, Lane_addon_unready.reason) result) list
 
-type manager = { store : Lane_addon_store.t; base_path : string; artifact_store : Tool_blob_store.t; entries : (string, entry) Hashtbl.t;
+type manager = { store : Lane_addon_store.t; workspace : Workspace.config; base_path : string; artifact_store : Tool_blob_store.t; entries : (string, entry) Hashtbl.t;
   recovering : (string, recovery) Hashtbl.t;
   configuration_mutex : Eio.Mutex.t; action_mutex : Eio.Mutex.t; broadcast_mutex : Eio.Mutex.t;
   action_repairs : ((string * string), Lane_addon_action.receipt) Hashtbl.t;
@@ -300,6 +303,7 @@ val keeper_called : manager -> entry -> keeper_name:string -> bool
     is the same installation. Kept in memory only: a restart forgets it, and
     [false] means that this process saw no call, not that there was none. *)
 
+val notify_question_target : entry -> unit
 val notify_exports : manager -> entry -> unit
 
 val offload : (unit -> 'a) -> 'a

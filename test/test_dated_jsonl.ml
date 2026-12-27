@@ -325,6 +325,29 @@ let test_read_recent_result_counts_malformed_physical_row () =
     failf "expected malformed + parsed physical tail, got %d entries" (List.length entries)
 ;;
 
+let test_project_recent_physical_rows_in_range () =
+  let location = temp_store "dated_jsonl_project_window" in
+  let dir = Dated_jsonl.Store.dir location in
+  write_dated_file dir "2025-12" "31" [ {|{"i":0}|} ];
+  write_dated_file dir "2026-01" "31" [ {|{"i":1}|}; {|{"i":2}|} ];
+  write_dated_file dir "2026-02" "01" [ "{"; {|{"i":3}|} ];
+  write_dated_file dir "2026-02" "02" [ {|{"i":4}|} ];
+  let store = Dated_jsonl.open_store location in
+  let read ?offset range n =
+    Dated_jsonl.map_recent_entries_result ?offset ~range store n ~f:(function
+      | Dated_jsonl.Malformed_json _ -> None
+      | Dated_jsonl.Parsed json -> Some (json_i json))
+  in
+  let range = "2026-01-31", "2026-02-01" in
+  check (list (option int)) "both days, physical row limit" [ Some 2; None; Some 3 ]
+    (require_recent_result "bounded range" (read range 3));
+  check (list (option int)) "offset includes the broken row" [ Some 1; Some 2 ]
+    (require_recent_result "offset in range" (read ~offset:2 range 10));
+  match read ("2026-02-02", "2026-01-31") 1 with
+  | Error (Dated_jsonl.Invalid_date_range _) -> ()
+  | Ok _ | Error _ -> fail "an inverted date range is not an empty history"
+;;
+
 let test_read_recent_lines_result_preserves_physical_source () =
   let location = temp_store "dated_jsonl_recent_raw_source" in
   let dir = Dated_jsonl.Store.dir location in
@@ -2104,6 +2127,8 @@ let () =
             test_read_recent_skips_malformed_lines;
           test_case "strict read counts malformed physical row" `Quick
             test_read_recent_result_counts_malformed_physical_row;
+          test_case "project a physical window across a month boundary" `Quick
+            test_project_recent_physical_rows_in_range;
           test_case "strict raw rows preserve physical source" `Quick
             test_read_recent_lines_result_preserves_physical_source;
           test_case "strict offset counts malformed physical row" `Quick

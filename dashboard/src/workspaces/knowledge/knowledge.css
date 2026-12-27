@@ -501,6 +501,22 @@
   overflow-wrap: anywhere;
 }
 
+.kn-karma-note {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.kn-karma-note summary {
+  width: fit-content;
+  line-height: var(--btn-h);
+  padding-inline: var(--sp-1);
+}
+
+.kn-karma-note p {
+  margin-block-start: var(--sp-2);
+}
+
 .kn-sha256 {
   word-break: break-all;
 }
@@ -671,8 +687,24 @@
   background: var(--bg-0);
   font-family: var(--font-mono);
   font-size: var(--fs-12);
-  max-height: 260px;
+  /* The editor sits below the comparison. Replacing a long result with
+     progress or a shorter edit must not shift the line being typed. */
+  block-size: min(260px, 30dvh);
   overflow: auto;
+}
+
+.kn-diff-box[aria-busy="true"] .kn-diff-body {
+  min-block-size: var(--kn-comparison-height, 0px);
+}
+
+.kn-diff-progress {
+  position: sticky;
+  inset-block-start: 0;
+}
+
+.kn-diff-box pre {
+  margin: 0;
+  font: inherit;
   white-space: pre-wrap;
 }
 

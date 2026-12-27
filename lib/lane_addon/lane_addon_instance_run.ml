@@ -141,12 +141,14 @@ let run ~sw ~read_browser_document backend m e =
         e.Lane_addon_instance.cancel_worker <- Some (fun () -> Eio.Switch.fail worker_sw Lane_addon_instance.Worker_detached);
         let installation_id = Lane_addon_instance.installation_name e in
         let export_owner =
-          Lane_addon_tool_export.naming_reads
-            (Lane_addon_tool_export.create_owner ~installation_id ~package_id:e.Lane_addon_instance.package.id
-              ~instance_id:e.Lane_addon_instance.instance_id)
-            ~operator_owned:(Lane_addon_operator_authority.operator_owned
-              ~configuration:e.Lane_addon_instance.configuration ~source_access:e.Lane_addon_instance.source_access)
-            ~read_tools:e.Lane_addon_instance.package.read_tools in
+          Lane_addon_tool_export.with_tool_callers
+            (Lane_addon_tool_export.naming_reads
+              (Lane_addon_tool_export.create_owner ~installation_id ~package_id:e.Lane_addon_instance.package.id
+                ~instance_id:e.Lane_addon_instance.instance_id)
+              ~operator_owned:(Lane_addon_operator_authority.operator_owned
+                ~configuration:e.Lane_addon_instance.configuration ~source_access:e.Lane_addon_instance.source_access)
+              ~read_tools:e.Lane_addon_instance.package.read_tools)
+            e.Lane_addon_instance.package.tool_callers in
         let on_authority authority =
           e.Lane_addon_instance.authority <- Some authority;
           Lane_addon_instance_record.persist m e in
@@ -227,7 +229,6 @@ let run ~sw ~read_browser_document backend m e =
             if Option.is_some c.Lane_addon_instance.host then Lane_addon_instance.wake_host e;
             let observe ~refresh_dependents request =
               let previous_state = e.Lane_addon_instance.state in
-              e.Lane_addon_instance.observation_failed <- false;
               if request=Lane_addon_instance.Observe_now then observing m e;
               let* sources = backend.Lane_addon_instance.acquire ~access:e.Lane_addon_instance.source_access ~store:m.Lane_addon_instance.store ~package:e.Lane_addon_instance.package ~binding:e.Lane_addon_instance.binding
                 ~resolve_machine_output:(Lane_addon_instance_inputs.resolve_machine_output m ~consumer_id:e.Lane_addon_instance.instance_id)
@@ -240,6 +241,7 @@ let run ~sw ~read_browser_document backend m e =
                 | Source_changes -> Lane_addon_sources.refresh_fingerprint e.Lane_addon_instance.refresh_interest sources
                 | Every_hint -> Ok None in
               if request=Lane_addon_instance.Refresh_sources && previous_state=Lifecycle.Attached
+                && not e.Lane_addon_instance.observation_failed
                 && Option.is_some fingerprint && fingerprint=e.Lane_addon_instance.last_committed_sources
               then (
                 e.Lane_addon_instance.unchanged_source_refreshes <- e.Lane_addon_instance.unchanged_source_refreshes + 1;

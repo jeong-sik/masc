@@ -58,13 +58,12 @@ import {
 import { fetchRelayQuery } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
-import { Schema } from '../../lib/wire-schema'
+import { skillKey, useSkillEditor, type Archive, type SkillReference } from './use-skill-editor'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
 import { StoreReadBoundary } from '../../core/store-read-boundary'
 import {
   authSession,
-  apiMutate,
   canAccessAdmin,
   canAccessMemberWorkspace,
   extractObserverTopics,
@@ -79,7 +78,6 @@ import {
 } from '../../core'
 import { DataTable, RefreshButton, SplitHandle, useSplitSize, type DataTableColumn } from '../../components/primitives'
 import { KeeperBadge } from '../../components/keeper-badge'
-import { pushShellToast } from '../../shell/shell-state'
 import {
   formatCompactNumber,
   formatIsoTime,
@@ -343,9 +341,7 @@ function ToolsMcpClientsSection() {
   }
 }
 
-interface SkillSummaryItem {
-  readonly identity: { readonly source_id: string; readonly package_id: string; readonly name: string }
-  readonly content_revision: string
+interface SkillSummaryItem extends SkillReference {
   readonly description: string
   readonly body_bytes: number | null
 }
@@ -496,26 +492,6 @@ async function fetchSkillsCatalog(signal: AbortSignal): Promise<Result<SkillsApi
 const refreshSkills = () =>
   resourceCache.fetch<SkillsApiPayload>('runtime:skills', fetchSkillsCatalog, { reason: 'manual' })
 
-/**
- * What became of a save (`POST /api/v1/skills/editor/save`). After `saved_but_unpublished` the text was written
- * to SKILL.md, but the catalog that Keepers read does not hold it, and `reason` says why.
- */
-const SkillSaveSchema = Schema.Union(
-  Schema.Struct({ status: Schema.Literal('unchanged') }),
-  Schema.Struct({ status: Schema.Literal('saved_and_published') }),
-  Schema.Struct({ status: Schema.Literal('saved_but_unpublished'), reason: Schema.String }),
-)
-const decodeSkillSave = Schema.decodeUnknownSync(SkillSaveSchema)
-
-/** A Skill whose last save is not live, with the server's reason. */
-interface UnpublishedSkill {
-  readonly key: string
-  readonly name: string
-  readonly reason: string
-}
-
-const withoutSkill = (key: string) => (skills: readonly UnpublishedSkill[]) =>
-  skills.filter((skill) => skill.key !== key)
 
 const toolsTabDashboardToolsQuery = graphql`
   query ToolsTabDashboardToolsQuery {
@@ -582,6 +558,17 @@ function ToolObservation({ name, backend }: Pick<DashboardToolRow, 'name' | 'bac
   `
 }
 
+function SkillHistory({ skill, history }: { readonly skill: SkillReference; readonly history: Archive }) {
+  return html`
+    <div role="status" style=${{ overflowWrap: 'anywhere' }}>
+      ${history.previous_body_root === 'workspace'
+        ? '이전 원문을 작업 공간에 보관했습니다.'
+        : `이전 원문을 ${skill.identity.source_id} 소스 폴더에 보관했습니다.`}
+      <code className="mono" style=${{ display: 'block', whiteSpace: 'normal', userSelect: 'all' }}>${history.previous_body_path}</code>
+    </div>
+  `
+}
+
 export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const win = timeWindow.value
   const session = authSession.value
@@ -596,8 +583,6 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const sortedToolRowsRef = useRef<readonly DashboardToolRow[]>([])
   const lastToolRowsRef = useRef<readonly DashboardToolRow[] | null>(null)
   const pendingScrollToolNameRef = useRef<string | null>(null)
-  /** What went wrong last, and the Skill it is about. */
-  const [banner, setBanner] = useState<{ skill: string; text: string } | null>(null)
 
   // Skills editor state
   const skillsSplitRef = useRef<HTMLDivElement>(null)
@@ -607,35 +592,14 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     min: 240,
     max: 520,
   })
-  const [selectedSkill, setSelectedSkill] = useState<SkillSummaryItem | null>(null)
-  const [skillSource, setSkillSource] = useState('')
-  const [skillReading, setSkillReading] = useState(true)
-  const [skillAccess, setSkillAccess] = useState<'read_only' | 'read_write'>('read_only')
-  const [skillPreviewNote, setSkillPreviewNote] = useState<string | null>(null)
-  const [skillBusy, setSkillBusy] = useState(false)
-  const [unpublishedSkills, setUnpublishedSkills] = useState<readonly UnpublishedSkill[]>([])
-
-  const skillReadRef = useRef<AbortController | null>(null)
+  const editor = useSkillEditor(epoch, canAdminTools, refreshSkills)
+  const { selectedSkill, draft, open: handleOpenSkill, unpublishedSkills } = editor
   const mountedRef = useRef(true)
-  const selectedSkillKeyRef = useRef('')
 
   useEffect(() => {
     mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-      skillReadRef.current?.abort()
-    }
+    return () => { mountedRef.current = false }
   }, [])
-
-  useEffect(() => {
-    if (canAdminTools) return
-    skillReadRef.current?.abort()
-    setSelectedSkill(null)
-    setSkillSource('')
-    setSkillPreviewNote(null)
-    setSkillBusy(false)
-    setUnpublishedSkills([])
-  }, [canAdminTools])
 
   const toolsObs = resourceCache.observe<DashboardToolsCatalog>(TOOLS_CATALOG_KEY).value
   const skillsObs = resourceCache.observe<SkillsApiPayload>('runtime:skills').value
@@ -829,129 +793,6 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     return [...counts.entries()].sort((a, b) => b[1] - a[1])
   }, [decodedCatalog.rows])
 
-  // Skills editor handlers
-  const skillKey = (s: SkillSummaryItem | null): string =>
-    s ? `${s.identity.source_id}:${s.identity.package_id}:${s.identity.name}` : ''
-  selectedSkillKeyRef.current = skillKey(selectedSkill)
-
-  const hasAdminToolsAccess = (): boolean => canAccessAdmin(authSession.peek())
-
-  const handleOpenSkill = async (skill: SkillSummaryItem) => {
-    if (!hasAdminToolsAccess()) return
-    skillReadRef.current?.abort()
-    const ctrl = new AbortController()
-    skillReadRef.current = ctrl
-    const startEpoch = sessionEpoch.peek()
-    const targetKey = skillKey(skill)
-    setSelectedSkill(skill)
-    setSkillReading(true)
-    setSkillSource('')
-    setSkillPreviewNote(null)
-    setSkillBusy(true)
-    const res = await apiMutate<{ readonly source_text?: string; readonly access?: 'read_only' | 'read_write' }>(
-      'POST',
-      '/api/v1/skills/editor/read',
-      { reference: { identity: skill.identity, content_revision: skill.content_revision } },
-      { signal: ctrl.signal },
-    )
-    if (!mountedRef.current || ctrl.signal.aborted || sessionEpoch.peek() !== startEpoch || selectedSkillKeyRef.current !== targetKey) return
-    setSkillBusy(false)
-    if (!res.ok) {
-      setBanner({ skill: targetKey, text: `SKILL.md 읽기 실패: ${res.error.message}` })
-      setSkillSource('')
-      return
-    }
-    // The server opens a SKILL.md only while the catalog holds the same text: what opened is live.
-    setUnpublishedSkills(withoutSkill(targetKey))
-    setBanner((cur) => (cur?.skill === targetKey ? null : cur))
-    setSkillSource(res.value.source_text ?? '')
-    setSkillAccess(res.value.access ?? 'read_only')
-  }
-
-  const handlePreviewSkill = async () => {
-    if (!hasAdminToolsAccess() || !selectedSkill) return
-    const startEpoch = sessionEpoch.peek()
-    const targetKey = skillKey(selectedSkill)
-    setSkillBusy(true)
-    const res = await apiMutate<{ readonly preview?: { readonly diagnostics?: readonly string[] } }>(
-      'POST',
-      '/api/v1/skills/editor/preview',
-      {
-        reference: { identity: selectedSkill.identity, content_revision: selectedSkill.content_revision },
-        source_text: skillSource,
-      },
-    )
-    if (!mountedRef.current || sessionEpoch.peek() !== startEpoch || selectedSkillKeyRef.current !== targetKey) return
-    setSkillBusy(false)
-    if (!res.ok) {
-      setSkillPreviewNote(`검증 오류: ${res.error.message}`)
-      return
-    }
-    const diags = res.value.preview?.diagnostics ?? []
-    setSkillPreviewNote(diags.length === 0 ? '검증 통과 (경고 0건)' : `진단: ${diags.join(' · ')}`)
-  }
-
-  const handleSaveSkill = async () => {
-    if (!hasAdminToolsAccess() || !selectedSkill) return
-    const startEpoch = sessionEpoch.peek()
-    const savedKey = skillKey(selectedSkill)
-    setSkillBusy(true)
-    const res = await apiMutate(
-      'POST',
-      '/api/v1/skills/editor/save',
-      {
-        reference: { identity: selectedSkill.identity, content_revision: selectedSkill.content_revision },
-        source_text: skillSource,
-      },
-      { decode: decodeSkillSave },
-    )
-    if (!mountedRef.current || sessionEpoch.peek() !== startEpoch) return
-    setSkillBusy(false)
-    if (!res.ok) {
-      const { kind, message } = res.error
-      if (kind === 'conflict_cas') {
-        setBanner({ skill: savedKey, text: '스킬 리비전 충돌 (409) — 스킬 목록을 새로고침 후 다시 편집하세요.' })
-      } else if (kind === 'network' || kind === 'timeout' || kind === 'decode' || kind === 'server' || kind === 'aborted') {
-        // The file may have changed. Read the list without advancing the revision under the draft.
-        setBanner({
-          skill: savedKey,
-          text: `'${selectedSkill.identity.name}' 스킬의 저장 결과를 확인하지 못했습니다. 편집한 글을 먼저 복사해 두세요. 스킬 목록을 새로고침하고 다시 열어 확인하세요. ${message}`,
-        })
-        void refreshSkills()
-      } else {
-        setBanner({ skill: savedKey, text: `스킬 저장 실패: ${message}` })
-      }
-      return
-    }
-    setBanner(null)
-    const save = res.value
-    switch (save.status) {
-      case 'unchanged':
-        setUnpublishedSkills(withoutSkill(savedKey))
-        pushShellToast('SKILL.md에 이미 같은 내용이 있습니다.', 'success')
-        break
-      case 'saved_and_published':
-        setUnpublishedSkills(withoutSkill(savedKey))
-        pushShellToast('SKILL.md를 저장했습니다.', 'success')
-        break
-      case 'saved_but_unpublished':
-        setUnpublishedSkills((cur) => [
-          ...withoutSkill(savedKey)(cur),
-          { key: savedKey, name: selectedSkill.identity.name, reason: save.reason },
-        ])
-        break
-    }
-    const refreshed = await refreshSkills()
-    if (!mountedRef.current || sessionEpoch.peek() !== startEpoch) return
-    // The list then names another text of this Skill. A save on top of that one would replace it unread.
-    if (save.status === 'saved_but_unpublished') return
-    if (refreshed.kind === 'value') {
-      const updated = refreshed.data.snapshot.skills.find((item) => skillKey(item) === savedKey)
-      if (updated) {
-        setSelectedSkill((cur) => (skillKey(cur) === savedKey ? updated : cur))
-      }
-    }
-  }
 
   const skillsList = skillsObs.kind === 'value' ? skillsObs.data.snapshot.skills : []
   const rootRef = useRef<HTMLDivElement>(null)
@@ -1058,7 +899,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [section, canReadMember, canAdminTools, skillsList, selectedSkill])
+  }, [section, canReadMember, canAdminTools, skillsList, selectedSkill, handleOpenSkill])
 
   return html`
     <div ref=${rootRef} className="ov" data-testid="runtime-tools-tab">
@@ -1068,16 +909,25 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
         </div>
       </header>
 
-      ${unpublishedSkills.map(({ key, name, reason }) => html`
+      ${canAdminTools && unpublishedSkills.map(({ key, skill, reason, history }) => html`
         <div key=${key} role="alert" className="ap-error sev-warn">
-          ${`'${name}' 스킬을 파일에 저장했지만 아직 적용되지 않았습니다. Keeper는 이 내용을 읽지 않습니다. 다시 열면 다른 사람이 고친 글이 보일 수 있으니 편집한 글을 먼저 복사해 두세요. 원인을 해결하고 masc-tui에서 /skill refresh를 실행하세요. 스킬 목록을 새로고침한 뒤 스킬을 다시 여세요. 원인: ${reason}`}
+          ${`‘${skill.identity.name}’ 스킬을 저장했지만 아직 발행하지 못했습니다. Keeper는 새 글을 읽지 못합니다. ${reason}`}
+          <p>편집한 글을 복사해 두세요. 원인을 해결하고 masc-tui에서 <code>/skill refresh</code>를 실행하세요. 목록을 새로고침한 뒤 다시 여세요.</p>
+          <${SkillHistory} skill=${skill} history=${history} />
         </div>
       `)}
-      ${banner && html`
-        <div role="alert" className="ap-error">
-          ${banner.text}
-        </div>
-      `}
+      ${canAdminTools && editor.unsaved.map(({ id, skill, error, history, source }) => html`
+        <details key=${id} className="ap-disclosure">
+          <summary>${skill.identity.name} · 저장을 확인하지 못한 초안</summary>
+          <p>${error}</p>
+          ${history && html`<${SkillHistory} skill=${skill} history=${history} />`}
+          <p>화면을 떠나기 전에 아래 글을 복사해 두세요.</p>
+          <textarea readOnly rows=${6} aria-label=${`${skill.identity.name} 저장 요청 원문`}
+            value=${source} className="mono" style=${{ width: '100%' }} />
+          <button type="button" className="btn-ghost" onClick=${() => editor.dismiss(id)}>이 초안 닫기</button>
+        </details>
+      `)}
+      ${canAdminTools && editor.error && html`<div role="alert" className="ap-error">${editor.error}</div>`}
       <div className="ap-viewseg" ...${viewTabs.list} aria-label="도구 화면 선택" style=${{ alignSelf: 'flex-start', flexWrap: 'wrap' }}>
         ${([
           ['calls', '호출'],
@@ -1278,33 +1128,37 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             <div className="wka-h">
               <h3>${selectedSkill ? `SKILL.md · ${selectedSkill.identity.name}` : 'SKILL.md 뷰어 / 편집기'}</h3>
               ${canAdminTools && selectedSkill && html`
-                <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-                  <button type="button" className="btn-ghost" aria-pressed=${!skillReading} onClick=${() => setSkillReading(value => !value)}>
-                    ${skillReading ? '원문' : '읽기'}
+                <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
+                  <button type="button" className="btn-ghost" disabled=${draft === null}
+                    aria-pressed=${draft !== null && !draft.reading} onClick=${editor.toggle}>
+                    ${draft === null || draft.reading ? '원문' : '읽기'}
                   </button>
-                  <button type="button" className="btn-ghost" disabled=${skillBusy} onClick=${handlePreviewSkill}>미리보기 검증</button>
-                  <button type="button" className="btn-primary" disabled=${skillBusy || skillAccess !== 'read_write'} onClick=${handleSaveSkill}>저장</button>
+                  <button type="button" className="btn-ghost" disabled=${!draft || draft.busy} onClick=${editor.validate}>미리보기 검증</button>
+                  <button type="button" className="btn-primary" disabled=${!draft?.writable || draft.busy} onClick=${editor.save}>저장</button>
                 </div>
               `}
             </div>
             ${!canAdminTools
               ? html`<div className="dtable-absent" data-testid="tools-skills-admin-locked" role="status">SKILL.md 본문 조회 및 편집은 관리자 전용입니다.</div>`
               : html`
-                  ${skillPreviewNote && html`<div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--info-fg)' }}>${skillPreviewNote}</div>`}
-                  ${selectedSkill
-                    ? skillReading
-                      ? html`<${MarkdownContent} text=${skillSource} document />`
+                  ${draft?.history && html`<${SkillHistory} skill=${draft.skill} history=${draft.history} />`}
+                  ${draft?.note && html`<div className="mono" role="status">${draft.note}</div>`}
+                  ${draft
+                    ? draft.reading
+                      ? html`<${MarkdownContent} text=${draft.source} document />`
                       : html`
                         <textarea
+                          aria-label="SKILL.md 원문"
                           rows=${14}
-                          readOnly=${skillAccess !== 'read_write'}
-                          value=${skillSource}
-                          onInput=${(e: SyntheticEvent) => setSkillSource((e.target as HTMLTextAreaElement).value)}
+                          readOnly=${!draft.writable}
+                          value=${draft.source}
+                          onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => editor.setSource(e.currentTarget.value)}
                           className="mono"
                           style=${{ width: '100%', padding: 'var(--sp-2)', fontSize: 'var(--fs-12)', background: 'var(--bg-0)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)' }}
                         />
                       `
-                    : html`<div className="dtable-absent">왼쪽에서 스킬을 선택하면 SKILL.md 본문을 불러옵니다.</div>`}
+                    : !selectedSkill ? html`<div className="dtable-absent">왼쪽에서 스킬을 선택하면 SKILL.md 본문을 불러옵니다.</div>`
+                    : !editor.error && html`<div role="status">원문을 불러오는 중입니다.</div>`}
                 `}
           </div>
         </div>

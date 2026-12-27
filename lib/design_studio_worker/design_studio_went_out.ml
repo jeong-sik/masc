@@ -56,7 +56,7 @@ let whole_file (release : Releases.t) =
   Printf.sprintf "%s-%s.tar" release.design (Address.version release.version)
 
 let unreadable release why =
-  Reply.Down (Printf.sprintf "The files of %s cannot be read: %s." (Releases.address release) why)
+  Reply.only_the_operator (Printf.sprintf "The files of %s cannot be read: %s." (Releases.address release) why)
 
 let tar (kit : Kit.t) (release : Releases.t) =
   Result.map_error (fun why -> unreadable release ("the tar " ^ why)) (Bytes.get kit.kept release.tar)

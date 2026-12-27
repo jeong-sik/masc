@@ -4,6 +4,17 @@ open Update_action_reads
 open Update_action_modals
 open Update_action_steps
 
+(* Link targets and board: evidence use the public post number, including
+   while reading a comment or a thread opened outside the current list. *)
+let copy_board_post_number (m : Model.t) =
+  if Option.is_some m.nav.overlay || m.nav.filter_focused
+     || Sidebar_layout.sidebar_has_focus m || Drafts.is_focused m.drafts
+  then (m, [])
+  else
+    match selected_board_post_for_crud m with
+    | None -> (m, [])
+    | Some post -> (m, [ Cmd.Copy_clipboard post.id ])
+
 let copy_selected ~now (m : Model.t) =
   let copy_artifact_body (a : Wire_artifacts.artifact_entry) =
     let fmt_label =
@@ -92,6 +103,16 @@ let copy_selected ~now (m : Model.t) =
   in
   let text_opt =
     match m.nav.overlay with
+    | Some (Nav.Inline_action ((Nav.Board_new_post | Nav.Board_comment _
+                               | Nav.Board_author_form _) as kind)) ->
+        (match m.inline_modal with
+         | Some modal when Nav.equal_inline_action_kind modal.kind kind
+                           && Modal_form.is_editable m modal ->
+             (match List.nth_opt modal.fields modal.active_field with
+              | Some field when not field.secret && not (String.equal field.value "") ->
+                  Some field.value
+              | Some _ | None -> None)
+         | None | Some _ -> None)
     | Some (Nav.Inline_action Nav.Btw_query) -> (
         match m.drafts.btw with
         | Drafts.Btw_answered { reply; _ }
@@ -118,10 +139,10 @@ let copy_selected ~now (m : Model.t) =
             | Nav.Harness_overrule _
             | Nav.Task_cancel _
             | Nav.Goal_drop _
+            | Nav.Goal_measure_form _
             | Nav.Schedule_form
             | Nav.Connector_form
             | Nav.Repo_add_form
-            | Nav.Board_new_post
             | Nav.Board_goal_proposal
             | Nav.Goal_confirm _
             | Nav.Memory_act_form
@@ -135,7 +156,6 @@ let copy_selected ~now (m : Model.t) =
         | Nav.Ma_keeper_create_form
         | Nav.Ma_keeper_assign_form _
         | Nav.Ma_keeper_turn_form _
-            | Nav.Board_comment _
             | Nav.Github_token_form _
             | Nav.Code_finder_form
             | Nav.Code_search_form
@@ -477,11 +497,7 @@ let copy_selected ~now (m : Model.t) =
                       (Runtime_lane_runs_store.selected_job_run m.runtime)))))
   in
   match text_opt with
-  | Some txt ->
-      ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make ~ko:"클립보드에 복사됨" ~en:"Copied to clipboard")
-          m
-      , [ Cmd.Copy_clipboard txt ] )
+  | Some txt -> (m, [ Cmd.Copy_clipboard txt ])
   | None -> (m, [])
 
 let open_external ~now (m : Model.t) =
@@ -809,11 +825,15 @@ let toggle_artifact_share ~now (m : Model.t) =
   | Some art -> (
       match
         ( m.server_identity.workspace
-        , Knowledge_documents_store.artifact_detail_for_entry art m.knowledge )
+        , Knowledge_documents_store.artifact_detail_for_sharing art m.knowledge )
       with
       | Some ws, Some ({ sharing = Some sharing; _ } as detail) ->
           let operation_id = Random_id.uuid_v7 () in
-          let next_shared = not sharing.shared in
+          let next_shared = not (Wire_artifacts.is_shared sharing) in
+          let knowledge =
+            Knowledge_documents_store.note_artifact_share_change ~id:art.id
+              (Knowledge_state.Share_pending m.epoch) m.knowledge
+          in
           ( Model.with_toast ~now ~level:Model.Toast_info
               (Say.make
                  ~ko:
@@ -822,7 +842,7 @@ let toggle_artifact_share ~now (m : Model.t) =
                  ~en:
                    (if next_shared then "Enabling external share..."
                    else "Disabling external share..."))
-              m
+              { m with knowledge }
           , [
               Cmd.Http_post
                 {
@@ -892,12 +912,21 @@ let copy_hash ~now (m : Model.t) =
             else (m, []))
 
 let copy_public_url ~now (m : Model.t) =
+  let warn ~ko ~en = Model.with_toast ~now ~level:Model.Toast_warning (Say.make ~ko ~en) m in
   match active_artifact_target m with
-  | Some art ->
-      let url = "/published-artifacts/" ^ art.id in
-      ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make ~ko:("공개 URL 복사됨: " ^ url)
-             ~en:("Copied public URL: " ^ url))
-          m
-      , [ Cmd.Copy_clipboard url ] )
   | None -> (m, [])
+  | Some art ->
+      match Knowledge_documents_store.artifact_detail_for_sharing art m.knowledge with
+      | Some { sharing = Some state; _ } ->
+          (match state.access with
+           | Wire_artifacts.Shared_at url -> (m, [ Cmd.Copy_clipboard (url :> string) ])
+           | Private ->
+               (warn ~ko:"비공개 산출물입니다. 공유 링크를 복사하지 않았습니다."
+                  ~en:"This artifact is private. No link was copied.", [])
+           | Shared_without_address ->
+               (warn ~ko:"서버의 transport.http_base_url에 공개 주소를 설정하세요."
+                  ~en:"Set the server's public address in transport.http_base_url.", []))
+      | Some _ | None ->
+          (warn ~ko:"공유 상태를 다시 읽습니다. 확인 후 [Y]를 누르세요."
+             ~en:"Checking the share again. Press [Y] after it loads.",
+           [ Cmd.Http_get { epoch = m.epoch; req = View_fetches.artifact_detail_req art m } ])

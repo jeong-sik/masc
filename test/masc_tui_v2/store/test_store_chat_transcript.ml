@@ -531,6 +531,36 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
       ( "preserve Cookie blank-line prose"
       , "Cookie:\n\nparagraph text"
       , "Cookie:\n\nparagraph text" );
+      ( "scrub multiline Cookie header value"
+      , "Cookie:\n  session=abc123; csrf=xyz987"
+      , "Cookie:\n  [redacted]" );
+      ( "scrub camelCase accessToken="
+      , "accessToken=tok_secret_1"
+      , "accessToken=[redacted]" );
+      ( "scrub camelCase apiKey:"
+      , "apiKey: key_secret_2"
+      , "apiKey: [redacted]" );
+      ( "scrub camelCase clientSecret="
+      , "clientSecret='sec_3'"
+      , "clientSecret='[redacted]'" );
+      ( "scrub camelCase signingKey="
+      , {|signingKey="sig_4"|}
+      , {|signingKey="[redacted]"|} );
+      ( "preserve camelCase non-secret metadata keys"
+      , "maxTokens=128 accessTokenCount=4 signingKeyPath=/etc/key"
+      , "maxTokens=128 accessTokenCount=4 signingKeyPath=/etc/key" );
+      ( "scrub snake_case empty assignment above password"
+      , "api_key =\npassword = fake1"
+      , "api_key =\npassword = [redacted]" );
+      ( "scrub snake_case PEM block behind key"
+      , "private_key = -----BEGIN PRIVATE KEY-----\nMIIEbody\n-----END PRIVATE KEY-----\nafter"
+      , "private_key = [redacted]\nafter" );
+      ( "scrub nested spaced secret key on same line"
+      , "token: apiKey: secret_inner"
+      , "token: apiKey: [redacted]" );
+      ( "scrub multiline base64 value with padding"
+      , "api_key:\nYWJjZA=="
+      , "api_key:\n[redacted]" );
     ];
   let grouped_msgs =
     [

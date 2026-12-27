@@ -59,5 +59,6 @@ val still_allowed : rights -> t -> bool
 
 (** {1 In the records} *)
 
+val fields : t -> Radio_store_fields.fields
 val to_json : t -> Yojson.Safe.t
 val of_json : Yojson.Safe.t -> (t, string) result

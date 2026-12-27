@@ -30,7 +30,7 @@ let or_null shape = checked (function
 
 let shot = closed (
     let+ frame = need "frame" text and+ _ = need "width" from_one and+ _ = need "height" from_one
-    and+ _ = need "picture" Words.sha and+ _ = need "glance" Words.sha in
+    and+ _ = need "picture" Words.sha and+ _ = need "glance" Words.sha and+ _ = may "render" Words.sha in
     frame)
 
 let promise = closed (
@@ -84,7 +84,7 @@ let front = closed (
 let pin = closed (
     let+ id = need "id" from_one and+ draft = need "draft" from_one and+ frame = need "frame" text
     and+ x = need "x" count and+ y = need "y" count and+ mark = may "mark" any_text and+ on = may "on" any_text
-    and+ say = need "say" any_text and+ _ = need "at" number in
+    and+ _ = may "picture" Words.sha and+ say = need "say" any_text and+ _ = need "at" number in
     let there = String.concat " " (Option.to_list mark @ Option.to_list on) in
     id, Printf.sprintf "%d at %s (%d, %d) [%s]: %s" draft frame x y there say)
 

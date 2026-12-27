@@ -69,8 +69,9 @@
 
 val is_secret_flag : string -> bool
 (** Whether the word after this one is a secret: [--password], [--db-password],
-    [--github-token]. Any case. Not [--password=x], which holds its value, nor
-    [--password-file], [--no-password], [--ask-password] and [--show-password]. *)
+    [--github-token], [--signing-key], [--encryption-key]. Any case. Not
+    [--password=x], which holds its value, nor [--password-file],
+    [--no-password], [--ask-password] and [--show-password]. *)
 
 val redact_command : string -> string
 (** Replace, with [[REDACTED]], the value after a secret flag
@@ -79,8 +80,9 @@ val redact_command : string -> string
     [{"password":"x"}]). Quote signs around the value stay. A name is
     one of {!Secret_patterns.sensitive_cli_flags},
     {!Secret_patterns.sensitive_cli_assignment_markers}, or ends in a word
-    {!Secret_patterns.is_sensitive_key} knows. [--no-password], [--ask-password]
-    and [--show-password] take no value. *)
+    {!Secret_patterns.is_sensitive_key} knows (plus [signing_key] and
+    [encryption_key]). [--no-password], [--ask-password] and [--show-password]
+    take no value. *)
 
 type reading
 (** A command with its quotes read as a shell reads them. *)

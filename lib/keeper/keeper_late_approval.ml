@@ -486,10 +486,11 @@ let bind_to_journal ?now ~base_path t =
                      Some (index + 1, fields)
                  | _ ->
                      incr skipped;
-                     Log.Keeper.warn "late_approval_journal: skipped unreadable entry (total %d)" !skipped;
                      None)
         in
         t.skipped_rows <- !skipped;
+        if t.skipped_rows > 0 then
+          Log.Keeper.warn "late_approval_journal: skipped %d unreadable rows" t.skipped_rows;
         let rows, still_open = decode_records records in
         let live_asks = ref [] in
         let remembered = ref [] in

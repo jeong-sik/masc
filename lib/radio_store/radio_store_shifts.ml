@@ -180,11 +180,12 @@ let end_words db id =
 let close_words db channel ~entering =
   done_
     (Database.change db
-       "INSERT INTO meta(key, value) SELECT 'host_lines_through:' || channel, start_seq FROM segments \
+       "INSERT INTO meta(key, value) SELECT ?4, start_seq FROM segments \
         WHERE channel = ?1 AND start_seq > 0 AND (?2 IS NULL OR programme_key IS NOT ?2) \
-        AND id = (SELECT json_extract(value, '$[0]') FROM meta WHERE key = 'playout_tail:' || ?1) \
+        AND id = (SELECT json_extract(value, '$[0]') FROM meta WHERE key = ?3) \
         ON CONFLICT(key) DO UPDATE SET value = excluded.value"
-       [ Db.text channel; Db.text_or_null entering ])
+       [ Db.text channel; Db.text_or_null entering; Db.text (Radio_store_key.last_started channel);
+         Db.text (Radio_store_key.closed_lines channel) ])
 
 let close_channel db channel ~now =
   let* () = close_words db channel ~entering:None in

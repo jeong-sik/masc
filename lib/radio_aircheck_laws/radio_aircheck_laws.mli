@@ -1,0 +1,67 @@
+
+val negb : bool -> bool
+
+
+
+module Nat :
+ sig
+ end
+
+val window : int
+
+val complete : bool -> bool -> bool -> bool -> bool
+
+val own_voice : bool -> bool -> bool -> bool -> bool -> bool
+
+type bounds =
+| Incomplete
+| Reversed
+| Recorded of int * int
+
+val interval : int option -> int option -> bounds
+
+val inside : int -> int option -> int -> bool
+
+val retained : bool -> int -> int -> bool
+
+val linked : int -> int list -> bool
+
+val feedback : bool -> bool -> bool -> bool
+
+type access =
+| Elsewhere
+| Forbidden
+| Still_live
+| Not_completed
+| Shared
+| Personal
+
+val read_report :
+  bool -> bool -> bool -> bool -> bool -> bool -> bool -> bool -> access
+
+val offer_report : bool -> bool -> bool -> bool -> bool
+
+type edit =
+| No_line
+| Unchanged
+| Conflict
+| Save
+
+val edit_note : bool -> bool -> int -> int -> edit
+
+type coverage = { covered_to : int; unlogged : int; gap_start : int;
+                  longest : int }
+
+val blank : int -> coverage
+
+val advance : coverage -> int -> int -> coverage
+
+val finish_at : int -> int -> int option -> int
+
+val music_during : int -> int -> int -> int -> bool
+
+val restart_at_cut : bool -> bool -> bool -> bool
+
+val continuous : bool -> int option -> int -> bool
+
+val presenter_start : bool -> bool -> bool -> bool -> bool -> bool

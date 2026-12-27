@@ -1,6 +1,6 @@
 /** An open post: what it says, what can be done with it, and its comments. */
 
-import { useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { graphql, useFragment, usePreloadedQuery, type PreloadedQuery } from 'react-relay'
 import type { BoardPostHead_post$key } from '../../../__generated__/BoardPostHead_post.graphql'
 import type { BoardPostQuery, BoardPostQuery$data, BoardPostQuery$variables } from '../../../__generated__/BoardPostQuery.graphql'
@@ -14,11 +14,14 @@ import { KeeperBadge } from '../../../components/keeper-badge'
 import { authSession, canManageWorkspaceContent, canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
 import type { LiveQuery } from '../../../core/relay-live-query'
 import { html } from '../../../lib/html'
+import { karmaOf, type AuthorKarma } from './board-author-karma'
 import { useWriteComment, type WriteComment } from './board-comment-write'
 import { BoardComments } from './board-comments'
-import { BoardPostId } from './board-entry-write'
+import { BoardPostWrite } from './board-entry-write'
 import { BOARD_COMMENT_PAGE } from './board-filters'
 import { BoardPostChain, type BoardPostInChain } from './board-post-chain'
+import { BoardPostClosure } from './board-post-closure'
+import { BoardPostEdit } from './board-post-edit'
 import { BoardPostHead } from './board-post-head'
 import { BoardPostDeletion, BoardPostModeration } from './board-post-moderation'
 import { BoardReactions } from './board-reactions'
@@ -29,6 +32,7 @@ export const boardPostQuery = graphql`
     boardPost(id: $postId) {
       __typename
       ... on BoardPost {
+        author
         ...BoardPost_post @arguments(count: $count) @alias(as: "post")
         comment(id: $commentId) @include(if: $linked) {
           ...BoardComments_focus
@@ -48,6 +52,10 @@ const postFragment = graphql`
   fragment BoardPost_post on BoardPost @argumentDefinitions(count: { type: "Int!" }) {
     id
     postId
+    author
+    authorRevision
+    title
+    ...BoardAuthorKarma_entry
     body
     closed {
       closedBy
@@ -90,8 +98,36 @@ interface BoardPostProps {
   /** The lists a deleted post leaves. */
   readonly connections: readonly string[]
   readonly onOpen: (post: BoardPostInChain) => void
+  readonly onChange: () => void
+  readonly onUncertain: (postId: string) => void
   readonly onWritten: (commentId: string) => void
   readonly onGone: () => void
+}
+
+function AuthorActions(props: {
+  readonly id: string
+  readonly revision: string
+  readonly title: string
+  readonly body: string
+  readonly closed: boolean
+}) {
+  const [action, setAction] = useState<'edit' | 'closure' | null>(null)
+  const done = () => setAction(null)
+  switch (action) {
+    case 'edit':
+      return html`<${BoardPostEdit} id=${props.id} current=${props} onDone=${done} />`
+    case 'closure':
+      return html`<${BoardPostClosure} id=${props.id} revision=${props.revision} closed=${props.closed} onDone=${done} />`
+    case null:
+      return html`
+        <div className="kn-actions">
+          <button type="button" className="btn-ghost" onClick=${() => setAction('edit')}>글 수정</button>
+          <button type="button" className="btn-ghost" onClick=${() => setAction('closure')}>
+            ${props.closed ? '글 다시 열기' : '글 닫기'}
+          </button>
+        </div>
+      `
+  }
 }
 
 function BoardPost(props: BoardPostProps & {
@@ -99,6 +135,18 @@ function BoardPost(props: BoardPostProps & {
   readonly focus: BoardComments_focus$key | null
 }) {
   const post = useFragment(postFragment, props.post)
+  // Only a thread read (including a page) loads totals. A list read may arrive later and
+  // replace the author, so wait for that author's thread before showing any of its totals.
+  const { confirmed, failure, observation, reread } = props.live
+  const answer = confirmed?.boardPost
+  const changedAuthor = answer?.__typename === 'BoardPost' && answer.author !== post.author
+  const refreshAuthor = changedAuthor && failure === null && observation.kind === 'value' && !observation.stale
+  useEffect(() => {
+    if (refreshAuthor) void reread('notice')
+  }, [refreshAuthor, reread])
+  const karma: AuthorKarma = failure === null && (changedAuthor || !confirmed)
+    ? { kind: 'pending' }
+    : karmaOf(post, failure)
   const session = authSession.value
   const canWrite = canWriteWorkspaceContent(session)
   const canManage = canManageWorkspaceContent(session)
@@ -111,8 +159,12 @@ function BoardPost(props: BoardPostProps & {
   } : null
   const [asking, setAsking] = useState(false)
   const askButton = useRef<HTMLButtonElement>(null)
-  return html`<${BoardPostId.Provider} value=${post.postId}>
-    <${BoardPostHead} post=${post} actions=${(author: string) => html`
+  const confirmedThread = confirmed !== null
+  const scope = useMemo(() => ({
+    postId: post.postId, confirmedThread, onChange: props.onChange, onUncertain: props.onUncertain,
+  }), [post.postId, confirmedThread, props.onChange, props.onUncertain])
+  return html`<${BoardPostWrite.Provider} value=${scope}>
+    <${BoardPostHead} post=${post} karma=${karma} actions=${(author: string) => html`
       <div className="kn-actions">
         <${BoardVotes} entry=${post} author=${author} canWrite=${canWrite} />
         ${canManage && html`
@@ -144,6 +196,11 @@ function BoardPost(props: BoardPostProps & {
         ${post.closed.summary && html`<${MarkdownContent} class="kn-body-sm" text=${post.closed.summary} />`}
       </div>
     `}
+    ${canWrite && session.kind === 'signed_in' && session.accountId === post.author
+      && post.authorRevision && post.closed !== undefined && html`
+        <${AuthorActions} id=${post.id} revision=${post.authorRevision} title=${post.title}
+          body=${post.body} closed=${post.closed !== null} />
+      `}
     <${BoardPostChain} post=${post} onOpen=${props.onOpen} />
     <article>
       <${MarkdownContent} text=${post.body} document />
@@ -156,6 +213,7 @@ function BoardPost(props: BoardPostProps & {
     <${BoardReactions} entry=${post} canReact=${canWrite} />
     <${BoardComments}
       post=${post}
+      karma=${karma}
       focus=${props.focus}
       live=${props.live}
       canWrite=${canWrite}

@@ -526,6 +526,48 @@ Each new HTTP binding in a dynamic module suggests an unused port. Reusing
 an inbound port deliberately shares its cables. Use a separate port for each
 tenant if the recipients differ. Verify routing with the first delivery.
 
+### Changes to individual Google Calendar events
+
+In the Patchbay header, open **트리거 · Webhook** and search for **캘린더**.
+Choose **Google Calendar 일정별 변경** for a separate, read-only connection.
+You can open this wizard before creating a patch.
+The existing Apps Script and iPhone recipe still sends the calendar-level signal.
+The new recipe reads only the signed-in account's primary calendar. It sends the
+account email, calendar and event IDs, status, modification time, start, end,
+Google event link and recurring instance identifiers when Google supplies them.
+It does not request titles, descriptions, locations, guests or mail. The Keeper
+and its model can see the fields sent to the connected port.
+
+1. Connect the Bearer webhook to an inbox. Use a publicly reachable HTTPS
+   address. Leave the event key empty so the sender's delivery IDs apply.
+2. Create a new, private project at [Apps Script](https://script.google.com/).
+   In Project Settings, show `appsscript.json` in the editor. Copy the wizard's
+   manifest into that file and its program into `Code.gs`. Use a separate
+   project for each account and destination. With a standard Cloud project,
+   also [enable the Calendar API](https://developers.google.com/apps-script/guides/services/advanced).
+3. In Project Settings, add `MASC_WEBHOOK_TOKEN` to Script Properties. Paste
+   the Bearer token there. To rotate it, replace that property.
+4. Run `installCalendarEvents` once and review the requested permissions.
+   A first pass reads the existing pages without sending them. If installation
+   stops before it finishes, run it again. It resumes at the last saved page.
+5. Change a test event. Check the receipt for `calendar_event_changed`.
+   To stop, remove the `checkCalendarEvents` trigger in this project and
+   remove the webhook credential when you no longer need it.
+
+The script asks for changes every five minutes. A delivery can take longer.
+The [incremental read](https://developers.google.com/workspace/calendar/api/guides/sync)
+returns the state Google has for an event. It can combine several edits.
+A cancelled occurrence may have only its ID and the original start. An all-day
+event's end date is exclusive. Open the link with an account that can read it.
+
+The script saves each matching receipt ID until its page is complete.
+If an answer is lost, it retries the unfinished changes with the same IDs
+for unchanged payloads. The Google examples set `Idempotency-Key` to the
+body ID so a new proxy request ID does not turn a retry into a new event.
+A `calendar_sync_reset` receipt means Google rejected the previous
+sync token. Check the calendar for missed changes. The script takes a new
+baseline without announcing every old event.
+
 ### Answers of a Google Form
 
 A form lets people without a masc account send a request. Choose 「Google Forms

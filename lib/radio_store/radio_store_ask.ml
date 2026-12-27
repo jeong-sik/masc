@@ -90,6 +90,39 @@ let find db id = one db "a.id = ?" id
 let by_question db piece = one db "a.ask_segment_id = ?" piece
 let by_reply db piece = one db "a.reply_segment_id = ?" piece
 
+type order = By_question | By_reply | Latest_question
+
+(* Find earlier questions through the reply and decision indexes.
+   The joined rows supply the same two real pieces to both reports.
+   The slot of a specified programme can carry an earlier turn. *)
+let in_slot db ~channel ~first ~past ~programme ~range ~after ~restart ~previous:(at, id) ~order =
+  let from =
+    "panel_asks a JOIN ( \
+       SELECT id FROM segments WHERE channel=?1 AND kind='voice' AND started_at>=?2 AND started_at<?3 \
+       UNION SELECT previous.ask_segment_id FROM segments r \
+         JOIN panel_asks previous ON previous.reply_segment_id=r.id \
+         WHERE ?8=0 AND r.channel=?1 AND r.started_at>=?2 AND r.started_at<?3 AND r.programme_key=?4 \
+       UNION SELECT ask_segment_id FROM panel_asks WHERE ?8=0 AND channel=?1 \
+         AND state IN ('declined','expired') AND updated_at<?3 \
+         AND (updated_at>=?2 OR ?9 IS NULL OR updated_at>?9 OR (updated_at=?9 AND ask_segment_id=?10)) \
+     ) candidates ON candidates.id=a.ask_segment_id" in
+  let order_by = match order with
+    | By_question -> "q.started_at,a.id"
+    | Latest_question -> "q.start_seq DESC,q.started_at DESC,q.rowid DESC"
+    | By_reply -> "r.start_seq DESC,r.started_at DESC,a.turn_index DESC,a.id" in
+  found db ~from
+    ("a.channel=?1 AND q.channel=?1 AND q.started_at<?3 \
+       AND (?4 IS NULL OR (q.programme_key=?4 AND NOT EXISTS ( \
+         SELECT 1 FROM channel_closures c WHERE c.channel=q.channel \
+           AND c.closed_at=q.started_at AND c.segment_id=q.id))) \
+       AND (?7 IS NULL OR q.started_at>?7) AND (?8=0 OR q.started_at>=?2) \
+       AND (?6 IS NULL OR q.start_seq<=?6) AND (?5 IS NULL OR q.started_at<?2 OR q.start_seq>?5) \
+     ORDER BY " ^ order_by)
+    [ Db.text channel; Db.number first; Db.number past; Db.text_or_null programme;
+      Db.number_or_null (Option.map fst range); Db.number_or_null (Option.map snd range);
+      Column.real_or_null after; Column.flag (restart || Option.is_none programme);
+      Column.real_or_null at; Db.text_or_null id ]
+
 let conversation db ~channel ~thread =
   found db "a.thread_id = ? AND a.channel = ? ORDER BY a.turn_index DESC" [ Db.text thread; Db.text channel ]
 

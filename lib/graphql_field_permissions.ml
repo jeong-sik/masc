@@ -41,7 +41,10 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "preset", Holds Masc_domain.CanReadState)
   ; ("Query", "skills", Holds Masc_domain.CanReadState)
   ; ("Query", "runtimeMetrics", Holds Masc_domain.CanAdmin)
-  ; ("Query", "gateConnectors", Holds Masc_domain.CanReadState)
+  (* Connector status exposes every Keeper's bindings, Slack app metadata/scopes/
+     errors/strayFiles, and host iMessage paths/selfChatGuid: only an operator
+     reads them, matching sibling gateConnectorNames and gateSlackAppChannels. *)
+  ; ("Query", "gateConnectors", Holds Masc_domain.CanAdmin)
   (* Every Keeper's learned names, private channels included, with no record
      of who saw them: only the operator who binds channels reads them (RFC
      the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels
@@ -69,6 +72,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "publishedArtifactChecks", Holds Masc_domain.CanAdmin)
   ; ("Query", "workspaceMemoryContext", Holds Masc_domain.CanReadState)
   ; ("Query", "harnessHealth", Holds Masc_domain.CanReadState)
+  ; ("Query", "harnessCorrections", Holds Masc_domain.CanAdmin)
   ; ("Query", "gateToolEvents", Holds Masc_domain.CanReadState)
   ; ("Query", "dashboardGate", Holds Masc_domain.CanReadState)
   ; ("Query", "candleLedger", Holds Masc_domain.CanReadState)
@@ -183,9 +187,13 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Mutation", "saveWebPushSubscription", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "deleteWebPushSubscription", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "createBoardPost", Holds Masc_domain.CanBroadcast)
+  ; ("Mutation", "createBoardSubBoard", Holds Masc_domain.CanBroadcast)
+  ; ("Mutation", "editBoardPost", Holds Masc_domain.CanBroadcast)
   ; ("Mutation", "addBoardComment", Holds Masc_domain.CanBroadcast)
   ; ("Mutation", "castBoardVote", Holds Masc_domain.CanVote)
   ; ("Mutation", "toggleBoardReaction", Holds Masc_domain.CanVote)
+  ; ("Mutation", "closeBoardPost", Holds Masc_domain.CanBroadcast)
+  ; ("Mutation", "reopenBoardPost", Holds Masc_domain.CanBroadcast)
   ; ("Mutation", "setBoardPostPinned", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "deleteBoardPost", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "confirmGoal", Holds Masc_domain.CanAdmin)

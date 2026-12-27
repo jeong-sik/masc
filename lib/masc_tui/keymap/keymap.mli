@@ -55,6 +55,8 @@ type action =
   | Open_model_switcher
   | Toggle_tool_details
   | Open_queue_context
+  | Open_addon_question
+  | Open_study_review
   | Toggle_thinking
   | Cycle_origin_mode
   | Composer_kill_word
@@ -66,6 +68,7 @@ type action =
   | Create_new
   | Refresh
   | Copy_selected
+  | Copy_board_post_number
   | Open_external
   | Toggle_zoom
   | Cycle_memory_view
@@ -116,6 +119,7 @@ type action =
   | Delete_selected
   | Link_task_goal
   | Block_goal
+  | Record_goal_measurement
   | Keeper_wake_or_online
   | Keeper_stop_armed
   | Quit_app
@@ -198,6 +202,11 @@ val equal_scope : scope -> scope -> bool
 val equal_help_category : help_category -> help_category -> bool
 
 val all_scopes : scope list
+
+val question_key : string
+val review_key : string
+val goal_measurement_key : string
+val board_number_key : string
 
 val normalize_key_event : Input.key_event -> Input.key_event
 val replay_ime_event : Input.key_event -> Input.key_event

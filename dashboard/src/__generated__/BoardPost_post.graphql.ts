@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<cc821fe2d320aef8b5b3aa1e7b02804e>>
+ * @generated SignedSource<<78c2954955dfdb3fdb7545931cbfb4c3>>
  * @lightSyntaxTransform
  */
 
@@ -13,6 +13,8 @@ export type BoardPost_post$data = {
   readonly attachments: ReadonlyArray<{
     readonly " $fragmentSpreads": FragmentRefs<"AttachmentNodes_attachments">;
   }>;
+  readonly author: string;
+  readonly authorRevision: string | null | undefined;
   readonly body: string;
   readonly closed: {
     readonly closedBy: string;
@@ -23,7 +25,8 @@ export type BoardPost_post$data = {
     readonly " $fragmentSpreads": FragmentRefs<"BoardTypedMedia_media">;
   }>;
   readonly postId: string;
-  readonly " $fragmentSpreads": FragmentRefs<"BoardComments_post" | "BoardPostChain_post" | "BoardPostHead_post" | "BoardPostModeration_post" | "BoardReactions_entry" | "BoardVotes_entry">;
+  readonly title: string;
+  readonly " $fragmentSpreads": FragmentRefs<"BoardAuthorKarma_entry" | "BoardComments_post" | "BoardPostChain_post" | "BoardPostHead_post" | "BoardPostModeration_post" | "BoardReactions_entry" | "BoardVotes_entry">;
   readonly " $fragmentType": "BoardPost_post";
 };
 export type BoardPost_post$key = {
@@ -56,6 +59,56 @@ const node: ReaderFragment = {
       "kind": "ScalarField",
       "name": "postId",
       "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "author",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "authorRevision",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "title",
+      "storageKey": null
+    },
+    {
+      "kind": "InlineDataFragmentSpread",
+      "name": "BoardAuthorKarma_entry",
+      "selections": [
+        {
+          "kind": "InlineFragment",
+          "selections": [
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "authorKarma",
+              "storageKey": null
+            },
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "unreadableKarmaSources",
+              "storageKey": null
+            }
+          ],
+          "type": "BoardEntry",
+          "abstractKey": "__isBoardEntry"
+        }
+      ],
+      "args": null,
+      "argumentDefinitions": []
     },
     {
       "alias": null,
@@ -162,6 +215,6 @@ const node: ReaderFragment = {
   "abstractKey": null
 };
 
-(node as any).hash = "5fc5b2ae60e373eba5f706d996a23b6f";
+(node as any).hash = "58c465aef84d9dac900f0ff7fc975afc";
 
 export default node;

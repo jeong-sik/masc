@@ -21,6 +21,7 @@ type t = {
   grants : Grant.t list;
   language : string;
   opened_at : float;
+  study : Study.t option;
   state : state;
   material : Event.Material_read.t list;
   requests : Event.Exact_requested.t list;
@@ -128,9 +129,9 @@ open Result.Syntax
 let refuse text = Error (`Log_error text)
 let refusef format = Printf.ksprintf refuse format
 
-let opened (event : Event.Session_opened.t) =
+let opened study (event : Event.Session_opened.t) =
   { session_id = event.session_id; action_request_id = event.action_request_id; questions = event.questions;
-    grants = event.grants; language = event.language; opened_at = event.opened_at; state = Writing;
+    grants = event.grants; language = event.language; opened_at = event.opened_at; study; state = Writing;
     material = []; requests = []; rejected = []; posed = []; grading = []; history_scope = None }
 
 let session folding session_id label =
@@ -159,13 +160,16 @@ let posed_it (session : t) question_id ask_id label =
   if List.exists (fun (posed : Event.Posed.t) -> String.equal posed.question_id question_id) session.posed then Ok ()
   else refusef "%s for question %s, which ask %s did not pose" label question_id ask_id
 
-let open_session folding (event : Event.Session_opened.t) =
+let open_session folding study (event : Event.Session_opened.t) =
   if Names.mem event.session_id folding.sessions then refusef "session %s was opened twice" event.session_id
   else
     let supersede session = { session with state = Course.when_another_opens event.session_id session.state } in
-    let sessions = Names.map supersede folding.sessions in
+    (* A review already has questions. It never takes the writer's place. *)
+    let sessions = match study with
+      | Some { Study.mode = Review _; _ } -> folding.sessions
+      | Some { mode = Read _; _ } | None -> Names.map supersede folding.sessions in
     let folding = { folding with sessions; order = event.session_id :: folding.order } in
-    Ok (put folding (opened event))
+    Ok (put folding (opened study event))
 
 let record_context folding (event : Event.Author_context_recorded.t) =
   let* session = writing folding event.session_id "author_context_recorded" in
@@ -191,6 +195,32 @@ let pose folding (event : Event.Posed.t) =
   | Course.Pose_it state ->
     let by_ask = Names.add event.ask_id event.session_id folding.by_ask in
     Ok (put { folding with by_ask } { session with state; posed = event :: session.posed })
+
+(* The targets, including their order, are fixed by a single log event.
+   Regrading an earlier answer must never change an ask after a restart. *)
+let repeat ~session_id ~number (posed : Event.Posed.t) =
+  let question_id = Printf.sprintf "q%d" number in
+  let question = ("question_id", `String question_id) :: List.remove_assoc "question_id" posed.question in
+  { posed with session_id; ask_id = session_id ^ "-ask"; question_id; question }
+
+let study_requested folding (opening : Event.Session_opened.t) (study : Study.t) =
+  match study.mode with
+  | Study.Read _ -> open_session folding (Some study) opening
+  | Study.Review [] -> Ok folding
+  | Study.Review targets ->
+    let* folding = open_session folding (Some study) opening in
+    let rec each folding seen number = function
+      | [] -> Ok folding
+      | (target : Study.target) :: rest ->
+        let* prior = answered_by_ask folding target.ask_id "review" in
+        let named (p : Event.Posed.t) = String.equal target.question_id p.question_id in
+        match List.find_opt named prior.posed with
+        | Some p when number <= opening.questions && Study.covers study.scopes prior.study
+                      && not (Seen.mem p.item_id seen) ->
+          let* folding = pose folding (repeat ~session_id:opening.session_id ~number p) in
+          each folding (Seen.add p.item_id seen) (number + 1) rest
+        | Some _ | None -> refusef "invalid review target %s/%s" target.ask_id target.question_id in
+    each folding Seen.empty 1 targets
 
 let fail folding (event : Event.Session_failed.t) =
   (* An asked session fails when the host refuses its ask by rule. *)
@@ -248,7 +278,8 @@ let grade folding grading ~request_id =
   Ok (put folding { session with grading = grading :: session.grading })
 
 let step folding = function
-  | Event.Session_opened event -> open_session folding event
+  | Event.Session_opened event -> open_session folding None event
+  | Event.Study_requested (opening, study) -> study_requested folding opening study
   | Event.Material_read event ->
     let* session = writing folding event.session_id "material_read" in
     Ok (put folding { session with material = event :: session.material })

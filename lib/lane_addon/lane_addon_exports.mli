@@ -24,9 +24,11 @@ val serving_now : config:Workspace.config -> access:Lane_addon_sources.access ->
 (** Reads the live workers on the domain that owns them. Its cost there is one
     step per installation and not per exported tool. *)
 
-val exports_of_serving : reserved:string list -> serving -> export_snapshot
-(** {!tool_export_snapshot} of that moment. It goes over every exported tool and
-    every reserved name, and any domain can work it out. *)
+val exports_of_serving : ?principal:Lane_addon_call_context.principal ->
+  reserved:string list -> serving -> export_snapshot
+(** {!tool_export_snapshot} of that moment. MCP supplies the verified principal
+    to restrict providers before resolving conflicts and reporting unavailable
+    installations. Internal inventory reads keep the full visible set. *)
 
 val tool_export_snapshot : config:Workspace.config -> access:Lane_addon_sources.access ->
   reserved:string list -> export_snapshot
@@ -144,7 +146,9 @@ val serves_public_tools : Lane_addon_types.worker_service -> bool
 val browser_reading_exports : Lane_addon_instance.live_reading -> Lane_addon_tool_export.t list
 
 val export_current :
+  ?principal:Lane_addon_call_context.principal ->
   reserved:string list -> Lane_addon_instance.live_reading -> tool_export -> bool
+(** Recheck a held tool with the same caller policy used for discovery. *)
 
 val ended_export : Lane_addon_instance.live_reading -> tool_export -> tool_call_error
 

@@ -51,7 +51,8 @@ let opened ?(session_id = "s1") ?(action = "act-1") ?(questions = 1) () =
   E.Session_opened { session_id; action_request_id = action; questions; grants; language = "ko"; opened_at = 1.0 }
 
 let posed_with ?(session_id = "s1") ?(ask_id = "ask-1") ?(question_id = "q1") ?(question = question) key =
-  E.Posed { session_id; ask_id; question_id; item_id = "item-1"; topic = "ledger"; question; key; sources = [ source ] }
+  E.Posed { session_id; ask_id; question_id; item_id = "item-1"; topic = "ledger"; question; key;
+            explanation = None; sources = [ source ] }
 
 let posed ?session_id ?ask_id ?question_id () = posed_with ?session_id ?ask_id ?question_id (P.Key.Choices [ "a" ])
 
@@ -157,9 +158,9 @@ let python_events =
     E.Draft_rejected { session_id = "s1"; request_id = "author-1"; index = 0;
                        reason = "인용 \"p-2\"\\ 없음\n\t\001 🧾\u{2028}" };
     E.Posed { session_id = "s1"; ask_id = "ask-1"; question_id = "q1"; item_id = "item-1"; topic = "원장"; question;
-              key = P.Key.Choices [ "a" ]; sources = [ source ] };
+              key = P.Key.Choices [ "a" ]; explanation = None; sources = [ source ] };
     E.Posed { session_id = "s1"; ask_id = "ask-1"; question_id = "q2"; item_id = "item-2"; topic = "원장";
-              question = rubric_question; key = P.Key.Rubric [ "facts"; "no plans" ]; sources = [] };
+              question = rubric_question; key = P.Key.Rubric [ "facts"; "no plans" ]; explanation = None; sources = [] };
     E.Answer_received
       { ask_id = "ask-1";
         answers = [ { P.Answer.question_id = "q1"; response = P.Response.Chose [ "a"; "b" ] };

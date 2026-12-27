@@ -35,6 +35,7 @@ let cause_of_editor_error : Server_skill_editor.error -> Update.refusal_cause =
   | Source_not_ready _
   | Source_read_failed
   | Source_path_rejected _
+  | Previous_body_not_saved
   | Source_read_only ->
     Update.Source_unavailable
   | Package_already_exists
@@ -43,6 +44,7 @@ let cause_of_editor_error : Server_skill_editor.error -> Update.refusal_cause =
   | Validation_failed _
   | Confirmation_required ->
     Update.Request_refused
+  | Replacement_failed _
   | Write_failed _
   | Quarantine_failed _
   | Recovery_required _ ->
@@ -88,6 +90,8 @@ let refusal_of_editor_error ?audit ?current ?previous error =
     | Source_too_large _
     | Validation_failed _
     | Confirmation_required
+    | Previous_body_not_saved
+    | Replacement_failed _
     | Write_failed _
     | Quarantine_failed _
     | Recovery_required _ ->
@@ -135,37 +139,11 @@ let current_document ~base_path (reference : Skill_reference.t) = function
   | Source_too_large _
   | Validation_failed _
   | Confirmation_required
+  | Previous_body_not_saved
+  | Replacement_failed _
   | Write_failed _
   | Quarantine_failed _
   | Recovery_required _ -> None
-;;
-
-let history_directory = "skill-history"
-
-(* Content addressed: the revision is the digest of these bytes, so saving the
-   same text twice is the same file. *)
-let keep_previous_body (config : Workspace.config) ~revision source_text =
-  let masc_dir = Workspace.masc_dir config in
-  let directory = Filename.concat masc_dir history_directory in
-  let file = revision ^ ".md" in
-  match
-    Fs_compat.mkdir_p directory;
-    Keeper_fs.save_bytes_durable_atomic
-      ~ownership_root:masc_dir
-      (Filename.concat directory file)
-      source_text
-  with
-  | Ok () ->
-    Ok
-      { Update.content_revision = revision
-      ; path =
-          Filename.concat
-            (Filename.basename masc_dir)
-            (Filename.concat history_directory file)
-      }
-  | Error error -> Error (Keeper_fs.durable_write_error_to_string error)
-  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-  | exception exn -> Error (Printexc.to_string exn)
 ;;
 
 (* The Board line an operator finds the overwritten text from. Keepers read the
@@ -179,8 +157,9 @@ let post_board_receipt ~actor (reference : Skill_reference.t) ~status
   let content =
     Printf.sprintf
       "[skill update receipt] %s — source=%s editor=%s status=%s \
-       previous_revision=%s previous_body=%s"
-      package source actor status previous.content_revision previous.path
+       previous_revision=%s previous_body_root=%s previous_body=%s"
+      package source actor status previous.content_revision
+      (Update.history_root_to_string previous.root) previous.path
   in
   match
     Board_dispatch.create_post
@@ -195,6 +174,7 @@ let post_board_receipt ~actor (reference : Skill_reference.t) ~status
            ; "editor", `String actor
            ; "status", `String status
            ; "previous_revision", `String previous.content_revision
+           ; "previous_body_root", `String (Update.history_root_to_string previous.root)
            ; "previous_body", `String previous.path
            ])
       ~visibility:Board.Internal
@@ -220,10 +200,7 @@ let refuse config (request : Update.request) error =
        error)
 ;;
 
-let save ~refresh (config : Workspace.config) (request : Update.request) previous =
-  let previous_revision =
-    Option.map (fun (body : Update.previous_body) -> body.content_revision) previous
-  in
+let save ~refresh (config : Workspace.config) (request : Update.request) =
   match
     Server_skill_editor.save
       ~base_path:config.base_path
@@ -234,6 +211,10 @@ let save ~refresh (config : Workspace.config) (request : Update.request) previou
   | Error error ->
     (match cause_of_editor_error error with
      | Update.Write_outcome_unknown ->
+       let previous = Server_skill_editor.error_previous error in
+       let previous_revision =
+         Option.map (fun (body : Update.previous_body) -> body.content_revision) previous
+       in
        (* The write began and may have committed. Record who tried and what
           was claimed, without asserting the append landed. *)
        let audit =
@@ -272,7 +253,7 @@ let save ~refresh (config : Workspace.config) (request : Update.request) previou
   | Ok outcome ->
     let preview, status, audit_outcome, result, previous =
       match outcome with
-      | Server_skill_editor.Saved_and_published { preview; snapshot_revision } ->
+      | Server_skill_editor.Saved_and_published { preview; snapshot_revision; previous } ->
         ( preview
         , "updated_and_published"
         , Audit_log.Success
@@ -283,7 +264,7 @@ let save ~refresh (config : Workspace.config) (request : Update.request) previou
             ; kind = skill_kind preview
             ; diagnostics = preview.diagnostics
             }
-        , previous )
+        , Some previous )
       | Unchanged { preview; snapshot_revision } ->
         ( preview
         , "unchanged"
@@ -296,7 +277,7 @@ let save ~refresh (config : Workspace.config) (request : Update.request) previou
             ; diagnostics = preview.diagnostics
             }
         , None )
-      | Saved_but_unpublished { preview; reason } ->
+      | Saved_but_unpublished { preview; reason; previous } ->
         ( preview
         , "updated_but_unpublished"
         , Audit_log.Failure reason
@@ -306,7 +287,7 @@ let save ~refresh (config : Workspace.config) (request : Update.request) previou
             ; kind = skill_kind preview
             ; diagnostics = preview.diagnostics
             }
-        , previous )
+        , Some previous )
     in
     let audit =
       Server_skill_write_audit.record
@@ -353,36 +334,7 @@ let update ~refresh (config : Workspace.config) (request : Update.request) =
          ; current = None
          ; previous = None
          })
-  else
-  (* [load] succeeds only when the file is at the revision the request names,
-     and [save] writes only then too, so the bytes kept here are the bytes a
-     write replaces. *)
-  match Server_skill_editor.load ~base_path:config.base_path request.reference with
-  | Error error -> refuse config request error
-  | Ok ({ Server_skill_editor.access = Server_skill_editor.Read_only; _ } : Server_skill_editor.loaded) ->
-    refuse config request Server_skill_editor.Source_read_only
-  | Ok ({ Server_skill_editor.access = Server_skill_editor.Read_write; _ } as loaded) ->
-    if String.equal loaded.source_text request.source_text
-    then save ~refresh config request None
-    else (
-      let revision =
-        Skill_reference.content_revision_to_string
-          request.reference.Skill_reference.content_revision
-      in
-      match keep_previous_body config ~revision loaded.source_text with
-      | Ok previous -> save ~refresh config request (Some previous)
-      | Error reason ->
-        Error
-          (Update.Refused
-             { code = "previous_body_not_saved"
-             ; message =
-                 "Nothing was written: the current text could not be kept first: "
-                 ^ reason
-             ; cause = Update.Source_unavailable
-             ; audit = None
-             ; current = None
-             ; previous = None
-             }))
+  else save ~refresh config request
 ;;
 
 let install () =

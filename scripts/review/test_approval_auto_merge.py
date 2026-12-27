@@ -75,6 +75,8 @@ class FakeGitHub:
         # with main no test prepared is a read the worker should not make.
         self.type_checks, self.compared = {}, {}
         self.workflows, self.workflow_jobs = {}, {}
+        self.main_builds = {sha(5001): []}
+        self.main_comparison = {'status': 'identical'}
         # Lower head -> how many of its commits the heads above do not hold.
         self.behind = {}
         # Pull request -> the files its listing returns, `file_page_size` a page.
@@ -120,6 +122,11 @@ class FakeGitHub:
             value = self.rules
         elif path == PREFIX + '/stacks/900':
             value = self.stack
+        elif path.startswith(PREFIX + '/actions/workflows/main-minimal-build.yml/runs?'):
+            query = parse_qs(urlsplit(path).query)
+            assert query['branch'] == ['main'], path
+            head, = query['head_sha']
+            value = {'workflow_runs': self.main_builds[head]}
         elif path.startswith(PREFIX + '/actions/workflows/pr-type-check.yml/runs?'):
             query = parse_qs(urlsplit(path).query)
             head, = query['head_sha']
@@ -147,6 +154,8 @@ class FakeGitHub:
             # A test hands over a whole listing to give it another shape.
             value = ({'total_count': len(runs), 'check_runs': runs}
                      if isinstance(runs, list) else runs)
+        elif path == PREFIX + f'/compare/main...{sha(5001)}?per_page=1':
+            value = self.main_comparison
         elif path.startswith(PREFIX + '/compare/main...'):
             head = path.removeprefix(PREFIX + '/compare/main...')
             value = {'files': [{'filename': name, 'status': 'modified'}
@@ -583,7 +592,8 @@ class SkippedTypeCheck(unittest.TestCase):
     def test_a_skip_on_a_scope_without_sources_is_admitted_and_armed(self):
         with FakeGitHub() as github, redirect_stdout(io.StringIO()):
             github.type_checks[sha(101)] = [type_check(1, sha(101))]
-            github.compared[sha(101)] = ['dashboard/a.ts', 'docs/evidence/run/a.ml', 'changelog.d/101.md']
+            github.compared[sha(101)] = ['dashboard/a.ts', 'docs/evidence/run/a.ml',
+                                         'changelog.d/101.md', 'scripts/review/stack-scope.py']
             MERGE.prepare(REPO, 101)
             MERGE.auto_merge_default(REPO, 101)
         self.assertEqual(github.mutations, [self.ARM])
@@ -602,6 +612,11 @@ class SkippedTypeCheck(unittest.TestCase):
 
     def test_a_skip_on_a_scope_with_sources_is_held_and_never_armed(self):
         scopes = {
+            'server input in a UI change': ['dashboard/a.ts', 'dashboard/src/lib/sse-wire.mjs'],
+            'moved server stylesheet': [
+                {'filename': 'dashboard/ordinary.css', 'status': 'renamed',
+                 'previous_filename': 'dashboard/src/lib/artifact-foundation/elements.css'}],
+            'script outside review': ['scripts/review/stack-scope.py', 'scripts/embed-setup.py'],
             'source file': ['dashboard/a.ts', 'lib/a.ml'],
             'build file': ['test/dune'],
             'moved away from a source path': [
@@ -2169,6 +2184,153 @@ class WakingTheMainBuild(unittest.TestCase):
         self.assertEqual(self.dispatched, [])
         self.assertEqual(self.closed, [])
 
+    def test_merge_during_scope_reads_neither_arms_nor_cancels_a_reservation(self):
+        # A reviewer and a human can race either scope read. Replaying the
+        # previous open row would try to disarm a PR that has already landed.
+        for read_at in (2, 3):
+            with self.subTest(read_at=read_at), FakeGitHub() as github:
+                github.pulls[101]['auto_merge'] = {'merge_method': 'squash'}
+
+                def land(path, count):
+                    if path == PREFIX + '/pulls/101' and count == read_at:
+                        github.pulls[101].update(state='closed', merged=True,
+                                                 merge_commit_sha=sha(5001), auto_merge=None)
+
+                github.hook = land
+                code, output = run_worker(101)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(json.loads(output)['status'], 'held')
+                self.assertEqual(github.mutations, [])
+        self.assertEqual(self.dispatched, [REPO, REPO])
+        self.assertEqual(self.cleaned, [[101], [101]])
+        self.assertEqual(self.closed, [[101], [101]])
+
+    def test_a_closed_or_mismatched_scope_is_still_an_error(self):
+        for change in ({'merged': False}, {'number': 202}, {'head': {'sha': sha(202)}},
+                       {'base': {'ref': 'release', 'repo': HOME}}, {'merge_commit_sha': None}):
+            with self.subTest(change=change), FakeGitHub() as github:
+                def replace(path, count):
+                    if path == PREFIX + '/pulls/101' and count == 2:
+                        github.pulls[101].update(state='closed', merged=True, merge_commit_sha=sha(5001))
+                        github.pulls[101].update(change)
+
+                github.hook = replace
+                code, output = run_worker(101)
+                self.assertEqual(code, 1, output)
+                self.assertEqual(github.mutations, [])
+        self.assertEqual(self.dispatched, [])
+        self.assertEqual(self.cleaned, [])
+        self.assertEqual(self.closed, [])
+
+    def test_existing_main_run_avoids_a_second_dispatch_but_keeps_cleanup(self):
+        for status, event in (('pending', 'push'), ('queued', 'workflow_dispatch'),
+                              ('in_progress', 'schedule'), ('completed', 'push')):
+            with self.subTest(status=status), FakeGitHub(['merged']) as github:
+                github.pulls[101]['merge_commit_sha'] = sha(5001)
+                github.main_builds[sha(5001)] = [
+                    self.main_run(status=status, event=event,
+                                  conclusion='success' if status == 'completed' else None)]
+                code, output = run_worker(101)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(json.loads(output)['main_build'],
+                                 {'dispatched': False, 'existing_run': 6001, 'existing_sha': sha(5001)})
+                self.assertFalse(any('/compare/' in path for path in github.counts))
+                self.assertEqual(github.mutations, [])
+        self.assertEqual(self.dispatched, [])
+        self.assertEqual(self.cleaned, [[101]] * 4)
+        self.assertEqual(self.closed, [[101]] * 4)
+
+    @staticmethod
+    def main_run(**changes):
+        return dict({'id': 6001, 'head_sha': sha(5001), 'head_branch': 'main',
+                     'path': '.github/workflows/main-minimal-build.yml',
+                     'status': 'queued', 'event': 'push', 'conclusion': None}, **changes)
+
+    def test_an_unrelated_or_unsuccessful_run_does_not_cover_the_merge(self):
+        with FakeGitHub(['merged']) as github:
+            github.pulls[101]['merge_commit_sha'] = sha(5001)
+            github.main_builds[sha(5001)] = [
+                self.main_run(head_branch='topic'), self.main_run(head_sha=sha(101)),
+                self.main_run(path='.github/workflows/test.yml'),
+                self.main_run(event='pull_request'), self.main_run(status='unknown'),
+                self.main_run(id=True), self.main_run(status='in_progress', conclusion='cancelled'),
+                {k: v for k, v in self.main_run().items() if k != 'conclusion'},
+                self.main_run(status='completed', conclusion='failure'),
+                self.main_run(status='completed', conclusion='cancelled')]
+            code, output = run_worker(101)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.dispatched, [REPO])
+
+    @staticmethod
+    def advanced_main(**changes):
+        return dict({'status': 'behind', 'base_commit': {'sha': sha(5002)},
+                     'merge_base_commit': {'sha': sha(5001)},
+                     'ahead_by': 0, 'behind_by': 1}, **changes)
+
+    def test_new_main_replaces_the_pending_build_of_a_previous_merge(self):
+        with FakeGitHub(['merged']) as github:
+            github.pulls[101]['merge_commit_sha'] = sha(5001)
+            github.main_builds[sha(5001)] = [self.main_run(status='completed', conclusion='cancelled')]
+            github.main_comparison = self.advanced_main()
+            github.main_builds[sha(5002)] = [self.main_run(id=6002, head_sha=sha(5002), status='pending')]
+            code, output = run_worker(101)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(json.loads(output)['main_build'],
+                         {'dispatched': False, 'existing_run': 6002, 'existing_sha': sha(5002)})
+        self.assertEqual(self.dispatched, [])
+        self.assertEqual(self.cleaned, [[101]])
+        self.assertEqual(self.closed, [[101]])
+
+    def test_a_different_build_needs_proof_that_main_contains_the_merge(self):
+        for change in ({'status': 'diverged'}, {'status': 'ahead'}, {'behind_by': 0},
+                       {'merge_base_commit': {'sha': sha(4999)}}, {'base_commit': None},
+                       {'base_commit': {'sha': 'incomplete'}}, {'ahead_by': 1}):
+            with self.subTest(change=change), FakeGitHub(['merged']) as github:
+                github.pulls[101]['merge_commit_sha'] = sha(5001)
+                github.main_comparison = self.advanced_main(**change)
+                github.main_builds[sha(5002)] = [self.main_run(head_sha=sha(5002))]
+                code, output = run_worker(101)
+                self.assertEqual(code, 0, output)
+                self.assertTrue(json.loads(output)['main_build']['dispatched'])
+                self.assertFalse(any('head_sha=' + sha(5002) in path for path in github.counts))
+
+    def test_new_main_still_needs_its_own_usable_build(self):
+        for runs in ([], [self.main_run(head_sha=sha(5002), status='completed', conclusion='failure')],
+                     [self.main_run(head_sha=sha(5002), head_branch='topic')]):
+            with self.subTest(runs=runs), FakeGitHub(['merged']) as github:
+                github.pulls[101]['merge_commit_sha'] = sha(5001)
+                github.main_comparison = self.advanced_main(behind_by=4)
+                github.main_builds[sha(5002)] = runs
+                code, output = run_worker(101)
+                self.assertEqual(code, 0, output)
+                self.assertTrue(json.loads(output)['main_build']['dispatched'])
+                self.assertTrue(any('head_sha=' + sha(5002) in path for path in github.counts))
+
+    def test_unreadable_main_ancestry_reports_the_miss_and_dispatches(self):
+        with FakeGitHub(['merged']) as github:
+            github.pulls[101]['merge_commit_sha'] = sha(5001)
+            github.main_comparison = {}
+            code, output = run_worker(101)
+        self.assertEqual(code, 0, output)
+        self.assertIn('lookup_error', json.loads(output)['main_build'])
+        self.assertEqual(self.dispatched, [REPO])
+        self.assertEqual(self.closed, [[101]])
+
+    def test_unreadable_build_list_preserves_the_wake(self):
+        with FakeGitHub(['merged']) as github:
+            github.pulls[101]['merge_commit_sha'] = sha(5001)
+
+            def refuse(path, count):
+                if '/actions/workflows/main-minimal-build.yml/runs?' in path:
+                    raise OSError('build list unavailable')
+
+            github.hook = refuse
+            code, output = run_worker(101)
+        self.assertEqual(code, 0, output)
+        self.assertIn('build list unavailable', json.loads(output)['main_build']['lookup_error'])
+        self.assertEqual(self.dispatched, [REPO])
+        self.assertEqual(self.cleaned, [[101]])
+
     def test_a_hold_on_an_already_merged_pull_request_wakes_the_build(self):
         """A reservation let GitHub merge first, so the run holds on a closed PR.
 
@@ -2179,8 +2341,8 @@ class WakingTheMainBuild(unittest.TestCase):
         environment = {'GITHUB_REPOSITORY': REPO, 'GITHUB_EVENT_NAME': 'workflow_dispatch',
                        'DISPATCH_PR': '102', 'GITHUB_STEP_SUMMARY': ''}
         merged = {'number': 102, 'state': 'closed', 'merged': True,
-                  'merge_commit_sha': sha(102)}
-        with patch.dict(os.environ, environment), patch.object(sys, 'argv', ['auto-merge']), \
+                  'merge_commit_sha': sha(5001)}
+        with FakeGitHub(), patch.dict(os.environ, environment), patch.object(sys, 'argv', ['auto-merge']), \
              patch.object(MERGE, 'auto_merge_default', return_value=None), \
              patch.object(MERGE, 'pull', return_value=merged), \
              patch.object(MERGE, 'prepare',

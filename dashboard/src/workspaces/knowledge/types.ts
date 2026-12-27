@@ -133,11 +133,13 @@ export interface PublishedArtifactItem {
   readonly goalId: string | null
 }
 
-/** External sharing as the server answered it. `version` is the precondition of the next change. */
-export interface ArtifactShareSnapshot {
-  readonly shared: boolean
-  readonly version: number
-}
+/** Only an absent public address permits a link through the current workspace. */
+export type ArtifactReaderLink = 'workspace' | 'invalid' | { readonly href: string }
+
+/** Sharing applies to the publication. A private revision cannot supply a link. */
+export type ArtifactShareSnapshot =
+  | { readonly shared: false; readonly version: number }
+  | { readonly shared: true; readonly version: number; readonly reader: ArtifactReaderLink }
 
 /** `'unknown'` when the server's answer did not carry a share state that could be read. */
 export type ArtifactShareState = ArtifactShareSnapshot | 'unknown'

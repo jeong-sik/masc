@@ -51,20 +51,10 @@ let equal_value_display a b =
     _ ->
       false
 
-let is_alnum_ascii c =
-  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-
 let is_secret_value raw =
   let s = String.trim raw in
-  let len = String.length s in
-  if len < 8 then false
-  else if Secret_patterns.has_secret_token_shape s then true
-  else
-    let lower = String.lowercase_ascii s in
-    String.starts_with ~prefix:"bearer " lower
-    &&
-    let rest = String.trim (String.sub s 7 (len - 7)) in
-    String.length rest >= 6 && is_alnum_ascii rest.[0]
+  String.length s >= 8
+  && (Secret_patterns.has_secret_token_shape s || Secret_patterns.has_sensitive_header_value s)
 
 let toggle_path path ~collapsed =
   if List.exists (String.equal path) collapsed then
@@ -86,21 +76,24 @@ let copy_payload_of_line (line : line) = (line.path, format_value line.value)
 
 let line_of_node ~redact_secrets ~path ~depth ~key ~in_secret_container ~expanded
     (node : Yojson.Safe.t) =
+  let secret_by_key =
+    redact_secrets
+    && (in_secret_container || Option.exists Secret_key_name.is_secret key)
+  in
   let collapsible, value =
     match node with
     | `Assoc fields -> fields <> [], Object_node { count = List.length fields }
     | `List items -> items <> [], Array_node { count = List.length items }
     | `String s ->
-        let secret =
-          redact_secrets
-          && (in_secret_container || Option.exists Secret_key_name.is_secret key || is_secret_value s)
-        in
+        let secret = secret_by_key || (redact_secrets && is_secret_value s) in
         false, (if secret then Redacted_secret else String_val s)
-    | `Int n -> false, Int_val n
-    | `Intlit s -> false, String_val s
-    | `Float f -> false, Float_val f
-    | `Bool b -> false, Bool_val b
-    | `Null -> false, Null_val
+    | `Int n -> false, (if secret_by_key then Redacted_secret else Int_val n)
+    | `Intlit s ->
+        false, (if secret_by_key then Redacted_secret else String_val s)
+    | `Float f ->
+        false, (if secret_by_key then Redacted_secret else Float_val f)
+    | `Bool b -> false, (if secret_by_key then Redacted_secret else Bool_val b)
+    | `Null -> false, (if secret_by_key then Redacted_secret else Null_val)
   in
   { path; depth; key; collapsible; expanded; value }
 

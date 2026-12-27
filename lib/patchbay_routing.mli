@@ -179,7 +179,19 @@ val route_trigger : config:Workspace.config -> ?now:float -> ?goal_links:Patchba
 
 val emit_best_effort : label:string -> config:Workspace.config -> ?now:float -> ?goal_links:Patchbay_signal.goal_links -> ?subject_owner:subject_owner -> Patchbay_signal.trigger_envelope -> unit
 
-val plan : config:Workspace.config -> ?now:float -> ?happened_at:float -> ?goal_links:Patchbay_signal.goal_links -> ?outcome:string -> ?via:via -> subject_owner:subject_owner -> Patchbay_signal.trigger_envelope -> pass
+val plan :
+  config:Workspace.config ->
+  ?now:float ->
+  ?happened_at:float ->
+  ?goal_links:Patchbay_signal.goal_links ->
+  ?outcome:string ->
+  ?rejection:Patchbay_task_input.rejection ->
+  ?via:via ->
+  subject_owner:subject_owner ->
+  Patchbay_signal.trigger_envelope ->
+  pass
+(** Only a deliberation or walk receives the Task rejection. It stays out
+    of the signal, Keeper messages and the passage record. *)
 
 val emit_for_addon : config:Workspace.config -> Patchbay_addon_host.emit
 (** An add-on action's completion is heard across the workspace. *)

@@ -25,4 +25,5 @@ Print Assumptions Composition.Evidence.restored_window.
 Print Assumptions Composition.runs_after_result_access_is_withdrawn.
 Print Assumptions Composition.a_tool_cable_cannot_answer_for_a_person.
 Print Assumptions Composition.Guest_call.both_answers_matter.
+Print Assumptions Composition.EffectPaths.one_declared_judge_per_effect.
 Print Assumptions Composition.bug_a_model_answers_for_the_person.

@@ -1785,6 +1785,240 @@ let test_grok_home_environment () =
     (Result.is_error (home_env ~env:[| "PATH=/usr/bin" |]))
 ;;
 
+(* All five ACP drivers project host variables through the shared allowlist SSOT
+   rather than inheriting raw [Unix.environment ()]. Server secrets, provider
+   API keys, SSH agent sockets, dynamic-linker hooks, runtime injection knobs,
+   and malformed entries are dropped even when [extra_strip_env = []], while
+   safe OS/runtime base keys, per-driver allowlist keys, and driver overrides
+   are preserved. *)
+let test_child_env_allowlist_strips_secrets_for_all_drivers () =
+  let module Names = Set.Make (String) in
+  let safe_base =
+    [ "COLORTERM", "truecolor"
+    ; "HOME", "/Users/operator"
+    ; "LANG", "en_US.UTF-8"
+    ; "LC_ALL", "en_US.UTF-8"
+    ; "LC_CTYPE", "UTF-8"
+    ; "LOGNAME", "operator"
+    ; "NO_COLOR", "1"
+    ; "PATH", "/usr/bin:/bin"
+    ; "SHELL", "/bin/zsh"
+    ; "SSL_CERT_DIR", "/etc/ssl/certs"
+    ; "SSL_CERT_FILE", "/etc/ssl/cert.pem"
+    ; "TEMP", "/tmp/op"
+    ; "TERM", "xterm-256color"
+    ; "TMP", "/tmp/op"
+    ; "TMPDIR", "/tmp/op"
+    ; "TZ", "UTC"
+    ; "USER", "operator"
+    ; "XDG_CACHE_HOME", "/Users/operator/.cache"
+    ; "XDG_CONFIG_HOME", "/Users/operator/.config"
+    ; "XDG_DATA_HOME", "/Users/operator/.local/share"
+    ; "XDG_RUNTIME_DIR", "/run/user/501"
+    ]
+  in
+  check (list string) "fixture covers every key of Runtime_child_environment.base_allowlist"
+    (List.sort String.compare Runtime_child_environment.base_allowlist)
+    (List.sort String.compare (List.map fst safe_base));
+  let secrets =
+    [ "SLACK_BOT_TOKEN", "xoxb-secret"
+    ; "DISCORD_BOT_TOKEN", "discord-secret"
+    ; "MASC_ADMIN_TOKEN", "masc-admin-secret"
+    ; "MASC_TOKEN", "masc-operator-pat"
+    ; "GH_TOKEN", "ghp-secret"
+    ; "GITHUB_TOKEN", "github-pat-secret"
+    ; "OPENAI_API_KEY", "sk-openai-secret"
+    ; "ANTHROPIC_API_KEY", "sk-ant-secret"
+    ; "AWS_SECRET_ACCESS_KEY", "aws-secret"
+    ; "AWS_ACCESS_KEY_ID", "AKIA-secret"
+    ; "MISTRAL_API_KEY", "mistral-secret"
+    ; "XAI_API_KEY", "xai-secret"
+    ; "KIMI_API_KEY", "kimi-secret"
+    ; "META_API_KEY", "meta-secret"
+    ; "DYLD_INSERT_LIBRARIES", "/tmp/evil.dylib"
+    ; "LD_PRELOAD", "/tmp/evil.so"
+    ; "NODE_OPTIONS", "--require=/tmp/evil.js"
+    ; "BASH_ENV", "/tmp/evil.sh"
+    ; "SSH_AUTH_SOCK", "/tmp/ssh-agent.sock"
+    ; "EXTRA_SECRET", "must-not-leak"
+    ; "HTTP_PROXY", "http://user:pass@proxy.internal:8080"
+    ; "HTTPS_PROXY", "https://user:pass@proxy.internal:8443"
+    ; "GROK_SANDBOX_AUTO_ALLOW_BASH", "1"
+    ; "GROK_AUTH", "grok-auth-secret"
+    ; "VIBE_SESSION_LOGGING__SAVE_DIR", "/tmp/operator-sessions"
+    ; "vibe_session_logging__enabled", "false"
+    ]
+  in
+  List.iter
+    (fun (key, _) ->
+       check bool ("secret is not on base_allowlist: " ^ key) false
+         (Runtime_child_environment.is_base_allowed key))
+    secrets;
+  let driver_homes =
+    [ "KIMI_CODE_HOME", "/Users/operator/.kimi-custom"
+    ; "VIBE_HOME", "/Users/operator/.vibe-custom"
+    ]
+  in
+  let overridden =
+    [ "AGY_CLI_DISABLE_AUTO_UPDATE", "false"
+    ; "MUSE_NO_AUTO_UPDATE", "0"
+    ; "GROK_SUBAGENTS", "1"
+    ; "VIBE_ENABLED_TOOLS", {|["bash"]|}
+    ]
+  in
+  let base_env =
+    ((safe_base @ secrets @ driver_homes @ overridden)
+     |> List.map (fun (k, v) -> k ^ "=" ^ v))
+    @ [ "MALFORMED_NO_EQUALS"; "=EMPTY_KEY" ]
+    |> Array.of_list
+  in
+  let check_unique_keys label env =
+    let keys =
+      Array.to_list env
+      |> List.map (fun entry ->
+        match String.index_opt entry '=' with
+        | Some idx when idx > 0 -> String.sub entry 0 idx
+        | Some _ | None -> failf "%s produced malformed entry %S" label entry)
+    in
+    check int (label ^ " has no duplicate env keys")
+      (List.length keys) (Names.cardinal (Names.of_list keys))
+  in
+  check int "covers all five ACP drivers" 5 (List.length Runtime_acp_driver.all_drivers);
+  List.iter
+    (fun driver ->
+       let name = Runtime_acp_driver.driver_to_string driver in
+       let built =
+         Runtime_acp_host_command.build_environment ~base_env ~driver ~extra_strip_env:[]
+       in
+       let hosted =
+         Runtime_acp_host_command.host_environment
+           ~base_env
+           ~driver
+           ~extra_strip_env:[]
+           ~git_author_environment:(keeper_a_git_author_environment ())
+           (Some Runtime_native_tools.Native_none)
+       in
+       List.iter
+         (fun (stage, env) ->
+            let tag = name ^ " " ^ stage in
+            check_unique_keys tag env;
+            List.iter
+              (fun (secret, _) ->
+                 check (option string) (tag ^ " strips " ^ secret) None (find_env secret env))
+              secrets;
+            List.iter
+              (fun (key, value) ->
+                 check (option string) (tag ^ " keeps " ^ key) (Some value) (find_env key env))
+              safe_base;
+            let expected_kimi_home =
+              match driver with
+              | Runtime_acp_driver.Kimi_code -> Some "/Users/operator/.kimi-custom"
+              | Runtime_acp_driver.Antigravity
+              | Runtime_acp_driver.Mistral_vibe
+              | Runtime_acp_driver.Muse_code
+              | Runtime_acp_driver.Grok_build -> None
+            in
+            check (option string) (tag ^ " KIMI_CODE_HOME scoping") expected_kimi_home
+              (find_env "KIMI_CODE_HOME" env);
+            let expected_vibe_home =
+              match driver with
+              | Runtime_acp_driver.Mistral_vibe -> Some "/Users/operator/.vibe-custom"
+              | Runtime_acp_driver.Antigravity
+              | Runtime_acp_driver.Kimi_code
+              | Runtime_acp_driver.Muse_code
+              | Runtime_acp_driver.Grok_build -> None
+            in
+            check (option string) (tag ^ " VIBE_HOME scoping") expected_vibe_home
+              (find_env "VIBE_HOME" env);
+            (match driver with
+             | Runtime_acp_driver.Antigravity ->
+               check (option string) (tag ^ " disables auto update") (Some "true")
+                 (find_env "AGY_CLI_DISABLE_AUTO_UPDATE" env);
+               check (option string) (tag ^ " drops MUSE_NO_AUTO_UPDATE") None
+                 (find_env "MUSE_NO_AUTO_UPDATE" env)
+             | Runtime_acp_driver.Muse_code ->
+               check (option string) (tag ^ " disables auto update") (Some "1")
+                 (find_env "MUSE_NO_AUTO_UPDATE" env);
+               check (option string) (tag ^ " drops AGY_CLI_DISABLE_AUTO_UPDATE") None
+                 (find_env "AGY_CLI_DISABLE_AUTO_UPDATE" env)
+             | Runtime_acp_driver.Grok_build ->
+               check (option string) (tag ^ " disables subagents") (Some "0")
+                 (find_env "GROK_SUBAGENTS" env);
+               check (option string) (tag ^ " disables goal") (Some "0")
+                 (find_env "GROK_GOAL" env);
+               check (option string) (tag ^ " disables workflows") (Some "0")
+                 (find_env "GROK_WORKFLOWS" env)
+             | Runtime_acp_driver.Kimi_code | Runtime_acp_driver.Mistral_vibe ->
+               check (option string) (tag ^ " drops AGY_CLI_DISABLE_AUTO_UPDATE") None
+                 (find_env "AGY_CLI_DISABLE_AUTO_UPDATE" env);
+               check (option string) (tag ^ " drops MUSE_NO_AUTO_UPDATE") None
+                 (find_env "MUSE_NO_AUTO_UPDATE" env)))
+         [ "build_environment", built; "host_environment", hosted ];
+       check (option string) (name ^ " build_environment drops inherited VIBE_ENABLED_TOOLS") None
+         (find_env "VIBE_ENABLED_TOOLS" built);
+       (match driver with
+        | Runtime_acp_driver.Mistral_vibe ->
+          check (option string) (name ^ " host_environment sets posture VIBE_ENABLED_TOOLS")
+            (Some {|["todo"]|}) (find_env "VIBE_ENABLED_TOOLS" hosted)
+        | Runtime_acp_driver.Antigravity
+        | Runtime_acp_driver.Kimi_code
+        | Runtime_acp_driver.Muse_code
+        | Runtime_acp_driver.Grok_build ->
+          check (option string) (name ^ " host_environment drops VIBE_ENABLED_TOOLS") None
+            (find_env "VIBE_ENABLED_TOOLS" hosted));
+       check (option string) (name ^ " host_environment sets GIT_AUTHOR_NAME") (Some "keeper-a")
+         (find_env "GIT_AUTHOR_NAME" hosted);
+       check (option string) (name ^ " host_environment sets GIT_COMMITTER_NAME") (Some "keeper-a")
+         (find_env "GIT_COMMITTER_NAME" hosted);
+       let stripped =
+         Runtime_acp_host_command.build_environment
+           ~base_env
+           ~driver
+           ~extra_strip_env:[ "XDG_CONFIG_HOME"; "KIMI_CODE_HOME"; "VIBE_HOME" ]
+       in
+       check (option string) (name ^ " extra_strip_env strips XDG_CONFIG_HOME") None
+         (find_env "XDG_CONFIG_HOME" stripped);
+       check (option string) (name ^ " extra_strip_env strips KIMI_CODE_HOME") None
+         (find_env "KIMI_CODE_HOME" stripped);
+       check (option string) (name ^ " extra_strip_env strips VIBE_HOME") None
+         (find_env "VIBE_HOME" stripped))
+    Runtime_acp_driver.all_drivers
+;;
+
+let test_official_client_environment_strips_live_process_secrets () =
+  let secrets =
+    [ "SLACK_BOT_TOKEN", "parent-only-slack-value"
+    ; "MASC_ADMIN_TOKEN", "masc-live-admin-secret"
+    ; "GH_TOKEN", "ghp-live-secret"
+    ; "OPENAI_API_KEY", "sk-openai-live-secret"
+    ; "ANTHROPIC_API_KEY", "sk-ant-live-secret"
+    ; "AWS_SECRET_ACCESS_KEY", "aws-live-secret"
+    ; "DYLD_INSERT_LIBRARIES", "/tmp/live-evil.dylib"
+    ; "NODE_OPTIONS", "--require=/tmp/live-evil.js"
+    ; "BASH_ENV", "/tmp/live-evil.sh"
+    ; "SSH_AUTH_SOCK", "/tmp/live-ssh.sock"
+    ]
+  in
+  let with_all bindings f =
+    List.fold_right (fun (k, v) next () -> with_variable k v next) bindings f ()
+  in
+  with_all (("PATH", "/usr/bin:/bin") :: secrets) (fun () ->
+    List.iter
+      (fun driver ->
+         let name = Runtime_acp_driver.driver_to_string driver in
+         let env =
+           Runtime_acp_host_command.official_client_environment ~driver ~extra_strip_env:[]
+         in
+         check (option string) (name ^ " preserves live PATH") (Some "/usr/bin:/bin")
+           (find_env "PATH" env);
+         List.iter
+           (fun (secret, _) ->
+              check (option string) (name ^ " official_client_environment strips " ^ secret) None
+                (find_env secret env))
+           secrets)
+      Runtime_acp_driver.all_drivers)
+;;
+
 let suites =
   [ ( "profiles"
     , [ test_case "closed driver profiles" `Quick test_driver_profiles
@@ -1800,6 +2034,14 @@ let suites =
             "only muse takes a compaction point"
             `Quick
             test_only_muse_takes_a_compaction_point
+      ; test_case
+            "child env allowlist strips secrets across all five ACP drivers"
+            `Quick
+            test_child_env_allowlist_strips_secrets_for_all_drivers
+      ; test_case
+            "official_client_environment strips live process secrets for all five ACP drivers"
+            `Quick
+            test_official_client_environment_strips_live_process_secrets
       ] )
   ; ( "toml"
     , [ test_case "all three drivers materialize" `Quick test_toml_materialization_all_three_drivers

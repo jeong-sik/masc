@@ -135,7 +135,13 @@ let phase_keys model (phase : Wire_goals.goal_phase) =
     | Verifying -> [ pause ]
     | Completed | Dropped -> [ ("a", say ~ko:"다시 열기" ~en:"Reopen") ]
   in
-  actions @ block @ zoom
+  let record =
+    if Pane_focus.goal_action_focused model
+       && Result.is_ok (Work_decisions.goal_measure_target model)
+    then [ (Masc_tui_keymap.Keymap.goal_measurement_key, say ~ko:"측정 기록" ~en:"Record value") ]
+    else []
+  in
+  actions @ record @ block @ zoom
 
 let back pen = ("z/Esc", Work_dive_card.say pen ~ko:"뒤로" ~en:"Back")
 
@@ -265,8 +271,9 @@ let draw_goal pen ~phase_hints inner (g : Wire_goals.goal) =
        g.phase);
   if not (Rect.is_empty layout.criteria) then
     ignore
-      (Markdown.draw pen.grid ~rect:layout.criteria ~theme:pen.theme ~osc8:true
-         ~scroll:model.work.detail_scroll_offset layout.criteria_markdown);
+      (Goal_detail_layout.criteria_lines ~theme:pen.theme ~area:layout.criteria layout.criteria_content
+       |> Markdown.draw_lines pen.grid ~rect:layout.criteria ~theme:pen.theme ~osc8:true
+            ~scroll:model.work.detail_scroll_offset);
   draw_tasks pen layout.tasks ~focused:on_tasks ~notice:task_notice g;
   draw_verifications pen layout.verifications ~focused:on_verifications ~task_notice g;
   Work_dive_card.draw_keys pen layout.keys

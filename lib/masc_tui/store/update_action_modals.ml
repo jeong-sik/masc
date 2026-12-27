@@ -212,6 +212,36 @@ let open_goal_upsert_modal (m : Model.t) ?(goal : Wire_goals.goal option) () =
   in
   ({ m with nav; drafts; config; inline_modal = Some modal; ask_modal }, [])
 
+let open_board_author ~now ~operation (m : Model.t) =
+  let message ~ko ~en =
+    Model.with_toast ~now ~level:Model.Toast_info (Say.make ~ko ~en) m
+  in
+  match selected_board_post_for_crud m with
+  | None -> (m, [])
+  | Some _ when Pane_focus.is_board_detail_active m
+                && m.knowledge.thread_view = Knowledge_state.Thread_comments -> (m, [])
+  | Some selected ->
+      match Knowledge_board_store.author_read m.knowledge with
+      | Reader_post ->
+          (message ~ko:"글쓴이만 이 글을 바꿀 수 있습니다."
+             ~en:"Only the author can change this post.", [])
+      | Needs_thread ->
+          let next = message ~ko:"글을 다시 읽은 뒤 키를 한 번 더 누르세요."
+              ~en:"Press the key again after the post reloads." in
+          Update_board_mutation.recheck_post ~now ~post_id:selected.id (next, [])
+      | Author_post (post, version) ->
+          let action =
+            match operation with
+            | `Edit -> Nav.Edit_board_post { title = post.title; body = post.body }
+            | `Closure ->
+                match Option.bind post.extras (fun extras -> extras.closed_by) with
+                | None -> Nav.Close_board_post
+                | Some _ -> Nav.Reopen_board_post
+          in
+          Nav_forms.open_inline_modal m
+            (Nav.Board_author_form { post_id = post.id; node_id = version.node_id;
+                                     revision = version.revision; action })
+
 let open_board_comment_for_selected ~now (m : Model.t) =
   match selected_board_post_for_crud m with
   | None -> (m, [])
@@ -222,7 +252,7 @@ let open_board_comment_for_selected ~now (m : Model.t) =
       in
       match Knowledge_board_store.comment_refusal ~post_id m.knowledge with
       | Some reason ->
-          Update_board_mutation.recheck_closed_post ~now ~post_id
+          Update_board_mutation.recheck_post ~now ~post_id
             (Model.with_toast ~now ~level:Model.Toast_warning reason m, [])
       | None ->
           if Pane_focus.is_board_detail_active m
@@ -328,7 +358,7 @@ let open_addon_attach_modal source (m : Model.t) =
   ({ m with nav; drafts; config; inline_modal = Some modal; ask_modal }, [])
 
 let open_addon_ask_modal ~now (m : Model.t) =
-  let chosen = List.nth_opt (Runtime_addons_store.selected_open_asks m.runtime) 0 in
+  let chosen = Runtime_addons_store.selected_question_to_answer ~session:m.auth_session m.runtime in
   match chosen with
   | None ->
       ( Model.with_toast ~now ~level:Model.Toast_info
@@ -336,21 +366,7 @@ let open_addon_ask_modal ~now (m : Model.t) =
              ~en:"No open lane-addon asks")
           m
       , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_asks { include_resolved = false } } ] )
-  | Some ask_row ->
-      let ask_modal = Ask_modal_draft.ask_modal_for_lane_addon ~lang:m.lang ask_row in
-      let nav =
-        {
-          m.nav with
-          overlay = Some Nav.Ask_answer;
-          return_overlay = None;
-          filter_focused = false;
-          sidebar_focused = false;
-        }
-      in
-      let drafts = Drafts.set_focus false m.drafts in
-      let config = Config_store.cancel_edit_field m.config in
-      ( { m with nav; drafts; config; inline_modal = None; ask_modal = Some ask_modal }
-      , [] )
+  | Some ask_row -> Study_window.show_question ask_row m
 
 let open_harness_overrule_for_selected ~verdict ~now (m : Model.t) =
   Nav_forms.open_harness_overrule_for_context ~verdict ~now m

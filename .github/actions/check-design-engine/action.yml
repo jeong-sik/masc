@@ -1,0 +1,82 @@
+name: Check the Design Studio engine
+description: Install tools/design dependencies, type-check, bundle, verify sandboxed Chromium, and run the engine test suite.
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Node
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: '24'
+
+    - name: Install Design Studio engine dependencies
+      shell: bash
+      run: |
+        set -euo pipefail
+        pm="$(node -p "require('./tools/design/package.json').packageManager")"
+        test -n "$pm"
+        corepack enable
+        corepack prepare "$pm" --activate
+        pnpm --dir tools/design install --frozen-lockfile
+
+    - name: Type-check the Design Studio engine
+      shell: bash
+      run: pnpm --dir tools/design typecheck
+
+    # Exercise scripts/build-design-studio.sh so bundle, wasm asset and license
+    # notice packaging regressions fail at the PR stage rather than release build.
+    - name: Bundle the Design Studio engine
+      shell: bash
+      run: |
+        set -euo pipefail
+        sh scripts/build-design-studio.sh
+        for file in engine.mjs harfbuzz-subset.wasm LICENSES.txt; do
+          test -s "addons/design-studio/engine/$file" || {
+            echo "::error::Missing or empty Design Studio engine artifact: addons/design-studio/engine/$file" >&2
+            exit 1
+          }
+        done
+
+    # tools/design/src/eyes/browser.ts starts Chromium with an empty temporary
+    # HOME, so fonts must live in system font directories rather than $HOME.
+    # Reloading Ubuntu's Chrome AppArmor profile keeps unprivileged userns
+    # available for Chromium's sandbox (Seccomp: 2, tested by walls.test.ts).
+    - name: Provide system CJK fonts and Chrome AppArmor profile on Linux
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        set -euo pipefail
+        bash scripts/ci/apt-refresh.sh
+        sudo timeout --foreground --kill-after=30 300 apt-get install -y --no-install-recommends \
+          fonts-noto-cjk fonts-noto-color-emoji
+        if [ -f /etc/apparmor.d/chrome ] && [ -d /sys/kernel/security/apparmor ] && command -v apparmor_parser >/dev/null 2>&1; then
+          sudo apparmor_parser -r /etc/apparmor.d/chrome
+        fi
+
+    # tools/design/test/program.ts marks Chromium drawing tests as skipped when
+    # findBrowser(undefined) returns undefined. Probe the exact discovery and
+    # sandboxed launch path here so a missing or broken browser fails closed.
+    - name: Verify Chromium discovery and sandbox startup
+      working-directory: tools/design
+      shell: bash
+      run: |
+        set -euo pipefail
+        node --input-type=module -e '
+          import { findBrowser } from "./src/find-browser.ts";
+          import { startBrowser } from "./src/eyes/browser.ts";
+          const program = await findBrowser(undefined);
+          if (!program) {
+            console.error("No Chromium executable found by findBrowser(undefined).");
+            process.exit(1);
+          }
+          const browser = await startBrowser(program, AbortSignal.timeout(30_000));
+          try {
+            console.log(`Design engine Chromium ready: ${program} (${browser.product})`);
+          } finally {
+            await browser.close();
+          }
+        '
+
+    - name: Run the Design Studio engine test suite
+      shell: bash
+      run: pnpm --dir tools/design test

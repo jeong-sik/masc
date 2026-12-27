@@ -7,9 +7,10 @@
     Ok.  Pre-Cycle 5 the catch arm logged a WARN, recorded a
     coverage-gap and let [turn_result] fall through unchanged.  This
     wrapper preserves the Cycle 5 escalation: the caller observes a
-    typed [(unit, string) result], and an [Ok _] turn_result combined
-    with an [Error _] receipt outcome surfaces a structured internal
-    error to the caller's [match turn_result with Ok _ | Error _].
+    typed [(Keeper_execution_receipt.operator_disposition, string) result],
+    carrying the single disposition computed during receipt commit, and an
+    [Ok _] turn_result combined with an [Error _] receipt outcome surfaces a
+    structured internal error to the caller's [match turn_result with Ok _ | Error _].
 
     Side effects:
     - [on_committed] captures the actual path inside the store lock.
@@ -27,4 +28,4 @@ val append_with_coverage_gap
   -> trace_id:string
   -> on_committed:(string -> unit)
   -> on_appended:(unit -> unit)
-  -> (unit, string) result
+  -> (Keeper_execution_receipt.operator_disposition, string) result

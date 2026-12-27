@@ -73,19 +73,27 @@ let microphone { presenter; shift; _ } =
   let mc_shift = Option.map (fun (kept : Shifts.kept) -> kept.shift) shift in
   { Laws.mc_host = presenter; mc_shift }
 
+let identity channel occurrence presenter booking =
+  let text_or_null = Option.fold ~none:`Null ~some:(fun value -> `String value) in
+  let programme = match occurrence with
+    | Some (title, first, past) -> `List [ `String title; `Int first; `Int past ]
+    | None -> `Null in
+  Json.digest_of_values
+    [ `String "programme-v1"; `String channel; programme; text_or_null presenter; text_or_null booking ]
+
+let booking_key (kept : Shifts.kept) =
+  let s = kept.shift in
+  identity s.sh_channel (Some (s.sh_title, s.sh_start, s.sh_end)) (Some s.sh_host) kept.booking
+
 let key { channel; on_air; presenter; shift } =
   let slot = slot channel on_air in
   if Laws.airing slot then
-    let text_or_null = Option.fold ~none:`Null ~some:(fun value -> `String value) in
-    let occurrence = match on_air.show with
-      | Some show -> `List [ `String show.sh_about.title; `Int on_air.starts; `Int on_air.ends ]
-      | None -> `Null in
+    let occurrence = Option.map (fun (show : Config.programme Radio_schedule_laws.show) ->
+      show.sh_about.title, on_air.starts, on_air.ends) on_air.show in
     let booking = match shift with
       | Some { shift; booking; _ } when Laws.holds shift.sh_status -> booking
       | Some _ | None -> None in
-    Result.map Option.some
-      (Json.digest_of_values
-         [ `String "programme-v1"; `String channel.id; occurrence; text_or_null presenter; text_or_null booking ])
+    Result.map Option.some (identity channel.id occurrence presenter booking)
   else Ok None
 
 (* -- One presenter among the channels. -- *)

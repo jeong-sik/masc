@@ -63,23 +63,31 @@ let wanted db slot = listed db slot "c.track_id" (fun row -> Db.text_at row 0)
 
 type ready = Database.t -> Config.t -> channel:string -> now:float -> (Track.t list, string) result
 
+let song_fields { song; artist; title; author } =
+  [ "track_id", `String song.id; "artist", `String artist; "title", `String title;
+    "reason", `String song.reason; "chosen_by", `String author ]
+
 let describe db station ~channel ~(ready : ready) ~now choices =
   let+ free = if List.is_empty choices then Ok [] else ready db station ~channel ~now in
   let free = List.map Track.to_string free in
-  List.map (fun { song; artist; title; author } ->
-    `Assoc [ "track_id", `String song.id; "artist", `String artist; "title", `String title;
-             "reason", `String song.reason; "chosen_by", `String author;
-             "plays_without_a_presenter", `Bool (List.mem song.id free) ]) choices
+  List.map (fun choice ->
+    `Assoc (song_fields choice @ [ "plays_without_a_presenter", `Bool (List.mem choice.song.id free) ])) choices
+
+let selection db slot =
+  listed db slot "c.track_id, t.artist, t.title, c.reason, c.chosen_by" (fun row ->
+    let* id = Db.text_at row 0 in
+    let* artist = Db.text_at row 1 in
+    let* title = Db.text_at row 2 in
+    let* reason = Db.text_at row 3 in
+    let+ author = Db.text_at row 4 in
+    { song = { id; reason }; artist; title; author })
+
+let for_show db slot =
+  let+ choices = selection db slot in
+  List.map (fun choice -> `Assoc (song_fields choice)) choices
 
 let for_editor db station (slot : Briefs.slot) ~ready ~now =
-  let* choices =
-    listed db slot "c.track_id, t.artist, t.title, c.reason, c.chosen_by" (fun row ->
-      let* id = Db.text_at row 0 in
-      let* artist = Db.text_at row 1 in
-      let* title = Db.text_at row 2 in
-      let* reason = Db.text_at row 3 in
-      let+ author = Db.text_at row 4 in
-      { song = { id; reason }; artist; title; author }) in
+  let* choices = selection db slot in
   describe db station ~channel:slot.channel ~ready ~now choices
 
 let choices db ~author songs =

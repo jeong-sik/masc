@@ -4,7 +4,8 @@ import { useEffect, useState } from 'react'
 import type { Board } from './design-board'
 import { frameLike, framesOf, picturesIn, shotOf, type Frame, type Lot } from './design-frames'
 import { usePinning, wordsOn, type Pinning } from './design-pinning'
-import type { Sheet } from './design-stage'
+import type { ReferenceImage } from './design-reference'
+import type { DraftSheet, Sheet } from './design-stage'
 import { useStand, type Stand } from './design-stand'
 
 export interface Sheets {
@@ -21,15 +22,16 @@ export interface Sheets {
 
 /** `chosen` is the turn of the draft that is in front when the screen opens. */
 export function useSheets(
-  board: Board, lot: Lot, chosen: number | null, named: (draft: number, index: number) => Pick<Sheet, 'name' | 'number'>,
+  board: Board, lot: Lot, chosen: number | null, named: (draft: number, index: number) => Pick<DraftSheet, 'name' | 'number'>,
+  reference?: ReferenceImage, initialFrame?: string,
 ): Sheets {
   const frames = framesOf(lot)
-  const [picked, setFrame] = useState(() => frameLike(frames, window.innerWidth)?.name)
+  const [picked, setFrame] = useState(() => initialFrame ?? frameLike(frames, window.innerWidth)?.name)
   const shown = frames.find(({ name }) => name === picked) ?? frameLike(frames, window.innerWidth)
   const frame = shown?.name ?? ''
   const known = board.store.design(lot.design).value
   const drafts = known.kind === 'known' ? known.value.drafts : []
-  const pinning = usePinning(board, lot.design)
+  const pinning = usePinning(board, lot, frame)
   const beforeOf = (draft: number): Sheet['before'] => {
     const from = drafts.find(({ n }) => n === draft)?.from
     const before = drafts.find(({ n }) => n === from)
@@ -39,13 +41,20 @@ export function useSheets(
     const words = wordsOn(pinning.words, before.n, frame).filter(({ way }) => way.kind === 'kept')
     return words.length > 0 ? { words, shot } : undefined
   }
-  const sheets = lot.order.map((draft, index) => ({
+  const sheets: Sheet[] = lot.order.map((draft, index) => ({
     draft, ...named(draft, index), shot: shotOf(lot, draft, frame), before: beforeOf(draft),
   }))
-  const shots = sheets.flatMap(({ shot }) => shot ?? [])
+  if (reference) {
+    // Device screenshots often use two or three pixels per CSS pixel. Fit to the draft width without cropping.
+    const width = shown?.width ?? reference.width
+    const shot = { file: reference.file, width, height: reference.height * width / reference.width }
+    sheets.unshift({ draft: null, name: '참고 화면', number: '참고', shot, before: undefined })
+  }
+  const shots = sheets.flatMap(({ shot }) => shot ? [shot] : [])
 
   const tall = Math.max(1, ...shots.map(shot => shot.height))
-  const stand = useStand({ count: sheets.length, chosen, page: Math.max(1, ...shots.map(shot => shot.width)), tall })
+  const front = chosen !== null && reference ? chosen + 1 : chosen
+  const stand = useStand({ count: sheets.length, chosen: front, page: Math.max(1, ...shots.map(shot => shot.width)), tall })
 
   // The pictures of the frame on display come first. The rest are there before anybody turns to them, and so is a draft
   // before, when a word was left on it.

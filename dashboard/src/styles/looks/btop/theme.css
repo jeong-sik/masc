@@ -1,5 +1,6 @@
 /* The monitor's phosphor sits on the glass behind the text. */
 :root[data-dashboard-look="btop"] {
+  --theme-accent: oklch(0.870 0.124 81);
   --bg-0: oklch(0.141 0.002 17);
   --bg-1: oklch(0.179 0.006 52);
   --bg-2: oklch(0.214 0.009 48);
@@ -54,7 +55,6 @@
 }
 
 :root[data-dashboard-look="btop"][data-accent="brass"] {
-  --brass-1: oklch(0.870 0.124 81);
   --brass-2: oklch(0.800 0.158 68);
   --brass-3: oklch(0.742 0.161 55);
   --focus: oklch(0.831 0.132 179);

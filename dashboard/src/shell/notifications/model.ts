@@ -9,6 +9,8 @@
  * written back to them.
  */
 
+import type { WaitSource } from './wait-notice'
+
 export type ShellNotificationKind = 'board' | 'task' | 'ask' | 'approval' | 'schedule' | 'runtime'
 
 export const SHELL_NOTIFICATION_KINDS: readonly ShellNotificationKind[] = [
@@ -29,6 +31,8 @@ export interface ShellNotificationSeed {
   /** Stable across refreshes; re-observing the same event must not add a row. */
   readonly id: string
   readonly kind: ShellNotificationKind
+  /** Keeper and installation questions share one filter but have different readers. */
+  readonly waitSource?: WaitSource
   readonly title: string
   readonly body: string
   /** Epoch milliseconds. The source's own timestamp when it has one. */

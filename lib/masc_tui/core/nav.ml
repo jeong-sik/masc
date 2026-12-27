@@ -77,6 +77,11 @@ type keeper_destructive_action =
   | Keeper_act_apply_purge
   | Keeper_act_delete_history
 
+type board_author_action =
+  | Edit_board_post of { title : string; body : string }
+  | Close_board_post
+  | Reopen_board_post
+
 type addon_file = {
   installation_id : string;
   source_path : string;
@@ -90,6 +95,13 @@ let addon_removal_id = function
   | Detach_worker id -> id
   | Remove_inactive file -> file.installation_id
 
+type goal_measure_target = {
+  goal_id : string;
+  criterion_revision : string;
+  workspace_base_path : string;
+  workspace_masc_root : string;
+}
+
 type inline_action_kind =
   | Btw_query
   | Gate_reject of string
@@ -97,6 +109,7 @@ type inline_action_kind =
   | Harness_overrule of string
   | Task_cancel of string
   | Goal_drop of string
+  | Goal_measure_form of goal_measure_target
   | Schedule_form
   | Connector_form
   | Repo_add_form
@@ -106,6 +119,12 @@ type inline_action_kind =
   | Memory_act_form
   | Wiki_edit_form
   | Board_comment of { post_id : string; parent_id : string option }
+  | Board_author_form of {
+      post_id : string;
+      node_id : string;
+      revision : string;
+      action : board_author_action;
+    }
   | Github_token_form of string
   | Code_finder_form
   | Code_search_form
@@ -566,6 +585,7 @@ let inline_action_tag = function
   | Repo_add_form -> 8
   | Board_new_post -> 9
   | Board_comment _ -> 10
+  | Board_author_form _ -> 64
   | Github_token_form _ -> 11
   | Code_finder_form -> 12
   | Code_search_form -> 13
@@ -606,6 +626,8 @@ let inline_action_tag = function
   | Ma_keeper_assign_form _ -> 60
   | Ma_keeper_turn_form _ -> 61
   | Keeper_group_create_form -> 62
+  | Goal_measure_form _ -> 63
+
 let equal_inline_action_kind a b =
   if not (Int.equal (inline_action_tag a) (inline_action_tag b)) then false
   else
@@ -670,10 +692,25 @@ let equal_inline_action_kind a b =
         String.equal x.client_id y.client_id
         && Int.equal x.tab_id y.tab_id
         && Option.equal String.equal x.expected_url y.expected_url
+    | Board_author_form x, Board_author_form y ->
+        String.equal x.post_id y.post_id && String.equal x.node_id y.node_id
+        && String.equal x.revision y.revision
+        && (match x.action, y.action with
+           | Edit_board_post a, Edit_board_post b ->
+               String.equal a.title b.title && String.equal a.body b.body
+           | Close_board_post, Close_board_post | Reopen_board_post, Reopen_board_post -> true
+           | Edit_board_post _, (Close_board_post | Reopen_board_post)
+           | Close_board_post, (Edit_board_post _ | Reopen_board_post)
+           | Reopen_board_post, (Edit_board_post _ | Close_board_post) -> false)
     | Board_comment x, Board_comment y ->
         String.equal x.post_id y.post_id
         && Option.equal String.equal x.parent_id y.parent_id
     | Goal_confirm x, Goal_confirm y -> String.equal x.goal_id y.goal_id
+    | Goal_measure_form x, Goal_measure_form y ->
+        String.equal x.goal_id y.goal_id
+        && String.equal x.criterion_revision y.criterion_revision
+        && String.equal x.workspace_base_path y.workspace_base_path
+        && String.equal x.workspace_masc_root y.workspace_masc_root
     | Task_transition_form x, Task_transition_form y ->
         String.equal x.task_id y.task_id
     | Task_link_goal x, Task_link_goal y ->
@@ -714,6 +751,7 @@ let equal_inline_action_kind a b =
       | Harness_overrule _
       | Task_cancel _
       | Goal_drop _
+      | Goal_measure_form _
       | Schedule_form
       | Connector_form
       | Repo_add_form
@@ -732,6 +770,7 @@ let equal_inline_action_kind a b =
       | Ma_keeper_assign_form _
       | Ma_keeper_turn_form _
       | Board_comment _
+      | Board_author_form _
       | Github_token_form _
       | Code_finder_form
       | Code_search_form

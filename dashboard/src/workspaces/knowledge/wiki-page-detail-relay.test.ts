@@ -435,11 +435,11 @@ describe('Wiki detail, search, Log and embed Relay reads', () => {
 
     const mutations = calls.filter((call) => call.op === 'WikiTabSaveMutation')
     expect(mutations).toHaveLength(1)
+    expect(saveInput).not.toHaveProperty('source')
     expect(saveInput).toMatchObject({
       slug: 'page-a',
       title: 'page-a',
       summary: 'Summary of page-a',
-      source: 'OBSERVATION',
       tags: ['core'],
       body: 'Edited local body',
       expectedSha256: 'sha-page-a',

@@ -18,7 +18,7 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
   match Keeper_microvm_backend.container backend with
   | None -> Error (Backend_unresolved "Firecracker uses its own boot plan")
   | Some cli ->
-  match t.image with
+  match image t with
   | Error error -> Error (Image_unresolved error)
   | Ok image -> (
     (* Resolved before anything is probed or removed: a running guest is

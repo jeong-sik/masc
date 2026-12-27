@@ -14,12 +14,16 @@ type state =
   | Not_started
   | Running of { container_name : string }
 
+type launch =
+  | Docker_launch of Keeper_sandbox_docker_launch.t
+  | Microvm_image of (string, Keeper_sandbox_image_resolver.error) result
+  | Launch_unavailable of Keeper_sandbox_image_resolver.error
+
 type t =
   { config : Workspace.config
   ; meta : keeper_meta
-  ; image : (string, Keeper_sandbox_image_resolver.error) result
-      (** Resolved once for the turn that made this runtime, so every start in
-          the turn uses the same build even if a promote lands meanwhile. *)
+  ; launch : launch
+      (** All starts and retries in the turn use the same image and Docker limits. *)
   ; raw_host_root : string
   ; host_root : string
   ; container_root : string
@@ -54,6 +58,14 @@ val normalize_path : string -> string
 
 val container_root_of_meta : keeper_meta -> string
 
+val prepare_turn :
+  config:Workspace.config ->
+  meta:keeper_meta ->
+  image:(string, Keeper_sandbox_image_resolver.error) result ->
+  (network_mode:Keeper_types_profile_sandbox.network_mode -> t)
+(** Capture the turn's launch settings once. Each call makes a fresh runtime
+    from these settings, including for a different working directory. *)
+
 val create :
   config:Workspace.config ->
   meta:keeper_meta ->
@@ -66,7 +78,7 @@ val image_unresolved_message : Keeper_sandbox_image_resolver.error -> string
 
 val image : t -> (string, Keeper_sandbox_image_resolver.error) result
 
-val docker_container_name_for_image : t -> image:string -> string
+val docker_container_name : t -> launch:Keeper_sandbox_docker_launch.t -> string
 
 module For_testing :
   sig

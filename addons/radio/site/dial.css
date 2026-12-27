@@ -378,8 +378,10 @@
   .listen-bar button { flex-basis: auto; }
 }
 
-/* Without the Apple Music button the other three fit in one row. */
-.listen-bar:has(#apple-connect-btn[hidden]) button { flex-basis: auto; }
+/* A public receiver without Apple Music has only the three common controls. */
+.listen-bar:has(#apple-connect-btn[hidden]):has(#preview-open[hidden]):has(#live-open[hidden]) button {
+  flex-basis: auto;
+}
 
 .listen-controls button {
   min-height: 44px;
@@ -832,6 +834,11 @@ body.is-mini #video-booth::part(stage) {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+.req-form .form-row button[aria-busy="true"] {
+  cursor: wait;
+  border-style: dashed;
 }
 
 .song-field {

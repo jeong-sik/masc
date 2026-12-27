@@ -34,7 +34,9 @@ let story ?(more = []) run = reads run Board.story "design" (show more)
 
 (* The operator leaves these words on the first draft. *)
 let at_a_place = [ "draft", `Int 1; "frame", string "390"; "x", `Int 195; "y", `Int 40 ]
-let leaves run say = changes run Board.pin "pin" (("say", string say) :: at_a_place)
+let file_at_390 what = Bytes.name (Printf.sprintf "%s of %s at 390" what page)
+let leaves run say =
+  changes run Board.pin "pin" (("picture", string (file_at_390 "picture")) :: ("say", string say) :: at_a_place)
 let left run = List.map snd (story run).pins
 
 (* -- The tests. -- *)
@@ -44,7 +46,8 @@ let the_example_fits () =
     | Ok _ -> ()
     | Error why -> Alcotest.fail why in
   fits Board.front "board"; fits Board.story "design"; fits Board.piece "picture"; fits Board.pin "pin";
-  fits Argument_shape.(closed Board.readers) "reader"
+  fits Argument_shape.(closed Board.readers) "reader";
+  fits Protocol.inspection "inspect"
 
 let questions_and_what_became_of_them ~sw folder =
   let run = two_drafts ~sw folder in
@@ -160,6 +163,63 @@ let what_went_out_comes_with_its_files ~sw folder =
       let files = in_pieces run tar ~says:(Printf.sprintf "application/x-tar, %d bytes" bytes) in
       is "these are its files" true (String.equal files (ok (Bytes.get run.kit.kept tar)))) releases
 
+let looks_without_leaving_words ~sw folder =
+  let run = two_drafts ~sw folder in
+  let inspect picture place = show (("picture", string picture) :: place) in
+  let picture = file_at_390 "picture" and sample = get "inspect" Board.example in
+  let knows = run.played.reply in
+  run.played.reply <- (fun asked ->
+      if not (String.equal asked.ask "inspect") then knows asked
+      else (
+        check "the facts belong to this drawing" (file_at_390 "facts") (text_of (get "facts" asked.question));
+        is "the place on the page" true (get "x" asked.question = `Int 195 && get "y" asked.question = `Int 40);
+        Answers sample));
+  List.iter (fun fields ->
+      let ending, _, does_ = operates run (action "inspect" fields) in
+      check "no measurement for this place" "failed_before_effect" ending;
+      is "no write" true (does_ = Some Call.Reads_only))
+    [ inspect (Bytes.name "another picture") at_a_place;
+      inspect picture (("x", `Int 390) :: List.remove_assoc "x" at_a_place);
+      inspect picture (("frame", string "no such frame") :: List.remove_assoc "frame" at_a_place) ];
+  is "not even asked" false (asks run "inspect");
+  let answer = reads run Protocol.inspection "inspect" (inspect picture at_a_place) in
+  is "the measured path" true (answer = sample);
+  texts "no pin" [] (left run);
+  is "no new draft" true (List.length (kept run) = 2)
+
+let compares_the_chosen_render_results ~sw folder =
+  let run = two_drafts ~sw folder in
+  let _, design, _ = operates run (action "design" (show [])) in
+  let render n =
+    let draft = List.find (fun draft -> get "n" draft = `Int n) (list_of (get "drafts" design)) in
+    let shot = List.find (fun shot -> get "frame" shot = string "390") (list_of (get "shots" draft)) in
+    get "render" shot in
+  let side draft render = `Assoc [ "draft", `Int draft; "render", render ] in
+  let compare before after = action "compare" (show [ "frame", string "390"; "before", before; "after", after ]) in
+  let calls = ref 0 and knows = run.played.reply in
+  run.played.reply <- (fun asked ->
+      if not (String.equal asked.ask "differ") then knows asked
+      else (
+        incr calls;
+        let single name = is "a single frame" true (List.length (list_of (get name asked.question)) = 1) in
+        single "before"; single "after";
+        Answers (`Assoc [
+          "changes", `List [ `Assoc [ "key", string "paper"; "because", `List []; "say", string "paper changed" ] ];
+          "same", `List [] ])));
+  let before = side 1 (render 1) and after = side 2 (render 2) in
+  List.iter (fun arguments ->
+      let status, _, does_ = operates run arguments in
+      check "a stale render is refused" "failed_before_effect" status;
+      is "read only" true (does_ = Some Call.Reads_only))
+    [ compare (side 1 (string (Bytes.name "older measurement"))) after;
+      compare before (side 2 (string (Bytes.name "older measurement"))) ];
+  is "stale requests never reach the engine" true (!calls = 0);
+  let status, result, does_ = operates run (compare before after) in
+  check "compared" "confirmed" status;
+  is "read only" true (does_ = Some Call.Reads_only);
+  is "the edit explains the difference" true (get "asked" result = `List [ string "paper changed" ]);
+  is "only one comparison" true (!calls = 1)
+
 let words_stay_at_their_place ~sw folder =
   let run = two_drafts ~sw folder in
   let id, words = leaves run "더 크게" in
@@ -173,6 +233,41 @@ let words_stay_at_their_place ~sw folder =
   let taken_away () = changes restarted Argument_shape.(closed nothing) "unpin" [ "id", `Int id ] in
   taken_away (); taken_away ();
   texts "until they are taken away" [] (left restarted)
+
+let only_the_original_picture_identifies_an_element ~sw folder =
+  let run = two_drafts ~sw folder in
+  let say = "더 작게" in
+  let position, words = changes run Board.pin "pin" (("say", string say) :: at_a_place) in
+  check "no element from an unverified position" "1 at 390 (195, 40) []: 더 작게" words;
+  is "does not guess from the newest picture" false (asks run "place");
+  let identified, _ = leaves run say in
+  is "the same words can refer to a different picture" true (position <> identified);
+  let again = start ~sw folder in
+  let _, design, _ = operates again (action "design" (show [])) in
+  let all = list_of (get "pins" design) in
+  let note id = List.find (fun pin -> get "id" pin = `Int id) all in
+  check "the original picture survives a restart" (file_at_390 "picture") (text_of (get "picture" (note identified)));
+  is "the unverified position stays unverified" true (get "picture" (note position) = `Null);
+  ignore (does again "design_read" [ "of", string "slow-bread" ] : told);
+  is "reading a note does not rebind it" false (asks again "place")
+
+let a_vote_keeps_its_own_picture ~sw folder =
+  let run = start ~sw folder in
+  ignore (does run "design_draw" first : told);
+  ignore (does run "design_show" (ask [ 1 ]) : told);
+  let newer = drawing (Bytes.create (Filename.concat folder "drawn")) "new layout" [ "390" ] in
+  ok (Store.write run.kit.store (fun db -> Store.add db "UPDATE drawings SET drawn = ?" [ Store.json newer ]));
+  let say = "더 크게" in
+  let original, words = leaves run say in
+  check "a note on the vote still reaches the studio" "1 at 390 (195, 40) []: 더 크게" words;
+  is "the other picture cannot explain the note" false (asks run "place");
+  let picture = get "picture" (List.hd (list_of (get "frames" newer))) in
+  let redrawn, _ = changes run Board.pin "pin" (("picture", picture) :: ("say", string say) :: at_a_place) in
+  is "these are different notes" true (original <> redrawn);
+  let again = start ~sw folder in
+  ignore (does again "design_read" [ "of", string "slow-bread" ] : told);
+  texts "only the newer note belongs to the measured element"
+    [ "1 at 390 (195, 40) [e1 h1]: 더 크게"; words ] (left again)
 
 let words_wait_for_nothing ~sw folder =
   ignore (two_drafts ~sw folder : run);
@@ -232,6 +327,7 @@ let a_refusal_is_an_answer ~sw folder =
     "a draft that is not there", run, pin "draft" (`Int 9);
     "a frame that is not there", run, pin "frame" (string "700");
     "a place beside the page", run, pin "x" (`Int 390);
+    "a different picture at the same place", run, pin "picture" (string (Bytes.name "another picture"));
     "words that are not there", run, action "unpin" (show [ "id", `Int 7 ]);
     "a name with a blank", run, reader "sign-painter ";
     "whoever made it", run, reader "bakery" ];
@@ -250,7 +346,11 @@ let () =
       test "what went out, with its files" what_went_out_comes_with_its_files;
       test "a refusal" a_refusal_is_an_answer ];
     "the operator", [
+      test "looks without leaving words" looks_without_leaving_words;
+      test "compares the chosen render results" compares_the_chosen_render_results;
       test "leaves words at a place" words_stay_at_their_place;
+      test "pins keep the picture a person saw" only_the_original_picture_identifies_an_element;
+      test "a new drawing cannot explain a note on an old vote" a_vote_keeps_its_own_picture;
       test "waits for nothing" words_wait_for_nothing;
       test "can write a lot" the_longest_words_have_room;
       test "lets a Keeper in" a_keeper_is_let_in ] ]

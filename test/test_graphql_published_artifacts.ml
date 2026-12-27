@@ -326,6 +326,7 @@ let test_listing_document_revisions_media_refs_and_host_detail_withholding () =
             revisions { revision title format author body { sha256 bytes mime } }
             shared
             shareVersion
+            shareUrl
             workspaceMatched
           }
           ... on PublishedArtifactNotFound { artifactId }
@@ -335,11 +336,13 @@ let test_listing_document_revisions_media_refs_and_host_detail_withholding () =
         }
       }|}
   in
-  let doc_json =
-    exec_ok ~config ~caller:worker
-      ~variables_json:(`Assoc [ ("id", `String md_id) ])
-      doc_q
+  let read_document base id =
+    Masc_test_deps.with_http_base_url base @@ fun () ->
+    exec_ok ~config ~caller:worker ~variables_json:(`Assoc [ ("id", `String id) ]) doc_q
   in
+  let origin = "https://reports.example.test:9443" in
+  let configured = Some (origin ^ "/") in
+  let doc_json = read_document configured md_id in
   Alcotest.(check (list string)) "doc read no errors" [] (error_messages doc_json);
   let doc = doc_json |> member "data" |> member "publishedArtifact" in
   Alcotest.(check string) "doc typename" "PublishedArtifactDocument"
@@ -354,6 +357,17 @@ let test_listing_document_revisions_media_refs_and_host_detail_withholding () =
   Alcotest.(check bool) "doc shared true" true (doc |> member "shared" |> to_bool);
   Alcotest.(check int) "doc shareVersion 1" 1
     (doc |> member "shareVersion" |> to_int);
+  Alcotest.(check string) "configured origin and the anonymous reader path"
+    (origin ^ "/shared/artifacts/" ^ md_id) (doc |> member "shareUrl" |> to_string);
+  let has_no_link base id =
+    let data = read_document base id |> member "data" |> member "publishedArtifact" in
+    Alcotest.(check string) "still a document" "PublishedArtifactDocument"
+      (data |> member "__typename" |> to_string);
+    Alcotest.(check bool) "no public address" true
+      (List.assoc_opt "shareUrl" (to_assoc data) = Some `Null)
+  in
+  has_no_link configured html_id;
+  has_no_link None md_id;
   Alcotest.(check bool) "doc workspaceMatched false when omitted" false
     (doc |> member "workspaceMatched" |> to_bool);
   let rev1 =

@@ -44,15 +44,20 @@ let author_request_id (session : Session.t) =
 
 let author_body ~prompt (session : Session.t) ~history ~scope records =
   let history = Quiz_course_laws.told Grading.open_debt scope history in
+  let* mode = match session.study with
+    | Some { mode = (Study.Read _ as mode); _ } -> Ok (Study.name mode)
+    | Some { mode = Study.Review _; _ } | None ->
+      refusef "session %s has no authoring plan" session.session_id in
   let payload =
     `Assoc [ "language", `String session.language; "questions", `Int session.questions;
+             "mode", `String mode; "as_of", `Float session.opened_at;
              "history_scope", `String (History_scope.to_string scope);
              "material", `List (List.map Material.to_json records);
              "items", `List (List.map item_json history) ] in
   let* text = message_text payload in
   Ok (exact_body ~request_id:(author_request_id session) ~output:Exact_output.Author ~system:prompt text)
 
-type author_payload = { material : Material.t list; history_scope : History_scope.t }
+type author_payload = { material : Material.t list; history_scope : History_scope.t; item_ids : string list }
 
 let unkept = refusef "a kept author request does not carry its payload: %s"
 
@@ -78,7 +83,16 @@ let author_payload body =
     | Some (`String name) ->
       (match History_scope.of_string name with Some scope -> Ok scope | None -> unkept "an unknown history scope")
     | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) | None -> unkept "no history scope" in
-  Ok { material; history_scope }
+  let item_id = function
+    | `Assoc fields ->
+      (match List.assoc_opt "item_id" fields with
+       | Some (`String id) -> Ok id
+       | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) | None -> unkept "no item id")
+    | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> unkept "not an item" in
+  let* item_ids = match List.assoc_opt "items" payload with
+    | Some (`List items) -> Masc_result_list.map item_id items
+    | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _) | None -> unkept "no items" in
+  Ok { material; history_scope; item_ids }
 
 type dispute = { note : string; prior : Grading.verdict; records : Material.t list }
 

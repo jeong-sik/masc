@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { backingPath, checkBacking, type Backing } from './backing'
+import { backingPath, checkBacking, mixBacking, type Backing, type BackingSettings } from './backing'
 import { PlayerCore } from './core'
 import { readSmf } from './smf'
 import { playbackTiming, songOf, type Wish } from './song'
@@ -14,6 +14,7 @@ const file = readSmf(midiFile(ticks, 32, []))
 const samples = Float32Array.from({ length: 20 }, (_, i) => i / 32)
 const clip = { sampleRate: rate, channels: [samples, samples.map(n => -n)] }
 const backing: Backing = { id: 1, clip, points: [{ tick: 0, seconds: 0 }] }
+const tape: BackingSettings = { mode: 'tape', cents: 0, pan: 0, inSeconds: 0, outSeconds: samples.length / rate }
 
 function room() {
   const core = new PlayerCore(new Ear(), rate)
@@ -102,4 +103,66 @@ it('applies live volume, mute, removal, replacement and stop without attaching a
   core.tell({ kind: 'backing', audio: { id: 2, clip, gain: 1 } })
   core.tell({ kind: 'stop' })
   expect(read(2)[0]).toEqual([0, 0])
+})
+
+it('rejects invalid tuning, balance and empty source selections before replacing playback', () => {
+  const map = playbackTiming(file, rate, plain).map
+  const cases: Partial<BackingSettings>[] = [
+    { cents: 1 }, { mode: 'elastic', cents: -1201 }, { mode: 'elastic', cents: 1201 },
+    { cents: Number.NaN }, { pan: Infinity }, { pan: -1.1 }, { pan: 1.1 },
+    { inSeconds: -1 / rate }, { inSeconds: Number.NaN }, { outSeconds: Infinity },
+    { inSeconds: 4 / rate, outSeconds: 3 / rate }, { outSeconds: 0 },
+    { inSeconds: 0.1 / rate, outSeconds: 0.5 / rate }, { outSeconds: (samples.length + 1) / rate },
+  ]
+  for (const values of cases) {
+    const track = { ...backing, settings: { ...tape, ...values } }
+    expect(() => checkBacking(track)).toThrow()
+    expect(() => backingPath(track, file, map, rate)).toThrow()
+  }
+})
+
+it('keeps the clock while trimming and never interpolates with samples outside the cut', () => {
+  const { core, read, play } = room()
+  const settings = { ...tape, inSeconds: 1.25 / rate, outSeconds: 4 / rate, pan: 0.5 }
+  play({ ...backing, settings }, { speed: 50 })
+  expect(read(5)).toEqual([[0, 0, 0, 1, 1], [0, 0, 0, -2, -2]])
+  expect(read(5)).toEqual([[1.25, 1.5, 1.5, 0, 0], [-2.5, -3, -3, 0, 0]])
+  expect(core.where()?.backing?.seconds).toBeCloseTo(5 / rate, 9)
+})
+
+it('uses the selected source only, including at either fractional edge of each loop', () => {
+  const { read, play } = room()
+  const points = [{ tick: 0, seconds: 0.75 / rate }]
+  const repeat = { startTick: 1, endTick: 4 }
+  play({ ...backing, points, settings: tape }, { repeat, speed: 50 }, 1)
+  const pass = [2, 2.25, 2.75, 3.25, 3.75, 4]
+  expect(read(12)[0]).toEqual([...pass, ...pass])
+})
+
+it('applies pan to a mono signal and adds only the requested frames to existing output', () => {
+  const map = playbackTiming(file, rate, plain).map
+  const mono = { sampleRate: rate, channels: [samples] }
+  const original = samples.slice()
+  for (const pan of [-1, 0, 1]) {
+    const path = backingPath({ ...backing, clip: mono, settings: { ...tape, pan } }, file, map, rate)
+    const left = new Float32Array(3).fill(1), right = new Float32Array(3).fill(-1)
+    mixBacking({ id: 1, clip: mono, gain: 0.5 }, path, left, right, 1, 1, 8, 100)
+    expect(Array.from(left)).toEqual([1, pan === 1 ? 1 : 1.125, 1])
+    expect(Array.from(right)).toEqual([-1, pan === -1 ? -1 : -0.875, -1])
+  }
+  expect(samples).toEqual(original)
+})
+
+it('switches between settings snapshots without changing the worklet recording', () => {
+  const { map } = playbackTiming(file, rate, plain)
+  const settings = { ...tape, pan: -1 }
+  const leftOnly = backingPath({ ...backing, settings }, file, map, rate)
+  settings.pan = 1
+  const rightOnly = structuredClone(backingPath({ ...backing, settings }, file, map, rate))
+  const audio = { id: 1, clip, gain: 1 }
+  const left = new Float32Array(2), right = new Float32Array(2)
+  mixBacking(audio, leftOnly, left, right, 0, 1, 4, 100)
+  mixBacking(audio, rightOnly, left, right, 1, 1, 5, 100)
+  expect(Array.from(left)).toEqual([4 / 32, 0])
+  expect(Array.from(right)).toEqual([0, -5 / 32])
 })

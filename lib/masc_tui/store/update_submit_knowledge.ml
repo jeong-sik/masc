@@ -57,7 +57,7 @@ let comment (form : Form.t) ~post_id ~parent_id =
           ~en:"Comment not sent. Press Enter to send once the post reopens."
       in
       let next = Model.with_toast ~now:form.now ~level:Model.Toast_warning message form.m in
-      Ok (Update_board_mutation.recheck_closed_post ~now:form.now ~post_id (next, []))
+      Ok (Update_board_mutation.recheck_post ~now:form.now ~post_id (next, []))
   | None ->
       Form.post_numbered form (fun modal_submission_id ->
           Cmd.Post_board_comment
@@ -67,6 +67,42 @@ let comment (form : Form.t) ~post_id ~parent_id =
               content = Form.text form "content";
               parent_id;
             })
+
+let author_change (form : Form.t) ~post_id ~node_id ~revision ~action =
+  let say ~ko ~en = Say.resolve form.m.lang (Say.make ~ko ~en) in
+  match Knowledge_board_store.author_read form.m.knowledge with
+  | Needs_thread ->
+      let* kept = Form.warn form
+          (Say.make ~ko:"글을 다시 읽습니다. 내용을 확인한 뒤 전송하세요."
+             ~en:"Reloading the post. Check it before submitting again.") in
+      Ok (Update_board_mutation.recheck_post ~now:form.now ~post_id kept)
+  | Reader_post ->
+      Error (say ~ko:"글쓴이만 바꿀 수 있습니다." ~en:"Only the author can change this post.")
+  | Author_post (post, version) ->
+      let* () =
+        Form.require
+          (String.equal post.id post_id && String.equal version.node_id node_id
+           && String.equal version.revision revision)
+          (say ~ko:"글이 바뀌었습니다. 초안을 보관한 뒤 최신 글을 다시 여세요."
+             ~en:"The post changed. Keep a copy of your draft and reopen the latest post.")
+      in
+      let* change =
+        match action with
+        | Nav.Edit_board_post original ->
+            let title = Form.raw_text form "board_edit_title" in
+            let body = Form.raw_text form "board_edit_body" in
+            let* () = Form.require
+                (not (String.equal title original.title && String.equal body original.body))
+                (say ~ko:"수정한 내용이 없습니다." ~en:"No changes to save.") in
+            Ok (Wire_board.Edit_post { title; body })
+        | Nav.Close_board_post ->
+            let summary = Form.text form "board_close_summary" in
+            let successor = Form.optional_text form "board_successor" in
+            Ok (Wire_board.Close_post { summary; successor })
+        | Nav.Reopen_board_post -> Ok Wire_board.Reopen_post
+      in
+      Form.post_numbered form (fun modal_submission_id ->
+        Cmd.Post_board_author { post_id; version; change; modal_submission_id })
 
 let delete_post form ~post_id =
   let typed = Form.text form "confirm_post_delete" in

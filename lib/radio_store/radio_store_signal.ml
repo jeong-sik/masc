@@ -46,11 +46,12 @@ let kind_to_string = function
 let kind_of_string text = List.find_opt (fun kind -> String.equal (kind_to_string kind) text) kinds
 
 (* What the laws do not tell apart is another reason to them. *)
+let calendar_review = "calendar_review"
 let reasons =
   Laws.[ "idle", Idle; "station_fill", Station_fill; "prepare_script", Prepare_script; "pre_break", Pre_break;
          "pre_break_reminder", Pre_break_reminder; "panel_timeout", Panel_timeout;
          "panel_unavailable", Panel_unavailable; "music_research", Music_research; "day_plan", Day_plan;
-         "reserve_needed", Reserve_needed ]
+         "reserve_needed", Reserve_needed; calendar_review, Calendar_review ]
 
 let superseded = "superseded"
 let primary_returned = "primary_returned"
@@ -169,6 +170,18 @@ let waiting = "delivered_at IS NULL AND terminal_error IS NULL"
 
 let found db where values =
   Database.rows db (Printf.sprintf "SELECT %s FROM signals WHERE %s" columns where) values read
+
+let last_delivery db ~binding ~coalesce ~require_receipt =
+  let condition, values =
+    if require_receipt then " AND receipt_id IS NOT NULL AND receipt_id<>'' AND receipt_id<>?", [ Db.text superseded ]
+    else "", [] in
+  let+ rows = found db
+      ("coalesce_key=? AND binding=? AND delivered_at IS NOT NULL" ^ condition ^
+       " ORDER BY delivered_at DESC, rowid DESC LIMIT 1")
+      (Db.text coalesce :: Db.text binding :: values) in
+  List.nth_opt rows 0
+
+let last_receipt db ~coalesce ~binding = last_delivery db ~binding ~coalesce ~require_receipt:true
 
 let rows_with db extra where values =
   Database.rows db (Printf.sprintf "SELECT %s, %s FROM signals WHERE %s" columns extra where) values (fun row ->

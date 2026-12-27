@@ -5,6 +5,8 @@
 import { expectNullableStringField, expectRequiredArrayField, expectRequiredStringField, expectWireRecord } from '../../lib/wire-decode'
 import { decodeImageIssue, type PackagePreview } from './addon-attach'
 import { isNonBlank, isStringArray } from '../../lib/type-guards'
+import { recordFields } from './addon-inputs'
+import { QUIZ_PACKAGE, startingRecords, studyZoneOf, type StudyInstall } from './study-install'
 import type { MachineStreamSource } from './machine-spectator'
 import type { LaneAddonAskRow } from './types'
 
@@ -143,9 +145,11 @@ export interface InitialDeclarationInput {
   readonly id: string
   readonly runId: string
   readonly source: DeclarationPackageRef
+  readonly study?: StudyInstall
 }
 
 export interface DeclarationChoices {
+  readonly study: StudyInstall
   readonly id: string
   readonly source: DeclarationPackageRef
   readonly runId: string | null
@@ -156,17 +160,17 @@ export interface DeclarationChoices {
 // A second worker must not inherit the first worker's song folder. Bind
 // suggested arguments to the same address the consumer checks.
 export function declarationInput(choices: DeclarationChoices): InitialDeclarationInput & { readonly otherAddress?: PackageRegistration } {
-  const { id, source, runId, inheritedRunId, packages } = choices
+  const { id, source, study, runId, inheritedRunId, packages } = choices
   const registration = source.kind === 'package'
     ? packages.find(entry => entry.carried === source.packageName)?.registration : undefined
   if (source.kind === 'package' && registration) {
     const group = runId ?? registration.run_id
     if (id.trim() !== source.packageName || group.trim() !== registration.run_id) {
-      return { id, runId: group, source, otherAddress: registration }
+      return { id, study, runId: group, source, otherAddress: registration }
     }
-    return { id, runId: group, source: { ...source, arguments: registration.arguments } }
+    return { id, study, runId: group, source: { ...source, arguments: registration.arguments } }
   }
-  return { id, runId: runId ?? inheritedRunId, source }
+  return { id, study, runId: runId ?? inheritedRunId, source }
 }
 
 const TOML_SUFFIX = '.toml'
@@ -218,7 +222,7 @@ export function declarationFileNameOf(id: string): string {
  * Emits either `manifest_path` or carried `package` (never both). The server runs a program directly on this
  * computer only with `operator_authority`: a carried package always has the line, a manifest path has it when
  * the operator allowed that file to run here.
- * Neither has `binding.records`, so non-operator-owned declarations remain valid.
+ * Only the built-in quiz template writes the records selected by the operator.
  */
 export function buildInitialDeclarationToml(input: InitialDeclarationInput): string {
   const id = input.id.trim()
@@ -228,6 +232,16 @@ export function buildInitialDeclarationToml(input: InitialDeclarationInput): str
   const sourceLine = input.source.kind === 'manifest_path'
     ? `manifest_path = ${tomlBasicString(input.source.manifestPath.trim())}`
     : `package = ${tomlBasicString(input.source.packageName)}`
+  const study = input.source.kind === 'package' && input.source.packageName === QUIZ_PACKAGE ? input.study : undefined
+  const binding = study ? [
+    `language = ${tomlBasicString(study.language.trim())}`,
+    `timezone = ${tomlBasicString(studyZoneOf(study.timezone) ?? study.timezone.trim())}`,
+    ...startingRecords(study).flatMap((spec) => [
+      '', '[[binding.records]]', `source_id = ${tomlBasicString(spec.kind)}`,
+      ...Object.entries(recordFields(spec)).map(([key, value]) =>
+        `${key} = ${Array.isArray(value) ? `[${value.map(tomlBasicString).join(', ')}]` : tomlBasicString(value)}`),
+    ]),
+  ] : []
   return [
     `id = ${tomlBasicString(id)}`,
     `run_id = ${tomlBasicString(runId)}`,
@@ -237,6 +251,7 @@ export function buildInitialDeclarationToml(input: InitialDeclarationInput): str
     '',
     '[binding]',
     'sources = []',
+    ...binding,
     '',
   ].join('\n')
 }

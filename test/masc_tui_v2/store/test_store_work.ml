@@ -990,7 +990,7 @@ let test_work_and_board_crud_requests_and_guards () =
          | _ -> false)
        bdeleted_cmds)
 
-let test_goal_block () =
+let goal_selection () =
   let base = Model.initial ~auth_session:Rbac.worker_session ~cols:150 ~rows:42 () in
   let workspace : Wire_common.workspace_identity =
     { instance_id = Some "work"; base_path = "/work"; masc_root = "/work/.masc";
@@ -1005,6 +1005,99 @@ let test_goal_block () =
     let server_identity = { base.server_identity with workspace = Some workspace } in
     fst (Nav_jump.jump_to_goal ~zoomed { base with work; server_identity } "picked")
   in
+  workspace, selected
+
+let test_goal_measurement () =
+  let workspace, selected = goal_selection () in
+  let live = selected Wire_goals.Executing in
+  let edit event m = fst (Update.step ~now:t1 m event) in
+  let press event = edit (Msg.Key_event event) in
+  let open_form = press (char_key "T") in
+  let enter m = Update.step ~now:t1 m (Msg.Key_event (key Keymap.Input.Enter)) in
+  let tab = press (key Keymap.Input.Tab) in
+  let paste value = edit (Msg.Paste_text value) in
+  let zoomed = selected ~zoomed:true Wire_goals.Verifying in
+  Alcotest.(check bool) "mouse capture does not open a measurement" true
+    (Option.is_none (press (char_key "m") live).inline_modal);
+  let cannot_open label m =
+    Alcotest.(check bool) label true (Option.is_none (open_form m).inline_modal)
+  in
+  cannot_open "focus is on a verification" (tab zoomed);
+  cannot_open "linked card" { live with nav = { live.nav with pane_index = 1 } };
+  cannot_open "read only" { live with auth_session = Rbac.player_session };
+  cannot_open "unknown workspace"
+    { live with server_identity = { live.server_identity with workspace = None } };
+  cannot_open "stale list" { live with work = Work_store.invalidate_planning live.work };
+  let replace (m : Model.t) (goal : Wire_goals.goal) =
+    { m with work = Work_store.apply_planning_goals ~observed_at:t1 [ goal ] m.work }
+  in
+  let picked = sample_goal ~id:"picked" () in
+  cannot_open "missing criterion" (replace live { picked with criterion_revision = None });
+  let evidence = "note:warehouse" in
+  let fill m = m |> open_form |> paste "3" |> tab |> paste evidence in
+  let draft = fill live in
+  let retained (m : Model.t) =
+    match m.inline_modal with
+    | Some ({ submitting = false; error = Some _; _ } as modal) ->
+        Alcotest.(check string) "retain value" "3"
+          (Modal_form.modal_field_value ~key:"goal_observed_value" modal);
+        Alcotest.(check string) "retain evidence" evidence
+          (Modal_form.modal_field_value ~key:"goal_evidence" modal)
+    | _ -> Alcotest.fail "expected the editable draft and an explanation"
+  in
+  let not_sent m =
+    let next, commands = enter m in
+    Alcotest.(check bool) "a changed target cannot receive the draft" true (commands = []);
+    retained next
+  in
+  not_sent (replace draft { picked with criterion_revision = Some "rev-2" });
+  not_sent (replace draft (sample_goal ~id:"another" ()));
+  not_sent { draft with work = Work_store.invalidate_planning draft.work };
+  not_sent { draft with server_identity = { draft.server_identity with
+    workspace = Some { workspace with masc_root = "/other/.masc" } } };
+  let send m =
+    match enter m with
+    | next, [ Cmd.Http_post { req = (Cmd.Post_goal_measure { request; modal_submission_id } as req); _ } ] ->
+        Alcotest.(check string) "MCP path" Wire_mcp_tools.mcp_rpc_path (Cmd.post_request_path req);
+        Alcotest.(check (option string)) "MCP name" (Some "masc_goal_measure")
+          (Cmd.mcp_tool_name_of_post_request req);
+        Alcotest.(check string) "selected goal" picked.id request.goal_id;
+        Alcotest.(check (option string)) "criterion" picked.criterion_revision (Some request.criterion_revision);
+        Alcotest.(check string) "base" workspace.base_path request.expected_workspace.base_path;
+        Alcotest.(check string) "root" workspace.masc_root request.expected_workspace.masc_root;
+        Alcotest.(check string) "value" "3" request.observed_value;
+        Alcotest.(check string) "source" evidence request.evidence;
+        next, modal_submission_id
+    | _ -> Alcotest.fail "expected exactly one observation"
+  in
+  let first, first_id = send (replace draft { picked with phase = Wire_goals.Completed }) in
+  Alcotest.(check bool) "no duplicate while submitting" true (snd (enter first) = []);
+  let second, second_id = first |> press (key Keymap.Input.Escape) |> fill |> send in
+  let target = match (press (char_key ~shift:true "t") zoomed).inline_modal with
+    | Some { kind = Nav.Goal_measure_form target; _ } -> target
+    | _ -> Alcotest.fail "the zoomed goal needs the same form"
+  in
+  let answer modal_submission_id result =
+    let reply = Msg.Reply_goal_measure { modal_submission_id; target; result } in
+    Update.step ~now:t1 second (Msg.Http_reply { epoch = second.epoch; reply })
+  in
+  let accepted = Ok Wire_goals.Accepted in
+  let failures = [ Ok (Wire_goals.Refused "criterion changed");
+                   Error (Msg.Decode_error "receipt missing") ] in
+  List.iter (fun result ->
+    let late, _ = answer first_id result in
+    match late.inline_modal with
+    | Some { submitting = true; submission_id; error = None; _ } ->
+        Alcotest.(check int) "older result leaves this write in flight" second_id submission_id
+    | _ -> Alcotest.fail "older result changed the next form") (accepted :: failures);
+  List.iter (fun result -> retained (fst (answer second_id result))) failures;
+  let saved, commands = answer second_id accepted in
+  Alcotest.(check bool) "confirmed form closes" true (Option.is_none saved.inline_modal);
+  Alcotest.(check bool) "reread planning from server" true
+    (List.exists (function Cmd.Http_get { req = Cmd.Get_planning; _ } -> true | _ -> false) commands)
+
+let test_goal_block () =
+  let workspace, selected = goal_selection () in
   let posts m event =
     let _, cmds = Update.step ~now:t1 m (Msg.Key_event event) in
     cmds
@@ -1081,6 +1174,8 @@ let suites =
   ; ( "goals_and_verification"
     , [ Alcotest.test_case "block and unblock the selected Goal in the observed workspace"
             `Quick test_goal_block
+      ; Alcotest.test_case "record only for the measured goal, criterion and workspace"
+            `Quick test_goal_measurement
       ; Alcotest.test_case "Task selection preserves filtered row identity"
             `Quick test_selected_task_uses_filtered_row_order
       ; Alcotest.test_case "Fix 6: Work Inbox triage, unified task filters & split-pane Tab clamping"

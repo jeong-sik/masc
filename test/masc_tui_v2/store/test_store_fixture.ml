@@ -146,6 +146,7 @@ let sample_goal ?(id = "g-1") ?(phase = Wire_goals.Awaiting_confirmation) () :
     measure = "All Alcotests pass";
     procedure = "Run dune exec";
     criterion_revision = Some "rev-1";
+    measurement = Masc_tui_protocol.Wire_goals.Measurement_not_recorded;
     criterion_verdict = Wire_goals.Criterion_valid;
     last_review_note = None;
     last_review_at = None;
@@ -256,6 +257,27 @@ let empty_verification_page ~awaiting_unresolved_total =
                   ("backlogRecovery", `Null);
                   ("awaitingUnresolvedTotal", `Int awaiting_unresolved_total);
                   ("unreadableTotal", `Int 0) ] ) ] ) ]
+
+let board_post id : Wire_board.board_post =
+  {
+    id;
+    title = "Title " ^ id;
+    body = "body " ^ id ^ " https://example.com/" ^ id;
+    author = "alpha-1";
+    hearth = Some "ops";
+    post_kind = Some Wire_board.Human_post;
+    visibility = Some Wire_board.Vis_public;
+    created_at_unix = 100.0;
+    updated_at_unix = None;
+    score = 1;
+    comment_count = 0;
+    author_karma = Observed.known ~observed_at:t0 10;
+    line = None;
+    extras = None;
+    pinned = false;
+    typed_media = [];
+    attachments = [];
+  }
 
 let board_form_reply commands result =
   match commands with

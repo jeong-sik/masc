@@ -193,6 +193,7 @@ let sample_goals : Wire_goals.goal list =
       procedure =
         "Inspect board:p-55f0c859abcdef and github:jeong-sik/masc/pulls confirming all stacks pass review.";
       criterion_revision = Some "rev-2";
+      measurement = Masc_tui_protocol.Wire_goals.Measurement_not_recorded;
       criterion_verdict = Wire_goals.Criterion_valid;
       last_review_note = Some "Stacks 1 and 2 merged cleanly";
       last_review_at = Some "2026-11-21T18:00:00Z";
@@ -211,6 +212,7 @@ let sample_goals : Wire_goals.goal list =
       measure = "8/8 provider bindings passing probe";
       procedure = "Check board:p-991122334455 for final probe proof.";
       criterion_revision = Some "rev-1";
+      measurement = Masc_tui_protocol.Wire_goals.Measurement_not_recorded;
       criterion_verdict = Wire_goals.Criterion_invalid "1 binding missing evidence";
       last_review_note = Some "Verifier refuted earlier run";
       last_review_at = Some "2026-11-21T17:00:00Z";
@@ -229,6 +231,7 @@ let sample_goals : Wire_goals.goal list =
       measure = "Zero P0/P1 findings";
       procedure = "Verify release checklist";
       criterion_revision = Some "rev-3";
+      measurement = Masc_tui_protocol.Wire_goals.Measurement_not_recorded;
       criterion_verdict = Wire_goals.Criterion_valid;
       last_review_note = None;
       last_review_at = None;
@@ -1392,6 +1395,7 @@ let test_inbox_approval_shows_what_runs () =
            keeper = "alpha";
            tool_name = "bash";
            input_json = input;
+           decision_route = Some Dashboard_gate;
            waiting_s = None;
            phase = "pending";
          })
@@ -1453,7 +1457,7 @@ let test_inbox_gate_shows_whole_command () =
   in
   let gate : Wire_gate.gate_pending =
     { id = "held"; keeper = "alpha"; tool_name = "Execute"; input_json
-    ; waiting_s = None; phase = "pending"
+    ; decision_route = Some Dashboard_gate; waiting_s = None; phase = "pending"
     }
   in
   let attention =

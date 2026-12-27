@@ -25,6 +25,7 @@ let profile_of_driver driver =
     ; default_command
     ; default_args = [ "acp" ]
     ; env_set = [ "AGY_CLI_DISABLE_AUTO_UPDATE", "true" ]
+    ; allowed_inherited_env = []
     ; default_strip_env = []
     ; default_strip_env_prefixes = []
     ; mcp_wiring = Gemini_dir_mcp_config
@@ -65,6 +66,7 @@ let profile_of_driver driver =
     ; default_command
     ; default_args = [ "acp" ]
     ; env_set = []
+    ; allowed_inherited_env = [ Runtime_acp_home.variable Runtime_acp_home.Kimi_code ]
     ; default_strip_env = []
     ; default_strip_env_prefixes = []
     ; mcp_wiring = Session_new_http_mcp
@@ -98,6 +100,7 @@ let profile_of_driver driver =
     ; default_command
     ; default_args = []
     ; env_set = []
+    ; allowed_inherited_env = [ Runtime_acp_home.variable Runtime_acp_home.Mistral_vibe ]
     (* Strip MISTRAL_API_KEY so vibe-acp uses the operator's OS-keyring
        Pro subscription rather than a budget-capped API key. Strip the
        tool allowlist too: the posture alone sets it. *)
@@ -145,6 +148,7 @@ let profile_of_driver driver =
        A Keeper pool child must not swap the binary under its siblings; the
        operator updates through [muse] itself. *)
     ; env_set = [ "MUSE_NO_AUTO_UPDATE", "1" ]
+    ; allowed_inherited_env = []
     ; default_strip_env = []
     ; default_strip_env_prefixes = []
     ; mcp_wiring = Session_new_http_mcp
@@ -267,6 +271,7 @@ let profile_of_driver driver =
        (Grok Build docs); a goal tool of kind [think] would pass at the read
        posture. *)
     ; env_set = [ "GROK_SUBAGENTS", "0"; "GROK_GOAL", "0"; "GROK_WORKFLOWS", "0" ]
+    ; allowed_inherited_env = []
     (* With a signed-in session the host bills the subscription; it falls
        back to [XAI_API_KEY] only when no session token is active (Grok Build
        docs, auth precedence). Stripping it keeps an expired sign-in from

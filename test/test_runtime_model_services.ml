@@ -200,6 +200,36 @@ let test_a_wrong_row_says_where () =
   refused "a service without an account" ~at:"services.x.account" "[services.x]\nlabel = \"X\""
 ;;
 
+let test_acp_first_step_is_listed_and_kimi_code_omits_unadvertised_models () =
+  List.iter
+    (fun (row : Services.t) ->
+       match row.service with
+       | Runtime_service.Acp _ ->
+         (match row.first_step with
+          | None -> ()
+          | Some { Services.model; effort = _ } ->
+            let name = Runtime_service.name row.service in
+            check bool (name ^ " first-step model is listed in models") true
+              (List.exists
+                 (fun (listed : Services.client_model) -> String.equal listed.id model)
+                 row.models))
+       | Runtime_service.Claude_code | Runtime_service.Codex | Runtime_service.Http _ -> ())
+    (Services.shipped ()).services;
+  match Services.find (Runtime_service.Acp Runtime_acp_driver.Kimi_code) with
+  | None -> fail "kimi_code service is not listed"
+  | Some row ->
+    let first_model =
+      Option.map (fun (step : Services.first_step) -> step.model) row.first_step
+    in
+    check (option string) "kimi_code first-step uses an advertised ACP model"
+      (Some "kimi-code/k3.1-pro") first_model;
+    check bool "kimi_code omits unadvertised kimi-code/k3.2-flash" false
+      (List.exists
+         (fun (listed : Services.client_model) ->
+            String.equal listed.id "kimi-code/k3.2-flash")
+         row.models)
+;;
+
 let () =
   run
     "runtime_model_services"
@@ -214,6 +244,10 @@ let () =
             `Quick
             test_a_service_is_reached_before_it_is_connected
         ; test_case "a wrong row says where" `Quick test_a_wrong_row_says_where
+        ; test_case
+            "acp first-step is listed and kimi_code omits unadvertised models"
+            `Quick
+            test_acp_first_step_is_listed_and_kimi_code_omits_unadvertised_models
         ] )
     ]
 ;;

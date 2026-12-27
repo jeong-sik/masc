@@ -24,11 +24,14 @@ let submit (form : Form.t) =
   | Nav.Task_cancel task_id -> Work.cancel_task form ~task_id
   | Nav.Task_link_goal { task_id } -> Work.link_task_to_goal form ~task_id
   | Nav.Goal_upsert_form id -> Work.save_goal form ~id
+  | Nav.Goal_measure_form target -> Work.record_goal_measurement form target
   | Nav.Goal_drop goal_id -> Work.drop_goal form ~goal_id
   | Nav.Goal_confirm { goal_id } -> Work.confirm_goal form ~goal_id
   | Nav.Schedule_form -> Work.create_schedule form
   | Nav.Board_new_post -> Knowledge.post_to_board form
   | Nav.Board_goal_proposal -> Knowledge.propose_goal form
+  | Nav.Board_author_form { post_id; node_id; revision; action } ->
+      Knowledge.author_change form ~post_id ~node_id ~revision ~action
   | Nav.Board_comment { post_id; parent_id } ->
       Knowledge.comment form ~post_id ~parent_id
   | Nav.Board_delete_post { post_id; title = _ } ->

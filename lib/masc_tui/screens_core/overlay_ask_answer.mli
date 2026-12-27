@@ -9,8 +9,8 @@
     The card's width is three quarters of [rect]'s, raised to 66 columns and
     capped at 96, then capped at [rect]'s width less two. Its height is
     [rect]'s less four rows, raised to 16 and capped at 32, then capped at
-    [rect]'s height less two. Neither goes below zero. Draws nothing when the
-    model has no ask open or the card's rectangle is empty. *)
+    [rect]'s height less two. Neither goes below zero. After a study answer
+    the same window shows the live results or a card for recall. *)
 
 open Masc_tui_core
 open Masc_tui_term

@@ -276,7 +276,8 @@ let observe ~mgr ~clock ~cwd ~cli_path ~account_request t = match t.login with
       Runtime_official_cli_install.spawn_path install_client ~command:cli_path
       |> Result.map_error Runtime_official_cli_install.path_error_message
     in
-    (match Process_eio.run_argv_with_status_split_or_refusal [ spawn_path; "--version" ] with
+    let* env = environment t in
+    (match Process_eio.run_argv_with_status_split_or_refusal ~env [ spawn_path; "--version" ] with
      | Ok (Unix.WEXITED 0, _, _) -> Ok Login_completed
      | Ok ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _, _) | Error _ ->
        Error

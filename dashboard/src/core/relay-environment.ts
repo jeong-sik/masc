@@ -403,7 +403,8 @@ function executeGraphqlOperation(
   })
 }
 
-function createRelayEnvironment(): Environment {
+/** A view that can lose access within a session owns its store until that read permission ends. */
+export function createRelayEnvironment(): Environment {
   return new Environment({
     network: Network.create(executeGraphqlOperation),
     store: new Store(new RecordSource()),

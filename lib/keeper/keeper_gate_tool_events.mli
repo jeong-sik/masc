@@ -32,8 +32,17 @@ type t = {
     (approval_summary, Keeper_approval_queue_result.storage_error) result;
 }
 
-val read : base_path:string -> window_minutes:int -> unit -> t
-(** The production boundary samples its clock exactly once. *)
+val read :
+  ?reads_keeper:(string -> bool) ->
+  ?include_unattributed:bool ->
+  base_path:string ->
+  window_minutes:int ->
+  unit ->
+  t
+(** The production boundary samples its clock exactly once. Pending approval
+    entries and attributed rejection events are filtered through [reads_keeper]
+    (defaulting to all Keepers). Unattributed rejection events are included only
+    when [include_unattributed] is [true] (default [true]). *)
 
 (** {1 Test hooks} *)
 
@@ -42,11 +51,12 @@ val reset_for_testing : unit -> unit
     start from a clean state regardless of test order. *)
 
 val inject_for_testing :
+  base_path:string ->
   tool_name:string ->
   reason_code:string ->
   ts:float ->
   unit
-(** Push a synthetic skip event into the ring without going through
+(** Push a synthetic unattributed skip event into the ring without going through
     the production [record_tool_skipped] path so tests can backdate
     [ts] for window-boundary assertions. *)
 
@@ -58,6 +68,7 @@ val ring_size_for_testing : unit -> int
 (** Current bounded ring size. *)
 
 val record_tool_skipped_with_append_for_testing :
+  base_path:string ->
   append:(unit -> unit) ->
   tool_name:string ->
   reason_code:string ->
@@ -67,6 +78,9 @@ val record_tool_skipped_with_append_for_testing :
     on an actual mutex failure. *)
 
 val of_pending_result_for_testing :
+  ?reads_keeper:(string -> bool) ->
+  ?include_unattributed:bool ->
+  base_path:string ->
   now_ts:float ->
   window_minutes:int ->
   ( Keeper_approval_queue_rules_types.pending_approval list
@@ -77,6 +91,9 @@ val of_pending_result_for_testing :
     projection. *)
 
 val tool_rejection_counts :
+  ?reads_keeper:(string -> bool) ->
+  ?include_unattributed:bool ->
+  base_path:string ->
   now_ts:float ->
   window_minutes:int ->
   unit ->

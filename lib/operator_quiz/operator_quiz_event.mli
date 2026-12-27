@@ -1,8 +1,5 @@
-(** The operator quiz's events, one JSON line each in its log. Events and
-    their fields are closed sets; {!Operator_quiz_event_reader} reads a
-    line strictly. {!to_json} keeps the key order the Python worker wrote,
-    so a line written here is byte for byte the Python line for the same
-    event. *)
+(** The operator quiz's events, one JSON line each in its log.
+    {!Operator_quiz_event_reader} reads each line strictly. *)
 
 module Grant = Addon_records.Grant
 module Source = Addon_records.Source
@@ -46,8 +43,11 @@ module Posed : sig
     topic : string;
     question : fields;  (** the Keeper question wire form, as asked *)
     key : Key.t;
+    explanation : string option;  (** Revealed only after answering, when recorded. *)
     sources : Source.t list;
   }
+
+  val explanation_fields : t -> fields
 end
 
 module Draft_rejected : sig
@@ -98,6 +98,9 @@ type grading =
 
 type t =
   | Session_opened of Session_opened.t
+  | Study_requested of Session_opened.t * Study.t
+      (** With a review, the opening and the exact questions to repeat
+          must survive together. No eligible items means no session. *)
   | Material_read of Material_read.t
   | Exact_requested of Exact_requested.t
   | Author_context_recorded of Author_context_recorded.t

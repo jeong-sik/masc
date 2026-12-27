@@ -259,6 +259,49 @@ Module Guest_call.
   Qed.
 End Guest_call.
 
+(** A validated tool input is checked in each effect that it selects.
+    A cable into the tool run from another kind of jack is checked even
+    when it cannot name a tool effect. *)
+Module EffectPaths.
+Section Paths.
+Context {Keeper Judge : Type}.
+Variable same_keeper : Keeper -> Keeper -> bool.
+Variable same_judge : Judge -> Judge -> bool.
+Hypothesis exact_keeper : forall a b, same_keeper a b = true <-> a = b.
+Hypothesis exact_judge : forall a b, same_judge a b = true <-> a = b.
+
+Definition row := (list T.effect_kind * L.cable Keeper Judge)%type.
+Definition selected effect (entry : row) :=
+  match L.cable_from (snd entry), L.cable_to (snd entry) with
+  | L.From_tool_input _ _, _ => T.mem_effect (fst entry) effect
+  | L.From_elsewhere, L.To_tool_run _ => true
+  | L.From_elsewhere, L.To_elsewhere => false
+  end.
+Definition paths effect rows := map snd (filter (selected effect) rows).
+
+Theorem one_declared_judge_per_effect judges rows effect :
+  L.check same_keeper same_judge judges (paths effect rows) = [] ->
+  NoDup (flat_map L.carried (paths effect rows)) /\
+  forall effects c k name, In (effects, c) rows ->
+    T.mem_effect effects effect = true ->
+    L.cable_from c = L.From_tool_input k name ->
+    L.cable_to c = L.To_tool_run k /\ exists j, name = Some j /\ In j judges.
+Proof.
+  intro Checked.
+  apply (L.the_check_passes_exactly_the_sound_cables same_keeper same_judge
+    exact_keeper exact_judge) in Checked.
+  destruct Checked as [Own _ Declared Unique].
+  split; [exact Unique|].
+  intros effects c k name Here Takes From.
+  assert (Member : In c (paths effect rows)).
+  { unfold paths. apply in_map_iff. exists (effects, c). split; [reflexivity|].
+    apply filter_In. split; [exact Here|].
+    unfold selected. cbn [fst snd]. rewrite From. exact Takes. }
+  split; [exact (Own c k name Member From) | exact (Declared c k name Member From)].
+Qed.
+End Paths.
+End EffectPaths.
+
 Theorem bug_a_model_answers_for_the_person :
   forall c : L.tool_cable unit unit T.effect_kind unit,
     let judged : L.decision unit unit T.effect_kind unit unit unit unit unit unit :=

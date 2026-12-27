@@ -209,6 +209,13 @@ type cable_filter =
   | Filter_goal_id of string
   | Filter_has_ref of Patchbay_first_class.payload_ref_kind
 
+val connector_selection : cable_filter -> Outside_text_laws.connector_selection
+val selects_writer : cable_filter -> Outside_text_laws.standing -> bool
+val tool_effects : cable_filter -> Outside_text_laws.effect_kind list
+val selects_effect : cable_filter -> Outside_text_laws.effect_kind -> bool
+(** The filters of validated connector and tool paths. Saving and following a
+    path use the same selections. A gate is tested only after selection. *)
+
 type cable = {
   id : string;
   from_jack : Patchbay_first_class.out_jack;

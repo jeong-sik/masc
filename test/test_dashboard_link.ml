@@ -12,6 +12,7 @@ let screens =
     ; "addon", Addon "radio/1"
     ; "inbox", Inbox
     ; "inbox_question", Inbox_item (Questions, "ask-1")
+    ; "inbox_addon", Inbox_item (Addon_questions, {|["course/1","ask:2"]|})
     ; "inbox_tool_approval", Inbox_item (Tool_approvals, "ap 1")
     ; "inbox_channel_gate", Inbox_item (Channel_gate, "gate-1")
     ; "inbox_goal_confirmation", Inbox_item (Goal_confirmations, "goal-1")

@@ -396,7 +396,7 @@ let test_a_channel_can_be_drawn_one_cable_at_a_time () =
   in
   let check_routes path =
     let choice doc ~required writer =
-      Path.choose ~required ~writer (path ~keeper_name:"scout" [ doc ])
+      Path.choose ~required ~writer (path ~keeper_name:"scout" ~writer [ doc ])
     in
     match choice both ~required:true Law.Guest, choice both ~required:false Law.Stranger,
           choice guest_only ~required:true Law.Guest, choice guest_only ~required:false Law.Stranger,

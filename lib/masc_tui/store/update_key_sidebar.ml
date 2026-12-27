@@ -14,6 +14,8 @@ let run ~now m (action : Keymap.action) =
   | Keymap.Open_account
   | Keymap.Open_incidents
   | Keymap.Open_queue_context
+  | Keymap.Open_addon_question
+  | Keymap.Open_study_review
   | Keymap.Open_help
   | Keymap.Open_keeper_switcher
   | Keymap.Open_model_switcher
@@ -40,6 +42,7 @@ let run ~now m (action : Keymap.action) =
   | Keymap.Toggle_expand
   | Keymap.Create_new
   | Keymap.Copy_selected
+  | Keymap.Copy_board_post_number
   | Keymap.Open_external
   | Keymap.Toggle_zoom
   | Keymap.Cycle_memory_view
@@ -83,6 +86,7 @@ let run ~now m (action : Keymap.action) =
   | Keymap.Delete_selected
   | Keymap.Link_task_goal
   | Keymap.Block_goal
+  | Keymap.Record_goal_measurement
   | Keymap.Keeper_wake_or_online
   | Keymap.Keeper_stop_armed ->
       (m, [])

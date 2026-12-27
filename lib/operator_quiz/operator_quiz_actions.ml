@@ -16,7 +16,7 @@ type grade = { session : Session.t; posed : Event.Posed.t; answer : Response.t }
 
 (* Planning does no I/O. Both a new compose and the verification of a
    recovered one use the sessions as they stood just before the opening. *)
-let grades_due sessions =
+let grades_due scopes sessions =
   let for_session (session : Session.t) =
     match session.state with
     | Session.Answered answer ->
@@ -27,7 +27,8 @@ let grades_due sessions =
           else Ok None) session.posed in
       Ok (List.filter_map Fun.id grades)
     | Session.Writing | Session.Asked | Session.Failed _ | Session.Superseded _ -> Ok [] in
-  Result.map List.concat (Masc_result_list.map for_session sessions)
+  let authorized = List.filter (fun (session : Session.t) -> Study.covers scopes session.study) sessions in
+  Result.map List.concat (Masc_result_list.map for_session authorized)
 
 let objection session (posed : Event.Posed.t) response ~note ~records =
   let* prior = Grading.verdict session posed response in
@@ -47,18 +48,18 @@ let request_due store sessions { session; posed; answer } =
 (* The fold into sessions removes intervening actions. Read adjacent
    lines in the log when checking which action wrote a grade request. *)
 type line =
-  | Opening of Event.Session_opened.t
+  | Opening of Event.Session_opened.t * Study.t
   | Dispute of Event.Disputed.t
   | Grade of Event.Grade_requested.t
   | Failure of Event.Grade_failed.t
   | Other
 
 let line = function
-  | Event.Session_opened opening -> Opening opening
+  | Event.Study_requested (opening, study) -> Opening (opening, study)
   | Grading (Disputed disputed) -> Dispute disputed
   | Grading (Grade_requested requested) -> Grade requested
   | Grading (Grade_failed failed) -> Failure failed
-  | Material_read _ | Exact_requested _ | Author_context_recorded _
+  | Session_opened _ | Material_read _ | Exact_requested _ | Author_context_recorded _
   | Posed _ | Draft_rejected _ | Session_failed _ | Answer_received _ | Grading (Judged _) -> Other
 
 let following_grade = function
@@ -103,34 +104,58 @@ let rec check_grades store sessions events = function
     | _, Some _ | _, None ->
       Error (`Log_error (Printf.sprintf "missing grade for %s/%s" posed.ask_id posed.question_id))
 
-let verify_opening store sessions ~action_request_id ~session_id ~questions events =
+type launch = Writing of string | Reviewing of string | Nothing_due
+
+let launch session_id = function
+  | Study.Read _ -> Writing session_id
+  | Study.Review [] -> Nothing_due
+  | Study.Review (_ :: _) -> Reviewing session_id
+
+let verify_opening store sessions ~action_request_id ~session_id ~questions ~mode events =
   let incomplete = Error (`Log_error (Printf.sprintf "incomplete compose action %s" action_request_id)) in
   let rec find prior = function
     | [] -> incomplete
     | event :: rest ->
       match line event with
-      | Opening first when String.equal first.action_request_id action_request_id ->
-        let* before = Session.fold (List.rev prior) in
-        let* grades = grades_due before in
-        if first.questions <> questions || not (String.equal first.session_id session_id) then incomplete
+      | Opening (first, study) when String.equal first.action_request_id action_request_id ->
+        if first.questions <> questions || not (String.equal first.session_id session_id)
+           || Study.requested study <> mode then incomplete
         else
-          let* () = check_grades store sessions rest grades in
-          Ok session_id
+          let* () = match study.mode with
+            | Study.Review _ -> Ok ()
+            | Study.Read _ ->
+              let* before = Session.fold (List.rev prior) in
+              let* grades = grades_due study.scopes before in
+              check_grades store sessions rest grades in
+          Ok (launch session_id study.mode)
       | Opening _ | Dispute _ | Grade _ | Failure _ | Other -> find (event :: prior) rest in
   find [] events
 
-let compose store ~action_request_id ~questions ~grants ~language ~opened_at =
+let compose store ~action_request_id ~questions ~mode ~scopes ~grants ~language ~opened_at =
   let session_id = Bodies.session_id_of action_request_id in
   let* events, sessions = Store.snapshot store in
-  if List.exists (fun (session : Session.t) -> String.equal session.session_id session_id) sessions then begin
+  let opened event = match line event with
+    | Opening (first, _) -> String.equal first.session_id session_id
+    | Dispute _ | Grade _ | Failure _ | Other -> false in
+  if List.exists opened events
+     || List.exists (fun (session : Session.t) -> String.equal session.session_id session_id) sessions then begin
     let* () = Store.confirm store in
-    verify_opening store sessions ~action_request_id ~session_id ~questions events
+    verify_opening store sessions ~action_request_id ~session_id ~questions ~mode events
   end else
-    let* due = grades_due sessions in
-    let* again = Masc_result_list.map (request_due store sessions) due in
-    let opened = Event.Session_opened { session_id; action_request_id; questions; grants; language; opened_at } in
-    let* () = Store.append store (opened :: List.concat again) in
-    Ok session_id
+    let* grants, study, again = match mode with
+      | Study.Review () ->
+        let* study = Operator_quiz_review.plan store sessions ~session_id ~scopes ~questions in
+        let grants = List.filter (fun (grant : Addon_records.Grant.t) ->
+            List.mem_assoc grant.source_id study.scopes) grants in
+        Ok (grants, study, [])
+      | Study.Read { format; initial_window_hours } ->
+        let* due = grades_due scopes sessions in
+        let* grades = Masc_result_list.map (request_due store sessions) due in
+        let study = { Study.mode = Study.Read { format; initial_window_hours }; scopes } in
+        Ok (grants, study, List.concat grades) in
+    let opening = { Event.Session_opened.session_id; action_request_id; questions; grants; language; opened_at } in
+    let* () = Store.append store (Event.Study_requested (opening, study) :: again) in
+    Ok (launch session_id study.mode)
 
 type written =
   | With_its_request of Event.Grade_requested.t  (* also one that a later quiz wrote *)
@@ -173,8 +198,13 @@ let finish_dispute store sessions ~action_request_id ~ask_id ~question_id =
       Ok (Bodies.grade_request_id session posed)
     | Session.Not_answered | Session.Grade_waiting _ -> unmatched
 
-let dispute store ~action_request_id ~ask_id ~question_id ~note =
+let dispute ~scopes store ~action_request_id ~ask_id ~question_id ~note =
   let* events, sessions = Store.snapshot store in
+  let target = List.find_opt (fun session -> Session.ask_id session = Some ask_id) sessions in
+  let* () = match target with
+    | Some session when not (Study.covers scopes session.study) ->
+      Error (`Dispute_refused "the question's original record grants are not active")
+    | Some _ | None -> Ok () in
   match written_with ~action_request_id ~ask_id ~question_id ~note events with
   | Some (With_its_request request) ->
     let* () = Store.confirm store in
@@ -192,7 +222,7 @@ let dispute store ~action_request_id ~ask_id ~question_id ~note =
     if Addon_records.Json.is_blank note then refused "a dispute says what is wrong with the grade"
     else
       (* An ask belongs to one session (the log refuses a second). *)
-      match List.find_opt (fun session -> Session.ask_id session = Some ask_id) sessions with
+      match target with
       | None -> refused not_answered
       | Some session ->
         (match Session.dispute_standing session question_id with

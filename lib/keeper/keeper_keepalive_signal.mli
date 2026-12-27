@@ -2,10 +2,12 @@ open Keeper_types
 open Keeper_meta_contract
 open Keeper_types_profile
 
-val record_tool_skipped : tool_name:string -> reason_code:string -> unit
+val record_tool_skipped :
+  base_path:string -> keeper_name:string option -> tool_name:string -> reason_code:string -> unit
+(** The workspace owns the observation. Only its operator sees unattributed rejections. *)
 
 val register_record_tool_skipped :
-  (tool_name:string -> reason_code:string -> unit) ->
+  (base_path:string -> keeper_name:string option -> tool_name:string -> reason_code:string -> unit) ->
   unit
 
 val record_execute_output :

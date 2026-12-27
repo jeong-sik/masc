@@ -271,6 +271,18 @@ let decode_tool_approvals json =
   decode_list "keeperToolApprovals" decode_tool_approval_row
     root.Keeper_tool_approvals_graphql_t.keeper_tool_approvals
 
+let decode_ask_response response =
+  let* kind = required_string_field response "kind" in
+  match kind with
+  | "chose" ->
+      let* choices = required_string_list response "choice_ids" in
+      Ok (Ask_chose choices)
+  | "wrote" ->
+      let* text = required_string_field response "text" in
+      Ok (Ask_wrote text)
+  | "skipped" -> Ok Ask_skipped
+  | other -> Error ("Unknown answer kind: " ^ other)
+
 let decode_ask_answers json =
   let* items = match json with
     | `List items -> Ok items
@@ -280,22 +292,7 @@ let decode_ask_answers json =
   let decode_answer item =
     let* question_id = required_string_field item "question_id" in
     let* response = required_object_field item "response" in
-    let* kind = required_string_field response "kind" in
-    let* value =
-      match kind with
-      | "chose" ->
-          let* ids = required_list_field response "choice_ids" in
-          let* choices = decode_list "choice_ids" (function
-            | `String id -> Ok id
-            | `List _ | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ ->
-                Error "choice ID must be a string") ids in
-          Ok (Ask_chose choices)
-      | "wrote" ->
-          let* text = required_string_field response "text" in
-          Ok (Ask_wrote text)
-      | "skipped" -> Ok Ask_skipped
-      | other -> Error ("Unknown answer kind: " ^ other)
-    in
+    let* value = decode_ask_response response in
     Ok (question_id, value)
   in
   decode_list "answers" decode_answer items

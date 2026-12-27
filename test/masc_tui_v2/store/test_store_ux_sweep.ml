@@ -94,6 +94,7 @@ let test_ux_sweep_12_fixes () =
       updated_at = Some "2026-01-02T00:00:00Z";
       criterion_verdict = Wire_goals.Criterion_valid;
       criterion_revision = Some "rev-1";
+      measurement = Masc_tui_protocol.Wire_goals.Measurement_not_recorded;
       last_review_note = None;
       last_review_at = None;
       proof_refusal = Wire_goals.Proof_not_refused;
@@ -569,6 +570,7 @@ let test_ux_sweep_12_fixes () =
             reason = "";
             evaluator_runtime = "glm";
             notes_hash = hash64;
+            review_request_id = Some v1.request_id;
           };
         ];
       unreadable_verdicts_count = 0;
@@ -840,7 +842,7 @@ let test_ux_sweep_12_fixes () =
   let hash_tk2 =
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   in
-  let mk_hv tid h : Wire_verification.harness_verdict_row =
+  let mk_hv ?review_request_id tid h : Wire_verification.harness_verdict_row =
     {
       timestamp = 1000.0;
       task_id = tid;
@@ -850,6 +852,7 @@ let test_ux_sweep_12_fixes () =
       reason = "";
       evaluator_runtime = "claude";
       notes_hash = h;
+      review_request_id;
     }
   in
   let hh_two : Wire_verification.harness_health =
@@ -871,7 +874,9 @@ let test_ux_sweep_12_fixes () =
           distinct_runtime_rate = Some 1.0;
           unreadable_record_count = 0;
         };
-      recent_verdicts = [ mk_hv "tk-1" hash_tk1; mk_hv "tk-2" hash_tk2 ];
+      recent_verdicts =
+        [ mk_hv ~review_request_id:v1.request_id tk1.id hash_tk1
+        ; mk_hv ~review_request_id:v2.request_id tk2.id hash_tk2 ];
       unreadable_verdicts_count = 0;
     }
   in
@@ -901,6 +906,39 @@ let test_ux_sweep_12_fixes () =
            (fun (f : Model.modal_form_field) -> f.key)
            (List.nth_opt md.fields md.active_field)
      | None -> None);
+  let correct model health =
+    let work = Work_store.apply_harness_health ~observed_at:t0 health model.Model.work in
+    let updated, _ = step { model with work } (char_k "h") in
+    updated.nav.overlay
+  in
+  let first = mk_hv ~review_request_id:v1.request_id tk1.id hash_tk1 in
+  let second = mk_hv ~review_request_id:v2.request_id tk2.id hash_tk2 in
+  let previous = mk_hv ~review_request_id:"earlier" tk1.id hash64 in
+  Alcotest.(check bool) "no other task is substituted when the selected task has no judgment"
+    true (Option.is_none (correct m_gd_two hh_linked));
+  Alcotest.(check bool) "an earlier review cannot stand for the pending submission"
+    true (Option.is_none (correct m_gd { hh_two with recent_verdicts = [ previous; second ] }));
+  Alcotest.(check bool) "the active submission wins even if an older one appears first"
+    true (Option.equal Nav.equal_overlay
+      (Some (Nav.Inline_action (Nav.Harness_overrule hash_tk1)))
+      (correct m_gd { hh_two with recent_verdicts = [ previous; first ] }));
+  Alcotest.(check bool) "a finished task with different submissions requires choosing the verdict"
+    true (Option.is_none (correct m_gd_two
+      { hh_two with recent_verdicts = [ second; mk_hv tk2.id hash64 ] }));
+  Alcotest.(check bool) "a repeat judgment for the same submission has one label target"
+    true (Option.equal Nav.equal_overlay
+      (Some (Nav.Inline_action (Nav.Harness_overrule hash_tk2)))
+      (correct m_gd_two { hh_two with recent_verdicts = [ second; second ] }));
+  Alcotest.(check bool) "one visible submission in a truncated history may not be unique"
+    true (Option.is_none (correct m_gd_two { hh_two with recent_verdicts = [ second ] }));
+  Alcotest.(check bool) "an unreadable judgment prevents guessing a task's sole submission"
+    true (Option.is_none (correct m_gd_two { hh_two with unreadable_verdicts_count = 1 }));
+  let stale =
+    { m_gd_two.work with harness_health = Observed.invalidate m_gd_two.work.harness_health }
+  in
+  let stale_h, _ = step { m_gd_two with work = stale } (char_k "h") in
+  Alcotest.(check bool) "a stale list cannot pick a submission on behalf of the operator"
+    true (Option.is_none stale_h.nav.overlay);
   (* 9g. Finding #7: Zoomed Goal Raw JSON scrolls json_scroll_offset on wide & <88 cols *)
   let m_gd_json =
     let m1, _ = Nav_jump.jump_to_goal ~zoomed:true m_work "g-exec" in
@@ -1135,7 +1173,7 @@ let test_ux_sweep_12_fixes () =
   Alcotest.(check bool)
     "Finding #2: non-retryable 404 sets active_thread_target and blocks refetch loops"
     true
-    (Option.equal String.equal m_board_404.knowledge.active_thread_target (Some "post-1")
+    (Knowledge_state.targets_post ~post_id:"post-1" m_board_404.knowledge
      && (not (has_cmd is_thread_get fetches_after_404))
      && not (has_cmd is_thread_get cmds_boundary_up));
 
@@ -1264,6 +1302,7 @@ let test_ux_sweep_12_fixes () =
       keeper = "beta";
       tool_name = "shell";
       input_json = "beta cmd 1";
+      decision_route = Some Dashboard_gate;
       waiting_s = Some 10.0;
       phase = "pending";
     }
@@ -1326,7 +1365,7 @@ let test_ux_sweep_12_fixes () =
               unreadable_sources = [];
             };
         active_thread = Observed.known ~observed_at:t0 (long_post_a, many_comments);
-        active_thread_target = Some "post-a";
+        active_thread_target = Some (Knowledge_state.Listed_post "post-a");
         thread_selected_comment = Some "c-0";
       }
     in
@@ -1408,7 +1447,7 @@ let test_ux_sweep_12_fixes () =
     "CR P2 #1: jump_to_knowledge_thread B marks active_thread Loading for B & clears comment selection"
     true
     (Observed.is_loading m_jump_b.knowledge.active_thread
-     && Option.equal String.equal m_jump_b.knowledge.active_thread_target (Some "post-b")
+     && Knowledge_state.targets_post ~post_id:"post-b" m_jump_b.knowledge
      && Option.is_none m_jump_b.knowledge.thread_selected_comment
      && has_cmd
           (function
@@ -1427,7 +1466,7 @@ let test_ux_sweep_12_fixes () =
         {
           m_jump_b.knowledge with
           active_thread = Observed.known ~observed_at:t0 (long_post_a, many_comments);
-          active_thread_target = Some "post-a";
+          active_thread_target = Some (Knowledge_state.Listed_post "post-a");
           thread_selected_comment = Some "c-0";
         };
     }
@@ -1496,8 +1535,7 @@ let test_ux_sweep_12_fixes () =
     "CR P2 #1: Board pane 0 Down to post-2 marks active_thread Loading for post-2"
     true
     (Observed.is_loading m_board_sel2.knowledge.active_thread
-     && Option.equal String.equal m_board_sel2.knowledge.active_thread_target
-          (Some "post-2"));
+     && Knowledge_state.targets_post ~post_id:"post-2" m_board_sel2.knowledge);
 
   (* CR P2 #3: Attention ID-anchored selection across Work > Inbox filter clear & workspace switch *)
   let m_inbox_3 =

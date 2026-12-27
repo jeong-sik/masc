@@ -123,6 +123,13 @@ let record = function
   | Repository {source_id; _} -> item Input source_id ~detail:"저장소"
   | Wiki {source_id} -> item Input source_id ~detail:"Wiki"
   | Github_pulls {source_id; _} -> item Input source_id ~detail:"GitHub PR"
+  | World {source_id; source} ->
+      let detail = match source with
+        | Lane_addon_records_world.Artifacts _ -> "Artifact"
+        | Tasks -> "Task"
+        | Goals -> "Goal"
+        | World_memory -> "World Memory" in
+      item Input source_id ~detail
 
 let bindings ~operator (d : Installation.declaration) =
   match Sources.parse d.binding, Lane_addon_records.grants_of_binding d.binding with

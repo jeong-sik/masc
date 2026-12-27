@@ -12,6 +12,7 @@ let cause_of_editor_error : Server_skill_editor.error -> Publish.refusal_cause =
   | Source_file_missing
   | Source_read_failed
   | Source_path_rejected _
+  | Previous_body_not_saved
   | Source_read_only ->
     Publish.Source_unavailable
   | Package_already_exists
@@ -25,6 +26,7 @@ let cause_of_editor_error : Server_skill_editor.error -> Publish.refusal_cause =
   | Revision_conflict _
   | Delete_revision_conflict _ ->
     Publish.Request_refused
+  | Replacement_failed _
   | Write_failed _
   | Quarantine_failed _
   | Recovery_required _ ->

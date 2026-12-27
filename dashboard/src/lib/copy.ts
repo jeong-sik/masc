@@ -147,6 +147,11 @@ export const KEEPER_SEGMENT_COPY = Object.freeze({
 } as const satisfies Record<string, BilingualCopy>)
 
 export const NAV_ACCESS_COPY = Object.freeze({
+  mobile: { ko: '모바일 탐색', en: 'Mobile navigation' },
+  more: { ko: '더 보기', en: 'More' },
+  notifications: { ko: '알림', en: 'Notifications' },
+  queueContext: { ko: '대기열 · 컨텍스트', en: 'Queue & Context' },
+  incidents: { ko: '장애 이력', en: 'Incidents' },
   adminOnly: { ko: '관리자 전용', en: 'Admin only' },
   memberOnly: { ko: '구성원 전용', en: 'Member only' },
   selectTab: { ko: '탭 선택', en: 'Select tab' },

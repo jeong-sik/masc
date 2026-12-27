@@ -368,27 +368,87 @@ let is_device_code token =
     && (String.exists is_upper_letter left || String.exists is_upper_letter right)
   | [] | [ _ ] | _ :: _ :: _ :: _ -> false
 
-let is_device_cue_word = function
-  | "code" | "device" | "verify" | "verification" | "one-time" | "enter" | "otp" -> true
+let device_context_window_lines = 5
+
+let is_device_verification_path_segment = function
+  | "device" | "devicelogin" | "device-login" | "device_login"
+  | "device-code" | "device_code" | "activate" | "verification" -> true
   | _ -> false
 
-let has_device_code_context plain =
+let is_device_verification_url url =
+  let uri = Uri.of_string url in
+  let path_segments =
+    Uri.path uri |> String.lowercase_ascii |> String.split_on_char '/'
+  in
+  List.exists is_device_verification_path_segment path_segments
+  || Option.is_some (Uri.get_query_param uri "user_code")
+
+let tokenize_plain plain =
   let len = String.length plain in
   let rec skip_sep i = if i < len && is_token_separator plain.[i] then skip_sep (i + 1) else i in
   let rec take_tok i =
     if i < len && not (is_token_separator plain.[i]) then take_tok (i + 1) else i
   in
-  let rec loop i =
+  let rec loop i acc =
     let start = skip_sep i in
-    if start >= len then false
+    if start >= len then List.rev acc
     else
       let stop = take_tok start in
-      let word =
-        String.sub plain start (stop - start) |> trim_wrapper_punct |> String.lowercase_ascii
-      in
-      if is_device_cue_word word then true else loop stop
+      let raw = String.sub plain start (stop - start) in
+      let word = trim_wrapper_punct raw |> String.lowercase_ascii in
+      loop stop ((raw, word) :: acc)
   in
-  loop 0
+  loop 0 []
+
+let is_unambiguous_device_cue_word = function
+  | "device" | "device-code" | "device_code" | "one-time" | "otp"
+  | "passcode" | "verification" | "verify" -> true
+  | _ -> false
+
+let is_non_device_code_qualifier = function
+  | "error" | "err" | "exit" | "status" | "http" | "return" | "result"
+  | "response" | "failure" | "fail" | "source" | "claude" | "kimi" | "vs" -> true
+  | _ -> false
+
+let is_device_code_qualifier = function
+  | "one-time" | "device" | "verification" | "verify" | "user" | "login"
+  | "auth" | "activation" | "confirmation" | "pairing" | "security"
+  | "enter" | "copy" | "paste" | "type" | "your" -> true
+  | _ -> false
+
+let is_prompt_action_word = function
+  | "enter" | "copy" | "paste" | "type" | "input" -> true
+  | _ -> false
+
+let is_user_code_label = function
+  | "user-code" | "user_code" | "auth-code" | "auth_code" -> true
+  | _ -> false
+
+let has_device_prompt_context plain =
+  let tokens = tokenize_plain plain in
+  let has_action = List.exists (fun (_, w) -> is_prompt_action_word w) tokens in
+  let has_user_code = List.exists (fun (_, w) -> is_user_code_label w) tokens in
+  if (has_action && has_user_code)
+     || List.exists (fun (_, w) -> is_unambiguous_device_cue_word w) tokens
+  then true
+  else
+    let rec check_code prev = function
+      | [] -> false
+      | (raw, word) :: rest ->
+        let next_word = match rest with (_, w) :: _ -> Some w | [] -> None in
+        let is_prompt_code =
+          String.equal word "code"
+          && not (Option.exists is_non_device_code_qualifier prev)
+          && (String.ends_with ~suffix:":" raw
+              || Option.exists is_device_code_qualifier prev
+              || (match next_word with
+                  | Some ("is" | ":" | "below") -> true
+                  | Some _ | None -> false)
+              || has_action)
+        in
+        if is_prompt_code then true else check_code (Some word) rest
+    in
+    check_code None tokens
 
 let extract_device_codes_from_plain ~has_context plain =
   if not has_context then []
@@ -435,26 +495,18 @@ let dedup_strings items =
         true))
     items
 
-let extract_urls_and_codes ?(include_trailing_token = true) ~prior_context raw =
+let extract_line_urls_and_codes ?(include_trailing_token = true) ~window_open raw =
   let plain = strip_ansi raw in
   (* The renderer wraps rows in ANSI styling. Clip the unfinished visible
      token after stripping that styling. OSC 8 targets have their own terminator. *)
   let plain = if include_trailing_token then plain else drop_trailing_incomplete_token plain in
   let urls = dedup_strings (extract_osc8_urls raw @ extract_https_urls_from_plain plain) in
-  let saw_context = has_device_code_context plain in
-  let has_context = prior_context || urls <> [] || saw_context in
+  let has_device_url = List.exists is_device_verification_url urls in
+  let opens_context = has_device_url || has_device_prompt_context plain in
+  let has_context = window_open || opens_context in
   let codes = dedup_strings (extract_device_codes_from_plain ~has_context plain) in
-  urls, codes, saw_context
-
-let extract_auth_hints raw =
-  let urls, codes, _ = extract_urls_and_codes ~prior_context:false raw in
-  let verification_uri =
-    match urls with
-    | first :: _ -> Some first
-    | [] -> None
-  in
-  List.map (fun url -> Auth_url { url }) urls
-  @ List.map (fun code -> Device_code { code; verification_uri }) codes
+  let non_empty = not (String.equal (String.trim plain) "") in
+  urls, codes, opens_context, non_empty
 
 let max_pipe_hint_buffer = 65536
 
@@ -462,36 +514,71 @@ let make_hint_emitter on_auth_hint =
   let seen_urls = Hashtbl.create 4 in
   let seen_codes = Hashtbl.create 4 in
   let last_auth_url = ref None in
-  let saw_device_context = ref false in
-  fun ?include_trailing_token raw ->
-    let prior_context = Option.is_some !last_auth_url || !saw_device_context in
-    let urls, codes, saw_context =
-      extract_urls_and_codes ?include_trailing_token ~prior_context raw
+  let last_device_url = ref None in
+  let remaining_context_lines = ref 0 in
+  let emit_for_line ~window_ref ~advance_window ?include_trailing_token raw =
+    let urls, codes, opens_context, non_empty =
+      extract_line_urls_and_codes ?include_trailing_token ~window_open:(!window_ref > 0) raw
     in
-    if saw_context then saw_device_context := true;
     List.iter
       (fun url ->
+        if is_device_verification_url url then last_device_url := Some url;
         if not (Hashtbl.mem seen_urls url) then (
           Hashtbl.add seen_urls url ();
           last_auth_url := Some url;
           on_auth_hint (Auth_url { url })))
       urls;
+    let verification_uri =
+      match !last_device_url with
+      | Some _ as uri -> uri
+      | None -> !last_auth_url
+    in
     List.iter
       (fun code ->
         if not (Hashtbl.mem seen_codes code) then (
           Hashtbl.add seen_codes code ();
-          on_auth_hint (Device_code { code; verification_uri = !last_auth_url })))
-      codes
+          on_auth_hint (Device_code { code; verification_uri })))
+      codes;
+    if codes <> [] then window_ref := 0
+    else if opens_context then window_ref := device_context_window_lines
+    else if advance_window && non_empty && !window_ref > 0 then decr window_ref
+  in
+  let emit_line ~advance_window raw =
+    emit_for_line ~window_ref:remaining_context_lines ~advance_window raw
+  in
+  let emit_screen ?(include_trailing_token = true) raw =
+    let screen_window = ref 0 in
+    let lines = String.split_on_char '\n' raw in
+    let rec walk = function
+      | [] -> ()
+      | [ last ] ->
+        emit_for_line ~window_ref:screen_window ~advance_window:true ~include_trailing_token last
+      | line :: rest ->
+        emit_for_line ~window_ref:screen_window ~advance_window:true ~include_trailing_token:true line;
+        walk rest
+    in
+    walk lines
+  in
+  emit_line, emit_screen
+
+let extract_auth_hints raw =
+  let hints = ref [] in
+  let _, emit_screen = make_hint_emitter (fun hint -> hints := hint :: !hints) in
+  emit_screen raw;
+  List.rev !hints
 
 module Pipe_hints = struct
   type t =
-    { emit : ?include_trailing_token:bool -> string -> unit
+    { emit_line : advance_window:bool -> string -> unit
+    ; emit_screen : ?include_trailing_token:bool -> string -> unit
     ; stdout_buf : Buffer.t
     ; stderr_buf : Buffer.t
     }
 
   let create ~on_auth_hint =
-    { emit = make_hint_emitter on_auth_hint
+    let emit_line, emit_screen = make_hint_emitter on_auth_hint in
+    { emit_line
+    ; emit_screen
     ; stdout_buf = Buffer.create 256
     ; stderr_buf = Buffer.create 256
     }
@@ -510,26 +597,29 @@ module Pipe_hints = struct
       let tail = String.sub content (nl + 1) (String.length content - nl - 1) in
       Buffer.clear buf;
       (* A pipe read can coalesce separate lines. Admit their context in order. *)
-      List.iter (fun line -> t.emit line) (String.split_on_char '\n' completed);
+      List.iter
+        (fun line -> t.emit_line ~advance_window:true line)
+        (String.split_on_char '\n' completed);
       let tlen = String.length tail in
-      if tlen > max_pipe_hint_buffer then t.emit tail
+      if tlen > max_pipe_hint_buffer then t.emit_line ~advance_window:true tail
       else (
         Buffer.add_string buf tail;
-        if tlen > 0 && is_token_separator tail.[tlen - 1] then t.emit tail)
+        if tlen > 0 && is_token_separator tail.[tlen - 1] then
+          t.emit_line ~advance_window:false tail)
     | None ->
       let clen = String.length content in
       if clen > max_pipe_hint_buffer then (
         Buffer.clear buf;
-        t.emit content)
+        t.emit_line ~advance_window:true content)
       else if clen > 0 && is_token_separator content.[clen - 1] then
-        t.emit content
+        t.emit_line ~advance_window:false content
 
   let flush t =
     let flush_buf buf =
       if Buffer.length buf > 0 then (
         let pending = Buffer.contents buf in
         Buffer.clear buf;
-        t.emit pending)
+        t.emit_line ~advance_window:true pending)
     in
     flush_buf t.stdout_buf;
     flush_buf t.stderr_buf
@@ -588,7 +678,7 @@ let run_with interpreter t ~on_auth_hint ~env ~child_env ~cwd ~argv ~terminal ~t
     let emit_hints ?include_trailing_token raw =
       match pipe_hints with
       | None -> ()
-      | Some hints -> hints.Pipe_hints.emit ?include_trailing_token raw
+      | Some hints -> hints.Pipe_hints.emit_screen ?include_trailing_token raw
     in
     let pending_screen = ref None in
     let feed_pipe_hints pipe text =

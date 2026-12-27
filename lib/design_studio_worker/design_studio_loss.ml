@@ -16,11 +16,17 @@ let shape = Shape.(closed (
     and+ say = need "say" any_text in
     { place; what; outcome; say }))
 
-let lines lost =
-  let told { place; outcome; say; what = _ } = place ^ ", " ^ outcome_text outcome, say in
+let to_json { place; what; outcome; say } : Yojson.Safe.t =
+  `Assoc [ "in", `String place; "what", `String what; "outcome", `String (outcome_text outcome); "say", `String say ]
+
+let told names lost =
+  let kind_of { place; outcome; say; what = _ } = place ^ ", " ^ outcome_text outcome, say in
   let kinds = List.fold_left (fun kinds loss ->
-      if List.mem (told loss) kinds then kinds else told loss :: kinds) [] lost in
+      if List.mem (kind_of loss) kinds then kinds else kind_of loss :: kinds) [] lost in
   List.rev_map (fun ((where, say) as kind) ->
       let what = List.filter_map (fun loss ->
-          if told loss = kind then Some (Address.one_line loss.what) else None) lost in
-      Printf.sprintf "  %s: %s. %s" where (Reply.some what) (Address.one_line say)) kinds
+          if kind_of loss = kind then Some (Address.one_line loss.what) else None) lost in
+      Printf.sprintf "  %s: %s. %s" where (names what) (Address.one_line say)) kinds
+
+let lines = told Reply.some
+let whole = told (String.concat ", ")

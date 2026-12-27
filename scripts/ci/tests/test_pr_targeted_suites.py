@@ -9,11 +9,35 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from dune_deps import fields, included_forms
+from pr_source_changes import DASHBOARD_BUILD_INPUTS, is_source
 from pr_targeted_suites import select_suites
-from targeted_suites import declared_runtest_aliases, root_shard_targets, workflow_setup
+from targeted_suites import declared_runtest_aliases, root_shard_targets, stanza_targets, workflow_setup
 
 
 class SelectorTests(unittest.TestCase):
+    def test_generated_targets_keep_their_dashboard_and_review_inputs(self):
+        # The merge worker checks a path without a source checkout. Compare
+        # that decision with literal inputs in the full CI checkout.
+        root = Path(__file__).resolve().parents[3]
+        files = subprocess.check_output(
+            ["git", "ls-files", "-z", "--", "dune", "*/dune"], cwd=root)
+        embedded: set[str] = set()
+        for name in os.fsdecode(files).split("\0"):
+            if not name:
+                continue
+            directory = os.path.dirname(name)
+            for form in included_forms(str(root / name)):
+                if form[0] != "rule" or not (fields(form, "target") or fields(form, "targets")):
+                    continue
+                for target in stanza_targets(form, directory):
+                    path = os.path.normpath(os.path.join(directory, target))
+                    if path.startswith("dashboard/"):
+                        embedded.add(path)
+                    if path.startswith(("dashboard/", "scripts/review/")):
+                        self.assertTrue(is_source(path), f"{name} reads {path}")
+        self.assertSetEqual(embedded, set(DASHBOARD_BUILD_INPUTS))
+
     def test_selects_declared_suites_using_changed_modules(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -446,6 +470,54 @@ let _ = {tag|Keeper_invocation_contract|tag}
                 select_suites(root, [Path("packages/pkg_a/http_client_cache.ml")]),
                 {"test_pkg_a": ["Http_client_cache -> Http_client"]},
             )
+
+
+class TargetedDriverTests(unittest.TestCase):
+    def test_packaged_driver_runs_once_and_keeps_the_nested_suite_separate(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tests = root / "test"
+            group = tests / "group"
+            group.mkdir(parents=True)
+            (tests / "dune").write_text("""
+(executable (name guest) (public_name -) (package masc) (modules guest))
+(rule (alias runtest-guest)
+ (action (setenv EIO_BACKEND posix (run %{exe:guest.exe} %{dep:../bin/shim.exe}))))
+(alias (name runtest) (deps (alias runtest-guest)))
+(executable (name helper) (modules helper))
+(rule (alias runtest-helper) (action (run python3 check.py %{exe:helper.exe})))
+""", encoding="utf-8")
+            (group / "dune").write_text("(test (name guest) (modules guest))", encoding="utf-8")
+            for path in (tests / "guest.ml", group / "guest.ml", tests / "helper.ml"):
+                path.write_text("let () = ()\n", encoding="utf-8")
+            self.assertEqual(declared_runtest_aliases(root), ["helper"])
+            self.assertEqual(root_shard_targets(root), ("@@test/runtest-guest",))
+            self.assertEqual(select_suites(root, [Path("test/guest.ml")]), {"guest": ["changed test"]})
+
+            # Capture what the real runner submits under its execution timeout.
+            scripts = root / "scripts"
+            scripts.mkdir()
+            source = Path(__file__).resolve().parents[2]
+            (scripts / "ci").symlink_to(source / "ci", target_is_directory=True)
+            runner = scripts / "ci-run-targeted-tests.sh"
+            shutil.copyfile(source / runner.name, runner)
+            trace = root / "argv"
+            command = r"""
+opam() { return 0; }
+timeout() { printf '%s\0' "$@" >> "$TRACE"; }
+export -f opam timeout
+exec bash "$1"
+"""
+            result = subprocess.run(
+                ["bash", "-c", command, "fixture", str(runner)], cwd=root, capture_output=True,
+                env={"PATH": os.environ["PATH"], "TRACE": str(trace), "TMPDIR": directory,
+                     "TARGET_SUITES": "test/guest,guest,group/guest,helper"},
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            targets = [arg for arg in trace.read_bytes().split(b"\0") if arg.startswith(b"@")]
+            self.assertCountEqual(targets, [
+                b"@@test/runtest-guest", b"@@test/group/runtest-guest", b"@runtest-helper",
+            ])
 
 
 class ShardTests(unittest.TestCase):

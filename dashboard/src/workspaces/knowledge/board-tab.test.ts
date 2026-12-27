@@ -31,11 +31,16 @@ function openBoard(posts: readonly FakePost[], address = '/knowledge/board', pre
   return renderInShell(html`<${RoutedScreen} screen=${BoardTab} entityId=${entityId} />`)
 }
 
-/** The server says a post changed. */
-function announce(postId: string) {
+/** The account dashboard bridge omits the post id, while a direct notice can name the post. */
+function announce(postId?: string, eventType = 'post.changed') {
+  const params = postId === undefined
+    ? { type: 'board_changed', event_type: 'board.changed' }
+    : { post_id: postId, event_type: eventType }
   act(() => {
     for (const tell of frames) {
-      tell({ event: 'message', id: null, raw: '', data: { method: 'notifications/board', params: { post_id: postId } } })
+      tell({ event: 'message', id: null, raw: '', data: {
+        jsonrpc: '2.0', method: 'notifications/board', params,
+      } })
     }
   })
 }
@@ -58,6 +63,19 @@ function hold(operation: string): () => Promise<void> {
 }
 
 const failing = () => Response.json({ error: 'the Board is away' }, { status: 503 })
+const denied = () => Response.json({ error: 'read refused' }, { status: 403 })
+
+/** The session is still signed in after the Board refused this read. */
+function keepReader(reader: ReturnType<typeof makeSignedInSession>) {
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input, 'http://dashboard.test')
+    if (url.pathname === '/api/v1/auth/whoami') {
+      return Response.json({ principal: { kind: 'human', id: reader.accountId }, role: reader.role })
+    }
+    return board.fetch(input, init)
+  })
+}
+
 const never = () => new Promise<Response>(() => {})
 const pane = (name: '게시글 목록' | '게시글 상세') => within(screen.getByLabelText(name))
 const list = () => pane('게시글 목록')
@@ -266,28 +284,31 @@ describe('the list', () => {
     expect(list().getByText('Title of p-1')).toBeTruthy()
   })
 
-  it('drops both posts and Hearths when the same account can no longer read the list', async () => {
+  it.each(['BoardListQuery', 'BoardFeedPageQuery'])('drops posts and Hearths when the same reader is refused on %s', async (operation) => {
     const reader = makeSignedInSession({ role: 'admin' })
     authSession.value = reader
-    openBoard([fakePost('p-1', { hearth: 'lab' })])
-    await screen.findByText('Body of p-1')
+    openBoard(many(60, { hearth: 'lab' }))
+    await screen.findByText('Body of p-0')
     expect(within(hearths()).getByRole('option', { name: /#lab/ })).toBeTruthy()
-    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(input instanceof Request ? input.url : input, 'http://dashboard.test')
-      if (url.pathname === '/api/v1/auth/whoami') {
-        return Response.json({ principal: { kind: 'human', id: reader.accountId }, role: reader.role })
-      }
-      return board.fetch(input, init)
-    })
-    board.instead.set('BoardListQuery', () => Response.json({ error: 'no list access' }, { status: 403 }))
-    announce('p-2')
-    await waitFor(() => expect(list().queryByText('Title of p-1')).toBeNull())
-    expect(list().queryByLabelText('Hearth')).toBeNull()
+    keepReader(reader)
+    board.instead.set(operation, denied)
+    if (operation === 'BoardListQuery') announce('p-2')
+    else press(list().getByRole('button', { name: '글 더 불러오기' }))
+    const retry = await screen.findByRole('button', { name: '다시 시도' })
+    expect(screen.queryByText('Title of p-0')).toBeNull()
+    expect(screen.queryByText('Body of p-0')).toBeNull()
+    expect(screen.queryByLabelText('Hearth')).toBeNull()
+    expect(screen.queryByRole('textbox')).toBeNull()
 
-    board.instead.delete('BoardListQuery')
-    readAgain()
-    await list().findByText('Title of p-1')
+    board.instead.delete(operation)
+    const release = hold('BoardListQuery')
+    press(retry)
+    expect(list().queryByText('Title of p-0')).toBeNull()
+    expect(list().queryByLabelText('Hearth')).toBeNull()
+    await release()
+    await list().findByText('Title of p-0')
     expect(within(hearths()).getByRole('option', { name: /#lab/ })).toBeTruthy()
+    await post().findByText('Body of p-0')
   })
 
   it('shows no post of the last filter under one that cannot be read, and still leads to the other Hearths', async () => {
@@ -584,6 +605,133 @@ describe('an open post', () => {
     expect(board.variablesOf('BoardVotesCastMutation')).toHaveLength(2)
   })
 
+  it('reads the same author again on a confirmed vote even when the stream is silent', async () => {
+    const reply = fakeComment('c-1', { author: 'moon' })
+    const original = fakePost('p-1', { author: reply.author, votes: 4, comments: [reply] })
+    openBoard([original], undefined, () => { board.credits.set(reply.author, 9) })
+    await screen.findByText(reply.content)
+    const comments = () => within(post().getByLabelText('댓글 스레드'))
+    expect(post().getAllByText('받은 추천 9')).toHaveLength(2)
+    expect(post().getByRole('button', { name: '추천 4' })).toBeTruthy()
+    write(post().getByRole('textbox'), 'Still writing')
+    // Other people voted elsewhere while this page was open. Only the server has the sum.
+    board.credits.set(reply.author, 12)
+    press(comments().getByRole('button', { name: '추천 0' }))
+    await comments().findByRole('button', { name: '추천 1' })
+    await waitFor(() => expect(post().getAllByText('받은 추천 12')).toHaveLength(2))
+    expect(board.variablesOf('BoardPostQuery')).toHaveLength(2)
+
+    board.credits.set(reply.author, 11)
+    press(comments().getByRole('button', { name: '비추천' }))
+    announce()
+    await comments().findByRole('button', { name: '추천 -1' })
+    await waitFor(() => expect(post().getAllByText('받은 추천 11')).toHaveLength(2))
+    expect(board.variablesOf('BoardPostQuery')).toHaveLength(3)
+    expect(draft()).toBe('Still writing')
+
+    board.refusal = 'entry not writable'
+    press(comments().getByRole('button', { name: '추천 -1' }))
+    await waitFor(() => expect(shellToasts.value.at(-1)?.message).toContain(board.refusal))
+    expect(post().getAllByText('받은 추천 11')).toHaveLength(2)
+    expect(reply.currentVote).toBe('DOWN')
+  })
+
+  it('keeps partial sums out of the thread and reads a commenter’s credits after a vote on another post', async () => {
+    const reply = fakeComment('c-1', { author: 'moon', votes: 2 })
+    openBoard([fakePost('p-1', { comments: [reply] })], undefined, () => {
+      board.credits.set(reply.author, 8)
+      board.unreadableSources = ['VOTES']
+    })
+    await screen.findByText(reply.content)
+    expect(post().queryByText('받은 추천 8')).toBeNull()
+    const disclosures = post().getAllByText('추천 합계 확인 불가')
+    expect(disclosures).toHaveLength(2)
+    for (const summary of disclosures) {
+      fireEvent.click(summary)
+      const expanded = summary.closest('details')
+      expect(expanded?.open).toBe(true)
+      expect(expanded?.textContent).toContain('투표 기록')
+    }
+    board.unreadableSources = ['REACTIONS']
+    announce('p-2', 'vote.changed')
+    const comments = within(post().getByLabelText('댓글 스레드'))
+    await comments.findByText('받은 추천 8')
+    expect(post().queryByText('추천 합계 확인 불가')).toBeNull()
+    expect(post().getByText('받은 추천 0')).toBeTruthy()
+    expect(comments.getByRole('button', { name: '추천 2' })).toBeTruthy()
+    expect(board.variablesOf('BoardVotesCastMutation')).toEqual([])
+  })
+
+  it('does not keep the previous author’s credits when a list read replaces the author', async () => {
+    const original = fakePost('p-1', { author: 'moon' })
+    openBoard([original], undefined, () => {
+      board.credits.set('moon', 9)
+      board.credits.set('dawn', 2)
+    })
+    await post().findByText(original.body)
+    const credit = () => screen.getByLabelText('게시글 상세').querySelector<HTMLDataElement>('data')?.value
+    expect(credit()).toBe('9')
+    board.posts[0] = { ...original, author: 'dawn' }
+    const release = hold('BoardPostQuery')
+    announce('p-2')
+    await waitFor(() => expect(board.variablesOf('BoardPostQuery')).toHaveLength(2))
+    expect(credit()).toBeUndefined()
+    await release()
+    await waitFor(() => expect(credit()).toBe('2'))
+    expect(board.variablesOf('BoardPostQuery')).toHaveLength(2)
+  })
+
+  it('does not let a delayed list response restore a total the thread could not read', async () => {
+    const reply = fakeComment('c-1', { author: 'moon' })
+    openBoard([fakePost('p-1', { author: reply.author, comments: [reply] }), fakePost('p-2')], undefined,
+      () => { board.credits.set(reply.author, 9) })
+    await post().findByText(reply.content)
+    expect(post().getAllByText('받은 추천 9')).toHaveLength(2)
+    const other = fakePost('p-2', { title: 'Other post updated' })
+    board.posts[1] = other
+    let complete = () => {}
+    const held = new Promise<void>(resolve => { complete = resolve })
+    board.instead.set('BoardListQuery', async answer => {
+      const earlier = answer()
+      await held
+      return earlier
+    })
+    board.instead.set('BoardPostQuery', answer => {
+      board.unreadableSources = ['VOTES']
+      const partial = answer()
+      board.unreadableSources = []
+      return partial
+    })
+    announce()
+    await waitFor(() => expect(post().getAllByText('추천 합계 확인 불가')).toHaveLength(2))
+    expect(list().queryByText(other.title)).toBeNull()
+    complete()
+    await list().findByText(other.title)
+    expect(screen.getByLabelText('게시글 상세').querySelector('data')).toBeNull()
+    expect(post().getAllByText('추천 합계 확인 불가')).toHaveLength(2)
+    expect(board.variablesOf('BoardPostQuery')).toHaveLength(2)
+  })
+
+  it('withdraws old totals after a vote if refreshing its thread fails, without repeating the vote', async () => {
+    const reply = fakeComment('c-1', { author: 'moon' })
+    openBoard([fakePost('p-1', { comments: [reply] })], undefined, () => { board.credits.set(reply.author, 9) })
+    await post().findByText(reply.content)
+    write(post().getByRole('textbox'), 'unsubmitted')
+    board.instead.set('BoardPostQuery', failing)
+    board.credits.set(reply.author, 10)
+    const comments = () => within(post().getByLabelText('댓글 스레드'))
+    press(comments().getByRole('button', { name: '추천 0' }))
+    const retry = await post().findByRole('button', { name: '다시 시도' })
+    expect(reply.currentVote).toBe('UP')
+    expect(screen.getByLabelText('게시글 상세').querySelector('data')).toBeNull()
+    expect(draft()).toBe('unsubmitted')
+    board.instead.delete('BoardPostQuery')
+    press(retry)
+    await comments().findByText('받은 추천 10')
+    expect(board.variablesOf('BoardVotesCastMutation')).toHaveLength(1)
+    expect(draft()).toBe('unsubmitted')
+  })
+
   it('gives its votes without the buttons when they cannot be read', async () => {
     openBoard([fakePost('p-1', { votes: 4, currentVote: null })])
     await post().findByText('내 투표를 읽지 못했습니다.')
@@ -693,6 +841,321 @@ describe('an open post', () => {
   })
 })
 
+describe('editing a post as its author', () => {
+  const operation = 'BoardPostEditMutation'
+  const mine = (id: string) => fakePost(id, { author: 'acct-admin-1' })
+  const button = (name: string) => post().getByRole<HTMLButtonElement>('button', { name })
+  const edit = async () => press(await post().findByRole('button', { name: '글 수정' }))
+  const title = () => post().getByRole<HTMLInputElement>('textbox', { name: '제목 수정' })
+  const body = () => post().getByRole<HTMLTextAreaElement>('textbox', { name: '본문 수정' })
+  const save = () => button('수정 저장')
+
+  it('saves once, reports missing recipients and keeps the post closed with the existing replies', async () => {
+    const original = mine('p-mine')
+    original.comments.push(fakeComment('keep'))
+    original.closed = { closedBy: original.author, summary: 'resolved', successorId: null }
+    openBoard([original])
+    await edit()
+    expect(title().value).toBe(original.title)
+    expect(body().value).toBe(original.body)
+    expect(save().disabled).toBe(true)
+    write(title(), '   ')
+    write(body(), 'See @nobody')
+    expect(save().disabled).toBe(true)
+    write(title(), 'Review')
+    board.unresolvedRecipients = ['nobody']
+    const release = hold(operation)
+    const form = post().getByRole('form', { name: '글 수정' })
+    fireEvent.submit(form)
+    fireEvent.submit(form)
+    await waitFor(() => expect(board.variablesOf(operation)).toHaveLength(1))
+    expect(body().disabled).toBe(true)
+    expect(button('수정 취소').disabled).toBe(true)
+    await release()
+    await post().findByRole('heading', { name: 'Review' })
+    await list().findByText('Review')
+    expect(board.variablesOf(operation)).toEqual([{ input: {
+      postId: btoa('BoardPost:p-mine'), title: 'Review', body: 'See @nobody', expectedAuthorRevision: expect.any(String),
+    } }])
+    expect(shellToasts.value.at(-1)?.message).toContain('nobody')
+    expect(post().getByText('Says keep')).toBeTruthy()
+    expect(button('글 다시 열기')).toBeTruthy()
+    expect(post().queryByRole('button', { name: '댓글 등록' })).toBeNull()
+    await edit()
+    expect(body().value).toBe('See @nobody')
+  })
+
+  it('cannot overwrite a new title with an unchanged one when editing the body', async () => {
+    const original = mine('p-mine')
+    openBoard([original])
+    await edit()
+    write(body(), 'my new paragraph')
+    board.posts[0] = { ...original, title: 'Title from another tab' }
+    press(save())
+    await post().findByText('post changed')
+    await post().findByRole('button', { name: '비교한 내용 반영' })
+    expect(save().disabled).toBe(true)
+    expect(body().value).toBe('my new paragraph')
+    press(button('비교한 내용 반영'))
+    expect(title().value).toBe('Title from another tab')
+    expect(body().value).toBe('my new paragraph')
+    press(save())
+    await post().findByRole('button', { name: '글 수정' })
+    await post().findByText('my new paragraph')
+    expect(board.posts[0]).toMatchObject({ title: 'Title from another tab', body: 'my new paragraph' })
+  })
+
+  it('requires a choice for each competing field and checks again on the next change', async () => {
+    const original = mine('p-mine')
+    openBoard([original])
+    await edit()
+    write(title(), 'my title')
+    write(body(), 'my paragraph')
+    board.posts[0] = { ...original, title: 'different title', body: 'first concurrent edit' }
+    announce(original.postId)
+    await post().findByRole('button', { name: '저장된 제목 사용' })
+    const apply = () => button('비교한 내용 반영')
+    expect(apply().disabled).toBe(true)
+    press(button('저장된 제목 사용'))
+    expect(apply().disabled).toBe(true)
+    press(button('내 본문 유지'))
+    expect(apply().disabled).toBe(false)
+    board.posts[0] = { ...original, title: 'different title', body: 'second concurrent edit' }
+    announce(original.postId)
+    await post().findByRole('button', { name: '내 본문 유지' })
+    expect(apply().disabled).toBe(true)
+    fireEvent.submit(post().getByRole('form', { name: '글 수정' }))
+    expect(board.variablesOf(operation)).toHaveLength(0)
+    press(button('내 본문 유지'))
+    press(apply())
+    press(save())
+    await post().findByRole('button', { name: '글 수정' })
+    await post().findByRole('heading', { name: 'different title' })
+    await post().findByText('my paragraph')
+    expect(board.posts[0]).toMatchObject({ title: 'different title', body: 'my paragraph' })
+    expect(board.variablesOf(operation)).toHaveLength(1)
+  })
+
+  it('keeps a draft after losing the reply and will not resubmit text already saved', async () => {
+    openBoard([mine('p-mine')])
+    await edit()
+    write(body(), 'a single edit')
+    board.instead.set(operation, answer => { answer(); return failing() })
+    press(save())
+    await post().findByText(/저장 결과를 확인하지 못했습니다/)
+    press(await post().findByRole('button', { name: '비교한 내용 반영' }))
+    expect(body().value).toBe('a single edit')
+    expect(save().disabled).toBe(true)
+    expect(board.variablesOf(operation)).toHaveLength(1)
+    press(button('수정 취소'))
+    await post().findByText('a single edit')
+  })
+
+  it('only retries a read while a lost edit is unconfirmed, including when the read fails', async () => {
+    const original = mine('p-mine')
+    openBoard([original])
+    await edit()
+    write(body(), 'still my draft')
+    let failRead = () => {}
+    const pending = new Promise<Response>(resolve => { failRead = () => resolve(failing()) })
+    board.instead.set('BoardPostQuery', () => pending)
+    board.instead.set(operation, failing)
+    press(save())
+    await post().findByText(/저장 결과를 확인하지 못했습니다/)
+    await waitFor(() => expect(board.variablesOf('BoardPostQuery')).toHaveLength(2))
+    const cannotSave = () => {
+      expect(save().disabled).toBe(true)
+      expect(body().value).toBe('still my draft')
+      fireEvent.submit(post().getByRole('form', { name: '글 수정' }))
+      expect(board.variablesOf(operation)).toHaveLength(1)
+    }
+    cannotSave()
+    await act(async () => { failRead(); await pending })
+    await post().findByRole('button', { name: '다시 시도' })
+    cannotSave()
+    const release = hold('BoardPostQuery')
+    press(button('글 다시 읽기'))
+    await waitFor(() => expect(board.variablesOf('BoardPostQuery')).toHaveLength(3))
+    cannotSave()
+    await release()
+    await waitFor(() => expect(save().disabled).toBe(false))
+    expect(board.variablesOf(operation)).toHaveLength(1)
+    board.instead.delete(operation)
+    press(save())
+    await post().findByRole('button', { name: '글 수정' })
+    await post().findByText('still my draft')
+    expect(board.variablesOf(operation)).toHaveLength(2)
+  })
+
+  it('does not close an editor for a different post when an earlier write completes', async () => {
+    const next = mine('p-next')
+    openBoard([mine('p-first'), next])
+    await edit()
+    write(body(), 'sent in the first editor')
+    const release = hold(operation)
+    press(save())
+    await waitFor(() => expect(board.variablesOf(operation)).toHaveLength(1))
+    press(list().getByText(next.title))
+    await post().findByText(next.body)
+    await edit()
+    write(body(), 'unfinished second edit')
+    await release()
+    await waitFor(() => expect(board.posts[0]?.body).toBe('sent in the first editor'))
+    expect(body().value).toBe('unfinished second edit')
+    expect(title().value).toBe(next.title)
+  })
+})
+
+describe('closing a post as its author', () => {
+  const close = 'BoardPostClosureCloseMutation'
+  const reopen = 'BoardPostClosureReopenMutation'
+  const mine = () => fakePost('p-mine', { author: 'acct-admin-1', comments: [fakeComment('before')] })
+  const button = (name: string) => post().getByRole<HTMLButtonElement>('button', { name })
+  const summary = () => post().getByRole<HTMLTextAreaElement>('textbox', { name: '닫는 이유와 결론' })
+  const begin = async () => press(await post().findByRole('button', { name: '글 닫기' }))
+
+  it('closes once, links the next post and allows another comment only after reopening', async () => {
+    const original = mine()
+    const next = fakePost('p-next')
+    openBoard([original, next])
+    await begin()
+    write(summary(), '   ')
+    expect(button('닫기 확인').disabled).toBe(true)
+    write(summary(), '  다음 글에서 계속합니다.  ')
+    write(post().getByLabelText('이어지는 글 번호 (선택)'), '  p-next  ')
+    const release = hold(close)
+    const closing = post().getByRole('form', { name: '글 닫기' })
+    fireEvent.submit(closing)
+    fireEvent.submit(closing)
+    await waitFor(() => expect(board.variablesOf(close)).toHaveLength(1))
+    expect(summary().disabled).toBe(true)
+    expect(original.closed).toBeNull()
+    await release()
+    await post().findByText('다음 글에서 계속합니다.')
+    expect(board.variablesOf(close)).toEqual([{ input: {
+      postId: btoa('BoardPost:p-mine'), summary: '다음 글에서 계속합니다.', successorPostId: 'p-next',
+      expectedAuthorRevision: expect.any(String),
+    } }])
+    expect(button(next.title)).toBeTruthy()
+    expect(post().getByText('Says before')).toBeTruthy()
+    expect(post().queryByRole('button', { name: '댓글 등록' })).toBeNull()
+    await waitFor(() => expect(list().queryByText(original.title)).toBeNull())
+
+    press(button('글 다시 열기'))
+    press(button('취소'))
+    expect(board.variablesOf(reopen)).toEqual([])
+    press(button('글 다시 열기'))
+    press(button('다시 열기 확인'))
+    await post().findByRole('button', { name: '댓글 등록' })
+    expect(original.closed).toBeNull()
+    expect(post().queryByText('다음 글에서 계속합니다.')).toBeNull()
+    expect(post().queryByRole('button', { name: next.title })).toBeNull()
+    await list().findByText(original.title)
+    write(post().getByRole('textbox'), 'after reopening')
+    press(submitComment())
+    await post().findByText('after reopening')
+    expect(original.comments.map(one => one.content)).toEqual(['Says before', 'after reopening'])
+  })
+
+  it('keeps the draft through a refusal and only reuses it with an explicitly reviewed revision', async () => {
+    const original = mine()
+    openBoard([original])
+    await begin()
+    write(summary(), '남겨 둘 결론')
+    board.posts[0] = { ...original, body: 'a different question' }
+    press(button('닫기 확인'))
+    await post().findByText('post changed')
+    await post().findByText('a different question')
+    expect(summary().value).toBe('남겨 둘 결론')
+    expect(button('닫기 확인').disabled).toBe(true)
+    fireEvent.submit(post().getByRole('form', { name: '글 닫기' }))
+    expect(board.variablesOf(close)).toHaveLength(1)
+    press(button('현재 글을 확인했습니다'))
+    press(button('닫기 확인'))
+    await post().findByRole('button', { name: '글 다시 열기' })
+    expect(board.posts[0]?.closed?.summary).toBe('남겨 둘 결론')
+    expect(board.posts[0]?.closed?.successorId).toBeNull()
+  })
+
+  it('rereads after a lost receipt without resending or dropping the decision', async () => {
+    const original = mine()
+    openBoard([original])
+    await begin()
+    write(summary(), '결론')
+    board.instead.set(close, answer => { answer(); return failing() })
+    press(button('닫기 확인'))
+    await post().findByText(/저장 결과를 확인하지 못했습니다/)
+    await post().findByText(/새 댓글을 달 수 없습니다/)
+    expect(summary().value).toBe('결론')
+    expect(button('닫기 확인').disabled).toBe(true)
+    expect(board.variablesOf(close)).toHaveLength(1)
+    press(button('취소'))
+    expect(button('글 다시 열기')).toBeTruthy()
+  })
+
+  it('does not let a failed read after a lost close unlock a different author form', async () => {
+    openBoard([mine()])
+    await begin()
+    write(summary(), '첫 결론')
+    board.instead.set('BoardPostQuery', failing)
+    board.instead.set(close, failing)
+    press(button('닫기 확인'))
+    await post().findByRole('button', { name: '다시 시도' })
+    expect(summary().value).toBe('첫 결론')
+    expect(button('닫기 확인').disabled).toBe(true)
+    press(button('취소'))
+    press(button('글 수정'))
+    write(post().getByLabelText('본문 수정'), 'later edit')
+    expect(button('수정 저장').disabled).toBe(true)
+    fireEvent.submit(post().getByRole('form', { name: '글 수정' }))
+    expect(board.variablesOf('BoardPostEditMutation')).toEqual([])
+    board.instead.delete('BoardPostQuery')
+    press(button('다시 시도'))
+    await waitFor(() => expect(button('수정 저장').disabled).toBe(false))
+    expect(board.variablesOf(close)).toHaveLength(1)
+  })
+
+  it('does not repeat a lost close when another tab has already reopened the same text', async () => {
+    const original = mine()
+    openBoard([original])
+    await begin()
+    write(summary(), '이전 결론')
+    board.instead.set(close, answer => {
+      answer()
+      expect(original.closed?.summary).toBe('이전 결론')
+      original.closed = null
+      original.authorChanges++
+      return failing()
+    })
+    press(button('닫기 확인'))
+    await post().findByText(/저장 결과를 확인하지 못했습니다/)
+    await post().findByRole('button', { name: '현재 글을 확인했습니다' })
+    expect(summary().value).toBe('이전 결론')
+    expect(button('닫기 확인').disabled).toBe(true)
+    fireEvent.submit(post().getByRole('form', { name: '글 닫기' }))
+    expect(board.variablesOf(close)).toHaveLength(1)
+    expect(original.closed).toBeNull()
+    expect(submitComment()).toBeTruthy()
+  })
+
+  it('keeps author actions off another admin’s screen even with the same display name', async () => {
+    authSession.value = makeSignedInSession({ accountId: 'another', displayName: mine().author })
+    openBoard([mine()])
+    await post().findByText('Says before')
+    expect(button('고정')).toBeTruthy()
+    expect(post().queryByRole('button', { name: '글 수정' })).toBeNull()
+    expect(post().queryByRole('button', { name: '글 닫기' })).toBeNull()
+  })
+
+  it('keeps a shared read-only view read-only for its author', async () => {
+    authSession.value = makeSignedInSession({ contentAccess: 'shared_read_only' })
+    openBoard([mine()])
+    await post().findByText('Says before')
+    expect(post().queryByRole('button', { name: '글 수정' })).toBeNull()
+    expect(post().queryByRole('button', { name: '글 닫기' })).toBeNull()
+  })
+})
+
 describe('the comments', () => {
   /** The button that reads the missing comments stands between these two. */
   const expectMissingBetween = (before: string, after: string) => {
@@ -712,6 +1175,59 @@ describe('the comments', () => {
     expectMissingBetween('Says c-39', 'Says c-70')
   })
 
+  it('uses the latest page total for earlier and linked comments by the same author', async () => {
+    const comments = thread(81).map((row) => ['c-0', 'c-40', 'c-80'].includes(row.commentId)
+      ? { ...row, author: 'moon' } : row)
+    openBoard([fakePost('p-1', { comments })], '/knowledge/board/p-1?comment=c-80', () => {
+      board.credits.set('moon', 9)
+    })
+    await post().findByText('Says c-80')
+    const credit = (index: number) => post().getByText(`Says c-${index}`)
+      .closest('.kn-comment')?.querySelector<HTMLDataElement>('data')?.value
+    expect([credit(0), credit(80)]).toEqual(['9', '9'])
+    board.credits.set('moon', 12)
+    press(post().getByRole('button', { name: /댓글 더 불러오기/ }))
+    await post().findByText('Says c-79')
+    expect([credit(0), credit(40), credit(80)]).toEqual(['12', '12', '12'])
+
+    board.unreadableSources = ['VOTES']
+    press(post().getByRole('button', { name: /댓글 더 불러오기/ }))
+    await waitFor(() => expect(screen.getByLabelText('게시글 상세').querySelector('data')).toBeNull())
+    expect(post().getByText('Says c-0')).toBeTruthy()
+    expect(board.variablesOf('BoardCommentsPageQuery')).toMatchObject([{ cursor: 'c-39' }, { cursor: 'c-79' }])
+    expect(board.variablesOf('BoardPostQuery')).toHaveLength(1)
+  })
+
+  it('restores only authors read since an incomplete middle page, then all after a fresh thread read', async () => {
+    const comments = thread(81).map((row, index) => ({
+      ...row, author: index === 0 ? 'moon' : index === 1 || index === 80 ? 'sky' : 'dawn',
+    }))
+    openBoard([fakePost('p-1', { author: 'sun', comments })], undefined, () => {
+      board.credits.set('moon', 9)
+      board.credits.set('sky', 4)
+    })
+    const comment = (index: number) => post().getByText(`Says c-${index}`).closest('.kn-comment')
+    const credit = (index: number) => comment(index)?.querySelector<HTMLDataElement>('data')?.value
+    await post().findByText('Says c-39')
+    expect([credit(0), credit(1)]).toEqual(['9', '4'])
+    board.unreadableSources = ['VOTES']
+    press(post().getByRole('button', { name: /댓글 더 불러오기/ }))
+    await post().findByText('Says c-79')
+    expect(credit(0)).toBeUndefined()
+    board.unreadableSources = []
+    board.credits.set('moon', 13)
+    board.credits.set('sky', 6)
+    press(post().getByRole('button', { name: /댓글 더 불러오기/ }))
+    await post().findByText('Says c-80')
+    expect(credit(0)).toBeUndefined()
+    expect(comment(0)?.querySelector('summary')).toBeTruthy()
+    expect([credit(1), credit(80)]).toEqual(['6', '6'])
+    expect(board.variablesOf('BoardPostQuery')).toHaveLength(1)
+    announce('p-1', 'vote.changed')
+    await waitFor(() => expect(credit(0)).toBe('13'))
+    expect(post().queryByText('추천 합계 확인 불가')).toBeNull()
+  })
+
   it('come a page at a time, and those that came stay when the post is read again', async () => {
     openBoard([fakePost('p-1', { comments: thread(90) })])
     await screen.findByText('Says c-39')
@@ -721,6 +1237,73 @@ describe('the comments', () => {
     await waitFor(() => expect(board.variablesOf('BoardPostQuery').at(-1)).toMatchObject({ count: 80 }))
     expect(post().getByText('Says c-79')).toBeTruthy()
     expect(post().queryByText('Says c-80')).toBeNull()
+  })
+
+  it('withdraws the thread when the next page has no post, then reads its replacement from the beginning', async () => {
+    openBoard([fakePost('p-1', { comments: thread(41) })])
+    await screen.findByText('Says c-39')
+    board.posts.pop()
+    press(post().getByRole('button', { name: /댓글 더 불러오기/ }))
+    const retry = await post().findByRole('button', { name: '다시 시도' })
+    expect(post().queryByText('Says c-39')).toBeNull()
+    expect(post().queryByText('Body of p-1')).toBeNull()
+    expect(post().queryByRole('textbox')).toBeNull()
+    board.instead.set('BoardPostQuery', failing)
+    press(retry)
+    await waitFor(() => expect(post().getByRole('alert').textContent).toContain('the Board is away'))
+    expect(post().queryByText('Title of p-1')).toBeNull()
+    expect(post().queryByText('Body of p-1')).toBeNull()
+    board.instead.delete('BoardPostQuery')
+    board.posts.push(fakePost('p-1', { comments: [fakeComment('restored')] }))
+    press(post().getByRole('button', { name: '다시 시도' }))
+    await post().findByText('Says restored')
+    expect(post().queryByText('Says c-39')).toBeNull()
+    expect(board.variablesOf('BoardPostQuery').at(-1)).toMatchObject({ postId: 'p-1', count: 40 })
+  })
+
+  it('keeps a draft on a page outage but withdraws the thread when the next page is refused', async () => {
+    const reader = makeSignedInSession({ role: 'admin' })
+    authSession.value = reader
+    openBoard([fakePost('p-1', { comments: thread(41) }), fakePost('p-2')])
+    await screen.findByText('Says c-39')
+    press(list().getByText('Title of p-2'))
+    await post().findByText('Body of p-2')
+    press(list().getByText('Title of p-1'))
+    await post().findByText('Says c-39')
+    keepReader(reader)
+    write(post().getByRole('textbox'), 'working reply')
+    const more = () => press(post().getByRole('button', { name: /댓글 더 불러오기/ }))
+    board.instead.set('BoardCommentsPageQuery', failing)
+    more()
+    await post().findByRole('alert')
+    expect(post().getByText('Says c-39')).toBeTruthy()
+    expect(draft()).toBe('working reply')
+
+    board.instead.set('BoardCommentsPageQuery', () => Response.json({
+      data: { node: null },
+      errors: [{ message: 'Board read denied', extensions: { code: 'FORBIDDEN' } }],
+    }))
+    more()
+    const retry = await screen.findByRole('button', { name: '다시 시도' })
+    expect(document.activeElement).toBe(retry)
+    expect(screen.queryByText('Title of p-2')).toBeNull()
+    expect(screen.queryByText('Body of p-1')).toBeNull()
+    expect(screen.queryByText('Says c-39')).toBeNull()
+    expect(screen.queryByRole('textbox')).toBeNull()
+
+    // Neither the refused thread nor the other one may use its earlier answer on retry.
+    const release = hold('BoardPostQuery')
+    press(retry)
+    const other = await list().findByText('Title of p-2')
+    expect(post().queryByText('Says c-39')).toBeNull()
+    press(other)
+    expect(post().queryByText('Body of p-2')).toBeNull()
+    expect(post().queryByRole('textbox')).toBeNull()
+    await release()
+    await post().findByText('Body of p-2')
+    press(list().getByText('Title of p-1'))
+    await post().findByText('Says c-39')
+    expect(draft()).toBe('')
   })
 
   it('stay loaded while another post is open', async () => {
@@ -1174,6 +1757,99 @@ describe('files', () => {
   })
 })
 
+describe('making a sub-board', () => {
+  const operation = 'BoardSubBoardCreateMutation'
+  const form = () => list().getByRole('form', { name: '하위 게시판 만들기' })
+  const send = () => press(within(form()).getByRole('button', { name: '만들기' }))
+  const members = () => within(form()).getByLabelText('작성할 구성원 또는 Keeper의 ID')
+  const address = () => within(form()).getByLabelText<HTMLInputElement>('게시판 주소')
+
+  async function prepare(slug: string) {
+    openBoard([fakePost('p-1', { hearth: 'ops' })])
+    await screen.findByText('Body of p-1')
+    press(list().getByRole('button', { name: '하위 게시판 만들기' }))
+    write(within(form()).getByLabelText('게시판 이름'), '  Notes ')
+    write(address(), slug)
+    write(within(form()).getByLabelText('설명 (선택)'), ' Lab results ')
+  }
+
+  it('sends each writer once, then posts to the address returned by the server', async () => {
+    await prepare(' LAB ')
+    press(within(form()).getByRole('radio', { name: '나와 지정한 구성원' }))
+    write(members(), '  \n')
+    fireEvent.submit(form())
+    expect(board.variablesOf(operation)).toEqual([])
+    write(members(), ' keeper-a \n\nkeeper-b\nkeeper-a')
+    send()
+    const open = await list().findByRole('button', { name: '/lab 열기' })
+    expect(board.variablesOf(operation)).toEqual([{ input: {
+      slug: 'LAB', name: 'Notes', description: 'Lab results', access: 'MEMBERS_ONLY', members: ['keeper-a', 'keeper-b'],
+    } }])
+    expect(hearths().value).toBe('')
+    press(open)
+    await waitFor(() => expect(hearths().value).toBe('lab'))
+    press(list().getByRole('button', { name: /새 글/ }))
+    write(list().getByPlaceholderText('제목'), 'First results')
+    write(list().getByPlaceholderText(/Markdown/), 'Measurements')
+    press(list().getByRole('button', { name: '게시' }))
+    await list().findByText('First results')
+    expect(board.posts[0]?.hearth).toBe('lab')
+  })
+
+  it('keeps the pending post destination, and gives one choice for a shared address', async () => {
+    await prepare('Ops')
+    press(within(form()).getByRole('radio', { name: '나와 지정한 구성원' }))
+    write(members(), 'not-a-writer')
+    press(within(form()).getByRole('radio', { name: '나만' }))
+    const release = hold(operation)
+    send()
+    fireEvent.submit(form())
+    await waitFor(() => expect(board.variablesOf(operation)).toHaveLength(1))
+    press(list().getByRole('button', { name: /새 글/ }))
+    write(list().getByLabelText('게시 위치'), 'in-progress')
+    await release()
+    await list().findByRole('button', { name: '/ops 열기' })
+    expect(board.variablesOf(operation)).toMatchObject([{ input: { access: 'OWNER_ONLY', members: [] } }])
+    await waitFor(() => expect(Array.from(hearths().options).filter(option => option.value === 'ops')
+      .map(option => option.text)).toEqual([expect.stringContaining('Notes')]))
+    expect(hearths().value).toBe('')
+    expect(list().getByLabelText<HTMLInputElement>('게시 위치').value).toBe('in-progress')
+  })
+
+  it('keeps a refused form and rereads once after an uncertain write without sending it again', async () => {
+    await prepare('ops')
+    board.refusal = 'address in use'
+    send()
+    await list().findByText(/address in use/)
+    expect(address().value).toBe('ops')
+    expect(board.variablesOf('BoardListQuery')).toHaveLength(1)
+    board.refusal = null
+    write(address(), 'lab')
+    board.instead.set(operation, () => Response.json({ data: {
+      createBoardSubBoard: { __typename: 'BoardSubBoardCreationUnconfirmed', detail: 'reply lost' },
+    } }))
+    send()
+    await list().findByText(/reply lost/)
+    await waitFor(() => expect(board.variablesOf('BoardListQuery')).toHaveLength(2))
+    expect(address().value).toBe('lab')
+    expect(board.variablesOf(operation)).toMatchObject([
+      { input: { access: 'OPEN', slug: 'ops', members: [] } }, { input: { slug: 'lab' } },
+    ])
+  })
+
+  it('leaves an answer from the previous session out of the new one', async () => {
+    await prepare('lab')
+    const release = hold(operation)
+    send()
+    await waitFor(() => expect(board.variablesOf(operation)).toHaveLength(1))
+    act(() => { bumpSessionEpoch() })
+    await screen.findByText('Body of p-1')
+    await release()
+    expect(list().queryByRole('button', { name: '/lab 열기' })).toBeNull()
+    expect(list().queryByRole('form', { name: '하위 게시판 만들기' })).toBeNull()
+  })
+})
+
 describe('a new post', () => {
   const title = () => list().getByPlaceholderText<HTMLInputElement>('제목')
   const body = () => list().getByPlaceholderText<HTMLTextAreaElement>(/Markdown/)
@@ -1443,6 +2119,7 @@ describe('who may do what', () => {
     await screen.findByText('Says c-1')
     expect(post().queryByRole('button', { name: /추천|답글|고정|삭제|반응 추가|댓글 등록/ })).toBeNull()
     expect(list().queryByRole('button', { name: /새 글/ })).toBeNull()
+    expect(list().queryByRole('button', { name: '하위 게시판 만들기' })).toBeNull()
     cleanup()
 
     authSession.value = makePlayerSession()

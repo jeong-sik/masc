@@ -532,6 +532,18 @@ let test_retract_cascades_through_public_tool_and_journals_reason () =
         Alcotest.(check string) "and who removed it" "keeper" (string_field "removed_by" first)
       | [] -> Alcotest.fail "no dropped row")
    | _ -> Alcotest.fail "matches is a list");
+  let dropped_events = events_for ~keepers_dir ~keeper_id:meta.name in
+  Alcotest.(check (list string))
+    "blank-query dropped browse records valid events for every returned fact"
+    [ first_id; conclusion_id; consequence_id ]
+    (List.map (fun (e : Masc.Keeper_memory_os_events.event) -> e.memory_id) dropped_events);
+  List.iter
+    (fun (e : Masc.Keeper_memory_os_events.event) ->
+       match e.kind with
+       | Masc.Keeper_memory_os_events.Browsed -> ()
+       | Masc.Keeper_memory_os_events.Retrieved _ ->
+         Alcotest.fail "blank-query dropped browse must record Browsed")
+    dropped_events;
   let revision_before_missing = int_field "revision" response in
   let missing =
     retract_tool

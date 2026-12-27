@@ -155,12 +155,22 @@ let start_managed_container
   if meta.sandbox_profile <> Docker then
     Error "keeper sandbox start requires sandbox_profile=docker"
   else
+    let open Result.Syntax in
     let network_mode = configured_effective_network network_mode in
-    match Keeper_sandbox_runtime.docker_network_args network_mode with
-    | Error detail -> Error detail
-    | Ok (network_args, network_label) ->
-    let probe_timeout = timeout_sec in
-    match live_containers ~config ~meta ~timeout_sec:probe_timeout with
+    let* network_args, network_label = Keeper_sandbox_runtime.docker_network_args network_mode in
+    let* pinned =
+      Keeper_sandbox_image_resolver.for_keeper ~base_path:config.base_path meta
+      |> Result.map_error Keeper_sandbox_image_resolver.error_to_string
+    in
+    let image = pinned.Keeper_sandbox_image_catalog.reference in
+    let launch = Keeper_sandbox_docker_launch.resolve ~image ~limits:meta.docker_limits in
+    (* Only adoption is scoped to a launch. Inventory and stop must still
+       find containers created under an earlier configuration. *)
+    match
+      Keeper_sandbox_runtime.list_containers ~base_path:config.base_path
+        ~keeper_name:meta.name ~container_kind:managed_kind
+        ~managed_launch:launch ~timeout_sec ()
+    with
     | Ok containers -> (
         match running_managed_container ~network_label containers with
         | Some container ->
@@ -173,13 +183,6 @@ let start_managed_container
                     Keeper_sandbox_runtime.live_container_to_yojson container);
                  ])
         | None ->
-            match
-              Keeper_sandbox_image_resolver.for_keeper
-                ~base_path:config.Workspace.base_path meta
-            with
-            | Error error -> Error (Keeper_sandbox_image_resolver.error_to_string error)
-            | Ok pinned ->
-              let image = pinned.Keeper_sandbox_image_catalog.reference in
               match
                 Keeper_sandbox_runtime.ensure_keeper_sandbox_image_present_with_class
                   ~image
@@ -198,7 +201,6 @@ let start_managed_container
                     Keeper_sandbox.host_root_abs_of_meta ~config meta
                     |> normalize_path
                   in
-                  let open Result.Syntax in
                   let* () = ensure_host_root host_root in
                   let container_root =
                     Keeper_sandbox.container_root meta.name
@@ -228,34 +230,29 @@ let start_managed_container
                         ~keeper_name:meta.name
                         ~container_kind:managed_kind
                         ~network_label ()
+                    @ [ "--label"; Keeper_sandbox_docker_launch.managed_label launch ]
                     @ [
                       "--user";
                       Printf.sprintf "%d:%d" uid gid;
                       "--env";
                       "HOME=/tmp";
                     ]
+                    @ launch.resource_args
                     @ Env_config_sandbox.Hardening.read_only_rootfs_args
                     @ [
-                      "--tmpfs";
-                      Env_config_sandbox.Hardening.tmpfs_mount ();
                       "--cap-drop=ALL";
                       "--security-opt";
                       "no-new-privileges";
                     ]
                     @ seccomp_args
                     @ [
-                      "--pids-limit";
-                      string_of_int
-                        (Env_config_sandbox.Hardening.pids_limit ());
-                      "--memory";
-                      Env_config_sandbox.Hardening.memory ();
                       "-v";
                       host_root ^ ":" ^ container_root ^ ":rw";
                       "--workdir";
                       container_root;
                     ]
                     @ network_args
-                    @ [ image; "tail"; "-f"; "/dev/null" ]
+                    @ [ launch.image; "tail"; "-f"; "/dev/null" ]
                   in
                   (* Record the exact Docker spawn dynamic extent without
                      delaying or rejecting the keeper lane. *)
@@ -904,18 +901,21 @@ let sandbox_resource_config_json ~base_path ~timeout_sec (meta : keeper_meta) =
       ; "work_volume_size", `String (Env_config_sandbox.Runtime.microvm_work_volume_size ())
       ; "work_volume_discard_default", work_volume_discard_default_json ~base_path ~timeout_sec meta
       ; "pids_limit", `Null
+      ; "nofile_limit", `Null
       ; "tmpfs_size", `Null
       ]
   | Docker ->
+    let limits = Keeper_docker_limits.resolve meta.docker_limits in
     `Assoc
-      [ "memory", `String (Env_config_sandbox.Hardening.memory ())
+      [ "memory", `String limits.memory_arg
       ; "cpus", `Null
       ; "guest_size_error", `Null
       ; "guest_size_error_code", `Null
       ; "work_volume_size", `Null
       ; "work_volume_discard_default", `Null
-      ; "pids_limit", `Int (Env_config_sandbox.Hardening.pids_limit ())
-      ; "tmpfs_size", `String (Env_config_sandbox.Hardening.tmpfs_size ())
+      ; "pids_limit", `Int limits.max_pids
+      ; "nofile_limit", `Int limits.max_open_files
+      ; "tmpfs_size", `String limits.tmpfs_size_arg
       ]
   | Remote_ssh -> `Null
 ;;

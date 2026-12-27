@@ -283,6 +283,14 @@ val read_recent : ?offset:int -> t -> int -> Yojson.Safe.t list
     Holds every row's parsed tree at once. Use {!filter_map_recent} when the
     rows are being decoded into something smaller. *)
 
+val map_recent_entries_result :
+  ?offset:int -> ?range:(string * string) -> t -> int ->
+  f:(recent_entry -> 'a) -> ('a list, read_error) result
+(** Like {!read_recent_result}, optionally within an inclusive pair of UTC
+    dates [YYYY-MM-DD]. Decode one physical entry at a time, including malformed
+    JSON, without retaining its parsed tree. The pure projection [f] may run
+    on the read worker, including for entries passed over by [offset]. *)
+
 val read_recent_result :
   ?offset:int -> t -> int -> (recent_entry list, read_error) result
 (** Strict bounded recent-row read. The limit and offset count physical,

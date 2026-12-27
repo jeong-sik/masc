@@ -305,6 +305,7 @@ module Code : sig
     | Invalid_package_id
     | Source_too_large
     | Validation_failed
+    | Previous_body_not_saved
     | Write_failed
     | Quarantine_failed
     | Recovery_required

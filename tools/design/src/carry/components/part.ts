@@ -181,6 +181,24 @@ export function withNeeds(names: Iterable<string>, components: Components): read
   return [...components.values()].filter(c => all.has(c.name))
 }
 
+/** Whether every top-level branch of a part is a plain element that can carry `data-part="<name>"` without conflict. */
+export function canScopeRoots(component: Component, components: Components): boolean {
+  if (component.name === PAGE) return false
+  const elements = component.tree.childNodes.filter(isElement)
+  if (!elements.length) return false
+  return elements.every(node => {
+    if (slotOf(node) !== undefined || partAt(components, node) !== undefined) return false
+    const existing = attributeOf(node, 'data-part')
+    return existing === undefined || existing === component.name
+  })
+}
+
+/** The `@scope` root selector for a part's exported style sheet when every top-level branch is covered in both custom elements and React/expanded sheets, or undefined to fall back to `@layer components`. */
+export function scopeRootOf(component: Component, components: Components): string | undefined {
+  if (!canScopeRoots(component, components)) return undefined
+  return component.element ? `${component.name}, [data-part="${component.name}"]` : `[data-part="${component.name}"]`
+}
+
 /** Its element as a page writes it, with every attribute that it takes and the words of each that is not given. */
 export function elementOf({ name, holes }: Component, address: (picture: string) => string | undefined): string {
   const given = [...holes].map(([hole, otherwise]) => ` ${hole}="${withPictures(otherwise ?? '…', address).replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`)

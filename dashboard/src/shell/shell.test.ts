@@ -3,7 +3,7 @@ import { observerHeaders } from '../../fixtures/observer/headers'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h } from '../lib/html'
 import { createCommandSearcher } from '../components/primitives/command-search'
-import { render, act, fireEvent, waitFor } from '@testing-library/react'
+import { render, act, fireEvent, waitFor, within } from '@testing-library/react'
 import {
   activeWorkspaceId,
   authSession,
@@ -32,7 +32,7 @@ import { readOpenKeeperAsks } from '../api/keeper-asks-read'
 import { readOpenAsksFeed, readSchedulesFeed } from './notifications/feed'
 import { resetTimeWindowForTests } from '../core/time-window'
 import { apiGet, apiMutate } from '../core/transport'
-import { initUserPrefs, resetUserPrefs } from '../lib/user-prefs'
+import { initUserPrefs, resetUserPrefs, updateUserPrefs } from '../lib/user-prefs'
 import { ROUTE, settingsSearchPath } from '../routes/paths'
 import { ACCOUNT_SUBROUTES, currentRoute, navigate, OBSERVABILITY_SUBROUTES, resetRouterForTests, resolveRoute, WORKSPACE_NAV } from '../routes/router'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../workspaces/runtime/types'
@@ -230,7 +230,20 @@ describe('Proposal A+ Shell components', () => {
     } finally { stopObserving() }
   })
 
-  it('NavRail renders 6 workspaces, the connector timeline and 2 footer anchors, toggles collapse, auto-collapses <=1440px on drawer open, and marks Admin locks for Workers', async () => {
+  it('withdraws the queue drawer and refuses a saved command when its reader loses access', async () => {
+    const shell = await shellOnNotices()
+    try {
+      const open = buildPaletteCommands(authSession.value).find(command => command.id === 'action:queue-context')!
+      open.run()
+      expect(currentShellOverlay.value?.kind).toBe('queue_context')
+      authSession.value = makePlayerSession()
+      expect(currentShellOverlay.value).toBeNull()
+      open.run()
+      expect(activeOverlay.value).toBeNull()
+    } finally { shell.stop() }
+  })
+
+  it('opens the shared home from the rail, groups workspaces, marks locked links and collapses for the drawer', async () => {
     authSession.value = makeSignedInSession({
       accountId: 'u-worker-1',
       email: 'w@example.com',
@@ -247,9 +260,17 @@ describe('Proposal A+ Shell components', () => {
 
     const rail = container.querySelector('.ap-rail')
     expect(rail?.getAttribute('data-expanded')).toBe('true')
-    expect(container.querySelectorAll('.ap-rail-trunks .ap-rail-item')).toHaveLength(7)
+    const trunks = WORKSPACE_NAV.filter(item => item.section === 'trunk')
+    const footer = WORKSPACE_NAV.filter(item => item.section === 'footer')
+    const destinations = (selector: string) => Array.from(container.querySelectorAll<HTMLAnchorElement>(selector), a => a.hash)
+    expect(destinations('.ap-rail-trunks a:not(.ap-timeline-link)')).toEqual(trunks.map(item => '#' + item.defaultPath))
     expect(container.querySelector('[data-nav-id="keeper-connectors"]')?.getAttribute('href')).toBe('#/keepers?view=connectors')
-    expect(container.querySelectorAll('.ap-rail-footer .ap-rail-item')).toHaveLength(2)
+    expect(destinations('.ap-rail-footer a')).toEqual(footer.map(item => '#' + item.defaultPath))
+    const brand = container.querySelector<HTMLAnchorElement>('.ap-brand-link')!
+    await act(async () => { fireEvent.click(brand) })
+    expect(currentRoute.value).toEqual(resolveRoute('/'))
+    expect(brand.hash).toBe('#' + currentRoute.value.path)
+    expect(resolveRoute('/unknown-link?tab=one')).toEqual({ ...currentRoute.value, query: { tab: 'one' } })
 
     // Worker sees explicit RBAC lock signifier on Models; Settings holds pages a member may open
     expect(container.querySelector('[data-nav-id="settings"]')?.hasAttribute('data-rbac-locked')).toBe(false)
@@ -606,18 +627,45 @@ describe('Proposal A+ Shell components', () => {
     expect(container.contains(document.activeElement)).toBe(true)
   })
 
-  it('MobileNav renders 4 primary tabs + More sheet with 44px touch-target classes', async () => {
-    await act(async () => {
-      render(h(MobileNav, {}), { container })
-    })
-    expect(container.querySelectorAll('.ap-mobile-tab')).toHaveLength(5)
-    expect(container.querySelectorAll('.ap-mobile-tab.ap-touch-target')).toHaveLength(5)
-
-    const moreBtn = container.querySelector('[data-testid="mobile-more-trigger"]') as HTMLButtonElement
-    await act(async () => {
-      fireEvent.click(moreBtn)
-    })
-    expect(container.querySelector('[data-testid="mobile-more-sheet"]')).not.toBeNull()
+  it('opens each workspace in its declared phone location and preserves focus when changing language', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+    await act(async () => { render(h(MobileNav, {}), { container }) })
+    const ui = within(container)
+    const bar = ui.getByRole('navigation', { name: '모바일 탐색' })
+    const primary = WORKSPACE_NAV.filter(item => item.mobile === 'tab')
+    expect(within(bar).getAllByRole('link')).toHaveLength(primary.length)
+    for (const item of primary) {
+      const link = bar.querySelector<HTMLAnchorElement>(`[data-mobile-nav-id="${item.id}"]`)!
+      await act(async () => { fireEvent.click(link) })
+      expect(currentRoute.value.workspace).toBe(item.id)
+      expect(link.getAttribute('aria-current')).toBe('page')
+      if (item.id === 'work') expect(currentRoute.value.path).toBe(ROUTE.workInbox)
+    }
+    const trigger = within(bar).getByRole('button', { name: '더 보기' })
+    await act(async () => { fireEvent.click(trigger) })
+    const sheet = ui.getByRole('dialog', { name: '더 보기' })
+    await act(async () => { updateUserPrefs({ language: 'en' }) })
+    expect(ui.getByRole('dialog', { name: 'More' })).toBe(sheet)
+    expect(ui.getByRole('navigation', { name: 'Mobile navigation' })).toBe(bar)
+    expect(within(bar).getByRole('button', { name: 'More' })).toBe(trigger)
+    const queue = () => within(sheet).queryByRole('button', { name: 'Queue & Context' })
+    expect(queue()).not.toBeNull()
+    await act(async () => { authSession.value = makePlayerSession() })
+    expect(queue()).toBeNull()
+    await act(async () => { authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS }) })
+    expect(queue()).not.toBeNull()
+    expect(document.activeElement).toBe(within(sheet).getByRole('button', { name: 'Close' }))
+    await act(async () => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }) })
+    expect(ui.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+    for (const item of WORKSPACE_NAV.filter(item => item.mobile === 'more')) {
+      await act(async () => { fireEvent.click(trigger) })
+      const menu = within(ui.getByRole('dialog', { name: 'More' }))
+      await act(async () => { fireEvent.click(menu.getByRole('button', { name: item.labelCopy.en })) })
+      expect(currentRoute.value.workspace).toBe(item.id)
+      expect(ui.queryByRole('dialog')).toBeNull()
+    }
+    await act(async () => { updateUserPrefs({ language: 'ko' }) })
   })
 
   it('CommandPalette ignores IME composing Enter, scrolls active option into view on ArrowDown, and FastApprovalStrip ignores shortcuts while palette is open', async () => {
@@ -1618,9 +1666,11 @@ describe('Proposal A+ Shell components', () => {
     })
   })
 
-  it('mirrors inboxPendingCount on the Work Inbox sub-tab badge and clarifies the Work rail badge tooltip', async () => {
+  it('shows the checked Inbox count to members and drops it when access changes before the next read', async () => {
     viewportWidth.value = 1440
     navigate('/work/goals')
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+    await refreshPendingHitl(async input => hitlJson(EMPTY_HITL[new URL(String(input), location.href).pathname] ?? {}))
     pendingGoalConfirmations.value = [
       { goalId: 'g-1', title: 'Goal A', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default', pushedToOperator: null },
       { goalId: 'g-2', title: 'Goal B', updatedAt: '2026-11-26T00:00:00Z', workspaceId: 'default', pushedToOperator: null },
@@ -1628,36 +1678,35 @@ describe('Proposal A+ Shell components', () => {
     expect(inboxPendingCount.value).toBe(2)
 
     await act(async () => {
-      render(h('div', {}, h(NavRail, {}), h(TopBar, {})), { container })
+      render(h('div', {}, h(NavRail, {}), h(TopBar, {}), h(MobileNav, {})), { container })
     })
 
     const inboxSubtabLink = container.querySelector('[data-subtab="inbox"]')
     const inboxSubtabBadge = container.querySelector('[data-testid="subtab-inbox-badge"]')
     expect(inboxSubtabBadge?.textContent?.trim()).toBe('2')
     expect(inboxSubtabBadge?.closest('[data-subtab="inbox"]')).toBe(inboxSubtabLink)
-    expect(inboxSubtabLink?.getAttribute('aria-label')).toBe('승인 · 질문 (2건 대기)')
+    expect(inboxSubtabLink?.getAttribute('aria-label')).toBe('승인 · 질문 (2건 대기 중)')
 
     const workRailBadge = container.querySelector('[data-nav-id="work"] .ap-rail-badge')
     expect(workRailBadge?.textContent?.trim()).toBe('2')
     expect(workRailBadge?.getAttribute('aria-label')).toBe('승인 · 질문 2건 대기 중')
     expect(workRailBadge?.getAttribute('title')).toBe('승인 · 질문 2건 대기 중')
 
-    // Authenticated with unchecked sources preserves count alongside '?' instead of hiding '2'.
-    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+    const phone = container.querySelector('[data-mobile-nav-id="work"]')!
+    await act(async () => { updateUserPrefs({ language: 'en' }) })
+    expect(phone.getAttribute('aria-label')).toBe('Work (Inbox 2 pending)')
+    expect(workRailBadge?.getAttribute('title')).toBe('Inbox 2 pending')
+    expect(inboxSubtabLink?.getAttribute('aria-label')).toBe('Inbox (2 pending)')
+    await act(async () => { authSession.value = makePlayerSession() })
+    expect(inboxPendingCount.value).toBe(2)
+    expect(phone.querySelector('.ap-mobile-count')).toBeNull()
+    expect(phone.hasAttribute('aria-label')).toBe(false)
+    expect(container.querySelector('[data-nav-id="work"] .ap-rail-badge')).toBeNull()
+    expect(container.querySelector('[data-testid="inbox-pill"]')).toBeNull()
+    expect(container.querySelector('[data-testid="subtab-inbox-badge"]')).toBeNull()
     await act(async () => {
-      render(h('div', {}, h(NavRail, {}), h(TopBar, {})), { container })
-    })
-    expect(container.querySelector('[data-testid="subtab-inbox-badge"]')?.textContent?.trim()).toBe('2?')
-
-    pendingGoalConfirmations.value = []
-    await act(async () => {
-      render(h('div', {}, h(NavRail, {}), h(TopBar, {})), { container })
-    })
-    expect(container.querySelector('[data-testid="subtab-inbox-badge"]')?.textContent?.trim()).toBe('?')
-
-    resetAuthStateForTests()
-    await act(async () => {
-      render(h('div', {}, h(NavRail, {}), h(TopBar, {})), { container })
+      resetAuthStateForTests()
+      updateUserPrefs({ language: 'ko' })
     })
     expect(container.querySelector('[data-testid="subtab-inbox-badge"]')).toBeNull()
   })
@@ -1684,6 +1733,10 @@ describe('Proposal A+ Shell components', () => {
     expect(container.querySelector('[data-testid="subtab-inbox-badge"]')?.textContent?.trim()).toBe('2?')
     expect(container.querySelector('[data-nav-id="work"] .ap-rail-badge')?.textContent?.trim()).toBe('2?')
     expect(container.querySelector('[data-mobile-nav-id="work"] .ap-mobile-count')?.textContent?.trim()).toBe('2?')
+    await act(async () => { updateUserPrefs({ language: 'en' }) })
+    const phone = container.querySelector('[data-mobile-nav-id="work"]')!
+    expect(phone.getAttribute('aria-label')).toBe('Work (Inbox 2 shown · some sources unchecked)')
+    await act(async () => { updateUserPrefs({ language: 'ko' }) })
     // The collapsed rail draws the count as a mark over the icon, not as a chip
     await act(async () => { toggleRail() })
     expect(container.querySelector('[data-nav-id="work"] .ap-rail-count')?.textContent?.trim()).toBe('2?')

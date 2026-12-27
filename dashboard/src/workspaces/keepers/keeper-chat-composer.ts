@@ -1,8 +1,10 @@
+import { ArrowDownToLine, ChevronsDown } from 'lucide-react'
 import { useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, type SyntheticEvent } from 'react'
 import { AttachmentComposer, type ComposerAttachmentItem } from '../../components/attachments'
 import { VoiceInput } from '../../components/common/voice-input'
 import { authSession, canAccessAdmin, isSharedWorkspaceReadOnly, sessionEpoch } from '../../core/auth'
 import { formatObserved } from '../../core/resource-cache'
+import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { isDismissEscape, isImeComposing } from '../../lib/keyboard'
 import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
@@ -14,6 +16,7 @@ import { KeeperChatApprovals, type KeeperChatApprovalsHandle } from './keeper-ch
 import { discardUnsent, typeMessage, writeAgain, type KeeperChatDraft } from './keeper-chat-draft'
 import { TurnProgressLine } from './keeper-chat-live-turn'
 import type { ChatMark } from './use-chat-landmark'
+import type { TranscriptScroll } from './keeper-chat-scroll'
 import type { SendIntent } from './keeper-chat-send'
 import { formatContextDetail, observeRosterContextPct } from './keeper-roster-view'
 import type { KeeperRosterItem } from './types'
@@ -42,9 +45,10 @@ function isTypingFree(): boolean {
     && document.activeElement?.matches(':focus-visible') !== true
 }
 
-/** The input with its files, the approvals waiting above it, and the running turn in one line. */
+/** The input, its actions and the approvals and turn status above it. */
 export function KeeperChatComposer(props: {
   readonly progressMark?: ChatMark
+  readonly latest: TranscriptScroll['latest']
   readonly keeper: KeeperRosterItem
   readonly draft: KeeperChatDraft
   readonly draftScope: string | null
@@ -56,7 +60,10 @@ export function KeeperChatComposer(props: {
   /** What stands right above the input. */
   readonly children?: ReactNode
 }) {
-  const { keeper, draft, draftScope, turn, inputRef, isQueueing } = props
+  const { keeper, draft, draftScope, turn, inputRef, isQueueing, latest } = props
+  const latestLabel = resolveCopy(latest?.hasUnseen
+    ? { ko: '새 응답 보기', en: 'Show new replies' }
+    : { ko: '맨 아래로', en: 'Jump to latest' })
   // A phone composes like a message thread: iOS dictation replaces the
   // server-side microphone, and the debug tools stay on a keyboard device.
   const mobile = isMobileViewport.value
@@ -179,6 +186,14 @@ export function KeeperChatComposer(props: {
           `}
         </div>
 
+        ${latest && html`
+          <button type="button" className="kp-scroll-bottom-btn"
+            data-testid="chat-scroll-bottom" data-has-unseen=${latest.hasUnseen}
+            aria-label=${latestLabel} title=${latestLabel} onClick=${latest.go}>
+            <${latest.hasUnseen ? ChevronsDown : ArrowDownToLine} size=${mobile ? 20 : 16} aria-hidden="true" />
+            ${!mobile && latestLabel}
+          </button>
+        `}
         <div className="kp-composer-actions">
           <button
             type="button"

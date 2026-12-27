@@ -868,3 +868,33 @@ Theorem only_a_missing_recording_needs_a_voice :
 Proof.
   intros ready fits may_record. destruct ready, fits, may_record; cbn; intuition discriminate.
 Qed.
+
+(** Yesterday's credit cannot be changed by a new edition or by a
+    different publisher of the same article. This is a listening note,
+    never permission to broadcast the story again. *)
+Definition current_notice (whole fresh : bool) := whole && fresh.
+
+Definition as_aired (names : list string) (now : nat) (whole checked corrected : bool)
+    (original : credit) :=
+  current_notice whole (in_time now original) && one_of names original &&
+  checked && negb corrected.
+
+Theorem an_interrupted_or_expired_notice_is_not_current :
+  forall whole fresh, current_notice whole fresh = true <->
+    whole = true /\ fresh = true.
+Proof. intros. apply andb_true_iff. Qed.
+
+Theorem the_original_credit_must_still_belong_to_the_channel :
+  forall names now whole checked corrected original,
+    as_aired names now whole checked corrected original = true <->
+    whole = true /\ in_time now original = true /\ one_of names original = true /\
+    checked = true /\ corrected = false.
+Proof.
+  intros. unfold as_aired, current_notice.
+  rewrite !andb_true_iff, negb_true_iff. tauto.
+Qed.
+
+Theorem a_correction_retires_the_words_that_were_heard :
+  forall names now whole checked original,
+    as_aired names now whole checked true original = false.
+Proof. intros. unfold as_aired. apply andb_false_r. Qed.

@@ -1,0 +1,7 @@
+(include_subdirs no)
+
+;; Completed microphone turns and the presenter's own notes.
+(library
+ (name masc_radio_aircheck_laws)
+ (public_name masc.radio_aircheck_laws)
+ (wrapped false))

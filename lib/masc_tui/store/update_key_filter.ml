@@ -1,9 +1,17 @@
 open Masc_tui_keymap
+open Masc_tui_core
 
 let press ~now (m : Model.t) (norm : Keymap.Input.key_event) =
   let unmodified = Update_key_text.is_printable_key norm in
-  let without_focus (m : Model.t) =
-    { m with nav = { m.nav with filter_focused = false } }
+  let finish (next : Model.t) commands =
+    let next = { next with nav = { next.nav with filter_focused = false } } in
+    if Option.is_none next.nav.overlay && Option.is_none (Model.active_inspector next)
+       && Nav.equal_workspace next.nav.workspace Nav.Knowledge
+       && Nav.equal_knowledge_tab next.knowledge.active_tab Nav.Knowledge_board
+    then
+      let next, reads = Update_nav_move_knowledge.read_board_selection ~before:m next in
+      (next, commands @ reads)
+    else (next, commands)
   in
   match Masc_tui_term.Text_cursor.edit_at_end_of_key norm with
   | Some edit -> Nav_filter.edit edit m
@@ -11,11 +19,9 @@ let press ~now (m : Model.t) (norm : Keymap.Input.key_event) =
       match norm.key with
       | Keymap.Input.Escape ->
           let m, cmds = Nav_filter.set_active_filter_query "" m in
-          (without_focus m, cmds)
-      | Keymap.Input.Enter ->
-          let m = without_focus m in
-          (m, Nav_filter.wiki_search m)
-      | Keymap.Input.Tab -> (without_focus m, [])
+          finish m cmds
+      | Keymap.Input.Enter -> finish m (Nav_filter.wiki_search m)
+      | Keymap.Input.Tab -> finish m []
       | Keymap.Input.Up when unmodified ->
           Update_nav_move.apply_move m Keymap.Up
       | Keymap.Input.Down when unmodified ->

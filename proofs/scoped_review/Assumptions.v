@@ -31,6 +31,9 @@ Print Assumptions bug_always_allow_answers_the_rule.
 Print Assumptions bug_the_judge_answers_a_persons_question.
 Print Assumptions bug_one_look_misses_what_came_meanwhile.
 Print Assumptions bug_approvals_told_together_ran_nothing.
+Print Assumptions Composition.queue_chat_review_exactly.
+Print Assumptions Composition.covered_closed_chat_uses_the_queue.
+Print Assumptions Composition.a_queued_chat_call_runs_only_on_a_persons_answer.
 Print Assumptions Composition.a_closed_turn_asks_a_person.
 Print Assumptions Composition.a_covered_call_runs_only_on_an_answer.
 Print Assumptions Composition.a_closed_turn_runs_only_on_a_persons_answer.

@@ -1,3 +1,11 @@
+.pb-plan-hint {
+  min-width: 0;
+  color: var(--pb-ink-soft);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .pb-plan-sheet {
   width: min(100%, 40rem);
   text-align: start;
@@ -24,12 +32,46 @@
   justify-content: space-between;
 }
 
+/* Scroll the conversation independently so closing the sheet and acting on
+   the current proposal stay within reach even with a long plan. */
+.pb-plan-sheet > .pb-plan-body {
+  flex: 1 1 auto;
+  min-height: var(--mobile-touch-target-min);
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: calc(-1 * var(--sp-1));
+  padding: var(--sp-1);
+}
+
+.pb-plan-body > * {
+  flex: none;
+}
+
 .pb-plan-sheet > footer {
   justify-content: flex-end;
 }
 
+.pb-plan-caption {
+  flex-basis: 100%;
+  color: var(--pb-ink-soft);
+  font-size: var(--fs-13);
+  max-height: 25dvh;
+  overflow-y: auto;
+}
+
+.pb-plan-caption [role="alert"] {
+  color: var(--pb-orange);
+}
+
 .pb-plan-sheet > footer .pb-btn,
-.pb-plan-sources > * {
+.pb-plan-sources > *,
+.pb-plan-tools .pb-btn,
+.pb-plan-earlier .pb-btn,
+.pb-plan-history .pb-btn {
+  height: auto;
   max-width: 100%;
   white-space: normal;
 }
@@ -40,6 +82,83 @@
 
 .pb-plan-sheet summary {
   cursor: pointer;
+}
+
+.pb-plan-tools,
+.pb-plan-earlier,
+.pb-plan-counts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+}
+
+.pb-plan-tools .pb-btn {
+  flex: 1 1 auto;
+  font-size: var(--fs-13);
+}
+
+.pb-plan-quote {
+  white-space: pre-wrap;
+}
+
+.pb-plan-counts > span {
+  word-break: keep-all;
+}
+
+.pb-plan-counts > span:last-child {
+  color: var(--pb-ink-soft);
+  font-size: var(--fs-13);
+  font-weight: 500;
+}
+
+.pb-plan-look-back {
+  justify-self: start;
+}
+
+.pb-plan-answer + .pb-plan-look-back {
+  margin-top: var(--sp-2);
+}
+
+.pb-plan-history {
+  background: var(--pb-surface-subtle);
+  border: 1px solid var(--pb-hairline);
+  border-radius: 6px;
+  font-size: var(--fs-13);
+  padding-inline: var(--sp-3);
+}
+
+.pb-plan-history ol {
+  margin: 0;
+  list-style: decimal inside;
+  padding: 0;
+}
+
+.pb-plan-history ol > li,
+.pb-plan-history > p {
+  padding-block: var(--sp-2);
+  border-top: 1px solid var(--pb-hairline);
+}
+
+.pb-plan-history p,
+.pb-plan-history code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pb-plan-history li > p + strong,
+.pb-plan-history .pb-plan-diff,
+.pb-plan-history .pb-btn,
+.pb-plan-answer p + p {
+  display: block;
+  margin-top: var(--sp-2);
+}
+
+.pb-plan-proposal {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-2);
 }
 
 .pb-plan-sheet .pb-plan-fields a.pb-btn {
@@ -74,6 +193,10 @@
 .pb-plan-sheet textarea {
   resize: vertical;
   min-height: 7rem;
+}
+
+.pb-plan-follow-up textarea {
+  min-height: 4rem;
 }
 
 .pb-plan-sources select {
@@ -118,7 +241,7 @@
 .pb-plan-diff li {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: var(--sp-2);
+  gap: var(--sp-1) var(--sp-2);
   padding: var(--sp-3);
 }
 
@@ -132,8 +255,11 @@
 }
 
 .pb-plan-diff code {
-  display: block;
-  margin-top: var(--sp-1);
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 1ch;
+  grid-column: 2;
+  font-size: var(--fs-13);
   color: var(--pb-muted);
   white-space: normal;
   overflow-wrap: anywhere;
@@ -144,20 +270,40 @@
   font-weight: 650;
 }
 
-.pb-plan-diff [data-change="remove"] .pb-plan-operation {
+.pb-plan-diff [data-change="remove"] .pb-plan-operation,
+.pb-plan-minus {
   color: var(--pb-orange);
 }
 
 .ap-shell[data-mobile="true"] .pb-plan-sheet {
   padding: var(--sp-3);
+  gap: var(--sp-2);
+}
+
+.ap-shell[data-mobile="true"] .pb-plan-sheet :is(.pb-plan-diff li, .pb-plan-answer) {
+  padding: var(--sp-2);
+}
+
+/* Give each address the row before wrapping a long identifier. */
+.ap-shell[data-mobile="true"] .pb-plan-sheet .pb-plan-diff code {
+  grid-column: 1 / -1;
+}
+
+.ap-shell[data-mobile="true"] .pb-plan-history {
+  padding-inline: var(--sp-2);
+}
+
+.ap-shell[data-mobile="true"] .pb-plan-history .pb-plan-diff {
+  margin-inline: calc(-1 * var(--sp-2));
 }
 
 .ap-shell[data-mobile="true"] .pb-plan-sheet :is(button, select, input, a.pb-btn) {
-  min-height: 44px;
+  min-height: var(--mobile-touch-target-min);
 }
 
 .ap-shell[data-mobile="true"] .pb-plan-sheet summary {
-  line-height: 44px;
+  min-height: var(--mobile-touch-target-min);
+  align-content: center;
 }
 
 .ap-shell[data-mobile="true"] .pb-plan-sheet :is(input, select, textarea) {

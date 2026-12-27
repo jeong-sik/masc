@@ -127,7 +127,15 @@ function DesignScreen({ board, query }: { board: Board; query: ResolvedRoute['qu
   const round = numberIn(query.round)
   if (round !== undefined) return html`<${DesignChoose} key=${`${design}:${round}`} board=${board} design=${design} round=${round} />`
   const draft = numberIn(query.draft)
-  if (draft !== undefined) return html`<${DesignDraft} key=${`${design}/${draft}`} board=${board} design=${design} draft=${draft} />`
+  if (draft !== undefined) {
+    const initialCompare = numberIn(query.compare)
+    const initialFrame = query.frame || undefined
+    return html`<${DesignDraft}
+      key=${`${design}/${draft}/${initialCompare ?? ''}/${initialFrame ?? ''}`}
+      board=${board} design=${design} draft=${draft}
+      initialCompare=${initialCompare} initialFrame=${initialFrame}
+    />`
+  }
   return html`<${DesignStory} key=${design} board=${board} design=${design} />`
 }
 

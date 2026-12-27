@@ -371,6 +371,16 @@ let law_cable ~patch_id ~walks (cable : Patchbay_signal.cable) =
     cable_to = law_target ~patch_id ~walks ~source cable.to_jack;
   }
 
+(* Each wiring rule runs on the domain it describes. Pairing belongs to the
+   whole patch: an owner may opt into just the answer gate. A second request
+   (or reply) is a conflict only for a writer carried by both cables. *)
+let per_writer = function
+  | Laws.Rule_one_connector_message | Rule_one_connector_answer -> true
+  | Rule_unique_walks | Rule_host | Rule_digest_tools | Rule_digest_answer
+  | Rule_review_target | Rule_reviewer | Rule_endpoint | Rule_connector_message_target
+  | Rule_connector_turn_input | Rule_connector_answer_target | Rule_connector_reply_input
+  | Rule_connector_reviewer | Rule_connector_pair -> false
+
 let check ~is_operator_keeper patches =
   let decls =
     List.concat_map
@@ -378,13 +388,39 @@ let check ~is_operator_keeper patches =
         List.map (law_decl ~is_operator_keeper ~patch_id) walks)
       patches
   in
-  let cables =
+  let rows =
     List.concat_map
       (fun (patch_id, walks, cables) ->
-        List.map (law_cable ~patch_id ~walks) cables)
+        List.map
+          (fun (cable : Patchbay_signal.cable) ->
+             cable.filter, law_cable ~patch_id ~walks cable)
+          cables)
       patches
   in
-  Laws.check equal_law_walk equal_connector_keeper decls cables
+  let check_rules = Laws.check_with equal_law_walk equal_connector_keeper in
+  let paths =
+    List.filter
+      (fun (_, (cable : (_, _) Laws.cable)) ->
+         match cable.cable_from with
+         | Laws.From_connector_message _ | From_connector_answer _ -> true
+         | From_walk _ | From_other -> false)
+      rows
+  in
+  let cables = List.map snd rows in
+  match paths with
+  | [] -> Laws.check equal_law_walk equal_connector_keeper decls cables
+  | _ :: _ ->
+      let for_writer writer =
+        let inputs = List.filter_map (fun (filter, cable) ->
+            if Patchbay_signal.selects_writer filter writer then Some cable else None) paths
+        in
+        check_rules per_writer [] inputs
+      in
+      let overlaps =
+        List.concat_map for_writer Outside_text_vocabulary.channel_writers
+        |> List.sort_uniq Stdlib.compare
+      in
+      check_rules (fun rule -> not (per_writer rule)) decls cables @ overlaps
 
 (* What a refusal is about. *)
 type refused = Refused_walk of law_walk | Refused_connector_cable of connector_keeper
@@ -469,13 +505,11 @@ let refusal_to_string (refusal : refusal) =
         walk
   | Laws.Connector_message_twice _ ->
       Printf.sprintf
-        "%s: out.connector_message already starts a cable in an enabled patch, and \
-         one connector message opens one turn"
+        "%s: out.connector_message selects the same writer on multiple enabled cables"
         walk
   | Laws.Connector_answer_twice _ ->
       Printf.sprintf
-        "%s: out.connector_answer already starts a cable in an enabled patch, and \
-         one answer reaches its conversation once"
+        "%s: out.connector_answer selects the same writer on multiple enabled cables"
         walk
   | Laws.Connector_path_unpaired _ ->
       Printf.sprintf

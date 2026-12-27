@@ -113,7 +113,7 @@ val run_named :
   ?temperature:float ->
   ?accept:(Agent_core.Types.api_response -> bool) ->
   ?hooks:Agent_core.Hooks.hooks ->
-  ?approval_gate:Keeper_tool_approval_gate.t ->
+  ?approvals:Keeper_tool_approval_gate.protection ->
   raw_trace:Agent_core.Raw_trace.t option ->
   ?live_stream_consumer:bool ->
   (* Whether [on_event] delivers user-visible text deltas to a live consumer

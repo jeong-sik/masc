@@ -4,13 +4,16 @@ module Carried = Design_studio_carried
 module Designs = Design_studio_designs
 module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
+module Engine = Design_studio_engine
 module Exports = Design_studio_exports
 module Kit = Design_studio_kit
 module Pins = Design_studio_pins
 module Places = Design_studio_places
 module Ports = Design_studio_ports
+module Protocol = Design_studio_protocol
 module Releases = Design_studio_releases
 module Reply = Design_studio_reply
+module Rounds = Design_studio_rounds
 module S = Mcp_protocol.Mcp_types
 module Store = Design_studio_store
 module Words = Design_studio_words
@@ -19,13 +22,18 @@ open Result.Syntax
 
 (* -- What can be asked. -- *)
 
+type comparison_side = { draft : int; render : string }
+
 type reading =
   | Front of { from : int }
   | Design of { design : string; from : int }
   | Picture of { sha : string; from : int }
+  | Inspect of { design : string; place : Pins.place; picture : string }
+
+  | Compare of { design : string; frame : string; before : comparison_side; after : comparison_side }
 
 type act =
-  | Pin of { design : string; place : Pins.place; say : string }
+  | Pin of { design : string; place : Pins.place; picture : string option; say : string }
   | Unpin of { design : string; id : int }
   | Reader of { design : string; keeper : string; enabled : bool }
 
@@ -42,12 +50,18 @@ let kinds = Argument_shape.(
         if blank_at_an_end name then Error "must be the name of a Keeper, without blanks around it" else Ok name) text in
     let place = let+ draft = need "draft" from_one and+ frame = need "frame" text and+ x = need "x" count
       and+ y = need "y" count in
-      { Pins.draft; frame; x; y } in [
+      { Pins.draft; frame; x; y } in
+    let side = closed (let+ draft = need "draft" from_one and+ render = need "render" Words.sha in { draft; render }) in [
       "board", reads (let+ from = from "offset" in Front { from });
       "design", reads (let+ design = design and+ from = from "offset" in Design { design; from });
       "picture", reads (let+ sha = need "sha" Words.sha and+ from = from "from" in Picture { sha; from });
-      "pin", does (let+ design = design and+ place = place and+ say = need "say" text in
-                   Pin { design; place; say });
+      "inspect", reads (let+ design = design and+ place = place and+ picture = need "picture" Words.sha in
+                        Inspect { design; place; picture });
+      "compare", reads (let+ design = design and+ frame = need "frame" text
+                        and+ before = need "before" side and+ after = need "after" side in
+                        Compare { design; frame; before; after });
+      "pin", does (let+ design = design and+ place = place and+ picture = may "picture" Words.sha
+                   and+ say = need "say" text in Pin { design; place; picture; say });
       "unpin", does (let+ design = design and+ id = need "id" from_one in Unpin { design; id });
       "reader", does (let+ design = design and+ keeper = need "keeper" a_keeper and+ enabled = need "enabled" flag in
                       Reader { design; keeper; enabled }) ])
@@ -56,7 +70,7 @@ let action = Argument_shape.(closed (need "action" (by_kind kinds)))
 
 let tool =
   Ports.tool Lane_addon_call_context.operator_tool
-    "Read the designs and what people said, leave words at a place of a picture, or let a Keeper in."
+    "Read designs, measured elements and remarks, leave words at a place of a picture, or let a Keeper in."
     (Argument_shape.schema action)
 
 (* -- What is answered. A person reads the refusals. -- *)
@@ -129,25 +143,89 @@ let piece (kit : Kit.t) sha ~from : (Yojson.Safe.t, refusal) result =
                   "base64", `String (Base64.encode_string bytes) ]
                 @ if next < whole then [ "next", `Int next ] else []))
 
+(* A vote can keep a picture long after its measurements are gone. Never
+   project the measurements of a newer drawing onto that picture. *)
+let inspect (kit : Kit.t) name ({ draft; frame; x; y } : Pins.place) picture =
+  let* design = design_called kit name in
+  let* draft = found kit (fun db -> Drafts.find db ~design:name draft) ~none:"그런 시안이 없습니다." in
+  match Places.picture kit design draft frame with
+  | None -> refused Missing "이 화면의 측정값이 없습니다."
+  | Some shown when not (String.equal shown.picture picture) ->
+    refused Missing "지금 보는 그림과 측정한 그림이 다릅니다."
+  | Some shown when x >= shown.width || y >= shown.height -> refused Invalid "그림 밖의 위치입니다."
+  | Some shown ->
+    (match Engine.ask kit.engine ~until:kit.until (Protocol.inspect ~facts:shown.facts ~x ~y) with
+     | Ok path -> Ok path
+     | Error trouble ->
+       prerr_endline ("Design Studio could not read a measured element: " ^ Engine.words_of trouble);
+       refused Unavailable "요소 속성을 읽지 못했습니다.")
+
+let compare_drawings (kit : Kit.t) name frame before after =
+  let* design = design_called kit name in
+  let load side =
+    let* draft = found kit (fun db -> Drafts.find db ~design:name side.draft) ~none:"그런 시안이 없습니다." in
+    let shot (made : Drawings.made) =
+      List.find_opt (fun (shown : Protocol.shown) ->
+          String.equal shown.frame frame && String.equal (Places.render shown) side.render) made.drawn.shown in
+    match Drawings.latest kit.drawings { draft; brief = design.brief } with
+    | Some made ->
+      (match shot made with
+       | Some shown -> Ok (draft, made, shown)
+       | None -> refused Missing "비교할 화면이 바뀌었습니다. 시안을 다시 읽어 주세요.")
+    | None -> refused Missing "비교할 화면의 측정값이 없습니다." in
+  let* before, old, first = load before in
+  let* after, recent, second = load after in
+  if old.maker <> recent.maker then refused Invalid "같은 엔진과 브라우저에서 그린 화면끼리 비교할 수 있습니다."
+  else
+    let* change =
+      if after.parent = Some before.n then was_read (Store.read kit.store (fun db -> Drafts.change db ~design:name after.n))
+      else Ok None in
+    let marks = Option.bind change (fun (change : Drafts.change) -> change.marks) in
+    let texts lines = `List (List.map (fun line -> `String line) lines) in
+    match Engine.ask ~drawn_by:recent.maker kit.engine ~until:kit.until
+            (Protocol.differ ~before:[ first.facts ] ~after:[ second.facts ] ~marks) with
+    | Error trouble ->
+      prerr_endline ("Design Studio could not compare the drawings: " ^ Engine.words_of trouble);
+      refused Unavailable "두 화면의 차이를 읽지 못했습니다."
+    | Ok difference ->
+      let groups = match change with
+        | None ->
+          [ "changes", texts (List.map (fun (line : Protocol.changed) -> line.line) difference.changed);
+            "same", texts difference.same ]
+        | Some change ->
+          let report = Design_studio_judge.since ~before:old.drawn ~after:recent.drawn ~edited:change.edited difference in
+          [ "asked", texts report.asked; "followed", texts report.followed;
+            "unasked", texts report.unasked; "same", texts report.same ] in
+      Ok (`Assoc groups)
+
 (* -- Words at a place of a picture. -- *)
 
 (* The board shows up to twenty of them in one answer, and the host takes none
    that is longer than the package says. *)
 let longest_words = 10_000
 
-let pin (kit : Kit.t) name ({ draft; frame; x; y } as place : Pins.place) say =
+(* A round keeps the picture a person saw, even when the draft was drawn again. *)
+let on_a_vote (kit : Kit.t) name ({ draft; frame; x; y } : Pins.place) picture =
+  let+ rounds = was_read (Store.read kit.store (fun db -> Rounds.of_design db name)) in
+  let matches (shot : Rounds.shot) =
+    String.equal shot.frame frame && String.equal shot.picture picture && x < shot.width && y < shot.height in
+  List.exists (fun (round : Rounds.t) ->
+      Option.fold ~none:false ~some:(List.exists matches) (List.assoc_opt draft round.shown)) rounds
+
+let pin (kit : Kit.t) name ({ draft; frame; x; y } as place : Pins.place) picture say =
   let* () =
     if String_util.utf8_length say <= longest_words then Ok ()
     else refused Invalid (Printf.sprintf "말이 너무 깁니다. 한 번에 %d자까지 남길 수 있습니다." longest_words) in
   let* design = design_called kit name in
   let* draft = found kit (fun db -> Drafts.find db ~design:name draft) ~none:"그런 시안이 없습니다." in
-  let is_on_it = match Places.picture kit design draft frame with
-    | Some { width; height; _ } -> x < width && y < height
-    (* What a person was shown stays before them, also when the drawing is gone. *)
-    | None -> List.mem frame draft.frames in
+  let* is_on_it = match Places.picture kit design draft frame, picture with
+    | Some shown, Some sha when not (String.equal shown.picture sha) -> on_a_vote kit name place sha
+    | Some shown, _ -> Ok (x < shown.width && y < shown.height)
+    (* A missing drawing must not prevent a note. It supplies no measurements. *)
+    | None, _ -> Ok (List.mem frame draft.frames) in
   if not is_on_it then refused Missing "그런 자리가 없습니다."
   else
-    let+ pin = was_written (Pins.put kit.store ~design:name place say ~now:(kit.now ())) in
+    let+ pin = was_written (Pins.put kit.store ~design:name ~picture place say ~now:(kit.now ())) in
     Board.pin (Places.of_one kit design pin)
 
 let unpin (kit : Kit.t) name id : (Yojson.Safe.t, refusal) result =
@@ -173,9 +251,11 @@ let read kit = function
     let* design = design_called kit design in
     was_read (Board.design kit design ~from)
   | Picture { sha; from } -> piece kit sha ~from
+  | Inspect { design; place; picture } -> inspect kit design place picture
+  | Compare { design; frame; before; after } -> compare_drawings kit design frame before after
 
 let act kit = function
-  | Pin { design; place; say } -> pin kit design place say
+  | Pin { design; place; picture; say } -> pin kit design place picture say
   | Unpin { design; id } -> unpin kit design id
   | Reader { design; keeper; enabled } -> reader kit design keeper enabled
 

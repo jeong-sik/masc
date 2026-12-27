@@ -45,7 +45,9 @@ let drawing (kit : Kit.t) (design : Designs.t) draft =
                                        design reads what it is with %s."
                          nothing address (Tools.to_read address ~what:Tools.Report)))
 
-(* The tar is read before anything is kept. *)
+(* The tar is read before anything is kept. Whoever asks again has it packed and
+   written again, with the same bytes. That helps when the file is gone, and not
+   when this program cannot read what is in it. *)
 let packed (kit : Kit.t) (design : Designs.t) draft (plan : Releases.plan) =
   let* to_draw, drawn = drawing kit design draft in
   let question = Protocol.carry to_draw drawn ~name:design.name ~version:(Address.version plan.version)
@@ -53,11 +55,14 @@ let packed (kit : Kit.t) (design : Designs.t) draft (plan : Releases.plan) =
   let* tar = match Kit.ask_for_long kit kit.tars question with
     | None -> Error (Reply.Down (nothing ^ " yet: its files are still being packed. Send the same call again."))
     | Some answer -> Result.map_error Kit.refusal answer in
-  Result.map_error (fun why ->
-      Reply.Down (Printf.sprintf "%s: what the engine packed cannot be read: %s." nothing why)) (
-    let* tar = Result.map_error (fun why -> "the tar " ^ why) (Drawings.file kit.drawings tar) in
-    let+ carried = Carried.read ~design:design.name tar in
-    tar, carried)
+  let unread why = Printf.sprintf "%s: what the engine packed cannot be read: %s." nothing why in
+  let* tar = Result.map_error (fun why ->
+      Reply.Down (Printf.sprintf "%s Send the same call again. If that says the same, tell the operator."
+                    (unread ("the tar " ^ why))))
+      (Drawings.file kit.drawings tar) in
+  let+ carried = Result.map_error (fun why -> Reply.only_the_operator (unread why))
+      (Carried.read ~design:design.name tar) in
+  tar, carried
 
 (* -- What the Keeper hears. -- *)
 

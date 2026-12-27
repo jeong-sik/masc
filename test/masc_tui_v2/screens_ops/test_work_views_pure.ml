@@ -31,6 +31,7 @@ let goal ?(verdict = Wire_goals.Criterion_pending) ?(phase = Wire_goals.Executin
   ; measure = "6 stacked PRs"
   ; procedure = "verify the six TUI layers"
   ; criterion_revision = Some "d29e0181"
+  ; measurement = Masc_tui_protocol.Wire_goals.Measurement_not_recorded
   ; criterion_verdict = verdict
   ; last_review_note = None
   ; last_review_at = None
@@ -123,6 +124,25 @@ let json_cases =
         Alcotest.fail
           (Printf.sprintf "field %s is not a string: %s" k (Yojson.Safe.to_string other))
   in
+  let goal_measurement_is_data () =
+    let evidence = "note:[review](https://example.org/report)" in
+    let measurement = Wire_goals.Measurement_reported
+      { observed_value = "12 / 30"; evidence; actor = "operator"; recorded_at = "2026-12-26T00:00:00Z" }
+    in
+    let current = { (goal ()) with measurement } in
+    let observation = member "measurement" (Work_dive_content.json_of_goal current) in
+    Alcotest.(check (list string)) "the reported fields remain separate from the goal target"
+      ["reported"; "12 / 30"; "operator"; "2026-12-26T00:00:00Z"; evidence]
+      (List.map (str_field observation) ["state"; "observed_value"; "actor"; "recorded_at"; "evidence"]);
+    List.iter (fun (measurement, state) ->
+      let row = member "measurement" (Work_dive_content.json_of_goal { current with measurement }) in
+      Alcotest.(check string) "why a measurement is absent" state (str_field row "state");
+      Alcotest.(check bool) "the earlier value and evidence are absent" true
+        (member "observed_value" row = `Null && member "evidence" row = `Null))
+      [ Wire_goals.Measurement_criterion_mismatch, "criterion_mismatch"
+      ; Wire_goals.Measurement_not_recorded, "not_recorded"
+      ; Wire_goals.Measurement_unavailable "read failed", "unavailable" ]
+  in
   let goal_json_projects_the_layer_fields () =
     let json = Work_dive_content.json_of_goal (goal ()) in
     Alcotest.(check string) "the phase string" "executing" (str_field json "phase");
@@ -197,6 +217,8 @@ let json_cases =
   in
   [ Alcotest.test_case "a goal projects its layer fields" `Quick
       goal_json_projects_the_layer_fields
+  ; Alcotest.test_case "a goal exports only its current reported measurement" `Quick
+      goal_measurement_is_data
   ; Alcotest.test_case "a task projects every status variant" `Quick
       task_json_projects_every_status ]
 

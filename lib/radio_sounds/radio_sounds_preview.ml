@@ -79,13 +79,8 @@ let shortage zone today (s : Forecast.shortage) =
   item, `List [ minute; kinds; slots; recordings; key first s.first_slot; key last s.last_slot ]
 
 let counts keep items =
-  let add known (item : Forecast.material) =
-    if not (keep item) then known
-    else
-      let name = Reel.kind_name item.clip.kind in
-      let before = Option.value ~default:0 (List.assoc_opt name known) in
-      (name, before + 1) :: List.remove_assoc name known in
-  `Assoc (List.rev_map (fun (name, n) -> name, `Int n) (List.fold_left add [] items))
+  let clip (item : Forecast.material) = if keep item then Some item.clip else None in
+  Reel.counts (List.filter_map clip items)
 
 let month zone today (row : Forecast.month) =
   let* items = Masc_result_list.map (material zone) row.materials in

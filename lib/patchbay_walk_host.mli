@@ -86,6 +86,7 @@ val dispatch_run :
   config:Workspace.config ->
   exits:exits ->
   headline:string ->
+  ?rejection:Patchbay_task_input.rejection ->
   patch_id:string ->
   walk:Patchbay_walks.walk ->
   reviewer:Patchbay_walks.reviewer ->

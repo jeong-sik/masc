@@ -26,5 +26,11 @@ val can_read_fields :
   audience:Board_types.audience option -> bool
 val can_read : reader:reader -> Board_types.post -> bool
 
+val authorize_closure :
+  reader:reader -> action:[ `Close | `Reopen ] -> actor:Board_types.Agent_id.t ->
+  Board_types.post -> (unit, Board_types.board_error) result
+(** For the current row under the write lock. Reading on behalf of a Keeper
+    or administering the Board does not confer authorship. *)
+
 val can_post_in_sub_board : author_id:Board_types.Agent_id.t -> Board_types.sub_board -> bool
 (** Existing Open/member/owner posting policy; reader privilege is separate. *)

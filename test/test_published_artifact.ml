@@ -827,7 +827,24 @@ let test_workspace_http_permissions () = with_base (fun base_path ->
           "expected_workspace", `Assoc ["base_path", `String served.base_path; "masc_root", `String served.masc_root]]) in
         let legacy = Yojson.Safe.to_string (`Assoc ["id", `String artifact.id; "shared", `Bool true]) in
         check "unguarded sharing request is refused" 400 (post ~body:legacy admin_post "/api/v1/published-artifact-shares");
-        check "Admin enables external sharing" 200 (post ~body:share_body admin_post "/api/v1/published-artifact-shares");
+        let reader_base = "http://127.0.0.1:8935" in
+        let apply_share label =
+          let code, wire =
+            Masc_test_deps.with_http_base_url (Some reader_base) @@ fun () ->
+            request ~meth:"POST" ~body:share_body admin_post "/api/v1/published-artifact-shares"
+          in
+          check label 200 code;
+          let separator = "\r\n\r\n" in
+          match String_util.find_substring wire separator with
+          | None -> Alcotest.fail "expected an HTTP response body"
+          | Some index ->
+              let pos = index + String.length separator in
+              Yojson.Safe.from_string (String.sub wire pos (String.length wire - pos))
+        in
+        let enabled = apply_share "Admin enables external sharing" in
+        Alcotest.(check string) "enabled share points to the reader"
+          (reader_base ^ view)
+          (Yojson.Safe.Util.(enabled |> member "current_share_url" |> to_string));
         check "same sharing operation can be reconciled" 200 (post ~body:share_body admin_post "/api/v1/published-artifact-shares");
         check "explicitly shared document is anonymously readable" 200 (status [] doc);
         let has text response = String_util.contains_substring response text in
@@ -873,6 +890,14 @@ let test_workspace_http_permissions () = with_base (fun base_path ->
         check "invalid token does not become an anonymous shared read" 401 (status invalid doc);
         ignore (S.set_shared ~base_path ~id:artifact.id ~shared:false |> store_ok);
         check "revoked shared view returns 401" 401 (status [] view);
+        let replay = apply_share "replay after revocation" in
+        Alcotest.(check bool) "original receipt records the enable" true
+          (Yojson.Safe.Util.(replay |> member "receipt" |> member "snapshot" |> member "shared" |> to_bool));
+        Alcotest.(check bool) "the share is currently disabled" false
+          (Yojson.Safe.Util.(replay |> member "current" |> member "shared" |> to_bool));
+        Alcotest.(check bool) "the previous link is absent" true
+          (List.assoc_opt "current_share_url" (Yojson.Safe.Util.to_assoc replay) = Some `Null);
+        check "replay keeps the document private" 401 (status [] view);
         ignore (S.set_shared ~base_path ~id:artifact.id ~shared:true |> store_ok);
         Fs_compat.save_file (metadata_path base_path artifact.id) "{corrupt";
         let diagnostic = match S.read ~base_path ~id:artifact.id ~revision:None with

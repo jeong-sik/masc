@@ -293,9 +293,15 @@ val append : Workspace.config -> t -> unit
     after the row is written, before retention. The callback must not block,
     perform I/O or raise. A guard that refuses the write raises
     [Dated_jsonl.Append_guard_skipped]. An explicit [ts] selects the same
-    UTC partition for the row and the callback. *)
+    UTC partition for the row and the callback. Computes {!operator_disposition}
+    once for the persisted row and operator broadcast and returns it so callers
+    do not re-evaluate disposition side effects. *)
 val append_notifying_commit :
-  ?ts:float -> Workspace.config -> t -> on_committed:(string -> unit) -> unit
+  ?ts:float ->
+  Workspace.config ->
+  t ->
+  on_committed:(string -> unit) ->
+  operator_disposition_kind * operator_disposition_reason
 
 (** The Keeper's newest receipt row that is JSON; rows that are not JSON are
     passed over, and [None] is a store without such a row. The value is the

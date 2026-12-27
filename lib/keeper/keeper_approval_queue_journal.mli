@@ -60,7 +60,7 @@ val resolution_identity :
   resolution_origin -> Keeper_approval_queue_rules_types.decision_source * string option
 
 val journal_resolution :
-  expected_keeper:string ->
+  expected:Keeper_approval_queue_rules_types.pending_approval ->
   origin:resolution_origin ->
   base_path:string ->
   id:string ->

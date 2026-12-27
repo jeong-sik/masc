@@ -16,7 +16,7 @@ import { decided } from './decided.ts'
 import { idsIn } from './ids.ts'
 import { browser as program, drawing, start } from './program.ts'
 
-const PATIENT = { ...drawing, timeout: 300_000 }, FRAME = { width: 600, height: 500, fixed: false, dark: false }, INK = '#222'
+const PATIENT = { ...drawing, timeout: 300_000 }, FRAME = { width: 800, height: 500, fixed: false, dark: false }, INK = '#222'
 
 /** Elements go by their ids here. */
 interface Case {

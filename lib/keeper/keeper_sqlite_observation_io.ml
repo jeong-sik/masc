@@ -15,18 +15,39 @@ let exec ~error db ~operation sql =
   | rc when Sqlite3.Rc.is_success rc -> Ok ()
   | rc -> Error (sqlite_error error db operation rc)
   | exception (Sqlite3.Error detail | Sqlite3.SqliteError detail) -> Error (error ~operation ~detail)
+let prior_sqlite_error db =
+  try
+    let rc = Sqlite3.errcode db in
+    if Sqlite3.Rc.is_success rc || rc = Sqlite3.Rc.ROW then None else Some rc
+  with
+  | Sqlite3.Error _ | Sqlite3.SqliteError _ -> None
 let statement ~error ~on_cleanup db ~operation sql f =
   match Sqlite3.prepare db sql with
   | exception (Sqlite3.Error detail | Sqlite3.SqliteError detail) -> Error (error ~operation ~detail)
   | stmt ->
+      let prior_rc = ref None in
       Fun.protect ~finally:(fun () ->
         match Sqlite3.finalize stmt with
         | rc when Sqlite3.Rc.is_success rc -> ()
-        | rc -> on_cleanup ~operation:("finalize " ^ operation) ~detail:(Sqlite3.Rc.to_string rc)
+        | rc ->
+            (* SQLite's sqlite3_finalize returns the same error code as the
+               most recent failed step on the statement. Suppress the duplicate
+               cleanup warning when the body already reported that code. *)
+            (match !prior_rc with
+             | Some prev when prev = rc -> ()
+             | Some _ | None ->
+                 on_cleanup ~operation:("finalize " ^ operation) ~detail:(Sqlite3.Rc.to_string rc))
         | exception (Sqlite3.Error detail | Sqlite3.SqliteError detail) ->
             on_cleanup ~operation:("finalize " ^ operation) ~detail)
-        (fun () -> try f stmt with
-          (Sqlite3.Error detail | Sqlite3.SqliteError detail) -> Error (error ~operation ~detail))
+        (fun () ->
+          match f stmt with
+          | Ok _ as ok -> ok
+          | Error _ as err ->
+              prior_rc := prior_sqlite_error db;
+              err
+          | exception (Sqlite3.Error detail | Sqlite3.SqliteError detail) ->
+              prior_rc := prior_sqlite_error db;
+              Error (error ~operation ~detail))
 let bind_as ~error ~operation db stmt values =
   let rec loop index = function
     | [] -> Ok ()

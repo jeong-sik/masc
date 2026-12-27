@@ -352,6 +352,7 @@ let target_of_form (kind : Nav.inline_action_kind) =
   | Nav.Harness_overrule _
   | Nav.Task_cancel _
   | Nav.Goal_drop _
+  | Nav.Goal_measure_form _
   | Nav.Schedule_form
   | Nav.Connector_form
   | Nav.Repo_add_form
@@ -370,6 +371,7 @@ let target_of_form (kind : Nav.inline_action_kind) =
   | Nav.Ma_keeper_assign_form _
   | Nav.Ma_keeper_turn_form _
   | Nav.Board_comment _
+  | Nav.Board_author_form _
   | Nav.Github_token_form _
   | Nav.Code_finder_form
   | Nav.Code_search_form

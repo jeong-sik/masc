@@ -47,7 +47,8 @@ let check_rearm label expected = function
 
 module Registry_queue = Masc.Keeper_registry_event_queue
 
-let dashboard_reviewer name ~keeper:_ =
+let dashboard_reviewer name =
+  Masc.Keeper_approval_reviewer.For_testing.dashboard @@ fun ~keeper:_ ->
   match Authz_types.User_id.of_string name with
   | Ok user -> Some user
   | Error detail -> Alcotest.fail (Authz_id.error_to_string detail)

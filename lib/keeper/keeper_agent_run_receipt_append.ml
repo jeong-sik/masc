@@ -5,10 +5,12 @@ let append_with_coverage_gap
       ~trace_id
       ~on_committed
       ~on_appended
-  : (unit, string) result
+  : (Keeper_execution_receipt.operator_disposition, string) result
   =
   try
-    Keeper_execution_receipt.append_notifying_commit config receipt ~on_committed;
+    let disposition =
+      Keeper_execution_receipt.append_notifying_commit config receipt ~on_committed
+    in
     (match on_appended () with
      | () -> ()
      | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
@@ -16,7 +18,7 @@ let append_with_coverage_gap
      | exception exn ->
        Log.Keeper.warn ~keeper_name "receipt committed but manifest callback failed: %s"
          (Printexc.to_string exn));
-    Ok ()
+    Ok disposition
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | e when Keeper_owner_signals.is_owner_cancel_reason e -> raise e

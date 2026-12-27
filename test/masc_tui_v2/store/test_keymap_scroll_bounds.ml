@@ -210,7 +210,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       artifact = List.hd many_artifacts;
       content = "";
       revisions = [];
-      sharing = Some { shared = false; version = 0 };
+      sharing = Some { access = Wire_artifacts.Private; version = 0 };
     }
   in
   let m_art_tall =
@@ -897,7 +897,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       artifact = mv_art;
       content = mv_preview;
       revisions = [];
-      sharing = Some { shared = false; version = 0 };
+      sharing = Some { access = Wire_artifacts.Private; version = 0 };
     }
   in
   let m_mv =
@@ -1333,6 +1333,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
             keeper = "alpha";
             tool_name = "deploy";
             input_json = gate_json;
+            decision_route = Some Dashboard_gate;
             waiting_s = Some 5.0;
             phase = "pending";
           }));

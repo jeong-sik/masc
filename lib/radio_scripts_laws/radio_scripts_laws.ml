@@ -343,3 +343,51 @@ let full_hearing introduced spoken played ended length before =
 
 let reusable approved complete same_recording same_note =
   (&&) ((&&) ((&&) approved complete) same_recording) same_note
+
+(** val on_shelf : string option -> script -> bool **)
+
+let on_shelf reader s =
+  match reader with
+  | Some actor -> (=) actor s.sc_author
+  | None -> true
+
+(** val listed : string option -> bool -> bool -> script -> bool **)
+
+let listed reader archive current s =
+  (&&) (on_shelf reader s) ((||) archive ((&&) (outstanding s) current))
+
+type notice =
+| Invitation
+| Returned
+
+(** val open_notice : notice -> string -> bool -> bool -> script -> bool **)
+
+let open_notice kind actor current first s =
+  (&&) current
+    (match kind with
+     | Invitation ->
+       (match s.sc_state with
+        | In_review -> first
+        | Sent_back -> false
+        | Queued -> false
+        | Cancelled -> false)
+     | Returned ->
+       (match s.sc_state with
+        | In_review -> false
+        | Sent_back -> (&&) first (on_shelf (Some actor) s)
+        | Queued -> on_shelf (Some actor) s
+        | Cancelled -> false))
+
+(** val history_for :
+    bool -> bool -> 'a1 -> 'a1 list -> int option -> ('a1 list * int option)
+    option **)
+
+let history_for invitation older offered versions oldest =
+  if invitation
+  then if older then None else Some ((offered :: []), None)
+  else let cursor =
+         match oldest with
+         | Some n -> if (<) (Stdlib.Int.succ 0) n then Some n else None
+         | None -> None
+       in
+       Some (versions, cursor)

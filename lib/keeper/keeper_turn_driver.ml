@@ -210,7 +210,7 @@ let run_named
     ?temperature
     ?(accept = fun (_ : Agent_core.Types.api_response) -> true)
     ?hooks
-    ?approval_gate
+    ?(approvals : Keeper_tool_approval_gate.protection option)
     ~raw_trace
     ?live_stream_consumer
     ?on_event
@@ -522,7 +522,7 @@ let run_named
         ; outbox_viewer
         ; read_retained_media
         ; accept
-        ; approval_gate
+        ; approval_gate = Option.bind approvals (fun guards -> guards.chat)
         ; raw_trace
         ; checkpoint_sidecar
         ; cache_system_prompt
@@ -623,9 +623,22 @@ let run_named
             (Keeper_image_read.admission_hook
                ~accepts_image_input:surface.accepts_image_input) }
       in
-      let hooks = Some (match hooks with
-        | None -> image_hooks
-        | Some hooks -> Agent_core.Hooks.compose ~outer:image_hooks ~inner:hooks)
+      (* The chat hook runs in Keeper_attempt_config for native clients.
+         Official clients have no chat callback, including on failover.
+         Running both hooks would consume an approval and immediately ask
+         again for the same tool call. *)
+      let hooks_for (chat : Keeper_tool_approval_gate.t option) =
+        let guarded =
+          match chat, approvals with
+          | Some _, _ | None, None -> hooks
+          | None, Some { unattended; _ } ->
+            let outer = { Agent_core.Hooks.empty with pre_tool_use = Some unattended } in
+            Some (Agent_core.Hooks.compose ~outer
+                    ~inner:(Option.value hooks ~default:Agent_core.Hooks.empty))
+        in
+        Some (match guarded with
+          | None -> image_hooks
+          | Some inner -> Agent_core.Hooks.compose ~outer:image_hooks ~inner)
       in
       match
         Keeper_attempt_admission.check
@@ -717,7 +730,7 @@ let run_named
             ; accepts_image_input = surface.accepts_image_input
             ; tools = surface.tools
             ; loading_plan = surface.loading_plan
-            ; hooks
+            ; hooks = hooks_for None
             ; goal_blocks = input.attempt_goal_blocks
             ; initial_messages = input.attempt_initial_messages
             ; argument_source
@@ -744,7 +757,7 @@ let run_named
             ; lane_attempt_index = idx
             ; has_remaining_candidates = ahead.has_remaining_candidates
             ; surface
-            ; hooks
+            ; hooks = hooks_for agent_core_turn.request.approval_gate
             ; admit_input
             ; eager_images = eager_request_images
             ; project_images

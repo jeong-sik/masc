@@ -437,6 +437,10 @@ let with_share_lock ~base_path ~id f =
         (File_lock_eio.durable_lock_error_to_string error);
       value)
 
+let revisions_with_share ~base_path ~id =
+  with_share_lock ~base_path ~id (fun artifact state ->
+    Ok (Share.snapshot state, artifact.Published_artifact.revisions))
+
 (* Capture admission and the exact revision together. Blob fetching can run
    outside the lock because the selected body is content-addressed. *)
 let read_with_share_after_select ~after_select ~base_path ~id ~revision ~allow_private =

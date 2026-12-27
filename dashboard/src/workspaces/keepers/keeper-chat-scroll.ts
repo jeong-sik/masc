@@ -1,17 +1,19 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useSignal } from '@preact/signals-react'
+import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 
-/** This close to the end counts as reading the newest message. */
-const NEAR_BOTTOM_PX = 72
+type Reading = 'following' | 'earlier' | 'unseen'
+
+/** Scroll heights are whole CSS pixels, but scrollTop can be fractional. */
+function atEnd(list: HTMLElement): boolean {
+  return Math.ceil(Math.max(0, list.scrollTop)) + list.clientHeight >= list.scrollHeight
+}
 
 /** Where the reader is in the conversation, and whether it follows new messages. */
 export interface TranscriptScroll {
   readonly listRef: RefObject<HTMLDivElement | null>
   readonly feedRef: RefObject<HTMLDivElement | null>
-  readonly isNearBottom: boolean
-  /** Changes at the end of the conversation since the reader scrolled away from it. */
-  readonly unseenBelow: number
+  readonly latest: { readonly hasUnseen: boolean; readonly go: () => void } | null
   readonly onScroll: () => void
-  readonly toBottom: (behavior?: ScrollBehavior) => void
   /** The next draw goes to the end, wherever the reader is. */
   readonly forceBottom: () => void
   /** Notes the view before older messages are put above it, so the next draw keeps it in place. */
@@ -31,50 +33,64 @@ interface TranscriptTail {
 export function useTranscriptScroll(): TranscriptScroll {
   const listRef = useRef<HTMLDivElement>(null)
   const feedRef = useRef<HTMLDivElement>(null)
-  const [isNearBottom, setIsNearBottom] = useState(true)
-  const [unseenBelow, setUnseenBelow] = useState(0)
-  const sticks = useRef(true)
+  // A bookmark and the next streamed fragment can arrive in the same frame.
+  // The scroll handler and the rendered control share one synchronous state.
+  const reading = useSignal<Reading>('following')
+  // A write takes effect immediately, but its scroll event can arrive after
+  // the composer has resized the list and before ResizeObserver runs.
+  const pendingEnd = useRef<number | null>(null)
   const forced = useRef(true)
   const heldPlace = useRef<{ readonly scrollHeight: number; readonly scrollTop: number } | null>(null)
   const drawnTail = useRef('')
 
-  const toBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
+  const toBottom = useCallback(() => {
     const list = listRef.current
     if (!list) return
-    sticks.current = true
-    setIsNearBottom(true)
-    setUnseenBelow(0)
-    if (behavior === 'auto' || typeof list.scrollTo !== 'function') {
-      list.scrollTop = list.scrollHeight
-    } else {
-      list.scrollTo({ top: list.scrollHeight, behavior })
-    }
-  }, [])
+    reading.value = 'following'
+    const before = list.scrollTop
+    list.scrollTop = list.scrollHeight
+    // Record the clamped position, including any fractional part. A second
+    // write to the same position must leave the first notification pending.
+    if (list.scrollTop !== before) pendingEnd.current = list.scrollTop
+  }, [reading])
+
+  const go = useCallback(() => {
+    toBottom()
+    listRef.current?.focus({ preventScroll: true })
+  }, [toBottom])
 
   useEffect(() => {
     const feed = feedRef.current
-    if (!feed || typeof ResizeObserver === 'undefined') return
+    const list = listRef.current
+    if (!feed || !list || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(() => {
-      if (sticks.current) toBottom()
+      if (heldPlace.current) return
+      if (reading.peek() === 'following') toBottom()
+      else if (atEnd(list)) reading.value = 'following'
     })
     observer.observe(feed)
+    // A growing draft or the software keyboard can resize the history while
+    // leaving every message the same size.
+    observer.observe(list)
     return () => observer.disconnect()
-  }, [toBottom])
+  }, [reading, toBottom])
 
   const onScroll = useCallback(() => {
     const list = listRef.current
     if (!list) return
-    const near = list.scrollHeight - list.scrollTop - list.clientHeight <= NEAR_BOTTOM_PX
-    sticks.current = near
-    setIsNearBottom(near)
-    if (near) setUnseenBelow(0)
-  }, [])
+    const expected = pendingEnd.current
+    pendingEnd.current = null
+    if (list.scrollTop === expected && reading.peek() === 'following') return
+    if (atEnd(list)) reading.value = 'following'
+    else if (reading.peek() === 'following') reading.value = 'earlier'
+  }, [reading])
 
   const forceBottom = useCallback(() => {
     forced.current = true
   }, [])
   const holdPlace = useCallback(() => {
     const list = listRef.current
+    pendingEnd.current = null
     if (list) heldPlace.current = { scrollHeight: list.scrollHeight, scrollTop: list.scrollTop }
   }, [])
   const releasePlace = useCallback(() => {
@@ -82,15 +98,14 @@ export function useTranscriptScroll(): TranscriptScroll {
   }, [])
 
   const reset = useCallback(() => {
-    sticks.current = true
+    pendingEnd.current = null
+    reading.value = 'following'
     forceBottom()
     releasePlace()
-    setIsNearBottom(true)
-    setUnseenBelow(0)
-  }, [forceBottom, releasePlace])
+  }, [reading, forceBottom, releasePlace])
 
   /** Moves the view after a draw: keeps the held place, goes to the end when
-   *  forced or following, and otherwise counts what the reader has not seen. */
+   *  forced or following, and otherwise notes the change below. */
   const follow = useCallback(({ signature, rowCount, isLoading }: TranscriptTail) => {
     const list = listRef.current
     if (!list) return
@@ -106,19 +121,20 @@ export function useTranscriptScroll(): TranscriptScroll {
     if (forced.current) {
       if (rowCount > 0 || !isLoading) {
         forced.current = false
-        toBottom('auto')
+        toBottom()
       }
       return
     }
     if (!changed) return
-    if (sticks.current) {
-      toBottom('auto')
+    if (reading.peek() === 'following') {
+      toBottom()
     } else if (rowCount > 0) {
-      setUnseenBelow((count) => count + 1)
+      reading.value = 'unseen'
     }
-  }, [toBottom])
+  }, [reading, toBottom])
 
-  return { listRef, feedRef, isNearBottom, unseenBelow, onScroll, toBottom, forceBottom, holdPlace, releasePlace, reset, follow }
+  const latest = reading.value === 'following' ? null : { hasUnseen: reading.value === 'unseen', go }
+  return { listRef, feedRef, latest, onScroll, forceBottom, holdPlace, releasePlace, reset, follow }
 }
 
 export function useFollowTail({ follow }: TranscriptScroll, { signature, rowCount, isLoading }: TranscriptTail): void {

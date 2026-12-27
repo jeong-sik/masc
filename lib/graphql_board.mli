@@ -24,6 +24,10 @@ type post_row
 (** One post as this caller reads it: with their vote and reactions, and with
     its comments and predecessors, read when a query asks for them. *)
 
+val author_revision : Board.post -> string
+(** A projection of the post under the author's control. Check it against
+    the current post under the write lock, after checking authorship. *)
+
 type comment_row
 (** One comment as this caller reads it. *)
 

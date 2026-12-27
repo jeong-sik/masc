@@ -1,10 +1,13 @@
 (** Dashboard_harness_health — operator label intake for [POST /api/v1/dashboard/harness-label]. *)
 
 type label_request =
-  { label_notes_hash : string
+  { label_notes_hash : Eval_calibration.notes_hash
   ; label_verdict : Eval_calibration.label_verdict
   ; label_reason : string
+  ; selected_note : Harness_note.t option
   }
+
+type write_error = Note_changed | Source_unavailable
 
 (* The label is the verdict the human holds, in the calibration vocabulary —
    not agreement with the machine. Divergence mining compares this against
@@ -12,7 +15,7 @@ type label_request =
    agrees with a rejection records a reject label. *)
 let parse_label_body body =
   match Yojson.Safe.from_string body with
-  | exception Yojson.Json_error message -> Error ("body is not JSON: " ^ message)
+  | exception Yojson.Json_error _ -> Error "body is not JSON"
   | `Assoc fields ->
     let string_of name =
       match List.assoc_opt name fields with
@@ -21,12 +24,12 @@ let parse_label_body body =
       | None -> Error (Printf.sprintf "missing field %S" name)
     in
     let open Result.Syntax in
-    let* label_notes_hash = string_of "notes_hash" in
     let* () =
-      if String_util.is_lowercase_sha256_hex label_notes_hash
-      then Ok ()
-      else Error "notes_hash must be 64 lowercase hex characters"
+      Json_decode_fields.object_members ~context:"harness label"
+        ~required:[ "notes_hash"; "verdict"; "reason" ] ~optional:[ "shared_note" ] fields
     in
+    let* notes_hash = string_of "notes_hash" in
+    let* label_notes_hash = Eval_calibration.notes_hash_of_string notes_hash in
     let* label_verdict =
       match string_of "verdict" with
       | Ok "approve" -> Ok Eval_calibration.Approve_label
@@ -38,12 +41,43 @@ let parse_label_body body =
       | Error _ as e -> e
     in
     let* label_reason = Result.map String.trim (string_of "reason") in
-    Ok { label_notes_hash; label_verdict; label_reason }
+    let* selected_note =
+      match List.assoc_opt "shared_note" fields with
+      | None -> Ok None
+      | Some (`String text) -> Result.map Option.some (Harness_note.of_string text)
+      | Some _ -> Error "shared_note must be a string from the preview"
+    in
+    Ok { label_notes_hash; label_verdict; label_reason; selected_note }
   | _ -> Error "body must be a JSON object"
 ;;
 
-let record_operator_label ~base_path ~labeler
-    { label_notes_hash; label_verdict; label_reason } =
-  Eval_calibration.record_human_label ~base_path ~notes_hash:label_notes_hash
-    ~human_verdict:label_verdict ~labeler ~reason:label_reason
+(* A correction can be recorded independently of the original. A quotation
+   is an explicit choice and must still be exactly what the operator saw. *)
+let checked_note ~(config : Workspace.config) ~notes_hash = function
+  | None -> Ok None
+  | Some selected ->
+      let module Cal = Eval_calibration in
+      match Cal.read_evaluator_window ~base_path:config.base_path () with
+      | Error _ -> Error Source_unavailable
+      | Ok window ->
+          let matches ((row : Cal.verdict_record), _) = row.notes_hash = notes_hash in
+          match List.find_opt matches (Cal.latest_judgments window) with
+          | None -> Error Note_changed
+          | Some (verdict, _) ->
+              match Harness_submission.read ~config verdict with
+              | Ok (Some original) when original = selected -> Ok (Some original)
+              | Ok (Some _ | None)
+              | Error (Harness_submission.Original_missing | Harness_submission.Original_mismatch) ->
+                  Error Note_changed
+              | Error (Harness_submission.Original_unreadable | Harness_submission.Note_unreadable) ->
+                  Error Source_unavailable
+;;
+
+let record_operator_label ~config ~labeler
+    { label_notes_hash; label_verdict; label_reason; selected_note } =
+  let open Result.Syntax in
+  let* shared_note = checked_note ~config ~notes_hash:label_notes_hash selected_note in
+  Eval_calibration.record_human_label ~base_path:config.base_path ~shared_note
+    ~notes_hash:label_notes_hash ~human_verdict:label_verdict ~labeler ~reason:label_reason;
+  Ok ()
 ;;

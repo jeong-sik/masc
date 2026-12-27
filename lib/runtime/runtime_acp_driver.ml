@@ -204,6 +204,7 @@ type driver_profile =
   ; default_command : string
   ; default_args : string list
   ; env_set : (string * string) list
+  ; allowed_inherited_env : string list
   ; default_strip_env : string list
   ; default_strip_env_prefixes : string list
   ; mcp_wiring : mcp_wiring

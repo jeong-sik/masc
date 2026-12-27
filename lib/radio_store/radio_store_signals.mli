@@ -126,5 +126,9 @@ val last_delivered : Radio_store_database.t -> binding:string -> coalesce:string
 val cued : Radio_store_database.t -> string -> outputs:string list -> until:float -> (bool, string) result
 (** Whether a cue to prepare came or can still come before an instant. *)
 
+val watching : Radio_store_database.t -> string list -> ((kept * Laws.watch) list, string) result
+(** The same receipt watch with the original line and assignment, inside
+    the caller's snapshot. *)
+
 val watched : Radio_store_database.t -> string list -> ((string * Laws.watch) list, string) result
 (** Those of the signals whose right receipt may still come. *)

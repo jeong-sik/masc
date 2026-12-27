@@ -43,6 +43,6 @@ val select_direct_operation
   -> source:Keeper_chat_operation_payload.decoded_source
   -> message:string
   -> (request option, string) result
-(** Match a fresh direct operation and its actual reply route to the recent
-    ingress receipt. Use the original operation body before any prompt
+(** Match a direct operation and its actual reply route to the recorded
+    original ingress receipt. Use the original operation body before any prompt
     annotation or batching. Read Memory separately on each eligible attempt. *)

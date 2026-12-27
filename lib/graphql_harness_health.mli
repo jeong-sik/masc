@@ -50,6 +50,7 @@ type harness_verdict_row = {
   hvr_reason : string;
   hvr_evaluator_runtime : string;
   hvr_notes_hash : string;
+  hvr_verification_id : string option;
 }
 
 type harness_health_snapshot = {
@@ -100,7 +101,11 @@ val validate_harness_health_window :
   since:string option -> until:string option -> (string option * string option, string) result
 
 val load_harness_health_snapshot :
-  ?since:string -> ?until:string -> base_path:string -> unit -> harness_health_snapshot
+  ?since:string -> ?until:string -> base_path:string -> unit ->
+  (harness_health_snapshot, Dated_jsonl.read_error) result
 
 val harness_health_snapshot_typ :
   (Graphql_request_context.ctx, harness_health_snapshot option) Gql_field_error.Schema.typ
+
+val corrections_field : (Graphql_request_context.ctx, unit) Gql_field_error.Schema.field
+(** Administrator read of the most recent distinct submissions in the evaluator window. *)

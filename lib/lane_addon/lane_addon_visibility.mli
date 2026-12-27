@@ -5,6 +5,7 @@ type visibility = Shared | Operator_only | Keeper_only of string
 val visibility_to_json : visibility -> Yojson.Safe.t
 
 val visibility_of_fields : (string * Yojson.Safe.t) list -> (visibility, string) result
+(** The audience stored on a question or a broadcast with no binding. *)
 
 val narrow_by_records : binding:Yojson.Safe.t -> visibility -> (visibility, string) result
 (** Record grants read what not everyone may read, so a binding with a
@@ -13,8 +14,8 @@ val narrow_by_records : binding:Yojson.Safe.t -> visibility -> (visibility, stri
 
 val effective_visibility : (string * Yojson.Safe.t) list -> (visibility, string) result
 (** Who may read what a saved record kept: {!visibility_of_fields} narrowed by
-    the [binding] the record carries. A record without a binding is an
-    [Error]. *)
+    the [binding] the record carries. A missing or duplicate binding is
+    an [Error]. *)
 
 val can_read : Lane_addon_sources.access -> visibility -> bool
 
@@ -36,7 +37,8 @@ type reader = { access : Lane_addon_sources.access; keeper_caller : Keeper_acces
 
 val reader_of_request : Auth_gate.authenticated -> reader
 (** The reader a request to the dashboard is, over HTTP or GraphQL: an Admin
-    who signed in without a PAT configures; an Admin's PAT, a member and a
+    who signed in without a PAT and holds [CanAdmin] configures.
+    A read-only Admin session, an Admin's PAT, a member and a
     service credential hold the Lane authority of their own name; a Player
     holds none. *)
 

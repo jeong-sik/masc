@@ -300,7 +300,7 @@ let describe = function
 
 let same_string_option = Option.equal String.equal
 
-let same_route a b =
+let same_record a b =
   match a, b with
   | Dashboard { thread_id = left }, Dashboard { thread_id = right } ->
     String.equal left right
@@ -374,13 +374,15 @@ let same_route a b =
     && String.equal a.user_id b.user_id
   | Keeper { keeper_name = left }, Keeper { keeper_name = right } ->
     String.equal left right
-  | Unrouted _, Unrouted _ -> false
-  (* Distinct-constructor pairs share no route. Listing the constructors
+  | Unrouted left, Unrouted right -> String.equal left.reason right.reason
+  (* Distinct constructors never identify the same record. Listing the constructors
      explicitly (not [_]) keeps this exhaustive: a new variant forces a
      compile error here rather than silently defaulting to [false]. *)
   | ( (Dashboard _ | Discord _ | Slack _ | Imessage _ | Telegram _ | Gate _ | Keeper _ | Unrouted _)
     , (Dashboard _ | Discord _ | Slack _ | Imessage _ | Telegram _ | Gate _ | Keeper _ | Unrouted _) )
     -> false
+
+let same_route a b = is_routable a && same_record a b
 
 (* The delivery location is enough to hold the order of a Slack thread
    while its app is being verified. It never authorizes another message. *)

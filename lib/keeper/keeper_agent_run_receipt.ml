@@ -224,15 +224,6 @@ let finalize
     ; extra_system_context_injected_size
     }
   in
-  let disposition, reason = Keeper_execution_receipt.operator_disposition receipt in
-  let operator_disposition =
-    Some ({ disposition; reason } : Keeper_agent_result.operator_disposition)
-  in
-  let turn_result_with_operator_disposition =
-    match turn_result with
-    | Ok result -> Ok { result with operator_disposition }
-    | Error _ -> turn_result
-  in
   let receipt_path = ref None in
   let receipt_manifest_decision ?receipt_append_ok () =
     `Assoc
@@ -289,7 +280,8 @@ let finalize
       ~status ~decision ?receipt_path:!receipt_path ?tool_call_log_path ()
     |> Keeper_runtime_manifest.append_best_effort ~site config
   in
-  let receipt_append_outcome : (unit, string) result =
+  let receipt_append_outcome :
+      (Keeper_execution_receipt.operator_disposition, string) result =
     Keeper_agent_run_receipt_append.append_with_coverage_gap
       ~config
       ~receipt
@@ -303,6 +295,15 @@ let finalize
           ~site:"receipt_appended"
           Keeper_runtime_manifest.Receipt_appended)
   in
+  let turn_result_with_operator_disposition =
+    match turn_result, receipt_append_outcome with
+    | Ok result, Ok (disposition, reason) ->
+      let operator_disposition =
+        Some ({ disposition; reason } : Keeper_agent_result.operator_disposition)
+      in
+      Ok { result with operator_disposition }
+    | Ok _, Error _ | Error _, (Ok _ | Error _) -> turn_result
+  in
   Keeper_agent_run_phase5_task_link.run ~config ~keeper_name:meta.name
     ~trace_id:meta.runtime.trace_id ~task_id:acc.meta.current_task_id ~execution_scope;
   (* A recorded attempt can describe either outcome. A successful
@@ -313,7 +314,9 @@ let finalize
          Keeper_internal_error.core_error_of_masc_internal_error
            (Keeper_internal_error.Receipt_persistence_failed { detail }))
       turn_result_with_operator_disposition
-      receipt_append_outcome
+      (Result.map
+         (fun (_ : Keeper_execution_receipt.operator_disposition) -> ())
+         receipt_append_outcome)
   in
   let final_status =
     if Turn_fsm_laws.Finish.succeeded final_result then "ok" else "error"
@@ -331,10 +334,7 @@ let finalize
                  | Ok _ -> "ok"
                  | Error _ -> "error") );
             ( "receipt_append_ok",
-              `Bool
-                (match receipt_append_outcome with
-                 | Ok () -> true
-                 | Error _ -> false) );
+              `Bool (Result.is_ok receipt_append_outcome) );
             ("terminal_reason_code", `String terminal_reason_code);
           ])
       Keeper_runtime_manifest.Turn_finished);

@@ -281,6 +281,47 @@ let test_a_call_the_cable_is_not_for_stays_with_the_mode () =
       check_ends "and no cable took it" [] heard))
 ;;
 
+let test_effects_choose_their_own_judges () =
+  with_gate (fun config base_path ->
+    set_mode config Mode.Always_allow;
+    let wire ~file ~judge takes =
+      Cable.write ~base_path ~file
+        (Cable.patch ~takes ~judge ~keeper:keeper_name ())
+    in
+    let routes first second =
+      wire ~file:first ~judge:"first-judge" "effect:posts_elsewhere";
+      wire ~file:second ~judge:"second-judge" "effect:persists,runs_code"
+    in
+    let route does =
+      match decide (post ~base_path ~does "a call") with
+      | Gate.Allow { source = Gate.Judged_by_cable { patch_id; judge_id; _ }; _ } ->
+        patch_id, judge_id
+      | result -> failf "expected a decision on the selected cable, got %s" (said result)
+    in
+    Cable.with_host (fun () -> lets_run) (fun heard ->
+      List.iter
+        (fun (a, b) ->
+           routes (a ^ ".toml") (b ^ ".toml");
+           check (pair string string) "the posting judge" (a, "first-judge") (route Kind.Posts_elsewhere);
+           check (pair string string) "the other judge" (b, "second-judge") (route Kind.Runs_code);
+           check (pair string string) "both effects" (b, "second-judge") (route Kind.Persists);
+           match decide (post ~base_path ~does:Kind.Hands_off "another call") with
+           | Gate.Allow { source = Gate.Workspace_always_allow; _ } -> ()
+           | result -> failf "an unselected effect changed policy: %s" (said result))
+        [ "a", "b"; "b", "a" ];
+      check int "one judgment per selected call" 6 (List.length heard.judged));
+    (* Switching the matching path during a judgment cannot move a verdict
+       to the new cable, even if both declarations are independently sound. *)
+    Cable.with_host
+      (fun () ->
+         routes "a.toml" "b.toml";
+         lets_run)
+      (fun _ ->
+         match decide (post ~base_path "move while reading") with
+         | Gate.Refused { stop = Laws.Stop_path_changed; _ } -> ()
+         | result -> failf "the first verdict survived a move: %s" (said result)))
+;;
+
 let waits_for_person ~base_path id =
   match AQ.get_pending_entry_for_workspace ~base_path ~id |> get storage_error with
   | Some entry -> Masc.Keeper_gate_person.waits_for_person ~base_path entry
@@ -861,6 +902,7 @@ let () =
         ; test_case "a permission needs no judge" `Quick test_a_permission_needs_no_judge
         ; test_case "a call the cable is not for" `Quick
             test_a_call_the_cable_is_not_for_stays_with_the_mode
+        ; test_case "effects select one judge across patches" `Quick test_effects_choose_their_own_judges
         ; test_case "unread patches leave it to a person" `Quick
             test_an_unread_patch_leaves_the_call_to_a_person
         ; test_case "a person is asked once" `Quick

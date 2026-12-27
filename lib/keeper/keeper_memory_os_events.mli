@@ -20,10 +20,15 @@
 type event_kind =
   | Retrieved of { query : string }
   (** The fact was among the results [keeper_memory_search] or
-      [keeper_memory_select] returned for [query]. A fact that left Memory is
-      retrieved too when a search over what left ([source=absorbed],
+      [keeper_memory_select] returned for a non-blank [query]. A fact that left
+      Memory is retrieved too when a search over what left ([source=absorbed],
       [dropped] or [all]) returns it. Assessment without delivery does not
       create a retrieval event. *)
+  | Browsed
+  (** The fact was among the results [keeper_memory_search] returned for an
+      unfiltered browse or pagination call (blank [query]). Counts toward
+      retrieval history and carries [observed_version] receipts like
+      {!Retrieved}, without a [query] field. *)
 
 type observed_version =
   { retrieval_id : string
@@ -52,11 +57,12 @@ val suffix : string
 (** {1 Codec}
 
     One JSON object per line. [recorded_at], [memory_id], [trace_id], [kind]
-    and the kind's payload ([query]). [observed_version] is present only for
-    recorded snapshot receipts. The decoder rejects a missing, extra or
-    duplicate field, an unknown kind token (including the [retracted] and
-    [revised] rows earlier builds wrote), a non-finite time, a string that is
-    not a memory id, and a blank [query]. *)
+    and the kind's payload ([query] for [retrieved], none for [browsed]).
+    [observed_version] is present only for recorded snapshot receipts. The
+    decoder rejects a missing, extra or duplicate field, an unknown kind token
+    (including the [retracted] and [revised] rows earlier builds wrote), a
+    non-finite time, a string that is not a memory id, and a blank [query] on
+    [retrieved]. *)
 
 val event_to_json : event -> Yojson.Safe.t
 val event_of_json : Yojson.Safe.t -> (event, Keeper_memory_os_types.wire_error) result

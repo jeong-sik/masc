@@ -1116,7 +1116,9 @@ let test_search_records_a_retrieval_per_ordinary_match () =
     (fun (e : Events.event) ->
        (match e.kind with
         | Events.Retrieved { query } ->
-          Alcotest.(check string) "the query is recorded" "alpha beta" query);
+          Alcotest.(check string) "the query is recorded" "alpha beta" query
+        | Events.Browsed ->
+          Alcotest.fail "non-blank query should record Retrieved, not Browsed");
        Alcotest.(check string)
          "the turn is recorded"
          (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
@@ -1191,6 +1193,8 @@ let test_search_records_a_retrieval_of_a_fact_that_left () =
      Alcotest.(check string) "the query is recorded" "west" query;
      Alcotest.(check string) "the turn is recorded"
        (Keeper_id.Trace_id.to_string meta.runtime.trace_id) trace_id
+   | { Events.kind = Events.Browsed; _ } :: _ ->
+     Alcotest.fail "non-blank dropped search should record Retrieved, not Browsed"
    | [] -> Alcotest.fail "no event after a dropped search");
   (match List.rev (Fs_compat.load_jsonl
                      (Masc.Keeper_types_support.keeper_decision_log_path config meta.name)) with
@@ -1201,6 +1205,76 @@ let test_search_records_a_retrieval_of_a_fact_that_left () =
   Alcotest.(check (list string)) "source=all records current and left facts alike"
     (List.sort String.compare [ id ordinary; id retired; id removed ]) (search "all" "west");
   Alcotest.(check (list string)) "a miss records nothing" [] (search "dropped" "nothing here")
+;;
+
+let test_blank_query_search_records_browsed_events_and_retrieval_id () =
+  with_temp_dir
+  @@ fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "blank-query-browse" in
+  let keepers_dir =
+    Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path
+  in
+  let first = fact "alpha fact for browse" in
+  let second = fact "beta fact for browse" in
+  replace_current_facts ~keepers_dir ~keeper_id:meta.name [ first; second ];
+  let id = Masc.Keeper_memory_os_types.memory_id in
+  let search query =
+    Runtime.keeper_memory_search_json
+      ~config
+      ~meta
+      ~ctx_work:(empty_ctx ())
+      ~args:
+        (`Assoc
+           [ "query", `String query; "source", `String "current"; "limit", `Int 10 ])
+    |> Yojson.Safe.from_string
+  in
+  let check_browse label query ~expected_total_events =
+    let response = search query in
+    Alcotest.(check int) (label ^ ": both facts returned") 2 (int_field "match_count" response);
+    (* [retrieval_id] is emitted only when every sidecar event validated and
+       persisted with zero errors. *)
+    let retrieval_id = string_field "retrieval_id" response in
+    Alcotest.(check bool) (label ^ ": retrieval_id is non-blank") true
+      (String.trim retrieval_id <> "");
+    let events = events_for ~keepers_dir ~keeper_id:meta.name in
+    Alcotest.(check int) (label ^ ": all sidecar rows are valid") expected_total_events
+      (List.length events);
+    let matched =
+      List.filter
+        (fun (e : Events.event) ->
+           match e.observed_version with
+           | Some version -> String.equal version.retrieval_id retrieval_id
+           | None -> false)
+        events
+    in
+    Alcotest.(check (list string)) (label ^ ": browsed ids in result order")
+      [ id first; id second ]
+      (List.map (fun (e : Events.event) -> e.memory_id) matched);
+    List.iter
+      (fun (e : Events.event) ->
+         (match e.kind with
+          | Events.Browsed -> ()
+          | Events.Retrieved _ ->
+            Alcotest.fail (label ^ ": blank query must record Browsed, not Retrieved"));
+         Alcotest.(check string) (label ^ ": turn trace recorded")
+           (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+           e.trace_id)
+      matched;
+    match
+      Events.find_observed_version ~keepers_dir ~keeper_id:meta.name ~retrieval_id
+        ~memory_id:(id first)
+    with
+    | Ok (Some found) ->
+      (match found.kind with
+       | Events.Browsed -> ()
+       | Events.Retrieved _ -> Alcotest.fail (label ^ ": receipt kind must be Browsed"))
+    | Ok None -> Alcotest.fail (label ^ ": expected stored receipt for retrieval_id")
+    | Error (Events.Receipt_scan_failed _ | Events.Malformed_receipt _ | Events.Duplicate_receipt) ->
+      Alcotest.fail (label ^ ": receipt lookup failed")
+  in
+  check_browse "empty query" "" ~expected_total_events:2;
+  check_browse "whitespace query" "   " ~expected_total_events:4
 ;;
 
 let suites =
@@ -1230,6 +1304,10 @@ let suites =
             "search records a retrieval of a fact that left"
             `Quick
             test_search_records_a_retrieval_of_a_fact_that_left
+      ; tool_case
+            "blank-query search records browsed events and preserves retrieval_id"
+            `Quick
+            test_blank_query_search_records_browsed_events_and_retrieval_id
       ] )
   ; ( "history search"
     , [ tool_case

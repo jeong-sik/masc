@@ -661,6 +661,38 @@ let test_rejection_delivery_then_changed_submission_completes () =
      | Some task -> fail ("expected Done after second verdict, got " ^
                           Masc_domain.task_status_to_string task.task_status)
      | None -> fail "approved task disappeared");
+    let module Cal = Masc.Eval_calibration in
+    let module Submission = Masc.Harness_submission in
+    let verdicts =
+      match Cal.read_evaluator_window ~base_path:config.base_path () with
+      | Ok { verdicts; unreadable_rows = 0; _ } -> verdicts
+      | Ok _ | Error _ -> fail "the recorded verdicts did not read"
+    in
+    let read (verdict : Cal.verdict_record) verification_id =
+      (match verdict.review_source with
+       | Some source -> check string "original verification" verification_id source.verification_id
+       | None -> fail "no retained review reference");
+      match Submission.read ~config verdict with
+      | Ok (Some text) -> (text :> string)
+      | Ok None | Error _ -> fail "no submission note"
+    in
+    (match verdicts with
+     | [ before; after ] ->
+         check string "first submission after a second verdict"
+           "first completion review\nInitial completion claim" (read before first_id);
+         check string "corrected submission"
+           "corrected completion evidence after rejection\nCorrected the rejected evidence"
+           (read after second_id);
+         List.iter
+           (fun mismatched ->
+              match Submission.read ~config mismatched with
+              | Error Submission.Original_mismatch -> ()
+              | Error _ | Ok _ -> fail "wrong source did not fail the identity check")
+           [ { before with review_source = after.review_source }
+           ; { before with task_id = "task-002" }
+           ; { before with agent_name = "another-worker" }
+           ; { before with task_title = "another title" } ]
+     | _ -> fail "expected the two original verdicts");
     (* reviewer_calls records the response this harness handed back, so the
        second entry carries the approval text set above, not an empty one. *)
     check bool "both controlled verdicts actually ran" true
@@ -1039,6 +1071,81 @@ let with_first_answer first fn =
     Atomic.set AR.run_llm_reviewer_fn answering;
     fn calls)
 
+let test_a_shared_note_reaches_only_the_next_eligible_reviews () =
+  with_unreviewed_submissions "completion_shared_note"
+    (fun ~clock:_ ~config ~meta:_ ~wake:_ ~claim ~submit ->
+      let module Cal = Masc.Eval_calibration in
+      let module Labels = Dashboard_harness_health in
+      let previous = Atomic.get AR.run_llm_reviewer_fn in
+      let prompts = ref [] in
+      let answer ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime ~candidate_kind:_ ~prompt
+          ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
+          ~attempt_continuation:_ ~on_runtime_attempt_error:_ () =
+        prompts := prompt :: !prompts;
+        Ok { AR.selected_runtime_id = evaluator_runtime; evaluator_execution = None
+           ; verdict = Some (AR.Approve "private evaluator rationale") }
+      in
+      let review task_id result =
+        claim task_id;
+        let verification_id = submit ~task_id result in
+        take_turn ~task_id ~verification_id ();
+        check_done ~task_id config;
+        match !prompts with
+        | [ prompt ] -> prompts := []; prompt
+        | [] | _ :: _ -> fail "one reviewer call expected"
+      in
+      let window () =
+        match Cal.read_evaluator_window ~base_path:config.base_path () with
+        | Ok ({ unreadable_rows = 0; _ } as history) -> history
+        | Ok _ | Error _ -> fail "calibration history did not read"
+      in
+      Fun.protect ~finally:(fun () -> Atomic.set AR.run_llm_reviewer_fn previous) (fun () ->
+        Atomic.set AR.run_llm_reviewer_fn answer;
+        let claim_text = "Report 731 has no closing date." in
+        let sample = "exampleonly" in
+        ignore (review "task-001" (claim_text ^ "\nDB_PASSWORD=" ^ sample));
+        let first = match (window ()).verdicts with
+          | [ row ] -> row
+          | _ -> fail "one initial verdict expected"
+        in
+        let key = (first.notes_hash :> string) in
+        let preview =
+          match Masc.Harness_submission.read ~config first with
+          | Ok (Some text) -> (text :> string)
+          | Ok None | Error _ -> fail "the initial submission must have a preview"
+        in
+        let correction extra =
+          let fields =
+            [ "notes_hash", `String key; "verdict", `String "reject"
+            ; "reason", `String "private operator rationale" ]
+          in
+          let body = Yojson.Safe.to_string (`Assoc (fields @ extra)) in
+          match Labels.parse_label_body body with
+          | Error detail -> fail detail
+          | Ok request -> Labels.record_operator_label ~config ~labeler:"private operator" request
+        in
+        (match correction [ "shared_note", `String claim_text ] with
+         | Error Labels.Note_changed -> ()
+         | Error _ | Ok () -> fail "sharing only part of the preview must be refused");
+        check int "no label on mismatch" 0 (List.length (window ()).labels);
+        check bool "explicit share" true
+          (Result.is_ok (correction [ "shared_note", `String preview ]));
+        let contains = String_util.contains_substring in
+        let check_review shared prompt =
+          check bool "the corrected verdict reaches the reviewer" true
+            (contains prompt "REJECT: evaluator incorrectly approved");
+          check bool "the current choice governs the note" shared (contains prompt claim_text);
+          check bool "the excerpt is a single JSON string" shared
+            (contains prompt (Yojson.Safe.to_string (`String preview)));
+          List.iter (fun text ->
+            check bool "private material kept out of the review" false (contains prompt text))
+            [ "private evaluator rationale"; "private operator"; key; sample ]
+        in
+        check_review true (review "task-002" "A second independent report.");
+        check bool "record without sharing" true (Result.is_ok (correction []));
+        check_review false (review "task-003" "A third independent report.");
+        check_done ~task_id:"task-001" config))
+
 let retry_pending ~task_id ~verification_id =
   Masc.Completion_authority_agent.For_testing.retry_pending ~task_id ~verification_id
 
@@ -1359,6 +1466,8 @@ let () =
             test_an_attempt_left_by_an_ended_run_is_asked_again_in_the_same_processing
         ; test_case "a replaced submission is not reviewed" `Quick
             test_a_replaced_submission_is_not_reviewed
+        ; test_case "the next reviewer sees only a currently shared quotation" `Quick
+            test_a_shared_note_reaches_only_the_next_eligible_reviews
         ; test_case "a refused review is asked again by a sweep" `Quick
             test_a_refused_review_is_asked_again_by_a_sweep
         ; test_case "an outdated Codex blocks the lane until it answers" `Quick

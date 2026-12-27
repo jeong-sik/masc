@@ -408,11 +408,18 @@ let add_routes ~sw ~clock router =
              | Error message ->
                Keeper_api_types.respond_error ~status:`Bad_request ~request:req reqd message
              | Ok label ->
-               Dashboard_harness_health.record_operator_label
-                 ~base_path:(Mcp_server.workspace_config state).base_path
-                 ~labeler:agent_name label;
-               Http.Response.json_value ~request:req
-                 (`Assoc [ "ok", `Bool true ]) reqd))
+               let config = Mcp_server.workspace_config state in
+               match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                 Dashboard_harness_health.record_operator_label ~config ~labeler:agent_name label)
+               with
+               | Ok () ->
+                   Http.Response.json_value ~request:req (`Assoc [ "ok", `Bool true ]) reqd
+               | Error Dashboard_harness_health.Note_changed ->
+                   Keeper_api_types.respond_error ~status:`Conflict ~request:req reqd
+                     "The selected note no longer matches the submission. Read it again."
+               | Error Dashboard_harness_health.Source_unavailable ->
+                   Keeper_api_types.respond_error ~status:`Service_unavailable ~request:req reqd
+                     "The submission could not be checked. No correction was recorded."))
 
   (* ── Dashboard delete actions (extracted) ── *)
   |> Server_dashboard_http_delete_actions.add_delete_action_routes

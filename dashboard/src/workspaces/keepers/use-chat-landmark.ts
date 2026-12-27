@@ -1,4 +1,6 @@
 import { useCallback, useRef } from 'react'
+import { resolveCopy, type BilingualCopy } from '../../lib/copy'
+import type { PictureId } from '../../lib/picture-names'
 
 export interface ChatMark {
   readonly ref?: (node: HTMLElement | null) => void
@@ -6,9 +8,10 @@ export interface ChatMark {
   readonly 'data-chat-landmark'?: true
 }
 
-export interface ChatJump {
-  readonly label: string
-  readonly go: () => void
+export interface ChatShortcuts {
+  readonly jump: { readonly label: string; readonly go: () => void } | null
+  /** Only the topic and its availability reach the gallery. */
+  readonly describe: (id: PictureId) => { readonly label: string; readonly available: boolean } | null
 }
 
 // Keep the previously focused row focusable when a newer row becomes the
@@ -17,9 +20,11 @@ const resting: ChatMark = { tabIndex: -1 }
 
 /** Move only on request. A new message may move the mark, never the reader. */
 export function useChatLandmark<T>(
-  found: { readonly label: string; readonly target: T } | null,
+  picture: PictureId | null,
+  locate: (id: PictureId) => { readonly label: BilingualCopy; readonly target: T | undefined } | null,
   onJump?: () => void,
 ) {
+  const found = picture && locate(picture)
   const anchor = useRef<HTMLElement | null>(null)
   const attach = useCallback((node: HTMLElement | null) => { anchor.current = node }, [])
   const go = useCallback(() => {
@@ -31,8 +36,15 @@ export function useChatLandmark<T>(
     // browser hasn't dispatched the scroll event for this jump yet.
     onJump?.()
   }, [onJump])
-  const mark = (target: T): ChatMark => found?.target === target
+  const mark = (target: T): ChatMark => found?.target !== undefined && found.target === target
     ? { ...resting, ref: attach, 'data-chat-landmark': true }
     : resting
-  return { mark, jump: found ? { label: found.label, go } : null }
+  const shortcuts: ChatShortcuts = {
+    jump: found?.target !== undefined ? { label: resolveCopy(found.label), go } : null,
+    describe(id) {
+      const topic = id === picture ? found : locate(id)
+      return topic && { label: resolveCopy(topic.label), available: topic.target !== undefined }
+    },
+  }
+  return { mark, shortcuts }
 }

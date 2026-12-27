@@ -7,12 +7,25 @@
 
 const TOKEN_PLACEHOLDER = '<저장한-토큰>'
 
+// Bearer ingress considers an Idempotency-Key before a proxy's request ID
+// and the body ID. Keep the delivery identity the same on every attempt.
+export const appsScriptPostOptions = `function mascPost_(token, body) {
+  return {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + token, 'Idempotency-Key': body.id },
+    payload: JSON.stringify(body),
+  };
+}`
+
 /** Where a pasted Google script sends to. Every one of them starts with these lines. */
 export function mascDestinationLines(url: string, token?: string): readonly string[] {
   return [
     '// MASC로 보낼 주소와 토큰입니다. 토큰은 비밀번호처럼 다루세요.',
     `const MASC_URL = ${JSON.stringify(url)};`,
     `const MASC_TOKEN = ${JSON.stringify(token !== undefined && token !== '' ? token : TOKEN_PLACEHOLDER)};`,
+    '',
+    appsScriptPostOptions,
   ]
 }
 
@@ -30,17 +43,12 @@ export function buildAppsScriptExample(url: string, token?: string): string {
     'const MAIL_OVERLAP_MS = 10 * 60 * 1000;',
     '',
     'function sendToMasc(id, kind, detail) {',
-    '  UrlFetchApp.fetch(MASC_URL, {',
-    "    method: 'post',",
-    "    contentType: 'application/json',",
-    "    headers: { Authorization: 'Bearer ' + MASC_TOKEN },",
-    '    payload: JSON.stringify({',
-    '      id: id,',
-    '      account: Session.getEffectiveUser().getEmail(),',
-    '      kind: kind,',
-    '      detail: detail,',
-    '    }),',
-    '  });',
+    '  UrlFetchApp.fetch(MASC_URL, mascPost_(MASC_TOKEN, {',
+    '    id: id,',
+    '    account: Session.getEffectiveUser().getEmail(),',
+    '    kind: kind,',
+    '    detail: detail,',
+    '  }));',
     '}',
     '',
     '// 캘린더 일정이 생기거나 바뀌거나 지워지면 부릅니다. Google은 어느 일정인지 알려주지 않습니다.',

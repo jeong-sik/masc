@@ -375,8 +375,12 @@ describe('Keeper channel bindings', () => {
     ] as never).ok).toBe(false)
   })
 
-  it('sends nothing for a session that is not a member', async () => {
+  it('sends nothing for non-admin sessions (player or worker)', async () => {
     authSession.value = makePlayerSession()
+    expect((await loadKeeperChannelBindings('mount')).kind).toBe('absent')
+    expect(fetchRelayQuery).not.toHaveBeenCalled()
+
+    authSession.value = makeSignedInSession({ role: 'worker' })
     expect((await loadKeeperChannelBindings('mount')).kind).toBe('absent')
     expect(fetchRelayQuery).not.toHaveBeenCalled()
   })

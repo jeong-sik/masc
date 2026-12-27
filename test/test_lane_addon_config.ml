@@ -358,6 +358,27 @@ presentation = '''{"description":"Compare reported data","readings":[{"lane_id":
   write path (declaration msx_binding);
   check_error "missing required package binding rejected" path)
 
+let binding_clock_format () =
+  let schema day = `Assoc [
+    "type", `String "object"; "additionalProperties", `Bool false;
+    "properties", `Assoc ["day", day; "timezone", `Assoc ["type", `String "string"]]] in
+  let clock = `Assoc ["type", `String "string"; "format", `String "iana-time-zone"] in
+  let contract = schema clock in
+  let check_day fields = Lane_addon_binding_schema.validate ~schema:contract (`Assoc fields) in
+  unwrap (check_day ["timezone", `String "Seoul"]);
+  unwrap (check_day ["day", `String "Asia/Seoul"]);
+  check bool "only the declared field refers to a host clock" true
+    (Result.is_error (check_day ["day", `String "Seoul"; "timezone", `String "UTC"]));
+  check bool "a binding format cannot trigger I/O in ordinary tool validation" true
+    (Result.is_error (Lane_addon_action.validate_value_schema contract));
+  List.iter (fun invalid ->
+    check bool "unsupported, misplaced or duplicate formats are rejected" true
+      (Result.is_error (Lane_addon_binding_schema.validate_schema (schema invalid)))) [
+    `Assoc ["type", `String "string"; "format", `String "unknown"];
+    `Assoc ["type", `String "integer"; "format", `String "iana-time-zone"];
+    `Assoc ["type", `String "array"; "items", clock];
+    `Assoc ["type", `String "string"; "format", `String "iana-time-zone"; "format", `String "iana-time-zone"]]
+
 let refresh_policy_is_explicit () = with_directory (fun _root packages directory ->
   let manifest = install_package packages in
   let path = Filename.concat directory "refresh.toml" in
@@ -1664,13 +1685,14 @@ let shipped_operator_quiz_package () = with_directory (fun _root packages direct
   check int "the example grants a Board and a repository" 2
     (List.length (unwrap (Lane_addon_records.grants ~operator_owned:true loaded.binding))))
 
-(* The quiz's binding contract, read by the host before the worker starts: a
-   time zone R is counted in, no source, and record grants of the four kinds. *)
-let operator_quiz_binding_contract () = with_directory (fun _root packages directory ->
+(* The host checks the quiz's record grants and clock before starting its worker. *)
+let operator_quiz_binding_contract () = with_directory (fun workspace packages directory ->
   ignore (place_carried packages Lane_addon_carried.Operator_quiz);
-  let path = Filename.concat directory "quiz.toml" in
-  let declaration binding = write path (Printf.sprintf {|id = "quiz"
+  let file_name = "quiz.toml" in
+  let path = Filename.concat directory file_name in
+  let source binding = Printf.sprintf {|id = "quiz"
 run_id = "quiz"
+operator_authority = true
 package = "operator-quiz"
 
 [binding]
@@ -1681,13 +1703,69 @@ language = "ko"
 source_id = "board"
 kind = "board"
 visibilities = ["public"]
-|} binding) in
-  declaration "timezone = \"Asia/Seoul\"\n";
-  ignore (unwrap (load_declaration ~path));
+|} binding in
+  let declaration binding = write path (source binding) in
+  let module Editor = Lane_addon_declaration in
+  let edited = function Ok result -> result | Error error -> fail error.Editor.message in
+  let save ?revision zone =
+    let mode, fields = match revision with
+      | None -> "create", []
+      | Some value -> "save", ["expected_source_revision", `String (Agent_core_sha256.to_hex value)] in
+    let bytes = source (Printf.sprintf "timezone = %S\n" zone) in
+    Editor.write_request (`Assoc (["mode", `String mode; "file_name", `String file_name;
+                                   "source_text", `String bytes] @ fields))
+    |> edited |> Editor.write ~packages ~workspace ~directory in
+  let refuses_zone = function
+    | Error { Editor.code = Invalid_declaration; message; _ } ->
+        check bool "the operator can identify the field" true (contains message "binding.timezone")
+    | Error error -> fail error.message
+    | Ok _ -> fail "an unreadable time zone reached the stored declaration" in
+  refuses_zone (save "Seoul");
+  check bool "a bad clock publishes no installation" false (Sys.file_exists path);
+  let created = edited (save "UTC") in
+  let revision = created.document.source_revision in
+  let is_stored expected =
+    Agent_core_sha256.equal expected (unwrap (load_declaration ~path)).source_revision in
+  refuses_zone (save ~revision "Asia/Missing");
+  check bool "a refused edit leaves the active declaration intact" true (is_stored revision);
+  let corrected = edited (save ~revision "Asia/Seoul") in
+  check bool "a corrected zone can be saved with the same revision" true
+    (is_stored corrected.document.source_revision);
   declaration "timezone = \"Asia/Seoul\"\n\n[[binding.records]]\nsource_id = \"wiki\"\nkind = \"wiki\"\n\n\
                [[binding.records]]\nsource_id = \"prs\"\nkind = \"github_pulls\"\nrepository_id = \"masc\"\n";
   check int "the binding also takes wiki and github_pulls grants" 3
     (List.length (unwrap (Lane_addon_records.grants ~operator_owned:true (unwrap (load_declaration ~path)).binding)));
+  declaration {|timezone = "Asia/Seoul"
+
+[[binding.records]]
+source_id = "publications"
+kind = "artifacts"
+visibilities = ["shared"]
+
+[[binding.records]]
+source_id = "backlog"
+kind = "tasks"
+
+[[binding.records]]
+source_id = "targets"
+kind = "goals"
+
+[[binding.records]]
+source_id = "memory"
+kind = "world_memory"
+|};
+  let binding = (unwrap (load_declaration ~path)).binding in
+  let grants = unwrap (Lane_addon_records.grants ~operator_owned:true binding) in
+  let open Lane_addon_records_world in
+  let allowed source_id source =
+    List.mem (Lane_addon_records.World { source_id; source }) grants in
+  check bool "only shared publications" true (allowed "publications" (Artifacts Shared));
+  check bool "no private publications" false (allowed "publications" (Artifacts Private));
+  check bool "the worker can read task changes" true (allowed "backlog" Tasks);
+  check bool "the worker can read goal changes" true (allowed "targets" Goals);
+  check bool "the worker can read shared claims" true (allowed "memory" World_memory);
+  check bool "only the operator grants access" true
+    (Result.is_error (Lane_addon_records.grants ~operator_owned:false binding));
   (* The schema names the field that does not fit. *)
   declaration "";
   check_refusal "a missing time zone is named" path "\"value/timezone\": MISSING";
@@ -1789,12 +1867,16 @@ let operator_quiz_worker_speaks_the_host_contract () = with_directory (fun _root
               "action", Yojson.Safe.from_string action ]) in
   List.iter (fun (label, action) -> check bool label true (Result.is_ok (send action)))
     [ "a compose with a count", {|{"kind":"compose","questions":2}|};
+      "quick questions on the past day", {|{"kind":"compose","questions":2,"mode":"quick","initial_window_hours":24}|};
+      "review a miss", {|{"kind":"compose","questions":1,"mode":"review"}|};
       "a dispute with its three members", {|{"kind":"dispute","ask_id":"a","question_id":"q1","note":"n"}|};
       "an export alone", {|{"kind":"export"}|} ];
   List.iter (fun (label, action) -> check bool label true (Result.is_error (send action)))
     [ "a dispute that names questions",
       {|{"kind":"dispute","ask_id":"a","question_id":"q1","note":"n","questions":1}|};
       "a compose without a count", {|{"kind":"compose"}|};
+      "unknown mode", {|{"kind":"compose","questions":1,"mode":"unknown"}|};
+      "zero hours", {|{"kind":"compose","questions":1,"initial_window_hours":0}|};
       "a dispute without a note", {|{"kind":"dispute","ask_id":"a","question_id":"q1"}|} ];
   (* The shipped dispute row action is offered on the Dispute alternative of
      the schema this worker advertises, and leaves only the note. *)
@@ -1955,6 +2037,36 @@ export = ["status","send"]
   List.iter (fun line -> check bool line true (Result.is_error (load line)))
     [{|read_tools = ["other"]|};{|read_tools = ["status","status"]|};
      {|read_tools = "status"|};"read_tools = [42]"])
+
+let tool_callers_policy_is_declared_and_revisioned () = with_directory (fun _ packages _ ->
+  let path = Filename.concat packages "lane.toml" in
+  let load line =
+    write path (package () ^ Printf.sprintf {|
+[world.tools]
+export = ["status"]
+%s
+|} line);
+    Lane_addon_manifest.load ~path in
+  let loaded line = match load line with
+    | Ok package -> package
+    | Error error -> fail (Lane_addon_manifest.error_to_string error) in
+  let omitted = loaded "" and any_caller = loaded {|callers = "any"|}
+  and keeper_only = loaded {|callers = "keeper"|} in
+  check bool "default callers policy is Any_caller" true
+    (omitted.tool_callers = Lane_addon_types.Any_caller);
+  check bool "explicit any matches omitted revision" true
+    (Lane_addon_types.same_execution_package omitted any_caller);
+  check bool "omitted callers is absent from serialized package" true
+    (Yojson.Safe.Util.member "tool_callers" (Lane_addon_types.package_to_json omitted) = `Null);
+  check bool "keeper callers parses to Keeper_only" true
+    (keeper_only.tool_callers = Lane_addon_types.Keeper_only);
+  check bool "keeper callers changes execution revision" false
+    (Lane_addon_types.same_execution_package omitted keeper_only);
+  check bool "keeper callers serializes explicitly" true
+    (Yojson.Safe.Util.member "tool_callers" (Lane_addon_types.package_to_json keeper_only)
+     = `String "keeper");
+  List.iter (fun line -> check bool line true (Result.is_error (load line)))
+    [{|callers = "operator"|};{|callers = true|};{|callers = ["keeper"]|};"callers = 42"])
 
 (* Both versions are valid at every instant. During replacement a reader
    may detect a change or read either whole version. Check stable reads at
@@ -2427,6 +2539,7 @@ let () = run "Lane Add-on declarative composition"
      test_case "a schema belongs to the observed package" `Quick manifest_and_schema_move_together;
      test_case "replacement checks require compatible declared tools" `Quick replacement_check_requires_declared_tools;
      test_case "a named read is an exported tool" `Quick read_tools_are_exported_tools;
+     test_case "tool callers policy is declared and revisioned" `Quick tool_callers_policy_is_declared_and_revisioned;
      test_case "webhook declaration requires the plugin's actual named Patchbay jack" `Quick webhook_connections_name_real_jacks;
      test_case "webhook package installs through normal declaration and catalog" `Quick shipped_webhook_package_and_catalog;
      test_case "a manifest stands for its carried package" `Quick a_manifest_stands_for_its_carried_package;
@@ -2465,6 +2578,7 @@ let () = run "Lane Add-on declarative composition"
      test_case "refresh suppression is an explicit package contract" `Quick refresh_policy_is_explicit;
      test_case "a browser document source names its browser installation" `Quick browser_document_names_its_browser_installation;
      test_case "package interface validates bindings before installation" `Quick package_interface;
+     test_case "a binding can name the host clock its worker uses" `Quick binding_clock_format;
      test_case "output ports have exact selections and semantic revisions" `Quick output_ports_are_typed_and_revisioned;
      test_case "relative package and source preserve typed bindings" `Quick relative_package_and_source;
      test_case "comments, rename and key order preserve identity" `Quick comments_rename_and_key_order;

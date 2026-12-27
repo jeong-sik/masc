@@ -60,6 +60,7 @@ let wiki = `Assoc [ "source_id", `String "wiki"; "kind", `String "wiki" ]
 let prs = `Assoc [ "source_id", `String "prs"; "kind", `String "github_pulls"; "repository_id", `String "masc" ]
 let binding_of records = [ "records", `List records; "language", `String "ko" ]
 let binding = binding_of [ board ]
+let record_scopes binding = ok "record grants" (Addon_records.Grant.scopes_of_binding binding)
 let prompts = { Flow.author = "author prompt"; grade = "grade prompt" }
 
 let post n body =
@@ -97,6 +98,7 @@ let exact_payload request =
 (* -- The host. -- *)
 
 type host = {
+  mutable scopes : Q.Parts.Study.scopes;
   mutable board : Yojson.Safe.t list;
   mutable commits : Yojson.Safe.t list;
   mutable wiki : Yojson.Safe.t list;
@@ -194,7 +196,7 @@ let default_produce host request =
   | other -> Alcotest.failf "the package listed %s" other
 
 let fake_host ?(page_size = 2) ?frame () =
-  let host = { board = []; commits = []; wiki = []; pulls = []; files = []; page_size; frame;
+  let host = { scopes = record_scopes binding; board = []; commits = []; wiki = []; pulls = []; files = []; page_size; frame;
                cursor = (fun index -> Printf.sprintf "%06d" index); author = (fun _ -> None); grade = (fun _ -> None);
                answers = Hashtbl.create 4; retained = Hashtbl.create 4; listed = []; produce = (fun _ -> None) } in
   host.produce <- default_produce host;
@@ -205,14 +207,14 @@ let fake_host ?(page_size = 2) ?frame () =
 let run host flow =
   let rec go remaining =
     if remaining = 0 then Alcotest.fail "the package kept listing new requests";
-    let listing = ok "listing" (Flow.listing flow) in
+    let listing = ok "listing" (Flow.listing ~scopes:host.scopes flow) in
     host.listed <- host.listed @ listing;
     let produced = List.map (fun request -> (request, host.produce request)) listing in
     match List.find_map (fun (request, result) -> Option.map (fun result -> (request, result)) result) produced with
     | None -> ()
     | Some (request, result) ->
       let request_id = str (get "request_id" request) in
-      if not (ok "deliver" (Flow.deliver flow ~request_id result)) then
+      if not (ok "deliver" (Flow.deliver ~scopes:host.scopes flow ~request_id result)) then
         Alcotest.failf "%s was listed and then refused" request_id;
       go (remaining - 1) in
   go 500
@@ -223,6 +225,7 @@ let choice id label = `Assoc [ "choice_id", `String id; "label", `String label ]
 
 let draft ?(key = [ "a" ]) ?(mode = "single") ?(reask = []) ?(topic = "ledger") ?(rubric = []) record quote =
   `Assoc [ "topic", `String topic; "header", `String "Ledger"; "prompt", `String "What does it hold?";
+           "explanation", `String ("The record says: " ^ quote);
            "mode", `String mode; "choices", `List [ choice "a" "Facts"; choice "b" "Plans"; choice "c" "Both" ];
            "key", strings key; "rubric", strings rubric; "reask_of", strings reask;
            "sources", `List [ `Assoc [ "kind", get "kind" record; "source_id", get "source_id" record;
@@ -265,9 +268,16 @@ let quiz ?(fits = all_fit) ?host state =
 
 let sessions quiz = ok "sessions" (Flow.sessions quiz.flow)
 
-let compose ?(action = "act-1") ?(questions = 1) ?(binding = binding) ?opened_at quiz =
+let compose ?mode ?(action = "act-1") ?(questions = 1) ?(binding = binding) ?opened_at quiz =
   let opened_at = match opened_at with Some at -> at | None -> float_of_int (List.length (sessions quiz)) in
-  ok "compose" (Flow.compose quiz.flow ~action_request_id:action ~questions ~binding ~opened_at)
+  (* Like lane_observe, the current installation supplies the grants even
+     when the next listing also contains requests from earlier sessions. *)
+  quiz.host.scopes <- record_scopes binding;
+  match Flow.compose ?mode quiz.flow ~action_request_id:action ~questions ~binding ~opened_at with
+  | Ok (Flow.Writing id | Flow.Reviewing id) -> id
+  | Ok Flow.Nothing_due -> Alcotest.fail "no review questions available"
+  | Error (`Review_refused reason) -> Alcotest.fail reason
+  | Error (#Addon_records.Errors.t as error) -> Alcotest.fail (message error)
 
 let session quiz session_id =
   match List.find_opt (fun (session : Session.t) -> String.equal session.session_id session_id) (sessions quiz) with
@@ -293,7 +303,20 @@ let answer ?at quiz session_id responses =
   Hashtbl.replace quiz.host.answers (ask_id quiz session_id) (answered ?at quiz session_id responses);
   run quiz.host quiz.flow
 
-let listing quiz = ok "listing" (Flow.listing quiz.flow)
+let listing_result quiz = Flow.listing ~scopes:quiz.host.scopes quiz.flow
+let listing quiz = ok "listing" (listing_result quiz)
+
+let restarted_listing quiz =
+  listing { quiz with flow = Flow.create ~state:quiz.state ~prompts ~fits:all_fit }
+
+let dispute quiz ~action ~ask_id ?(question_id = "q1") note =
+  Flow.dispute ~scopes:quiz.host.scopes quiz.flow ~action_request_id:action ~ask_id ~question_id ~note
+
+let disputed quiz ~action ~ask_id ?question_id note =
+  match dispute quiz ~action ~ask_id ?question_id note with
+  | Ok request_id -> request_id
+  | Error (`Dispute_refused reason) -> Alcotest.failf "dispute refused: %s" reason
+  | Error (#Addon_records.Errors.t as error) -> Alcotest.failf "dispute: %s" (message error)
 
 let failure quiz session_id = match Session.failure (session quiz session_id) with
   | Some failure -> Yojson.Safe.to_string (Q.Parts.Failure.to_json failure)
@@ -324,7 +347,9 @@ let kept_pages quiz =
   let directory = Addon_records.Blobs.directory (Q.Log.blobs quiz.state Q.Log.Pages) in
   if Sys.file_exists directory then List.sort compare (Array.to_list (Sys.readdir directory)) else []
 
-let deliver quiz request result = Flow.deliver quiz.flow ~request_id:(str (get "request_id" request)) result
+let deliver_to quiz request_id result = Flow.deliver ~scopes:quiz.host.scopes quiz.flow ~request_id result
+let deliver quiz request result = deliver_to quiz (str (get "request_id" request)) result
+let deliver_answer quiz session_id result = deliver_to quiz (ask_id quiz session_id) result
 
 let produced quiz request = match quiz.host.produce request with
   | Some result -> result

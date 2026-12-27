@@ -88,6 +88,9 @@ let inline_action_title ~lang ~knowledge (kind : Nav.inline_action_kind) =
   | Nav.Task_cancel id ->
       Say.resolve lang
         (Say.make ~ko:("Task 취소 · " ^ id) ~en:("Cancel Task · " ^ id))
+  | Nav.Goal_measure_form { goal_id; _ } ->
+      Say.resolve lang
+        (Say.make ~ko:("측정 기록 · " ^ goal_id) ~en:("Record measurement · " ^ goal_id))
   | Nav.Goal_drop id ->
       Say.resolve lang
         (Say.make ~ko:("Goal 중단 · " ^ id) ~en:("Drop Goal · " ^ id))
@@ -99,6 +102,14 @@ let inline_action_title ~lang ~knowledge (kind : Nav.inline_action_kind) =
       Say.resolve lang (Say.make ~ko:"저장소 추가" ~en:"Add Repository")
   | Nav.Board_new_post ->
       Say.resolve lang (Say.make ~ko:"Board 새 글 작성" ~en:"New Board Post")
+  | Nav.Board_author_form { post_id; action; _ } ->
+      let label =
+        match action with
+        | Nav.Edit_board_post _ -> Say.make ~ko:"글 수정" ~en:"Edit post"
+        | Nav.Close_board_post -> Say.make ~ko:"글 닫기" ~en:"Close post"
+        | Nav.Reopen_board_post -> Say.make ~ko:"글 다시 열기" ~en:"Reopen post"
+      in
+      Say.resolve lang label ^ " · " ^ post_id
   | Nav.Board_comment { post_id; parent_id } -> (
       match Knowledge_board_store.comment_refusal ~post_id knowledge, parent_id with
       | Some _, _ ->
@@ -418,6 +429,22 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     let rows =
       (match kind with
        | Nav.Addon_detach_confirm { target; _ } -> detach_rows model target
+       | Nav.Board_author_form { action; _ } ->
+           let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
+           (match action with
+            | Nav.Edit_board_post _ -> []
+            | Nav.Close_board_post ->
+                [ `Hint, say ~ko:"닫은 글은 새 댓글을 받지 않습니다. 기존 댓글은 남습니다."
+                    ~en:"Existing comments stay. New comments stop." ]
+            | Nav.Reopen_board_post ->
+                [ `Warning, say ~ko:"다시 열면 요약과 연결이 사라지고 새 댓글을 받습니다."
+                    ~en:"Reopening clears the summary and next link, and allows comments." ])
+       | Nav.Harness_overrule _ ->
+           let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
+           [ `Warning, say ~ko:"저장하면 이 제출문 공유가 해제됩니다."
+                        ~en:"Saving stops sharing this submission note."
+           ; `Hint, say ~ko:"제목과 판정은 예시로 쓰일 수 있습니다."
+                      ~en:"Examples can still include the title and verdict." ]
        | _ -> discord_reply_rows model kind modal) [@warning "-4"]
     in
     List.map (fun (tone, line) -> (tone, Chat_secrets.scrub_secrets_in_text line)) rows
@@ -456,6 +483,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | Nav.Harness_overrule _
     | Nav.Task_cancel _
     | Nav.Goal_drop _
+    | Nav.Goal_measure_form _
     | Nav.Schedule_form
     | Nav.Connector_form
     | Nav.Repo_add_form
@@ -473,6 +501,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | Nav.Ma_keeper_assign_form _
     | Nav.Ma_keeper_turn_form _
     | Nav.Board_comment _
+    | Nav.Board_author_form _
     | Nav.Github_token_form _
     | Nav.Code_search_form
     | Nav.Keeper_control_confirm _
@@ -565,15 +594,26 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                Say.make ~ko:"[Enter] 완료 확정 · [Esc] 닫기"
                  ~en:"[Enter] Confirm · [Esc] Close"
              else Say.make ~ko:"[Esc] 닫기" ~en:"[Esc] Close")
+      | Nav.Board_author_form { action = Nav.Reopen_board_post; _ } ->
+          Say.resolve lang
+            (Say.make ~ko:"[Enter] 다시 열기 · [Esc] 취소"
+               ~en:"[Enter] Reopen · [Esc] Cancel")
+      | Nav.Board_author_form { action = (Nav.Edit_board_post _ | Nav.Close_board_post); _ }
+      | Nav.Board_comment _
+      | Nav.Board_new_post ->
+          Say.resolve lang
+            (if modal.submitting then Say.make ~ko:"[Esc] 닫기" ~en:"[Esc] Close"
+             else Say.make ~ko:"[Ctrl+Y] 이 칸 복사 · [Tab] 이동 · [Enter] 전송 · [Esc] 취소"
+                    ~en:"[Ctrl+Y] Copy field · [Tab] Next · [Enter] Submit · [Esc] Cancel")
       | Nav.Gate_reject _
       | Nav.Verification_reject _
       | Nav.Harness_overrule _
       | Nav.Task_cancel _
       | Nav.Goal_drop _
+      | Nav.Goal_measure_form _
       | Nav.Schedule_form
       | Nav.Connector_form
       | Nav.Repo_add_form
-      | Nav.Board_new_post
       | Nav.Board_goal_proposal
       | Nav.Memory_act_form
       | Nav.Wiki_edit_form
@@ -586,7 +626,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Ma_keeper_create_form
       | Nav.Ma_keeper_assign_form _
       | Nav.Ma_keeper_turn_form _
-      | Nav.Board_comment _
       | Nav.Github_token_form _
       | Nav.Code_finder_form
       | Nav.Code_search_form
@@ -787,6 +826,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Harness_overrule _
       | Nav.Task_cancel _
       | Nav.Goal_drop _
+      | Nav.Goal_measure_form _
       | Nav.Schedule_form
       | Nav.Connector_form
       | Nav.Repo_add_form
@@ -804,6 +844,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Ma_keeper_assign_form _
       | Nav.Ma_keeper_turn_form _
       | Nav.Board_comment _
+      | Nav.Board_author_form _
       | Nav.Github_token_form _
       | Nav.Code_finder_form
       | Nav.Code_search_form
@@ -840,7 +881,8 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             match modal.kind with
             | Nav.Code_finder_form ->
                 Int.max 0 (Int.min 7 (inner.h - status_rows - 4))
-            | Nav.Discord_reply_form _ | Nav.Addon_detach_confirm _ ->
+            | Nav.Board_author_form _ | Nav.Discord_reply_form _
+            | Nav.Addon_detach_confirm _ | Nav.Harness_overrule _ ->
                 Int.max 0
                   (Int.min (List.length review_rows)
                      (inner.h - status_rows - 4))
@@ -865,9 +907,9 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             | Nav.Btw_query
                 | Nav.Gate_reject _
                 | Nav.Verification_reject _
-                | Nav.Harness_overrule _
                 | Nav.Task_cancel _
                 | Nav.Goal_drop _
+                | Nav.Goal_measure_form _
                 | Nav.Schedule_form
                 | Nav.Repo_add_form
                 | Nav.Board_comment _
@@ -1071,7 +1113,8 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   (Cell_grid.put_text ~clip:er grid ~x:er.x ~y:er.y
                      ~style:(if chips <> [] then acc_st else whisper_st)
                      (Grapheme.truncate_to_width ~max_width:er.w hint))
-            | Nav.Discord_reply_form _ | Nav.Addon_detach_confirm _ ->
+            | Nav.Board_author_form _ | Nav.Discord_reply_form _
+            | Nav.Addon_detach_confirm _ | Nav.Harness_overrule _ ->
                 draw_toned_rows er review_rows
             | Nav.Skill_create_form -> (
                 match Observed.to_option model.runtime.skill_editor_preview with
@@ -1113,9 +1156,9 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             | Nav.Btw_query
                 | Nav.Gate_reject _
                 | Nav.Verification_reject _
-                | Nav.Harness_overrule _
                 | Nav.Task_cancel _
                 | Nav.Goal_drop _
+                | Nav.Goal_measure_form _
                 | Nav.Schedule_form
                 | Nav.Repo_add_form
                 | Nav.Board_comment _

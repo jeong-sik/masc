@@ -261,6 +261,8 @@ let reassign db line original coalesce =
   `Assoc [ "published", `List (List.rev !published); "warnings", `Int !warnings ]
 
 let act db = function
+  | `List [ `String "controller return"; `String workspace; `Int port; `String live; `String probe; `Float until ] ->
+    Radio_return_case.exercise db { Line.workspace; port; installation = "radio" } ~live ~probe ~until
   | `List [ `String "inspect reservation"; `String state; `String workspace; `Int port; `String id;
             `Float now; `Float until; `String scenario ] ->
     let* scenario = match scenario with

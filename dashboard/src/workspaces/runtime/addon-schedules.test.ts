@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
+import { observerHeaders } from '../../../fixtures/observer/headers'
+import { observerConnected, resetObserverStateForTests, startObserverStream, stopObserverStream } from '../../core/observer'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
@@ -22,6 +24,7 @@ import {
   SCHEDULE_CREATE_TOOL_PATH,
   SCHEDULE_UPDATE_TOOL_PATH,
 } from './addon-schedules-card'
+import { starterPlan } from './study-plan'
 import { newWhenEdit, storedWhenEdit } from '../work/schedule-when'
 
 function jsonRes(body: unknown, status = 200): Response {
@@ -57,6 +60,8 @@ function wireScheduleRow(overrides: Record<string, unknown> = {}): Record<string
     ...overrides,
   }
 }
+
+const studySchedule = { zone: 'Asia/Seoul', operatorOnly: true, plan: starterPlan }
 
 function openDetails(container: HTMLElement) {
   const details = container.querySelector<HTMLDetailsElement>('[data-testid="addon-schedules-card"]')!
@@ -177,6 +182,174 @@ describe('AddonSchedulesCard', () => {
     })
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-schedules-unavailable"]')?.textContent).toContain('store offline'))
     expect(pageReads).toHaveLength(2)
+  })
+
+  it('reads the existing study schedule, preserves its target and saves separate review and reading rules', async () => {
+    const calls: { url: string; body: unknown }[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (init?.method === 'POST') {
+        calls.push({ url, body: JSON.parse(String(init.body)) })
+        return jsonRes({ ok: true, message: 'saved', data: { schedule_id: 'sched-1' } })
+      }
+      return jsonRes({ data: gqlScheduledAutomationPageData([gqlScheduleRequestFromRest(wireScheduleRow())],
+        { activeOnlySelector: false, payloadTargetSelector: 'lane:quiz' }) })
+    }) as typeof fetch
+
+    const chosen = { ...studySchedule, plan: { ...starterPlan, questions: '8', mode: 'quick' } as const }
+    const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} studySchedule=${chosen} />`)
+    const saved = within(await view.findByRole('group', { name: '저장된 예약' }))
+    const proposal = within(view.getByRole('group', { name: '새 예약' }))
+    expect(proposal.getByRole('button', { name: '출제 예약하기' })).toBeTruthy()
+    fireEvent.click(saved.getByLabelText('sched-1 수정'))
+    expect(calls).toEqual([])
+    expect(view.queryByTestId('addon-schedule-action-input')).toBeNull()
+    const editing = within(view.getByRole('group', { name: '예약할 문제' }))
+    expect(editing.getByRole('button', { name: '섞어 풀기', pressed: true })).toBeTruthy()
+    expect(editing.getByLabelText<HTMLInputElement>('문제 수').value).toBe('3')
+    fireEvent.input(editing.getByLabelText('처음 읽을 기간 (시간)'), { target: { value: '12' } })
+    fireEvent.click(view.getByTestId('addon-schedule-new-btn'))
+    fireEvent.click(view.getByLabelText('sched-1 취소'))
+    expect(view.queryByTestId('addon-schedule-cancel-form')).toBeNull()
+    expect(within(view.container).getByLabelText<HTMLInputElement>('처음 읽을 기간 (시간)').value).toBe('12')
+    fireEvent.click(view.getByRole('button', { name: '오답 다시 풀기' }))
+    expect(view.queryByLabelText('처음 읽을 기간 (시간)')).toBeNull()
+    await act(async () => fireEvent.click(view.getByTestId('addon-schedule-submit-btn')))
+    expect(calls).toEqual([{ url: SCHEDULE_UPDATE_TOOL_PATH, body: {
+      installation_id: 'quiz', schedule_id: 'sched-1', expected_schedule_instance_id: 'inst-1',
+      action: { kind: 'compose', mode: 'review', questions: 3 },
+    } }])
+
+    fireEvent.click(view.getByTestId('addon-schedule-new-btn'))
+    const fresh = within(view.getByRole('group', { name: '예약할 문제' }))
+    expect(fresh.getByRole('button', { name: '한 가지 고르기', pressed: true })).toBeTruthy()
+    expect(fresh.getByLabelText<HTMLInputElement>('문제 수').value).toBe('8')
+    fireEvent.input(view.getByLabelText('문제 수'), { target: { value: '4' } })
+    fireEvent.input(view.getByLabelText('처음 읽을 기간 (시간)'), { target: { value: '72' } })
+    await act(async () => fireEvent.click(view.getByTestId('addon-schedule-submit-btn')))
+    expect(calls[1]).toMatchObject({ url: SCHEDULE_CREATE_TOOL_PATH, body: {
+      installation_id: 'quiz', action: { kind: 'compose', questions: 4, mode: 'quick', initial_window_hours: 72 },
+      recurrence_kind: 'cron', recurrence_timezone: 'Asia/Seoul',
+    } })
+  })
+
+  it('keeps the proposed schedule and custom ID when switching to the JSON editor', async () => {
+    const settings = { ...studySchedule, plan: { mode: 'quick', questions: '2', windowHours: '12' } } as const
+    const calls: unknown[] = []
+    globalThis.fetch = async (input, init) => {
+      if (parseGraphqlRequest(input, init)?.op === 'ScheduledAutomationPageQuery') {
+        return jsonRes({ data: gqlScheduledAutomationPageData([], { activeOnlySelector: false, payloadTargetSelector: 'lane:quiz' }) })
+      }
+      calls.push({ url: String(input), body: JSON.parse(String(init?.body)) })
+      return jsonRes({ ok: true, data: { schedule_id: 'lunch' } })
+    }
+    const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin studySchedule=${settings} />`)
+    await view.findByTestId('addon-schedules-empty')
+    fireEvent.click(view.getByRole('button', { name: '출제 예약하기' }))
+    fireEvent.click(view.getByText('고급 설정'))
+    fireEvent.input(view.getByLabelText('예약 id'), { target: { value: 'lunch' } })
+    fireEvent.click(view.getByRole('button', { name: '다른 작업을 JSON으로 예약' }))
+    const action = { kind: 'compose', mode: 'quick', questions: 2, initial_window_hours: 12 }
+    const raw = within(view.container).getByLabelText<HTMLTextAreaElement>('예약 action JSON')
+    expect(JSON.parse(raw.value)).toEqual(action)
+    expect(calls).toEqual([])
+    await act(async () => fireEvent.click(view.getByRole('button', { name: '예약 등록' })))
+    expect(calls).toEqual([{ url: SCHEDULE_CREATE_TOOL_PATH, body: expect.objectContaining({
+      installation_id: 'quiz', schedule_id: 'lunch', action,
+    }) }])
+  })
+
+  it('follows a cancellation in another tab without replacing the study settings being edited', async () => {
+    let changes!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({ start(controller) { changes = controller } })
+    resetObserverStateForTests()
+    const observer = startObserverStream({ autoReconnect: false, fetchImpl: async () => new Response(stream, { headers: observerHeaders }) })
+    let active = true
+    const writes: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (parseGraphqlRequest(input, init)?.op !== 'ScheduledAutomationPageQuery') {
+        writes.push(String(input))
+        return jsonRes({}, 400)
+      }
+      const row = wireScheduleRow({ status: active ? 'scheduled' : 'cancelled' })
+      return jsonRes({ data: gqlScheduledAutomationPageData([gqlScheduleRequestFromRest(row)],
+        { activeOnlySelector: false, payloadTargetSelector: 'lane:quiz' }) })
+    }) as typeof fetch
+    try {
+      await vi.waitFor(() => expect(observerConnected.value).toBe(true))
+      const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} studySchedule=${studySchedule} />`)
+      fireEvent.click(await view.findByLabelText('sched-1 수정'))
+      const form = within(view.container)
+      const count = form.getByLabelText<HTMLInputElement>('문제 수')
+      fireEvent.input(count, { target: { value: '6' } })
+      active = false
+      const notice = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation',
+        topic: 'scheduled_automation', scope: 'workspace', ts_unix: 1235 }
+      changes.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(notice)}\n\n`))
+      await view.findByText(/예약이 바뀌었습니다/)
+      expect(view.queryByLabelText('sched-1 수정')).toBeNull()
+      expect(form.getByLabelText<HTMLInputElement>('문제 수').value).toBe('6')
+      expect(form.getByRole<HTMLButtonElement>('button', { name: '변경 저장' }).disabled).toBe(true)
+      fireEvent.submit(view.getByTestId('addon-schedule-form'))
+      expect(writes).toEqual([])
+    } finally {
+      changes.close()
+      await observer
+      stopObserverStream()
+      resetObserverStateForTests()
+    }
+  })
+
+  it('copies an automated study request to a new operator schedule only after confirmation', async () => {
+    const calls: { url: string; body: unknown }[] = []
+    const prior = wireScheduleRow({ requested_by: { kind: 'automated_actor', id: 'planner' } })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (parseGraphqlRequest(input, init)?.op === 'ScheduledAutomationPageQuery') {
+        return jsonRes({ data: gqlScheduledAutomationPageData([gqlScheduleRequestFromRest(prior)],
+          { activeOnlySelector: false, payloadTargetSelector: 'lane:quiz' }) })
+      }
+      calls.push({ url: String(input), body: JSON.parse(String(init?.body)) })
+      return jsonRes({ ok: true, message: 'created', data: { schedule_id: 'study-new' } }, 201)
+    }) as typeof fetch
+    const onChanged = vi.fn()
+    const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true}
+      studySchedule=${studySchedule} onChanged=${onChanged} />`)
+    const copy = await view.findByLabelText('sched-1 설정으로 새 예약')
+    expect(view.getByText('실행 계정 확인')).toBeTruthy()
+    expect(view.queryByLabelText('sched-1 수정')).toBeNull()
+    expect(view.getByLabelText('sched-1 취소')).toBeTruthy()
+    const history = within(view.container).getByRole<HTMLAnchorElement>('link', { name: '기존 예약 확인' })
+    expect(new URLSearchParams(history.hash.split('?')[1]).get('instance')).toBe('inst-1')
+    fireEvent.click(copy)
+    fireEvent.click(view.getByText('고급 설정'))
+    const id = within(view.container).getByLabelText<HTMLInputElement>('예약 id')
+    expect(id.value).toBe('')
+    fireEvent.input(id, { target: { value: 'sched-1' } })
+    fireEvent.click(copy)
+    expect(id.value).toBe('sched-1')
+    const submit = view.getByTestId('addon-schedule-submit-btn')
+    await act(async () => fireEvent.click(submit))
+    expect(calls).toEqual([])
+    expect(onChanged).not.toHaveBeenCalled()
+    fireEvent.input(id, { target: { value: '' } })
+    await act(async () => fireEvent.click(submit))
+    expect(onChanged).toHaveBeenCalledOnce()
+    expect(calls).toEqual([{ url: SCHEDULE_CREATE_TOOL_PATH, body: {
+      installation_id: 'quiz', action: { kind: 'compose', questions: 3, mode: 'mixed' },
+      recurrence_kind: 'interval', recurrence_interval_sec: 3600, due_at_iso: expect.any(String),
+    } }])
+  })
+
+  it('keeps an automated request editable on a shared installation', async () => {
+    const prior = wireScheduleRow({ requested_by: { kind: 'automated_actor', id: 'planner' } })
+    const shared = { ...studySchedule, operatorOnly: false }
+    globalThis.fetch = vi.fn(async () => jsonRes({ data: gqlScheduledAutomationPageData([gqlScheduleRequestFromRest(prior)],
+      { activeOnlySelector: false, payloadTargetSelector: 'lane:quiz' }) })) as typeof fetch
+    const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} studySchedule=${shared} />`)
+    fireEvent.click(await view.findByLabelText('sched-1 수정'))
+    expect(view.getByTestId('addon-schedule-form')).toBeTruthy()
+    expect(view.queryByLabelText('sched-1 설정으로 새 예약')).toBeNull()
+    expect(view.queryByText('실행 계정 확인')).toBeNull()
   })
 
   it('supports admin create, update, cancel, and preserves drafts on invalid input or server refusal', async () => {

@@ -41,6 +41,17 @@ let rec execute_action ~now (m : Model.t) action =
           ~kind:Knowledge_state.Diagram_formation_tree m
       else apply_slash_tools ~now None m
   | Keymap.Open_queue_context -> Update_action_focus.open_queue_context m
+  | Keymap.Open_addon_question ->
+      if not (Study_window.available m) then m, []
+      else (match Study_window.announced m with
+        | Some row -> Study_window.show_question row m
+        | None ->
+            (Model.with_toast ~now ~level:Model.Toast_info
+               (Say.make ~ko:"답할 질문이 있는지 다시 확인합니다" ~en:"Checking for open questions") m,
+             [Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_asks { include_resolved = false } }]))
+  | Keymap.Open_study_review ->
+      if Study_window.available m then Study_window.show Masc_tui_protocol.Wire_study.Latest m
+      else m, []
   | Keymap.Toggle_thinking ->
       ({ m with fleet = Fleet_transcript_view.cycle_thinking_mode m.fleet }, [])
   | Keymap.Cycle_origin_mode ->
@@ -61,6 +72,7 @@ let rec execute_action ~now (m : Model.t) action =
   | Keymap.Refresh ->
       Update_action_requests.refresh ~now m
   | Keymap.Copy_selected -> Update_action_exports.copy_selected ~now m
+  | Keymap.Copy_board_post_number -> Update_action_exports.copy_board_post_number m
   | Keymap.Open_external -> Update_action_exports.open_external ~now m
   | Keymap.Toggle_zoom ->
       if Sidebar_layout.sidebar_has_focus m then (m, [])
@@ -156,6 +168,12 @@ let rec execute_action ~now (m : Model.t) action =
   | Keymap.Delete_selected -> Update_action_requests.delete_selected ~now m
   | Keymap.Link_task_goal -> Update_action_requests.link_task_goal ~now m
   | Keymap.Block_goal -> block_selected_goal ~now m
+  | Keymap.Record_goal_measurement ->
+      if not (Pane_focus.goal_action_focused m) then (m, [])
+      else (
+        match Work_decisions.goal_measure_target m with
+        | Ok target -> Nav_forms.open_inline_modal m (Nav.Goal_measure_form target)
+        | Error reason -> (Model.with_toast ~now ~level:Model.Toast_warning reason m, []))
   | Keymap.Keeper_wake_or_online -> Update_action_requests.keeper_wake_or_online ~now m
   | Keymap.Keeper_stop_armed -> Update_action_requests.keeper_stop_armed ~now m
   | Keymap.Quit_app -> Update_action_focus.quit_app ~now m

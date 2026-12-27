@@ -31,52 +31,20 @@ type company_group = {
   sparkline_24h : float list;
 }
 
-let prefix_before_dash name =
-  match String.index_opt name '-' with
-  | Some idx when idx > 0 -> Some (String.sub name 0 idx)
-  | Some _ | None -> None
-
 let company_sort_rank = function
   | "Other" -> 1
   | _ -> 0
 
-let build_company_resolver (keepers : Wire_keepers_roster.keeper_summary list) =
-  let prefix_counts = ref None in
-  List.iter
-    (fun (k : Wire_keepers_roster.keeper_summary) ->
-      match Wire_keepers_roster.classify_company_single ~group:k.Wire_keepers_roster.group k.Wire_keepers_roster.name with
-      | Some _ -> ()
-      | None -> (
-          match prefix_before_dash k.Wire_keepers_roster.name with
-          | Some p ->
-              let tbl =
-                match !prefix_counts with
-                | Some t -> t
-                | None ->
-                    let t = Hashtbl.create 16 in
-                    prefix_counts := Some t;
-                    t
-              in
-              let prev =
-                match Hashtbl.find_opt tbl p with Some c -> c | None -> 0
-              in
-              Hashtbl.replace tbl p (prev + 1)
-          | None -> ()))
-    keepers;
-  fun (k : Wire_keepers_roster.keeper_summary) ->
-    match Wire_keepers_roster.classify_company_single ~group:k.Wire_keepers_roster.group k.Wire_keepers_roster.name with
-    | Some c -> c
-    | None -> (
-        match (!prefix_counts, prefix_before_dash k.Wire_keepers_roster.name) with
-        | Some tbl, Some p -> (
-            match Hashtbl.find_opt tbl p with
-            | Some c when c >= 2 -> p
-            | Some _ | None -> "Other")
-        | _, _ -> "Other")
+let resolve_company (k : Wire_keepers_roster.keeper_summary) =
+  match
+    Wire_keepers_roster.classify_company_single
+      ~group:k.Wire_keepers_roster.group k.Wire_keepers_roster.name
+  with
+  | Some c -> c
+  | None -> "Other"
 
 let group_by_company ?(attention = []) ?(sandbox_profiles = [])
     ?(keeper_costs_24h = []) ?now_unix ?(turn_pulses = []) keepers =
-  let resolve_company = build_company_resolver keepers in
   let profile_tbl =
     if sandbox_profiles = [] then None
     else begin

@@ -407,6 +407,12 @@ let make_bundle ~authorize =
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
             ~resolve:(fun _ (d : document_view) -> d.dv_share_version)
+        ; Schema.field "shareUrl"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (d : document_view) ->
+              Published_artifact.configured_share_url ~shared:d.dv_shared
+                d.dv_published_artifact.av_artifact_id)
         ; Schema.field "workspaceMatched"
             ~typ:(Schema.non_null Schema.bool)
             ~args:Arg.[]

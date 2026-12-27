@@ -55,6 +55,7 @@
 .dl-options {
   min-width: 0;
   container-type: inline-size;
+  font-size: var(--fs-14);
 }
 
 .dl-pictures,
@@ -114,11 +115,11 @@
 
 /* A miniature of the original slate dashboard, including the rail and selected row. */
 [data-theme-option="dark"] .dl-print {
-  --slate: oklch(0.18 0.020 253);
-  --panel: oklch(0.255 0.029 253);
-  --type: oklch(0.83 0.018 248);
-  --bar: oklch(0.52 0.031 253);
-  --accent: oklch(0.77 0.135 74);
+  --slate: var(--bg-0);
+  --panel: var(--bg-2);
+  --type: var(--fg-2);
+  --bar: var(--line-3);
+  --accent: var(--brass-1);
   background:
     linear-gradient(var(--accent) 0 0) 6% 12% / 6% 17%,
     repeating-linear-gradient(to bottom, var(--bar) 0 10%, transparent 10% 30%) 6% 83% / 12% 50%,
@@ -133,6 +134,7 @@
 }
 
 .up-swatch-preview {
+  background: var(--bg-0);
   height: var(--ctrl-h-md);
   padding: var(--sp-2);
   display: flex;
@@ -141,12 +143,14 @@
 }
 
 .up-swatch-bar {
+  background: var(--fg-1);
   height: var(--sp-1);
   border-radius: var(--radius-pill);
   width: 64%;
 }
 
 .up-swatch-bar--short {
+  background: var(--brass-1);
   width: 40%;
 }
 
@@ -213,6 +217,24 @@
 
 @container (max-width: 18rem) {
   .up-theme-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Size the two picture columns in label ems. Below nine ems per option
+   put the thumbnail beside the name so larger type gets the full row. */
+@container (inline-size < 18em) {
+  .dl-pictures { grid-template-columns: minmax(0, 1fr); }
+
+  .dl-pictures .up-theme-swatch {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .dl-pictures .dl-thumbnail {
+    flex: none;
+    width: 25%;
+    aspect-ratio: auto;
+    align-self: stretch;
+  }
 }
 
 @media (forced-colors: active) {

@@ -1214,13 +1214,21 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                judge as a few-shot example, false positives first. Filled
                here, where the ledger and the snapshot are read, so the
                question picker stays a pure mapping. *)
+            let few_shot_block =
+              match Eval_calibration.select_examples
+                      ~base_path:runtime.config.base_path ~max_examples:judge_few_shot_examples with
+              | Ok examples -> Eval_calibration.format_few_shot_block examples
+              | Error (Eval_calibration.Read_failed error) ->
+                Log.Misc.warn "review without calibration examples: %s"
+                  (Dated_jsonl.read_error_to_string error);
+                ""
+              | Error (Eval_calibration.Incomplete_history count) ->
+                Log.Misc.warn "review without calibration examples: %d unreadable verdict or label rows" count;
+                ""
+            in
             let question =
               { prepared.question with
-                Task.Anti_rationalization.few_shot_block =
-                  Eval_calibration.format_few_shot_block
-                    (Eval_calibration.select_examples
-                       ~base_path:runtime.config.base_path
-                       ~max_examples:judge_few_shot_examples)
+                Task.Anti_rationalization.few_shot_block = few_shot_block
               ; evidence_posture =
                   evidence_posture_of_snapshot prepared.evidence_access
                 (* The Task is the one awaiting this verification. Only a
@@ -1487,11 +1495,8 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                surface reads, with the evaluator that judged. A result
                without a verdict is a no-op inside; its reason goes to the
                verification run below. *)
-            let reviewed_request = Verifier_review_original.review_request original in
-            Eval_calibration.record_verdict
-              ~base_path:runtime.config.base_path
-              ~task_id:reviewed_request.task_id
-              ~req:reviewed_request ~result ();
+            Eval_calibration.record_review_verdict
+              ~base_path:runtime.config.base_path ~original ~result;
             let evaluator_runtime = result.evaluator_runtime in
             match result.verdict with
        | None ->

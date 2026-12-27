@@ -215,9 +215,22 @@ export function designStoryLink(installationId: string, design: string): string 
   return `${designBoardPath(installationId)}?${new URLSearchParams({ design })}`
 }
 
-/** One draft of that story, beside the one that it was made from. */
-export function designDraftLink(installationId: string, design: string, draft: number): string {
-  return `${designBoardPath(installationId)}?${new URLSearchParams({ design, draft: String(draft) })}`
+export interface DesignDraftLinkOptions {
+  readonly frame?: string
+  readonly compare?: number
+}
+
+/** One draft of that story, beside the one that it was made from (or a chosen frame/draft). */
+export function designDraftLink(
+  installationId: string,
+  design: string,
+  draft: number,
+  options?: DesignDraftLinkOptions,
+): string {
+  const params = new URLSearchParams({ design, draft: String(draft) })
+  if (options?.frame) params.set('frame', options.frame)
+  if (options?.compare !== undefined) params.set('compare', String(options.compare))
+  return `${designBoardPath(installationId)}?${params}`
 }
 
 /** The same question, for a caller that knows only the id under which the host asks it. */

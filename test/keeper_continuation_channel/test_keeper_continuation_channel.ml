@@ -108,6 +108,7 @@ let test_slack_registration () =
     ; payload = Ask_answered { ask_id = "question"; channel } }
   in
   let separate a b =
+    assert (not (same_record a b));
     assert (not (same_route a b));
     assert (not (same_conversation a b));
     assert (not (Keeper_event_queue.stimulus_identity_equal (wake a) (wake b)))
@@ -119,6 +120,7 @@ let test_slack_registration () =
     let queued = Keeper_event_queue.stimulus_to_yojson (wake registered) in
     assert (Keeper_event_queue.stimulus_of_yojson queued = Ok (wake registered));
     assert (registered = restored);
+    assert (same_record restored registered);
     assert (same_route restored (bind registered first));
     assert (same_conversation restored registered);
     assert (Keeper_event_queue.stimulus_identity_equal (wake restored) (wake registered));
@@ -381,8 +383,13 @@ let test_same_route () =
       (same_route
          (dashboard_channel "t")
          (slack_channel ~team_id:None ~channel_id:"c" ~thread_ts:None ~user_id:"u")));
-  (* two Unrouted values never share a route (no destination to share) *)
-  assert (not (same_route (unrouted "a") (unrouted "a")))
+  let missing = unrouted "no connector" in
+  let restored = of_yojson (to_yojson missing) |> Result.get_ok in
+  assert (same_record missing restored);
+  assert (not (same_record missing (unrouted "redacted")));
+  assert (not (same_record missing (dashboard_channel "t1")));
+  (* Even the same durable request has no destination to share. *)
+  assert (not (same_route missing restored))
 
 (* [same_conversation] batches pending Connector_attention
    stimuli by "same channel/thread location", deliberately looser than

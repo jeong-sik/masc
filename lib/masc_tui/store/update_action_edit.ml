@@ -74,7 +74,8 @@ let in_knowledge ~now (m : Model.t) =
       match m.knowledge.memory_subview with
       | Mem_diff_flow -> memory_evolution m
       | Mem_health_ledger | Mem_context -> (m, []))
-  | Knowledge_board | Knowledge_artifacts | Knowledge_studio -> (m, [])
+  | Knowledge_board -> open_board_author ~now ~operation:`Edit m
+  | Knowledge_artifacts | Knowledge_studio -> (m, [])
 
 let in_keepers (m : Model.t) =
   let of_keeper open_page =

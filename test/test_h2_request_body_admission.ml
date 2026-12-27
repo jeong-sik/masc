@@ -929,6 +929,19 @@ paths=["private/folder/"]
 [[binding.records]]
 kind="wiki"
 source_id="manual"
+[[binding.records]]
+kind="artifacts"
+source_id="reports"
+visibilities=["shared"]
+[[binding.records]]
+kind="tasks"
+source_id="work"
+[[binding.records]]
+kind="goals"
+source_id="plans"
+[[binding.records]]
+kind="world_memory"
+source_id="claims"
 |} storage "operator" "operator_authority=true";
   (match Masc.Lane_addon_configuration_pass.reconcile_configuration ~config ~directory with
    | Ok () -> () | Error detail -> fail detail);
@@ -971,11 +984,11 @@ source_id="manual"
       let inputs = member "items" data |> to_list |> List.filter_map (fun item ->
         if member "kind" item = `String "input" then Some (member "name" item |> to_string) else None) in
       check (list string) "an operator sees the names of the granted inputs"
-        ["changes"; "manual"] (List.sort String.compare inputs);
+        ["changes"; "claims"; "manual"; "plans"; "reports"; "work"] (List.sort String.compare inputs);
       let wire = Yojson.Safe.to_string data in
       List.iter (fun name ->
         check bool "grant selectors stay out of the feature list" false
-          (String_util.contains_substring wire name)) ["private-project"; "private/folder/"])) all;
+          (String_util.contains_substring wire name)) ["private-project"; "private/folder/"; "visibilities"])) all;
   let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
   let shown = read headers (inspect "mine") in
   let removal = Yojson.Safe.to_string (`Assoc [

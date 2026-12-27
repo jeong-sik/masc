@@ -56,7 +56,7 @@ from voice import DialogueModel
 
 def _packaged(rel: Path) -> bool:
     """lane.toml is rendered separately; top-level Markdown is documentation."""
-    return rel.as_posix() != "lane.toml" and not (len(rel.parts) == 1 and rel.suffix == ".md")
+    return rel.as_posix() != "lane.toml" and not (len(rel.parts) == 1 and rel.name.endswith(".md"))
 
 
 def discover_package_files(pkg_dir: Path = RADIO_PKG_DIR) -> tuple[str, ...]:
@@ -268,18 +268,105 @@ def _atomic_write_private(target: Path, content: str):
         raise
 
 
-def _source_record() -> str:
-    """Name the radio source at HEAD and the last commit that changed it.
+def _git_head() -> str:
+    """Resolve HEAD once so staged files, binaries, and source.json bind to one commit."""
+    try:
+        return subprocess.run(
+            ["git", "--no-replace-objects", "--no-optional-locks", "-C", str(REPO_ROOT),
+             "rev-parse", "--verify", "HEAD^{commit}"],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise ValueError(f"Cannot resolve HEAD of {REPO_ROOT}") from exc
+
+
+def _source_record(commit: str = "HEAD") -> str:
+    """Name the radio source at `commit` and the last commit that changed it.
 
     The worker compares the name with the one its MASC was built with. Both
     values stay the same while the radio does, so publishing an unchanged
     radio from a later commit still yields the same package.
     """
     try:
-        return subprocess.run(["sh", str(SCRIPTS_LIB_DIR / "radio-source-id.sh"), str(REPO_ROOT)],
+        return subprocess.run(["sh", str(SCRIPTS_LIB_DIR / "radio-source-id.sh"), str(REPO_ROOT), commit],
                               check=True, capture_output=True, text=True).stdout
     except (OSError, subprocess.CalledProcessError) as exc:
-        raise ValueError(f"Cannot name the radio source at HEAD of {REPO_ROOT}") from exc
+        raise ValueError(f"Cannot name the radio source at {commit} of {REPO_ROOT}") from exc
+
+
+_GIT_PATHSPEC_ENV_VARS = frozenset({
+    "GIT_LITERAL_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
+})
+
+
+def _git_clean_pathspec_env() -> dict[str, str]:
+    """Strip global git pathspec overrides that conflict with explicit --literal-pathspecs."""
+    return {k: v for k, v in os.environ.items() if k not in _GIT_PATHSPEC_ENV_VARS}
+
+
+def _staged_commit_mismatches(
+    commit: str,
+    staging: Path,
+    manifest_source: bytes,
+    package_files: tuple[str, ...],
+    *,
+    include_installer: bool = False,
+) -> list[str]:
+    """Return repository paths whose staged bytes or membership differ from `commit`."""
+    git_env = _git_clean_pathspec_env()
+
+    def git_bytes(*args: str) -> bytes:
+        try:
+            return subprocess.run(
+                ["git", "--no-replace-objects", "--no-optional-locks", "--literal-pathspecs",
+                 "-C", str(REPO_ROOT), *args],
+                check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=git_env,
+            ).stdout
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise ValueError(f"Cannot verify staged radio files against {commit}") from exc
+
+    mismatches: list[str] = []
+    # The list comes from the index; a file removed only from the index would
+    # otherwise leave the package without a file `commit` still holds.
+    committed = {
+        rel.as_posix()
+        for raw in git_bytes("ls-tree", "-r", "-z", "--name-only", commit, "--", "addons/radio").split(b"\0")
+        if raw and _packaged(rel := Path(os.fsdecode(raw)).relative_to("addons/radio"))
+    }
+    if committed != set(package_files):
+        mismatches.extend(f"addons/radio/{rel}" for rel in sorted(committed.symmetric_difference(package_files)))
+
+    inputs: dict[str, bytes] = {
+        "addons/protocol.py": (staging / "protocol.py").read_bytes(),
+        "addons/radio/lane.toml": manifest_source,
+        **{f"addons/radio/{rel}": (staging / rel).read_bytes() for rel in package_files},
+    }
+    if include_installer:
+        inputs.update({
+            "scripts/install-radio.py": Path(__file__).read_bytes(),
+            "scripts/lib/stable_executable.py": (SCRIPTS_LIB_DIR / "stable_executable.py").read_bytes(),
+            "scripts/lib/radio-source-id.sh": (SCRIPTS_LIB_DIR / "radio-source-id.sh").read_bytes(),
+        })
+
+    # Compare the staged bytes, not just the worktree status after copying.
+    tree = git_bytes("ls-tree", "-r", "-z", commit, "--", *inputs)
+    blobs: dict[str, str] = {}
+    for entry in tree.split(b"\0"):
+        if not entry:
+            continue
+        meta, raw_name = entry.split(b"\t", 1)
+        mode, kind, oid = meta.decode("ascii").split()
+        if kind == "blob" and mode in ("100644", "100755"):
+            blobs[os.fsdecode(raw_name)] = oid
+    algorithm = git_bytes("rev-parse", "--show-object-format").decode("ascii").strip()
+    for name, contents in inputs.items():
+        blob = hashlib.new(algorithm, b"blob %d\0" % len(contents) + contents).hexdigest()
+        if blobs.get(name) != blob and name not in mismatches:
+            mismatches.append(name)
+    return mismatches
 
 
 def _package_digest(staging: Path) -> str:
@@ -302,7 +389,8 @@ def _contains(descendant: str, commit: str) -> bool:
 
 
 def _release_source(staging: Path, manifest_source: bytes, package_files: tuple[str, ...],
-                    *, upgrade: bool = False) -> str:
+                    *, upgrade: bool = False, expected_head: str | None = None,
+                    source_record_text: str | None = None) -> str:
     """Admit the exact inputs published by main, including the installer itself.
 
     An upgrade goes with a MASC install, which builds a detached commit that
@@ -317,7 +405,12 @@ def _release_source(staging: Path, manifest_source: bytes, package_files: tuple[
         except (OSError, subprocess.CalledProcessError) as exc:
             raise ValueError("Cannot verify origin/main for radio publication. Use --dry-run to preview.") from exc
 
-    head = git("rev-parse", "--verify", "HEAD")
+    head = git("rev-parse", "--verify", "HEAD^{commit}")
+    if expected_head is not None and head != expected_head:
+        raise ValueError(
+            f"Radio checkout HEAD changed during staging "
+            f"({expected_head[:build_version.SHORT_COMMIT]} -> {head[:build_version.SHORT_COMMIT]}). Preview again."
+        )
     if upgrade:
         if not _contains("refs/remotes/origin/main", head):
             raise ValueError(f"This checkout ({head[:build_version.SHORT_COMMIT]}) is not merged into origin/main.")
@@ -326,37 +419,17 @@ def _release_source(staging: Path, manifest_source: bytes, package_files: tuple[
         raise ValueError("Publish radio only from main. Use --dry-run in development worktrees.")
     elif git("ls-remote", "--exit-code", "origin", "refs/heads/main") != f"{head}\trefs/heads/main":
         raise ValueError("The radio publisher must be at the current origin/main commit.")
-    # The list comes from the index; a file removed only from the index would
-    # otherwise leave the package without a file main still holds.
-    committed = {
-        rel.as_posix()
-        for name in git("ls-tree", "-r", "-z", "--name-only", head, "--", "addons/radio").split("\0") if name
-        if _packaged(rel := Path(name).relative_to("addons/radio"))
-    }
-    if committed != set(package_files):
-        changed = sorted(committed.symmetric_difference(package_files))
-        raise ValueError(f"Radio package files differ from origin/main: {', '.join(changed)}")
-    inputs = {
-        "scripts/install-radio.py": Path(__file__).read_bytes(),
-        "scripts/lib/stable_executable.py": (SCRIPTS_LIB_DIR / "stable_executable.py").read_bytes(),
-        "scripts/lib/radio-source-id.sh": (SCRIPTS_LIB_DIR / "radio-source-id.sh").read_bytes(),
-        "addons/protocol.py": (staging / "protocol.py").read_bytes(),
-        "addons/radio/lane.toml": manifest_source,
-        **{f"addons/radio/{rel}": (staging / rel).read_bytes() for rel in package_files},
-    }
-    # Compare the staged bytes, not just the worktree status after copying.
-    tree = git("ls-tree", "-r", head, "--", *inputs)
-    blobs = {}
-    for line in tree.splitlines():
-        meta, name = line.split("\t", 1)
-        mode, kind, oid = meta.split()
-        if kind == "blob" and mode in ("100644", "100755"):
-            blobs[name] = oid
-    algorithm = git("rev-parse", "--show-object-format")
-    for name, contents in inputs.items():
-        blob = hashlib.new(algorithm, b"blob %d\0" % len(contents) + contents).hexdigest()
-        if blobs.get(name) != blob:
-            raise ValueError(f"Radio publication input differs from origin/main: {name}")
+    mismatches = _staged_commit_mismatches(
+        head, staging, manifest_source, package_files, include_installer=True,
+    )
+    if mismatches:
+        raise ValueError(f"Radio publication input differs from origin/main: {', '.join(mismatches)}")
+    expected_record = _source_record(head)
+    record_path = staging / build_version.RECORD
+    if not record_path.is_file() or record_path.read_text(encoding="utf-8") != expected_record:
+        raise ValueError("Staged radio source record does not match the verified commit.")
+    if source_record_text is not None and source_record_text != expected_record:
+        raise ValueError("Radio source record changed during staging. Preview again.")
     return head
 
 
@@ -1241,8 +1314,8 @@ def _resolve_config_dir(workspace: Path, explicit: Path | None) -> Path:
     return raw.resolve()
 
 
-def _carry_program(name: str, source: str, package: Path):
-    """Put a copy into the package and ask it for its keys. The worker would refuse one that names others."""
+def _carry_program(name: str, source: str, package: Path, *, expected_source: str):
+    """Put a copy into the package, check its keys, and check that it was built from expected_source."""
     copy = package / name
     shutil.copyfile(source, copy)
     os.chmod(copy, 0o700)
@@ -1253,6 +1326,25 @@ def _carry_program(name: str, source: str, package: Path):
         raise ValueError(f"{name} does not name its keys ({type(exc).__name__}): {source}") from exc
     if not PROGRAMS[name](greeting.decode("utf-8", "replace")):
         raise ValueError(f"{name} names other keys than this package. Pass the one built from this commit: {source}")
+    try:
+        provenance = subprocess.run(
+            [copy, "--source-id"], cwd=package, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=PROGRAM_GREETING_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"{name} does not report its radio source ID ({type(exc).__name__}): {source}") from exc
+    reported_stamp = provenance.stdout.decode("utf-8", "replace").strip()
+    named = build_version.NAMED.fullmatch(reported_stamp) if provenance.returncode == 0 else None
+    if named is None:
+        raise ValueError(
+            f"{name} does not report a valid radio source ID (exit {provenance.returncode}). "
+            f"Pass the one built from this commit: {source}"
+        )
+    if named[1] != expected_source:
+        raise ValueError(
+            f"{name} was built from radio source {named[1]}, not {expected_source}. "
+            f"Pass the one built from this commit: {source}"
+        )
 
 
 def install_radio(args, *, upgrade_from: str | None = None) -> dict:
@@ -1403,13 +1495,31 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
             dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             shutil.copyfile(src, dst)
             os.chmod(dst, 0o600)
-        # A package runs its own copies. Another build elsewhere cannot leave it with a program it refuses.
-        for name, source in programs.items():
-            _carry_program(name, source, staging)
+        source_head = _git_head()
+        source_record_text = _source_record(source_head)
+        try:
+            expected_source = json.loads(source_record_text)["source"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ValueError(f"Cannot parse the radio source record for {REPO_ROOT}") from exc
+        if not isinstance(expected_source, str) or build_version.OBJECT_ID.fullmatch(expected_source) is None:
+            raise ValueError(f"Invalid radio source ID for {REPO_ROOT}: {expected_source!r}")
 
-        for name, text in (("lane.toml", manifest_text), (build_version.RECORD, _source_record())):
-            (staging / name).write_text(text, encoding="utf-8")
-            os.chmod(staging / name, 0o600)
+        # A package runs its own copies. Another build elsewhere cannot leave it with a program it refuses
+        # or stamp HEAD's source.json onto a binary built from another radio source.
+        for name, source in programs.items():
+            _carry_program(name, source, staging, expected_source=expected_source)
+
+        (staging / "lane.toml").write_text(manifest_text, encoding="utf-8")
+        os.chmod(staging / "lane.toml", 0o600)
+        # Stamp source.json only when the staged package bytes match source_head
+        # exactly; mismatched bytes must never carry HEAD's source ID, and
+        # _release_source refuses any mismatch before touching live files.
+        staged_mismatches = _staged_commit_mismatches(
+            source_head, staging, manifest_source, package_files,
+        )
+        if not staged_mismatches:
+            (staging / build_version.RECORD).write_text(source_record_text, encoding="utf-8")
+            os.chmod(staging / build_version.RECORD, 0o600)
 
         digest = _package_digest(staging)
         releases = workspace / "packages" / f".{installation}.published"
@@ -1446,8 +1556,10 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
 
         with _publication_lock(config_dir, dry_run=args.dry_run):
             _keep_clock_owner(decl_path, station_socket, embedded_clock=args.embedded_clock)
-            release = None if args.dry_run else _release_source(staging, manifest_source, package_files,
-                                                                 upgrade=upgrade)
+            release = None if args.dry_run else _release_source(
+                staging, manifest_source, package_files,
+                upgrade=upgrade, expected_head=source_head, source_record_text=source_record_text,
+            )
             # Resolve the operator's current routing under the publication lock.
             installed = _installed_text(patch_path)
             preserve_patch = upgrade or (installed is not None and not getattr(args, "replace_patch", False))
@@ -1517,6 +1629,65 @@ def _options(command: list[str]) -> list[str]:
     return command[min(command.index(first) for first in ("--station-socket", "--base-path") if first in command):]
 
 
+def _webhooks_by_id(webhooks: list[dict[str, object]]) -> dict[str, dict[str, object]]:
+    indexed: dict[str, dict[str, object]] = {}
+    for webhook in webhooks:
+        name = webhook.get("id")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("The station has a webhook without an id.")
+        if name in indexed:
+            raise ValueError(f"The station has a duplicate webhook id: {name}.")
+        indexed[name] = webhook
+    return indexed
+
+
+def _webhook_changes(old: dict[str, dict[str, object]], new: dict[str, dict[str, object]]) -> str:
+    """Explain the ordered comparison made again by _publish_pair before writing."""
+    # Inserting or removing one name does not reorder the remaining webhooks.
+    before = (name for name in old if name in new)
+    after = (name for name in new if name in old)
+    found = {
+        "add": [name for name in new if name not in old],
+        "remove": [name for name in old if name not in new],
+        "change": [name for name in old if name in new and old[name] != new[name]],
+        "reorder": [target for source, target in zip(before, after, strict=True) if source != target],
+    }
+    return "; ".join(f"{verb} {', '.join(names)}" for verb, names in found.items() if names)
+
+
+def _upgrade_steer(installation: str, station: StationConfig, webhooks: list[dict[str, object]]) -> bool:
+    """Only an exact match can be published without asking the operator."""
+    def offered(steer: bool) -> list[dict[str, object]]:
+        _, blocks, _, _ = _render_outputs_and_cables(installation, station, steer=steer)
+        return tomllib.loads(blocks)["webhooks"]
+
+    plain = offered(False)
+    if webhooks == plain:
+        return False
+    steered = offered(True)
+    if webhooks == steered:
+        return True
+
+    old = _webhooks_by_id(webhooks)
+    regular = _webhooks_by_id(plain)
+    with_returns = _webhooks_by_id(steered)
+    # A single surviving return line still matters when many new guests join.
+    returns = with_returns.keys() - regular.keys()
+    subject = "The station's webhooks"
+    publish = "Publish it once by hand with its options"
+    if old.keys() & returns:
+        changes = _webhook_changes(old, with_returns)
+        publish += " and --steer"
+    else:
+        changes = _webhook_changes(old, regular)
+        if returns and old.keys() - regular.keys():
+            # With a completely new roster neither list may identify the old mode.
+            subject = "Without --steer the station's webhooks"
+            publish += (". If you used --steer, keep it. With --steer the changes are: "
+                        + _webhook_changes(old, with_returns))
+    raise ValueError(f"{subject} would change: {changes}. {publish}. After that it follows MASC again.")
+
+
 def upgrade_radio(args) -> str:
     """Publish this checkout's radio with the options and wiring of the installed one."""
     installation = slug(args.installation, "installation")
@@ -1559,15 +1730,9 @@ def upgrade_radio(args) -> str:
 
     station = StationConfig.load(options.data_dir / "station.toml" if options.data_dir else None)
     webhooks = tomllib.loads(text).get("webhooks", [])
-    # Return lines leave no option behind, only their webhooks.
-    for steer in (False, True):
-        offered = tomllib.loads(_render_outputs_and_cables(installation, station, steer=steer)[1])["webhooks"]
-        if all(webhook in offered for webhook in webhooks):
-            options.steer = steer
-            break
-    else:
-        lost = [webhook.get("id") for webhook in webhooks if webhook not in offered]
-        raise ValueError(f"The upgrade would drop these webhooks of the installed radio: {lost}.")
+    if not isinstance(webhooks, list) or any(not isinstance(row, dict) for row in webhooks):
+        raise ValueError("The station's webhooks must be a list of tables.")
+    options.steer = _upgrade_steer(installation, station, webhooks)
 
     options.dry_run = True
     plan = install_radio(options, upgrade_from=text)

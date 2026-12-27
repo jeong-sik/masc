@@ -1,6 +1,6 @@
-/** One draft of a story, beside the one that it was made from, and what the engine found in it. */
+/** A draft beside its parent or another version of the same design. */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ChangeEvent } from 'react'
 import './design-draft.css'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
@@ -8,8 +8,11 @@ import { designStoryLink } from '../../routes/paths'
 import type { Draft, DraftPromise } from './design-answers'
 import type { Board } from './design-board'
 import { whyNoPicture } from './design-frames'
-import { DesignAlone, DesignFrames, DesignThumbs } from './design-look'
+import { DesignDifference } from './design-difference'
+import { DesignAlone, DesignFrames, DesignHelpToggle, DesignPinToggle, DesignThumbs, DesignZoom } from './design-look'
 import { DesignWord } from './design-pinning'
+import { ReferenceEditor, referenceOf, type Reference, type ReferenceImage } from './design-reference'
+import { RevisionRequest } from './design-revision'
 import { useSheets } from './design-sheets'
 import { DesignStage } from './design-stage'
 import { troubleIn, type Design } from './design-store'
@@ -37,61 +40,140 @@ function Findings({ draft: { faults, promises, report } }: { draft: Draft }) {
     </div>`
 }
 
-function Beside({ board, design, draft }: { board: Board; design: Design; draft: Draft }) {
+// A release may only have added a record of the choice. Show its drawing once.
+function versionName(design: Design, draft: number): string {
+  const versions = design.releases.filter(one => one.draft === draft).map(one => one.version)
+  return [`시안 ${draft}`, ...versions].join(' · ')
+}
+
+type Comparison = number | 'reference' | null
+
+function Beside({ board, design, draft, before, compare, reference, image, onUse, initialFrame }: {
+  board: Board; design: Design; draft: Draft; before: Draft | undefined
+  compare: (choice: Comparison, frame: string) => void
+  reference: Reference | null; image: ReferenceImage | undefined
+  onUse: (value: Reference | null, frame: string) => void
+  initialFrame: string | undefined
+}) {
   const { installationId, shelf } = board
-  const before = design.drafts.find(({ n }) => n === draft.from)
+  const alternatives = design.drafts.filter(one => one.n !== draft.n && (one.shots.length > 0 || one.n === before?.n))
   const drafts = before === undefined ? [draft] : [before, draft]
   const lot = {
     design: design.design, order: drafts.map(({ n }) => n), shown: Object.fromEntries(drafts.map(({ n, shots }) => [n, shots])),
   }
   const { sheets, frames, frame, setFrame, tall, stand, pinning } = useSheets(
-    board, lot, drafts.length - 1, n => ({ name: `시안 ${n}`, number: n }),
+    board, lot, drafts.length - 1, n => ({ name: `시안 ${n}`, number: n }), image, initialFrame,
   )
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState<'findings' | 'reference' | 'revision' | null>(null)
+  const displayed = draft.shots.find(shot => shot.frame === frame)
+  const previous = before?.shots.find(shot => shot.frame === frame)
   const missing = whyNoPicture(draft)
   const picked = (n: number) => design.rounds.some(({ answer }) => answer?.answer === 'this' && answer.draft === n)
   const foot = (index: number) => {
     const { draft: n, name } = sheets[index]!
-    return picked(n)
+    return n !== null && picked(n)
       ? html`<i className="db-band" aria-hidden="true" /><span className="db-clip" data-shut="true"><small>${name}</small>이것</span>`
       : html`<span className="db-clip">${name}</span>`
   }
   return html`
     <${DesignStage} shelf=${shelf} sheets=${sheets} tall=${tall} stand=${stand} pinning=${pinning} foot=${foot}>
-      <h1>시안 ${draft.n}</h1>
+      <div className="db-versions" data-writing=${open === 'revision' || undefined}>
+        <h1>${versionName(design, draft.n)}</h1>
+        ${(alternatives.length > 0 || reference?.image) && html`
+          <label>비교
+            <select aria-label="비교할 버전" disabled=${pinning.pointed !== null} value=${image ? 'reference' : before?.n ?? ''}
+              onChange=${({ currentTarget: { value } }: ChangeEvent<HTMLSelectElement>) =>
+                compare(value === 'reference' ? value : value === '' ? null : Number(value), frame)}>
+              <option value="">이 시안만 보기</option>
+              ${reference?.image && html`<option value="reference">참고 화면</option>`}
+              ${alternatives.map(one => html`<option key=${one.n} value=${one.n}>${versionName(design, one.n)}</option>`)}
+            </select>
+          </label>`}
+        <button type="button" className="db-key db-soft" aria-expanded=${open === 'reference'} disabled=${pinning.pointed !== null}
+          onClick=${() => setOpen(open === 'reference' ? null : 'reference')}>
+          ${open === 'reference' ? '취소' : reference ? '참고 화면 변경' : '화면 가져오기'}
+        </button>
+        ${reference?.link && html`<a href=${reference.link.href} target="_blank" rel="noopener noreferrer">
+          원본 열기 · ${reference.link.host}
+        </a>`}
+      </div>
       ${missing !== null && html`<p>${missing}</p>`}
       ${draft.note !== '' && html`<p>${draft.note}</p>`}
-      <p>${draft.who} · ${formatRelativeTime(draft.at)}</p>
+      <p className="db-edition">
+        ${displayed && `${displayed.width}px · `}${draft.who} · ${formatRelativeTime(draft.at)}
+        ${image && html`<span>참고 원본 ${image.width} × ${image.height}px</span>`}
+      </p>
     <//>
     <footer className="db-beam">
       <${DesignWord} pinning=${pinning} />
-      ${missing === null && pinning.pointed === null && open && html`<${Findings} draft=${draft} />`}
+      ${pinning.pointed === null && open === 'reference' && html`
+        <${ReferenceEditor} reference=${reference}
+          onUse=${(value: Reference | null) => { setOpen(null); onUse(value, frame) }} />`}
+      ${pinning.pointed === null && open === 'revision' && html`
+        <${RevisionRequest} board=${board} design=${design} draft=${draft.n} reference=${reference} />`}
+      ${missing === null && pinning.pointed === null && open === 'findings' && html`
+        <${Findings} draft=${draft} />
+        ${before && previous?.render && displayed?.render && html`
+          <${DesignDifference} key=${JSON.stringify([design.design, frame, before.n, previous.render, draft.n, displayed.render])}
+            line=${board.line} design=${design.design} frame=${frame}
+            before=${{ draft: before.n, render: previous.render }} after=${{ draft: draft.n, render: displayed.render }} />`}`}
       <div className="db-bar">
         <a className="db-sign db-back" href=${`#${designStoryLink(installationId, design.design)}`} aria-label="내력으로 돌아가기" title="내력">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
         </a>
-        ${drafts.length > 1 && html`<${DesignThumbs} shelf=${shelf} sheets=${sheets} stand=${stand} chosen=${null} />`}
+        ${sheets.length > 1 && html`<${DesignThumbs} shelf=${shelf} sheets=${sheets} stand=${stand} chosen=${null} />`}
         <${DesignFrames} frames=${frames} frame=${frame} onFrame=${setFrame} />
-        <${DesignAlone} stand=${stand} />
-        ${missing === null && html`
-          <button type="button" className="db-key db-soft" aria-expanded=${open} onClick=${() => setOpen(!open)}>
-            ${open ? '접기' : '자세히'}
-          </button>`}
+        ${open !== 'revision' && html`
+          <${DesignAlone} stand=${stand} />
+          <${DesignZoom} stand=${stand} />
+          <${DesignPinToggle} stand=${stand} />
+          <${DesignHelpToggle} stand=${stand} />`}
+        ${pinning.pointed === null && html`
+          <div className="db-revision-actions">
+            ${missing === null && html`
+              <button type="button" className="db-key db-soft" aria-expanded=${open === 'findings'}
+                onClick=${() => setOpen(open === 'findings' ? null : 'findings')}>
+                ${open === 'findings' ? '접기' : '자세히'}
+              </button>`}
+            <button type="button" className="db-key" aria-expanded=${open === 'revision'}
+              onClick=${() => {
+                if (open !== 'revision') stand.bring(sheets.length - 1)
+                setOpen(open === 'revision' ? null : 'revision')
+              }}>
+              ${open === 'revision' ? '요청 접기' : '수정 요청'}
+            </button>
+          </div>`}
       </div>
     </footer>`
 }
 
-export function DesignDraft({ board, design: name, draft: number }: { board: Board; design: string; draft: number }) {
+export function DesignDraft({ board, design: name, draft: number, initialCompare, initialFrame }: {
+  board: Board; design: string; draft: number; initialCompare?: number; initialFrame?: string
+}) {
   const { store, installationId } = board
+  const stored = referenceOf(board, name)
+  const reference = stored.value
+  const [selection, setSelection] = useState<{ compared: Comparison; frame: string }>()
+  const compare = (compared: Comparison, frame: string) => setSelection({ compared, frame })
+  const onUse = (next: Reference | null, frame: string) => {
+    stored.value = next
+    if (next?.image) compare('reference', frame)
+    else if (selection?.compared === 'reference') compare(null, frame)
+  }
   useEffect(() => store.watchDesign(name), [store, name])
   const known = store.design(name).value
   const drafts = known.kind === 'known' ? known.value.drafts : []
   const draft = drafts.find(({ n }) => n === number)
-  // The one that it was made from may lie on a later page of the reading. The stage opens for both, or for this one alone.
-  const both = draft?.from === null || drafts.some(({ n }) => n === draft?.from)
+  const other = selection !== undefined ? selection.compared : initialCompare !== undefined ? initialCompare : draft?.from
+  const frameForBeside = selection !== undefined ? selection.frame : initialFrame
+  const image = other === 'reference' ? reference?.image ?? undefined : undefined
+  const before = drafts.find(one => one.n === other && one.n !== number)
   const trouble = troubleIn(known)
-  if (known.kind === 'known' && draft !== undefined && (both || known.whole || trouble !== undefined)) {
-    return html`<${Beside} board=${board} design=${known.value} draft=${draft} />`
+  if (known.kind === 'known' && draft !== undefined && (other === null || image || before || known.whole || trouble !== undefined)) {
+    // Each set of sheets has its own scroll stops, held seam and keyboard positions.
+    return html`<${Beside} key=${image ? 'reference' : before?.n ?? 'alone'} board=${board} design=${known.value}
+      reference=${reference} image=${image} onUse=${onUse} initialFrame=${frameForBeside}
+      draft=${draft} before=${before} compare=${compare} />`
   }
   const say = trouble ?? (known.kind === 'known' && known.whole ? '그런 시안이 없습니다.' : null)
   return html`

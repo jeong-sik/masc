@@ -141,7 +141,7 @@ let start ?(launch = Guest.Reconcile) ~timeout_sec (t : t) =
     if keeper_name <> Playground_paths.sanitize_keeper_name keeper_name
     then Error (Guest_ownership_unverified "Firecracker requires a canonical Keeper path segment")
     else Ok () in
-  let* image = Result.map_error (fun error -> Image_unresolved error) t.image in
+  let* image = Result.map_error (fun error -> Image_unresolved error) (image t) in
   let* size = Env_config_sandbox.Runtime.microvm_guest_size
       ~memory:t.meta.microvm_memory ~cpus:t.meta.microvm_cpus
     |> Result.map_error (fun detail -> Guest_size_invalid detail) in

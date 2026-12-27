@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<24afc4f228e40acd1fe6f5eeb325fe74>>
+ * @generated SignedSource<<0baf4b44534935f635dfa627eb902fca>>
  * @lightSyntaxTransform
  */
 
@@ -10,13 +10,15 @@
 import { ReaderFragment } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
 export type BoardComments_post$data = {
+  readonly author: string;
   readonly comments: {
     readonly edges: ReadonlyArray<{
       readonly cursor: string;
       readonly node: {
+        readonly author: string;
         readonly createdAt: number;
         readonly id: string;
-        readonly " $fragmentSpreads": FragmentRefs<"BoardComment_comment">;
+        readonly " $fragmentSpreads": FragmentRefs<"BoardAuthorKarma_entry" | "BoardComment_comment">;
       };
     }>;
     readonly pageInfo: {
@@ -26,6 +28,7 @@ export type BoardComments_post$data = {
   };
   readonly id: string;
   readonly replyCount: number;
+  readonly " $fragmentSpreads": FragmentRefs<"BoardAuthorKarma_entry">;
   readonly " $fragmentType": "BoardComments_post";
 };
 export type BoardComments_post$key = {
@@ -40,6 +43,42 @@ var v0 = {
   "kind": "ScalarField",
   "name": "id",
   "storageKey": null
+},
+v1 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "author",
+  "storageKey": null
+},
+v2 = {
+  "kind": "InlineDataFragmentSpread",
+  "name": "BoardAuthorKarma_entry",
+  "selections": [
+    {
+      "kind": "InlineFragment",
+      "selections": [
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "authorKarma",
+          "storageKey": null
+        },
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "unreadableKarmaSources",
+          "storageKey": null
+        }
+      ],
+      "type": "BoardEntry",
+      "abstractKey": "__isBoardEntry"
+    }
+  ],
+  "args": null,
+  "argumentDefinitions": ([]/*:: as any*/)
 };
 return {
   "argumentDefinitions": [
@@ -70,6 +109,8 @@ return {
   "name": "BoardComments_post",
   "selections": [
     (v0/*:: as any*/),
+    (v1/*:: as any*/),
+    (v2/*:: as any*/),
     {
       "alias": null,
       "args": null,
@@ -116,6 +157,8 @@ return {
                   "name": "createdAt",
                   "storageKey": null
                 },
+                (v1/*:: as any*/),
+                (v2/*:: as any*/),
                 {
                   "args": null,
                   "kind": "FragmentSpread",
@@ -168,6 +211,6 @@ return {
 };
 })();
 
-(node as any).hash = "5adcc00bae92634e23b62b6b918533e3";
+(node as any).hash = "a3d344b3cfd1aa47700f26b7745cb6c8";
 
 export default node;

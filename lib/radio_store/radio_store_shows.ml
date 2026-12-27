@@ -14,8 +14,8 @@ open Result.Syntax
 
 type t = { slot : Briefs.slot; host : string; programme : Config.programme Radio_schedule_laws.show }
 
-let at db station channel ~current ~start =
-  let* place = Presenters.now db station channel ~at:(float_of_int start) in
+let of_place station (place : Presenters.t) ~current ~start =
+  let channel = place.channel in
   let hours = place.on_air in
   let hosted = Radio_shifts_laws.hosted (Presenters.place place) in
   match hours.show, place.presenter with
@@ -26,6 +26,10 @@ let at db station channel ~current ~start =
     let+ slot = Briefs.slot station ~channel:channel.id occurrence ~host ~booking in
     Some { slot; host; programme }
   | (Some _ | None), _ -> Ok None
+
+let at db station channel ~current ~start =
+  let* place = Presenters.now db station channel ~at:(float_of_int start) in
+  of_place station place ~current ~start
 
 let editor_line (station : Config.t) ~outputs = function
   | None -> Ok None
@@ -49,13 +53,21 @@ let coming db (station : Config.t) (channel : Config.channel) ~now =
   let+ _ = Instant.exact "programme observation" observed in
   Schedule.future station.zone channel ~after:(Instant.second observed)
 
+let desk_at db station channel ~outputs (hours : Schedule.occurrence) =
+  let* show = at db station channel ~current:true ~start:hours.first in
+  match show with
+  | None -> Ok None
+  | Some show -> desk station ~outputs show
+
 let desks db station channel ~outputs ~now =
   let* future = coming db station channel ~now in
-  Masc_result_list.map (fun (hours : Schedule.occurrence) ->
-    let* show = at db station channel ~current:true ~start:hours.first in
-    match show with
-    | None -> Ok None
-    | Some show -> desk station ~outputs show) future
+  Masc_result_list.map (desk_at db station channel ~outputs) future
+
+let next_desk db station channel ~outputs ~now =
+  let* future = coming db station channel ~now in
+  match future with
+  | [] -> Ok None
+  | first :: _ -> desk_at db station channel ~outputs first
 
 let asked db station channel ~outputs ~now show =
   let* editor = desk station ~outputs show in

@@ -1,8 +1,9 @@
 (test
  (name test_radio_store)
  (modules test_radio_store radio_break_cases radio_break_delivery_cases radio_relief_cases
-  radio_recipient_cases radio_assignment_cases radio_script_cases radio_newsroom_cases)
- (libraries alcotest eio eio.mock otoml sqlite3 unix masc.addon_database masc.radio_calls masc.radio_calls_laws
+  radio_recipient_cases radio_assignment_cases radio_script_cases radio_newsroom_cases
+  radio_desk_fixture radio_curation_cases radio_editor_cases radio_aircheck_cases radio_recap_cases)
+ (libraries alcotest eio eio.mock otoml sqlite3 unix yojson masc.addon_database masc.radio_calls masc.radio_calls_laws
   masc.radio_newsroom masc.radio_schedule_laws masc.radio_station masc.radio_store))
 
 ;; Most of addons/tests/test_radio_*_in_ocaml.py run this beside the Python station.
@@ -12,7 +13,7 @@
   radio_listener_requests radio_news_requests radio_script_requests radio_report_requests
   radio_audience_requests radio_find_requests radio_link_requests radio_player_requests
   radio_ask_requests radio_outside_requests radio_edit_requests
-  radio_brief_requests radio_sound_requests radio_call_requests radio_voice_requests
+  radio_brief_requests radio_sound_requests radio_call_requests radio_return_case radio_voice_requests
   radio_desk_requests radio_bulletin_requests radio_theme_requests
   radio_search_requests radio_presenter_requests
   radio_rota_requests radio_newsroom_requests radio_web_requests)

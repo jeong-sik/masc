@@ -84,9 +84,13 @@ type board_reactions =
   | Reactions of string  (** Each emoji with how many used it. *)
   | Reactions_unread  (** The server could not read them. *)
 
+type author_version = { node_id : string; revision : string }
+
 type board_post_extras = {
   audience_label : string option;
+  author_version : author_version option;
   closed_by : string option;
+  closed_summary : string option;
   closed_successor : string option;
       (** The title of the post this one was closed in favour of. Only an opened
           post has it: in the feed, that post stands above this one. *)
@@ -161,6 +165,20 @@ val decode_board_thread :
 (** Decodes a GraphQL [Query.boardPost] response via
     {!Planning_graphql_normalize} and {!Board_posts_graphql_j}. The comments
     are the latest ones; [comment_count] of the post counts them all. *)
+
+type author_change =
+  | Edit_post of { title : string; body : string }
+  | Close_post of { summary : string; successor : string option }
+  | Reopen_post
+
+type author_receipt =
+  | Post_saved of { unresolved_recipients : string list }
+  | Post_saved_without_readback
+  | Post_refused of string
+
+val author_body : author_version -> author_change -> Yojson.Safe.t
+val decode_author_change :
+  author_version -> author_change -> Yojson.Safe.t -> (author_receipt, string) result
 
 type board_hearth_entry = {
   name : string;

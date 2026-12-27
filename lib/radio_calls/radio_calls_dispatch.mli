@@ -25,6 +25,20 @@ val create : unit -> t
 val wake : t -> unit
 (** Call after a committed change or a host connection. *)
 
+val controller_ready : t -> generation:int -> unit
+(** Notify once the authenticated host can accept calls. The generation
+    is the same increasing serial read by [controls.generation]. Repeated
+    and older notifications are harmless. No I/O on the handshake path.
+    The sender checks the current mode and controller after obtaining
+    its writer, and remembers the return only after commit. *)
+
+val unconfirmed :
+  t -> Radio_store.Database.t -> current:(Radio_store.Signal.kept -> (bool, string) result) ->
+  (int, string) result
+(** Mismatched receipts for still-pending calls of this sender.
+    [current] verifies the original assignment in the same database
+    snapshot. A paused call stays on watch and does not count. *)
+
 val run :
   Eio_unix.Stdenv.base -> t -> Radio_store.Database.t -> Radio_calls_line.t -> station ->
   warn:(string -> unit) -> (unit, string) result

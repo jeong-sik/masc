@@ -1,0 +1,86 @@
+.db-selection-layer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+}
+
+.db-selection-box {
+  position: absolute;
+  outline: 2px solid #fff;
+  box-shadow: inset 0 0 0 2px #096cdb, 0 0 0 3px #003375;
+}
+
+.db-inspect {
+  grid-column: 1 / -1;
+  min-width: 0;
+  color: var(--db-quiet);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.db-ancestors,
+.db-ancestors > span,
+.db-properties,
+.db-properties > span {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.db-ancestors {
+  flex-wrap: wrap;
+  gap: 0 var(--sp-2);
+}
+
+.db-ancestors > span {
+  min-width: 0;
+}
+
+.db-ancestors button {
+  min-height: 40px;
+  max-width: min(21em, 65cqi);
+  overflow: hidden;
+  color: var(--db-quiet);
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.db-ancestors button[aria-pressed="true"] {
+  color: var(--db-focus);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.db-properties {
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-4);
+  color: var(--db-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.db-properties i {
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--db-quiet);
+  border-radius: 3px;
+}
+
+.db-room .db-hand:has(.db-inspect) {
+  min-width: 0;
+}
+
+@container db-room (width < 720px) {
+  .db-hand:has(.db-inspect) .db-ready {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: 4px;
+  }
+
+  .db-hand:has(.db-inspect) .db-ready-word {
+    flex: none;
+  }
+}

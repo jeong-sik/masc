@@ -1604,7 +1604,7 @@ let a_channel_message : Keeper_event_queue.stimulus =
 let record_the_channel_message ~base_path ~keeper_name =
   let module Attention = Masc.Keeper_external_attention in
   match
-    Attention.record ~base_path
+    Attention.record_original ~base_path
       { Attention.event_id = a_channel_message.post_id
       ; dedupe_key = a_channel_message.post_id
       ; keeper_name
@@ -1628,9 +1628,9 @@ let record_the_channel_message ~base_path ~keeper_name =
       ; attachments = None
       }
   with
-  | `Recorded -> ()
-  | `Duplicate _ -> fail "a fresh workspace already held the channel message"
-  | `Error detail -> fail ("the channel message was not recorded: " ^ detail)
+  | Ok (`Recorded _) -> ()
+  | Ok (`Duplicate _) -> fail "a fresh workspace already held the channel message"
+  | Error detail -> fail ("the channel message was not recorded: " ^ detail)
 
 let test_a_server_start_answers_a_waiting_channel_message () =
   serve_a_row_queued_before_a_server_start

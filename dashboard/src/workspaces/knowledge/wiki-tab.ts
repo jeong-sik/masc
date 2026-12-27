@@ -53,7 +53,7 @@ import { prepareWikiSave, type MissingWikiField, type WikiRequiredField } from '
 import { tellWriteResult } from './write-feedback'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { VirtualList, type VirtualListHandle } from '../../components/primitives/virtual-list'
-import { computeMarkdownLineDiff } from './wiki-diff'
+import { WikiConflict } from './wiki-conflict'
 import { formatRelativeTime } from '../../lib/format-time'
 import { dataTransferHasFiles, WORKSPACE_MEDIA_ACCEPT, useWorkspaceMediaComposer } from '../../lib/use-workspace-media-composer'
 import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/shell-state'
@@ -66,6 +66,7 @@ import { rereadWiki, useWikiRead, type WikiRead } from './wiki-read'
 import { WikiLogPanel } from './wiki-log-panel'
 import { DocumentTabs, UnsavedRowMark, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
 import {
+  acceptWikiSave,
   forgetWikiDrafts,
   newWikiPageDraft,
   updateNewWikiPageDraft,
@@ -140,8 +141,7 @@ function createDraftFromPage(page: WikiPageData, summary: string, source: WikiSo
     tags: page.frontmatter.tags.join(', '),
     body: page.body_markdown,
     note: '',
-    expectedSha: page.sha256,
-    expectedRev: page.frontmatter.revision,
+    base: { kind: 'saved', sha256: page.sha256, revision: page.frontmatter.revision },
     casConflict: null,
     changed: false,
   }
@@ -156,8 +156,8 @@ function createEmptyNewPageDraft(): WikiDraftState {
     tags: '',
     body: '',
     note: 'create page',
-    expectedSha: null,
-    expectedRev: null,
+    creationIdentity: {},
+    base: { kind: 'new' },
     casConflict: null,
     changed: false,
   }
@@ -235,6 +235,21 @@ function WikiTabContentBody(props: WikiTabContentProps) {
   })
 
   const [newPageOpen, setCreatingNew] = useState(() => !props.entityId && newPageDraft !== null)
+  // The save may finish after the editor was reopened. Follow the move
+  // before React commits a different detail and removes the focused editor.
+  const draftAddress = newPageDraft?.slug.trim() ?? null
+  const [previousAddress, setPreviousAddress] = useState(draftAddress)
+  if (previousAddress !== draftAddress) {
+    setPreviousAddress(draftAddress)
+    if (draftAddress === null && previousAddress && draftsBySlug.has(previousAddress)) {
+      if (newPageOpen) {
+        setCreatingNew(false)
+        setSelectedSlug(previousAddress)
+      } else if (!openSlugs.includes(previousAddress)) {
+        setOpenSlugs([...openSlugs, previousAddress])
+      }
+    }
+  }
   // A save sent before the screen was left can end the new page's draft while this one shows it.
   const creatingNew = newPageOpen && newPageDraft !== null
   const [slashMenuOpen, setSlashMenuOpen] = useState(false)
@@ -295,11 +310,9 @@ function WikiTabContentBody(props: WikiTabContentProps) {
   const editTags = activeDraft?.tags ?? ''
   const editBody = activeDraft?.body ?? ''
   const editNote = activeDraft?.note ?? ''
-  const expectedSha = activeDraft?.expectedSha ?? null
-  const expectedRev = activeDraft?.expectedRev ?? null
-  const casConflict = activeDraft?.casConflict ?? null
+  const editBase = activeDraft?.base
 
-  const updateActiveDraft = useCallback((patch: Partial<WikiDraftState>) => {
+  const updateActiveDraft = useCallback((patch: Partial<Omit<WikiDraftState, 'base' | 'creationIdentity'>>) => {
     if (creatingNewRef.current) {
       updateNewWikiPageDraft((prev) => (prev ? { ...prev, ...patch, changed: true } : prev))
       return
@@ -494,11 +507,11 @@ function WikiTabContentBody(props: WikiTabContentProps) {
   }, [selectedSlug, creatingNew, canReadMember, epoch, resetUploadUi])
 
   const startEdit = (page: WikiPageData) => {
-    if (!canManageWorkspaceContent(authSession.peek())) return
+    if (!canManageWorkspaceContent(authSession.peek())) return false
     const { summary, source } = page.frontmatter
     if (summary === null || source === null) {
       setSaveFeedback({ kind: 'err', message: '이 응답에는 summary와 source가 없어 편집할 수 없습니다.' })
-      return
+      return false
     }
     const draft = createDraftFromPage(page, summary, source)
     resetUploadUi()
@@ -507,6 +520,21 @@ function WikiTabContentBody(props: WikiTabContentProps) {
     setCreatingNew(false)
     setSelectedSlug(page.slug)
     setPreviewBody(draft.body)
+    return true
+  }
+
+  const openConflictPage = (page: WikiPageData) => {
+    // A new page can collide with the address of a different unsaved tab.
+    // Loading the server copy into that slot would discard the other edit.
+    if (creatingNew && draftsBySlug.get(page.slug)?.changed) {
+      return { label: '같은 주소의 초안 열기', open: () => selectWikiTab(page.slug) }
+    }
+    return {
+      label: '서버 버전 다시 불러오기',
+      open: () => {
+        if (startEdit(page)) pushShellToast('서버에서 받은 내용으로 편집기를 열었습니다.', 'info')
+      },
+    }
   }
 
   const startNewPage = () => {
@@ -536,19 +564,22 @@ function WikiTabContentBody(props: WikiTabContentProps) {
     updateWikiDraft(slug, () => null)
   }
 
-  const submitSave = async (overrideCas?: { sha256: string; revision: number }) => {
+  const submitSave = async (retry?: CasConflictState) => {
     if (!canManageWorkspaceContent(authSession.peek()) || savingRef.current) return
     const wasCreatingNew = creatingNewRef.current
     const draftSlugKey = wasCreatingNew ? null : selectedSlugRef.current
     const draft = wasCreatingNew
       ? newPageDraftRef.current
       : (draftSlugKey ? draftsBySlugRef.current.get(draftSlugKey) ?? null : null)
-    if (!draft) return
+    if (!draft || (retry && retry !== draft.casConflict)) return
     if (mediaComposer.uploading) {
       setSaveFeedback({ kind: 'err', message: '이미지 업로드가 끝난 뒤 저장할 수 있습니다.' })
       return
     }
-    const prepared = prepareWikiSave(draft, wasCreatingNew, overrideCas)
+    const prepared = prepareWikiSave(draft, retry && {
+      sha256: retry.serverPage.sha256,
+      revision: retry.serverPage.frontmatter.revision,
+    })
     if (prepared.kind === 'missing') {
       if (prepared.field === 'body' && editorViewMode === 'preview') setEditorViewMode('write')
       setSaveFeedback({ ...prepared, draft })
@@ -605,9 +636,6 @@ function WikiTabContentBody(props: WikiTabContentProps) {
           )
           const conflict: CasConflictState = {
             serverPage,
-            localBody: draft.body,
-            localTitle: draft.title,
-            localSummary: draft.summary,
             message: result.message || '다른 작성자가 페이지를 먼저 수정했습니다.',
           }
           const showingConflict = onSubmittedDraft()
@@ -629,21 +657,18 @@ function WikiTabContentBody(props: WikiTabContentProps) {
           // between, and a failed read leaves it null.
           const savedSlug = result.slug
           const stillOnThisDraft = onSubmittedDraft()
+          acceptWikiSave(draft, result)
           if (stillOnThisDraft) {
             resetUploadUi()
             setSaveFeedback(null)
           }
           if (wasCreatingNew) {
-            updateNewWikiPageDraft((prev) => (prev === draft ? null : prev))
             if (stillOnThisDraft) {
               setCreatingNew(false)
               setSelectedSlug(savedSlug)
             } else if (mountedRef.current) {
               setOpenSlugs((prev) => (prev.includes(savedSlug) ? prev : [...prev, savedSlug]))
             }
-          } else if (draftSlugKey) {
-            updateWikiDraft(draftSlugKey, (prev) => (prev === draft ? null : prev))
-            if (stillOnThisDraft) setSelectedSlug(savedSlug)
           }
           const saved = `${savedSlug} (rev ${result.revision}) ${result.action === 'CREATED' ? '생성' : '저장'} 완료`
           if (result.warnings.length || result.missingMediaRefs.length) {
@@ -731,11 +756,6 @@ function WikiTabContentBody(props: WikiTabContentProps) {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [editing, saving])
-
-  const conflictDiff = useMemo(() => {
-    if (!casConflict) return []
-    return computeMarkdownLineDiff(casConflict.serverPage.body_markdown, casConflict.localBody)
-  }, [casConflict])
 
   const tags = wikiIndex?.tags ?? []
   const activeFilters = Number(Boolean(tagFilter)) + Number(Boolean(sourceFilter)) + Number(sort !== 'updated')
@@ -879,9 +899,9 @@ function WikiTabContentBody(props: WikiTabContentProps) {
               <h2 className="kn-heading-tight">
                 ${creatingNew ? '새 Wiki 페이지 작성' : `편집: ${editSlug}`}
               </h2>
-              ${!creatingNew && expectedSha && html`
+              ${editBase?.kind === 'saved' && html`
                 <div className="mono kn-sub-id">
-                  리비전 잠금: rev ${expectedRev ?? '없음'} · sha256 ${expectedSha.slice(0, 12)}…
+                  리비전 잠금: rev ${editBase.revision} · sha256 ${editBase.sha256.slice(0, 12)}…
                 </div>
               `}
             </div>
@@ -909,50 +929,13 @@ function WikiTabContentBody(props: WikiTabContentProps) {
             <div id=${feedbackId} className="kn-notice kn-notice--err" role="alert">${saveFeedback.message}</div>
           `}
 
-          ${casConflict && html`
-            <section className="kn-section kn-conflict-box" role="alert" aria-label="동시 편집 충돌 복구 (409)">
-              <div className="kn-section-head">
-                <strong className="kn-conflict-title">동시 편집 충돌 감지 (409)</strong>
-                <span className="mono kn-sub-id">
-                  서버 최신 rev ${casConflict.serverPage.frontmatter.revision} · ${casConflict.serverPage.sha256.slice(0, 10)}…
-                </span>
-              </div>
-              <div className="kn-body-sm">${casConflict.message}</div>
-              <div className="kn-sub-id">
-                Diff (- 서버 최신본 / + 내 로컬 초안):
-              </div>
-              <pre className="kn-diff-box">${conflictDiff.map((chunk, idx) => html`
-                <span
-                  key=${idx}
-                  className=${chunk.kind === 'added' ? 'kn-diff-added' : chunk.kind === 'removed' ? 'kn-diff-removed' : 'kn-diff-equal'}
-                >${chunk.kind === 'added' ? '+ ' : chunk.kind === 'removed' ? '- ' : '  '}${chunk.text}</span>
-              `)}</pre>
-              <div className="kn-actions">
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick=${() => {
-                    startEdit(casConflict.serverPage)
-                    pushShellToast('서버 최신 리비전으로 에디터를 다시 불러왔습니다.', 'info')
-                  }}
-                >
-                  서버 최신본으로 다시 불러오기 (Reload)
-                </button>
-                <button
-                  type="button"
-                  className="kn-btn-warn"
-                  disabled=${saving || mediaComposer.uploading}
-                  onClick=${() => {
-                    void submitSave({
-                      sha256: casConflict.serverPage.sha256,
-                      revision: casConflict.serverPage.frontmatter.revision,
-                    })
-                  }}
-                >
-                  최신 리비전 기준으로 내 수정본 저장 (Rebase & Retry)
-                </button>
-              </div>
-            </section>
+          ${activeDraft?.casConflict && html`
+            <${WikiConflict}
+              draft=${activeDraft}
+              busy=${saving || mediaComposer.uploading}
+              openPage=${openConflictPage(activeDraft.casConflict.serverPage)}
+              onRetry=${(conflict: CasConflictState) => void submitSave(conflict)}
+            />
           `}
 
           <div className="kn-grid-auto">
@@ -964,7 +947,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
                 className="kn-input mono"
                 disabled=${!creatingNew}
                 value=${editSlug}
-                onInput=${(e: SyntheticEvent) => updateActiveDraft({ slug: (e.target as HTMLInputElement).value })}
+                onInput=${(e: SyntheticEvent<HTMLInputElement>) => updateActiveDraft({ slug: e.currentTarget.value, casConflict: null })}
                 placeholder="예: architecture-notes"
               />
             </div>
@@ -979,12 +962,16 @@ function WikiTabContentBody(props: WikiTabContentProps) {
               />
             </div>
             <div className="kn-field">
-              <label htmlFor="wiki-source" className="kn-field-label">출처 (source)</label>
+              <label htmlFor="wiki-source" className="kn-field-label">출처 유형 (처음 만들 때만 선택)</label>
               <select
                 id="wiki-source"
                 className="kn-select"
+                disabled=${!creatingNew || saving}
                 value=${editSource}
-                onChange=${(e: SyntheticEvent) => updateActiveDraft({ source: (e.target as HTMLSelectElement).value as WikiSource })}
+                onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
+                  const source = WIKI_SOURCES.find((item) => item === e.currentTarget.value)
+                  if (creatingNew && !saving && source) updateActiveDraft({ source })
+                }}
               >
                 ${WIKI_SOURCES.map((s) => html`<option key=${s} value=${s}>${s}</option>`)}
               </select>
@@ -1298,6 +1285,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
       detail=${detailWithTabs}
       hasSelection=${editing || selectedSlug !== null}
       selectionKey=${creatingNew ? NEW_WIKI_TAB_ID : selectedSlug}
+      scrollIdentity=${activeDraft?.creationIdentity}
       linkedKey=${props.entityId ?? null}
       masterLabel="Wiki 인덱스"
       detailLabel="Wiki 본문"

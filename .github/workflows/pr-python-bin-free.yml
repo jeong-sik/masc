@@ -52,9 +52,11 @@ jobs:
             test/test_setup_models.py \
             scripts/tests/test_coding_eval_swebench.py \
             scripts/tests/test_contract_harness_cleanup.py \
+            scripts/tests/test_install_companions_ssot.py \
             scripts/tests/test_install_radio_gc.py \
             scripts/tests/test_measure_patchbay_head_stalls.py \
             scripts/tests/test_package_exec_shim_notices.py \
+            scripts/ci/tests/test_alphatex_native_scope.py \
             scripts/ci/tests/test_pr_first_run.py \
             scripts/ci/tests/test_pr_type_check_target.py \
             scripts/ci/tests/test_pr_source_changes.py \

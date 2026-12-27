@@ -204,6 +204,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("setupInventory", "{ setupInventory { integrations { id } } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
+    ; ("harnessCorrections", "{ harnessCorrections { unreadableRecordCount } }")
     ; ("runtimeConfigRaw", "{ runtimeConfigRaw { path } }")
     ; ("runtimeAccounts", "{ runtimeAccounts { label } }")
     ; ("modelSettings", "{ modelSettings { generatedAt } }")
@@ -341,6 +342,8 @@ let test_permission_set_narrowing_denies_reads () =
              && perm = Graphql_field_permissions.Holds Masc_domain.CanAdmin)
            Graphql_field_permissions.field_permissions))
     [ "dashboardLogs"
+    ; "harnessCorrections"
+    ; "gateConnectors"
     ; "gateConnectorNames"
     ; "gateSlackAppChannels"
     ; "keeperCleanup"

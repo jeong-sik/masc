@@ -1331,36 +1331,46 @@ let collect_matching ?offset t n ~f =
     ~f
 ;;
 
-let collect_matching_range ?offset t ~since ~until n ~f =
+let range_selection ~since ~until =
   match parse_date since, parse_date until with
   | Some (since_month, since_day), Some (until_month, until_day)
     when String.compare since until <= 0 ->
-    collect_matching_files
-      ?offset
-      t
-      n
-      ~month_is_in_range:(fun month ->
-        String.compare month since_month >= 0
-        && String.compare month until_month <= 0)
-      ~day_is_in_range:(fun month day_file ->
-        let day = day_number_of_day_file_name day_file in
-        not
-          ((String.equal month since_month && String.compare day since_day < 0)
-           || (String.equal month until_month && String.compare day until_day > 0)))
+    let month_in_range month =
+      String.compare month since_month >= 0 && String.compare month until_month <= 0
+    in
+    let day_in_range month day =
+      not
+        ((String.equal month since_month && String.compare day since_day < 0)
+         || (String.equal month until_month && String.compare day until_day > 0))
+    in
+    Ok (month_in_range, day_in_range)
+  | Some _, Some _ | None, _ | _, None -> Error (Invalid_date_range { since; until })
+;;
+
+let collect_matching_range ?offset t ~since ~until n ~f =
+  match range_selection ~since ~until with
+  | Error _ -> []
+  | Ok (month_is_in_range, day_in_range) ->
+    collect_matching_files ?offset t n ~month_is_in_range
+      ~day_is_in_range:(fun month day -> day_in_range month (day_number_of_day_file_name day))
       ~f
-  | Some _, Some _ | None, _ | _, None -> []
 ;;
 
 let read_recent ?offset t n =
   filter_map_recent ?offset t n ~f:(fun json -> Some json)
 
-let read_recent_using_result ?(offset=0) t n ~decode =
+let read_recent_using_result ?(offset=0) ?range t n ~decode =
   if offset < 0
   then Error (Invalid_offset { offset })
   else if n <= 0
   then Ok []
   else
     let open Result.Syntax in
+    let* month_in_range, day_in_range =
+      match range with
+      | None -> Ok ((fun _ -> true), (fun _ _ -> true))
+      | Some (since, until) -> range_selection ~since ~until
+    in
     let skip = ref offset in
     let collected = ref [] in
     let count = ref 0 in
@@ -1368,9 +1378,11 @@ let read_recent_using_result ?(offset=0) t n ~decode =
       let remaining = n - !count in
       if !skip > max_int - remaining then max_int else remaining + !skip
     in
-    let rec visit_days month_path = function
+    let rec visit_days month month_path = function
       | [] -> Ok ()
       | _ when !count >= n -> Ok ()
+      | day :: rest when not (day_in_range month (day_number_of_day_file_name day)) ->
+        visit_days month month_path rest
       | day :: rest ->
         let path = Filename.concat month_path day in
         let* entries_newest_first =
@@ -1388,15 +1400,16 @@ let read_recent_using_result ?(offset=0) t n ~decode =
                incr count
              end)
           entries_newest_first;
-        visit_days month_path rest
+        visit_days month month_path rest
     in
     let rec visit_months = function
       | [] -> Ok ()
       | _ when !count >= n -> Ok ()
+      | month :: rest when not (month_in_range month) -> visit_months rest
       | month :: rest ->
         let month_path = Filename.concat t.base_dir month in
         let* days = list_day_files_result month_path in
-        let* () = visit_days month_path days in
+        let* () = visit_days month month_path days in
         visit_months rest
     in
     let* months = list_month_dirs_result t in
@@ -1404,9 +1417,13 @@ let read_recent_using_result ?(offset=0) t n ~decode =
     Ok !collected
 ;;
 
+let map_recent_entries_result ?offset ?range t n ~f =
+  read_recent_using_result ?offset ?range t n
+    ~decode:(fun ~path line -> f (recent_entry_of_line ~path line))
+;;
+
 let read_recent_result ?offset t n =
-  read_recent_using_result ?offset t n
-    ~decode:(fun ~path line -> recent_entry_of_line ~path line)
+  map_recent_entries_result ?offset t n ~f:Fun.id
 ;;
 
 let read_recent_lines_result ?offset t n =
@@ -1614,25 +1631,10 @@ let fold_selected_paths ~observe t ~month_in_range ~day_in_range ~init ~f =
 ;;
 
 let fold_range_file_paths_result t ~since ~until ~init ~f =
-  match parse_date since, parse_date until with
-  | None, _ | _, None -> Error (Invalid_date_range { since; until })
-  | Some (since_month, since_day), Some (until_month, until_day)
-    when String.compare (since_month ^ since_day) (until_month ^ until_day) > 0 ->
-    Error (Invalid_date_range { since; until })
-  | Some (since_month, since_day), Some (until_month, until_day) ->
-    let month_in_range month =
-      String.compare month since_month >= 0
-      && String.compare month until_month <= 0
-    in
-    let day_in_range month day_number =
-      not
-        ((String.equal month since_month
-          && String.compare day_number since_day < 0)
-         || (String.equal month until_month
-             && String.compare day_number until_day > 0))
-    in
-    fold_selected_paths ~observe:None t ~month_in_range ~day_in_range
-      ~init ~f:(fun acc _month _name path -> f acc path)
+  let open Result.Syntax in
+  let* month_in_range, day_in_range = range_selection ~since ~until in
+  fold_selected_paths ~observe:None t ~month_in_range ~day_in_range
+    ~init ~f:(fun acc _month _name path -> f acc path)
 ;;
 
 let range_day_file_paths_result t ~since ~until =

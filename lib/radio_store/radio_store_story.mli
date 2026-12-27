@@ -14,6 +14,10 @@ type source = {
   verified_at : float option;  (** When a presenter had read it. *)
 }
 
+val source_columns : string -> string
+val source_at : Addon_database.row -> int -> (source option, string) result
+(** The columns for one [news_sources] alias and their reader. *)
+
 type kept = {
   id : string;
   channel : string;

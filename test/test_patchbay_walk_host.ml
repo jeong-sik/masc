@@ -281,6 +281,49 @@ let a_search : Tools.call =
         ~start_time:(Tool_timing.start ()) ~data:(`String "found") ()
   }
 
+let test_a_walk_keeps_only_the_verdict_reason () =
+  with_workspace @@ fun ~base_path ~config ->
+  let module Input = Patchbay_task_input in
+  let text =
+    patch_text
+      [ "ask", "domain:verifier.out.verdict_rejected", "walk:lookup.in.run", "now" ]
+  in
+  save_patch ~base_path text;
+  let walk = walk_named (read_patch text) "lookup" in
+  let task_id = create_task config "Check the report" in
+  let event_id = "vrf-original" and producer = "planner" and judge = "judge-9" in
+  let reason = "The last page has no date." in
+  let private_read = "private evidence path" in
+  let details =
+    `Assoc
+      [ "task_id", `String task_id; "verification_id", `String event_id
+      ; "producer", `String producer; "authority_kind", `String "system_llm_agent"
+      ; "authority_actor", `String judge; "verdict", `String "rejected"
+      ; "reason", `String reason; "evidence_reads", `Assoc [ "path", `String private_read ] ]
+  in
+  let input : Input.intent =
+    { event_id; observed_at = 1.; task_id; work = Rejected producer
+    ; actor = Some judge; owner = Some producer; goal_ids = Known []
+    ; revision_digest = event_id; canonical_details = Some (Yojson.Safe.to_string details)
+    ; causes = []; turn_ref = None }
+  in
+  let _, row = Input.record ~sequence:1 input Input.empty in
+  let rejection = Input.rejection row |> Result.get_ok in
+  let event =
+    Patchbay_producer.of_task_work ~event_id ~task_id ~work:input.work
+      ~goals:(Patchbay_producer.Goals_linked []) ~revision_digest:event_id ~actor:input.actor
+    |> Patchbay_producer.envelope
+  in
+  let given = ref [] in
+  let ground = ground ~base_path ~given (Answers "date missing") in
+  let exits = Masc.Patchbay_routing.walk_exits ~config in
+  ignore (delivered_row (Host.dispatch_run ~ground ~config ~exits ~headline:"Review"
+            ?rejection ~patch_id ~walk ~reviewer:Patchbay_walks.Not_reviewed event));
+  let stored = (receipt ~config ~walk ~event_id).claim.input.text in
+  Alcotest.(check (list string)) "the walk used its recorded input once" [ stored ] !given;
+  Alcotest.(check bool) "the decision explains why" true (contains ~part:reason stored);
+  Alcotest.(check bool) "the evaluator's reads stay out" false (contains ~part:private_read stored)
+
 (* The whole way of one event: the Task's text goes in, the answer is stored
    and told to each Keeper its cables reach. Two cables into one Keeper leave
    one row, at the more urgent time. A cable through a Gate counts for the
@@ -991,6 +1034,8 @@ let () =
     [ ( "cable"
       , [ Alcotest.test_case "one event runs one walk" `Quick
             test_one_event_runs_one_walk
+        ; Alcotest.test_case "a walk keeps the verdict reason without private reads" `Quick
+            test_a_walk_keeps_only_the_verdict_reason
         ; Alcotest.test_case "only waiting cables are sent again" `Quick
             test_only_waiting_cables_are_sent_again
         ; Alcotest.test_case "a patch saved while a result goes out" `Quick

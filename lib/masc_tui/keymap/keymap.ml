@@ -41,6 +41,8 @@ type action =
   | Open_model_switcher
   | Toggle_tool_details
   | Open_queue_context
+  | Open_addon_question
+  | Open_study_review
   | Toggle_thinking
   | Cycle_origin_mode
   | Composer_kill_word
@@ -52,6 +54,7 @@ type action =
   | Create_new
   | Refresh
   | Copy_selected
+  | Copy_board_post_number
   | Open_external
   | Toggle_zoom
   | Cycle_memory_view
@@ -102,6 +105,7 @@ type action =
   | Delete_selected
   | Link_task_goal
   | Block_goal
+  | Record_goal_measurement
   | Keeper_wake_or_online
   | Keeper_stop_armed
   | Quit_app
@@ -277,6 +281,10 @@ let action_tag = function
   | Ask_code_question _ -> 80
   | Ask_code_outline -> 81
   | Block_goal -> 82
+  | Open_addon_question -> 83
+  | Open_study_review -> 84
+  | Record_goal_measurement -> 85
+  | Copy_board_post_number -> 86
 
 let equal_action a b =
   if not (Int.equal (action_tag a) (action_tag b)) then false
@@ -318,6 +326,8 @@ let equal_action a b =
     | Open_model_switcher, Open_model_switcher
     | Toggle_tool_details, Toggle_tool_details
     | Open_queue_context, Open_queue_context
+    | Open_addon_question, Open_addon_question
+    | Open_study_review, Open_study_review
     | Toggle_thinking, Toggle_thinking
     | Cycle_origin_mode, Cycle_origin_mode
     | Composer_kill_word, Composer_kill_word
@@ -328,6 +338,7 @@ let equal_action a b =
     | Create_new, Create_new
     | Refresh, Refresh
     | Copy_selected, Copy_selected
+    | Copy_board_post_number, Copy_board_post_number
     | Open_external, Open_external
     | Toggle_zoom, Toggle_zoom
     | Cycle_memory_view, Cycle_memory_view
@@ -368,6 +379,7 @@ let equal_action a b =
     | Delete_selected, Delete_selected
     | Link_task_goal, Link_task_goal
     | Block_goal, Block_goal
+    | Record_goal_measurement, Record_goal_measurement
     | Keeper_wake_or_online, Keeper_wake_or_online
     | Keeper_stop_armed, Keeper_stop_armed
     | Quit_app, Quit_app ->
@@ -395,6 +407,8 @@ let equal_action a b =
       | Open_model_switcher
       | Toggle_tool_details
       | Open_queue_context
+      | Open_addon_question
+      | Open_study_review
       | Toggle_thinking
       | Cycle_origin_mode
       | Composer_kill_word
@@ -406,6 +420,7 @@ let equal_action a b =
       | Create_new
       | Refresh
       | Copy_selected
+      | Copy_board_post_number
       | Open_external
       | Toggle_zoom
       | Cycle_memory_view
@@ -451,6 +466,7 @@ let equal_action a b =
       | Delete_selected
       | Link_task_goal
       | Block_goal
+      | Record_goal_measurement
       | Keeper_wake_or_online
       | Keeper_stop_armed
       | Quit_app ),
@@ -577,6 +593,15 @@ let bare_char c = mk_chord (Input.Char (String.make 1 c))
 let ctrl_char c = mk_chord ~ctrl:true (Input.Char (String.make 1 c))
 let alt_char c = mk_chord ~alt:true (Input.Char (String.make 1 c))
 let fn_key n = mk_chord (Input.Function n)
+
+let question_function = 7
+let review_function = 9
+let question_key = Printf.sprintf "F%d" question_function
+let review_key = Printf.sprintf "F%d" review_function
+let goal_measurement_char = 'T'
+let goal_measurement_key = String.make 1 goal_measurement_char
+let board_number_char = '#'
+let board_number_key = String.make 1 board_number_char
 
 let bind ~scope ~tier ~category ~action ~key_display ~hint_label ~help_desc
     ?slash_twin ?(footer_priority = 0) chord =
@@ -972,12 +997,12 @@ let bindings : binding list =
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Entity_reject_or_cancel ~key_display:"x"
         ~hint_label:(Say.make ~ko:"반려/취소" ~en:"Reject/Cancel")
-        ~help_desc:(Say.make ~ko:"Task 취소 / 검증·하네스 반려 / Goal 일시정지 / 승인 규칙·스킬·프리셋 삭제 / 프롬프트·파라미터 초기화 / Add-on 분리 / Keeper 수명주기" ~en:"Cancel Task, reject verification/harness, pause Goal, delete gate rule/skill/preset, clear prompt/param, detach Add-on, or Keeper lifecycle")
+        ~help_desc:(Say.make ~ko:"Board 글 닫기·다시 열기 / Task 취소 / 검증·하네스 반려 / Goal 일시정지 / 승인 규칙·스킬·프리셋 삭제 / 프롬프트·파라미터 초기화 / Add-on 분리 / Keeper 수명주기" ~en:"Close or reopen a Board post, cancel Task, reject verification/harness, pause Goal, delete gate rule/skill/preset, clear prompt/param, detach Add-on, or Keeper lifecycle")
         ~footer_priority:0 (bare_char 'x');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Edit_or_export ~key_display:"e"
         ~hint_label:(Say.make ~ko:"편집/내보내기" ~en:"Edit/Export")
-        ~help_desc:(Say.make ~ko:"Goal·Wiki·스킬·프롬프트·파라미터·Keeper·샌드박스·Add-on 편집 / 도구 실행 / 산출물 내보내기 / 기억 변천" ~en:"Edit Goal/Wiki/skill/prompt/param/Keeper/sandbox/Add-on, execute tool, export artifact, or Memory Evolution")
+        ~help_desc:(Say.make ~ko:"Board 글·Goal·Wiki·스킬·프롬프트·파라미터·Keeper·샌드박스·Add-on 편집 / 도구 실행 / 산출물 내보내기 / 기억 변천" ~en:"Edit a Board post, Goal, Wiki, skill, prompt, param, Keeper, sandbox or Add-on, execute tool, export artifact, or Memory Evolution")
         ~footer_priority:0 (bare_char 'e');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Delete_selected ~key_display:"d"
@@ -1077,6 +1102,18 @@ let bindings : binding list =
         ~help_desc:(Say.make ~ko:"[목표] 선택한 목표를 차단하고 a로 차단 해제"
                       ~en:"[Goals] Mark the selected goal as blocked. Press a to unblock it.")
         ~footer_priority:0 (bare_char 'B');
+      bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
+        ~action:Copy_board_post_number ~key_display:board_number_key
+        ~hint_label:(Say.make ~ko:"글 번호 복사" ~en:"Copy post number")
+        ~help_desc:(Say.make ~ko:"[게시판] 후속 글이나 목표 근거에 쓸 글 번호를 복사"
+                      ~en:"[Board] Copy the post number for a successor or goal evidence.")
+        ~footer_priority:0 (bare_char board_number_char);
+      bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
+        ~action:Record_goal_measurement ~key_display:goal_measurement_key
+        ~hint_label:(Say.make ~ko:"측정 기록" ~en:"Record value")
+        ~help_desc:(Say.make ~ko:"[목표] 선택한 목표에 측정값과 근거 남기기"
+                      ~en:"[Goals] Record a value and its evidence for the selected goal.")
+        ~footer_priority:0 (bare_char goal_measurement_char);
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Refresh_browser_tabs ~key_display:"t"
         ~hint_label:(Say.make ~ko:"탭 새로고침" ~en:"Tabs")
@@ -1277,6 +1314,17 @@ let bindings : binding list =
              ~en:"Quit MASC TUI cleanly (press twice to confirm)")
         ~slash_twin:"/quit" ~footer_priority:0 (ctrl_char 'q');
       (* --- Modern Accelerators (CSI u / Alt+ / Function keys) --- *)
+      bind ~scope:Unfocused_nav ~tier:Modern_accel ~category:Cat_overlays
+        ~action:Open_addon_question ~key_display:question_key
+        ~hint_label:(Say.make ~ko:"새 질문" ~en:"Question")
+        ~help_desc:(Say.make ~ko:"Add-on 질문에 답하기" ~en:"Answer a waiting Add-on question")
+        (fn_key question_function);
+      bind ~scope:Unfocused_nav ~tier:Modern_accel ~category:Cat_overlays
+        ~action:Open_study_review ~key_display:review_key
+        ~hint_label:(Say.make ~ko:"오답 복습" ~en:"Study")
+        ~help_desc:(Say.make ~ko:"최근 퀴즈의 점수와 풀이를 보고 오답 복습하기"
+                           ~en:"Study the latest quiz, scores and missed questions")
+        (fn_key review_function);
       bind ~scope:Global ~tier:Modern_accel ~category:Cat_overlays
         ~action:Open_account ~key_display:"Alt+A" ~hint_label:say_account
         ~help_desc:
@@ -1832,6 +1880,8 @@ let compact_help_group ~lang (grp : help_group) : help_group =
         | Open_model_switcher
         | Toggle_tool_details
         | Open_queue_context
+        | Open_addon_question
+        | Open_study_review
         | Toggle_thinking
         | Cycle_origin_mode
         | Composer_kill_word
@@ -1885,6 +1935,8 @@ let compact_help_group ~lang (grp : help_group) : help_group =
         | Delete_selected
         | Link_task_goal
         | Block_goal
+        | Record_goal_measurement
+        | Copy_board_post_number
         | Keeper_wake_or_online
         | Keeper_stop_armed
         | Open_account
@@ -1941,6 +1993,8 @@ let palette_commands ~lang =
           | Pop_back_or_close
           | Ask_code_question _
           | Block_goal
+          | Record_goal_measurement
+          | Copy_board_post_number
           | Keeper_wake_or_online
           | Keeper_stop_armed ->
               false
@@ -1963,6 +2017,8 @@ let palette_commands ~lang =
           | Open_model_switcher
           | Toggle_tool_details
           | Open_queue_context
+          | Open_addon_question
+          | Open_study_review
           | Toggle_thinking
           | Cycle_origin_mode
           | Toggle_expand

@@ -108,6 +108,8 @@ Print Assumptions Composition.unknown_command_writer_remains.
 Print Assumptions Composition.Answers.a_held_conversation_hears_only_what_was_released.
 Print Assumptions Composition.Answers.without_a_cable_every_answer_is_heard.
 Print Assumptions Composition.Answers.bug_a_post_goes_around_the_reviewer.
+Print Assumptions Composition.ChannelPaths.one_path_per_direction.
+Print Assumptions Composition.ChannelPaths.selected_endpoints_stay_with_the_keeper.
 
 Print Assumptions required_connector_cannot_bypass.
 Print Assumptions only_matching_writers_test_the_gate.

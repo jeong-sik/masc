@@ -38,7 +38,7 @@ type options = {
 
 let usage =
   "usage: masc-addon-worker design-studio --state-dir DIR [--browser FILE] [--folder DIR], each with its whole path. \
-   FILE is a Chromium to draw with, and the last DIR holds the pictures that Keepers send."
+   FILE is a Chromium to draw with, and the last DIR holds the files that Keepers hand over."
 
 let carried name =
   Option.to_result (Design_studio_worker_files.read name) ~none:("the worker carries no " ^ name)
@@ -66,8 +66,8 @@ module Server = Lane_worker_server.Make (Mcp_protocol_eio.Stdio_transport)
 
 let engine = "engine/engine.mjs"
 
-(* The engine names bytes and does not send them, except for the text of an
-   edited page. *)
+(* The engine names bytes and does not send them, except for the text of a page
+   that it has edited, or read a foundation off. *)
 let longest_line = 4 * 1024 * 1024
 
 let run { state; browser; folder; manifest; guide } env =

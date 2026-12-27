@@ -33,6 +33,7 @@ from hub import BroadcastHub
 from media_vault import HEX64_RE
 from listener_tally import Admission, parse_report, reports_per_address_minute
 from listening import IntervalChecks, ListenerFallback, LocalMaster, MusicSlot
+import live_voice
 from models import (
     APPLE_SONG_RE,
     LiveConfig,
@@ -59,6 +60,7 @@ from site_routes import STATIC_FILES
 from song_rotation import expand
 from spotify_bridge import SpotifySync
 from store import RadioStore
+from store_panel import ListenerSubmission, RequestRefusal
 from voice_buffer import MAX_BUFFER_BYTES, VoiceBuffer
 
 LOG = logging.getLogger("radio.web")
@@ -377,6 +379,7 @@ def build_app(
 
     spotify_active = bool(local_only and spotify is not None)
     parsed_allowed = urlsplit(origin_norm)
+    local_live = local_only and parsed_allowed.hostname in ("127.0.0.1", "::1", "localhost")
     allowed_hosts: set[str] = set()
     if parsed_allowed.netloc:
         allowed_hosts.add(parsed_allowed.netloc.lower())
@@ -434,7 +437,7 @@ def build_app(
         if len(origins) != 1 or _normalize_origin(origins[0]) != origin_norm:
             raise web.HTTPForbidden(text=json.dumps({"error": "Origin not permitted"}), content_type="application/json")
 
-    async def read_json_body(request: web.Request) -> dict:
+    async def read_json_body(request: web.Request, *, limit: int = MAX_JSON_BODY) -> dict:
         if request.headers.get("Content-Encoding") is not None:
             exc = web.HTTPUnsupportedMediaType(
                 text=json.dumps({"error": "Content-Encoding is not supported"}),
@@ -443,7 +446,14 @@ def build_app(
             exc.force_close()
             raise exc
         try:
-            raw = await asyncio.wait_for(request.content.read(MAX_JSON_BODY + 1), timeout=5.0)
+            # read(n) may return after the first TCP fragment of a WebRTC offer.
+            raw = bytearray()
+            async with asyncio.timeout(5.0):
+                while len(raw) <= limit:
+                    chunk = await request.content.read(limit + 1 - len(raw))
+                    if not chunk:
+                        break
+                    raw.extend(chunk)
         except TimeoutError:
             exc = web.HTTPRequestTimeout(
                 text=json.dumps({"error": "Request body read timed out"}),
@@ -451,9 +461,9 @@ def build_app(
             )
             exc.force_close()
             raise exc
-        if len(raw) > MAX_JSON_BODY:
+        if len(raw) > limit:
             exc = web.HTTPRequestEntityTooLarge(
-                max_size=MAX_JSON_BODY,
+                max_size=limit,
                 actual_size=len(raw),
                 text=json.dumps({"error": "Request body too large"}),
                 content_type="application/json",
@@ -572,7 +582,49 @@ def build_app(
         resp.headers["Cache-Control"] = "no-cache"
         return resp
 
+    def direct_receiver(request: web.Request) -> bool:
+        return (local_live and request.remote in ("127.0.0.1", "::1")
+                and not any(name in request.headers for name in (
+                    "Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "CF-Connecting-IP",
+                )))
+
+    async def handle_live_session(request: web.Request) -> web.Response:
+        if not direct_receiver(request):
+            raise web.HTTPNotFound()
+        check_write_origin(request)
+        body = await read_json_body(request, limit=live_voice.MAX_OFFER_BYTES)
+        offer = live_voice.parse_offer(body)
+        settings = await asyncio.to_thread(live_voice.load_settings, config.data_dir)
+        if settings is live_voice.LiveFailure.DISABLED:
+            raise web.HTTPNotFound()
+        if isinstance(settings, live_voice.LiveFailure):
+            return web.json_response({"error": settings.value}, status=503)
+        resolve_channel_id(offer.channel, require_enabled=True)
+        answer = await live_voice.exchange(settings, offer)
+        if isinstance(answer, live_voice.LiveFailure):
+            return web.json_response({"error": answer.value}, status=502)
+        return web.json_response({
+            "session": {"id": answer.session_id},
+            "transport": {"type": "webrtc", "sdp": answer.sdp},
+        }, status=201)
+
+    async def handle_live_context(request: web.Request) -> web.Response:
+        if not direct_receiver(request):
+            raise web.HTTPNotFound()
+        # Looking up an aired song is also available before configuring calls.
+        channel = resolve_channel_id(slug(request.query.get("ch", ""), "ch"), require_enabled=True)
+        return web.json_response(live_voice.station_context(air, store, channel))
+
     async def handle_station(request: web.Request) -> web.Response:
+        local_features: dict[str, str] = {}
+        if direct_receiver(request):
+            voice = await asyncio.to_thread(live_voice.load_settings, config.data_dir)
+            if isinstance(voice, live_voice.Settings):
+                local_features["live_voice"] = "ready"
+            elif voice is live_voice.LiveFailure.DISABLED:
+                local_features["live_voice"] = "preview"
+            elif voice is live_voice.LiveFailure.CONFIG:
+                local_features["live_voice"] = "configuration"
         now = float(air.clock())
         if receiver is not None:
             receiver.observe(request.headers, now, page=page)
@@ -643,6 +695,7 @@ def build_app(
                 "local_channel": air.local_channel if spotify_active else None,
                 "sse": True,
                 "voice_buffer": voice_buffer.available,
+                **local_features,
                 "listener_report_seconds": st.listener_counts.period if st.listener_counts else None,
             },
             "selected_channel": selected.id,
@@ -1561,13 +1614,27 @@ def build_app(
             return web.json_response({"error": "Too many requests; try again in a minute"}, status=429)
         body = await read_json_body(request)
         cid = resolve_channel_id(body.get("channel"), require_enabled=True)
-        show, _, _ = config.station.channel(cid).current_show(float(air.clock()), config.station.tz())
-        if show is not None and show.format is SlotFormat.READING:
+        submission_id = body.get("submission_id")
+        if "submission_id" in body and not isinstance(submission_id, str):
+            raise ValueError("submission_id must be a string")
+        receipt_only = body.get("receipt_only", False)
+        if not isinstance(receipt_only, bool):
+            raise ValueError("receipt_only must be a boolean")
+        if receipt_only and submission_id is None:
+            raise ValueError("receipt_only requires a submission_id")
+        now = float(air.clock())
+        show, _, _ = config.station.channel(cid).current_show(now, config.station.tz())
+        accepting = show is None or show.format is not SlotFormat.READING
+
+        def reading_closed() -> web.Response:
             # A waiting request also holds back the station's timed clips (RFC #59600).
             return web.json_response(
                 {"error": "Requests are closed while the station reads a book", "reason": "reading_programme"},
                 status=409,
             )
+
+        if not accepting and submission_id is None:
+            return reading_closed()
         raw_listener = body.get("listener", "Listener")
         listener = plain(raw_listener, 40) if isinstance(raw_listener, str) and raw_listener.strip() else "Listener"
         raw_note = body.get("note", "")
@@ -1620,25 +1687,28 @@ def build_app(
             else:
                 raise ValueError("Provide a song query, verified track_id, or Spotify/Apple/YouTube/SoundCloud link")
 
-        try:
-            req_row = store.add_listener_request(
-                channel=cid,
-                listener_name=listener,
-                query_text=query_text,
-                note=note,
-                track_id=track_id,
-                now=float(air.clock()),
-            )
-        except ValueError as exc:
-            if "full" in str(exc):
-                return web.json_response({"error": str(exc)}, status=429)
-            raise
-
-        air.notify_listener_request(cid, req_row)
-        return web.json_response(
-            {"accepted": True, "request_id": req_row["id"], "channel": cid, "query": query_text},
-            status=201,
+        result = store.submit_listener_request(
+            ListenerSubmission(cid, listener, query_text, note, track_id),
+            submission_id=submission_id, accepting=accepting and not receipt_only, now=now,
+            notify=lambda row: air.notify_listener_request(cid, row, now),
         )
+        if result is RequestRefusal.CLOSED:
+            if receipt_only:
+                return web.json_response(
+                    {"error": "No receipt yet for this submission", "reason": "receipt_not_found"}, status=404,
+                )
+            return reading_closed()
+        if result is RequestRefusal.FULL:
+            return web.json_response({"error": "Listener request queue is full for this channel"}, status=429)
+        if result is RequestRefusal.MISMATCH:
+            return web.json_response(
+                {"error": "This submission is for another request", "reason": result.value}, status=409,
+            )
+        receipt = {"accepted": True, "request_id": result.row["id"], "channel": cid,
+                   "query": result.row["query_text"]}
+        if submission_id is not None:
+            receipt["repeated"] = result.repeated
+        return web.json_response(receipt, status=201)
 
     async def handle_react(request: web.Request) -> web.Response:
         check_write_origin(request)
@@ -1798,6 +1868,9 @@ def build_app(
     for route_path in STATIC_FILES:
         app.router.add_get(route_path, handle_static)
     app.router.add_get("/station", handle_station)
+    if local_live:
+        app.router.add_post("/live/session", handle_live_session)
+        app.router.add_get("/live/context", handle_live_context)
     app.router.add_get("/channels/{channel_id}/schedule", handle_channel_schedule)
     app.router.add_get("/on-air", handle_on_air)
     app.router.add_get("/on-air/apple-song", handle_on_air_apple_song)

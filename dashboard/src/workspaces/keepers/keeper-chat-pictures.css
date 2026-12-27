@@ -1,21 +1,53 @@
 /* The conversation keeps the dashboard's text, status and field colours.
    Artwork is behind the scroll surface. It never receives pointer events. */
-.kp-chat-picture {
-  field-sizing: content;
-  min-width: min(100%, 6.5rem);
+.kp-chat-toolbar .kp-chat-picture,
+.kp-chat-toolbar .kp-chat-jump {
   max-width: 100%;
-  min-height: 28px;
-  padding-inline: var(--sp-2);
-  border: 1px solid var(--line-2);
-  border-radius: var(--button-radius);
-  background: var(--field-bg);
-  color: var(--input-fg);
-  font-size: var(--fs-12);
-  cursor: pointer;
+  height: auto;
+  gap: var(--sp-1);
+  overflow-wrap: anywhere;
 }
 
-/* A select can report a smaller intrinsic width before its minimum is
-   applied. Use the free toolbar space before wrapping the jump. */
+.kp-chat-toolbar .kp-chat-picture {
+  justify-content: space-between;
+  min-width: min(100%, 6.5rem);
+  padding-inline: var(--sp-2);
+  background: var(--field-bg);
+  color: var(--input-fg);
+  border-color: var(--line-2);
+  /* A tap highlight on the old button can be painted over the dialog. */
+  -webkit-tap-highlight-color: transparent;
+}
+
+.kp-chat-toolbar .kp-chat-picture:active {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+/* Forced colours can turn a transparent tap highlight into a solid block
+   over the newly opened dialog. Only the touch opener paints its system
+   colours explicitly. Keep the system focus ring and pressed outline. */
+@media (forced-colors: active) and (any-pointer: coarse) {
+  .kp-chat-toolbar .kp-chat-picture {
+    forced-color-adjust: none;
+    color: ButtonText;
+    background: ButtonFace;
+    border-color: ButtonText;
+    box-shadow: none;
+  }
+
+  .kp-chat-toolbar .kp-chat-picture:active {
+    outline-color: Highlight;
+  }
+}
+
+.kp-chat-bookmark {
+  flex: none;
+  fill: currentColor;
+  vertical-align: text-bottom;
+}
+
+/* Give the picture and the shortcut the free space before wrapping. */
 .kp-chat-toolbar > .kp-pill-row:has(.kp-chat-picture) {
   flex-grow: 1;
 }
@@ -24,16 +56,11 @@
   justify-content: center;
 }
 
-.ap-shell[data-mobile="true"] .kp-chat-picture {
-  min-height: var(--mobile-touch-target-min);
-  touch-action: manipulation;
-}
-
 .ap-shell[data-mobile="true"] .kp-chat-main[data-illustration] .kp-chat-list > .kp-chat-toolbar {
   background-color: var(--bg-1);
 }
 
-.kp-chat-main[data-illustration] {
+:is(.kp-chat-main, .kp-chat-sample)[data-illustration] {
   --chat-art: var(--look-panorama);
   --chat-trim: var(--brass-1);
   --chat-faint: color-mix(in oklab, var(--chat-trim) 19%, transparent);
@@ -49,15 +76,19 @@
   background-color: var(--bg-0);
 }
 
+.kp-chat-main[data-illustration] .kp-chat-stage::before,
+.kp-chat-sample {
+  background-image: var(--chat-art);
+  background-size: var(--chat-paint-size);
+  background-position: center;
+}
+
 .kp-chat-main[data-illustration] .kp-chat-stage::before {
   content: "";
   position: absolute;
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background-image: var(--chat-art);
-  background-size: var(--chat-paint-size);
-  background-position: center;
   opacity: 0.38;
 }
 
@@ -110,20 +141,20 @@
   border-radius: var(--chat-corner);
 }
 
-.kp-chat-main[data-illustration="glass"] {
+:is(.kp-chat-main, .kp-chat-sample)[data-illustration="glass"] {
   --chat-corner: 1.25rem 1.25rem var(--r-1) var(--r-1);
   --chat-rule: repeating-linear-gradient(115deg, var(--brass-1) 0 1rem, var(--info) 1rem 2rem, var(--stalled) 2rem 3rem);
   --chat-depth: inset 0 2px var(--chat-faint), 0 2px 0 var(--bg-0);
 }
 
-.kp-chat-main[data-illustration="cult"] {
+:is(.kp-chat-main, .kp-chat-sample)[data-illustration="cult"] {
   --chat-corner: var(--r-1) 1.125rem;
   --chat-rule: radial-gradient(ellipse at center, var(--brass-1), var(--err) 36%, transparent 72%);
   --chat-depth: inset 0 -2px var(--chat-faint), 0 4px 0 var(--bg-0);
   --chat-sender: 'Dashboard Germania', 'Dashboard Bagel', serif;
 }
 
-.kp-chat-main[data-illustration="btop"] {
+:is(.kp-chat-main, .kp-chat-sample)[data-illustration="btop"] {
   --chat-sender: 'Dashboard Martian', var(--font-mono);
   --chat-corner: 0;
   --chat-trim: var(--ok);
@@ -131,7 +162,7 @@
   --chat-depth: inset 2px 0 var(--chat-stitch);
 }
 
-.kp-chat-main[data-illustration="machine"] {
+:is(.kp-chat-main, .kp-chat-sample)[data-illustration="machine"] {
   --chat-corner: var(--r-2);
   --chat-sender: 'Dashboard Barlow', 'Dashboard Gothic', var(--font-mono);
   --chat-trim: var(--info);
@@ -139,14 +170,14 @@
   --chat-depth: inset 0 1px var(--line-2), 0 3px var(--bg-0);
 }
 
-.kp-chat-main[data-illustration="ink"] {
+:is(.kp-chat-main, .kp-chat-sample)[data-illustration="ink"] {
   --chat-sender: 'Dashboard Yeonsung', serif;
   --chat-corner: 0;
   --chat-rule: linear-gradient(95deg, var(--fg-2), transparent 44%, transparent 90%, var(--brass-1));
   --chat-depth: inset 0 1px var(--fg-4);
 }
 
-.kp-chat-main[data-illustration="news"] {
+:is(.kp-chat-main, .kp-chat-sample)[data-illustration="news"] {
   --chat-sender: Georgia, Batang, serif;
   --chat-art: repeating-linear-gradient(90deg, transparent 0 calc(100% - 1px), var(--line-2) 0),
     repeating-linear-gradient(0deg, transparent 0 7px, var(--line-1) 7px 8px);
@@ -156,7 +187,7 @@
   --chat-corner: 0;
 }
 
-.kp-chat-main[data-illustration="metro"] {
+:is(.kp-chat-main, .kp-chat-sample)[data-illustration="metro"] {
   --chat-art: radial-gradient(circle at 9px 9px, var(--bg-1) 0 4px, var(--brass-1) 4px 6px, transparent 6px),
     linear-gradient(90deg, transparent 7px, var(--info) 7px 11px, transparent 11px),
     linear-gradient(0deg, transparent calc(100% - 11px), var(--brass-1) calc(100% - 11px) calc(100% - 7px), transparent calc(100% - 7px));
@@ -166,7 +197,7 @@
   --chat-depth: inset 3px 0 var(--info);
 }
 
-.kp-chat-main[data-illustration="stitch"] {
+:is(.kp-chat-main, .kp-chat-sample)[data-illustration="stitch"] {
   --chat-art: conic-gradient(from 45deg, var(--stalled), var(--bg-4) 25%, var(--brass-1) 25% 50%, var(--bg-3) 50% 75%, var(--info) 75%);
   --chat-paint-size: 8rem 8rem;
   --chat-corner: var(--r-1);
@@ -178,7 +209,7 @@
   outline-offset: -5px;
 }
 
-.kp-chat-main[data-illustration="najeon"] {
+:is(.kp-chat-main, .kp-chat-sample)[data-illustration="najeon"] {
   --chat-art: radial-gradient(ellipse at 50% 0%, transparent 59%, var(--info) 60% 61%, transparent 62%),
     radial-gradient(ellipse at 0% 50%, transparent 59%, var(--ok) 60% 61%, transparent 62%);
   --chat-paint-size: 4rem 4rem;
@@ -186,7 +217,7 @@
   --chat-depth: inset 0 1px var(--chat-stitch), 0 3px var(--bg-0);
 }
 
-.kp-chat-main[data-illustration="city"] {
+:is(.kp-chat-main, .kp-chat-sample)[data-illustration="city"] {
   --chat-art: repeating-linear-gradient(90deg, transparent 0 12px, var(--bg-0) 12px 16px),
     repeating-linear-gradient(0deg, transparent 0 5px, var(--bg-0) 5px 12px),
     linear-gradient(160deg, var(--bg-0) 34%, var(--info), var(--brass-1));
@@ -194,7 +225,7 @@
   --chat-depth: 0 3px 0 var(--bg-0), 0 6px 20px var(--chat-faint);
 }
 
-.kp-chat-main[data-illustration="samguk"] {
+:is(.kp-chat-main, .kp-chat-sample)[data-illustration="samguk"] {
   --chat-art: repeating-conic-gradient(var(--bg-3) 0 25%, var(--line-2) 25% 50%);
   --chat-paint-size: 2rem 2rem;
   --chat-corner: 0;
@@ -203,21 +234,135 @@
   --chat-sender: var(--font-mono);
 }
 
-.kp-chat-main[data-illustration="lodge"] {
+:is(.kp-chat-main, .kp-chat-sample)[data-illustration="lodge"] {
   --chat-sender: Georgia, 'AppleMyungjo', Batang, serif;
   --chat-corner: var(--r-1);
   --chat-rule: repeating-linear-gradient(120deg, var(--brass-1) 0 8px, var(--bg-0) 8px 16px);
   --chat-depth: 0 0 0 2px var(--bg-0), 0 0 0 3px var(--chat-stitch);
 }
 
-.kp-chat-main[data-illustration="quiet"] {
+:is(.kp-chat-main, .kp-chat-sample)[data-illustration="quiet"] {
   --chat-corner: var(--radius-lg);
   --chat-rule: linear-gradient(90deg, var(--line-1), transparent);
 }
 
-.kp-chat-main[data-illustration="dusk"] {
+:is(.kp-chat-main, .kp-chat-sample)[data-illustration="dusk"] {
   --chat-corner: 1.25rem 1.25rem 1.25rem var(--r-1);
   --chat-depth: 0 0 1.5rem var(--chat-faint);
+}
+
+.kp-chat-pick-intro {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+  color: var(--fg-2);
+  font-size: var(--fs-13);
+}
+
+.kp-chat-pick-intro .up-theme-swatch {
+  max-width: 100%;
+  justify-content: center;
+  padding-inline: var(--sp-3);
+}
+
+.kp-chat-pick-intro > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  margin-inline-start: auto;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.kp-chat-art-title {
+  margin-block: var(--sp-3) var(--sp-2);
+  color: var(--fg-2);
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+
+.kp-chat-caption {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  width: 100%;
+  min-width: 0;
+}
+
+.kp-chat-samples .up-swatch-label {
+  padding-inline: var(--sp-1);
+}
+
+:where(:root:has(.ap-shell[data-mobile="true"])) .dl-pictures.kp-chat-samples {
+  row-gap: var(--sp-1);
+}
+
+/* Two small bubbles use the very same background, trim and corners as
+   the chat. No transcript text or attachment is copied into the picker. */
+.kp-chat-sample {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 1;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background-color: var(--bg-0);
+}
+
+.kp-chat-sample::before,
+.kp-chat-sample::after {
+  content: "";
+  position: absolute;
+  width: 40%;
+  height: 32%;
+  border-radius: var(--chat-corner);
+  border: 1px solid var(--chat-stitch);
+  box-shadow: var(--chat-depth, none);
+}
+
+.kp-chat-sample::before {
+  top: 10%;
+  right: 5%;
+  width: 28%;
+  background: linear-gradient(var(--fg-2) 0 0) center / 65% 1px no-repeat, var(--bg-2);
+}
+
+.kp-chat-sample::after {
+  left: 5%;
+  bottom: 10%;
+  background:
+    linear-gradient(var(--fg-2) 0 0) 38% 34% / 68% 1px no-repeat,
+    linear-gradient(var(--fg-3) 0 0) 23% 68% / 46% 1px no-repeat,
+    var(--bg-1);
+}
+
+.kp-chat-topic {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding-inline: var(--sp-1);
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+  line-height: var(--lh-tight);
+  overflow-wrap: anywhere;
+}
+
+.kp-chat-topic[data-available="true"] {
+  color: var(--fg-1);
+  font-weight: 600;
+}
+
+.kp-chat-topic .kp-chat-bookmark,
+.kp-chat-pick-intro .kp-chat-bookmark {
+  color: var(--brass-1);
+}
+
+@media (forced-colors: active) {
+  .kp-chat-topic .kp-chat-bookmark,
+  .kp-chat-pick-intro .kp-chat-bookmark {
+    color: ButtonText;
+  }
 }
 
 .kp-chat-main[data-illustration] .kp-chat-jump {

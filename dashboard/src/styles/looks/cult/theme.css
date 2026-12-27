@@ -1,5 +1,6 @@
 /* The altar combines a near-black ink line, warm bone, velvet and bright wax. */
 :root[data-dashboard-look="cult"] {
+  --theme-accent: oklch(0.772 0.164 13);
   --bg-0: oklch(0.176 0.044 346);
   --bg-1: oklch(0.218 0.059 348);
   --bg-2: oklch(0.248 0.065 347);
@@ -56,7 +57,6 @@
 }
 
 :root[data-dashboard-look="cult"][data-accent="brass"] {
-  --brass-1: oklch(0.772 0.164 13);
   --brass-2: oklch(0.742 0.152 10);
   --brass-3: oklch(0.718 0.145 14);
   --focus: oklch(0.868 0.141 82);

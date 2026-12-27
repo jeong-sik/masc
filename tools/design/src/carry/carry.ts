@@ -10,15 +10,16 @@ import { still, stillText } from '../still.ts'
 import { partOf, xmlOf } from '../tree.ts'
 import type { Values } from '../values.ts'
 import { elementFile } from './components/element.ts'
-import { asksIn, componentsOf, lossesOf, PAGE } from './components/part.ts'
+import { asksIn, componentsOf, lossesOf, PAGE, scopeRootOf } from './components/part.ts'
 import { reactFiles } from './components/react.ts'
 import { fontsOf } from './fonts.ts'
 import { GUIDE, guide } from './guide.ts'
 import { SHEET, sheetFile } from './sheet.ts'
-import { FOUNDATION_CSS, foundationCss, GROUND_CSS, groundCss } from './styles.ts'
+import { FOUNDATION_CSS, foundationCss, GROUND_CSS, groundCss, scopeCss } from './styles.ts'
 import { TAILWIND, tailwind } from './tailwind.ts'
 import { inPath, type Parcel } from './tar.ts'
 import { DARK_TOKENS, TOKENS, tokens } from './tokens.ts'
+import { VERIFY, verifyFile } from './verify.ts'
 
 export type { Parcel } from './tar.ts'
 
@@ -99,7 +100,11 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
     const { name: part, css } = component
     if (component.element) files.set(`components/${part}.js`, elementFile(component, components, design, pictures))
     // Beside a part that is called page, the page has another name in React, and its styles go with it.
-    if (css) files.set(`components/${part === PAGE ? react.called.get(part) ?? part : part}.css`, `${withPictures(css, from('../pictures/'))}\n`)
+    if (css) {
+      const rewritten = withPictures(css, from('../pictures/'))
+      const stylesheet = part === PAGE ? `${rewritten}\n` : scopeCss(rewritten, scopeRootOf(component, components))
+      files.set(`components/${part === PAGE ? react.called.get(part) ?? part : part}.css`, stylesheet)
+    }
   }
   for (const { file, text } of react.files) files.set(`components/${file}`, text)
 
@@ -117,6 +122,7 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
   for (const what of new Set(misplaced.map(({ tag, holder }) => (holder ? `${tag} in ${holder.tag}` : tag)))) lost.push({ in: SHEET, what, outcome: 'approximated', say: 'No markup can say this, so a browser that reads page.html moves it out, as in the drawings. A part that builds itself does put it there, and that can look another way.' })
   lost.push(...worn.lost, ...undone, ...react.lost)
   const list = 'release.json'
+  files.set(VERIFY, verifyFile())
   files.set(GUIDE, guide({ name, version, decided: foundation, components, called: react.called, files: new Set([...files.keys(), list]), address: from(`${name}/pictures/`), lost }))
   const parcels = [...files].map(([file, data]) => ({ name: file, data: typeof data === 'string' ? Buffer.from(data) : data })).sort((a, b) => (a.name < b.name ? -1 : 1))
   const hashes = Object.fromEntries(parcels.map(({ name: file, data }) => [file, { sha256: createHash('sha256').update(data).digest('hex'), bytes: data.length }]))

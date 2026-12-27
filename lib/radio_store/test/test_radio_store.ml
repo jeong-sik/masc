@@ -196,6 +196,52 @@ let test_preemption phase ~state ~file:_ =
     Alcotest.(check bool) "only a possible delivery can settle" possible
       (write db (fun w -> Signals.delivered w id ~receipt:"arrived" ~at:(at +. 6.))))
 
+let test_calendar_receipt ~state ~file:_ =
+  let module Signal = Radio_store.Signal in
+  let module Signals = Radio_store.Signals in
+  let binding = ok (Radio_station.Text.port "desk" "rin") in
+  let reason = "calendar_review" in
+  let coalesce = reason ^ ":main" in
+  let write db act = ok (Database.transaction db act) in
+  let post db edition key at =
+    let payload = [
+      "source", `String "editorial"; "channel", `String "main"; "recipient", `String "rin";
+      "reason", `String reason; "edition", `String edition; "items", `Null;
+      "tools", `List [`String "radio_status"; `String "radio_newsroom"];
+    ] in
+    let sent = write db (fun w -> Signals.post w ~binding Signal.Laws.Newsroom_brief payload
+        ~key:(coalesce ^ ":" ^ key) ~coalesce ~again:true ~returns:(fun _ -> None) ~at ()) in
+    Radio_newsroom_cases.read db sent.id in
+  let claim db notice =
+    Alcotest.(check bool) "claimed for delivery" true (write db (fun w -> Signals.claim w notice)) in
+  let receipt db id at =
+    write db (fun w -> Signals.delivered w id ~receipt:("received-" ^ id) ~at) in
+  let latest db =
+    match ok (Signal.last_receipt db ~binding ~coalesce) with
+    | None -> None
+    | Some notice -> Signal.text_in notice.payload "edition" in
+  let received_at = 14. in
+  let b, c = using state (fun db ->
+    let a = post db "A" "A" 10. in
+    claim db a;
+    Alcotest.(check bool) "first delivery" true (receipt db a.id 11.);
+    let b = post db "B" ("B:" ^ a.id) 12. in
+    claim db b;
+    let c = post db "C" ("C:" ^ a.id) 13. in
+    Alcotest.(check (option string)) "a queued replacement is not a receipt" (Some "A") (latest db);
+    Alcotest.(check (option string)) "B has been replaced" (Some Signal.superseded)
+      (Radio_newsroom_cases.read db b.id).stopped;
+    Alcotest.(check bool) "the editor received B while C was waiting" true (receipt db b.id received_at);
+    b.id, c.id) in
+  using state (fun db ->
+    Alcotest.(check (option string)) "the editor last received B" (Some "B") (latest db);
+    Alcotest.(check bool) "the same receipt cannot settle twice" false (receipt db b 15.));
+  using state (fun db ->
+    Alcotest.(check (option (float 0.))) "a retry keeps the original delivery time" (Some received_at)
+      (Radio_newsroom_cases.read db b).delivered_at;
+    Alcotest.(check bool) "C still awaits its own check" true
+      (Signal.Laws.waits (Radio_newsroom_cases.read db c).signal))
+
 let test_late_handover ~state ~file:_ =
   let module Signal = Radio_store.Signal in
   let module Signals = Radio_store.Signals in
@@ -287,11 +333,7 @@ let test_listener_reply ~state ~file:_ =
   let station = ok (Config.of_toml station) in
   using state (fun db ->
     let new_request () =
-      match ok (Database.transaction db (fun writing ->
-        Requests.add writing ~channel:"main" ~listener:"reader" ~query:"A song?"
-          ~note:"" ~at:1. ())) with
-      | Requests.Added kept -> kept.id
-      | Requests.Full -> Alcotest.fail "the test inbox is full"
+      Radio_assignment_cases.new_request db ~channel:"main" ~listener:"reader" ~query:"A song?" ~at:1.
     in
     let read id =
       match ok (Requests.find db id) with
@@ -345,33 +387,132 @@ let test_listener_reply ~state ~file:_ =
     Alcotest.(check (option string)) "the queued segment is retained" (Some "queued-reply") kept.request.rq_reply;
     Alcotest.(check int) "the queued refusal marks no effect" 1 !effects)
 
+let test_listener_receipt ~state ~file:_ =
+  let module Requests = Radio_store.Requests in
+  let submit db ~accepting hex query at =
+    let submission = ok (Requests.submission (String.make 32 hex)) in
+    ok (Database.transaction db (fun writing ->
+      Requests.add writing ~channel:"main" ~listener:"reader" ~query ~note:"" ~submission ~accepting ~at ())) in
+  let query = "A song?" in
+  let first = using state (fun db ->
+    match submit db ~accepting:true 'a' query 1. with
+    | Requests.Added kept -> kept
+    | Requests.Full | Requests.Repeated _ | Requests.Submission_mismatch | Requests.Closed ->
+      Alcotest.fail "the first request should have been admitted") in
+  using state (fun db ->
+    let again = submit db ~accepting:false 'a' query 2. in
+    Alcotest.(check bool) "a restart and a closed inbox preserve the first receipt" true
+      (again = Requests.Repeated first);
+    Alcotest.(check bool) "the old number cannot change the request" true
+      (submit db ~accepting:true 'a' "Another" 3. = Requests.Submission_mismatch);
+    Alcotest.(check bool) "a new number cannot bypass closure" true
+      (submit db ~accepting:false 'b' query 4. = Requests.Closed);
+    match submit db ~accepting:true 'b' query 5. with
+    | Requests.Added kept ->
+      Alcotest.(check bool) "the same words can start a new request" false (String.equal kept.id first.id)
+    | Requests.Full | Requests.Repeated _ | Requests.Submission_mismatch | Requests.Closed ->
+      Alcotest.fail "the listener should be able to ask twice")
+
+let test_latest_song db =
+  let module Field = Radio_store.Fields in
+  (* The first row admitted is the last cut on the first page. Both
+     complete tracks have larger row ids, in reverse playout order. *)
+  let cuts = 32 in
+  ok (Database.transaction db (fun writing ->
+    let open Result.Syntax in
+    let* _ = Database.change writing
+      {|WITH RECURSIVE queue(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM queue WHERE n < ?)
+        INSERT INTO segments(id,kind,status,duration,created_at,started_at,ends_at,start_seq)
+        SELECT printf('%064x',n),'track','finished',10,n,110,
+               CASE WHEN n IN (2,3) THEN 120 ELSE 119 END,
+               CASE n WHEN 1 THEN 3 WHEN 3 THEN 1 ELSE n END
+        FROM queue ORDER BY n|}
+      [Db.number (cuts + 2)] in
+    let+ _ = Database.change writing
+      {|INSERT INTO track_air_credits(segment_id,artist,title)
+        SELECT id,'host',CASE start_seq WHEN 1 THEN 'First' WHEN 2 THEN 'Second' ELSE 'Cut' END
+        FROM segments WHERE kind='track'|} [] in
+    ()));
+  let station = Radio_assignment_cases.settings "Next" in
+  let latest at =
+    let today = ok (Database.snapshot db (fun reading ->
+      let context = Radio_assignment_cases.context reading station at in
+      Radio_newsroom.Desk.today reading context ~feeds:None)) in
+    let title = Field.as_object (Field.need Field.as_text "title") in
+    ok (Field.as_object (Field.may title "last_song") "today" today) in
+  Alcotest.(check (option string)) "no full track has ended yet" None (latest 119.);
+  Alcotest.(check (option string)) "at the exact end, the later start wins" (Some "Second") (latest 120.)
+
 let with_stage state act =
   let stage = ok (Stage.open_ ~state) in
   Fun.protect ~finally:(fun () -> Stage.close stage) (fun () -> act stage)
 
-type close_after = Stop_recorded | Cues_ended | Stop_acknowledged
-
 (* The station and the stage have separate commits. Open a second connection
    as the stage producer, so the test sees only committed changes. *)
+let with_vault state act =
+  Db.using (Sqlite3.db_open ~mode:`NO_CREATE (Filename.concat state "broadcast.sqlite3")) act
+
+let observe stage ~channel ~at =
+  Database.snapshot (Stage.database stage) (fun _ -> Stage.observe stage ~channel ~at)
+
+let test_stage_view ~state ~file:_ =
+  let module Field = Radio_store.Fields in
+  let channel = "studio" and at = 12.5 in
+  let movie = String.make 64 'f' in
+  with_stage state (fun stage ->
+    with_vault state (fun db ->
+      let insert sql args =
+        Alcotest.(check int) "one record in the vault" 1 (ok (Db.change db sql args)) in
+      insert
+        "INSERT INTO media_assets(asset_id, kind, origin, title, creator, mime, filename, prompt, tags, created_at) \
+         VALUES(?, 'video', 'generated', 'Scene', 'host', 'video/mp4', 'private.mp4', 'private prompt', '[]', 9)"
+        [Db.text movie];
+      let show id mode visual =
+        insert
+          {|INSERT INTO stage_cues(cue_id, channel_id, mode, title, actor, visual_asset, interrupt,
+                                   script, speakers, chyron, started, until, created_at)
+            VALUES(?, ?, ?, 'Show', 'operator', ?, 1, 'private directions',
+                   '[{"name":"Rin","role":"host","speaking":true}]', '{"badge":"Live"}', 10, 60, 10)|}
+          [Db.text id; Db.text channel; Db.text mode; Db.text_or_null visual];
+        let view = ok (observe stage ~channel ~at) in
+        let cue = ok (Field.as_object Result.ok "cue" view.cue) in
+        Alcotest.(check string) "the latest cue at a tie" id (ok (Field.need Field.as_text "id" cue));
+        Alcotest.(check bool) "the clock and the cue agree" view.audible
+          (ok (Stage.has_audio stage ~channel ~at));
+        view, cue in
+      let video, cue = show (String.make 64 'a') "video" (Some movie) in
+      Alcotest.(check bool) "a local video carries sound" true video.audible;
+      let hidden = ["script"; "actor"; "interrupt"; "filename"; "prompt"] in
+      Alcotest.(check (list string)) "no private stage or media fields" []
+        (List.filter (fun name -> List.mem_assoc name cue) hidden);
+      let name = Field.as_object (Field.need Field.as_text "name") in
+      Alcotest.(check (list string)) "the speaker remains public" ["Rin"]
+        (ok (Field.need (Field.as_list name) "speakers" cue));
+      let badge = Field.as_object (Field.need Field.as_text "badge") in
+      Alcotest.(check string) "the caption remains public" "Live" (ok (Field.need badge "chyron" cue));
+      let inventory = `Assoc ["total", `Int 1; "counts", `Assoc ["generated_video", `Int 1]] in
+      Alcotest.(check bool) "only counts leave the vault" true (Yojson.Safe.equal inventory video.media);
+      let overlay, _ = show (String.make 64 'b') "talk_show" None in
+      Alcotest.(check bool) "the overlay does not inherit the video's audio" false overlay.audible))
+
+type close_after = Stop_recorded | Cues_ended | Stop_acknowledged
+
 let test_stop_recovery close_after ~state ~file =
   let channel = "studio" and at = 12.5 and original_end = 60. in
   let cue_id = String.make 64 in
   let playing = cue_id 'a' and scheduled = cue_id 'b' in
   let other = cue_id 'c' and later = cue_id 'd' in
-  let hub act =
-    Db.using (Sqlite3.db_open ~mode:`NO_CREATE (Filename.concat state "broadcast.sqlite3")) act
-  in
   let put id channel started =
-    hub (fun db ->
+    with_vault state (fun db ->
       let count = ok (Db.change db
         "INSERT INTO stage_cues(cue_id, channel_id, mode, title, actor, audio_asset, \
          speakers, chyron, started, until, created_at) \
-         VALUES(?1, ?2, 'audio', 'test', 'host', ?1, '[]', '[]', ?3, ?4, ?3)"
+         VALUES(?1, ?2, 'audio', 'test', 'host', ?1, '[]', '{}', ?3, ?4, ?3)"
         [ Db.text id; Db.text channel; Db.real started; Db.real original_end ]) in
       Alcotest.(check int) "one cue entered the stage" 1 count)
   in
   let check_end label id expected =
-    let observed = hub (fun db ->
+    let observed = with_vault state (fun db ->
       ok (Result.bind (Db.rows db "SELECT until FROM stage_cues WHERE cue_id = ?"
         [ Db.text id ] (fun row -> Db.real_at row 0)) Db.only)) in
     Alcotest.(check (float 0.)) label expected observed
@@ -383,7 +524,9 @@ let test_stop_recovery close_after ~state ~file =
   in
   let pending stage =
     Alcotest.(check bool) "a pending stop prevents a stale clock reading" true
-      (Result.is_error (Stage.has_audio stage ~channel ~at))
+      (Result.is_error (Stage.has_audio stage ~channel ~at));
+    Alcotest.(check bool) "a pending stop prevents a stale stage view" true
+      (Result.is_error (observe stage ~channel ~at))
   in
   with_stage state (fun stage ->
     put playing channel 10.;
@@ -397,7 +540,7 @@ let test_stop_recovery close_after ~state ~file =
     Alcotest.(check bool) "the change rolled back" true (Result.is_error rolled_back);
     ok (Stage.settle stage);
     check_stops original_end;
-    Alcotest.(check bool) "the original cue still plays" true (ok (Stage.has_audio stage ~channel ~at));
+    Alcotest.(check bool) "the original cue still plays" true (ok (observe stage ~channel ~at)).audible;
     Alcotest.(check int) "the stop commits with two cue identities" 2 (ok (Database.transaction db clear));
     pending stage;
     check_stops original_end;
@@ -419,8 +562,9 @@ let test_stop_recovery close_after ~state ~file =
   put later channel 13.;
   with_stage state (fun stage ->
     check_stops at;
-    Alcotest.(check bool) "the station reopens without pending stops" false
-      (ok (Stage.has_audio stage ~channel ~at));
+    let view = ok (observe stage ~channel ~at) in
+    Alcotest.(check bool) "the station reopens without the stopped cue" true
+      (view.cue = `Null && not view.audible);
     ok (Stage.settle stage);
     check_end "a retry leaves the new cue alone" later original_end;
     Alcotest.(check bool) "the new cue plays" true (ok (Stage.has_audio stage ~channel ~at:14.)))
@@ -433,15 +577,42 @@ let () =
                 case "a refused file" test_a_refused_file_stays_as_it_was;
                 case "a failed change" test_nothing_of_a_failed_change_is_kept;
                 case "a transaction that is over" test_a_transaction_that_is_over ];
-      "stage", [ case "reopen after recording a stop" (test_stop_recovery Stop_recorded);
+      "request receipts", [ case "a receipt survives a restart and a closed inbox" test_listener_receipt ];
+      "stage", [ case "the active cue and the public vault inventory" test_stage_view;
+                 case "reopen after recording a stop" (test_stop_recovery Stop_recorded);
                  case "reopen after ending the cues" (test_stop_recovery Cues_ended);
                  case "reopen after acknowledgement" (test_stop_recovery Stop_acknowledged) ];
+      "panel recap", [
+        station "a queued answer stays private until its own programme airs it" Radio_recap_cases.airtime;
+        station "the decision time places a carried question in one slot" Radio_recap_cases.decisions;
+        station "a later turn cannot reopen its thread after a stop" Radio_recap_cases.restart ];
+      "aircheck", [
+        station "a closed microphone clears recent citations" Radio_aircheck_cases.interruption;
+        station "no private report without both start numbers" Radio_aircheck_cases.incomplete;
+        station "zero is a boundary but corrupt numbers are storage errors" Radio_aircheck_cases.corrupt;
+        case "a reflection survives reopening and an identical retry"
+          (fun ~state ~file:_ -> Radio_aircheck_cases.retry (using state)) ];
       "channels", [ case "added on the air" test_added_on_the_air ];
+      "editors",
+      [ station "the production plan belongs to its date and editor" Radio_editor_cases.plans;
+        station "only unresolved editions need attention" Radio_editor_cases.editions;
+        station "research follows the next programme and its own desk" Radio_editor_cases.research;
+        station "the private desk does not read tomorrow's calendar" Radio_editor_cases.desk;
+        station "the next desk uses the right microphone, hour and editor" Radio_editor_cases.programme;
+        station "the next desk ignores an unreadable later booking" Radio_editor_cases.later_shift ];
+      "curation",
+      [ case "only the latest receipt can reissue a request after a restart" (fun ~state ~file:_ ->
+          let first = using state (Radio_curation_cases.invite ~home:state) in
+          using state (Radio_curation_cases.reissue ~home:state first));
+        case "a private suggestion follows its recording through a handoff" (fun ~state ~file:_ ->
+          using state (Radio_curation_cases.recommend ~home:state)) ];
       "scripts", [ station "a second invitation for the same revision" Radio_script_cases.reinvitation;
                    station "lost, refused and recalled invitations" Radio_script_cases.retry;
                    station "feedback expires when the author revises" Radio_script_cases.revision;
                    station "a guest receives feedback on the original panel line" Radio_script_cases.guest ];
-      "newsroom", [ station "the calendar alone decides" Radio_newsroom_cases.calendar;
+      "newsroom", [ case "a calendar receipt arrives after its replacement" test_calendar_receipt;
+                    station "the last full song after a page of cuts" test_latest_song;
+                    station "the calendar alone decides" Radio_newsroom_cases.calendar;
                     station "the reserve desk alone decides" Radio_newsroom_cases.music;
                     station "a dismissed submission stays off the line" Radio_newsroom_cases.submission;
                     station "a plan expires when its broadcast day begins" Radio_newsroom_cases.planning;

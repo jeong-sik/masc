@@ -1,5 +1,5 @@
 (** The walks a patch declares in [[[walks]]] and the save check that runs
-    the Rocq-extracted {!Patch_walk_laws.check} on them.
+    the Rocq-extracted {!Patch_walk_laws.check_with} on them.
 
     A cable into a walk's [in.run] runs it ({!Patchbay_engine.step_trigger}
     gives the effect, the walk host runs it). *)
@@ -154,9 +154,9 @@ val check :
   is_operator_keeper:(string -> bool) ->
   (string * walk list * Patchbay_signal.cable list) list ->
   refusal list
-(** {!Patch_walk_laws.check} over every given patch at once: each entry is a
-    patch id with its walks and cables. A walk's host is an operator when
-    [is_operator_keeper] holds for its [keeper]. *)
+(** Check pair, endpoint and reviewer rules on the whole wiring. Each channel
+    writer separately has at most one request and one answer path across all
+    enabled patches. The two directions can select different writers. *)
 
 (** What a refusal is about: a walk of a patch, or the cables a patch plugs
     into the connector jacks of a Keeper. *)

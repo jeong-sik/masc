@@ -16,6 +16,7 @@ const writeMutation = graphql`
           post {
             replyCount
           }
+          ...BoardAuthorKarma_entry
           ...BoardComment_comment
         }
       }

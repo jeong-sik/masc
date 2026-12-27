@@ -1,13 +1,16 @@
 /** `3 Knowledge > Board`: the list of posts beside the one that is open. */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { RelayEnvironmentProvider } from 'react-relay'
+import { commitLocalUpdate, type Environment } from 'relay-runtime'
 import type { BoardListQuery } from '../../__generated__/BoardListQuery.graphql'
 import type { BoardPostQuery } from '../../__generated__/BoardPostQuery.graphql'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { authSession, canAccessMemberWorkspace, sessionEpoch } from '../../core/auth'
+import { createRelayEnvironment } from '../../core/relay-environment'
 import { useLiveQuery } from '../../core/relay-live-query'
 import { html } from '../../lib/html'
-import type { BoardFeedPost } from './board/board-feed'
+import { boardFeedConnection, type BoardFeedPost } from './board/board-feed'
 import { BOARD_MOST_ROWS, OPENING_FILTERS, boardQuestion, type BoardFilters } from './board/board-filters'
 import { BoardList, boardListQuery, drawnFeeds } from './board/board-list'
 import { useBoardNotices } from './board/board-notices'
@@ -15,12 +18,27 @@ import { BoardPostPane, boardPostQuery, boardPostQuestion, boardPostRefusal, typ
 import type { BoardPostInChain } from './board/board-post-chain'
 import type { WorkspaceViewProps } from './types'
 
-function BoardScreen({ entityId, route }: WorkspaceViewProps) {
-  const list = useLiveQuery<BoardListQuery>(boardListQuery, { mostRows: BOARD_MOST_ROWS })
-  const post = useLiveQuery<BoardPostQuery>(boardPostQuery, { mostRows: BOARD_MOST_ROWS, refusal: boardPostRefusal })
+function forgetFeed(environment: Environment, question: BoardListQuery['variables']) {
+  commitLocalUpdate(environment, store => store.get(boardFeedConnection(question))?.invalidateRecord())
+}
+
+function BoardScreen({ entityId, route, onDenied }: WorkspaceViewProps & { readonly onDenied: () => void }) {
+  const [open, setOpen] = useState<OpenPost | null>(null)
+  const forgetThread = useCallback((environment: Environment, { postId }: BoardPostQuery['variables']) => {
+    commitLocalUpdate(environment, store => {
+      store.getRoot().getLinkedRecord('boardPost', { id: postId })?.invalidateRecord()
+    })
+    // A later retry can fail temporarily. The heading from the list is no longer a preview of this question.
+    setOpen(now => now?.postId === postId ? { ...now, head: null } : now)
+  }, [])
+  const list = useLiveQuery<BoardListQuery>(boardListQuery, {
+    mostRows: BOARD_MOST_ROWS, onMissing: forgetFeed, onDenied,
+  })
+  const post = useLiveQuery<BoardPostQuery>(boardPostQuery, {
+    mostRows: BOARD_MOST_ROWS, refusal: boardPostRefusal, onMissing: forgetThread, onDenied,
+  })
   const [filters, setFilters] = useState(OPENING_FILTERS)
   const asked = useRef(filters)
-  const [open, setOpen] = useState<OpenPost | null>(null)
   const openId = useRef<string | null>(null)
 
   const filter = (change: Partial<BoardFilters>) => {
@@ -47,10 +65,16 @@ function BoardScreen({ entityId, route }: WorkspaceViewProps) {
     if (entityId) show({ postId: entityId, commentId: linkedComment, head: null })
   }, [entityId, linkedComment, show])
 
-  useBoardNotices((posts) => {
+  const onChange = useBoardNotices((posts) => {
     void list.reread('notice')
     if (open !== null && (posts === null || posts.has(open.postId))) void post.reread('notice')
   })
+  const { reread: readList } = list
+  const { reread: readPost } = post
+  const onUncertain = useCallback((postId: string) => {
+    void readList('notice')
+    if (openId.current === postId) void readPost('uncertain-write')
+  }, [readList, readPost])
 
   return html`
     <${MasterDetail}
@@ -74,6 +98,8 @@ function BoardScreen({ entityId, route }: WorkspaceViewProps) {
         <${BoardPostPane}
           live=${post}
           open=${open}
+          onChange=${onChange}
+          onUncertain=${onUncertain}
           connections=${drawnFeeds(list)}
           onOpen=${openPost}
           onWritten=${(commentId: string) => {
@@ -94,10 +120,33 @@ function BoardScreen({ entityId, route }: WorkspaceViewProps) {
   `
 }
 
+/** The list, every filter and every thread share one read permission. Dropping the provider
+ * also keeps a late answer from writing into the store the reader gets on retry. */
+function BoardSession(props: WorkspaceViewProps) {
+  const [environment, setEnvironment] = useState<Environment | null>(createRelayEnvironment)
+  const onDenied = useCallback(() => setEnvironment(null), [])
+  if (environment === null) {
+    return html`
+      <div className="kn-detail-pad">
+        <div className="kn-notice kn-notice--err" role="alert">
+          게시판 읽기 권한이 없어 목록과 글을 닫았습니다. 보내지 않은 글과 댓글은 저장되지 않았습니다.
+        </div>
+        <button type="button" className="btn-ghost" autoFocus onClick=${() => setEnvironment(createRelayEnvironment())}>
+          다시 시도
+        </button>
+      </div>
+    `
+  }
+  return html`
+    <${RelayEnvironmentProvider} environment=${environment}>
+      <${BoardScreen} ...${props} onDenied=${onDenied} />
+    <//>
+  `
+}
+
 export function BoardTab(props: WorkspaceViewProps) {
   if (!canAccessMemberWorkspace(authSession.value)) {
     return html`<div className="kn-detail-pad"><span className="dtable-absent">게시판을 읽을 권한이 없습니다.</span></div>`
   }
-  // Each session has a Relay store of its own, so what this screen asked of the last one goes with it.
-  return html`<${BoardScreen} key=${sessionEpoch.value} ...${props} />`
+  return html`<${BoardSession} key=${sessionEpoch.value} ...${props} />`
 }

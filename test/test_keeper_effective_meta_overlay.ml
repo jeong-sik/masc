@@ -695,6 +695,7 @@ let test_ensure_keeper_meta_persists_toml_identity_snapshot () =
 instructions = "Improve MASC autonomously"
 sandbox_profile = "docker"
 sandbox_image = "base"
+docker_memory = "512m"
 activation_mode = "autonomous"
 |};
   let config = Workspace.default_config base in
@@ -715,12 +716,20 @@ activation_mode = "autonomous"
   (match Store.replace_snapshot config stale with
    | Ok () -> ()
    | Error err -> Alcotest.failf "write stale meta failed: %s" err);
-  let returned =
-    with_owner_inventory config (fun () ->
-      match Keeper_runtime.ensure_keeper_meta config name with
-      | Ok meta -> meta
-      | Error err -> Alcotest.failf "ensure_keeper_meta failed: %s" err)
+  with_owner_inventory config @@ fun () ->
+  let reconcile () =
+    match Keeper_runtime.ensure_keeper_meta config name with
+    | Ok meta -> meta
+    | Error err -> Alcotest.failf "ensure_keeper_meta failed: %s" err
   in
+  let returned = reconcile () in
+  let own_memory (meta : Masc.Keeper_meta_contract.keeper_meta) =
+    (meta.docker_limits.memory :> string option)
+  in
+  Alcotest.(check (option string)) "reconciliation keeps the declared limit"
+    (Some "512m") (own_memory returned);
+  Alcotest.(check (option string)) "the next read takes it from the file again"
+    (Some "512m") (own_memory (reconcile ()));
   let disk_json = Yojson.Safe.from_file (Profile.keeper_meta_path config name) in
   let leaked_config_keys =
     match disk_json with
@@ -748,7 +757,16 @@ activation_mode = "autonomous"
     "returned sandbox_profile is TOML canonical"
     "docker"
     (Profile.sandbox_profile_to_string returned.sandbox_profile);
-  ()
+  write_file
+    (Filename.concat keepers_dir (name ^ ".toml"))
+    {|[keeper]
+instructions = "Improve MASC autonomously"
+sandbox_profile = "docker"
+sandbox_image = "base"
+activation_mode = "autonomous"
+|};
+  Alcotest.(check (option string)) "removal restores workspace inheritance on re-read"
+    None (own_memory (reconcile ()))
 
 let test_ensure_keeper_meta_preserves_live_usage_during_reconcile () =
   with_config_dir @@ fun ~base ~config_dir:_ ~keepers_dir ->

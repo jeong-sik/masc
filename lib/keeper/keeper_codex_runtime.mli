@@ -188,4 +188,31 @@ module For_testing : sig
 
   val unbounded_capacity_bytes : int
   (** [capacity_bytes] of a first attempt: nothing is cut but the range. *)
+
+  type forgotten_thread_delete_queue
+  (** Isolated per-account coalescing queue for exercising turn-end thread
+      deletion serialization without touching the shared runtime queue. *)
+
+  val create_forgotten_thread_delete_queue : unit -> forgotten_thread_delete_queue
+
+  val enqueue_forgotten_thread_delete :
+    forgotten_thread_delete_queue ->
+    account_key:string ->
+    keeper_name:string ->
+    run_batch:((string * string) list -> unit) ->
+    string list ->
+    unit
+  (** Enqueue forgotten thread ids onto [queue] under [account_key].
+      [run_batch] receives each drained batch as [(thread_id, keeper_name)]
+      pairs in arrival order, deduplicated per pending wave. *)
+
+  val delete_forgotten_threads_after_turn :
+    ?timeout_s:float ->
+    keeper_name:string ->
+    clock:_ Eio.Time.clock ->
+    cwd:Eio.Fs.dir_ty Eio.Path.t ->
+    account:Runtime_codex_config.authorized_account ->
+    Runtime_codex_config.config ->
+    string list ->
+    unit
 end

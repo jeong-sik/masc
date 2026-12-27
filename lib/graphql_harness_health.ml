@@ -1,6 +1,5 @@
 module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
-module StringMap = Map.Make (String)
 
 let harness_health_cache_ttl_s = 60.0
 let harness_health_cache_max_entries = 64
@@ -80,6 +79,7 @@ type harness_verdict_row = {
   hvr_reason : string;
   hvr_evaluator_runtime : string;
   hvr_notes_hash : string;
+  hvr_verification_id : string option;
 }
 
 type harness_health_snapshot = {
@@ -220,29 +220,7 @@ let validate_harness_health_window ~since ~until =
           | None, None | None, Some _ | Some _, None | Some _, Some _ ->
               Ok (since, until)))
 
-(* [Eval_calibration.read_window] defaults missing [since] to ["2020-01-01"]
-   and missing [until] to ["2099-12-31"]. Expand the omitted side whenever a
-   validated one-sided bound falls outside that default span so the window
-   never silently inverts. *)
-let effective_harness_health_window ~since ~until =
-  match (since, until) with
-  | None, Some u when String.compare u "2020-01-01" < 0 ->
-      (Some "0000-01-01", Some u)
-  | Some s, None when String.compare s "2099-12-31" > 0 ->
-      (Some s, Some "9999-12-31")
-  | None, None | None, Some _ | Some _, None | Some _, Some _ -> (since, until)
-
-let newest_by_hash hash_of records =
-  List.fold_left
-    (fun newest record -> StringMap.add (hash_of record) record newest)
-    StringMap.empty records
-
-let load_harness_calibration_stats ?since ?until ~base_path () :
-    harness_calibration_stats =
-  let window =
-    Eval_calibration.read_window ?since ?until ~base_path
-      ~max_rows:harness_calibration_scan_rows ()
-  in
+let harness_calibration_stats (window : Eval_calibration.window) : harness_calibration_stats =
   let ( approve_count,
         reject_count,
         verdicts_with_generator,
@@ -270,20 +248,10 @@ let load_harness_calibration_stats ?since ?until ~base_path () :
       window.verdicts
   in
   let total_verdicts = List.length window.verdicts in
-  let verdict_hashes =
-    newest_by_hash
-      (fun (record : Eval_calibration.verdict_record) -> record.notes_hash)
-      window.verdicts
-  in
-  let labeled_hashes =
-    newest_by_hash
-      (fun (record : Eval_calibration.label_record) -> record.notes_hash)
-      window.labels
-  in
   let false_pos, false_neg, agree =
-    StringMap.fold
-      (fun hash (verdict : Eval_calibration.verdict_record) (fp, fn, ag) ->
-        match StringMap.find_opt hash labeled_hashes with
+    List.fold_left
+      (fun (fp, fn, ag) ((verdict : Eval_calibration.verdict_record), label) ->
+        match label with
         | None -> (fp, fn, ag)
         | Some (label : Eval_calibration.label_record) -> (
             match (verdict.verdict, label.human_verdict) with
@@ -297,7 +265,7 @@ let load_harness_calibration_stats ?since ?until ~base_path () :
             | Task.Anti_rationalization.Reject _, Eval_calibration.Reject_label
               ->
                 (fp, fn, ag + 1)))
-      verdict_hashes (0, 0, 0)
+      (0, 0, 0) (Eval_calibration.latest_judgments window)
   in
   let labeled_total = false_pos + false_neg + agree in
   let agreement_rate =
@@ -341,41 +309,40 @@ let compare_harness_verdict_key
        | order -> order)
   | order -> order
 
-let load_harness_health_snapshot ?since ?until ~base_path () :
-    harness_health_snapshot =
-  let since, until = effective_harness_health_window ~since ~until in
-  let calibration =
-    load_harness_calibration_stats ?since ?until ~base_path ()
+let recent_first get_verdict rows =
+  let key (item : Eval_calibration.verdict_record) =
+    item.timestamp, item.task_id, (item.notes_hash :> string), item.agent_name, item.evaluator_runtime
   in
-  let recent_window =
-    Eval_calibration.read_window ?since ?until ~base_path
-      ~max_rows:harness_max_signal_scan ()
+  List.sort
+    (fun left right -> compare_harness_verdict_key (key (get_verdict left)) (key (get_verdict right)))
+    rows
+  |> List.take harness_max_recent_verdicts
+
+let verdict_row (item : Eval_calibration.verdict_record) =
+  let hvr_decision, hvr_reason = harness_verdict_decision_and_reason item.verdict in
+  {
+    hvr_timestamp = item.timestamp;
+    hvr_task_id = item.task_id;
+    hvr_task_title = Harness_note.mask_for_review item.task_title;
+    hvr_agent_name = item.agent_name;
+    hvr_decision;
+    hvr_reason = Harness_note.mask_for_review hvr_reason;
+    hvr_evaluator_runtime = item.evaluator_runtime;
+    hvr_notes_hash = (item.notes_hash :> string);
+    hvr_verification_id =
+      Option.map (fun (source : Eval_calibration.review_source) -> source.verification_id)
+        item.review_source;
+  }
+
+let load_harness_health_snapshot ?since ?until ~base_path () =
+  let open Result.Syntax in
+  let* history =
+    Eval_calibration.read_history ?since ?until ~base_path
+      ~max_rows:harness_calibration_scan_rows ()
   in
-  let sorted_recent =
-    List.sort
-      (fun (left : Eval_calibration.verdict_record)
-           (right : Eval_calibration.verdict_record) ->
-        compare_harness_verdict_key
-          ( left.timestamp,
-            left.task_id,
-            left.notes_hash,
-            left.agent_name,
-            left.evaluator_runtime )
-          ( right.timestamp,
-            right.task_id,
-            right.notes_hash,
-            right.agent_name,
-            right.evaluator_runtime ))
-      recent_window.verdicts
-  in
-  let trimmed_recent =
-    if List.length sorted_recent <= harness_max_recent_verdicts then
-      sorted_recent
-    else
-      List.filteri
-        (fun idx _ -> idx < harness_max_recent_verdicts)
-        sorted_recent
-  in
+  let calibration = harness_calibration_stats (Eval_calibration.window history) in
+  let recent_window = Eval_calibration.window ~max_rows:harness_max_signal_scan history in
+  let trimmed_recent = recent_first Fun.id recent_window.verdicts in
   let now = Time_compat.now () in
   let verdict_last =
     match trimmed_recent with
@@ -383,25 +350,8 @@ let load_harness_health_snapshot ?since ?until ~base_path () :
     | [] -> None
   in
   let overview = { hho_last_signal_at = verdict_last } in
-  let recent_verdicts =
-    List.map
-      (fun (item : Eval_calibration.verdict_record) ->
-        let hvr_decision, hvr_reason =
-          harness_verdict_decision_and_reason item.verdict
-        in
-        {
-          hvr_timestamp = item.timestamp;
-          hvr_task_id = item.task_id;
-          hvr_task_title = item.task_title;
-          hvr_agent_name = item.agent_name;
-          hvr_decision;
-          hvr_reason;
-          hvr_evaluator_runtime = item.evaluator_runtime;
-          hvr_notes_hash = item.notes_hash;
-        })
-      trimmed_recent
-  in
-  {
+  let recent_verdicts = List.map verdict_row trimmed_recent in
+  Ok {
     hhs_generated_at = now;
     hhs_scope_note = harness_scope_note;
     hhs_overview = overview;
@@ -520,7 +470,89 @@ let harness_verdict_row_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (r : harness_verdict_row) -> r.hvr_notes_hash)
+      ; Schema.field "verificationId"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : harness_verdict_row) -> r.hvr_verification_id)
       ]
+
+(* The member health query is cached across readers. Keep individual human
+   decisions on the administrator read and expose neither the labeler nor
+   their free-form reason. *)
+let corrections_field =
+  (* Opening the list does not load any review bodies. A preview names
+     one of the same verdicts that produced this administrator response. *)
+  let submitted_note =
+    Schema.io_field "submittedNote" ~typ:Schema.string
+      ~args:Arg.[ arg "notesHash" ~typ:(non_null string) ]
+      ~resolve:(fun _ (config, rows, _) notes_hash ->
+        let same ((verdict : Eval_calibration.verdict_record), _) =
+          String.equal (verdict.notes_hash :> string) notes_hash
+        in
+        match List.find_opt same rows with
+        | None -> Error (Gql_field_error.Failed "This submission is not in the recent verdicts")
+        | Some (verdict, _) ->
+            Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+              match Harness_submission.read ~config verdict with
+              | Ok note -> Ok (note : Harness_submission.t option :> string option)
+              | Error Harness_submission.Original_missing ->
+                  Error (Gql_field_error.Failed "The original review is missing")
+              | Error (Harness_submission.Original_unreadable | Harness_submission.Note_unreadable) ->
+                  Error (Gql_field_error.Failed "The submitted note could not be read")
+              | Error Harness_submission.Original_mismatch ->
+                  Error (Gql_field_error.Failed "The original review does not match this submission")))
+  in
+  let label_typ =
+    Schema.obj "HarnessHumanLabel"
+      ~fields:
+        [ Schema.field "decision" ~typ:(Schema.non_null harness_verdict_decision_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (label : Eval_calibration.label_record) ->
+              match label.human_verdict with
+              | Eval_calibration.Approve_label -> Hvd_approve
+              | Eval_calibration.Reject_label -> Hvd_reject)
+        ; Schema.field "timestamp" ~typ:(Schema.non_null Schema.float)
+            ~args:Arg.[]
+            ~resolve:(fun _ (label : Eval_calibration.label_record) -> label.timestamp)
+        ; Schema.field "sharesSubmittedNote" ~typ:(Schema.non_null Schema.bool)
+            ~args:Arg.[]
+            ~resolve:(fun _ (label : Eval_calibration.label_record) -> Option.is_some label.shared_note)
+        ]
+  in
+  let correction_typ =
+    Schema.obj "HarnessCorrection"
+      ~fields:
+        [ Schema.field "verdict" ~typ:(Schema.non_null harness_verdict_row_typ)
+            ~args:Arg.[] ~resolve:(fun _ (row, _) -> verdict_row row)
+        ; Schema.field "latestReadableLabel" ~typ:label_typ
+            ~args:Arg.[] ~resolve:(fun _ (_, label) -> label)
+        ]
+  in
+  let corrections_typ =
+    Schema.obj "HarnessCorrections"
+      ~fields:
+        [ Schema.field "recent" ~typ:(Schema.non_null (Schema.list (Schema.non_null correction_typ)))
+            ~args:Arg.[] ~resolve:(fun _ (_, rows, _) -> rows)
+        ; Schema.field "unreadableRecordCount" ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[] ~resolve:(fun _ (_, _, count) -> count)
+        ; submitted_note
+        ]
+  in
+  let field = "harnessCorrections" in
+  Schema.io_field field ~typ:(Schema.non_null corrections_typ) ~args:Arg.[]
+    ~resolve:(fun info () ->
+      let open Result.Syntax in
+      let* live = Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field in
+      Graphql_request_context.taint_response_cache live;
+      let config = live.Graphql_request_context.workspace_config in
+      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+        match Eval_calibration.read_evaluator_window ~base_path:config.base_path () with
+        | Error error ->
+          Log.Server.warn "harnessCorrections: %s" (Dated_jsonl.read_error_to_string error);
+          Error (Gql_field_error.Failed "Check the verdict directory, date file names and read permissions")
+        | Ok window ->
+          let recent = Eval_calibration.latest_judgments window |> recent_first fst in
+          Ok (config, recent, window.unreadable_rows)))
 
 let harness_health_snapshot_typ =
   Schema.obj "HarnessHealthSnapshot"

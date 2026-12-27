@@ -1,6 +1,6 @@
 (* masc.design_studio_worker, what else a Keeper sees of a draft: in a state, with
-   other content, at instants. The engine takes a question only when it is right
-   to the letter, so what goes out is held against the protocol. *)
+   other content, at instants, and inside a part. The engine takes a question only
+   when it is right to the letter, so what goes out is held against the protocol. *)
 
 open Design_studio_played
 open Design_studio_called
@@ -27,8 +27,23 @@ let one_thing_at_a_time ~sw folder =
         (List.filter (fun key -> get key question <> `Null) [ "state"; "stress"; "moments"; "cases" ]);
       is "as it came" true (get key question = value)) [ hover; empty; moments; cases [ [ hover; at ]; [ empty ] ] ]
 
+(* The engine finds a row of a table only where a page asks for its part. *)
+let an_element_of_a_part_is_read ~sw folder =
+  let run = start ~sw folder in
+  let parts = "parts", `Assoc [ "bread-row", string "<tr><td>{bread}</td></tr>" ] in
+  ignore (does run "design_draw" (parts :: first) : told);
+  let read mark = call run "design_read" [ "of", string ("slow-bread/1#" ^ mark) ] in
+  is "a part that is not there" true (read "bread-day/e2").refused;
+  is "is not asked for" false (asks run "element");
+  has (read "bread-row/e2").text "<h1>빵</h1>";
+  let asked key = text_of (get key (last run.played).question) in
+  texts "the part stands on a page of its own" [ "<bread-row></bread-row>"; "e1/e2" ]
+    [ ok (Bytes.get run.kit.kept (asked "sheet")); asked "mark" ];
+  is "a picture shows it only at a place of the page" true (look run [ "slow-bread/1#bread-row/e2" ] []).refused
+
 let () =
   let test name run = Alcotest.test_case name `Quick (with_folder run) in
   Alcotest.run "design_studio_look" [
     "a look", [
-      test "asks for one thing at a time" one_thing_at_a_time ] ]
+      test "asks for one thing at a time" one_thing_at_a_time;
+      test "goes inside a part" an_element_of_a_part_is_read ] ]

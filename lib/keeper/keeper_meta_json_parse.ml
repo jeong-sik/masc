@@ -257,6 +257,7 @@ let decode_current_meta fields =
          supplies the keeper's own size. *)
       ; microvm_memory = None
       ; microvm_cpus = None
+      ; docker_limits = Keeper_docker_limits.inherited
       ; mention_targets = []
       ; board_interests = []
       ; always_allow = None

@@ -39,8 +39,8 @@ let id_or_fail label = function
   | Error (err : Authz_id.error) ->
       Alcotest.failf "%s: %s" label (Authz_id.error_to_string err)
 
-let make_worker_caller ~narrowing () : Auth_gate.authenticated =
-  let user_id = id_or_fail "user_id" (Authz_types.User_id.of_string "user-board-1") in
+let make_worker_caller ?(actor = "user-board-1") ~narrowing () : Auth_gate.authenticated =
+  let user_id = id_or_fail "user_id" (Authz_types.User_id.of_string actor) in
   let session_id =
     id_or_fail "session_id" (Authz_types.Session_id.of_string "sess-board-1")
   in
@@ -1411,6 +1411,80 @@ let a_direct_post () =
   create_post ~author:"alice" ~visibility:Board.Direct ~title:"Private"
     "for @bob only"
 
+let test_creating_a_sub_board () =
+  with_board_workspace @@ fun ~base_path ~config ->
+  let create slug access members =
+    let input =
+      Printf.sprintf
+        {|slug: %S, name: " Packing ", description: " Outgoing ", access: %s, members: [%s]|}
+        slug access (String.concat ", " (List.map (Printf.sprintf "%S") members))
+    in
+    write ~config "createBoardSubBoard" input
+      "... on BoardSubBoard { id slug name description postCount } \
+       ... on BoardSubBoardCreationUnconfirmed { detail }"
+  in
+  let previous = create_post ~hearth:"ops" ~title:"Friday" "Start at 9" in
+  ignore (create_post ~author:"alice" ~hearth:"ops" ~visibility:Board.Direct
+            ~title:"Only for Bob" "for @bob");
+  let staff = "user-staff" and visitor = "user-visitor" in
+  let created = create " Ops " "MEMBERS_ONLY" [staff; staff] in
+  Alcotest.(check (list string)) "created with the canonical address"
+    ["BoardSubBoard"; "ops"; "Packing"; "Outgoing"]
+    (List.map (fun field -> text field created) ["__typename"; "slug"; "name"; "description"]);
+  Alcotest.(check int) "only posts readable by this caller" 1 (number "postCount" created);
+  fails "same address cannot replace the policy" (create "OPS" "OPEN" []);
+  fails "missing display name"
+    (write ~config "createBoardSubBoard"
+       {|slug: "nameless", name: " ", access: OPEN, members: []|} "");
+  fails "invalid address" (create "bad address" "OPEN" []);
+  fails "invalid member" (create "bad-member" "MEMBERS_ONLY" [""]);
+  fails "empty list" (create "empty" "MEMBERS_ONLY" []);
+  fails "members would be ignored" (create "wrong" "OWNER_ONLY" [staff]);
+  let owner_board = create "announcements" "OWNER_ONLY" [] in
+  let open_board_reply = create "general" "OPEN" [] in
+  List.iter (fun entry ->
+    Alcotest.(check string) "created" "BoardSubBoard" (text "__typename" entry))
+    [owner_board; open_board_reply];
+  open_board ~base_path;
+  let as_actor actor =
+    write ~config ~caller:(make_worker_caller ~actor ~narrowing:Auth.Unnarrowed ())
+      ~board_reader:(member_reader actor)
+  in
+  let post actor hearth =
+    as_actor actor "createBoardPost"
+      (Printf.sprintf {|title: "Boxes", body: "Ready", hearth: %S|} hearth)
+      "... on BoardPostCreated { post { author hearth } }"
+  in
+  let accepts actor hearth =
+    let row = Yojson.Safe.Util.member "post" (post actor hearth) in
+    Alcotest.(check (pair string string)) "post reached its destination"
+      (actor, hearth) (text "author" row, text "hearth" row)
+  in
+  let comment actor =
+    as_actor actor "addBoardComment"
+      (Printf.sprintf {|postId: %S, content: "Checked"|} (post_ref previous)) ""
+  in
+  accepts "user-board-1" "announcements";
+  fails "only the creator" (post staff "announcements");
+  accepts visitor "general";
+  accepts staff "ops";
+  fails "outside the group" (post visitor "ops");
+  fails "also covers comments on an older post" (comment visitor);
+  Alcotest.(check string) "member may comment" "BoardCommentAdded"
+    (text "__typename" (comment staff));
+  let stored =
+    ask ~config ~board_reader:(member_reader visitor) sub_boards_query "boardSubBoards"
+    |> rows "subBoards"
+  in
+  Alcotest.(check (list string)) "only the three creations survived"
+    ["announcements"; "general"; "ops"] (List.sort String.compare (texts "slug" stored));
+  let saved = List.find (fun row -> String.equal (text "slug" row) "ops") stored in
+  Alcotest.(check string) "same node after reopening" (text "id" created) (text "id" saved);
+  Alcotest.(check int) "writing restrictions did not hide the posts" 2 (number "postCount" saved);
+  damage_file ~base_path Board.sub_boards_path;
+  Alcotest.(check string) "do not confirm a write on an unreadable store"
+    "BoardSubBoardCreationUnconfirmed" (text "__typename" (create "broken" "OPEN" []))
+
 let test_a_written_post_and_comment_come_back () =
   with_board_workspace @@ fun ~base_path:_ ~config ->
   let open Yojson.Safe.Util in
@@ -1611,6 +1685,143 @@ let test_votes_and_reactions_come_back () =
              (Graphql_node_ref.Board (Graphql_node_ref.Sub_board sub_board))))
       : string)
 
+let test_an_author_edits_the_post_they_read () =
+  with_board_workspace @@ fun ~base_path ~config ->
+  let open Yojson.Safe.Util in
+  let author = "user-board-1" in
+  let reader = member_reader author in
+  let file = put_attachment ~base_path ~retention:Attachment_store.Durable "the notes" in
+  let post_id =
+    match Board_dispatch.create_post ~author ~title:"Steps" ~content:"original"
+            ~post_kind:Board.Human_post ~attachment_ids:[file.id] () with
+    | Ok post -> Board.Post_id.to_string post.id
+    | Error failure -> Alcotest.fail (Board.Post_publication_failure.to_string failure)
+  in
+  let fields =
+    "postId author title body authorRevision replyCount pinned closed { summary } \
+     attachments { ... on Attachment { attachmentId } }"
+  in
+  let read = read_post_root ~config ~board_reader:reader ~fields in
+  let revision = text "authorRevision" in
+  let edit ?caller id expected title body =
+    write ~config ?caller "editBoardPost"
+      (Printf.sprintf "postId: %S, expectedAuthorRevision: %S, title: %S, body: %S"
+         (post_ref id) expected title body)
+      ("... on BoardPostEdited { unresolvedRecipients post { " ^ fields ^ " } }")
+  in
+  let before = revision (read post_id) in
+  fails "the author cannot erase the title" (edit post_id before " " "body");
+  fails "the author cannot erase the body" (edit post_id before "title" "  ");
+  fails "an Admin cannot edit someone else's post even with its revision"
+    (edit ~caller:(Masc_test_deps.operator_caller ()) post_id before "override" "body");
+  fails "a hidden post cannot be edited" (edit (a_direct_post ()) before "hidden" "body");
+  ignore (add_comment ~reader ~post_id ~author "keep this");
+  ok (Board_dispatch.set_pinned ~post_id ~pinned:true);
+  let saved = edit post_id before " Revised " " first change " in
+  Alcotest.(check int) "no addressee is missing" 0 (List.length (rows "unresolvedRecipients" saved));
+  let post = member "post" saved in
+  Alcotest.(check (list string)) "same post and author with the normalized title and body"
+    [post_id; author; "Revised"; "first change"]
+    (List.map (fun field -> text field post) ["postId"; "author"; "title"; "body"]);
+  Alcotest.(check bool) "the pin survived" true (flag "pinned" post);
+  Alcotest.(check int) "the comment survived" 1 (number "replyCount" post);
+  Alcotest.(check (list string)) "the attachment survived" [file.id]
+    (texts "attachmentId" (rows "attachments" post));
+  fails "cannot overwrite a newer edit" (edit post_id before "stale" "older tab");
+  ok (Board_dispatch.set_closed ~post_id ~closed_by:author
+        ~successor:Board.No_successor ~summary:"resolved" ());
+  fails "a close also invalidates an editor" (edit post_id (revision post) "late" "decision lost");
+  let closed = read post_id in
+  ignore (edit post_id (revision closed) "Final" "typo fixed");
+  open_board ~base_path;
+  let final = read post_id in
+  Alcotest.(check (pair string string)) "editing a closed post does not reopen it"
+    ("typo fixed", "resolved") (text "body" final, text "summary" (member "closed" final));
+  let direct = create_post ~author ~visibility:Board.Direct ~title:"Private" "for @bob only" in
+  let original = read direct in
+  fails "cannot redirect a private post"
+    (edit direct (revision original) "Private" "for @alice instead");
+  Alcotest.(check string) "the direct post did not change"
+    (revision original) (revision (read direct))
+
+let test_an_author_closes_and_reopens () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let author = "user-board-1" in
+  let post_id = create_post ~author ~title:"Plan" "on Friday" in
+  let later = create_post ~title:"Next" "next week" in
+  let fields =
+    "postId authorRevision closed { closedBy summary } successor { postId }"
+  in
+  let read id = read_post_root ~config ~board_reader:(member_reader author) ~fields id in
+  let revision = text "authorRevision" in
+  let change ?caller name id expected extra =
+    write ~config ?caller name
+      (Printf.sprintf "postId: %S, expectedAuthorRevision: %S%s"
+         (post_ref id) expected extra)
+      ("... on BoardEntryWritten { entry { ... on BoardPost { " ^ fields ^ " } } }")
+  in
+  let close ?next id expected summary =
+    let successor = Option.fold ~none:""
+      ~some:(Printf.sprintf ", successorPostId: %S") next in
+    change "closeBoardPost" id expected (Printf.sprintf ", summary: %S%s" summary successor)
+  in
+  let reopen id expected = change "reopenBoardPost" id expected "" in
+  let comment () =
+    write ~config "addBoardComment"
+      (Printf.sprintf {|postId: %S, content: "after"|} (post_ref post_id))
+      "... on BoardCommentAdded { comment { post { replyCount } } }"
+  in
+  let initial = revision (read post_id) in
+  let admin = Masc_test_deps.operator_caller () in
+  fails "an Admin with the current revision cannot close for the author"
+    (change ~caller:admin "closeBoardPost" post_id initial {|, summary: "admin"|});
+  Alcotest.(check bool) "another author's revision stays private" true
+    (member "authorRevision" (read later) = `Null);
+  fails "cannot close for the other author" (close later initial "done");
+  fails "a summary cannot be blank" (close post_id initial "  ");
+  fails "cannot link the post to itself" (close ~next:post_id post_id initial "self");
+  fails "cannot name an unreadable successor"
+    (close ~next:(a_direct_post ()) post_id initial "private");
+  fails "cannot reopen a post which accepts comments" (reopen post_id initial);
+  ignore (ok (Board_dispatch.update_post ~post_id ~editor:author ~content:"on Monday" ()));
+  fails "the author saw an older text" (close post_id initial "Friday");
+  let current = revision (read post_id) in
+  ok (Board_dispatch.set_pinned ~post_id ~pinned:true);
+  let closed = member "entry" (close ~next:later post_id current "  moved  ") in
+  Alcotest.(check (triple string string string)) "author, reason and continuation"
+    (author, "moved", later)
+    (text "closedBy" (member "closed" closed),
+     text "summary" (member "closed" closed), text "postId" (member "successor" closed));
+  fails "a late second tab cannot replace the summary" (close post_id current "stale");
+  fails "an Admin with the current revision cannot reopen for the author"
+    (change ~caller:admin "reopenBoardPost" post_id (revision closed) "");
+  fails "closing again is not an edit" (close post_id (revision closed) "replace");
+  fails "cannot comment after closure" (comment ());
+  Alcotest.(check string) "original summary survived" "moved"
+    (text "summary" (member "closed" (read post_id)));
+  ok (Board_dispatch.set_closed ~post_id ~closed_by:author
+        ~successor:Board.No_successor ~summary:"changed elsewhere" ());
+  fails "the old reopen would erase someone else's decision"
+    (reopen post_id (revision closed));
+  let latest = read post_id in
+  Alcotest.(check string) "the newer decision survived" "changed elsewhere"
+    (text "summary" (member "closed" latest));
+  let opened = member "entry" (reopen post_id (revision latest)) in
+  Alcotest.(check string) "same post reopened" post_id (text "postId" opened);
+  Alcotest.(check bool) "closure cleared" true (member "closed" opened = `Null);
+  fails "a close submitted before the reopen cannot close the post again"
+    (close post_id current "stale after reopen");
+  ignore (ok (Board_dispatch.vote ~reader:Masc_board_handlers.Board_access.Operator
+                ~voter:"other" ~post_id ~direction:Board.Up));
+  Alcotest.(check int) "a new comment is accepted" 1
+    (number "replyCount" (member "post" (member "comment" (comment ()))));
+  Alcotest.(check string) "votes and comments keep the reopened revision"
+    (revision opened) (revision (read post_id));
+  let fresh = member "entry" (close post_id (revision opened) "after review") in
+  Alcotest.(check string) "the author can close again after reading the reopened post"
+    "after review" (text "summary" (member "closed" fresh))
+
 let test_an_admin_pins_and_deletes () =
   with_board_workspace @@ fun ~base_path:_ ~config ->
   let caller = Masc_test_deps.operator_caller () in
@@ -1661,15 +1872,22 @@ let test_who_may_ask () =
     ; on_post "deleteBoardPost" "postId" ""
     ]
   in
+  let create_sub_board =
+    {|mutation { createBoardSubBoard(input: { slug: "room", name: "Room", access: OPEN, members: [] }) { __typename } }|}
+  in
   let for_members =
     [ "{ boardSubBoards { __typename } }"
+    ; create_sub_board
     ; {|{ boardPost(id: "p-missing") { __typename } }|}
     ; "{ boardPosts(first: 1, sortBy: RECENT) { pageInfo { hasNextPage } } }"
     ; "{ boardPostMemories { unreadableKeepers } }"
     ; {|mutation { createBoardPost(input: { title: "t", body: "b" }) { __typename } }|}
     ; on_post "addBoardComment" "postId" {|, content: "c"|}
+    ; on_post "editBoardPost" "postId" {|, expectedAuthorRevision: "r", title: "t", body: "b"|}
     ; on_post "castBoardVote" "targetId" ", direction: UP"
     ; on_post "toggleBoardReaction" "targetId" {|, emoji: "👍"|}
+    ; on_post "closeBoardPost" "postId" {|, expectedAuthorRevision: "r", summary: "done"|}
+    ; on_post "reopenBoardPost" "postId" {|, expectedAuthorRevision: "r"|}
     ]
   in
   let refuses (label, caller) request =
@@ -1684,6 +1902,18 @@ let test_who_may_ask () =
     (fun caller -> List.iter (refuses caller) (for_members @ for_an_admin))
     (refused_callers ());
   List.iter (refuses ("a Worker", a_worker ())) for_an_admin;
+  let permission_set_id =
+    id_or_fail "ps_id" (Authz_types.Permission_set_id.of_string "ps-board-read-only")
+  in
+  let reader =
+    make_worker_caller ~narrowing:(Auth.Narrowed_by {
+      permission_set_id; name = "read-only";
+      permissions = Authz_permission_set_event.Permissions.of_list [Masc_domain.CanReadState] }) ()
+  in
+  refuses ("read-only worker", reader) create_sub_board;
+  Alcotest.(check (list string)) "can read, could not create" []
+    (ask ~config ~caller:reader sub_boards_query "boardSubBoards"
+     |> rows "subBoards" |> texts "slug");
   let left =
     read_post_root ~config ~board_reader:Board_access.Operator
       ~fields:"votes pinned replyCount"
@@ -1874,9 +2104,15 @@ let () =
     ; ( "writes"
       , [ quick "a written post and comment come back"
             test_a_written_post_and_comment_come_back
+        ; quick "create a sub-board and enforce its writers after reload"
+            test_creating_a_sub_board
         ; quick "uploads stay with what names them"
             test_uploads_stay_with_what_names_them
         ; quick "votes and reactions come back" test_votes_and_reactions_come_back
+        ; quick "the author closes the version they saw and can reopen it"
+            test_an_author_closes_and_reopens
+        ; quick "only the author can edit the revision they read"
+            test_an_author_edits_the_post_they_read
         ; quick "an Admin pins and deletes" test_an_admin_pins_and_deletes
         ] )
     ]

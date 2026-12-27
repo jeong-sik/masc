@@ -5,7 +5,7 @@ import { NAME, VERSION } from '../carry/carry.ts'
 import { FACETS, type Sort } from '../foundation.ts'
 import type {
   Ask, Beside, Carry, Case, Differ, Draft, DrawDraft, EditSheet, FetchFonts, Foundation, Hello, Lift, Line, Look, Picture, Piece, Place, Question,
-  ReadChanges, ReadElement, ReadFoundation, ReadFrames, SheetEdit, State, Stress,
+  Inspect, ReadChanges, ReadElement, ReadFoundation, ReadFrames, SheetEdit, State, Stress,
 } from '../protocol.ts'
 import { isSha } from '../store.ts'
 import { refuse } from './refused.ts'
@@ -101,6 +101,7 @@ const questions: { readonly [A in Ask]: Read<Extract<Question, { readonly ask: A
   draw: record<DrawDraft>({ ask: one('draw'), draft, frames: list(text, 1), brief: text }),
   differ: record<Differ>({ ask: one('differ'), before: list(sha, 1), after: list(sha, 1), marks: maybe(list(pair)) }),
   place: record<Place>({ ask: one('place'), facts: sha, x: whole(0), y: whole(0) }),
+  inspect: record<Inspect>({ ask: one('inspect'), facts: sha, x: whole(0), y: whole(0) }),
   look: record<Look>({
     ask: one('look'), draft, frame: text, at: maybe(text), scale: one(1, 2),
     state: maybe(state), stress: maybe(stress), moments: maybe(moments), cases: maybe(cases),

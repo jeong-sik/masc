@@ -8,6 +8,7 @@ import { html } from '../../lib/html'
 import { useId, useState, type SyntheticEvent } from 'react'
 import type { Result } from '../../lib/result'
 import {
+  ARTIFACT_VISIBILITIES,
   BOARD_VISIBILITIES,
   candidateKey,
   candidateLabel,
@@ -19,6 +20,7 @@ import {
   suggestedSourceId,
   suggestedSourceIdForKind,
   visibilityNarrowingNotice,
+  type ArtifactVisibility,
   type BoardVisibility,
   type InputCandidate,
   type InputChange,
@@ -370,12 +372,14 @@ export interface AddonRecordsSectionProps {
 }
 
 interface RecordDraft {
+  readonly artifactVisibilities: readonly ArtifactVisibility[]
   readonly visibilities: readonly BoardVisibility[]
   readonly repositoryId: string
   readonly pathsText: string
 }
 
 const EMPTY_RECORD_DRAFT: RecordDraft = {
+  artifactVisibilities: [],
   visibilities: ['public'],
   repositoryId: '',
   pathsText: '',
@@ -391,8 +395,13 @@ function readsRecord(row: RecordRow): string {
       return `board · ${spec.visibilities.join(', ')}`
     case 'repository':
       return `repository · ${spec.repositoryId} (${spec.paths.join(' · ')})`
+    case 'artifacts':
+      return `게시된 Artifact · ${spec.visibilities.join(', ')}`
+    case 'tasks':
+    case 'goals':
+    case 'world_memory':
     case 'wiki':
-      return 'wiki'
+      return spec.kind
     case 'github_pulls':
       return `github_pulls · ${spec.repositoryId}`
   }
@@ -403,8 +412,14 @@ function buildRecordSpec(
   draft: RecordDraft,
 ): { readonly spec: RecordSpec } | { readonly reason: string } {
   switch (kind) {
+    case 'artifacts':
+      if (draft.artifactVisibilities.length === 0) return { reason: '게시된 Artifact의 공개 범위를 골라 주세요.' }
+      return { spec: { kind, visibilities: draft.artifactVisibilities } }
+    case 'tasks':
+    case 'goals':
+    case 'world_memory':
     case 'wiki':
-      return { spec: { kind: 'wiki' } }
+      return { spec: { kind } }
     case 'board':
       if (draft.visibilities.length === 0) return { reason: 'Board 공개 범위를 하나 이상 골라 주세요.' }
       return { spec: { kind: 'board', visibilities: draft.visibilities } }
@@ -477,6 +492,12 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
       case 'github_pulls':
         setDraft({ ...EMPTY_RECORD_DRAFT, repositoryId: spec.repositoryId })
         break
+      case 'artifacts':
+        setDraft({ ...EMPTY_RECORD_DRAFT, artifactVisibilities: spec.visibilities })
+        break
+      case 'tasks':
+      case 'goals':
+      case 'world_memory':
       case 'wiki':
         setDraft(EMPTY_RECORD_DRAFT)
         break
@@ -541,6 +562,31 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
                 </label>
               `)}
             </span>
+          `}
+          ${recordKind === 'artifacts' && html`
+            <fieldset className="study-setup">
+              <legend>게시된 Artifact 본문</legend>
+              ${ARTIFACT_VISIBILITIES.map((scope) => html`
+                <label key=${scope}>
+                  <input type="checkbox" checked=${draft.artifactVisibilities.includes(scope)}
+                    disabled=${locked !== null}
+                    onChange=${(event: SyntheticEvent<HTMLInputElement>) => {
+                      const checked = event.currentTarget.checked
+                      setDraft((prev) => ({ ...prev, artifactVisibilities: ARTIFACT_VISIBILITIES.filter((value) =>
+                        value === scope ? checked : prev.artifactVisibilities.includes(value)) }))
+                    }} />
+                  ${scope === 'shared' ? '공유' : '비공개'}
+                </label>
+              `)}
+              <small>선택한 본문은 이 Add-on에 설정한 모델로 전송될 수 있습니다.</small>
+            </fieldset>
+          `}
+          ${recordKind === 'world_memory' && html`
+            <span className="rack-inputs-note">World Memory의 변경 기록에서 현재 공유 중인 항목만 읽습니다.
+              Keeper 개인 메모는 읽지 않습니다.</span>
+          `}
+          ${(recordKind === 'tasks' || recordKind === 'goals') && html`
+            <span className="rack-inputs-note">이 World의 ${recordKind === 'tasks' ? 'Task' : 'Goal'} 상태와 설명을 읽습니다.</span>
           `}
           ${(recordKind === 'repository' || recordKind === 'github_pulls') && html`
             <input type="text" value=${draft.repositoryId} placeholder="repository_id" aria-label="저장소 id"

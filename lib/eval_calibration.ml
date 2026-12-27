@@ -58,9 +58,14 @@ let label_verdict_of_verdict = function
   | Task.Anti_rationalization.Approve _ -> Approve_label
   | Task.Anti_rationalization.Reject _ -> Reject_label
 
+type notes_hash = string
+
+type review_source = { verification_id : string; attempt : int }
+
 type verdict_record = {
   record_type : record_type;
-  notes_hash : string;            (** SHA256(task_title ^ "\n" ^ completion_notes) *)
+  notes_hash : notes_hash;
+  review_source : review_source option;
   task_id : string;
   task_title : string;
   agent_name : string;
@@ -74,18 +79,20 @@ type verdict_record = {
 
 type label_record = {
   record_type : record_type;
-  notes_hash : string;
+  notes_hash : notes_hash;
   human_verdict : label_verdict;
   labeler : string;
   reason : string;
+  shared_note : Harness_note.t option;
   timestamp : float;
 }
 
 type divergence = {
-  notes_hash : string;
+  notes_hash : notes_hash;
   evaluator_verdict : Task.Anti_rationalization.verdict;
   human_verdict : label_verdict;
   task_title : string;
+  shared_note : Harness_note.t option;
 }
 
 type stored_record =
@@ -103,6 +110,10 @@ type divergence_scan = {
   unreadable_rows : int;
 }
 
+type examples_unavailable =
+  | Read_failed of Dated_jsonl.read_error
+  | Incomplete_history of int
+
 type correct_verdict =
   | Verdict_approve
   | Verdict_reject of string
@@ -113,7 +124,7 @@ let correct_verdict_to_string = function
 
 type calibration_example = {
   task_title : string;
-  notes_excerpt : string;         (** Truncated to ~200 chars *)
+  notes_excerpt : Harness_note.t option;
   correct_verdict : correct_verdict;
 }
 
@@ -133,7 +144,11 @@ let store ~base_path =
 (* Hashing                                                           *)
 (* ================================================================ *)
 
-let notes_hash ~(task_title : string) ~(notes : string) : string =
+let notes_hash_of_string value =
+  if String_util.is_lowercase_sha256_hex value then Ok value
+  else Error "notes_hash must be 64 lowercase hex characters"
+
+let notes_hash ~(task_title : string) ~(notes : string) : notes_hash =
   let input = task_title ^ "\n" ^ notes in
   Agent_core_sha256.hex input
 
@@ -142,7 +157,13 @@ let notes_hash ~(task_title : string) ~(notes : string) : string =
 (* ================================================================ *)
 
 let verdict_record_to_json (r : verdict_record) : Yojson.Safe.t =
-  `Assoc [
+  let source =
+    match r.review_source with
+    | None -> []
+    | Some { verification_id; attempt } ->
+        [ "review_source", `Assoc [ "verification_id", `String verification_id; "attempt", `Int attempt ] ]
+  in
+  `Assoc (source @ [
     ("record_type", `String (record_type_to_string r.record_type));
     ("notes_hash", `String r.notes_hash);
     ("task_id", `String r.task_id);
@@ -154,17 +175,22 @@ let verdict_record_to_json (r : verdict_record) : Yojson.Safe.t =
     ("producer_execution", (match r.producer_execution with None -> `Null | Some value -> Runtime_response_identity.to_yojson value));
     ("evaluator_execution", (match r.evaluator_execution with None -> `Null | Some value -> Runtime_response_identity.to_yojson value));
     ("timestamp", `Float r.timestamp);
-  ]
+  ])
 
 let label_record_to_json (r : label_record) : Yojson.Safe.t =
-  `Assoc [
+  let quoted =
+    match r.shared_note with
+    | None -> []
+    | Some text -> [ "shared_note", `String (text :> string) ]
+  in
+  `Assoc (quoted @ [
     ("record_type", `String (record_type_to_string r.record_type));
     ("notes_hash", `String r.notes_hash);
     ("human_verdict", `String (label_verdict_to_string r.human_verdict));
     ("labeler", `String r.labeler);
     ("reason", `String r.reason);
     ("timestamp", `Float r.timestamp);
-  ]
+  ])
 
 (* ================================================================ *)
 (* Record writing                                                    *)
@@ -180,7 +206,8 @@ let install_written_observer observer = Atomic.set written_observer observer
 let identity_matching predicate identity =
   Option.bind identity (fun identity -> if predicate identity then Some identity else None)
 
-let record_verdict
+let append_verdict
+    ~review_source
     ~(base_path : string)
     ~(task_id : string)
     ~(req : Task.Anti_rationalization.review_request)
@@ -193,6 +220,7 @@ let record_verdict
     let record =
       { record_type = Verdict_record
       ; notes_hash = hash
+      ; review_source
       ; task_id
       ; task_title = req.task_title
       ; agent_name = req.agent_name
@@ -208,9 +236,20 @@ let record_verdict
     Dated_jsonl.append (store ~base_path) (verdict_record_to_json record);
     (Atomic.get written_observer) ~base_path
 
+let record_verdict = append_verdict ~review_source:None
+
+let record_review_verdict ~base_path ~original ~result =
+  let module Original = Verifier_review_original in
+  let req = Original.review_request original in
+  let source =
+    { verification_id = Original.verification_id original; attempt = Original.attempt original }
+  in
+  append_verdict ~review_source:(Some source) ~base_path ~task_id:req.task_id ~req ~result ()
+
 let record_human_label
     ~(base_path : string)
-    ~(notes_hash : string)
+    ~shared_note
+    ~(notes_hash : notes_hash)
     ~(human_verdict : label_verdict)
     ~(labeler : string)
     ~(reason : string) : unit =
@@ -220,6 +259,7 @@ let record_human_label
     human_verdict;
     labeler;
     reason;
+    shared_note;
     timestamp = Unix.gettimeofday ();
   } in
   Dated_jsonl.append (store ~base_path) (label_record_to_json record);
@@ -231,8 +271,9 @@ let record_human_label
 
 (* [stored_record_of_json] is the inverse of [verdict_record_to_json] and
    [label_record_to_json], and the only way a stored row becomes a record. A
-   key is read the way its writer writes it: every key is required, and the
-   nullable keys are [null] for [None]. A row that lacks a key or carries
+   standalone verdict has no review source. Only an operator who shares
+   a note writes the quotation. A source, when present, needs
+   both keys. Nullable keys are [null] for [None]. A row missing a required key or carrying
    another shape under it is an [Error] naming the first such key. *)
 
 open Result.Syntax
@@ -255,11 +296,15 @@ let string_field fields name =
   | `String text -> Ok text
   | _ -> Error (Printf.sprintf "%s: not a string" name)
 
+let notes_hash_field fields =
+  let* text = string_field fields "notes_hash" in
+  notes_hash_of_string text
+
 let timestamp_field fields =
   let* value = required_field fields "timestamp" in
   match value with
-  | `Float seconds -> Ok seconds
-  | _ -> Error "timestamp: not a float"
+  | `Float seconds when Float.is_finite seconds -> Ok seconds
+  | _ -> Error "timestamp: expected a finite float"
 
 let nullable_string_field fields name =
   let* value = required_field fields name in
@@ -277,8 +322,23 @@ let nullable_identity_field fields name =
      | Ok identity -> Ok (Some identity)
      | Error detail -> Error (Printf.sprintf "%s: %s" name detail))
 
+let review_source_field fields =
+  let* source = field fields "review_source" in
+  match source with
+  | None -> Ok None
+  | Some json ->
+      let* fields = Json_decode_fields.object_fields ~context:"review_source"
+          ~required:[ "verification_id"; "attempt" ] json in
+      let* verification_id = string_field fields "verification_id" in
+      let* attempt = required_field fields "attempt" in
+      (match attempt with
+       | `Int attempt when attempt >= 0 && String.trim verification_id <> "" ->
+           Ok (Some { verification_id; attempt })
+       | _ -> Error "review_source needs a verification id and a non-negative attempt")
+
 let verdict_record_of_fields fields : (verdict_record, string) result =
-  let* notes_hash = string_field fields "notes_hash" in
+  let* notes_hash = notes_hash_field fields in
+  let* review_source = review_source_field fields in
   let* task_id = string_field fields "task_id" in
   let* task_title = string_field fields "task_title" in
   let* agent_name = string_field fields "agent_name" in
@@ -296,6 +356,7 @@ let verdict_record_of_fields fields : (verdict_record, string) result =
   Ok
     { record_type = Verdict_record
     ; notes_hash
+    ; review_source
     ; task_id
     ; task_title
     ; agent_name
@@ -308,7 +369,7 @@ let verdict_record_of_fields fields : (verdict_record, string) result =
     }
 
 let label_record_of_fields fields : (label_record, string) result =
-  let* notes_hash = string_field fields "notes_hash" in
+  let* notes_hash = notes_hash_field fields in
   let* raw_verdict = string_field fields "human_verdict" in
   let* human_verdict =
     match label_verdict_of_string raw_verdict with
@@ -317,8 +378,15 @@ let label_record_of_fields fields : (label_record, string) result =
   in
   let* labeler = string_field fields "labeler" in
   let* reason = string_field fields "reason" in
+  let* shared_note =
+    let* quoted = field fields "shared_note" in
+    match quoted with
+    | None -> Ok None
+    | Some (`String text) -> Result.map Option.some (Harness_note.of_string text)
+    | Some _ -> Error "shared_note must be a submission excerpt"
+  in
   let* timestamp = timestamp_field fields in
-  Ok { record_type = Label_record; notes_hash; human_verdict; labeler; reason; timestamp }
+  Ok { record_type = Label_record; notes_hash; human_verdict; labeler; reason; shared_note; timestamp }
 
 let stored_record_of_json (json : Yojson.Safe.t) : (stored_record, string) result =
   match json with
@@ -339,20 +407,29 @@ let stored_record_of_json (json : Yojson.Safe.t) : (stored_record, string) resul
 (* Row bound of the divergence scan. *)
 let divergence_scan_rows = 1000
 
-(* Both branches read at most [max_rows] rows. [read_range] carries no row
-   bound, so supplying a date -- which narrows the request -- would remove the
-   cap, and a one-sided date widens it further because the missing side is
-   filled with 2020-01-01 / 2099-12-31 below. *)
-let read_window ?(since = "") ?(until = "") ~base_path ~max_rows () : window =
-  let store = store ~base_path in
-  let decode json = Some (stored_record_of_json json) in
+(* Newest first. Keep every physical position until the caller has selected
+   its window. The recent list and the statistics then use the same read. *)
+type history = (stored_record, string) result list
+
+let read_history ?since ?until ~base_path ~max_rows () =
+  let range =
+    match since, until with
+    | None, None -> None
+    | Some first, Some last -> Some (first, last)
+    | None, Some last -> Some ("0000-01-01", last)
+    | Some first, None -> Some (first, "9999-12-31")
+  in
+  let* rows =
+    Dated_jsonl.map_recent_entries_result ?range (store ~base_path) max_rows
+      ~f:(function
+        | Dated_jsonl.Parsed json -> stored_record_of_json json
+        | Dated_jsonl.Malformed_json { detail; _ } -> Error detail)
+  in
+  Ok (List.rev rows)
+
+let window ?max_rows (history : history) : window =
   let rows =
-    if since = "" && until = "" then
-      Dated_jsonl.filter_map_recent store max_rows ~f:decode
-    else
-      let s = if since = "" then "2020-01-01" else since in
-      let u = if until = "" then "2099-12-31" else until in
-      Dated_jsonl.filter_map_range_recent store ~since:s ~until:u max_rows ~f:decode
+    match max_rows with None -> history | Some count -> List.take count history
   in
   let verdicts, labels, unreadable_rows =
     List.fold_left
@@ -364,7 +441,7 @@ let read_window ?(since = "") ?(until = "") ~base_path ~max_rows () : window =
       ([], [], 0)
       rows
   in
-  { verdicts = List.rev verdicts; labels = List.rev labels; unreadable_rows }
+  { verdicts; labels; unreadable_rows }
 
 (* Later rows replace earlier ones under the same hash: the window is
    chronological, so each hash keeps its newest record. *)
@@ -378,39 +455,46 @@ let newest_by_hash (type a) (hash_of : a -> string) (records : a list) : a Strin
 (* Divergence analysis                                               *)
 (* ================================================================ *)
 
-let find_divergences ?since ?until ~base_path () : divergence_scan =
-  let window = read_window ?since ?until ~base_path ~max_rows:divergence_scan_rows () in
+let read_evaluator_window ?since ?until ~base_path () =
+  let* history = read_history ?since ?until ~base_path ~max_rows:divergence_scan_rows () in
+  Ok (window history)
+
+let latest_judgments (window : window) =
   let verdicts =
     newest_by_hash (fun (record : verdict_record) -> record.notes_hash) window.verdicts
   in
   let labels =
     newest_by_hash (fun (record : label_record) -> record.notes_hash) window.labels
   in
+  StringMap.fold
+    (fun hash verdict acc -> (verdict, StringMap.find_opt hash labels) :: acc)
+    verdicts []
+
+let find_divergences ?since ?until ~base_path () =
+  let* window = read_evaluator_window ?since ?until ~base_path () in
   let divergences =
-    StringMap.fold (fun hash (verdict : verdict_record) acc ->
-      match StringMap.find_opt hash labels with
-      | None -> acc
-      | Some (label : label_record) ->
-        if label_verdict_of_verdict verdict.verdict <> label.human_verdict then
-          {
-            notes_hash = hash;
-            evaluator_verdict = verdict.verdict;
-            human_verdict = label.human_verdict;
-            task_title = verdict.task_title;
-          }
-          :: acc
-        else
-          acc
-    ) verdicts []
+    List.filter_map
+      (fun ((verdict : verdict_record), label) ->
+         match label with
+         | Some (label : label_record)
+           when label_verdict_of_verdict verdict.verdict <> label.human_verdict ->
+           Some {
+             notes_hash = verdict.notes_hash;
+             evaluator_verdict = verdict.verdict;
+             human_verdict = label.human_verdict;
+             task_title = verdict.task_title;
+             shared_note = label.shared_note;
+           }
+         | None | Some _ -> None)
+      (latest_judgments window)
   in
-  { divergences; unreadable_rows = window.unreadable_rows }
+  Ok { divergences; unreadable_rows = window.unreadable_rows }
 
 (* ================================================================ *)
 (* Few-shot example selection                                        *)
 (* ================================================================ *)
 
-let select_examples ~base_path ~(max_examples : int) : calibration_example list =
-  let divs = (find_divergences ~base_path ()).divergences in
+let examples_of_divergences divs ~max_examples =
   (* Prioritize false positives: evaluator approved but human rejected *)
   let false_positives, others = List.partition (fun d ->
     match d.evaluator_verdict, d.human_verdict with
@@ -447,10 +531,20 @@ let select_examples ~base_path ~(max_examples : int) : calibration_example list 
                      detail))
        in
        { task_title = d.task_title
-       ; notes_excerpt = "(see task notes)"
+       ; notes_excerpt = d.shared_note
        ; correct_verdict = correct
        })
     limited
+;;
+
+let select_examples ~base_path ~max_examples =
+  match find_divergences ~base_path () with
+  | Error error -> Error (Read_failed error)
+  | Ok { unreadable_rows = 0; divergences } ->
+    Ok (examples_of_divergences divergences ~max_examples)
+  | Ok { unreadable_rows; _ } ->
+    (* An unreadable row may supersede the label we would otherwise teach. *)
+    Error (Incomplete_history unreadable_rows)
 ;;
 
 let format_few_shot_block (examples : calibration_example list) : string =
@@ -465,10 +559,17 @@ let format_few_shot_block (examples : calibration_example list) : string =
     let examples =
       examples
       |> List.mapi (fun i ex ->
+             (* A title is sent even without a quotation. A stored quotation
+                was checked for length, but its text can still name a secret. *)
+             let title = Harness_note.mask_for_review ex.task_title in
+             let note =
+               Option.map Harness_note.mask_for_review
+                 (ex.notes_excerpt : Harness_note.t option :> string option)
+             in
              render Prompt_names.eval_calibration_few_shot_example
                [ "index", string_of_int (i + 1)
-               ; "task_title", ex.task_title
-               ; "notes_excerpt", ex.notes_excerpt
+               ; "task_title", Yojson.Safe.to_string (`String title)
+               ; "notes_excerpt", Yojson.Safe.to_string (Json_encode.string_opt note)
                ; "correct_verdict", correct_verdict_to_string ex.correct_verdict ])
       |> String.concat "\n\n"
     in

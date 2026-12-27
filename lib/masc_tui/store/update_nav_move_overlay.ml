@@ -100,6 +100,7 @@ let move_inline_action ~delta (m : Model.t) (dir : Keymap.move_dir) =
         | Nav.Harness_overrule _
         | Nav.Task_cancel _
         | Nav.Goal_drop _
+        | Nav.Goal_measure_form _
         | Nav.Schedule_form
         | Nav.Connector_form
         | Nav.Repo_add_form
@@ -117,6 +118,7 @@ let move_inline_action ~delta (m : Model.t) (dir : Keymap.move_dir) =
         | Nav.Ma_keeper_assign_form _
         | Nav.Ma_keeper_turn_form _
         | Nav.Board_comment _
+        | Nav.Board_author_form _
         | Nav.Github_token_form _
         | Nav.Code_finder_form
         | Nav.Code_search_form

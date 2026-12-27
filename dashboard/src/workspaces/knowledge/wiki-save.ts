@@ -19,32 +19,40 @@ function wikiSourceInput(source: WikiSource): 'DIRECT_EXPERIENCE' | 'RESEARCH' |
   }
 }
 
+/** The comparison and the write use the same fields, including a cleared tag list. */
+export function wikiDraftContent(draft: WikiDraftState) {
+  return {
+    title: draft.title.trim(),
+    summary: draft.summary.trim(),
+    tags: draft.tags.split(',').map((tag) => tag.trim()).filter(Boolean),
+    body: draft.body,
+  }
+}
+
 /** Check the values the editor actually sends. Wiki_page_save requires
  * nonblank single-line fields and a nonempty Markdown body. */
 export function prepareWikiSave(
   draft: WikiDraftState,
-  creating: boolean,
   override?: { readonly sha256: string; readonly revision: number },
 ): MissingWikiField | { readonly kind: 'ready'; readonly input: SaveWikiPageInput } {
   const slug = draft.slug.trim()
-  const title = draft.title.trim()
-  const summary = draft.summary.trim()
+  const content = wikiDraftContent(draft)
   if (!slug) return { kind: 'missing', field: 'slug', message: '페이지 주소에 쓸 이름을 입력하세요.' }
-  if (!title) return { kind: 'missing', field: 'title', message: '페이지 제목을 입력하세요.' }
-  if (!summary) return { kind: 'missing', field: 'summary', message: '페이지 요약을 한 줄로 입력하세요.' }
-  if (draft.body === '') return { kind: 'missing', field: 'body', message: '본문을 입력하세요.' }
+  if (!content.title) return { kind: 'missing', field: 'title', message: '페이지 제목을 입력하세요.' }
+  if (!content.summary) return { kind: 'missing', field: 'summary', message: '페이지 요약을 한 줄로 입력하세요.' }
+  if (content.body === '') return { kind: 'missing', field: 'body', message: '본문을 입력하세요.' }
+  const base = override ?? (draft.base.kind === 'saved' ? draft.base : null)
   return {
     kind: 'ready',
     input: {
       slug,
-      title,
-      summary,
-      source: wikiSourceInput(draft.source),
-      tags: draft.tags.split(',').map((tag) => tag.trim()).filter(Boolean),
-      body: draft.body,
+      ...content,
+      // The server requires a source on creation and keeps it on updates,
+      // including a retry after another writer created the same slug.
+      ...(base === null ? { source: wikiSourceInput(draft.source) } : {}),
       note: draft.note.trim() || 'dashboard edit',
-      expectedSha256: override?.sha256 ?? (creating ? null : draft.expectedSha),
-      expectedRevision: override?.revision ?? (creating ? null : draft.expectedRev),
+      expectedSha256: base?.sha256 ?? null,
+      expectedRevision: base?.revision ?? null,
     },
   }
 }

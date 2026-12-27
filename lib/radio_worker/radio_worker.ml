@@ -159,8 +159,10 @@ let respond worker port ?id ~previous_pending args =
   | Listeners -> send No_edit (fun _ ~fits -> listeners worker ~by ~fits fields)
   | Shifts ->
     let* request = Rota.request fields in
-    send No_edit (fun _ ~fits:_ ->
-      Rota.invoke worker.db ~load:(load worker) ~by ~now:worker.now ~mic:worker.mic ~returns:worker.returns request)
+    send No_edit (fun _ ~fits ->
+      changing (fun ~mark_effect ->
+        Rota.invoke worker.db ~load:(load worker) ~by ~now:worker.now ~mic:worker.mic
+          ~returns:worker.returns ~fits ~mark_effect request))
   | Request_reply ->
     let* request = Requests.reply fields in
     send No_edit (fun _ ~fits:_ ->

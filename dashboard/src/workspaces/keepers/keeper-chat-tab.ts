@@ -6,8 +6,8 @@
  *   「메모리·내부」 is shown (`/keepers/:k/chat/history`), cut-reply journal recovery
  *   (`/keepers/:k/chat/events`), explicit delivery states
  *   (`Queued | Sending | Pending_processing | Confirming_delivery | Streaming | Delivered | Cut_recovered | Failed`).
- * - Hermes-style Composer Footer: Model/Lane pill, circular SVG Context Ring %,
- *   attachments + voice STT trigger, `Enter` Queue vs `⌘↵` Steer (interrupts the running turn), `/btw` side-query.
+ * - The composer groups the context gauge, attachments, return to latest,
+ *   `Enter` Queue and `⌘↵` Steer (interrupts the running turn).
  * - Opens the Debug Companion on demand (`⌘.`).
  */
 
@@ -379,7 +379,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
     && turn.hasCardContent
 
   const picture = pictureChoice(props.picture?.requested)
-  const landmark = useChatLandmark(chatLandmark(picture.selected, {
+  const landmark = useChatLandmark(picture.selected, id => chatLandmark(id, {
     items: shown.items, prefs, canReadPrivate,
     activeTurn: !turn.isObserved || !turn.isWorking ? null : isTurnCardShown ? 'live-card' : 'progress',
     failedCard: isTurnCardShown && Boolean(turn.failure),
@@ -403,7 +403,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const toolbar = html`
     <${KeeperChatToolbar}
       picture=${props.picture}
-      jump=${landmark.jump}
+      shortcuts=${landmark.shortcuts}
       prefs=${prefs}
       updatePrefs=${updatePrefs}
       onToggleBroadcasts=${toggleBroadcasts}
@@ -491,6 +491,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
             ref=${scroll.listRef}
             className="kp-chat-list"
             role="log"
+            tabIndex=${0}
             aria-label="Keeper 대화 기록"
             onScroll=${scroll.onScroll}
           >
@@ -502,17 +503,6 @@ function KeeperChatView(props: KeeperChatTabProps) {
               ${isTurnCardShown && html`<${LiveTurnCard} turn=${turn} names=${names} mark=${landmark.mark('live-card')} />`}
             </div>
           </div>
-          ${!scroll.isNearBottom && (rowCount > 0 || isTurnCardShown) && html`
-            <button
-              type="button"
-              className="kp-scroll-bottom-btn"
-              data-testid="chat-scroll-bottom"
-              data-has-unseen=${scroll.unseenBelow > 0 ? 'true' : 'false'}
-              onClick=${() => scroll.toBottom('smooth')}
-            >
-              ${scroll.unseenBelow > 0 ? '↓ 새 응답 보기' : '↓ 맨 아래로'}
-            </button>
-          `}
         </div>
 
         ${waiting.problem !== null && html`
@@ -532,6 +522,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
         <!-- Hermes-style Composer Footer -->
         <${KeeperChatComposer}
           progressMark=${landmark.mark('progress')}
+          latest=${rowCount > 0 || isTurnCardShown ? scroll.latest : null}
           keeper=${keeper}
           draft=${draft}
           draftScope=${draftScope}

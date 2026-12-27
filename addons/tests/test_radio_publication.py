@@ -119,6 +119,8 @@ class PublishTests(unittest.TestCase):
         self.release("What main holds by the time the build is done")
         # MASC is built and installed from a detached commit.
         self.git("switch", "-q", "--detach", "HEAD~1")
+        programs = ["--decide", self.program("masc-radio-decide", clock_model.names_line()),
+                    "--recording", self.program("masc-radio-recording", recording_decider.names_line())]
         self.assertIn("Published the radio of " + self.git("rev-parse", "HEAD")[:11], self.upgrade(*programs))
 
         after = tomllib.loads(self.declaration.read_text(encoding="utf-8"))
@@ -148,6 +150,7 @@ class PublishTests(unittest.TestCase):
 
         # The new program gives its greeting after the old options were read,
         # before the upgrade has a preview ID. Publish once at that exact point.
+        decide = self.program("masc-radio-decide", clock_model.names_line())
         with Path(decide).open("a", encoding="utf-8") as stream:
             move = shlex.join(["mv", str(pending), str(self.declaration)])
             stream.write(f"if test -f {shlex.quote(str(pending))}; then {move}; fi\n")
@@ -167,13 +170,137 @@ class PublishTests(unittest.TestCase):
         edited = declaration[:first] + declaration[declaration.index("[[webhooks]]", first + 1):]
         self.declaration.write_text(edited, encoding="utf-8")
         self.release("An upgrade with the same outputs")
-        self.assertIn("webhooks", self.upgrade(refused=True))
+        self.assertIn("would change: add cue. Publish", self.upgrade(refused=True))
         self.assertEqual(self.declaration.read_text(encoding="utf-8"), edited)
 
+    def test_an_upgrade_names_reordered_or_duplicate_webhooks_and_keeps_the_installation(self):
+        self.install()
+        patch = self.patch.read_bytes()
+        original = self.declaration.read_text(encoding="utf-8")
+        header, cue, requests, rest = original.split("[[webhooks]]", 3)
+        self.release("A newer worker with the same bindings")
+        for blocks, explanation in (
+            ((requests, cue), "reorder cue, requests"),
+            ((cue, cue, requests), "duplicate webhook id: cue"),
+            ((cue.replace('id = "cue"', 'id = ""', 1), requests), "webhook without an id"),
+        ):
+            with self.subTest(explanation=explanation):
+                edited = "[[webhooks]]".join((header, *blocks, rest))
+                self.declaration.write_text(edited, encoding="utf-8")
+                refusal = self.upgrade(refused=True)
+                self.assertEqual(self.declaration.read_text(encoding="utf-8"), edited)
+                self.assertEqual(self.patch.read_bytes(), patch)
+                self.assertIn(explanation, refusal)
+        malformed = 'webhooks = ["cue"]\n' + header
+        self.declaration.write_text(malformed, encoding="utf-8")
+        self.assertIn("webhooks must be a list of tables", self.upgrade(refused=True))
+        self.assertEqual(self.declaration.read_text(encoding="utf-8"), malformed)
+        self.assertEqual(self.patch.read_bytes(), patch)
+        self.declaration.write_text(original, encoding="utf-8")
+        self.assertIn("Published", self.upgrade())
+        self.assertEqual(self.patch.read_bytes(), patch)
+
+    def multi_channel_station(self) -> Path:
+        data = self.base / "station"
+        data.mkdir(mode=0o700)
+        station = data / "station.toml"
+        station.write_text(MULTI_CHANNEL_TOML, encoding="utf-8")
+        station.chmod(0o600)
+        return station
+
+    def test_an_upgrade_names_the_webhooks_of_a_new_guest_until_a_publish_by_hand(self):
+        station = self.multi_channel_station()
+        options = ["--data-dir", str(station.parent), "--steer"]
+        self.install(*options)
+        live = self.declaration.read_bytes()
+        station.write_text(MULTI_CHANNEL_TOML.replace('["host-b", "guest-c"]', '["host-b", "guest-c", "guest-d"]'),
+                           encoding="utf-8")
+        self.release("A newer worker")
+
+        refusal = self.upgrade(refused=True)
+        self.assertIn("would change: add panel-guest-d, return-guest-d. Publish it once by hand", refusal)
+        self.assertIn("--steer", refusal)
+        self.assertEqual(self.declaration.read_bytes(), live)
+
+        self.install(*options, "--publish", self.install(*options, "--dry-run")["publish_id"])
+        self.release("One more worker")
+        self.assertIn("Published", self.upgrade())
+
+    def test_a_larger_panel_keeps_the_presenters_return_lines_when_republished(self):
+        station = self.multi_channel_station()
+        options = ["--data-dir", str(station.parent), "--steer"]
+        initial = self.install(*options)
+        installed = self.declaration.read_bytes(), self.patch.read_bytes()
+        self.release("A new programme")
+
+        # Three more guests tie the two edit counts. Four favour dropping the return lines.
+        for guests in (["guest-d", "guest-e", "guest-f"], ["guest-d", "guest-e", "guest-f", "guest-g"]):
+            with self.subTest(guests=guests):
+                roster = json.dumps(["host-b", "guest-c", *guests])
+                station.write_text(MULTI_CHANNEL_TOML.replace('["host-b", "guest-c"]', roster), encoding="utf-8")
+                refusal = self.upgrade(refused=True)
+                self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), installed)
+                added = [f"{role}-{guest}" for role in ("panel", "return") for guest in guests]
+                self.assertIn(f"would change: add {', '.join(added)}. Publish", refusal)
+                self.assertIn("with its options and --steer", refusal)
+                self.assertNotIn("remove ", refusal)
+                self.assertNotIn("reorder ", refusal)
+
+        plan = self.install(*options, "--dry-run")
+        self.assertTrue(set(initial["webhooks"]).issubset(plan["webhooks"]))
+        self.install(*options, "--publish", plan["publish_id"])
+        self.release("The next programme")
+        self.assertIn("Published", self.upgrade())
+        live = tomllib.loads(self.declaration.read_text(encoding="utf-8"))
+        self.assertEqual([row["id"] for row in live["webhooks"]], plan["webhooks"])
+        cables = tomllib.loads(self.patch.read_text(encoding="utf-8"))["cables"]
+        self.assertEqual([row["id"] for row in cables if row["wake"] == "steer"],
+                         ["return-host-a", "return-host-b", "return-guest-c", "return-guest-d",
+                          "return-guest-e", "return-guest-f", "return-guest-g"])
+
+    def test_changing_only_the_panel_order_requires_publishing_that_order(self):
+        station = self.multi_channel_station()
+        options = ["--data-dir", str(station.parent)]
+        self.install(*options)
+        before = self.declaration.read_bytes(), self.patch.read_bytes()
+        station.write_text(MULTI_CHANNEL_TOML.replace('["host-b", "guest-c"]', '["guest-c", "host-b"]'),
+                           encoding="utf-8")
+        self.release("Announce the guest first")
+        refusal = self.upgrade(refused=True)
+        self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), before)
+        self.assertIn("would change: reorder panel-guest-c, panel-host-b. Publish", refusal)
+        self.assertNotIn("--steer", refusal)
+
+        plan = self.install(*options, "--dry-run")
+        self.install(*options, "--publish", plan["publish_id"])
+        self.release("The following programme")
+        self.assertIn("Published", self.upgrade())
+        live = tomllib.loads(self.declaration.read_text(encoding="utf-8"))
+        self.assertEqual([row["id"] for row in live["webhooks"]][-2:], ["panel-guest-c", "panel-host-b"])
+        self.assertEqual(self.patch.read_bytes(), before[1])
+
+    def test_a_new_roster_does_not_guess_the_return_option(self):
+        station = self.multi_channel_station()
+        options = ["--data-dir", str(station.parent)]
+        self.install(*options, "--steer")
+        before = self.declaration.read_bytes(), self.patch.read_bytes()
+        station.write_text(MULTI_CHANNEL_TOML.replace("host-", "new-").replace("guest-c", "new-c"),
+                           encoding="utf-8")
+        self.release("New presenters")
+        refusal = self.upgrade(refused=True)
+        self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), before)
+        self.assertIn("Without --steer", refusal)
+        self.assertIn("If you used --steer, keep it", refusal)
+        with_returns = self.install(*options, "--steer", "--dry-run")
+        plain = self.install(*options, "--dry-run")
+        added = [name for name in with_returns["webhooks"] if name not in plain["webhooks"]]
+        self.assertEqual(added, ["return-new-a", "return-new-b", "return-new-c"])
+        self.assertIn(", ".join(added), refusal)
+
     def test_an_upgrade_that_could_lose_something_leaves_the_station_alone(self):
-        decide = ["--decide", self.program("masc-radio-decide", clock_model.names_line())]
         first = self.git("rev-parse", "HEAD")
         self.release("What the station runs")
+        decide = ["--decide", self.program("masc-radio-decide", clock_model.names_line())]
         self.install(*decide)
         live = self.declaration.read_bytes()
 
@@ -184,9 +311,11 @@ class PublishTests(unittest.TestCase):
         worker = self.repo / "addons/radio/worker.py"
         worker.write_bytes(worker.read_bytes() + b"\n# unmerged\n")
         self.git("commit", "-qam", "Unmerged")
-        self.assertIn("not merged", self.upgrade(*decide, refused=True))
+        unmerged_decide = ["--decide", self.program("masc-radio-decide", clock_model.names_line())]
+        self.assertIn("not merged", self.upgrade(*unmerged_decide, refused=True))
         self.git("switch", "-q", "main")
         self.release("A newer worker")
+        decide = ["--decide", self.program("masc-radio-decide", clock_model.names_line())]
 
         # A station that is turned off is no trouble to report on every install.
         self.declaration.write_text("enabled = false\n" + live.decode(), encoding="utf-8")
@@ -196,7 +325,7 @@ class PublishTests(unittest.TestCase):
         # A webhook that this station does not offer would be gone after the upgrade.
         declared = live.decode() + '\n[[webhooks]]\nid = "mine"\n'
         self.declaration.write_text(declared, encoding="utf-8")
-        self.assertIn("mine", self.upgrade(*decide, refused=True))
+        self.assertIn("would change: remove mine. Publish", self.upgrade(*decide, refused=True))
         self.assertEqual(self.declaration.read_text(encoding="utf-8"), declared)
         self.declaration.write_bytes(live)
 
@@ -217,6 +346,7 @@ class PublishTests(unittest.TestCase):
         self.install(*apart, "--publish", self.install(*apart, "--dry-run")["publish_id"])
         linked = self.declaration.read_bytes()
         self.release("One more worker")
+        decide = ["--decide", self.program("masc-radio-decide", clock_model.names_line())]
         self.assertIn("separate service", self.upgrade(*decide, refused=True))
         self.assertEqual(self.declaration.read_bytes(), linked)
 
@@ -449,12 +579,86 @@ class PublishTests(unittest.TestCase):
         self.git("add", "addons/radio/bad_link.py")
         self.assertIn("symlink", self.refusal("--dry-run").lower())
 
-    def program(self, name: str, greeting: str) -> str:
+    def current_source_stamp(self) -> str:
+        record = json.loads(subprocess.check_output(
+            ["sh", "scripts/lib/radio-source-id.sh", "."], cwd=self.repo, env=self.env, text=True,
+        ))
+        changed_at = "unknown" if record["changed_at"] is None else str(record["changed_at"])
+        return f"{record['source']}@{changed_at}"
+
+    def program(self, name: str, greeting: str, *, source_id: str | None = None) -> str:
         path = self.base / "bin" / name
         path.parent.mkdir(exist_ok=True)
-        path.write_text(f"#!/bin/sh\ncat <<'NAMES'\n{greeting}\nNAMES\n", encoding="utf-8")
+        stamp = self.current_source_stamp() if source_id is None else source_id
+        if stamp:
+            source_branch = (
+                'if [ "${1:-}" = "--source-id" ]; then\n'
+                f"  printf '%s\\n' {shlex.quote(stamp)}\n"
+                "  exit 0\n"
+                "fi\n"
+            )
+        else:
+            source_branch = (
+                'if [ "${1:-}" = "--source-id" ]; then\n'
+                f"  printf 'usage: %s\\n' {shlex.quote(name)} >&2\n"
+                "  exit 2\n"
+                "fi\n"
+            )
+        path.write_text(f"#!/bin/sh\n{source_branch}cat <<'NAMES'\n{greeting}\nNAMES\n", encoding="utf-8")
         path.chmod(0o755)
         return str(path)
+
+    def _advance_during_staging(self, *, upgrade: bool) -> None:
+        decide = self.program("masc-radio-decide", clock_model.names_line())
+        recording = self.program("masc-radio-recording", recording_decider.names_line())
+        flags = ("--decide", decide, "--recording", recording)
+        self.install(*flags)
+
+        def installed() -> tuple[tuple[bytes, int], ...]:
+            return tuple((p.read_bytes(), p.stat().st_ino) for p in (self.declaration, self.patch))
+
+        previous = installed()
+        original = self.git("rev-parse", "HEAD")
+        # Only a bundled program changes. All staged package files still match
+        # the second commit, unlike an ordinary edit of a Python worker.
+        self.git("switch", "-qc", "next")
+        source = self.repo / "bin/masc_radio_decide.ml"
+        source.parent.mkdir(exist_ok=True)
+        source.write_text("let revision = 2\n", encoding="utf-8")
+        self.git("add", "bin/masc_radio_decide.ml")
+        self.git("commit", "-qm", "Revise just the clock decision")
+        next_commit = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "main")
+        self.git("push", "-q", "origin", "next:refs/heads/main")
+
+        # The first greeting is the preview. The second comes after staging
+        # and before admission under the installation lock.
+        previewed = shlex.quote(str(self.base / "previewed"))
+        advance = shlex.join(["git", "-C", str(self.repo), "merge", "--ff-only", "-q", next_commit])
+        with Path(decide).open("a", encoding="utf-8") as program:
+            program.write(f"if test -f {previewed}; then {advance} >/dev/null; else : > {previewed}; fi\n")
+        if upgrade:
+            error = self.upgrade(*flags, refused=True)
+        else:
+            plan = self.install(*flags, "--dry-run")
+            self.assertEqual(self.git("rev-parse", "HEAD"), original)
+            error = self.refusal(*flags, "--publish", plan["publish_id"])
+        self.assertEqual(self.git("rev-parse", "HEAD"), next_commit)
+        self.assertIn("HEAD changed during staging", error)
+        self.assertEqual(installed(), previous)
+
+        fresh = ("--decide", self.program("new-clock", clock_model.names_line()),
+                 "--recording", self.program("new-recording", recording_decider.names_line()))
+        self.assertIn("Published", self.upgrade(*fresh))
+        live = Path(tomllib.loads(self.declaration.read_text())["manifest_path"]).parent
+        self.assertEqual(subprocess.check_output([live / "masc-radio-decide", "--source-id"],
+                                                 text=True).strip(), self.current_source_stamp())
+
+    def test_publication_cannot_mix_the_previewed_programs_with_a_new_revision(self):
+        self._advance_during_staging(upgrade=False)
+
+    def test_upgrade_cannot_mix_the_previewed_programs_with_a_new_revision(self):
+        self._advance_during_staging(upgrade=True)
 
     def test_a_package_runs_the_programs_it_was_published_with(self):
         command = tomllib.loads(Path(self.install()["manifest_path"]).read_text())["command"]
@@ -474,11 +678,20 @@ class PublishTests(unittest.TestCase):
             self.assertTrue(knows(said))
 
     def test_a_program_that_the_worker_would_refuse_is_not_published(self):
-        for flag, name in (("--decide", "masc-radio-decide"), ("--recording", "masc-radio-recording")):
+        for flag, name, valid_greeting in (
+            ("--decide", "masc-radio-decide", clock_model.names_line()),
+            ("--recording", "masc-radio-recording", recording_decider.names_line()),
+        ):
             with self.subTest(name):
                 other = self.program(name, '{"names":{"key":["left"]}}')
                 for mode in (["--dry-run"], []):
                     self.assertIn(f"{name} names other keys", self.refusal(flag, other, *mode))
+                stale = self.program(name, valid_greeting, source_id="0" * 40 + "@1")
+                for mode in (["--dry-run"], []):
+                    self.assertIn(f"{name} was built from radio source {'0' * 40}", self.refusal(flag, stale, *mode))
+                legacy = self.program(name, valid_greeting, source_id="")
+                for mode in (["--dry-run"], []):
+                    self.assertIn(f"{name} does not report a valid radio source ID", self.refusal(flag, legacy, *mode))
                 Path(other).chmod(0o644)
                 self.assertIn("Pass the one built from the commit you publish", self.refusal(flag, other))
         # The worker runs the copy. A program that reads a file beside it answers only where it was built.

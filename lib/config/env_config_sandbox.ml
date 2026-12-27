@@ -19,15 +19,17 @@ module Hardening = struct
      [sandbox] in the runtime.toml this build carries. *)
   let pids_limit_env = "MASC_KEEPER_SANDBOX_PIDS_LIMIT"
   let pids_limit_toml_key = "sandbox.pids_limit"
+  let min_pids_limit = 32
 
   let pids_limit () =
-    max 32 (get_int ~default:(Shipped_runtime_toml.int pids_limit_toml_key) pids_limit_env)
+    max min_pids_limit (get_int ~default:(Shipped_runtime_toml.int pids_limit_toml_key) pids_limit_env)
 
   let nofile_limit_env = "MASC_KEEPER_SANDBOX_NOFILE_LIMIT"
   let nofile_limit_toml_key = "sandbox.nofile_limit"
+  let min_nofile_limit = 1024
 
   let nofile_limit () =
-    max 1024
+    max min_nofile_limit
       (get_int ~default:(Shipped_runtime_toml.int nofile_limit_toml_key) nofile_limit_env)
 
   let memory_env = "MASC_KEEPER_SANDBOX_MEMORY"
@@ -43,9 +45,6 @@ module Hardening = struct
     get_string ~default:(Shipped_runtime_toml.string tmpfs_size_toml_key) tmpfs_size_env
 
   let read_only_rootfs_args = [ "--read-only" ]
-
-  let tmpfs_mount () =
-    Printf.sprintf "/tmp:rw,nosuid,nodev,noexec,size=%s" (tmpfs_size ())
 
   let seccomp_profile_env = "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE"
   let seccomp_profile_toml_key = "sandbox.seccomp_profile"

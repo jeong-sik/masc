@@ -32,7 +32,7 @@ interface Seat {
   reading?: Reading
 }
 interface Round { kind: 'gate' | 'review'; ok: boolean; findings: string[] }
-interface Attempt { attempt: number; suggestion?: string; sessions: Seat[]; rounds: Round[] }
+interface Attempt { attempt: number; opinion?: string; suggestion?: string; sessions: Seat[]; rounds: Round[] }
 // Only the current suggestion and the latest reading can contribute to a revision.
 // A plate can have several views but it contributes a single reader note.
 export type RevisionSource =
@@ -43,6 +43,8 @@ interface Props {
   run: string
   sequence: number
   suggested?: boolean
+  opinionSaved?: boolean
+  opinionForAttempt?: number
   applied?: readonly RevisionSource[]
   suggest?: (id: RevisionSource, text: string) => void
 }
@@ -93,6 +95,7 @@ function seatOf(raw: unknown): raw is Seat {
 }
 function attemptsOf(raw: unknown): raw is Attempt[] {
   return Array.isArray(raw) && raw.length > 0 && raw.every((item, i) => isRecord(item) && positive(item.attempt)
+    && (item.opinion === undefined || text(item.opinion))
     && (item.suggestion === undefined || text(item.suggestion))
     && (!i || item.attempt > raw[i - 1].attempt) && Array.isArray(item.sessions) && item.sessions.every(seatOf)
     && Array.isArray(item.rounds) && item.rounds.every(round => isRecord(round)
@@ -184,8 +187,9 @@ function Reports({ source, attempts }: { source: Props; attempts: Attempt[] }) {
   const current = attempts.at(-1)
   const change = current?.suggestion
   const history = attempts.filter(item => item.sessions.length || item.rounds.some(round => round.findings.length)
-    || (item !== current && item.suggestion))
+    || (item !== current && (item.suggestion || item.opinion)))
   return html`<div className="lw-report">
+    ${current?.opinion && html`<section className="lw-reader"><h3>완성본에 남긴 의견</h3><p>${current.opinion}</p></section>`}
     ${current && change && html`<section className="lw-reader">
       <h3>이번 회차의 수정 제안</h3><p>${change}</p>
       <${AddToRequest} source=${source} id=${{ kind: 'suggestion', attempt: current.attempt }} text=${change} />
@@ -206,6 +210,7 @@ function Reports({ source, attempts }: { source: Props; attempts: Attempt[] }) {
     `}
     ${history.reverse().map(item => html`<section key=${item.attempt}>
       <h3>${item.attempt}차 제작 과정</h3>
+      ${item !== current && item.opinion && html`<p>남긴 의견 · ${item.opinion}</p>`}
       ${item !== current && item.suggestion && html`<p>지난 수정 제안 · ${item.suggestion}</p>`}
       <${Independence} item=${item} />
       ${item.sessions.length > 0 && html`<ol className="lw-seats">
@@ -226,7 +231,7 @@ function Reports({ source, attempts }: { source: Props; attempts: Attempt[] }) {
           <ol className="lw-findings">${r.findings.map((f, index) => html`<li key=${index}>${f}</li>`)}</ol>
         </details>`)}
     </section>`)}
-    ${!change && !history.length && html`<small>아직 기록된 작업이나 검수 의견이 없습니다.</small>`}
+    ${!current?.opinion && !change && !history.length && html`<small>아직 기록된 작업이나 검수 의견이 없습니다.</small>`}
     ${history.some(item => item.sessions.some(s => s.keeper || s.model)) && html`
       <small>담당자와 모델은 각 세션의 보고입니다. 최종 통과 여부는 검수 결과에서 확인하세요.</small>`}
   </div>`
@@ -246,6 +251,12 @@ function JournalContent({ source }: { source: Props }) {
   if (!result) return html`<p role="status">기록을 읽고 있습니다…</p>`
   if (typeof result === 'string') return html`<p role="alert">${reasons[result]}
     <button type="button" className="lw-link" onClick=${source.target.refresh}>진행 상황 다시 읽기</button></p>`
+  if (source.opinionForAttempt !== undefined) {
+    const latest = result.at(-1)
+    return latest && latest.attempt === source.opinionForAttempt && latest.opinion
+      ? html`<p className="lw-opinion">${latest.opinion}</p>`
+      : html`<p role="alert">이 원안에 남긴 의견을 확인할 수 없습니다.</p>`
+  }
   return html`<${Reports} source=${source} attempts=${result} />`
 }
 
@@ -257,7 +268,8 @@ export function WorkshopJournal(props: Props) {
   return html`<details className="lw-journal" onToggle=${(e: SyntheticEvent<HTMLDetailsElement>) => {
     if (e.target === e.currentTarget) setOpen(e.currentTarget.open)
   }}>
-    <summary>${props.suggested && '수정 제안 · '}담당자별 작업과 첫 독자 판독</summary>
-    ${open && html`<${JournalContent} key=${JSON.stringify([instance.instance_id, instance.incarnation, instance.run_id, props.run, props.sequence])} source=${props} />`}
+    <summary>${props.opinionForAttempt !== undefined ? '원안에 남긴 의견'
+      : [props.opinionSaved && '남긴 의견', props.suggested && '수정 제안', '담당자별 작업과 첫 독자 판독'].filter(Boolean).join(' · ')}</summary>
+    ${open && html`<${JournalContent} key=${JSON.stringify([instance.instance_id, instance.incarnation, instance.run_id, props.run, props.sequence, props.opinionForAttempt])} source=${props} />`}
   </details>`
 }

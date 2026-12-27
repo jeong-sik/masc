@@ -20,6 +20,14 @@ checks the change or explanation that addresses each outstanding concern.
 Every pull request runs `pr-type-check.yml`, and main requires its `changes`,
 `type-check` and `rocq-proofs` checks. A push to a same-repository pull request
 stops the unfinished runs of its older heads; two runs of one head both finish.
+For a lower stack layer, `changes` first lists PR runs on the branch with
+read-only access. If the listing includes this run, fits on one page and
+only this head is active, there is nothing to stop. Otherwise a separate
+macOS job repeats the lookup before cancelling older runs. The job with
+write access never reads code or run identifiers supplied by the PR. On
+ordinary PRs and stack tops, cleanup starts immediately so a slow selection
+cannot delay it.
+
 `changes` classifies the changed paths,
 checks the changelog fragments the pull request changes, rejects merge commits
 and unpinned committed secrets, and when `radio_web` is true runs the radio
@@ -31,9 +39,15 @@ The selector and both jobs use the manifest from the merge commit.
 A change to the manifest runs both radio groups. It does not by itself
 select Rocq. The `test_radio_*_in_ocaml.py` files run automatically.
 
-`type-check` runs `dune build @check` when a
-file outside `docs/`, `changelog.d/`, `dashboard/`, `proofs/` (and
-`CHANGELOG.md`) changed, and when `radio_web` is true also builds
+`type-check` runs `dune build @check` for changes to build inputs.
+Ordinary changes under `docs/`, `changelog.d/`, `dashboard/`, `proofs/`
+and edits to `CHANGELOG.md` skip compilation. The server also embeds
+the dashboard's artifact styles and tokens, diagram fence names and
+`sse-wire.mjs`. These files select both the dashboard and OCaml jobs.
+Changes confined to Python files directly under `scripts/review/` keep
+the Python and review suites and skip OCaml compilation. Both paths
+of a move count, including the old name of an embedded file.
+When `radio_web` is true, the job also builds
 `masc-radio-recording`, `masc-addon-worker` and `radio-store-driver` and runs the tests that ask them.
 A native stack is type-checked once, at its
 top pull request. On a pull request, `type-check` compiles GitHub's merge commit
@@ -57,6 +71,13 @@ type-checks the dashboard, checks module reachability (`check:unreached`),
 checks text-size tokens (`check:text-sizes`) and phone media rules
 (`check:phone-media`), lints with oxlint, and runs the tests that import a
 changed `dashboard/` file; a native stack runs it once, at its top.
+When a file under `tools/design/`, `addons/design-studio/`,
+`.github/actions/check-design-engine/` or `scripts/build-design-studio.sh`
+changed, the `design-engine` job runs `pnpm --dir tools/design typecheck`,
+bundles the engine via `scripts/build-design-studio.sh`, installs system CJK
+fonts, verifies sandboxed Chromium startup and runs `pnpm --dir tools/design test`;
+a native stack runs it once, at its top. The manual `design_engine` input on
+`pr-check.yml` runs the same action without OCaml or Rocq jobs.
 The `changes` job passes every changed path to the Dune suite selector,
 including deletions and both names of a move. It reads the diff once, keeps
 paths in a NUL-delimited file and shares one checkout with the radio tests.
@@ -77,9 +98,44 @@ The Python checks in `pr-python-bin-free.yml` run for installer, script, test
 fixture, configuration, add-on, proof, sandbox compiler, TUI protocol or
 workflow inputs selected by `pr_source_changes.py`. They also support manual
 dispatch. A skipped job provides no test result.
-`alphatex-native.yml`, `changelog-fragments.yml`, `pele-install.yml` and
+`changelog-fragments.yml`, `pele-install.yml` and
 `review-script-tests.yml` run only when their own paths change. No workflow runs on a push to a branch
 other than main, or on a tag push.
+
+PR type-check calls `alphatex-native.yml` for changes under `tools/alphatex/`,
+to that workflow or to `scripts/ci/alphatex_native_scope.py`. On a registered
+stack, only the top PR runs it. The diff includes the lower layers even when
+the top layer only edits documentation. The selected macOS job now belongs
+to the PR workflow that automatic merge waits for. For a full manual run,
+dispatch `alphatex-native.yml` directly.
+
+The Alphatex job keeps its JavaScript suite and installation checks on web
+changes. It omits the standalone Swift probes only for ordinary PRs to main
+whose checkout matches the selected base and PR head, with changes to Studio web
+modules or styles and optionally dashboard sources, UI tests, documentation
+or the top-level `tools/alphatex/test/*.test.mjs` entries run by Node.
+Changing only tests still runs the full job. So does changing a test helper,
+since the native probes import shared fixtures from `test/helpers/`.
+The probes and their helpers do not read `studio-web/` or the Node test
+entries. Update `scripts/ci/alphatex_native_scope.py` if that changes.
+
+GitHub can build the merge against a newer main than the event names.
+The caller passes the base it actually compared (`suite_since`). The macOS
+job verifies the checkout's merge SHA, first parent and second parent
+against the run's SHA, that base and the PR head respectively. If any
+value is missing or differs, it runs both suites.
+
+The native step holds one CoreMIDI client while Bash runs the Swift probes.
+It creates no ports or endpoints. This keeps MIDIServer alive while the next
+probe compiles, even when the previous probe closed the last client on the
+runner. Each probe still creates and closes its own resources. A client
+startup error or a failed test fails the step.
+
+Manual runs, release branches, feature bases and events carrying stack
+metadata keep the full job. Before stack registration, the first event for
+the bottom PR can target main without stack metadata. That event uses the
+ordinary PR rule on the bottom layer's own diff. If Git cannot read the
+parents or the diff, the selector warns and keeps both suites enabled.
 
 The operator-authorized `main-minimal-build.yml` runs on each push to main and
 at minutes 7 and 37: it builds the server, TUI and deployment preflight
@@ -147,6 +203,23 @@ With `exec_shim_notices` set, the probe also writes the shim's license notice
 archive (`masc-exec-shim-licenses-linux-<arch>.tar.gz`) the way the release build
 does; the candidate's `build-shim.sh` must accept `--notices`.
 
+To run one standalone radio Python test, give the manual workflow a full
+commit SHA and the filename in `addons/tests`. The workflow ref supplies the
+job definition. The selected commit supplies the packages, runner and test.
+
+```sh
+gh workflow run pr-check.yml --ref main \
+  -f radio-source-sha="$(git rev-parse HEAD)" \
+  -f radio-python-test=test_radio_shift_log.py
+```
+
+Push the selected commit first. The job logs its checked-out SHA. It installs
+the pinned radio wheels on Ubuntu and fails on a skip, an empty suite or a
+test failure. It does not build OCaml programs. Use the PR workflow for
+`*_in_ocaml.py` and tests listed under `programs` in `scripts/ci/radio-pr.json`.
+With only these two inputs, the other job is the workflow ref's credential
+scan. Neither job supplies a PR check or a proof report for the selected SHA.
+
 To check dashboard work on a branch without starting Rocq, the server build
 or the radio tests, use the manual workflow on a ref that includes the action.
 Pass the full lowercase SHA of the commit to compare against.
@@ -160,7 +233,9 @@ as a PR. It checks Relay, types, module reachability, layout and lint, then
 runs tests related to added or modified files. An invalid or unavailable base
 fails the dashboard job. Omitting the input skips it. The manual result does
 not count as the PR's `dashboard` job. Dispatching `pr-type-check.yml` still
-requests the server, radio and proof checks even with `dashboard_since` set.
+requests the server and radio checks even with `dashboard_since` set.
+On a topic branch the proof check compares the selected commit with its
+common ancestor with main. Use `-f force_rocq=true` to verify unchanged proofs.
 
 With `native-tui-source-sha`, `pr-check.yml` also offers an
 exact-source macOS TUI artifact and focused behavior checks. The default native
@@ -177,14 +252,31 @@ run URL. Stack size and time of day do not trigger a full run. Release
 candidates still need every stage of `release-candidate.yml` at the candidate SHA.
 After a restack, two runs can check the same PR merge ref and merge commit.
 At the top of the stack, the first attempts of these `synchronize` runs queue
-only their `changes` jobs together. Either run can select its tests first.
+their `changes` jobs together. Either run can select its tests first.
 Each run keeps its own required checks.
 
-Once one `changes` job succeeds, the other can use an OCaml suite or dashboard
-job queued, running or successful for the same comparison base. A job reporting
+For same-repository stacks targeting main, `type-check` jobs for one
+merge ref, commit and diff base also run in sequence. The second job installs
+its own dependencies. It compares the checkout, diff base, runner image,
+architecture, system packages, opam packages and compiler configuration
+with those of the job that finished first. GitHub reports the digest of
+the single uncompressed input file. The job reads only artifact metadata.
+
+Both the earlier job and its actual `dune build @check` step must have
+succeeded. The second job links that run in its summary and can omit only
+the repeated compilation. It still runs any selected radio program tests.
+An incomplete lookup, a missing or different input file, a retry, or a
+third run means compiling again. A reused check cannot supply another
+result. A failed build or a runner with different system packages can
+therefore lengthen the time to the final verdict. Manual runs, ordinary
+PRs and release branches compile independently.
+
+Once one `changes` job succeeds, the other can use an OCaml suite, dashboard
+job, Design Studio engine job or full Alphatex stack job queued, running or
+successful for the same comparison base. A browser-only Alphatex run cannot cover a stack. A job reporting
 a failed suite selection cannot stand in for a test. The `changes` summary
 links the run doing the work. A skipped copy has a separate name so the merge
-sweep still sees the real `dashboard` result if it fails later.
+sweep still sees the selected job's result if it fails later.
 
 The lookup uses `actions: read`. Missing, skipped, failed or ambiguous jobs
 are checked again. If GitHub has yet to list a test, both runs can start it.
@@ -278,7 +370,8 @@ branch rules. This is reuse of preparation, not measured RC speedup or reuse of
 another commit's release artifact.
 
 The `rocq-proofs` job of `pr-type-check.yml` checks proof inputs and OCaml
-extraction parity on matching pull requests and manual dispatch. See [Rocq verification](guides/ROCQ-VERIFICATION.md).
+extraction parity. See [Rocq verification](guides/ROCQ-VERIFICATION.md) for
+manual selection and the reports each run produces.
 Specialized host and packaging proofs remain manual.
 
 ### Run behavior locally before submitting a repair
@@ -413,3 +506,42 @@ the dashboard input. The patch includes new, changed and removed Relay
 operations and the persisted document list. It is empty when the files
 are current. Review the resulting files before committing them. The PR
 checks still validate the committed files.
+
+## Generate TUI GraphQL modules on GitHub
+
+Commit the changed ATD schema and push it to a branch in this repository.
+On a hosted Ubuntu runner the manual job verifies that the generator matches
+the workflow revision, regenerates the client, runs its `--check` and
+reapplies the patch to the input tree. It refuses a different generator or
+a symbolic link in the selected paths. Choose a trusted workflow revision
+containing the same generator if the generator itself changed.
+
+```bash
+source_sha=$(git rev-parse HEAD)
+gh workflow run pr-check.yml --ref main -f tui-graphql-source-sha="$source_sha"
+```
+
+After the job succeeds, set `run` to its run ID. Use the same clean worktree.
+
+```bash
+(
+  set -eu
+  attempt=$(gh run view "$run" --json attempt --jq .attempt)
+  mkdir -p .tmp
+  out=$(mktemp -d .tmp/tui-graphql.XXXXXXXX)
+  gh run download "$run" -n "tui-graphql-$source_sha-$attempt" -D "$out"
+  test "$(cat "$out/workflow.sha")" = "$(gh run view "$run" --json headSha --jq .headSha)"
+  test "$(cat "$out/source.sha")" = "$source_sha"
+  test "$(git rev-parse HEAD)" = "$source_sha"
+  test -z "$(git status --porcelain)"
+  git apply --stat --allow-empty "$out/tui-graphql.patch"
+  git apply --check --allow-empty "$out/tui-graphql.patch"
+  git apply --allow-empty "$out/tui-graphql.patch"
+  git status --short
+)
+```
+
+Review the generated query and mutation modules under `lib/masc_tui/protocol`
+before committing. An empty patch means the generated modules already match.
+This job runs only with `tui-graphql-source-sha`. The existing PR checks still
+validate the committed client.

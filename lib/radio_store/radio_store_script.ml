@@ -204,8 +204,13 @@ let to_record db ~channel =
 let beside_it db kept =
   Result.map (List.map (fun kept -> kept.script)) (outstanding db ~programme:kept.script.sc_programme ())
 
+let at_the_head db kept =
+  Result.map (fun scripts -> Laws.at_the_head scripts kept.script) (beside_it db kept)
+
 let for_the_editor db kept =
-  Result.map (fun scripts -> Laws.for_the_editor scripts kept.script) (beside_it db kept)
+  if Laws.outstanding kept.script then
+    Result.map (fun scripts -> Laws.for_the_editor scripts kept.script) (beside_it db kept)
+  else Ok (Laws.for_the_editor [] kept.script)
 
 let latest_words db ~channel ~author =
   let* there = outstanding db ~channel ~author () in
@@ -225,11 +230,18 @@ let versions db id ?before ~most () =
         ORDER BY v.revision DESC LIMIT ?3" of_the_version)
     [ Db.text id; Db.number_or_null before; Db.number most ] (fun row -> version_at row 0)
 
+let collection channel author = [ "s.channel = ?", channel; "s.author = ?", author ]
+
+let belongs db ~channel ~author id =
+  let conditions, values = given (collection channel author) in
+  let where = all_of ("s.script_id = ?" :: conditions) in
+  let+ matches = Database.rows db ("SELECT 1 FROM radio_scripts s WHERE " ^ where)
+      (Db.text id :: values) (fun row -> Column.flag_at row 0) in
+  not (List.is_empty matches)
+
 let all db ?channel ?author ?before ~most () =
-  let conditions, values =
-    given
-      [ "s.channel = ?", channel; "s.author = ?", author;
-        "s.rowid < (SELECT rowid FROM radio_scripts WHERE script_id = ?)", before ] in
+  let cursor = "s.rowid < (SELECT rowid FROM radio_scripts WHERE script_id = ?)" in
+  let conditions, values = given (collection channel author @ [ cursor, before ]) in
   found db (all_of ("1" :: conditions) ^ " ORDER BY s.rowid DESC LIMIT ?") (values @ [ Db.number most ])
 
 (* -- What they keep. -- *)

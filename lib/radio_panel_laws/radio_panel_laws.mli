@@ -181,4 +181,68 @@ val survives : bool -> piece option -> bool
 
 val latest_intact : exchange -> bool -> bool -> bool
 
+val since_close : int -> int -> int -> bool
+
 val continues : int -> int -> int -> exchange -> bool -> bool -> bool
+
+type outcome =
+| Closed_turn of state
+| At_cut
+| Unlinked
+| Playing_answer
+| Interrupted_answer
+| Not_aired
+
+val shows_name : state -> bool
+
+val spoken_reply : status option -> outcome
+
+val reported : state -> bool -> bool -> status option -> outcome
+
+val missed_turn : outcome -> bool
+
+val shows_answer : outcome -> bool
+
+val recorded_words : piece -> bool
+
+val on_record : piece -> bool
+
+val mention : bool -> bool -> bool -> bool -> bool
+
+val follows_question : piece -> piece -> int -> int -> bool
+
+val in_assignment : (int * int) option -> int -> int -> int -> bool
+
+val response_within :
+  string -> int -> int -> (int * int) option -> piece -> piece -> int -> int
+  -> bool
+
+type playback =
+| No_recording
+| Queued_answer
+| Started_answer of piece
+
+val on_programme : string option -> piece -> bool
+
+val during : int -> int -> int -> bool
+
+val playback_of :
+  string option -> int -> int -> piece -> int -> exchange -> playback
+
+val arrives_here : int -> playback -> bool
+
+val declined_here : int -> int -> ask -> bool
+
+val recap_turn :
+  string option -> int -> int -> exchange -> (piece * playback) option
+
+val resume_from : int -> piece -> piece -> bool
+
+val asked_here : string -> int -> int -> int -> exchange -> bool
+
+val heard_now : string -> int -> ask -> exchange -> bool
+
+val latest_answer :
+  string -> int -> int -> int -> int -> ask -> exchange list -> bool
+
+val reads_return : bool -> bool -> bool -> bool

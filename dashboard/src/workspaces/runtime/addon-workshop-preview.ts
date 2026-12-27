@@ -41,6 +41,13 @@ export function WorkshopDeliverySteps({ delivery, failed, closed }: { delivery: 
   `
 }
 
+export function OriginalPreview({ progress, run }: { progress: Progress; run: string }) {
+  const open = useContext(Open)
+  const { preview, views } = progress
+  return open && preview ? html`<button className="lw-link" type="button" aria-haspopup="dialog"
+    onClick=${() => open(run, preview, views)}>원안 미리보기</button>` : null
+}
+
 export function WorkshopLinks({ progress, run }: { progress: Progress; run: string | null }) {
   const open = useContext(Open)
   const { preview, delivery, href } = progress

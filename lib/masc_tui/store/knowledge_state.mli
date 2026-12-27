@@ -195,6 +195,9 @@ type threaded_comment = {
 }
 
 type thread_view = Thread_post | Thread_comments
+type thread_target = Listed_post of string | Unlisted_jump of string
+(** Only explicit navigation to a post outside the feed can override the row.
+    Filtering a listed post out never changes the origin of its read. *)
 
 type memory_subview =
   | Mem_diff_flow
@@ -220,6 +223,10 @@ type doc_tabs = {
           the current filtered list selection is not an open tab. *)
 }
 
+type artifact_share_change =
+  | Share_pending of Epoch.t
+  | Share_answered_at of Clock.Mono.t
+
 type t = {
   active_tab : Nav.knowledge_tab;
   board : Wire_board.board_feed Observed.t;
@@ -230,7 +237,7 @@ type t = {
   expanded_succession_chains : String_set.t;
   active_thread :
     (Wire_board.board_post * Wire_board.board_comment list) Observed.t;
-  active_thread_target : string option;
+  active_thread_target : thread_target option;
   thread_view : thread_view;
   thread_selected_comment : string option;
   thread_comment_scroll : int;
@@ -256,6 +263,7 @@ type t = {
   artifact_list_generation : int;
   active_artifact_detail : Wire_artifacts.published_artifact_detail Observed.t;
   active_artifact_detail_target : string option;
+  artifact_share_changes : artifact_share_change String_map.t;
   pending_artifact_revision : (string * int option) option;
   artifact_view_mode : [ `Document | `Raw_source ];
   artifact_checks : Wire_artifacts.artifact_check_listing Observed.t;
@@ -318,6 +326,9 @@ type t = {
 }
 
 val empty : t
+
+val active_thread_id : t -> string option
+val targets_post : post_id:string -> t -> bool
 
 val memory_diff_window_query : memory_diff_window -> string option
 val equal_memory_diff_window : memory_diff_window -> memory_diff_window -> bool

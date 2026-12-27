@@ -94,6 +94,7 @@ export const publishedArtifactDetailQuery = graphql`
         }
         shared
         shareVersion
+        shareUrl
         workspaceMatched
       }
       ... on PublishedArtifactNotFound {
@@ -136,6 +137,7 @@ const DocumentSchema = Schema.Struct({
   media_refs: Schema.optional(Schema.Array(Schema.String)),
   shared: Schema.optional(Schema.Boolean),
   share_version: Schema.optional(Schema.Int.pipe(Schema.nonNegative(), Schema.lessThanOrEqualTo(Number.MAX_SAFE_INTEGER))),
+  share_url: Schema.optional(Schema.String),
 })
 const ShareSnapshotSchema = Schema.Struct({
   version: Schema.Int.pipe(Schema.nonNegative(), Schema.lessThanOrEqualTo(Number.MAX_SAFE_INTEGER)),
@@ -154,6 +156,7 @@ const ArtifactShareSchema = Schema.Struct({
     snapshot: ShareSnapshotSchema,
   }),
   current: ShareSnapshotSchema,
+  current_share_url: Schema.NullOr(Schema.String),
 })
 export type ArtifactShareOperation = { id: string; operationId: string; expectedVersion: number; shared: boolean;
   expectedArtifactRevision: number; expectedArtifactSha256: string }
@@ -313,6 +316,7 @@ function mapDocumentToWire(doc: RelayPublishedArtifactDocument) {
     revisions: doc.revisions.map(mapRevisionToWire),
     ...(typeof doc.shared === 'boolean' ? { shared: doc.shared } : {}),
     ...(typeof doc.shareVersion === 'number' ? { share_version: doc.shareVersion } : {}),
+    ...(typeof doc.shareUrl === 'string' ? { share_url: doc.shareUrl } : {}),
   }
 }
 
@@ -352,6 +356,7 @@ export async function fetchPublishedArtifactGql(
     readonly signal?: AbortSignal
     readonly workspace?: ArtifactWorkspace
     readonly timeoutMs?: number
+    readonly noStore?: boolean
   } = {},
 ): Promise<Result<RelayPublishedArtifactDocument, ApiError>> {
   const parsedRev = parseRevisionVariable(revision)
@@ -364,6 +369,7 @@ export async function fetchPublishedArtifactGql(
   }
   const fetchOpts = {
     signal: opts.signal,
+    noStore: opts.noStore,
     ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
   }
   const res = await fetchRelaySnapshot<PublishedArtifactDetailQuery>(publishedArtifactDetailQuery, variables, fetchOpts)
@@ -446,6 +452,7 @@ export async function fetchWorkspacePublishedArtifact(id: string, revision: stri
     await fetchPublishedArtifactGql(id, revision, {
       signal,
       workspace,
+      noStore: true,
       timeoutMs: DEFAULT_GET_TIMEOUT_MS,
     }),
     DEFAULT_GET_TIMEOUT_MS,

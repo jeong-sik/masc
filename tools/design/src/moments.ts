@@ -3,7 +3,7 @@
 // flashes, and movement that goes on for whoever asked for less of it. The draft
 // stays as it is.
 import { type Cell, sets, type Sheet } from './board.ts'
-import { allOf, type Drawing, type Region, type Seen, TALLEST } from './eyes/look.ts'
+import { allOf, type Drawing, emulationOf, type Region, type Seen, TALLEST } from './eyes/look.ts'
 import { type Move, type Opening, readOpening, stopAt } from './eyes/opening.ts'
 import type { Pixels } from './eyes/png.ts'
 import { MARK } from './expand.ts'
@@ -78,9 +78,9 @@ async function lightsIn(drawing: Drawing, seen: Seen, moves: readonly Move[]): P
 
 export async function atMoments({ browser, drawing, seen, values }: Stage, { moments: asked, at, scale: wanted }: Timed): Promise<Strip | Still> {
   const { frame } = seen, whole = allOf(seen), moments = [...new Set(asked)].sort((a, b) => a - b)
-  // Without a word a browser takes what the machine is set to.
+  // Without a word a browser takes what the machine is set to; keep frame media features intact alongside reduced motion.
   const prefer = (motion: 'no-preference' | 'reduce') =>
-    drawing.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: frame.dark ? 'dark' : 'light' }, { name: 'prefers-reduced-motion', value: motion }] })
+    drawing.call('Emulation.setEmulatedMedia', { features: [...emulationOf(frame).media.features, { name: 'prefers-reduced-motion', value: motion }] })
   await prefer('no-preference')
   const opening = await drawing.run(readOpening, MARK, at ?? null, moments)
   if (!opening?.moves.length) return { missing: !opening }

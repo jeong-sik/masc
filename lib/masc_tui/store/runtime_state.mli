@@ -91,6 +91,7 @@ type t = {
   pending_addon_decl_path : string option;
   addon_last_action_receipt : Wire_lane_addons.addon_action_receipt Observed.t;
   addon_slice : Wire_lane_addons.addon_slice_snapshot Observed.t;
+  study_session : Study_session.t;
   addon_req_seq : int;
   browser_scene : (int * Wire_browser_lane.browser_scene_snapshot) Observed.t;
   browser_screenshot : (int * Wire_browser_lane.browser_screenshot_meta) Observed.t;

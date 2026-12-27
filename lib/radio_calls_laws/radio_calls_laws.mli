@@ -87,3 +87,12 @@ type release =
 val release_call : instruction -> bool -> bool -> bool -> release
 
 val batch : ('a1 -> string) -> 'a1 list -> string list -> int -> 'a1 list
+
+type dispatch =
+| No_controller
+| Reconsider
+| Select_calls
+
+val before_batch : bool -> bool -> bool -> dispatch
+
+val after_batch : bool -> bool -> bool -> bool

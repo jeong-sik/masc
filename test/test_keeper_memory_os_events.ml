@@ -30,6 +30,10 @@ let retrieved ?trace_id ?memory_id ~at query =
   event ?trace_id ?memory_id ~at (Events.Retrieved { query })
 ;;
 
+let browsed ?trace_id ?memory_id ~at () =
+  event ?trace_id ?memory_id ~at Events.Browsed
+;;
+
 let link superseded superseded_by : Types.revision = { superseded; superseded_by }
 
 let summaries ?(revisions = []) ?(retractions = []) ~memory_ids events =
@@ -78,7 +82,22 @@ let test_round_trip_each_kind () =
     [ retrieved ~at:1000. "deploy needs assets"
     ; retrieved ~memory_id:id_b ~at:1002. "another fact"
     ; retrieved ~trace_id:"" ~at:1003. "no turn"
-    ]
+    ; browsed ~at:1004. ()
+    ; browsed ~trace_id:"" ~memory_id:id_b ~at:1005. ()
+    ];
+  (* Existing JSONL rows written before [Browsed] decode identically. *)
+  let legacy_retrieved =
+    `Assoc
+      [ "recorded_at", `Float 1000.
+      ; "memory_id", `String id_a
+      ; "trace_id", `String "trace-1"
+      ; "kind", `String "retrieved"
+      ; "query", `String "deploy needs assets"
+      ]
+  in
+  check event_testable "legacy retrieved row decodes identically"
+    (retrieved ~at:1000. "deploy needs assets")
+    (Events.event_of_json legacy_retrieved |> require_ok "decode legacy retrieved")
 ;;
 
 let test_wire_carries_the_kind_payload () =
@@ -88,7 +107,10 @@ let test_wire_carries_the_kind_payload () =
   in
   check (list string) "retrieved fields"
     [ "kind"; "memory_id"; "query"; "recorded_at"; "trace_id" ]
-    (fields (Events.event_to_json (retrieved ~at:1. "q")))
+    (fields (Events.event_to_json (retrieved ~at:1. "q")));
+  check (list string) "browsed fields omit query"
+    [ "kind"; "memory_id"; "recorded_at"; "trace_id" ]
+    (fields (Events.event_to_json (browsed ~at:1. ())))
 ;;
 
 let with_field json key value =
@@ -120,6 +142,10 @@ let test_decoder_rejects_and_names () =
        (Events.event_of_json (with_field base "memory_id" (`String "m1"))));
   check_names "blank query" "query"
     (require_error "blank" (Events.event_of_json (with_field base "query" (`String "  "))));
+  let browsed_base = Events.event_to_json (browsed ~at:1000. ()) in
+  check_names "browsed rejects query payload" "query"
+    (require_error "browsed query"
+       (Events.event_of_json (with_field browsed_base "query" (`String "q"))));
   check_names "non-object" "expected"
     (require_error "list" (Events.event_of_json (`List [])))
 ;;
@@ -177,10 +203,20 @@ let test_exact_receipt_lookup () =
    | Ok None -> ()
    | Ok (Some _) | Error _ -> fail "a different memory is not attributed to the same search");
   Fs_compat.save_file path (row ^ "\n" ^ row ^ "\n");
-  match find id_a with
-  | Error Events.Duplicate_receipt -> ()
-  | Ok _ | Error (Events.Malformed_receipt _ | Events.Receipt_scan_failed _) ->
-    fail "two complete receipts are ambiguous"
+  (match find id_a with
+   | Error Events.Duplicate_receipt -> ()
+   | Ok _ | Error (Events.Malformed_receipt _ | Events.Receipt_scan_failed _) ->
+     fail "two complete receipts are ambiguous");
+  let browse_id = "captured-browse" in
+  let browsed_captured =
+    { (browsed ~at:14. ()) with observed_version = Some { receipt with retrieval_id = browse_id } }
+  in
+  let browsed_row = Events.event_to_json browsed_captured |> Yojson.Safe.to_string in
+  Fs_compat.save_file path (legacy_row ^ "\n" ^ browsed_row ^ "\n");
+  match Events.find_observed_version ~keepers_dir ~keeper_id ~retrieval_id:browse_id ~memory_id:id_a with
+  | Ok (Some found) -> check event_testable "unique browsed receipt" browsed_captured found
+  | Ok None | Error (Events.Duplicate_receipt | Events.Malformed_receipt _ | Events.Receipt_scan_failed _) ->
+    fail "the browsed receipt should be available"
 ;;
 
 (* ---------- sidecar ---------- *)
@@ -413,14 +449,29 @@ let test_summary_of_an_unused_fact_is_empty () =
   check (list string) "no predecessors" [] s.revised_from
 ;;
 
+let test_browsed_events_count_in_summary () =
+  let events =
+    [ retrieved ~at:(10. *. day +. 100.) "one"
+    ; browsed ~at:(10. *. day +. 500.) ()
+    ; browsed ~at:(12. *. day +. 1.) ()
+    ; browsed ~memory_id:id_b ~at:(13. *. day) ()
+    ]
+  in
+  let s = summaries ~memory_ids:[ id_a ] events |> List.hd in
+  check int "retrieved and browsed both count" 3 s.retrieved_count;
+  check int "distinct UTC days count both kinds" 2 s.retrieved_distinct_days;
+  check (option (float 0.0)) "latest timestamp includes browsed" (Some (12. *. day +. 1.))
+    s.last_retrieved_at
+;;
+
 (* A per-fact scan is the oracle for the shared index. Keep it independent of
    the index's map and sets, including the self-revision rule. *)
 let reference_summary ~memory_id ~revisions ~retractions events : Events.summary =
   let open Events in
   let times = List.filter_map (fun (event : event) ->
     match event.kind with
-    | Retrieved _ when String.equal event.memory_id memory_id -> Some event.recorded_at
-    | Retrieved _ -> None) events in
+    | (Retrieved _ | Browsed) when String.equal event.memory_id memory_id -> Some event.recorded_at
+    | Retrieved _ | Browsed -> None) events in
   { retrieved_count = List.length times
   ; retrieved_distinct_days = List.map (fun at -> int_of_float (Float.floor (at /. day))) times
       |> List.sort_uniq Int.compare |> List.length
@@ -516,6 +567,8 @@ let () =
         ] )
     ; ( "projection"
       , [ test_case "the summary counts only this fact" `Quick test_summary_counts_only_this_fact
+        ; test_case "browsed events count in the summary" `Quick
+            test_browsed_events_count_in_summary
         ; test_case "an unused fact has an empty summary" `Quick
             test_summary_of_an_unused_fact_is_empty
         ; test_case "the summary json names every field" `Quick

@@ -41,8 +41,9 @@ let ids_of_body body =
   | _ -> Alcotest.fail "body"
 ;;
 
-let response status body : (Masc_http_client.response, Masc_http_client.failure) result =
-  Ok { Masc_http_client.status; headers = []; body }
+let response ?(headers = []) status body :
+    (Masc_http_client.response, Masc_http_client.failure) result =
+  Ok { Masc_http_client.status; headers; body }
 ;;
 
 let counted ~accepted ~rejected =
@@ -153,7 +154,7 @@ let test_batch_in_flight_is_not_counted_twice () =
 
 let test_retry_sends_the_same_records () =
   List.iter
-    (fun (label, failing, mode_after) ->
+    (fun (label, failing, mode_after, advance_seconds) ->
        let hive, reporter = make () in
        add_ids reporter [ 1; 2 ];
        hive.answer <- (fun _ -> failing);
@@ -161,22 +162,226 @@ let test_retry_sends_the_same_records () =
        Alcotest.(check string) (label ^ ": mode") mode_after (mode_name reporter);
        add_ids reporter [ 3 ];
        hive.answer <- all_taken;
+       hive.clock <- hive.clock +. advance_seconds;
        tick reporter;
        Alcotest.check ints (label ^ ": same records first") [ 1; 2; 3 ] (last_sent hive);
        Alcotest.(check int) (label ^ ": sent") 3 (R.counts reporter).sent;
        Alcotest.(check bool) (label ^ ": sending") true (is_sending reporter))
-    [ "5xx", response 502 "", "retrying: 502"
-    ; "no response", Error Masc_http_client.Pool_unavailable, "retrying: no response"
+    [ "5xx", response 502 "", "retrying: 502", 0.
+    ; "no response", Error Masc_http_client.Pool_unavailable, "retrying: no response", 0.
     ; ( "timed out"
       , Error (Masc_http_client.Request_failed (Masc_http_client.Pool.Timed_out { after_seconds = 1. }))
-      , "retrying: no response" )
+      , "retrying: no response"
+      , 0. )
     ; ( "5xx answer over the limit"
       , Error
           (Masc_http_client.Request_failed
              (Masc_http_client.Pool.Body_limit_exceeded { status = 503; limit = 10 }))
-      , "retrying: 503" )
-    ; "429", response 429 "", "rate limited"
+      , "retrying: 503"
+      , 0. )
+    ; "429", response 429 "", "rate limited", 60.
     ]
+;;
+
+(* Consecutive 429s apply capped exponential backoff (60s -> 120s -> ... ->
+   3600s), skipping POSTs during cooldown, and reset after a successful send. *)
+let test_rate_limit_exponential_backoff_and_reset () =
+  let hive, reporter = make () in
+  hive.clock <- 100.;
+  add_ids reporter [ 1 ];
+  hive.answer <- (fun _ -> response 429 "");
+  Alcotest.(check (option string)) "first 429 reports rate limited" (Some "rate limited")
+    (Option.map name_of_mode (R.tick reporter));
+  Alcotest.(check int) "one request sent" 1 (List.length hive.sent);
+  Alcotest.(check int) "record returned to buffer" 1 (R.buffered reporter);
+  let check_cooldown ~sent_so_far ~wait_seconds =
+    let start = hive.clock in
+    hive.clock <- start +. wait_seconds -. 1.;
+    Alcotest.(check (option string))
+      (Printf.sprintf "skipped before %.0fs" wait_seconds)
+      None
+      (Option.map name_of_mode (R.tick reporter));
+    Alcotest.(check int)
+      (Printf.sprintf "no POST during %.0fs cooldown" wait_seconds)
+      sent_so_far
+      (List.length hive.sent);
+    hive.clock <- start +. wait_seconds;
+    Alcotest.(check (option string))
+      (Printf.sprintf "retry at %.0fs still rate limited" wait_seconds)
+      None
+      (Option.map name_of_mode (R.tick reporter));
+    Alcotest.(check int)
+      (Printf.sprintf "retried once at %.0fs" wait_seconds)
+      (sent_so_far + 1)
+      (List.length hive.sent)
+  in
+  List.iteri
+    (fun index wait_seconds -> check_cooldown ~sent_so_far:(index + 1) ~wait_seconds)
+    [ 60.; 120.; 240.; 480.; 960.; 1920.; 3600.; 3600. ];
+  let before_recovery = List.length hive.sent in
+  let start = hive.clock in
+  hive.answer <- all_taken;
+  hive.clock <- start +. 3599.;
+  Alcotest.(check (option string)) "still in capped cooldown" None
+    (Option.map name_of_mode (R.tick reporter));
+  Alcotest.(check int) "no POST before cap expires" before_recovery (List.length hive.sent);
+  hive.clock <- start +. 3600.;
+  Alcotest.(check (option string)) "recovers to sending" (Some "sending")
+    (Option.map name_of_mode (R.tick reporter));
+  Alcotest.(check int) "sent after recovery" 1 (R.counts reporter).sent;
+  Alcotest.(check int) "buffer drained" 0 (R.buffered reporter);
+  (* After recovery, a fresh 429 starts back at 60s instead of 3600s. *)
+  add_ids reporter [ 2 ];
+  hive.answer <- (fun _ -> response 429 "");
+  Alcotest.(check (option string)) "fresh 429" (Some "rate limited")
+    (Option.map name_of_mode (R.tick reporter));
+  let after_reset = List.length hive.sent in
+  let reset_at = hive.clock in
+  hive.answer <- all_taken;
+  hive.clock <- reset_at +. 59.;
+  tick reporter;
+  Alcotest.(check int) "59s after reset still skipped" after_reset (List.length hive.sent);
+  hive.clock <- reset_at +. 60.;
+  Alcotest.(check (option string)) "60s after reset sends and recovers" (Some "sending")
+    (Option.map name_of_mode (R.tick reporter));
+  Alcotest.(check int) "second record sent" 2 (R.counts reporter).sent
+;;
+
+(* Retry-After (delta-seconds or IMF-fixdate) extends cooldown past the base
+   backoff; shorter, past, or malformed headers keep the exponential floor,
+   and rotating the token record wakes up immediately. *)
+let test_rate_limit_retry_after_header () =
+  (* Delta-seconds longer than the 60s base backoff. *)
+  let hive, reporter = make () in
+  hive.clock <- 1000.;
+  add_ids reporter [ 1 ];
+  hive.answer <- (fun _ -> response ~headers:[ "Retry-After", "300" ] 429 "");
+  tick reporter;
+  Alcotest.(check int) "initial 429" 1 (List.length hive.sent);
+  hive.answer <- all_taken;
+  hive.clock <- 1060.;
+  tick reporter;
+  Alcotest.(check int) "skipped past 60s while Retry-After holds" 1 (List.length hive.sent);
+  hive.clock <- 1299.;
+  tick reporter;
+  Alcotest.(check int) "still skipped at 299s" 1 (List.length hive.sent);
+  hive.clock <- 1300.;
+  tick reporter;
+  Alcotest.(check int) "retried at 300s" 2 (List.length hive.sent);
+  Alcotest.(check bool) "recovered" true (is_sending reporter);
+  (* Shorter delta-seconds keeps the 60s backoff floor (case-insensitive header). *)
+  add_ids reporter [ 2 ];
+  hive.clock <- 2000.;
+  hive.answer <- (fun _ -> response ~headers:[ "retry-after", "10" ] 429 "");
+  tick reporter;
+  hive.answer <- all_taken;
+  hive.clock <- 2059.;
+  tick reporter;
+  Alcotest.(check int) "short Retry-After still respects 60s floor" 3 (List.length hive.sent);
+  hive.clock <- 2060.;
+  tick reporter;
+  Alcotest.(check int) "retried at 60s floor" 4 (List.length hive.sent);
+  (* IMF-fixdate: Sun, 06 Nov 1994 08:49:37 GMT = Unix 784_111_777. *)
+  add_ids reporter [ 3 ];
+  hive.clock <- 784_111_000.;
+  hive.answer <-
+    (fun _ -> response ~headers:[ "Retry-After", "Sun, 06 Nov 1994 08:49:37 GMT" ] 429 "");
+  tick reporter;
+  hive.answer <- all_taken;
+  hive.clock <- 784_111_776.;
+  tick reporter;
+  Alcotest.(check int) "skipped before HTTP-date" 5 (List.length hive.sent);
+  hive.clock <- 784_111_777.;
+  tick reporter;
+  Alcotest.(check int) "retried at HTTP-date" 6 (List.length hive.sent);
+  (* Past HTTP-date and malformed Retry-After fall back to the 60s backoff. *)
+  List.iter
+    (fun (label, header_val, start_clock) ->
+       let before = List.length hive.sent in
+       add_ids reporter [ 4 ];
+       hive.clock <- start_clock;
+       hive.answer <- (fun _ -> response ~headers:[ "Retry-After", header_val ] 429 "");
+       tick reporter;
+       hive.answer <- all_taken;
+       hive.clock <- start_clock +. 59.;
+       tick reporter;
+       Alcotest.(check int) (label ^ ": skipped before 60s") (before + 1) (List.length hive.sent);
+       hive.clock <- start_clock +. 60.;
+       tick reporter;
+       Alcotest.(check int) (label ^ ": retried at 60s") (before + 2) (List.length hive.sent))
+    [ "past HTTP-date", "Sun, 06 Nov 1994 08:49:37 GMT", 784_112_000.
+    ; "malformed header", "not-a-date", 784_113_000.
+    ];
+  (* A new token record clears cooldown and sends on the next tick. *)
+  let before = List.length hive.sent in
+  add_ids reporter [ 5 ];
+  hive.clock <- 784_114_000.;
+  hive.answer <- (fun _ -> response ~headers:[ "Retry-After", "3600" ] 429 "");
+  tick reporter;
+  hive.answer <- all_taken;
+  hive.clock <- 784_114_010.;
+  tick reporter;
+  Alcotest.(check int) "same token stays in cooldown" (before + 1) (List.length hive.sent);
+  hive.token <- P.Token { value = "new"; stamp = 2 };
+  Alcotest.(check (option string)) "new token wakes up and recovers" (Some "sending")
+    (Option.map name_of_mode (R.tick reporter));
+  Alcotest.(check int) "new token sent immediately" (before + 2) (List.length hive.sent)
+;;
+
+let unreadable_after_quota () =
+  let hive, reporter = make () in
+  let original = hive.token in
+  hive.clock <- 0.;
+  add_ids reporter [ 1 ];
+  hive.answer <- (fun _ -> response ~headers:[ "Retry-After", "300" ] 429 "");
+  tick reporter;
+  hive.clock <- 60.;
+  hive.token <- P.No_token "read failed";
+  add_ids reporter [ 2 ];
+  Alcotest.(check (option string)) "report the read failure" (Some "waiting: read failed")
+    (Option.map name_of_mode (R.tick reporter));
+  hive.answer <- all_taken;
+  hive.token <- original;
+  hive.clock <- 120.;
+  hive, reporter
+;;
+
+let test_rate_limit_same_record_after_read_failure () =
+  let hive, reporter = unreadable_after_quota () in
+  Alcotest.(check (option string)) "same record is still limited" (Some "rate limited")
+    (Option.map name_of_mode (R.tick reporter));
+  hive.clock <- 299.;
+  tick reporter;
+  Alcotest.(check int) "no early POST" 1 (List.length hive.sent);
+  Alcotest.(check int) "both records still queued" 2 (R.buffered reporter);
+  hive.clock <- 300.;
+  hive.answer <- (fun _ -> response 429 "");
+  tick reporter;
+  Alcotest.check ints "retry in arrival order" [ 1; 2 ] (last_sent hive);
+  hive.answer <- all_taken;
+  hive.clock <- 419.;
+  tick reporter;
+  Alcotest.(check int) "the second 429 still waits 120s" 2 (List.length hive.sent);
+  hive.clock <- 420.;
+  tick reporter;
+  Alcotest.(check int) "recovered at the deadline" 0 (R.buffered reporter);
+  Alcotest.(check int) "one successful POST" 3 (List.length hive.sent)
+;;
+
+let test_rate_limit_changed_record_after_read_failure () =
+  let hive, reporter = unreadable_after_quota () in
+  hive.token <- P.Token { value = "replacement"; stamp = 2 };
+  tick reporter;
+  Alcotest.(check int) "the new record sends immediately" 2 (List.length hive.sent);
+  Alcotest.check ints "both records arrive once" [ 1; 2 ] (last_sent hive);
+  Alcotest.(check int) "no outstanding records" 0 (R.buffered reporter)
+;;
+
+let test_rate_limit_shutdown_after_read_failure () =
+  let hive, reporter = unreadable_after_quota () in
+  R.shutdown reporter;
+  Alcotest.(check int) "shutdown does not retry a 429" 1 (List.length hive.sent);
+  Alcotest.(check int) "reports both unsent records" 2 (R.buffered reporter)
 ;;
 
 let test_refusal_stops_until_the_record_changes () =
@@ -987,6 +1192,16 @@ let () =
     ; ( "send"
       , [ Alcotest.test_case "5xx, 429, no response: the same records again" `Quick
             test_retry_sends_the_same_records
+        ; Alcotest.test_case "429 applies capped exponential backoff and resets after recovery"
+            `Quick test_rate_limit_exponential_backoff_and_reset
+        ; Alcotest.test_case "429 respects Retry-After and resets on token change" `Quick
+            test_rate_limit_retry_after_header
+        ; Alcotest.test_case "429 survives a temporary token read failure" `Quick
+            test_rate_limit_same_record_after_read_failure
+        ; Alcotest.test_case "429 releases a new token record after a failed read" `Quick
+            test_rate_limit_changed_record_after_read_failure
+        ; Alcotest.test_case "shutdown remembers a 429 while the token is unreadable" `Quick
+            test_rate_limit_shutdown_after_read_failure
         ; Alcotest.test_case "a refusal stops until the record changes" `Quick
             test_refusal_stops_until_the_record_changes
         ; Alcotest.test_case "413 halves; a failed half returns the rest in order" `Quick

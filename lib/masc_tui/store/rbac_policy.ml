@@ -25,6 +25,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_machine_screen _ -> Rbac.Machine_play
   (* Admin_only reads (CanAdmin browser/local operator session) *)
   | Cmd.Get_config_schema _
+  | Cmd.Get_study _
   | Cmd.Get_exact_lane_runs _
   | Cmd.Get_exact_lane_run_detail _
   | Cmd.Get_keeper_checkpoints _
@@ -61,9 +62,10 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   (* A language server's answer carries a Keeper's files (RFC
      keeper-lsp-runs-inside-the-sandbox D5). *)
   | Cmd.Get_lsp_question _
-  (* Every Keeper's learned names, private channels included (RFC
-     the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels
-     D1). *)
+  (* Connector status, bindings, Slack apps, and every Keeper's learned names
+     belong to the operator (matching Query.gateConnectors and
+     Query.gateConnectorNames). *)
+  | Cmd.Get_connectors
   | Cmd.Get_connector_names _ ->
       Rbac.Admin_only
   (* Workspace_read (Read_auth / CanReadState: Admin | Worker | Service) *)
@@ -125,7 +127,6 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_skills
   | Cmd.Get_presets
   | Cmd.Get_preset_show _
-  | Cmd.Get_connectors
   | Cmd.Get_browser_lane
   | Cmd.Get_lane_addons
   | Cmd.Get_addon_history
@@ -180,10 +181,12 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_memory_scene _
   | Cmd.Post_goal_transition _
   | Cmd.Post_goal_upsert _
+  | Cmd.Post_goal_measure _
   | Cmd.Post_task_create _
   | Cmd.Post_task_transition _
   | Cmd.Post_board_create _
   | Cmd.Post_board_comment _
+  | Cmd.Post_board_author _
   | Cmd.Post_board_vote _
   | Cmd.Post_board_comment_vote _
   | Cmd.Post_mcp_tools_list _
@@ -195,6 +198,7 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   (* Which Keepers this account answers is on their rows
      ([Rbac.Keeper_answer]), read before the command is made. *)
   | Cmd.Post_ask_answer _
+  | Cmd.Post_gate_resolution { via = Keeper_review; _ }
   | Cmd.Post_tool_approval _ ->
       Rbac.Workspace_write
   (* Admin_only mutations (including D4 host-affecting connector/addon routes) *)
@@ -211,7 +215,7 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_lane_addon_retain _
   | Cmd.Post_prompt_override _
   | Cmd.Post_tui_preference _
-  | Cmd.Post_gate_resolution _
+  | Cmd.Post_gate_resolution { via = Dashboard_gate; _ }
   | Cmd.Post_goal_confirmation _
   | Cmd.Post_verification_verdict _
   | Cmd.Post_memory_act _
@@ -348,10 +352,13 @@ let route_access_of_inline_action : Nav.inline_action_kind -> Rbac.route_access
   | Nav.Board_new_post
   | Nav.Board_goal_proposal
   | Nav.Board_comment _
+  | Nav.Board_author_form _
   | Nav.Task_create_form
   | Nav.Task_transition_form _
   | Nav.Goal_upsert_form _
   | Nav.Goal_drop _
+  | Nav.Goal_measure_form _
+  | Nav.Gate_reject _
   | Nav.Addon_invoke_action _
   | Nav.Addon_act_form _ ->
       Rbac.Workspace_write
@@ -374,7 +381,6 @@ let route_access_of_inline_action : Nav.inline_action_kind -> Rbac.route_access
   | Nav.Addon_decl_form _
   | Nav.Wiki_edit_form
   | Nav.Prompt_override_form _
-  | Nav.Gate_reject _
   | Nav.Verification_reject _
   | Nav.Harness_overrule _
   | Nav.Task_cancel _
@@ -577,6 +583,7 @@ let route_access_of_keymap_action : Keymap.action -> Rbac.route_access =
   | Keymap.Toggle_expand
   | Keymap.Refresh
   | Keymap.Copy_selected
+  | Keymap.Copy_board_post_number
   | Keymap.Open_external
   | Keymap.Toggle_zoom
   | Keymap.Cycle_memory_view
@@ -605,6 +612,7 @@ let route_access_of_keymap_action : Keymap.action -> Rbac.route_access =
       Rbac.Workspace_read
   | Keymap.Draft_wardrobe_request
   | Keymap.Block_goal
+  | Keymap.Record_goal_measurement
   | Keymap.Focus_composer
   | Keymap.Submit_steer
   | Keymap.Submit_followup
@@ -619,6 +627,8 @@ let route_access_of_keymap_action : Keymap.action -> Rbac.route_access =
   | Keymap.Ask_select_choice _ ->
       Rbac.Workspace_write
   | Keymap.Account_login | Keymap.Poll_account_login -> Rbac.Provider_login
+  | Keymap.Open_addon_question
+  | Keymap.Open_study_review
   | Keymap.Open_settings
   | Keymap.Open_external_editor
   | Keymap.Probe_sandbox
@@ -660,9 +670,9 @@ let edit_or_export_access (m : Model.t) : Rbac.route_access =
             when Knowledge_state.equal_memory_subview m.knowledge.memory_subview
                    Knowledge_state.Mem_diff_flow ->
               Rbac.Workspace_read
+          | Nav.Knowledge_board -> Rbac.Workspace_write
           | Nav.Knowledge_wiki
           | Nav.Knowledge_artifacts
-          | Nav.Knowledge_board
           | Nav.Knowledge_studio
           | Nav.Knowledge_memory ->
               Rbac.Admin_only)
@@ -814,7 +824,8 @@ let context_primary_action_access (m : Model.t) : Rbac.route_access =
           match m.runtime.active_tab with
           | Nav.Runtime_addons_browser ->
               if m.runtime.addon_view = Browser && m.nav.pane_index = 1 then Rbac.Admin_only
-              else if Runtime_addons_store.selected_open_asks m.runtime <> [] then
+              else if Option.is_some (Runtime_addons_store.selected_question_to_answer
+                        ~session:m.auth_session m.runtime) then
                 Rbac.Admin_only
               else Rbac.Workspace_write
           | Nav.Runtime_models
@@ -861,6 +872,8 @@ let entity_reject_access (m : Model.t) : Rbac.route_access =
       Rbac.Admin_only
   | None -> (
       match m.nav.workspace with
+      | Nav.Knowledge when Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_board ->
+          Rbac.Workspace_write
       | Nav.Work
         when Nav.equal_work_tab m.work.active_tab Nav.Work_pipeline
              && not
@@ -1023,6 +1036,8 @@ let route_access_of_keymap_action_in_model (m : Model.t) (act : Keymap.action) :
   | Keymap.Open_model_switcher
   | Keymap.Toggle_tool_details
   | Keymap.Open_queue_context
+  | Keymap.Open_addon_question
+  | Keymap.Open_study_review
   | Keymap.Toggle_thinking
   | Keymap.Cycle_origin_mode
   | Keymap.Composer_kill_word
@@ -1033,6 +1048,7 @@ let route_access_of_keymap_action_in_model (m : Model.t) (act : Keymap.action) :
   | Keymap.Toggle_expand
   | Keymap.Refresh
   | Keymap.Copy_selected
+  | Keymap.Copy_board_post_number
   | Keymap.Open_external
   | Keymap.Toggle_zoom
   | Keymap.Cycle_memory_view
@@ -1061,6 +1077,7 @@ let route_access_of_keymap_action_in_model (m : Model.t) (act : Keymap.action) :
   | Keymap.Interrupt_turn
   | Keymap.Link_task_goal
   | Keymap.Block_goal
+  | Keymap.Record_goal_measurement
   | Keymap.Keeper_wake_or_online
   | Keymap.Keeper_stop_armed
   | Keymap.Ask_code_name

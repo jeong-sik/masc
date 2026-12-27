@@ -1,0 +1,142 @@
+/* The page and wax stay light enough to read the face even with a dark
+   accent. Ink, paper and fire belong to the drawing, never to the text. */
+.study-guide {
+  --guide-ink: #321a30;
+  --guide-leaf: #fff7dc;
+  --guide-wax: color-mix(in oklch, var(--cta-bg) 27%, #fff0d3);
+  --guide-flame: #ff7529;
+  --guide-blush: #f88c85;
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  pointer-events: none;
+  user-select: none;
+  transform-origin: 50% 90%;
+}
+.study-guide[data-picture="cult"] {
+  --guide-wax: #ffcf8a;
+  background: radial-gradient(ellipse 45% 47% at 50% 34%, #ffa52eab, #ef17472e 76%, transparent);
+}
+.study-guide:is([data-picture="glass"], [data-picture="najeon"], [data-picture="city"]) {
+  --guide-wax: color-mix(in oklch, var(--focus) 33%, #f6f5ff);
+  --guide-flame: var(--info-fg);
+}
+.study-guide[data-picture="btop"] {
+  --guide-ink: var(--bg-1);
+  --guide-leaf: var(--ok-fg);
+  --guide-wax: color-mix(in oklch, var(--ok-fg), white);
+  --guide-blush: var(--ok-fg);
+}
+.study-guide:is([data-picture="ink"], [data-picture="news"]) {
+  --guide-ink: var(--fg-1);
+  --guide-flame: var(--fg-1);
+  --guide-leaf: var(--bg-1);
+  --guide-wax: var(--bg-2);
+}
+.study-guide:is([data-picture="machine"], [data-picture="metro"]) {
+  --guide-wax: color-mix(in oklch, var(--info-fg) 24%, white);
+  --guide-flame: var(--focus);
+}
+.study-guide[data-picture="quiet"] { --guide-flame: var(--ok-fg); }
+.study-guide[data-picture="dusk"] { --guide-flame: var(--focus); }
+
+/* The title and the picture share a line. The second line still has the
+   entire width for the first topic when a phone is only 320px across. */
+:is(.study-intro, .study-invite h2) .study-guide {
+  display: inline-block;
+  width: 2rem;
+  margin-inline-end: var(--sp-1);
+  vertical-align: middle;
+}
+.ap-shell[data-mobile="true"] .study-intro .study-guide { width: 1.375rem; }
+
+.study-panel :is(.wk-ask-prompt, .study-recall h3):has(> .study-guide) {
+  --speech-edge: color-mix(in oklch, var(--focus) 46%, var(--line-1));
+  display: grid;
+  grid-template-columns: clamp(3.25rem, 19%, 5.25rem) minmax(0, 1fr);
+  gap: var(--sp-3);
+  align-items: start;
+}
+.study-panel .study-guide + :is(.wk-prose, .study-card-text) {
+  position: relative;
+  min-width: 0;
+  padding: var(--sp-3);
+  background-color: var(--bg-1);
+  background-image: var(--look-panel, none);
+  color: var(--fg-1);
+  border: 1px solid var(--speech-edge);
+  border-radius: var(--card-radius, var(--radius-lg));
+  align-self: center;
+  overflow-wrap: anywhere;
+}
+.study-panel .study-guide + .wk-prose { font-size: var(--fs-14); }
+.study-panel .study-guide + .wk-prose p { color: inherit; }
+.study-panel .study-guide + :is(.wk-prose, .study-card-text)::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  top: min(50%, 2.625rem);
+  width: .625rem;
+  height: .625rem;
+  background: var(--bg-1);
+  border: solid var(--speech-edge);
+  border-width: 0 0 1px 1px;
+  transform: translate(-55%, -50%) rotate(45deg);
+  pointer-events: none;
+}
+.study-panel .study-guide:is([data-picture="btop"], [data-picture="samguk"]) + :is(.wk-prose, .study-card-text) {
+  border-radius: 0;
+  box-shadow: 3px 3px 0 var(--line-2);
+}
+.study-panel .study-guide[data-picture="stitch"] + :is(.wk-prose, .study-card-text) { border-style: dashed; }
+
+.study-round:has(> .study-guide) {
+  display: grid;
+  grid-template-columns: 3.5rem minmax(0, 1fr);
+  column-gap: var(--sp-2);
+}
+.study-round > .study-guide { grid-row: 1 / 3; align-self: center; }
+
+/* Each entrance and response comes to rest. No loop while someone is
+   reading. A change of pose only animates the drawing, never the prompt. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion="on"]) .study-guide:not([data-picture="quiet"]) {
+    &:is([data-pose="invite"], [data-pose="ask"]) { animation: study-arrive 470ms ease-out; }
+    &[data-pose="answer"] { animation: study-nod 360ms ease-in-out; }
+    &[data-pose="done"] { animation: study-cheer 650ms ease-out; }
+    & .study-flame {
+      transform-origin: 48px 30px;
+      animation: study-flicker 730ms ease-in-out 4 alternate;
+    }
+    & .study-mouth {
+      transform-origin: 48px 61px;
+      animation: study-speak 300ms ease-in-out 3;
+    }
+    &:is([data-pose="invite"], [data-pose="ask"]) .study-hand {
+      animation: study-wave 540ms ease-in-out 2;
+    }
+  }
+}
+@keyframes study-arrive {
+  0% { transform: translateY(12%) scale(.72) rotate(-8deg); }
+  70% { transform: translateY(-3%) rotate(3deg); }
+}
+@keyframes study-nod {
+  45% { transform: scaleY(.88) rotate(4deg); }
+}
+@keyframes study-cheer {
+  35% { transform: translateY(-9%) rotate(-6deg); }
+  72% { transform: rotate(4deg); }
+}
+@keyframes study-wave {
+  50% { transform: translate(3px, -16px); }
+}
+@keyframes study-speak {
+  50% { transform: scaleY(.25); }
+}
+@keyframes study-flicker {
+  0% { transform: skewX(-6deg) scaleY(.9); }
+  60% { transform: skewX(5deg); }
+  100% { transform: skewX(-2deg) scaleY(1.04); }
+}

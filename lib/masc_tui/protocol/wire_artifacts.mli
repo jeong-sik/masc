@@ -52,7 +52,14 @@ type artifact_revision_summary = {
   goal_id : string option;
 }
 
-type artifact_sharing = { shared : bool; version : int }
+type reader_access =
+  | Private
+  | Shared_without_address
+  | Shared_at of Masc_tui_core.External_url.t
+
+type artifact_sharing = { access : reader_access; version : int }
+
+val is_shared : artifact_sharing -> bool
 
 type published_artifact_detail = {
   artifact : artifact_entry;
@@ -100,8 +107,7 @@ type artifact_check_listing = {
 
 type artifact_share_result = {
   id : string;
-  shared : bool;
-  version : int;
+  current : artifact_sharing;
   outcome : [ `Applied | `Conflict ];
 }
 
@@ -129,4 +135,4 @@ val encode_artifact_share_request :
   Yojson.Safe.t
 
 val decode_artifact_share_response :
-  Yojson.Safe.t -> (artifact_share_result, string) result
+  expected_id:string -> Yojson.Safe.t -> (artifact_share_result, string) result

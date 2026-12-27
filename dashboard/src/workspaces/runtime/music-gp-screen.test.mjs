@@ -46,6 +46,22 @@ const special = (notation, music) => openGpArchive(
 const focused = { ...options, parts: 'active' }
 const position = { track: 0, staff: 0, bar: 0, voice: 0, beat: 0, note: 1, anchor: 0 }
 
+it('expands a compressed rest only while using the GP measure counts and preserves the other projection', () => {
+  const { current } = special('score', ':1 0.1 | r | r | r | r | 3.1')
+  current.score.stylesheet.perTrackMultiBarRest = new Set([0])
+  current.score.tracks[0].systemsLayout = [2, 2, 2]
+  const cache = {}
+  const view = layout => screenView(engine, current, 0, 'score', { ...focused, layout }, cache)
+  expect(view('auto').score).toBe(current.score)
+  const saved = view('source')
+  const { rows } = rendered(saved, 'score')
+  expect(rows.map(b => b.isFirstOfLine)).toEqual([true, false, true, false, true, false])
+  expect(rows.map(b => b.index)).toEqual([0, 1, 2, 3, 4, 5])
+  expect(saved.score.stylesheet.perTrackMultiBarRest.size).toBe(0)
+  expect(view('auto').score).toBe(current.score)
+  expect(current.score.stylesheet.perTrackMultiBarRest.has(0)).toBe(true)
+})
+
 it.each(['numbered', 'slash'])('selects each chord head alongside %s without changing the saved notation', notation => {
   const archive = special(notation, ':4 (0.1 0.2) r r r')
   const { score, bytes } = archive.current, before = bytes.slice()

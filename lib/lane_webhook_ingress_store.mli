@@ -131,8 +131,9 @@ val prune_settled : config:Workspace.config -> retention_days:int -> (int, error
     redelivery within the retention window, then runs [PRAGMA optimize] and,
     when [auto_vacuum] is [INCREMENTAL], [PRAGMA incremental_vacuum(64)].
     Pending observations ([accepted = 0]) and their child rows are never
-    removed. It goes from the oldest row to the first rows inside the window in
-    steps that each commit, so arrivals are stored between them and an error
-    keeps what earlier steps removed. Returns [Ok 0] without creating
+    removed. Each step commits separately and releases the writer. The pass
+    visits rows through the last sequence seen at its start, even when arrival
+    times are out of order. An error leaves earlier steps committed.
+    Returns [Ok 0] without creating
     or modifying the database when [retention_days <= 0], the file is absent,
     or the file has version 0. *)

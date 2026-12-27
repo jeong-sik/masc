@@ -383,17 +383,24 @@ let arrivals_are_stored_while_old_rows_are_pruned () = with_inbox (fun ~base_pat
     | _ -> fail "the inbox gave no count" in
   let old = Printf.sprintf "at<%.1f" (now -. day) in
   arrive "recent";
-  (* The clock was a day ahead when these came. The old rows are behind them. *)
-  fill config ~count:600 ~at:(now +. day);
-  fill config ~count:1_200 ~at:(now -. (2. *. day));
+  let future = 600 and recent = 600 and expired = 1_200 in
+  (* A clock ahead of the server is not the only source of disorder. *)
+  fill config ~count:future ~at:(now +. day);
+  (* Even a whole step of ordinary recent arrivals can precede an older
+     request. Its timestamp was taken before it waited for admission. *)
+  fill config ~count:recent ~at:(now -. day /. 2.);
+  let earlier = now -. (2. *. day) in
+  fill config ~count:expired ~at:earlier;
+  let _, accepted = stored (admit ~observed_at:earlier ~handoff:S.Keep config (S.Sender (Named "delayed"))) in
+  check bool "the delayed arrival was stored" true (accepted = S.Retained);
   let removed = ref 0 and old_when_stored = ref 0 in
   Eio_main.run (fun _env ->
     Eio.Fiber.both
       (fun () -> removed := stored (S.prune_settled ~config ~retention_days:1))
       (fun () -> arrive "meanwhile"; old_when_stored := rows old));
   check bool "the arrival did not wait for the whole prune" true (!old_when_stored > 0);
-  check (pair int int) "every old row is removed" (1_200, 0) (!removed, rows old);
-  check int "and no other row is" 602 (rows "1"))
+  check (pair int int) "every old row is removed" (expired + 1, 0) (!removed, rows old);
+  check int "the two live arrivals and both newer groups remain" (future + recent + 2) (rows "1"))
 
 let cases = [
   test_case "an unnamed arrival is a new event with no delivery ID" `Quick unnamed_arrivals_are_new_events;

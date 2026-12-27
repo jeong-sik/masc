@@ -43,15 +43,26 @@ let expect_path label expected = function
 let test_missing_relative_path_is_not_inferred () =
   with_roots @@ fun ~base ~outside:_ ->
   let raw = "missing/leaf.txt" in
-  resolve_read ~base ~sandbox_roots:[] raw
+  resolve_read ~base ~sandbox_roots:[ base ] raw
   |> expect_path "literal candidate returned" (Filename.concat base raw)
 ;;
 
-let test_absolute_path_inside_default_root_is_allowed () =
+let test_absolute_path_inside_the_root_is_allowed () =
   with_roots @@ fun ~base ~outside:_ ->
   let target = Filename.concat base "file.txt" in
-  resolve_read ~base ~sandbox_roots:[] target
+  resolve_read ~base ~sandbox_roots:[ base ] target
   |> expect_path "absolute path preserved" target
+;;
+
+let test_no_root_allows_nothing () =
+  with_roots @@ fun ~base ~outside:_ ->
+  match resolve_read ~base ~sandbox_roots:[] (Filename.concat base "file.txt") with
+  | Error (Keeper_path_rejection.Sandbox_roots_normalized_empty { count = 0 }) -> ()
+  | Error other ->
+    failf
+      "expected Sandbox_roots_normalized_empty, got %s"
+      (Keeper_path_rejection.rejection_to_user_message other)
+  | Ok path -> failf "%s was allowed without a root" path
 ;;
 
 let test_explicit_root_outside_base_is_allowed () =
@@ -66,7 +77,7 @@ let test_symlink_escape_requires_explicit_root () =
   let link = Filename.concat base "external-link" in
   Unix.symlink outside link;
   let target = Filename.concat link "file.txt" in
-  match resolve_read ~base ~sandbox_roots:[] target with
+  match resolve_read ~base ~sandbox_roots:[ base ] target with
   | Error (Keeper_path_rejection.Outside_sandbox _) -> ()
   | Error other ->
     failf
@@ -82,7 +93,7 @@ let test_lexical_endpoint_requires_file_entry () =
        match
          Keeper_alerting_path.resolve_keeper_confined_path
            ~config:(Workspace.default_config base)
-           ~sandbox_roots:[]
+           ~sandbox_roots:[ base ]
            ~endpoint:Keeper_alerting_path.Lexical_entry
            ~raw_path
        with
@@ -107,7 +118,7 @@ let test_atomic_replace_effect_uses_lexical_symlink_leaf () =
   match
     Keeper_alerting_path.resolve_keeper_confined_path
       ~config:(Workspace.default_config base)
-      ~sandbox_roots:[]
+      ~sandbox_roots:[ base ]
       ~endpoint:Keeper_alerting_path.Lexical_entry
       ~raw_path:requested
   with
@@ -174,7 +185,7 @@ let test_missing_parent_effect_is_complete () =
   match
     Keeper_alerting_path.resolve_keeper_confined_path
       ~config:(Workspace.default_config base)
-      ~sandbox_roots:[]
+      ~sandbox_roots:[ base ]
       ~endpoint:Keeper_alerting_path.Lexical_entry
       ~raw_path:requested
   with
@@ -222,7 +233,7 @@ let test_missing_parent_effect_is_complete () =
 let test_sibling_with_root_name_prefix_is_outside_sandbox () =
   with_roots @@ fun ~base ~outside:_ ->
   let sibling = base ^ "-sibling/file.txt" in
-  match resolve_read ~base ~sandbox_roots:[] sibling with
+  match resolve_read ~base ~sandbox_roots:[ base ] sibling with
   | Error (Keeper_path_rejection.Outside_sandbox _) -> ()
   | Error other ->
     failf
@@ -239,7 +250,7 @@ let test_dotdot_is_normalized_before_component_projection () =
   match
     Keeper_alerting_path.resolve_keeper_confined_path
       ~config:(Workspace.default_config base)
-      ~sandbox_roots:[]
+      ~sandbox_roots:[ base ]
       ~endpoint:Keeper_alerting_path.Lexical_entry
       ~raw_path:requested
   with
@@ -264,7 +275,7 @@ let test_patch_source_uses_endpoint_components () =
   match
     Keeper_alerting_path.resolve_keeper_confined_path
       ~config:(Workspace.default_config base)
-      ~sandbox_roots:[]
+      ~sandbox_roots:[ base ]
       ~endpoint:Keeper_alerting_path.Follow_referent
       ~raw_path:requested
   with
@@ -401,9 +412,10 @@ let () =
             `Quick
             test_missing_relative_path_is_not_inferred
         ; test_case
-            "absolute path inside default root"
+            "absolute path inside the root"
             `Quick
-            test_absolute_path_inside_default_root_is_allowed
+            test_absolute_path_inside_the_root_is_allowed
+        ; test_case "without a root nothing is allowed" `Quick test_no_root_allows_nothing
         ; test_case
             "explicit root outside base"
             `Quick

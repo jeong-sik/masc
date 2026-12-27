@@ -644,17 +644,18 @@ let path_effect_to_yojson gate_effect =
      @ result)
 ;;
 
+(* [None] for a lexical entry that names no file of its parent, as [.] does. *)
 let normalize_confined_endpoint endpoint candidate =
   match endpoint with
-  | Follow_referent -> Ok (normalize_path_for_check_stripped candidate)
+  | Follow_referent -> Some (normalize_path_for_check_stripped candidate)
   | Lexical_entry ->
     let candidate = strip_trailing_slashes candidate in
     let leaf = Filename.basename candidate in
     if not (valid_child_name leaf)
-    then Error Invalid_lexical_endpoint
+    then None
     else
       let parent = Filename.dirname candidate |> normalize_path_for_check_stripped in
-      Ok (Filename.concat parent leaf |> strip_trailing_slashes)
+      Some (Filename.concat parent leaf |> strip_trailing_slashes)
 ;;
 
 (* Build a sandbox boundary error message that teaches the LLM
@@ -677,37 +678,24 @@ let resolve_keeper_confined_path_blocking
     let root = project_root_of_config config in
     let candidate = if Filename.is_relative raw then Filename.concat root raw else raw in
     match normalize_confined_endpoint endpoint candidate with
-    | Error rejection -> Error rejection
-    | Ok target_norm ->
+    | None -> Error Invalid_lexical_endpoint
+    | Some target_norm ->
       let project_root_norm = normalize_path_for_check_stripped root in
       (match absolute_path_components project_root_norm with
        | None ->
          Error
            (Invalid_normalized_path_projection { path = project_root_norm })
        | Some project_root_components ->
-         let sandbox_roots =
-           let projected_roots =
-             if sandbox_roots = []
-             then [ project_root_norm, project_root_norm ]
-             else List.filter_map (sandbox_root_projection ~root) sandbox_roots
-           in
+         let root_projections =
            List.filter_map
              (fun (capability_path, normalized_path) ->
                 match absolute_path_components normalized_path with
                 | None -> None
                 | Some normalized_components ->
                   let capability_path =
-                    match
-                      normalize_confined_endpoint Lexical_entry capability_path
-                    with
-                    | Ok lexical_path -> lexical_path
-                    | Error Invalid_lexical_endpoint -> normalized_path
-                    | Error
-                        ( Path_required
-                        | Invalid_normalized_path_projection _
-                        | Sandbox_roots_normalized_empty _
-                        | Outside_sandbox _ ) ->
-                      normalized_path
+                    Option.value
+                      ~default:normalized_path
+                      (normalize_confined_endpoint Lexical_entry capability_path)
                   in
                   let capability_components =
                     Option.value
@@ -719,9 +707,9 @@ let resolve_keeper_confined_path_blocking
                     ; normalized_components
                     ; capability_components
                     })
-             projected_roots
+             (List.filter_map (sandbox_root_projection ~root) sandbox_roots)
          in
-         (match sandbox_roots with
+         (match root_projections with
           | [] ->
             Error
               (Sandbox_roots_normalized_empty
@@ -740,7 +728,7 @@ let resolve_keeper_confined_path_blocking
                          ~target:endpoint_absolute
                        |> Option.map (fun endpoint_components ->
                          root_projection, endpoint_components))
-                    sandbox_roots
+                    root_projections
                 with
                 | None -> Error (Outside_sandbox { raw })
                 | Some (root_projection, endpoint_components) ->
@@ -751,14 +739,8 @@ let resolve_keeper_confined_path_blocking
                       match
                         normalize_confined_endpoint Lexical_entry candidate
                       with
-                      | Error Invalid_lexical_endpoint -> endpoint_components
-                      | Error
-                          ( Path_required
-                          | Invalid_normalized_path_projection _
-                          | Sandbox_roots_normalized_empty _
-                          | Outside_sandbox _ ) ->
-                        endpoint_components
-                      | Ok lexical_norm ->
+                      | None -> endpoint_components
+                      | Some lexical_norm ->
                         (match absolute_path_components lexical_norm with
                          | None -> endpoint_components
                          | Some lexical_absolute ->

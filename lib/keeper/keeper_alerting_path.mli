@@ -221,6 +221,7 @@ val resolve_keeper_confined_path :
   raw_path:string ->
   (confined_path, keeper_path_rejection) result
 (** Resolve a Keeper path to an allowed root plus a path relative to that root.
+    Without a root nothing is allowed.
     Target and endpoint string projections are observability views and are not
     the I/O boundary; capability traversal uses
     [confined_relative_components] or [confined_endpoint_components]

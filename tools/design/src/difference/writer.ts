@@ -17,6 +17,8 @@ export interface Writer {
   brought(thing: Thing): string
   /** Who put it past these, or into something else. In the sheet the others can have been moved instead. */
   moved(thing: Thing, passed: readonly Thing[]): Author
+  /** Who gave it to another place, or that place to another one. Nobody where one was only put around it, or taken from around it. */
+  regave(thing: Thing): string | undefined
   /** Who asks for another part, or gives something else to a part. */
   gives(thing: Thing): string
   /** Who wrote what stands in one that was there and still is. In one of the sheet parts can write words without an element around them. */
@@ -26,7 +28,7 @@ export interface Writer {
 type Side = 'was' | 'is'
 const SIDES = ['is', 'was'] as const, ACROSS = { is: 'was', was: 'is' } as const
 
-/** A place that asks for a part in both drawings, by its marks in them. */
+/** A place that asks for the same part in both texts, by its marks in them. */
 interface Site extends Readonly<Record<Side, string>> {
   readonly part: string
   /** The text of the part is another one. */
@@ -41,7 +43,7 @@ const first = <T, R>(all: Iterable<T>, ask: (one: T) => R | undefined): R | unde
 /** In the drawing itself, or as an outermost element of a part. */
 const marksIn = ({ worn: { looks }, built }: Remembered): ReadonlySet<string> => new Set([...Object.keys(looks), ...Object.values(built.places).flatMap(p => p.draws)])
 
-export function writerOf({ before, after, text: { holder } }: Laid, { to, typed }: Paired): Writer {
+export function writerOf({ before, after, things, text: { holder } }: Laid, { to, typed }: Paired): Writer {
   const built: Readonly<Record<Side, Built>> = { was: before.built, is: after.built }, went = { was: to, is: new Map([...to].map(([b, a]) => [a, b])) }, seen = { was: marksIn(before), is: marksIn(after) }
   const placeAt = (mark: string | undefined, side: Side) => (mark === undefined ? undefined : built[side].places[mark])
   /** The other text has this place too, or the one that it is in, and nothing shows it there. That says nothing of its own part. */
@@ -50,20 +52,30 @@ export function writerOf({ before, after, text: { holder } }: Laid, { to, typed 
     const other = went[side].get(mark)
     return other === undefined ? isHidden(above(mark), side) : !placeAt(other, ACROSS[side]) && !seen[ACROSS[side]].has(other)
   }
+  const tagsOn = (side: Side) => new Map(things.flatMap(t => { const one = t[side]; return one ? [[one.mark, one.tag] as const] : [] })), tags = { was: tagsOn('was'), is: tagsOn('is') }
+  /** Both texts have it and both drawings show it, and one of them asks for a part with it that the other one does not ask for. */
+  const isOther = (mark: string, side: Side): boolean => {
+    const other = went[side].get(mark), [here, there] = [placeAt(mark, side), placeAt(other, ACROSS[side])]
+    if (other === undefined || !(here ?? there) || isHidden(mark, side)) return false
+    // One whose part is not there is drawn as it is written, and its tag is the name of that part.
+    return (here?.part ?? tags[side].get(mark)) !== (there?.part ?? tags[ACROSS[side]].get(other))
+  }
   const siteAt = (mark: string | undefined, side: Side): Site | undefined => {
     const other = went[side].get(mark ?? ''), here = placeAt(mark, side), there = placeAt(other, ACROSS[side]), part = (here ?? there)?.part
     // Elements of a page that was typed anew are taken for each other by what they show. These can be of two parts.
-    if (mark === undefined || other === undefined || part === undefined || (typed && here?.part !== there?.part)) return undefined
+    if (mark === undefined || other === undefined || part === undefined || isOther(mark, side) || (typed && here?.part !== there?.part)) return undefined
     const [was, is] = side === 'was' ? [mark, other] : [other, mark]
     // Where only one of them is a place, the other drawing has the element itself, for want of its part, or has it hidden.
-    return { was, is, part, changed: here && there ? here.part === there.part && !same(built.was.parts[part], built.is.parts[part]) : !isHidden(here ? mark : other, here ? side : ACROSS[side]) }
+    return { was, is, part, changed: here && there ? !same(built.was.parts[part], built.is.parts[part]) : !isHidden(here ? mark : other, here ? side : ACROSS[side]) }
   }
   /** The key of an element of the sheet, or of the one in the sheet that has it drawn. */
   const inSheet = (mark: string, side: Side): string => { const [outermost = ''] = mark.split('/'); return typed ? PAGE : side === 'is' ? outermost : to.get(outermost) ?? `was ${outermost}` }
   /** The key of the text that it is written in. */
   const textOf = (mark: string, side: Side): string => { const site = siteAt(above(mark), side); return site && (site.changed || !typed) ? partKey(site.part) : inSheet(mark, side) }
-  /** Who wrote it, when the other text has it no more, or not yet. A place that is new brings all that is in it. */
-  const alone = (mark: string, side: Side): string | undefined => { const at = above(mark); return (at === undefined ? undefined : alone(at, side)) ?? (went[side].has(mark) || isHidden(at, side) ? undefined : textOf(mark, side)) }
+  /** Who asks for another part with it than the other text does. */
+  const reasks = (mark: string | undefined, side: Side): string | undefined => (mark !== undefined && isOther(mark, side) ? textOf(mark, side) : undefined)
+  /** Who wrote it, when the other text has it no more, or not yet. A place that is new, or asks for another part now, brings all that is in it. */
+  const alone = (mark: string, side: Side): string | undefined => { const at = above(mark); return (at === undefined ? undefined : alone(at, side)) ?? (went[side].has(mark) || isHidden(at, side) ? undefined : reasks(at, side) ?? textOf(mark, side)) }
 
   /** The place that it is given to last, as parts hand on what they were given. */
   const givenTo = { was: new Map<string, string>(), is: new Map<string, string>() }
@@ -108,30 +120,40 @@ export function writerOf({ before, after, text: { holder } }: Laid, { to, typed 
   }
   const rewrote = (is: string, worded = true): string | undefined => { const site = siteAt(above(is), 'is'); return site ? otherwise(site, last(went.is.get(is) ?? ''), last(is), worded) : inSheet(is, 'is') }
 
-  /** Who has it drawn on this side alone. */
-  const brings = (mark: string, side: Side): string => {
+  /** Who asks for another part, or for none, where it stands in either drawing. A part shows what it is given where it likes, or not at all. */
+  const remade = (mark: string, side: Side): string | undefined => first([...path(mark, side), mark], at => reasks(at, side)) ?? first(path(went[side].get(mark) ?? '', ACROSS[side]), at => reasks(at, ACROSS[side]))
+  /** Who has it drawn on this side alone. `holders` are the marks of all that it stands in there, the nearest first. */
+  const brings = (mark: string, side: Side, holders: readonly string[] = []): string => {
     const all = [...path(mark, side), mark], other = ACROSS[side]
     return alone(mark, side) ?? first(all, one => alone(one, side) ?? first(built[side].parts[placeAt(above(one), side)?.part ?? '']?.[last(one)]?.within ?? [], slot => {
       // A slot shows it while nothing is given for that.
       const site = siteAt(above(one), side)
       return site && gave(site, other, slot)
-    })) ?? first(all.entries(), ([i, at]) => {
+    })) ?? remade(mark, side) ?? first(all.entries(), ([i, at]) => {
       const site = siteAt(at, side), there = placeAt(site?.[other], other)?.fills
       return site && there && first(Object.entries(placeAt(at, side)?.fills ?? {}), ([slot, marks]) => {
         const one = all.slice(i + 1).find(m => marks?.includes(m))
         return one === undefined || there[slot]?.includes(went[side].get(one) ?? '') ? undefined : slot in there ? handed(one, side, site) : partKey(site.part)
       })
-      // A slot was put around it, that is given something else.
-    }) ?? changed(all, side) ?? inSheet(mark, side)
+      // A slot was put around it, that is given something else. Or no slot of the part took it, and a plain element in the place of that part shows it.
+    }) ?? changed(all, side) ?? first(holders, at => reasks(at, side)) ?? inSheet(mark, side)
   }
 
+  /** All places that an element of both texts stands in. What was only put around it can be what is given to one of them. */
+  const placesOf = (t: Thing, side: Side): readonly string[] => {
+    const all: string[] = []
+    for (let o: Thing | undefined = t; o && (o === t || !o.was || !o.is); o = holder(o, side)) all.unshift(...path(o[side]!.mark, side))
+    return [...new Set(all)]
+  }
   /** Who put it into another place, or its place into another one. The text that asks for that says so. */
-  const turned = (was: string, is: string): string | undefined => {
-    const [before, now] = [path(was, 'was').map(at => to.get(at)), path(is, 'is')]
+  const turned = (is: string, old: readonly string[], now: readonly string[]): string | undefined => {
+    const before = old.map(at => to.get(at))
     let i = 0
     while (i < now.length && i < before.length && before[i] === now[i]) i++
-    return i === now.length && i === before.length ? undefined : changed(now.slice(0, i), 'is') ?? inSheet(now.slice(i).find(at => before.includes(at)) ?? is, 'is')
+    return i === now.length && i === before.length ? undefined : reasks(now[i], 'is') ?? reasks(old[i], 'was') ?? reasks(now[i - 1], 'is') ?? changed(now.slice(0, i), 'is') ?? inSheet(now.slice(i).find(at => before.includes(at)) ?? is, 'is')
   }
+  /** Of these places those that both drawings have, by their marks after the change. */
+  const kept = (all: readonly string[], side: Side): string[] => all.flatMap(at => { const other = went[side].get(at); return other !== undefined && placeAt(other, ACROSS[side]) ? [side === 'is' ? at : other] : [] })
   /** Who says in which order two of them stand: a part, or the sheet with one of these two. */
   const ordered = (one: string, two: string) => {
     const [here, there] = [path(one, 'is'), path(two, 'is')]
@@ -151,13 +173,18 @@ export function writerOf({ before, after, text: { holder } }: Laid, { to, typed 
   /** Who writes other words in it without an element around them. The innermost place knows best. */
   const bare = (t: Thing): string[] => [...new Set(SIDES.flatMap(side => (standing[side].get(t[side]!.mark) ?? []).toReversed().flatMap(at => {
     const site = siteAt(at, side)
-    return placeAt(at, side)?.bare === placeAt(site?.[ACROSS[side]], ACROSS[side])?.bare ? [] : (isHidden(at, side) ? brings(at, side) : site ? otherwise(site, '', '') : alone(at, side)) ?? []
+    return placeAt(at, side)?.bare === placeAt(site?.[ACROSS[side]], ACROSS[side])?.bare ? [] : (isHidden(at, side) ? brings(at, side) : site ? otherwise(site, '', '') : alone(at, side) ?? reasks(at, side)) ?? []
   })))]
 
   return {
-    brought(t) { const side = t.is ? 'is' : 'was', { mark } = t[side]!; return alone(mark, side) ?? brings(drawn(t, side)[0] ?? mark, side) },
+    brought(t) {
+      const side = t.is ? 'is' : 'was', { mark } = t[side]!, holders: string[] = []
+      for (let h = holder(t, side); h; h = holder(h, side)) holders.push(h[side]!.mark)
+      return alone(mark, side) ?? brings(drawn(t, side)[0] ?? mark, side, holders)
+    },
     moved(t, passed) {
-      const [was, is] = [t.was!.mark, t.is!.mark], by = turned(was, is)
+      // What went past others was given nowhere else, or went there together with all of them.
+      const { mark: is } = t.is!, by = passed.length ? remade(is, 'is') : turned(is, placesOf(t, 'was'), placesOf(t, 'is'))
       if (by !== undefined) return { by, or: [] }
       const all = passed.map(o => ordered(is, o.is!.mark)), part = first(all, o => o.part)
       if (all[0]) return part === undefined ? { by: inSheet(all[0].mine, 'is'), or: typed ? [] : [...new Set(all.map(o => inSheet(o.other, 'is')))] } : { by: part, or: [] }
@@ -165,6 +192,8 @@ export function writerOf({ before, after, text: { holder } }: Laid, { to, typed 
       const around = path(is, 'is'), ofPart = SIDES.some(side => { const mark = holder(t, side)?.[side]?.mark; return mark !== undefined && (above(mark) ?? placeAt(mark, side)) !== undefined })
       return { by: (ofPart ? changed(around, 'is') : undefined) ?? inSheet(around[0] ?? is, 'is'), or: [] }
     },
+    // The places of a page that was typed anew are only taken for each other by what they show.
+    regave(t) { const [old, now] = [placesOf(t, 'was'), placesOf(t, 'is')]; return typed || same(kept(old, 'was'), kept(now, 'is')) ? undefined : turned(t.is!.mark, old, now) },
     gives(t) {
       const { mark } = t.is!, [had, has] = [placeAt(t.was!.mark, 'was')?.given, placeAt(mark, 'is')?.given]
       return rewrote(mark, had?.[''] !== has?.['']) ?? inSheet(mark, 'is')
@@ -175,8 +204,8 @@ export function writerOf({ before, after, text: { holder } }: Laid, { to, typed 
       if (is[0] === mark && above(mark) === undefined) return { by: inSheet(mark, 'is'), or: typed ? [] : bare(t) }
       const there = was.map(m => to.get(m)), stay = is.filter(m => there.includes(m))
       // One of several outermost elements of a part can be new or gone, or stand in another one now.
-      const by = first(is.filter(m => !stay.includes(m)), m => { const old = went.is.get(m); return old !== undefined && seen.was.has(old) ? turned(old, m) : brings(m, 'is') })
-        ?? first(was.filter(m => !stay.includes(to.get(m) ?? '')), m => { const now = to.get(m); return now !== undefined && seen.is.has(now) ? turned(m, now) : brings(m, 'was') })
+      const by = first(is.filter(m => !stay.includes(m)), m => { const old = went.is.get(m); return old !== undefined && seen.was.has(old) ? turned(m, path(old, 'was'), path(m, 'is')) : brings(m, 'is') })
+        ?? first(was.filter(m => !stay.includes(to.get(m) ?? '')), m => { const now = to.get(m); return now !== undefined && seen.is.has(now) ? turned(now, path(m, 'was'), path(now, 'is')) : brings(m, 'was') })
         ?? first(stay, m => rewrote(m)) ?? bare(t)[0]
       return { by: by ?? changed(is.flatMap(m => path(m, 'is')), 'is') ?? textOf(is[0] ?? mark, 'is'), or: [] }
     },

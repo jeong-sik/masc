@@ -136,12 +136,12 @@ test('whatever comes of a change leads back to it', PATIENT, async t => {
 test('what parts make of each other leads back to whoever wrote it', PATIENT, async t => {
   // One part asks for another twice, and one is nothing but another.
   await leadBack(t, await studio(t, {
-    html: '<main><h1>Bread</h1><day-list day="Thu"><p>Closed at noon</p></day-list><last-row></last-row><day-box><last-row></last-row></day-box></main>',
+    html: '<main><h1>Bread</h1><day-list day="Thu"><p>Closed at noon</p></day-list><last-row></last-row><day-box><last-row></last-row><b slot="end">Nut</b><b slot="top">Oat</b></day-box></main>',
     parts: {
       'day-list': '<section><day-row day="{day}">Rye</day-row><day-row day="{day}"><slot>Oat</slot></day-row></section>',
       'day-row': '<div><b>{day}</b> <span><slot>Nothing</slot></span> <i>{price=free}</i></div>',
       'last-row': '<day-row day="{day=Sat}">Fig</day-row>',
-      'day-box': '<section><slot></slot></section>',
+      'day-box': '<section><slot></slot><slot name="end"></slot></section>',
     },
   }, ['390']), {
     'what the page gives a part, which hands it on': { edits: [{ in: 'e3', old: 'Thu', new: 'Fri' }] },
@@ -154,6 +154,10 @@ test('what parts make of each other leads back to whoever wrote it', PATIENT, as
     'what is given by a part that is nothing but another one': { edits: [{ in: 'last-row', old: 'Fig', new: 'Plum' }] },
     'what the page gives that one': { edits: [{ in: 'e5', old: '<last-row>', new: '<last-row day="Sun">' }] },
     'what that one says while nothing is given': { edits: [{ in: 'last-row', old: 'Sat', new: 'Sun' }] },
+    'another part in the place of one': { edits: [{ old: '<day-list day="Thu"><p>Closed at noon</p></day-list>', new: '<day-row day="Thu"><p>Closed at noon</p></day-row>' }] },
+    'a part in the place of an element': { edits: [{ old: '<p>Closed at noon</p>', new: '<day-row day="Mon">Closed at noon</day-row>' }] },
+    'an element in the place of a part, with something in it that had no slot': { edits: [{ old: '<day-box><last-row></last-row><b slot="end">Nut</b><b slot="top">Oat</b></day-box>', new: '<div><last-row></last-row><b slot="end">Nut</b><b slot="top">Oat</b></div>' }] },
+    'another part that a part asks for': { edits: [{ in: 'last-row', old: '<day-row day="{day=Sat}">Fig</day-row>', new: '<day-list day="{day=Sat}">Fig</day-list>' }] },
   })
 })
 
@@ -203,6 +207,19 @@ test('a move leads back to whoever was moved, also where another one seems to ha
   const { changes, unasked } = await (await studio(t, { html }, ['390'])).after({ edits: [{ move: 'e2', where: 'before', of: 'e9' }, { move: 'e5', where: 'before', of: 'e9' }] })
   assert.ok(changes.length > 0)
   assert.deepEqual(unasked, [])
+})
+
+test('what goes into a part, or out of it, leads back to whoever was moved', PATIENT, async t => {
+  // No element of this part is around its slot, so what is given to it stands beside the title, as it does without the part.
+  await leadBack(t, await studio(t, {
+    html: '<main><day-lines day="Thu"><p>Rye</p></day-lines><h1>Bread</h1><p>Closed on Monday</p></main>',
+    parts: { 'day-lines': '<h2>{day}</h2><slot></slot><p>Until noon</p>' },
+  }, ['390']), {
+    'into it, past the title': { edits: [{ move: 'e5', where: 'after', of: 'e3' }] },
+    'out of it, right after it': { edits: [{ move: 'e3', where: 'after', of: 'e2' }] },
+    'an element put around what is given to it': { edits: [{ old: '<p>Rye</p>', new: '<div><p>Rye</p></div>' }] },
+    'a part put around what stays where it is': { edits: [{ old: '<p>Closed on Monday</p>', new: '<day-lines day="Mon"><p>Closed on Monday</p></day-lines>' }] },
+  })
 })
 
 test('two drawings of a page are the same, and what looks otherwise without a reason is told', PATIENT, async t => {

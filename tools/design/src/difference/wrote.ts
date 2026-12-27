@@ -84,8 +84,10 @@ export function wroteIn(both: Laid, which: Paired): Wrote {
   const enclosed = (t: Thing, side: 'was' | 'is') => heldBy(t, side).filter(o => !isBoth(o)).length
   const waits = (t: Thing | undefined): boolean => { for (let h = t; h; h = holder(h, 'is')) if (h.is && shut(h.is)) return true; return false }
   const movers = new Map<Thing, readonly Thing[]>()
-  for (const [, all] of Map.groupBy(things.filter(isBoth), t => holderIn(t, 'is'))) {
-    const stays = (t: Thing) => holderIn(t, 'was') === holderIn(t, 'is'), stayed = all.filter(stays)
+  for (const [above, all] of Map.groupBy(things.filter(isBoth), t => holderIn(t, 'is'))) {
+    // A part need not have an element of its own around what is given to it, so this can go elsewhere and still have the same holder. What went with its holder is told with that.
+    const along = above && writer.regave(above)
+    const stays = (t: Thing) => { const by = writer.regave(t); return holderIn(t, 'was') === holderIn(t, 'is') && (by === undefined || by === along) }, stayed = all.filter(stays)
     for (const t of all) if (!stays(t)) movers.set(t, [])
     const places = stayed.map(t => order.get(t.was.mark)!), gone = moved(places, stayed.map(t => 1 + heldBy(t, 'is').length))
     // When as few others could have moved instead, nobody can tell which did.

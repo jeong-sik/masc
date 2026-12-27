@@ -114,6 +114,9 @@ test('what was written is told as the difference will name it', () => {
   assert.deepEqual(made({ in: p, old: '<br>', new: ' ' }).edited, [p])
   assert.deepEqual(made({ old: 'var(--ink)', new: 'red' }).edited, ['<style>'])
   assert.deepEqual(made({ old: '<main>', new: '<body class="dark"><main>' }).edited, ['<page>'])
+  // A tag that is written at another place puts what it passes into something else.
+  const passed = edit('<main><section><h2>목</h2></section><p>금</p></main>', [], [{ old: '</section><p>금</p>', new: '<p>금</p></section>' }])
+  assert.deepEqual(passed.ok && passed.value.edited, ['e4'])
   // Marks after the change, and before it for what is gone.
   const all = made({ in: p, old: '60', new: '48' }, { move: p, where: 'first', of: markOf('main') }, { remove: thursday! }, { put: '<li>일', where: 'last', of: markOf('ul') })
   assert.deepEqual(all.edited, ['e2', 'e3', 'e8', `was ${thursday}`])

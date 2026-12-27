@@ -197,7 +197,8 @@ export function readWorn(MARK: string, OF: string, OURS: string): Worn {
     const box = e.getBoundingClientRect(), bare = !(box.width || box.height) || !e.checkVisibility({ visibilityProperty: true, opacityProperty: true })
     looks[mark] = {
       dress: dressed({ style, ...beside(e, '::before'), ...beside(e, '::after'), rules: [...(applied.get(mark) ?? [])] }),
-      attributes: kept(attributesOf(e).filter(([name]) => !name.startsWith(OURS) && name !== 'data-eyes')),
+      // The name of a slot shows nowhere, and is left only where no part takes the element.
+      attributes: kept(attributesOf(e).filter(([name]) => !name.startsWith(OURS) && name !== 'data-eyes' && name !== 'slot')),
       ...(own.length > MOST_WORDS ? { words: own } : {}),
       ...(uses.length ? { uses } : {}),
       ...(line ? { line } : {}),

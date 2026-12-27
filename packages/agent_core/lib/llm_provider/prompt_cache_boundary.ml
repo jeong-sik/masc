@@ -31,6 +31,17 @@ let split ~prior_outside messages =
   peel [] (List.rev messages)
 ;;
 
+let mark_last ~marked ~plain items =
+  let rec from_the_end after = function
+    | [] -> None
+    | item :: before ->
+      (match marked item with
+       | Some item -> Some (List.rev_append (List.map plain before) (item :: after))
+       | None -> from_the_end (plain item :: after) before)
+  in
+  from_the_end [] (List.rev items)
+;;
+
 (* A completed turn can replace its tool results with references. Keep a
    position before those results, even when another outside observation was
    appended between two calls. Only the pipeline's retained user carrier

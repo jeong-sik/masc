@@ -27,6 +27,7 @@
   gemini_stream
   responses_stream
   responses_output
+  responses_input
   responses_item
   responses_frame
   responses_usage

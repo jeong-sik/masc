@@ -154,7 +154,7 @@ let freeze_from_current () =
     Printf.sprintf
       "turn.%s (%s, %s)"
       name
-      (Keeper_runtime_setting_registry.display_file_float field.value)
+      (Setting_display.float_to_string field.value)
       (source_to_string field.source)
   in
   let declared (field : float field) =
@@ -181,7 +181,7 @@ let freeze_from_current () =
               that budget still allows; declare turn.provider_call_deadline_sec >= %s"
              (describe "provider_call_deadline_sec" provider_call_deadline_sec)
              (describe budget_name budget)
-             (Keeper_runtime_setting_registry.display_file_float minimum_deadline))));
+             (Setting_display.float_to_string minimum_deadline))));
   {
     stream_idle_timeout_sec;
     first_event_timeout_sec;

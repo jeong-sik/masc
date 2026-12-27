@@ -35,6 +35,7 @@
   nickname_words
   playground_paths
   public_base_url
+  setting_display
   shipped_runtime_toml
   web_search_provider
   workspace_root)

@@ -170,8 +170,8 @@ let test_the_h2_limits_come_from_the_shipped_file () =
         (match row.default with
          | Keeper_runtime_setting_registry.Shipped key ->
            check string "the default names the shipped key" toml_key key
-         | Keeper_runtime_setting_registry.Shown text ->
-           failf "%s restates its default as %s" toml_key text);
+         | Keeper_runtime_setting_registry.Shown shown ->
+           failf "%s restates its default as %s" toml_key (Setting_display.to_string shown));
         with_env row.env_name None
         @@ fun () ->
         check
@@ -265,8 +265,8 @@ let test_the_rate_limits_come_from_runtime_toml () =
         (match row.default with
          | Keeper_runtime_setting_registry.Shipped key ->
            check string "the default names the shipped key" toml_key key
-         | Keeper_runtime_setting_registry.Shown text ->
-           failf "%s restates its default as %s" toml_key text))
+         | Keeper_runtime_setting_registry.Shown shown ->
+           failf "%s restates its default as %s" toml_key (Setting_display.to_string shown)))
     [ Bucket.rate_toml_key
     ; Bucket.burst_toml_key
     ; Bucket.agent_rate_toml_key

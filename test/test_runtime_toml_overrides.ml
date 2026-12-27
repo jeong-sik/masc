@@ -1213,7 +1213,7 @@ let test_turn_rows_project_the_boot_store_layer () =
   check (option bool) "unset thinking is no request" None
     (Env_config_keeper.KeeperTurn.enable_thinking ());
   check string "unset thinking shows the provider default"
-    Keeper_runtime_setting_registry.provider_default_display
+    Setting_display.(to_string Provider_default)
     (effective "MASC_KEEPER_ENABLE_THINKING");
   check string "batch limit shows the clamped owner value"
     (string_of_int Env_config_keeper.KeeperTurn.batch_limit_min)

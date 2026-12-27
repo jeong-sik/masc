@@ -406,40 +406,22 @@ let toml_value_to_field_value ~secret = function
   | Keeper_toml_loader.Toml_local_time _ -> Val_string "<structured>"
 ;;
 
-(* A registry display read as its row's kind. Canonical unset markers
-   declared by [Keeper_runtime_setting_registry] map to [Val_null]; text a
-   boolean or numeric row cannot read is an [Error] carrying it. *)
-let typed_display (row : Registry.setting) (raw : string) : (field_value, string) result =
-  let eff = redact_value_secrets raw in
-  let trimmed = String.trim eff in
-  if Registry.is_unset_display trimmed
-  then Ok Val_null
-  else (
-    match row.value_kind with
-    | Registry.Boolean ->
-      (match String.lowercase_ascii trimmed with
-       | "true" -> Ok (Val_bool true)
-       | "false" -> Ok (Val_bool false)
-       | _ -> Error eff)
-    | Registry.Integer _ ->
-      (match int_of_string_opt trimmed with
-       | Some i -> Ok (Val_int i)
-       | None -> Error eff)
-    | Registry.Float _ ->
-      (match float_of_string_opt trimmed with
-       | Some f when Float.is_finite f -> Ok (Val_float f)
-       | Some _ | None -> Error eff)
-    | Registry.String -> Ok (Val_string eff))
+(* What a registry row shows, as a field's value. A setting left unset, blank
+   text and a number JSON cannot hold read as none. *)
+let field_value_of_display : Setting_display.t -> field_value = function
+  | Setting_display.Bool value -> Val_bool value
+  | Setting_display.Int value -> Val_int value
+  | Setting_display.Float value -> if Float.is_finite value then Val_float value else Val_null
+  | Setting_display.Text text ->
+    let text = redact_value_secrets text in
+    if String.equal (String.trim text) "" then Val_null else Val_string text
+  | Setting_display.Withheld as shown -> Val_string (Setting_display.to_string shown)
+  | Setting_display.Unset | Setting_display.Derived | Setting_display.Provider_default ->
+    Val_null
 ;;
 
-let effective_value_to_field_value (row : Registry.setting) (raw_eff : string) : field_value =
-  match typed_display row raw_eff with
-  | Ok value -> value
-  | Error (_ : string) -> Val_null
-;;
-
-let registry_default_value (row : Registry.setting) : (field_value, string) result =
-  typed_display row (Registry.default_display row)
+let registry_default_value (row : Registry.setting) =
+  field_value_of_display (Registry.shown_default row)
 ;;
 
 type typesafeai_switch =
@@ -1086,8 +1068,8 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                 secret_state_value ~configured ~source)
               else if env_set
               then (
-                match Registry.effective_value row with
-                | eff -> effective_value_to_field_value row eff
+                match Registry.shown_value row with
+                | shown -> field_value_of_display shown
                 | exception Env_config_core.Config_error _ -> Val_null)
               else (
                 match configured_opt with
@@ -1095,10 +1077,10 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                 | None
                   when Option.is_some toml_key_opt
                        && Option.is_some (Config_boot_overrides.get_typed_opt row.env_name) ->
-                  effective_value_to_field_value row (Registry.default_display row)
+                  registry_default_value row
                 | None ->
-                  (match Registry.effective_value row with
-                   | eff -> effective_value_to_field_value row eff
+                  (match Registry.shown_value row with
+                   | shown -> field_value_of_display shown
                    | exception Env_config_core.Config_error _ -> Val_null))
             in
             let kind = if is_cred then Config_field_kind.Secret else registry_row_kind row in
@@ -1122,15 +1104,8 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                  ~table ~key ~full_key ~kind ~current_value
                  ~default_value:
                    (* Typed like the current value, so a screen can mark a
-                      number's default without parsing display text. A
-                      default its kind cannot read travels as the registry's
-                      text; a test keeps every numeric row out of that. *)
-                   (if is_cred
-                    then Val_null
-                    else (
-                      match registry_default_value row with
-                      | Ok value -> value
-                      | Error text -> Val_string text))
+                      number's default without parsing display text. *)
+                   (if is_cred then Val_null else registry_default_value row)
                  ~provenance ~reload_scope:(registry_reload_scope row) ~secret:is_cred ~writable
                  ~description:row.description ()))
          Registry.all;

@@ -632,7 +632,7 @@ let test_a_save_names_when_its_table_applies () =
 
 (* A numeric row's default reaches the settings screen as a number, so the
    screen can mark it. A phrase in its place, such as "(failsafe 600)", would
-   travel as text and leave the number unmarked; "(none)" reads as no default. *)
+   travel as text and leave the number unmarked; an unset one is no default. *)
 let test_every_numeric_registry_default_is_a_number () =
   let module Registry = Keeper_runtime_setting_registry in
   let numeric =
@@ -647,10 +647,12 @@ let test_every_numeric_registry_default_is_a_number () =
   List.iter
     (fun (row : Registry.setting) ->
        match Config_schema_projection.registry_default_value row with
-       | Ok (Config_schema_projection.Val_int _ | Config_schema_projection.Val_float _
-            | Config_schema_projection.Val_null) -> ()
-       | Ok _ -> Alcotest.fail (row.env_name ^ ": a numeric default read as another kind")
-       | Error text -> Alcotest.fail (row.env_name ^ ": default is not a number: " ^ text))
+       | Config_schema_projection.Val_int _ | Config_schema_projection.Val_float _
+       | Config_schema_projection.Val_null -> ()
+       | Config_schema_projection.Val_bool _ | Config_schema_projection.Val_string _
+       | Config_schema_projection.Val_string_list _ | Config_schema_projection.Val_structured _
+       | Config_schema_projection.Val_secret _ ->
+         Alcotest.fail (row.env_name ^ ": its default is not a number"))
     numeric
 ;;
 

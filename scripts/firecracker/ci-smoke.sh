@@ -10,12 +10,15 @@ if [[ ! -c /dev/kvm ]]; then
     echo '::error::This runner has no /dev/kvm. No Firecracker boot was tested.'
     exit 1
 fi
-if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
-    sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-fi
 umask 022
 temp=$(mktemp -d "$RUNNER_TEMP/firecracker.XXXXXXXX")
-trap 'rm -rf -- "$temp"' EXIT
+finish() {
+    if [[ -f "$temp/kvm-acl.log" ]]; then
+        cat "$temp/kvm-acl.log"
+    fi
+    rm -rf -- "$temp"
+}
+trap finish EXIT
 mkdir "$temp/bin"
 export PATH="$temp/bin:$PATH"
 
@@ -32,7 +35,29 @@ download "https://github.com/firecracker-microvm/firecracker/releases/download/$
 download https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/20261223-b7cee793f541-0/x86_64/vmlinux-6.18.65 \
     vmlinux bb7efee17a28f5b360fc7e60f25e5cc74b0cf12106e6aee05e9b6193b9028569
 tar -C "$temp" -xzf "$temp/release.tgz" --strip-components=1 "release-$version-x86_64/$binary"
-install -m 0755 "$temp/$binary" "$temp/bin/firecracker"
+install -m 0755 "$temp/$binary" "$temp/bin/firecracker.real"
+python3 -m zipapp tools/firecracker -p '/usr/bin/env -S python3 -I' -o "$temp/bin/masc-firecracker.real"
+# KVM emits device changes on VM creation and removal. The hosted runner
+# can lose its ACL between the host check and a replacement VMM's open.
+# Prepare each open here. Neither shipped executable invokes sudo.
+cat > "$temp/with-kvm" <<'RUNNER'
+#!/bin/bash
+set -euo pipefail
+case "${0##*/}:${1-}" in
+    masc-firecracker:check|masc-firecracker:ensure|firecracker:--id)
+        /usr/bin/udevadm settle --timeout=5
+        if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            printf 'KVM ACL needed before %s %s (mode %s)\n' "${0##*/}" "$1" \
+                "$(/usr/bin/stat -c %a /dev/kvm)" >> "${0%/*}/../kvm-acl.log"
+            /usr/bin/sudo -n /usr/bin/setfacl -m "u:$(/usr/bin/id -u):rw" /dev/kvm </dev/null
+        fi
+        ;;
+esac
+exec "$0.real" "$@"
+RUNNER
+for tool in masc-firecracker firecracker; do
+    install -m 0755 "$temp/with-kvm" "$temp/bin/$tool"
+done
 firecracker --version
 
 opam exec -- dune build -j 4 bin/main_eio.exe bin/masc_exec_shim.exe test/firecracker/test_firecracker_smoke.exe

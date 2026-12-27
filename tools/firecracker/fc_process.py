@@ -124,7 +124,10 @@ def check_host() -> tuple[str, ...]:
                     or fcntl.ioctl(kvm, _KVM_GET_API_VERSION) != _KVM_API_VERSION):
                 raise Refusal("the host does not expose the stable KVM API")
     except OSError as error:
-        raise Refusal("cannot use KVM, check that the device exists and permits read/write") from error
+        raise Refusal(
+            f"cannot use /dev/kvm ({error.strerror}, errno {error.errno}), "
+            "check the device and read/write access for this account"
+        ) from error
     return (binary,)
 
 

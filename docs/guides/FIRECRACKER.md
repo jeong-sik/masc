@@ -10,6 +10,7 @@ macOS 기본값은 `apple_container`다.
 
 - x86_64 또는 aarch64 Linux에서 KVM과 pidfd를 쓸 수 있어야 한다.
   MASC 계정에는 `/dev/kvm` 읽기·쓰기 권한이 필요하다.
+  게스트를 종료한 뒤에도 권한이 남아 있어야 한다.
   [Firecracker 설치 안내](https://github.com/firecracker-microvm/firecracker/blob/main/docs/getting-started.md)를 따라
   호스트 아키텍처에 맞는 `firecracker`와 게스트 커널을 준비한다.
 - Python 3.11 이상, GNU coreutils, e2fsprogs(`mke2fs`)가 필요하다.
@@ -191,9 +192,12 @@ GitHub의 수동 `Test` 워크플로에서 `suite`에
 `test_keeper_microvm_backend,test_keeper_sandbox_remote_agent_socket`을,
 `firecracker`에 `true`를 지정한다. 일회용 Linux x86_64 러너에서
 커널과 Firecracker의 SHA-256을 확인하고 새 루트 디스크로 부팅한다.
-`/dev/kvm`을 쓸 수 없으면 실패한다. 일반 PR에서는 실행하지 않는다.
+이 러너에서만 장치를 열기 직전에 접근 권한을 확인한다.
+권한이 없을 때만 `sudo setfacl`로 러너 계정에 읽기·쓰기를 허용한다.
+장치가 없거나 여전히 열리지 않으면 실패한다. 일반 PR에서는 실행하지 않는다.
 
 직접 확인할 때는 **일회용 Linux 계정**과 위에서 만든 커널·루트 디스크를 쓴다.
+위 호스트 준비 절차대로 현재 소스의 `masc-firecracker`를 먼저 설치한다.
 시험 스크립트는 `jq`와 `getent`를 사용한다. 동적 링크로 만든 shim이라면 게스트에도 같은 라이브러리가 필요하다.
 
 ```bash

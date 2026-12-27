@@ -11,7 +11,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 mkdir "$scratch/bin"
 export PATH="$scratch/bin:$PATH"
-python3 -m zipapp tools/firecracker -p '/usr/bin/env -S python3 -I' -o "$scratch/bin/masc-firecracker"
+command -v masc-firecracker
 masc-firecracker check
 ref="masc-fc-test:$(cat /proc/sys/kernel/random/uuid)"
 masc-firecracker image import "$ref" --kernel "$1" --rootfs "$2"

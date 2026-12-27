@@ -93,7 +93,7 @@ jobs:
           # dune-project gates alcotest, qcheck-core, qcheck-alcotest and
           # bisect_ppx behind :with-test, and running the suite needs them.
           install-flags: --with-test
-          os-packages: jq ripgrep
+          os-packages: ${{ github.event_name == 'workflow_dispatch' && inputs.firecracker == true && 'jq ripgrep acl' || 'jq ripgrep' }}
 
       # Real PDF, presentation and video inspection run on the host. Keep
       # their dependencies separate from opam and omit optional apt recommends.

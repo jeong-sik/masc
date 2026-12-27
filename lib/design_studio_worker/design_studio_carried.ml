@@ -7,6 +7,7 @@ type t = { story : string list; lost : Loss.t list; files : (string * string) li
 
 (* -- The tar: https://pubs.opengroup.org/onlinepubs/9799919799/utilities/pax.html#tag_20_94_13_06. -- *)
 
+let media = "application/x-tar"
 let block = 512
 
 (* A field ends at its first NUL, or where it is full. *)

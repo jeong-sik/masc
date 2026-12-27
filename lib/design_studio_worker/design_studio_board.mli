@@ -14,7 +14,7 @@ val front : Kit.t -> from:int -> (Yojson.Safe.t, string) result
     have a draft, those with the newest first. [from] counts in both. *)
 
 val design : Kit.t -> Designs.t -> from:int -> (Yojson.Safe.t, string) result
-(** Its drafts, what people were asked and the words that they left at places of
-    its pictures, the newest first. [from] counts in all three. *)
+(** Its drafts, what people were asked, the words that they left at places of its
+    pictures and what went out, the newest first. [from] counts in all four. *)
 
 val pin : Pins.t -> Yojson.Safe.t

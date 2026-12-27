@@ -7,6 +7,9 @@ type t = {
   files : (string * string) list;  (** Each path, and the bytes there. *)
 }
 
+val media : string
+(** Of the tar. *)
+
 val read : design:string -> string -> (t, string) result
 (** Of the bytes of the tar. An [Error] goes on after a word for it: "the tar
     cannot be read: [it breaks off]". *)

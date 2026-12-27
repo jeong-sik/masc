@@ -60,6 +60,18 @@ test('what nobody changed is painted the same to the last point', { ...drawing, 
   assert.ok(first.equals(await painted()))
 })
 
+test('words are seen however far below the screen they stand', { ...drawing, timeout: 300_000 }, async t => {
+  const eyes = await startBrowser(browser!), LINES = 7, TIMES = 8
+  t.after(() => eyes.close())
+  // Each line is painted by itself, and the last ones are out of sight until a picture is taken. Now and then such a line came out without its letters.
+  const html = `<!doctype html><style>@keyframes come{from{opacity:0;translate:0 80px}} body{margin:0;background:#fff} p{margin:0 0 500px;padding:28px;background:${LOAF};color:#fff;animation:come linear both;animation-timeline:view();animation-range:entry 0% entry 100%}</style>${'<p>Rye at seven</p>'.repeat(LINES)}`
+  for (let i = 0; i < TIMES; i++) {
+    const page = await draw(eyes, html), { lines } = await page.see(PHONE)
+    await page.close()
+    assert.deepEqual([lines.length, lines.flatMap((l, k) => (l.shown && !l.absent ? [] : [k]))], [LINES, []], `the lines without letters in drawing ${i}`)
+  }
+})
+
 test('a page with a photograph of several megabytes is read like any other', { ...drawing, timeout: 120_000 }, async t => {
   const eyes = await startBrowser(browser!), loaf = { name: 'loaf.jpg', type: 'image/jpeg', data: Buffer.alloc(8_000_000, 1) }
   t.after(() => eyes.close())

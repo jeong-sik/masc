@@ -3273,21 +3273,27 @@ let test_retry_keeps_review_references () =
   let attempt index =
     E.Agent_core_runtime_attempt_started { runtime_id = None; attempt_index = Some index }
   in
+  let previous = "https://files.example.org/public-chart.png" in
   let media_ref = "https://files.example.org/earlier-figure.png" in
-  let generated = E.Agent_core_media_delta
+  let generated media_ref = E.Agent_core_media_delta
     { index = 0; media_type = "image/png"; media_ref
     ; source_type = Agent_core.Types.Base64_kind
     ; response = { response_generation = 1; response_scope = 0 } }
   in
   let _, reviews, sent, _ =
     run_reviewed (fun ~draft:_ -> Error "held")
-      [ reply_started; input; attempt 1; generated; reviewed_link "old note"; attempt 2
-      ; reply_details ("Revised report " ^ digest ^ " and " ^ media_ref); run_finished ]
+      [ E.Run_started { run_id = "earlier"; thread_id = "thread-post" }
+      ; generated previous; reply_started; input; attempt 1
+      ; generated media_ref; reviewed_link "old note"; attempt 2
+      ; reply_details ("Revised report " ^ digest ^ " and " ^ media_ref ^ " vs " ^ previous)
+      ; reply_finished ]
   in
   check (list string) "a refusal sends just the notice" [not_sent] sent;
   match reviews with
   | [draft, []] ->
     check bool "the current words remain" true (contains draft "Revised report");
+    check bool "a previous run cannot mask a public link in this draft" true
+      (contains draft previous);
     check bool "input stays private from before the first attempt" false (contains draft digest);
     check bool "an earlier output stays private" false (contains draft "earlier-figure");
     check bool "the old payload is gone" false (contains draft "old note")

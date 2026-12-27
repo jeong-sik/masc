@@ -1051,8 +1051,14 @@ let test_board_closes_during_reply () =
    | None -> Alcotest.fail "lost the draft"
    | Some form ->
        Alcotest.(check string) "draft" "ok" (Modal_form.modal_field_value ~key:"content" form);
-       Alcotest.(check bool) "editable after refusal" true
-         (Option.is_some form.error && not form.submitting));
+       Alcotest.(check bool) "the closed post leaves an editable draft and a notice" true
+         (not form.submitting && Option.is_some stopped.toast
+          && Option.is_some (Knowledge_board_store.comment_refusal ~post_id:closed.id stopped.knowledge));
+       let other_error = Some "earlier submission refused" in
+       let prior = { stopped with inline_modal = Some { form with error = other_error } } in
+       let after, _ = send prior in
+       Alcotest.(check (option string)) "closure does not replace a server error"
+         other_error (Option.bind after.inline_modal (fun modal -> modal.error)));
   let reopened = { open_post with updated_at_unix = Some 103. } in
   let comments cmds = List.filter_map (function
       | Cmd.Http_post { req = Cmd.Post_board_comment { post_id; parent_id; content; _ }; _ } ->
@@ -1070,6 +1076,12 @@ let test_board_closes_during_reply () =
   in
   Alcotest.(check (list (triple string (option string) string)))
     "reading a reopened post never sends a draft" [] (comments result);
+  (match reread.inline_modal with
+   | None -> Alcotest.fail "reopening lost the comment form"
+   | Some form ->
+       Alcotest.(check bool) "the closure clears without editing the draft" true
+         (Option.is_none form.error &&
+          Option.is_none (Knowledge_board_store.comment_refusal ~post_id:closed.id reread.knowledge)));
   Alcotest.(check (list (triple string (option string) string)))
     "Enter after the reply sends the original draft exactly once"
     [("topic", Some "parent", "ok")] (sends_original reread);

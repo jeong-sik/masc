@@ -48,9 +48,16 @@ let propose_goal form =
 
 let comment (form : Form.t) ~post_id ~parent_id =
   match Knowledge_board_store.comment_refusal ~post_id form.m.knowledge with
-  | Some reason ->
-      Form.warn form reason
-      |> Result.map (Update_board_mutation.recheck_closed_post ~now:form.now ~post_id)
+  | Some _ ->
+      (* The post can reopen while the form stays mounted. Its state is
+         shown from the current read, separate from errors on the draft. *)
+      let message =
+        Say.make
+          ~ko:"댓글을 보내지 않았습니다. 글이 다시 열리면 Enter로 보내세요."
+          ~en:"Comment not sent. Press Enter to send once the post reopens."
+      in
+      let next = Model.with_toast ~now:form.now ~level:Model.Toast_warning message form.m in
+      Ok (Update_board_mutation.recheck_closed_post ~now:form.now ~post_id (next, []))
   | None ->
       Form.post_numbered form (fun modal_submission_id ->
           Cmd.Post_board_comment

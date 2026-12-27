@@ -1,10 +1,10 @@
-import { useId, type KeyboardEvent, type ReactElement, type RefObject } from 'react'
+import { useId, type ReactElement } from 'react'
 import { COLOR_THEMES, PICTURE_THEMES, THEMES, isPictureTheme, type ColorTheme, type ThemePreset } from '../lib/appearance-names'
 import { resolveCopy } from '../lib/copy'
 import { html } from '../lib/html'
-import { focusNavigationControl, isUnmodifiedKeyDown, preventRepeatedEnter } from '../lib/keyboard'
 import { paletteKey, type LocalPalette } from '../lib/local-palettes'
 import { contrastHidesArtwork, updateUserPrefs, userPrefs } from '../lib/user-prefs'
+import { AppearanceOptions, type PickerControls } from './appearance-picker'
 
 const ILLUSTRATED = ['dark', ...PICTURE_THEMES] as const
 const OTHER_COLORS = COLOR_THEMES.filter(id => id !== 'dark')
@@ -21,34 +21,6 @@ const THEME_SWATCH: Readonly<Record<Exclude<ColorTheme, 'dark'>, { readonly bg: 
   'paper-sepia': { bg: 'oklch(0.955 0.020 82)', bar: 'oklch(0.24 0.024 62)', accent: 'oklch(0.47 0.145 74)' },
 }
 
-/** Between rows of different widths follow the closest centre, including after a resize. */
-function moveFocus(event: KeyboardEvent<HTMLDivElement>): void {
-  const target = event.target
-  if (!(target instanceof HTMLButtonElement) || !target.hasAttribute('data-theme-option') || !isUnmodifiedKeyDown(event)) return
-  const selector = 'button[data-theme-option]'
-  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') {
-    focusNavigationControl(event, selector, 'horizontal')
-    return
-  }
-  event.preventDefault()
-  const origin = target.getBoundingClientRect()
-  const direction = event.key === 'ArrowUp' ? -1 : 1
-  let best: HTMLButtonElement | null = null
-  let row = Infinity
-  let distance = Infinity
-  for (const option of event.currentTarget.querySelectorAll<HTMLButtonElement>(selector)) {
-    const rect = option.getBoundingClientRect()
-    const dy = (rect.top - origin.top) * direction
-    const dx = Math.abs((rect.left + rect.width / 2) - (origin.left + origin.width / 2))
-    if (dy > 0 && (dy < row || (dy === row && dx < distance))) {
-      best = option
-      row = dy
-      distance = dx
-    }
-  }
-  best?.focus()
-}
-
 function preview(theme: ThemePreset): ReactElement {
   if (theme === 'dark' || isPictureTheme(theme)) {
     return html`<span className="dl-print" aria-hidden="true"></span>`
@@ -62,13 +34,8 @@ function preview(theme: ThemePreset): ReactElement {
   `
 }
 
-interface ThemeChoicesProps {
-  readonly selectedRef?: RefObject<HTMLButtonElement | null>
-  readonly onChoose?: () => void
-}
-
 /** Moving focus visits the samples. Only activation changes the saved theme. */
-export function ThemeChoices({ selectedRef, onChoose }: ThemeChoicesProps): ReactElement {
+export function ThemeChoices({ selectedRef, onChoose }: Partial<PickerControls>): ReactElement {
   const { theme: current, palettes } = userPrefs.value
   const contrastNote = useId()
   const hidden = contrastHidesArtwork.value
@@ -84,7 +51,6 @@ export function ThemeChoices({ selectedRef, onChoose }: ThemeChoicesProps): Reac
         data-theme-option=${key}
         aria-pressed=${selected}
         aria-describedby=${hidden && (palette || isPictureTheme(theme)) ? contrastNote : undefined}
-        onKeyDown=${preventRepeatedEnter}
         onClick=${() => {
           if (!selected) updateUserPrefs({ theme: key })
           onChoose?.()
@@ -105,8 +71,7 @@ export function ThemeChoices({ selectedRef, onChoose }: ThemeChoicesProps): Reac
     `
   }
   return html`
-    <div className="dl-options" role="group" aria-label=${resolveCopy({ ko: '테마', en: 'Theme' })}
-      aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home End" onKeyDown=${moveFocus}>
+    <${AppearanceOptions} label=${resolveCopy({ ko: '테마', en: 'Theme' })}>
       ${hidden && html`
         <p id=${contrastNote} role="status" className="ap-muted">${resolveCopy({
           ko: '대비 설정을 해제하면 선택한 그림과 팔레트가 다시 보입니다.',
@@ -118,6 +83,6 @@ export function ThemeChoices({ selectedRef, onChoose }: ThemeChoicesProps): Reac
       ${palettes.length > 0 && html`
         <div className="up-theme-grid dl-local-grid">${palettes.map(p => option(p.base, p))}</div>
       `}
-    </div>
+    <//>
   `
 }

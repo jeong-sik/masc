@@ -5,6 +5,7 @@ import { PICTURE_IDS } from '../src/lib/picture-names.ts'
 import { PICTURE_THEMES } from '../src/lib/appearance-names.ts'
 import { keeperPath, ROUTE } from '../src/routes/paths.ts'
 import { waitForColours } from './theme-inspection.mjs'
+import { checkPictureGallery, choosePicture, linkedPicture } from './theme-chat-pictures.mjs'
 import { inspectCheckpointCleanup } from './checkpoint-inspection.mjs'
 
 async function readChat(chat) {
@@ -74,7 +75,7 @@ async function checkReadingPosition(page, visit) {
   const anchor = await read()
   assert.ok(anchor.scrollTop > 0)
   for (const id of PICTURE_IDS) {
-    await field.selectOption(id)
+    await choosePicture(page, field, id)
     await page.locator(`.kp-chat-main[data-illustration="${id}"]`).waitFor()
     await waitForColours(chat)
     await page.evaluate(() => document.fonts.ready)
@@ -82,7 +83,7 @@ async function checkReadingPosition(page, visit) {
     console.info('Reading position', id, anchor, position)
     assert.deepEqual(position, anchor)
   }
-  await field.selectOption('quiet')
+  await choosePicture(page, field, 'quiet')
   await page.locator('.kp-chat-main[data-illustration="quiet"]').waitFor()
   assert.deepEqual(await read(), anchor)
   await chat.locator('.kp-chat-jump').press('Enter')
@@ -127,7 +128,7 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
   }
   const checkInherited = async id => {
     await waitForPicture(id)
-    assert.equal(await field.inputValue(), '')
+    assert.equal(linkedPicture(page), '')
     await chat.locator('.kp-msg[data-role=assistant]').first().waitFor()
     const actual = await readChat(chat)
     console.info('Inherited chat', size, JSON.stringify(actual))
@@ -162,10 +163,10 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
     await page.keyboard.press('Enter')
     await frame.getByRole('dialog', { name: 'dawn' }).getByRole('link', { name: '대화 열기' }).click()
     await waitForPicture('lodge')
-    assert.equal(await field.inputValue(), 'lodge')
+    assert.equal(linkedPicture(page), 'lodge')
     await page.reload()
     await waitForPicture('lodge')
-    await field.selectOption('')
+    await choosePicture(page, field, '', mobile)
     await waitForPicture(null)
   }
   const draft = chat.locator('.kp-composer textarea.kp-textarea')
@@ -188,13 +189,13 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
       await kept()
     }
     // A linked conversation owns its picture until the reader clears it.
-    await field.selectOption('dusk')
+    await choosePicture(page, field, 'dusk', mobile)
     await choose('quiet')
     await waitForPicture('dusk')
-    assert.equal(await field.inputValue(), 'dusk')
+    assert.equal(linkedPicture(page), 'dusk')
     assert.equal((await readChat(chat)).dashboard, 'quiet')
     await kept()
-    await field.selectOption('')
+    await choosePicture(page, field, '', mobile)
     await waitForPicture('quiet')
     await chat.locator('.kp-chat-jump').press('Enter')
     assert.ok(await firstAnswer.evaluate(node => node === document.activeElement))
@@ -203,9 +204,11 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
     await waitForPicture(null)
   }
 
+  const visible = await checkPictureGallery({ page, opener: field, mobile, name: size + '-chat-pictures', capture })
+  assert(visible.includes('lodge') && visible.includes('btop') && !visible.includes('machine'))
   const base = await readChat(chat)
   for (const id of PICTURE_IDS) {
-    await field.selectOption(id)
+    await choosePicture(page, field, id, mobile)
     await waitForPicture(id)
     await kept()
     const current = await readChat(chat)
@@ -238,26 +241,31 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
   if (mobile) {
     const viewport = page.viewportSize()
     await page.setViewportSize({ width: 320, height: 568 })
-    await field.selectOption('lodge')
+    await choosePicture(page, field, 'lodge', mobile)
     await waitForPicture('lodge')
     await field.scrollIntoViewIfNeeded()
+    await checkPictureGallery({ page, opener: field, mobile, name: 'small-chat-pictures', capture })
     const small = await readChat(chat)
     console.info('Small phone chat', JSON.stringify(small))
     assert(!small.overflow && !small.outside && !small.overlap)
     await capture(page, 'small-conversation-lodge')
     await page.setViewportSize(viewport)
   }
-  await field.selectOption('lodge')
+  await choosePicture(page, field, 'lodge', mobile)
   await waitForPicture('lodge')
-  const saved = await field.inputValue()
+  const saved = linkedPicture(page)
   await page.emulateMedia({ forcedColors: 'active' })
   await waitForPicture(null)
-  assert.equal(await field.inputValue(), saved)
+  assert.equal(linkedPicture(page), saved)
+  const forced = await checkPictureGallery({
+    page, opener: field, mobile, name: size + '-contrast-pictures', contrast: true, capture,
+  })
+  assert(forced.includes('lodge'))
   await chat.locator('.kp-chat-jump').press('Enter')
   await chat.locator('[data-role=request_failure][data-chat-landmark]:focus').waitFor()
   await page.emulateMedia({ forcedColors: 'none' })
   await waitForPicture(saved)
-  await field.selectOption('')
+  await choosePicture(page, field, '', mobile)
   await waitForPicture(null)
   await kept()
 
@@ -272,12 +280,14 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
   const wrote = await input.elementHandle()
   if (mobile) await checkPersonalBar(page, personal, size, capture)
   const picker = personal.locator('.kp-chat-picture')
+  const own = await checkPictureGallery({ page, opener: picker, mobile, name: size + '-personal-pictures', capture })
+  assert(own.includes('lodge') && own.includes('ink') && !own.includes('btop'))
   for (const [id, destination] of [
     ['lodge', '[data-testid=ma-turn-failed]'],
     ['ink', 'article[data-role=assistant]'],
     ['btop', null],
   ]) {
-    await picker.selectOption(id)
+    await choosePicture(page, picker, id, mobile)
     await waitForPicture(id)
     const jump = personal.locator('.kp-chat-jump')
     if (destination) {
@@ -297,7 +307,7 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
   if (mobile) {
     await page.setViewportSize({ width: 320, height: 568 })
     await checkPersonalBar(page, personal, 'small', capture)
-    await picker.selectOption('lodge')
+    await choosePicture(page, picker, 'lodge', mobile)
     await waitForPicture('lodge')
     await personal.locator('.kp-chat-jump').press('Enter')
     const failed = personal.locator('[data-testid=ma-turn-failed]:focus')

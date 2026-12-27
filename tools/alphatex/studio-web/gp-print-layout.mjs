@@ -1,17 +1,17 @@
-import { printPapers } from './score-print-layout.mjs'
+import { renderWithBreaks } from './gp-print-breaks.mjs'
+import { printEdge as edge, printStyle } from './gp-print-style.mjs'
 import { paperPage, scorePrintFont } from './score-print-page.mjs'
 
 const ns = 'http://www.w3.org/2000/svg'
-const footer = 26, edge = 6
-const textSize = 12
 
 // The editor retains the score, its staff flags and its beat identities.
 // Use the same model copy as alphaTab's worker, without a GP or MIDI rewrite.
 function printCopy(engine, score, settings, { profile, tracks, title }) {
   const converter = engine.model.JsonConverter
   const copy = converter.jsObjectToScore(converter.scoreToJsObject(score), settings)
-  copy.title = title
-  if (!['source', 'score-tab', 'score', 'tab'].includes(profile)) throw new Error('보표를 선택하세요.')
+  copy.title = title ?? score.title
+  if (!['source', 'score-tab', 'score', 'tab', 'numbered', 'slash'].includes(profile))
+    throw new Error('보표를 선택하세요.')
   for (const index of tracks) {
     const track = copy.tracks[index]
     if (!track?.staves.length) throw new Error('출력할 트랙의 보표를 확인하세요.')
@@ -24,9 +24,10 @@ function printCopy(engine, score, settings, { profile, tracks, title }) {
       }
       // A global Tab profile would drop a percussion or piano staff from
       // a mixed score. Select the printable staves on each part instead.
-      staff.showTablature = fretted && profile !== 'score'
-      staff.showStandardNotation = !fretted || profile !== 'tab'
-      staff.showNumbered = staff.showSlash = false
+      staff.showTablature = fretted && (profile === 'score-tab' || profile === 'tab')
+      staff.showNumbered = profile === 'numbered' && !staff.isPercussion
+      staff.showSlash = profile === 'slash'
+      staff.showStandardNotation = !staff.showNumbered && !staff.showSlash && !(profile === 'tab' && fretted)
     }
   }
   return copy
@@ -70,6 +71,10 @@ function renderSystems(engine, score, options, settings, lineWidth) {
   settings.notation.elements.set(engine.NotationElement.BarNumber, barNumbers)
   const copy = printCopy(engine, score, settings, options)
   if (layout === 'source' && first > 1) beginAt(tracks.length === 1 ? copy.tracks[tracks[0]] : copy, first)
+  return renderWithBreaks(engine, copy, settings, options, () => renderRows(engine, copy, tracks, settings, lineWidth))
+}
+
+function renderRows(engine, copy, tracks, settings, lineWidth) {
   const renderer = new engine.rendering.ScoreRenderer(settings)
   renderer.width = lineWidth
   const rows = []
@@ -121,21 +126,15 @@ function systemsOf(rows, first, last) {
 }
 
 export function gpPrintLayout(engine, score, options) {
-  const { paper, orientation, staff, margin, first, last, tracks } = options
-  const size = printPapers.get(paper)
-  if (!size || !['landscape', 'portrait'].includes(orientation)) throw new Error('용지와 방향을 선택하세요.')
+  const { first, last, tracks } = options
   if (!tracks.length) throw new Error('트랙을 하나 이상 고르세요.')
+  if (tracks.some(i => !Number.isInteger(i) || !score.tracks[i]) || new Set(tracks).size !== tracks.length)
+    throw new Error('출력할 트랙을 다시 선택하세요.')
   if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last > score.masterBars.length || first > last)
     throw new Error('1~' + score.masterBars.length + '마디 사이에서 시작과 끝을 선택하세요.')
-  if (!Number.isFinite(staff) || staff <= 0) throw new Error('오선 높이를 선택하세요.')
   const settings = new engine.Settings()
-  const fontSize = settings.display.resources.engravingSettings.musicFontSize
-  const units = fontSize / staff
-  const [widthMm, heightMm] = orientation === 'landscape' ? [size[1], size[0]] : size
-  const width = units * widthMm, height = units * heightMm, inset = units * margin
-  const lineWidth = Math.floor(width - 2 * inset), available = height - 2 * inset - footer
-  if (!Number.isFinite(margin) || margin < 0 || lineWidth <= 2 * edge + fontSize || available < fontSize)
-    throw new Error('여백을 줄이거나 더 큰 용지를 선택하세요.')
+  const style = printStyle(engine, score, options, settings)
+  const { left, top, text, lineWidth, available } = style
   const rows = renderSystems(engine, score, options, settings, lineWidth)
   const pages = [[]]
   let y = 0, reduced = false
@@ -148,10 +147,10 @@ export function gpPrintLayout(engine, score, options) {
       pages.push([])
       y = 0
     }
-    pages.at(-1).push({ ...system, x: (width - w * scale) / 2, y: inset + y, scale })
+    pages.at(-1).push({ ...system, x: left + (lineWidth - w * scale) / 2, y: top + text.top + y, scale })
     y += h * scale
   }
-  return { pages, paper, orientation, width, height, widthMm, heightMm, inset, fontSize, reduced }
+  return { ...style, pages, reduced }
 }
 
 function add(parent, tag, attributes) {
@@ -196,8 +195,29 @@ function drawing(parent, raw, fontSize) {
   for (const child of svg.children) append(child, parent)
 }
 
-export function gpPrintPage(book, { tracks, title, pageNumbers, names }, index) {
+function pageLabels(sheet, book, index) {
+  const { text, left, top, height, bottom, lineWidth } = book
+  const { header, footer, number } = text.labels(index + 1, book.pages.length)
+  const y = height - bottom - edge
+  const reserved = number ? Math.min(lineWidth / 2, (number.length + 1) * text.size) : 0
+  function label(part, value, x, y, room, anchor = 'start') {
+    if (!value.trim()) return
+    const node = add(sheet, 'text', { x, y, 'data-page-text': part, 'font-family': text.family,
+      'font-size': text.size, 'text-anchor': anchor })
+    node.textContent = value
+    if (value.length * text.size > room) {
+      node.setAttribute('textLength', String(room))
+      node.setAttribute('lengthAdjust', 'spacingAndGlyphs')
+    }
+  }
+  label('header', header, left, top + text.size, lineWidth)
+  label('footer', footer, left, y, lineWidth - reserved)
+  label('number', number, left + lineWidth, y, reserved, 'end')
+}
+
+export function gpPrintPage(book, { tracks, title }, index) {
   const sheet = paperPage(book, title, index)
+  sheet.setAttribute('font-family', book.text.family)
   sheet.dataset.tracks = tracks.join(' ')
   for (const system of book.pages[index]) {
     const block = add(sheet, 'g', {
@@ -211,16 +231,6 @@ export function gpPrintPage(book, { tracks, title, pageNumbers, names }, index) 
       offset += row.height
     }
   }
-  const y = book.height - book.inset - edge
-  const room = book.width - 2 * book.inset
-  const part = add(sheet, 'text', { x: book.inset, y, 'font-size': textSize })
-  part.textContent = names.join(' · ')
-  const max = room - (pageNumbers ? textSize * 7 : 0)
-  if (part.textContent.length * textSize > max && max > 0) {
-    part.setAttribute('textLength', String(max))
-    part.setAttribute('lengthAdjust', 'spacingAndGlyphs')
-  }
-  if (pageNumbers) add(sheet, 'text', { x: book.width - book.inset, y, 'text-anchor': 'end', 'font-size': textSize })
-    .textContent = (index + 1) + ' / ' + book.pages.length
+  pageLabels(sheet, book, index)
   return sheet
 }

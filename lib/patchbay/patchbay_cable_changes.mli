@@ -8,8 +8,9 @@ type t = {
 
 val between :
   before:Patchbay_signal.cable list -> after:Patchbay_signal.cable list -> t
-(** One-to-one matching. Removed and added cables keep their respective
-    document order. Reviewers and judges belong to a route even though the
-    printed jack address omits them. *)
+(** One-to-one matching. The order of conditions within each [all] is
+    ignored, including under a negation. Returned cables preserve the
+    document's order and conditions. Reviewers and judges belong to a
+    route even though the printed jack address omits them. *)
 
 val is_empty : t -> bool

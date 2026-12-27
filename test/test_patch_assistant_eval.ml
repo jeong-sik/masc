@@ -64,7 +64,33 @@ let check_case file () =
       verdict "changed owner" false (Proposed {patch with authority=P.Owned (P.Owner.of_string "someone")});
       verdict "enabled without consent" false (Proposed {patch with enabled=true})
 
+let check_gate_order () =
+  let patch, cable =
+    match (read "approval-gate.toml").expected with
+    | Wiring ({ cables = [cable]; _ } as patch) -> patch, cable
+    | Wiring _ | Reply_only _ -> Alcotest.fail "expected one gated connection"
+  in
+  let gated id text =
+    match P.parse_gate text with
+    | Ok condition -> {cable with id; gate = Some condition}
+    | Error message -> Alcotest.fail message
+  in
+  let original = gated "original" "all(approval_clear,not(all(group_has_idle:release,true)))" in
+  let reordered = gated "reordered" "all(not(all(true,group_has_idle:release)),approval_clear)" in
+  let expected = Wiring {patch with cables = [original]} in
+  let accepts cables = correct expected (Proposed {patch with cables}) in
+  Alcotest.(check bool) "nested order under not" true (accepts [reordered]);
+  Alcotest.(check bool) "removing not changes delivery" false
+    (accepts [gated "positive" "all(all(true,group_has_idle:release),approval_clear)"]);
+  Alcotest.(check bool) "reordered duplicate still counts twice" false
+    (accepts [original; reordered]);
+  let changes = Patchbay_cable_changes.between ~before:[original] ~after:[original; reordered] in
+  Alcotest.(check bool) "the extra cable keeps its submitted order" true
+    (changes.removed = [] && changes.added = [reordered])
+
 let () =
   let cases = names () in
   Alcotest.run "patch assistant evaluation"
-    ["requests", List.map (fun file -> Alcotest.test_case file `Quick (check_case file)) cases]
+    [ "requests", List.map (fun file -> Alcotest.test_case file `Quick (check_case file)) cases
+    ; "connections", [Alcotest.test_case "gate order" `Quick check_gate_order]
+    ]

@@ -14,6 +14,14 @@ module Route = Map.Make (struct
   let compare = Stdlib.compare
 end)
 
+(* Only the comparison key is ordered. Keep the draft's evaluation order
+   and repeated conditions in the cables returned to the caller. *)
+let rec gate_key (gate : Signal.gate_condition) : Signal.gate_condition =
+  match gate with
+  | Gate_all terms -> Gate_all (List.sort Stdlib.compare (List.map gate_key terms))
+  | Gate_not inner -> Gate_not (gate_key inner)
+  | Gate_const _ | Gate_goal_phase_is _ | Gate_group_has_idle _ | Gate_approval_clear -> gate
+
 let route (cable : Signal.cable) =
   let filter : Signal.cable_filter =
     match cable.filter with
@@ -24,7 +32,7 @@ let route (cable : Signal.cable) =
     | (Filter_channels Every_channel | Filter_any | Filter_verdict _
       | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _) as other -> other
   in
-  Signal.ends_of_cable cable, cable.wake, filter, cable.exclude_actor, cable.gate
+  Signal.ends_of_cable cable, cable.wake, filter, cable.exclude_actor, Option.map gate_key cable.gate
 
 let unmatched candidates against =
   let counts = List.fold_left (fun counts cable ->

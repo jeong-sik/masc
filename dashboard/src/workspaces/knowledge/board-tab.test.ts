@@ -266,6 +266,30 @@ describe('the list', () => {
     expect(list().getByText('Title of p-1')).toBeTruthy()
   })
 
+  it('drops both posts and Hearths when the same account can no longer read the list', async () => {
+    const reader = makeSignedInSession({ role: 'admin' })
+    authSession.value = reader
+    openBoard([fakePost('p-1', { hearth: 'lab' })])
+    await screen.findByText('Body of p-1')
+    expect(within(hearths()).getByRole('option', { name: /#lab/ })).toBeTruthy()
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : input, 'http://dashboard.test')
+      if (url.pathname === '/api/v1/auth/whoami') {
+        return Response.json({ principal: { kind: 'human', id: reader.accountId }, role: reader.role })
+      }
+      return board.fetch(input, init)
+    })
+    board.instead.set('BoardListQuery', () => Response.json({ error: 'no list access' }, { status: 403 }))
+    announce('p-2')
+    await waitFor(() => expect(list().queryByText('Title of p-1')).toBeNull())
+    expect(list().queryByLabelText('Hearth')).toBeNull()
+
+    board.instead.delete('BoardListQuery')
+    readAgain()
+    await list().findByText('Title of p-1')
+    expect(within(hearths()).getByRole('option', { name: /#lab/ })).toBeTruthy()
+  })
+
   it('shows no post of the last filter under one that cannot be read, and still leads to the other Hearths', async () => {
     // The post is in the Hearth that is picked, so a list that still had it could show it.
     openBoard([fakePost('p-1', { hearth: 'lab' }), fakePost('p-2', { hearth: 'ops' })])

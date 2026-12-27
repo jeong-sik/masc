@@ -1858,6 +1858,7 @@ class QuickSetup(unittest.TestCase):
     def test_the_sandbox_screen_takes_over_when_quick_setup_cannot_finish(self):
         with patch.object(SETUP, 'quick_sandbox', return_value=None), \
                 patch.object(SETUP, 'select_sandbox', return_value=None) as screen, \
+                patch.object(SETUP.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)), \
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(SETUP.sandbox_journey('/bin/masc', '/workspace', 8945, quick_backend='apple_container'), 0)
         screen.assert_called_once_with('/bin/masc', '/workspace', port=8945)

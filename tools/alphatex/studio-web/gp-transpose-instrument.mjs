@@ -48,7 +48,13 @@ export function writeInstrument(tree, staff, pos, { tuning, capo }) {
   const { part, stave } = settings(tree, pos)
   const single = staff.track.staves.length === 1
   if (!stave && !single) throw new Error('이 파일에서는 선택한 보표의 조율을 따로 바꿀 수 없습니다.')
-  const targets = key => stave && single && property(part, key) ? [stave, part] : [stave ?? part]
+  function targets(key) {
+    // A single-staff GP can keep this property only on the track.
+    // Keep its existing owner so it cannot be shadowed on the next edit.
+    if (!stave) return [part]
+    if (!single || !property(part, key)) return [stave]
+    return property(stave, key) ? [stave, part] : [part]
+  }
   if (capo !== staff.capo) {
     for (const owner of targets('CapoFret')) setProperty(owner, 'CapoFret', 'Fret', capo)
   }

@@ -123,6 +123,9 @@ it('respects track-level GPIF tuning and capo when the file omits a fret count',
   const copy = reopen(editor)
   expect(tab(copy)).toMatchObject({ tuning: tunings['Drop D'], capo: 1 })
   expect(note(copy)).toMatchObject({ fret: 1, realValue: 40 })
+  const stave = staffXml(copy.current.tree)
+  expect(property(stave, 'CapoFret')).toBeUndefined()
+  expect(property(stave, 'Tuning')).toBeUndefined()
 })
 
 it('keeps a custom tuning label and preserves each brushed attack when the closest strings are reversed', () => {

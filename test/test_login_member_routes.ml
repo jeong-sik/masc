@@ -1038,7 +1038,11 @@ let the_word_for_the_keeper_of_a_tool_is_how_the_call_is_judged () =
     List.iter
       (fun tool ->
         match Tool_catalog.keeper_column tool with
-        | Some (Keeper_access_scope.Names_keeper { argument = _; scope }) ->
+        | Some
+            ( Keeper_access_scope.Names_keeper { argument = _; scope }
+            | Keeper_access_scope.Names_keeper_or_agent { argument = _; scope }
+            | Keeper_access_scope.Names_keeper_maybe_unregistered
+                { argument = _; allowed_by = _; scope } ) ->
           List.iter
             (fun (who, user_id, is_admin, own, somebody_elses) ->
               Alcotest.(check (list bool))

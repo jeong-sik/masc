@@ -736,13 +736,24 @@ type excluded_keeper_active_task_owner = {
   exclusion_reason : Keeper_runtime.autoboot_exclusion_reason;
 }
 
+(* What the active-task-owner scan could not read. *)
+type scan_source =
+  | Backlog
+  | Authorization_log
+  | Keeper_files of string
+
+let scan_source_to_string = function
+  | Backlog -> "backlog"
+  | Authorization_log -> "authorization log"
+  | Keeper_files keeper_name -> keeper_name
+
 type active_task_owner_fiber_scan = {
   active_task_owner_without_executable_fibers :
     active_task_owner_without_executable_fiber list;
   completion_authority_pending_tasks : completion_authority_pending_task list;
   non_keeper_active_task_owners : non_keeper_active_task_owner list;
   excluded_keeper_active_task_owners : excluded_keeper_active_task_owner list;
-  active_task_owner_scan_errors : (string * string) list;
+  active_task_owner_scan_errors : (scan_source * string) list;
 }
 
 let empty_active_task_owner_fiber_scan =
@@ -1040,12 +1051,16 @@ let active_task_owner_fiber_scan reading ~executable_names =
     | Error _ -> None
   in
   let meta_read_errors = binding_scan.binding_read_errors in
-  let keeper_read_errors = meta_read_errors @ binding_scan.profile_read_errors in
+  let keeper_read_errors =
+    List.map
+      (fun (keeper_name, detail) -> Keeper_files keeper_name, detail)
+      (meta_read_errors @ binding_scan.profile_read_errors)
+  in
   let clients = authz_client_names () in
   let client_read_errors =
     match clients with
     | Ok (_ : String_set.t) -> []
-    | Error detail -> [ ("authorization log", detail) ]
+    | Error detail -> [ Authorization_log, detail ]
   in
   match Workspace.read_backlog_observation_with_source_r reading.scope with
   | Error err ->
@@ -1055,7 +1070,7 @@ let active_task_owner_fiber_scan reading ~executable_names =
         non_keeper_active_task_owners = [];
         excluded_keeper_active_task_owners = [];
         active_task_owner_scan_errors =
-          ("backlog", err) :: keeper_read_errors;
+          (Backlog, err) :: (keeper_read_errors @ client_read_errors);
       }
   | Ok observation ->
       let backlog = observation.observed_backlog in
@@ -1063,7 +1078,7 @@ let active_task_owner_fiber_scan reading ~executable_names =
         match observation.recovered_from with
         | None -> []
         | Some recovery ->
-          [ ( "backlog"
+          [ ( Backlog
             , Printf.sprintf
                 "primary backlog unavailable; observing recovery snapshot at %s: %s"
                 recovery.recovery_path
@@ -1261,7 +1276,9 @@ let judge_fleet
   in
   let backlog_observation_degraded =
     List.exists
-      (fun (source, _) -> String.equal source "backlog")
+      (function
+        | Backlog, (_ : string) -> true
+        | (Authorization_log | Keeper_files (_ : string)), (_ : string) -> false)
       active_task_owner_scan.active_task_owner_scan_errors
   in
   let no_executable_keeper_fibers = target_count > 0 && executable_count = 0 in
@@ -1314,7 +1331,7 @@ let judge_fleet
        every real count replaced by null.
 
        That disagreement is reachable on its own. The term is true when the
-       active-task-owner scan carries a "backlog" error, and one of those is
+       active-task-owner scan carries a [Backlog] error, and one of those is
        raised on a *successful* mirror recovery, where
        [observation.recovered_from] is [Some _] because the primary backlog
        file could not be read. Every Keeper can be healthy and this term
@@ -1483,7 +1500,9 @@ let keeper_fleet_safety_health_json
       , `String active_task_owner_fiber_scan_semantics )
     ; count_field "active_task_owner_scan_error_count"
         active_task_owner_scan.active_task_owner_scan_errors
-    ; rows_field "active_task_owner_scan_errors" (read_error_json "source")
+    ; rows_field "active_task_owner_scan_errors"
+        (fun (source, error) ->
+          read_error_json "source" (scan_source_to_string source, error))
         active_task_owner_scan.active_task_owner_scan_errors
     ; ( "reaction_capacity_below_target"
       , `Bool judgement.reaction_capacity_below_target )

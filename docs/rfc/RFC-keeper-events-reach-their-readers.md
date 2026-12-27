@@ -458,12 +458,14 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 - 도구 목록(`lib/tool/tool_catalog_entries.ml`)의 행마다 Keeper 칸을 적는다.
   - 행을 만드는 함수가 이 칸을 필수 인자로 받는다. 칸을 적지 않은 새 도구는 컴파일되지 않는다. MSX 도구처럼 목록을 만들어 붙이는 행도 같다.
   - resource 는 resource 를 고르는 `match` 가 같은 칸을 돌려준다.
-- 칸은 다섯 중 하나다.
+- 칸은 일곱 중 하나다.
 
 | 칸 | 뜻 | 판정 |
 |---|---|---|
 | `No_keeper` | Keeper 의 원문을 싣지 않고 Keeper 를 움직이지 않는다. 상태 칸은 실어도 된다 | 하지 않는다 |
 | `Names_keeper` | 인자 하나가 Keeper 이름이다. 칸에 인자 이름과 범위를 적는다 | executor 가 이름을 바꿔 판정하고, 판정한 이름을 handler 에 넘긴다. 거짓이면 부르지 않고 거절한다 |
+| `Names_keeper_or_agent` | `Names_keeper` 와 같고, 그 인자에 Keeper 가 아닌 agent 의 이름도 온다 | Keeper 이름이면 `Names_keeper` 처럼 판정한다. agent 는 원문이 없으니 판정하지 않는다 |
+| `Names_keeper_maybe_unregistered` | `Names_keeper` 와 같고, 아직 없는 Keeper 의 이름도 온다. 그것을 허락하는 인자의 이름도 칸에 적는다 | 그 인자가 `true` 이고 부른 쪽에 `CanAdmin` 이 있으면 없는 Keeper 도 지나간다. 그 밖에는 `Names_keeper` 와 같다 |
 | `Resolves_keeper` | 목록, schedule id, 확인 토큰처럼 다른 인자가 Keeper 를 가리킨다 | handler 가 Keeper 를 찾은 뒤 부른 쪽 값으로 판정한다 |
 | `Carries_keepers` | 여러 Keeper 의 행이나 Keeper 의 원문 칸을 싣는다 | handler 가 부른 쪽 값으로 못 읽는 Keeper 의 행이나 원문 칸을 뺀다. 무엇을 빼는지는 아래 표에 도구마다 적는다 |
 | `Own_keepers` | 부른 사람 자신의 Keeper 만 고른다. Keeper 가 자기 턴에서 부르는 도구는 그 턴의 Keeper 다 | 하지 않는다. handler 가 부른 사람이나 턴의 Keeper 로 찾는다 |
@@ -473,7 +475,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - 그렇게 만든 예약은 `CanAdmin` 을 가진 부름만 읽는다. 아직 주인이 없는 Keeper 라서, 만든 사람도 못 읽으면 아무도 그 예약을 찾지 못한다.
 - HTTP 경로의 권한 키(`channel_gate` 같은 `Server_route.Tool` 의 이름)는 MCP 도구가 아니다. 도구 목록에서 따로 두고 칸을 적지 않는다. 그 경로가 Keeper 를 다루면 경로가 판정한다(D4).
 - PAT 로 Keeper 를 바꾸는 도구는 HTTP 처럼 PAT 범위에 `Manage_own_keeper` 도 있어야 한다.
-  - 바꾸는 도구는 Keeper 칸이 `Names_keeper` 나 `Resolves_keeper` 이고 범위가 `Private_read` 가 아닌 도구다. `Carries_keepers` 는 읽는 도구다.
+  - 바꾸는 도구는 Keeper 칸이 `Names_keeper`·`Names_keeper_maybe_unregistered`·`Resolves_keeper` 이고 범위가 `Private_read` 가 아닌 도구다. `Carries_keepers` 는 읽는 도구다.
   - 도구 목록의 `readonly` 값은 보지 않는다. 그 값은 비어 있을 수 있고, runtime 이 덮어쓴다(`lib/tool/tool_dispatch.ml`의 `publish_spec`).
   - HTTP 의 Keeper 하위 경로도 안전하지 않은 method 에만 이 효과를 본다(`Keeper_access.pat_allows_keeper_mutation`, `lib/keeper_access.ml`).
   - 턴을 보내는 HTTP 길(chat/stream, AG-UI 실행)은 method 를 보지 않는다. 운영자 Keeper 에서는 판정이 이 효과를 본다(아래 PAT 효과). 사람 Keeper 에서는 지금 `Use_tool` 만 본다. 사람 Keeper 에서도 MCP 의 `masc_keeper_delegate` 처럼 PAT 범위에 `Manage_own_keeper` 가 있어야 한다(§6-8).
@@ -486,8 +488,10 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 
 | 칸 | 범위와 하는 일 | 도구·resource |
 |---|---|---|
-| `Names_keeper` | `Private_read` | `masc_agent_timeline`, `masc_keeper_delegate_status`, `masc_keeper_delegate_list`, `masc://keepers/{keeper}/memory`, `masc://keepers/{keeper}/memory/health` |
-| `Names_keeper` | `Private_mutate` | `masc_keeper_msg`, `masc_keeper_delegate`, `masc_keeper_delegate_cancel`, `masc_schedule_create`, `keeper_name` 을 준 `masc_lane_evidence` |
+| `Names_keeper_or_agent` | `Private_read` | `masc_agent_timeline` |
+| `Names_keeper_maybe_unregistered` | `Private_mutate` | `masc_schedule_create` |
+| `Names_keeper` | `Private_read` | `masc_keeper_delegate_status`, `masc_keeper_delegate_list`, `masc://keepers/{keeper}/memory`, `masc://keepers/{keeper}/memory/health` |
+| `Names_keeper` | `Private_mutate` | `masc_keeper_msg`, `masc_keeper_delegate`, `masc_keeper_delegate_cancel`, `keeper_name` 을 준 `masc_lane_evidence` |
 | `Names_keeper` | `Sandbox_or_stop` | `masc_keeper_sandbox_start`, `masc_keeper_down` |
 | `Names_keeper` | `Operator_admin` | 있는 Keeper 를 켜는 `masc_keeper_up`, `masc_keeper_clear`, `masc_keeper_reset`, `masc_operator_board_attention_quarantine_requeue` |
 | `Resolves_keeper` | 원소마다 `Private_read`. 거짓인 원소는 지금 있는 원소별 오류로 답한다 | `masc_keeper_delegate_status_many` |

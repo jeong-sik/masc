@@ -1126,11 +1126,13 @@ let test_health_json_owner_rows_answer_from_each_keepers_own_reads () =
            |> member "active_task_owner_without_executable_fiber_count"
            |> to_int)))
 
+(* The Keeper bears the name of the other thing the scan reads: its unreadable
+   file says nothing of the backlog, which reads. *)
 let test_health_json_preserves_active_task_owner_meta_read_error () =
   with_temp_dir "health-active-task-owner-meta-read-error" (fun dir ->
     let config_root = make_base_path_config_root dir in
     Sys.remove (Filename.concat (Filename.concat config_root "keepers") "example.toml");
-    write_config_root_keeper_toml config_root "broken";
+    write_config_root_keeper_toml config_root "backlog";
     Adopted_workspace.with_adopted (Some dir) @@ fun () ->
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
     Config_dir_resolver.reset ();
@@ -1142,9 +1144,9 @@ let test_health_json_preserves_active_task_owner_meta_read_error () =
         let state = Mcp_server.For_testing.create_state ~base_path:dir in
         Server_auth.For_testing.restore_server_state @@ Some state;
         let config = Mcp_server.workspace_config state in
-        write_file (Keeper_types_profile.keeper_meta_path config "broken")
+        write_file (Keeper_types_profile.keeper_meta_path config "backlog")
           "{ invalid keeper meta";
-        let assignee = "keeper-broken-agent" in
+        let assignee = "keeper-backlog-agent" in
         let task =
           make_task
             ~id:"task-active-owner-corrupt-meta"
@@ -1201,8 +1203,8 @@ let test_health_json_preserves_active_task_owner_meta_read_error () =
            |> to_int);
         Alcotest.(check int) "health preserves active owner scan error" 1
           (fleet_safety |> member "active_task_owner_scan_error_count" |> to_int);
-        Alcotest.(check (list string)) "health records broken keeper scan error"
-          [ "broken" ]
+        Alcotest.(check (list string)) "health names the Keeper whose file is unreadable"
+          [ "backlog" ]
           (fleet_safety |> member "active_task_owner_scan_errors" |> to_list
            |> List.map (fun row -> row |> member "source" |> to_string));
         Alcotest.(check bool) "health does not ask action for incomplete scan"

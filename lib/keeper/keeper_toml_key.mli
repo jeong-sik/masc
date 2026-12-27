@@ -54,6 +54,10 @@ type kind =
 
 val kind : t -> kind
 
+val reload_scope : t -> Shared_types.Config_reload_scope.t
+(** When a saved value takes effect. The settings screen says it beside the key,
+    and the answer to a save says it of the keys that were written. *)
+
 val table_and_key : t -> string * string
 (** The table the key sits in and its name there: [("keeper.tools", "deny")]. *)
 

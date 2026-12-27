@@ -26,6 +26,11 @@ val name : id -> string
 
 val of_name : string -> id option
 
+val has_dynamic_ports : id -> bool
+(** Whether a declaration of the package makes its own ports: each webhook and
+    each trigger is one. The other packages have the ports their manifest
+    lists. *)
+
 type file = { path : string; contents : string }
 (** [path] is relative to the package folder and uses [/] between segments. *)
 

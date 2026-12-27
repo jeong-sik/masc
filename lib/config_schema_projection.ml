@@ -1416,8 +1416,7 @@ let keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime ~group_kind ~
     then Prov_keeper
     else Prov_default
   in
-  let field ~cat ~kind ?(writable = true) ?(default_value = Val_null) ?(reload = Next_turn)
-      ~description toml_key =
+  let field ~cat ~kind ?(writable = true) ?(default_value = Val_null) ~description toml_key =
     let table, key = Keeper_toml_key.table_and_key toml_key in
     let full_key = Keeper_toml_key.full_name toml_key in
     let written = lookup full_key in
@@ -1436,7 +1435,7 @@ let keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime ~group_kind ~
         ; provenance = prov_of full_key
         ; value_state = (if Option.is_some written then Written_unshipped else Inherited)
         ; shipped_value = None
-        ; reload_scope = reload
+        ; reload_scope = Keeper_toml_key.reload_scope toml_key
         ; secret = false
         ; writable
         ; description
@@ -1485,7 +1484,6 @@ let keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime ~group_kind ~
     match key with
     | Name ->
       field key ~cat:Cat_keepers_autonomy ~kind:Config_field_kind.Line ~writable:is_create
-        ~reload:Restart_required
         ~description:"Canonical Keeper identifier matching filename <name>.toml"
     | Group ->
       field key ~cat:Cat_keepers_autonomy ~kind:group_kind
@@ -1589,7 +1587,7 @@ let keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime ~group_kind ~
         ~description:"Ordered skill package names loaded into this Keeper's context"
     | Voice_always_allow ->
       field key ~cat:Cat_economy_connectors ~kind:Config_field_kind.Boolean
-        ~default_value:(Val_bool false) ~reload:Hot_reload
+        ~default_value:(Val_bool false)
         ~description:"Allow voice bridge calls without per-turn confirmation"
     | Telemetry_feedback_enabled ->
       field key ~cat:Cat_observability_ops ~kind:Config_field_kind.Boolean

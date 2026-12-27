@@ -854,15 +854,23 @@ non-exportable Web Crypto key and keyed digests paired with pending IDs.
 If the page cannot save an ID it stops before sending. Allow site storage
 and use HTTPS or a loopback address.
 
-Only a confirmed receipt releases its own ID. A lost response or temporary
-refusal keeps it available for a retry. Once accepted and confirmed, entering
-the same details again starts a new request. If the browser reports that the
-ID could not be released, the same details may return the previous receipt.
+The station returns the original receipt for a repeated ID. The form explains
+that it found an earlier request and leaves your entries in place. To request
+the same song again, choose **Send request** once more. A fresh acceptance
+clears the submitted song and message. Edits made during a send stay in place.
+
+While the station is reading, **Check receipt only** looks up the pending ID
+for the details in the form. This cannot add a request, even if the reading
+ends before the station answers. A missing receipt or a temporary refusal
+keeps the ID available. A confirmed receipt releases only its own ID. If
+the station reports that the details no longer match, the browser releases
+that ID too. Review the details before sending a new request. If the browser
+cannot clear the ID, the same details may return the previous receipt.
 Changing browser profiles, clearing site data, or switching between a private
 and a public address breaks this continuity. Check with the station before
 repeating an unconfirmed request in those cases.
 
-### Voice session costs
+### Voice sessions and costs
 
 The start buttons use paid [OpenAI Live](https://developers.openai.com/api/docs/guides/live)
 sessions. Voice time accumulates per session. Listener tools can incur

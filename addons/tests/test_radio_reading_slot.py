@@ -505,17 +505,22 @@ async function main() {
     if (id) els.set(id, el);
     return el;
   };
-  ["request-form", "request-submit", "req-feedback", "req-query", "req-listener", "req-note",
+  ["request-form", "request-submit", "request-retry", "req-feedback", "req-query", "req-listener", "req-note",
    "req-track-id", "req-video", "discover-results", "discover-status"].forEach(makeEl);
   const polls = [];
   let reading = false, deferred = false;
   let holdAir = null;
-  const received = () => ({ ok: true, status: 201, json: async () => ({ accepted: true, request_id: "test-request", channel: "main" }) });
+  const received = (repeated = false) => ({ ok: true, status: 201, json: async () => ({
+    accepted: true, request_id: "test-request", channel: "main", repeated,
+  }) });
   let answer = () => Promise.resolve(received());
+  let previous = null;
+  const posts = [];
   const ctx = {
     window: null,
     RadioRequestReceipts: {
-      async reserve() { return { id: require("node:crypto").randomBytes(16).toString("hex"), confirm() {} }; },
+      async reserve() { return { id: require("node:crypto").randomBytes(16).toString("hex"), release() {} }; },
+      async lookup() { return previous; },
     },
     document: {
       title: "", getElementById: (id) => els.get(id) || makeEl(id),
@@ -529,8 +534,11 @@ async function main() {
     setTimeout: () => 1, clearTimeout: () => {},
     setInterval: (fn, ms) => { if (ms === 3000) polls.push(fn); return 1; },
     RadioPlayer: { sync() { if (deferred) return "deferred"; }, stop() {} },
-    fetch: async (path) => {
-      if (path === "/request") return answer();
+    fetch: async (path, options) => {
+      if (path === "/request") {
+        posts.push(JSON.parse(options.body));
+        return answer();
+      }
       if (path.startsWith("/station")) {
         return Promise.resolve({ ok: true, status: 200, json: async () => ({
           station: { name: "FM", motto: "", language: "ko" }, selected_channel: "main", channels: [], schedule: [] }) });
@@ -562,8 +570,26 @@ async function main() {
   query.value = "Sakamoto";
   query.listeners.input[0]({});
   assert.strictEqual(notice.textContent, closed, "typing keeps the notice");
+  const checkButton = els.get("request-retry");
+  const check = () => checkButton.listeners.click[0]();
+  assert(button.disabled && button.hidden && !checkButton.hidden);
+  await submit();
+  await check();
+  assert.strictEqual(posts.length, 0, "nothing to look up in this browser");
+  previous = { id: "a".repeat(32), release() { previous = null; } };
+  answer = async () => ({ status: 404, json: async () => ({ reason: "receipt_not_found" }) });
+  await check();
+  assert(previous, "a lookup miss must retain the number");
+  answer = async () => received(true);
+  await check();
+  assert.strictEqual(previous, null);
+  assert.strictEqual(query.value, "Sakamoto");
+  assert.strictEqual(posts.length, 2);
+  assert(posts.every(p => p.receipt_only === true && p.submission_id === "a".repeat(32)));
+  assert(button.disabled);
 
   reading = false; await poll();
+  assert(checkButton.hidden && !button.hidden);
   assert.deepStrictEqual([button.disabled, notice.textContent], [false, ""], "reading ended");
 
   // A page that has not seen the reading begin.

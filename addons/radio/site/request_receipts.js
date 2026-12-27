@@ -43,27 +43,28 @@
 
   function getOrCreate(key, create) {
     return update(key, (rows, current) => {
-      if (current !== undefined) return current;
+      if (current !== undefined || !create) return current;
       const value = create();
       rows.add(value, key);
       return value;
     });
   }
 
-  async function reserve(draft) {
+  async function ticket(draft, create) {
     // Web Crypto is asynchronous, so generate outside the transaction and
     // use the key that actually won the first write, including in another tab.
-    const candidate = await crypto.subtle.generateKey(
+    const candidate = create && await crypto.subtle.generateKey(
       { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
     );
-    const signer = await getOrCreate("signer", () => candidate);
+    const signer = await getOrCreate("signer", create && (() => candidate));
+    if (signer === undefined) return null;
     const key = await crypto.subtle.sign("HMAC", signer, new TextEncoder().encode(draft));
-    const id = await getOrCreate(key, () =>
-      Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join(""));
+    const id = await getOrCreate(key, create && newId);
+    if (id === undefined) return null;
     if (typeof id !== "string" || !/^[a-f0-9]{32}$/.test(id)) throw new Error("Invalid pending request");
     return {
       id,
-      confirm() {
+      release() {
         // A later explicit submission can already own this same draft when
         // a slow tab finally gets the earlier receipt.
         return update(key, (rows, current) => {
@@ -73,5 +74,13 @@
     };
   }
 
-  window.RadioRequestReceipts = { reserve };
+  function newId() {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+  }
+
+  window.RadioRequestReceipts = {
+    reserve: draft => ticket(draft, true),
+    lookup: draft => ticket(draft, false),
+  };
 })();

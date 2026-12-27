@@ -39,12 +39,15 @@ async function measure(page, phase) {
   await page.evaluate(() => document.fonts.ready.then(() => undefined))
   await form.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
   const layout = await form.evaluate(node => {
-    const button = node.querySelector('#request-retry')
+    const buttons = [...node.querySelectorAll('.form-row button')].filter(b => !b.hidden)
+    if (buttons.length !== 1) throw new Error('Expected a single action')
+    const [button] = buttons
     const message = node.querySelector('#req-feedback')
     const r = button.getBoundingClientRect()
     const m = message.getBoundingClientRect()
     return {
-      width: innerWidth, height: innerHeight, retry: r.toJSON(), message: m.toJSON(),
+      width: innerWidth, height: innerHeight, button: r.toJSON(), message: m.toJSON(),
+      action: button.id, disabled: button.disabled, edge: getComputedStyle(button).borderTopStyle,
       reachable: button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)),
       overflow: [document.documentElement, node, button, message].map(el => el.scrollWidth - el.clientWidth),
       overlap: r.right > m.left && r.left < m.right && r.bottom > m.top && r.top < m.bottom,
@@ -54,8 +57,9 @@ async function measure(page, phase) {
   if (screens) await page.screenshot({ path: path.join(screens, layout.width + '-' + phase + '.png'), animations: 'disabled' })
   assert.deepEqual(layout.overflow, [0, 0, 0, 0])
   assert(layout.reachable && !layout.overlap)
-  for (const rect of [layout.retry, layout.message])
+  for (const rect of [layout.button, layout.message])
     assert(rect.left >= 0 && rect.right <= layout.width && rect.top >= 0 && rect.bottom <= layout.height)
+  return layout
 }
 
 async function exercise(browser, { origin, width, height }) {
@@ -69,18 +73,30 @@ async function exercise(browser, { origin, width, height }) {
   const requests = []
   const url = origin + '/?ch=cinema'
   const ready = page => page.locator('#request-form[lang=ko] #request-submit:enabled').waitFor()
-  const retry = page => page.locator('#request-retry[aria-disabled=false]')
-  const sent = page => page.waitForFunction(() =>
-    !document.querySelector('#req-query').value && !document.querySelector('#request-submit').disabled)
+  const retry = page => page.locator('#request-retry:enabled')
+  async function recovered(page) {
+    await ready(page)
+    assert.equal(await page.inputValue('#req-query'), '신청곡')
+    assert.equal(await page.inputValue('#req-note'), '첫 줄\n둘째 줄')
+    assert.match(await page.innerText('#req-feedback'), /이미 접수/)
+  }
   async function fill(page, note = '첫 줄\n둘째 줄') {
     await ready(page)
     await page.fill('#req-listener', '손님')
     await page.fill('#req-query', '신청곡')
     await page.fill('#req-note', note)
   }
-  async function open() {
+  async function open(reading = false) {
     const page = await context.newPage()
     page.on('pageerror', e => errors.push(String(e)))
+    // A page can still show a reading after the station reopens. It must
+    // not admit a new request when the listener only checks for a receipt.
+    if (reading) await page.route('**/on-air*', async route => {
+      const response = await route.fetch()
+      const data = await response.json()
+      data.show = { ...data.show, format: 'reading' }
+      return route.fulfill({ response, json: data })
+    })
     await page.goto(url, { waitUntil: 'domcontentloaded' })
     return page
   }
@@ -94,7 +110,8 @@ async function exercise(browser, { origin, width, height }) {
       if (target.origin !== origin) return route.abort()
       if (target.pathname === '/discover') return route.fulfill({ json: { items: [] } })
       if (target.pathname !== '/request') return route.continue()
-      const entry = { id: req.postDataJSON().submission_id }
+      const payload = req.postDataJSON()
+      const entry = { id: payload.submission_id, lookup: payload.receipt_only, held: req.frame().page() === heldPage }
       const n = requests.push(entry)
       // Both tabs must have committed their reservations before either POST
       // receives a response. Hold the second tab's receipt across another use.
@@ -104,7 +121,7 @@ async function exercise(browser, { origin, width, height }) {
       const response = await route.fetch()
       entry.status = response.status()
       entry.receipt = await response.json()
-      if (n <= 2 && req.frame().page() === heldPage) await late.promise
+      if (n <= 2 && entry.held) await late.promise
       else if (n <= 2 || n === 5) return route.abort('failed')
       return route.fulfill({ response })
     })
@@ -119,7 +136,11 @@ async function exercise(browser, { origin, width, height }) {
     assert.match(old, /^[a-f0-9]{32}$/)
     assert.equal(requests[1].id, old)
     assert.deepEqual(await pending(first), [old])
-    await measure(first, 'unconfirmed')
+    const sending = await measure(heldPage, 'pending')
+    assert(sending.disabled)
+    const unconfirmed = await measure(first, 'unconfirmed')
+    assert.equal(unconfirmed.action, 'request-retry')
+    assert.equal(unconfirmed.button.height, sending.button.height)
     await first.locator('#request-form').evaluate(f => f.requestSubmit())
     const refusal = first.waitForResponse(r => r.url() === origin + '/request' && r.status() === 429)
     await retry(first).click()
@@ -130,34 +151,51 @@ async function exercise(browser, { origin, width, height }) {
     await first.reload({ waitUntil: 'domcontentloaded' })
     await fill(first)
     await first.click('#request-submit')
-    await sent(first)
+    await recovered(first)
+    const again = await measure(first, 'recovered')
+    assert.equal(again.action, 'request-submit')
+    assert.equal(again.button.height, unconfirmed.button.height)
     assert.deepEqual(await pending(first), [])
     assert.deepEqual(requests.map(r => r.id), Array(4).fill(old))
 
     // A deliberate new request for the same song gets a new ID. Lose its
     // response too, then deliver the *old* receipt to the other tab.
-    await fill(first)
     await first.click('#request-submit')
     await retry(first).waitFor()
     const next = requests[4].id
     assert.notEqual(next, old)
     late.resolve()
-    await sent(heldPage)
+    await ready(heldPage)
+    const delayed = requests.find(r => r.held)
+    assert.equal(await heldPage.inputValue('#req-query'), delayed.receipt.repeated ? '신청곡' : '')
     assert.deepEqual(await pending(first), [next])
-    const other = await open()
-    await fill(other)
-    await other.click('#request-submit')
-    await sent(other)
+    const other = await open(true)
+    await other.locator('#req-feedback').filter({ hasText: '낭독' }).waitFor()
+    await other.fill('#req-listener', '손님')
+    await other.fill('#req-query', '신청곡')
+    await retry(other).click()
+    await other.locator('#req-feedback').filter({ hasText: '신청 번호가 없습니다' }).waitFor()
+    assert.equal(requests.length, 5)
+    await other.fill('#req-note', '첫 줄\n둘째 줄')
+    await retry(other).click()
+    await other.locator('#req-feedback').filter({ hasText: '이미 접수' }).waitFor()
+    assert.equal(requests[5].lookup, true)
+    assert(await other.locator('#request-submit').isDisabled())
+    assert.equal(await other.inputValue('#req-query'), '신청곡')
+    await measure(other, 'reading')
     await retry(first).focus()
     await first.keyboard.press('Enter')
-    await sent(first)
+    await recovered(first)
     assert(await first.locator('#req-query').evaluate(e => document.activeElement === e))
     assert.deepEqual(await pending(first), [])
     assert.deepEqual(requests.slice(4).map(r => r.id), Array(3).fill(next))
+    assert.deepEqual(requests.slice(0, 2).map(r => r.receipt.repeated).sort(), [false, true])
     for (const i of [0, 1, 3, 4, 5, 6]) {
       assert.equal(requests[i].status, 201)
-      assert.equal(requests[i].receipt.accepted, true)
-      assert.deepEqual(requests[i].receipt, requests[i < 4 ? 0 : 4].receipt)
+      const receipt = requests[i].receipt
+      assert.equal(receipt.accepted, true)
+      assert.equal(receipt.request_id, requests[i < 4 ? 0 : 4].receipt.request_id)
+      if (i >= 3) assert.equal(receipt.repeated, i !== 4)
     }
     assert.deepEqual(errors, [])
     return [requests[0].receipt.request_id, requests[4].receipt.request_id]

@@ -5,8 +5,8 @@
  *   the questions of installed Add-ons, Channel Gate, Goal Confirmations and failed schedule dispatches,
  *   with the 24h decisions log (`DataTable`). An Add-on's question is answered where its row leads.
  *   The TUI builds its own queue (`Attention`): approvals come first there and it has no schedule failures.
- * - `canAccessMemberWorkspace` opens the inbox. Who may answer a tool approval or a Keeper's question is each row's
- *   `viewerCanAnswer`, which the server decides per Keeper; Gate requests and Goal confirmations are Admin only.
+ * - `canAccessMemberWorkspace` opens the inbox. The server sends `viewerCanAnswer` for each tool approval
+ *   and Keeper question, and `decisionRoute` for each Gate request. Goal confirmations require an Admin.
  * - What is put down for a Keeper's question outlasts this screen (`shell/ask-progress.ts`).
  * - EVERY Approve / Deny / Answer mutation strictly wrapped in `TargetLockedAction`. A Goal is confirmed by
  *   `GoalConfirm`, whose mutation names the proof that was read.

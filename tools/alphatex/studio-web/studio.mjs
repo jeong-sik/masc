@@ -12,7 +12,7 @@ import { fields, sourceEditsFor, scoreBody, checkedDraft, fingering, retuned, ke
 import { emptySheet, instrumentFor, playable, staffFor, stringsFor, withSection, withStaff } from '../studio-sheet.mjs'
 import { editBars, scoreSong, writtenEnd } from './score-bars.mjs'
 import { scoreWorkspace } from './score-workspace.mjs'
-import { scoreExtensions, scoreSource } from './score-formats.mjs'
+import { parseAlphaTex, scoreExtensions, scoreSource } from './score-formats.mjs'
 import { practiceControls } from './practice.mjs'
 import { backingTrack } from './backing-track.mjs'
 import { instrumentInput } from './instrument-input.mjs'
@@ -450,7 +450,11 @@ export function mountStudio(host, bridge) {
     practice.stopped()
     backing.position()
     made = null
-    if (song && reset) updateTime(0, true)
+    if (song && reset) {
+      updateTime(0, true)
+      // Leaving playback already refreshes the entry controls in enter().
+      if (mode !== 'playing' && !disposed) drawNotation()
+    }
     enter('idle')
   }
   function bounds() {
@@ -1402,7 +1406,7 @@ export function mountStudio(host, bridge) {
     if (song.kind === 'gp' && song.source) {
       try {
         const input = scoreSource(song.source.name, decode(song.source.data))
-        score = typeof input === 'string' ? bridge.notationEngine.importer.ScoreLoader.loadAlphaTex(input) : bridge.score(input)
+        score = typeof input === 'string' ? parseAlphaTex(bridge.notationEngine, input) : bridge.score(input)
       } catch (e) {
         fail(e)
       }

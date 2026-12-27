@@ -28,6 +28,14 @@ it('selects the AlphaTex reader for a score shorter than a binary GP header', ()
   expect(scoreSource('Study.gp', source)).toBe(source)
 })
 
+it('keeps the standard kit when a short AlphaTex percussion score becomes GP', () => {
+  const text = String.raw`\instrument percussion :1 38`
+  const session = openGpArchive(scoreSource('Kit.atex', zip.strToU8(text)), { engine, zip })
+  const [track] = read(session.current.bytes).tracks
+  expect(track.staves[0].isPercussion).toBe(true)
+  expect(track.playbackInfo.program).toBe(0)
+})
+
 it('opens a compressed MusicXML container as a GP copy without altering the original', () => {
   const xml = zip.strToU8(`<?xml version="1.0" encoding="UTF-8"?>
 <score-partwise version="4.0">

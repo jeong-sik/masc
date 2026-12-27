@@ -19,12 +19,22 @@ type pending_stop = { key : string; value : string; cue : Hub.stop }
 let database t = t.db
 let close t = Fun.protect ~finally:(fun () -> Database.close t.db) (fun () -> Hub.close t.hub)
 
-let has_audio t ~channel ~at =
+let after_recovery t read =
   let* stops = Database.rows t.db "SELECT 1 FROM meta WHERE key GLOB ? LIMIT 1"
       [ Db.text pending ] (fun _ -> Ok ()) in
   match stops with
-  | [] -> Hub.has_audio t.hub ~channel ~at
+  | [] -> read t.hub
   | _ -> Error "the previous stage stop is still pending"
+
+let has_audio t ~channel ~at =
+  after_recovery t (fun hub -> Hub.has_audio hub ~channel ~at)
+
+type view = { cue : Yojson.Safe.t; audible : bool; media : Yojson.Safe.t }
+
+let observe t ~channel ~at =
+  let+ selected, media = after_recovery t (fun hub -> Hub.observe hub ~channel ~at) in
+  let cue, audible = Option.value selected ~default:(`Null, false) in
+  { cue; audible; media }
 
 let clear t writer ~channel ~at =
   let* _ = Instant.exact "stage stop" at in

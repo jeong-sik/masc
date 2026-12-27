@@ -15,6 +15,13 @@ val has_audio : t -> channel:string -> at:float -> (bool, string) result
 (** The newest active cue owns the stage. A still picture can accompany a
     programme, whereas a video in the vault carries its own sound. *)
 
+type view = private { cue : Yojson.Safe.t; audible : bool; media : Yojson.Safe.t }
+
+val observe : t -> channel:string -> at:float -> (view, string) result
+(** Inside the caller's station snapshot. [cue] and [audible] use the
+    same active row. [media] is the inventory in that vault snapshot.
+    A pending stop must settle before this view is available. *)
+
 val clear : t -> Radio_store_database.writing -> channel:string -> at:float -> (int, string) result
 (** Record exactly the cue ids to end, together with the queue changes.
     Nothing changes on stage until that transaction commits. Returns the

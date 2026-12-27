@@ -1,13 +1,13 @@
 (** The host end of a microVM guest agent connection: one connection carries
     one request.
 
-    {!run} connects to the socket a VM published with
-    [container run --publish-socket], waits for the agent's hello, asks
+    {!run} connects to the guest via its runtime's Unix socket,
+    waits for the agent's hello, asks
     [accept] whether this agent may run the request, then sends one
     request-kind byte and the request frame and reads chunks until the exit
     chunk.
 
-    Nothing is written before a hello is accepted. A connection made before
+    No request bytes are written before a hello is accepted. A connection made before
     the agent listens may end at once or stay silent (one stayed silent for 12
     minutes on 2026-11-03), so a
     connection that ends or gives no hello within {!hello_wait_sec} is closed
@@ -24,6 +24,15 @@
 
     Closing the connection is the cancel: the agent closes the shim's stdin
     and the shim stops its payload. A budget that runs out closes it. *)
+
+type connection =
+  | Published_socket  (** The guest agent speaks first, the default. *)
+  | Firecracker_vsock
+      (** Negotiate the guest port on this boot's Firecracker Unix socket
+          before reading the same agent hello. *)
+
+val connection_name : connection -> string
+(** Discriminates the socket protocols in endpoint identities. *)
 
 type expected =
   { uid : int
@@ -99,6 +108,8 @@ val hello_wait_sec : float
 val run :
   net:[> 'tag Eio.Net.ty ] Eio.Net.t ->
   clock:_ Eio.Time.clock ->
+  ?connection:connection ->
+  ?on_request_write:(unit -> unit) ->
   ?on_stdout_chunk:(string -> unit) ->
   ?on_stderr_chunk:(string -> unit) ->
   accept:(Exec_ssh_protocol.Relay.hello -> refusal option) ->
@@ -110,7 +121,9 @@ val run :
 (** [budget_sec] bounds the whole call; [connect_budget_sec] bounds the part
     before a hello is accepted. A budget that is not finite and positive ends
     the call as [Bad_budget] with no attempt: a caller's mistake, never read
-    as an agent that is missing. The chunk callbacks get the
+    as an agent that is missing. [on_request_write] runs just before
+    writing the request kind after an accepted hello. A Firecracker port
+    negotiation never invokes this callback. The chunk callbacks get the
     shim's stdout and stderr bytes as they arrive; the outcome keeps them
     bounded as above. [accept] is {!refusal} with the Keeper's [expected] ids
     in production. *)
@@ -141,6 +154,7 @@ type 'e stdio_failure =
 val with_stdio :
   net:[> 'tag Eio.Net.ty ] Eio.Net.t ->
   clock:_ Eio.Time.clock ->
+  ?connection:connection ->
   expected:expected ->
   socket:string ->
   connect_budget_sec:float ->

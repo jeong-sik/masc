@@ -554,6 +554,64 @@ let stdio_read input length =
   Eio.Flow.read_exact input bytes;
   Cstruct.to_string bytes
 
+let read_vsock_connect peer =
+  let command = Printf.sprintf "CONNECT %d\n" Relay.vsock_port in
+  check string "guest port negotiation" command (stdio_read peer (String.length command))
+
+(* A partial Firecracker response is safe to retry. Once the peer has a
+   request, even a disconnect before any reply cannot replay it. *)
+let test_vsock_retry_boundary () =
+  with_temp_dir @@ fun dir -> with_eio @@ fun ~net ~clock ->
+  Eio.Switch.run @@ fun sw ->
+  let socket = Filename.concat dir "vsock.sock" in
+  let connections = ref 0 and writes = ref 0 and received = ref None in
+  let request = frame ~root:"/work" ["/bin/true"] in
+  let (_ : unit Eio.Promise.t) = fake_agent ~sw ~net socket (fun peer ->
+    incr connections;
+    read_vsock_connect peer;
+    if !connections = 1 then Eio.Flow.copy_string "OK 107" peer
+    else (
+      Eio.Flow.copy_string "OK 107" peer;
+      Eio.Fiber.yield ();
+      Eio.Flow.copy_string ("3741824\n" ^ good_hello ()) peer;
+      received := Some (stdio_read peer (1 + String.length request)))) in
+  (match Guest.run ~net ~clock ~connection:Guest.Firecracker_vsock
+      ~accept:(Guest.refusal ~expected:{uid=502;gid=20}) ~socket ~connect_budget_sec
+      ~budget_sec ~on_request_write:(fun () -> incr writes) (Guest.Run {frame=request}) with
+   | Guest.Broken _ -> ()
+   | outcome -> fail (describe outcome));
+  check int "only the incomplete handshake was retried" 2 !connections;
+  check int "only the request reached the write boundary" 1 !writes;
+  check (option string) "complete request delivered once" (Some ("R" ^ request)) !received
+
+let test_vsock_rejects_untrusted_reply () =
+  let reject (reply, refused_owner) =
+    with_temp_dir @@ fun dir -> with_eio @@ fun ~net ~clock ->
+    Eio.Switch.run @@ fun sw ->
+    let socket = Filename.concat dir "vsock.sock" in
+    let connections = ref 0 and received = Buffer.create 16 in
+    let served = fake_agent ~sw ~net socket (fun peer ->
+      incr connections;
+      read_vsock_connect peer;
+      Eio.Flow.copy_string reply peer;
+      Eio.Flow.copy peer (Eio.Flow.buffer_sink received)) in
+    (match Guest.run ~net ~clock ~connection:Guest.Firecracker_vsock
+        ~accept:(Guest.refusal ~expected:{uid=502;gid=20}) ~socket ~connect_budget_sec
+        ~budget_sec ~on_request_write:(fun () -> fail "unverified request write") Guest.Probe,
+        refused_owner with
+     | Guest.Not_sent (Guest.Incompatible _), false
+     | Guest.Not_sent (Guest.Refused (Guest.Other_owner _)), true -> ()
+     | outcome, _ -> fail (describe outcome));
+    Eio.Promise.await served;
+    check int "refusal never retries" 1 !connections;
+    check int "no probe sent" 0 (Buffer.length received)
+  in
+  List.iter reject
+    [ "NO 1073741824\n" ^ good_hello (), false
+    ; "OK 2147483648\n" ^ good_hello (), false
+    ; "OK 1073741824 " ^ good_hello (), false
+    ; "OK 2147483647\n" ^ Relay.encode (Relay.Hello (hello ~uid:501 ())), true ]
+
 let read_interactive_request flow =
   check string "interactive request kind" "I" (stdio_read flow 1);
   let header = stdio_read flow 8 in
@@ -792,6 +850,10 @@ let () =
   run ~argv:[| Sys.argv.(0) |] "keeper guest socket"
     [ ( "hello"
       , [ test_case "the refusal checks every fact" `Quick test_refusal_checks_every_fact ] )
+    ; ( "Firecracker"
+      , [ test_case "retry before hello only" `Quick test_vsock_retry_boundary
+        ; test_case "invalid acknowledgement or owner gets no probe" `Quick
+            test_vsock_rejects_untrusted_reply ] )
     ; ( "interactive host boundary"
       , [ test_case "actual hello precedes every request" `Quick test_stdio_checks_actual_hello_before_request
         ; test_case "owner decline sends nothing" `Quick test_stdio_decline_sends_no_request

@@ -797,6 +797,7 @@ describe('WikiTab Relay index', () => {
   it.each([
     { first: 'edit', next: 'continue', expectedRevision: 2, expectedSha256: 'sha-written' },
     { first: 'create', next: 'continue', expectedRevision: 1, expectedSha256: 'sha-written' },
+    { first: 'create', next: 'continue with another page', expectedRevision: 1, expectedSha256: 'sha-written' },
     { first: 'create', next: 'return before reply', expectedRevision: 1, expectedSha256: 'sha-written' },
     { first: 'edit', next: 'reopen', expectedRevision: 1, expectedSha256: 'sha-page-001' },
     { first: 'edit', next: 'after refusal', expectedRevision: 1, expectedSha256: 'sha-page-001' },
@@ -805,6 +806,8 @@ describe('WikiTab Relay index', () => {
     first, next, expectedRevision, expectedSha256,
   }) => {
     const creating = first === 'create'
+    const withPreviousPage = next === 'continue with another page' || next === 'return before reply'
+    const previousPages = withPreviousPage ? [wikiPage(4)] : []
     const revision = creating ? 1 : 2
     const slug = next === 'change address' ? 'page-002' : 'page-001'
     const later = wikiDetail('page-001', { revision: revision + 1, sha256: 'sha-other-author' })
@@ -815,10 +818,11 @@ describe('WikiTab Relay index', () => {
     globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       const call = parseGraphql(input, init)
       if (call?.op === 'WikiTabIndexQuery') {
-        const pages = saved ? [later] : creating ? [] : [wikiPage(1)]
+        const pages = saved ? [...previousPages, later] : creating ? previousPages : [wikiPage(1)]
         return jsonResponse({ data: { wikiIndex: indexPayload(pages, false) } })
       }
       if (call?.op === 'WikiPageDetailQuery') {
+        if (call.variables.slug === 'page-004') return jsonResponse({ data: { wikiPage: wikiDetail('page-004') } })
         return jsonResponse({ data: { wikiPage: saved ? later : wikiDetail('page-001') } })
       }
       if (call?.op !== 'WikiTabSaveMutation') return jsonResponse({ data: {} })
@@ -849,6 +853,7 @@ describe('WikiTab Relay index', () => {
     const fill = (name: string, value: string) => fireEvent.input(form.getByLabelText(name), { target: { value } })
     const body = 'Markdown 본문 편집기'
     if (creating) {
+      if (withPreviousPage) expect(form.getByTestId('doc-tab-page-004').getAttribute('aria-selected')).toBe('true')
       click(/새 페이지/)
       fill('Slug', 'page-001')
       fill('제목', 'First page')
@@ -876,20 +881,36 @@ describe('WikiTab Relay index', () => {
       await mount()
       expect(form.getByDisplayValue('Keep the follow-up edit')).toBe(form.getByLabelText(body))
     }
+    const editor = form.getByLabelText(body)
+    if (!(editor instanceof HTMLTextAreaElement)) throw new Error('Expected an editable body')
+    const start = 'Keep the '.length
+    const end = 'Keep the follow-up'.length
+    act(() => {
+      editor.focus()
+      editor.setSelectionRange(start, end, 'backward')
+    })
+    expect(document.activeElement).toBe(editor)
     finish()
     await settle()
     expect(inputs).toHaveLength(1)
     expect(form.getByDisplayValue('Keep the follow-up edit')).toBe(form.getByLabelText(body))
+    expect(document.activeElement).toBe(editor)
+    expect(form.getByLabelText(body)).toBe(editor)
+    expect([editor.selectionStart, editor.selectionEnd, editor.selectionDirection]).toEqual([start, end, 'backward'])
     if (creating && next !== 'change address') {
       expect(form.queryByTestId('doc-tab-__new__')).toBeNull()
       expect(form.getByTestId('doc-tab-page-001').getAttribute('aria-selected')).toBe('true')
     }
+    act(() => {
+      editor.setRangeText('다음', editor.selectionStart, editor.selectionEnd, 'end')
+      editor.dispatchEvent(new Event('input', { bubbles: true }))
+    })
     click('저장')
     await settle()
     expect(inputs).toHaveLength(2)
-    expect(inputs[1]).toMatchObject({ slug, body: 'Keep the follow-up edit', expectedRevision, expectedSha256 })
+    expect(inputs[1]).toMatchObject({ slug, body: 'Keep the 다음 edit', expectedRevision, expectedSha256 })
     expect(container.querySelector('.kn-conflict-box')).not.toBeNull()
-    expect(form.getByDisplayValue('Keep the follow-up edit')).toBe(form.getByLabelText(body))
+    expect(form.getByDisplayValue('Keep the 다음 edit')).toBe(form.getByLabelText(body))
     if (next === 'change address') {
       fill('Slug', 'page-003')
       expect(container.querySelector('.kn-conflict-box')).toBeNull()

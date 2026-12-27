@@ -2,7 +2,7 @@ import { gpPrintLayout, gpPrintPage } from './gp-print-layout.mjs'
 import { printPapers } from './score-print-layout.mjs'
 import { printBook, savePage } from './score-print-page.mjs'
 
-function controls(dialog, { score, track, profile, title }) {
+function controls(dialog, { score, track, profile = 'source', title }) {
   dialog.innerHTML = `
     <header>
       <h2>GP 기보 인쇄</h2>
@@ -71,7 +71,9 @@ function controls(dialog, { score, track, profile, title }) {
   for (const button of dialog.querySelectorAll('button')) button.type = 'button'
   const ui = Object.fromEntries([...dialog.querySelectorAll('[data-gp-print]')].map(el => [el.dataset.gpPrint, el]))
   ui.title.value = score.title || title || ''
-  ui.profile.value = profile
+  // ScoreTab in the GP editor follows the file's staff flags. Forcing
+  // both staves on would replace a saved slash or numbers-only part.
+  ui.profile.value = profile === 'score-tab' ? 'source' : profile
   ui.first.max = ui.last.max = ui.last.value = String(score.masterBars.length)
   for (const name of printPapers.keys()) ui.paper.add(new Option(name, name))
   const boxes = score.tracks.map((part, i) => {
@@ -101,6 +103,8 @@ export function openGpPrint(host, source) {
     controller.abort()
     bridge.signal.removeEventListener('abort', destroy)
     cancelAnimationFrame(frame)
+    book = null
+    ui.preview.replaceChildren()
     dialog.onclose = null
     if (dialog.open) dialog.close()
     dialog.remove()
@@ -146,6 +150,7 @@ export function openGpPrint(host, source) {
     ui.status.textContent = '악보를 그리고 있습니다.'
     cancelAnimationFrame(frame)
     frame = requestAnimationFrame(() => {
+      frame = undefined
       const tracks = boxes.flatMap((box, i) => box.checked ? [i] : [])
       options = {
         title: ui.title.value.trim(), profile: ui.profile.value, tracks,

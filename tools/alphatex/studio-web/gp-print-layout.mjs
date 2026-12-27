@@ -32,6 +32,24 @@ function printCopy(engine, score, settings, { profile, tracks, title }) {
   return copy
 }
 
+// alphaTab starts counting systems at zero for every excerpt. Preserve
+// the break after a partly selected system and continue with the next one.
+function beginAt(part, first) {
+  let skip = first - 1
+  for (const [i, count] of part.systemsLayout.entries()) {
+    if (!Number.isInteger(count) || count <= 0)
+      throw new Error('악보에 저장된 단 구성을 읽을 수 없습니다. 용지에 맞춤을 선택하세요.')
+    if (skip < count) {
+      part.systemsLayout = [count - skip, ...part.systemsLayout.slice(i + 1)]
+      return
+    }
+    skip -= count
+  }
+  const size = part.defaultSystemsLayout
+  const offset = size > 0 ? skip % size : 0
+  part.systemsLayout = offset ? [size - offset] : []
+}
+
 function renderSystems(engine, score, options, settings, lineWidth) {
   const { tracks, first, last, layout, barNumbers } = options
   settings.core.engine = 'svg'
@@ -51,6 +69,7 @@ function renderSystems(engine, score, options, settings, lineWidth) {
   }
   settings.notation.elements.set(engine.NotationElement.BarNumber, barNumbers)
   const copy = printCopy(engine, score, settings, options)
+  if (layout === 'source' && first > 1) beginAt(tracks.length === 1 ? copy.tracks[tracks[0]] : copy, first)
   const renderer = new engine.rendering.ScoreRenderer(settings)
   renderer.width = lineWidth
   const rows = []
@@ -62,7 +81,15 @@ function renderSystems(engine, score, options, settings, lineWidth) {
     renderer.renderScore(copy, tracks)
     if (failure) throw failure
     if (!complete) throw new Error('악보 조판이 끝나지 않았습니다.')
-    return rows
+    // A forced bar count can make the fixed parts of a line wider than
+    // the requested viewport. Include the final bar line when fitting it.
+    let system = 0
+    return rows.map(row => {
+      if (row.firstMasterBarIndex === -1) return row
+      const end = renderer.boundsLookup.staffSystems[system++]?.bars.at(-1)?.realBounds
+      if (!end) throw new Error((row.firstMasterBarIndex + 1) + '마디의 보표 위치를 확인할 수 없습니다.')
+      return { ...row, width: Math.max(row.width, Math.round(end.x + end.w + edge)) }
+    })
   } finally {
     renderer.destroy()
   }
@@ -75,7 +102,8 @@ function systemsOf(rows, first, last) {
   const systems = [], heading = []
   let next = first - 1
   for (const row of rows) {
-    if (typeof row.renderResult !== 'string' || !row.renderResult || !(row.height > 0) || !Number.isFinite(row.height))
+    if (typeof row.renderResult !== 'string' || !row.renderResult || !(row.height > 0) ||
+        !Number.isFinite(row.width) || !Number.isFinite(row.height))
       throw new Error('악보에 그릴 수 없는 단이 있습니다.')
     if (row.firstMasterBarIndex === -1) {
       if (systems.length) systems.at(-1).rows.push(row)

@@ -102,6 +102,7 @@ export async function printBook(book, options, signal, drawPage = printPage) {
     window.removeEventListener('afterprint', cleanup)
     signal.removeEventListener('abort', cleanup)
     batch.remove()
+    batch.replaceChildren()
   }
   window.addEventListener('afterprint', cleanup)
   signal.addEventListener('abort', cleanup)
@@ -134,6 +135,13 @@ async function musicFont(url, signal) {
 async function rasterize(svg, width, height, signal) {
   const image = new Image()
   const url = URL.createObjectURL(svg)
+  // A large page can still be decoding when the preview closes.
+  // Detach it and release the URL as soon as the user cancels.
+  function cancel() {
+    image.removeAttribute('src')
+    URL.revokeObjectURL(url)
+  }
+  signal.addEventListener('abort', cancel, { once: true })
   try {
     image.src = url
     await image.decode()
@@ -149,7 +157,8 @@ async function rasterize(svg, width, height, signal) {
       else reject(new Error('PNG 파일을 만들지 못했습니다.'))
     }, 'image/png'))
   } finally {
-    URL.revokeObjectURL(url)
+    signal.removeEventListener('abort', cancel)
+    if (!signal.aborted) URL.revokeObjectURL(url)
   }
 }
 

@@ -30,13 +30,15 @@ function fixture(count) {
   return current
 }
 
-function editor(count = 2) {
-  const score = fixture(count), before = snapshot(score)
+function editor(count = 2, { profile = 'score', prepare } = {}) {
+  const score = fixture(count)
+  prepare?.(score)
+  const before = snapshot(score)
   const host = document.createElement('div')
   document.body.append(host)
   const closed = vi.fn(), lifetime = new AbortController()
   const bridge = { signal: lifetime.signal, scoreFontUrl: fontUrl, notationEngine: engine }
-  const panel = openGpPrint(host, { bridge, score, profile: 'score', track: 0, title: 'Original', closed })
+  const panel = openGpPrint(host, { bridge, score, profile, track: 0, title: 'Original', closed })
   onTestFinished(() => {
     panel.destroy()
     host.remove()
@@ -88,6 +90,32 @@ it('renders both GP voices, the edited staccato and the written repeat once with
   press('close')
   expect(snapshot(score)).toEqual(before)
   expect(closed).toHaveBeenCalledOnce()
+})
+
+it('starts with the saved staff and keeps the original breaks when an excerpt begins mid-system', async () => {
+  const { score, before, change, preview } = editor(6, {
+    profile: 'score-tab',
+    prepare(score) {
+      const track = score.tracks[0]
+      track.systemsLayout = [3, 2, 1]
+      track.staves[0].showStandardNotation = false
+      track.staves[0].showTablature = true
+    },
+  })
+  change('first', 2)
+  change('last', 5)
+  change('layout', 'source')
+  const excerpt = await preview()
+  const ranges = [...excerpt.querySelectorAll('[data-first-bar]')].map(row =>
+    [Number(row.dataset.firstBar), Number(row.dataset.lastBar)])
+  expect(ranges).toEqual([[2, 3], [4, 5]])
+  expect(glyphs(excerpt)).toContain(symbols.SixStringTabClef)
+  expect(glyphs(excerpt)).not.toContain(symbols.NoteheadBlack)
+  change('profile', 'score-tab')
+  const both = glyphs(await preview())
+  expect(both).toContain(symbols.NoteheadBlack)
+  expect(both).toContain(symbols.SixStringTabClef)
+  expect(snapshot(score)).toEqual(before)
 })
 
 function printer(load = async () => [{}]) {
@@ -176,12 +204,12 @@ it('blocks stale exports on empty tracks, invalid ranges or incomplete render, a
   expect(field('print').disabled).toBe(false)
 })
 
-function downloads() {
+function downloads(url = 'blob:print') {
   const font = readFileSync(createRequire(import.meta.url).resolve('@coderline/alphatab/font/Bravura.woff2'))
   const fetch = vi.fn(async () => new Response(font))
   vi.stubGlobal('fetch', fetch)
   vi.stubGlobal('FontFace', class { async load() { return this } })
-  const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:print')
+  const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue(url)
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
   return { create, click, fetch, font }
 }
@@ -235,4 +263,25 @@ it('cancel closes immediately and discards a late font response without download
   expect(click).not.toHaveBeenCalled()
   panel.destroy()
   expect(closed).toHaveBeenCalledOnce()
+})
+
+it('releases a pending raster page on close before the image decoder finishes', async () => {
+  const { press, preview } = editor()
+  await preview()
+  const url = 'blob:pending'
+  const { click } = downloads(url)
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  let finish
+  const decode = vi.fn(() => new Promise(resolve => { finish = resolve }))
+  const detach = vi.fn()
+  vi.stubGlobal('Image', class { decode = decode; removeAttribute = detach })
+  press('png')
+  await vi.waitFor(() => expect(decode).toHaveBeenCalledOnce())
+  press('close')
+  expect(detach).toHaveBeenCalledWith('src')
+  expect(revoke).toHaveBeenCalledWith(url)
+  finish()
+  await nextFrame()
+  expect(click).not.toHaveBeenCalled()
+  expect(revoke.mock.calls.filter(([released]) => released === url)).toHaveLength(1)
 })

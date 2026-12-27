@@ -10,11 +10,19 @@ import { asNonBlankStrings, asNonEmptyString, asSafeInt } from '../../lib/json-c
 const schedulePath = '/api/v1/dashboard/scheduled-automation'
 export const scheduleFailuresPath = schedulePath + '/failures'
 
-export function schedulePagePath(activeOnly: boolean, keeper: string, cursor?: string | null): string {
+function pagePath(activeOnly: boolean, target: string | null, cursor?: string | null): string {
   const params = new URLSearchParams({ active_only: String(activeOnly) })
-  if (keeper) params.set('payload_target', 'keeper:' + keeper)
+  if (target) params.set('payload_target', target)
   if (cursor) params.set('cursor', cursor)
   return schedulePath + '?' + params
+}
+
+export function schedulePagePath(activeOnly: boolean, keeper: string, cursor?: string | null): string {
+  return pagePath(activeOnly, keeper ? 'keeper:' + keeper : null, cursor)
+}
+
+export function laneSchedulePagePath(installationId: string): string {
+  return pagePath(false, 'lane:' + installationId)
 }
 
 function timestamp(raw: unknown, seconds: unknown): string | null {

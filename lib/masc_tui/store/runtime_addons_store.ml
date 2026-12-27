@@ -69,17 +69,27 @@ let lane_addon_asks_list t =
   | Some rows -> rows
   | None -> []
 
-let open_lane_addon_asks t =
+let open_questions rows =
   List.filter
     (fun (row : Wire_lane_addons.lane_addon_ask_row) ->
       match row.resolution with
       | Wire_approvals.Ask_open -> true
       | Wire_approvals.Ask_answered _ | Wire_approvals.Ask_withdrawn _ -> false)
-    (lane_addon_asks_list t)
+    rows
+
+let open_lane_addon_asks t = open_questions (lane_addon_asks_list t)
+
+let pending_question_count ~session t =
+  if Rbac.can_admin session then
+    Some (Observed.map (fun rows -> List.length (open_questions rows)) t.Runtime_state.lane_addon_asks)
+  else None
 
 let selected_open_asks t =
   match Runtime_addon_rows.declaration t with
   | None -> []
+  (* A declaration change can have narrowed the readers of these prompts.
+     Use the same fresh list as the global question shortcut. *)
+  | Some _ when Observed.is_stale t.lane_addon_asks -> []
   | Some declaration ->
       List.filter (fun (ask : Wire_lane_addons.lane_addon_ask_row) ->
         String.equal ask.declaration_id declaration.id) (open_lane_addon_asks t)
@@ -95,6 +105,11 @@ let selected_addon_instance (t : Runtime_state.t) =
       | Some (Installation ({ enabled = true; _ }, instance)) -> instance
       | Some (Worker instance) -> Some instance
       | Some (Installation ({ enabled = false; _ }, _) | Record _ | Issue _) | None -> None)
+
+let selected_question_to_answer ~session t =
+  if Rbac.can_admin session && t.Runtime_state.addon_view = Installations then
+    List.nth_opt (selected_open_asks t) 0
+  else None
 
 let selected_live_machine t =
   match selected_addon_instance t with

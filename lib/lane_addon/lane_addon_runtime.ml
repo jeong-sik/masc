@@ -302,7 +302,8 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
       let* () = Lane_addon_operation.request_result (Lane_addon_sources.validate binding) in
       let* () = Lane_addon_operation.request_result (match package.binding_schema with
         | None -> Ok ()
-        | Some schema -> Lane_addon_action.validate_value ~schema ~name:"lane binding" binding |> Result.map (fun _ -> ())) in
+        | Some schema -> Lane_addon_instance.offload (fun () ->
+            Lane_addon_binding_schema.validate ~schema binding)) in
       let* () = Lane_addon_operation.request_result (Browser_ego_installation.validate package.worker_service binding) in
       let* sw = match Eio_context.get_root_switch_opt () with
         | Some sw -> Ok sw | None -> Error (Lane_addon_operation.Runtime_failed "server background owner unavailable") in

@@ -16,7 +16,7 @@ import type { Edit } from './edit'
 import { InlineField } from './inline-field'
 import { allRun, isAway, isUndone, isUnfilled, isVacant, JobGap, stuckWords, waitsForAnOrder } from './job-gap'
 import { setJob, setSeat, type JobSetting } from './job-edits'
-import { callAt, ownSteps, seatName, type ModelJob, type ModelMediaSeat, type ModelSettings } from './model-types'
+import { callAt, hasJobTable, ownSteps, seatName, type ModelJob, type ModelMediaSeat, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
 import { lengthNote, readLength, type Reading } from './readings'
 import type { Spot } from './parts'
@@ -58,7 +58,7 @@ function JobMenu({ job, onLength }: { readonly job: ModelJob; readonly onLength:
   const order = shown.defaultOrder
   const saves = (setting: JobSetting) => ({ disabled: !canChange, onSelect: () => { change(setJob(job.name, setting)) } })
   // To an Add-on's job without a table a length alone would also give the default order, so that is offered by its name.
-  const hasNoTable = job.lacks === 'TABLE'
+  const hasNoTable = !hasJobTable(job)
   const goesBy: readonly PopoverMenuItem[] = [
     ...(hasNoTable ? [] : [{
       id: 'length', label: say('출력 길이', 'Output length'), shortcut: typeof job.maxOutputTokens === 'number' ? tokenWords(job.maxOutputTokens) : undefined, onSelect: onLength,

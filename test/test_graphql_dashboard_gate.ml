@@ -436,8 +436,8 @@ let test_rbac_keeper_visibility_and_pat_scoping () =
     ~expected_originals:[]
 ;;
 
-(* The whole input reaches every reader of the Keeper with its secret values masked,
-   and the original only one that may decide. *)
+(* A Keeper owner can decide a human review using its masked input. Only a
+   dashboard decider gets the original, on either read surface. *)
 let test_only_a_decider_gets_the_original_input () =
   with_workspace @@ fun ~base_path ~config ->
   (match Keeper_approval_queue.install_persistence ~base_path with
@@ -477,6 +477,26 @@ let test_only_a_decider_gets_the_original_input () =
     let field tool name = member name (List.assoc tool rows) in
     Alcotest.(check (option string)) (who ^ " can use the advertised review endpoint")
       review_route (to_string_option (field review "decisionRoute"));
+    Option.iter (fun state ->
+      let decision_route = Keeper_approval_reviewer.route ~state ~caller in
+      let timeline =
+        Dashboard_gate.scoped_json ~base_path ~keepers:["mine-keeper"]
+          ~decision_route ~principal:(Fun.const None) ~limit:10 ~window_minutes:1
+        |> member "approval_queue" |> to_list
+        |> List.find (fun row -> to_string (member "tool_name" row) = review)
+      in
+      Alcotest.(check (option string)) (who ^ " sees the same route on the timeline")
+        review_route (to_string_option (member "decision_route" timeline));
+      Alcotest.(check bool) (who ^ " sees the human wait on the timeline")
+        true (to_bool (member "waits_for_person" timeline));
+      Alcotest.(check bool) (who ^ " sees a masked input by default")
+        true (to_bool (member "input_masked" timeline));
+      Alcotest.(check (option string)) (who ^ " can open the same original on the timeline")
+        (Option.map (fun _ -> wrapped) original)
+        (match member "original_input" timeline with
+         | `Null -> None
+         | json -> Some (Yojson.Safe.to_string json)))
+      authz_state;
     Alcotest.(check (option string)) (who ^ " has no extra workspace authority")
       (Option.map (fun _ -> "DASHBOARD_GATE") original)
       (to_string_option (field "deploys" "decisionRoute"));

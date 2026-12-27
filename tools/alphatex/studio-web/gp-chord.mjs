@@ -23,6 +23,13 @@ function findDefinition(place, pos, id) {
   return matches.length === 1 ? matches[0] : null
 }
 
+export function chordItem(place, pos, beat) {
+  const item = findDefinition(place, pos, beat.chordId)?.item
+  if (!beat.chord || !item || attr(item, 'name') !== beat.chord.name || children(item, 'Diagram').length > 1)
+    throw new Error('박에 연결된 코드 도표를 구별할 수 없습니다.')
+  return item
+}
+
 // alphaTab's Chord reports barres but does not expose individual fingers.
 export function chordFingers(place, pos, beat) {
   const strings = beat.chord.strings
@@ -102,7 +109,10 @@ function addDefinition(place, pos, source, id, value) {
     diagram = one(item, 'Diagram')
   } else {
     item = element(list, 'Item', { id, name: value.name })
-    if (value.strings.length) diagram = writeDiagram(item, value)
+    // An imported zero-string diagram can carry display settings even on
+    // a piano staff. A plain name still needs no Diagram element.
+    if (value.strings.length || value.firstFret !== 1 || value.showDiagram || value.showFingering || !value.showName)
+      diagram = writeDiagram(item, value)
   }
   if (diagram) setDisplay(diagram, value)
   container(owner, workingSet).appendChild(item.cloneNode(true))
@@ -112,7 +122,7 @@ function addDefinition(place, pos, source, id, value) {
 // without a reference. Only retire an unused diagram created by this open
 // archive. Its symbol identity survives undo/redo and changes on reopen.
 const created = new WeakMap()
-function retire(place, pos, source, archiveId) {
+function retire(place, pos, source, archiveId, selected) {
   const id = source.chordId
   if (!created.get(archiveId)?.has(id)) return false
   const definition = findDefinition(place, pos, id)
@@ -120,11 +130,47 @@ function retire(place, pos, source, archiveId) {
   const { owner, item } = definition
   if (owner === place.part && place.staff.track.staves.length !== 1) return false
   for (const bar of place.staff.bars) for (const voice of bar.voices) {
-    if (voice.beats.some(beat => beat !== source && beat.chordId === id)) return false
+    if (voice.beats.some(beat => beat !== source && beat.chordId === id && !selected?.has(beat))) return false
   }
   for (const mirror of entry(owner, workingSet)) if (mirror.isEqualNode(item)) mirror.remove()
   item.remove()
   return true
+}
+
+function newId(score) {
+  const id = crypto.randomUUID()
+  if (score.tracks.some(track => track.staves.some(staff => staff.hasChord(id))))
+    throw new Error('새 도표의 번호가 이미 쓰입니다.')
+  return id
+}
+
+function fail() {
+  throw new Error('다시 연 악보에서 코드 도표나 연결이 달라져 편집을 취소했습니다.')
+}
+
+function checkDefinition(next, pos, id, value) {
+  const after = gpPlace(next.tree, next.score, pos)
+  const beat = after.bar.voices[pos.voice]?.beats[pos.beat]
+  if (beat?.chordId !== id || id && !beat.chord) fail()
+  if (!value) return
+  chordItem(after, pos, beat)
+  if (!sameShape(after, pos, beat, value) || !sameDisplay(beat.chord, value)) fail()
+  for (const track of next.score.tracks) for (const staff of track.staves) {
+    if (staff.hasChord(id) !== (staff === after.staff)) fail()
+  }
+  if (!created.has(next.archiveId)) created.set(next.archiveId, new Set())
+  created.get(next.archiveId).add(id)
+}
+
+// A passage may also change the notes in this revision. Its pitch plan
+// checks those changes, while all references in this group share one item.
+export function replaceChordGroup(score, archiveId, rows, value) {
+  const { place, pos, source } = rows[0]
+  const id = newId(score)
+  addDefinition(place, pos, source, id, value)
+  const removed = retire(place, pos, source, archiveId, new Set(rows.map(row => row.source)))
+  for (const row of rows) field(row.place.pulse, 'Chord', id)
+  return { id, removed, check: next => checkDefinition(next, pos, id, value) }
 }
 
 function checkEdit(score, place, pos, source, id, value, removed) {
@@ -137,23 +183,15 @@ function checkEdit(score, place, pos, source, id, value, removed) {
   const check = checkVoices(score, { changes: new Map([[place.bar, { voices }]]) })
   return next => {
     check(next)
-    const after = gpPlace(next.tree, next.score, pos)
-    const beat = after.bar.voices[pos.voice].beats[pos.beat]
-    const fail = () => { throw new Error('다시 연 악보에서 코드 도표나 연결이 달라져 편집을 취소했습니다.') }
-    if (beat.chordId !== id || id && !beat.chord) fail()
     for (const track of score.tracks) for (const staff of track.staves) {
       const saved = next.score.tracks[track.index].staves[staff.index]
-      if (value && saved.hasChord(id) !== (staff === place.staff)) fail()
       for (const [key, chord] of staff.chords ?? []) {
         if (removed && staff === place.staff && key === source.chordId) {
           if (saved.hasChord(key)) fail()
         } else if (saved.getChord(key)?.uniqueId !== chord.uniqueId) fail()
       }
     }
-    if (!value) return
-    if (!sameShape(after, pos, beat, value) || !sameDisplay(beat.chord, value)) fail()
-    if (!created.has(next.archiveId)) created.set(next.archiveId, new Set())
-    created.get(next.archiveId).add(id)
+    checkDefinition(next, pos, id, value)
   }
 }
 
@@ -176,10 +214,7 @@ function editChord(pos, resolve) {
 export function setChord(pos, value) {
   return editChord(pos, ({ tree, score }) => {
     if (value === null) return { id: null }
-    const id = crypto.randomUUID()
-    if (score.tracks.some(track => track.staves.some(staff => staff.hasChord(id))))
-      throw new Error('새 도표의 번호가 이미 쓰입니다.')
-    return { id, value: checkedDiagram(tree, score, pos, value) }
+    return { id: newId(score), value: checkedDiagram(tree, score, pos, value) }
   })
 }
 

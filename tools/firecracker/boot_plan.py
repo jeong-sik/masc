@@ -184,6 +184,9 @@ _NET_CLASS = Path("/sys/class/net")
 _IFF_TAP = 0x0002
 _IFF_MULTI_QUEUE = 0x0100
 _IFF_UP = 0x0001
+# drivers/net/tun.c owner_show and group_show use -1 for unassigned IDs.
+# An assigned ID outside the caller's user namespace is still assigned.
+_UNASSIGNED_ID = -1
 
 
 def _check_tap(name: str) -> int:
@@ -216,7 +219,8 @@ def _check_tap(name: str) -> int:
         raise Refusal("Firecracker needs a dedicated single-queue TAP")
     if not (flags & _IFF_UP):
         raise Refusal("bring the dedicated TAP up before starting this guest")
-    if owner not in (-1, os.geteuid()) or group not in (-1, os.getegid(), *os.getgroups()):
+    if (owner not in (_UNASSIGNED_ID, os.geteuid())
+            or group not in (_UNASSIGNED_ID, os.getegid(), *os.getgroups())):
         raise Refusal("the TAP owner or group excludes this MASC account")
     return index
 

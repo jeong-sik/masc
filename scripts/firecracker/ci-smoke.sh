@@ -104,8 +104,17 @@ if [[ -e "/sys/class/net/$tap" || ! -c /dev/net/tun ]]; then
     echo '::error::A fresh TAP cannot be created on this runner' >&2
     exit 1
 fi
-sudo -n ip tuntap add dev "$tap" mode tap user "$(id -u)"
+runner_uid=$(id -u)
+sudo -n ip tuntap add dev "$tap" mode tap user "$runner_uid"
 created=true
+# Verify the assigned and unassigned forms on the same TAP the guests use.
+read -r owner < "/sys/class/net/$tap/owner"
+read -r group < "/sys/class/net/$tap/group"
+if [[ "$owner" != "$runner_uid" || "$group" != -1 ]]; then
+    echo '::error::Unexpected TAP owner or group on the disposable runner' >&2
+    exit 1
+fi
+echo 'Firecracker PASS TAP owned by the runner with unassigned group -1'
 sudo -n ip address add "$gateway/30" dev "$tap"
 sudo -n ip link set dev "$tap" up
 bash scripts/firecracker/smoke.sh "$temp/vmlinux" "$temp/rootfs.ext4" "$tap" "$gateway" "$guest"

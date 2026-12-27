@@ -3288,7 +3288,16 @@ requests follow their usual routes.
 
 The receiver's own release still answers schedule and on-air requests
 during a disconnect. A publish that changes those answers, or adds or
-removes a page file, needs the receiver started from that release.
+removes a page file, needs the receiver's code replaced as well. Add
+`--packages <base>/.masc/packages/.<installation>.published` to the receiver
+command and it does that itself. The station names the package it runs from
+on each schedule answer. When that package holds other receiver code, the
+receiver starts it once with `--check` and, if it loads, becomes it: the
+process and its port stay, new connections wait for a moment, and event
+streams reconnect. It keeps running as it is when the package is not in that
+directory or does not load, and the receiver log says so. Your service
+supervisor still starts the release its own command names, and that one
+moves on to the published package within a minute.
 
 Test on a separate loopback port first. Check for `X-Radio-Receiver: site`
 on `/` and `/player.js` and `X-Radio-Receiver: origin` on `/on-air` during
@@ -3297,7 +3306,7 @@ station's page, remove the option and restart only the receiver. Keep the
 previous release available for rollback.
 
 A worker publish changes a `--serve-site` receiver's page within one schedule
-poll, about five seconds, but not its code. The receiver reports its page
+poll, about five seconds. Its code changes only with `--packages`. The receiver reports its page
 and the radio modules it loaded with each schedule poll, and the worker
 compares them with its own package. The add-on's readings show
 **Public receiver page** and **Public receiver code** as `same`,
@@ -3330,8 +3339,10 @@ get the radio this MASC came with.
   station's page, and listeners get an older one. The receiver log names
   the file that did not arrive whole.
 - Code `different`: the receiver runs older bytes of a radio module it
-  loaded. It loads most of the package through its imports, so this shows
-  after most publishes even when listeners notice no change.
+  loaded. It loads most of the package through its imports, so without
+  `--packages` this shows after most publishes even when listeners notice no
+  change. With it, `different` for more than a minute means the published
+  receiver did not load. The receiver log says why.
 - The worker keeps one report. While a second receiver runs on a staging
   port, the readings show whichever receiver polled last.
 

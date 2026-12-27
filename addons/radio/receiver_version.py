@@ -24,6 +24,9 @@ PAGE_HEADER = "X-Radio-Site"
 SITE_HEADER = "X-Radio-Receiver-Site"
 CODE_HEADER = "X-Radio-Receiver-Code"
 MODULES_HEADER = "X-Radio-Receiver-Modules"
+# The worker names the published package it runs from, so a receiver that is
+# told where packages are can replace itself with that one.
+PACKAGE_HEADER = "X-Radio-Package"
 # A receiver started without its own page copy relays the worker's page.
 FORWARDS = "forwards"
 DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -53,6 +56,17 @@ def offered_page(headers: Mapping[str, str]) -> str | None:
     """The page a worker's schedule answer names, if it names one."""
     page = headers.get(PAGE_HEADER)
     return page if page is not None and DIGEST.fullmatch(page) else None
+
+
+def package_headers(root: Path) -> dict[str, str]:
+    """Name the package at root. A checkout has no package to name."""
+    return {PACKAGE_HEADER: root.name} if DIGEST.fullmatch(root.name) else {}
+
+
+def offered_package(headers: Mapping[str, str]) -> str | None:
+    """The package a worker's schedule answer names, if it names one."""
+    package = headers.get(PACKAGE_HEADER)
+    return package if package is not None and DIGEST.fullmatch(package) else None
 
 
 def code_digest(code: Mapping[str, bytes]) -> str:

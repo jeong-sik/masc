@@ -14,19 +14,19 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_web import SAMPLE_STATION_TOML
-from receiver_version import (CODE_HEADER, FORWARDS, MAX_MODULE_NAME, MODULES_HEADER, SITE_HEADER,
-                              ReceiverWatch, code_digest, loaded_code, package_code, report_headers,
-                              site_digest)
+from receiver_version import (CODE_HEADER, FORWARDS, MAX_MODULE_NAME, MODULES_HEADER, PACKAGE_HEADER, SITE_HEADER,
+                              ReceiverWatch, code_digest, loaded_code, offered_package, package_code,
+                              package_headers, report_headers, site_digest)
 
 RADIO = Path(__file__).resolve().parents[1] / "radio"
 NOW = 1797210000.0
 
 try:
-    from aiohttp import ClientSession
+    from aiohttp import ClientSession, ServerDisconnectedError, TCPConnector
     from aiohttp.test_utils import TestClient, TestServer, unused_port
     from air import AirEngine
     from models import LiveConfig
-    from public_receiver import SCHEDULE_CHECKED, build_receiver
+    from public_receiver import SCHEDULE_CHECKED, Successor, build_receiver
     from search import TrackSearcher
     from store import RadioStore
     from voice import VoiceSynthesizer
@@ -396,6 +396,96 @@ class StartupWiringTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(res.status, 200)
                     self.assertEqual(watch.last[0].at, NOW + at)
             self.assertEqual(watch.fields(NOW + 1)["receiver_code"], "same")
+
+
+@unittest.skipIf(TestClient is None, "aiohttp required")
+class HandOverTests(StationCase):
+    """A receiver whose code a publish changed becomes the published one."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.packages = self.root / ".radio.published"
+
+    def package(self, name: str, **appended: str) -> Path:
+        """A published package: this checkout, with a line added to some modules."""
+        root = self.packages / (name * 64)
+        shutil.copytree(RADIO, root, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copyfile(RADIO.parent / "protocol.py", root / "protocol.py")
+        for stem, line in appended.items():
+            source = root / f"{stem}.py"
+            source.write_text(source.read_text(encoding="utf-8") + line, encoding="utf-8")
+        return root
+
+    async def test_a_station_names_only_a_package_it_was_published_as(self):
+        self.assertEqual(package_headers(RADIO), {})
+        published = package_headers(self.packages / ("a" * 64))
+        self.assertEqual(offered_package(published), "a" * 64)
+        self.assertIsNone(offered_package({PACKAGE_HEADER: "../" + "a" * 61}))
+
+    async def test_only_a_receiver_that_differs_and_loads_takes_over(self):
+        self.package("a")
+        self.package("b", public_receiver="\nraise SystemExit(3)\n")
+        self.package("c", web="\n# a newer line\n")
+        asked = []
+
+        def command(script: Path) -> list[str]:
+            asked.append(script.parent.name[0])
+            return [sys.executable, "-B", str(script), "--origin", "https://radio.example", "--public-port", "1",
+                    "--listen-port", "2", "--data-dir", str(self.home), "--serve-site"]
+
+        code = package_code(RADIO, ["public_receiver", "web", "store"])
+        for name, takes, tried, warns in (
+            ("a", False, [], False),  # The same code.
+            ("b", False, ["b"], True),  # Does not load.
+            ("d", False, [], True),  # Not in the folder.
+            ("c", True, ["c"], False),
+        ):
+            with self.subTest(package=name):
+                asked.clear()
+                successor = Successor(self.packages, code, command)
+                with patch("public_receiver.LOG.warning") as warning:
+                    self.assertEqual(await successor.takes_over(name * 64), takes)
+                    # Its answer is final, so every later poll costs nothing.
+                    self.assertFalse(await successor.takes_over(name * 64))
+                self.assertEqual(asked, tried)
+                self.assertEqual(warning.call_count, int(warns))
+                expected = self.packages / (name * 64) / "public_receiver.py" if takes else None
+                self.assertEqual(successor.script, expected)
+
+    async def test_a_running_receiver_becomes_the_published_one_and_refuses_nobody(self):
+        newer = self.package("c", web="\n# a newer line\n")
+        with patch.object(web_module, "package_headers", return_value=package_headers(newer)):
+            await self.publish(newer)
+        port = unused_port()
+        receiver = await asyncio.create_subprocess_exec(
+            sys.executable, "-B", str(RADIO / "public_receiver.py"), "--origin", "https://radio.example",
+            "--public-port", str(self.station.port), "--listen-port", str(port), "--data-dir", str(self.home),
+            "--serve-site", "--packages", str(self.packages),
+            stdout=asyncio.subprocess.DEVNULL,
+        )
+        self.addAsyncCleanup(receiver.wait)
+        self.addCleanup(receiver.terminate)
+        seen = []
+        async with asyncio.timeout(120):
+            while not seen or seen[-1] != "same":
+                await asyncio.sleep(0.1)
+                self.assertIsNone(receiver.returncode)
+                if (now := self.card()["receiver_code"]) not in seen:
+                    seen.append(now)
+                if now == "unseen":
+                    continue
+                # The process that just loaded answers; so does the port between the two receivers.
+                async with ClientSession(connector=TCPConnector(force_close=True)) as listener:
+                    try:
+                        async with listener.get(f"http://127.0.0.1:{port}/player.js",
+                                                headers={"Host": "radio.example"}) as page:
+                            self.assertEqual(page.status, 200)
+                            self.assertEqual(page.headers["X-Radio-Receiver"], "site")
+                    except ServerDisconnectedError:
+                        # Accepted by the old receiver just as it stopped.
+                        pass
+        self.assertEqual(seen, ["unseen", "different", "same"])
+
 
 
 if __name__ == "__main__":

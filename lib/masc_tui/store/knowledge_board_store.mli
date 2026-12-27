@@ -127,6 +127,10 @@ val post_extras :
     For a tie, keep the thread's successor title unless the two answers
     disagree about closure. Then use the more recently observed answer. *)
 
+val post_lines :
+  theme:Theme.t -> lang:Say.lang -> width:int -> Wire_board.board_post ->
+  Knowledge_state.t -> Masc_tui_ui.Markdown.rendered_line list
+
 type author_read =
   | Author_post of Wire_board.board_post * Wire_board.author_version
   | Reader_post

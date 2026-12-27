@@ -137,11 +137,8 @@ let knowledge_detail_max_scroll (m : Model.t) =
               in
               let rem = max 0 (after_vote - header_used) in
               let body_lines =
-                if content.w <= 0 then 0
-                else
-                  List.length
-                    (Masc_tui_ui.Markdown.render_lines ~width:content.w ~theme
-                       p.body)
+                List.length
+                  (Knowledge_board_store.post_lines ~theme ~lang:m.lang ~width:content.w p k)
               in
               let comment_lines =
                 let target_matches =

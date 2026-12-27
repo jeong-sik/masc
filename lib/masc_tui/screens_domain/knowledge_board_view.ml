@@ -100,9 +100,22 @@ let board_keys (model : Model.t) (post : Wire_board.board_post option) =
         (reply, Some (Say.make ~ko:"+ / - 투표(2회)" ~en:"+ / - Vote (2x)"))
     | Some _ | None -> (None, None)
   in
+  let author =
+    if not (Rbac.is_allowed model.auth_session Rbac.Workspace_write)
+       || (Pane_focus.is_board_detail_active model
+           && model.knowledge.thread_view = Knowledge_state.Thread_comments)
+    then None
+    else
+      match Knowledge_board_store.author_read model.knowledge with
+      | Reader_post | Needs_thread -> None
+      | Author_post (current, _) ->
+          match Option.bind current.extras (fun extras -> extras.closed_by) with
+          | Some _ -> Some (Say.make ~ko:"[e] 수정 · [x] 다시 열기" ~en:"[e] Edit · [x] Reopen")
+          | None -> Some (Say.make ~ko:"[e] 수정 · [x] 닫기" ~en:"[e] Edit · [x] Close")
+  in
   let with_actions navigation =
     Say.concat ~sep:Typography.sep_dot
-      (navigation :: List.filter_map Fun.id [ reply; vote ])
+      (List.filter_map Fun.id [ author; Some navigation; reply; vote ])
   in
   (reply, with_actions)
 
@@ -438,8 +451,7 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
           in
           let threaded = Knowledge_board_store.order_comments_threaded comments in
           let body_lines =
-            if content.w <= 0 then []
-            else Markdown.render_lines ~width:content.w ~theme p.body
+            Knowledge_board_store.post_lines ~width:content.w ~theme ~lang p k
           in
           let body_count = List.length body_lines in
           let comment_rows_list =

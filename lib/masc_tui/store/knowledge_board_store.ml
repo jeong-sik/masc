@@ -183,6 +183,19 @@ let post_extras (post : Wire_board.board_post) t =
       then post.extras
       else detail.extras
 
+let post_lines ~theme ~lang ~width (post : Wire_board.board_post) t =
+  let open Masc_tui_ui in
+  if width <= 0 then []
+  else
+    let body = Markdown.render_lines ~theme ~width post.body in
+    match Option.bind (post_extras post t) (fun extras -> extras.closed_summary) with
+    | None -> body
+    | Some summary ->
+        let heading = Say.resolve lang (Say.make ~ko:"닫은 이유" ~en:"Closing summary") in
+        Markdown_line.literal ~width ~base_style:(Typography.accent ~bold:true theme) heading
+        @ Markdown_line.literal ~width ~base_style:(Typography.primary theme) summary
+        @ body
+
 type author_read =
   | Author_post of Wire_board.board_post * Wire_board.author_version
   | Reader_post

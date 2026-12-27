@@ -334,11 +334,6 @@ let () =
     | _ -> None)
 ;;
 
-let is_reserved_exception = function
-  | Out_of_memory | Stack_overflow | Sys.Break | Eio.Cancel.Cancelled _ -> true
-  | _ -> false
-;;
-
 let release_resources resources release =
   let close failures operation resource =
     match Eio.Resource.close resource with
@@ -355,10 +350,12 @@ let release_resources resources release =
   | [] ->
     release ();
     Ok ()
-  | [ (_, cause, backtrace) ] when is_reserved_exception cause ->
+  | [ (_, cause, backtrace) ] when Llm_provider.Reserved_exn.contains_reserved cause ->
     Printexc.raise_with_backtrace cause backtrace
   | (first_operation, first_cause, first_backtrace) :: rest
-    when List.exists (fun (_, exn, _) -> is_reserved_exception exn) failures ->
+    when List.exists
+           (fun (_, exn, _) -> Llm_provider.Reserved_exn.contains_reserved exn)
+           failures ->
     let combined, combined_backtrace =
       List.fold_left
         (fun combined (operation, cause, backtrace) ->

@@ -16,16 +16,14 @@ let version program ~flag =
       ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
       [ program; flag ]
   in
-  match status with
-  | Unix.WEXITED 0 -> Answered (String.trim (stdout ^ "\n" ^ stderr))
-  (* [run_argv_with_status_split] synthesises 124 on its own timeout, the way
-     timeout(1) does. *)
-  | Unix.WEXITED 124 ->
+  match Process_eio.exit_reason_of_status status with
+  | Process_eio.Completed 0 -> Answered (String.trim (stdout ^ "\n" ^ stderr))
+  | Process_eio.Timed_out ->
     Not_answered
       { status
       ; detail = Printf.sprintf "%s %s did not answer within %.0f seconds" program flag timeout_sec
       }
-  | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
+  | Process_eio.Completed _ | Process_eio.Signaled _ | Process_eio.Stopped _ ->
     Not_answered { status; detail = String.trim (stdout ^ "\n" ^ stderr) }
 
 let process_to_json = function

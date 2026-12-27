@@ -349,7 +349,7 @@ let parse ?(version = Build_version.current)
                 | Some _ | None ->
                     Workspace_connection.resolve
                       ~base_path:(Result.to_option base_path)
-                      ~cli:None ~environment:(env "MASC_HTTP_PORT")
+                      ~cli:None ~environment:(env Env_config_core.http_port_env_key)
                     |> Result.map Workspace_connection.to_int
                     |> Result.map_error Workspace_connection.error_message))
       in

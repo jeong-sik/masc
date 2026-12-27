@@ -364,11 +364,7 @@ let handle_status ~task_list_projection ~tool_name ~start_time ctx args =
          ~namespace:"status"
          (`Assoc
            [ "task_list_name", `String task_list_name
-           ; ( "backlog_authority"
-             , `String
-                 (if Option.is_none recovered_from
-                  then "primary"
-                  else "recovery_non_authoritative") )
+           ; "backlog_authority", `String (Workspace_backlog.backlog_authority recovered_from)
            ; ( "observation_failures"
              , `List (List.map (fun failure -> `String failure) observation_failures) )
            ; "snapshot", `String snapshot
@@ -383,11 +379,7 @@ let handle_status ~task_list_projection ~tool_name ~start_time ctx args =
        match Snapshot_protocol.to_yojson response with
        | `Assoc fields ->
          `Assoc
-           (( "backlog_authority"
-            , `String
-                (if Option.is_none recovered_from
-                 then "primary"
-                 else "recovery_non_authoritative") )
+           (("backlog_authority", `String (Workspace_backlog.backlog_authority recovered_from))
             :: ( "observation_failures"
                , `List (List.map (fun failure -> `String failure) observation_failures) )
             :: ( "degraded"

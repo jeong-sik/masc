@@ -1331,13 +1331,9 @@ let run_stdio ~handle_request ~sw ~env state =
       ignore (Eio.Promise.try_resolve signal_output_failure ());
       Printexc.raise_with_backtrace exn backtrace
   in
-  let with_output_lock f =
-    (* Parent cancellation and write errors must not poison the output lock. *)
-    match Eio.Mutex.use_rw ~protect:false write_mutex (fun () ->
-      try Ok (f ()) with exn -> Error exn) with
-    | Ok result -> result
-    | Error exn -> raise exn
-  in
+  (* [use_ro] holds the same exclusive lock as [use_rw]. A cancelled parent or
+     a failed write releases it instead of poisoning it. *)
+  let with_output_lock f = Eio.Mutex.use_ro write_mutex f in
   let write_json ~mode json =
     with_output_lock (fun () -> write_json_unlocked ~mode json)
   in

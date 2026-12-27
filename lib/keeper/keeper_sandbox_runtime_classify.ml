@@ -52,12 +52,10 @@ let persistent_container_kind = Persistent_container
 let keeper_vm_container_kind = Keeper_vm_container
 let turn_container_kind = Turn_container
 
-let process_status_is_timeout = function
-  | Unix.WEXITED 124 -> true
-  | Unix.WEXITED _
-  | Unix.WSIGNALED _
-  | Unix.WSTOPPED _ ->
-    false
+let process_status_is_timeout status =
+  match Process_eio.exit_reason_of_status status with
+  | Process_eio.Timed_out -> true
+  | Process_eio.(Completed _ | Signaled _ | Stopped _) -> false
 ;;
 
 (** Classify failures from daemon-probing commands such as [docker info].

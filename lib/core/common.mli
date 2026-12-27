@@ -67,6 +67,10 @@ val keepers_runtime_dirname : string
 (** OUTPUT root segment for server-written keeper runtime state. Single literal
     behind both keeper-dir SSOT functions; the input/output relocation flips it. *)
 
+val config_keepers_dirname : string
+(** The folder of Keeper declarations under a config root. It is not
+    {!keepers_runtime_dirname}, which a relocation changes. *)
+
 val workspace_connection_file : string
 (** ["connection.toml"]: a workspace's desired HTTP port under its config root,
     and the name of the copy shipped in the embedded [config/] tree. masc reads

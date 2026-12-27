@@ -2,11 +2,6 @@ val with_http :
   (Eio.Switch.t -> float Eio.Time.clock_ty Eio.Resource.t -> 'a) -> 'a
 (** One Eio run with the HTTP client pool these commands use. *)
 
-val is_loopback_origin : string -> bool
-(** [true] iff [origin] is a bare [http://] loopback origin with no userinfo,
-    path, query, or fragment. Local-operator keys and session cookies are never
-    read or sent for non-loopback origins. *)
-
 val confirmed_origin : base_path:string -> port:int -> (string, string) result
 (** The loopback origin of the server that the kernel names, twice, as lease
     owner of [base_path] and announcer of [port]. A command sends the local

@@ -167,7 +167,7 @@ let init_cmd_exit_with ~report base_path force scope record_default =
     if scope = Skills_only then { written = 0; skipped = 0; failed = 0 }
     else (
       Fs_compat.mkdir_p target_root;
-      Fs_compat.mkdir_p (Filename.concat target_root Common.keepers_runtime_dirname);
+      Fs_compat.mkdir_p (Filename.concat target_root Common.config_keepers_dirname);
       List.fold_left
         (seed_one ~report ~target_root ~force)
         { written = 0; skipped = 0; failed = 0 }

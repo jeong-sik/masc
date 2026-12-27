@@ -345,7 +345,6 @@
   masc_core
   masc_keeper_types_profile_sandbox
   unix
-  uri
   yojson
   masc.json_encode
   masc.string_util))

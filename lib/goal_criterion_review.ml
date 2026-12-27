@@ -26,7 +26,8 @@ type error = Store_unavailable of string | Goal_unavailable of Goal_store.write_
 let error_to_string = function
   | Store_unavailable detail | Conflict detail -> detail
   | Goal_unavailable error -> Goal_store.write_error_to_string error
-let authority = Masc_domain.System_llm_agent {agent_run_id="verifier_exact"}
+let authority = Masc_domain.System_llm_agent
+  {agent_run_id = Standalone_lane.to_id Standalone_lane.Verifier}
 let authority_json = `Assoc ["kind", `String (Masc_domain.completion_authority_kind authority);
   "actor", `String (Masc_domain.completion_authority_actor authority)]
 let filename = "goal_criterion_reviews.json"

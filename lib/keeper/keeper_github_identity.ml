@@ -116,7 +116,9 @@ let secret_files_of_base_path ~base_path ~keeper_name =
 
 let container_config_dir ~container_masc_dir ~keeper_name =
   Filename.concat
-    (Filename.concat (Filename.concat container_masc_dir "keepers") keeper_name)
+    (Filename.concat
+       (Filename.concat container_masc_dir Common.keepers_runtime_dirname)
+       keeper_name)
     config_dir_name
 ;;
 
@@ -1512,7 +1514,7 @@ let run_inherited ~timeout_sec ~env = function
                in
                (* fire-and-forget: reap the SIGKILLed child to avoid a zombie *)
                ignore (reap ());
-               Unix.WEXITED 124
+               Process_eio.timed_out_status
              end else begin
                (* fire-and-forget: poll sleep; EINTR is handled by the outer wait loop *)
                ignore (Unix.select [] [] [] 0.05);

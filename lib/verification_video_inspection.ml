@@ -146,12 +146,12 @@ let inspect ~base_path ~bytes =
       let status, stdout, stderr = Process_eio.run_argv_with_status_split
         ~timeout_sec:command_timeout_sec
         ~env:(Env_keeper_scrub.filter_environment (Unix.environment ())) ~cwd:root (program :: arguments) in
-      match status with
-      | Unix.WEXITED 0 -> Ok {program;arguments;stdout;stderr}
-      (* The process runner uses status 124 for an expired command deadline.
-         This is an incomplete runtime inspection, never an artifact verdict. *)
-      | Unix.WEXITED 124 -> Error (Command_timed_out {program;timeout_sec=command_timeout_sec})
-      | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> Error (Command_failed {program;status;detail=stderr}) in
+      match Process_eio.exit_reason_of_status status with
+      | Process_eio.Completed 0 -> Ok {program;arguments;stdout;stderr}
+      (* This is an incomplete runtime inspection, never an artifact verdict. *)
+      | Process_eio.Timed_out -> Error (Command_timed_out {program;timeout_sec=command_timeout_sec})
+      | Process_eio.Completed _ | Process_eio.Signaled _ | Process_eio.Stopped _ ->
+        Error (Command_failed {program;status;detail=stderr}) in
     let* probe_version = run "ffprobe" ["-version"] in
     let* decode_version = run "ffmpeg" ["-version"] in
     (* Fixed demuxer plus disabled external data references keeps a file read

@@ -939,7 +939,8 @@ let all =
               | Env_config_keeper.KeeperMemoryOs.Invalid ->
                 raise
                   (Env_config_core.Config_error
-                     "MASC_KEEPER_MEMORY_OS_LIBRARIAN is malformed"))))
+                     (Env_config_keeper.KeeperMemoryOs.librarian_env_key
+                      ^ " is malformed")))))
       ~env_name:Env_config_keeper.KeeperMemoryOs.librarian_env_key
       ~toml_key:Env_config_keeper.KeeperMemoryOs.librarian_toml_key
       ~value_kind:Boolean

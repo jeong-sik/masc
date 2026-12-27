@@ -20,6 +20,20 @@ let strict_int_opt key args =
   | _ -> Error "tool arguments must be a JSON object"
 ;;
 
+let optional_text fields name =
+  match List.assoc_opt name fields with
+  | None | Some `Null -> Ok None
+  | Some (`String value) ->
+    (match String.trim value with
+     | "" -> Ok None
+     | value -> Ok (Some value))
+  | Some _ -> Error (name ^ " must be a string")
+;;
+
+let required_text fields name =
+  Result.bind (optional_text fields name) (Option.to_result ~none:(name ^ " is required"))
+;;
+
 let discord_tool_error ~code message =
   Keeper_tool_execution.failure
     ~class_:(Tool_args.failure_class_of_error_code code)

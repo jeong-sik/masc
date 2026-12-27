@@ -50,6 +50,15 @@ let is_loopback_host_opt = function
   | Some host -> is_loopback_host host
   | None -> false
 
+let is_loopback_origin origin =
+  let uri = Uri.of_string origin in
+  Option.equal String.equal (Uri.scheme uri) (Some "http")
+  && Option.is_none (Uri.userinfo uri)
+  && is_loopback_host_opt (Uri.host uri)
+  && (let path = Uri.path uri in String.equal path "" || String.equal path "/")
+  && Uri.query uri = []
+  && Option.is_none (Uri.fragment uri)
+
 (** [is_unspecified_host host] returns [true] for the wildcard bind addresses
     0.0.0.0 and ::, which mean "every interface" rather than a reachable peer.
     Callers ask this to tell an advertised address apart from a bind address.

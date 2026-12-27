@@ -40,10 +40,7 @@ let create () =
    failures leave an external inventory to inspect; poisoning a coordinator
    would instead permanently prevent its later inspection and recovery. *)
 let protected_action mutex callback =
-  match Eio.Mutex.use_rw ~protect:true mutex (fun () ->
-    try Ok (callback ()) with exn -> Error (exn, Printexc.get_raw_backtrace ())) with
-  | Ok value -> value
-  | Error (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace
+  Eio.Mutex.use_ro mutex (fun () -> Eio.Cancel.protect callback)
 
 let rec admit t keeper_name =
   let admission = Stdlib.Mutex.protect t.registry (fun () ->

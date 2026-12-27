@@ -166,7 +166,7 @@ let config_bootstrap_mode () =
 
 let ensure_config_root_scaffold config_root =
   Fs_compat.mkdir_p config_root;
-  [ "prompts"; "keepers" ]
+  [ "prompts"; Common.config_keepers_dirname ]
   |> List.iter (fun name -> Fs_compat.mkdir_p (Filename.concat config_root name))
 ;;
 
@@ -181,7 +181,7 @@ let copy_missing_config_root_seed ~src ~dst =
       copy_missing_tree
         ~src:(Filename.concat src name)
         ~dst:(Filename.concat dst name));
-  Fs_compat.mkdir_p (Filename.concat dst Common.keepers_runtime_dirname)
+  Fs_compat.mkdir_p (Filename.concat dst Common.config_keepers_dirname)
 ;;
 
 (* Write the named embedded assets that [dst] does not already hold, and answer

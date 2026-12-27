@@ -35,21 +35,8 @@ let request_of_args args =
     | _ -> Error "keeper_surface_slack_session arguments must be an object"
   in
   let* () = validate_arg_fields fields in
-  let text field =
-    match List.assoc_opt field fields with
-    | None | Some `Null -> Ok None
-    | Some (`String value) ->
-      (match String.trim value with
-       | "" -> Ok None
-       | value -> Ok (Some value))
-    | Some _ -> Error (field ^ " must be a string")
-  in
-  let required field =
-    let* value = text field in
-    match value with
-    | Some value -> Ok value
-    | None -> Error (field ^ " is required")
-  in
+  let text = Keeper_surface_call.optional_text fields in
+  let required = Keeper_surface_call.required_text fields in
   let* action_name = required "action" in
   let* channel_id = text "channel_id" in
   let* thread_ts = text "thread_ts" in

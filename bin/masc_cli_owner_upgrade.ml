@@ -48,15 +48,6 @@ let with_http f =
       Eio_context.set_clock (Eio.Stdenv.clock env);
       Masc_http_client.with_scoped_pool ~sw ~env (fun () -> f sw (Eio.Stdenv.clock env))))
 
-let is_loopback_origin origin =
-  let uri = Uri.of_string origin in
-  Option.equal String.equal (Uri.scheme uri) (Some "http")
-  && Option.is_none (Uri.userinfo uri)
-  && Host_address.is_loopback_host_opt (Uri.host uri)
-  && (let path = Uri.path uri in String.equal path "" || String.equal path "/")
-  && Uri.query uri = []
-  && Option.is_none (Uri.fragment uri)
-
 let session_cookie_header cookie =
   "cookie", Authz_browser_request.session_cookie ^ "=" ^ Authz_browser_session.Cookie.to_value cookie
 
@@ -89,7 +80,7 @@ let session_cookie_of_set_cookie_headers headers =
     headers
 
 let exchange_local_operator_session ~clock ~origin ~base_path =
-  if not (is_loopback_origin origin)
+  if not (Host_address.is_loopback_origin origin)
   then Error "local-operator sign-in is restricted to loopback HTTP origins"
   else
     let open Result.Syntax in
@@ -135,7 +126,7 @@ let exchange_local_operator_session ~clock ~origin ~base_path =
 let refresh_local_operator_session = exchange_local_operator_session
 
 let ensure_local_operator_session ~clock ~origin ~base_path =
-  if not (is_loopback_origin origin)
+  if not (Host_address.is_loopback_origin origin)
   then Error "local-operator session credentials are restricted to loopback HTTP origins"
   else
     match Authz_local_operator.read_session ~base_path with

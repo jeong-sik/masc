@@ -1,6 +1,6 @@
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { scoreFretboard } from '../../../../tools/alphatex/studio-web/score-fingering.mjs'
-import { scoreLayout, xAt } from '../../../../tools/alphatex/studio-web/score-layout.mjs'
+import { scorePage, xAt } from '../../../../tools/alphatex/studio-web/score-layout.mjs'
 import { scoreSurface } from '../../../../tools/alphatex/studio-web/score-surface.mjs'
 
 const meter = { tick: 0, numerator: 4, denominator: 4 }
@@ -42,7 +42,7 @@ function edit(profile, notes, overrides = {}) {
   const pointer = (target, type, x, y, extra = {}) => {
     target.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: y, ...extra }))
   }
-  return { host, actions, press, pointer, row: scoreLayout(state, 900).rows[0] }
+  return { host, actions, press, pointer, row: scorePage(state, 900).rows[0] }
 }
 
 it('places the numbered chord members separately with an accidental and dots above and below their own octaves', () => {

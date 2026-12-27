@@ -1,7 +1,7 @@
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { scorePages } from '../../../../tools/alphatex/studio-web/score-bars.mjs'
 import { scoreFretboard } from '../../../../tools/alphatex/studio-web/score-fingering.mjs'
-import { scoreLayout, stringY, xAt } from '../../../../tools/alphatex/studio-web/score-layout.mjs'
+import { scorePage, stringY, xAt } from '../../../../tools/alphatex/studio-web/score-layout.mjs'
 import { scoreSurface } from '../../../../tools/alphatex/studio-web/score-surface.mjs'
 
 const bars = 64, ticks = 1920
@@ -233,7 +233,7 @@ it('cancels digits and drags before clearing a selection, and treats a blank mar
   expect(actions.place).not.toHaveBeenCalled()
   expect(host.querySelector('.is-picked, .is-selected')).toBeNull()
   click(tab)
-  const row = scoreLayout({ ...initial, bars: initial.pages.bars(0) }, host.clientWidth).rows[0]
+  const row = scorePage({ ...initial, bars: initial.pages.bars(0) }, host.clientWidth).rows[0]
   click(host, { x: xAt(row.bars[0], 480), y: stringY(row, 1) })
   expect(actions.place).toHaveBeenLastCalledWith({ tick: 480, pitch: 64, string: 1 })
   expect(host.querySelector('.is-picked')).toBeNull()

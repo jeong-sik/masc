@@ -64,6 +64,8 @@ let resolve_replacement () =
   match resolve address (state "answered") with
   | Latest_answer (Some target) ->
       let snapshot = Snapshot target in
+      Alcotest.(check string) "inspect only the worker named by the answer receipt"
+        "/api/v1/lane-addons?instance_id=replacement" (path snapshot);
       Alcotest.(check bool) "the original worker no longer supplies the score" true
         (Result.is_error (decode snapshot (observation "old")));
       (match expect_ok "the new worker has this answer" (decode snapshot (observation "replacement")) with

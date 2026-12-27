@@ -77,7 +77,7 @@ let settle t =
   match stops with
   | [] -> Ok ()
   | stops ->
-    let* () = Hub.end_cues t.hub (List.map (fun stop -> stop.cue) stops) in
+    let* () = Hub.end_cues t.hub (List.map (fun (stop : pending_stop) -> stop.cue) stops) in
     Database.transaction db (fun writer -> Masc_result_list.iter (acknowledge writer) stops)
 
 let open_ ~state =

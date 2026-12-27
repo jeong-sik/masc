@@ -89,7 +89,8 @@ type backlog =
 | Bulletins
 | Committed
 
-(** val heard_during : interval -> bool -> bool -> bool -> bool -> decision **)
+(** val heard_during :
+    interval -> bool -> bool -> bool -> bool -> decision **)
 
 let heard_during air quiet preferred reminder retried =
   match air with
@@ -98,7 +99,8 @@ let heard_during air quiet preferred reminder retried =
   | Between_cuts -> if (||) reminder retried then Wait else Retire
   | Other_audio -> Wait
 
-(** val in_break : bool -> bool -> backlog -> decision -> decision -> decision **)
+(** val in_break :
+    bool -> bool -> backlog -> decision -> decision -> decision **)
 
 let in_break valid occupied queue air report =
   if (&&) valid (negb occupied)

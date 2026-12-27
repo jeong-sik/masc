@@ -70,6 +70,9 @@ let linked (notice : Signal.kept) ~id ~reminder =
       let+ answer = Signal.id ~binding Break_reminder ~key:(Absence.report_key id) in
       String.equal notice.id answer && Signal.text_in notice.payload "reminder_id" = Some sent
 
+(* The original call names the clip that opened the break. A reminder
+   may name a later clip. Use the outstanding call, its actual receipt
+   and the IDs derived from it, including for a substitute report. *)
 let original db scope (notice : Signal.kept) ~anchor ~reminder =
   let id = if reminder then Signal.text_in notice.payload "fill_call_id" else Some notice.id in
   let* current = Absence.current db scope anchor in
@@ -80,7 +83,6 @@ let original db scope (notice : Signal.kept) ~anchor ~reminder =
     (match receipt with
      | Some before when linked && String.equal before.binding notice.binding &&
          before.signal.sg_call.cl_reason = Kinds.Station_fill &&
-         Signal.text_in before.payload "segment_id" = Signal.text_in notice.payload "segment_id" &&
          (not reminder || before.signal.sg_state = Delivered) -> Some call.since
      | Some _ | None -> None)
   | Some _, _ | None, _ -> Ok None

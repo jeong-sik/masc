@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { atTick } from '../studio-web/score-engraving.mjs'
-import { degreeOf, fingersFor, fretAt, pitchAt, scoreLayout, staffY, stringY, xAt } from '../studio-web/score-layout.mjs'
+import { degreeOf, fingersFor, fretAt, pitchAt, scoreLayout, scrollingScore, staffY, stringY, xAt } from '../studio-web/score-layout.mjs'
 import { scoreMove, scorePoint } from '../studio-web/score-surface.mjs'
 import { scoreFretboard } from '../studio-web/score-fingering.mjs'
-import { pageOf } from '../studio-web/score-bars.mjs'
+import { pageOf, scorePages } from '../studio-web/score-bars.mjs'
 import { selectionBar } from '../studio-web/proposal-audition.mjs'
 
 const guitar = { tuning: [64, 59, 55, 50, 45, 40], frets: 24, capo: 0, clef: 'treble8' }
@@ -105,6 +105,89 @@ test('page turns, zoom and the fretboard share positions until the track, pins o
   const retuned = scoreFretboard({ staves: [capo] }, edited, pinned)
   assert.deepEqual(retuned.positions().get('lead'), { string: 2, fret: 3 })
   assert.equal(scoreFretboard({ staves: [capo] }, edited, retuned).positions(), retuned.positions())
+})
+
+test('a pickup and repeated GP bars on opposite sides of a page break keep their playback ticks', () => {
+  const bars = Array.from({ length: 14 }, (_, i) => ({
+    index: i === 12 ? 11 : i, tick: i ? 120 + (i - 1) * 1920 : 0, end: 120 + i * 1920,
+  }))
+  const song = { ppq: 480, meters: [{ tick: 0, numerator: 4, denominator: 4 }], bars }
+  const pages = scorePages(song, bars.at(-1).end, 12)
+  const [first, again] = bars.slice(11)
+  const state = score([note('before', first.tick, 63), note('after', again.tick, 64)], { song, pages })
+  const chart = scrollingScore(state, 900)
+  const y = atTick(chart.at(again.tick), again.tick).row.top
+  const view = chart.visible(y - 80, y + 120)
+  for (const [i, occurrence] of [first, again].entries()) {
+    const { tick } = occurrence
+    const { bar, row } = atTick(view, tick)
+    assert.equal(bar.bar, 12)
+    assert.equal(bar.columns[0].heads[0].note.id, i ? 'after' : 'before')
+    assert.equal(scorePoint(view, state.step, xAt(bar, tick), row.tabTop).tick, tick)
+  }
+})
+
+test('meter changes can cut a short bar and a page without shifting the next attack', () => {
+  const change = 23 * 1920 + 337, end = change + 19 * 720 + 1
+  const song = { ppq: 480, meters: [
+    { tick: 0, numerator: 4, denominator: 4 }, { tick: change, numerator: 3, denominator: 8 },
+  ] }
+  const pages = scorePages(song, end, 12)
+  const expected = []
+  for (let tick = 0; tick < end;) {
+    const bar = selectionBar(song, tick, end)
+    expected.push(bar)
+    assert.equal(pages.indexAt(bar.startTick), pages.indexAt(Math.min(bar.endTick, end) - 1))
+    tick = bar.endTick
+  }
+  assert.deepEqual(Array.from({ length: pages.length }, (_, i) => pages.bars(i)).flat(), expected)
+  assert.equal(pages.indexAt(change), 2)
+  assert.equal(scorePages(song, 0, 12), null)
+  assert.equal(scorePages({ ppq: 1, meters: [{ tick: 0, numerator: 1, denominator: 8 }] }, 24, 12), null)
+})
+
+test('long rests and a held note scroll to the correct occurrence without measuring every empty or tied page', () => {
+  const song = { ppq: 480, meters: [{ tick: 0, numerator: 4, denominator: 4 }] }
+  const count = 60000, end = count * 1920
+  for (const held of [false, true]) {
+    const source = scorePages(song, end, 12)
+    const measured = []
+    const pages = { ...source, bars(index) { measured.push(index); return source.bars(index) } }
+    const state = score(held ? [note('held', 0, 64, end)] : [note('late', end - 480, 64)], { song, pages })
+    const chart = scrollingScore(state, 900)
+    const tick = 30000 * 1920
+    const middle = atTick(chart.at(tick), tick)
+    const view = chart.visible(middle.row.top, middle.row.bottom)
+    const { bar, row } = atTick(view, tick)
+    assert.equal(bar.bar, 30001)
+    assert.equal(scorePoint(view, state.step, xAt(bar, tick), row.tabTop).tick, tick)
+    if (held) {
+      assert.equal(bar.columns[0].heads[0].incoming, true)
+      assert.equal(bar.columns[0].heads[0].outgoing, true)
+    } else assert.equal(bar.columns[0].rest.fullBar, true)
+    const tail = chart.visible(chart.height - 250, chart.height)
+    const last = atTick(tail, end - 1).bar
+    assert.equal(last.bar, count)
+    assert.equal(last.columns.at(-1).heads[0].note.id, held ? 'held' : 'late')
+    assert.ok(measured.length < 10, 'measured ' + measured.length + ' of ' + source.length + ' pages')
+  }
+})
+
+test('the numbered view measures a held note again after a section key changes its octave dots', () => {
+  const song = { ppq: 480, meters: [{ tick: 0, numerator: 4, denominator: 4 }] }
+  const pageTicks = 12 * 1920, end = pageTicks * 9
+  const sections = [{ startTick: 3 * pageTicks, endTick: 7 * pageTicks, scale: 'major', tonic: 'B' }]
+  const pages = scorePages(song, end, 12)
+  const state = score([note('held', 0, 60, end)], { song, pages, sections, profile: 'numbered' })
+  const chart = scrollingScore(state, 880)
+  let height = 0
+  for (let i = 0; i < pages.length; i++) {
+    const direct = scoreLayout({ ...state, bars: pages.bars(i) }, 880)
+    const tick = i * pageTicks
+    assert.equal(atTick(chart.at(tick), tick).row.top, height + direct.rows[0].top)
+    height += direct.height
+  }
+  assert.equal(chart.height, height)
 })
 
 test('a pinned fingering reserves its whole duration, with the capo reducing the available frets', () => {

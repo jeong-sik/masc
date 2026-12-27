@@ -16,6 +16,7 @@ on:
           - ego-runtime-macos-arm64
           - installable-runtime-macos-arm64
           - dashboard-looks
+          - radio-live
 
       candidate_sha:
         description: Candidate source SHA (required for exec shim and Ego/installable runtime; optional for macOS runtime)
@@ -41,6 +42,48 @@ permissions:
   contents: read
 
 jobs:
+  radio-mac:
+    if: inputs.target == 'radio-live'
+    name: Trace immediate cancellation in macOS WebKit
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 6
+      - name: Verify the candidate and restrict test-only changes
+        env:
+          CANDIDATE: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD^
+          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+          git diff --exit-code HEAD^ HEAD -- addons lib dashboard/package.json dashboard/pnpm-lock.yaml pyrightconfig.json
+          git diff --name-only HEAD^ HEAD
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Inspect native AudioContext states during concurrent resume and close
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/dashboard/looks
+          python3 scripts/ci/voice-demo.py
+          shasum -a 256 artifacts/dashboard/looks/radio-preview.html
+          cd dashboard
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm exec playwright install webkit
+          cd ..
+          node dashboard/e2e/trace-audio.mjs
+      - name: Upload WebKit results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: radio-mac-${{ github.sha }}
+          path: artifacts/dashboard/looks/
+          if-no-files-found: error
+
   dashboard-looks:
     if: inputs.target == 'dashboard-looks'
     name: Exercise dashboard themes in Chromium

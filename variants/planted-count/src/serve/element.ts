@@ -1,14 +1,13 @@
 // The markup of one element, as somebody wrote it.
 import { type Element, elements } from '../nodes.ts'
 import type { Answers } from '../protocol.ts'
-import { isBlank } from '../tree.ts'
 import { NO_PAGE, refuse } from './refused.ts'
 
 interface Text { readonly name: string; readonly text: string }
 
 /** `e12/e3` is the third element of the part that e12 asks for. */
 export function elementAt(sheet: string, parts: readonly Text[], mark: string): Answers['element'] {
-  if (isBlank(sheet)) refuse('no_place', NO_PAGE)
+  if (!sheet.trim()) refuse('no_place', NO_PAGE)
   const [first = '', ...inner] = mark.split('/')
   const find = (text: string, name: string, part?: string): Element =>
     elements(text, part).find(e => e.mark === (part === undefined ? name : `${part}/${name}`)) ?? refuse('no_place', `there is no element ${name} in ${part === undefined ? 'the page' : `the part ${part}`}`)

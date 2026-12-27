@@ -12,14 +12,8 @@ export interface Setting {
   readonly place: readonly [number, number, number, number, number, number]
 }
 
-/** Where the letters of a line lie, how much lies between two of its words, how to set them again, and what its digits are like. Only the first is known where a canvas cannot set them. */
-export interface Laid {
-  readonly ink: { readonly x: number; readonly y: number; readonly w: number; readonly h: number }
-  readonly space: number
-  readonly setting: Setting | undefined
-  /** Of large ones that all have one width: `apart` where they give it to the comma or the point of a number too. */
-  readonly digits: 'even' | 'apart' | null
-}
+/** Where the letters of a line lie, how much lies between two of its words, and how to set them again. Nothing for the last two where a canvas cannot. */
+export interface Laid { readonly ink: { readonly x: number; readonly y: number; readonly w: number; readonly h: number }; readonly space: number; readonly setting: Setting | undefined }
 
 /** What letters are drawn in, after everything half clear around them, and how much of it shows, from 0 to 1. */
 export interface Tint { readonly colour: string; readonly strength: number }
@@ -34,10 +28,10 @@ export function setting({ root, tenth, paint, over, hex, style, under }: Inside)
   // A canvas is told a font by its name, size, weight and slant. The rest it takes from its own element: figures of one width, the
   // axes of a font that varies, the language. So each way of writing has a canvas of its own in the head of the page.
   const sheets = new Map<string, CanvasRenderingContext2D>(), REST = [...style(root)].filter(name => /^font-(?!(family|size|stretch|width|style|weight|variant-caps)$)/.test(name))
-  const sheetFor = (e: Element, s: CSSStyleDeclaration, plain = false): CanvasRenderingContext2D => {
+  const sheetFor = (e: Element, s: CSSStyleDeclaration): CanvasRenderingContext2D => {
     // Of the widths of a font its name knows nine, and a page can ask for any share of the usual one.
     const { fontStretch: width, fontVariationSettings: axes } = s, all = [width === '100%' ? '' : `"wdth" ${parseFloat(width)}`, axes === 'normal' ? '' : axes].filter(Boolean).join() || 'normal'
-    const css = `display: none; letter-spacing: normal; word-spacing: normal; ${REST.map(name => `${name}: ${s.getPropertyValue(name)}; `).join('')}font-variation-settings: ${all}${plain ? '; font-variant-numeric: normal; font-feature-settings: normal' : ''}`
+    const css = `display: none; letter-spacing: normal; word-spacing: normal; ${REST.map(name => `${name}: ${s.getPropertyValue(name)}; `).join('')}font-variation-settings: ${all}`
     const lang = e.closest('[lang]')?.getAttribute('lang') ?? '', key = `${lang} ${css}`
     let sheet = sheets.get(key)
     if (!sheet) {
@@ -83,27 +77,17 @@ export function setting({ root, tenth, paint, over, hex, style, under }: Inside)
     return Math.round(parseFloat(fontSize) * zoomOf(e) * Math.sqrt(Math.abs(a * d - b * c)) * 100) / 100
   }
 
-  /** Some fonts widen a comma and a point along with the digits. In one whose letters all have the same width they are as wide without that. */
-  const digitsOf = (e: Element, s: CSSStyleDeclaration, words: string, font: string): Laid['digits'] => {
-    const LARGE = 24, WIDE = 0.9, NARROW = 0.75     // In px, and in shares of a digit.
-    if (sizeOf(e, s) < LARGE || !/\d/.test(words) || !/tabular-nums|"tnum"(?! 0)/.test(`${s.fontVariantNumeric} ${s.fontFeatureSettings}`)) return null
-    const mark = /\d([.,])\d/.exec(words)?.[1]
-    if (!mark) return 'even'
-    const share = (sheet: CanvasRenderingContext2D) => { sheet.font = font; sheet.letterSpacing = '0px'; return sheet.measureText(mark).width / sheet.measureText('0').width }
-    return share(sheetFor(e, s)) > WIDE && share(sheetFor(e, s, true)) < NARROW ? 'apart' : 'even'
-  }
-
   // Where the letters of a line lie, asked of the font that draws them.
   const layOf = (e: Element, s: CSSStyleDeclaration, text: string, q: { left: number; right: number; top: number; bottom: number }): Laid => {
     const [a, b, c, d] = turnOf(e).map(v => v * zoomOf(e)) as [number, number, number, number], lying = Math.abs(a) >= Math.abs(b), w = q.right - q.left, h = q.bottom - q.top
     // Letters that run downwards stand in the middle of their box, with room at both sides.
     const down = s.writingMode !== 'horizontal-tb', room = down && lying ? Math.max(0, w - sizeOf(e, s)) / 2 : 0
-    const whole = { ink: { x: tenth(q.left + room + scrollX), y: tenth(q.top + scrollY), w: tenth(w - 2 * room), h: tenth(h) }, space: 0, setting: undefined, digits: null }
+    const whole = { ink: { x: tenth(q.left + room + scrollX), y: tenth(q.top + scrollY), w: tenth(w - 2 * room), h: tenth(h) }, space: 0, setting: undefined }
     // Of the ways to write in capitals, the font of a canvas knows one.
     if (down || e.closest('textPath, [textLength]') || !/^(normal|small-caps)$/.test(s.fontVariantCaps)) return whole
     const words = s.textTransform === 'uppercase' ? text.toUpperCase() : text
     const font = `${s.fontStyle} ${s.fontVariantCaps} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`, spacing = s.letterSpacing === 'normal' ? '0px' : s.letterSpacing
-    const direction = s.direction === 'rtl' ? 'rtl' : 'ltr', digits = digitsOf(e, s, words, font), sheet = sheetFor(e, s)
+    const direction = s.direction === 'rtl' ? 'rtl' : 'ltr', sheet = sheetFor(e, s)
     sheet.font = font; sheet.letterSpacing = spacing; sheet.direction = direction; sheet.textAlign = 'left'
     // A justified line is as wide as its block because of the spaces between its words. A canvas can widen nothing else.
     const spaces = words.split(/\s/).length - 1, given = s.wordSpacing === 'normal' ? 0 : parseFloat(s.wordSpacing), plain = sheet.measureText(words)
@@ -125,7 +109,7 @@ export function setting({ root, tenth, paint, over, hex, style, under }: Inside)
     const xs = corners.map(p => p[0]), ys = corners.map(p => p[1]), left = Math.min(...xs), top = Math.min(...ys)
     return {
       ink: { x: tenth(left), y: tenth(top), w: tenth(Math.max(...xs) - left), h: tenth(Math.max(...ys) - top) }, space: tenth(space),
-      setting: { sheet, words, font, spacing, gap, direction, place: [lead[0], lead[1], c, d, x, y] }, digits,
+      setting: { sheet, words, font, spacing, gap, direction, place: [lead[0], lead[1], c, d, x, y] },
     }
   }
 

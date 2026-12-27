@@ -1,22 +1,20 @@
 // Draws a sheet and tells its author what came of it.
-import { type A11yCheck, evaluateSemanticA11y } from './a11y.ts'
+import type { A11yCheck } from './a11y.ts'
 import type { Browser } from './eyes/browser.ts'
 import { allOf, asWritten, draw, type Drawing, type Frame, type Region, type Seen, TALLEST } from './eyes/look.ts'
-import { below, type Below, between } from './between.ts'
+import { between } from './between.ts'
 import { type BriefFinding, checkBriefFidelity } from './brief.ts'
 import { type Cased, type Cases, inCases } from './cases.ts'
 import { type Asset, compose, type Composed, type Cut, face } from './compose.ts'
 import { toCss } from './css.ts'
 import { toWoff2 } from './cut.ts'
-import { find, type Found } from './eyes/found.ts'
-import { MARK, type Part } from './expand.ts'
+import type { Part } from './expand.ts'
 import { families } from './faces.ts'
 import {
   type CustomFontAsset, type CustomFontReport, type FontLoadStatus, type FontStore, type Lacking,
-  mergeCustomReport, type Unfetched, type Unheld, withCustomFonts,
+  mergeCustomReport, type Unfetched, withCustomFonts,
 } from './fonts.ts'
-import { type Foundation, type Keep, SCREEN } from './foundation.ts'
-import { nameOf, readFrame } from './frames.ts'
+import type { Foundation, Keep } from './foundation.ts'
 import { fold, folded, type Sized } from './board.ts'
 import { ground } from './ground.ts'
 import { house } from './house.ts'
@@ -30,7 +28,7 @@ import { isJudged, type Page } from './specimen.ts'
 import { type Asked, inState, type Nothing, type Stage, type States } from './states.ts'
 import { type Stray, strays } from './stray.ts'
 import { type Other, type Stressed, type Unchanged, under } from './stress.ts'
-import { madeFor, type Values } from './values.ts'
+import type { Values } from './values.ts'
 
 export interface Job extends Page {
   readonly lang: string
@@ -69,8 +67,8 @@ export interface Made extends Omit<Composed, 'drawn' | 'leaving' | 'outside'> {
   /** The page as it stands alone, with parts, fonts and pictures inside it. */
   readonly page: string
   readonly shown: readonly Shown[]
-  /** Widths that nobody asked for, some of them measured without a picture. What is below all of them is told where no reason stands behind the screens. */
-  readonly between: { readonly measured: readonly Frame[]; readonly left: readonly Frame[]; readonly below: Below | undefined }
+  /** Widths that nobody asked for, some of them measured without a picture. */
+  readonly between: { readonly measured: readonly Frame[]; readonly left: readonly Frame[] }
   /** What the foundation promises and what every drawing does, with all that was measured. */
   readonly bounds: readonly Bound[]
   readonly fonts: readonly Font[]
@@ -78,7 +76,6 @@ export interface Made extends Omit<Composed, 'drawn' | 'leaving' | 'outside'> {
   readonly carried: readonly string[]
   readonly unfetched: readonly Unfetched[]
   readonly lacking: readonly Lacking[]
-  readonly unheld: readonly Unheld[]
   readonly stray: readonly Stray[]
   /** Custom properties that nothing gives a value. */
   readonly unnamed: readonly string[]
@@ -86,7 +83,7 @@ export interface Made extends Omit<Composed, 'drawn' | 'leaving' | 'outside'> {
   readonly unused: readonly string[]
   /** The addresses that it would fetch from outside, whether they were left out of it or the browser asked for them. */
   readonly refused: readonly string[]
-  /** Structured a11y checks recorded separately from WCAG 2.2 house bounds (APCA and semantic checks). */
+  /** Structured a11y checks recorded separately from WCAG 2.2 house bounds (APCA). */
   readonly a11y: readonly A11yCheck[]
   /** Concrete factual entities on the page that do not appear in `brief`. */
   readonly briefFindings: readonly BriefFinding[]
@@ -171,8 +168,6 @@ export interface Scaled extends Sized {
 
 export interface Hand {
   make(job: Job): Promise<Made>
-  /** What a selector finds on a sheet as it is drawn at a frame. Null for a text that is no selector. */
-  find(job: Job, frame: Frame, selector: string): Promise<Found | null>
   /** An element of a sheet, by a selector, or the whole of it, at the scale that is asked for or at the largest that a picture has room for. None when it is not drawn there. */
   look(job: Job, frame: Frame, where: string | undefined, scale: number): Promise<Scaled | undefined>
   /** What comes of elements of a sheet in a state, such as under a pointer. */
@@ -196,12 +191,6 @@ const rules = (cuts: readonly Cut[], leads: Leads, packed: boolean) =>
   [...cuts.map(c => face(c, packed && c.format !== 'woff2' ? toWoff2(c.data) : undefined)), ...leadRules(leads)].join('\n')
 /** What a drawing of this job can keep. A specimen keeps no promise about a page. */
 const heldIn = ({ foundation, specimen }: Job): readonly Keep[] => (foundation?.read.promises ?? []).filter(promise => !specimen || isJudged(promise))
-/** Where it is found what the lines of a specimen need. At the ends of its screens they need the same whichever frame is drawn, so one that is looked at alone shows them as all others do. */
-const settledAt = ({ foundation, frames, specimen }: Job): readonly Frame[] => {
-  if (!specimen || !foundation) return []
-  const { narrow, wide } = madeFor(foundation.values)
-  return [...new Map([...[narrow, wide].flatMap(width => readFrame(`${Math.round(width)}`) ?? []), ...frames].map(frame => [nameOf(frame), frame])).values()]
-}
 /** The axes that a sheet moves by their own names. */
 const axesIn = (text: string) => [...new Set([...text.matchAll(/["']([A-Za-z]{4})["']\s+-?[\d.]/g)].map(m => m[1]!))]
 
@@ -209,7 +198,6 @@ interface Dressed {
   readonly cuts: readonly Cut[]
   readonly unfetched: readonly Unfetched[]
   readonly lacking: readonly Lacking[]
-  readonly unheld: readonly Unheld[]
   readonly custom: readonly CustomFontReport[]
   readonly leads: Leads
 }
@@ -221,10 +209,10 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
   /** Lays the sheet out at each frame, brings in the fonts it asks for there, and does the work. The first one can name `more` frames, which are only seen. */
   const drawn = async <T, R>(job: Job, at: (drawing: Drawing, seen: Seen, dress: (frame: Frame) => Promise<void>, composed: Composed) => Promise<T>, end: (drawing: Drawing, composed: Composed, all: readonly T[], dressed: Dressed) => Promise<R>, more?: (first: Seen) => { readonly frames: readonly Frame[]; readonly glimpsed: (seen: Seen) => void }): Promise<R> => {
     const activeFonts = job.fonts?.length ? withCustomFonts(fonts, job.fonts) : fonts
-    const composed = compose({ html: job.html, lang: job.lang, css: css(job), parts: job.parts, assets: job.assets }), drawing = await draw(browser, composed.drawn)
+    const composed = compose({ html: job.html, lang: job.lang, css: css(job), parts: job.parts, assets: job.assets }), drawing = await draw(browser, composed.drawn, composed.parts.built)
     try {
       const all: T[] = [], source = written(job), letters = lettersOf([job.html, ...job.parts.map(p => p.html)]), axes = axesIn(source)
-      const cuts = new Map<string, Cut>(), unfetched = new Map<string, Unfetched>(), lacking = new Map<string, Lacking>(), unheld = new Map<string, Unheld>(), custom = new Map<string, CustomFontReport>(), asked = new Set<string>()
+      const cuts = new Map<string, Cut>(), unfetched = new Map<string, Unfetched>(), lacking = new Map<string, Lacking>(), custom = new Map<string, CustomFontReport>(), asked = new Set<string>()
       let leads: Leads = new Map()
       const dress = async (frame: Frame): Promise<void> => {
         // Lines that are set in another font can end elsewhere and ask for more.
@@ -238,11 +226,6 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
             for (const c of worn.cuts) cuts.set(`${c.family}|${c.weight}|${c.italic}`, c)
             for (const u of worn.unfetched) unfetched.set(u.family, u)
             for (const l of worn.lacking) lacking.set(l.family, l)
-            for (const u of worn.unheld) {
-              // The same list is asked once for each weight.
-              const list = `${u.first}|${u.last}`
-              unheld.set(list, { ...u, letters: [...new Set(`${unheld.get(list)?.letters ?? ''}${u.letters}`)].join('') })
-            }
             for (const r of worn.custom ?? []) custom.set(r.family.toLowerCase(), mergeCustomReport(custom.get(r.family.toLowerCase()), r))
           }
           if (cuts.size === before) return
@@ -257,14 +240,13 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
         await drawing.carry(rules([...cuts.values()], leads, false))
         return drawing.see(frame)
       }
-      for (const frame of settledAt(job)) await see(frame)
       for (const [i, frame] of job.frames.entries()) {
         const seen = await see(frame), also = i ? undefined : more?.(seen)
         all.push(await at(drawing, seen, dress, composed))
         // The frame that was asked for last stays the last one, since the fonts are read from it.
         for (const other of also?.frames ?? []) also!.glimpsed(await see(other))
       }
-      return await end(drawing, composed, all, { cuts: [...cuts.values()], unfetched: [...unfetched.values()], lacking: [...lacking.values()], unheld: [...unheld.values()], custom: [...custom.values()], leads })
+      return await end(drawing, composed, all, { cuts: [...cuts.values()], unfetched: [...unfetched.values()], lacking: [...lacking.values()], custom: [...custom.values()], leads })
     } finally { await drawing.close() }
   }
 
@@ -282,9 +264,8 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
           // Only a page that is cut into columns has to be put together again.
           return { seen, picture, glance: columns > 1 ? (await fold(browser, { picture, width, height })).picture : scale === fine ? picture : await drawing.picture(undefined, scale) }
         },
-        async (drawing, { drawn: page, leaving, parts, misplaced, vain, stilled, outside, missing }, shown, { cuts, unfetched, lacking, unheld, custom, leads }): Promise<Made> => {
+        async (drawing, { drawn: page, leaving, parts, misplaced, vain, stilled, outside, missing }, shown, { cuts, unfetched, lacking, custom, leads }): Promise<Made> => {
           const all = [...shown.map(s => s.seen), ...glimpsed].sort((a, b) => a.frame.width - b.frame.width), values: Values = job.foundation?.values ?? new Map(), carried = new Set(cuts.map(c => c.family.toLowerCase())), names = written(job).toLowerCase()
-          const isMeant = job.foundation?.read.definitions.some(d => d.name === SCREEN && d.because !== undefined)
           const customByFamily = new Map(custom.map(r => [r.family.toLowerCase(), r]))
           const seenCustom = new Set<string>()
           const resolvedFonts: Font[] = (await drawing.fonts()).map(({ asked, drew }): Font => {
@@ -324,19 +305,6 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
               if (!apcaSeen.has(key)) apcaSeen.set(key, m.apca)
             }
           }
-          const semanticSeen = new Map<string, A11yCheck>()
-          const failedSemanticIds = new Set<string>()
-          if (!specimen) {
-            for (const one of all) {
-              for (const check of evaluateSemanticA11y(one.facts.a11y)) {
-                if (check.status !== 'pass') failedSemanticIds.add(check.id)
-                const key = `${check.id}|${check.at ?? ''}|${check.status}|${check.measured ?? ''}|${check.say}`
-                if (!semanticSeen.has(key)) semanticSeen.set(key, check)
-              }
-            }
-          }
-          const semantic = [...semanticSeen.values()].filter(c => c.status !== 'pass' || !failedSemanticIds.has(c.id))
-          const a11y: A11yCheck[] = [...apcaSeen.values(), ...semantic]
           const briefFindings = !specimen && job.brief?.trim() ? checkBriefFidelity(page, job.brief) : []
           return {
             specimen, crowded: job.foundation ? sayCrowded(job.foundation, leads) : [],
@@ -344,14 +312,14 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
             fonts: resolvedFonts,
             stray: specimen ? [] : strays(await drawing.styles(), values),
             page: leaving(rules(cuts, leads, true)),
-            shown, parts, misplaced, vain, stilled, missing, unfetched, lacking, unheld, carried: [...carried],
-            between: { measured: glimpsed.map(g => g.frame), left, below: specimen || isMeant ? undefined : below(all.map(s => s.frame), all[0]?.worn.rules.map(r => r.when) ?? []) },
+            shown, parts, misplaced, vain, stilled, missing, unfetched, lacking, carried: [...carried],
+            between: { measured: glimpsed.map(g => g.frame), left },
             bounds: [...(job.foundation?.read.promises ?? []).flatMap(promise => hold([promise], values, specimen && !isJudged(promise) ? [] : all)), ...house(all)],
             unnamed: unnamed([job.html, ...job.parts.map(p => p.html)].join('\n'), job.foundation?.read),
             // What a part is given is only in the page, and a part that stands nowhere is not in it.
             unused: job.foundation && !specimen ? unused([page, ...job.parts.map(p => p.html)].join('\n'), job.foundation.read) : [],
             refused: [...new Set([...outside.map(asWritten), ...drawing.refused])],
-            a11y,
+            a11y: [...apcaSeen.values()],
             briefFindings,
           }
         },
@@ -370,7 +338,6 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
         return { picture: await drawing.picture(region, scale), width: Math.round(region.width * scale), height: Math.round(region.height * scale), scale, region }
       },
       async (_drawing, _composed, [seen]) => seen),
-    find: (job, frame, selector) => once(job, frame, ({ drawing }) => drawing.run(find, selector, MARK)),
     during: (job, frame, asked) => once(job, frame, stage => inState(stage, asked)),
     under: (job, frame, asked) => once(job, frame, stage => under(stage, asked)),
     after: (job, frame, asked) => once(job, frame, stage => atMoments(stage, asked)),

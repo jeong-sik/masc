@@ -1,7 +1,7 @@
 // Computes what the names of a foundation come to, in an order that names each
 // one after what it needs.
 import { type Colour, clear, contrast, mix } from './colour.ts'
-import { type Expression, hasRange, namesIn, Refusal, refuse, type Span, type Unit, type Value } from './expression.ts'
+import { type Expression, namesIn, Refusal, refuse, type Span, type Unit, type Value } from './expression.ts'
 import { type Facet, type Foundation, needsOf, type Problem, type Read, SCREEN } from './foundation.ts'
 
 export interface Settled {
@@ -114,11 +114,8 @@ export function settle(foundation: Foundation, names: readonly string[]): Read<V
     }
   }
   const screen = values.get(SCREEN)?.light
-  if (screen && (screen.kind !== 'number' || screen.unit !== 'px' || screen.narrow > screen.wide)) {
-    problems.push({ line: written.get(SCREEN)!.line, why: 'screen runs from the narrowest screen to the widest, as in "390px..1440px". For one size, such as a poster, write its width, as in "1123px"' })
-  } else if (screen?.kind === 'number' && screen.narrow === screen.wide) {
-    const why = 'this grows with the screen, and screen has one width. Write one length here, or two widths there, as in "390px..1440px"'
-    problems.push(...foundation.definitions.filter(d => d.name !== SCREEN && [d.value, d.dark].some(hasRange)).map(({ line }) => ({ line, why })))
+  if (screen && (screen.kind !== 'number' || screen.unit !== 'px' || screen.narrow >= screen.wide)) {
+    problems.push({ line: written.get(SCREEN)!.line, why: 'screen runs from the narrowest screen to the widest, as in "390px..1440px"' })
   }
   for (const { line, measure, of } of foundation.promises) {
     for (const [at, wanted] of of.entries()) {
@@ -138,13 +135,7 @@ export function settle(foundation: Foundation, names: readonly string[]): Read<V
 /** The screens a range of values runs between when a foundation names none. */
 export const USUAL_SCREEN: Span = { kind: 'number', unit: 'px', narrow: 390, wide: 1440 }
 
-/** The screens that a design is made for, from the narrowest to the widest. A poster has one. */
-export function madeFor(values: Values): Span {
+export function screenOf(values: Values): Span {
   const named = values.get(SCREEN)?.light
   return named?.kind === 'number' ? named : USUAL_SCREEN
-}
-/** Those that a length grows between. Where there is one, no line grows, and what a specimen takes by itself grows as it always does. */
-export function screenOf(values: Values): Span {
-  const made = madeFor(values)
-  return made.narrow < made.wide ? made : USUAL_SCREEN
 }

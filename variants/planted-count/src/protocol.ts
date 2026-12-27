@@ -15,7 +15,7 @@ import type { Sort } from './foundation.ts'
 import type { Loss } from './loss.ts'
 import type { Share } from './share.ts'
 
-export const PROTOCOL = 2
+export const PROTOCOL = 3
 
 /** The SHA-256 of some bytes, in 64 small hex digits. */
 export type Sha = string
@@ -158,7 +158,7 @@ export interface Look {
   readonly ask: 'look'
   readonly draft: Draft
   readonly frame: string
-  /** An element: its mark, such as e12, or a selector, which stands for the first that it finds. Left out for the whole drawing. */
+  /** An element such as e12. Left out for the whole drawing. */
   readonly at?: string
   readonly scale: 1 | 2
   /** Puts the element into the state, or what in it can be so. Without one, an element of each kind on the page. */
@@ -212,8 +212,10 @@ export interface Shown {
   readonly picture: Sha
   /** The picture cut into columns, at a size that a model reads. */
   readonly glance: Sha
-  /** The drawing in words. */
+  /** The drawing in words: what is seen, and where it stands. */
   readonly outline: Sha
+  /** The same page as it is read out: what somebody gets of it who does not see it, in that order. */
+  readonly heard: Sha
   /** What `differ` compares and `place` looks into. */
   readonly facts: Sha
 }

@@ -1,6 +1,5 @@
 // What a drawing turned out to be, read from the laid-out page. Nothing of its
 // own runs there, and no timer does: it only reads.
-import type { SemanticA11y } from '../a11y.ts'
 import type { Hex } from '../colour.ts'
 import { type Boxes, readBoxes } from './boxes.ts'
 import { breaks } from './breaks.ts'
@@ -9,7 +8,6 @@ import { inside } from './inside.ts'
 import { readUnmoved, type Unmoved } from './keyframes.ts'
 import { type Meeting, readMeetings } from './meetings.ts'
 import { type Pattern, patternOf } from './nodes.ts'
-import { readSemanticA11y } from './semantic.ts'
 import { setting } from './setting.ts'
 import { readTooWide } from './too-wide.ts'
 import { readTyped } from './typed.ts'
@@ -49,8 +47,6 @@ export interface Facts extends Boxes {
   readonly unmoved: readonly Unmoved[]
   /** What stands on the page and is in none of the above. */
   readonly unread: readonly Unread[]
-  /** Deterministic semantic accessibility facts (form labels, headings, main landmark). */
-  readonly a11y: SemanticA11y
 }
 
 /** `lost` is the attribute that holds the address of a picture that was taken out of the page. `inside` says what the others hold. */
@@ -69,7 +65,6 @@ export function readPage(mark: string, lost: string, held: string): Facts {
     unread: [...readUnread(tools), ...(words.more ? [{ why: 'rest' as const, at: words.lines.at(-1)!.at }] : [])],
     marked: tools.marked(), meant: tools.meant,
     heldOpen: spill ? readHeldOpen(tools) : [], tooWide: spill ? readTooWide(tools) : [],
-    a11y: readSemanticA11y(tools),
   }
 }
-readPage.uses = [inside, setting, breaks, readWords, readMeetings, readTyped, readBoxes, readUnmoved, readUnread, patternOf, readHeldOpen, readTooWide, readSemanticA11y]
+readPage.uses = [inside, setting, breaks, readWords, readMeetings, readTyped, readBoxes, readUnmoved, readUnread, patternOf, readHeldOpen, readTooWide]

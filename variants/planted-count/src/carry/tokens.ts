@@ -8,7 +8,7 @@ import { cssName, plain } from '../css.ts'
 import { type Expression, namesIn, type Span, type Value } from '../expression.ts'
 import { type Definition, FACETS } from '../foundation.ts'
 import type { Loss, Outcome } from '../loss.ts'
-import { madeFor } from '../values.ts'
+import { screenOf } from '../values.ts'
 import { type Decided, hasDark, madeOf, valueOf, writtenOf } from './decided.ts'
 
 export const TOKENS = 'tokens.json', DARK_TOKENS = 'tokens.dark.json'
@@ -89,7 +89,7 @@ export function tokens(decided: Decided): { readonly light: string; readonly dar
     return { ...told(d.name, made, value), ...(d.because ? { $description: d.because } : {}), ...(Object.keys(beside).length ? { $extensions: { [OURS]: beside } } : {}) }
   }
   const file = (dark: boolean): string => {
-    const { narrow, wide } = madeFor(values)
+    const { narrow, wide } = screenOf(values)
     // A key has no full stop in it. Whoever reads this file back finds the names here.
     const names = read.definitions.map(d => d.name).filter(name => name.includes('.'))
     const head = { $schema: SCHEMA, $description: `${read.name}${read.about ? `: ${read.about}` : ''}`, $extensions: { [OURS]: { screens: { narrowest: narrow, widest: wide }, names } } }

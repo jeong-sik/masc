@@ -3,13 +3,11 @@
 // says where. The add-on writes the same lines, with its own verdicts.
 import eyes from '../data/eyes.json' with { type: 'json' }
 import { isA11yPass } from './a11y.ts'
-import type { Below } from './between.ts'
 import { cssName } from './css.ts'
 import { quoted } from './difference/say.ts'
 import { type Frame, type Seen, TALLEST } from './eyes/look.ts'
 import { sayUnread } from './eyes/unread.ts'
 import { few } from './few.ts'
-import type { Unheld } from './fonts.ts'
 import { lengthOf, nameOf } from './frames.ts'
 import type { Bound, Reading } from './protocol.ts'
 import { partOf, type Stray } from './stray.ts'
@@ -72,33 +70,15 @@ export const MEASURED_TO = `whether words and drawings are too pale or covered w
 /** What was planted into pages that look right and was not found, so that nobody takes silence for praise. */
 const UNSEEN = eyes.counted.kinds.flatMap(kind => ('unseen' in kind ? [kind.unseen] : []))
 
-/** Places where nothing stands. Held against 60 pages that people made, none of them is told to end too early, at 1280 or at 390. */
-export function emptyIn(shown: readonly Pick<Seen, 'frame' | 'ends' | 'room'>[]): string[] {
-  const early = shown.flatMap(({ frame, ends }) => (ends ? [`${ends} of ${frame.height}px at ${nameOf(frame)}`] : []))
-  return [
-    ...(early.length ? [`nothing stands below ${few(early)}; each of 60 pages that people made goes on to the end of its screen, or stands in the middle`] : []),
-    ...shown.flatMap(({ frame, room }) => (room ? [`nothing stands in ${room.width}x${room.height}px from ${room.x},${room.y} at ${nameOf(frame)}`] : [])),
-  ]
-}
-
-/** A picture says little about these: they can be missing from it, and stand on another machine in any font. */
-function sayUnheld({ first, last, letters }: Unheld, shown: Made['shown']): string {
-  const all = [...letters], them = all.length > 1 ? 'them' : 'it'
-  const at = [...new Set(shown.flatMap(({ seen }) => seen.nodes.filter(n => n.family === first && all.some(letter => n.words.includes(letter))).map(n => n.mark)))]
-  return `no font that comes with the page has ${few(all)}${at.length ? ` at ${few(at)}` : ''}: each machine draws ${them} in a font of its own, or not at all; name one that has ${them} after "${last}"`
-}
-
-/** Somebody who draws a page for a desk alone can have good reasons, and says them in the foundation. */
-const sayBelow = ({ narrowest, turns }: Below): string =>
-  `not looked at here: how it stands on a phone${turns.length ? `, and what its rules change at ${few(turns.map(turn => `${turn}px`))}` : ''}, since ${narrowest}px is the narrowest that it was drawn or measured at; ` +
-  'draw it at 390, or say on the line screen, after because, why nobody opens it on one'
+export const emptyIn = ({ frame, room }: Pick<Seen, 'frame' | 'room'>): string[] =>
+  (room ? [`nothing stands in ${room.width}x${room.height}px from ${room.x},${room.y} at ${nameOf(frame)}`] : [])
 
 /** What is worth knowing and breaks nothing. */
-export const notesOn = ({ specimen, crowded, shown, between, fonts, stray, unused, unfetched, lacking, unheld, stilled, a11y, briefFindings }: Made): string[] => [
+export const notesOn = ({ specimen, crowded, shown, between, fonts, stray, unused, unfetched, lacking, stilled, a11y, briefFindings }: Made): string[] => [
   ...crowded,
   ...(between.measured.length ? [`measured without a picture too: ${byWidth(between.measured)}`] : []),
   ...(between.left.length ? [`not looked at, though the page can break there: ${byWidth(between.left)}`] : []),
-  ...(specimen ? [] : emptyIn(shown.map(({ seen }) => seen))),
+  ...(specimen ? [] : shown.flatMap(({ seen }) => emptyIn(seen))),
   ...(stilled.length ? [`nothing runs in a drawing, so this was left out: ${some(stilled).join(', ')}`] : []),
   ...shown.map(({ seen: { frame, facts, whole } }) => ({ frame, long: lengthOf(frame, facts.height), drawn: whole.height })).filter(({ long, drawn }) => long > drawn)
     .map(({ frame, long, drawn }) => `the page is ${long}px long at ${nameOf(frame)}, and only its first ${drawn}px were drawn`),
@@ -112,15 +92,12 @@ export const notesOn = ({ specimen, crowded, shown, between, fonts, stray, unuse
     ...fonts.filter(f => f.named && f.status === undefined && swapped(f)).map(f => `"${f.asked}" is not here; ${f.drew} drew it`),
     ...fonts.filter(f => f.named && f.status === undefined && local(f) && !swapped(f)).map(f => `"${f.asked}" is only on this machine; elsewhere another font draws it`),
     ...unfetched.map(({ family, why }) => `"${family}" could not be fetched: ${why}`),
-    ...unheld.map(u => sayUnheld(u, shown)),
-    ...lacking.map(l => ({ ...l, letters: [...l.letters].filter(letter => !unheld.some(u => u.letters.includes(letter))) })).filter(l => l.letters.length)
-      .map(({ family, letters }) => `"${family}" has no ${letters.join(', ')}; another font draws ${letters.length > 1 ? 'them' : 'it'}`),
+    ...lacking.map(({ family, letters }) => `"${family}" has no ${[...letters].join(', ')}; another font draws ${[...letters].length > 1 ? 'them' : 'it'}`),
   ]),
   ...group('a11y', specimen ? [] : some([...new Set(a11y.filter(c => !isA11yPass(c)).map(c => c.say))])),
   ...group('not in the brief', specimen ? [] : some(briefFindings.map(f => f.say))),
   ...group('written out instead of named', (['colour', 'size', 'face', 'time'] as const).flatMap(sort => some(stray.filter(s => s.sort === sort).map(sayStray)))),
   ...(unused.length ? [`decided and used nowhere: ${some(unused, MOST_IN_A_LINE).join(', ')}`] : []),
-  ...(between.below ? [sayBelow(between.below)] : []),
   ...sayUnread(shown.map(s => s.seen.unread)),
   ...(UNSEEN.length ? [`not looked at: ${UNSEEN.join(', ')}`] : []),
 ]

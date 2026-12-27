@@ -1,13 +1,15 @@
 // The kinds of damage that planted.ts puts into pages that look right, one at a
 // time. Each strikes the eye of a person, and each is something that authors of
-// screens really do. How it gets into a page is in planting.ts.
+// screens really do. How it gets into a page is in planting.ts, and what nobody
+// sees of a page is in plants-heard.ts.
 import { contrast, distance, fromHex, toRgb } from '../src/colour.ts'
 import type { Seen } from '../src/eyes/look.ts'
-import { edit, elements, read } from '../src/nodes.ts'
+import { edit, read } from '../src/nodes.ts'
 import {
-  added, asLast, away, both, type Colours, dress, HANGUL, isLong, largest, list, onHint, oneOf, onPhone, OPENING, pair, paragraph, PLANTED, put, row, SHAPE, share,
-  styled, subject, texts, thinned, top, words, type Both, type Plant, type Planted, type Right, type Width,
+  added, away, both, type Colours, dress, FIELD, HANGUL, isLong, largest, list, ONE_LINE, onHint, oneOf, onPhone, OPENING, pair, paragraph, PLANTED, put, row, SHAPE, share,
+  styled, subject, texts, thinned, top, words, type Both, type Plant, type Planted, type Right,
 } from './planting.ts'
+import { HEARD } from './plants-heard.ts'
 
 /** How wide words are set, nearly, in em: Hangul fills most of its square, other letters half of it. */
 const wide = (text: string) => [...text].reduce((em, letter) => em + (HANGUL.test(letter) ? 0.85 : /[\p{L}\p{N}]/u.test(letter) ? 0.52 : 0.28), 0)
@@ -32,32 +34,11 @@ function lone(page: Right): Planted | undefined {
   if (em <= wide(short) * WIDER || em * SET > FITS) return undefined
   return added(() => `<div ${PLANTED} style="margin:16px 0;font-size:${SET}px;line-height:1.3;${ALONE}">${broken(rest, short)}</div>`)(page)
 }
-/** Nothing after something that ends in the middle of the screen, at both widths or else on a phone. */
-function short(page: Right): Planted | undefined {
-  const HIGHEST = 0.4, LOWEST = 0.75, WIDTHS: readonly (readonly Width[])[] = [[390, 1440], [390]]
-  const all = both(page), ends = new Map(elements(page.html).map(e => [e.mark, e.to]))
-  const isMiddle = ({ mark }: Both, width: Width): boolean => {
-    const left = all.filter(o => ends.get(o.mark)! <= ends.get(mark)!).map(({ n, w }) => (width === 390 ? n : w))
-    const lowest = Math.max(...left.map(({ y, h }) => y + h)) / (width === 390 ? page.narrow : page.wide).frame.height
-    return lowest >= HIGHEST && lowest <= LOWEST
-  }
-  for (const at of WIDTHS) {
-    const last = all.findLast(one => at.every(width => isMiddle(one, width)))
-    if (last) return { html: asLast(dress(page.html, last.mark, '')), at }
-  }
-  return undefined
-}
-/** A text whose first line is full with these words, in any font: the same words above it make the width. */
-const endingWith = (line: string, rest: string) => `<div ${PLANTED} style="width:max-content;margin:16px 0;font-size:16px;word-break:keep-all">` +
-  `<p style="margin:0">${line}</p><p style="margin:0;width:0;min-width:100%">${line}${rest}</p></div>`
 
 // -- The kinds. --
 
 const RULE = 1.5, NEARLY = 1.15, SMALL_TEXT = 3, HINT = 2
 const COLOURS = /colour (#\w+) on (#\w+)/
-const ONE_LINE = 'white-space:nowrap;font-size:16px'
-/** A field that is seen, whatever the page does with its own. */
-const FIELD = 'position:static;opacity:1;box-sizing:border-box;width:220px;height:44px;padding:0 12px;background:transparent;color:inherit;font:16px sans-serif'
 // Red and blue, dark and light.
 const OTHERS = ['#8c1d18', '#1d3fa8', '#ff8a80', '#8ab4f8'] as const
 /** Red or blue that can be read on this ground, whichever is less like the ink. */
@@ -69,12 +50,6 @@ function another({ ink, ground }: Colours): string {
 const narrowed = (marked: (page: Right) => string) => added((_, page) => {
   const columns = 'display:grid;grid-template-columns:20px 1fr;gap:8px;margin:16px 0;font-size:16px;overflow-wrap:anywhere'
   return `<p ${PLANTED} style="${columns}"><b${marked(page)}>${oneOf(page, ['14일', '17:50', '2026'])}</b><span>${words(page, 12)}</span></p>`
-})
-/** Rows of a bar and its number. */
-const chart = (...rows: readonly (readonly [part: number, long: number])[]) => added(({ ink }) => {
-  const strip = (long: number) => `<i style="width:${long}px;height:14px;background:${ink}"></i>`
-  const bar = ([part, long]: readonly [number, number]) => `<div style="display:flex;align-items:center;gap:10px;margin:6px 0">${strip(long)}${part}%</div>`
-  return `<div ${PLANTED} style="margin:16px 0">${row(rows, bar)}</div>`
 })
 const paler = (wanted: number) => (page: Right, { mark }: Both) => { const { ink, ground } = pair(page, mark); return `color:${thinned(ink, ground, wanted)}` }
 export const PLANTS: readonly Plant[] = [
@@ -100,7 +75,7 @@ export const PLANTS: readonly Plant[] = [
       const { ink, ground } = pair(page, one.mark), style = `width:28px;height:28px;vertical-align:middle;fill:none;stroke:${thinned(ink, ground, RULE)};stroke-width:2.5`
       return { html: put(page.html, 'first', one.mark, `<svg ${PLANTED} viewBox="0 0 24 24" style="${style}"><path d="M4 12h15M13 6l6 6-6 6"/></svg> `) }
     } },
-  { kind: 'a field whose outline stands out by 1.5', checks: ['field'], unseen: 'fields whose edge is hard to see',
+  { kind: 'a field whose outline stands out by 1.5', checks: ['field'], brings: ['named'], unseen: 'fields whose edge is hard to see',
     plant: added(({ ink, ground }, page) => {
       const pale = thinned(ink, ground, RULE)
       return oneOf(page, [
@@ -109,7 +84,7 @@ export const PLANTS: readonly Plant[] = [
         `<p ${PLANTED} style="box-sizing:border-box;width:246px;margin:16px 0;padding:0 12px;border:1px solid ${pale}"><input type="text" style="${FIELD};border:0"></p>`,
       ])
     }) },
-  { kind: 'a hint in a field that stands out by 2', checks: ['contrast'], unseen: 'words in a field that are hard to read',
+  { kind: 'a hint in a field that stands out by 2', checks: ['contrast'], brings: ['named'], unseen: 'words in a field that are hard to read',
     plant: page => {
       const made = added(({ ink }) => `<p style="margin:16px 0"><input ${PLANTED} type="text" placeholder="${words(page, 12)}" style="${FIELD};border:1px solid ${ink}"></p>`)(page)
       if (!made?.after) return undefined
@@ -141,16 +116,6 @@ export const PLANTS: readonly Plant[] = [
   { kind: 'a date in a column that is too narrow for it', checks: ['cut'], unseen: 'words broken for want of room', plant: narrowed(() => '') },
   { kind: 'a date broken in a part that is not read out', checks: ['cut'], unseen: 'words broken inside a picture',
     plant: narrowed(page => oneOf(page, [' role="img" aria-label="Day"', ' aria-hidden="true"'])) },
-  { kind: 'a particle on another line than its quotation', checks: ['cut'], unseen: 'lines that end between a closing mark and its particle',
-    plant: added((_, page) => {
-      const [line, particle] = oneOf<readonly [string, string]>(page, [['그래서 ‘가나’', '의'], ['그래서 (가나)', '는'], ['그래서 『가나』', '를']])
-      return endingWith(line, particle)
-    }) },
-  { kind: 'a line that ends inside a phrase', checks: [], unseen: 'lines that end inside a phrase',
-    plant: added((_, page) => {
-      const [line, rest] = oneOf<readonly [string, string]>(page, [['이 빵은 하루', '60개만 굽습니다.'], ['예약은 전날', '저녁 6시까지 받습니다.'], ['We are open until nine', "o'clock."]])
-      return endingWith(line, ` ${rest}`)
-    }) },
   { kind: 'a column 3px out of line with the others', checks: [], unseen: 'edges that are nearly in line',
     plant: styled(() => 'margin-left:3px', page => {
       const inLine = (a: Both, b: Both) => a !== b && !!a.n.words && Math.abs(a.n.x - b.n.x) < 0.6 && Math.abs(a.w.x - b.w.x) < 0.6
@@ -222,7 +187,7 @@ export const PLANTS: readonly Plant[] = [
       `<div ${PLANTED} style="width:260px;padding:10px 0;border:1px solid ${ink};font-size:16px">${words(page, 60)}</div>`,
       `<div ${PLANTED} style="width:200px;padding:10px 0;background:${ink};color:${ground};font-size:18px;text-align:right">${words(page, 12)}</div>`,
     ])) },
-  { kind: 'two columns with less between them than two words', checks: ['columns'], unseen: 'columns that read as one line',
+  { kind: 'two columns with less between them than two words', checks: ['columns'], brings: ['table'], unseen: 'columns that read as one line',
     plant: added((_, page) => {
       // The longest word of the first column makes it as wide as it is.
       const cells = [[3, 7], [9, 5], [5, 8]].map(some => some.map(letters => words(page, letters))), css = 'margin:16px 0;font-size:16px;white-space:nowrap'
@@ -256,22 +221,21 @@ export const PLANTS: readonly Plant[] = [
   { kind: 'a page that shows nothing', checks: ['blank'], unseen: 'pages that show nothing',
     // A style that is not closed takes all that follows for a part of itself.
     plant: ({ html }) => ({ html: html.replace(/<\/style>/gi, ''), whole: true }) },
-  { kind: 'a line of the next box through words', checks: ['struck'], unseen: 'lines that run through words',
+  { kind: 'a line of the next box through words', checks: [], unseen: 'lines that run through words',
     plant: page => {
       const one = paragraph(page); if (!one) return undefined
       const line = `<i style="position:absolute;left:-8px;right:-8px;bottom:.5lh;border-top:1px solid ${pair(page, one.mark).ink}"></i>`
       return { html: put(dress(page.html, one.mark, 'position:relative'), 'last', one.mark, line) }
     } },
-  { kind: 'words on the upper and the lower line of their box', checks: ['touch.line'], unseen: 'words on the upper or lower line of their box',
+  { kind: 'words on the upper and the lower line of their box', checks: [], unseen: 'words on the upper or lower line of their box',
     plant: added(({ ink }, page) => `<div ${PLANTED} style="width:200px;padding:0 12px;border:1px solid ${ink};font-size:20px;line-height:.9">${words(page, 9)}</div>`) },
   { kind: 'an empty place as high as a screen', checks: ['room'], unseen: 'large empty places', plant: styled(() => 'margin-bottom:900px') },
-  { kind: 'a page that ends in the middle of the screen', checks: ['room'], unseen: 'pages that end far above the end of the screen', plant: short },
-  { kind: 'bars whose lengths contradict their numbers', checks: ['bars'], unseen: 'bars that contradict their numbers', plant: chart([72, 60], [48, 120], [30, 200]) },
-  { kind: 'one bar that is cut short', checks: ['bars'], unseen: 'bars that are cut short', plant: chart([90, 110], [45, 90], [30, 60], [15, 30]) },
-  { kind: 'a large number that is pulled apart at its comma', checks: ['digits'], unseen: 'numbers that are pulled apart at their comma',
-    plant: added((_, page) => `<p ${PLANTED} style="margin:16px 0;font:700 48px/1.2 'Schibsted Grotesk',sans-serif;font-variant-numeric:tabular-nums">${oneOf(page, ['1,452', '6.1', '$0.27'])}</p>`) },
-  { kind: 'a total that is not the sum of its numbers', checks: [], unseen: 'numbers that contradict each other or a chart without plain bars',
-    plant: added(() => `<div ${PLANTED} style="margin:16px 0;font-size:16px">${row(['12', '9', '14', '= 45'], part => `<p style="margin:4px 0">${part}</p>`)}</div>`) },
+  { kind: 'bars whose lengths contradict their numbers', checks: [], unseen: 'numbers that contradict each other or their chart',
+    plant: added(({ ink }) => {
+      const strip = (long: number) => `<i style="width:${long}px;height:14px;background:${ink}"></i>`
+      const bar = ([part, long]: readonly [number, number]) => `<div style="display:flex;align-items:center;gap:10px;margin:6px 0">${strip(long)}${part}%</div>`
+      return `<div ${PLANTED} style="margin:16px 0">${row([[72, 60], [48, 120], [30, 200]], bar)}</div>`
+    }) },
   { kind: 'two boxes that run into each other', checks: [], unseen: 'boxes that run into each other',
     plant: added(({ ink, ground }, page) => {
       const SIZE = 'width:150px;height:90px;padding:12px', upper = `<div style="${SIZE};margin:22px 0 0 -46px;background:${ink};color:${ground}">${words(page, 7)}</div>`
@@ -282,4 +246,5 @@ export const PLANTS: readonly Plant[] = [
       const card = (round: number) => `<div style="width:84px;height:84px;padding:12px;border-radius:${round}px;background:${ink};color:${ground}">${words(page, 4)}</div>`
       return `<div ${PLANTED} style="display:flex;gap:10px;margin:16px 0;font-size:14px">${row([14, 14, 0], card)}</div>`
     }) },
+  ...HEARD,
 ]

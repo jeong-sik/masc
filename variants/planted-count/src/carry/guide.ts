@@ -8,7 +8,7 @@ import type { Facet } from '../foundation.ts'
 import type { Loss } from '../loss.ts'
 import { declarations } from '../syntax.ts'
 import { attributeOf, isElement, nodesOf } from '../tree.ts'
-import { madeFor } from '../values.ts'
+import { screenOf } from '../values.ts'
 import { beginning } from './begin.ts'
 import { type Component, type Components, elementOf, PAGE, scopeRootOf, withNeeds } from './components/part.ts'
 import { type Decided, hasDark, valueOf, writtenOf } from './decided.ts'
@@ -33,12 +33,12 @@ const bare = (text: string) => text.replace(/["\s]|\b0(?=\.)/g, '')
 const because = (reason: string | undefined) => (reason ? `, because ${prose(reason)}${/[.!?]$/.test(reason) ? '' : '.'}` : '.')
 
 function decisions(decided: Decided, isPage: boolean): string[] {
-  const { read, values } = decided, { narrow, wide } = madeFor(values), dark = read.definitions.some(d => hasDark(decided, d.name))
+  const { read, values } = decided, { narrow, wide } = screenOf(values), dark = read.definitions.some(d => hasDark(decided, d.name))
   const line = (name: string, made: string, comes: string, dark: string | undefined, reason: string | undefined) =>
     `- ${code(cssName(name))} is ${code(made)}${bare(comes) === bare(made) ? '' : `, which is ${code(comes)}`}${dark ? `, and ${code(dark)} in the dark` : ''}${because(reason)}`
   return [
     '## How to read what was decided',
-    `A line is a decision: its name, how it is made, what that comes to, and the reason in the words of whoever decided. What is made of other names follows them, so change those and not the result. ${narrow < wide ? `${code('16px..18px')} is 16px on a screen ${narrow}px wide, 18px on one ${wide}px wide, and grows evenly between.` : `All of it is for one width, ${narrow}px, and no length grows with the screen.`}${dark ? ' What is said of the dark is for a device that is set to it.' : ''}`,
+    `A line is a decision: its name, how it is made, what that comes to, and the reason in the words of whoever decided. What is made of other names follows them, so change those and not the result. ${code('16px..18px')} is 16px on a screen ${narrow}px wide, 18px on one ${wide}px wide, and grows evenly between.${dark ? ' What is said of the dark is for a device that is set to it.' : ''}`,
     ...HEADINGS.flatMap(([heading, facets]) => {
       const some = read.definitions.filter(d => d.facet && facets.includes(d.facet))
       return some.length ? [`## ${heading}`, some.map(d => line(d.name, writtenOf(d, false), told(valueOf(decided, d.name, false)), hasDark(decided, d.name) ? told(valueOf(decided, d.name, true)) : undefined, d.because)).join('\n')] : []

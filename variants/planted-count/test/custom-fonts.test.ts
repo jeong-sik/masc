@@ -102,7 +102,7 @@ test('valid custom WOFF2 font with Hangul+Latin resolves ahead of Google Fonts a
 
   let fallbackCalls = 0
   const base: FontStore = {
-    async wear() { fallbackCalls++; return { cuts: [], unfetched: [], lacking: [], unheld: [] } },
+    async wear() { fallbackCalls++; return { cuts: [], unfetched: [], lacking: [] } },
   }
   const assets: CustomFontAsset[] = [{ family: 'Pretendard', type: 'font/woff2', data: woff2 }]
   const store = withCustomFonts(base, assets)
@@ -127,7 +127,7 @@ test('custom font overrides a Google Fonts family of the same name first', async
   const woff2 = toWoff2(buildSfnt(codesOf(LATIN + HANGUL), { weight: 500 }))
   let googleCalls = 0
   const base: FontStore = {
-    async wear() { googleCalls++; return { cuts: [], unfetched: [{ family: 'Noto Sans KR', why: 'should not be called' }], lacking: [], unheld: [] } },
+    async wear() { googleCalls++; return { cuts: [], unfetched: [{ family: 'Noto Sans KR', why: 'should not be called' }], lacking: [] } },
   }
   const store = withCustomFonts(base, [{ family: 'Noto Sans KR', type: 'font/woff2', data: woff2 }])
   const letters = new Set([...'Hello빵'])
@@ -148,7 +148,7 @@ test('valid TTF and OTF custom fonts run subsetting and expose release whole fon
   assert.equal(customFontOf(otf, 'font/ttf'), undefined, 'OTF bytes must not pass TTF magic check')
 
   let cutCalls = 0
-  const base: FontStore = { async wear() { return { cuts: [], unfetched: [], lacking: [], unheld: [] } } }
+  const base: FontStore = { async wear() { return { cuts: [], unfetched: [], lacking: [] } } }
   const assets: CustomFontAsset[] = [
     { family: 'SUIT', type: 'font/ttf', data: ttf, weight: '400' },
     { family: 'SUIT', type: 'font/otf', data: otf, weight: '700' },
@@ -181,7 +181,6 @@ test('missing Hangul glyphs report partial_hangul_fallback and delegate remainin
         cuts: [{ family: 'Noto Sans KR', weight: '400', italic: false, stretch: undefined, level: undefined, data: koreanFallbackTtf }],
         unfetched: [],
         lacking: [],
-        unheld: [],
       }
     },
   }
@@ -231,7 +230,6 @@ test('missing non-Hangul glyphs report partial_fallback (distinct from partial_h
         cuts: [{ family: 'Inter', weight: '400', italic: false, stretch: undefined, level: undefined, data: latinFallbackTtf }],
         unfetched: [],
         lacking: [],
-        unheld: [{ first: 'Inter', last: 'Inter', letters: used.letters }],
       }
     },
   }
@@ -246,7 +244,6 @@ test('missing non-Hangul glyphs report partial_fallback (distinct from partial_h
   assert.equal(mixed.cuts.length, 2)
   assert.deepEqual(delegatedLetters, ['A'])
   assert.deepEqual(mixed.lacking, [], 'missing Latin must not be reported as lacking Hangul')
-  assert.deepEqual(mixed.unheld, [], 'the report of the custom font names its missing letters already')
   assert.equal(mixed.custom?.length, 1)
   assert.equal(mixed.custom![0]!.status, 'partial_fallback')
   assert.equal(mixed.custom![0]!.covered, true)
@@ -311,7 +308,7 @@ test('corrupt font bytes report corrupt status (distinct from partial_hangul_fal
   for (const asset of corruptCases) {
     const delegated: string[] = []
     const base: FontStore = {
-      async wear(used) { delegated.push(used.letters); return { cuts: [], unfetched: [], lacking: [], unheld: [] } },
+      async wear(used) { delegated.push(used.letters); return { cuts: [], unfetched: [], lacking: [] } },
     }
     const store = withCustomFonts(base, [asset])
     const letters = new Set([...'Hello빵'])
@@ -331,7 +328,7 @@ test('corrupt font bytes report corrupt status (distinct from partial_hangul_fal
   // Subsetter failure on a syntactically valid TTF header is also recorded as corrupt, not crash.
   const validTtf = buildSfnt(codesOf(LATIN + HANGUL))
   const store = withCustomFonts(
-    { async wear() { return { cuts: [], unfetched: [], lacking: [], unheld: [] } } },
+    { async wear() { return { cuts: [], unfetched: [], lacking: [] } } },
     [{ family: 'BrokenGlyphs', type: 'font/ttf', data: validTtf }],
     { cut: async () => { throw new Error('the font could not be cut') } },
   )

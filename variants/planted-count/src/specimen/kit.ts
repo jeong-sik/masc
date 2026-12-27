@@ -8,8 +8,7 @@ import type { Line } from './set.ts'
 import { leastOf, type Style } from './styles.ts'
 import { HANGUL, lengthAt, longIn, piled, type Rooms, type Screen, type Screens, type Tall, tallOf, TURN } from './words.ts'
 
-/** Words as markup. Even `keep-all` lets a line end between a closing mark and its particle, and a word joiner holds them together. */
-export const esc = (text: string): string => text.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`).replace(/[\p{Pe}\p{Pf}%\u2103](?=[\uac00-\ud7a3])/gu, '$&&#8288;')
+export const esc = (text: string): string => text.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)
 export const v = (name: string): string => `var(${cssName(name)})`
 const DARK = '@media (prefers-color-scheme: dark)'
 export const WIDE = `@media (min-width: ${TURN}px)`

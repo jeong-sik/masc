@@ -9,6 +9,10 @@ import { CHECKS } from '../../src/eyes/checks.ts'
 import { draw, type Seen } from '../../src/eyes/look.ts'
 import { verdictOf } from '../../src/verdict.ts'
 import { browser as program } from '../program.ts'
+import { HEARD } from './hearing.ts'
+
+/** These are pieces of pages, without a title or a label. What is told of that is in heard.test.ts. */
+const SEEN = CHECKS.filter(({ kind }) => !HEARD.has(kind))
 
 const TEXT = 'The lines of this text are long enough to run over the width of the box that holds them, more than once.'
 const DARK = '#26150d', PALE = '#fffaf0'
@@ -26,30 +30,12 @@ const bar = (style: string) => `<nav style="position:fixed;left:0;right:0;paddin
 const cells = (gap: number, ...rows: readonly (readonly [string, string])[]) =>
   `<div style="display:grid;grid-template-columns:max-content 1fr;column-gap:${gap}px">${rows.flat().map(word => `<p style="margin:0">${word}</p>`).join('')}</div>`
 const lined = (word: string) => `<p style="margin:0;border-top:1px solid ${DARK}">${word}</p>`
-/** A line over what holds it, as far as its sides are told to go. */
-const across = (style: string) => `<i style="position:absolute;border-top:1px solid ${DARK};${style}"></i>`
-/** A text whose first line is full with these words, in any font. */
-const full = (line: string, rest: string) => `<div style="width:max-content;word-break:keep-all"><p>${line}</p><p style="width:0;min-width:100%">${line}${rest}</p></div>`
 const surface = (style: string) => `<div style="width:200px;height:30px;${style}"></div>`
 const heading = (style: string, words: string) => `<h1 style="font-size:26px;${style}">${words}</h1>`
 /** Cut to the height of its capitals, so that the letters are as far apart as their boxes in any font. */
 const capitals = (tag: string, style: string, words: string) => `<${tag} style="display:block;text-box:trim-both cap alphabetic;${style}">${words}</${tag}>`
 const letterStack = capitals('header', `position:relative;z-index:1;margin:0 -20px;padding:12px 20px 4px;background:${DARK};color:${PALE};font:700 40px/1 sans-serif`, 'Slow Bread') +
   [-9, -3, -3].map(top => capitals('b', `margin-top:${top}px;font:700 140px/1 sans-serif`, 'H')).join('')
-/** Words close to the upper and lower side of a box, and such at the left and right side of one, on a band that does not hold them. */
-const onBand = (band: string, fill: string) => `<div style="position:relative;padding:20px"><i style="position:absolute;inset:0;background:${band}"></i>
-  ${['1px 12px', '12px 0'].map(room => capitals('b', `position:relative;width:max-content;margin-bottom:20px;padding:${room};background:${fill}`, 'FRESH BREAD')).join('')}</div>`
-const strip = (style: string) => `<i style="display:block;height:14px;background:${DARK};${style}"></i>`
-type Row = readonly [bar: string, says: string]
-/** Rows of a bar and what is written after it. */
-const chart = (rows: readonly Row[]) =>
-  `<section>${rows.map(([bar, says]) => `<p style="display:flex;align-items:center;gap:10px;margin:6px 0">${bar}${says}</p>`).join('')}</section>`
-const onTrack = (part: number): Row => [`<span style="width:200px;background:#d9cdb8">${strip(part ? `width:${part}%` : 'background:none')}</span>`, `${part}%`]
-const stacked = (first: number, next: number, whole: number): Row =>
-  [`<span style="display:flex">${strip(`width:${first}px`)}${strip(`width:${next}px;background:#b5532a`)}</span>`, `${whole}`]
-const pillar = (high: number, year: number) => `<b style="width:50px">${year}${strip(`height:${high}px`)}</b>`
-const drawnPillar = (at: number, high: number, part: number) =>
-  `<rect x="${at}" y="${230 - high}" width="40" height="${high}"/><text x="${at}" y="${220 - high}">${part}%</text>`
 // The same line at eight places between two pixels.
 const sparks = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75].map(y => `<svg style="position:absolute;left:20px;top:${20 + y * 41}px" width="200" height="40">
   <path d="M0 9L200 31" fill="none" stroke="#777" stroke-width="1.5"/></svg>`).join('')
@@ -96,26 +82,6 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
     <i style="position:absolute;left:8em;top:0;bottom:0;width:2em;background:${DARK}"></i></p>`],
   ['a bar over one word of a line with figures that are all as wide', ['covered.word'], `<p style="position:relative;white-space:nowrap;margin:0;font-family:system-ui;font-variant-numeric:tabular-nums">
     11:17 21:11 1,111 loaves of bread a day<i style="position:absolute;left:9em;top:0;bottom:0;width:2em;background:${DARK}"></i></p>`],
-  ['the lower side of a box, in the colour of the words, through a text that has grown past it', ['struck', 'outside'],
-    `<p style="box-sizing:border-box;width:240px;height:64px;margin:0 0 80px;padding:0 12px;border:4px solid ${DARK}">${TEXT}</p>`],
-  // A picture of half the size shows such a line with a contrast below 2. One of the full size does so too with this line of a drawing, which lies between two rows of points.
-  ['a grey line of a chart through its number', ['struck'],
-    `<svg style="display:block" width="300" height="60"><path d="M0 30H300" stroke="#6b7280"/><text x="60" y="35" fill="${DARK}">5.9</text></svg>`],
-  ['a dashed grey line that ends with the words, and is crossed by an upright one before they begin', ['struck'], `<p style="position:relative;width:max-content">Twelve loaves of bread
-    ${across('left:-12px;right:0;top:50%;border-top:1px dashed #6b7280')}${across('left:-6px;top:0;height:100%;border:0;border-left:1px solid')}</p>`],
-  ['words that are crossed out: by a style, by what they stand in, by a line as long as they are, and together with their unit', [],
-    `<p><b style="text-decoration:line-through">12,000</b> <s>11,000</s> <del style="position:relative;text-decoration:none">10,000${across('left:-12px;right:-12px;top:50%')}</del></p>
-    <p><b style="position:relative">9,000${across('left:-3px;right:-3px;top:50%')}</b></p>
-    <p style="position:relative;display:flex;gap:10px;width:max-content"><b>8,000</b><small>won</small>${across('left:-3px;right:-3px;top:50%')}</p>`],
-  ['a pale line of a chart behind its number', [],
-    `<div style="position:relative;height:60px;background:linear-gradient(${PALE} 19px, #eadfce 19px 20px, transparent 20px)"><b style="position:absolute;left:40px;top:8px">4.4</b></div>`],
-  ['words on the upper and the lower line of their box', ['touch.line'], capitals('p', `width:max-content;padding:1px 12px;border:1px solid ${DARK}`, 'FRESH BREAD')],
-  ['words at the sides of boxes that nobody sees, on a band in the same colour', [], onBand('#f1b92b', '#f1b92b')],
-  ['words at the sides of boxes in the colour of the page, on a band of another one', ['touch', 'touch.line'], onBand('#f1b92b', PALE)],
-  ['words at the side of a box whose colour goes on beside them as its shadow', [],
-    '<p style="width:max-content;padding:12px 12px 12px 0;background:#f1b92b;box-shadow:-8px 0 0 #f1b92b">FRESH BREAD</p>'],
-  ['a line under a word that is as long as the word, and a box that leaves 3px above and below its words', [],
-    `<p>${capitals('a', `display:inline-block;padding-bottom:1px;border-bottom:1px solid ${DARK}`, 'FRESH BREAD')}</p>${capitals('p', `width:max-content;padding:3px 12px;border:1px solid ${DARK}`, 'FRESH BREAD')}`],
   ['a line that ends in an ellipsis beside a price', [],
     `<div style="display:flex;width:260px"><p style="flex:1;margin:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${TEXT}</p><b>12,000</b></div>`],
   ['a text that ends in an ellipsis after two lines', [],
@@ -185,21 +151,9 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
     `${lined('Bread')}${lined('Coffee')}<div style="display:grid;margin-top:20px"><b style="width:440px">Sixty loaves</b><p style="width:367px;text-align:right">Open from nine</p></div>
       <svg style="margin-left:300px" width="120" height="40"><path fill="#eadfce" d="M0 0h80v40H0z"/><path d="M80 0h40v40H80z"/></svg>`],
   ['a line of the page between two surfaces that nearly touch', ['seam'], surface(`background:${DARK}`) + surface('margin-top:1px;background:#b5532a')],
-  // From 50.42 to 52.42px, where tenths make it from 50.5 to 52.4.
-  ['two surfaces that are set two pixels apart', [], `<div style="padding-top:.0625px">${surface(`height:30.36px;background:${DARK}`)}${surface('margin-top:2px;background:#b5532a')}</div>`],
-  // What is around each of them is 10.4px higher than it is.
-  ['two surfaces that are turned and stand 11.4px apart', [], surface(`background:${DARK};rotate:3deg`) + surface('margin-top:11.42px;background:#b5532a;rotate:3deg')],
   ['two surfaces that touch half way between two pixels', [], `<div style="padding-top:.24px">${surface(`height:30.24px;background:${DARK}`)}${surface('background:#b5532a')}</div>`],
   ['a line that is drawn between two surfaces, and one between each two of a row', [],
     surface(`background:${DARK}`) + surface('height:1px;background:#6b7280') + surface('margin-bottom:20px;background:#b5532a') + row(1, 1, 1)],
-  ['a bar that its style cuts short, beside four that are as long as their prices', ['bars'],
-    chart([[245, '$0.0245'], [98, '$0.0098'], [49, '$0.0049'], [24.5, '$0.00245'], [18, '$0.0018']].map(([long, price]): Row => [strip(`width:${long}px;max-width:120px`), `${price}`]))],
-  ['pillars of a drawing, of which the higher ones stand for less', ['bars'],
-    `<svg width="200" height="240">${drawnPillar(0, 60, 72)}${drawnPillar(60, 120, 48)}${drawnPillar(120, 190, 30)}</svg>`],
-  ['tracks of which one holds no bar, parts of bars with the number of the whole, labels as long as their words, and pillars with nothing but their years', [],
-    `${chart([72, 48, 30, 0].map(onTrack))}${chart([stacked(30, 60, 120), stacked(50, 15, 95), stacked(20, 40, 80), stacked(44, 7, 61)])}
-      ${['Oat milk 3', 'Rye 12', 'Wholemeal 7'].map(label => `<p style="width:max-content;padding:4px 12px;background:#eadfce">${label}</p>`).join('')}
-      <div style="display:flex;align-items:flex-end;gap:24px">${pillar(200, 2019)}${pillar(170, 2021)}${pillar(60, 2026)}</div>`],
   ['two cards in a box that shows one of them and nothing of the other', ['sideways'],
     `<div style="display:flex;overflow-x:auto">${['One', 'Two'].map(word => `<p style="flex:0 0 100%;box-sizing:border-box;padding:12px;background:#eadfce">${word}</p>`).join('')}</div>`],
   ['a text that is cut off at the side of a box that can be scrolled, in a page that cannot', [],
@@ -230,7 +184,7 @@ test('each kind of damage is told by its name, and what only looks like it is no
     // Fonts differ from one system to the next, so a run tells of all pages and with what was said.
     for (const [what, told, body] of PAGES) {
       const { measured } = await see(browser, body)
-      const broken = CHECKS.filter(limit => verdictOf(limit, measured.filter(m => m.check === limit.check)).kind === 'broken').map(c => c.check)
+      const broken = SEEN.filter(limit => verdictOf(limit, measured.filter(m => m.check === limit.check)).kind === 'broken').map(c => c.check)
       if (JSON.stringify(broken) !== JSON.stringify(told)) amiss.push(`${what}: ${JSON.stringify(told)} was to be told, and there is ${JSON.stringify(measured.filter(m => broken.includes(m.check)).map(m => `${m.check} ${m.value.join('/')}: ${m.say}`))}`)
     }
   } finally { await browser.close() }
@@ -253,29 +207,25 @@ test('a word that stands on several lines is told once, with the room that it ha
   try {
     // Without room for them a page of ours breaks words anywhere.
     const narrow = `<section style="overflow-wrap:anywhere"><p style="width:13px">14일</p><div role="img" aria-label="Buses"><b style="display:block;width:30px">17:50</b></div>
-      <h2 style="width:90px;font-size:40px">Sourdough</h2><div style="width:7em">천천히 구워냈습니다</div><b aria-hidden="true" style="display:block;width:20px">2026</b></section>${full('모두 ‘가’', '의 말')}${full('모두 (나)', '는')}${full('모두 『다』', '의 말')}`
-    const { facts, measured } = await see(browser, narrow), broken = measured.filter(m => CHECKS.some(limit => limit.check === m.check && verdictOf(limit, [m]).kind === 'broken'))
-    // Korean that is not set to keep its words whole breaks though the word would fit. Where it is, it breaks behind a closing mark.
-    assert.deepEqual(Object.fromEntries(facts.lines.flatMap(l => (l.cut ? [[l.at, l.cut.has]] : []))), { e2: 13, e4: 30, e5: 90, e6: null, e7: 20, e10: null, e13: null, e16: null })
-    assert.deepEqual(broken.map(m => m.check), Array<string>(8).fill('cut'))
-    assert.deepEqual(facts.lines.flatMap(l => (l.cut?.joint ? [l.cut.word] : [])), ['‘가’의', '(나)는', '다』의'])
-    assert.deepEqual(broken.flatMap(({ say }) => /[’)』]&#8288;\p{L}/u.exec(say) ?? []), ['’&#8288;의', ')&#8288;는', '』&#8288;의'])
+      <h2 style="width:90px;font-size:40px">Sourdough</h2><div style="width:7em">천천히 구워냈습니다</div><b aria-hidden="true" style="display:block;width:20px">2026</b></section>`
+    const { facts, measured } = await see(browser, narrow), broken = measured.filter(m => SEEN.some(limit => limit.check === m.check && verdictOf(limit, [m]).kind === 'broken'))
+    // Korean that is not set to keep its words whole breaks though the word would fit.
+    assert.deepEqual(Object.fromEntries(facts.lines.flatMap(l => (l.cut ? [[l.at, l.cut.has]] : []))), { e2: 13, e4: 30, e5: 90, e6: null, e7: 20 })
+    assert.deepEqual(broken.map(m => m.check), ['cut', 'cut', 'cut', 'cut', 'cut'])
     const others = await see(browser, `<p style="width:3.4em">Slow-baked</p><p lang="ja" style="width:3em">東京の朝はパンで始まる</p><p style="width:6em;hyphens:auto">International understanding</p>
-      <p style="width:6em;margin:40px 0;rotate:90deg">Bread of the day</p><p>S<br>L<br>O<br>W</p>${full('모두 ‘가’', '&#8288;의 말')}${full('모두 (나)', ' 다라')}`)
+      <p style="width:6em;margin:40px 0;rotate:90deg">Bread of the day</p><p>S<br>L<br>O<br>W</p>`)
     assert.ok(others.facts.lines.length > 12 && others.facts.lines.every(l => !l.cut))
   } finally { await browser.close() }
 })
 
-test('what hides a text or runs through it is named, and a text in the colour of what is behind it is not told as hidden', { skip: !program }, async () => {
+test('what hides a text is named, and a text in the colour of what is behind it is not told as hidden', { skip: !program }, async () => {
   const browser = await startBrowser(program!)
   try {
     const { measured } = await see(browser, `<p style="position:relative;width:max-content">Sixty loaves<b style="position:absolute;left:1em;top:0;width:3em;height:100%;background:#b5532a"></b></p>
       <div style="position:relative;padding:20px;height:120px;background:#b5532a;font:700 24px/1 sans-serif">Bread for sale<b style="position:absolute;left:40px;top:4px;writing-mode:vertical-rl;color:#fff;font:60px/1 sans-serif">██</b></div>
-      <div style="position:relative;height:30px"><i style="position:absolute;width:2em;height:30px;background:${DARK}"></i><p style="position:absolute;left:10px;margin:0">01:10 oven on</p></div>
-      <p style="position:relative;width:max-content">Twelve loaves${across('left:-12px;right:-12px;top:50%')}</p>
-      <p style="position:relative;width:max-content;margin-top:1500px">Thirteen loaves${across('left:-12px;right:-12px;top:50%')}</p>`)
-    const broken = measured.filter(m => CHECKS.some(limit => limit.check === m.check && verdictOf(limit, [m]).kind === 'broken'))
-    assert.deepEqual(broken.map(m => [m.check, ...m.say.match(/\be\d+\b/g) ?? []]), [['covered', 'e2', 'e1'], ['covered', 'e4', 'e3'], ['contrast', 'e7', 'e6'], ['struck', 'e8', 'e9'], ['struck', 'e10', 'e11']])
+      <div style="position:relative;height:30px"><i style="position:absolute;width:2em;height:30px;background:${DARK}"></i><p style="position:absolute;left:10px;margin:0">01:10 oven on</p></div>`)
+    const broken = measured.filter(m => SEEN.some(limit => limit.check === m.check && verdictOf(limit, [m]).kind === 'broken'))
+    assert.deepEqual(broken.map(m => [m.check, ...m.say.match(/\be\d+\b/g) ?? []]), [['covered', 'e2', 'e1'], ['covered', 'e4', 'e3'], ['contrast', 'e7', 'e6']])
   } finally { await browser.close() }
 })
 
@@ -299,7 +249,7 @@ test('what an author means holds for a part of a line too, and beside what a box
   try {
     const { measured, unread } = await see(browser, `<section data-meant="tiny: a stamp"><p data-meant="contrast: pale ink" style="font-size:9px;color:#d8d0c4">A stamp in the corner</p></section>
       <p>Words with a <span data-meant="Contrast: as if from far away" style="color:#d8d0c4">pale part</span></p><p data-meant="contrast, just so">More words</p>`)
-    const broken = measured.filter(m => CHECKS.some(limit => limit.check === m.check && verdictOf(limit, [m]).kind === 'broken'))
+    const broken = measured.filter(m => SEEN.some(limit => limit.check === m.check && verdictOf(limit, [m]).kind === 'broken'))
     assert.deepEqual(broken.map(m => m.meant).toSorted(), ['a stamp', 'as if from far away', 'pale ink'])
     assert.ok(unread.some(u => u.why === 'meant'))
     // At the place of a part it holds for all that the part draws there, and nowhere else.

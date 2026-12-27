@@ -14,7 +14,7 @@ import { type Job, openHand } from '../src/studio.ts'
 import { tellStates } from '../src/tell-states.ts'
 import { decided } from './decided.ts'
 import { idsIn } from './ids.ts'
-import { browser as program, drawing, noFonts, start } from './program.ts'
+import { browser as program, drawing, start } from './program.ts'
 
 const PATIENT = { ...drawing, timeout: 300_000 }, FRAME = { width: 800, height: 500, fixed: false, dark: false }, INK = '#222'
 
@@ -58,13 +58,13 @@ const CASES: readonly Case[] = [
     body: '<button class="low" id="sinks">Order</button> <button class="low" id="sinks-too">Choose</button> <button id="flat">Cancel</button>',
   },
   {
-    // Buttons that look the same open different things.
-    state: 'open', shows: ['folded', 'unfolded', 'asks', 'maps', 'leads'], hides: ['nothing'], written: ['unfolded'], flaws: ['contrast faint'],
+    // Buttons that look the same open different things. The dialog has no name, and while it is open nobody hears the title and the main part of the page.
+    state: 'open', shows: ['folded', 'unfolded', 'asks', 'maps', 'leads'], hides: ['nothing'], written: ['unfolded'], flaws: ['contrast faint', 'named ask'],
     styles: '#more { display: none } #more:target { display: block } #faint { color: #bbb } dialog::backdrop { background: rgb(0 0 0 / .7) }',
-    body: `<details id="folded"><summary>When</summary><p>At six in the evening</p></details> <details id="unfolded" open><summary>Where</summary><p>At the bridge</p></details>
+    body: `<main><h1>Slow bread</h1><details id="folded"><summary>When</summary><p>At six in the evening</p></details> <details id="unfolded" open><summary>Where</summary><p>At the bridge</p></details>
       <button id="asks" commandfor="ask" command="show-modal">Cancel</button> <button id="maps" popovertarget="map">Map</button> <button id="nothing" aria-expanded="false">Menu</button>
-      <a id="leads" href="#more">More</a><p id="more">Flour, water and salt</p>
-      <dialog id="ask"><p id="faint">Shall it be cancelled?</p></dialog><div id="map" popover><p>Past the bridge</p></div>`,
+      <a id="leads" href="#more">More</a><p id="more">Flour, water and salt</p></main>
+      <dialog id="ask"><nav>Rye or spelt</nav><h2>Your order</h2><p id="faint">Shall it be cancelled?</p></dialog><div id="map" popover><p>Past the bridge</p></div>`,
   },
   {
     state: 'checked', shows: ['picked', 'one', 'two', 'held', 'day', 'week'], hides: ['lost'], written: ['one', 'day'],
@@ -90,7 +90,7 @@ const sheetOf = (styles: string, body: string): string => `<style>* { box-sizing
   input:not([type]), [type="email"] { padding: 12px; border: 2px solid ${INK}; background: #fff } ${styles}</style><body style="margin:60px 20px 20px;background:#fff;color:${INK};font:18px/1.5 sans-serif">${body}`
 
 const during = (eyes: Browser, html: string, state: State, at?: string, foundation?: Job['foundation']) =>
-  openHand(eyes, noFonts).during({ html, lang: 'en', foundation, parts: [], assets: new Map(), frames: [] }, FRAME, { state, at, scale: 1 })
+  openHand(eyes, { wear: async () => ({ cuts: [], unfetched: [], lacking: [] }) }).during({ html, lang: 'en', foundation, parts: [], assets: new Map(), frames: [] }, FRAME, { state, at, scale: 1 })
 async function triedOn(...asked: Parameters<typeof during>): Promise<States> {
   const came = await during(...asked)
   return 'tried' in came ? came : assert.fail(`nothing was tried: ${JSON.stringify(came)}`)

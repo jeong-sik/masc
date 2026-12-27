@@ -5,7 +5,6 @@ import type { Decided } from './carry/decided.ts'
 import type { Keep } from './foundation.ts'
 import { factsOf } from './specimen/facts.ts'
 import { strata } from './specimen/strata.ts'
-import { isBlank } from './tree.ts'
 
 export interface Page {
   readonly html: string
@@ -19,7 +18,7 @@ export interface Page {
  * any more.
  */
 export const pageFor = (written: Page, foundation: Decided | undefined, lang: string): Page =>
-  !isBlank(written.html) || !foundation ? written : { html: strata(factsOf(foundation), lang), specimen: true }
+  written.html.trim() || !foundation ? written : { html: strata(factsOf(foundation), lang), specimen: true }
 
 /** Whether a sheet of its colours can tell that this is kept. The others are about a page: how many sizes it has, how long its lines are, how much there is of a colour at least. */
 export const isJudged = ({ measure, low }: Keep): boolean => measure === 'contrast' || (measure === 'area' && low === -Infinity)

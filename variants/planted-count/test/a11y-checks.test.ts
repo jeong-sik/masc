@@ -2,14 +2,10 @@
 // 1. WCAG 2.2 luminance contrast + APCA-W3 0.0.98G-4g Lc (separate metrics)
 // 2. WCAG 2.2 2.4.11/2.4.13 focus-ring 3:1 contrast & visibility
 // 3. WCAG 2.2 2.3.1 General & Red Flash with exact observed window
-// 4. Deterministic semantic a11y checks (labels, heading order, main landmark)
-// 5. Unmeasurable values and check errors are never reported as pass.
+// 4. Unmeasurable values and check errors are never reported as pass.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import {
-  A11Y_HEADING_RULE, A11Y_LABEL_RULE, A11Y_LANDMARK_RULE, auditSemanticHtml, evaluateApca,
-  evaluateSemanticA11y, evaluateWcagContrast, isA11yPass, WCAG_CONTRAST_RULE,
-} from '../src/a11y.ts'
+import { evaluateApca, evaluateWcagContrast, isA11yPass, WCAG_CONTRAST_RULE } from '../src/a11y.ts'
 import { APCA_VERSION, apcaHex } from '../src/colour.ts'
 import type { Pixels } from '../src/eyes/png.ts'
 import { evaluateFlash, flashing, SMALL, WCAG_FLASH_RULE } from '../src/flashes.ts'
@@ -183,61 +179,4 @@ test('WCAG 2.3.1 red flash detects equiluminant saturated red transitions with e
     assert.equal(bad.rule, WCAG_FLASH_RULE)
     assert.equal(isA11yPass(bad), false)
   }
-})
-
-test('deterministic semantic a11y checks catch missing labels, skipped headings, and missing main landmark', () => {
-  const validHtml = `
-    <main>
-      <h1 data-design-mark="e1">느린빵</h1>
-      <h2 data-design-mark="e2">예약</h2>
-      <form>
-        <label for="buyer">이름</label>
-        <input id="buyer" data-design-mark="e3" type="text">
-        <label>전화 <input data-design-mark="e4" type="tel"></label>
-        <select data-design-mark="e5" aria-label="요일"><option>목요일</option></select>
-        <p id="memo-lbl">요청사항</p>
-        <textarea data-design-mark="e6" aria-labelledby="memo-lbl"></textarea>
-        <input type="hidden" name="csrf" value="1">
-        <input type="submit" value="보내기">
-      </form>
-    </main>`
-  const passing = auditSemanticHtml(validHtml)
-  assert.ok(passing.length === 3 && passing.every(isA11yPass), passing.map(c => `${c.id}:${c.status}`).join(', '))
-
-  // Vary ONLY form control label (placeholder alone is not an accessible label).
-  const missingLabel = auditSemanticHtml('<main><h1>느린빵</h1><input data-design-mark="e9" placeholder="이름"></main>')
-  const labelFail = missingLabel.find(c => c.id === 'a11y.label')!
-  assert.equal(labelFail.status, 'fail')
-  assert.equal(labelFail.rule, A11Y_LABEL_RULE)
-  assert.equal(labelFail.at, 'e9')
-  assert.equal(missingLabel.find(c => c.id === 'a11y.heading-order')?.status, 'pass')
-  assert.equal(missingLabel.find(c => c.id === 'a11y.landmark-main')?.status, 'pass')
-
-  // Vary ONLY heading hierarchy (h1 -> h3 skip).
-  const skippedHeading = auditSemanticHtml('<main><h1 data-design-mark="e1">느린빵</h1><h3 data-design-mark="e4">메뉴</h3></main>')
-  const headingFail = skippedHeading.find(c => c.id === 'a11y.heading-order')!
-  assert.equal(headingFail.status, 'fail')
-  assert.equal(headingFail.rule, A11Y_HEADING_RULE)
-  assert.equal(headingFail.at, 'e4')
-  assert.equal(headingFail.threshold, 2)
-  assert.equal(headingFail.measured, 3)
-
-  // Stepping back up (h1 -> h2 -> h3 -> h2) is valid.
-  const nestedHeadings = auditSemanticHtml('<main><h1>A</h1><h2>B</h2><h3>C</h3><h2>D</h2></main>')
-  assert.equal(nestedHeadings.find(c => c.id === 'a11y.heading-order')?.status, 'pass')
-
-  // Vary ONLY main landmark (replace <main> with <div>).
-  const noMain = auditSemanticHtml('<div><h1>느린빵</h1></div>')
-  const landmarkFail = noMain.find(c => c.id === 'a11y.landmark-main')!
-  assert.equal(landmarkFail.status, 'fail')
-  assert.equal(landmarkFail.rule, A11Y_LANDMARK_RULE)
-  assert.equal(landmarkFail.at, 'body')
-
-  // role="main" satisfies the landmark requirement.
-  assert.equal(auditSemanticHtml('<div role="main"><h1>느린빵</h1></div>').find(c => c.id === 'a11y.landmark-main')?.status, 'pass')
-
-  // Undefined semantic facts must report unmeasurable, never pass.
-  const missingFacts = evaluateSemanticA11y(undefined)
-  assert.equal(missingFacts[0]?.status, 'unmeasurable')
-  assert.equal(isA11yPass(missingFacts[0]!), false)
 })

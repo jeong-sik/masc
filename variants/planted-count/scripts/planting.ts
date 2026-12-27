@@ -20,6 +20,8 @@ export interface Planted {
   readonly after?: string
   /** No element holds it: the page itself is damaged. */
   readonly whole?: true
+  /** It is heard, or met with the keyboard. The picture can stay as it was. */
+  readonly heard?: true
 }
 /** What can find damage: a check, or the note about an empty place. */
 export type Finder = Check | 'room'
@@ -103,6 +105,11 @@ export function dress(html: string, mark: string, plain: string): string {
   const bare = had ? tag.replace(had[0], '') : tag, next = bare.replace(/^<[\w-]+/, `$& ${PLANTED} style="${had ? `${had[1]};` : ''}${css}"`)
   return html.slice(0, e.from) + next + html.slice(e.from + tag.length)
 }
+/** Writes attributes into the opening tag of an element. Of two with one name a browser takes the first, which is this. */
+export function tagged(html: string, mark: string, attributes: string): string {
+  const { from } = elements(html).find((one: Element) => one.mark === mark)!, at = from + /^<[\w-]+/.exec(html.slice(from))![0].length
+  return `${html.slice(0, at)} ${PLANTED} ${attributes}${html.slice(at)}`
+}
 export function put(html: string, where: Extract<SheetEdit, { readonly put: string }>['where'], of: string, markup: string): string {
   const done = edit(html, [], [{ put: markup, where, of }])
   if (!done.ok) throw new Error(done.why)
@@ -114,24 +121,33 @@ export const onPhone = (html: string, css: string) => ruled(html, `@media (max-w
 /** Styles of the hint in a field that was planted. */
 export const onHint = (html: string, css: string) => ruled(html, `[${PLANTED}]::placeholder { ${css} }`)
 
-/** Nothing comes after what was planted. */
-export const asLast = (html: string) => ruled(html, `:is([${PLANTED}], :has([${PLANTED}])) ~ * { display: none !important }`)
-
 type Planting = Plant['plant']
 export const styled = (css: (page: Right, one: Both) => string, find: (page: Right) => Both | undefined = paragraph): Planting => page => {
   const one = find(page)
   return one && { html: dress(page.html, one.mark, css(page, one)) }
 }
+/** The heading that holds a text, or the text itself. All that is in a heading is read as its name, and nobody writes a card or a field into one. */
+function outside(html: string, text: string): string {
+  const all = new Map(elements(html).map(e => [e.mark, e]))
+  for (let e = all.get(text); e; e = all.get(e.holder ?? '')) if (/^h[1-6]$/.test(e.tag)) return e.mark
+  return text
+}
 /** Something new after the longest text, in the two colours of its words. */
 export const added = (markup: (colours: Colours, page: Right) => string): Planting => page => {
-  const mark = after(page)
-  return mark === undefined ? undefined : { html: put(page.html, 'after', mark, markup(pair(page, mark), page)), after: mark }
+  const text = after(page)
+  return text === undefined ? undefined : { html: put(page.html, 'after', outside(page.html, text), markup(pair(page, text), page)), after: text }
 }
 /** Some of the page's own words, for which its fonts have the letters. */
 export const words = (page: Right, letters: number) => (paragraph(page) ?? subject(page))!.n.words.replace(/[<>&"]/g, '').slice(0, letters).trim()
+export const ONE_LINE = 'white-space:nowrap;font-size:16px'
+/** A field that is seen, whatever the page does with its own. */
+export const FIELD = 'position:static;opacity:1;box-sizing:border-box;width:220px;height:44px;padding:0 12px;background:transparent;color:inherit;font:16px sans-serif'
 /** A row of things in the markup of one, made for each of `of`. */
 export const row = <T>(of: readonly T[], one: (each: T) => string) => of.map(one).join('')
 export const oneOf = <T>(page: Right, list: readonly [T, ...T[]]): T => list[page.nth % list.length] ?? list[0]
+
+/** The headings of a page in their order, each with its level. */
+export const headings = (page: Right) => both(page).flatMap(({ mark, n }) => { const level = /^h([1-6])$/.exec(n.tag)?.[1]; return level ? [{ mark, level: Number(level) }] : [] })
 
 /** A picture that needs nothing from outside. */
 export const SHAPE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160"><path fill="#b5532a" d="M0 0h240v160H0z"/><path fill="#f2d9a0" d="M40 130L110 40l40 50 20-20 40 60z"/></svg>')}`

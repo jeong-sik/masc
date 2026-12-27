@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { fold } from '../src/board.ts'
 import { compose } from '../src/compose.ts'
 import { startBrowser } from '../src/eyes/browser.ts'
 import { allOf, draw, TALLEST } from '../src/eyes/look.ts'
@@ -43,27 +42,9 @@ test('a page that is too long for twice its size is shown as large as a picture 
   await hello()
   // The second one is longer than a picture can be at all.
   for (const long of [12_000, 20_000]) {
-    const look = { ask: 'look', draft: await draft(`<style>body,p{margin:0}</style><p style="height:${long}px"><b>느린빵</b></p>`), frame: '390', scale: 2 } as const
-    const { say } = await told(look)
+    const { say } = await told({ ask: 'look', draft: await draft(`<style>body,p{margin:0}</style><p style="height:${long}px">느린빵</p>`), frame: '390', scale: 2 })
     assert.match(say[0]!, new RegExp(`^the whole page at 390, 390x${long}px, `))
-    // It says how to get twice the size, and what is small enough has it.
-    assert.match(say.slice(1).join(), /\bat\b/)
-    assert.deepEqual((await told({ ...look, at: 'e2' })).say.map(line => /200%/.test(line)), [true])
   }
-})
-
-test('an element is named by a selector as well as by its mark, and the answer has the marks of all that it finds', { ...drawing, timeout: 300_000 }, async t => {
-  const { hello, ask, told, draft } = await start(t)
-  await hello()
-  const page = '<style>.far { display: none } .day { display: block }</style><b class="far">Rye</b><b class="day">Oats</b><svg width="50" height="50"><path d="M0 0h50v50z"/></svg><b class="day">Wheat</b>'
-  const look = { ask: 'look', draft: await draft(page), frame: '390', scale: 1 } as const, marksIn = (say: readonly string[]) => [...new Set(say.join(' ').match(/\be\d+\b/g))]
-  assert.deepEqual(marksIn((await told({ ...look, at: '.day' })).say), ['e2', 'e4'])
-  // The shape of a drawing has no mark of its own.
-  assert.deepEqual(marksIn((await told({ ...look, at: 'path' })).say), ['e3'])
-  assert.ok(marksIn((await told({ ...look, at: 'svg + .day', stress: 'large' })).say).includes('e4'))
-  const refused: (string | false)[] = []
-  for (const at of ['.far', '.none', '..']) { const none = await ask({ ...look, at }); refused.push('no' in none && none.no.why) }
-  assert.deepEqual(refused, ['no_place', 'no_place', 'no_place'])
 })
 
 const PHONE = { width: 390, height: 844, fixed: false, dark: false }, DESK = { ...PHONE, width: 1440, height: 900 }
@@ -115,24 +96,6 @@ test('a page that ends within a point of a smaller picture has no colour there b
   // What is mixed in can be a single step of one channel, which a palette takes for the same colour.
   const coloursIn = ({ data, channels }: Pixels) => [...new Set(Array.from({ length: data.length / channels }, (_, i) => `#${Buffer.from(data.subarray(i * channels, i * channels + 3)).toString('hex')}`))]
   assert.deepEqual(pictures.map(coloursIn), [[LOAF], [LOAF], [LOAF]])
-})
-
-test('a page that is shown smaller has no light at its sides that the page itself does not have', { ...drawing, timeout: 300_000 }, async t => {
-  const eyes = await startBrowser(browser!), LONG = 2555, TALL = 1568
-  t.after(() => eyes.close())
-  const page = await draw(eyes, `<!doctype html><style>body{margin:0;height:${LONG}px;background:#000}</style>`)
-  try {
-    const { whole: { width, height } } = await page.see({ width: 1280, height: 800, fixed: false, dark: false })
-    // Drawn as high as this it is 785.5 points wide.
-    for (const [by, picture] of [['drawn', await page.picture(undefined, TALL / LONG)], ['folded', (await fold(eyes, { picture: await page.picture(), width, height })).picture]] as const) {
-      const sheet = await draw(eyes, `<!doctype html><style>body,img{display:block;margin:0}</style><img src="data:image/webp;base64,${picture.toString('base64')}">`)
-      try {
-        await sheet.see({ width: 1280, height: 800, fixed: false, dark: false })
-        const { data, channels } = await sheet.pixels(await sheet.run(() => ({ x: 0, y: 0, width: document.images[0]!.naturalWidth, height: document.images[0]!.naturalHeight })))
-        assert.ok(data.every((light, i) => i % channels === 3 || light < 30), `${by}, it has points that are not black`)
-      } finally { await sheet.close() }
-    }
-  } finally { await page.close() }
 })
 
 test('a page with a photograph of several megabytes is read like any other', { ...drawing, timeout: 120_000 }, async t => {

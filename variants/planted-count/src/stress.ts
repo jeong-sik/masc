@@ -88,8 +88,8 @@ function answered(lists: readonly Emptied[], words: ReadonlyMap<string, string>)
   return lists.map(list => { const at = list.near.find(mark => words.has(mark)) ?? shared; return { ...list, says: at === undefined ? undefined : { at, words: words.get(at)! } } })
 }
 
-/** It depends on the words, and those were made by rule. */
-const CHANCE: ReadonlySet<Check> = new Set(['lone', 'loose', 'uneven', 'digits', 'bars'])
+/** It depends on the words, or on what names them and holds them together, and those were made by rule: a copy has no label of its own. */
+const CHANCE: ReadonlySet<Check> = new Set(['lone', 'loose', 'uneven', 'named', 'named.seen', 'keyboard', 'heading.first', 'heading.levels', 'heading.late', 'main', 'table', 'spelled', 'language'])
 const TAKEN: ReadonlySet<Check> = new Set(['picture', 'picture.named'])
 /** A flaw that this program brought about, and not the page. */
 const ours = (stress: Stress, { check, like }: Measured): boolean => CHANCE.has(check) || (stress === 'empty' && TAKEN.has(check)) ||

@@ -97,7 +97,7 @@ for (const file of [...(from ?? []).map(folder => join(folder, ROWS)), kept]) {
 const limits = new Map(CHECKS.map(c => [c.check, c]))
 const told = (seen: Seen): Told[] => [
   ...seen.measured.filter(m => m.meant === undefined && verdictOf(limits.get(m.check)!, [m]).kind === 'broken').map(({ check, say }) => ({ check, say })),
-  ...emptyIn([seen]).map((say): Told => ({ check: 'room', say })),
+  ...emptyIn(seen).map((say): Told => ({ check: 'room', say })),
 ]
 const MARK = /(?<!#)\be(\d+)\b/g   // Not a colour.
 /** What the same check says of another element is another thing, and so is what it says in other words where it names none. */
@@ -105,10 +105,10 @@ const keyOf = ({ check, say }: Told) => `${check} ${say.match(MARK)?.[0] ?? say}
 
 interface Shot { readonly seen: Seen; readonly picture: Buffer }
 
-/** Whether the damage came out where it was put, and can be seen. */
-const took = (mark: string, { after, whole }: Planted, { seen, picture }: Shot, before: Shot): boolean => {
+/** Whether the damage came out where it was put, and can be seen where it is of that kind. */
+const took = (mark: string, { after, whole, heard }: Planted, { seen, picture }: Shot, before: Shot): boolean => {
   const it = seen.nodes.find(n => n.mark === mark), above = seen.nodes.find(n => n.mark === after)
-  return !picture.equals(before.picture) && (!!whole || (!!it && (!above || it.y + 1 > above.y + above.h || it.x + 1 > above.x + above.w)))
+  return (heard || !picture.equals(before.picture)) && (!!whole || (!!it && (!above || it.y + 1 > above.y + above.h || it.x + 1 > above.x + above.w)))
 }
 
 function compare(plant: Plant, right: Right, html: string, mark: string, shows: readonly Width[], { seen }: Shot, { seen: before }: Shot): At {

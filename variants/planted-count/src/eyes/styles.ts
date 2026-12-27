@@ -38,23 +38,21 @@ export function readStyles(): Written[] {
     if (seen) seen.times++
     else found.set(key, { sort, value, ...(sort === 'size' ? inPixels(value) : {}), property, at, times: 1 })
   }
-  /** Within an svg with a viewBox a px is a unit of the drawing, and no name for a size of the page fits there. */
-  const areDrawn = (wearers: readonly Element[]) => wearers.length > 0 && wearers.every(e => e.closest('svg[viewBox]'))
   const outside = (value: string) => value.replace(/var\((?:[^()]|\([^()]*\))*\)/g, '')
-  const read = (style: CSSStyleDeclaration, at: string, wearers: () => readonly Element[]) => {
+  const read = (style: CSSStyleDeclaration, at: string) => {
     // Colours and sizes stand in the text of a declaration; a semicolon in quotes or brackets ends nothing.
     for (const [, property = '', value = ''] of style.cssText.matchAll(/([-\w]+)\s*:\s*((?:"[^"]*"|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|[^;"(])+)/g)) {
       if (property.startsWith('--')) { for (const c of value.match(COLOUR) ?? []) add('colour', c, property, at); continue }
       const own = outside(value)
       if (COLOURED.test(property)) for (const c of [...(own.match(COLOUR) ?? []), ...named(own.replace(COLOUR, ' '))]) add('colour', c, property, at)
-      if ((property === 'font-size' || property === 'font') && /\d(px|rem|em|pt|vw)/.test(own) && !/var\(/.test(value) && !areDrawn(wearers())) add('size', value.trim(), property, at)
+      if ((property === 'font-size' || property === 'font') && /\d(px|rem|em|pt|vw)/.test(own) && !/var\(/.test(value)) add('size', value.trim(), property, at)
       if (property === 'font-family' && !/var\(/.test(value) && !/^(inherit|initial|unset|revert|revert-layer)$/.test(value.trim())) add('face', value.trim(), property, at)
       if (/^(transition|animation)(-duration)?$/.test(property)) for (const t of own.match(/\b\d*\.?\d+m?s\b/g) ?? []) if (!/^0m?s$/.test(t)) add('time', t, property, at)
     }
   }
   const walk = (rules: CSSRuleList) => {
     for (const rule of rules) {
-      if (rule instanceof CSSStyleRule) read(rule.style, rule.selectorText.slice(0, 60), () => [...document.querySelectorAll(rule.selectorText)])
+      if (rule instanceof CSSStyleRule) read(rule.style, rule.selectorText.slice(0, 60))
       if ('cssRules' in rule) walk((rule as CSSGroupingRule).cssRules)
     }
   }
@@ -67,7 +65,7 @@ export function readStyles(): Written[] {
   for (const e of document.body.querySelectorAll('[style]')) {
     if (!('style' in e)) continue
     const style = e instanceof HTMLFormElement ? Reflect.get(HTMLElement.prototype, 'style', e) : e.style as CSSStyleDeclaration
-    read(style, `${e.tagName.toLowerCase()}[style]`, () => [e])
+    read(style, `${e.tagName.toLowerCase()}[style]`)
   }
   for (const e of document.body.querySelectorAll('svg [fill], svg [stroke], svg [stop-color], svg[fill], svg[stroke]')) {
     for (const name of ['fill', 'stroke', 'stop-color']) {

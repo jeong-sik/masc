@@ -24,11 +24,11 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: line }
-          - { os: macos-26, what: line }
+          - { os: ubuntu-24.04, what: pages-first }
           - { os: ubuntu-24.04, what: planted-count }
-          - { os: ubuntu-24.04, what: kit-try }
-          - { os: macos-26, what: kit-try }
+          - { os: ubuntu-24.04, what: heard }
+          - { os: ubuntu-24.04, what: brief }
+          - { os: ubuntu-24.04, what: rolling }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

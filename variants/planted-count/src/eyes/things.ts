@@ -50,8 +50,6 @@ export function measureThings({ facts, figures }: Sight, note: Notes): void {
     note('picture', [1, 1], sayLost(file, here), at, file)
   }
   if (pictures.some(p => !p.broken)) note('picture', [0, 1], '', undefined)
-  for (const p of pictures) if (!p.broken && !p.named) note('picture.named', [1, 1], `the picture at ${p.at} has no alt text`, p.at)
-  if (pictures.some(p => p.named)) note('picture.named', [0, 1], '', undefined)
   for (const { at, strongest, colour, on } of figures) {
     const say = `the drawing at ${at} is hard to see: its strongest colour ${colour} on ${on} has a contrast of ${cutTo(strongest, 2)}, needs ${boundOf('figure')}`
     note('figure', inParts(strongest, MILLIONTHS), say, at)

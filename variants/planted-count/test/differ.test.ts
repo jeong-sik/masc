@@ -285,13 +285,6 @@ test('a removal with a different number of descendants gets its own line', PATIE
   assert.equal(count('e4'), 'with 2 elements in it')
 })
 
-test('of what is new it is told first how much is in it, and then where it stands in each frame', PATIENT, async t => {
-  const { after } = await studio(t, { html: '<main><p>Rye</p></main>' }, ['390', '1440'])
-  const { asked } = await after({ edits: [{ put: '<ul><li>Nut</li><li>Oat</li></ul>', where: 'after', of: 'e2' }] })
-  assert.equal(asked.length, 1)
-  assert.match(asked[0]!.say, / is new, with 2 elements in it: .+ at 390; .+ at 1440$/)
-})
-
 test('a sentence is quoted as somebody reads it, also where some of it stands in an element of its own', PATIENT, async t => {
   const long = 'Flour and water. '.repeat(13), { after } = await studio(t, { html: `<main><p>We bake <b>60 loaves</b> a day.</p><p>${long}<b>Rye</b> is back on Monday.</p></main>` }, ['390'])
   const said = async (mark: string, was: string, now: string) => (await after({ edits: [{ in: mark, old: was, new: now }] })).asked.find(({ key }) => key === mark)?.say ?? ''

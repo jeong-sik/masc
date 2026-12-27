@@ -6,7 +6,7 @@ import { startBrowser } from '../src/eyes/browser.ts'
 import { draw } from '../src/eyes/look.ts'
 import { openHand } from '../src/studio.ts'
 import { idsIn } from './ids.ts'
-import { browser, drawing, noFonts, start } from './program.ts'
+import { browser, drawing, start } from './program.ts'
 
 const PATIENT = { ...drawing, timeout: 300_000 }
 const COLOURS = { grey: [136, 136, 136], red: [255, 0, 0], green: [0, 170, 0], yellow: [255, 204, 0], blue: [0, 0, 255] }
@@ -42,14 +42,13 @@ test('each case is drawn as itself, after the page at rest', PATIENT, async t =>
 test('where nobody is named, a page is brought into a state as somebody can meet it', PATIENT, async t => {
   const eyes = await startBrowser(browser!)
   t.after(() => eyes.close())
-  // All boxes can be checked, one of the days and one of the hours, and each of them can be disabled. Of links that are alike one is pointed at, and one thing opens.
+  // All boxes can be checked, and one of the days. Of links that are alike one is pointed at, and one thing opens.
   const html = `<label><input type="checkbox" id="rye"> Rye</label> <label><input type="checkbox" id="oats"> Oats</label>
-    <label><input type="radio" name="day" id="friday"> Friday</label> <label><input type="radio" name="day" id="monday"> Monday</label>
-    <label><input type="radio" name="hour" id="nine"> Nine</label> <label><input type="radio" name="hour" id="ten"> Ten</label> <a id="more" href="/more">More</a> <a id="news" href="/news">News</a>
+    <label><input type="radio" name="day" id="friday"> Friday</label> <label><input type="radio" name="day" id="monday"> Monday</label> <a id="more" href="/more">More</a> <a id="news" href="/news">News</a>
     <details id="when"><summary id="folds">When</summary><p>At six in the evening</p></details><details id="where"><summary>Where</summary><p>At the bridge</p></details>`
-  const { idOf } = idsIn(html), hand = openHand(eyes, noFonts)
+  const { idOf } = idsIn(html), hand = openHand(eyes, { wear: async () => ({ cuts: [], unfetched: [], lacking: [] }) })
   const cases = await hand.cases({ html, lang: 'en', foundation: undefined, parts: [], assets: new Map(), frames: [] }, { width: 600, height: 500, fixed: false, dark: false },
-    { cases: [{ state: 'checked' }, { state: 'disabled' }, { state: 'hover' }, { state: 'open' }], at: undefined, scale: 1 })
+    { cases: [{ state: 'checked' }, { state: 'hover' }, { state: 'open' }], at: undefined, scale: 1 })
   const on = cases?.met.map(({ came }) => ('on' in came ? came.on.map(one => idOf(one.mark)) : []))
-  assert.deepEqual(on, [['rye', 'oats', 'friday', 'nine'], ['rye', 'oats', 'friday', 'monday', 'nine', 'ten'], ['more', 'folds'], ['when']])
+  assert.deepEqual(on, [['rye', 'oats', 'friday'], ['more', 'folds'], ['when']])
 })

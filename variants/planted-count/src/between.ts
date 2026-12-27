@@ -2,14 +2,14 @@
 // at those that were: the narrowest of its screens, and where its rules change.
 import type { Frame } from './eyes/look.ts'
 import { SCREEN } from './foundation.ts'
-import { isPhone, readFrame } from './frames.ts'
+import { readFrame } from './frames.ts'
 import type { Values } from './values.ts'
 
-const LENGTH = String.raw`([\d.]+)(px|r?em)`, OP = String.raw`(<=|>=|<|>)`, EM = 16
-const RULE = /^@media(?![\w-])/i
-const LEGACY = new RegExp(`(?<![\\w-])(min|max)-width:\\s*${LENGTH}`, 'gi')
-const FORWARD = new RegExp(`(?<![\\w-])width\\s*${OP}\\s*${LENGTH}`, 'gi')
-const REVERSE = new RegExp(`${LENGTH}\\s*${OP}\\s*width(?![\\w-])`, 'gi')
+const LENGTH = String.raw`([\d.]+)(px|r?em)`, WIDTH = String.raw`(?:width|inline-size)`, OP = String.raw`(<=|>=|<|>)`, EM = 16
+const RULE = /^@(?:media|container)(?![\w-])/i
+const LEGACY = new RegExp(`(?<![\\w-])(min|max)-${WIDTH}:\\s*${LENGTH}`, 'gi')
+const FORWARD = new RegExp(`(?<![\\w-])${WIDTH}\\s*${OP}\\s*${LENGTH}`, 'gi')
+const REVERSE = new RegExp(`${LENGTH}\\s*${OP}\\s*${WIDTH}(?![\\w-])`, 'gi')
 
 const before = (px: number) => Math.ceil(px) - 1
 const toPx = (number: string | undefined, unit: string | undefined): number | undefined => {
@@ -17,12 +17,7 @@ const toPx = (number: string | undefined, unit: string | undefined): number | un
   return Number.isFinite(value) && unit ? value * (unit.toLowerCase() === 'px' ? 1 : EM) : undefined
 }
 
-/**
- * The last width before each change, in the conditions that rules stand under.
- * A container is mostly narrower than the screen. One that changes at 600px of
- * its own has not changed yet on a screen of 600px, so its width does not tell
- * where to look.
- */
+/** The last width before each change, in the `@media` and `@container` width conditions that rules stand under. */
 export function turnsIn(conditions: Iterable<string>): number[] {
   const found = new Set<number>()
   const record = (px: number | undefined, lower: boolean) => { if (px !== undefined) found.add(lower ? before(px) : Math.floor(px)) }
@@ -46,13 +41,4 @@ export function between(frames: readonly Frame[], conditions: Iterable<string>, 
   // The arrangement for wide screens has least room where it begins.
   const widths = new Set([...narrowest, ...turns.map(turn => turn + 1), ...turns].filter(width => !asked.includes(width)))
   return [...widths].flatMap(width => readFrame(`${width}${open[0]!.dark ? ' dark' : ''}`) ?? [])
-}
-
-/** What nobody saw of a page that was seen on wide screens alone: all below the narrowest of them, and the widths there at which its rules change. */
-export interface Below { readonly narrowest: number; readonly turns: readonly number[] }
-/** None where one of the screens was a phone, and for a poster. */
-export function below(seen: readonly Frame[], conditions: Iterable<string>): Below | undefined {
-  const widths = seen.filter(f => !f.fixed).map(f => f.width), narrowest = Math.min(...widths)
-  if (!widths.length || seen.some(isPhone)) return undefined
-  return { narrowest, turns: turnsIn(conditions).filter(turn => turn < narrowest) }
 }

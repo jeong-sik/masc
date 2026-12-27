@@ -112,8 +112,8 @@ export function tellMoments(frame: string, at: string | undefined, { moves, ends
     ...(below.length ? [`not in the pictures, being further down: ${these(below)}`] : []),
     `the picture: ${shown === undefined ? 'the first screen' : shown === at ? shown : `${shown}, which holds ${at},`} at each of these, at ${least}${least === most ? '' : ` to ${most}`}% of its size`,
   ]
-  const then = fitting(instants, [...first, ...last]), fit = fitting(each, [...first, ...then, ...last]), left = each.length - fit.length + instants.length - then.length
-  return [...first, ...fit, ...(left ? [`there is no room here for ${left} more line${left > 1 ? 's' : ''}; look at one element alone`] : []), ...then, ...last]
+  const fit = fitting(each, [...first, ...instants, ...last]), left = each.length - fit.length
+  return [...first, ...fit, ...(left ? [`there is no room here for ${left} more line${left > 1 ? 's' : ''}; look at one element alone`] : []), ...instants, ...last]
 }
 
 /** Why there is nothing to show. */

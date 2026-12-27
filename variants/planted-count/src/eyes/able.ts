@@ -57,20 +57,16 @@ export function waitedOn(rules: readonly Pick<Rule, 'on' | 'selector'>[], state:
   return [...new Set(all)].filter(Boolean)
 }
 
-/** What holds this one and those that it takes the choice from, such as a row of tabs. None for what can be chosen beside all others. Runs inside the page. */
-export function choiceAround(e: Element): Element | null {
-  const holds = new Map([['tab', '[role="tablist"]'], ['radio', '[role="radiogroup"]'], ['option', '[role="listbox"]'], ['menuitemradio', ':is([role="group"], [role="menu"])']]).get(e.getAttribute('role') ?? '')
-  return holds === undefined ? null : e.closest(`${holds}:not([aria-multiselectable="true"])`)
-}
+/** Whether the keyboard stops at it. A link that leads nowhere says so of itself too, and a frame does for what is in it. Runs inside the page. */
+export function isStop(e: HTMLElement): boolean { return e.tabIndex >= 0 && !e.matches(':disabled, a:not([href], [tabindex]), iframe, object, embed, [inert], [inert] *') }
 
 /**
  * Finds what can be in the state: the element that is named, or else its field,
  * all that is in it, or what is around it. Without a name, all of the page.
  * `null` when no element has the name. `waited` is what `waitedOn` gives,
  * `styles` the selectors of all rules, and `end` down to where those are
- * wanted. `every` gives all and not one of each kind. Of those that take the
- * choice from each other it still gives one that is chosen and one that is not.
- * Runs inside the page.
+ * wanted. `every` gives all and not one of each kind, but for those that take the
+ * choice from each other. Runs inside the page, so it holds everything it uses or names it in `uses`.
  */
 export function readAble(state: State, at: string | null, waited: readonly string[], styles: string, end: number, every: boolean, MARK: string, HELD: string): Found | null {
   const PRESSED = 'a[href], button, summary, input:is([type="submit"], [type="button"], [type="reset"], [type="image"]), [role="button"]'
@@ -112,8 +108,7 @@ export function readAble(state: State, at: string | null, waited: readonly strin
   const can = (e: HTMLElement): boolean => {
     switch (state) {
       case 'hover': case 'pressed': return e === named || (asked.has(e) && !e.matches(':disabled') && getComputedStyle(e).pointerEvents !== 'none')
-      // A link that leads nowhere says that it can have it, and a frame has it for what is in it.
-      case 'focus': return e.tabIndex >= 0 && !e.matches(':disabled, a:not([href], [tabindex]), iframe, object, embed, [inert], [inert] *')
+      case 'focus': return isStop(e)
       case 'open': return asked.has(e) && (e === named || opens(e))
       // What is disabled by the fieldset around it is so whatever is written on it.
       case 'disabled': return asked.has(e) && (!e.matches(':disabled') || e.hasAttribute('disabled'))
@@ -165,14 +160,7 @@ export function readAble(state: State, at: string | null, waited: readonly strin
     return key
   }
 
-  const choices: (Element | null)[] = []
-  /** The same for all of which one can be chosen at a time: radios of one name in one form, or what one element holds. */
-  const choiceOf = (e: HTMLElement): string | undefined => {
-    const isRadio = e instanceof HTMLInputElement && e.type === 'radio' && e.name !== '', around = isRadio ? e.form : choiceAround(e)
-    if (!isRadio && !around) return undefined
-    if (!choices.includes(around)) choices.push(around)
-    return `${choices.indexOf(around)} ${isRadio ? e.name : ''}`
-  }
+  const RIVALS = `[type="radio"], ${['radio', 'tab', 'option', 'menuitemradio'].map(role => `[role="${role}"]`).join(', ')}`
   const able: Able[] = [], held: HTMLElement[] = [], unseen: string[] = [], kinds = new Map<string, string[]>()
   for (const e of chosen()) {
     const mark = e.getAttribute(MARK), seat = seatOf(e)
@@ -181,8 +169,7 @@ export function readAble(state: State, at: string | null, waited: readonly strin
     const seen = state === 'focus' ? e.checkVisibility({ visibilityProperty: true }) : isSeen(seat) || (state === 'open' && e.matches('dialog, [popover]'))
     if (!seen) { unseen.push(mark); continue }
     // Two buttons that look the same can open a menu and a dialog.
-    const was = isSo(e), choice = state === 'checked' ? choiceOf(e) : undefined
-    const key = !every ? `${keyOf(e)} ${was} ${state === 'open' ? keyOf(goalOf(e)) : ''}` : choice === undefined ? mark : `${choice} ${was}`, known = kinds.get(key)
+    const was = isSo(e), key = `${keyOf(e)} ${was} ${state === 'open' ? keyOf(goalOf(e)) : ''}`, known = every && !e.matches(RIVALS) ? undefined : kinds.get(key)
     if (known) { known.push(mark); continue }
     const box = boxOf(seat), alike: string[] = []
     if (box.y >= end) { unseen.push(mark); continue }
@@ -198,4 +185,4 @@ export function readAble(state: State, at: string | null, waited: readonly strin
   Reflect.set(globalThis, HELD, held)
   return { able, unseen }
 }
-readAble.uses = [choiceAround]
+readAble.uses = [isStop]

@@ -993,6 +993,34 @@ class PullRequestChecks(unittest.TestCase):
                 self.shallow_fetch(merge)
                 self.assertIs(self.decision(merge)["radio_web"], expected)
 
+    @unittest.skipUnless(sys.platform == "linux", "Linux exposes configurable pipe sizes")
+    def test_git_program_inputs_drain_replies_during_a_large_batch(self) -> None:
+        # Fill both directions of cat-file's pipes before the last request.
+        # Bound the child so a regression fails this case, not the whole CI job.
+        for i in range(512):
+            directory = Path(self.git) / "lib" / f"leaf{i}"
+            directory.mkdir(parents=True)
+            (directory / "dune").write_text(f"(library (name leaf{i}))\n", encoding="utf-8")
+        self.run_git("add", "--", "lib")
+        self.commit("bin/dune", "(executable (name radio) (libraries leaf0 leaf511))\n")
+        probe = """
+from functools import partial
+import json
+import subprocess
+import sys
+from unittest.mock import patch
+from dune_deps import program_inputs_from_git
+
+with patch.object(subprocess, "Popen", partial(subprocess.Popen, pipesize=4096)):
+    result = program_inputs_from_git(sys.argv[1], "HEAD", ("bin/radio.exe",))
+print(json.dumps([result.matches(f"lib/leaf{i}/unit.ml") for i in (0, 1, 511)]))
+"""
+        done = subprocess.run(
+            [sys.executable, "-c", probe, self.git], cwd=DUNE_DEPS.parent, env=self.env,
+            check=True, timeout=15, stdout=subprocess.PIPE, text=True,
+        )
+        self.assertEqual(json.loads(done.stdout), [True, False, True])
+
     def test_missing_radio_program_target_in_dune_tree_fails_closed(self) -> None:
         self.commit("dune-project", "(lang dune 3.22)\n(name masc)\n")
         self.commit("bin/dune", "(executable (name main_eio) (modules main_eio))\n")

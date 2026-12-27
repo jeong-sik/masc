@@ -14,6 +14,11 @@ case "$1" in
   image) printf '[]\n'; exit 0 ;;
   inspect)
     for arg do name="$arg"; done
+    retry="$MASC_KEEPER_TEST_DOCKER_LOG.retry"
+    if [ -f "$retry" ]; then
+      mv "$retry" "$retry.observed"
+      printf 'inspection interrupted\n' >&2; exit 1
+    fi
     if [ ! -f "$state_dir/$name" ]; then
       printf 'no such container\n' >&2; exit 1
     fi
@@ -109,6 +114,10 @@ let test_reuse_depends_on_effective_limits () =
       Alcotest.(check bool) "a changed limit selects a different guest" false (name = original);
       Alcotest.(check string) "matching turn adopts it" name (current ());
       Alcotest.(check string) "existing turn keeps its guest" original (select first);
+      let retry = log_path ^ ".retry" in
+      write_file retry flag;
+      Alcotest.(check string) "same guest after a failed cached inspection" original (select first);
+      Alcotest.(check string) "the fixture failed that probe" flag (read_file (retry ^ ".observed"));
       name
     in
     Alcotest.(check string) "restoring the settings reuses the first guest" original (current ());

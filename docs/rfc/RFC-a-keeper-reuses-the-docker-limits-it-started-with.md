@@ -8,7 +8,8 @@ same thing. A separate manual start currently compares only the network.
 ## Decision
 
 Resolve the image reference and the effective Docker resource arguments
-once, before looking up a container. Include memory, the PID limit, both
+on the first guest request of a turn. Keep them across working directories
+and retries after failed probes. Include memory, the PID limit, both
 nofile limits and the writable /tmp mount. Use that same immutable value
 to look up the container and to run it. Use the existing setting readers,
 including the lower bounds on the two integer settings. Docker parses the

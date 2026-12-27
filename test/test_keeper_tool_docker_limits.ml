@@ -2,6 +2,7 @@
    workspace are fresh. Read only resource settings from Docker. *)
 module Docker = Masc.Keeper_sandbox_runtime
 module Turn = Masc.Keeper_turn_sandbox_runtime
+module Factory = Masc.Keeper_sandbox_factory
 module Managed = Masc.Keeper_sandbox_control
 module Limits = Env_config_sandbox.Hardening
 module Json = Yojson.Safe.Util
@@ -74,11 +75,17 @@ let run ~(config : Masc.Workspace.config) ~(meta : Masc.Keeper_meta_contract.kee
   check_empty ();
   Masc_test_deps.with_fixture_sandbox ~config ~meta (fun () ->
     Eio.Switch.run @@ fun sw ->
-    let fresh () =
-      let turn = Turn.create ~config ~meta ~image:(Ok Masc_test_deps.live_sandbox_image_tag) () in
-      Eio.Switch.on_release sw (fun () -> Turn.cleanup turn);
+    let factory () =
+      let turn = Factory.create ~config ~meta () in
+      Eio.Switch.on_release sw (fun () -> Factory.cleanup turn);
       turn
     in
+    let runtime turn cwd =
+      match Factory.resolve turn ~cwd with
+      | Factory.Runtime { runtime; _ } -> runtime
+      | Factory.No_factory | Factory.Remote_ssh_profile -> Alcotest.fail "expected a Docker runtime"
+    in
+    let fresh () = runtime (factory ()) playground in
     let execute turn limits =
       (match Turn.run_exec_observed ~timeout_sec turn ~cwd:playground
                ~command_argv:[ "cat"; "workspace-marker" ] |> or_fail with
@@ -89,12 +96,16 @@ let run ~(config : Masc.Workspace.config) ~(meta : Masc.Keeper_meta_contract.kee
       | Turn.Not_started -> Alcotest.fail "the turn has no running guest"
       | Turn.Running { container_name } -> inspect limits container_name
     in
-    let old = fresh () in
+    let first_turn = factory () in
+    let old = runtime first_turn playground in
     let first = execute old defaults in
     with_limits (Some changed) (fun () ->
       let second = execute (fresh ()) changed in
       Alcotest.(check bool) "changed limits select a new ID" false (first = second);
       Alcotest.(check string) "next turn adopts changed limits" second (execute (fresh ()) changed);
+      let other = runtime first_turn config.base_path in
+      Alcotest.(check bool) "separate working-directory binding" false (old == other);
+      Alcotest.(check string) "same turn, different binding" first (execute other defaults);
       Alcotest.(check string) "old turn still runs" first (execute old defaults));
     Alcotest.(check string) "restore selects the old ID" first (execute (fresh ()) defaults));
   check_empty ();

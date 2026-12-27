@@ -131,11 +131,16 @@ class Successor:
         # The receiver to run once this one has stopped.
         self.script: Path | None = None
 
-    async def may_take_over(self, package: str) -> bool:
+    @property
+    def checked_package(self) -> str | None:
+        return self.package if self.answer is True else None
+
+    async def prepare(self, package: str) -> None:
+        if self.script is not None:
+            return
         if package != self.package or (self.answer is None and self.clock() - self.asked_at >= CHECK_AGAIN_SECONDS):
             answer = await self._loads(package)
             self.package, self.answer, self.asked_at = package, answer, self.clock()
-        return self.answer is True
 
     async def _loads(self, package: str) -> bool | None:
         root = self.packages / package
@@ -171,8 +176,13 @@ class Successor:
         return True
 
     def hand_over(self, package: str) -> None:
+        # Schedule polling continues while aiohttp drains event streams.
+        # Another GracefulExit there would interrupt the pending exec.
+        if self.script is not None:
+            return
         LOG.info("Handing over to the receiver in package %s", package[:12])
         self.script = self.packages / package / "public_receiver.py"
+        asyncio.get_running_loop().call_soon(_stop)
 
 
 SUCCESSOR = web.AppKey("radio.receiver.successor", Successor)
@@ -316,6 +326,9 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
         async def station(ch=None):
             nonlocal offered, station_package
             seq = next(observations)
+            # A request already in flight when the check finishes can still
+            # name a release that the station has since withdrawn.
+            checked = successor.checked_package if successor else None
             requested_at = clock()
             async with snapshots.get(
                 upstream + "/station", params={"ch": ch} if ch else None,
@@ -330,11 +343,14 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
                             fallback.withdraw(seq)
                     return None
                 state = await res.json()
+                selected = state["selected_channel"]
                 fallback.observe_station(state, seq, requested_at=requested_at, received_at=clock())
                 if ch is None:
                     offered = offered_page(res.headers)
                     station_package = offered_package(res.headers)
-                return state["selected_channel"]
+                    if successor and checked is not None and station_package == checked:
+                        successor.hand_over(checked)
+                return selected
 
         try:
             first = await station()
@@ -352,15 +368,9 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
         finally:
             app[SCHEDULE_CHECKED].set()
 
-    async def hand_over():
-        package = station_package
-        if not successor or package is None or not await successor.may_take_over(package):
-            return
-        # The next receiver starts without a schedule to play breaks from, so
-        # it waits until the station is there to give it one.
-        if station_package == package:
-            successor.hand_over(package)
-            asyncio.get_running_loop().call_soon(_stop)
+    async def check_receiver():
+        if successor and station_package is not None:
+            await successor.prepare(station_package)
 
     async def run(update):
         while True:
@@ -382,7 +392,7 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
             # Serving the producer and noticing a signoff must not wait for
             # a full FFmpeg pass through the station's master recordings.
             # Neither may they wait for another receiver to load.
-            jobs = [asyncio.create_task(run(update)) for update in (refresh, load_library, hand_over)]
+            jobs = [asyncio.create_task(run(update)) for update in (refresh, load_library, check_receiver)]
             try:
                 yield
             finally:

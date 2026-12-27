@@ -447,7 +447,8 @@ class HandOverTests(StationCase):
                 with patch("public_receiver.LOG.warning") as warning:
                     # Its answer is final, so every later poll costs nothing.
                     for now[0] in (0.0, 5.0, CHECK_AGAIN_SECONDS):
-                        self.assertEqual(await successor.may_take_over(name * 64), takes)
+                        await successor.prepare(name * 64)
+                        self.assertEqual(successor.checked_package, name * 64 if takes else None)
                 self.assertEqual(asked, tried)
                 self.assertEqual(warning.call_count, int(warns))
 
@@ -459,13 +460,47 @@ class HandOverTests(StationCase):
         successor = Successor(self.packages, package_code(RADIO, ["web"]), lambda _script: commands.pop(0),
                               clock=lambda: now[0])
         with patch("public_receiver.LOG.warning") as warning:
-            self.assertFalse(await successor.may_take_over("c" * 64))
+            await successor.prepare("c" * 64)
+            self.assertIsNone(successor.checked_package)
             now[0] = CHECK_AGAIN_SECONDS - 1
-            self.assertFalse(await successor.may_take_over("c" * 64))
+            await successor.prepare("c" * 64)
+            self.assertIsNone(successor.checked_package)
             self.assertEqual(commands, [ready])
             now[0] = CHECK_AGAIN_SECONDS
-            self.assertTrue(await successor.may_take_over("c" * 64))
+            await successor.prepare("c" * 64)
+            self.assertEqual(successor.checked_package, "c" * 64)
         warning.assert_called_once()
+
+    async def test_rollback_before_the_next_schedule_cannot_stop_the_receiver(self):
+        newer = self.package("b", web="\n# a newer line\n")
+        original = self.package("a")
+        advertised = package_headers(newer)
+        saw_original, stopped = asyncio.Event(), asyncio.Event()
+
+        async def loads(_successor, package):
+            if package == original.name:
+                saw_original.set()
+                return False
+            self.assertEqual(package, newer.name)
+            # Roll back before the probe returns. The cached schedule still
+            # names the candidate until the next HTTP request finishes.
+            if not saw_original.is_set():
+                advertised.update(package_headers(original))
+            return True
+
+        with patch.object(web_module, "package_headers", return_value=advertised), \
+                patch.object(Successor, "_loads", loads), patch("public_receiver._stop", stopped.set), \
+                patch("public_receiver.POLL_SECONDS", 0.05):
+            await self.publish(newer)
+            app = build_receiver(origin="https://radio.example", port=self.station.port, data=self.home,
+                                 serve_site=True, packages=self.packages)
+            await self.start(app)
+            await asyncio.wait_for(saw_original.wait(), 5)
+            self.assertFalse(stopped.is_set())
+            self.assertIsNone(app[SUCCESSOR].script)
+            advertised.update(package_headers(newer))
+            await asyncio.wait_for(stopped.wait(), 5)
+            self.assertEqual(app[SUCCESSOR].script, newer / "public_receiver.py")
 
     async def test_a_receiver_waits_for_the_station_before_it_hands_over(self):
         newer = self.package("c", web="\n# a newer line\n")
@@ -501,12 +536,16 @@ class HandOverTests(StationCase):
             self.assertEqual(app[SUCCESSOR].script, newer / "public_receiver.py")
 
     async def test_a_running_receiver_becomes_the_published_one_and_refuses_nobody(self):
+        first = self.package("a")
+        startup = self.home / "public-receiver" / "start"
+        shutil.copytree(first, startup)
+        first.rename(self.root / "retired")
         newer = self.package("c", web="\n# a newer line\n")
         with patch.object(web_module, "package_headers", return_value=package_headers(newer)):
             await self.publish(newer)
         port = unused_port()
         receiver = await asyncio.create_subprocess_exec(
-            sys.executable, "-B", str(RADIO / "public_receiver.py"), "--origin", "https://radio.example",
+            sys.executable, "-B", str(startup / "public_receiver.py"), "--origin", "https://radio.example",
             "--public-port", str(self.station.port), "--listen-port", str(port), "--data-dir", str(self.home),
             "--serve-site", "--packages", str(self.packages),
             stdout=asyncio.subprocess.DEVNULL,
@@ -514,7 +553,10 @@ class HandOverTests(StationCase):
         self.addAsyncCleanup(receiver.wait)
         self.addCleanup(receiver.terminate)
         seen = []
-        async with asyncio.timeout(120):
+        stream = None
+        events = f"http://127.0.0.1:{port}/events"
+        headers = {"Host": "radio.example"}
+        async with asyncio.timeout(120), ClientSession(connector=TCPConnector(force_close=True)) as listener:
             while not seen or seen[-1] != "same":
                 await asyncio.sleep(0.1)
                 self.assertIsNone(receiver.returncode)
@@ -522,16 +564,25 @@ class HandOverTests(StationCase):
                     seen.append(now)
                 if now == "unseen":
                     continue
-                # The process that just loaded answers; so does the port between the two receivers.
-                async with ClientSession(connector=TCPConnector(force_close=True)) as listener:
-                    try:
-                        async with listener.get(f"http://127.0.0.1:{port}/player.js",
-                                                headers={"Host": "radio.example"}) as page:
-                            self.assertEqual(page.status, 200)
-                            self.assertEqual(page.headers["X-Radio-Receiver"], "site")
-                    except ServerDisconnectedError:
-                        # Accepted by the old receiver just as it stopped.
-                        pass
+                if now == "different" and stream is None:
+                    # Keep the first listener connected while the old receiver drains.
+                    stream = await listener.get(events, headers=headers)
+                    self.addCleanup(stream.close)
+                    self.assertEqual(stream.status, 200)
+                    self.assertEqual(await stream.content.readline(), b"event: hello\n")
+                try:
+                    async with listener.get(f"http://127.0.0.1:{port}/player.js", headers=headers) as page:
+                        self.assertEqual(page.status, 200)
+                        self.assertEqual(page.headers["X-Radio-Receiver"], "site")
+                except ServerDisconnectedError:
+                    # An old connection may close as the first receiver stops.
+                    if now == "same":
+                        raise
+            self.assertIsNotNone(stream)
+            async with listener.get(events, headers=headers) as reconnected:
+                self.assertEqual(reconnected.status, 200)
+                self.assertEqual(await reconnected.content.readline(), b"event: hello\n")
+            self.assertIsNone(receiver.returncode)
         self.assertEqual(seen, ["unseen", "different", "same"])
 
 

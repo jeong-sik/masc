@@ -3292,21 +3292,26 @@ removes a page file, needs the receiver's code replaced as well. Add
 `--packages <base>/.masc/packages/.<installation>.published` to the receiver
 command and it does that itself. The station names the package it runs from
 on each schedule answer. When that package holds other receiver code, the
-receiver starts it once with `--check` and, if it loads, becomes it: the
+receiver starts it with `--check`. After the check finishes, a new schedule
+request must confirm the same package before the receiver switches. The
 process and its port stay, new connections wait for a moment, and event
 streams reconnect. It keeps running as it is when the package is not in that
 directory or does not load, and the receiver log says so. Without the
 station it waits, because the next receiver learns the schedule from it.
 
-Your service supervisor still starts the release its own command names, and
-that one moves on to the published package within a minute. Publishing removes
-older packages, so with `--packages` do not start the receiver from the package
-directory. Copy one package to a directory that no publish touches, and set
-`PACKAGE` in the command to the copy:
+Your supervisor starts the release named in its command. Publishing removes
+older packages. Before enabling `--packages`, copy the startup release once
+to a new directory outside the publish tree. Keep that copy as `PACKAGE` in
+the supervisor command on every restart.
 
 ```sh
-mkdir -p "$RADIO_HOME/public-receiver"
-cp -R "$PACKAGE" "$RADIO_HOME/public-receiver/start"
+"$PYTHON" -B - "$PACKAGE" "$RADIO_HOME/public-receiver/start" <<'PY'
+import shutil
+import sys
+
+shutil.copytree(sys.argv[1], sys.argv[2])
+PY
+PACKAGE="$RADIO_HOME/public-receiver/start"
 ```
 
 If the log shows the same handover again and again, the published receiver

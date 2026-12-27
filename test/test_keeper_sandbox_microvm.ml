@@ -5741,7 +5741,11 @@ let test_live_a_moved_proxy_port_replaces_the_guest () =
       | None -> Alcotest.fail "the guest names no HTTPS_PROXY"
       | Some value -> value
     in
-    Atomic.set entry.Masc.Keeper_registry_types.egress_proxy_port (Some 51_022);
+    let bind port =
+      Atomic.set entry.Masc.Keeper_registry_types.egress_proxy
+        (Some { Masc.Keeper_egress_lane.address = Tcp port; auth = "test-credential" })
+    in
+    bind 51_022;
     (match boot () with
      | Error detail -> Alcotest.failf "the policy guest did not boot: %s" detail
      | Ok _ -> ());
@@ -5761,7 +5765,7 @@ let test_live_a_moved_proxy_port_replaces_the_guest () =
       first
       (port_the_guest_names ());
     (* Now the lane rebound. *)
-    Atomic.set entry.Masc.Keeper_registry_types.egress_proxy_port (Some 51_099);
+    bind 51_099;
     (match boot () with
      | Error detail -> Alcotest.failf "the boot after the port moved failed: %s" detail
      | Ok _ -> ());

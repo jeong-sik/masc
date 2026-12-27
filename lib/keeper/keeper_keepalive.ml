@@ -336,9 +336,8 @@ let fork_board_attention_worker
    is forked from one place rather than from whichever launch path happened
    to start the keeper.
 
-   The guest reaches this listener and nothing else, so the listener is that
-   keeper's whole reach and the port it bound is the keeper's identity to the
-   proxy -- no header or source address has to be trusted for that.
+   Each listener identifies one Keeper. Firecracker connects through a
+   private Unix socket, while a host-only network uses its gateway.
 
    A keeper not in the policy lane gets no listener. A keeper in it whose
    allowlist cannot be resolved gets none either, and the reason is logged:
@@ -349,14 +348,16 @@ let fork_egress_proxy
       ~(ctx : _ context)
       ~(reg : Keeper_registry_types.registry_entry)
       ~(keeper_name : string)
+      ~backend
       ~(network_mode : Keeper_types_profile_sandbox.network_mode)
       ~(stop : unit Eio.Promise.t)
   : unit
   =
-  match network_mode with
-  | Keeper_types_profile_sandbox.Network_none | Keeper_types_profile_sandbox.Network_inherit
-    -> ()
-  | Keeper_types_profile_sandbox.Network_policy ->
+  match network_mode, backend with
+  | (Keeper_types_profile_sandbox.Network_none | Keeper_types_profile_sandbox.Network_inherit), _ -> ()
+  | Keeper_types_profile_sandbox.Network_policy, None ->
+    Log.Keeper.error "egress proxy not started keeper=%s: no microVM backend" keeper_name
+  | Keeper_types_profile_sandbox.Network_policy, Some backend ->
     (* Settled once, so a later read cannot answer from a different file. *)
     (match
        Result.bind
@@ -424,85 +425,36 @@ let fork_egress_proxy
        in
        Eio.Fiber.fork ~sw (fun () ->
          try
-           Eio.Switch.run (fun proxy_sw ->
-             let socket =
-               Eio.Net.listen
-                 net
-                 ~sw:proxy_sw
-                 ~reuse_addr:true
-                 ~backlog:Keeper_egress_lane.listen_backlog
-                 Keeper_egress_lane.listen_address
-             in
-             let port =
-               match Eio.Net.listening_addr socket with
-               | `Tcp (_, port) -> Some port
-               (* A unix socket cannot be an address a guest dials, and a 0
-                  here would be recorded as a port and handed to a guest. The
-                  lane stays closed instead. *)
-               | `Unix _ -> None
-             in
-             match port with
-             | None ->
-               Log.Keeper.error
-                 "egress proxy not started keeper=%s: the listener bound no TCP \
-                  port (the lane stays closed)"
-                 keeper_name
-             | Some port ->
-             (* The turn boot reads this to build the guest's proxy
-                environment. Recorded before serving so a guest that boots
-                while the first request is in flight still finds it, and
-                cleared when this listener goes away: the port is ephemeral,
-                so a stale one sends the next guest to a port nothing is
-                listening on -- no refusal, no event, a keeper that looks
-                idle rather than cut off. *)
-             let proxy_auth = Keeper_egress_lane.generate_proxy_auth () in
-             Atomic.set reg.egress_proxy_auth (Some proxy_auth);
-             Atomic.set reg.egress_proxy_port (Some port);
-             Fun.protect
-               ~finally:(fun () ->
-                 Atomic.set reg.egress_proxy_port None;
-                 Atomic.set reg.egress_proxy_auth None)
-               (fun () ->
-                  Log.Keeper.info
-                    "egress proxy listening keeper=%s port=%d rules=%d"
-                    keeper_name
-                    port
-                    (List.length initial_rules);
-                  Eio.Fiber.first
-                    (fun () ->
-                       (* Its own switch, not [proxy_sw]. [serve] forks each
-                          connection onto the switch it is given, so handing
-                          it the outer one left open tunnels alive after
-                          [stop] cancelled the accept loop -- and the outer
-                          [Switch.run] then joined on them, so a keeper's
-                          shutdown waited on a connection to somewhere else.
-                          Cancelling this branch cancels this switch, which
-                          cancels the handlers with it. *)
-                       Eio.Switch.run (fun serve_sw ->
-                       Egress_proxy_net.serve
-                         ~proxy_auth:(Some proxy_auth)
-                         ~sw:serve_sw
-                         ~net
-                         ~clock:ctx.clock
-                         ~keeper_name
-                         ~rules
-                         ~on_event:(fun event ->
-                           Log.Keeper.info
-                             "egress keeper=%s rules=%s %s"
-                             event.Egress_proxy_net.keeper_name
-                             (* Which allowlist judged it. An operator can
-                                edit between two requests, so without this the
-                                line says a destination was allowed and not
-                                what allowed it. [-] where nothing was
-                                judged. *)
-                             (match event.Egress_proxy_net.rules_in_force with
-                              | None -> "-"
-                              | Some in_force ->
-                                Egress_proxy_net.rules_in_force_to_string in_force)
-                             (Egress_proxy_net.outcome_to_string event.Egress_proxy_net.outcome))
-                         ~socket
-                         ~read_timeout_s:Keeper_egress_lane.request_line_read_timeout_s))
-                    (fun () -> Eio.Promise.await stop)))
+           Keeper_egress_lane.with_listener ~net ~backend ~slot:reg.egress_proxy
+           @@ fun endpoint socket ->
+           let route = match endpoint.address with
+             | Tcp port -> Printf.sprintf "port=%d" port
+             | Vsock _ -> "transport=vsock" in
+           Log.Keeper.info "egress proxy listening keeper=%s %s rules=%d"
+             keeper_name route (List.length initial_rules);
+           Eio.Fiber.first
+             (fun () ->
+                (* Cancelling the accept loop must also cancel its handlers.
+                   Otherwise shutdown waits on every open tunnel. *)
+                Eio.Switch.run @@ fun serve_sw ->
+                Egress_proxy_net.serve
+                  ~proxy_auth:(Some endpoint.auth)
+                  ~sw:serve_sw
+                  ~net
+                  ~clock:ctx.clock
+                  ~keeper_name
+                  ~rules
+                  ~on_event:(fun event ->
+                    Log.Keeper.info
+                      "egress keeper=%s rules=%s %s"
+                      event.Egress_proxy_net.keeper_name
+                      (match event.Egress_proxy_net.rules_in_force with
+                       | None -> "-"
+                       | Some in_force -> Egress_proxy_net.rules_in_force_to_string in_force)
+                      (Egress_proxy_net.outcome_to_string event.Egress_proxy_net.outcome))
+                  ~socket
+                  ~read_timeout_s:Keeper_egress_lane.request_line_read_timeout_s)
+             (fun () -> Eio.Promise.await stop)
          with
          | Eio.Cancel.Cancelled _ -> ()
          | exn ->
@@ -1347,6 +1299,7 @@ let rec start_keepalive
           ~ctx
           ~reg
           ~keeper_name:live_meta.name
+          ~backend:live_meta.microvm_backend
           ~network_mode:live_meta.network_mode
           ~stop:board_stop;
         Eio_guard.protect

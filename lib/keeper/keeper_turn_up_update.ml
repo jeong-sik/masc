@@ -157,7 +157,7 @@ let runtime_synced_result ~keeper_name (updated : keeper_meta) runtime_sync =
    update up without a restart -- but only a running lane, and not the egress
    proxy: it is forked only when a lane starts in the policy network mode
    ([Keeper_keepalive.fork_egress_proxy]). Nothing restarts the lane after the
-   turn ends. The registry's bound port is the lane's own answer; comparing
+   turn ends. The registry's listener is the lane's own answer; comparing
    old and new meta would miss an earlier update that also skipped the
    restart. *)
 type deferral_blocker =
@@ -172,9 +172,9 @@ let deferral_blocker ~base_path (updated : keeper_meta) =
      | Keeper_types_profile_sandbox.Network_none
      | Keeper_types_profile_sandbox.Network_inherit -> None
      | Keeper_types_profile_sandbox.Network_policy ->
-       (match Atomic.get entry.egress_proxy_port with
-        | Some _ -> None
-        | None -> Some Policy_lane_without_egress_proxy))
+       (match updated.microvm_backend, Atomic.get entry.egress_proxy with
+        | Some backend, Some endpoint when Keeper_egress_lane.matches backend endpoint -> None
+        | (Some _ | None), (Some _ | None) -> Some Policy_lane_without_egress_proxy))
 ;;
 
 let deferral_blocker_message ~keeper_name = function
@@ -188,7 +188,7 @@ let deferral_blocker_message ~keeper_name = function
     Printf.sprintf
       "keeper %s configuration was saved and published, but a turn holds the \
        keeper's slot, so the keepalive lane was not restarted. The running \
-       lane has no egress proxy, and network_mode=policy needs one: it takes \
+       lane has no compatible egress proxy for network_mode=policy: it takes \
        effect only when the lane restarts. Call masc_keeper_up again when the \
        keeper is idle."
       keeper_name

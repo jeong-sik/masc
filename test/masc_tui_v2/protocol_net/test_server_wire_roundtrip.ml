@@ -2239,13 +2239,13 @@ let test_schedule_create_roundtrip () =
   let ok = function Ok value -> value | Error detail -> Alcotest.fail detail in
   let timestamp iso = Wire_common.parse_rfc3339_unix iso |> ok in
   let dispatched_at = timestamp "2026-12-25T00:00:00Z" in
-  let request repeat first_due_in_sec =
+  let request repeat first_run =
     Wire_schedules.make_schedule_create ~keeper_name:"alpha"
-      ~message:"Check the queue" ~first_due_in_sec ~repeat
+      ~message:"Check the queue" ~first_run ~repeat
   in
-  let check_wake label repeat first_due_in_sec expected =
+  let check_wake label repeat first_run expected =
     let body =
-      request repeat first_due_in_sec
+      request repeat first_run
       |> Result.map_error (Say.resolve Say.Lang_en)
       |> ok |> Wire_schedules.encode_schedule_create
     in
@@ -2275,7 +2275,7 @@ let test_schedule_create_roundtrip () =
   let open Wire_schedules in
   let refuse_clock ~hour ~minute ~second expected =
     let repeat = Daily { hour; minute; second; timezone = "KST" } in
-    match Schedule_domain.check_recurrence repeat, request repeat None with
+    match Schedule_domain.check_recurrence repeat, request repeat Next_occurrence with
     | Error reason, Error _ ->
         Alcotest.(check bool) "identifies the clock component" true (reason = expected)
     | Ok _, _ | Error _, Ok _ -> Alcotest.fail "invalid clock accepted"
@@ -2283,21 +2283,36 @@ let test_schedule_create_roundtrip () =
   refuse_clock ~hour:24 ~minute:0 ~second:0 Schedule_domain.Hour_out_of_range;
   refuse_clock ~hour:9 ~minute:60 ~second:0 Schedule_domain.Minute_out_of_range;
   refuse_clock ~hour:9 ~minute:0 ~second:60 Schedule_domain.Second_out_of_range;
-  check_wake "once" One_shot (Some 600) "2026-12-25T00:10:00Z";
-  check_wake "every 30m" (Interval { interval_sec = 1800 }) (Some 600)
+  check_wake "once" One_shot (After_seconds 600) "2026-12-25T00:10:00Z";
+  check_wake "every 30m" (Interval { interval_sec = 1800 }) (After_seconds 600)
     "2026-12-25T00:10:00Z";
   check_wake "daily"
     (Daily { hour = 9; minute = 0; second = 0; timezone = "Asia/Seoul" })
-    None "2026-12-26T00:00:00Z";
+    Next_occurrence "2026-12-26T00:00:00Z";
   check_wake "daily with seconds"
     (Daily { hour = 9; minute = 0; second = 15; timezone = "+09:00" })
-    None "2026-12-25T00:00:15Z";
+    Next_occurrence "2026-12-25T00:00:15Z";
   check_wake "morning on the New York winter clock"
     (Daily { hour = 9; minute = 0; second = 0; timezone = "America/New_York" })
-    None "2026-12-25T14:00:00Z";
+    Next_occurrence "2026-12-25T14:00:00Z";
   let morning timezone = Daily { hour = 9; minute = 0; second = 0; timezone } in
+  let from text =
+    match local_date text with
+    | Some date -> From_date date
+    | None -> Alcotest.fail ("valid start date refused: " ^ text)
+  in
+  let saturday = from "2027-01-02" in
+  check_wake "daily on the selected local date" (morning "Pacific/Kiritimati")
+    saturday "2027-01-01T19:00:00Z";
+  check_wake "skip a missing local time on the start date"
+    (Daily { hour = 2; minute = 30; second = 0; timezone = "America/New_York" })
+    (from "2027-03-14") "2027-03-15T06:30:00Z";
+  Alcotest.(check bool) "once cannot start on a calendar date" true
+    (Result.is_error (request One_shot saturday));
+  Alcotest.(check bool) "an elapsed interval needs a delay" true
+    (Result.is_error (request (Interval { interval_sec = 1800 }) saturday));
   let body =
-    request (morning "Missing/Zone") None
+    request (morning "Missing/Zone") Next_occurrence
     |> Result.map_error (Say.resolve Say.Lang_en) |> ok |> encode_schedule_create
   in
   let args = match validate body with
@@ -2307,10 +2322,11 @@ let test_schedule_create_roundtrip () =
   Alcotest.(check bool) "the server decides which region files are available" true
     (Result.is_error (Masc.Tool_schedule.recurrence_of_arg args));
   Alcotest.(check bool) "the client refuses non-region keys" true
-    (Result.is_error (request (morning "right/America/New_York") None));
+    (Result.is_error (request (morning "right/America/New_York") Next_occurrence));
   let weekdays = Cron { expression = "0 9 * * 1-5"; timezone = "KST" } in
-  check_wake "weekdays" weekdays None "2026-12-28T00:00:00Z";
-  check_wake "explicit first delay" weekdays (Some 90) "2026-12-25T00:01:30Z"
+  check_wake "weekdays" weekdays Next_occurrence "2026-12-28T00:00:00Z";
+  check_wake "weekdays starting Saturday" weekdays saturday "2027-01-04T00:00:00Z";
+  check_wake "explicit first delay" weekdays (After_seconds 90) "2026-12-25T00:01:30Z"
 
 (* PUT /api/v1/wiki/:slug answers with the revision it wrote and no page.
    The decoded answer agrees with the page read back with GET, and a second

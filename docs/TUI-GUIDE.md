@@ -314,17 +314,20 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    reachable even when tasks or schedules are empty; `n` opens new Schedule
    form).
    - Choose the Keeper and write the prompt it should receive.
-   - For `once` or `every 30m`, set **First run in** to a positive delay
+   - For `once` or `every 30m`, set **First run** to a positive delay
      such as `90s`, `10m`, `2h` or `1d`. The delay starts when the server
      receives the request.
    - For a daily wake, enter `daily 09:00 Asia/Seoul`. Seconds are optional,
      as in `daily 09:00:30 +09:00`. For weekdays at 9 a.m. in Seoul, enter
      `cron 0 9 * * 1-5 KST`. The five fields are minute, hour, day of month,
-     month and day of week. End either rule with a fixed time zone such as
-     `UTC`, `KST`, `Asia/Seoul` or `+09:00`.
-   - Leave **First run in** blank for the next matching daily or cron time.
-     Enter a delay to override the first wake only. Invalid input leaves the
-     form open for correction.
+     month and day of week. End either rule with a region the server knows,
+     such as `America/New_York`, or a fixed zone like `UTC`, `KST` or `+09:00`.
+   - For daily or cron, leave **First run** blank for the next matching time.
+     Enter a date (`YYYY-MM-DD`) to start on or after that day in the rule's
+     time zone. For example, a weekday rule starting Saturday `2027-01-02`
+     first runs on Monday `2027-01-04` if you submit it before the weekend.
+     A delay like `10m` overrides the first wake only. Invalid input leaves
+     the form open for correction.
 4. **Inbox** (Action Inbox): unified operator triage queue (see
    [Approvals](#approvals) below).
 5. **Candle & Scorecard**: fleet Candle ledger (`Query.candleLedger`),

@@ -297,15 +297,28 @@ let parse_schedule_repeat raw =
         (Say.make ~ko:"반복 예시  once · every 1h · daily 09:00 KST · cron 0 9 * * 1-5 UTC"
            ~en:"Use once, every 1h, daily 09:00 KST or cron 0 9 * * 1-5 UTC.")
 
+let parse_schedule_start repeat input =
+  let open Wire_schedules in
+  match input with
+  | None -> Ok Next_occurrence
+  | Some text -> (
+      match parse_schedule_delay text, repeat with
+      | Ok seconds, _ -> Ok (After_seconds seconds)
+      | Error reason, (One_shot | Interval _) -> Error reason
+      | Error _, (Daily _ | Cron _) -> (
+          match local_date text with
+          | Some date -> Ok (From_date date)
+          | None ->
+              Error
+                (Say.make
+                   ~ko:"첫 실행은 비워 두거나 10m처럼 시간 또는 YYYY-MM-DD로 날짜를 적으세요."
+                   ~en:"Leave First run blank or enter a delay like 10m or a date (YYYY-MM-DD).")))
+
 let schedule_request form =
   let* repeat = parse_schedule_repeat (Form.text form "recurrence") in
-  let* first_due_in_sec =
-    match Form.optional_text form "first_run_in" with
-    | None -> Ok None
-    | Some delay -> Result.map Option.some (parse_schedule_delay delay)
-  in
+  let* first_run = parse_schedule_start repeat (Form.optional_text form "first_run") in
   Wire_schedules.make_schedule_create ~keeper_name:(Form.text form "keeper")
-    ~message:(Form.text form "prompt") ~first_due_in_sec ~repeat
+    ~message:(Form.text form "prompt") ~first_run ~repeat
 
 let create_schedule (form : Form.t) =
   let* request =

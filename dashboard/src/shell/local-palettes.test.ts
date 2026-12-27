@@ -2,6 +2,7 @@
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PICTURE_THEMES, THEMES } from '../lib/appearance-names'
 import { h } from '../lib/html'
 import { parsePalette, type LocalPalette } from '../lib/local-palettes'
 import {
@@ -65,6 +66,20 @@ describe('local palettes', () => {
     expect(installPalette({ ...night, ...patch })).toMatchObject({ ok: false, error: 'contrast' })
     expect(userPrefs.value.theme).toBe('palette:paper')
     expect(saved().palettes).toEqual([day])
+  })
+
+  it.each(PICTURE_THEMES)('uses %s for artwork and restores it when the palette is removed', base => {
+    const light = THEMES[base].scheme === 'light'
+    const palette = { ...(light ? day : night), base }
+    expect(installPalette(palette).ok).toBe(true)
+    expect(root.dataset.dashboardLook).toBe(base)
+    expect(root.style.getPropertyValue('--palette-action')).toBe(palette.action)
+    expect(saved().palettes).toEqual([palette])
+    expect(installPalette({ ...(light ? night : day), base })).toEqual({ ok: false, error: 'contrast' })
+    expect(removePalette(palette).ok).toBe(true)
+    expect(root.style.getPropertyValue('--palette-action')).toBe('')
+    expect(root.dataset.dashboardLook).toBe(base)
+    expect(saved().theme).toBe(base)
   })
 
   it('preserves unreadable files and never selects them as themes', () => {

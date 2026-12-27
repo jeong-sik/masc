@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { PICTURE_THEMES, type ThemePreset } from '../lib/appearance-names'
+import { PICTURE_THEMES, THEMES, type ThemePreset } from '../lib/appearance-names'
 import { readArtifactFoundationTheme } from '../lib/artifact-theme-tokens'
 import { h } from '../lib/html'
 import {
@@ -57,9 +57,9 @@ describe('dashboard theme selection', () => {
       theme, lanesLook: 'machine', accent: 'jade', reduceMotion: 'on',
     })
     expect(root.dataset.dashboardLook).toBe(theme)
-    const light = theme === 'machine' || theme === 'ink'
-    expect(activeTheme.value).toBe(light ? 'light' : 'dark')
-    expect(root.dataset.theme).toBe(light ? 'light' : undefined)
+    const { scheme } = THEMES[theme]
+    expect(activeTheme.value).toBe(scheme)
+    expect(root.dataset.theme).toBe(scheme === 'light' ? 'light' : undefined)
     expect(readArtifactFoundationTheme(root).colorScheme).toBe(activeTheme.value)
 
     fireEvent.click(trigger)
@@ -91,11 +91,14 @@ describe('dashboard theme selection', () => {
     const profile = render(h(AppearancePanel, {}))
     fireEvent.click(tile(profile.container, 'cult'))
     expect(root.dataset.dashboardLook).toBe('cult')
-    const command = buildPaletteCommands(makeSignedInSession()).find(item => item.id === 'theme:preset-ink')
-    if (!command) throw new Error('Missing ink command')
-    act(() => { command.run() })
-    expect(tile(profile.container, 'ink').getAttribute('aria-pressed')).toBe('true')
-    expect(root.dataset.dashboardLook).toBe('ink')
+    const commands = buildPaletteCommands(makeSignedInSession())
+    for (const theme of PICTURE_THEMES) {
+      const command = commands.find(item => item.id === `theme:preset-${theme}`)
+      if (!command) throw new Error(`Missing theme command for ${theme}`)
+      act(() => { command.run() })
+      expect(tile(profile.container, theme).getAttribute('aria-pressed')).toBe('true')
+      expect(root.dataset.dashboardLook).toBe(theme)
+    }
     fireEvent.click(tile(profile.container, 'paper-sepia'))
     expect(root.dataset.dashboardLook).toBeUndefined()
     expect(activeTheme.value).toBe('light')

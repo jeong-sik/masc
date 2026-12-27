@@ -60,6 +60,7 @@ from site_routes import STATIC_FILES
 from song_rotation import expand
 from spotify_bridge import SpotifySync
 from store import RadioStore
+from store_panel import ListenerSubmission, RequestRefusal
 from voice_buffer import MAX_BUFFER_BYTES, VoiceBuffer
 
 LOG = logging.getLogger("radio.web")
@@ -1608,13 +1609,22 @@ def build_app(
             return web.json_response({"error": "Too many requests; try again in a minute"}, status=429)
         body = await read_json_body(request)
         cid = resolve_channel_id(body.get("channel"), require_enabled=True)
-        show, _, _ = config.station.channel(cid).current_show(float(air.clock()), config.station.tz())
-        if show is not None and show.format is SlotFormat.READING:
+        submission_id = body.get("submission_id")
+        if "submission_id" in body and not isinstance(submission_id, str):
+            raise ValueError("submission_id must be a string")
+        now = float(air.clock())
+        show, _, _ = config.station.channel(cid).current_show(now, config.station.tz())
+        accepting = show is None or show.format is not SlotFormat.READING
+
+        def reading_closed() -> web.Response:
             # A waiting request also holds back the station's timed clips (RFC #59600).
             return web.json_response(
                 {"error": "Requests are closed while the station reads a book", "reason": "reading_programme"},
                 status=409,
             )
+
+        if not accepting and submission_id is None:
+            return reading_closed()
         raw_listener = body.get("listener", "Listener")
         listener = plain(raw_listener, 40) if isinstance(raw_listener, str) and raw_listener.strip() else "Listener"
         raw_note = body.get("note", "")
@@ -1667,23 +1677,21 @@ def build_app(
             else:
                 raise ValueError("Provide a song query, verified track_id, or Spotify/Apple/YouTube/SoundCloud link")
 
-        try:
-            req_row = store.add_listener_request(
-                channel=cid,
-                listener_name=listener,
-                query_text=query_text,
-                note=note,
-                track_id=track_id,
-                now=float(air.clock()),
+        result = store.submit_listener_request(
+            ListenerSubmission(cid, listener, query_text, note, track_id),
+            submission_id=submission_id, accepting=accepting, now=now,
+            notify=lambda row: air.notify_listener_request(cid, row, now),
+        )
+        if result is RequestRefusal.CLOSED:
+            return reading_closed()
+        if result is RequestRefusal.FULL:
+            return web.json_response({"error": "Listener request queue is full for this channel"}, status=429)
+        if result is RequestRefusal.MISMATCH:
+            return web.json_response(
+                {"error": "This submission is for another request", "reason": result.value}, status=409,
             )
-        except ValueError as exc:
-            if "full" in str(exc):
-                return web.json_response({"error": str(exc)}, status=429)
-            raise
-
-        air.notify_listener_request(cid, req_row)
         return web.json_response(
-            {"accepted": True, "request_id": req_row["id"], "channel": cid, "query": query_text},
+            {"accepted": True, "request_id": result["id"], "channel": cid, "query": result["query_text"]},
             status=201,
         )
 

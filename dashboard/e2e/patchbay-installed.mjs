@@ -31,6 +31,141 @@ async function capture(name, fullPage = false) {
   const bytes = await page.screenshot({ path: `${output}/${name}.png`, fullPage })
   receipt.screenshots[name] = createHash('sha256').update(bytes).digest('hex')
 }
+// Run only on the second phase of each isolated installation. The production
+// client writes through its own controls to the installed loopback server.
+async function readAgain() {
+  const begin = step => { stage = 'knowledge-' + step; check = stage }
+  const requests = { posts: 0, comments: 0, votes: 0, pages: 0, errors: 0, rateLimited: 0 }
+  page.on('response', res => { if (res.status() === 429) requests.rateLimited++ })
+  page.on('pageerror', () => { requests.errors++ })
+  page.on('request', req => {
+    if (req.method() !== 'POST' || req.url() !== origin + '/graphql') return
+    switch (req.postDataJSON().operationName) {
+      case 'BoardPostComposerCreateMutation': requests.posts++; break
+      case 'BoardCommentWriteMutation': requests.comments++; break
+      case 'BoardVotesCastMutation': requests.votes++; break
+      case 'WikiTabSaveMutation': requests.pages++; break
+    }
+  })
+  const button = (scope, name) => scope.getByRole('button', { name, exact: true })
+  const list = page.getByLabel('게시글 목록', { exact: true })
+  const post = page.getByLabel('게시글 상세', { exact: true })
+  const comments = post.getByLabel('댓글 스레드', { exact: true })
+  const first = '동쪽 창고 점검'
+  const second = '서쪽 창고 점검'
+  const note = '입구부터 진열대를 셌습니다.'
+  const body = title => title + '을 시작합니다.'
+  const open = async title => {
+    await list.getByText(title, { exact: true }).click()
+    await post.getByText(body(title), { exact: true }).waitFor()
+  }
+  const write = async title => {
+    await list.getByRole('button', { name: /새 글/ }).click()
+    await list.getByPlaceholder('제목', { exact: true }).fill(title)
+    await list.getByPlaceholder(/Markdown 본문/).fill(body(title))
+    await button(list, '게시').click()
+    await open(title)
+  }
+  begin('board-first')
+  await page.goto(origin + '/dashboard/#/knowledge/board', { waitUntil: 'domcontentloaded' })
+  await write(first)
+  await post.getByRole('textbox').fill(note)
+  await button(post, '댓글 등록').click()
+  await comments.getByText(note, { exact: true }).waitFor()
+  begin('board-second')
+  await write(second)
+  assert.equal(await post.getByText(note, { exact: true }).count(), 0)
+  begin('board-back')
+  await open(first)
+  await comments.getByText(note, { exact: true }).waitFor()
+  assert.equal(await post.getByRole('button', { name: /^(추천 \d+|비추천)$/ }).count(), 0)
+  await capture('board-return')
+  receipt.checks.push('knowledge-board-comment-returned')
+
+  begin('wiki-open')
+  await page.goto(origin + '/dashboard/#/knowledge/wiki', { waitUntil: 'domcontentloaded' })
+  const index = page.getByLabel('Wiki 인덱스', { exact: true })
+  const detail = page.getByLabel('Wiki 본문', { exact: true })
+  const editor = detail.getByLabel('Markdown 본문 편집기', { exact: true })
+  const east = { slug: 'east-log', title: '동쪽 창고 기록', body: '동쪽 창고에는 진열대가 세 개 있습니다.' }
+  const west = { slug: 'west-log', title: '서쪽 창고 기록', body: '서쪽 창고에는 진열대가 두 개 있습니다.' }
+  const edited = '동쪽 창고의 진열대 세 개를 모두 확인했습니다.'
+  const tab = item => page.getByTestId('doc-tab-' + item.slug)
+  const expectBody = async (item, text) => {
+    await detail.locator('article.kn-md-panel').getByText(text, { exact: true }).waitFor()
+    assert.equal(await tab(item).getAttribute('aria-selected'), 'true')
+  }
+  const summary = detail.getByLabel('페이지 요약', { exact: true })
+  const save = button(detail, '저장')
+  const onField = async (control, name) => {
+    const notice = detail.getByRole('alert').filter({ hasText: name })
+    await notice.waitFor()
+    assert.equal(await control.evaluate(el => el === document.activeElement), true)
+    assert.equal(await control.getAttribute('aria-invalid'), 'true')
+    assert.equal(await control.getAttribute('aria-describedby'), await notice.getAttribute('id'))
+  }
+  const create = async item => {
+    begin('wiki-create-' + item.slug)
+    await index.getByRole('button', { name: /새 페이지/ }).click()
+    await detail.locator('#wiki-slug').fill(item.slug)
+    await detail.locator('#wiki-title').fill(item.title)
+    const before = requests.pages
+    if (item === east) {
+      begin('wiki-missing-summary')
+      await editor.fill(item.body)
+      await save.click()
+      await onField(summary, '요약')
+      assert.equal(await editor.inputValue(), item.body)
+      await capture('wiki-summary')
+      assert.equal(requests.pages, before)
+      receipt.checks.push('knowledge-wiki-missing-summary')
+      await summary.fill('동쪽 창고의 진열대 수를 기록합니다.')
+      begin('wiki-commit-east')
+      await save.click()
+    } else {
+      begin('wiki-missing-body')
+      await summary.fill('서쪽 창고의 진열대 수를 기록합니다.')
+      await page.getByTestId('wiki-editor-mode-preview').click()
+      await editor.waitFor({ state: 'detached' })
+      await page.keyboard.press('Control+s')
+      await onField(editor, '본문')
+      assert.equal(requests.pages, before)
+      receipt.checks.push('knowledge-wiki-missing-body')
+      begin('wiki-commit-west')
+      await editor.fill(item.body)
+      await editor.press('Control+Enter')
+    }
+    await expectBody(item, item.body)
+    assert.equal(requests.pages, before + 1)
+  }
+  await create(east)
+  await create(west)
+  begin('wiki-back')
+  await tab(east).click()
+  await expectBody(east, east.body)
+  receipt.checks.push('knowledge-wiki-previous-page')
+  begin('wiki-restore-draft')
+  await button(detail, '편집').click()
+  await editor.fill(edited)
+  await tab(west).click()
+  await expectBody(west, west.body)
+  await tab(east).click()
+  assert.equal(await editor.inputValue(), edited)
+  await capture('wiki-draft')
+  receipt.checks.push('knowledge-wiki-draft-on-return')
+  begin('wiki-save-again')
+  await save.click()
+  await expectBody(east, edited)
+  begin('wiki-reload')
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await index.getByText(east.title, { exact: true }).click()
+  await expectBody(east, edited)
+  await capture('wiki-saved')
+  receipt.checks.push('knowledge-wiki-edited-page-after-reload')
+  begin('request-counts')
+  assert.deepEqual(requests, { posts: 2, comments: 1, votes: 0, pages: 3, errors: 0, rateLimited: 0 })
+  receipt.knowledge = { ...requests, browser: browser.version() }
+}
 const query = `query A12Readback { patchbay {
   templates { templateId card { order } patch {
     id enabled cables { id fromJack toJack }
@@ -351,10 +486,14 @@ try {
     check = 'write-refusal-readback'
     writeFileSync(`${output}/refusal-readback.json`, JSON.stringify(result, null, 2))
     Object.assign(receipt, { refusals: result.refusedPatches })
+    await readAgain()
   }
   receipt.passed = true
 } catch (error) {
   receipt.failure = { stage, check, kind: 'browser_check_failed' }
+  if (stage.startsWith('knowledge-') && !page.isClosed()) {
+    await capture('knowledge-failure').catch(() => console.error('No screenshot'))
+  }
   // The Python owner redirects this stream into private/, never CI/artifacts.
   console.error(error)
   process.exitCode = 1

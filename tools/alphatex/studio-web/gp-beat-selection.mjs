@@ -31,6 +31,24 @@ export function passageName(pos) {
   return beforeBeat(start, end) ? label(start) + ' – ' + label(end) : label(start)
 }
 
+// The generator uses its own score and beat IDs. Its relative range covers
+// the whole swung beat even when other voices split the cursor highlights.
+// Anchor it at the requested visit, including the shift for a leading grace.
+export function performedBeat({ bars, lookup }, pos, occurrence) {
+  const bar = bars[occurrence], visit = lookup?.table.masterBars[occurrence]
+  if (!visit || bar?.index !== pos.bar || visit.masterBar.index !== pos.bar ||
+      Math.round(visit.end + lookup.shift) !== bar.end)
+    throw new Error('연주 순서에서 선택한 마디를 찾을 수 없습니다.')
+  const beat = beatIn(visit.masterBar.score, pos)
+  const range = beat && lookup.table.getRelativeBeatPlaybackRange(beat)
+  if (!range) throw new Error('연주할 박을 다시 선택하세요.')
+  const tick = relative => Math.max(0, Math.round(visit.start + relative + lookup.shift))
+  const startTick = tick(range.startTick), endTick = tick(range.endTick)
+  if (!Number.isSafeInteger(startTick) || !Number.isSafeInteger(endTick) || endTick <= startTick)
+    throw new Error('선택한 박의 연주 길이를 확인하세요.')
+  return { startTick, endTick }
+}
+
 export function fromPlayedBeats(score, pos, bars, whole) {
   if (!isBeatRange(pos)) return whole
   const { start, end } = beatSpan(pos)

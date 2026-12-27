@@ -144,9 +144,9 @@ let answer kit ~guide ~keeper { Tools.subject; piece; from } = match subject, pi
   | Some (Draft (design, which)), Some (Text what) ->
     let* seen = Kit.seen kit ~keeper { design; which } in
     Read_draft.text kit seen what ~from
-  | Some (Element (design, which, mark)), None ->
+  | Some (Element (design, which, element)), None ->
     let* seen = Kit.seen kit ~keeper { design; which } in
-    Read_draft.element kit seen mark ~from
+    Read_draft.element kit seen element ~from
   | Some (Element _), Some (Text _) -> wrong "An element has one text. Leave what out."
   | (None | Some (Design _ | Draft (_, Number _) | Element _)), Some (File _) ->
     wrong "A file is one of a release, such as slow-bread@1.0.0."

@@ -148,10 +148,30 @@ let lies (kit : Kit.t) (design : Designs.t) draft mark =
   | Drawings.Drawn drawn -> List.concat_map at drawn.shown
   | Being_drawn | Not_drawn _ | Never_drawn -> []
 
-let element kit ({ design; draft; address } : Kit.seen) mark ~from =
-  let address = Address.element address mark in
+(* The engine reads the text of a part where a page asks for the part. This page
+   does nothing else, so the part stands at e1. The text cannot be the page
+   itself: a row of a table is an element of a part, and of no page. *)
+let page_with part = Printf.sprintf "<%s></%s>" part part
+let on_that_page mark = "e1/" ^ mark
+
+let markup_at (kit : Kit.t) address (words : Words.t) = function
+  | Address.On_the_page mark -> Kit.ask kit (Protocol.element ~sheet:words.sheet ~parts:words.parts mark)
+  | In_a_part (name, mark) ->
+    match List.filter (fun (one : Words.part) -> String.equal one.part name) words.parts with
+    | _ :: _ as parts ->
+      let* sheet = Kit.down (Bytes.put kit.kept (page_with name)) in
+      Kit.ask kit (Protocol.element ~sheet ~parts (on_that_page mark))
+    | [] ->
+      let there = match words.parts with
+        | [] -> no_parts
+        | parts -> Printf.sprintf "It has %s." (Reply.some (List.map (fun (one : Words.part) -> one.part) parts)) in
+      wrong (Printf.sprintf "%s has no part named %s. %s" address name there)
+
+let element kit ({ design; draft; address } : Kit.seen) element ~from =
+  let mark = Address.mark element in
   let* words = Kit.words kit draft in
-  let* markup, part = Kit.ask kit (Protocol.element ~sheet:words.sheet ~parts:words.parts mark) in
+  let* markup, part = markup_at kit address words element in
+  let address = Address.element address mark in
   let place = match part with Some part -> "the part " ^ part | None -> "the page" in
   let+ answer = Reply.one_text (Printf.sprintf "%s, in %s" address place) markup ~from
       ~call:(fun from -> Tools.to_read address ~from) in

@@ -108,7 +108,7 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
   const rounds = () => designs.flatMap(one => one.rounds)
   const open = (round: Round) => round.answer === null && round.withdrawn === null
   const cardOf = ({ design, brief, owner, drafts, releases = [] }: KeptDesign): Card => ({
-    design, brief, owner, drafts: drafts.length, last: drafts[0]!, releases: releases.map(({ version }) => version), at: drafts[0]!.at,
+    design, brief, owner, drafts: drafts.length, last: drafts[0]!, release: releases[0]?.version ?? null, at: drafts[0]!.at,
   })
   /** The worker reads what the host kept for it. */
   function hear() {

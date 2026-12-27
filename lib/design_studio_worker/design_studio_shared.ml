@@ -4,18 +4,20 @@ module Reply = Design_studio_reply
 
 open Result.Syntax
 
-let is_a_link = function
-  | Unix.Unix_error (error, _, _) -> error = Unix.ELOOP
+(* The host opens plain files only. It says [EINVAL] of a link that lies there,
+   and [ELOOP] of one that came just then. *)
+let is_not_plain = function
+  | Unix.Unix_error (error, _, _) -> error = Unix.EINVAL || error = Unix.ELOOP
   | _ -> false
 
 (* What the host says of it names folders of this machine. That is for the log. *)
 let unread named (error : Fs_compat.owned_regular_file_read_error) =
   prerr_endline (Printf.sprintf "Design Studio cannot read %s in the shared folder: %s" named
                    (Fs_compat.owned_regular_file_read_error_to_string error));
-  let not_plain = Reply.Wrong (named ^ " is a link or something else that is not a plain file. Send the file itself.") in
+  let not_plain = Reply.Wrong (named ^ " is not a plain file, or a link leads to it. Send the file itself.") in
   match error.failure with
   | Path_is_not_regular_file _ -> not_plain
-  | Owned_file_operation_failed { cause; _ } when is_a_link cause -> not_plain
+  | Owned_file_operation_failed { cause; _ } when is_not_plain cause -> not_plain
   | Owned_file_operation_failed _ | Ownership_boundary_rejected _ | Filesystem_identity_changed _
   | Owned_path_owner_mismatch _ | Owned_path_writable_by_others _ ->
     Down (Printf.sprintf "%s cannot be read now. Send the same call again, or a copy of the file under another name. If \

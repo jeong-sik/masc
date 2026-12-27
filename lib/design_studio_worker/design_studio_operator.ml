@@ -92,33 +92,41 @@ let design_called kit name = found kit (fun db -> Designs.find db name) ~none:"�
 let longest_piece = 1024 * 1024
 let bytes_of_a_piece = longest_piece / 4 * 3
 
-let kept (kit : Kit.t) sha ~none =
+let shown sha ~none kept =
   Result.map_error (fun why ->
       prerr_endline (Printf.sprintf "Design Studio cannot show %s: it %s" sha why);
-      { code = Missing; message = none }) (Bytes.get kit.kept sha)
+      { code = Missing; message = none }) kept
 
-let picture (kit : Kit.t) sha =
+(* Both give the bytes of a piece, and how many the file has. *)
+
+let picture (kit : Kit.t) sha ~from =
   let* bytes = match Drawings.file kit.drawings sha with
     | Ok bytes -> Ok bytes
     (* What a person was shown is kept, also when the drawings are thrown away. *)
     | Error (_ : string) ->
-      kept kit sha ~none:"그 그림을 읽지 못했습니다. Keeper가 시안을 다시 보면 다시 그립니다." in
+      shown sha ~none:"그 그림을 읽지 못했습니다. Keeper가 시안을 다시 보면 다시 그립니다." (Bytes.get kit.kept sha) in
   match Image_format.of_bytes bytes with
-  | Some format -> Ok (Image_format.wire_mime format, bytes)
   | None -> refused Invalid "그림이 아닙니다."
+  | Some format ->
+    let whole = String.length bytes in
+    let from = Int.min from whole in
+    Ok (Image_format.wire_mime format, String.sub bytes from (Int.min bytes_of_a_piece (whole - from)), whole)
 
-let tar kit sha =
-  Result.map (fun bytes -> Carried.media, bytes) (kept kit sha ~none:"내보낸 파일을 읽지 못했습니다.")
+(* It can have tens of MiB, so that nothing but the piece is read. The board
+   compares the whole with its name. *)
+let tar (kit : Kit.t) sha ~from =
+  let+ bytes, whole =
+    shown sha ~none:"내보낸 파일을 읽지 못했습니다." (Bytes.part kit.kept sha ~from ~most:bytes_of_a_piece) in
+  Carried.media, bytes, whole
 
 let piece (kit : Kit.t) sha ~from : (Yojson.Safe.t, refusal) result =
   let* went_out = was_read (Store.read kit.store (fun db -> Releases.has_tar db sha)) in
-  let* media, bytes = if went_out then tar kit sha else picture kit sha in
-  let whole = String.length bytes in
+  let* media, bytes, whole = if went_out then tar kit sha ~from else picture kit sha ~from in
   if from >= whole then refused Invalid "파일은 그 앞에서 끝납니다."
   else
-    let next = Int.min whole (from + bytes_of_a_piece) in
+    let next = from + String.length bytes in
     Ok (`Assoc ([ "sha", `String sha; "type", `String media; "bytes", `Int whole; "from", `Int from;
-                  "base64", `String (Base64.encode_string (String.sub bytes from (next - from))) ]
+                  "base64", `String (Base64.encode_string bytes) ]
                 @ if next < whole then [ "next", `Int next ] else []))
 
 (* -- Words at a place of a picture. -- *)

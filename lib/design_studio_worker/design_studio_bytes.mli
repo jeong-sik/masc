@@ -19,3 +19,7 @@ val get : t -> string -> (string, string) result
 (** Bytes that are gone, or that are not what their name says, are an [Error].
     It goes on after a word for them: "the page [is gone]". A Keeper may read it,
     so what the disk says, which names folders of this machine, is in the log. *)
+
+val part : t -> string -> from:int -> most:int -> (string * int, string) result
+(** Up to [most] bytes of a file from there on, and how many it has in all. They
+    are not compared with the name, as [get] does. Whoever has all of them can. *)

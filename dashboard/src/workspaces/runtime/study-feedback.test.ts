@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { resetAppearancePrefs, updateUserPrefs } from '../../lib/user-prefs'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
 import { resolveRoute } from '../../routes/router'
@@ -9,7 +10,10 @@ import { StudyFeedback } from './study-feedback'
 import { readStudyRows } from './study-results'
 import { address, rows } from './study.test-fixture'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  resetAppearancePrefs()
+})
 
 it('reads the package score, recovery and open topics only from the named worker', () => {
   const other = rows.map(row => ({ ...row, lane_id: row.lane_id.replace('live-7/', 'other/') }))
@@ -41,7 +45,33 @@ it('reads the package score, recovery and open topics only from the named worker
   expect(() => readStudyRows([...rows, ...rows], address)).toThrow()
 })
 
+it('waits for a published round and keeps partial results distinct from a perfect round', () => {
+  updateUserPrefs({ theme: 'cult' })
+  const data = readStudyRows(rows, address)
+  const complete = { score: { n: 1, d: 1 }, pending: 0, skipped: 0, voided: 0 }
+  const panel = (round: typeof complete | null) => {
+    const rounds = new Map(data.rounds)
+    if (round) rounds.set('s01', round)
+    else rounds.delete('s01')
+    return html`<${StudyFeedback} data=${{ ...data, rounds }} askId="s01-ask" onLeave=${vi.fn()} />`
+  }
+  const view = render(panel(null))
+  expect(view.queryByRole('status', { name: '이번 회차' })).toBeNull()
+  const pose = () => view.getByRole('status', { name: '이번 회차' })
+    .querySelector('.study-guide')?.getAttribute('data-pose')
+  view.rerender(panel({ ...complete, pending: 1 }))
+  expect(pose()).toBe('waiting')
+  for (const partial of [{ skipped: 1 }, { voided: 1 }, { score: { n: 0, d: 0 } }, { score: { n: 1, d: 2 } }]) {
+    view.rerender(panel({ ...complete, ...partial }))
+    expect(pose()).toBe('review')
+  }
+  view.rerender(panel(complete))
+  expect(pose()).toBe('done')
+  expect(view.getByRole('status', { name: '이번 회차' }).textContent).toContain('1 / 1')
+})
+
 it('repeats missed cards, finishes one practice pass and leaves the graded record intact', () => {
+  updateUserPrefs({ theme: 'glass' })
   const data = readStudyRows(rows, address)
   const originalScores = data.measures && { ...data.measures }
   const view = render(html`<${StudyFeedback} data=${data} askId=${null} onLeave=${vi.fn()} />`)
@@ -49,15 +79,20 @@ it('repeats missed cards, finishes one practice pass and leaves the graded recor
   press(/오답 복습/)
   const progress = within(view.container).getByRole<HTMLProgressElement>('progressbar', { name: '이번 복습' })
   expect(progress.max).toBe(data.review.length)
+  const pose = () => view.getByRole('heading', { level: 3 }).querySelector('.study-guide')?.getAttribute('data-pose')
+  expect(pose()).toBe('ask')
   expect(view.getAllByRole('listitem').map(item => within(item).getByRole('button').textContent)).toEqual(['Facts', 'Plans'])
   press('Facts')
+  expect(pose()).toBe('answer')
   press('Plans')
+  expect(pose()).toBe('answer')
   expect(view.getByRole('button', { name: 'Facts', pressed: false })).toBeTruthy()
   expect(view.getByRole('button', { name: 'Plans', pressed: true })).toBeTruthy()
   expect(view.queryByRole('button', { name: '기억났어요' })).toBeNull()
   expect(view.container.querySelector('blockquote')).toBeNull()
   press('답과 근거 보기')
   expect(document.activeElement).toBe(view.getByRole('heading', { level: 4 }))
+  expect(pose()).toBe('review')
   expect(view.getByText('연습 답').nextElementSibling?.textContent).toBe('Plans')
   expect(view.getByText('지난 답').nextElementSibling?.textContent).toBe('건너뜀')
   expect(view.getByText('채점 기준').nextElementSibling?.textContent).toBe('Facts')
@@ -72,7 +107,9 @@ it('repeats missed cards, finishes one practice pass and leaves the graded recor
     expect(progress.value).toBe(i + 1)
   }
   expect(view.queryByRole('button', { name: '답과 근거 보기' })).toBeNull()
+  expect(pose()).toBe('done')
   press('다시 연습하기')
+  expect(pose()).toBe('ask')
   expect(progress.value).toBe(0)
   expect(data.measures).toEqual(originalScores)
   expect(data.review).toHaveLength(3)

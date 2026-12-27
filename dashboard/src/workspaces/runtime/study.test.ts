@@ -6,6 +6,7 @@ import { addonAsks, readLaneAddonAsks } from './addon-asks-read'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { observerConnected, resetObserverStateForTests, stopObserverStream } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
+import { resetAppearancePrefs, updateUserPrefs } from '../../lib/user-prefs'
 import { html } from '../../lib/html'
 import { StudyHost } from '../../shell/study-host'
 import { inboxPendingCount, resetShellStateForTests, shellToasts } from '../../shell/shell-state'
@@ -79,6 +80,7 @@ describe('an operator in another workspace tab', () => {
   })
   afterEach(() => {
     cleanup()
+    resetAppearancePrefs()
     stopObserverStream()
     resetObserverStateForTests()
     bumpSessionEpoch()
@@ -90,6 +92,7 @@ describe('an operator in another workspace tab', () => {
 
   it('announces a new round without taking focus, resumes a draft and follows a late grade', async () => {
     open = []
+    updateUserPrefs({ theme: 'cult' })
     const { notice, close } = studyEvents()
     try {
       await waitFor(() => expect(observerConnected.value).toBe(true))
@@ -103,6 +106,7 @@ describe('an operator in another workspace tab', () => {
       const changedAsks = { dataset: 'dashboard_observation', topic: 'installation_asks' } as const
       await notice(changedAsks)
       await view.findByRole('button', { name: '답하기' })
+      expect(view.container.querySelector('.study-guide')).toBeNull()
       let finish!: (response: Response) => void
       nextList = new Promise<Response>(resolve => { finish = resolve })
       await notice(changedAsks)
@@ -114,6 +118,7 @@ describe('an operator in another workspace tab', () => {
       nextList = null
       await act(async () => { finish(json({ asks: open })) })
       const start = await view.findByRole('button', { name: '바로 풀기' })
+      expect(view.container.querySelector('.study-guide[data-pose=invite]')?.getAttribute('aria-hidden')).toBe('true')
       expect(document.activeElement).toBe(outside)
       expect(inboxPendingCount.value).toBe(count + 1)
       // A different installation posts a reading while this question waits.
@@ -231,6 +236,7 @@ describe('an operator in another workspace tab', () => {
   })
 
   it('keeps question navigation out of the editor and skips completed steps, including explicit skips', async () => {
+    updateUserPrefs({ theme: 'btop' })
     const view = render(html`<${StudyHost} />`)
     fireEvent.click(await view.findByRole('button', { name: '바로 풀기' }))
     const round = within(await view.findByRole('dialog'))
@@ -246,9 +252,13 @@ describe('an operator in another workspace tab', () => {
     fireEvent.keyDown(answer, { key: 'ArrowRight' })
     expect(navigation.getByRole('radio', { checked: true })).toBe(second)
     expect(navigation.getByRole('radio', { name: '2번 문제' })).toBe(second)
+    const prompt = round.getByRole('group', { name: '선택한 이유를 설명하세요.' })
+    const pose = () => prompt.querySelector('.study-guide')?.getAttribute('data-pose')
+    expect(pose()).toBe('ask')
     expect(round.getByRole<HTMLButtonElement>('button', { name: /다음 문제/ }).disabled).toBe(true)
     fireEvent.click(round.getByRole('button', { name: '이 질문 건너뛰기' }))
     expect(navigation.getByRole('radio', { name: /2번 문제.*건너뜀/ })).toBe(second)
+    expect(pose()).toBe('skip')
     second.focus()
     fireEvent.keyDown(second, { key: 'Home' })
     fireEvent.click(round.getByRole('button', { name: '계획' }))
@@ -263,6 +273,7 @@ describe('an operator in another workspace tab', () => {
   })
 
   it('sends only the typed alternative after switching from a choice, closing and editing again', async () => {
+    updateUserPrefs({ theme: 'cult' })
     open = [{ ...quiz, questions: [quiz.questions[0]] }]
     record = () => {
       open = []
@@ -271,11 +282,32 @@ describe('an operator in another workspace tab', () => {
     const view = render(html`<${StudyHost} />`)
     fireEvent.click(await view.findByRole('button', { name: '바로 풀기' }))
     const round = within(await view.findByRole('dialog'))
+    const group = round.getByRole('group', { name: '무엇을 기록할까요?' })
+    const guide = () => group.querySelector('.study-guide')
+    expect(guide()?.getAttribute('data-picture')).toBe('cult')
+    expect(guide()?.getAttribute('data-pose')).toBe('ask')
     fireEvent.click(round.getByRole('button', { name: '사실' }))
+    expect(guide()?.getAttribute('data-pose')).toBe('answer')
     fireEvent.click(round.getByRole('button', { name: '보기 대신 직접 입력' }))
     const field = round.getByRole('textbox')
     expect(document.activeElement).toBe(field)
     fireEvent.input(field, { target: { value: '직접 쓴 초안' } })
+    if (!(field instanceof HTMLTextAreaElement)) throw new Error('expected an editable answer')
+    field.setSelectionRange(1, 3)
+    for (const theme of ['ink', 'dark', 'glass'] as const) {
+      act(() => { updateUserPrefs({ theme }) })
+      expect(guide()?.getAttribute('data-picture') ?? null).toBe(theme === 'dark' ? null : theme)
+      expect(document.activeElement).toBe(field)
+      expect([field.selectionStart, field.selectionEnd]).toEqual([1, 3])
+    }
+    act(() => { updateUserPrefs({ contrast: 'high' }) })
+    expect(guide()).toBeNull()
+    expect(round.getByRole('group', { name: '무엇을 기록할까요?' })).toBe(group)
+    expect(document.activeElement).toBe(field)
+    act(() => { updateUserPrefs({ contrast: 'normal', reduceMotion: 'on' }) })
+    expect(guide()?.getAttribute('data-pose')).toBe('answer')
+    expect(reads).toBe(0)
+    expect(sent).toEqual([])
     expect(progressOf(decoded).draft.get('q1')?.choiceIds).toEqual([])
     fireEvent.click(round.getByRole('button', { name: '나중에 계속' }))
     fireEvent.click(await view.findByRole('button', { name: '이어 풀기' }))

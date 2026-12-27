@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
+import { StudyGuide } from './study-guide'
 import { html } from '../../lib/html'
 import { entityPath, ROUTE } from '../../routes/paths'
 import { worldMemoryHash } from '../knowledge/world-memory-location'
@@ -79,8 +80,9 @@ function attemptKey(card: Feedback) {
 
 // The rehearsal has no submission path. Moving on or revealing the card
 // unmounts these inputs, even with just one card left in the deck.
-function TryAgain({ card, canMove, onMove, reveal }: {
+function TryAgain({ card, prompt, canMove, onMove, reveal }: {
   card: Feedback
+  prompt: (answered: boolean) => ReactElement
   canMove: boolean
   onMove: (offset: number) => void
   reveal: (answer: string) => void
@@ -93,6 +95,7 @@ function TryAgain({ card, canMove, onMove, reveal }: {
   const answer = card.mode === 'written' ? words.trim()
     : card.choices.filter((_, i) => picked.includes(i)).join(' · ')
   return html`
+    ${prompt(answer !== '')}
     ${card.mode === 'written' ? html`
       <label>연습 답
         <textarea className="study-notes" rows=${3} value=${words}
@@ -150,6 +153,12 @@ function Recall({ entries, startAt, onLeave }: {
   }
   const restart = () => { setLearned(new Set<string>()); setItem(entries[0]?.item ?? null); setShown(null) }
 
+  const prompt = (answered: boolean) => html`
+    <h3 tabIndex=${-1} ref=${heading} aria-live="polite">
+      <${StudyGuide} pose=${!card ? 'done' : revealed ? 'review' : answered ? 'answer' : 'ask'} />
+      <span className="study-card-text">${card?.prompt ?? '이번에 고른 카드를 모두 확인했어요.'}</span>
+    </h3>`
+
   if (entries.length === 0) return html`<h3 ref=${heading} tabIndex=${-1}>지금 다시 볼 오답이 없습니다.</h3>`
   return html`
     <section className="study-recall">
@@ -158,9 +167,9 @@ function Recall({ entries, startAt, onLeave }: {
         <span className="tnum" role="status">기억난 카드 ${done} / ${entries.length}</span>
       </div>
       <progress className="wk-gauge" aria-label="이번 복습" value=${done} max=${entries.length} />
-      <h3 tabIndex=${-1} ref=${heading} aria-live="polite">${card?.prompt ?? '이번에 고른 카드를 모두 확인했어요.'}</h3>
       ${card && key ? html`
         ${revealed ? html`
+          ${prompt(false)}
           <h4 ref=${verdict} tabIndex=${-1}>지난 판정 · ${verdicts[card.verdict]}</h4>
           <${AnswerNote} entry=${card} onLeave=${onLeave} practice=${shown.answer} />
           <div className="study-line">
@@ -168,10 +177,11 @@ function Recall({ entries, startAt, onLeave }: {
             <button type="button" className="btn-primary" onClick=${remember}>기억났어요</button>
           </div>
         ` : html`
-          <${TryAgain} key=${key} card=${card} canMove=${pending.length > 1} onMove=${move}
+          <${TryAgain} key=${key} card=${card} prompt=${prompt} canMove=${pending.length > 1} onMove=${move}
             reveal=${(answer: string) => setShown({ id: key, answer })} />
         `}
       ` : html`
+        ${prompt(false)}
         <p>점수는 그대로입니다. 다음 퀴즈에서 다시 맞히면 복습 목록에서 빠집니다.</p>
         <button type="button" className="btn-ghost" onClick=${restart}>다시 연습하기</button>
       `}
@@ -239,6 +249,10 @@ export function StudyFeedback({ data, askId, onLeave }: {
   const answers = view.kind === 'round' ? data.answers.filter((item) => item.askId === askId) : data.answers
   const first = answers[0]
   const round = view.kind === 'round' && first ? data.rounds.get(first.sessionId) : undefined
+  // The denominator excludes skipped and void questions. A fraction by
+  // itself cannot tell us that the entire round has been answered correctly.
+  const allCorrect = round && round.pending === 0 && round.skipped === 0 && round.voided === 0
+    && round.score.d > 0 && round.score.n === round.score.d
   const choose = (id: View['kind'], label: string) => html`
     <button type="button" aria-pressed=${view.kind === id}
       onClick=${() => {
@@ -248,6 +262,7 @@ export function StudyFeedback({ data, askId, onLeave }: {
       }}>${label}</button>`
   return html`
     ${round && html`<section className="study-round" aria-label="이번 회차" role="status">
+      <${StudyGuide} pose=${round.pending > 0 ? 'waiting' : allCorrect ? 'done' : 'review'} />
       <h3>이번 회차 정답 ${ratio(round.score)}</h3>
       <span>채점 대기 ${round.pending} · 건너뜀 ${round.skipped} · 무효 ${round.voided}</span>
     </section>`}

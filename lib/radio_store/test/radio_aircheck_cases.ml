@@ -52,6 +52,13 @@ let interruption db =
   write db (fun writer -> Database.set_meta writer "playout_tail:main" tail);
   Alcotest.(check bool) "the last turn is still live" true (can_cite 4);
   write db (fun writer -> Shifts.close_channel writer "main" ~now:101.);
+  let closed_by_time =
+    ok (Database.rows db "SELECT segment_id FROM channel_closures WHERE channel = ?"
+          [ Db.text "main" ] (fun row -> Db.text_at row 0)) in
+  Alcotest.(check (list string)) "only the first closure matched a start by time"
+    [ id 2 ] closed_by_time;
+  Alcotest.(check (option string)) "the second closure recorded the last start in playout order"
+    (Some "4") (ok (Database.meta db "host_lines_through:main"));
   Alcotest.(check bool) "a corrected clock cannot revive a citation" false (can_cite 4);
   Alcotest.(check bool) "no earlier turn is offered" true (Option.is_none (recent ()));
   line db programme 5;

@@ -157,7 +157,7 @@ let is_ahead db day ~heartbeat =
     Database.rows db "SELECT 1 FROM shift_airtime WHERE channel = ? AND observed_at >= ? LIMIT 1"
       [ Db.text day.channel; Db.number day.first ] (fun row -> Db.number_at row 0) in
   let ran_since = Option.fold heartbeat ~none:false ~some:(fun at -> float_of_int day.first <= at) in
-  Ok (day.first > begun && not ran_since && List.is_empty on_air)
+  Ok (Laws.still_ahead begun day.first ran_since (not (List.is_empty on_air)))
 
 type entry =
   | Prepared

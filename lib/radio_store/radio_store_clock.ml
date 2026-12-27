@@ -97,8 +97,7 @@ let programme db { station; place; _ } ~stage =
     pr_host = Option.is_some place.presenter }
 
 let deadline ctx (available : _ available) =
-  let day = Iana_zone.local_day ctx.station.zone (Instant.second ctx.at) in
-  let midnight = Schedule.boundary ctx.station.zone ~day ~hour:24 in
+  let _, midnight = Schedule.broadcast_day ctx.station.zone (Instant.second ctx.at) in
   let* ending = Instant.exact "broadcast day" (float_of_int midnight) in
   let* closing = match ctx.place.channel.air.ch_shows with
     | [] -> Ok None

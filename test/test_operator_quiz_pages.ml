@@ -159,9 +159,37 @@ let namespace_and_binding state =
   check "reopening did not change the log" true
     (Yojson.Safe.equal (materialize tight (revision renewed)) full)
 
+let export_with_pages state =
+  let worker = start state in
+  ignore (miss ~explanation:(String.make 16_384 'x') worker (host_with_posts ()));
+  let full = observe worker in
+  let export w = act w "backup" ["kind", `String "export"] in
+  let broad = export worker in
+  let size = Worker.Reply.bytes (Worker.Reply.action broad) in
+  let tight = start ~max_reply_bytes:(size - 1) state in
+  ignore (observe tight);
+  let backed = export tight in
+  check_string "the artifact can accompany the summary" "confirmed" (str (get "status" backed));
+  let output = get "output" backed in
+  let artifact = one "complete artifact" (items (get "artifacts" output)) in
+  let data = str (get "data_base64" artifact) in
+  let log = read_file (Filename.concat (Filename.concat state "operator-quiz") "log.jsonl") in
+  check "the original log" true (Base64.decode_exn data = log);
+  check_string "the receipt points to that log" (sha256 log) (str (get "sha256" (get "result" backed)));
+  check "the archive serves the study without the private backup" true
+    (Yojson.Safe.equal (materialize tight (revision output)) full);
+  let small = start ~max_reply_bytes:(String.length data) state in
+  let first = observe small in
+  let refused = export small in
+  check_string "a bare file without its envelope would fit" "failed_before_effect" (str (get "status" refused));
+  check "no incomplete backup" true (get "output" refused = `Null);
+  check "the same study is still readable" true
+    (Yojson.Safe.equal (materialize small (revision first)) full)
+
 let () =
   let case name test = Alcotest.test_case name `Quick (with_dir test) in
   Alcotest.run "operator quiz pages" [
     "study", [ case "review, grade and compose beyond the shipped frame" actual_manifest_frame;
+               case "a backup must fit together with its receipt" export_with_pages;
                case "the stored size, invalid cursors and a change of grants" namespace_and_binding ]
   ]

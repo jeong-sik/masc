@@ -17,30 +17,49 @@ type t = {
   mutable focus : (string * string) option;
 }
 
-(* Index only the answer and review rows needed to open one round. Keep one
-   copy of the serialized data, independent of the number of open clients. *)
+(* Serialize the rows once. The index points to the byte ranges a round needs.
+   Keep the latest session and period scores only if they fit alongside the
+   cumulative totals. A malformed projection cannot be a usable summary. *)
 let archive rows =
   let buffer = Buffer.create 4096 in
-  let index = ref [] in
   Buffer.add_char buffer '[';
-  List.iter (fun (row : Row.t) ->
-    if Buffer.length buffer > 1 then Buffer.add_char buffer ',';
-    let start = Buffer.length buffer in
-    Yojson.Safe.to_buffer buffer (Row.to_json row);
-    let remember part =
-      index := (part, { start; size = Buffer.length buffer - start }) :: !index in
-    match row.lane with
-    | Sessions -> remember (Session row.subject_id)
-    | Questions ->
-        (match List.assoc_opt "ask_id" row.fields, List.assoc_opt "session_id" row.fields with
-         | Some (`String ask), Some (`String session) -> remember (Answer { ask; session })
-         | _ -> invalid_arg "a revealed quiz question has no round identity")
-    | Review | Measures -> remember Common
-    | Scorecard | Items | Topics -> ()) rows;
+  let rec append index latest scores totals = function
+    | [] -> Ok (List.rev index, latest, List.rev scores, totals)
+    | (row : Row.t) :: rest ->
+        if Buffer.length buffer > 1 then Buffer.add_char buffer ',';
+        let start = Buffer.length buffer in
+        Yojson.Safe.to_buffer buffer (Row.to_json row);
+        let keep part = (part, { start; size = Buffer.length buffer - start }) :: index in
+        let fields = `Assoc row.fields in
+        match row.lane with
+        | Sessions ->
+            let* opened = Json_decode_fields.required_nullable_float_field fields "opened_at" in
+            let* at = Option.to_result ~none:"quiz session has no opening time" opened in
+            let newest = match latest with
+              | Some (previous, _) when previous > at -> latest
+              | None | Some _ -> Some (at, row) in
+            append (keep (Session row.subject_id)) newest scores totals rest
+        | Questions ->
+            let* ask = Json_decode_fields.required_nonempty_string_field fields "ask_id" in
+            let* session = Json_decode_fields.required_nonempty_string_field fields "session_id" in
+            append (keep (Answer { ask; session })) latest scores totals rest
+        | Review -> append (keep Common) latest scores totals rest
+        | Measures ->
+            (match totals with
+             | None -> append (keep Common) latest scores (Some row) rest
+             | Some _ -> Error "quiz projection repeats the cumulative totals")
+        | Scorecard -> append index latest (row :: scores) totals rest
+        | Items | Topics -> append index latest scores totals rest in
+  let* index, latest, scores, totals = append [] None [] None rows in
+  let* row = Option.to_result ~none:"quiz projection lacks cumulative totals" totals in
   Buffer.add_char buffer ']';
   let history = Buffer.contents buffer in
   let revision = Digestif.SHA256.(to_hex (digest_string history)) in
-  { revision; history; index = List.rev !index; focus = None }
+  let fields = ("study_pages", `Assoc ["revision", `String revision]) :: row.fields in
+  let totals = [Row.make ~evidence:row.evidence row.lane row.subject_id row.title row.observed_at fields] in
+  let session = Option.to_list (Option.map snd latest) in
+  let summaries = [session @ scores @ totals; session @ totals; totals] in
+  Ok ({ revision; history; index; focus = None }, summaries)
 
 let round t ask =
   match t.focus with
@@ -67,24 +86,6 @@ let round t ask =
 
 type backup = { at : float; artifact : Projection.export; sha256 : string }
 
-let summary rows revision =
-  let latest, scores, totals = List.fold_left (fun (latest, scores, totals) (row : Row.t) ->
-    match row.lane with
-    | Measures ->
-        let fields = ("study_pages", `Assoc ["revision", `String revision]) :: row.fields in
-        latest, scores, [Row.make ~evidence:row.evidence row.lane row.subject_id row.title row.observed_at fields]
-    | Scorecard -> latest, row :: scores, totals
-    | Sessions ->
-        let opened = List.assoc_opt "opened_at" row.fields in
-        (match latest, opened with
-         | Some (previous, _), Some (`Float at) when previous > at -> latest, scores, totals
-         | _, Some (`Float at) -> Some (at, row), scores, totals
-         | _, _ -> invalid_arg "a quiz session has no opening time")
-    | Questions | Review | Topics | Items -> latest, scores, totals)
-    (None, [], []) rows in
-  let session = Option.to_list (Option.map snd latest) in
-  [session @ List.rev_append scores totals; session @ totals; totals]
-
 let publish ?backup ~instance_id ~max_reply_bytes ~fits (output : Projection.output) =
   let packet rows =
     let projection = { output with rows } in
@@ -101,11 +102,14 @@ let publish ?backup ~instance_id ~max_reply_bytes ~fits (output : Projection.out
     | Ok n when n <= Int64.of_int max_reply_bytes && fits json -> Some json
     | Ok _ | Error _ -> None in
   match packet output.rows with
-  | Some complete -> Some (complete, None)
+  | Some complete -> Ok (complete, None)
   | None ->
-      let pages = archive output.rows in
-      let brief = List.find_map packet (summary output.rows pages.revision) in
-      Option.map (fun json -> json, Some pages) brief
+      let* pages, summaries = archive output.rows in
+      match List.find_map packet summaries with
+      | Some brief -> Ok (brief, Some pages)
+      | None -> Error (match backup with
+          | None -> "the quiz summary exceeds max_reply_bytes"
+          | Some _ -> "the quiz log and summary exceed max_reply_bytes")
 
 type query = { expected : string; ask : string option; offset : int }
 

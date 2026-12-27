@@ -102,9 +102,10 @@ let publish ?id ?backup worker reply output =
   match worker.context with
   | None -> Error unbound
   | Some (instance_id, _) ->
-      match Pages.publish ?backup ~instance_id ~max_reply_bytes:worker.max_reply_bytes ~fits output with
-      | None -> Error "the quiz summary exceeds max_reply_bytes"
-      | Some (packet, pages) -> worker.pages <- pages; Ok packet
+      let* packet, pages =
+        Pages.publish ?backup ~instance_id ~max_reply_bytes:worker.max_reply_bytes ~fits output in
+      worker.pages <- pages;
+      Ok packet
 
 let study_page ?id worker args =
   Pages.read ?id ~max_reply_bytes:worker.max_reply_bytes worker.pages args
@@ -160,10 +161,16 @@ let answered worker fields =
   let empty_output = { Projection.rows = []; export = None } in
   Ok (`Assoc fields), Snapshot (Result.value (observation worker) ~default:empty_output)
 
-let read_log path =
+(* The backup artifact must fit one Base64 field. Reject an oversized log
+   before reading it, independently of the private pages used for studying. *)
+let read_log ~max_reply_bytes path =
+  let limit = max_reply_bytes / 4 * 3 in
+  let read channel =
+    if In_channel.length channel > Int64.of_int limit then Error `Too_large
+    else Ok (In_channel.input_all channel) in
   if Sys.file_exists path then
-    match In_channel.with_open_bin path In_channel.input_all with
-    | data -> Ok data
+    match In_channel.with_open_bin path read with
+    | result -> result
     | exception Sys_error problem -> Error (`Io_error problem)
   else Ok ""
 
@@ -211,9 +218,9 @@ let dispute worker request_id action =
 let export worker request_id action =
   match List.map fst action with
   | [ "kind" ] ->
-    (match read_log (Flow.log_path worker.flow) with
-     | Error error -> refuse worker (Some request_id) (reason error)
-     | Ok data when String.length data > worker.max_reply_bytes / 4 * 3 ->
+    (match read_log ~max_reply_bytes:worker.max_reply_bytes (Flow.log_path worker.flow) with
+     | Error (`Io_error _ as error) -> refuse worker (Some request_id) (reason error)
+     | Error `Too_large ->
          refusal (Some request_id) "the quiz log exceeds max_reply_bytes", Unchanged
      | Ok data ->
        match observation worker with
@@ -269,8 +276,8 @@ let act ?id worker args =
   | Backup { request_id; output; backup } ->
       match publish ?id ~backup worker reply output with
       | Ok packet -> Ok (answer packet)
-      | Error _ ->
-          let result = refusal (Some request_id) "the quiz log and summary exceed max_reply_bytes" in
+      | Error detail ->
+          let result = refusal (Some request_id) detail in
           Ok (Lane_action_wire.worker_answer transfer ~result ~output:`Null)
 
 let host_requests ?id worker args =

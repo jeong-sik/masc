@@ -7,10 +7,10 @@ type backup = { at : float; artifact : Operator_quiz.Projection.export; sha256 :
 
 val publish :
   ?backup:backup -> instance_id:string -> max_reply_bytes:int -> fits:(Yojson.Safe.t -> bool) ->
-  Operator_quiz.Projection.output -> (Yojson.Safe.t * t option) option
+  Operator_quiz.Projection.output -> (Yojson.Safe.t * t option, string) result
 (** Keep the full packet when both the reply and the host observation fit.
     Otherwise publish the summary with a revision and keep the encoded rows
-    for private reads. [None] means even the summary cannot be delivered. *)
+    for private reads. Refuse a missing or undeliverable summary. *)
 
 val read :
   ?id:Mcp_protocol.Jsonrpc.id -> max_reply_bytes:int -> t option -> Yojson.Safe.t ->

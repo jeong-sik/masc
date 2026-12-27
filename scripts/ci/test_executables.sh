@@ -63,3 +63,15 @@ remove_shard_executables() {
   used_after=$(df -BM --output=used / | tail -1 | tr -dc '0-9')
   echo "[test-suite] ${shard_tag}: disk used ${used_before} MiB before the removal, ${used_after} MiB after"
 }
+
+# Dune keeps a hard link after a batch removes its executables. Trim only
+# the disposable copy restored by test.yml. The developer's cache, including
+# the default when DUNE_CACHE_ROOT is unset, can be shared across projects.
+trim_targeted_cache() {
+  [[ ${DUNE_CACHE:-} == enabled && ${GITHUB_ACTIONS:-} == true &&
+     ${RUNNER_ENVIRONMENT:-} == github-hosted && -n ${RUNNER_TEMP:-} &&
+     ${DUNE_CACHE_ROOT:-} == "$RUNNER_TEMP/masc-dune-cache" &&
+     ! -L "$DUNE_CACHE_ROOT" ]] || return 0
+  opam exec -- dune cache trim --size=0B || return 1
+  echo "[targeted] ${shard_tag}: $(df -BM --output=avail / | tail -1 | tr -dc '0-9') MiB free after the trim"
+}

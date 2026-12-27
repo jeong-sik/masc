@@ -375,14 +375,8 @@ else
       { remove_shard_executables && remove_outside_test_dir "${first}" "${past}"; } 2>&1 \
         | tee -a "${CI_TEST_LOG_FILE}" \
         || log "[targeted] WARN - ${shard_tag}: removing executables failed"
-      # With its cache on, Dune holds a second hard link to every executable
-      # it linked, and the blocks stay until that link goes too. Size zero
-      # drops only the entries _build no longer uses.
-      if [ "${DUNE_CACHE:-}" = enabled ]; then
-        opam exec -- dune cache trim --size=0B 2>&1 | tee -a "${CI_TEST_LOG_FILE}" \
-          || log "[targeted] WARN - ${shard_tag}: trimming the Dune cache failed"
-        log "[targeted] ${shard_tag}: $(df -BM --output=avail / | tail -1 | tr -dc '0-9') MiB free after the trim"
-      fi
+      trim_targeted_cache 2>&1 | tee -a "${CI_TEST_LOG_FILE}" \
+        || log "[targeted] WARN - ${shard_tag}: trimming the Dune cache failed"
     fi
   done
   rm -f "${kept_executables_file}"

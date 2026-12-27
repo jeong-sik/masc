@@ -446,5 +446,40 @@ let _ = {tag|Keeper_invocation_contract|tag}
             )
 
 
+class TargetedCacheTests(unittest.TestCase):
+    def test_only_trim_the_hosted_jobs_own_cache(self) -> None:
+        helper = Path(__file__).resolve().parents[1] / "test_executables.sh"
+        command = r"""
+set -euo pipefail
+source "$1"
+shard_tag=batch
+opam() { printf '%s\0' "$@" > "$TRACE"; }
+trim_targeted_cache
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cache = root / "masc-dune-cache"
+            shared = root / "shared"
+            shared.mkdir()
+            hosted = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
+                      "DUNE_CACHE": "enabled", "RUNNER_TEMP": directory, "DUNE_CACHE_ROOT": str(cache)}
+
+            def calls(name: str, env: dict[str, str]) -> list[bytes]:
+                trace = root / name
+                subprocess.run(["bash", "-c", command, "fixture", str(helper)], check=True,
+                               env={**env, "TRACE": str(trace)}, cwd=root, capture_output=True)
+                return trace.read_bytes().split(b"\0")[:-1] if trace.exists() else []
+
+            self.assertEqual(calls("local", {"DUNE_CACHE": "enabled"}), [])
+            self.assertEqual(calls("self", {**hosted, "RUNNER_ENVIRONMENT": "self-hosted"}), [])
+            self.assertEqual(calls("default", {**hosted, "DUNE_CACHE_ROOT": ""}), [])
+            self.assertEqual(calls("other", {**hosted, "DUNE_CACHE_ROOT": str(shared)}), [])
+            self.assertEqual(calls("missing", {**hosted, "RUNNER_TEMP": ""}), [])
+            self.assertEqual(calls("disabled", {**hosted, "DUNE_CACHE": "disabled"}), [])
+            self.assertEqual(calls("runner", hosted), [b"exec", b"--", b"dune", b"cache", b"trim", b"--size=0B"])
+            cache.symlink_to(shared, target_is_directory=True)
+            self.assertEqual(calls("link", hosted), [])
+
+
 if __name__ == "__main__":
     unittest.main()

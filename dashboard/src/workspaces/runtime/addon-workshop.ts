@@ -5,12 +5,13 @@ import { ModelWaitNotice } from './addon-host-status'
 import { costNote, matchesQuestion, sameTopic, steps, submissionNote, workshopRuns, type Progress, type WorkshopRun } from './addon-workshop-model'
 import { BriefEditor, BriefSummary, PlanReader, briefProblem, freshBrief, preparedBrief } from './addon-workshop-brief'
 import { WorkshopFollowUp } from './addon-workshop-followup'
+import { WorkshopJournal } from './addon-workshop-journal'
 import { catalogOf, sameBrief, type Brief, type Catalog } from './addon-workshop-contract'
 import { requestKey, useQuestionRequest, useWriting, type Draft, type QuestionTarget } from './addon-workshop-request'
 import { LibraryPanel, libraryOf, matches, type Library } from './addon-library'
 import './addon-workshop.css'
-import { WorkshopDeliverySteps, WorkshopLinks, WorkshopPreviews } from './addon-workshop-preview'
-import type { LaneAddonAskRow } from './types'
+import { OriginalPreview, WorkshopDeliverySteps, WorkshopLinks, WorkshopPreviews } from './addon-workshop-preview'
+import type { LaneAddonAskRow, LaneAddonInstanceRow } from './types'
 import { addonAskKey } from './addon-asks-read'
 import { configurationOf } from './addon-rack'
 import { Connections, type ConnectionTarget } from './addon-setup'
@@ -30,14 +31,44 @@ function statusLabel({ step, kind, delivery, modelWait }: Progress) {
   return stageNames[kind]
 }
 
+export type WorkshopReply = 'choose' | 'choose_local' | 'visibility' | 'directions'
+
+/** The message shown before answering is only a promise made by this
+ * revision of the worker. Never infer it from a label or a question ID. */
+export function workshopReply(ask: LaneAddonAskRow, run: WorkshopRun): WorkshopReply | undefined {
+  const { progress } = run
+  const [q] = ask.questions
+  if (!progress.saveAndPause || ask.ask_id !== progress.askId || ask.keeper || ask.study
+    || ask.questions.length !== 1 || !q || q.mode !== 'single') return
+  const ids = q.choices.map(choice => choice.choiceId)
+  const has = (...expected: string[]) => ids.length === expected.length && expected.every(id => ids.includes(id))
+  if (q.questionId === 'approach' && progress.plans?.choice === null && has('recommended', 'alternative'))
+    return progress.delivery?.service === 'enabled' ? 'choose' : 'choose_local'
+  if (q.questionId !== 'visibility' || progress.step !== 'result' || progress.delivery?.service !== 'enabled') return
+  if (has('public', 'private')) return 'visibility'
+  return progress.controls?.canCompare && has('public', 'private', 'compare') ? 'directions' : undefined
+}
+
 interface Decision {
   readonly run: WorkshopRun
+  readonly original?: WorkshopRun
+  readonly reply?: WorkshopReply
   readonly anchor: string
 }
 type Decisions = ReadonlyMap<string, Decision>
 
+type AnswerWorker = Pick<LaneAddonInstanceRow, 'instance_id' | 'addon_id'>
+
+/** Questions and observations can refresh on either side of a worker replacement. */
+export function matchesAnswerWorker(ask: LaneAddonAskRow, worker?: AnswerWorker): boolean {
+  return (ask.addon_id === undefined || ask.addon_id === worker?.addon_id)
+    && (ask.answer_instance_id === undefined || ask.answer_instance_id === worker?.instance_id)
+}
+
 /** Bind a live card only to one explicitly identified run of this installation. Two runs may have identical titles. */
-export function workshopDecisions(installation: string, asks: readonly LaneAddonAskRow[], runs: readonly WorkshopRun[]): Decisions {
+export function workshopDecisions(
+  installation: string, asks: readonly LaneAddonAskRow[], runs: readonly WorkshopRun[], worker?: AnswerWorker,
+): Decisions {
   const matches = new Map<string, WorkshopRun | null>()
   for (const run of runs) {
     const key = run.progress.askId
@@ -45,6 +76,7 @@ export function workshopDecisions(installation: string, asks: readonly LaneAddon
   }
   const decisions = new Map<string, Decision>()
   for (const ask of asks) {
+    if (!matchesAnswerWorker(ask, worker)) continue
     const run = matches.get(ask.ask_id)
     if (run?.progress.plans?.choice === null) {
       const [q] = ask.questions
@@ -53,7 +85,15 @@ export function workshopDecisions(installation: string, asks: readonly LaneAddon
     }
     if (run && ask.declaration_id === installation) {
       const askKey = addonAskKey(ask)
-      decisions.set(ask.ask_id, { run, anchor: 'lw-ask-' + encodeURIComponent(askKey) })
+      // A shared title is insufficient to link two private pages. Both
+      // observations must identify one another, on this installation.
+      const originalId = run.progress.original?.run
+      const original = originalId && originalId !== run.id && run.progress.plans?.originalMove && run.progress.plans.choice === null
+        ? runs.find(item => item.id === originalId && item.progress.comparisonRun === run.id
+          && (item.progress.preview || (item.progress.opinionSaved && item.progress.journal))
+          && !item.progress.deliveryConflict && !item.progress.deliveryUnreadable)
+        : undefined
+      decisions.set(ask.ask_id, { run, original, reply: workshopReply(ask, run), anchor: 'lw-ask-' + encodeURIComponent(askKey) })
     }
   }
   return decisions
@@ -92,11 +132,15 @@ function MoreForRun({ target, run, subject, progress }: { target: WorkshopTarget
     ${awaiting && outlet && target.wiring && html`<${Connections} key=${JSON.stringify([run, outlet.port, awaiting.since, target.wiring])}
       epoch=${target.epoch} target=${target.wiring} outlets=${[outlet]} since=${awaiting.since} />`}
     ${plans && html`<details className="lw-plans">
-      <summary>${plans.choice ? '선택한 기획 · ' + plans[plans.choice].label : '두 기획안과 추천 이유'}</summary>
+      <summary>${plans.choice ? '선택한 기획 · ' + plans[plans.choice].label
+        : plans.originalMove ? '원안과 두 기획의 차이' : '두 기획안과 추천 이유'}</summary>
+      ${plans.originalMove && html`<p className="lw-original-move"><b>원안에서</b> ${plans.originalMove}</p>`}
       <div className="lw-pair">${(['recommended', 'alternative'] as const).map(id => html`
         <section className="lw-reader" key=${id} data-chosen=${id === plans.choice || undefined}>
           <small>${id === 'recommended' ? '추천' : '대안'}${id === plans.choice ? ' · 선택됨' : ''}</small>
-          <b>${plans[id].label}</b><p>${plans[id].approach}</p>
+          <b>${plans[id].label}</b>
+          ${plans[id].move && html`<strong className="lw-move">${plans[id].move}</strong>`}
+          <p>${plans[id].approach}</p>
           ${plans[id].reader && html`<${PlanReader} reader=${plans[id].reader}
             catalog=${target.catalog?.revision === brief?.revision ? target.catalog : null} />`}
         </section>`)}
@@ -106,7 +150,7 @@ function MoreForRun({ target, run, subject, progress }: { target: WorkshopTarget
     ${brief && html`<details><summary>맡긴 조건과 이해 목표</summary>
       <${BriefSummary} brief=${brief} catalog=${target.catalog ?? null} library=${target.library ?? null} /></details>`}
     <${WorkshopFollowUp} target=${target} run=${run} subject=${subject} controls=${controls} sameScope=${sameScope}
-      askKey=${askKey} journal=${journal} suggested=${progress.suggested} />
+      askKey=${askKey} journal=${journal} suggested=${progress.suggested} opinionSaved=${progress.opinionSaved} />
   `
 }
 
@@ -115,10 +159,18 @@ export function observedWorkshop(id: string, coverage?: readonly Record<string, 
   return observations?.length === 1 && observations[0]?.complete === true
 }
 
-export function DecisionPreview({ target, run }: { target: WorkshopTarget; run: WorkshopRun }) {
+export function DecisionPreview({ target, run, original }: { target: WorkshopTarget; run: WorkshopRun; original?: WorkshopRun }) {
   return html`
-    <${WorkshopPreviews} target=${target} runs=${[run]} current=${run.id} progress=${run.progress}>
+    <${WorkshopPreviews} target=${target} runs=${original ? [run, original] : [run]} current=${run.id} progress=${run.progress}>
       <div className="lw-decision">
+        ${original && html`<div className="lw-baseline">
+          <span>원안 · ${run.progress.original?.title}</span>
+          <${OriginalPreview} run=${original.id} progress=${original.progress} />
+        </div>`}
+        ${original?.progress.opinionSaved && original.progress.journal && run.progress.original && html`
+          <${WorkshopJournal} key=${JSON.stringify([original.id, original.progress.journal, run.progress.original.attempt])}
+            target=${target} run=${original.id} sequence=${original.progress.journal}
+            opinionForAttempt=${run.progress.original.attempt} />`}
         <${WorkshopLinks} progress=${run.progress} run=${run.id} />
         <${RunHistory} rounds=${run.progress.rounds} />
         <${MoreForRun} target=${target} run=${run.id} subject=${questionTitle(run.topic)} progress=${run.progress} />

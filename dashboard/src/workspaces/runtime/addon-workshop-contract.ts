@@ -120,20 +120,30 @@ export function sameBrief(a: Brief | undefined, b: Brief | undefined) {
   return sameAction(key(a), key(b))
 }
 
-interface Plan { label: string; approach: string; reader?: Brief['reader'] }
-export interface Plans { recommended: Plan; alternative: Plan; reason: string; choice: 'recommended' | 'alternative' | null }
+interface Plan { label: string; approach: string; move?: string; reader?: Brief['reader'] }
+export interface Plans { recommended: Plan; alternative: Plan; reason: string; choice: 'recommended' | 'alternative' | null; originalMove?: string }
+export interface Original { run: string; title: string; attempt: number }
+export function readOriginal(value: unknown): Original | undefined {
+  if (!isRecord(value) || !text(value.run) || !text(value.title) || !count(value.attempt)) return
+  return { run: value.run, title: value.title, attempt: value.attempt }
+}
 export function readPlans(value: unknown): Plans | undefined {
   const plan = (p: unknown): p is Plan => isRecord(p) && text(p.label) && text(p.approach)
-    && (p.reader === undefined || validReader(p.reader))
+    && (p.move === undefined || text(p.move)) && (p.reader === undefined || validReader(p.reader))
   if (!isRecord(value) || !plan(value.recommended) || !plan(value.alternative) || !text(value.reason)
       || (value.choice !== null && value.choice !== 'recommended' && value.choice !== 'alternative')) return
   const { recommended, alternative, reason, choice } = value
-  return { recommended, alternative, reason, choice }
+  const originalMove = value.original_move
+  if (originalMove === undefined && recommended.move === undefined && alternative.move === undefined)
+    return { recommended, alternative, reason, choice }
+  if (!text(originalMove) || !text(recommended.move) || !text(alternative.move)) return
+  return { recommended, alternative, reason, choice, originalMove }
 }
 
 export interface Controls {
   sequence: number
   operations: Operation[]
+  canCompare?: boolean
   noteLimit: number
   inConversation: boolean
 }

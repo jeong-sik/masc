@@ -9,9 +9,34 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { StudyHost } from '../../shell/study-host'
 import { currentQuestion, studyWindow } from './study-session'
 import { readLaneAddonAsks } from './addon-asks-read'
+import { AddonAskCard } from './addon-asks'
 import { ask, choice, json, openTab, question, setupAskServer } from './addon-asks.test-fixture'
 
 const server = setupAskServer()
+
+it('asks for planning consent only for the explicit option and preserves a written reply as text', async () => {
+  authSession.value = makeSignedInSession({ role: 'admin' })
+  server.asks = [ask('studio', 'Decision', [question('visibility', { choices: ['public', 'private', 'compare'].map(id => choice(id)) })])]
+  await readLaneAddonAsks('mount')
+  const current = pendingAddonAsks.value[0]!
+  const view = render(html`<${AddonAskCard} ask=${current} canAnswer=${true} reply="directions" />`)
+  const card = within(view.getByTestId('lane-addon-ask'))
+  const button = (name: string) => card.getByRole<HTMLButtonElement>('button', { name })
+  fireEvent.click(button('Label compare'))
+  expect(button('기획 비용에 동의하고 두 안 받기').disabled).toBe(false)
+  fireEvent.click(button('Label public'))
+  expect(button('공개 요청 보내기').disabled).toBe(false)
+  fireEvent.click(button('이 질문 건너뛰기'))
+  expect(button('선택 미루고 닫기').disabled).toBe(false)
+  fireEvent.click(button('건너뛰기 선택됨'))
+  const text = '공개하기 전에 다른 안도 궁금해요'
+  fireEvent.input(view.getByRole('textbox'), { target: { value: text } })
+  expect(button('Label public').getAttribute('aria-pressed')).toBe('false')
+  expect(server.answered).toHaveLength(0)
+  await act(async () => { fireEvent.click(button('의견만 저장하고 닫기')) })
+  expect(server.answered).toEqual([{ declaration_id: 'studio', ask_id: 'round-1',
+    answers: [{ question_id: 'visibility', response: { kind: 'wrote', text } }] }])
+})
 
 it('answers by choice, in words and by an explicit skip, and sends nothing while a question has no answer', async () => {
   server.asks = [ask('table', 'The gate', [

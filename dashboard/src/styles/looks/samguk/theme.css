@@ -1,0 +1,118 @@
+/* An indigo map case with bronze edging and a vermilion standard. */
+:root[data-dashboard-look="samguk"] {
+  --bg-0: oklch(0.225 0.060 282);
+  --bg-1: oklch(0.247 0.066 278);
+  --bg-2: oklch(0.276 0.071 276);
+  --bg-3: oklch(0.306 0.073 274);
+  --bg-4: oklch(0.337 0.077 272);
+  --line-1: oklch(0.439 0.062 44);
+  --line-2: oklch(0.526 0.084 52);
+  --line-3: oklch(0.630 0.103 64);
+  --fg-1: oklch(0.959 0.050 83);
+  --fg-2: oklch(0.888 0.058 75);
+  --fg-3: oklch(0.805 0.047 78);
+  --fg-4: oklch(0.743 0.038 80);
+  --cta-bg: oklch(0.864 0.135 78);
+  --cta-bg-hover: oklch(0.929 0.116 88);
+  --cta-fg: oklch(0.188 0.044 343);
+  --ok: oklch(0.813 0.148 156);
+  --ok-fg: oklch(0.871 0.123 155);
+  --warn: oklch(0.887 0.163 95);
+  --warn-fg: oklch(0.933 0.121 92);
+  --err: oklch(0.776 0.157 28);
+  --err-fg: oklch(0.842 0.124 28);
+  --info: oklch(0.807 0.111 232);
+  --info-fg: oklch(0.866 0.099 231);
+  --stalled: oklch(0.790 0.147 313);
+  --stalled-fg: oklch(0.847 0.126 317);
+  --idle: oklch(0.753 0.024 271);
+  --idle-fg: oklch(0.820 0.024 272);
+  --card-border: var(--line-2);
+  --field-border: var(--line-2);
+  --button-ghost-border: var(--line-2);
+  --input-edge-border: color-mix(in oklch, var(--fg-1) 51%, transparent);
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: var(--r-0);
+  --radius-lg: var(--r-0);
+  --radius-xl: var(--r-1);
+  --button-radius: var(--radius-sm);
+  --card-radius: var(--radius-sm);
+  --field-radius: var(--radius-sm);
+  --look-heading: 'Dashboard Martian', 'Dashboard Gothic', var(--font-sans);
+  --look-paper:
+    repeating-linear-gradient(0deg, transparent 0 47px, oklch(0.825 0.101 77 / 0.048) 47px 48px),
+    repeating-linear-gradient(90deg, transparent 0 47px, oklch(0.825 0.101 77 / 0.048) 47px 48px),
+    radial-gradient(ellipse at 94% 0%, oklch(0.538 0.122 25 / 0.24), transparent 59%),
+    radial-gradient(ellipse at 6% 90%, oklch(0.540 0.095 167 / 0.16), transparent 57%);
+  --look-panel:
+    repeating-linear-gradient(135deg, transparent 0 5px, oklch(0.893 0.086 84 / 0.026) 5px 6px),
+    linear-gradient(180deg, oklch(0.747 0.123 67 / 0.058), transparent 41%, oklch(0.129 0.046 348 / 0.18));
+  --look-rule: repeating-linear-gradient(90deg,
+    var(--brass-1) 0 16px, var(--line-1) 16px 18px, oklch(0.697 0.169 34) 18px 26px,
+    var(--line-1) 26px 28px, oklch(0.777 0.105 163) 28px 36px, var(--line-1) 36px 38px);
+  --look-active:
+    repeating-linear-gradient(90deg, transparent 0 14px, oklch(0.180 0.048 336 / 0.10) 14px 16px),
+    linear-gradient(180deg, oklch(0.407 0.134 24), oklch(0.361 0.115 21) 52%, oklch(0.311 0.092 13));
+  --look-shadow:
+    inset 1px 1px 0 oklch(0.856 0.127 76 / 0.21),
+    inset -2px -2px 0 oklch(0.159 0.044 339 / 0.61),
+    0 0 0 1px oklch(0.136 0.037 325),
+    2px 3px 0 oklch(0.136 0.037 325 / 0.73);
+}
+
+:root[data-dashboard-look="samguk"][data-accent="brass"] {
+  --brass-1: var(--cta-bg);
+  --brass-2: oklch(0.818 0.146 71);
+  --brass-3: oklch(0.772 0.130 64);
+  --focus: oklch(0.865 0.121 166);
+}
+
+:root[data-dashboard-look="samguk"] .ap-brand-mark {
+  color: var(--fg-1);
+  font-family: var(--look-heading);
+  font-size: var(--fs-16);
+  background: var(--look-active);
+  border: 2px solid var(--brass-1);
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 0 0 2px var(--bg-0), 2px 2px 0 var(--line-1);
+  text-shadow: 1px 2px 0 var(--bg-0);
+}
+
+:root[data-dashboard-look="samguk"] .ap-brand-name {
+  font-family: var(--look-heading);
+  color: var(--brass-1);
+  letter-spacing: 0.075em;
+}
+
+:root[data-dashboard-look="samguk"] .ap-rail-item.is-active::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset-block-start: 0;
+  inset-inline-start: var(--sp-0);
+  width: calc(var(--sp-2) - var(--sp-0));
+  height: 68%;
+  background: linear-gradient(var(--brass-1) 0 14%, var(--bg-0) 14% 22%, var(--fg-1) 22% 32%, var(--brass-1) 32%);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 66% 100%, 66% 86%, 34% 86%, 34% 100%, 0 100%);
+}
+
+:root[data-dashboard-look="samguk"] .ap-shell:not([data-window-focused="false"])
+  :is(.ap-rail-item, .ap-subtab, .ap-mobile-tab).is-active:not(:focus-visible) {
+  border-color: var(--brass-2);
+  box-shadow: inset 1px 1px 0 var(--brass-border), inset -2px -2px 0 var(--bg-0);
+}
+
+:root[data-dashboard-look="samguk"] .btn-primary:not(.ap-danger-solid, :disabled, :focus-visible) {
+  box-shadow: inset 2px 2px 0 oklch(1 0 0 / 0.42), inset -2px -2px 0 oklch(0.331 0.084 28 / 0.46),
+    2px 2px 0 var(--bg-0);
+}
+
+:root[data-dashboard-look="samguk"] .btn-primary:not(.ap-danger-solid, :disabled, :focus-visible):is(:active, [aria-pressed="true"]) {
+  box-shadow: inset 2px 2px 0 oklch(0.331 0.084 28 / 0.46), inset -1px -1px 0 oklch(1 0 0 / 0.36);
+}
+
+:root[data-dashboard-look="samguk"] .ap-card-title {
+  text-shadow: 1px 2px 0 var(--bg-0);
+  font-variant-numeric: tabular-nums;
+}

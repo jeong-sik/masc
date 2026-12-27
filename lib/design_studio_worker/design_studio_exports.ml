@@ -301,8 +301,8 @@ let all = [
   { name = release_name; keeps = true; takes = release;
     says = "Give a draft out as files for whoever builds with it, under a version.\n\
             The page, its styles, tokens, components, pictures and fonts, in one tar that needs nothing of the studio. \
-            It never changes and is open to every Keeper. It says who chose the draft, or that nobody did. Every \
-            Keeper can give out a draft that a person chose; for any other it has to come into the design." };
+            It never changes and is open to every Keeper. It says when somebody chose the draft, or that nobody did. \
+            Every Keeper can give out a draft that a person chose; for any other it has to come into the design." };
   { name = import_name; keeps = true; takes = import;
     says = "Begin with a screen that exists, or with CSS, tokens, a theme or a DESIGN.md.\n\
             Its colours, letters and sizes get names in a foundation, and any design can wear that. A page becomes a \

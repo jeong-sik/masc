@@ -142,7 +142,7 @@ export function guide({ name, version, decided, components, called, files, addre
     ['pictures/', 'has the pictures.'],
     ['fonts/', 'has the whole fonts, for words that the drawing did not have. The licence of a font goes wherever the font goes.'],
     ['drawings/', isPage ? 'shows how it has to look.' : `has pictures of ${code('specimen.html')}.`],
-    ['story.txt', 'tells where the design came from and who chose it.'],
+    ['story.txt', 'tells where the design came from, and when somebody chose it or that nobody did.'],
     ['release.json', 'names every file with its SHA-256.'],
     ['verify.mjs', `checks every file in ${code('release.json')} against its SHA-256 and verifies token completeness; run ${code('node verify.mjs')} in CI.`],
   ] as const

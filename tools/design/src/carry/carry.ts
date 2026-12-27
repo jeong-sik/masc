@@ -27,7 +27,7 @@ export type { Parcel } from './tar.ts'
 export interface Release {
   readonly name: string
   readonly version: string
-  /** Where it came from and who chose it, a line each. */
+  /** Where it came from and when somebody chose it, a line each. */
   readonly story: readonly string[]
   readonly lang: string
   readonly foundation: { readonly read: Foundation; readonly values: Values } | undefined

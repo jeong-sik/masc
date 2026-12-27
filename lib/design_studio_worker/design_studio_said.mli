@@ -1,5 +1,5 @@
 (** What people were asked about a design and what they said, in words for a
-    Keeper. *)
+    Keeper. An account would tell it nothing, so none is in them. *)
 
 module Pins = Design_studio_pins
 module Reply = Design_studio_reply
@@ -16,7 +16,7 @@ val rounds : Rounds.t list -> string
     drafts of that one, this says so and what to do about it. *)
 
 val choices : Rounds.t list -> string
-(** The drafts that people took in them: who, when, for what, why, what they were
+(** The drafts that people took in them: when, for what, why, what they were
     asked and what they said. *)
 
 val reached_nobody : string -> string

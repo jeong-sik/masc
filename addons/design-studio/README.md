@@ -126,10 +126,14 @@ this was the reason. For whoever wants none of them the dashboard has a few
 sentences ready. A touch writes one into their words, where they can change it.
 
 Nobody else can answer: there is no tool that writes down a choice for somebody.
-The first answer stays, with the name of whoever gave it and with the pictures
+The first answer stays, with the account of whoever gave it and with the pictures
 that they saw. masc sends it to the Keeper that asked, as a message of that
 person. A draft that was chosen stands at the top of `design_read` for every
-Keeper, with who chose it, when, for what, why and in which words.
+Keeper, with when, for what, why and in which words it was chosen.
+
+masc has no names of people. The board calls a person's own answer 「나」 and shows
+the beginning of the account for anybody else's. The account is neither in what a
+Keeper reads nor in the files of a release.
 
 Where masc has nobody to ask, the question ends at once. The answers of the
 design say so with the reason, and so does the next `design_show`.
@@ -180,9 +184,9 @@ Everything lies in the state folder of the installation.
 Four lanes have a row for each of the newest hundred of their kind, and an
 output that rings once for each new one. A row says which one it is and whose,
 that of a choice also why it was made and what the person said, and that of a
-release who had chosen its draft. The bell lets nobody in: `design_read` shows a
-draft to those who may read its design, and what a person chose and what was
-released to every Keeper.
+release whether its draft had been chosen. The bell lets nobody in:
+`design_read` shows a draft to those who may read its design, and what a person
+chose and what was released to every Keeper.
 
 | Lane | Output | A row for |
 | --- | --- | --- |

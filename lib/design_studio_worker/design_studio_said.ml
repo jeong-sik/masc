@@ -43,9 +43,8 @@ let came_of (round : Rounds.t) = match round.state with
   | Rounds.Open -> [ "Nobody has answered yet." ]
   | Taken_back why | Ended (Withdrawn why) -> [ "It was taken back: " ^ Address.one_line why ]
   | Ended (Reached_nobody why) -> [ "It " ^ reached_nobody why ]
-  | Ended (Answered { said; because; words; who; at = _ }) ->
-    with_words
-      (Printf.sprintf "%s %s%s" (Option.value who ~default:"Somebody") (chose round said) (reasons because)) words
+  | Ended (Answered { said; because; words; who = _; at = _ }) ->
+    with_words (Printf.sprintf "Somebody %s%s" (chose round said) (reasons because)) words
 
 let lines (asked : Rounds.t) =
   let decides = Option.fold asked.decides ~none:"" ~some:(fun decides -> ", decides " ^ Decides.text decides) in
@@ -68,11 +67,10 @@ let rounds = function
 
 (* The address stands first: whoever goes on from a choice looks for that. *)
 let choice (asked : Rounds.t) =
-  let told (n, { Rounds.because; words; who; at; said = _ }) =
+  let told (n, { Rounds.because; words; at; who = _; said = _ }) =
     with_words
-      (Printf.sprintf "%s, chosen by %s at %s%s%s, when asked \"%s\"" (Address.draft asked.design n)
-         (Option.value who ~default:"somebody") (Time_codec.rfc3339_of_unix at) (for_what asked) (reasons because)
-         (Address.one_line asked.question)) words in
+      (Printf.sprintf "%s, chosen at %s%s%s, when asked \"%s\"" (Address.draft asked.design n)
+         (Time_codec.rfc3339_of_unix at) (for_what asked) (reasons because) (Address.one_line asked.question)) words in
   Option.fold (Rounds.taken asked) ~none:[] ~some:told
 
 let choices asked = String.concat "\n" (List.concat_map choice asked)

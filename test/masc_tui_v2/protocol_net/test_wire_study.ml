@@ -46,11 +46,13 @@ let resolve_replacement () =
     let newer = Yojson.Safe.Util.to_assoc (ask "course" "s01-ask" "gone" 5) in
     let waiting = `Assoc (("study", `Assoc fields) :: List.remove_assoc "study" newer) in
     decode Latest (`Assoc ["asks", `List (waiting :: others)]) in
-  let waiting = ["state", `String "waiting_for_worker"] in
-  Alcotest.(check bool) "the latest answer outranks a live worker's older answer" true
-    (while_stopped waiting = Ok (Recorded_awaiting_worker { declaration_id = "course"; ask_id = "s01-ask" }));
-  Alcotest.(check bool) "a waiting invitation cannot name an old worker" true
-    (Result.is_error (while_stopped (("instance_id", `String "gone") :: waiting)));
+  List.iter (fun state ->
+      let waiting = ["state", `String state] in
+      Alcotest.(check bool) "the latest answer outranks a live worker's older answer" true
+        (while_stopped waiting = Ok (Recorded_awaiting_worker { declaration_id = "course"; ask_id = "s01-ask" }));
+      Alcotest.(check bool) "a waiting invitation cannot name an old worker" true
+        (Result.is_error (while_stopped (("instance_id", `String "gone") :: waiting))))
+    ["waiting_for_worker"; "disabled"];
   let query = Resolve { declaration_id = "course"; ask_id = "s01-ask" } in
   Alcotest.(check string) "only the addressed question"
     "/api/v1/lane-addons/asks?declaration_id=course&ask_id=s01-ask" (path query);

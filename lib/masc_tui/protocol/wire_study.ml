@@ -65,7 +65,7 @@ let latest json =
              let reply = match offer with
                | Wire_lane_addons.Serving study ->
                    Latest_answer (Some { declaration_id; ask_id; title = row.title; study })
-               | Waiting_for_worker -> Recorded_awaiting_worker { declaration_id; ask_id } in
+               | Waiting_for_worker | Study_disabled -> Recorded_awaiting_worker { declaration_id; ask_id } in
              Some (answered_at, reply))
     | None, Wire_approvals.Ask_answered _
     | (Some _ | None), (Wire_approvals.Ask_open | Wire_approvals.Ask_withdrawn _) ->

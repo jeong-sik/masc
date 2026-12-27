@@ -364,7 +364,7 @@ type study = {
   review_lane : string;
 }
 
-type study_offer = Waiting_for_worker | Serving of study
+type study_offer = Waiting_for_worker | Study_disabled | Serving of study
 
 type lane_addon_ask_row = {
   declaration_id : string;
@@ -392,6 +392,7 @@ let decode_study_offer json =
   match study with
   | None -> Ok None
   | Some (`Assoc ["state", `String "waiting_for_worker"]) -> Ok (Some Waiting_for_worker)
+  | Some (`Assoc ["state", `String "disabled"]) -> Ok (Some Study_disabled)
   | Some (`Assoc fields) when List.mem_assoc "state" fields ->
       Error "a study address cannot contain a worker state"
   | Some fields ->
@@ -406,7 +407,7 @@ let decode_study_address json =
   let* offer = decode_study_offer json in
   match offer with
   | Some (Serving address) -> Ok (Some address)
-  | Some Waiting_for_worker -> Error "a waiting invitation is not an answer receipt"
+  | Some (Waiting_for_worker | Study_disabled) -> Error "a waiting invitation is not an answer receipt"
   | None -> Ok None
 
 let decode_lane_addon_ask_row json =

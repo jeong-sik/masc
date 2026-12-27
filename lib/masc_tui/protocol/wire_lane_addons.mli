@@ -111,7 +111,7 @@ type study = {
   review_lane : string;
 }
 
-type study_offer = Waiting_for_worker | Serving of study
+type study_offer = Waiting_for_worker | Study_disabled | Serving of study
 
 type lane_addon_ask_row = {
   declaration_id : string;

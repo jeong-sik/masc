@@ -292,6 +292,15 @@ let test_an_order_a_patch_calls_is_used () =
     [ [ "panel" ]; [ "judge" ]; [] ]
     (List.map names [ "main"; "trial"; "old-main" ])
 
+let test_the_orders_nobody_uses_go_together () =
+  let settings = Fixture.settings in
+  Alcotest.check changes "the last one first, so that taking it back keeps their places"
+    [ Remove_order { order = "old-main" }; Remove_order { order = "trial" } ]
+    (made settings (Remove_orders [ "trial"; "old-main" ]));
+  Alcotest.(check bool) "one that is gone meanwhile stops it" true
+    (Models_edit.changes settings (Remove_orders [ "trial"; "gone" ])
+     = Error (Models_edit.Order_missing "gone"))
+
 let test_a_service_without_an_order_gets_one () =
   let settings = Fixture.undecided in
   let spec =
@@ -788,6 +797,7 @@ let () =
           Alcotest.test_case "of a removed order" `Quick
             test_the_users_of_a_removed_order_move_first;
           Alcotest.test_case "that are patches" `Quick test_an_order_a_patch_calls_is_used;
+          Alcotest.test_case "that are none" `Quick test_the_orders_nobody_uses_go_together;
           Alcotest.test_case "on the spare order" `Quick
             test_an_order_that_answers_for_another;
           Alcotest.test_case "that only others come to" `Quick

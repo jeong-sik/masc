@@ -227,7 +227,8 @@ let is_as_written (edit : Models_edit.t) order =
       | Enable_job _ | Limit_job _ )
   | Limit_order { tokens = None; _ }
   | Add_step _ | Change_step _ | Drop_values _ | Move_step _ | Remove_step _ | New_order _
-  | Remove_order _ | Put_keepers _ | For_everybody _ | Replace_model _ | Move_account _
+  | Remove_order _ | Remove_orders _
+  | Put_keepers _ | For_everybody _ | Replace_model _ | Move_account _
   | Keep_aside _ | Put_in_order _ | Start_from _ | Leave_default _ | Follow_default _ ->
       false
 
@@ -236,7 +237,8 @@ let has_narrowed (edit : Models_edit.t) ~before settings =
     match edit with
     | Add_step { owner; _ } | Change_step { at = { owner; _ }; _ } -> owner = In_order order
     | Set _ | Drop_values _ | Move_step _ | Remove_step _ | New_order _ | Limit_order _
-    | Remove_order _ | Put_keepers _ | For_everybody _ | Replace_model _ | Move_account _
+    | Remove_order _ | Remove_orders _
+    | Put_keepers _ | For_everybody _ | Replace_model _ | Move_account _
     | Keep_aside _ | Put_in_order _ | Start_from _ | Leave_default _ | Follow_default _ ->
         false
   in

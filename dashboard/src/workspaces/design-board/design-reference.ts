@@ -54,8 +54,11 @@ export function ReferenceEditor({ reference, onUse }: {
   const [file, setFile] = useState(reference?.image?.file ?? null)
   const [error, setError] = useState<string | null>(null)
   const [reading, setReading] = useState(false)
+  const area = useRef<HTMLDivElement>(null)
   const active = useRef(true)
   useEffect(() => {
+    // A screenshot pasted immediately after opening belongs to this editor.
+    area.current?.focus({ preventScroll: true })
     active.current = true
     return () => { active.current = false }
   }, [])
@@ -93,7 +96,7 @@ export function ReferenceEditor({ reference, onUse }: {
   }
 
   return html`
-    <div className="db-hand db-reference" role="group" aria-label="참고 화면 가져오기"
+    <div ref=${area} tabIndex=${-1} className="db-hand db-reference" role="group" aria-label="참고 화면 가져오기"
       onDragOver=${(event: DragEvent) => event.preventDefault()}
       onDrop=${(event: DragEvent) => { event.preventDefault(); choose(extractTransferFiles(event.dataTransfer)) }}
       onPaste=${(event: ClipboardEvent) => {

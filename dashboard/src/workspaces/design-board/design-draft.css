@@ -8,6 +8,7 @@
 }
 
 .db-versions h1 {
+  overflow-wrap: anywhere;
   font-size: var(--fs-28);
   font-weight: 700;
   line-height: 1.25;
@@ -82,7 +83,18 @@
   margin-left: auto;
 }
 
+.db-beam:has(.db-revision-actions) {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.db-beam:has(.db-revision-actions) > .db-bar {
+  flex: none;
+}
+
 .db-room :is(.db-reference, .db-revision) {
+  min-height: 0;
   grid-template-columns: minmax(0, 1fr);
   color: var(--db-ink);
   line-height: 1.5;
@@ -90,6 +102,7 @@
 }
 
 .db-reference input[type="url"] {
+  min-width: 0;
   min-height: 44px;
   padding-inline: var(--sp-3);
   color: var(--db-ink);

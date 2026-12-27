@@ -115,7 +115,7 @@ export function RevisionRequest({ board, design, draft, reference }: {
           <button type="button" className="db-key db-soft" onClick=${() => { request.value = blank }}>새 요청 쓰기</button>
         </div>`
       case 'unconfirmed': return html`
-        <p role="alert">접수 여부를 확인하지 못했습니다. 같은 요청 번호로 다시 보낼 수 있습니다.</p>
+        <p role="alert">접수 여부를 확인하지 못했습니다. 새 요청을 써도 이전 요청은 취소되지 않습니다.</p>
         <div className="db-reference-row">
           <button type="button" className="db-key" disabled=${!available} onClick=${() => {
             if (request.peek() !== state) return
@@ -123,6 +123,7 @@ export function RevisionRequest({ board, design, draft, reference }: {
             void deliver(request, state.original, state.letter, currentSessionEpoch())
           }}>같은 요청 다시 보내기</button>
           ${chat}
+          <button type="button" className="db-key db-soft" onClick=${() => { request.value = blank }}>새 요청 쓰기</button>
         </div>`
       case 'writing': {
         const words = board.pins.of(design.design).filter(one => one.draft === draft)

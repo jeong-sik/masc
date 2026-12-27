@@ -134,6 +134,22 @@ it('keeps a previous link when a replacement is unsafe or undecodable', async ()
   expect(uploads).toHaveLength(0)
 })
 
+it('takes a pasted screenshot on opening and rejects a dropped page without replacing it', async () => {
+  openDraft()
+  await press('화면 가져오기')
+  const area = screen.getByRole('group', { name: '참고 화면 가져오기' })
+  expect(document.activeElement).toBe(area)
+  fireEvent.paste(area, { clipboardData: { files: [image] } })
+  await press('가져오기')
+  const picture = await screen.findByRole('img', { name: image.name })
+  await press('참고 화면 변경')
+  const page = new File(['<title>page</title>'], 'index.html', { type: 'text/html' })
+  fireEvent.drop(screen.getByRole('group', { name: '참고 화면 가져오기' }), { dataTransfer: { files: [page] } })
+  await screen.findByText(/PNG, JPEG/)
+  expect(picture.isConnected).toBe(true)
+  expect(uploads).toHaveLength(0)
+})
+
 it('queues the chosen pins for the design owner with no implicit transfer or answer', async () => {
   openDraft()
   await bringReference()
@@ -187,6 +203,23 @@ it('keeps the request editable without sending a partial message when the upload
   await screen.findByText(/첨부하지 못해/)
   expect(messages).toHaveLength(0)
   expect(screen.getByLabelText<HTMLTextAreaElement>('수정할 내용').value).toBe('먼저 확인해줘')
+})
+
+it('lets a different request go out after a lost response without replaying the earlier request', async () => {
+  const accept = respond
+  respond = body => messages.length === 1 ? chatResponse([]) : accept(body)
+  openDraft()
+  await ask()
+  enter('수정할 내용', '줄 맞춰줘')
+  fireEvent.click(sending())
+  await press('새 요청 쓰기')
+  expect(messages).toHaveLength(1)
+  enter('수정할 내용', '다른 색으로 보여줘')
+  fireEvent.click(sending())
+  await screen.findByText(/서버가 접수했습니다/)
+  expect(messages).toHaveLength(2)
+  expect(messages[1]?.request_id).not.toBe(messages[0]?.request_id)
+  expect(messages[1]?.message).not.toContain('줄 맞춰줘')
 })
 
 it('does not pass a pending attachment, reference or message to another session', async () => {

@@ -64,6 +64,7 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
     board, lot, drafts.length - 1, n => ({ name: `시안 ${n}`, number: n }), image, initialFrame,
   )
   const [open, setOpen] = useState<'findings' | 'reference' | 'revision' | null>(null)
+  const displayed = draft.shots.find(shot => shot.frame === frame)
   const missing = whyNoPicture(draft)
   const picked = (n: number) => design.rounds.some(({ answer }) => answer?.answer === 'this' && answer.draft === n)
   const foot = (index: number) => {
@@ -96,7 +97,10 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
       </div>
       ${missing !== null && html`<p>${missing}</p>`}
       ${draft.note !== '' && html`<p>${draft.note}</p>`}
-      <p>${draft.who} · ${formatRelativeTime(draft.at)}</p>
+      <p>
+        ${displayed && `${displayed.width}px · `}${draft.who} · ${formatRelativeTime(draft.at)}
+        ${image && ` · 참고 원본 ${image.width} × ${image.height}px`}
+      </p>
     <//>
     <footer className="db-beam">
       <${DesignWord} pinning=${pinning} />

@@ -29,6 +29,9 @@ type error = Invalid_input of string | Conflict | Unknown_operation | Corrupt of
   | Settlement_failed of {primary:error;cleanup:string}
 (** [Conflict] means a stable operation was reused with another payload or a
     settled recipient/commit was contradicted. No mutation is made. *)
+val workspace_request_id : caller:string -> operation_id:Request_id.t -> (Request_id.t, error) result
+(** The id of the workspace message an operation sends: "wmsg-" and 16 bytes,
+    as 32 lowercase hex digits, of the digest of its caller and its own id. *)
 type receipt = { record : record; settlement_error : string option }
 (** A successful append remains acknowledged even if descriptor cleanup fails.
     [settlement_error] is evidence to report, not authorization to replay. *)

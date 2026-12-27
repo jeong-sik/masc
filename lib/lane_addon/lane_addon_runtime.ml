@@ -3,7 +3,8 @@ module Fleet_ledger = Lane_addon_broadcast_delivery
 module Lifecycle = Lane_addon_lifecycle
 open Result.Syntax
 
-type evidence_destination = Preserve_only | To_keeper of Keeper_id.Keeper_name.t | To_broadcast
+type evidence_destination = Preserve_only | To_keeper of Keeper_id.Keeper_name.t
+  | To_broadcast of Fleet_ledger.Request_id.t
 type evidence_delivery = Delivery_receipt of Yojson.Safe.t | Delivery_failed of string
   | Delivery_outcome_unknown of string | Delivery_pending_commit of string
 exception Fleet_commit_uncertain of string
@@ -145,7 +146,10 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
       let* destination = match broadcast, judged_keeper, List.assoc_opt "keeper_name" args with
         | true, Some _, (None | Some _) | true, None, Some _ ->
             Error (Lane_addon_operation.Request_rejected "choose Broadcast or one Keeper, not both")
-        | true, None, None -> Ok To_broadcast
+        | true, None, None ->
+            let* text = Lane_addon_operation.request_result (Lane_addon_json.text args "request_id") in
+            Lane_addon_operation.request_result (Fleet_ledger.Request_id.of_string text)
+            |> Result.map (fun operation_id -> To_broadcast operation_id)
         | false, Some k, (None | Some _) -> Ok (To_keeper k)
         | false, None, (None | Some `Null) -> Ok Preserve_only
         | false, None, Some (`String raw) ->
@@ -155,11 +159,8 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
                  Error (Lane_addon_operation.Request_rejected (Printf.sprintf "invalid keeper_name %S: %s" raw detail)))
         | false, None, Some (`Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
             Error (Lane_addon_operation.Request_rejected "keeper_name must be a string") in
-      let* broadcast_request_id = match destination, List.assoc_opt "request_id" args with
-        | To_broadcast, _ ->
-            let* value=Lane_addon_operation.request_result (Lane_addon_json.text args "request_id") in
-            let* _valid=Lane_addon_operation.request_result (Fleet_ledger.Request_id.of_string value) in Ok (Some value)
-        | (Preserve_only | To_keeper _), None -> Ok None
+      let* () = match destination, List.assoc_opt "request_id" args with
+        | To_broadcast _, _ | (Preserve_only | To_keeper _), None -> Ok ()
         | (Preserve_only | To_keeper _), Some _ -> Error (Lane_addon_operation.Request_rejected "request_id is only used with Broadcast") in
       let* id = Lane_addon_operation.request_result (Lane_addon_json.text args "instance_id") in
       let* ids = match List.assoc_opt "row_ids" args with
@@ -176,7 +177,7 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
             ~allow_unregistered_for_admin:false
             ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)
           |> Result.map_error Lane_addon_visibility.refused
-        | Preserve_only | To_broadcast -> Ok ()
+        | Preserve_only | To_broadcast _ -> Ok ()
       in
       let freeze_with_visibility () =
         let* binding, visibility = match Hashtbl.find_opt m.Lane_addon_instance.entries id with
@@ -197,40 +198,31 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
       let freeze () = Result.map fst (freeze_with_visibility ()) in
       (match destination with
        | Preserve_only -> freeze ()
-       | To_keeper _ | To_broadcast ->
+       | To_keeper _ | To_broadcast _ ->
            let destination_name = match destination with
-             | To_keeper _ -> "keeper" | To_broadcast -> "broadcast" | Preserve_only -> "preserve" in
+             | To_keeper _ -> "keeper" | To_broadcast _ -> "broadcast" | Preserve_only -> "preserve" in
            let deliver () =
              let* caller = match caller with
                | Some value when String.trim value <> "" -> Ok value
                | _ -> Error "evidence delivery requires an authenticated caller" in
-             let* broadcast_request, evidence = match destination with
-               | To_broadcast ->
-                   let* request_id = Option.to_result ~none:"Broadcast request identity is missing" broadcast_request_id in
+             let* evidence = match destination with
+               | To_broadcast operation_id ->
                    Lane_addon_fleet_broadcast.prepare_broadcast m ~base_path:config.base_path ~caller ~access
                      ~keeper_caller
-                     ~instance_id:id ~request_id ~row_ids:ids
+                     ~instance_id:id ~operation_id ~row_ids:ids
                      ~freeze:(fun () -> freeze_with_visibility () |> Result.map_error Lane_addon_operation.error_to_string)
-                   |> Result.map (fun (id,evidence) -> Some id,evidence)
                | To_keeper _ | Preserve_only ->
                    let* frozen = freeze () |> Result.map_error Lane_addon_operation.error_to_string in
                    Lane_addon_instance.offload (fun () -> Lane_addon_store.publish_for_keeper
-                     ~base_path:config.base_path m.Lane_addon_instance.store frozen)
-                   |> Result.map (fun evidence -> None,evidence) in
+                     ~base_path:config.base_path m.Lane_addon_instance.store frozen) in
              let* fields = Lane_addon_json.object_ evidence in let* prompt = Lane_addon_json.text fields "message" in
              let receipt = try (match destination with
                | To_keeper keeper_name ->
                    let* handler = match !delivery_handler with
                      | Some handler -> Ok handler | None -> Error "Keeper evidence delivery is unavailable" in
                    handler ~config ~caller ~keeper_caller ~keeper_name ~prompt
-               | To_broadcast ->
-                   let* request_id = match broadcast_request with
-                     | Some id -> Ok id | None -> Error "Broadcast request identity is missing" in
-                   let* operation=match broadcast_request_id with
-                     | Some value -> Ok value | None -> Error "Broadcast operation identity is missing" in
-                   let* record=Lane_addon_fleet_broadcast.admit_fleet m ~config ~caller ~access ~request_id:operation evidence in
-                   let* () = if Fleet_ledger.Request_id.to_string record.workspace_request_id<>request_id then
-                     Error "Fleet durable identity contradicts prepared evidence" else Ok () in
+               | To_broadcast operation_id ->
+                   let* record=Lane_addon_fleet_broadcast.admit_fleet m ~config ~caller ~access ~operation_id evidence in
                    m.Lane_addon_instance.fleet_nudge ();
                    let delivery=match Lane_addon_fleet_broadcast.commit_fleet m ~config record with
                      | Ok delivery -> delivery
@@ -249,19 +241,17 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
              | Ok result -> Ok result
              | Error message ->
                  let* frozen = freeze () in Ok (frozen, Delivery_failed message) in
-           let recipient_fields = match destination with
+           let destination_fields = match destination with
              | To_keeper name -> ["keeper_name", `String (Keeper_id.Keeper_name.to_string name)]
-             | To_broadcast | Preserve_only -> [] in
+             | To_broadcast operation_id -> ["request_id", `String (Fleet_ledger.Request_id.to_string operation_id)]
+             | Preserve_only -> [] in
            let delivery_fields = match receipt with
-             | Delivery_receipt receipt -> ["status", `String (match destination with To_broadcast -> "committed"
+             | Delivery_receipt receipt -> ["status", `String (match destination with To_broadcast _ -> "committed"
                    | To_keeper _ | Preserve_only -> "accepted"); "receipt", receipt]
              | Delivery_failed message -> ["status", `String "failed"; "error", `String message]
              | Delivery_pending_commit message -> ["status",`String "pending_commit";"detail",`String message]
              | Delivery_outcome_unknown message -> ["status",`String "outcome_unknown";"error",`String message] in
-           let delivery = `Assoc (("destination",`String destination_name) :: recipient_fields @ delivery_fields) in
-           let delivery = match broadcast_request_id, delivery with
-             | Some request_id, `Assoc fields -> `Assoc (("request_id",`String request_id) :: fields)
-             | _ -> delivery in
+           let delivery = `Assoc (("destination",`String destination_name) :: destination_fields @ delivery_fields) in
            let* fields = Lane_addon_operation.runtime_result (Lane_addon_json.object_ published) in Ok (`Assoc (("delivery", delivery) :: fields))))
   | Lane_addon_operation.Attach -> unattributed (
       let attempt () =

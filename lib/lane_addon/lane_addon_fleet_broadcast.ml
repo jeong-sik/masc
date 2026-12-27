@@ -19,7 +19,7 @@ let fleet_store m = Fleet_ledger.create ~root:(Filename.concat (Lane_addon_store
 let observe_fleet_settlement (receipt : Fleet_ledger.receipt) =
   Option.iter (fun detail -> Log.Misc.warn "Lane Fleet durable result has descriptor settlement failure: %s" detail)
     receipt.settlement_error
-let admit_fleet m ~config ~caller ~access ~request_id evidence =
+let admit_fleet m ~config ~caller ~access ~operation_id evidence =
   let* backend = match !fleet_backend with Some value -> Ok value
     | None -> Error "Fleet delivery host boundary is unavailable" in
   let* fields=Lane_addon_json.object_ evidence in let* content=Lane_addon_json.text fields "message" in
@@ -31,7 +31,6 @@ let admit_fleet m ~config ~caller ~access ~request_id evidence =
             Ok (Agent_core_sha256.to_hex reference.sha256)
         | Not_normalized_artifact_ref | Invalid_normalized_artifact_ref _ -> Error "published evidence artifact is invalid")
     | None -> Error "published evidence artifact is missing" in
-  let* operation_id=Fleet_ledger.Request_id.of_string request_id in
   let ledger=fleet_store m in
   let* previous=Lane_addon_instance.offload (fun () -> Fleet_ledger.find ledger ~caller ~operation_id) |> fleet_result in
   let* sender_authority,recipients=match previous with
@@ -147,7 +146,7 @@ let recover_fleet ~config ~sw = Eio_context.run_on_owner_domain (fun () ->
             Ok ())) names;
   Ok ())
 
-let prepare_broadcast m ~base_path ~caller ~access ~keeper_caller ~instance_id ~request_id ~row_ids ~freeze =
+let prepare_broadcast m ~base_path ~caller ~access ~keeper_caller ~instance_id ~operation_id ~row_ids ~freeze =
   let* () = match access with
     | Lane_addon_sources.Operator_configuration -> Ok ()
     | Keeper keeper when String.equal keeper caller -> Ok ()
@@ -155,10 +154,9 @@ let prepare_broadcast m ~base_path ~caller ~access ~keeper_caller ~instance_id ~
   let identity = `Assoc ["caller",`String caller;"instance_id",`String instance_id;
     "row_ids",`List (List.sort String.compare row_ids |> List.map (fun id -> `String id))] in
   let input_digest = Agent_core_sha256.hex (Yojson.Safe.to_string identity) in
-  let request_digest = Agent_core_sha256.hex (Yojson.Safe.to_string
-    (`List [`String caller;`String request_id])) in
-  (* Workspace request IDs carry 16 bytes, encoded as 32 lowercase hex digits. *)
-  let broadcast_id = "wmsg-" ^ String.sub request_digest 0 32 in
+  let request_id = Fleet_ledger.Request_id.to_string operation_id in
+  let* broadcast_id = fleet_result (Fleet_ledger.workspace_request_id ~caller ~operation_id) in
+  let broadcast_id = Fleet_ledger.Request_id.to_string broadcast_id in
   Eio.Mutex.use_ro m.Lane_addon_instance.broadcast_mutex (fun () ->
     let* previous = Lane_addon_instance.offload (fun () -> Lane_addon_store.load_broadcast m.Lane_addon_instance.store ~instance_id ~request_id:broadcast_id) in
     match previous with
@@ -177,7 +175,7 @@ let prepare_broadcast m ~base_path ~caller ~access ~keeper_caller ~instance_id ~
           && List.assoc_opt "identity" fields = Some identity)
         then Error "Broadcast identity belongs to different evidence"
         else (match List.assoc_opt "evidence" fields with
-          | Some (`Assoc _ as evidence) -> Ok (broadcast_id, evidence)
+          | Some (`Assoc _ as evidence) -> Ok evidence
           | _ -> Error "retained Broadcast record has no exact published evidence")
     | None ->
         let* frozen, visibility = freeze () in
@@ -187,7 +185,7 @@ let prepare_broadcast m ~base_path ~caller ~access ~keeper_caller ~instance_id ~
           "identity",identity;"visibility",Lane_addon_visibility.visibility_to_json visibility;"evidence",evidence] in
         let* () = Lane_addon_instance.offload (fun () -> Lane_addon_store.save_broadcast m.Lane_addon_instance.store
           ~instance_id ~request_id:broadcast_id record) in
-        Ok (broadcast_id, evidence))
+        Ok evidence)
 
 let fleet_services : (string,unit -> unit) Hashtbl.t = Hashtbl.create 4
 let start_fleet_service ~config ~sw ~clock =

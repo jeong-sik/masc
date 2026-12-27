@@ -19,7 +19,8 @@ val fleet_backend : fleet_backend option ref
 
 val admit_fleet :
   Lane_addon_instance.manager -> config:Workspace.config -> caller:string ->
-  access:Lane_addon_sources.access -> request_id:string -> Yojson.Safe.t ->
+  access:Lane_addon_sources.access ->
+  operation_id:Lane_addon_broadcast_delivery.Request_id.t -> Yojson.Safe.t ->
   (Lane_addon_broadcast_delivery.record, string) result
 
 type fleet_commit_error = Fleet_pending_commit of string | Fleet_uncertain_commit of string
@@ -32,8 +33,9 @@ val commit_fleet :
 val prepare_broadcast :
   Lane_addon_instance.manager -> base_path:string -> caller:string ->
   access:Lane_addon_sources.access -> keeper_caller:Keeper_access.caller ->
-  instance_id:string -> request_id:string -> row_ids:string list ->
+  instance_id:string -> operation_id:Lane_addon_broadcast_delivery.Request_id.t ->
+  row_ids:string list ->
   freeze:(unit -> (Yojson.Safe.t * Lane_addon_visibility.visibility, string) result) ->
-  (string * Yojson.Safe.t, string) result
+  (Yojson.Safe.t, string) result
 
 val fleet_services : (string, unit -> unit) Hashtbl.t

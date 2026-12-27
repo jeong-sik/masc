@@ -51,7 +51,8 @@ let validate (p : payload) =
 let identity caller operation_id = Agent_core_sha256.hex (Yojson.Safe.to_string
   (`List [`String caller;`String (Request_id.to_string operation_id)]))
 let path t caller operation_id = Filename.concat t.root (identity caller operation_id ^ ".jsonl")
-let request_id p = Request_id.of_string ("wmsg-" ^ String.sub (identity p.caller p.operation_id) 0 32)
+let workspace_request_id ~caller ~operation_id =
+  Request_id.of_string ("wmsg-" ^ String.sub (identity caller operation_id) 0 32)
   |> Result.map_error (fun e -> Invalid_input e)
 let exact keys = function
   | `Assoc fields when List.sort String.compare (List.map fst fields)=List.sort String.compare keys -> Ok fields
@@ -86,7 +87,7 @@ let initial json =
   let* () = validate payload |> Result.map_error (function
     | Invalid_input e -> Corrupt e
     | (Conflict | Unknown_operation | Corrupt _ | Io_error _ | Settlement_failed _) as e -> e) in
-  let* workspace_request_id = request_id payload in
+  let* workspace_request_id = workspace_request_id ~caller ~operation_id in
   Ok {payload;workspace_request_id;workspace=Uncommitted;
       recipients=List.map (fun name -> name,Pending None) recipients}
 let transition_state ~find_recipient ~set_recipient workspace recipients json =

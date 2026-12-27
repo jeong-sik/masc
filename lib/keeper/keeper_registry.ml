@@ -12,6 +12,12 @@ open Keeper_meta_contract
 include Keeper_registry_types
 include Keeper_registry_setup
 
+let bound_egress_proxy ~base_path ~keeper_name =
+  match get ~base_path keeper_name with
+  | Some entry -> Atomic.get entry.egress_proxy
+  | None -> None
+;;
+
 let set_turn_phase ~observation_token ~base_path name (turn_phase : packed_turn_phase) =
   (* Dispatch via [resolve_turn_phase_transition]: idempotent self-loops do
      not flip [changed] or emit a broadcast, and forbidden transitions raise

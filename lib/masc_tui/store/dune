@@ -4,6 +4,7 @@
  (name masc_tui_store)
  (wrapped true)
  (private_modules
+  keeper_network_choices
   rocq_inspector
   nav_scroll
   infra_list_rows
@@ -59,6 +60,7 @@
   update_reply_skill_read)
  (libraries
   masc.shared_types
+  masc.keeper_types_profile_sandbox
   masc.rocq_registry
   masc_tui_core
   masc_tui_keymap

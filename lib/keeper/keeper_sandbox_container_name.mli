@@ -28,17 +28,22 @@ type spec =
       (** The one-shot helper that reads and writes the work volume's claims
           marker. Stable across workspaces: the shared name is what
           serializes two workspaces' claim writes against each other. *)
+  | Micro_vm_volume_copy of
+      { keeper_name : string
+      ; base_path : string
+      }
+      (** The helper that copies a work volume. Its name has the workspace in
+          it, so one in another workspace does not stop this one. *)
   | Docker_persistent of
       { keeper_name : string
       ; network_mode : Keeper_types_profile_sandbox.network_mode
       ; base_path : string
-      ; image : string
+      ; launch : Keeper_sandbox_docker_launch.t
       ; user_identity_dir : string
             (** The host folder of the account files that the container mounts. *)
       }
-      (** The keeper-lifetime Docker container. Stable like the guest, and
-          also split by the resolved image reference and by the folder of the
-          mounted account files: one digest over both ends the name. *)
+      (** The keeper-lifetime Docker container. The image reference, resource
+          arguments and folder of mounted account files all affect reuse. *)
 
 type docker_launch =
   | Docker_read of { keeper_name : string }

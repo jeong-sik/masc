@@ -1,7 +1,11 @@
 """Guest boot configuration and work disk ownership without KVM or mkfs."""
 
+import json
 import os
 from pathlib import Path
+import secrets
+import socket
+import stat
 import sys
 import tempfile
 import unittest
@@ -138,6 +142,77 @@ class Provision(unittest.TestCase):
             check.assert_not_called()
             config.write_text('tap="tap0"\naddress="192.0.2.0/31"\ngateway="192.0.2.1"\n')
             self.assertIsNotNone(validate_plan(request, self.store).tap)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux Unix socket inventory required")
+    def test_policy_provisions_the_proxy_only_on_read_only_guest_media(self) -> None:
+        path = self.store / ("fc-" + secrets.token_hex(16))
+        token = secrets.token_hex(24)
+        url = f"http://masc:{token}@127.0.0.1:1022"
+        env = dict.fromkeys(("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY"), url)
+        request: dict[str, object] = {
+            **self.request, "labels": {**self.labels, "masc.mcp.network": "policy"},
+            "policy": {"socket": str(path), "port": 1022, "env": env},
+        }
+        config = b"remote_root=/masc-work"
+        self.config.write_bytes(config)
+
+        def format_disk(target: Path, *, size: int, source: Path, fs_id: UUID | None = None) -> None:
+            if fs_id is None:
+                declarations = (source / "masc-exec-shim.conf").read_text().splitlines()
+                settings = {key: value for key, value in (line.split("=", 1) for line in declarations)}
+                self.assertEqual(settings["remote_root"], "/masc-work")
+                self.assertEqual(settings["env_file"], "/run/masc/policy.env")
+                variables = source / Path(settings["env_file"]).name
+                self.assertEqual(stat.S_IMODE(variables.stat().st_mode), 0o400)
+                lines = variables.read_text().splitlines()
+                self.assertEqual({key: value for key, value in (line.split("=", 1) for line in lines)}, env)
+                for network_file in ("tap", "address", "gateway", "resolv.conf"):
+                    self.assertFalse((source / network_file).exists())
+            else:
+                self.assertFalse((source / "policy.env").exists())
+            self.make_disk(target, size=size, source=source, fs_id=fs_id)
+
+        with socket.socket(socket.AF_UNIX) as listener, patch.object(provision, "_format", format_disk):
+            listener.bind(str(path))
+            listener.listen()
+            self.assertNotIn(token, repr(validate_plan(request, self.store)))
+            machine = self._boot("policy", request)
+            self.assertNotIn("network-interfaces", machine)
+            self.assertNotIn(token, json.dumps(machine))
+            self.assertNotIn(str(path), json.dumps(machine))
+            self.assertEqual(self.config.read_bytes(), config)
+            self.assertNotIn("policy.env", validate_plan(self.request, self.store).payload)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux Unix socket inventory required")
+    def test_policy_refuses_other_modes_dns_and_inconsistent_or_injected_credentials(self) -> None:
+        path = self.store / ("fc-" + secrets.token_hex(16))
+        token = secrets.token_hex(24)
+        url = f"http://masc:{token}@127.0.0.1:1022"
+        env = dict.fromkeys(("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY"), url)
+        route = {"socket": str(path), "port": 1022, "env": env}
+        request = {**self.request, "labels": {**self.labels, "masc.mcp.network": "policy"},
+                   "policy": route}
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(path))
+            listener.listen()
+            for change in ({"port": True}, {"port": 1023}, {"tap": "tap0"},
+                           {"env": {"http_proxy": url}}, {"env": {**env, "no_proxy": "*"}},
+                           {"env": {**env, "HTTP_PROXY": url.replace(token, secrets.token_hex(24))}},
+                           {"env": dict.fromkeys(env, url.replace("127.0.0.1", "localhost"))},
+                           {"env": dict.fromkeys(env, url.replace(token, token[:-1]))},
+                           {"env": dict.fromkeys(env, url + "\nPATH=/tmp")}):
+                with self.assertRaises(ValueError) as refused:
+                    validate_plan({**request, "policy": {**route, **change}}, self.store)
+                self.assertNotIn(token, str(refused.exception))
+            for mode in ("none", "inherit"):
+                with self.assertRaises(ValueError):
+                    validate_plan({**request, "labels": {**self.labels, "masc.mcp.network": mode}},
+                                  self.store)
+            with self.assertRaises(ValueError):
+                validate_plan({**request, "dns": "192.0.2.1"}, self.store)
+            self.config.write_bytes(b"remote_root=/masc-work\n env_file = /other\n")
+            with self.assertRaises(ValueError):
+                validate_plan(request, self.store)
 
     def test_immutable_inputs_decide_guest_reuse(self) -> None:
         plan = validate_plan(self.request, self.store)

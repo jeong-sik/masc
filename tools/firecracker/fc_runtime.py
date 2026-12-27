@@ -12,9 +12,20 @@ import shutil
 
 from boot_plan import BootPlan, Refusal, Volume
 from fc_guest import CURRENT, Guest, load_guest, next_guest, records, select_guest, slot_for
+import fc_policy
 import fc_process as vm
-from fc_store import directory, image_at, locked, owned_file, private, sync_directory, write_json
+from fc_store import directory, image_at, locked, owned_file, private, sync_directory, tap_lease, write_json
 from provision import check_work_drive, prepare, verify_work_file, work_path
+
+_VSOCK = "v"
+
+
+def _verify_route(plan: BootPlan, run: Path) -> None:
+    tap = plan.tap
+    if tap is not None:
+        tap.verify()
+    if isinstance(plan.network, fc_policy.Policy) and not plan.network.connected_to(run / _VSOCK):
+        raise Refusal("Firecracker policy listener changed or is no longer available")
 
 
 def _require_owner(guest: Guest, owner_pid: int | None) -> None:
@@ -97,10 +108,10 @@ def ensure(store: Path, plan: BootPlan, command: tuple[str, ...],
         raise Refusal("Firecracker image missing, run masc-firecracker image import")
     new = next_guest(plan)
     run = new.run_dir(store)
-    vm.check_socket_path(run / "v")
+    vm.check_socket_path(run / _VSOCK)
     private(run.parent)
     slot = slot_for(store, new.volume)
-    with _writer(slot) as pending:
+    with _writer(slot) as pending, tap_lease(store, plan.tap, plan.volume_owner) as tap_fd:
         old = load_guest(slot)
         if replace_generation is not None and (old is None or old.generation != replace_generation):
             raise Refusal("guest changed since the failed agent check")
@@ -115,6 +126,7 @@ def ensure(store: Path, plan: BootPlan, command: tuple[str, ...],
                     vm.verify_disk_in_use(work_path(plan, store))
                     if (replace_generation is None and old.owner == new.owner
                             and old.fingerprint == new.fingerprint):
+                        _verify_route(plan, previous)
                         (previous / "provision.ext4").unlink(missing_ok=True)
                         return old.row(store, running=True, fresh=False)
         if slot.stat().st_dev != run.parent.stat().st_dev or os.path.lexists(run):
@@ -125,13 +137,19 @@ def ensure(store: Path, plan: BootPlan, command: tuple[str, ...],
         staging = pending / new.generation
         staging.mkdir(mode=0o700)
         _event(staging, "preparing guest disks")
-        machine = prepare(plan, store, run, image.kernel, image.rootfs, run / "v", staging=staging)
+        if isinstance(plan.network, fc_policy.Policy):
+            fc_policy.link(staging / _VSOCK).symlink_to(plan.network.socket)
+        machine = prepare(plan, store, run, image.kernel, image.rootfs, run / _VSOCK, staging=staging)
         write_json(staging / "machine.json", machine)
         with vm.pinned(new.owner) as caller:
             if caller is None:
                 raise Refusal("the requesting MASC server exited during guest preparation")
-        if old is not None:
+        # Recheck after both disk formatting and the old VMM's API round trip.
+        if old is None:
+            _verify_route(plan, staging)
+        else:
             with _observe(store, old) as fd:
+                _verify_route(plan, staging)
                 if fd is not None:
                     _stop(old.run_dir(store), fd, force=True)
             _remove(slot, old.run_dir(store))
@@ -147,7 +165,7 @@ def ensure(store: Path, plan: BootPlan, command: tuple[str, ...],
         launched = False
         try:
             vm.launch(command, run, new.generation, work_path(plan, store),
-                      lambda child: replace(new, child=child).save(slot))
+                      lambda child: replace(new, child=child).save(slot), tap_fd=tap_fd)
             launched = True
         finally:
             if not launched:
@@ -194,6 +212,13 @@ def stop(store: Path, workspace: str | None, name: str, generation: str | None,
                 _stop(run, fd, force=delete)
         if delete:
             _remove(slot, run)
+        elif os.path.lexists(run):
+            # A plain stop retains the record and logs. Only detach this
+            # generation's link, never unlink the MASC listener itself.
+            route = fc_policy.link(directory(run) / _VSOCK)
+            if route.is_symlink():
+                route.unlink()
+                sync_directory(run)
 
 
 def delete_volume(store: Path, volume: Volume) -> None:

@@ -1929,11 +1929,7 @@ let all =
       ~env_name:Env_config_sandbox.Hardening.pids_limit_env
       ~toml_key:Env_config_sandbox.Hardening.pids_limit_toml_key
       ~value_kind:(Integer Number_unit.Count)
-      ~consumers:
-        [ "Keeper_turn_sandbox_runtime_start"
-        ; "Keeper_sandbox_read_backend"
-        ; "Keeper_sandbox_control"
-        ]
+      ~consumers:[ "Keeper_sandbox_docker_launch" ]
       ~category:Sandbox
       "PID limit for hardened keeper containers"
   ; shipped_file_setting
@@ -1942,7 +1938,7 @@ let all =
       ~env_name:Env_config_sandbox.Hardening.nofile_limit_env
       ~toml_key:Env_config_sandbox.Hardening.nofile_limit_toml_key
       ~value_kind:(Integer Number_unit.Count)
-      ~consumers:[ "Keeper_sandbox_runtime_setup" ]
+      ~consumers:[ "Keeper_sandbox_docker_launch" ]
       ~category:Sandbox
       "Soft and hard nofile limit inside hardened keeper containers"
   ; shipped_file_setting
@@ -1950,11 +1946,7 @@ let all =
       ~env_name:Env_config_sandbox.Hardening.memory_env
       ~toml_key:Env_config_sandbox.Hardening.memory_toml_key
       ~value_kind:String
-      ~consumers:
-        [ "Keeper_turn_sandbox_runtime_start"
-        ; "Keeper_sandbox_read_backend"
-        ; "Keeper_sandbox_control"
-        ]
+      ~consumers:[ "Keeper_sandbox_docker_launch" ]
       ~category:Sandbox
       "Memory limit for hardened keeper containers"
   ; shipped_file_setting
@@ -1962,11 +1954,7 @@ let all =
       ~env_name:Env_config_sandbox.Hardening.tmpfs_size_env
       ~toml_key:Env_config_sandbox.Hardening.tmpfs_size_toml_key
       ~value_kind:String
-      ~consumers:
-        [ "Keeper_turn_sandbox_runtime_start"
-        ; "Keeper_sandbox_read_backend"
-        ; "Keeper_sandbox_control"
-        ]
+      ~consumers:[ "Keeper_sandbox_docker_launch" ]
       ~category:Sandbox
       "Writable /tmp tmpfs size for hardened keeper containers"
   ; shipped_file_setting

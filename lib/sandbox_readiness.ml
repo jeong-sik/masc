@@ -214,11 +214,15 @@ let recommend ~host entries =
 let state_id = function Service_ready -> "service_ready" | Missing_prerequisite _ -> "missing_prerequisite"
   | Unsupported_host _ -> "unsupported_host" | Unsupported_capability _ -> "unsupported_capability"
   | Probe_failed _ -> "probe_failed" | Needs_configuration _ -> "needs_configuration"
-let network_modes = function
-  | Docker | Nerdctl_kata | Firecracker -> [Keeper_types_profile_sandbox.Network_none; Network_inherit]
-  | Apple_container -> [Keeper_types_profile_sandbox.Network_none; Network_inherit; Network_policy]
+let network_modes (backend : backend) : Keeper_types_profile_sandbox.network_mode list =
+  match backend with
   | Microsandbox -> []
-  | Remote_ssh -> [Keeper_types_profile_sandbox.Network_inherit]
+  | Remote_ssh -> [Network_inherit]
+  | Docker -> [Network_none; Network_inherit]
+  | Apple_container | Firecracker | Nerdctl_kata ->
+    match Option.bind (microvm_backend backend) Keeper_microvm_backend.policy_transport with
+    | Some _ -> [Network_none; Network_inherit; Network_policy]
+    | None -> [Network_none; Network_inherit]
 let boundaries backend =
   match profile backend with
   | Keeper_sandbox_config.Docker -> "container", "host_mount"

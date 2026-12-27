@@ -88,13 +88,21 @@ let test_recommendation () =
     (S.recommend ~host:mac [probe mac [] S.Docker] = None);
   let msb = probe linux [] S.Microsandbox in
   check bool "msb is unsupported even before executable discovery" true
-    (match msb.state with S.Unsupported_capability _ -> true | _ -> false)
+    (match msb.state with S.Unsupported_capability _ -> true | _ -> false);
+  let open Yojson.Safe.Util in
+  let catalog = S.catalog_json ~host:linux [msb] in
+  match member "candidates" catalog |> to_list with
+  | [row] ->
+    check (list string) "the unsupported runtime advertises no network mode" []
+      (row |> member "capabilities" |> member "network_modes" |> to_list |> List.map to_string)
+  | _ -> fail "missing or ambiguous Microsandbox catalog entry"
+let kata_info = ["nerdctl";"info";"--format";"{{json .}}"], Ok {|{"OSType":"linux"}|}
+let kata_ready = [kata_info; ["kata-runtime";"check";"--no-network-checks"], Ok ""]
 let test_kata_prerequisites () =
-  let info = ["nerdctl";"info";"--format";"{{json .}}"], Ok {|{"OSType":"linux"}|} in
   check bool "containerd alone is insufficient" true
-    ((probe linux [info] S.Nerdctl_kata).state <> S.Service_ready);
+    ((probe linux [kata_info] S.Nerdctl_kata).state <> S.Service_ready);
   check bool "Kata host check required" true
-    ((probe linux [info; ["kata-runtime";"check";"--no-network-checks"],Ok ""] S.Nerdctl_kata).state = S.Service_ready)
+    ((probe linux kata_ready S.Nerdctl_kata).state = S.Service_ready)
 
 let test_firecracker_prerequisites () =
   let host_check = ["masc-firecracker"; "check"] in
@@ -113,15 +121,18 @@ let test_firecracker_prerequisites () =
       let entry = probe host ready S.Firecracker in
       check bool "host check succeeds without claiming guest verification" true
         (entry.state = S.Service_ready && entry.guest_verification = S.Not_run);
-      let catalog = S.catalog_json ~host [entry] in
+      let catalog = S.catalog_json ~host [entry; probe host kata_ready S.Nerdctl_kata] in
       check bool "explicit selection only" true (member "recommended" catalog = `Null);
-      let row = match member "candidates" catalog |> to_list with
-        | [row] -> row | _ -> fail "expected the requested Firecracker candidate" in
+      let offers_policy row =
+        row |> member "capabilities" |> member "network_modes" |> to_list
+        |> List.exists (fun mode ->
+          Keeper_types_profile_sandbox.network_mode_of_string (to_string mode)
+          = Some Keeper_types_profile_sandbox.Network_policy) in
+      let row = match member "candidates" catalog |> to_list |> List.filter offers_policy with
+        | [row] -> row | _ -> fail "expected only Firecracker to offer policy on Linux" in
       check (list string) "setup selects the direct backend"
         ["--sandbox-profile"; "microvm"; "--microvm-backend"; "firecracker"]
-        (member "setup_args" row |> to_list |> List.map to_string);
-      check bool "no proxy-enforced networking offered" false
-        (row |> member "capabilities" |> member "network_modes" |> to_list |> List.mem (`String "policy")))
+        (member "setup_args" row |> to_list |> List.map to_string))
     [S.Linux S.Arm64; S.Linux S.X64]
 (* The wizard reaches a microVM backend only through the catalog row's
    setup_args, which name it outright: setup refuses a microvm profile that

@@ -2,29 +2,31 @@
 
 The operator runbook for `network_mode = "policy"`.
 
-On Docker and supported microVM backends, `none` disables external networking
-and `inherit` uses the runtime's network. On Apple Container, `policy` routes
-guest egress through a MASC proxy that checks each destination against the
+Docker and microVM guests default to `none`, which disables external networking.
+`inherit` uses the runtime's network. On Apple Container and Firecracker,
+`policy` gives the guest one outbound route through its Keeper's authenticated
+CONNECT proxy. The proxy checks each requested host and port against the
 Keeper's allowlist.
-
-The lane is fail-closed at the network, not at an environment variable. A
-subprocess that opens its own socket does not get out, because the guest is
-on a host-only network with no route except the proxy.
 
 ## Availability
 
 | Backend | Policy lane |
 |---|---|
 | `microvm` + `apple_container` | Available |
-| `microvm` + `firecracker` | Refused. A dedicated TAP has no proxy-only route. See [Firecracker networking](../guides/FIRECRACKER.md#네트워크를-쓰는-경우). |
+| `microvm` + `firecracker` | Available over vsock. Only `inherit` needs a [dedicated TAP](../guides/FIRECRACKER.md#네트워크를-쓰는-경우). |
 | `microvm` + `microsandbox` | Refused — msb's network profiles are unmeasured, and msb does not boot under masc today |
 | `microvm` + `nerdctl_kata` | Refused — a Kata guest's egress boundary is unmeasured |
 | `docker` | Refused — the Docker egress boundary is unmeasured |
 | `remote_ssh` | Refused — an endpoint's network is its own host's policy |
 
-Each refusal names what has to be measured before it can be lifted. A mode
-that is policy on one backend and advice on another is worse than one that
-says no, so none of them fall back to `inherit`.
+The dashboard and terminal read `policy_backends` from the server's
+`keeper.network_mode` schema. Use the clients and server from the same revision.
+When the runtime is unset, the editors check the server's default. It is
+Apple Container on macOS. Select Firecracker explicitly on Linux.
+The Docker and SSH profiles reject `policy` when MASC reads the declaration.
+A saved microVM declaration can still name a backend without a policy
+transport. In that case MASC opens no proxy and refuses to boot the guest.
+It never switches to `inherit`.
 
 For `remote_ssh`, set egress rules on the endpoint. See
 [Choose a Keeper sandbox](../KEEPER-USER-MANUAL.md#choose-a-keeper-sandbox)
@@ -103,7 +105,9 @@ an empty allowlist admits nothing. Omitting the table is not permission.
 
 ## 2. Put the keeper in the lane
 
-In `<base>/.masc/config/keepers/<name>.toml`:
+Set these keys under `[keeper]` in `<base>/.masc/config/keepers/<name>.toml`.
+Use `apple_container` on macOS or `firecracker` on Linux/KVM. The selected
+backend must have a promoted build of the Keeper's `sandbox_image`.
 
 ```toml
 sandbox_profile = "microvm"
@@ -111,9 +115,9 @@ microvm_backend = "apple_container"
 network_mode = "policy"
 ```
 
-The proxy starts when the keeper is turned on. A keeper that was already
-running when its mode became `policy` has none, and its guest is refused
-(`microvm_policy_proxy_unknown`) until the keeper is turned off and on once.
+The proxy starts with the Keeper. If you edit the file while the Keeper is
+running, pause and restart the Keeper to start its listener. A policy guest
+cannot start without its proxy.
 
 `network_mode` is the keeper's declaration; `[egress.keepers.<name>]` is the
 operator's answer to it. They are apart for the same reason
@@ -123,7 +127,17 @@ say.
 
 ## 3. What the guest sees
 
-Two flags, and both are the policy rather than a default:
+### Firecracker
+
+MASC starts the guest with only loopback, without a virtual network card,
+TAP or guest DNS server. The shim relays connections from `127.0.0.1:1022` over vsock
+to the Keeper's private Unix socket on the host. The proxy resolves names
+after authentication and the allowlist check. When the listener changes,
+the next turn boots a new guest on the same work disk.
+
+### Apple Container
+
+MASC starts the guest with two network flags.
 
 - `--network <keeper-specific-name>` — a host-only network owned by one
   Keeper, not a network shared by the fleet. For example, Keeper `probe` uses
@@ -141,27 +155,19 @@ Two flags, and both are the policy rather than a default:
   name, after the allowlist has judged it. One resolver, downstream of the
   matcher.
 
-The guest is told where the proxy is through four environment variables set
-on its boot — `http_proxy`, `https_proxy`, and both upper-case spellings.
-All four, because the common clients do not agree on which they read: curl
-and wget take the lower-case names, many Go and Java clients take the
-upper-case ones, and `gh` inherits whichever its libc build honours. Setting
-one and not the other is how a keeper reaches the proxy for `git` and
-silently finds no route for `gh`.
+MASC reads the gateway from the Keeper's network at boot and uses it as the
+proxy address.
 
-The value is an address, not a name, because the guest has no resolver. The
-address is the policy network's own gateway, read from the network at boot:
-container assigns the subnet, so a fixed address would be right only until a
-host had a network on that one already.
+### Proxy clients on both backends
 
-`NO_PROXY` is deliberately absent. An exception list there would be a second
-allowlist, one the proxy never sees and cannot record.
+Commands receive `http_proxy`, `https_proxy`, `HTTP_PROXY` and `HTTPS_PROXY`.
+The URLs contain proxy credentials. Keep them out of logs and support reports.
+MASC leaves `NO_PROXY` unset. A client that ignores the proxy has no direct
+external route.
 
-This is convenience, not enforcement. A client that ignores these finds no
-route rather than a way around — the enforcement point is the host-only
-network, not this list. A guest that is never handed them is merely stuck,
-so a boot that does not know the proxy's address is refused rather than
-started.
+For a failed CONNECT, check the proxy's HTTP response. A `407` indicates
+missing or invalid authentication. A `403` indicates a rejected request or
+destination. A `502` means the proxy failed to reach an admitted destination.
 
 ## 4. Reading what a keeper reached
 

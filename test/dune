@@ -783,6 +783,11 @@
   test_keeper_sandbox_runner
   test_keeper_sandbox_read_runner
   test_keeper_volume_gc
+  test_keeper_microvm_old_volume_removal
+  test_keeper_microvm_old_volumes
+  test_keeper_microvm_volume_choice
+  test_keeper_microvm_volume_copy
+  test_keeper_microvm_volume_asking
   test_keeper_transition_audit
   test_keeper_tool_search_files_containment
   test_keeper_efficiency_protocol
@@ -1164,6 +1169,11 @@
   test_keeper_sandbox_runner
   test_keeper_sandbox_read_runner
   test_keeper_volume_gc
+  test_keeper_microvm_old_volume_removal
+  test_keeper_microvm_old_volumes
+  test_keeper_microvm_volume_choice
+  test_keeper_microvm_volume_copy
+  test_keeper_microvm_volume_asking
   test_keeper_transition_audit
   test_keeper_tool_search_files_containment
   test_keeper_efficiency_protocol
@@ -1320,7 +1330,7 @@
  (modules test_keeper_supervisor)
  (libraries
   masc_test_deps
-  masc.embedded_config masc.config))
+  masc.embedded_config masc.config masc.egress_proxy_decision))
 
 
 (test
@@ -3688,7 +3698,7 @@
 
 (test
  (name test_keeper_tool_read_window)
- (modules test_keeper_tool_read_window)
+ (modules test_keeper_tool_read_window test_keeper_tool_docker_limits)
  (libraries masc_test_deps))
 
 ; Manual Test workflow suite=test_keeper_tool_read_window,keeper_docker_read_series
@@ -3870,6 +3880,7 @@
   masc.config
   masc.config_dir_resolver
   masc.egress_host
+  masc.egress_proxy_net
   masc.fs_compat
   masc_test_deps
   unix

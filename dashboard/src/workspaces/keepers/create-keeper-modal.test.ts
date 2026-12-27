@@ -289,6 +289,10 @@ describe('Keeper creation asks for a name and a role', () => {
 describe('Keeper creation asks where its commands run', () => {
   const endpoint = field('keeper', 'remote_endpoint', { type: 'string' }, null)
   const backend = field('keeper', 'microvm_backend', { type: 'enum', values: ['apple_container', 'microsandbox', 'nerdctl_kata', 'firecracker'] }, null)
+  const network = {
+    ...field('keeper', 'network_mode', { type: 'enum', values: ['none', 'inherit', 'policy'] }, 'none'),
+    policy_backends: ['firecracker', 'apple_container'],
+  }
 
   beforeEach(() => {
     vi.resetAllMocks()
@@ -361,7 +365,7 @@ describe('Keeper creation asks where its commands run', () => {
   })
 
   it('lets microVM leave its runtime to the host and sends one only when picked', async () => {
-    schema([instructions, profile, image, endpoint, backend])
+    schema([instructions, profile, image, endpoint, backend, network])
     const { view, create, onCreated, enterRole } = form()
     fireEvent.change(await view.findByRole('combobox', { name: '실행 환경' }), { target: { value: 'microvm' } })
     enterRole()
@@ -382,6 +386,48 @@ describe('Keeper creation asks where its commands run', () => {
         changes: [withRole, set(profile, 'microvm'), set(image, 'base'), set(backend, runtime)],
       }))
     }
+  })
+
+  it('uses the advertised host default for policy without writing it to the new Keeper', async () => {
+    schema([instructions, profile, image, { ...backend, default_value: 'apple_container' }, network])
+    const { view, create, onCreated, enterRole } = form()
+    fireEvent.change(await view.findByRole('combobox', { name: '실행 환경' }), { target: { value: 'microvm' } })
+    enterRole()
+    fireEvent.change(view.getByRole('combobox', { name: '샌드박스 이미지' }), { target: { value: 'base' } })
+    fireEvent.change(view.getByRole('combobox', { name: '네트워크 접근' }), { target: { value: 'policy' } })
+    create()
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('keeper-alpha'))
+    expect(postConfigPatchApi).toHaveBeenCalledWith(expect.objectContaining({
+      changes: [withRole, set(profile, 'microvm'), set(image, 'base'), set(network, 'policy')],
+    }))
+  })
+
+  it('sends an explicit Firecracker policy and blocks a conflicting runtime change', async () => {
+    schema([instructions, profile, image, backend, { ...network, policy_backends: ['firecracker'] }])
+    const { view, create, onCreated, enterRole } = form()
+    fireEvent.change(await view.findByRole('combobox', { name: '실행 환경' }), { target: { value: 'microvm' } })
+    enterRole()
+    fireEvent.change(view.getByRole('combobox', { name: '샌드박스 이미지' }), { target: { value: 'base' } })
+    const runtime = view.getByRole('combobox', { name: 'microVM 런타임' })
+    const access = view.getByRole('combobox', { name: '네트워크 접근' }) as HTMLSelectElement
+    expect([...access.options].some(option => option.value === 'policy')).toBe(false)
+    fireEvent.change(runtime, { target: { value: 'firecracker' } })
+    fireEvent.change(access, { target: { value: 'policy' } })
+    fireEvent.change(runtime, { target: { value: '' } })
+    create()
+    expect(postConfigPatchApi).not.toHaveBeenCalled()
+    for (const value of ['apple_container', 'nerdctl_kata']) {
+      fireEvent.change(runtime, { target: { value } })
+      expect(access.value).toBe('policy')
+      create()
+      expect(postConfigPatchApi).not.toHaveBeenCalled()
+    }
+    fireEvent.change(runtime, { target: { value: 'firecracker' } })
+    create()
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('keeper-alpha'))
+    expect(postConfigPatchApi).toHaveBeenCalledWith(expect.objectContaining({
+      changes: [withRole, set(profile, 'microvm'), set(image, 'base'), set(backend, 'firecracker'), set(network, 'policy')],
+    }))
   })
 
   it('takes a typed image name when the server sends a line instead of its list', async () => {

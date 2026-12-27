@@ -72,7 +72,7 @@ let microvm_shim_host_dir (t : t) =
 ;;
 
 (* RFC guest-shim-config-follows-its-image D4: the guest mounts the config
-   of the image it boots from. [t.image] was resolved from this same meta, so
+   of the image it boots from. [image t] was resolved from this same meta, so
    a boot that gets here resolved this name. The name check keeps the
    directory one path component even if that ever stops holding. *)
 let microvm_shim_config_host_dir (t : t) =
@@ -161,7 +161,7 @@ let claim_work_volume_at_boot (t : t) ~backend ~volume_name ~timeout_sec =
     let claimant =
       Keeper_sandbox_runtime_setup.normalize_base_path_for_hash t.config.base_path
     in
-    (match t.image with
+    (match image t with
      | Error error ->
        Error ("microvm_volume_claim_unconfirmed: " ^ image_unresolved_message error)
      | Ok image ->
@@ -202,7 +202,8 @@ let microvm_guest_provisions ?apple_volumes (t : t) ~backend ~(shim : boot_shim)
       | Keeper_microvm_backend.Apple_container, None ->
         Result.map Option.some
           (resolve_apple_volume_names
-             ~base_path:t.config.base_path ~keeper_name:t.meta.name ~timeout_sec)
+             ~base_path:t.config.base_path ~keeper_name:t.meta.name
+             ~created_at:t.meta.created_at ~timeout_sec)
       | (Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Nerdctl_kata), _ ->
         Ok None
     in

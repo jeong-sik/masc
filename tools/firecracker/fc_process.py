@@ -205,7 +205,7 @@ def verify_disk_in_use(disk: Path) -> None:
             raise Refusal("running Firecracker does not hold the requested disk")
 
 
-def _child(read: int, write: int, disk_fd: int, argv: tuple[str, ...], run: Path) -> NoReturn:
+def _child(read: int, write: int, leases: tuple[int, ...], argv: tuple[str, ...], run: Path) -> NoReturn:
     try:
         os.close(write)
         os.setsid()
@@ -213,13 +213,16 @@ def _child(read: int, write: int, disk_fd: int, argv: tuple[str, ...], run: Path
         # The parent owns the slot lock. EOF before publication means the
         # parent died and this generation must never open the work volume.
         if os.read(read, 1) == b"\x01":
+            # Save the locks above every destination before remapping:
+            # the TAP can already occupy the disk's destination or vice versa.
+            first_unused = _DISK_FD + len(leases)
+            kept = tuple(fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, first_unused) for fd in leases)
             null = os.open(os.devnull, os.O_RDWR)
             for target in (0, 1, 2):
                 os.dup2(null, target)
-            if disk_fd != _DISK_FD:
-                os.dup2(disk_fd, _DISK_FD)
-            os.set_inheritable(_DISK_FD, True)
-            os.closerange(_DISK_FD + 1, os.sysconf("SC_OPEN_MAX"))
+            for target, source in enumerate(kept, _DISK_FD):
+                os.dup2(source, target, inheritable=True)
+            os.closerange(first_unused, os.sysconf("SC_OPEN_MAX"))
             os.execve(argv[0], argv, {"PATH": os.defpath})
     finally:
         os._exit(os.EX_OSERR)
@@ -247,7 +250,7 @@ def _await_api(fd: int, pid: int, run: Path, generation: str) -> None:
 
 
 def launch(command: tuple[str, ...], run: Path, generation: str, disk: Path,
-           publish: Callable[[Process], None]) -> None:
+           publish: Callable[[Process], None], *, tap_fd: int | None) -> None:
     """Fork in the single-threaded Linux CLI, never in the multi-domain MASC server."""
     # The calling service may ignore SIGCHLD. Preserve this child's exit
     # status until the launcher has read it and released the pidfd.
@@ -265,7 +268,8 @@ def launch(command: tuple[str, ...], run: Path, generation: str, disk: Path,
             os.close(write)
             raise
         if not pid:
-            _child(read, write, disk_fd, argv, run)
+            leases = (disk_fd,) if tap_fd is None else (disk_fd, tap_fd)
+            _child(read, write, leases, argv, run)
         os.close(read)
     running = False
     try:

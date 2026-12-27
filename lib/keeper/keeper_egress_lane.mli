@@ -23,33 +23,46 @@ val read_allowlist
     because then nothing is known -- including whether an allowlist was
     meant. The caller decides what to serve while that lasts. *)
 
-val listen_backlog : int
-(** How many guest connections may queue before the accept loop takes them.
-    One guest is behind this listener and a turn's tool calls are serial, so
-    the queue exists for the burst a single turn makes, not for a fleet. *)
+val open_rules
+  :  base_path:string
+  -> keeper_name:string
+  -> on_unreadable:(string -> unit)
+  -> (int * (unit -> Egress_proxy_net.ruleset), string) result
+(** Return the initial count and the per-request reader for this workspace.
+    The first read must succeed. Later read failures serve the most recent
+    valid rules and report their freshness with each decision. *)
 
 val request_line_read_timeout_s : float
 (** How long a connected client has to send its CONNECT line. Bounds a client
     that connects and says nothing; it does not bound an admitted tunnel,
     which may be long-lived. *)
 
-val listen_address : Eio.Net.Sockaddr.stream
-(** Where a keeper's proxy binds: every interface, on a port the OS picks.
+type vsock = private { path : string; device : int; inode : int }
+type address = Tcp of int | Vsock of vsock
 
-    Loopback was wrong, and measured wrong rather than argued: a guest on the
-    host-only network reaches the host at that network's gateway address, and
-    a listener bound to 127.0.0.1 answers such a connection with
-    [Connection refused] (container 1.3.1, 2026-09-05 — a listener on
-    0.0.0.0 answered the same request from the same guest). A policy keeper
-    with a loopback-bound proxy therefore reached nothing at all.
+type endpoint =
+  { address : address
+  ; auth : string
+  }
+(** [Tcp] is the port on the container's host-only gateway. [Vsock] is the
+    private Unix socket to which Firecracker forwards guest connections.
+    The credential belongs to this listener only. *)
 
-    Binding every interface is what the guest can reach. It is paired with a
-    per-listener random credential ({!generate_proxy_auth}) so another local
-    process or sibling network cannot borrow this keeper's reach or write to
-    its egress record.
+type listener_change = Keep_listener | Restart_lane | Unsupported_policy
 
-    The port is ephemeral because one is needed per keeper and a fixed range
-    would be a second thing to keep in step with the roster. *)
+val listener_change
+  :  backend:Keeper_microvm_backend.t option
+  -> mode:Keeper_types_profile_sandbox.network_mode
+  -> endpoint option
+  -> listener_change
+(** Only [Keep_listener] can wait for the next turn. Restarting a lane
+    cannot supply a transport that its runtime does not implement. *)
 
-val generate_proxy_auth : unit -> string
-(** Fresh CSPRNG lowercase hex token for one listener instance. *)
+val with_listener
+  :  net:[> 'tag Eio.Net.ty] Eio.Net.t
+  -> transport:Keeper_microvm_backend.policy_transport
+  -> slot:endpoint option Atomic.t
+  -> (endpoint -> 'tag Eio.Net.listening_socket_ty Eio.Resource.t -> 'a)
+  -> 'a
+(** Publish a fresh authenticated route while its socket is open. Closing a
+    listener withdraws only its own route, including on cancellation. *)

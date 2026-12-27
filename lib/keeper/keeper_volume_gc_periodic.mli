@@ -18,12 +18,17 @@ type outcome =
 type t =
   { observed_at : float  (** Unix seconds when the pass ended. *)
   ; outcome : outcome
+  ; left_volumes : (Keeper_microvm_old_volume_removal.left_volumes, string) result option
+      (** The volumes Keepers here left. [None] when no volume command could
+          run. *)
   }
 
 (** One pass: [ready], then [resolve_claims_image], then [judge] with
     {!Keeper_volume_gc.Report_only}. The first step that fails ends the pass
-    with its reason, and the steps after it do not run. An exception other
-    than cancellation becomes [Failed]; cancellation is raised again. *)
+    with its reason, and the steps after it do not run. [left_volumes] needs
+    only [ready], and runs also when the judgement failed. An exception other
+    than cancellation becomes [Failed], or the [Error] of [left_volumes];
+    cancellation is raised again. *)
 val observe :
   now:(unit -> float)
   -> ready:(unit -> ('ready, string) result)
@@ -33,6 +38,8 @@ val observe :
         -> claims_image:string option
         -> request:Keeper_volume_gc.request
         -> (Keeper_volume_gc.report, string) result)
+  -> left_volumes:
+       ('ready -> (Keeper_microvm_old_volume_removal.left_volumes, string) result)
   -> t
 
 val to_json : t -> Yojson.Safe.t

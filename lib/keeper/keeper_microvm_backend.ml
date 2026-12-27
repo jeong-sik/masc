@@ -21,6 +21,14 @@ let to_string : type a. a runtime -> string = function
    again, so a backend added later cannot be half-registered. *)
 let all = [ Apple_container; Microsandbox; Nerdctl_kata; Firecracker ]
 
+type policy_transport = Host_gateway | Guest_vsock
+
+let policy_transport : t -> policy_transport option = function
+  | Apple_container -> Some Host_gateway
+  | Firecracker -> Some Guest_vsock
+  | Microsandbox | Nerdctl_kata -> None
+;;
+
 let container : t -> container option = function
   | Apple_container -> Some Apple_container
   | Microsandbox -> Some Microsandbox

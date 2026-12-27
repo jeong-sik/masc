@@ -13,11 +13,15 @@ type spec =
   | Micro_vm_volume_claim of { keeper_name : string }
       (** The claims helper of the same spelling family: one helper name per
           keeper name is what serializes claim writes across workspaces. *)
+  | Micro_vm_volume_copy of
+      { keeper_name : string
+      ; base_path : string
+      }
   | Docker_persistent of
       { keeper_name : string
       ; network_mode : Keeper_types_profile_sandbox.network_mode
       ; base_path : string
-      ; image : string
+      ; launch : Keeper_sandbox_docker_launch.t
       ; user_identity_dir : string
       }
 
@@ -125,14 +129,21 @@ let make spec =
       ~prefix:"masc-keeper-work"
       ~keeper_segment:keeper_name
       ~qualifiers:[ "claims" ]
-  | Docker_persistent { keeper_name; network_mode; base_path; image; user_identity_dir } ->
+  | Micro_vm_volume_copy { keeper_name; base_path } ->
+    fit
+      ~limit:micro_vm_guest_max_length
+      ~prefix:"masc-keeper-copy"
+      ~keeper_segment:keeper_name
+      ~qualifiers:[ base_path_segment base_path ]
+  | Docker_persistent { keeper_name; network_mode; base_path; launch; user_identity_dir } ->
+    let key = Keeper_sandbox_docker_launch.configuration_key launch in
     spell
       ~prefix:"masc-keeper-docker"
       ~keeper_segment:(Workspace_utils.safe_filename keeper_name)
       ~qualifiers:
         [ Keeper_types_profile_sandbox.network_mode_to_string network_mode
         ; base_path_segment base_path
-        ; Agent_core_sha256.hex (image ^ "\000" ^ user_identity_dir)
+        ; Agent_core_sha256.hex (key ^ "\000" ^ user_identity_dir)
         ]
 ;;
 

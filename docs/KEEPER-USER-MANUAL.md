@@ -845,10 +845,10 @@ memory budget.
 | Profile / backend | Execution unit and current limits | Network and sharing boundary |
 |---|---|---|
 | `microvm` + `apple_container` | One persistent guest per Keeper. Defaults: 4 vCPUs and 2 GiB; `microvm_cpus` and `microvm_memory` override them per Keeper. Work/build volume defaults are sparse 256g/128g ceilings, not current host usage. | `none`, `inherit`, and `policy` are implemented. Each Keeper has its own VM; [policy egress](operations/egress-policy-runbook.md) uses a per-Keeper network and allowlist. |
-| `microvm` + `firecracker` | Linux/KVM. The Keeper owns a sparse ext4 work disk. CPU and memory settings use the microVM defaults. | `none` uses vsock alone. `inherit` requires a dedicated TAP and IPv4 settings. |
+| `microvm` + `firecracker` | Linux/KVM. The Keeper owns a sparse ext4 work disk. CPU and memory settings use the microVM defaults. | `none` and `policy` have no virtual NIC. `policy` reaches the Keeper’s CONNECT proxy over vsock. `inherit` requires a dedicated TAP and IPv4 settings. |
 | `microvm` + `nerdctl_kata` | One guest per Keeper with the same CPU/memory settings. The work volume uses the host filesystem's capacity. | `none` and `inherit` are supported. |
 | `microvm` + `microsandbox` | MASC refuses boot because the backend cannot express required isolation flags. See the [microVM runbook](MICROVM-REMOTE-RUNBOOK.md#백엔드별-부팅과-작업-볼륨-계약). | `policy` is refused. |
-| `docker` | One persistent container per Keeper. Shared hardening defaults: 2 GiB memory, 128 pids, 245760 nofile, and 256m tmpfs. These are workspace settings, not per-Keeper TOML fields. | `none` and `inherit`; `policy` is refused. Each Keeper has its own container. |
+| `docker` | Each Keeper reuses a container with matching settings. The workspace defaults are 2 GiB of memory, 128 PIDs, 245760 open files per process and a 256 MiB temporary filesystem. | `none` and `inherit` are supported. MASC refuses `policy` on Docker. |
 | `remote_ssh` | The operator manages the endpoint and its CPU/memory limits. The endpoint defaults to 8 concurrent sessions, shared by every Keeper assigned to it. | Use `inherit` and enforce network policy at the endpoint. Keepers on one endpoint share a Unix account, kernel, `/tmp`, and the endpoint's `write_roots`. The Effect box denies direct access to another Keeper's root. |
 
 Budget memory for the guests and containers that can run together and for the
@@ -856,6 +856,22 @@ MASC server. Budget shared SSH capacity on the endpoint host. The SSH session
 limit controls concurrent requests. Sparse volume ceilings describe disk
 capacity. To compare profiles, run the same workload and measure memory
 pressure, swap, and tool execution latency on the machines involved.
+
+### Changing Docker limits
+
+Set `memory`, `pids_limit`, `nofile_limit` and `tmpfs_size` in the workspace's
+`[sandbox]` section of `runtime.toml`. The minimum effective values are 32 PIDs
+and 1024 open files. These settings apply to every Docker Keeper in the workspace.
+
+After MASC loads a change, a new turn uses a container with the requested
+limits. A running turn keeps its container. The mounted workspace files remain
+available across containers. Files in `/tmp` stay with their original container.
+Reverting a setting can bring the previous container back into use.
+
+The first start after upgrading creates a fresh container because earlier
+names do not identify the limits. Allow room for both containers until Keeper
+teardown. Manual starts use the same limits. Earlier manual containers remain
+listed until stopped or their lifetime expires.
 
 ### One Linux Firecracker microVM Keeper
 
@@ -873,6 +889,12 @@ sandbox_image = "base"
 network_mode = "none"
 instructions = "Inspect the assigned files and report the evidence."
 ```
+
+For selected destinations, set `network_mode = "policy"` and configure
+[`egress.keepers.linux-worker`](guides/FIRECRACKER.md#허용한-목적지에만-연결할-때).
+Only clients that use the authenticated CONNECT proxy can reach those destinations.
+The host resolves the requested name. A listener change starts a fresh guest on
+the existing work disk at the next turn.
 
 ### One Linux Kata microVM Keeper
 
@@ -927,9 +949,11 @@ settings on the dashboard or in the effective runtime TOML:
 allow = ["github.com", "api.github.com", "*.githubusercontent.com"]
 ```
 
-A bare host admits port 443 and a wildcard does not include its apex. Other
-backends do not silently fall back to `inherit` when `policy` is unsupported;
-they refuse it.
+A bare host admits port 443 and a wildcard excludes its apex.
+Apple Container and Firecracker support `policy`. The dashboard and terminal
+offer it only for runtimes listed by the server. A microVM declaration written
+directly to TOML can still name Kata or Microsandbox with `policy`.
+MASC refuses to boot that guest. It never switches to `inherit`.
 
 An Apple container guest takes every request through its guest agent: the guest's first process
 is the shim's agent, and the host end of its socket is under

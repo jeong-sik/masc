@@ -11,6 +11,14 @@ type state =
   | Not_started
   | Running of { container_name : string }
 
+val prepare_turn :
+  config:Workspace.config ->
+  meta:Keeper_meta_contract.keeper_meta ->
+  image:(string, Keeper_sandbox_image_resolver.error) result ->
+  (network_mode:Keeper_types_profile_sandbox.network_mode -> t)
+(** Capture the turn's launch settings once. Each call makes a fresh runtime
+    from these settings, including for a different working directory. *)
+
 val create :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
@@ -90,7 +98,9 @@ val microvm_remote_endpoint :
   ?timeout_sec:float -> t -> (Keeper_sandbox_remote.t, string) result
 (** {!microvm_remote_endpoint_of_running} after ensuring the guest is up.
     Firecracker compares the boot configuration under a work disk lock.
-    A missing agent can trigger replacement before dispatch. The launcher
+    A policy guest requires the same live, Keeper-specific vsock listener
+    on boot, on resume and when attaching a reader. An absent or changed
+    route cannot be reused. A missing agent can trigger replacement before dispatch. The launcher
     preserves the work disk across boots. It never replays a Keeper command.
     Apple completes its first process handoff under Keeper lifecycle ownership,
     including durable identity validation, shim verification and build cleanup.
@@ -364,9 +374,10 @@ module For_testing_microvm : sig
   (** Exercise the boot provisioning path without exposing its private record. *)
 
   val resolve_apple_volume_names_with :
-    probe:(volume_name:string -> Keeper_sandbox_microvm.volume_probe_outcome) ->
+    list:(unit -> (string list, string) result) ->
     base_path:string ->
     keeper_name:string ->
+    created_at:string ->
     ([ `Legacy of string * string | `Workspace_scoped of string * string ], string) result
 end
 

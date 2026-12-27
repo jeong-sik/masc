@@ -264,7 +264,17 @@ let run_docker_read_series program =
       let name = Printf.sprintf "fresh guest %d, six cold and six next-turn Reads" (i + 1) in
       Alcotest.test_case name `Slow parallel_read_across_turns)
   in
-  Alcotest.run ~argv:[| program |] "keeper_docker_read_series" [ "cold-start", trials ]
+  let exercise_limits () =
+    setup @@ fun ~config ~meta ~playground ->
+    write_file (Filename.concat playground "workspace-marker") "retained";
+    Test_keeper_tool_docker_limits.run ~config ~meta ~playground
+  in
+  Alcotest.run ~argv:[| program |] "keeper_docker_read_series"
+    [ "cold-start", trials
+    ; "resource limits",
+      [ Alcotest.test_case "change and restore limits on persistent and manual starts"
+          `Slow exercise_limits ]
+    ]
 ;;
 
 (* The live regression, end to end through the descriptor wire contract: a

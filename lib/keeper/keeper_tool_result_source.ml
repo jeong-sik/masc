@@ -76,10 +76,8 @@ let invocation ~keeper ~execution_id ~rows =
     let* tool_use_id = string_field fields "tool_use_id" in
     let* tool = string_field fields "tool" in
     let* kind = string_field fields "turn_kind" in
-    let* kind = match kind with
-      | "direct" -> Ok Turn_record.Direct
-      | "autonomous" -> Ok Turn_record.Autonomous
-      | _ -> invalid "unknown turn_kind" in
+    let* kind = Result.map_error (fun detail -> Invalid_execution detail)
+        (Turn_record.turn_kind_of_string kind) in
     let* observation = Result.map_error (fun detail -> Invalid_execution detail)
         (Tool_observation.of_row row) in
     let* turn_ref = match observation with

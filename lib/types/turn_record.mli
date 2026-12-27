@@ -338,6 +338,7 @@ val tool_surface_to_json : tool_surface_entry list -> Yojson.Safe.t
 val prompt_block_to_json : prompt_block -> Yojson.Safe.t
 val input_component_id_to_string : input_component_id -> string
 val turn_kind_to_string : turn_kind -> string
+val turn_kind_of_string : string -> (turn_kind, string) result
 
 val to_json : t -> Yojson.Safe.t
 

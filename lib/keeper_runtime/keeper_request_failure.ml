@@ -486,18 +486,18 @@ let provider_connect_failed_summary ~provider ~kind ~detail =
   provider_network_summary ~provider ~kind ~detail ^ "; the request was not sent"
 ;;
 
+(* [sentence], and the provider's own words after it when there are any. *)
+let in_its_own_words ~detail sentence =
+  match String.trim detail with
+  | "" -> sentence
+  | detail -> sentence ^ ": " ^ one_line detail
+;;
+
 (* The wait is shown when the provider stated one and omitted when it did not;
    it is never worked out from the provider's text. *)
-let provider_rate_limited_summary ~provider ~retry_after ~detail =
-  let who = runtime_provider_label provider in
-  let wait =
-    match retry_after with
-    | Some seconds -> Printf.sprintf " (retry after %.1fs)" seconds
-    | None -> ""
-  in
-  match String.trim detail with
-  | "" -> who ^ " rate-limited the request" ^ wait
-  | detail -> who ^ " rate-limited the request" ^ wait ^ ": " ^ one_line detail
+let stated_wait = function
+  | Some seconds -> Printf.sprintf " (retry after %.1fs)" seconds
+  | None -> ""
 ;;
 
 (* The raw provider diagnostic ("Context overflow: empty completion
@@ -556,50 +556,35 @@ let summary_of_cause = function
     let who = runtime_provider_label provider in
     (match String.trim detail with
      | "" -> who ^ " requires authentication"
-     | trimmed -> who ^ " authentication required: " ^ one_line trimmed)
+     | detail -> who ^ " authentication required: " ^ one_line detail)
   | Provider_key_refused { provider; detail = _ } ->
     Printf.sprintf "Provider '%s' refused the account's API key." provider
   | Provider_quota_exhausted { provider; retry_after; detail } ->
-    let who = runtime_provider_label provider in
-    let wait =
-      match retry_after with
-      | Some seconds -> Printf.sprintf " (retry after %.1fs)" seconds
-      | None -> ""
-    in
-    (match String.trim detail with
-     | "" -> who ^ " quota is exhausted" ^ wait
-     | trimmed -> who ^ " quota is exhausted" ^ wait ^ ": " ^ one_line trimmed)
+    runtime_provider_label provider ^ " quota is exhausted" ^ stated_wait retry_after
+    |> in_its_own_words ~detail
   | Provider_payment_required { provider; retry_after; detail } ->
-    let who = runtime_provider_label provider in
-    let wait =
-      match retry_after with
-      | Some seconds -> Printf.sprintf " (retry after %.1fs)" seconds
-      | None -> ""
-    in
-    (match String.trim detail with
-     | "" -> who ^ " refused the account until it is paid for" ^ wait
-     | trimmed ->
-       who ^ " refused the account until it is paid for" ^ wait ^ ": " ^ one_line trimmed)
+    runtime_provider_label provider
+    ^ " refused the account until it is paid for"
+    ^ stated_wait retry_after
+    |> in_its_own_words ~detail
+  | Provider_rate_limited { provider; retry_after; detail } ->
+    runtime_provider_label provider ^ " rate-limited the request" ^ stated_wait retry_after
+    |> in_its_own_words ~detail
   | Provider_spawn_refused { provider; detail } ->
     Printf.sprintf "Client '%s' could not start: %s" provider (one_line detail)
   | Provider_timeout { provider; phase; detail } ->
-    let who = runtime_provider_label provider in
-    let phase_note =
+    let phase =
       match Option.map String.trim phase with
-      | Some value when value <> "" -> Printf.sprintf " during %s" value
-      | Some _ | None -> ""
+      | Some "" | None -> ""
+      | Some phase -> " during " ^ phase
     in
-    (match String.trim detail with
-     | "" -> who ^ " timed out" ^ phase_note
-     | trimmed -> who ^ " timed out" ^ phase_note ^ ": " ^ one_line trimmed)
+    runtime_provider_label provider ^ " timed out" ^ phase |> in_its_own_words ~detail
   | Configuration_refused { field; detail } ->
     Printf.sprintf "Configuration error (%s): %s" (one_line field) (one_line detail)
   | Provider_network { provider; kind; detail } ->
     provider_network_summary ~provider ~kind ~detail
   | Provider_connect_failed { provider; kind; detail } ->
     provider_connect_failed_summary ~provider ~kind ~detail
-  | Provider_rate_limited { provider; retry_after; detail } ->
-    provider_rate_limited_summary ~provider ~retry_after ~detail
   | Context_overflow { limit } -> context_overflow_summary ~limit
   | Input_capacity ->
     "The runtime flow reported a typed input-capacity failure. MASC did not \
@@ -802,377 +787,270 @@ let failure_site_of_string = function
   | _ -> None
 ;;
 
-let network_cause_to_yojson ~label ~provider ~kind ~detail =
-  `Assoc
-    [ "kind", `String label
-    ; ( "provider"
-      , match provider with
-        | Some provider -> `String provider
-        | None -> `Null )
-    ; "network_kind", `String (Llm_provider.Http_error.network_error_kind_to_string kind)
-    ; "detail", `String detail
-    ]
+let network_members ~provider ~kind ~detail =
+  [ "provider", Json_encode.string_opt provider
+  ; "network_kind", `String (Llm_provider.Http_error.network_error_kind_to_string kind)
+  ; "detail", `String detail
+  ]
 ;;
 
-let cause_to_yojson = function
-  | Core core ->
-    `Assoc
-      [ "kind", `String "core"; "core", Keeper_request_failure_core.to_yojson core ]
-  | Masc masc_error ->
-    `Assoc
-      [ "kind", `String "masc"
-      ; "error", Keeper_internal_error.masc_internal_error_to_json masc_error
-      ]
+(* A cause's name on the wire, and the members beside it. *)
+let kind_and_members : cause -> string * (string * Yojson.Safe.t) list = function
+  | Core core -> "core", [ "core", Keeper_request_failure_core.to_yojson core ]
+  | Masc error ->
+    "masc", [ "error", Keeper_internal_error.masc_internal_error_to_json error ]
   | Account_refused refusal ->
-    `Assoc
-      [ "kind", `String "account_refused"
-      ; "refusal", `String (Keeper_account_refusal.to_wire refusal)
-      ]
+    "account_refused", [ "refusal", `String (Keeper_account_refusal.to_wire refusal) ]
   | Provider_auth_required { provider; detail } ->
-    `Assoc
-      [ "kind", `String "provider_auth_required"
-      ; "provider", (match provider with Some value -> `String value | None -> `Null)
-      ; "detail", `String detail
-      ]
+    ( "provider_auth_required"
+    , [ "provider", Json_encode.string_opt provider; "detail", `String detail ] )
   | Provider_key_refused { provider; detail } ->
-    `Assoc
-      [ "kind", `String "provider_key_refused"
-      ; "provider", `String provider
-      ; "detail", `String detail
-      ]
+    "provider_key_refused", [ "provider", `String provider; "detail", `String detail ]
   | Provider_quota_exhausted { provider; retry_after; detail } ->
-    `Assoc
-      [ "kind", `String "provider_quota_exhausted"
-      ; "provider", (match provider with Some value -> `String value | None -> `Null)
-      ; "retry_after", (match retry_after with Some value -> `Float value | None -> `Null)
+    ( "provider_quota_exhausted"
+    , [ "provider", Json_encode.string_opt provider
+      ; "retry_after", Json_encode.float_opt retry_after
       ; "detail", `String detail
-      ]
+      ] )
   | Provider_payment_required { provider; retry_after; detail } ->
-    `Assoc
-      [ "kind", `String "provider_payment_required"
-      ; "provider", (match provider with Some value -> `String value | None -> `Null)
-      ; "retry_after", (match retry_after with Some value -> `Float value | None -> `Null)
+    ( "provider_payment_required"
+    , [ "provider", Json_encode.string_opt provider
+      ; "retry_after", Json_encode.float_opt retry_after
       ; "detail", `String detail
-      ]
+      ] )
   | Provider_spawn_refused { provider; detail } ->
-    `Assoc
-      [ "kind", `String "provider_spawn_refused"
-      ; "provider", `String provider
-      ; "detail", `String detail
-      ]
+    "provider_spawn_refused", [ "provider", `String provider; "detail", `String detail ]
   | Provider_timeout { provider; phase; detail } ->
-    `Assoc
-      [ "kind", `String "provider_timeout"
-      ; "provider", (match provider with Some value -> `String value | None -> `Null)
-      ; "phase", (match phase with Some value -> `String value | None -> `Null)
+    ( "provider_timeout"
+    , [ "provider", Json_encode.string_opt provider
+      ; "phase", Json_encode.string_opt phase
       ; "detail", `String detail
-      ]
+      ] )
   | Configuration_refused { field; detail } ->
-    `Assoc
-      [ "kind", `String "configuration_refused"
-      ; "field", `String field
-      ; "detail", `String detail
-      ]
+    "configuration_refused", [ "field", `String field; "detail", `String detail ]
   | Provider_network { provider; kind; detail } ->
-    network_cause_to_yojson ~label:"provider_network" ~provider ~kind ~detail
+    "provider_network", network_members ~provider ~kind ~detail
   | Provider_connect_failed { provider; kind; detail } ->
-    network_cause_to_yojson ~label:"provider_connect_failed" ~provider ~kind ~detail
+    "provider_connect_failed", network_members ~provider ~kind ~detail
   | Provider_rate_limited { provider; retry_after; detail } ->
-    `Assoc
-      [ "kind", `String "provider_rate_limited"
-      ; "provider", (match provider with Some value -> `String value | None -> `Null)
-      ; "retry_after", (match retry_after with Some value -> `Float value | None -> `Null)
+    ( "provider_rate_limited"
+    , [ "provider", Json_encode.string_opt provider
+      ; "retry_after", Json_encode.float_opt retry_after
       ; "detail", `String detail
-      ]
-  | Context_overflow { limit } ->
-    `Assoc
-      [ "kind", `String "context_overflow"
-      ; ( "limit"
-        , match limit with
-          | Some limit -> `Int limit
-          | None -> `Null )
-      ]
-  | Input_capacity -> `Assoc [ "kind", `String "input_capacity" ]
-  | Operator_cancelled -> `Assoc [ "kind", `String "operator_cancelled" ]
-  | Server_not_initialized -> `Assoc [ "kind", `String "server_not_initialized" ]
-  | Server_restarted -> `Assoc [ "kind", `String "server_restarted" ]
+      ] )
+  | Context_overflow { limit } -> "context_overflow", [ "limit", Json_encode.int_opt limit ]
+  | Input_capacity -> "input_capacity", []
+  | Operator_cancelled -> "operator_cancelled", []
+  | Server_not_initialized -> "server_not_initialized", []
+  | Server_restarted -> "server_restarted", []
   | Keeper_meta_unresolved { keeper; detail } ->
-    `Assoc
-      [ "kind", `String "keeper_meta_unresolved"
-      ; "keeper", `String keeper
-      ; "detail", `String detail
-      ]
-  | Keeper_not_registered { keeper } ->
-    `Assoc [ "kind", `String "keeper_not_registered"; "keeper", `String keeper ]
-  | Chat_identity_mismatch -> `Assoc [ "kind", `String "chat_identity_mismatch" ]
+    "keeper_meta_unresolved", [ "keeper", `String keeper; "detail", `String detail ]
+  | Keeper_not_registered { keeper } -> "keeper_not_registered", [ "keeper", `String keeper ]
+  | Chat_identity_mismatch -> "chat_identity_mismatch", []
   | Turn_resources_unavailable { resource; detail } ->
-    `Assoc
-      [ "kind", `String "turn_resources_unavailable"
-      ; "resource", `String (turn_resource_to_string resource)
-      ; "detail", `String detail
-      ]
+    ( "turn_resources_unavailable"
+    , [ "resource", `String (turn_resource_to_string resource); "detail", `String detail ] )
   | Runtime_selection_failed { detail } ->
-    `Assoc [ "kind", `String "runtime_selection_failed"; "detail", `String detail ]
+    "runtime_selection_failed", [ "detail", `String detail ]
   | Turn_continuation_unpersisted { stage; detail } ->
-    `Assoc
-      [ "kind", `String "turn_continuation_unpersisted"
-      ; "stage", `String (continuation_stage_to_string stage)
-      ; "detail", `String detail
-      ]
-  | User_row_unpersisted { detail } ->
-    `Assoc [ "kind", `String "user_row_unpersisted"; "detail", `String detail ]
+    ( "turn_continuation_unpersisted"
+    , [ "stage", `String (continuation_stage_to_string stage); "detail", `String detail ] )
+  | User_row_unpersisted { detail } -> "user_row_unpersisted", [ "detail", `String detail ]
   | Gate_session_full { approval_id; runtime_id; session_id; recovery_id; activity } ->
-    `Assoc
-      [ "kind", `String "gate_session_full"
-      ; "approval_id", `String approval_id
+    ( "gate_session_full"
+    , [ "approval_id", `String approval_id
       ; "runtime_id", `String runtime_id
       ; "session_id", `String session_id
       ; "recovery_id", `String recovery_id
-      ; "activity", `String (Keeper_internal_error.vendor_session_activity_to_string activity)
-      ]
-  | No_visible_reply -> `Assoc [ "kind", `String "no_visible_reply" ]
+      ; ( "activity"
+        , `String (Keeper_internal_error.vendor_session_activity_to_string activity) )
+      ] )
+  | No_visible_reply -> "no_visible_reply", []
   | Raised { site; exn } ->
-    `Assoc
-      [ "kind", `String "raised"
-      ; "site", `String (failure_site_to_string site)
-      ; "exn", `String exn
-      ]
+    "raised", [ "site", `String (failure_site_to_string site); "exn", `String exn ]
+;;
+
+let cause_to_yojson cause : Yojson.Safe.t =
+  let kind, members = kind_and_members cause in
+  `Assoc (("kind", `String kind) :: members)
 ;;
 
 let to_yojson { cause } = `Assoc [ "cause", cause_to_yojson cause ]
 
-let field_error kind name = Error (Printf.sprintf "%s field %S has the wrong shape" kind name)
-
-let string_field kind fields name =
-  match List.assoc_opt name fields with
-  | Some (`String value) -> Ok value
-  | Some _ | None -> field_error kind name
-;;
-
-let labelled kind name to_value fields =
-  Result.bind (string_field kind fields name) (fun raw ->
-    match to_value raw with
-    | Some value -> Ok value
-    | None -> Error (Printf.sprintf "%s field %S has unknown value %S" kind name raw))
-;;
-
-let require kind expected fields body =
-  Result.bind
-    (Json_decode_fields.object_members ~context:kind ~required:("kind" :: expected) fields)
-    body
-;;
-
-let detail_only kind fields build =
-  require kind [ "detail" ] fields (fun () ->
-    Result.map build (string_field kind fields "detail"))
-;;
-
-let nullary kind fields value =
-  require kind [] fields (fun () -> Ok value)
-;;
-
-let network_cause kind fields build =
-  require kind [ "provider"; "network_kind"; "detail" ] fields (fun () ->
-    let provider =
-      match List.assoc_opt "provider" fields with
-      | Some (`String provider) -> Ok (Some provider)
-      | Some `Null -> Ok None
-      | Some _ | None -> field_error kind "provider"
+(* Reads the members beside [kind]. They have to be exactly the ones
+   [kind_and_members] writes for it: [exactly] refuses a missing, an unknown and
+   a repeated name, and each reader refuses a value of another shape. *)
+let cause_of_members kind members =
+  let open Result.Syntax in
+  let exactly names =
+    Json_decode_fields.object_members ~context:kind ~required:("kind" :: names) members
+  in
+  let wrong_shape name = Error (Printf.sprintf "%s field %S has the wrong shape" kind name) in
+  let string name =
+    match List.assoc_opt name members with
+    | Some (`String value) -> Ok value
+    | Some _ | None -> wrong_shape name
+  in
+  let nullable_string name =
+    match List.assoc_opt name members with
+    | Some `Null -> Ok None
+    | Some _ | None -> Result.map Option.some (string name)
+  in
+  let nullable_seconds name =
+    match List.assoc_opt name members with
+    | Some (`Float value) when Float.is_finite value -> Ok (Some value)
+    | Some (`Int value) -> Ok (Some (float_of_int value))
+    | Some `Null -> Ok None
+    | Some _ | None -> wrong_shape name
+  in
+  let label of_string name =
+    let* raw = string name in
+    Option.to_result
+      (of_string raw)
+      ~none:(Printf.sprintf "%s field %S has unknown value %S" kind name raw)
+  in
+  let network () =
+    let* () = exactly [ "provider"; "network_kind"; "detail" ] in
+    let* provider = nullable_string "provider" in
+    let* network_kind =
+      label Llm_provider.Http_error.network_error_kind_of_string "network_kind"
     in
-    Result.bind provider (fun provider ->
-      Result.bind
-        (labelled
-           kind
-           "network_kind"
-           Llm_provider.Http_error.network_error_kind_of_string
-           fields)
-        (fun network_kind ->
-           Result.map
-             (fun detail -> build ~provider ~network_kind ~detail)
-             (string_field kind fields "detail"))))
+    let+ detail = string "detail" in
+    provider, network_kind, detail
+  in
+  let refused_for_now () =
+    let* () = exactly [ "provider"; "retry_after"; "detail" ] in
+    let* provider = nullable_string "provider" in
+    let* retry_after = nullable_seconds "retry_after" in
+    let+ detail = string "detail" in
+    provider, retry_after, detail
+  in
+  let alone cause =
+    let+ () = exactly [] in
+    cause
+  in
+  match kind with
+  | "core" ->
+    let* () = exactly [ "core" ] in
+    let+ core = Keeper_request_failure_core.of_yojson (List.assoc "core" members) in
+    Core core
+  | "masc" ->
+    let* () = exactly [ "error" ] in
+    (match
+       Keeper_internal_error.parse_masc_internal_error_json (List.assoc "error" members)
+     with
+     | Some error -> Ok (Masc error)
+     | None -> wrong_shape "error")
+  | "account_refused" ->
+    let* () = exactly [ "refusal" ] in
+    let+ refusal =
+      label (fun raw -> Result.to_option (Keeper_account_refusal.of_wire raw)) "refusal"
+    in
+    Account_refused refusal
+  | "provider_auth_required" ->
+    let* () = exactly [ "provider"; "detail" ] in
+    let* provider = nullable_string "provider" in
+    let+ detail = string "detail" in
+    Provider_auth_required { provider; detail }
+  | "provider_key_refused" ->
+    let* () = exactly [ "provider"; "detail" ] in
+    let* provider = string "provider" in
+    let+ detail = string "detail" in
+    Provider_key_refused { provider; detail }
+  | "provider_quota_exhausted" ->
+    let+ provider, retry_after, detail = refused_for_now () in
+    Provider_quota_exhausted { provider; retry_after; detail }
+  | "provider_payment_required" ->
+    let+ provider, retry_after, detail = refused_for_now () in
+    Provider_payment_required { provider; retry_after; detail }
+  | "provider_rate_limited" ->
+    let+ provider, retry_after, detail = refused_for_now () in
+    Provider_rate_limited { provider; retry_after; detail }
+  | "provider_spawn_refused" ->
+    let* () = exactly [ "provider"; "detail" ] in
+    let* provider = string "provider" in
+    let+ detail = string "detail" in
+    Provider_spawn_refused { provider; detail }
+  | "provider_timeout" ->
+    let* () = exactly [ "provider"; "phase"; "detail" ] in
+    let* provider = nullable_string "provider" in
+    let* phase = nullable_string "phase" in
+    let+ detail = string "detail" in
+    Provider_timeout { provider; phase; detail }
+  | "configuration_refused" ->
+    let* () = exactly [ "field"; "detail" ] in
+    let* field = string "field" in
+    let+ detail = string "detail" in
+    Configuration_refused { field; detail }
+  | "provider_network" ->
+    let+ provider, kind, detail = network () in
+    Provider_network { provider; kind; detail }
+  | "provider_connect_failed" ->
+    let+ provider, kind, detail = network () in
+    Provider_connect_failed { provider; kind; detail }
+  | "context_overflow" ->
+    let* () = exactly [ "limit" ] in
+    (match List.assoc_opt "limit" members with
+     | Some (`Int limit) -> Ok (Context_overflow { limit = Some limit })
+     | Some `Null -> Ok (Context_overflow { limit = None })
+     | Some _ | None -> wrong_shape "limit")
+  | "input_capacity" -> alone Input_capacity
+  | "operator_cancelled" -> alone Operator_cancelled
+  | "server_not_initialized" -> alone Server_not_initialized
+  | "server_restarted" -> alone Server_restarted
+  | "keeper_meta_unresolved" ->
+    let* () = exactly [ "keeper"; "detail" ] in
+    let* keeper = string "keeper" in
+    let+ detail = string "detail" in
+    Keeper_meta_unresolved { keeper; detail }
+  | "keeper_not_registered" ->
+    let* () = exactly [ "keeper" ] in
+    let+ keeper = string "keeper" in
+    Keeper_not_registered { keeper }
+  | "chat_identity_mismatch" -> alone Chat_identity_mismatch
+  | "turn_resources_unavailable" ->
+    let* () = exactly [ "resource"; "detail" ] in
+    let* resource = label turn_resource_of_string "resource" in
+    let+ detail = string "detail" in
+    Turn_resources_unavailable { resource; detail }
+  | "runtime_selection_failed" ->
+    let* () = exactly [ "detail" ] in
+    let+ detail = string "detail" in
+    Runtime_selection_failed { detail }
+  | "turn_continuation_unpersisted" ->
+    let* () = exactly [ "stage"; "detail" ] in
+    let* stage = label continuation_stage_of_string "stage" in
+    let+ detail = string "detail" in
+    Turn_continuation_unpersisted { stage; detail }
+  | "user_row_unpersisted" ->
+    let* () = exactly [ "detail" ] in
+    let+ detail = string "detail" in
+    User_row_unpersisted { detail }
+  | "gate_session_full" ->
+    let* () =
+      exactly [ "approval_id"; "runtime_id"; "session_id"; "recovery_id"; "activity" ]
+    in
+    let* approval_id = string "approval_id" in
+    let* runtime_id = string "runtime_id" in
+    let* session_id = string "session_id" in
+    let* recovery_id = string "recovery_id" in
+    let+ activity =
+      label Keeper_internal_error.vendor_session_activity_of_string "activity"
+    in
+    Gate_session_full { approval_id; runtime_id; session_id; recovery_id; activity }
+  | "no_visible_reply" -> alone No_visible_reply
+  | "raised" ->
+    let* () = exactly [ "site"; "exn" ] in
+    let* site = label failure_site_of_string "site" in
+    let+ exn = string "exn" in
+    Raised { site; exn }
+  | unknown -> Error (Printf.sprintf "request failure has unknown kind %S" unknown)
 ;;
 
-let opt_string_field kind fields name =
-  match List.assoc_opt name fields with
-  | Some (`String value) -> Ok (Some value)
-  | Some `Null -> Ok None
-  | Some _ | None -> field_error kind name
-;;
-
-let opt_float_field kind fields name =
-  match List.assoc_opt name fields with
-  | Some (`Float value) when Float.is_finite value -> Ok (Some value)
-  | Some (`Int value) -> Ok (Some (float_of_int value))
-  | Some `Null -> Ok None
-  | Some _ | None -> field_error kind name
-;;
-
-let cause_of_yojson (json : Yojson.Safe.t) =
-  match json with
-  | `Assoc fields ->
-    (match List.assoc_opt "kind" fields with
-     | Some (`String kind) ->
-       (match kind with
-        | "core" ->
-          require kind [ "core" ] fields (fun () ->
-            match List.assoc_opt "core" fields with
-            | Some core ->
-              Result.map (fun core -> Core core) (Keeper_request_failure_core.of_yojson core)
-            | None -> field_error kind "core")
-        | "masc" ->
-          require kind [ "error" ] fields (fun () ->
-            match
-              Option.bind
-                (List.assoc_opt "error" fields)
-                Keeper_internal_error.parse_masc_internal_error_json
-            with
-            | Some masc_error -> Ok (Masc masc_error)
-            | None -> field_error kind "error")
-        | "account_refused" ->
-          require kind [ "refusal" ] fields (fun () ->
-            Result.bind
-              (labelled kind "refusal"
-                 (fun raw -> Result.to_option (Keeper_account_refusal.of_wire raw))
-                 fields)
-              (fun refusal -> Ok (Account_refused refusal)))
-        | "provider_auth_required" ->
-          require kind [ "provider"; "detail" ] fields (fun () ->
-            Result.bind (opt_string_field kind fields "provider") (fun provider ->
-              Result.map
-                (fun detail -> Provider_auth_required { provider; detail })
-                (string_field kind fields "detail")))
-        | "provider_key_refused" ->
-          require kind [ "provider"; "detail" ] fields (fun () ->
-            Result.bind (string_field kind fields "provider") (fun provider ->
-              Result.map
-                (fun detail -> Provider_key_refused { provider; detail })
-                (string_field kind fields "detail")))
-        | "provider_quota_exhausted" ->
-          require kind [ "provider"; "retry_after"; "detail" ] fields (fun () ->
-            Result.bind (opt_string_field kind fields "provider") (fun provider ->
-              Result.bind (opt_float_field kind fields "retry_after") (fun retry_after ->
-                Result.map
-                  (fun detail -> Provider_quota_exhausted { provider; retry_after; detail })
-                  (string_field kind fields "detail"))))
-        | "provider_payment_required" ->
-          require kind [ "provider"; "retry_after"; "detail" ] fields (fun () ->
-            Result.bind (opt_string_field kind fields "provider") (fun provider ->
-              Result.bind (opt_float_field kind fields "retry_after") (fun retry_after ->
-                Result.map
-                  (fun detail -> Provider_payment_required { provider; retry_after; detail })
-                  (string_field kind fields "detail"))))
-        | "provider_spawn_refused" ->
-          require kind [ "provider"; "detail" ] fields (fun () ->
-            Result.bind (string_field kind fields "provider") (fun provider ->
-              Result.map
-                (fun detail -> Provider_spawn_refused { provider; detail })
-                (string_field kind fields "detail")))
-        | "provider_timeout" ->
-          require kind [ "provider"; "phase"; "detail" ] fields (fun () ->
-            Result.bind (opt_string_field kind fields "provider") (fun provider ->
-              Result.bind (opt_string_field kind fields "phase") (fun phase ->
-                Result.map
-                  (fun detail -> Provider_timeout { provider; phase; detail })
-                  (string_field kind fields "detail"))))
-        | "configuration_refused" ->
-          require kind [ "field"; "detail" ] fields (fun () ->
-            Result.bind (string_field kind fields "field") (fun field ->
-              Result.map
-                (fun detail -> Configuration_refused { field; detail })
-                (string_field kind fields "detail")))
-        | "provider_network" ->
-          network_cause kind fields (fun ~provider ~network_kind ~detail ->
-            Provider_network { provider; kind = network_kind; detail })
-        | "provider_connect_failed" ->
-          network_cause kind fields (fun ~provider ~network_kind ~detail ->
-            Provider_connect_failed { provider; kind = network_kind; detail })
-        | "provider_rate_limited" ->
-          require kind [ "provider"; "retry_after"; "detail" ] fields (fun () ->
-            let provider =
-              match List.assoc_opt "provider" fields with
-              | Some (`String value) -> Ok (Some value)
-              | Some `Null -> Ok None
-              | Some _ | None -> field_error kind "provider"
-            in
-            let retry_after =
-              match List.assoc_opt "retry_after" fields with
-              | Some (`Float value) when Float.is_finite value -> Ok (Some value)
-              | Some (`Int value) -> Ok (Some (float_of_int value))
-              | Some `Null -> Ok None
-              | Some _ | None -> field_error kind "retry_after"
-            in
-            Result.bind provider (fun provider ->
-              Result.bind retry_after (fun retry_after ->
-                Result.map
-                  (fun detail -> Provider_rate_limited { provider; retry_after; detail })
-                  (string_field kind fields "detail"))))
-        | "context_overflow" ->
-          require kind [ "limit" ] fields (fun () ->
-            match List.assoc_opt "limit" fields with
-            | Some (`Int limit) -> Ok (Context_overflow { limit = Some limit })
-            | Some `Null -> Ok (Context_overflow { limit = None })
-            | Some _ | None -> field_error kind "limit")
-        | "input_capacity" -> nullary kind fields Input_capacity
-        | "operator_cancelled" -> nullary kind fields Operator_cancelled
-        | "server_not_initialized" -> nullary kind fields Server_not_initialized
-        | "server_restarted" -> nullary kind fields Server_restarted
-        | "keeper_meta_unresolved" ->
-          require kind [ "keeper"; "detail" ] fields (fun () ->
-            Result.bind (string_field kind fields "keeper") (fun keeper ->
-              Result.map
-                (fun detail -> Keeper_meta_unresolved { keeper; detail })
-                (string_field kind fields "detail")))
-        | "keeper_not_registered" ->
-          require kind [ "keeper" ] fields (fun () ->
-            Result.map
-              (fun keeper -> Keeper_not_registered { keeper })
-              (string_field kind fields "keeper"))
-        | "chat_identity_mismatch" -> nullary kind fields Chat_identity_mismatch
-        | "turn_resources_unavailable" ->
-          require kind [ "resource"; "detail" ] fields (fun () ->
-            Result.bind
-              (labelled kind "resource" turn_resource_of_string fields)
-              (fun resource ->
-                 Result.map
-                   (fun detail -> Turn_resources_unavailable { resource; detail })
-                   (string_field kind fields "detail")))
-        | "runtime_selection_failed" ->
-          detail_only kind fields (fun detail -> Runtime_selection_failed { detail })
-        | "turn_continuation_unpersisted" ->
-          require kind [ "stage"; "detail" ] fields (fun () ->
-            Result.bind
-              (labelled kind "stage" continuation_stage_of_string fields)
-              (fun stage ->
-                 Result.map
-                   (fun detail -> Turn_continuation_unpersisted { stage; detail })
-                   (string_field kind fields "detail")))
-        | "user_row_unpersisted" ->
-          detail_only kind fields (fun detail -> User_row_unpersisted { detail })
-        | "gate_session_full" ->
-          require kind
-            [ "approval_id"; "runtime_id"; "session_id"; "recovery_id"; "activity" ] fields
-            (fun () ->
-               Result.bind (string_field kind fields "approval_id") (fun approval_id ->
-                 Result.bind (string_field kind fields "runtime_id") (fun runtime_id ->
-                   Result.bind (string_field kind fields "session_id") (fun session_id ->
-                     Result.bind (string_field kind fields "recovery_id") (fun recovery_id ->
-                       Result.map
-                         (fun activity ->
-                            Gate_session_full
-                              { approval_id; runtime_id; session_id; recovery_id; activity })
-                         (labelled kind "activity"
-                            Keeper_internal_error.vendor_session_activity_of_string fields))))))
-        | "no_visible_reply" -> nullary kind fields No_visible_reply
-        | "raised" ->
-          require kind [ "site"; "exn" ] fields (fun () ->
-            Result.bind
-              (labelled kind "site" failure_site_of_string fields)
-              (fun site ->
-                 Result.map
-                   (fun exn -> Raised { site; exn })
-                   (string_field kind fields "exn")))
-        | unknown ->
-          Error (Printf.sprintf "request failure has unknown kind %S" unknown))
+let cause_of_yojson : Yojson.Safe.t -> (cause, string) result = function
+  | `Assoc members ->
+    (match List.assoc_opt "kind" members with
+     | Some (`String kind) -> cause_of_members kind members
      | Some _ | None -> Error "request failure cause has no string \"kind\"")
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
     Error "request failure cause is not an object"

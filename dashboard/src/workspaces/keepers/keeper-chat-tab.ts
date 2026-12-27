@@ -510,7 +510,14 @@ function KeeperChatView(props: KeeperChatTabProps) {
             기다리는 일을 읽지 못했습니다: ${waiting.problem}${isStripShown ? ' 아래는 그 전에 읽은 목록입니다.' : ''}
           </div>
         `}
-        ${isStripShown && html`<${KeeperWaitingStrip} inventory=${waiting.inventory} />`}
+        ${isStripShown && html`
+          <${KeeperWaitingStrip}
+            inventory=${waiting.inventory}
+            cancel=${canAdminKeeper
+              ? { keeperName, isTurnRunning: turn.isWorking, onDone: () => reads.refresh('waiting') }
+              : undefined}
+          />
+        `}
         <${QueuedMessages}
           mark=${landmark.mark('queue')}
           queue=${queue}

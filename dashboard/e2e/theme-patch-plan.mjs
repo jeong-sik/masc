@@ -75,31 +75,43 @@ async function measure(page, action, name, capture) {
   await page.evaluate(() => document.fonts.ready)
   const result = await action.evaluate(button => {
     const body = button.closest('.pb-plan-sheet, .pb-header')
+    const content = body.querySelector('.pb-plan-body')
     const r = button.getBoundingClientRect()
     const b = body.getBoundingClientRect()
-    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+    const reachable = node => {
+      const rect = node.getBoundingClientRect()
+      return rect.top >= 0 && rect.bottom <= innerHeight &&
+        node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+    }
     const touch = document.querySelector('.ap-shell').dataset.mobile === 'true'
     return {
       width: innerWidth, height: innerHeight, panel: body.clientWidth,
       overflow: body.scrollWidth - body.clientWidth, inside: b.left >= 0 && b.right <= innerWidth,
-      reachable: button.contains(hit), actionHeight: r.height,
+      reachable: reachable(button), actionHeight: r.height,
       touchTarget: touch ? parseFloat(getComputedStyle(button).getPropertyValue('--mobile-touch-target-min')) : null,
+      ...(content && {
+        contentOverflow: content.scrollWidth - content.clientWidth,
+        contentScroll: content.scrollHeight - content.clientHeight,
+        close: reachable(body.querySelector('header button')),
+        controls: Array.from(body.querySelectorAll('footer button')).every(reachable),
+      }),
     }
   })
   console.info('Patch plan', name, JSON.stringify(result))
   await capture(page, name)
   assert.equal(result.overflow, 0)
   assert.ok(result.inside && result.reachable)
+  if ('contentOverflow' in result) {
+    assert.equal(result.contentOverflow, 0)
+    assert.ok(result.close && result.controls)
+  }
   if (result.touchTarget !== null) assert.ok(result.actionHeight >= result.touchTarget)
 }
 
 export async function checkPatchPlan({ page, origin, mobile, capture }) {
   const { requests, saves, question, initial, revised } = await fixtures(page, origin)
   const name = mobile ? 'phone-plan-' : 'desktop-plan-'
-  const shot = async (stage, action) => {
-    await action.scrollIntoViewIfNeeded()
-    await measure(page, action, name + stage, capture)
-  }
+  const shot = (stage, action) => measure(page, action, name + stage, capture)
   const open = page.getByTestId('pb-plan-open')
   await page.getByTestId('lanes-view-patchbay').click()
   await measure(page, open, name + 'entry', capture)
@@ -143,6 +155,14 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   assert.deepEqual(parseToml(requests[2].follow_up.proposal_toml), parseToml(initial.toml))
   assert.deepEqual(requests.map(x => x.draft_toml), Array(3).fill(requests[0].draft_toml))
   assert(requests.every(x => x.patch_id === id && x.runtime_id === runtime && x.expected_revision === null))
+  await sheet.getByRole('button', { name: /대화 기록/ }).click()
+  const earlier = button('이 제안부터 이어가기')
+  await earlier.scrollIntoViewIfNeeded()
+  await shot('history', earlier)
+  assert.equal(await apply.count(), 0)
+  await button('검토로 돌아가기').click()
+  await changes.getByText(second.toJack, { exact: false }).waitFor()
+  assert.equal(requests.length, 3)
   await shot('review', apply)
   await apply.click()
   await sheet.waitFor({ state: 'detached' })
@@ -150,6 +170,7 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   await dirty.waitFor()
   assert.equal(saves.length, 0)
   const save = page.getByTestId('patchbay-save-btn')
+  await save.scrollIntoViewIfNeeded()
   await shot('draft', save)
   await save.click()
   await dirty.waitFor({ state: 'detached' })

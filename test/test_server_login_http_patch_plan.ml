@@ -260,8 +260,9 @@ let with_editor ?(setup = fun _ _ _ _ _ -> ()) f =
       method_ = Q.Unsafe; origin = Q.No_origin; csrf = None }
     in
     let authorized = admit t gate in
-    let plan ?(current = fun () -> Runtime.refresh authorized) ?expected_revision ?(draft_toml=draft)
+    let plan ?(wrap_current=Fun.id) ?expected_revision ?(draft_toml=draft)
         ?follow_up ?(message=instruction) turn =
+      let current = wrap_current (fun () -> Runtime.refresh authorized) in
       Http_plan.plan ~base_path:t.base ~current ~turn ~patch_id ~expected_revision ~draft_toml ~follow_up ~plan:message
     in
     let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:t.base in
@@ -521,6 +522,13 @@ let proposal () =
     let message = "완료할 때만 전달해 주세요." in
     let history = [{Server_patch_plan.request = instruction; answer = U.member "note" json |> U.to_string}] in
     let follow_up = {Http_plan.history; proposal_toml = Some (U.member "toml" json |> U.to_string)} in
+    let unchanged : R.answer = plan ~message ~follow_up (fun ~prompt:_ ~tools ->
+      expect "an empty edit must not resubmit the old proposal" false (propose tools []);
+      Ok "완료한 사람에게도 전달할까요?") in
+    let clarification = Yojson.Safe.from_string unchanged.body in
+    Alcotest.(check bool) "only the question survives an empty follow-up" true
+      (unchanged.status = R.Ok_200 && U.member "kind" clarification = `String "reply"
+       && U.member "toml" clarification = `Null);
     let refined : R.answer = plan ~message ~follow_up (fun ~prompt ~tools ->
       let input = Yojson.Safe.from_string prompt in
       Alcotest.(check string) "send only the new instruction as the current request" message
@@ -580,6 +588,34 @@ let revoked () =
       (answer.status = R.Forbidden_403 && U.member "toml" (Yojson.Safe.from_string answer.body) = `Null);
     Alcotest.(check bool) "no hidden save" false (Sys.file_exists file))
 
+let interrupted_preview cause () =
+  with_editor (fun ~plan ~keeper ~file:_ ~revoke ~save ->
+    let initial : R.answer = plan (fun ~prompt:_ ~tools ->
+      expect "a valid first proposal" true (propose tools [addition keeper]);
+      Ok "done") in
+    let follow_up = {
+      Http_plan.history = [{Server_patch_plan.request = instruction; answer = "done"}];
+      proposal_toml = Some (U.member "toml" (Yojson.Safe.from_string initial.body) |> U.to_string)
+    } in
+    let interrupt, expected = match cause with
+      | `Revoke -> revoke, R.Forbidden_403
+      | `Save ->
+          (fun () -> ignore (save "[patch]\nname = \"Concurrent\"\nenabled = false\n")), R.Conflict_409
+    in
+    let wrap_current refresh =
+      let step = ref `Admit in
+      fun () ->
+        (match !step with
+         | `Admit -> step := `Preview
+         | `Preview -> step := `Interrupted; interrupt ()
+         | `Interrupted -> ());
+        refresh ()
+    in
+    let result : R.answer = plan ~wrap_current ~follow_up
+      (fun ~prompt:_ ~tools:_ -> Alcotest.fail "must not start a turn") in
+    Alcotest.(check bool) "report the interruption without a proposal" true
+      (result.status = expected && U.member "toml" (Yojson.Safe.from_string result.body) = `Null))
+
 let suites =
   [ "Patch plan", [
       Alcotest.test_case "a mixed removal cannot edit a host-managed channel" `Quick protected_route;
@@ -594,6 +630,8 @@ let suites =
       Alcotest.test_case "a client that fails isolation receives no plan" `Quick
         (codex_handoff ~isolated:false ~existing:false);
       Alcotest.test_case "revoked between proposal and return" `Quick revoked;
+      Alcotest.test_case "revoked while resuming" `Quick (interrupted_preview `Revoke);
+      Alcotest.test_case "saved elsewhere while resuming" `Quick (interrupted_preview `Save);
       Alcotest.test_case "direct own-account scope and CSRF" `Quick permissions;
       Alcotest.test_case "real catalogue, scripted turn, checked draft only" `Quick proposal;
       Alcotest.test_case "no stale suggestion after refusal, failure or simultaneous save" `Quick failure

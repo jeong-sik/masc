@@ -3,6 +3,7 @@
 import { Sparkles } from 'lucide-react'
 import { useEffect, useRef, useState, type ChangeEvent, type SyntheticEvent } from 'react'
 import { isEpochCurrent } from '../../core/auth'
+import { accessLost, type ApiError } from '../../core/transport'
 import { html } from '../../lib/html'
 import { PATCH_SLUG_MAX_LEN, validatePatchSlug } from '../../lib/patchbay-slug'
 import { useFocusScope } from '../../lib/use-focus-scope'
@@ -109,6 +110,7 @@ function PlanSheet(props: SheetProps) {
   const { account, planner, epoch, close, draft, goals, groups } = props
   const dialog = useDialogWhileMounted(props.focusAfter)
   const panel = useRef<HTMLDivElement>(null)
+  const content = useRef<HTMLDivElement>(null)
   useFocusScope({ containerRef: panel, active: true, initialFocus: 'container', restoreFocus: false })
   const fileInput = useRef<HTMLInputElement>(null)
   const [id, setId] = useState(props.initial.id)
@@ -118,8 +120,10 @@ function PlanSheet(props: SheetProps) {
   const [reading, readAgain] = useState(0)
   const [runtimeId, choose] = useState('')
   const [turns, setTurns] = useState<readonly PlanTurn[]>([])
+  const [historyOpen, showHistory] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [invalidated, setInvalidated] = useState(false)
+  const [takenId, setTakenId] = useState<string | null>(null)
   const last = turns.at(-1)
   const inConversation = last !== undefined
   const operation = useOneWrite<'ask' | 'file'>()
@@ -149,29 +153,47 @@ function PlanSheet(props: SheetProps) {
   }, [stale, drop])
   useEffect(() => {
     if (!panel.current) return
-    panel.current.scrollTop = 0
+    if (content.current) content.current.scrollTop = 0
     panel.current.focus({ preventScroll: true })
-  }, [turns])
+  }, [turns, historyOpen])
   const problem = !validatePatchSlug(id) ? `패치 ID는 영문 소문자와 숫자로 ${PATCH_SLUG_MAX_LEN}자까지 씁니다. 하이픈은 글자 사이에 하나씩만 넣습니다.`
     : stale ? '원본 또는 초안이 바뀌었습니다. 계획을 복사한 뒤 최신 버전에서 다시 열어 주세요.'
-      : origin.creating && props.taken.includes(id) ? '이미 쓰는 패치 ID입니다.'
+      : origin.creating && (props.taken.includes(id) || takenId === id) ? '이미 쓰는 패치 ID입니다.'
         : props.disabled ? '열려 있는 편집을 먼저 마쳐 주세요.' : null
   const busy = operation.running !== null
   const reviewing = last?.kind === 'proposed'
-  const canAsk = !busy && !problem && !!runtime && !!text.trim()
+  const canAsk = !historyOpen && !busy && !problem && !!runtime && !!text.trim()
 
   const write = (next: string) => {
     setText(next)
     setError(null)
   }
-  const restart = () => {
-    if (stale || operation.inFlight()) return
+  const resetConversation = () => {
     write(writtenPlan(turns, text))
+    showHistory(false)
     setTurns([])
     choose('')
   }
+  const reject = (failure: string | ApiError) => {
+    if (typeof failure === 'string') return setError(failure)
+    // The server may already know of a revocation or conflicting save
+    // before the rack gets its next notification. Forget the old proposal.
+    if (failure.kind === 'conflict_cas') {
+      resetConversation()
+      if (draft === null) setTakenId(id)
+      else setInvalidated(true)
+      return
+    }
+    if (accessLost(failure)) {
+      resetConversation()
+      setChoices({ status: 'loading' })
+      readAgain(reading + 1)
+    }
+    setError(failure.message)
+  }
   const resume = (turn: PlanTurn) => {
     if (operation.inFlight() || text.trim() || stale) return
+    showHistory(false)
     setTurns(turns.slice(0, turns.indexOf(turn) + 1))
     write('')
   }
@@ -201,7 +223,7 @@ function PlanSheet(props: SheetProps) {
         }, controller.signal)
         if (!wanted()) return
         if (!answer.ok) {
-          setError(answer.error.message)
+          reject(answer.error)
           return
         } else if (answer.value.kind === 'reply') {
           setTurns([...turns, { request: text, ...answer.value }])
@@ -209,7 +231,7 @@ function PlanSheet(props: SheetProps) {
           const checked = await readCheckedPlan(props.view, base, answer.value, controller.signal)
           if (!wanted()) return
           if (!checked.ok) {
-            setError(checked.error)
+            reject(checked.error)
             return
           }
           setTurns([...turns, { request: text, kind: 'proposed', change: checked.value }])
@@ -228,7 +250,7 @@ function PlanSheet(props: SheetProps) {
     close(!stale && isEpochCurrent(epoch) && written ? { id, text: written, origin } : null)
   }
   const apply = () => {
-    if (!reviewing || text.trim() || problem || operation.inFlight() || !isEpochCurrent(epoch)) return
+    if (historyOpen || !reviewing || text.trim() || problem || operation.inFlight() || !isEpochCurrent(epoch)) return
     props.apply(last.change.patch)
     close(null)
   }
@@ -238,104 +260,117 @@ function PlanSheet(props: SheetProps) {
       onCancel=${(event: SyntheticEvent) => { event.preventDefault(); pause() }}>
       <div className="pb-role-sheet pb-plan-sheet" ref=${panel} tabIndex=${-1}>
         <header>
-          <h2 className="pb-sheet-title">AI로 연결</h2>
+          <div>
+            <h2 className="pb-sheet-title">${historyOpen ? '대화 기록' : 'AI로 연결'}</h2>
+            <div className="pb-plan-step" aria-label="진행 순서">
+              <span aria-current=${!last ? 'step' : undefined}>1 계획</span> →
+              <span aria-current=${last ? 'step' : undefined}>2 검토</span> →
+              <span>3 저장</span>
+            </div>
+          </div>
           <button className="pb-btn" type="button" onClick=${pause}>닫기</button>
         </header>
-        <div className="pb-plan-step" aria-label="진행 순서">
-          <span aria-current=${!last ? 'step' : undefined}>1 계획 입력</span> →
-          <span aria-current=${last ? 'step' : undefined}>2 연결 검토</span> →
-          <span>3 랙에서 저장</span>
-        </div>
-        ${last && runtime ? html`
-          <${PlanConversation} key=${turns.length} turns=${turns} draft=${draft} groups=${groups}
-            runtime=${runtime} revision=${origin.revision} disabled=${busy || stale} writing=${!!text.trim()}
-            restart=${restart} resume=${resume} />
-          <label className="pb-plan-follow-up">답변 또는 수정 요청
-            <textarea rows="2" value=${text} disabled=${busy || stale}
-              placeholder=${reviewing ? '예를 들어, 제출한 사람은 제외해 주세요.' : '확인할 내용을 여기에 답해 주세요.'}
-              onChange=${(event: ChangeEvent<HTMLTextAreaElement>) => write(event.currentTarget.value)} />
-          </label>
-          <p className="pb-plan-note">이어서 요청하면 이 창의 문답과 연결을 같은 모델에 보냅니다. 요청마다 계정 사용량이 발생합니다.</p>
-        ` : html`
-          <div className="pb-plan-fields">
-            ${draft === null ? html`
-              <label>새 패치 ID
-                <input value=${id} disabled=${busy}
-                  onChange=${(event: ChangeEvent<HTMLInputElement>) => { setId(event.currentTarget.value); setError(null) }} />
+        <div ref=${content} className="pb-plan-body">
+          ${last && runtime ? html`
+            <${PlanConversation} turns=${turns} draft=${draft} groups=${groups}
+              runtime=${runtime} revision=${origin.revision} disabled=${busy || stale} writing=${!!text.trim()}
+              historyOpen=${historyOpen} openHistory=${() => showHistory(true)} resume=${resume} />
+            ${!historyOpen && html`
+              <label className="pb-plan-follow-up">답변 또는 수정 요청
+                <textarea rows="2" value=${text} disabled=${busy || stale}
+                  placeholder=${reviewing ? '바꾸거나 덧붙일 내용을 적어 주세요.' : '확인할 내용을 여기에 답해 주세요.'}
+                  onChange=${(event: ChangeEvent<HTMLTextAreaElement>) => write(event.currentTarget.value)} />
               </label>
-            ` : html`<p>편집 중인 패치 · <strong>${draft.name || draft.id}</strong></p>`}
-            <label>작업 계획서
-              <textarea rows="6" disabled=${busy} value=${text}
-                placeholder="어떤 일이 생기면 누가 무엇을 받아야 하나요? 예를 들어 작업이 제출되면 리뷰 그룹에서 한 명에게 전달해 주세요."
-                onChange=${(event: ChangeEvent<HTMLTextAreaElement>) => write(event.currentTarget.value)} />
-            </label>
-            <div className="pb-plan-sources">
-              <button className="pb-btn" type="button" disabled=${busy}
-                onClick=${() => fileInput.current?.click()}>텍스트 파일 추가</button>
-              <input type="file" accept=".txt,.md,text/plain,text/markdown" hidden ref=${fileInput}
-                onChange=${(event: ChangeEvent<HTMLInputElement>) => {
-                  const file = event.currentTarget.files?.[0]
-                  event.currentTarget.value = ''
-                  if (file) void readFile(file)
-                }} />
-              ${goals.length > 0 && html`
-                <select aria-label="Goal의 기준과 절차 추가" value="" disabled=${busy}
-                  onChange=${(event: ChangeEvent<HTMLSelectElement>) => {
-                    const goal = goals.find((item) => item.id === event.currentTarget.value)
-                    if (goal) append(goalPlan(goal))
-                  }}>
-                  <option value="" disabled>Goal의 기준과 절차 추가</option>
-                  ${goals.map((goal) => html`<option key=${goal.id} value=${goal.id}>${goal.title} · ${goal.id}</option>`)}
-                </select>
-              `}
-            </div>
-            ${choices.status === 'loading' ? html`<p role="status">내 런타임을 확인하고 있습니다.</p>`
-              : choices.status === 'failed' ? html`<p role="alert">${choices.message}</p>` : html`
-                ${choices.options.length > 0 && html`
-                  <label>내 런타임
-                    <select value=${runtimeId} disabled=${busy}
-                      onChange=${(event: ChangeEvent<HTMLSelectElement>) => { choose(event.currentTarget.value); setError(null) }}>
-                      <option value="" disabled>실행할 계정을 선택하세요</option>
-                      ${choices.options.map((option) => html`
-                        <option key=${option.id} value=${option.id} disabled=${option.availability !== 'available'}>
-                          ${option.model} · ${option.id}${option.availability === 'unsupported' ? ' · 도구 제한 미지원'
-                            : option.availability === 'unavailable' ? ' · 사용 불가' : ''}
-                        </option>
-                      `)}
-                    </select>
-                  </label>
-                  ${runtime && html`
-                    <details className="pb-plan-note">
-                      <summary>선택한 런타임 ID 확인</summary>
-                      <code>${runtime.id}</code>
-                    </details>
+            `}
+          ` : html`
+            <div className="pb-plan-fields">
+              ${draft === null ? html`
+                <label>새 패치 ID
+                  <input value=${id} disabled=${busy}
+                    onChange=${(event: ChangeEvent<HTMLInputElement>) => { setId(event.currentTarget.value); setError(null) }} />
+                </label>
+              ` : html`<p>편집 중인 패치 · <strong>${draft.name || draft.id}</strong></p>`}
+              <label>작업 계획서
+                <textarea rows="4" disabled=${busy} value=${text}
+                  placeholder="어떤 일이 생기면 누가 무엇을 받아야 하나요? 예를 들어 작업이 제출되면 리뷰 그룹에서 한 명에게 전달해 주세요."
+                  onChange=${(event: ChangeEvent<HTMLTextAreaElement>) => write(event.currentTarget.value)} />
+              </label>
+              <div className="pb-plan-sources">
+                <button className="pb-btn" type="button" disabled=${busy}
+                  onClick=${() => fileInput.current?.click()}>텍스트 파일 추가</button>
+                <input type="file" accept=".txt,.md,text/plain,text/markdown" hidden ref=${fileInput}
+                  onChange=${(event: ChangeEvent<HTMLInputElement>) => {
+                    const file = event.currentTarget.files?.[0]
+                    event.currentTarget.value = ''
+                    if (file) void readFile(file)
+                  }} />
+                ${goals.length > 0 && html`
+                  <select aria-label="Goal의 기준과 절차 추가" value="" disabled=${busy}
+                    onChange=${(event: ChangeEvent<HTMLSelectElement>) => {
+                      const goal = goals.find((item) => item.id === event.currentTarget.value)
+                      if (goal) append(goalPlan(goal))
+                    }}>
+                    <option value="" disabled>Goal의 기준과 절차 추가</option>
+                    ${goals.map((goal) => html`<option key=${goal.id} value=${goal.id}>${goal.title} · ${goal.id}</option>`)}
+                  </select>
+                `}
+              </div>
+              ${choices.status === 'loading' ? html`<p role="status">내 런타임을 확인하고 있습니다.</p>`
+                : choices.status === 'failed' ? html`<p role="alert">${choices.message}</p>` : html`
+                  ${choices.options.length > 0 && html`
+                    <label>내 런타임
+                      <select value=${runtimeId} disabled=${busy}
+                        onChange=${(event: ChangeEvent<HTMLSelectElement>) => { choose(event.currentTarget.value); setError(null) }}>
+                        <option value="" disabled>실행할 계정을 선택하세요</option>
+                        ${choices.options.map((option) => html`
+                          <option key=${option.id} value=${option.id} disabled=${option.availability !== 'available'}>
+                            ${option.model} · ${option.id}${option.availability === 'unsupported' ? ' · 도구 제한 미지원'
+                              : option.availability === 'unavailable' ? ' · 사용 불가' : ''}
+                          </option>
+                        `)}
+                      </select>
+                    </label>
+                    ${runtime && html`
+                      <details className="pb-plan-note">
+                        <summary>선택한 런타임 ID 확인</summary>
+                        <code>${runtime.id}</code>
+                      </details>
+                    `}
+                  `}
+                  ${!choices.options.some((option) => option.availability === 'available') && html`
+                    <p>사용할 수 있는 개인 런타임이 없습니다. 도구 격리를 지원하는 계정을 연결하고 목록을 다시 읽어 주세요.
+                      <a className="pb-btn" href=${'#' + ROUTE.accountProviders} target="_blank" rel="noopener">${openScreenLabel(ROUTE.accountProviders)}</a>
+                    </p>
                   `}
                 `}
-                ${!choices.options.some((option) => option.availability === 'available') && html`
-                  <p>사용할 수 있는 개인 런타임이 없습니다. 도구 격리를 지원하는 계정을 연결하고 목록을 다시 읽어 주세요.
-                    <a className="pb-btn" href=${'#' + ROUTE.accountProviders} target="_blank" rel="noopener">${openScreenLabel(ROUTE.accountProviders)}</a>
-                  </p>
-                `}
+              ${choices.status !== 'loading' && !runtime && html`
+                <button type="button" className="pb-btn" disabled=${busy}
+                  onClick=${() => { setChoices({ status: 'loading' }); choose(''); readAgain(reading + 1) }}>런타임 다시 읽기</button>
               `}
-            ${choices.status !== 'loading' && !runtime && html`
-              <button type="button" className="pb-btn" disabled=${busy}
-                onClick=${() => { setChoices({ status: 'loading' }); choose(''); readAgain(reading + 1) }}>런타임 다시 읽기</button>
-            `}
-            <p className="pb-plan-note">제안받기를 누르면 선택한 계정의 모델에 계획서와 현재 연결을 보냅니다.
-              모델은 사용자가 볼 수 있는 모듈과 잭을 조회할 수 있습니다. 계정 사용량이 발생합니다.</p>
-          </div>
-        `}
-        ${error && html`<p role="alert">${error}</p>`}
-        ${operation.running === 'ask' && html`<p role="status">연결을 검토하고 있습니다. 닫아도 이미 보낸 요청은 계속될 수 있습니다.</p>`}
-        ${problem && html`<p role="alert">${problem}</p>`}
+            </div>
+          `}
+        </div>
         <footer>
-          <button type="button" className=${reviewing && !text.trim() ? 'pb-btn' : 'pb-btn pb-btn--primary'}
-            disabled=${!canAsk} onClick=${ask}>
-            ${operation.running === 'ask' ? '제안 확인 중…' : last ? '이어서 요청' : '연결 제안받기'}
-          </button>
-          ${reviewing && html`
-            <button type="button" className=${text.trim() ? 'pb-btn' : 'pb-btn pb-btn--primary'}
-              disabled=${!!problem || busy || !!text.trim()} onClick=${apply}>초안에 반영</button>
+          <div className="pb-plan-caption">
+            ${error && html`<p role="alert">${error}</p>`}
+            ${problem && html`<p role="alert">${problem}</p>`}
+            ${operation.running === 'ask' ? html`<p role="status">연결을 검토하고 있습니다. 닫아도 이미 보낸 요청은 계속될 수 있습니다.</p>`
+              : historyOpen ? html`<p>내 글만 다시 편집하면 AI의 답과 제안을 지우고 계정을 다시 고릅니다.</p>`
+                : last ? html`<p>이 창의 문답과 연결을 같은 모델에 보냅니다. 요청마다 계정 사용량이 발생합니다.</p>`
+                  : html`<p>선택한 모델에 계획서와 현재 연결을 보냅니다. 내게 보이는 모듈과 잭을 조회할 수 있으며 계정 사용량이 발생합니다.</p>`}
+          </div>
+          ${historyOpen ? html`
+            <button type="button" className="pb-btn" disabled=${busy || stale} onClick=${resetConversation}>내 글만 다시 편집</button>
+            <button type="button" className="pb-btn pb-btn--primary" onClick=${() => showHistory(false)}>검토로 돌아가기</button>
+          ` : html`
+            <button type="button" className=${reviewing && !text.trim() ? 'pb-btn' : 'pb-btn pb-btn--primary'}
+              disabled=${!canAsk} onClick=${ask}>
+              ${operation.running === 'ask' ? '제안 확인 중…' : last ? '이어서 요청' : '연결 제안받기'}
+            </button>
+            ${reviewing && html`
+              <button type="button" className=${text.trim() ? 'pb-btn' : 'pb-btn pb-btn--primary'}
+                disabled=${!!problem || busy || !!text.trim()} onClick=${apply}>초안에 반영</button>
+            `}
           `}
         </footer>
       </div>

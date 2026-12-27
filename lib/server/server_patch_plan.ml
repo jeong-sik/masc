@@ -166,7 +166,8 @@ let revise (draft : Toml.patch_doc) ~add ~remove =
   in
   let* revised = append taken [] add in
   let changes = Changes.between ~before:draft.cables ~after:revised.cables in
-  if List.length changes.added <> List.length add then
+  if Changes.is_empty changes then Error "The proposed connections are unchanged."
+  else if List.length changes.added <> List.length add then
     Error "Leave unchanged connections in place. Do not remove and recreate them."
   else Ok revised
 
@@ -190,14 +191,12 @@ let validate ~read ~check (base : Toml.patch_doc) cables =
     | [] -> Ok ()
     | cable :: rest -> let* () = offered catalog cable in verify rest
   in
-  if Changes.is_empty changes then Error "The proposed connections are unchanged."
-  else
-    let* () = verify changes.added in
-    let remove = List.map (fun (c : Signal.cable) -> c.id) changes.removed in
-    let add = List.map (fun (c : Signal.cable) ~id -> Ok {c with id}) changes.added in
-    let* draft = revise base ~add ~remove in
-    let* (checked : Toml.patch_doc) = check draft in
-    Ok (checked, Changes.between ~before:base.cables ~after:checked.cables)
+  let* () = verify changes.added in
+  let remove = List.map (fun (c : Signal.cable) -> c.id) changes.removed in
+  let add = List.map (fun (c : Signal.cable) ~id -> Ok {c with id}) changes.added in
+  let* draft = revise base ~add ~remove in
+  let* (checked : Toml.patch_doc) = check draft in
+  Ok (checked, Changes.between ~before:base.cables ~after:checked.cables)
 
 let resume ~read ~check ~history ~preview (original : Toml.patch_doc) =
   let* working = match preview with

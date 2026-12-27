@@ -43,7 +43,8 @@ export function PlanConversation(props: {
   readonly revision: string | null
   readonly disabled: boolean
   readonly writing: boolean
-  readonly restart: () => void
+  readonly historyOpen: boolean
+  readonly openHistory: () => void
   readonly resume: (turn: PlanTurn) => void
 }) {
   const { turns, draft, runtime, groups } = props
@@ -53,45 +54,47 @@ export function PlanConversation(props: {
   const changes = (change: CheckedPlan) => html`
     <${ConnectionChanges} before=${draft ?? change.patch} ...${change} groups=${groups} />
   `
-  return html`
-    <details className="pb-plan-history">
-      <summary>요청 ${turns.length}건 · ${runtime.model}</summary>
+  if (props.historyOpen) return html`
+    <section className="pb-plan-history" aria-label="대화 기록">
       <ol>
         ${turns.map((turn, index) => html`
           <li key=${index}>
             <strong>내 요청</strong>
             <p>${turn.request}</p>
-            ${turn !== last && html`
-              <strong>AI 답변</strong>
-              <p>${exchange(turn).answer}</p>
-              ${turn.kind === 'proposed' && html`
-                ${changes(turn.change)}
-                <button className="pb-btn" type="button" disabled=${props.disabled || props.writing}
-                  onClick=${() => props.resume(turn)}>이 제안부터 이어가기</button>
-                <p className="pb-plan-note">이후 문답은 지우고 선택한 제안으로 돌아갑니다.</p>
-              `}
+            <strong>AI 답변</strong>
+            <p>${exchange(turn).answer}</p>
+            ${turn.kind === 'proposed' && changes(turn.change)}
+            ${turn.kind === 'proposed' && turn !== last && html`
+              <button className="pb-btn" type="button" disabled=${props.disabled || props.writing}
+                onClick=${() => props.resume(turn)}>이 제안부터 이어가기</button>
+              <p className="pb-plan-note">${props.writing
+                ? '돌아가서 작성 중인 글을 보내거나 비워 주세요.'
+                : '이후 문답은 지우고 선택한 제안으로 돌아갑니다.'}</p>
             `}
           </li>
         `)}
       </ol>
       <p>런타임 ID <code>${runtime.id}</code></p>
       ${props.revision && html`<p>편집 기준 버전 <code>${props.revision}</code></p>`}
-    </details>
+    </section>
+  `
+  return html`
+    <button type="button" className="pb-btn pb-plan-log" onClick=${props.openHistory}
+      disabled=${props.disabled}>대화 기록 · 요청 ${turns.length}건 · ${runtime.model}</button>
     ${last.kind === 'reply' ? html`
       <section aria-label="AI 답변">
         <p role="status" className="pb-plan-answer">${last.message}</p>
         ${latestProposal(earlier) && html`
-          <p className="pb-plan-note">새 제안이 없어 직전 제안에서 이어갑니다. 위 요청 목록에서 이전 제안을 다시 볼 수 있습니다.</p>
+          <p className="pb-plan-note">직전 제안에서 이어갑니다. 대화 기록에서 이전 제안으로 돌아갈 수 있습니다.</p>
         `}
       </section>
     ` : html`
       <section className="pb-plan-proposal" aria-label="연결 제안">
-        <strong role="status">${last.change.patch.name} · 추가 ${last.change.added.length}개 · 제거 ${last.change.removed.length}개</strong>
-        ${earlier.length > 0 && html`<p className="pb-plan-note">창을 열었을 때부터 달라지는 연결을 모두 표시합니다.</p>`}
+        <strong role="status">${last.change.patch.name} · 전체 변경 · 추가 ${last.change.added.length}개 · 제거 ${last.change.removed.length}개</strong>
         ${changes(last.change)}
         <p className="pb-plan-note">${last.change.patch.enabled
-          ? '켜진 초안입니다. 저장하면 이후 신호부터 변경한 연결을 사용합니다.'
-          : '꺼진 초안입니다. 신호를 받으려면 랙에서 켜고 저장하세요.'}</p>
+          ? '켜짐 · 저장하면 다음 신호부터 적용됩니다.'
+          : '꺼짐 · 랙에서 켜고 저장해야 전달됩니다.'}</p>
         ${last.change.activationBlocked && html`
           <p role="alert">지금 켤 수 없습니다. ${last.change.activationBlocked}</p>
         `}
@@ -101,7 +104,5 @@ export function PlanConversation(props: {
         ${last.change.note && html`<p>${last.change.note}</p>`}
       </section>
     `}
-    <button type="button" className="pb-btn pb-btn--quiet pb-plan-restart" disabled=${props.disabled}
-      onClick=${props.restart}>내 글만 다시 편집</button>
   `
 }

@@ -164,7 +164,7 @@ let plan ~base_path ~current ~turn ~patch_id ~expected_revision ~draft_toml ~fol
       delivery ~config ~caller ~base doc
     in
     let read = catalog ~config ~current ~base in
-    let* edit = match follow_up with
+    let prepared = match follow_up with
       | None -> Ok (Plan.start base)
       | Some {history; proposal_toml} ->
           let* preview = match proposal_toml with
@@ -176,12 +176,16 @@ let plan ~base_path ~current ~turn ~patch_id ~expected_revision ~draft_toml ~fol
           Plan.resume ~read ~check ~history ~preview base
           |> Result.map_error (fun message -> R.Bad_request_400, message)
     in
-    let result = Plan.ask ~read ~check ~turn ~plan edit in
+    let result =
+      let* edit = prepared in
+      Plan.ask ~read ~check ~turn ~plan edit
+      |> Result.map_error (fun reason -> R.Bad_gateway_502, reason)
+    in
     let* caller = recheck () in
-    (* A conflict or a lost grant can also have caused a tool to fail.
-       Report it as such instead of blaming the selected client. *)
+    (* A conflict or a lost grant during preview checks or a tool call
+       must take precedence over a bad preview or client failure. *)
     let* _ = checked caller input in
-    let* answer = result |> Result.map_error (fun reason -> R.Bad_gateway_502, reason) in
+    let* answer = result in
     match answer with
     | Plan.Replied message -> Ok ["kind", `String "reply"; "message", `String message]
     | Plan.Proposed {proposal = {draft; changes; explanation}; note} ->

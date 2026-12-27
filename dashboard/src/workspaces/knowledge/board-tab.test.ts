@@ -644,11 +644,19 @@ describe('an open post', () => {
     })
     await screen.findByText(reply.content)
     expect(post().queryByText('받은 추천 8')).toBeNull()
-    expect(post().getAllByText('추천 합계 확인 불가')).toHaveLength(2)
+    const disclosures = post().getAllByText('추천 합계 확인 불가')
+    expect(disclosures).toHaveLength(2)
+    for (const summary of disclosures) {
+      fireEvent.click(summary)
+      const expanded = summary.closest('details')
+      expect(expanded?.open).toBe(true)
+      expect(expanded?.textContent).toContain('투표 기록')
+    }
     board.unreadableSources = ['REACTIONS']
     announce('p-2', 'vote.changed')
     const comments = within(post().getByLabelText('댓글 스레드'))
     await comments.findByText('받은 추천 8')
+    expect(post().queryByText('추천 합계 확인 불가')).toBeNull()
     expect(post().getByText('받은 추천 0')).toBeTruthy()
     expect(comments.getByRole('button', { name: '추천 2' })).toBeTruthy()
     expect(board.variablesOf('BoardVotesCastMutation')).toEqual([])

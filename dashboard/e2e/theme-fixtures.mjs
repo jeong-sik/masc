@@ -70,6 +70,9 @@ async function query(url, init) {
     const board = fakeBoard([boardSearch.match, boardSearch.other])
     board.credits.set(boardSearch.match.author, boardSearch.credits.post)
     board.credits.set(boardSearch.match.comments[0].author, boardSearch.credits.comment)
+    if (request.op === boardPost.params.name && request.vars?.postId === boardSearch.other.postId) {
+      board.unreadableSources = ['VOTES']
+    }
     const body = JSON.stringify({
       operationName: request.op,
       query: graphqlText(url, init) ?? boardReads.get(request.op),

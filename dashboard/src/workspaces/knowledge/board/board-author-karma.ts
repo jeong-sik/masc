@@ -26,7 +26,12 @@ export function karmaOf(entry: BoardAuthorKarma_entry$key, failure: ApiError | n
 export function BoardAuthorKarma({ total }: { readonly total: AuthorKarma }) {
   if (total.kind === 'pending') return null
   if (total.kind === 'unavailable') {
-    return html`<span className="kn-badge kn-badge--idle" title=${total.reason}>추천 합계 확인 불가</span>`
+    return html`
+      <details className="min-w-0 max-w-full [overflow-wrap:anywhere]">
+        <summary className="cursor-pointer underline decoration-dotted underline-offset-2">추천 합계 확인 불가</summary>
+        <p>${total.reason}</p>
+      </details>
+    `
   }
   return html`
     <data className="kn-badge tnum" value=${total.value}

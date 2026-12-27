@@ -321,6 +321,17 @@ async function checkView(page, choose, view, result, captureTheme, screenshot) {
     await board.checkDestination(() => screenshot('-draft'))
     await board.openDetail()
     await screenshot('-detail')
+    await page.evaluate(address => { location.hash = address }, entityPath(ROUTE.knowledgeBoard, boardSearch.other.postId))
+    const article = main.locator(boardArticleSelector).filter({ hasText: boardSearch.other.body })
+    const summary = article.locator('summary').filter({ hasText: '추천 합계 확인 불가' })
+    const reason = article.getByText(/서버가 Board의 투표 기록/)
+    await summary.waitFor(wait)
+    await summary.press('Enter', wait)
+    await reason.waitFor(wait)
+    assert(await reason.evaluate(node => node.scrollWidth <= node.clientWidth))
+    await screenshot('-credits')
+    await summary.press('Space', wait)
+    await reason.waitFor({ ...wait, state: 'hidden' })
   }
   const failures = await main.locator(
     '.ap-error[role=alert]:visible, .ap-inline-alert--err:visible, .kn-notice--err:visible, .wk-notice--err:visible, ' +

@@ -129,10 +129,15 @@ val prune_settled : config:Workspace.config -> retention_days:int -> (int, error
 (** Removes accepted observations (and their [keeper_receivers] and
     [redeliveries] rows) older than [retention_days] days that have no
     redelivery within the retention window, then runs [PRAGMA optimize] and,
-    when [auto_vacuum] is [INCREMENTAL], [PRAGMA incremental_vacuum(64)].
-    Pending observations ([accepted = 0]) and their child rows are never
-    removed. It looks at every row there is when it starts, in steps that each
-    commit, so arrivals are stored between them and an error keeps what earlier
-    steps removed. Returns [Ok 0] without creating
-    or modifying the database when [retention_days <= 0], the file is absent,
-    or the file has version 0. *)
+    when [auto_vacuum] is [INCREMENTAL], reclaims freed pages in bounded
+    [PRAGMA incremental_vacuum(1024)] chunks that yield to waiting arrivals
+    between chunks. When [settled_observations_at] is present (created on new
+    databases), expired rows are selected directly via that partial index; on
+    existing format-4 databases without it, pruning falls back to bounded
+    sequence chunks without taking a live DDL lock. Pending observations
+    ([accepted = 0]) and their child rows are never removed. It removes only
+    qualifying rows present when it starts, in steps that each commit, so
+    arrivals are stored between them, concurrent arrivals are never removed by
+    an in-flight prune, and an error keeps what earlier steps removed. Returns
+    [Ok 0] without creating or modifying the database when
+    [retention_days <= 0], the file is absent, or the file has version 0. *)

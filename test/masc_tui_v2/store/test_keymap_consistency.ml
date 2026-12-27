@@ -369,7 +369,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
   let m_ask_ft0 =
     let m_am =
       Ask_modal_draft.ask_modal_for mq_ft
-      |> Ask_modal_draft.ask_modal_select_question 1
+      |> Ask_modal_draft.ask_modal_select_question base 1
       |> Ask_modal_draft.ask_modal_enter_free_text
     in
     {
@@ -389,7 +389,8 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
          &&
          (match Ask_modal_draft.ask_modal_current_question am with
          | Some q ->
-             String.equal (Ask_modal_draft.ask_question_draft_for am q).free_text
+             String.equal
+               (Ask_modal_draft.ask_question_draft_for m_ask_ft_d am q).free_text
                "7890[]"
          | None -> false)
      | None -> false);

@@ -90,7 +90,7 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         let lang = model.lang in
         let q_count = List.length modal.ask.questions in
         let live_status = Ask_modal_draft.ask_live_status model modal in
-        let all_done = Ask_modal_draft.ask_modal_all_answered modal in
+        let all_done = Ask_modal_draft.ask_modal_all_answered model modal in
         let from_addon = Option.is_some modal.lane_addon_declaration_id in
         let recovery = Study_window.recovery model in
         let title =
@@ -146,10 +146,7 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                    ~en:"[Enter] Confirm/Submit · [C] Chat · [Esc] Close")
         in
         let footer_hint =
-          if Ask_modal_draft.escape_discards_draft modal && (not is_sending || recovery = Checking)
-          then Some (Say.resolve lang (Say.make ~ko:"[Esc] 닫으면 초안 삭제"
-                                        ~en:"[Esc] Discard draft and close"))
-          else if Option.is_some (Study_window.next_question model) then
+          if Option.is_some (Study_window.next_question model) then
             let key = "[" ^ Masc_tui_keymap.Keymap.question_key ^ "] " in
             Some (key ^ Say.resolve lang (Say.make ~ko:"다음 질문 묶음" ~en:"Next set of questions"))
           else None
@@ -250,7 +247,7 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 if !cx < x0 + content_w then begin
                   let is_act = Int.equal idx modal.question_idx in
                   let mark, mark_st =
-                    match Ask_modal_draft.ask_question_response modal qi with
+                    match Ask_modal_draft.ask_question_response model modal qi with
                     | Some Wire_approvals.Ask_skipped -> ("⊘", whisper_st)
                     | Some (Wire_approvals.Ask_chose _ | Wire_approvals.Ask_wrote _) ->
                         ("✓", ok_st)
@@ -308,7 +305,8 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                            (Say.make ~ko:"표시할 질문이 없습니다."
                               ~en:"No questions available in this Ask."))))
           | Some q ->
-              let draft = Ask_modal_draft.ask_question_draft_for modal q in
+              let draft = Ask_modal_draft.ask_question_draft_for model modal q in
+              let answer = Ask_modal_draft.ask_question_response model modal q in
               let rows = Ask_modal_draft.ask_modal_rows q in
               let total_rows = List.length rows in
               let footer_h = if bot - !y >= 5 then 1 else 0 in
@@ -406,10 +404,12 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   match rows_arr.(row_idx) with
                   | Model.Ask_row_choice (idx, ch) ->
                       let selected =
-                        Ask_modal_draft.equal_ask_answer_mode draft.mode
-                          Model.Ask_mode_choices
-                        && List.exists (String.equal ch.choice_id)
-                             draft.choice_ids
+                        match answer with
+                        | Some (Wire_approvals.Ask_chose ids) ->
+                            List.exists (String.equal ch.choice_id) ids
+                        | Some (Wire_approvals.Ask_wrote _ | Wire_approvals.Ask_skipped)
+                        | None ->
+                            false
                       in
                       let mark =
                         match q.mode with
@@ -454,9 +454,11 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                       | Some _ | None -> ())
                   | Model.Ask_row_free_text ->
                       let is_active_ft =
-                        Ask_modal_draft.equal_ask_answer_mode draft.mode
-                          Model.Ask_mode_free_text
-                        && not (String.equal (String.trim draft.free_text) "")
+                        match answer with
+                        | Some (Wire_approvals.Ask_wrote _) -> true
+                        | Some (Wire_approvals.Ask_chose _ | Wire_approvals.Ask_skipped)
+                        | None ->
+                            false
                       in
                       let prefix =
                         if modal.editing_free_text then "✎ "
@@ -516,8 +518,11 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                              (Grapheme.truncate_to_width ~max_width:rem_w ph))
                   | Model.Ask_row_skip ->
                       let is_skipped =
-                        Ask_modal_draft.equal_ask_answer_mode draft.mode
-                          Model.Ask_mode_skipped
+                        match answer with
+                        | Some Wire_approvals.Ask_skipped -> true
+                        | Some (Wire_approvals.Ask_chose _ | Wire_approvals.Ask_wrote _)
+                        | None ->
+                            false
                       in
                       let lbl =
                         Say.resolve lang

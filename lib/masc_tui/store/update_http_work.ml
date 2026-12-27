@@ -330,6 +330,23 @@ let work_mutation ~now
     (m : Model.t) =
   match result with
   | Ok () ->
+      let m =
+        match decision_kind, target_id with
+        | Some Work_store.Decision_ask_answered, Some ask_id ->
+            Ask_modal_draft.forget_ask ~lane_addon_declaration_id:None ~ask_id m
+        | Some Work_store.Decision_ask_answered, None
+        | Some
+            ( Work_store.Decision_tool_approved
+            | Work_store.Decision_tool_denied
+            | Work_store.Decision_gate_approved
+            | Work_store.Decision_gate_rejected
+            | Work_store.Decision_goal_confirmed
+            | Work_store.Decision_verification_approved
+            | Work_store.Decision_verification_rejected )
+          , (Some _ | None)
+        | None, (Some _ | None) ->
+            m
+      in
       let attention_query =
         if
           Option.is_none m.nav.inspector

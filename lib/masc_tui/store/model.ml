@@ -163,26 +163,34 @@ type inline_modal_state = {
 }
 
 module Ask_draft_key = struct
-  type t = string * string
+  type t = {
+    lane_addon_declaration_id : string option;
+    ask_id : string;
+    question_id : string;
+  }
 
-  let compare (a1, q1) (a2, q2) =
-    let c = String.compare a1 a2 in
-    if c <> 0 then c else String.compare q1 q2
+  let compare a b =
+    let c =
+      Option.compare String.compare a.lane_addon_declaration_id
+        b.lane_addon_declaration_id
+    in
+    if c <> 0 then c
+    else
+      let c = String.compare a.ask_id b.ask_id in
+      if c <> 0 then c else String.compare a.question_id b.question_id
 end
 
 module Ask_draft_map = Map.Make (Ask_draft_key)
 
 type ask_answer_mode =
-  | Ask_mode_unanswered
-  | Ask_mode_choices
+  | Ask_mode_choices of string list
   | Ask_mode_free_text
-  | Ask_mode_skipped
 
 type ask_question_draft = {
-  choice_ids : string list;
+  mode : ask_answer_mode;
+  skipped : bool;
   free_text : string;
   free_text_cursor : int;
-  mode : ask_answer_mode;
 }
 
 type ask_modal_row =
@@ -202,7 +210,6 @@ type ask_modal = {
   question_idx : int;
   cursor : int;
   prompt_scroll : int;
-  per_question : ask_question_draft Ask_draft_map.t;
   editing_free_text : bool;
   submitting : bool;
   error : Say.t option;
@@ -301,6 +308,7 @@ type t = {
   image_inspector : image_inspector_state option;
   discord_replies : Discord_reply_store.t;
   ask_modal : ask_modal option;
+  ask_drafts : ask_question_draft Ask_draft_map.t;
   toast : toast option;
   quit_armed_at : Clock.Mono.t option;
   keeper_stop_armed : (string * Clock.Mono.t) option;
@@ -480,6 +488,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
     image_inspector = None;
     discord_replies = Discord_reply_store.empty;
     ask_modal = None;
+    ask_drafts = Ask_draft_map.empty;
     toast = None;
     quit_armed_at = None;
     keeper_stop_armed = None;

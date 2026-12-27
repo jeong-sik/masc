@@ -115,7 +115,7 @@ let cycle_focus_pane ~now (m : Model.t) (dir : Keymap.cycle_dir) =
           let next_modal =
             modal
             |> Ask_modal_draft.ask_modal_set_editing_free_text false
-            |> Ask_modal_draft.ask_modal_step_question ~delta
+            |> Ask_modal_draft.ask_modal_step_question ~delta m
           in
           ({ m with ask_modal = Some next_modal }, []))
   | Some (Nav.Account | Nav.Help | Nav.Incidents | Nav.System_gate _) -> (m, [])

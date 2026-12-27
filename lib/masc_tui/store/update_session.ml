@@ -367,7 +367,15 @@ let purge_session_scoped_state (m : Model.t) : Model.t =
       (Account_store.close_token_editor m.account)
   in
   let personal_keepers = Personal_keepers_store.purge m.personal_keepers in
-  { m with fleet; work; knowledge; account; personal_keepers }
+  {
+    m with
+    fleet;
+    work;
+    knowledge;
+    account;
+    personal_keepers;
+    ask_drafts = Model.Ask_draft_map.empty;
+  }
 
 let apply_runtime_token_swap ~now ~(token : string option) (m : Model.t) =
   let next_epoch = Epoch.next m.epoch in

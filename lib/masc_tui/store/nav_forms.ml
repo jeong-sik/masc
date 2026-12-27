@@ -186,7 +186,6 @@ let open_ask_modal ?preselect_choice_1based (m : Model.t)
   match Rbac_policy.decide_overlay m.auth_session Nav.Ask_answer with
   | Rbac.Denied reason -> Nav_open.rbac_denied_nav m reason
   | Rbac.Allowed ->
-  let modal = Ask_modal_draft.ask_modal_for ?preselect_choice_1based ask in
   let nav =
     {
       m.nav with
@@ -198,7 +197,10 @@ let open_ask_modal ?preselect_choice_1based (m : Model.t)
   in
   let drafts = m.drafts |> Drafts.set_focus false |> Nav_sidebar.clear_btw_if_leaving m in
   let config = Config_store.cancel_edit_field m.config in
-  ({ m with nav; drafts; config; inline_modal = None; ask_modal = Some modal }, [])
+  ( Ask_modal_draft.ask_modal_open ?preselect_choice_1based
+      { m with nav; drafts; config; inline_modal = None }
+      (Ask_modal_draft.ask_modal_for ask)
+  , [] )
 
 let open_harness_overrule_for_context ~verdict ~now (m : Model.t) =
   let warn msg = (Model.with_toast ~now ~level:Model.Toast_warning msg m, []) in

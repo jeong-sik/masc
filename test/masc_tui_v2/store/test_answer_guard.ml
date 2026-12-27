@@ -270,7 +270,7 @@ let chosen (m : Model.t) =
         (fun (q : Wire_approvals.ask_question) ->
           Option.map
             (fun _ -> q.question_id)
-            (Ask_modal_draft.ask_question_response modal q))
+            (Ask_modal_draft.ask_question_response m modal q))
         modal.ask.questions
 
 let ask_answer_taken ~now ask_id m =

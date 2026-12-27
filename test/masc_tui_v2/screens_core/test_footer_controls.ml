@@ -45,19 +45,20 @@ let test_compact_answer ~lang title =
   in
   let open_ = press (Keymap.Input.Function 7) start in
   Alcotest.(check bool) "the shortcut opens this quiz and removes the notice" true
-    ((modal open_).opens_study && Option.is_none (controls open_).notice
-     && not (Ask_modal_draft.escape_discards_draft (modal open_)));
+    ((modal open_).opens_study && Option.is_none (controls open_).notice);
   let writing = open_ |> press (Keymap.Input.Char "i") |> press (Keymap.Input.Char "x")
       |> press (Keymap.Input.Function 9) in
-  Alcotest.(check bool) "an editor owns the keyboard and Esc only ends editing" true
-    ((modal writing).editing_free_text && not (Ask_modal_draft.escape_discards_draft (modal writing)));
+  Alcotest.(check bool) "an editor owns the keyboard" true (modal writing).editing_free_text;
   let choices = press Keymap.Input.Escape writing in
-  Alcotest.(check bool) "the second Esc would discard the answer" true
-    (Ask_modal_draft.escape_discards_draft (modal choices)
-     && Ask_modal_draft.ask_modal_build_answers (modal choices) = Ok ["q", Wire_approvals.Ask_wrote "x"]);
+  Alcotest.(check bool) "Esc ends editing and leaves the question open" false
+    (modal choices).editing_free_text;
   let closed = press Keymap.Input.Escape choices in
-  Alcotest.(check bool) "closing removes the draft and restores the question notice" true
-    (Option.is_none closed.ask_modal && Option.is_some (controls closed).notice)
+  Alcotest.(check bool) "closing restores the question notice" true
+    (Option.is_none closed.ask_modal && Option.is_some (controls closed).notice);
+  let again = press (Keymap.Input.Function 7) closed in
+  Alcotest.(check bool) "the shortcut opens the quiz with the answer that was left there" true
+    (Ask_modal_draft.ask_modal_build_answers again (modal again)
+     = Ok ["q", Wire_approvals.Ask_wrote "x"])
 
 let test_notice_fits () =
   let title = String.concat " " (List.init 40 (fun _ -> "위키 변경")) in

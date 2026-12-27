@@ -38,7 +38,7 @@ let cycle_sub_tab (m : Model.t) dir =
       match m.ask_modal with
       | Some modal when not modal.editing_free_text ->
           let delta = match dir with Keymap.Next -> 1 | Keymap.Prev -> -1 in
-          ({ m with ask_modal = Some (Ask_modal_draft.ask_modal_step_question ~delta modal) }, [])
+          ({ m with ask_modal = Some (Ask_modal_draft.ask_modal_step_question ~delta m modal) }, [])
       | Some _ | None -> (m, []))
   | Some
       ( Nav.Palette

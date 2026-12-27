@@ -58,10 +58,26 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await press('화면 가져오기')
   const url = 'https://example.org/schedule'
   await board.getByLabel('원본 링크').fill(url)
-  await board.locator('input[type=file]').setInputFiles({ name: 'example.png', mimeType: 'image/png', buffer: reference.bytes })
+  await board.locator('input[type=file]').setInputFiles({ name: 'first.png', mimeType: 'image/png', buffer: cards[1].bytes })
   await press('가져오기')
   const source = board.getByRole('figure', { name: '참고 화면' })
   await decoded(source)
+  const first = await source.locator('img.db-page').getAttribute('src')
+  await press('참고 화면 변경')
+  const transfer = size === 'phone' ? 'paste' : 'drop'
+  await board.getByRole('group', { name: '참고 화면 가져오기' }).evaluate((area, { transfer, bytes }) => {
+    const data = new DataTransfer()
+    const file = new File([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], 'example.png', { type: 'image/png' })
+    data.items.add(file)
+    area.dispatchEvent(transfer === 'paste'
+      ? new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data })
+      : new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }))
+  }, { transfer, bytes: reference.bytes.toString('base64') })
+  await press('가져오기')
+  await board.getByRole('group', { name: '참고 화면 가져오기' }).waitFor({ state: 'detached' })
+  const replacement = source.getByRole('img', { name: 'example.png' })
+  await replacement.evaluate(image => image.decode())
+  assert.notEqual(await replacement.getAttribute('src'), first, transfer + ' must replace the preview')
   assert.equal(await board.getByRole('link', { name: /원본 열기/ }).getAttribute('href'), url)
   if (size === 'phone') await press('참고 화면 보기')
   await capture(page, size + '-design-reference')

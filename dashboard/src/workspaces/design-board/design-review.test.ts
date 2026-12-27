@@ -150,6 +150,28 @@ it('takes a pasted screenshot on opening and rejects a dropped page without repl
   expect(uploads).toHaveLength(0)
 })
 
+it('honours a new paste during decoding even when the first image finishes while the next one is loading', async () => {
+  let first!: (size: { width: number; height: number }) => void
+  let second!: (size: { width: number; height: number }) => void
+  vi.mocked(images.readImageDimensions)
+    .mockImplementationOnce(() => new Promise(resolve => { first = resolve }))
+    .mockImplementationOnce(() => new Promise(resolve => { second = resolve }))
+  openDraft()
+  await press('화면 가져오기')
+  const area = screen.getByRole('group', { name: '참고 화면 가져오기' })
+  fireEvent.drop(area, { dataTransfer: { files: [image] } })
+  await press('가져오기')
+  expect(document.activeElement).toBe(area)
+  const newer = new File(['second'], 'latest.png', { type: 'image/png' })
+  fireEvent.paste(area, { clipboardData: { files: [newer] } })
+  await press('가져오기')
+  await act(async () => first({ width: 600, height: 900 }))
+  expect(screen.queryByRole('figure', { name: '참고 화면' })).toBeNull()
+  await act(async () => second({ width: 360, height: 640 }))
+  expect(screen.getByRole('img', { name: newer.name })).toBeTruthy()
+  expect(uploads).toHaveLength(0)
+})
+
 it('queues the chosen pins for the design owner with no implicit transfer or answer', async () => {
   openDraft()
   await bringReference()

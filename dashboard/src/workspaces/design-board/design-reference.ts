@@ -53,18 +53,19 @@ export function ReferenceEditor({ reference, onUse }: {
   const [text, setText] = useState(reference?.link?.href ?? '')
   const [file, setFile] = useState(reference?.image?.file ?? null)
   const [error, setError] = useState<string | null>(null)
-  const [reading, setReading] = useState(false)
+  const [pending] = useState(() => signal<symbol | null>(null))
+  const reading = pending.value !== null
   const area = useRef<HTMLDivElement>(null)
-  const active = useRef(true)
   useEffect(() => {
     // A screenshot pasted immediately after opening belongs to this editor.
     area.current?.focus({ preventScroll: true })
-    active.current = true
-    return () => { active.current = false }
-  }, [])
+    return () => { pending.value = null }
+  }, [pending])
 
   const choose = (files: readonly File[]) => {
-    if (reading || files.length === 0) return
+    if (files.length === 0) return
+    // A new selection supersedes the pending decode, even when the replacement is refused.
+    pending.value = null
     if (files.length > 1) { setError('한 번에 한 장씩 가져와 주세요.'); return }
     const next = files[0]!
     if (!ALLOWED_IMAGE_TYPES.includes(resolveAttachmentMimeType(next)) || validateAttachmentFile(next) !== null) {
@@ -76,7 +77,7 @@ export function ReferenceEditor({ reference, onUse }: {
   }
 
   const apply = async () => {
-    if (reading) return
+    if (pending.peek() !== null) return
     const address = text.trim()
     const link = isHttpUrl(address) ? parseUrl(address) : null
     if (address && (!link || link.username || link.password)) {
@@ -87,10 +88,12 @@ export function ReferenceEditor({ reference, onUse }: {
       if (link) onUse({ image: null, link })
       return
     }
-    setReading(true)
+    area.current?.focus({ preventScroll: true })
+    const attempt = Symbol()
+    pending.value = attempt
     const size = await readImageDimensions(file).catch(() => null)
-    if (!active.current) return
-    setReading(false)
+    if (pending.peek() !== attempt) return
+    pending.value = null
     if (size === null) { setError('이미지를 읽지 못했습니다. 다른 파일을 골라 주세요.'); return }
     onUse({ image: { file, ...size }, link })
   }
@@ -106,7 +109,7 @@ export function ReferenceEditor({ reference, onUse }: {
       <div className="db-reference-row">
         <label className="db-key db-soft db-file">
           이미지 선택
-          <input type="file" accept=${ALLOWED_IMAGE_TYPES.join(',')} disabled=${reading}
+          <input type="file" accept=${ALLOWED_IMAGE_TYPES.join(',')}
             onChange=${({ currentTarget }: ChangeEvent<HTMLInputElement>) => {
               choose(Array.from(currentTarget.files ?? []))
               currentTarget.value = ''

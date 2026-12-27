@@ -292,7 +292,7 @@ let context_primary_action ~now (m : Model.t) =
             | Nav.Knowledge
               when Nav.equal_knowledge_tab m.knowledge.active_tab
                      Nav.Knowledge_board ->
-                open_board_comment_for_selected m
+                open_board_comment_for_selected ~now m
             | Nav.Keepers -> (
                 match Model.selected_keeper_name m with
                 | Some name ->
@@ -721,7 +721,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
         | Nav.Knowledge
           when Nav.equal_knowledge_tab m.knowledge.active_tab
                  Nav.Knowledge_board ->
-            open_board_comment_for_selected m
+            open_board_comment_for_selected ~now m
         | Nav.Knowledge
           when Nav.equal_knowledge_tab m.knowledge.active_tab
                  Nav.Knowledge_memory -> (

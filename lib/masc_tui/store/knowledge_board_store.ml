@@ -152,13 +152,56 @@ let board_detail_post_id t =
   | None ->
       Option.map (fun (p : Wire_board.board_post) -> p.id) (selected_post t)
 
+let thread_post ~post_id t =
+  match Observed.to_option t.Knowledge_state.active_thread with
+  | Some (post, _) when String.equal post.Wire_board.id post_id -> Some post
+  | Some _ | None -> None
+
 let board_detail_post t =
   match uncached_thread_target t with
-  | Some post_id -> (
-      match Observed.to_option t.Knowledge_state.active_thread with
-      | Some (tp, _) when String.equal tp.Wire_board.id post_id -> Some tp
-      | Some _ | None -> None)
+  | Some post_id -> thread_post ~post_id t
   | None -> selected_post t
+
+(* A notice starts separate reads. A late reply can describe an older
+   revision, including one from before a close or a reopen. *)
+let post_extras (post : Wire_board.board_post) t =
+  match thread_post ~post_id:post.id t with
+  | None -> post.extras
+  | Some detail ->
+      let version =
+        Option.compare Float.compare post.updated_at_unix detail.updated_at_unix
+      in
+      (* Only a thread names the successor. Keep it when the reads agree. *)
+      let closed_by (p : Wire_board.board_post) =
+        Option.bind p.extras (fun extras -> extras.closed_by)
+      in
+      if version > 0
+         || (version = 0
+            && not (Option.equal String.equal (closed_by post) (closed_by detail))
+            && Option.compare Clock.Mono.compare (Observed.observed_at t.board)
+                 (Observed.observed_at t.active_thread) > 0)
+      then post.extras
+      else detail.extras
+
+let comment_refusal ~post_id (t : Knowledge_state.t) =
+  (* A form belongs to a post even when the selection or filter changes. *)
+  let listed =
+    Option.bind (Observed.to_option t.board) (fun feed ->
+        List.find_opt
+          (fun (p : Wire_board.board_post) -> String.equal p.id post_id)
+          feed.Wire_board.posts)
+  in
+  let extras =
+    match listed with
+    | Some post -> post_extras post t
+    | None -> Option.bind (thread_post ~post_id t) (fun post -> post.extras)
+  in
+  match extras with
+  | Some { Wire_board.closed_by = Some _; _ } ->
+      Some
+        (Say.make ~ko:"닫힌 글에는 댓글을 달 수 없습니다."
+           ~en:"This post is closed to comments.")
+  | Some { Wire_board.closed_by = None; _ } | None -> None
 
 type board_space_effect =
   | Board_space_toggle_chain of string

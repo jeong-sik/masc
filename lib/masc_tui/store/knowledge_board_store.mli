@@ -121,6 +121,16 @@ val board_detail_post : Knowledge_state.t -> Wire_board.board_post option
 (** The post of {!board_detail_post_id}. For an uncached jump target it is the
     loaded thread's post, and [None] while that thread is not loaded. *)
 
+val post_extras :
+  Wire_board.board_post -> Knowledge_state.t -> Wire_board.board_post_extras option
+(** Read the newer revision of the same post from the feed and thread.
+    For a tie, keep the thread's successor title unless the two answers
+    disagree about closure. Then use the more recently observed answer. *)
+
+val comment_refusal : post_id:string -> Knowledge_state.t -> Say.t option
+(** A known closure stops a comment. The server still decides whether to
+    accept any request, including one sent before a notice arrived. *)
+
 (** What [Space] does on the Board list: it folds the selected post's
     succession chain when the post belongs to one, and otherwise flips the
     Signal-only / All filter. The key handler and the card hint both read this,

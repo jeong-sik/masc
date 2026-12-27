@@ -65,7 +65,8 @@ widths it is so. `not looked at here` names what could not be measured on this p
 faults that nothing looks for on any page: look for both yourself. e12 is the twelfth element that you
 wrote, and day-row/e2 the second one in the part day-row: design_edit and design_read take both as places.
 After an edit read `also, not asked for` first: there an edit breaks what was right. When a promise
-breaks, change the page, not the promise.
+breaks, change the page, not the promise. `what it shares with many pages` is no fault: models draw that
+whatever they are asked for. Keep of it what this subject asks for, and on a screen that exists all of it.
 
 THEN
 - Look at the picture once: is the thing seen first the one you decided on? Then look with design_look at

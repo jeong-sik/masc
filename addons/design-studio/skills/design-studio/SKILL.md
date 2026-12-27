@@ -105,7 +105,10 @@ nothing.
    as meant: `data-meant="overlap: the ticket is torn here"`. `not looked at here` names what nothing
    measured, such as words that come into view when somebody scrolls. Look at those places yourself.
    `not looked at` names faults that nothing looks for on any page, such as two boxes that run into each
-   other. Look for them in the picture.
+   other. Look for them in the picture. `what it shares with many pages that models drew` is no fault. It
+   counts what comes by itself, such as a cream ground or a small line above the title. Where nothing about
+   this subject asks for it, go back to its facts: another colour in its place is only the next habit. A
+   screen that exists keeps what it has.
 3. Look at the whole picture once, small, as somebody who has just come in. Is the thing seen first the one
    that you decided on? Is anything on it that you would not miss? Does a half of it stand empty? Then look
    at each thing that you drew yourself once, large: a nail can look like an eye. A silent report does not

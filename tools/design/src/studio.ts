@@ -29,6 +29,7 @@ import { isJudged, type Page } from './specimen.ts'
 import { type Asked, inState, type Nothing, type Stage, type States } from './states.ts'
 import { type Stray, strays } from './stray.ts'
 import { type Other, type Stressed, type Unchanged, under } from './stress.ts'
+import { type Shared, usualIn } from './usual.ts'
 import { screenOf, type Values } from './values.ts'
 
 export interface Job extends Page {
@@ -88,6 +89,8 @@ export interface Made extends Omit<Composed, 'drawn' | 'leaving' | 'outside'> {
   readonly a11y: readonly A11yCheck[]
   /** Concrete factual entities on the page that do not appear in `brief`. */
   readonly briefFindings: readonly BriefFinding[]
+  /** What it shares with many pages that models drew, read where it is widest, and in the light if it was drawn so. */
+  readonly usual: Shared | undefined
 }
 
 const SYSTEM = /^(-apple-system|blinkmacsystemfont|system-ui|ui-\w+(-\w+)?|serif|sans-serif|monospace|cursive|fantasy|math|emoji)$/i
@@ -327,6 +330,8 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
           const semantic = [...semanticSeen.values()].filter(c => c.status !== 'pass' || !failedSemanticIds.has(c.id))
           const a11y: A11yCheck[] = [...apcaSeen.values(), ...semantic]
           const briefFindings = !specimen && job.brief?.trim() ? checkBriefFidelity(page, job.brief) : []
+          // The pages that were counted were not read in the dark.
+          const [widest] = shown.map(s => s.seen).toSorted((a, b) => Number(a.frame.dark) - Number(b.frame.dark) || b.frame.width - a.frame.width)
           return {
             specimen, crowded: job.foundation ? sayCrowded(job.foundation, leads) : [],
             // A family draws the letters that it has, which can be the fewer ones on a page.
@@ -342,6 +347,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
             refused: [...new Set([...outside.map(asWritten), ...drawing.refused])],
             a11y,
             briefFindings,
+            usual: widest && usualIn(widest, job.foundation?.read, specimen),
           }
         },
         // Where its widths turn is tested with the engine, and no author could mend it.

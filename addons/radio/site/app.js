@@ -18,6 +18,8 @@
     window.RadioPlayer?.setMiniMode?.(true);
   }
   let activeChannel = (params.get("ch") && SLUG_RE.test(params.get("ch"))) ? params.get("ch") : "";
+  let liveRoom = null;
+  let voiceDraftChannel = null;
   let stationCapabilities = { stage: false, apple_music: false, spotify_soloist: false, local_channel: null };
   let stationCountry = "us";
   // Operator-only listener counts. A new key per page load: a tab opened from
@@ -363,6 +365,15 @@
 
   function switchChannel(chId) {
     if (chId === activeChannel) return;
+    liveRoom?.configure(null, null);
+    if (voiceDraftChannel !== null) {
+      clearChoice();
+      closeSearch();
+      requestQuery.value = "";
+      $("req-note").value = "";
+      $("req-feedback").textContent = "";
+      voiceDraftChannel = null;
+    }
     window.RadioListening?.closePanel();
     window.RadioWeather?.configure(null);
     channelSeq += 1;
@@ -1292,6 +1303,8 @@
       setListenerPeriod(Number.isSafeInteger(period) && period > 0 ? period : null);
       renderChannels(data.channels, data.selected_channel);
       const selectedObj = (data.channels || []).find((c) => c.id === data.selected_channel);
+      liveRoom?.configure(data.continuity ? null : data.capabilities?.live_voice,
+        selectedObj?.id === activeChannel ? selectedObj : null);
       const schedHead = $("schedule-heading");
       if (schedHead) {
         schedHead.textContent = selectedObj ? `${requestText("Schedule", "편성표")} · ${selectedObj.name}` : requestText("Channel Schedule", "편성표");
@@ -1613,6 +1626,7 @@
 
   // Tune In / Stop toggle with live drift compensation
   function toggleListening() {
+    if (liveRoom?.busy()) return;
     reportRequest += 1;
     if (!window.RadioPlayer) return;
     // Only one of the two is heard. Turning live on ends the replay.
@@ -1714,6 +1728,7 @@
   function closeRequestsForReading(reading) {
     if (readingNow === reading) return;
     readingNow = reading;
+    liveRoom?.reading(reading);
     readingEpoch += 1;
     $("request-submit").disabled = reading || sendingRequest;
     $("req-feedback").textContent = restingFeedback();
@@ -1786,6 +1801,34 @@
     $("req-track-id").value = "";
     $("req-video").value = "";
   }
+
+  if (!isMiniPopup) liveRoom = window.RadioLiveRoom?.bind({
+    language: requestText,
+    channel: () => activeChannel,
+    interrupt() {
+      const tuned = window.RadioPlayer?.isTuned();
+      replay?.stop({ rejoin: false });
+      if (tuned) toggleListening();
+      return () => {
+        if (tuned && !window.RadioPlayer.isTuned()) toggleListening();
+      };
+    },
+    useDraft({ channel, query, note }) {
+      if (channel !== activeChannel || readingNow || sendingRequest || composing) return;
+      if ((requestQuery.value || $("req-note").value) && !window.confirm(requestText(
+        "Replace the song and note already in the form?", "신청 화면에 쓰던 곡과 사연을 이 초안으로 바꿀까요?",
+      ))) return;
+      clearChoice();
+      closeSearch();
+      voiceDraftChannel = channel;
+      requestQuery.value = query;
+      $("req-note").value = note;
+      $("req-feedback").textContent = requestText(
+        "Draft only. Review before sending.", "아직 보내지 않았어요. 내용을 확인하고 신청해 주세요.",
+      );
+      return () => requestQuery.focus();
+    },
+  });
 
   function chooseTrack(item, label) {
     closeSearch();
@@ -1946,6 +1989,7 @@
           : requestText(data.error || "Request failed", "신청하지 못했습니다. 곡명이나 링크를 확인해 주세요.");
       } else {
         outcome = requestText("Request sent to the studio!", "방송국에 신청곡을 보냈습니다.");
+        voiceDraftChannel = null;
         requestQuery.value = "";
         $("req-note").value = "";
         clearChoice();

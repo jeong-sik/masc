@@ -6,8 +6,10 @@ from shutil import which
 import stat
 import subprocess
 from tempfile import TemporaryDirectory
+from uuid import NAMESPACE_URL, UUID, uuid5
 
-from boot_plan import BootPlan, volume_bytes
+from boot_plan import BootPlan, Volume, volume_bytes
+from fc_store import verify_ext_image
 
 # Empty ext4 metadata and the journal need space in addition to the file data.
 _MIB = 1024 * 1024
@@ -39,16 +41,17 @@ def _write(path: Path, data: bytes, mode: int = 0o400) -> None:
         os.fchmod(stream.fileno(), mode)
 
 
-def _format(target: Path, *, size: int, source: Path) -> None:
+def _format(target: Path, *, size: int, source: Path, fs_id: UUID | None = None) -> None:
     with target.open("xb") as disk:
         os.fchmod(disk.fileno(), 0o600)
         disk.truncate(size)
     # Every format targets a new sparse file. Never format an existing volume,
     # even if it is unreadable or the guest could not mount it.
+    uuid_args = [] if fs_id is None else ["-U", str(fs_id)]
     result = subprocess.run(
         [_mkfs(), "-q", "-F", "-t", "ext4", "-m", "0", "-E",
          "root_owner=0:0,lazy_itable_init=1,lazy_journal_init=1",
-         "-d", str(source), str(target)],
+         *uuid_args, "-d", str(source), str(target)],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         check=False,
     )
@@ -58,11 +61,26 @@ def _format(target: Path, *, size: int, source: Path) -> None:
         os.fsync(disk.fileno())
 
 
-def work_path(plan: BootPlan, store: Path) -> Path:
+def work_path(plan: BootPlan | Volume, store: Path) -> Path:
     return store / "volumes" / plan.workspace / (plan.keeper + ".ext4")
 
 
-def check_work_drive(plan: BootPlan, store: Path) -> bool:
+def _volume_id(plan: BootPlan | Volume) -> UUID:
+    return uuid5(NAMESPACE_URL, "urn:masc:firecracker:work:" + plan.volume_owner)
+
+
+def verify_work_file(plan: BootPlan | Volume, disk: Path, fd: int) -> None:
+    info = os.fstat(fd)
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_mode & 0o077 or info.st_nlink != 1
+            or not os.path.samestat(info, disk.lstat())):
+        raise ValueError("work volume must be a private, unshared regular file")
+    verify_ext_image(fd, expected_uuid=_volume_id(plan))
+    if isinstance(plan, BootPlan) and info.st_size != volume_bytes(plan.work_size):
+        raise ValueError("work volume size differs from the requested capacity, disk preserved")
+
+
+def check_work_drive(plan: BootPlan | Volume, store: Path) -> bool:
     disk = work_path(plan, store)
     try:
         _check_private_dir(disk.parent.parent)
@@ -70,11 +88,13 @@ def check_work_drive(plan: BootPlan, store: Path) -> bool:
         info = disk.lstat()
     except FileNotFoundError:
         return False
-    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
-            or info.st_mode & 0o077 or info.st_nlink != 1):
-        raise ValueError("work volume must be a private, unshared regular file")
-    if info.st_size != volume_bytes(plan.work_size):
-        raise ValueError("work volume size differs from the requested capacity; disk preserved")
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("work volume is not a regular file")
+    fd = os.open(disk, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    try:
+        verify_work_file(plan, disk, fd)
+    finally:
+        os.close(fd)
     return True
 
 
@@ -92,7 +112,7 @@ def _work_drive(plan: BootPlan, store: Path) -> Path:
             _write(source / _OWNER_FILE, (plan.volume_owner + "\n").encode())
             (source / plan.keeper).mkdir(mode=0o700)
             new = Path(tmp) / "new.ext4"
-            _format(new, size=volume_bytes(plan.work_size), source=source)
+            _format(new, size=volume_bytes(plan.work_size), source=source, fs_id=_volume_id(plan))
             # Atomic publication without ever replacing another disk.
             os.link(new, disk)
         directory = os.open(parent, os.O_DIRECTORY | os.O_RDONLY)

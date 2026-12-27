@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from uuid import UUID
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "firecracker"))
 from boot_plan import validate_plan  # noqa: E402
@@ -47,10 +48,15 @@ class Provision(unittest.TestCase):
                                  self.store / "rootfs", path / "vsock")
 
     @staticmethod
-    def make_disk(target: Path, *, size: int, source: Path) -> None:
+    def make_disk(target: Path, *, size: int, source: Path, fs_id: UUID | None = None) -> None:
         with target.open("xb") as disk:
             os.fchmod(disk.fileno(), 0o600)
             disk.write((source / ".masc-volume-owner").read_bytes())
+            if fs_id is not None:
+                disk.seek(1024 + 0x38)
+                disk.write(b"\x53\xef")
+                disk.seek(1024 + 0x68)
+                disk.write(fs_id.bytes)
             disk.truncate(size)
 
     def test_persistent_disk_is_scoped_and_reboot_does_not_format_it(self) -> None:
@@ -71,6 +77,13 @@ class Provision(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self._boot("resized", {**self.request, "work_size": "128m"})
             self.assertEqual(disk.stat().st_size, 64 * 1024 * 1024)
+            foreign = self.store / "volumes" / ("b" * 32) / "alice.ext4"
+            saved = disk.rename(self.store / "original")
+            foreign.rename(disk)
+            with self.assertRaises(ValueError):
+                self._boot("foreign", self.request)
+            self.assertTrue(saved.exists())
+            self.assertTrue(disk.exists())
 
     def test_invalid_request_cannot_create_a_disk(self) -> None:
         for change in ({"uid": 0}, {"work_root": "/masc-work/other"}, {"memory_mib": True},

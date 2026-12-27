@@ -15,6 +15,7 @@ import re
 import shutil
 import stat
 import tempfile
+from uuid import UUID
 
 from boot_plan import mapping, text
 
@@ -23,7 +24,7 @@ def directory(path: Path, *, shared_parent: bool = False) -> Path:
     info = path.lstat()
     forbidden = 0o022 if shared_parent else 0o077
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & forbidden:
-        raise ValueError(f"unsafe Firecracker directory: {path}")
+        raise ValueError("unsafe Firecracker directory ownership or permissions")
     return path
 
 
@@ -50,7 +51,7 @@ def owned_file(path: Path, *, immutable: bool = False) -> Path:
     forbidden = 0o277 if immutable else 0o077
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
             or info.st_nlink != 1 or info.st_mode & forbidden or info.st_size == 0):
-        raise ValueError(f"unsafe Firecracker file: {path}")
+        raise ValueError("unsafe or empty Firecracker file")
     return path
 
 
@@ -153,17 +154,26 @@ def _copy(source: Path, target: Path) -> None:
                 raise ValueError("image source changed during import")
 
 
+def verify_ext_image(fd: int, *, expected_uuid: UUID | None = None) -> None:
+    # Linux ext4/super.html. Read only fixed-width fields from the open
+    # device. Never mount or walk a guest-controlled filesystem on the host.
+    superblock = 1024
+    magic_offset = 0x38
+    uuid_offset = 0x68
+    if os.pread(fd, 2, superblock + magic_offset) != b"\x53\xef":
+        raise ValueError("not an ext filesystem image")
+    if expected_uuid is not None and os.pread(fd, 16, superblock + uuid_offset) != expected_uuid.bytes:
+        raise ValueError("work disk UUID does not belong to this workspace and Keeper")
+
+
 def import_image(store: Path, tag: str, kernel: Path, rootfs: Path) -> Image:
     dest = private(store / "images") / key(reference(tag))
     with tempfile.TemporaryDirectory(dir=store) as staging:
         folder = Path(staging)
         _copy(kernel, folder / "kernel")
         _copy(rootfs, folder / "rootfs.ext4")
-        # ext4 superblock starts at byte 1024, s_magic is little endian at 0x38.
         with (folder / "rootfs.ext4").open("rb") as image:
-            image.seek(1024 + 0x38)
-            if image.read(2) != b"\x53\xef":
-                raise ValueError("rootfs is not an ext filesystem image")
+            verify_ext_image(image.fileno())
         write_json(folder / "image.json", {"reference": tag})
         with locked(dest.parent):
             if image_at(store, tag) is not None:

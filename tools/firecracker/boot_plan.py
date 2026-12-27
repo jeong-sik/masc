@@ -55,6 +55,22 @@ def volume_bytes(size: str) -> int:
     return count
 
 
+@dataclass(frozen=True, slots=True)
+class Volume:
+    workspace: str
+    keeper: str
+
+    def __post_init__(self) -> None:
+        if not re.fullmatch("[0-9a-f]{32}", self.workspace):
+            raise ValueError("invalid workspace hash")
+        if not _SEGMENT.fullmatch(self.keeper) or self.keeper in (".", ".."):
+            raise ValueError("invalid Keeper segment")
+
+    @property
+    def volume_owner(self) -> str:
+        return f"{self.workspace}/{self.keeper}"
+
+
 def label_map(value: object) -> Mapping[str, str]:
     values = mapping(value, "labels")
     labels = {k: text(values, k) for k in values}
@@ -62,11 +78,7 @@ def label_map(value: object) -> Mapping[str, str]:
                           ("microvm_backend", "firecracker")):
         if labels.get(_LABEL + key) != expected:
             raise ValueError(f"invalid {key} label")
-    if not re.fullmatch("[0-9a-f]{32}", text(labels, _LABEL + "base_path_hash")):
-        raise ValueError("invalid workspace label")
-    keeper = text(labels, _LABEL + "keeper")
-    if not _SEGMENT.fullmatch(keeper) or keeper in (".", ".."):
-        raise ValueError("invalid Keeper label")
+    Volume(text(labels, _LABEL + "base_path_hash"), text(labels, _LABEL + "keeper"))
     if not re.fullmatch("[1-9][0-9]*", text(labels, _OWNER)):
         raise ValueError("invalid owner PID")
     text(labels, _STARTED)
@@ -106,7 +118,7 @@ def _network(store: Path, labels: Mapping[str, str], dns: object) -> Tap | None:
     try:
         raw = _owned_bytes(path)
     except FileNotFoundError as exc:
-        raise ValueError(f"configure the Keeper TAP in {path}") from exc
+        raise ValueError("configure the Keeper TAP in the Firecracker network store") from exc
     cfg = mapping(tomllib.loads(raw.decode()), "TAP")
     if set(cfg) != {"tap", "address", "gateway"}:
         raise ValueError("TAP configuration requires tap, address and gateway")
@@ -159,7 +171,7 @@ class BootPlan:
 
     @property
     def volume_owner(self) -> str:
-        return f"{self.workspace}/{self.keeper}"
+        return Volume(self.workspace, self.keeper).volume_owner
 
     @property
     def fingerprint(self) -> str:

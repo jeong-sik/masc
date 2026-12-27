@@ -30,9 +30,14 @@ archive, store, fixture = sys.argv[1:4]
 sys.path.insert(0, archive)
 sys.argv = [archive, *sys.argv[4:]]
 
-def format_drive(target, *, size, source):
+def format_drive(target, *, size, source, fs_id=None):
     with target.open("xb") as drive:
         drive.write((source / ".masc-volume-owner").read_bytes())
+        if fs_id is not None:
+            drive.seek(1024 + 0x38)
+            drive.write(bytes.fromhex("53ef"))
+            drive.seek(1024 + 0x68)
+            drive.write(fs_id.bytes)
         drive.truncate(size)
 
 with (patch("fc_store.open_store", return_value=Path(store)),

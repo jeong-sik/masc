@@ -71,9 +71,9 @@ let first_failure_of_a_server = 500
 let answered status headers =
   let said = Printf.sprintf "ElevenLabs answered %d" status in
   if status < first_failure_of_a_server && not (List.mem status closing) then Error (Laws.N_line, said)
-  else match Option.bind (header "retry-after" headers) whole_number with
-    | Some seconds -> Error (Laws.N_told seconds, said)
-    | None -> Error (Laws.N_closed, said)
+  else match Http_retry_after.of_headers headers with
+    | Some (After seconds) -> Error (Laws.N_told seconds, said)
+    | Some (At _) | None -> Error (Laws.N_closed, said)
 
 let recorded t clock patience ~voice ~language words =
   let* key = key t in

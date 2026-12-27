@@ -7,6 +7,7 @@
   masc_tui_core
   masc_tui_protocol
   masc.agent_core.digest
+  masc.agent_core.http_retry_after
   masc.mcp_transport_protocol
   masc.http_client
   masc.build_commit
@@ -19,6 +20,5 @@
   masc_core
   eio
   eio.unix
-  ptime
   unix
   yojson))

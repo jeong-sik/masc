@@ -31,6 +31,7 @@ type response_header_evidence
     names, values, and provider-specific semantics are deliberately opaque. *)
 val response_header_evidence_fingerprint : response_header_evidence -> string
 
+(** The seconds to wait from now, by {!Http_retry_after}. *)
 val retry_after_header_of_response_headers : Http.Header.t -> float option
 
 val content_type_of_response_headers : Http.Header.t -> string option

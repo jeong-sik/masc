@@ -841,6 +841,7 @@
  (libraries
   agent_core_test_deps
   llm_provider
+  masc.agent_core.http_retry_after
   alcotest
   domain-name
   eio_main

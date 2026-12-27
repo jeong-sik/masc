@@ -10,6 +10,7 @@ import type { Stays } from './choices.ts'
 import { plainName, worded } from './decisions.ts'
 import { type Branch, isBranch, isList, type Json, pointed, type Token, under, wordsUnder } from './dtcg.ts'
 import { nameFrom, type Naming } from './lines-of-tokens.ts'
+import { MADE_HERE } from './ours.ts'
 import { type Leave, type Part, pathOf } from './parts.ts'
 import { NOTHING, proseOf } from './prose.ts'
 import { besides, type Group, GROUPS, saidOf, stated } from './stated.ts'
@@ -131,7 +132,7 @@ function headOf(tree: Branch, title: string | undefined): { readonly about: stri
 }
 
 export async function fromDesignMd(source: string, name: string, browser: Browser): Promise<Lifted> {
-  if (source.includes(OPENING)) return refuse('Design Studio wrote this file itself. The foundation.txt beside it has the same lines as they were written, with every reason and promise, so take that text for the foundation')
+  if (source.includes(OPENING)) return refuse(MADE_HERE)
   const stay: Stays[] = [], leave: Leave = (what, why) => { stay.push({ what, sort: undefined, why }) }
   const text = source.replace(/\r\n?/g, '\n'), [front = '', yaml] = YAML_FIRST.exec(text) ?? []
   const { title, sections, blocks, entries } = proseOf(text.slice(front.length), front.split('\n').length)

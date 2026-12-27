@@ -94,6 +94,15 @@ test('a style sheet that went out comes back with its values, and tells the rest
   }
 })
 
+test('the classes of a theme that went out hold no value, and say where the foundation is', PATIENT, async () => {
+  const { css } = tailwind(decided(CLAY))
+  await assert.rejects(read('css', css), (error: unknown) => error instanceof Refusal && /foundation\.txt/.test(error.message))
+  // A value that somebody wrote into it is one of theirs.
+  const { foundation, lost } = await read('css', css.replace('--spacing-0: 0px;', '--color-brand: #b5713a;'))
+  assert.equal(said(decided(foundation).values.get('brand')), '#b5713a')
+  assert.ok(lost.some(l => l.what.includes('--paper') && l.say.includes('foundation.txt')))
+})
+
 const srgb = (r: number, g: number, b: number) => ({ colorSpace: 'srgb', components: [r / 255, g / 255, b / 255] })
 const HOUSE = {
   $defs: {

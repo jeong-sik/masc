@@ -1,11 +1,14 @@
-// Files of tokens that this engine wrote. What the format has no words for
-// stands there under a key of our own: how a length grows, in which unit it is,
-// what makes it, and the names with their full stops.
+// Files that this engine wrote. In those of tokens, what the format has no
+// words for stands under a key of our own: how a length grows, in which unit it
+// is, what makes it, and the names with their full stops.
 import { OURS } from '../carry/tokens.ts'
 import { cssName } from '../css.ts'
 import type { Value } from '../expression.ts'
 import { type Branch, isBranch, isList, type Tokens, under, wordsUnder } from './dtcg.ts'
 import { OWN, same } from './value.ts'
+
+/** What went out for people and for Tailwind says less than the lines that it was made of. */
+export const MADE_HERE = 'Design Studio wrote this file itself. The foundation.txt beside it has the lines as they were written, with every reason and promise, so take that text for the foundation'
 
 export interface Ours {
   readonly about: string | undefined

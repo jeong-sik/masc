@@ -1,5 +1,6 @@
 // A foundation read off a theme of Tailwind v4: the variables of @theme, whose
 // first words say what they are for, and the custom properties that they stand on.
+import { OPENING } from '../carry/tailwind.ts'
 import type { Browser } from '../eyes/browser.ts'
 import { declarations, deep, type Span, type Term, termsOf } from '../syntax.ts'
 import type { Lifted } from './account.ts'
@@ -7,6 +8,7 @@ import { fromCss, type Kind } from './css.ts'
 import { refersTo, type Sort } from './decides.ts'
 import { PLAIN, spelled, worded } from './decisions.ts'
 import { heldBy } from './kept.ts'
+import { MADE_HERE } from './ours.ts'
 import { type Edit, spliced, type Statement } from './places.ts'
 
 /** What the first words of a variable say, https://tailwindcss.com/docs/theme#theme-variable-namespaces. A longer one stands before the one that it begins with. */
@@ -58,6 +60,9 @@ export const TAILWIND: Kind = {
   nothing: 'this has no @theme with names such as --color-ink: #222, and no other custom property for the page. Tailwind v4 has its theme in CSS; a tailwind.config.js of the versions before is not read',
 }
 
+/** One that went out from here has the names alone. What somebody wrote into it since, or the values from beside it, is read like any other. */
+const OURS: Kind = { ...TAILWIND, missing: `Values are made of them. ${MADE_HERE}.` }
+
 const isWord = (term: Term | undefined, text: string): boolean => term?.kind === 'word' && term.text.toLowerCase() === text
 /** The names that a theme takes away again, as --color-*: initial does with all colours before it. */
 const taking = (theme: readonly Term[]): (Span & { readonly text: string })[] =>
@@ -86,4 +91,4 @@ export function unfolded(source: string): string {
 }
 export const holdsTheme = (source: string): boolean => [...deep(termsOf(source))].some(term => isWord(term, THEME))
 
-export const fromTailwind = (source: string, name: string, lang: string, browser: Browser): Promise<Lifted> => fromCss(unfolded(source), name, lang, browser, TAILWIND)
+export const fromTailwind = (source: string, name: string, lang: string, browser: Browser): Promise<Lifted> => fromCss(unfolded(source), name, lang, browser, source.includes(OPENING) ? OURS : TAILWIND)

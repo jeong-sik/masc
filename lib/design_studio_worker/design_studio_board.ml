@@ -92,6 +92,10 @@ let draft (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) : Yojson.Safe.t 
         `Assoc [ "frame", `String shown.frame; "width", `Int shown.width; "height", `Int shown.height;
                  "picture", `String shown.picture; "glance", `String shown.glance;
                  "render", `String (Design_studio_places.render shown) ]) drawn.shown in
+  (* It is laid over its pictures. One of several pages would not fit over the picture of them all. *)
+  let page = match drawn with
+    | Some { pages = [ { html; name = _ } ]; _ } -> [ "page", `String html ]
+    | Some { pages = [] | _ :: _ :: _; _ } | None -> [] in
   `Assoc ([
       "n", `Int draft.n; "from", or_null (fun n -> `Int n) draft.parent; "took", Drafts.took_json draft.took;
       "wears", or_null (fun address -> `String address) draft.wears; "note", `String draft.note;
@@ -99,8 +103,7 @@ let draft (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) : Yojson.Safe.t 
       "faults", `Int (Option.fold drawn ~none:0 ~some:Judge.faults);
       "report", texts (all_of (Report.of_drawing Report.Short));
       "promises", `List (List.map promise (all_of own_promises)) ]
-      @ Option.to_list (Option.map (fun (drawn : Protocol.drawn) -> "page", `String drawn.page) drawn)
-      @ Option.to_list (Option.map (fun why -> "why", `String why) why))
+      @ page @ Option.to_list (Option.map (fun why -> "why", `String why) why))
 
 (* -- What people were asked. -- *)
 

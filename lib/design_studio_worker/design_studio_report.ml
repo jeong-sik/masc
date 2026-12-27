@@ -61,9 +61,14 @@ let unbroken detail (judged : Judge.judged list) =
   @ group "measured in a way that cannot be compared, which is a mistake of the engine"
     (List.map said (with_verdict Judge.Not_comparable judged))
 
-let sizes (drawn : Protocol.drawn) =
+(* Of a sheet with pages, first the pictures that show all of them. *)
+let sizes detail (drawn : Protocol.drawn) =
   let one (shown : Protocol.shown) = Printf.sprintf "%s (%dx%dpx)" shown.frame shown.width shown.height in
-  "drawn at " ^ String.concat ", " (List.map one drawn.shown)
+  let of_a_page, whole = List.partition (fun (shown : Protocol.shown) -> Option.is_some shown.page) drawn.shown in
+  (match whole with
+   | [] -> []
+   | _ :: _ -> [ "drawn at " ^ String.concat ", " (List.map one whole) ])
+  @ in_a_line "each page by itself" detail (List.map one of_a_page)
 
 let meant detail judged =
   let one (reading : Protocol.reading) = match reading.meant with
@@ -80,7 +85,7 @@ let of_drawing detail (drawn : Protocol.drawn) =
   let own = own judged in
   let broken = List.concat_map (broken detail) in
   let of_its_own = broken own in
-  [ sizes drawn ]
+  sizes detail drawn
   @ group (Printf.sprintf "promises: %d of %d broken" (List.length of_its_own) (List.length own)) of_its_own
   @ group "to fix" (broken of_the_house @ drawn.lacking)
   @ drawn.notes
@@ -102,6 +107,6 @@ let since detail ~parent (since : Judge.since) (drawn : Protocol.drawn) =
   @ part "so" since.followed
   @ part "you changed" since.asked
   @ part "the same" since.same
-  @ [ sizes drawn ]
+  @ sizes detail drawn
   @ unbroken detail judged
   @ meant detail judged

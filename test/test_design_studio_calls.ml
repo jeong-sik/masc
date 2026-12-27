@@ -40,6 +40,22 @@ let the_same_call_makes_one_draft ~sw folder =
   ignore (call run "design_edit" (edit [ swap "느린" "빠른" ]) : told);
   numbers "another edit is another one" [ 3; 2; 1 ] (kept run)
 
+let a_page_is_seen_by_itself ~sw folder =
+  let run = start ~sw folder in
+  let page = sheet_with [ "home", "빵"; "menu", "차림" ] in
+  let draws = ("page", string page) :: List.remove_assoc "page" first in
+  let sees frame = call run "design_draw" (("see", `List [ string frame ]) :: draws) in
+  let picture frame = Printf.sprintf "glance of %s at %s" page frame in
+  let told = does run "design_draw" draws in
+  texts "all of them beside each other" [ picture "390" ] told.pictures;
+  has told.text "each page by itself: home 390 (390x865px) · home 1440 (390x865px) · menu 390 (390x865px)";
+  texts "one of them" [ picture "menu 1440" ] (sees "menu 1440").pictures;
+  let told = sees "manu 390" in
+  texts "one that is not there" [] told.pictures;
+  has told.text "There is no picture at manu 390. design_look {";
+  Alcotest.(check bool) "a size that nobody drew" true (sees "menu 700").refused;
+  numbers "one draft" [ 1 ] (kept run)
+
 let a_refusal_keeps_nothing ~sw folder =
   let run = start ~sw folder in
   let without key = List.remove_assoc key first and with_ key value = (key, value) :: List.remove_assoc key first in
@@ -438,6 +454,7 @@ let () =
     "what was said", [
       test "is kept before it is drawn" a_draft_is_kept_before_it_is_drawn;
       test "makes one draft" the_same_call_makes_one_draft;
+      test "can have several pages" a_page_is_seen_by_itself;
       test "is not kept when it is refused" a_refusal_keeps_nothing;
       test "is kept as a design with its first draft" a_design_comes_with_its_first_draft;
       test "has its pictures" pictures_come_out_of_the_shared_folder;

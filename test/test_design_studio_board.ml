@@ -207,15 +207,21 @@ let a_page_comes_by_its_draft ~sw folder =
     is "and this is the page" true (String.equal text (in_pieces run "page" (show [ "draft", `Int n ]) sha ~says)) in
   comes 1 page;
   comes 2 "<h1>바쁜빵</h1>";
-  let long = String.concat "" (page :: List.init 100_000 (Printf.sprintf "<p>%d</p>")) in
   let drawn = Filename.concat folder "drawn" in
-  let anew = drawing (Bytes.create drawn) long [ "390" ] in
-  ok (Store.write run.kit.store (fun db -> Store.add db "UPDATE drawings SET drawn = ?" [ Store.json anew ]));
+  let is_drawn ?pages text =
+    let anew = Store.json (drawing (Bytes.create drawn) ?pages text [ "390" ]) in
+    ok (Store.write run.kit.store (fun db -> Store.add db "UPDATE drawings SET drawn = ?" [ anew ])) in
+  let has_none what =
+    is what true (told 1 = None);
+    let ending, _, _ = operates run (action "page" (show [ "draft", `Int 1 ])) in
+    check "and says so" "failed_before_effect" ending in
+  let long = String.concat "" (page :: List.init 100_000 (Printf.sprintf "<p>%d</p>")) in
+  is_drawn long;
   comes 1 long;
+  is_drawn page ~pages:[ "home"; "menu" ];
+  has_none "none of several lies under all of its pictures";
   Fs_compat.remove_tree drawn;
-  is "a draft without a drawing has none" true (told 1 = None);
-  let ending, _, _ = operates run (action "page" (show [ "draft", `Int 1 ])) in
-  check "and says so" "failed_before_effect" ending
+  has_none "a draft without a drawing has none"
 
 let what_went_out_comes_with_its_files ~sw folder =
   ignore (two_drafts ~sw folder : run);
@@ -224,7 +230,8 @@ let what_went_out_comes_with_its_files ~sw folder =
   let longer_than_a_piece = string (ok (Bytes.put drawn (String.init 1_000_000 (fun at -> Char.chr (at mod 251))))) in
   run.played.reply <- (fun asked -> match asked.ask, asked.question with
       | "carry", `Assoc said ->
-        knows { asked with question = `Assoc (("page", longer_than_a_piece) :: List.remove_assoc "page" said) }
+        let pages = `List [ `Assoc [ "page", longer_than_a_piece ] ] in
+        knows { asked with question = `Assoc (("pages", pages) :: List.remove_assoc "pages" said) }
       | _ -> knows asked);
   let goes_out () = ignore (does run "design_release" [ "draft", string "slow-bread/1" ] : told) in
   goes_out ();

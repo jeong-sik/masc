@@ -21,6 +21,14 @@ let pictures (kit : Kit.t) address (drawn : Protocol.drawn) see =
       | Error why -> Right (Printf.sprintf "The picture at %s %s." shown.frame why))
     (List.filter (fun (shown : Protocol.shown) -> List.mem shown.frame see) drawn.shown)
 
+(* There can be no such page, or too many to draw all of them. *)
+let not_there address (drawn : Protocol.drawn) see =
+  let is_there frame = List.exists (fun (shown : Protocol.shown) -> String.equal shown.frame frame) drawn.shown in
+  List.map (fun frame ->
+      Printf.sprintf "There is no picture at %s. %s draws it, or says why not." frame
+        (Tools.to_look ~frame [ address ]))
+    (List.filter (fun frame -> not (is_there frame)) see)
+
 let also_from (kit : Kit.t) (draft : Drafts.t) = match draft.parent with
   | None -> "", []
   | Some parent ->
@@ -61,7 +69,7 @@ let answer (kit : Kit.t) design (draft : Drafts.t) ~is_kept ~see ~remarks =
   let first, pictures, unseen = match Account.drawn account with
     | Ok drawn ->
       let pictures, unseen = pictures kit address drawn see in
-      first ^ ", and drawn.", pictures, unseen
+      first ^ ", and drawn.", pictures, unseen @ not_there address drawn see
     | Error Goes_on ->
       Printf.sprintf "%s. %s." first (String.capitalize_ascii (fst (Account.not_drawn address Goes_on))), [], []
     | Error ((Records _ | Flawed _ | Unanswered _) as trouble) ->

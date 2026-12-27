@@ -201,7 +201,7 @@ let ask_for_long kit jobs question =
 
 let frames kit ~known given =
   if List.for_all (fun frame -> List.mem frame known) given then Ok given
-  else ask kit (Protocol.frames given)
+  else Result.map (List.map (fun (frame : Protocol.frame) -> frame.called)) (ask kit (Protocol.frames given))
 
 let frame kit ~known given =
   let* named = frames kit ~known [ given ] in

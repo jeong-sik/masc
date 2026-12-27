@@ -54,11 +54,34 @@ let swapped sheet edit = Option.bind sheet (fun sheet ->
     if String_util.contains_substring sheet old then Some (String_util.replace_substring ~needle:old ~by:new_ sheet)
     else None)
 
+(* A page stands before its size, as in menu 390. *)
+let size_of frame = match String.split_on_char ' ' frame with
+  | page :: (_ :: _ as size) when page.[0] > '9' -> String.concat " " size
+  | _ -> frame
+
+let sheet_with pages =
+  String.concat "" (List.map (fun (name, words) -> Printf.sprintf "<main data-page=\"%s\">%s</main>" name words) pages)
+
+let pages_of sheet =
+  let rec named = function
+    | before :: name :: more when String.ends_with ~suffix:"data-page=" before -> name :: named more
+    | _ :: more -> named more
+    | [] -> [] in
+  named (String.split_on_char '"' sheet)
+
 let knows ~kept ~drawn { ask; question; _ } =
   let field key = get key question in
   let sheet_of json = ok (Bytes.get kept (text_of (get "sheet" json))) in
   match ask with
-  | "frames" -> Answers (`Assoc [ "frames", field "frames" ])
+  | "frames" ->
+    let frame name : Yojson.Safe.t = `Assoc [ "name", string name; "size", string (size_of name) ] in
+    Answers (`Assoc [ "frames", `List (List.map (fun name -> frame (text_of name)) (list_of (field "frames"))) ])
+  | "pages" ->
+    let sheet = sheet_of question in
+    let files = match pages_of sheet with
+      | [] -> if String.equal sheet "" then [] else [ "page.html" ]
+      | pages -> List.map (fun name -> name ^ ".html") pages in
+    Answers (`Assoc [ "files", `List (List.map string files) ])
   | "read" -> reads (text_of (field "text")) (fun lines -> `Assoc [ "name", string "bread"; "lines", `List lines ])
   | "changes" ->
     reads (text_of (field "text")) (fun lines ->
@@ -71,7 +94,7 @@ let knows ~kept ~drawn { ask; question; _ } =
   | "fonts" -> Answers (`Assoc [ "missing", `List [] ])
   | "draw" ->
     let page = sheet_of (field "draft") in
-    Answers (drawing drawn page (List.map text_of (list_of (field "frames"))))
+    Answers (drawing drawn page ~pages:(pages_of page) (List.map text_of (list_of (field "frames"))))
   | "differ" -> Answers (`Assoc [ "changes", `List []; "same", `List [] ])
   | "element" -> Answers (`Assoc [ "text", string "<h1>빵</h1>" ])
   | "place" -> Answers (`Assoc [ "mark", string "e1"; "say", string "h1" ])
@@ -81,7 +104,10 @@ let knows ~kept ~drawn { ask; question; _ } =
                      @ if ask = "look" then [ "say", `List [ string "the whole page" ] ] else []))
   | "carry" ->
     let named key = text_of (field key) in
-    let files = [ "page.html", ok (Bytes.get drawn (named "page")) ] in
+    let file page =
+      let name = match get "name" page with `String name -> name | _ -> "page" in
+      name ^ ".html", ok (Bytes.get drawn (text_of (get "page" page))) in
+    let files = List.map file (list_of (field "pages")) in
     let story = List.map text_of (list_of (field "story")) in
     let tar = packed (named "name") files ~version:(named "version") ~story in
     Answers (`Assoc [ "tar", string (ok (Bytes.put drawn tar)); "bytes", `Int (String.length tar);

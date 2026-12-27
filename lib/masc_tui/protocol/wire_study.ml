@@ -47,10 +47,10 @@ type reply =
 let path = function
   | Latest -> Wire_lane_addons.lane_addon_asks_path ~include_resolved:true ()
   | Resolve { declaration_id; ask_id } ->
-      Wire_lane_addons.lane_addons_path ^ "/asks?declaration_id="
+      Wire_lane_addons.lane_addon_history_path ^ "/asks?declaration_id="
       ^ percent_encode declaration_id ^ "&ask_id=" ^ percent_encode ask_id
   | Snapshot target ->
-      Wire_lane_addons.lane_addons_path ^ "?instance_id="
+      Wire_lane_addons.lane_addon_history_path ^ "?instance_id="
       ^ percent_encode target.study.instance_id
 
 let latest json =

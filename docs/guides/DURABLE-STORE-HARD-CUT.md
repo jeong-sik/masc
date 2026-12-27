@@ -612,12 +612,21 @@ execution's history is no longer needed.
 ### Late approval journal
 
 An answer to a tool approval that comes after its wait has ended is kept in
-`.masc/gate/late-approval.log.jsonl`. The server reads only
-`masc.late_approval.v3` rows. It leaves a `masc.late_approval.v2` row in the
-file, logs a warning for each one at every start, and restores nothing from it.
+`.masc/gate/late-approval.log.jsonl`. The row's operation determines its format.
 `validate-stores` does not read this file.
 
-During v3 recovery each `remember_late` must answer the open
+| Operation | Schema | After restart |
+|---|---|---|
+| `note_timed_out`, `remember_late` | `masc.late_approval.v4` | Recheck the time bounds and original authority before using an answer. |
+| `consume`, `deliver`, `ack_uncertain` | `masc.late_approval.v3` | Keep the same execution ID, uncertainty warning and acknowledgement. These rows cannot grant permission. |
+
+On upgrade, v3 questions and answers stay in the file and count as skipped.
+They grant no retries. Ask again after checking the original operation.
+An unmatched v3 `consume` still appears as an uncertain attempt, even without
+its question. Check the operation before acknowledging it. Other unsupported
+schemas, including v2, are counted and logged without exposing their contents.
+
+Each `remember_late` must answer the open
 `note_timed_out` for its workspace, Keeper, tool call ID and approval ID.
 The tool, scope and input fingerprint must also match. Slack answers
 require a recorded reviewer. A `consume` without a closing row remains
@@ -626,17 +635,16 @@ an uncertain attempt. Acknowledging it only closes its warning.
 The question's lifetime starts at timeout. The server takes
 `approval.late_window_sec` at that instant. Zero disables new late answers.
 A positive, finite duration is recorded in `note_timed_out.window_sec`.
-Every v3 question must have this field, including one already answered.
+Every v4 question must have this field, including one already answered.
 A missing or invalid duration stops recovery with `journal_corrupt`.
 Neither the installed default nor an operator setting can establish the
 lifetime of an existing question. A retry uses the recorded duration
 starting at the answer. Both endpoints count.
 
-Before downgrading, check that the target server reads `window_sec`. A v3
-reader that rejects this field reports `journal_corrupt` and stops restoring
-late approvals for the workspace. Keep the journal intact and use a reader
-that understands the field. Never add a guessed duration or remove the
-field to complete an upgrade or rollback.
+Before downgrading, reconcile pending approvals and uncertain executions.
+Version 0.92.0 skips v4 permissions and may still act on an unexpired v3
+answer. Check the original operation before requesting a retry. Preserve
+the journal and its backup. Never retag a row or supply a guessed duration.
 
 Only the journal survives restart. The coordinates needed to accept a
 Slack button click belong to the original process. An older

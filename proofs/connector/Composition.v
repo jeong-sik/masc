@@ -151,6 +151,12 @@ Module LateChat.
     | Consume (key : K)
     | Close.
 
+    Definition is_receipt r :=
+      match r with
+      | Consume _ | Close => true
+      | Noted _ _ _ _ | Answer _ _ _ _ _ => false
+      end.
+
     Definition changes_wait q r :=
       match r with
       | Noted w _ _ _ | Answer w _ _ _ _ => same_wait q w
@@ -192,6 +198,24 @@ Module LateChat.
             end
           else approval k now older
       end.
+
+    (** Execution receipts survive retirement of the permission format.
+        They can neither open a question nor authorize a retry. *)
+    Theorem receipts_grant_nothing k now rows :
+      approval k now (List.filter is_receipt rows) = None /\
+      forall q, question q (List.filter is_receipt rows) = None.
+    Proof.
+      induction rows as [|r rest [Spent Closed]].
+      - split; [reflexivity | intros; reflexivity].
+      - destruct r as [w key stamp span|w key person yes answered|key|];
+          cbn [List.filter is_receipt].
+        + split; assumption.
+        + split; assumption.
+        + split.
+          * cbn [approval changes_retry]. destruct (same_retry k key); [reflexivity | exact Spent].
+          * intros q. exact (Closed q).
+        + split; [exact Spent | exact Closed].
+    Qed.
 
     Definition source k now rows q who : Prop :=
       exists newer older noted answered duration,

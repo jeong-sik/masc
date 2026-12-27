@@ -341,6 +341,46 @@ let test_restored_slack_answers_must_close_their_question () =
   let without_window = List.remove_assoc "window_sec" (Yojson.Safe.Util.to_assoc note) in
   exercise "an unanswered question needs its recorded duration" [ `Assoc without_window ];
   exercise "a reply cannot supply the missing lifetime" [ `Assoc without_window; answer ];
+  let with_schema schema fields =
+    `Assoc (("schema", `String schema) :: List.remove_assoc "schema" fields)
+  in
+  exercise "a receipt with the permission tag cannot authorize a retry"
+    [ note; answer; with_schema "masc.late_approval.v4" (Yojson.Safe.Util.to_assoc consume) ];
+  (* Reproduce the three states a workspace can bring to the upgrade:
+     an open wait, an answer, and an execution without a delivery. *)
+  let prior_question = with_schema "masc.late_approval.v3" without_window
+  and prior_answer = with_schema "masc.late_approval.v3" fields in
+  List.iter (fun permissions ->
+    write permissions;
+    let original = read () in
+    let restored = make () in
+    check bool "a previous permission cannot fence the workspace" true
+      (Late.journal_error restored = None);
+    check int "the omitted rows are reported" (List.length permissions)
+      (Late.journal_skipped restored);
+    check remember_outcome "a previous question cannot accept an answer" Late.No_matching_ask
+      (Late.remember_late restored ~base_path ~keeper_name:keeper ~tool_call_id ~approval_id
+         ~reviewer ~actor:"operator" Registry.Approve ());
+    check bool "no retry without the recorded lifetime" true (take restored = None);
+    check string "the original rows remain" original (read ()))
+    [ [prior_question]; [prior_question; prior_answer] ];
+  write [prior_question; prior_answer; consume];
+  let restored = make () in
+  let consume_id = Yojson.Safe.Util.(consume |> member "consume_id" |> to_string) in
+  check bool "the uncertain execution cannot grant a retry" true (take restored = None);
+  check (list string) "the execution remains visible after retiring the approval"
+    [consume_id]
+    (Late.uncertain_attempts restored ~base_path |> Result.get_ok
+     |> List.map (fun (attempt : Late.uncertain_attempt) -> attempt.consume_id));
+  check bool "an operator can acknowledge the exact execution" true
+    (Late.ack_uncertain restored ~base_path ~keeper_name:keeper ~consume_id () = Late.Acked);
+  check bool "the acknowledgement survives restart" true
+    (Late.uncertain_attempts (make ()) ~base_path = Ok []);
+  write ([prior_question; prior_answer] @ spent @ [note; answer]);
+  let mixed = make () in
+  check bool "delivered receipts stay closed" true (Late.uncertain_attempts mixed ~base_path = Ok []);
+  check bool "the new approval still belongs to this reviewer" true
+    (take mixed = Some (Registry.Approve, Some reviewer) && take (make ()) = None);
   let invalid_window value =
     exercise "invalid window cannot authorize a retry"
       [ `Assoc (("window_sec", value) :: without_window); answer ]
@@ -447,9 +487,9 @@ let test_slack_answer_requires_the_original_registration_after_restart () =
     (Late.take (make ()) ~base_path ~keeper_name:keeper ~tool_name:"Edit"
        ~args:input ~slack_registration:original () = None)
 
-let test_v3_structured_scope_and_slack_owner_contract () =
-  (* Scope isolation rides the structured v3 [scope] field rather than free-form
-     actor prefixes, and v3 [note_timed_out] rows enforce mandatory paired
+let test_v4_structured_scope_and_slack_owner_contract () =
+  (* Scope isolation rides the structured v4 [scope] field rather than free-form
+     actor prefixes, and v4 [note_timed_out] rows enforce mandatory paired
      [slack_owner_fingerprint] presence by scope. *)
   with_journal @@ fun ~clock:_ ~journal ~make ~remove:_ ~base_path ->
   with_slack_owner @@ fun ~bot:_ ~registration ~reviewer ->
@@ -470,7 +510,7 @@ let test_v3_structured_scope_and_slack_owner_contract () =
     true
     (Late.take restored ~base_path ~keeper_name:keeper ~tool_name ~args
        ~slack_registration:registration () = Some Registry.Approve);
-  (* Corrupt v3 rows: Slack ask missing slack_owner_fingerprint, plain ask with
+  (* Corrupt v4 rows: Slack ask missing slack_owner_fingerprint, plain ask with
      unexpected slack_owner_fingerprint, and unknown scope must each fence restore. *)
   List.iter
     (fun (label, row) ->
@@ -481,9 +521,9 @@ let test_v3_structured_scope_and_slack_owner_contract () =
          (match Late.journal_error fenced with
           | Some (Late.Corrupt_journal _) -> true
           | Some (Late.Journal_unavailable _) | None -> false))
-    [ ( "v3 slack note_timed_out missing slack_owner_fingerprint"
+    [ ( "v4 slack note_timed_out missing slack_owner_fingerprint"
       , `Assoc
-          [ "schema", `String "masc.late_approval.v3"
+          [ "schema", `String "masc.late_approval.v4"
           ; "op", `String "note_timed_out"
           ; "base_path", `String workspace
           ; "keeper", `String keeper
@@ -495,9 +535,9 @@ let test_v3_structured_scope_and_slack_owner_contract () =
           ; "fingerprint", `String "abcd"
           ; "at", `Float (Unix.gettimeofday ())
           ] )
-    ; ( "v3 plain note_timed_out with unexpected slack_owner_fingerprint"
+    ; ( "v4 plain note_timed_out with unexpected slack_owner_fingerprint"
       , `Assoc
-          [ "schema", `String "masc.late_approval.v3"
+          [ "schema", `String "masc.late_approval.v4"
           ; "op", `String "note_timed_out"
           ; "base_path", `String workspace
           ; "keeper", `String keeper
@@ -1247,7 +1287,7 @@ let test_malformed_consume_cannot_restore_approval () =
     ["base_path"; "keeper"; "tool"; "scope"; "fingerprint"; "at"]
 
 let test_pre_id_schema_rows_are_skipped_not_fatal () =
-  (* A row from before the schema tag existed names no v3 identity, so it
+  (* A row from before the schema tag existed names no current identity, so it
      cannot settle or fence anything: restore skips it, reports it, and the
      store keeps working. *)
   with_journal (fun ~clock:_ ~journal ~make ~remove:_ ~base_path:_ ->
@@ -1287,7 +1327,7 @@ let test_one_foreign_row_among_valid_rows_does_not_fence_restore () =
     output_string oc
       (Yojson.Safe.to_string
          (`Assoc
-           [ ("schema", `String "masc.late_approval.v4")
+           [ ("schema", `String "masc.late_approval.unrecognized")
            ; ("op", `String "remember_late") ])
       ^ "\n");
     close_out oc;
@@ -1450,7 +1490,7 @@ let test_recycled_call_id_keeps_each_expired_approval_after_restart () =
         (Late.take final ~base_path:workspace ~keeper_name:keeper
           ~tool_name:"Edit" ~args () = None)) [args_a; args_b])
 
-let test_v3_ask_rows_require_approval_id_and_preserve_corrupt_bytes () =
+let test_v4_ask_rows_require_approval_id_and_preserve_corrupt_bytes () =
   List.iter (fun op ->
     with_journal (fun ~clock:_ ~journal ~make ~remove:_ ~base_path:dir ->
       let approval_id = Random_id.uuid_v7 () in
@@ -1478,10 +1518,10 @@ let test_v3_ask_rows_require_approval_id_and_preserve_corrupt_bytes () =
       let corrupt_bytes = read_bytes () in
       let fenced = make () in
       let assert_corrupt () =
-        check bool (op ^ " without approval_id is a corrupt v3 row") true
+        check bool (op ^ " without approval_id is a corrupt v4 row") true
           (match Late.journal_error fenced with Some (Late.Corrupt_journal _) -> true | _ -> false) in
       assert_corrupt ();
-      check bool "restore does not treat the v3 row as a skipped schema" true
+      check bool "restore does not treat the v4 row as a skipped schema" true
         (Late.journal_skipped fenced = 0);
       check bool "the earlier valid answer cannot escape the fence" true
         (Late.take fenced ~base_path:workspace ~keeper_name:keeper ~tool_name:"Edit" ~args () = None);
@@ -1604,8 +1644,8 @@ let () =
             test_restored_slack_answers_must_close_their_question
         ; test_case "late Slack decisions stay with their original registration across restart" `Quick
             test_slack_answer_requires_the_original_registration_after_restart
-        ; test_case "v3 structured scope and Slack owner contract" `Quick
-            test_v3_structured_scope_and_slack_owner_contract
+        ; test_case "v4 structured scope and Slack owner contract" `Quick
+            test_v4_structured_scope_and_slack_owner_contract
         ; test_case "a spent decision with a changed route stays visible to its owner" `Quick
             (test_spent_decision ~phase:`Changed ~answer:Registry.Approve)
         ; test_case "a spent denial cannot cross a changed route" `Quick
@@ -1620,8 +1660,8 @@ let () =
             test_later_delivery_preserves_earlier_attempt
         ; test_case "malformed v3 consume cannot resurrect approval" `Quick
             test_malformed_consume_cannot_restore_approval
-        ; test_case "v3 ask rows require approval ID and preserve corrupt bytes" `Quick
-            test_v3_ask_rows_require_approval_id_and_preserve_corrupt_bytes
+        ; test_case "v4 ask rows require approval ID and preserve corrupt bytes" `Quick
+            test_v4_ask_rows_require_approval_id_and_preserve_corrupt_bytes
         ; test_case "consume-only v3 rows need no approval ID" `Quick
             test_consume_only_v3_row_needs_no_approval_id
         ; test_case "pre-ID schema rows are skipped, not fatal" `Quick

@@ -55,9 +55,11 @@ val bind_to_journal :
     retry after a restart arrives, and a lazy restore could answer an ask
     the operator already settled.
 
-    Restore validates every complete v3 row before replay. Each question
-    must carry its own positive, finite [window_sec]. Rows carrying
-    this schema's tag that violate its contract, or unavailable storage,
+    Questions and answers use v4. Each question must carry its own positive,
+    finite [window_sec]. Execution receipts (consume, deliver and acknowledge)
+    keep their independent v3 format. A receipt can close an answer or
+    identify an uncertain execution but can never grant a retry.
+    Records that violate their current contract, or unavailable storage,
     fence mutations until a successful explicit restore. A complete row the
     schema cannot read at all — a foreign or future schema's line, or text
     that is not a JSON object — is replayed as nothing instead: it is
@@ -93,13 +95,13 @@ val journal_error : t -> journal_error option
 (** A restore error fences all journal mutations; no uncertain count establishes health. *)
 val journal_skipped : t -> int
 (** Complete journal rows the last [bind_to_journal] restore could not read
-    under this schema — a foreign or future schema's line, text that is not
+    for their operation — an unrecognized schema, text that is not
     JSON, or JSON that is not an object. They replay as nothing and are
     counted here so the skip stays observable; the journal file itself is
     never cleaned, so the skipped rows keep their durable evidence, and
     each skip is logged without the row contents. The count is per restore
-    and resets to 0 on every [bind_to_journal]. Rows that carry this schema's tag but
-    violate its contract do not count here — they fail the restore
+    and resets to 0 on every [bind_to_journal]. Rows that carry the
+    operation's current tag but violate its contract fail the restore
     ({!journal_error}) instead. A late answer must close the exact open
     timeout for the same retry identity. Slack answers also carry the
     reviewer's identity for the live authority check at the retry. *)

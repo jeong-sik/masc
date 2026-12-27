@@ -638,48 +638,32 @@ let scan_dir ~config_root =
       }
 
 let prepare_group_file ~config_root (group : t) =
-  let trimmed_name = String.trim group.name in
-  if String.equal trimmed_name "" then
-    Error "[group].name must not be blank"
-  else
-    match validate_goals group.goals with
-    | Error _ as err -> err
-    | Ok normalized_goals -> (
-      match validate_required_identities group.required_identities with
-      | Error _ as err -> err
-      | Ok normalized_identities -> (
-      match Keeper_group_check.validate_list group.checks with
-      | Error _ as err -> err
-      | Ok _ -> (
-        let normalized =
-          {
-            group with
-            name = trimmed_name;
-            goals = normalized_goals;
-            required_identities = normalized_identities;
-          }
-        in
-        let contents = to_toml_string normalized in
-        (* The reader judges the text before anything is written. A value the
-           record holds but TOML cannot carry, such as bytes that are not
-           UTF-8, would otherwise save and leave the group unreadable, and
-           every Keeper in it without its instructions. The reader's message
-           quotes those bytes, so it is escaped: it goes back to the caller
-           in a JSON response. *)
-        match parse_toml ~id:group.id contents with
-        | Error err ->
-            Error
-              (Printf.sprintf
-                 "the group file would not read back, so it was not written: %s"
-                 (String.escaped (read_error_to_string err)))
-        | Ok _ -> (
-            let dir = groups_dir ~config_root in
-            match Fs_compat.mkdir_p dir with
-            | exception Unix.Unix_error (code, _, _) ->
-                Error
-                  (Printf.sprintf "mkdir %s: %s" dir (Unix.error_message code))
-            | exception Sys_error msg -> Error msg
-            | () -> Ok (group_file_path ~config_root ~id:group.id, contents)))))
+  (* Asked of the list: a text that names one check twice is no TOML. *)
+  match Keeper_group_check.validate_list group.checks with
+  | Error _ as err -> err
+  | Ok _ -> (
+      (* The reader judges the text before anything is written, and the file
+         holds what it read. A value the record holds but TOML cannot carry,
+         such as bytes that are not UTF-8, would otherwise save and leave the
+         group unreadable, and every Keeper in it without its instructions.
+         The reader's message quotes those bytes, so it is escaped: it goes
+         back to the caller in a JSON response. *)
+      match parse_toml ~id:group.id (to_toml_string group) with
+      | Error (Invalid_schema reason) -> Error reason
+      | Error ((Io_error _ | Invalid_toml _) as err) ->
+          Error
+            (Printf.sprintf
+               "the group file would not read back, so it was not written: %s"
+               (String.escaped (read_error_to_string err)))
+      | Ok group -> (
+          let dir = groups_dir ~config_root in
+          match Fs_compat.mkdir_p dir with
+          | exception Unix.Unix_error (code, _, _) ->
+              Error
+                (Printf.sprintf "mkdir %s: %s" dir (Unix.error_message code))
+          | exception Sys_error msg -> Error msg
+          | () ->
+              Ok (group_file_path ~config_root ~id:group.id, to_toml_string group)))
 
 let save_atomic ~config_root group =
   match prepare_group_file ~config_root group with

@@ -154,11 +154,11 @@ val scan_dir : config_root:string -> directory_scan
     [dir_error = None]. *)
 
 val save_atomic : config_root:string -> t -> (unit, string) result
-(** Validate non-blank [name], unique non-blank [goals] and
-    [required_identities], and check names given once. Then read the text
-    about to be written with {!parse_toml}, and refuse it when it does not
-    read, such as a value holding bytes that are not UTF-8. Only then ensure
-    [<config_root>/groups] exists, and write via [Fs_compat.save_file_atomic]. *)
+(** Refuse a check named twice. Then read the text of the group with
+    {!parse_toml}, which judges the name, the goals and the identities, and
+    refuse it when it does not read, such as a value holding bytes that are
+    not UTF-8. Only then ensure [<config_root>/groups] exists, and write the
+    group as it was read via [Fs_compat.save_file_atomic]. *)
 
 type create_error =
   | Write_refused of string

@@ -1495,11 +1495,8 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                surface reads, with the evaluator that judged. A result
                without a verdict is a no-op inside; its reason goes to the
                verification run below. *)
-            let reviewed_request = Verifier_review_original.review_request original in
-            Eval_calibration.record_verdict
-              ~base_path:runtime.config.base_path
-              ~task_id:reviewed_request.task_id
-              ~req:reviewed_request ~result ();
+            Eval_calibration.record_review_verdict
+              ~base_path:runtime.config.base_path ~original ~result;
             let evaluator_runtime = result.evaluator_runtime in
             match result.verdict with
        | None ->

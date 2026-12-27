@@ -60,9 +60,12 @@ let label_verdict_of_verdict = function
 
 type notes_hash = string
 
+type review_source = { verification_id : string; attempt : int }
+
 type verdict_record = {
   record_type : record_type;
   notes_hash : notes_hash;
+  review_source : review_source option;
   task_id : string;
   task_title : string;
   agent_name : string;
@@ -152,7 +155,13 @@ let notes_hash ~(task_title : string) ~(notes : string) : notes_hash =
 (* ================================================================ *)
 
 let verdict_record_to_json (r : verdict_record) : Yojson.Safe.t =
-  `Assoc [
+  let source =
+    match r.review_source with
+    | None -> []
+    | Some { verification_id; attempt } ->
+        [ "review_source", `Assoc [ "verification_id", `String verification_id; "attempt", `Int attempt ] ]
+  in
+  `Assoc (source @ [
     ("record_type", `String (record_type_to_string r.record_type));
     ("notes_hash", `String r.notes_hash);
     ("task_id", `String r.task_id);
@@ -164,7 +173,7 @@ let verdict_record_to_json (r : verdict_record) : Yojson.Safe.t =
     ("producer_execution", (match r.producer_execution with None -> `Null | Some value -> Runtime_response_identity.to_yojson value));
     ("evaluator_execution", (match r.evaluator_execution with None -> `Null | Some value -> Runtime_response_identity.to_yojson value));
     ("timestamp", `Float r.timestamp);
-  ]
+  ])
 
 let label_record_to_json (r : label_record) : Yojson.Safe.t =
   `Assoc [
@@ -190,7 +199,8 @@ let install_written_observer observer = Atomic.set written_observer observer
 let identity_matching predicate identity =
   Option.bind identity (fun identity -> if predicate identity then Some identity else None)
 
-let record_verdict
+let append_verdict
+    ~review_source
     ~(base_path : string)
     ~(task_id : string)
     ~(req : Task.Anti_rationalization.review_request)
@@ -203,6 +213,7 @@ let record_verdict
     let record =
       { record_type = Verdict_record
       ; notes_hash = hash
+      ; review_source
       ; task_id
       ; task_title = req.task_title
       ; agent_name = req.agent_name
@@ -217,6 +228,16 @@ let record_verdict
     in
     Dated_jsonl.append (store ~base_path) (verdict_record_to_json record);
     (Atomic.get written_observer) ~base_path
+
+let record_verdict = append_verdict ~review_source:None
+
+let record_review_verdict ~base_path ~original ~result =
+  let module Original = Verifier_review_original in
+  let req = Original.review_request original in
+  let source =
+    { verification_id = Original.verification_id original; attempt = Original.attempt original }
+  in
+  append_verdict ~review_source:(Some source) ~base_path ~task_id:req.task_id ~req ~result ()
 
 let record_human_label
     ~(base_path : string)
@@ -241,8 +262,8 @@ let record_human_label
 
 (* [stored_record_of_json] is the inverse of [verdict_record_to_json] and
    [label_record_to_json], and the only way a stored row becomes a record. A
-   key is read the way its writer writes it: every key is required, and the
-   nullable keys are [null] for [None]. A row that lacks a key or carries
+   standalone verdict has no review source. A source, when present, needs
+   both keys. Nullable keys are [null] for [None]. A row missing a required key or carrying
    another shape under it is an [Error] naming the first such key. *)
 
 open Result.Syntax
@@ -291,8 +312,23 @@ let nullable_identity_field fields name =
      | Ok identity -> Ok (Some identity)
      | Error detail -> Error (Printf.sprintf "%s: %s" name detail))
 
+let review_source_field fields =
+  let* source = field fields "review_source" in
+  match source with
+  | None -> Ok None
+  | Some json ->
+      let* fields = Json_decode_fields.object_fields ~context:"review_source"
+          ~required:[ "verification_id"; "attempt" ] json in
+      let* verification_id = string_field fields "verification_id" in
+      let* attempt = required_field fields "attempt" in
+      (match attempt with
+       | `Int attempt when attempt >= 0 && String.trim verification_id <> "" ->
+           Ok (Some { verification_id; attempt })
+       | _ -> Error "review_source needs a verification id and a non-negative attempt")
+
 let verdict_record_of_fields fields : (verdict_record, string) result =
   let* notes_hash = notes_hash_field fields in
+  let* review_source = review_source_field fields in
   let* task_id = string_field fields "task_id" in
   let* task_title = string_field fields "task_title" in
   let* agent_name = string_field fields "agent_name" in
@@ -310,6 +346,7 @@ let verdict_record_of_fields fields : (verdict_record, string) result =
   Ok
     { record_type = Verdict_record
     ; notes_hash
+    ; review_source
     ; task_id
     ; task_title
     ; agent_name

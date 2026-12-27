@@ -23,9 +23,12 @@ val verdict_of_string : string -> Task.Anti_rationalization.verdict option
 
 type notes_hash = private string
 
+type review_source = private { verification_id : string; attempt : int }
+
 type verdict_record = {
   record_type : record_type;
   notes_hash : notes_hash;
+  review_source : review_source option;
   task_id : string;
   task_title : string;
   agent_name : string;
@@ -110,6 +113,14 @@ val install_written_observer : (base_path:string -> unit) -> unit
     {!record_human_label} call after they append a record (RFC-0480 §3.4).
     An append that raises calls nothing. The observer must not raise. *)
 
+val record_review_verdict :
+  base_path:string ->
+  original:Verifier_review_original.t ->
+  result:Task.Anti_rationalization.review_result ->
+  unit
+(** A retained review supplies both the request and its exact attempt.
+    The verdict holds a reference. It does not copy the submission body. *)
+
 val record_verdict :
   base_path:string ->
   task_id:string ->
@@ -117,7 +128,7 @@ val record_verdict :
   result:Task.Anti_rationalization.review_result ->
   unit ->
   unit
-(** Append a verdict record to the JSONL store. A result without a verdict is
+(** Append a standalone verdict without a retained review. A result without a verdict is
     a no-op: nobody judged, so there is nothing to remember. The row's
     [producer_execution] is [null]: a retained review original freezes the
     generator runtime, not the identity of the submitting response, so the
@@ -135,8 +146,9 @@ val record_human_label :
 (** {1 Reading} *)
 
 val stored_record_of_json : Yojson.Safe.t -> (stored_record, string) result
-(** The inverse of the two writers above, and the only decoder of a stored
-    row. Every key a writer writes is required, and [generator_runtime],
+(** The inverse of the writers above, and the only decoder of a stored
+    row. Only a retained review writes [review_source]. When present it
+    must name a verification and an attempt. [generator_runtime],
     [producer_execution] and [evaluator_execution] are [null] for [None]. A
     row with such a key missing or repeated, a value of another JSON type, or
     a verdict, label or record type outside the current vocabulary is an

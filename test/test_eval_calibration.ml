@@ -330,6 +330,8 @@ let test_written_records_are_read_back () =
   (match window.verdicts with
    | [ plain; full ] ->
      check string "plain task" "plain" plain.task_id;
+     check bool "a standalone verdict names no retained review" true
+       (Option.is_none plain.review_source);
      check bool "plain verdict" true (plain.verdict = AR.Approve "");
      check (option string) "plain has no generator" None plain.generator_runtime;
      check bool "plain has no evaluator identity" true (plain.evaluator_execution = None);
@@ -370,6 +372,8 @@ let test_rows_no_writer_produces_are_skipped_and_counted () =
   let without key = List.filter (fun (name, _) -> not (String.equal name key)) written in
   let replaced key value = (key, value) :: without key in
   let renamed key name = (name, List.assoc key written) :: without key in
+  let ref_fields = [ "verification_id", `String "v1"; "attempt", `Int 0 ] in
+  let source fields = replaced "review_source" (`Assoc fields) in
   let foreign_rows =
     [ renamed "evaluator_runtime" "evaluator_cascade"
     ; replaced "verdict" (`String "approve_with_minor_documentation_gap:fine")
@@ -378,6 +382,13 @@ let test_rows_no_writer_produces_are_skipped_and_counted () =
     ; replaced "generator_runtime" (`Int 3)
     ; replaced "record_type" (`String "note")
     ; replaced "notes_hash" (`String "abc")
+    ; replaced "review_source" `Null
+    ; source [ "verification_id", `String "v1" ]
+    ; source [ "verification_id", `String " "; "attempt", `Int 0 ]
+    ; source [ "verification_id", `String "v1"; "attempt", `Int (-1) ]
+    ; source (("attempt", `Int 1) :: ref_fields)
+    ; source (("body", `String "not a reference") :: ref_fields)
+    ; ("review_source", `Assoc ref_fields) :: source ref_fields
     ; [ "record_type", `String "label"; "notes_hash", `String "abc" ]
     ]
   in

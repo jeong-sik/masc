@@ -17,123 +17,6 @@ type ManifestEntry = {
 
 const outDirs: string[] = []
 
-function groupImports(ids: Iterable<string>, info: (id: string) => Rollup.ModuleInfo | null, target: number) {
-  const consumers = new Map<string, Set<string>>()
-  const registry = new Set<string>()
-  const all = [...ids]
-  const files = new Set(all.filter(id => id.includes('/dashboard/src/') && !id.includes('/node_modules/')))
-  for (const id of files) {
-    if (id.endsWith('/src/workspaces/registry.ts')) {
-      for (const entry of info(id)?.dynamicallyImportedIds ?? []) registry.add(entry)
-    }
-  }
-  for (const root of all) {
-    const meta = info(root)
-    if (!meta || !(meta.isEntry || meta.dynamicImporters.length > 0 || root.endsWith('/dashboard/src/main.ts'))) continue
-    const pending = [root]
-    while (pending.length > 0) {
-      const id = pending.pop()
-      if (!id) continue
-      const entries = consumers.get(id) ?? new Set<string>()
-      if (entries.has(root)) continue
-      entries.add(root)
-      consumers.set(id, entries)
-      const module = info(id)
-      if (module) pending.push(...module.importedIds)
-    }
-  }
-  const groups = new Map<string, string>()
-  const names = new Map<string, string>()
-  if (target >= 9) {
-    const keeper = [...files].find(id => id.endsWith('/src/workspaces/keepers/index.ts'))
-    if (!keeper || !registry.has(keeper)) throw new Error('missing Keeper route')
-    const areas = [...registry].map(id => ({
-      id, size: [...consumers.values()].filter(routes => routes.has(id)).length,
-    })).sort((a, b) => a.size - b.size)
-    for (const id of files) {
-      if (id.endsWith('/dashboard/src/app.ts')) groups.set(id, 'app-core')
-      const paths = consumers.get(id)
-      if (!paths?.has(keeper)) continue
-      const users = [...paths]
-      if (users.some(root => info(root)?.isEntry || root.endsWith('/dashboard/src/main.ts'))) continue
-      const others = users.filter(root => !root.includes('/src/workspaces/keepers/'))
-      const primary = others.filter(root => registry.has(root))
-      const surfaces = new Set(others.map(root => root.split('/src/workspaces/')[1]?.split('/')[0] ?? 'other'))
-      let key = 'keeper'
-      if (others.length > 0) {
-        if (target === 9) key = 'outside'
-        if (target === 10) key = 'primary-' + primary.length
-        if (target === 11) key = 'primary-' + primary.sort().join('|')
-        if (target === 12) key = primary.length > 0 ? 'primary' : 'secondary'
-        if (target === 13) key = 'surfaces-' + surfaces.size
-        if (target === 14) key = 'coverage-' + primary.length + '-' + surfaces.size
-        if (target === 15) key = 'screen-' + (primary.length > 0 ? primary.sort().join('|') : surfaces.size)
-        if (target >= 16) {
-          const first = areas.find(area => primary.includes(area.id))?.id
-          const singleton = primary.length === 1
-          const multi = primary.length > 1
-          key = 'secondary-' + surfaces.size
-          if (primary.length > 0) {
-            if (target === 16) key = singleton ? primary.join('') : 'shared'
-            if (target === 17) key = primary.length <= 2 ? primary.sort().join('|') : 'shared'
-            if (target === 18) key = singleton ? primary.join('') : 'shared-' + primary.length
-            if (target === 19) key = 'first-' + first
-            if (target === 20) key = primary.length > 2 ? 'shared' : 'first-' + first
-            if (target === 21) key = 'surface-' + primary.map(root => root.split('/src/workspaces/')[1]?.split('/')[0]).sort().join('|')
-            if (target === 22) key = multi ? 'first-' + first : primary.join('')
-            if (target === 23) key = primary.length <= 2 ? primary.sort().join('|') : 'shared-' + primary.length
-          }
-        }
-      }
-      const label = names.get(key) ?? ('keeper-deps-' + names.size)
-      groups.set(id, label)
-      names.set(key, label)
-    }
-    return groups
-  }
-  if (target === 7 || target === 8) {
-    for (const id of files) {
-      if (id.endsWith('/dashboard/src/app.ts')) groups.set(id, 'app-core')
-      if (id.endsWith('/workspaces/keepers/index.ts')) groups.set(id, 'keepers-screen')
-      else if (target === 8 && registry.has(id)) {
-        groups.set(id, 'screen-' + id.split('/src/workspaces/')[1]?.split('/')[0])
-      }
-    }
-    return groups
-  }
-  for (const [id, roots] of consumers) {
-    // Vite owns the HTML entry module. Moving the bootstrap itself into a
-    // manual group drops the index.html manifest entry.
-    if (id.endsWith('/dashboard/src/main.ts')) continue
-    const owners = [...roots]
-    if (owners.some(root => info(root)?.isEntry || root.endsWith('/dashboard/src/main.ts'))) {
-      if (files.has(id)) groups.set(id, 'app-core')
-      else if (id.startsWith('\0') && !id.includes('/node_modules/')) groups.set(id, 'runtime-support')
-      continue
-    }
-    if (!files.has(id) || roots.size < 2) continue
-    const family = (root: string) => root.split('/src/workspaces/')[1]?.split('/')[0] ?? 'other'
-    const main = owners.filter(root => registry.has(root))
-    const keys = new Set(owners.map(root => {
-      if (target === 1) return family(root)
-      if (registry.has(root)) return root
-      if (target === 2) return 'lazy-' + family(root)
-      if (target === 3) return 'lazy'
-      if (target === 4 && main.length > 0) return 'lazy'
-      return root
-    }))
-    if (target === 5 || (target === 6 && main.length > 0)) {
-      keys.clear()
-      keys.add('shared')
-    }
-    const signature = [...keys].sort().join('|')
-    const name = names.get(signature) ?? ('shared-' + names.size)
-    names.set(signature, name)
-    groups.set(id, name)
-  }
-  return groups
-}
-
 function modulePreloads(html: string): string[] {
   const template = document.createElement('template')
   template.innerHTML = html
@@ -201,7 +84,7 @@ describe('dashboard production bundle preloads', () => {
     }
   })
 
-  it.each([0, 16, 17, 18, 19, 20, 21, 22, 23])('loads the shipped modules with grouping %i', async (target) => {
+  it('keeps only the vendor runtime chunk in the initial preload list', async () => {
     const outDir = mkdtempSync(join(tmpdir(), 'masc-dashboard-preload-'))
     outDirs.push(outDir)
 
@@ -212,23 +95,8 @@ describe('dashboard production bundle preloads', () => {
     const buildResult = await build({
       configFile: resolve(__dirname, '../vite.config.ts'),
       logLevel: 'silent',
-      plugins: [{
-        name: 'casebook-measure-workspace-imports',
-        outputOptions(output) {
-          if (target === 0) return
-          const select = output.manualChunks
-          if (typeof select !== 'function') throw new Error('no manual chunks')
-          let groups: Map<string, string> | undefined
-          const manualChunks: typeof select = (id, api) => {
-            groups ??= groupImports(api.getModuleIds(), api.getModuleInfo, target)
-            return select(id, api) ?? groups.get(id)
-          }
-          return { ...output, manualChunks }
-        },
-      }],
       build: {
         outDir,
-        rollupOptions: { output: { experimentalMinChunkSize: target === 0 ? 1 : 16384, onlyExplicitManualChunks: target === 0 } },
         emptyOutDir: true,
         manifest: true,
         sourcemap: false,
@@ -287,6 +155,25 @@ describe('dashboard production bundle preloads', () => {
     expect(chunks.some(chunk => chunk.code.includes(JSON.stringify(identity.source_identity)))).toBe(true)
     const entryChunk = chunks.find(chunk => chunk.isEntry && chunk.facadeModuleId?.endsWith('/index.html'))
     if (!entryChunk) throw new Error('dashboard entry chunk missing')
+    // A runtime helper bundled with a React class can make vendor load that
+    // class before React.Component exists. Check the emitted import graph.
+    const runtime = chunks.find(chunk => chunk.fileName === vendorEntry.file)
+    if (!runtime) throw new Error('vendor output chunk missing')
+    const runtimeImports = staticChunkClosure(chunks, runtime).flatMap(chunk => chunk.imports)
+    expect(runtimeImports).not.toContain(runtime.fileName)
+    // Calling into a shared component should not load the Keeper roster and
+    // chat on a direct visit to the account or model screen.
+    const workspaceChunk = (name: string) => {
+      const path = resolve(__dirname, 'workspaces', name, 'index.ts').replaceAll('\\', '/')
+      const owner = chunks.find(chunk => chunk.moduleIds.includes(path))
+      if (!owner) throw new Error(`Workspace output missing for ${name}`)
+      return owner
+    }
+    const keeperEntry = workspaceChunk('keepers')
+    for (const name of ['account', 'models']) {
+      expect(staticChunkClosure(chunks, workspaceChunk(name)).includes(keeperEntry)).toBe(false)
+    }
+    const target = 100
     const sizes = new Map(chunks.map(chunk => [chunk.fileName, gzipSync(chunk.code).byteLength]))
     const report = (name: string, ...modules: string[]) => {
       const roots = modules.map(suffix => {
@@ -352,7 +239,7 @@ describe('dashboard production bundle preloads', () => {
       const errors: string[] = []
       page.on('pageerror', error => errors.push(error.name + ' ' + error.message.slice(0, 130)))
       await page.goto(base, { waitUntil: 'domcontentloaded' })
-      const modules = [entryChunk, ...['keepers/index.ts', 'keepers/keeper-portrait-candle-tab.ts', 'work/goals-tab.ts', 'lanes/workflows-tab.ts',
+      const modules = [entryChunk, ...['keepers/index.ts', 'keepers/keeper-chat-tab.ts', 'keepers/keeper-portrait-candle-tab.ts', 'work/goals-tab.ts', 'lanes/workflows-tab.ts',
         'account/index.ts', 'settings/index.ts', 'models/index.ts', 'knowledge/index.ts', 'observability/index.ts',
         'keepers/keeper-memory-tab.ts', 'keepers/keeper-config-tab.ts'].map(suffix => {
         const chunk = chunks.find(c => c.moduleIds.some(id => id.endsWith('/src/workspaces/' + suffix)))

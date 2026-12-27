@@ -213,6 +213,32 @@ let with_fixture f =
        f ~base_path:config.base_path ~router ~fx ~admin ~worker)
 ;;
 
+let test_checkpoint_purge_uses_the_operator_admin_route () =
+  with_fixture @@ fun ~base_path:_ ~router ~fx ~admin:_ ~worker:_ ->
+  let module F = Masc_test_rbac_fixture in
+  let person = "personal-checkpoint" in
+  F.create_person_keeper fx ~owner:fx.worker_user_id ~keeper_id:person ~engine_name:person;
+  let admin = F.admin_headers ~unsafe:true fx in
+  let worker = F.worker_headers ~unsafe:true fx in
+  let status headers name fields =
+    let body = Yojson.Safe.to_string (`Assoc fields) in
+    fst (request ~router ~headers ~body "POST" ("/api/v1/keepers/" ^ name ^ "/checkpoints"))
+  in
+  let apply = "action", `String "apply_previewed_purge" in
+  List.iter (fun fields ->
+    check int "worker cannot purge an operator Keeper" 403 (status worker keeper_name fields);
+    check int "a personal Keeper's owner cannot purge through the operator route" 403
+      (status worker person fields);
+    check int "operator cannot purge a personal Keeper" 403 (status admin person fields);
+    check int "an admin PAT is not an operator session" 403
+      (status (F.pat_headers fx.admin_pat) keeper_name fields))
+    [ [ "action", `String "preview_purge" ]
+    ; [ apply; "preview_id", `String (Agent_core_sha256.hex "reviewed selection") ]
+    ];
+  check int "the operator session reaches the request decoder" 400
+    (status admin keeper_name [ apply ])
+;;
+
 let test_only_an_admin_token_reads () =
   with_fixture @@ fun ~base_path:_ ~router ~fx ~admin:_ ~worker ->
   List.iter
@@ -2444,6 +2470,8 @@ let () =
         ; test_case "a damaged journal without a cold archive" `Quick test_damaged_journal_without_archive
         ; test_case "exact searched turns and private query" `Quick test_searches_join_the_turn_that_returned_each_fact
         ; test_case "fork timeline requires the operator session" `Quick test_forks_are_operator_only
+        ; test_case "checkpoint cleanup requires an operator Keeper and admin session" `Quick
+            test_checkpoint_purge_uses_the_operator_admin_route
         ; test_case "only an admin token reads" `Quick test_only_an_admin_token_reads
         ; test_case "another workspace is refused" `Quick
             test_another_workspace_is_refused

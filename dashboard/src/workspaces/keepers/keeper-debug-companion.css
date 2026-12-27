@@ -1,3 +1,47 @@
+.kp-checkpoint-card[hidden] { display: none; }
+
+/* The checkpoint card can be narrower than a backup path. */
+.kp-cleanup {
+  display: grid;
+  min-width: 0;
+  gap: var(--sp-2);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+.kp-cleanup dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--sp-1) var(--sp-2);
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.kp-cleanup dt { color: var(--fg-2); }
+.kp-cleanup dd { margin: 0; text-align: right; }
+.kp-cleanup code { white-space: pre-wrap; user-select: all; }
+.kp-cleanup label { display: grid; gap: var(--sp-1); }
+.kp-cleanup input { width: 100%; min-width: 0; box-sizing: border-box; }
+
+/* Keep the composer and transcript mounted while a phone uses the panel.
+   Reply evidence has its own split view. */
+.ap-shell[data-mobile="true"] .kp-chat-shell[data-companion-open="true"]:not([data-reply-evidence-open]) {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.ap-shell[data-mobile="true"] .kp-chat-shell[data-companion-open="true"]:not([data-reply-evidence-open]) > .kp-chat-main {
+  grid-area: 1 / 1;
+  visibility: hidden;
+}
+
+.ap-shell[data-mobile="true"] .kp-chat-shell[data-companion-open="true"]:not([data-reply-evidence-open]) > .kp-companion {
+  grid-area: 1 / 1;
+}
+
+.ap-shell[data-mobile="true"] .kp-companion :is(.kp-companion-tab, .kp-cleanup input, .kp-cleanup button, .kp-lifecycle-bar button, .kp-companion-head button) {
+  min-height: var(--mobile-touch-target-min);
+}
+
 /* Right Debug Companion Pane (380px) */
 .kp-companion {
   display: flex;

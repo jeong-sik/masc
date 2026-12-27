@@ -565,8 +565,8 @@ let handle_keeper_checkpoints_post state req reqd body_str =
     try
       let args = Yojson.Safe.from_string body_str in
       let action = Safe_ops.json_string ~default:"" "action" args in
-      let purge ~purge_action ~apply =
-        (match Checkpoints.purge_current config ~keeper_name:name ~apply with
+      let purge request =
+        (match Checkpoints.purge_current config ~keeper_name:name ~request with
          | Error error ->
            let status =
              match error with
@@ -593,16 +593,26 @@ let handle_keeper_checkpoints_post state req reqd body_str =
              keeper_checkpoint_inventory_json config name
            in
            let response =
-             match Checkpoints.purge_result_json ~action:purge_action result with
+             match Checkpoints.purge_result_json ~request result with
              | `Assoc fields -> `Assoc (("inventory", inventory) :: fields)
              | other -> other
            in
            Http.Response.json_value ~compress:true ~request:req response reqd)
       in
-      match action with
-      | "preview_purge" as purge_action -> purge ~purge_action ~apply:false
-      | "apply_purge" as purge_action -> purge ~purge_action ~apply:true
-      | "respond_input" ->
+      (* The reviewed action must be unknown to servers predating previews
+         with ids. Never fall back to the terminal's current-head command. *)
+      match action, args with
+      | "preview_purge", `Assoc [ "action", `String _ ] -> purge Preview
+      | "apply_purge", `Assoc [ "action", `String _ ] -> purge (Apply Current)
+      | "apply_previewed_purge",
+        `Assoc ([ "action", `String _; "preview_id", `String id ]
+              | [ "preview_id", `String id; "action", `String _ ]) ->
+        (match Agent_core_sha256.of_hex id with
+         | Ok id -> purge (Apply (Reviewed id))
+         | Error _ -> respond_error ~ok:false reqd "invalid checkpoint preview_id")
+      | ("preview_purge" | "apply_purge" | "apply_previewed_purge"), _ ->
+        respond_error ~ok:false reqd "invalid checkpoint purge fields"
+      | "respond_input", _ ->
         (match decode_direct_input_response args,state.Mcp_server.net with
          | Error detail,_ -> respond_error ~ok:false reqd detail
          | Ok _,None -> respond_error ~status:`Service_unavailable ~ok:false reqd "server input response context is unavailable"
@@ -616,7 +626,7 @@ let handle_keeper_checkpoints_post state req reqd body_str =
             | Ok `Accepted -> Http.Response.json_value ~request:req
                 (`Assoc ["ok",`Bool true;"action",`String "respond_input";"keeper",`String name;
                   "operation_id",`String (Keeper_chat_operation.Operation_id.to_string operation_id)]) reqd))
-      | "delete_history" ->
+      | "delete_history", _ ->
           let snapshot_ids =
             Safe_ops.json_string_list "snapshot_ids" args
             |> List.map String.trim
@@ -678,9 +688,9 @@ let handle_keeper_checkpoints_post state req reqd body_str =
                         ("inventory", inventory);
                    ])
                    reqd)
-      | "" ->
+      | "", _ ->
           respond_error ~ok:false reqd "action is required"
-      | other ->
+      | other, _ ->
           respond_error ~ok:false reqd (Printf.sprintf "unknown action: %s" other)
     with
     | Yojson.Json_error e ->

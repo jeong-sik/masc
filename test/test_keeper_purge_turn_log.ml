@@ -190,6 +190,136 @@ let backups config =
   in_dir backup_root @ in_dir (Workspace.masc_dir config)
 ;;
 
+let preview_id config =
+  match Checkpoints.purge_current config ~keeper_name ~request:Preview with
+  | Ok { preview_id = Some id; _ } -> id
+  | Ok _ -> fail "a change for a stopped Keeper needs a preview id"
+  | Error error -> fail (Checkpoints.purge_error_to_string error)
+;;
+
+let check_stale config id =
+  match Checkpoints.purge_current config ~keeper_name ~request:(Apply (Reviewed id)) with
+  | Error Purge_source_changed -> ()
+  | Error error -> fail (Checkpoints.purge_error_to_string error)
+  | Ok _ -> fail "an outdated preview must be refused even when nothing needs doing now"
+;;
+
+let test_turn_log_alone_can_change_the_preview =
+  with_keeper
+  @@ fun ~config ~trace_id ->
+  write_head ~boundary:Agent_core.Checkpoint_objects.Turn_continues config trace_id sound;
+  let original = Fs_compat.load_file (canonical config trace_id) in
+  let id = preview_id config in
+  start_log config trace_id;
+  let log = log_text config in
+  check_stale config id;
+  (match Checkpoints.purge_current config ~keeper_name ~request:Preview with
+   | Error error -> fail (Checkpoints.purge_error_to_string error)
+   | Ok preview ->
+     check int "the open reasoning is now protected" 0 preview.report.reasoning_blocks_stripped;
+     check bool "nothing to apply" true (Option.is_none preview.preview_id));
+  check string "same head" original (Fs_compat.load_file (canonical config trace_id));
+  check string "no reset" log (log_text config);
+  check (list string) "no backup" [] (backups config)
+;;
+
+let test_purge_checks_the_source_even_with_the_same_result =
+  with_keeper
+  @@ fun ~config ~trace_id ->
+  write_head config trace_id sound;
+  let id = preview_id config in
+  (* Equal length, both removed. The report and the final bytes agree. *)
+  let changed =
+    [ Types.user_msg "(autonomous wake)"
+    ; assistant [ Types.Thinking { content = "replaced"; signature = None }; Types.Text "reply" ]
+    ] @ recent
+  in
+  write_head config trace_id changed;
+  let original = Fs_compat.load_file (canonical config trace_id) in
+  check_stale config id;
+  check string "new source retained" original (Fs_compat.load_file (canonical config trace_id));
+  check (list string) "no backup" [] (backups config)
+;;
+
+let apply_with_conflicting_backup config trace_id =
+  let id = preview_id config in
+  let session_dir = session_dir config trace_id in
+  let snapshot = match Store.load_agent_core_exact_snapshot ~session_dir ~session_id:trace_id with
+    | Ok snapshot -> snapshot
+    | Error error -> fail (Store.checkpoint_ref_load_error_to_string error)
+  in
+  let digest = Agent_core_sha256.to_hex (Store.exact_snapshot_reference snapshot).sha256 in
+  let backup =
+    Filename.concat (Filename.concat config.Workspace.base_path "artifacts/checkpoint-purge-backups")
+      (Printf.sprintf "backups-checkpoint-purge-%s-%s" trace_id digest)
+  in
+  Fs_compat.mkdir_p backup;
+  let conflicting = Store.agent_core_checkpoint_path ~session_dir:backup ~session_id:trace_id in
+  Fs_compat.save_file conflicting "different existing backup";
+  (match Checkpoints.purge_current config ~keeper_name ~request:(Apply (Reviewed id)) with
+   | Error (Purge_backup_failed _) -> ()
+   | Error error -> fail (Checkpoints.purge_error_to_string error)
+   | Ok _ -> fail "a conflicting backup must prevent installation");
+  check string "backup retained" "different existing backup" (Fs_compat.load_file conflicting)
+;;
+
+let test_reviewed_purge_preserves_the_source_on_backup_conflict =
+  with_keeper
+  @@ fun ~config ~trace_id ->
+  write_head config trace_id sound;
+  let source = Fs_compat.load_file (canonical config trace_id) in
+  apply_with_conflicting_backup config trace_id;
+  check string "original retained" source (Fs_compat.load_file (canonical config trace_id))
+;;
+
+let test_backup_conflict_after_the_recovery_line =
+  with_keeper
+  @@ fun ~config ~trace_id ->
+  write_head ~boundary:Agent_core.Checkpoint_objects.Turn_continues config trace_id broken;
+  start_log config trace_id;
+  let after =
+    match Checkpoints.purge_current config ~keeper_name ~request:Preview with
+    | Ok plan -> plan.report.messages_after
+    | Error error -> fail (Checkpoints.purge_error_to_string error)
+  in
+  let before = List.length broken in
+  apply_with_conflicting_backup config trace_id;
+  let source = head config trace_id in
+  check int "the open turn was sealed" 0 source.open_messages;
+  check int "no message was removed" before source.closed_messages;
+  check string "the log still names the closed messages"
+    (Printf.sprintf "started at 0\nreset recovered %d to %d, naming %d" before after before)
+    (log_text config)
+;;
+
+let test_archive_replaced_after_preparation =
+  with_keeper
+  @@ fun ~config ~trace_id ->
+  write_head config trace_id sound;
+  let session_dir = session_dir config trace_id in
+  let entry time =
+    let snapshot_id = Store.agent_core_history_snapshot_id_of_created_at time in
+    Store.agent_core_history_path ~session_dir ~snapshot_id
+  in
+  let bytes = Fs_compat.load_file (canonical config trace_id) in
+  let first, second = entry 1., entry 2. in
+  Fs_compat.save_file first bytes;
+  Fs_compat.save_file second bytes;
+  let id = preview_id config in
+  let selected = match Store.read_purge_history ~session_dir with
+    | Ok selected -> selected
+    | Error detail -> fail detail
+  in
+  Fs_compat.save_file second (bytes ^ "\n");
+  check_stale config id;
+  (match Store.delete_purge_history ~session_dir selected with
+   | Error _ -> ()
+   | Ok _ -> fail "the final deletion rechecks the selection even after preparation");
+  check string "unmodified entry retained too" bytes (Fs_compat.load_file first);
+  check string "replacement retained" (bytes ^ "\n") (Fs_compat.load_file second);
+  check (list string) "no backup" [] (backups config)
+;;
+
 (* The head was saved mid-turn, so every message is open. The line still
    names them all: they are closed first, then named, then dropped. *)
 let test_a_recovery_names_what_it_drops =
@@ -198,7 +328,12 @@ let test_a_recovery_names_what_it_drops =
   write_head ~boundary:Agent_core.Checkpoint_objects.Turn_continues config trace_id broken;
   start_log config trace_id;
   check string "the log starts below the open messages" "started at 0" (log_text config);
-  match Checkpoints.purge_current config ~keeper_name ~apply:true with
+  let id = preview_id config in
+  check_stale config (Agent_core_sha256.digest_string "a different plan");
+  check int "refusal does not close messages" (List.length broken) (head config trace_id).open_messages;
+  check string "refusal writes no reset" "started at 0" (log_text config);
+  check (list string) "refusal writes no backup" [] (backups config);
+  match Checkpoints.purge_current config ~keeper_name ~request:(Apply (Reviewed id)) with
   | Error error -> fail (Checkpoints.purge_error_to_string error)
   | Ok result ->
     let before = result.report.messages_before in
@@ -221,7 +356,7 @@ let test_a_purge_against_an_unreadable_turn_log_replaces_nothing =
   let unreadable = Fs_compat.load_file (log_path config) ^ "not a line\n" in
   Fs_compat.save_file (log_path config) unreadable;
   let source = Fs_compat.load_file (canonical config trace_id) in
-  (match Checkpoints.purge_current config ~keeper_name ~apply:true with
+  (match Checkpoints.purge_current config ~keeper_name ~request:(Apply Current) with
    | Error (Checkpoints.Purge_turn_log_unreadable _) -> ()
    | Error error -> fail (Checkpoints.purge_error_to_string error)
    | Ok _ -> fail "a purge replaced the head against a turn log it could not read");
@@ -236,7 +371,7 @@ let test_a_rewrite_writes_no_line =
   write_head config trace_id sound;
   start_log config trace_id;
   let log = Fs_compat.load_file (log_path config) in
-  (match Checkpoints.purge_current config ~keeper_name ~apply:true with
+  (match Checkpoints.purge_current config ~keeper_name ~request:(Apply Current) with
    | Error error -> fail (Checkpoints.purge_error_to_string error)
    | Ok result ->
      check bool "applied" true result.applied;
@@ -259,7 +394,7 @@ let test_a_rewrite_leaves_what_no_line_has_named =
   let grown = sound @ [ Types.user_msg "(autonomous wake)"; later ] @ recent in
   write_head config trace_id grown;
   let log = Fs_compat.load_file (log_path config) in
-  (match Checkpoints.purge_current config ~keeper_name ~apply:true with
+  (match Checkpoints.purge_current config ~keeper_name ~request:(Apply Current) with
    | Error error -> fail (Checkpoints.purge_error_to_string error)
    | Ok result ->
      check bool "applied" true result.applied;
@@ -290,7 +425,7 @@ let test_a_purge_of_a_replaced_head_rewrites_nothing =
   write_head config trace_id (sound @ recent);
   let head_bytes = Fs_compat.load_file (canonical config trace_id) in
   let log = Fs_compat.load_file (log_path config) in
-  (match Checkpoints.purge_current config ~keeper_name ~apply:true with
+  (match Checkpoints.purge_current config ~keeper_name ~request:(Apply Current) with
    | Error error -> fail (Checkpoints.purge_error_to_string error)
    | Ok result ->
      check bool "not applied" false result.applied;
@@ -398,7 +533,7 @@ let test_a_purged_turn_reads_as_its_line_named_it =
   in
   let as_written = List.map Types.show_message sound in
   check (list string) "the line names the turn's messages" as_written (named_content ());
-  (match Checkpoints.purge_current config ~keeper_name ~apply:true with
+  (match Checkpoints.purge_current config ~keeper_name ~request:(Apply Current) with
    | Error error -> fail (Checkpoints.purge_error_to_string error)
    | Ok result ->
      check bool "applied" true result.applied;
@@ -447,7 +582,7 @@ let test_a_purge_runs_with_the_memory_writer_stopped =
    | Error (Log_diverged _ | Memory_unreadable | Store_unwritable | Raised _) ->
      fail "the Memory store stopped for another reason than its commit log"
    | Ok (_ : Librarian_store.t) -> fail "the Memory store booted over a commit log that does not decode");
-  (match Checkpoints.purge_current config ~keeper_name ~apply:true with
+  (match Checkpoints.purge_current config ~keeper_name ~request:(Apply Current) with
    | Error error -> fail (Checkpoints.purge_error_to_string error)
    | Ok result ->
      check bool "applied" true result.applied;
@@ -462,7 +597,7 @@ let test_a_preview_writes_no_line =
   write_head ~boundary:Agent_core.Checkpoint_objects.Turn_continues config trace_id broken;
   start_log config trace_id;
   let log = Fs_compat.load_file (log_path config) in
-  (match Checkpoints.purge_current config ~keeper_name ~apply:false with
+  (match Checkpoints.purge_current config ~keeper_name ~request:Preview with
    | Error error -> fail (Checkpoints.purge_error_to_string error)
    | Ok preview -> check bool "not applied" false preview.applied);
   check string "no line" log (Fs_compat.load_file (log_path config));
@@ -479,6 +614,16 @@ let () =
   run "keeper_purge_turn_log"
     [ ( "dashboard purge"
       , [ test_case "a recovery names what it drops" `Quick test_a_recovery_names_what_it_drops
+        ; test_case "a new log protects open messages without moving the source" `Quick
+            test_turn_log_alone_can_change_the_preview
+        ; test_case "different sources with the same output need different previews" `Quick
+            test_purge_checks_the_source_even_with_the_same_result
+        ; test_case "a replaced archive entry keeps the whole selection" `Quick
+            test_archive_replaced_after_preparation
+        ; test_case "backup conflict preserves both original and backup" `Quick
+            test_reviewed_purge_preserves_the_source_on_backup_conflict
+        ; test_case "a failed recovery keeps the closed messages and their reset line" `Quick
+            test_backup_conflict_after_the_recovery_line
         ; test_case "a purge against a turn log it cannot read replaces nothing" `Quick
             test_a_purge_against_an_unreadable_turn_log_replaces_nothing
         ; test_case "a rewrite writes no line" `Quick test_a_rewrite_writes_no_line

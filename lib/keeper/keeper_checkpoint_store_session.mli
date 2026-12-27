@@ -129,6 +129,20 @@ val with_session_lock_typed :
 val with_session_lock :
   session_dir:string -> (string -> 'a) -> ('a, string) result
 
+type purge_history = private
+  { snapshot_ids : string list
+  ; archive_digest : Agent_core_sha256.t
+  }
+
+(** Sorted snapshot names and the digest of those names and their head bytes.
+    An unreadable archive cannot be presented as an empty one. *)
+val read_purge_history : session_dir:string -> (purge_history, string) result
+
+(** Recheck under the same session lock used by saves. If any head was added,
+    removed or replaced, keep the whole archive. *)
+val delete_purge_history :
+  session_dir:string -> purge_history -> (history_cleared, string) result
+
 val archive_agent_core_history_best_effort :
   payload_writer:Checkpoint_payload_writer.t ->
   session_dir:string ->

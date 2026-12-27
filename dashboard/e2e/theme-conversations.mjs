@@ -5,6 +5,7 @@ import { PICTURE_IDS } from '../src/lib/picture-names.ts'
 import { PICTURE_THEMES } from '../src/lib/appearance-names.ts'
 import { keeperPath, ROUTE } from '../src/routes/paths.ts'
 import { waitForColours } from './theme-inspection.mjs'
+import { inspectCheckpointCleanup } from './checkpoint-inspection.mjs'
 
 async function readChat(chat) {
   await waitForColours(chat)
@@ -258,6 +259,9 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
   await waitForPicture(saved)
   await field.selectOption('')
   await waitForPicture(null)
+  await kept()
+
+  await inspectCheckpointCleanup(page, mobile, () => capture(page, size + '-checkpoint'))
   await kept()
 
   // A personal Keeper with the same name uses a separate set of records.

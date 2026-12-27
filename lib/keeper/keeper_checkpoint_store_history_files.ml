@@ -253,22 +253,24 @@ type history_cleared =
   ; left : string list
   }
 
+let clear_history_files ~session_dir ~snapshot_ids =
+  List.fold_left
+    (fun cleared -> function
+       | History_deleted _ -> { cleared with removed = cleared.removed + 1 }
+       | History_missing _ -> cleared
+       | History_refused snapshot_id ->
+         { cleared with left = (snapshot_id ^ ": not a history archive name") :: cleared.left }
+       | History_removal_failed snapshot_id ->
+         { cleared with left = (snapshot_id ^ ": removal failed") :: cleared.left })
+    { removed = 0; left = [] }
+    (delete_agent_core_history_files ~session_dir ~snapshot_ids)
+  |> fun cleared -> { cleared with left = List.rev cleared.left }
+;;
+
 let delete_all_agent_core_history_files ~session_dir =
   match list_agent_core_history_files ~session_dir with
   | exception Sys_error detail -> Error detail
-  | snapshot_ids ->
-    Ok
-      (List.fold_left
-         (fun cleared -> function
-            | History_deleted _ -> { cleared with removed = cleared.removed + 1 }
-            | History_missing _ -> cleared
-            | History_refused snapshot_id ->
-              { cleared with left = (snapshot_id ^ ": not a history archive name") :: cleared.left }
-            | History_removal_failed snapshot_id ->
-              { cleared with left = (snapshot_id ^ ": removal failed") :: cleared.left })
-         { removed = 0; left = [] }
-         (delete_agent_core_history_files ~session_dir ~snapshot_ids)
-       |> fun cleared -> { cleared with left = List.rev cleared.left })
+  | snapshot_ids -> Ok (clear_history_files ~session_dir ~snapshot_ids)
 ;;
 
 module For_testing = struct

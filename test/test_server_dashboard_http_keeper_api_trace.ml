@@ -786,13 +786,18 @@ let checkpoint_http_response ~meth ~keeper_name ~body handler =
   status, Yojson.Safe.from_string (response_body lines)
 ;;
 
-let post_checkpoint_history state ~keeper_name snapshot_ids =
-  let body = Yojson.Safe.to_string
-      (`Assoc [ "action", `String "delete_history"
-              ; "snapshot_ids", `List (List.map (fun id -> `String id) snapshot_ids) ]) in
+let post_checkpoint_fields state ~keeper_name fields =
+  let body = Yojson.Safe.to_string (`Assoc fields) in
   checkpoint_http_response ~meth:"POST" ~keeper_name ~body (fun reqd ->
     Server_dashboard_http_keeper_api_post.handle_keeper_checkpoints_post
       state (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd) body)
+;;
+
+let post_checkpoint_history state ~keeper_name snapshot_ids =
+  post_checkpoint_fields state ~keeper_name
+    [ "action", `String "delete_history"
+    ; "snapshot_ids", `List (List.map (fun id -> `String id) snapshot_ids)
+    ]
 ;;
 
 let get_checkpoint_inventory state ~keeper_name =
@@ -1734,7 +1739,7 @@ let test_input_wait_inventory_refuses_trace_drift () =
    and every atom. The server-owned Librarian lane is closed to new units and
    cancelled for the apply; here it has no unit, so cancellation returns at
    once. *)
-let test_purge_keeps_every_message () =
+let with_purge_checkpoint run () =
   Adopted_workspace.with_adopted None @@ fun () ->
   with_temp_dir @@ fun dir ->
   Eio_main.run @@ fun _env ->
@@ -1784,11 +1789,77 @@ let test_purge_keeps_every_message () =
    | Ok (Store.Saved _) -> ()
    | Ok (Store.Stale_noop _) -> fail "fixture checkpoint was stale"
    | Error detail -> fail detail);
+  run ~state ~config ~keeper_name ~trace_id ~session_dir ~checkpoint
+;;
+
+let test_reviewed_checkpoint_purge_http =
+  with_purge_checkpoint
+  @@ fun ~state ~config ~keeper_name ~trace_id ~session_dir ~checkpoint:_ ->
+  let module Store = Keeper_checkpoint_store in
+  let module J = Yojson.Safe.Util in
+  let post = post_checkpoint_fields state ~keeper_name in
+  let preview () =
+    let status, json = post [ "action", `String "preview_purge" ] in
+    check int "preview allowed" 200 status;
+    check bool "preview did not apply" false (J.member "applied" json |> J.to_bool);
+    json
+  in
+  let action = "action", `String "apply_previewed_purge" in
+  let id json = "preview_id", `String (J.member "preview_id" json |> J.to_string) in
+  let canonical = Store.agent_core_checkpoint_path ~session_dir ~session_id:trace_id in
+  let original = Fs_compat.load_file canonical in
+  let before = preview () in
+  let first = id before in
+  check int "the archived head counts even if hidden from inventory" 1
+    (J.member "history_count" before |> J.to_int);
+  List.iter (fun invalid ->
+    check int "invalid request never applies the current head" 400 (fst (post invalid)))
+    [ [ action ]; [ action; "preview_id", `Null ]; [ action; "preview_id", `String "aa" ]
+    ; [ action; first; first ]; [ action; action; first ]; [ action; first; "extra", `Bool true ]
+    ; [ "action", `String "apply_purge"; first ]
+    ];
+  let entry = Keeper_registry.register_offline ~base_path:config.Workspace.base_path keeper_name
+      (make_checkpoint_inventory_meta ~name:keeper_name ~trace_id) in
+  Fun.protect ~finally:(fun () -> ignore (Keeper_registry.unregister_exact entry)) (fun () ->
+    let registered = preview () in
+    check bool "registered keeper cannot apply" false (J.member "apply_allowed" registered |> J.to_bool);
+    check bool "registered preview cannot authorize later apply" true
+      (J.member "preview_id" registered = `Null);
+    check int "an existing preview cannot override registration" 409 (fst (post [ action; first ])));
+  let snapshot_id = Store.agent_core_history_snapshot_id_of_created_at 2. in
+  let extra = Store.agent_core_history_path ~session_dir ~snapshot_id in
+  Fs_compat.save_file extra original;
+  check int "a new unreviewed archive invalidates the preview" 409 (fst (post [ action; first ]));
+  check string "added entry retained" original (Fs_compat.load_file extra);
+  check string "head unchanged" original (Fs_compat.load_file canonical);
+  let refreshed = preview () in
+  check int "both entries included" 2 (J.member "history_count" refreshed |> J.to_int);
+  let fields = [ id refreshed; action ] in
+  let status, result = post fields in
+  check int "fresh preview applies" 200 status;
+  check string "reviewed action" "apply_previewed_purge" (J.member "action" result |> J.to_string);
+  check bool "applied" true (J.member "applied" result |> J.to_bool);
+  let backup = J.member "backup_path" result |> J.to_string in
+  check string "canonical backup" original
+    (Fs_compat.load_file (Store.agent_core_checkpoint_path ~session_dir:backup ~session_id:trace_id));
+  check (list string) "the reviewed archive was removed" [] (Store.list_agent_core_history_files ~session_dir);
+  check int "a repeat cannot apply to the rewritten source" 409 (fst (post fields));
+  check bool "nothing left to confirm" true (J.member "preview_id" (preview ()) = `Null);
+  let status, current = post [ "action", `String "apply_purge" ] in
+  check int "terminal still targets the current head" 200 status;
+  check bool "it is a no-op" false (J.member "applied" current |> J.to_bool)
+;;
+
+let test_purge_keeps_every_message =
+  with_purge_checkpoint
+  @@ fun ~state:_ ~config ~keeper_name ~trace_id ~session_dir ~checkpoint ->
+  let module Store = Keeper_checkpoint_store in
+  let messages = checkpoint.Agent_core.Checkpoint.messages in
   let atoms messages = snd (Runtime_model_input_tail_window.annotate messages) in
   let canonical = Store.agent_core_checkpoint_path ~session_dir ~session_id:trace_id in
   let count = atoms messages in
   let original = Fs_compat.load_file canonical in
-  (match Checkpoints.purge_current config ~keeper_name ~apply:false with
+  (match Checkpoints.purge_current config ~keeper_name ~request:Preview with
    | Ok preview ->
      check bool "preview: apply is allowed" true preview.apply_allowed;
      check (list string) "preview: no warning" [] preview.warnings
@@ -1798,7 +1869,7 @@ let test_purge_keeps_every_message () =
   check (list string) "the source head is archived"
     [ Store.agent_core_history_snapshot_id_of_checkpoint checkpoint ]
     (Store.list_agent_core_history_files ~session_dir);
-  (match Checkpoints.purge_current config ~keeper_name ~apply:true with
+  (match Checkpoints.purge_current config ~keeper_name ~request:(Apply Current) with
    | Ok result ->
      check bool "applied" true result.applied;
      check (list string) "the apply leaves no history archive entry" []
@@ -1832,7 +1903,7 @@ let test_purge_keeps_every_message () =
        (result.report.messages_before - result.report.messages_after)
        result.report.messages_dropped_at_structural_break
    | Error error -> fail (Checkpoints.purge_error_to_string error));
-  (match Checkpoints.purge_current config ~keeper_name ~apply:true with
+  (match Checkpoints.purge_current config ~keeper_name ~request:(Apply Current) with
    | Ok again -> check bool "a second apply changes nothing" false again.applied
    | Error error -> fail (Checkpoints.purge_error_to_string error));
   let purged =
@@ -1954,7 +2025,7 @@ let test_purge_preview_reports_what_a_structural_break_drops () =
   let canonical = Store.agent_core_checkpoint_path ~session_dir ~session_id:trace_id in
   Fs_compat.mkdir_p (Filename.dirname canonical);
   ignore (Masc_test_deps.write_checkpoint_head ~session_dir ~path:canonical checkpoint : string);
-  match Checkpoints.purge_current config ~keeper_name ~apply:false with
+  match Checkpoints.purge_current config ~keeper_name ~request:Preview with
   | Error error -> fail (Checkpoints.purge_error_to_string error)
   | Ok preview ->
     check bool "the broken cycles cost messages" true
@@ -1972,6 +2043,8 @@ let test_purge_report_json_carries_the_dropped_count () =
     ; trace_id = "trace-alder"
     ; apply_allowed = false
     ; applied = false
+    ; preview_id = None
+    ; history_count = 0
     ; backup_path = None
     ; report =
         { messages_before = 500
@@ -1985,7 +2058,7 @@ let test_purge_report_json_carries_the_dropped_count () =
     ; warnings = []
     }
   in
-  let json = Checkpoints.purge_result_json ~action:"preview_purge" result in
+  let json = Checkpoints.purge_result_json ~request:Preview result in
   check int "the dropped count rides the report" 498
     Yojson.Safe.Util.(
       json |> member "report" |> member "messages_dropped_at_structural_break" |> to_int)
@@ -2120,7 +2193,9 @@ let () =
         ; test_case "input wait refuses changed Owner trace" `Quick test_input_wait_inventory_refuses_trace_drift
         ] )
     ; ( "checkpoint_purge"
-      , [ test_case
+      , [ test_case "reviewed purge binds a stopped Keeper and its history" `Quick
+            test_reviewed_checkpoint_purge_http
+        ; test_case
             "purge keeps every message"
             `Quick
             test_purge_keeps_every_message

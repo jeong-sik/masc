@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { PopoverMenu } from '../../components/primitives/popover-menu'
 import { html } from '../../lib/html'
 import { chatInterest } from './chat-landmarks'
@@ -37,6 +38,7 @@ export function KeeperChatToolbar(props: {
   readonly onToggleCompanion: () => void
 }) {
   const { prefs, updatePrefs, mobile } = props
+  const [displayOpen, setDisplayOpen] = useState(false)
   const thinking = `추론: ${thinkingModeLabel(prefs.thinking)}`
   const tools = `도구: ${toolsModeLabel(prefs.tools)}`
   const internal = `메모리·내부: ${internalModeLabel(prefs.internal)}`
@@ -51,6 +53,9 @@ export function KeeperChatToolbar(props: {
           triggerTestId="chat-display-menu"
           popoverTestId="chat-display-popover"
           ariaLabel="대화 블록 표시 설정"
+          open=${displayOpen}
+          onOpenChange=${setDisplayOpen}
+          fitViewport=${mobile}
           triggerTitle=${[thinking, tools, internal, cacheHit, broadcast].join(' · ')}
           closeOnSelect=${false}
           items=${[
@@ -85,6 +90,15 @@ export function KeeperChatToolbar(props: {
               label: withCount(broadcast, props.hiddenBroadcastCount),
               onSelect: props.onToggleBroadcasts,
             },
+            ...(mobile ? [{
+              id: 'debug',
+              separatorBefore: true,
+              label: props.isCompanionOpen ? '디버그 닫기' : '디버그 열기',
+              onSelect: () => {
+                setDisplayOpen(false)
+                props.onToggleCompanion()
+              },
+            }] : []),
           ]}
         />
         <${ChatPictureControls} picture=${props.picture} jump=${props.jump} describe=${chatInterest} />

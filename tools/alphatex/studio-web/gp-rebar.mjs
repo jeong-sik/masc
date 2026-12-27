@@ -172,8 +172,9 @@ function verify(score, next, { rows, stave, voice }) {
 }
 
 export function rebarVoice(pos, first, last) {
-  return (tree, score) => {
-    const plan = planRebar(tree, score, pos, first, last)
+  return (tree, score, _views, _archiveId, engine) => {
+    const limit = new engine.Settings().importer.maxDecodingBufferSize
+    const plan = planRebar(tree, score, pos, first, last, limit)
     for (const source of plan.sources) checkSplit(source)
     const extra = plan.rows.at(-1).pos.bar + 1 - tree.masters.length
     if (extra > 0) extend(tree, score, extra)

@@ -194,8 +194,8 @@ it('vetoes the draft if reopening changes the split pitch', () => {
   const archive = guitar(String.raw`\ts 3 4 :1 0.1`)
   const before = archive.current
   let checked = false
-  expect(() => archive.edit((tree, score) => {
-    const verify = rebarVoice(at, 0, 0)(tree, score)
+  expect(() => archive.edit((tree, score, ...context) => {
+    const verify = rebarVoice(at, 0, 0)(tree, score, ...context)
     const { head } = gpPlace(tree, score, at, 'note')
     setProperty(head, 'Fret', 'Fret', 8)
     return next => {
@@ -249,4 +249,30 @@ it('leaves a complete voice, a grace group and a free-time bar unchanged', () =>
   expect(grace.canUndo).toBe(false)
   expect(status(free, 0)).toBe('free')
   expect(status(complete, 0)).toBe('full')
+})
+
+it('checks the size of new measures and tied copies before making any GPIF rows', () => {
+  const source = guitar(':1 0.1*8')
+  source.edit(setMeasure(at, { numerator: 1, denominator: 64 }))
+  const { bytes } = source.current
+  // The lower bound for 511 new measure and voice rows alone fits.
+  // Including the tied copies of the notes exceeds the budget.
+  const size = 128 * 1024
+  class Settings extends engine.Settings {
+    constructor() {
+      super()
+      this.importer.maxDecodingBufferSize = size
+    }
+  }
+  const archive = openGpArchive(bytes, { engine: { importer: engine.importer, Settings }, zip })
+  const before = archive.current
+  let draft
+  expect(() => archive.edit((tree, ...args) => {
+    draft = tree
+    return rebarVoice(at, 0, 0)(tree, ...args)
+  })).toThrow(/읽기 한도/)
+  for (const tag of ['MasterBar', 'Bar', 'Voice', 'Beat', 'Note'])
+    expect(draft.doc.getElementsByTagName(tag)).toHaveLength(before.tree.doc.getElementsByTagName(tag).length)
+  expect(archive.current).toBe(before)
+  expect(archive.canUndo).toBe(false)
 })

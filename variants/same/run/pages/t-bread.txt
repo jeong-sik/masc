@@ -1,7 +1,0 @@
-foundation bread
-colour
-  ink = #23201b
-  paper = #fbf8f1
-keep contrast(ink, paper) >= 7
-keep smallest >= 15px
-keep shadows <= 0

@@ -90,6 +90,13 @@ let addon_removal_id = function
   | Detach_worker id -> id
   | Remove_inactive file -> file.installation_id
 
+type goal_measure_target = {
+  goal_id : string;
+  criterion_revision : string;
+  workspace_base_path : string;
+  workspace_masc_root : string;
+}
+
 type inline_action_kind =
   | Btw_query
   | Gate_reject of string
@@ -97,6 +104,7 @@ type inline_action_kind =
   | Harness_overrule of string
   | Task_cancel of string
   | Goal_drop of string
+  | Goal_measure_form of goal_measure_target
   | Schedule_form
   | Connector_form
   | Repo_add_form
@@ -606,6 +614,8 @@ let inline_action_tag = function
   | Ma_keeper_assign_form _ -> 60
   | Ma_keeper_turn_form _ -> 61
   | Keeper_group_create_form -> 62
+  | Goal_measure_form _ -> 63
+
 let equal_inline_action_kind a b =
   if not (Int.equal (inline_action_tag a) (inline_action_tag b)) then false
   else
@@ -674,6 +684,11 @@ let equal_inline_action_kind a b =
         String.equal x.post_id y.post_id
         && Option.equal String.equal x.parent_id y.parent_id
     | Goal_confirm x, Goal_confirm y -> String.equal x.goal_id y.goal_id
+    | Goal_measure_form x, Goal_measure_form y ->
+        String.equal x.goal_id y.goal_id
+        && String.equal x.criterion_revision y.criterion_revision
+        && String.equal x.workspace_base_path y.workspace_base_path
+        && String.equal x.workspace_masc_root y.workspace_masc_root
     | Task_transition_form x, Task_transition_form y ->
         String.equal x.task_id y.task_id
     | Task_link_goal x, Task_link_goal y ->
@@ -714,6 +729,7 @@ let equal_inline_action_kind a b =
       | Harness_overrule _
       | Task_cancel _
       | Goal_drop _
+      | Goal_measure_form _
       | Schedule_form
       | Connector_form
       | Repo_add_form

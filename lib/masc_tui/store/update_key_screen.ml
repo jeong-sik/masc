@@ -168,6 +168,10 @@ let action (m : Model.t) norm =
   let on_infra tab = no_inspector && on_infra m tab in
   let on_runtime tab = no_inspector && on_runtime m tab in
   let on_board = on_knowledge Nav.Knowledge_board in
+  let on_work tab =
+    no_inspector && Nav.equal_workspace m.nav.workspace Nav.Work
+    && Nav.equal_work_tab m.work.active_tab tab
+  in
   let on_code = on_infra Nav.Infra_code in
   let on_documents =
     on_knowledge Nav.Knowledge_wiki || on_knowledge Nav.Knowledge_artifacts
@@ -220,16 +224,9 @@ let action (m : Model.t) norm =
            || on_runtime Nav.Runtime_addons_browser
            || on_keeper_sandbox () ->
         Some Keymap.Probe_sandbox
-    | Some "B"
-      when no_inspector
-           && Nav.equal_workspace m.nav.workspace Nav.Work
-           && Nav.equal_work_tab m.work.active_tab Nav.Work_pipeline ->
-        Some Keymap.Block_goal
-    | Some "g"
-      when no_inspector
-           && Nav.equal_workspace m.nav.workspace Nav.Work
-           && Nav.equal_work_tab m.work.active_tab Nav.Work_tasks ->
-        Some Keymap.Link_task_goal
+    | Some "B" when on_work Nav.Work_pipeline -> Some Keymap.Block_goal
+    | Some "m" when on_work Nav.Work_pipeline -> Some Keymap.Record_goal_measurement
+    | Some "g" when on_work Nav.Work_tasks -> Some Keymap.Link_task_goal
     | Some "R" when on_board -> Some Keymap.Context_primary_action
     | Some "t" when on_runtime Nav.Runtime_addons_browser ->
         Some Keymap.Refresh_browser_tabs

@@ -118,6 +118,7 @@ type action =
   | Delete_selected
   | Link_task_goal
   | Block_goal
+  | Record_goal_measurement
   | Keeper_wake_or_online
   | Keeper_stop_armed
   | Quit_app

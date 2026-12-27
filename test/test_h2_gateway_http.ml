@@ -6,7 +6,7 @@
 open Alcotest
 
 (* Public reads answer 503 until the server state is marked ready. *)
-let () = Masc.Server_startup_state.mark_state_ready () |> Result.get_ok
+let () = Masc.Server_startup_state.mark_state_ready ()
 
 (* The fixture serves loopback, so a case clears the bind host and the base
    URL a shell may export for another host (#51058). *)

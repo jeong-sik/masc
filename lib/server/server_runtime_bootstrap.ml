@@ -833,10 +833,6 @@ type owner_initialization_error =
   | Keeper_persistence_start_failed of
       Server_bootstrap_loops.keeper_persistence_start_error
   | Startup_path_guard_rejected of Server_base_path_diagnostics.t
-  | Readiness_transition_failed of Server_startup_state.state_ready_error
-  | Readiness_publication_failed of
-      { observed_phase : Server_startup_state.phase
-      }
 
 exception Owner_initialization_failed of owner_initialization_error
 
@@ -902,12 +898,6 @@ let owner_initialization_error_to_string = function
     Option.value
       diagnostics.Server_base_path_diagnostics.warning
       ~default:"startup path guard rejected malformed runtime state"
-  | Readiness_transition_failed error ->
-    Server_startup_state.state_ready_error_to_string error
-  | Readiness_publication_failed { observed_phase } ->
-    Printf.sprintf
-      "owner readiness publication failed (observed_phase=%s)"
-      (Server_startup_state.phase_to_string observed_phase)
 
 (* Shorter than the first provider to close an idle connection in RFC-0492
    §1.2, where api.z.ai closed 25 s after the response was read. The cache
@@ -1680,16 +1670,6 @@ let claim_and_start_keeper_persistence
          (Keeper_persistence_start_failed error))
 ;;
 
-let mark_owner_state_ready () =
-  match Server_startup_state.mark_state_ready () with
-  | Error error -> Error (Readiness_transition_failed error)
-  | Ok () ->
-    let observed = Server_startup_state.snapshot () in
-    if observed.state_ready then Ok ()
-    else
-      Error
-        (Readiness_publication_failed { observed_phase = observed.phase })
-
 let completion_authority_config_observer_installed = Atomic.make false
 
 let start_completion_authority ~sw ~clock (state : Mcp_server.server_state) =
@@ -2040,7 +2020,7 @@ let start_startup_watchdog ~sw ~clock =
               idle
               (Startup_progress.step_to_string (Startup_progress.current_step ()))
               (Server_startup_state.elapsed_since_start ())
-              (Server_startup_state.phase_to_string current.phase);
+              (Server_startup_state.phase_to_string (Server_startup_state.phase current));
             exit 1
         in
         watch ()
@@ -2181,7 +2161,6 @@ let start_engine ~sw ~runtime_sw ~env ?input_base_path ~accept_store_quarantine 
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Switch.run ~name:"engine-initialization" @@ fun _ ->
     owner_initialization @@ fun () ->
-      Server_startup_state.mark_blocking ();
       let initialized =
         initialize_owner_state_blocking ~sw ~runtime_sw ~env ~access ?input_base_path
           ~accept_store_quarantine ~clock ~mono_clock ~net ~domain_mgr ~proc_mgr ~fs ()
@@ -2191,9 +2170,7 @@ let start_engine ~sw ~runtime_sw ~env ?input_base_path ~accept_store_quarantine 
       in
       boot_stage "owner_publication.begin";
       publish_server_state activated.state;
-      (match mark_owner_state_ready () with
-       | Ok () -> ()
-       | Error error -> raise (Owner_initialization_failed error));
+      Server_startup_state.mark_state_ready ();
       (* Until now [POST /mcp] was answered by the person endpoint, whose
          tools are not the engine's ([Server_person_mcp]). A client that
          connected meanwhile and keeps a listen stream lists them again. *)

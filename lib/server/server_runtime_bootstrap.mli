@@ -177,10 +177,6 @@ type owner_initialization_error =
   | Keeper_persistence_start_failed of
       Server_bootstrap_loops.keeper_persistence_start_error
   | Startup_path_guard_rejected of Server_base_path_diagnostics.t
-  | Readiness_transition_failed of Server_startup_state.state_ready_error
-  | Readiness_publication_failed of
-      { observed_phase : Server_startup_state.phase
-      }
 
 exception Owner_initialization_failed of owner_initialization_error
 
@@ -256,12 +252,6 @@ val activate_owner_state
     {!runs_memory_lanes} holds for the access the state was initialized
     on. *)
 
-val mark_owner_state_ready
-  :  unit
-  -> (unit, owner_initialization_error) result
-(** Publish and verify readiness after the transport has installed every
-    surface required by its own serving contract. *)
-
 (** Whether this process runs the memory lanes on [access]: the Librarian's
     Memory writers, the wake of the Librarian Addon, and the World Memory
     curator. They run on {!Runtime_account_access.Multi_account}, the access
@@ -289,7 +279,7 @@ val start_post_ready_owner_lanes :
 
 (** Starts the engine on [access], which the caller published: the four
     steps the stdio server starts ({!initialize_owner_state_blocking},
-    {!activate_owner_state}, {!mark_owner_state_ready},
+    {!activate_owner_state}, {!Server_startup_state.mark_state_ready},
     {!start_post_ready_owner_lanes}), in a fiber of [sw], and the startup
     watchdog. No server state is published. Of the auxiliary startup of the
     single-user server ([Server_auxiliary_startup.run_all]) the engine starts
@@ -303,7 +293,7 @@ val start_post_ready_owner_lanes :
     single-user server, a failure before readiness and no readiness within
     the timeout of the watchdog end the process, and a failure after
     readiness marks the server degraded. The promise is resolved with the state once
-    {!mark_owner_state_ready} succeeded, before the lanes start, so a lane
+    the server is ready, before the lanes start, so a lane
     that fails leaves it resolved. [Server_accounts.run] calls this on the
     access of a multi-account installation, and its readiness probe waits
     for the promise. *)

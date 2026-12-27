@@ -17,7 +17,7 @@ module Tar = Document_renderer_tar
 module Routes = Server_routes_http_routes_attachments
 module Reading = Keeper_media_reading
 
-let () = Server_startup_state.mark_state_ready () |> Result.get_ok
+let () = Server_startup_state.mark_state_ready ()
 
 let sha256_hex s = Agent_core_sha256.hex s
 

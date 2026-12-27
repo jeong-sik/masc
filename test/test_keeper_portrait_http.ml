@@ -38,7 +38,7 @@ module Api = Server_dashboard_http_keeper_portrait
 module Items_api = Server_dashboard_http_keeper_items
 
 let () = Mirage_crypto_rng_unix.use_default ()
-let () = Server_startup_state.mark_state_ready () |> Result.get_ok
+let () = Server_startup_state.mark_state_ready ()
 
 let keeper = "portrait-http-probe"
 let png_signature = "\137PNG\r\n\026\n"

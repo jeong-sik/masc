@@ -40,7 +40,7 @@ val health_json :
   -> Yojson.Safe.t
 (** [{server; version; account_mode; live; auth_methods; ready; phase}], seven
     keys and no other. [account_mode] is always ["Multi_account"]; [version] is
-    [Build_version.current]; [live] is [Server_startup_state.is_live ()]. *)
+    [Build_version.current]; [live] is always [true]: the process answered. *)
 
 val liveness_json : Yojson.Safe.t
 (** [{live}]. *)

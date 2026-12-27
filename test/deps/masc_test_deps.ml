@@ -268,9 +268,8 @@ let with_server_eio_ready f =
 let with_server_state_ready f =
   let previous = Masc.Server_startup_state.snapshot () in
   Fun.protect ~finally:(fun () -> Masc.Server_startup_state.For_testing.restore previous) (fun () ->
-    match Masc.Server_startup_state.mark_state_ready () with
-    | Ok () -> f ()
-    | Error error -> failwith (Masc.Server_startup_state.state_ready_error_to_string error))
+    Masc.Server_startup_state.mark_state_ready ();
+    f ())
 
 (** All user configuration and cache discovery remains below the isolated
     workspace; child crash fixtures inherit these exact private paths. *)

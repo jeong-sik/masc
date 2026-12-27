@@ -323,8 +323,8 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
     "the start deleted the evidence that no record names, and no other"
     [ true; false ]
     (List.map Sys.file_exists [ named; unnamed ]);
-  (match startup.Server_startup_state.phase with
-   | Server_startup_state.Ready | Server_startup_state.Lazy -> ()
+  (match Server_startup_state.phase startup with
+   | Server_startup_state.Ready -> ()
    | Server_startup_state.Blocking -> Alcotest.fail "the engine answered while still blocking"
    | Server_startup_state.Degraded ->
      (match startup.Server_startup_state.last_error with

@@ -4,7 +4,7 @@
     concatenated onto the wiki directory and read, so [wiki/../<name>]
     reached a file outside the wiki directory. *)
 
-let () = Masc.Server_startup_state.mark_state_ready () |> Result.get_ok
+let () = Masc.Server_startup_state.mark_state_ready ()
 
 module Lib = Masc
 

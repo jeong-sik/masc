@@ -502,7 +502,7 @@ let make_health_response_body ?listener ~request_authority request =
    a published state and the startup flag, read once. *)
 let public_readiness () =
   let ready = Option.is_some (ready_server_state ()) in
-  ready, (Server_startup_state.snapshot ()).phase
+  ready, Server_startup_state.(phase (snapshot ()))
 ;;
 
 let liveness_prepared =

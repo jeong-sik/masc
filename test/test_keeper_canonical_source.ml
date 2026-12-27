@@ -10,7 +10,7 @@ module Objects = Agent_core.Checkpoint_objects
 module Source = Keeper_canonical_source
 module Store = Keeper_checkpoint_store
 
-let () = Server_startup_state.mark_state_ready () |> Result.get_ok
+let () = Server_startup_state.mark_state_ready ()
 
 let keeper_name = "canonical-source-keeper"
 let session_id = "session"

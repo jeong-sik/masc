@@ -538,7 +538,7 @@ let test_main_eio_starts_with_an_unsynced_config_root () =
          | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> false))
 ;;
 
-let test_main_eio_serves_health_before_lazy_startup () =
+let test_main_eio_serves_health () =
   with_temp_dir "startup-health" (fun dir ->
       let exe = Masc_test_runtime.find_main_eio_exe () in
       let port = find_free_port () in
@@ -1499,8 +1499,8 @@ let test_main_eio_start_refuses_a_host_that_is_not_an_address () =
 
 let suites =
   [ ( "main process"
-    , [ Alcotest.test_case "main_eio serves health before lazy startup"
-            `Slow test_main_eio_serves_health_before_lazy_startup
+    , [ Alcotest.test_case "main_eio serves health"
+            `Slow test_main_eio_serves_health
       ; Alcotest.test_case
             "main_eio fresh bootstrap and MCP handshake"
             `Slow test_main_eio_fresh_bootstrap_and_mcp_handshake

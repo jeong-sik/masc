@@ -6,7 +6,6 @@ open Masc
 
 let () =
   Server_startup_state.mark_state_ready ()
-  |> Result.get_ok
 
 let minimal_keeper_json ~trace_id =
   `Assoc [ ("name", `String "alice"); ("trace_id", `String trace_id) ]

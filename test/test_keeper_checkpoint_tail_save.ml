@@ -10,7 +10,7 @@ open Masc
 module Store = Keeper_checkpoint_store
 module Objects = Agent_core.Checkpoint_objects
 
-let () = Server_startup_state.mark_state_ready () |> Result.get_ok
+let () = Server_startup_state.mark_state_ready ()
 
 let keeper = "tail-save-keeper"
 let session_id = "session"

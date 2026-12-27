@@ -535,9 +535,7 @@ let with_authentication f =
        ignore (Workspace.init (Mcp_server.workspace_config state) ~agent_name:(Some "test"));
        Server_auth.For_testing.restore_server_state (Some state);
        (* [with_ready_read_signed_in] answers 503 until the server says it is ready. *)
-       (match Server_startup_state.mark_state_ready () with
-        | Ok () -> ()
-        | Error error -> fail (Server_startup_state.state_ready_error_to_string error));
+       Server_startup_state.mark_state_ready ();
        f ~base_path ~fx ~clock:(Eio.Stdenv.clock env))
 ;;
 

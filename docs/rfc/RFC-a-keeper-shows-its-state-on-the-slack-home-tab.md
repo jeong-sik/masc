@@ -25,7 +25,7 @@ Slack 에서 Keeper 에게 말을 걸어도 지금 받을 수 있는 상태인�
 |---|---|---|
 | Keeper 한 개의 상태 | `Not_registered` · `Between_turns` · `In_turn {age_s}`, 큐는 `queued_count`·`oldest_queued_age_s` | `lib/keeper/keeper_delegate_targets.ml:6-20` |
 | 서버 부팅 단계 | 12단계 닫힌 합. 마지막은 `Starting_keeper_loops` | `lib/startup_progress.ml:1-14` |
-| Slack 게이트웨이 시작 | 부팅 단계를 모두 지나(`activate_owner_state`) 서버를 준비 완료로 표시한(`mark_owner_state_ready`) **뒤** 보조 시작(`run_auxiliary_startup`)에서 연결한다 | `server_runtime_bootstrap.ml:2066-2077`, `:1971` |
+| Slack 게이트웨이 시작 | 부팅 단계를 모두 지나(`activate_owner_state`) 서버를 준비 완료로 표시한(`Server_startup_state.mark_state_ready`) **뒤** 보조 시작(`run_auxiliary_startup`)에서 연결한다 | `server_runtime_bootstrap.ml:2066-2077`, `:1971` |
 | Keeper 를 누가 켜나 | `Manual` 은 운영자가 켜기 전까지 꺼져 있고 사람 메시지를 `keeper_not_started` 로 거절한다. `On_demand`·`Autonomous` 는 서버가 부팅 때 켠다 | `lib/keeper/keeper_activation_mode.mli:1-14` |
 | 홈 탭 이벤트 | `app_home_opened` 를 받지만 턴을 시작하지 않고 `None` 으로 지나간다 | `server_slack_in_process_gateway.ml:1067-1071` |
 | Slack 에 상태를 그리는 코드 | `views.publish`·`users.setPresence` 는 `lib/` 에 0건이다 | `rg` 로 확인 |

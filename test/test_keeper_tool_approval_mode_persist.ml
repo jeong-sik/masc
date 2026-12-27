@@ -348,7 +348,7 @@ let test_get_surfaces_restore_error () =
   Fun.protect
     ~finally:Server_startup_state.reset
     (fun () ->
-      ignore (Server_startup_state.mark_state_ready ());
+      Server_startup_state.mark_state_ready ();
       Eio_main.run @@ fun env ->
       Masc_test_rbac_fixture.with_fixture ~base_path @@ fun fx ->
       let headers = Masc_test_rbac_fixture.admin_headers fx in

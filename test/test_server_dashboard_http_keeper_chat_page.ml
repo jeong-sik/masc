@@ -620,7 +620,7 @@ let test_http_history_and_page_refresh_connector_names () =
 ;;
 
 let () =
-  Server_startup_state.mark_state_ready () |> Result.get_ok;
+  Server_startup_state.mark_state_ready ();
   Alcotest.run "server_dashboard_http_keeper_chat_page"
     [ "exact history paging",
       [ Alcotest.test_case "equal and regressing clocks preserve every row" `Quick test_exact_walk_with_colliding_and_regressing_clocks

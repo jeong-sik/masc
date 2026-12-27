@@ -17,7 +17,7 @@ related: ["main-domain-scheduler-latency"]
 - 먼저 있는 결정:
   - #51752: 입구 판정(`verify_mcp_auth` 등)이 늘 `None` 인 `'a option` 을 돌려주던 것을 `unit` 으로 줄였다. 오지 않는 `Some` 을 약속했기 때문이다. 「자격을 확인해서 통과」와 「자격이 필요 없어서 통과」를 갈라야 하는 호출처가 생기면 그때 닫힌 variant 를 돌려주라고 적었다. D1 의 요청 주체가 그 variant 다.
   - RFC-0340 「Request identity」: bearer 가 붙은 요청은 credential 신원으로 풀려야 한다. 풀리지 않으면 `invalid_token` 이다. 문자열 `dashboard` 로 바꾸지 않는다.
-  - [요청 신원 불변식](../../proofs/server_state_product/ServerStateProductLaws.v)에서 I1 `IdentityBindsToken`(풀린 주체가 요청 token 의 주인이다), I2 `NoSilentRewrite`(풀린 주체는 token 으로 정해진다), I3 `FailClosedDefault`(token 이 없으면 Pending 이나 Deny). 4b 가 I4 `OneIdentityPerRequest` 를 더했다(§5.3).
+  - [요청 신원 불변식](../../proofs/runtime_concurrency/RuntimeConcurrencyLaws.v)에서 I1 `IdentityBindsToken`(풀린 주체가 요청 token 의 주인이다), I2 `NoSilentRewrite`(풀린 주체는 token 으로 정해진다), I3 `FailClosedDefault`(token 이 없으면 Pending 이나 Deny). 4b 가 I4 `OneIdentityPerRequest` 를 더했다(§5.3).
   - static bearer 는 요청마다 owner 의 현재 파일 전체와 맞아야 한다. 캐시를 다시 만든 뒤에도 같다(`Auth.find_static_credential_by_token` 의 `.mli` 설명). 이 RFC 는 이 결정을 바꾸지 않는다. 요청마다 한 번은 지금처럼 owner 파일을 읽는다.
   - 호출자 신원(`Mcp_server_eio_caller_identity`): 호출자가 누구인지는 bearer credential 이 정한다. display alias 는 credential 이 이미 가진 이름을 바꾸지 못한다.
   - `Auth.verify_token` 의 alias 규칙: 생성된 nickname 은 stable prefix 가 가진 token 을 쓸 수 있다. 단, 그 token 이 그 prefix 로 풀릴 때만이다. Keeper transport alias(`keeper-<name>-agent`)는 canonical alias credential 이 없는 동안에만 stable keeper token 을 쓴다.
@@ -206,7 +206,7 @@ type t = private
 
 ### 5.3 L3 요청 안에서 신원이 바뀌지 않는다는 증명
 
-[ServerStateProductLaws.v](../../proofs/server_state_product/ServerStateProductLaws.v)의 `auth_identity_fsm_safety`는 초기 상태에서 도달하는 모든 상태에 I1~I4가 성립함을 보인다. 서로 다른 주체가 같은 token을 가진 경우에는 한 주체를 고르지 않는다.
+[RuntimeConcurrencyLaws.v](../../proofs/runtime_concurrency/RuntimeConcurrencyLaws.v)의 `auth_identity_fsm_safety`는 초기 상태에서 도달하는 모든 상태에 I1~I4가 성립함을 보인다. 서로 다른 주체가 같은 token을 가진 경우에는 한 주체를 고르지 않는다.
 
 - I1과 I2는 입구에서 읽은 `af_door_credentials`를 기준으로 한다. 처리 도중의 credential 교체나 폐기는 그 요청의 주체를 바꾸지 않는다(§3.3).
 - I3은 token이 없을 때 결정을 Pending이나 Deny로 한정한다. I4인 `af_one_identity_per_request`는 아래 층이 본 주체가 입구의 판정과 같아야 한다는 뜻이다.

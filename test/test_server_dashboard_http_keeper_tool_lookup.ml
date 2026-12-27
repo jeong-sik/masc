@@ -3,7 +3,7 @@ module Api = Server_dashboard_http_keeper_api
 module Keeper_tool_calls = Server_dashboard_http_keeper_tool_calls
 open Yojson.Safe.Util
 
-let () = Server_startup_state.mark_state_ready () |> Result.get_ok
+let () = Server_startup_state.mark_state_ready ()
 
 (* The chat-history route separates an unknown name (404) from an unreadable
    one (503). "editor" owns tool-call rows here, so give it retained metadata

@@ -12,6 +12,7 @@ import { checkPedalAndPulse } from './theme-music-pulse.mjs'
 import { checkPowerTab, powerTabProject } from './theme-music-powertab.mjs'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { checkBatch } from './theme-music-batch.mjs'
+import { checkGpText } from './theme-music-gp-text.mjs'
 import { checkMidiOutput } from './theme-music-midi-output.mjs'
 import { laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
 import { scorePerformance } from '../../tools/alphatex/score-performance.mjs'
@@ -35,13 +36,15 @@ const inventory = laneAddonsRelayData({
     runtime_presence: 'live', stopping: false, phase: { kind: 'attached' } }],
 })
 
-function project({ name, data, firstBar }, id) {
+function project({ name, data, firstBar, gpEncoding }, id) {
   const bytes = new Uint8Array(Buffer.from(data, 'base64'))
+  const settings = new engine.Settings()
+  if (gpEncoding !== undefined) settings.importer.gp3To5encoding = gpEncoding
   const copy = powerTabProject(name, bytes, firstBar)
-  const score = copy ? copy.score : engine.importer.ScoreLoader.loadScoreFromBytes(bytes)
-  const { midi, bars } = scorePerformance(engine, { score, settings: new engine.Settings() }, { preserveSilentTracks: !!copy })
+  const score = copy ? copy.score : engine.importer.ScoreLoader.loadScoreFromBytes(bytes, settings)
+  const { midi, bars } = scorePerformance(engine, { score, settings }, { preserveSilentTracks: !!copy })
   const info = { kind: 'gp', bars, trackNames: score.tracks.map(t => t.name) }
-  return { id, revision, title: score.title, parts: [], midi, source: { name, data },
+  return { id, revision, title: score.title, parts: [], midi, source: { name, data, gpEncoding },
     ...copy?.details,
     ...info, ...describePerformance(info, midi) }
 }
@@ -209,6 +212,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     console.info('Music master bus applied to SoundFont WAV', { dryBytes: dry.length, wetBytes: mixed.length })
     assert.equal(imports.length, 1)
     await checkPowerTab(page, app, gp, imports, directory)
+    await checkGpText(page, app, directory, imports)
     assert.deepEqual(errors, [])
     console.info('Music page, confirmed text TAB, shipped SoundFont, WASM worker and WAV', { bytes: audio.length, peak })
     const beforeRepeats = imports.length

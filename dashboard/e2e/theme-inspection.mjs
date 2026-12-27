@@ -70,6 +70,7 @@ export async function inspect(page, mobile) {
     return {
       scheme: css.colorScheme, background: getComputedStyle(header).backgroundColor,
       palette: css.getPropertyValue('--bg-0'), selected: root.dataset.dashboardLook ?? null,
+      lightSurface: luminance(css.getPropertyValue('--bg-0')) > luminance(css.getPropertyValue('--fg-1')),
       bodyContrast: ratio('--fg-1', '--bg-0'), actionContrast: ratio('--cta-fg', '--cta-bg'),
       messageContrast: ratio('--fg-3', '--bg-2'),
       animations: artwork.map(style => style.animationName),

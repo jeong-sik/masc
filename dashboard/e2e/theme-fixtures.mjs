@@ -116,6 +116,16 @@ async function query(url, init) {
         })),
       }))
     case 'KeeperIdentityConnectionsQuery': return data({ keeperIdentityConnections: [] })
+    case 'PersonalKeepersWireListQuery':
+      return data({ personalKeepers: [
+        { keeperId: 'dawn', engineName: 'personal-dawn', runtimeId: 'example', readers: 'OWNER_ONLY' },
+      ] })
+    case 'PersonalKeepersWireProviderAccountsQuery':
+      return data({ providerAccounts: {
+        accounts: [{ providerAccountId: 'preview', kind: 'LOGIN', integrationId: 'claude', blocked: null }],
+        runtimes: [{ runtimeId: 'example', providerAccountId: 'preview', model: 'example',
+          effort: null, thinking: null, unread: null }],
+      } })
     case 'KeeperChannelBindingsQuery': return data({ gateConnectors: [] })
     case 'KeeperAddonSubscriptionsQuery': return data({ keeperAddonSubscriptions: [] })
     case 'KeeperToolApprovalModesQuery':
@@ -152,13 +162,29 @@ async function answer(request, response, missing) {
       return json({
         has_more: false, next_cursor: null,
         messages: [
+          { id: 'lost', role: 'request_failure', ts: now - 235, content: '연결이 끊겨 응답을 받지 못했습니다.' },
           { id: 'question', role: 'user', ts: now - 180, speaker_authority: 'owner', content: '오늘 첫 일정이 뭐야?' },
+          { id: 'read', role: 'tool', ts: now - 150, tool_call_name: 'calendar', content: '{"day":"today"}' },
           { id: 'answer', role: 'assistant', ts: now - 120, content: '아침에 어제 남긴 메모를 모아요. 이어서 오늘 할 일을 정리해요.' },
         ],
       })
     }
     case '/api/v1/keepers/dawn/chat/operations':
       return json({ schema: 'masc.keeper_chat_operations.list.v1', state: 'Queued', operations: [] })
+    case '/api/v1/auth/keepers/conversation': {
+      if (request.method !== 'GET' || url.searchParams.get('keeper_id') !== 'dawn') break
+      const now = Date.now()
+      return json({
+        keeper_id: 'dawn', current_conversation_id: 'diary', conversation_id: 'diary',
+        conversations: [{ conversation_id: 'diary', provider_account_id: 'preview', started_at_ms: now - 90_000 }],
+        turns: [
+          { message: '어제 어디까지 썼지?', asked_at_ms: now - 65_000, outcome: 'answered',
+            text: '달이 지기 전까지 썼어요.', model: 'example', answered_at_ms: now - 60_000 },
+          { message: '다음 장을 펴 줘.', asked_at_ms: now - 35_000, outcome: 'failed',
+            failure: 'no_answer', failed_at_ms: now - 30_000, model_may_have_read: true },
+        ],
+      })
+    }
     case '/api/v1/config/schema':
       return json({
         schema_version: 1, instance_id: instance, generated_at_unix: Date.now() / 1000,

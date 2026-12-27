@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { html } from '../../lib/html'
+import type { ChatMark } from './use-chat-landmark'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { observerConnected } from '../../core/observer'
 import { callWords, type CallNames } from '../runtime/call-words'
@@ -133,11 +134,11 @@ export function OpenWorkRows({ activities, live }: {
 }
 
 /** A running turn that no message row of the conversation shows yet. */
-export function LiveTurnCard({ turn, names }: { readonly turn: LiveTurn; readonly names: CallNames | null }) {
+export function LiveTurnCard({ turn, names, mark }: { readonly turn: LiveTurn; readonly names: CallNames | null; readonly mark?: ChatMark }) {
   const { preview, openWork } = turn
   const runtimeId = preview?.runtime_id ?? null
   return html`
-    <section className="kp-live-turn-card" data-testid="chat-live-turn-card">
+    <section ...${mark} className="kp-live-turn-card" data-testid="chat-live-turn-card">
       <div className="kp-msg-head">
         <div className="kp-pill-row">
           <span className="kp-pill" data-tone="brass" title=${preview?.status_text || undefined}>${turn.laneLabel}</span>
@@ -168,10 +169,10 @@ export function LiveTurnCard({ turn, names }: { readonly turn: LiveTurn; readonl
 }
 
 /** The running turn in one line, above the input. */
-export function TurnProgressLine({ turn }: { readonly turn: LiveTurn }) {
+export function TurnProgressLine({ turn, mark }: { readonly turn: LiveTurn; readonly mark?: ChatMark }) {
   const { doing, isLive, isWorking, startedAt, observedAt } = turn
   return html`
-    <div className="kp-turn-progress">
+    <div ...${mark} className="kp-turn-progress">
       <div className="kp-turn-progress-active" data-tone=${turn.tone} data-live=${isLive ? 'true' : 'false'}>
         ${isWorking && html`<span className="kp-live-dot" aria-hidden="true"></span>`}
         <span className="kp-turn-progress-line">

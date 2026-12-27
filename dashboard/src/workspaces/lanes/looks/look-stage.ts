@@ -1,7 +1,7 @@
 /** Loads the chosen look, opens it on the stage and closes the one before it. */
 
 import { useEffect, useRef, useState, type ComponentType, type RefObject } from 'react'
-import type { LookEntry } from '../../../flow-views/catalogue'
+import type { LookEntry, LookId } from '../../../flow-views/catalogue'
 import { NoGpu, type Drawing } from '../../../flow-views/look'
 import type { AskCardProps } from './look-card-ask'
 import { openStage, type StageProps } from '../../../flow-views/open-stage'
@@ -15,13 +15,14 @@ import { openStage, type StageProps } from '../../../flow-views/open-stage'
 export type LookFailure = 'files' | 'gpu' | 'drawing'
 
 export interface LaneLook extends LookEntry {
+  readonly id: LookId
   readonly loadCards: () => Promise<string>
 }
 
 export interface WornLook {
   readonly drawing: RefObject<Drawing | null>
   /** The look on the stage. Null until the first one draws. */
-  readonly worn: LookEntry | null
+  readonly worn: LaneLook | null
   /** The files of the chosen look could not be read, so the one before it goes on. */
   readonly kept: boolean
   /** It brings the Markdown renderer, so it arrives with a look and not with the list. */

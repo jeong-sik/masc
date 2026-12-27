@@ -1,4 +1,5 @@
 import type { ReactNode, SyntheticEvent } from 'react'
+import type { ChatMark } from './use-chat-landmark'
 import { AttachmentGallery } from '../../components/attachments'
 import { authSession, currentSessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
@@ -314,7 +315,8 @@ export function ToolCardList({ tools, messageId, isGroupOpen = true, cards }: {
 }
 
 /** A run of rows that hold nothing but tool calls. */
-export function ToolActivityGroup({ item, cards }: {
+export function ToolActivityGroup({ item, cards, mark }: {
+  readonly mark?: ChatMark
   readonly item: Extract<TranscriptDisplayItem, { readonly kind: 'tool_group' }>
   readonly cards: ChatToolCards
 }) {
@@ -322,14 +324,14 @@ export function ToolActivityGroup({ item, cards }: {
   if (item.toolBlocks.length === 1) {
     const { blocks, msg } = item.entries[0]!
     return html`
-      <div className="kp-activity-single" data-testid="chat-tool-single">
+      <div ...${mark} className="kp-activity-single" data-testid="chat-tool-single">
         <${ToolCardList} tools=${blocks.toolBlocks} messageId=${msg.id} cards=${cards} />
       </div>
     `
   }
   const isOpen = isToolGroupOpen(cards, item.id, item.toolBlocks)
   return html`
-    <div className="kp-collapsible-shell kp-activity-group" data-testid="chat-tool-group">
+    <div ...${mark} className="kp-collapsible-shell kp-activity-group" data-testid="chat-tool-group">
       <${KeptDetails}
         detailsKey=${item.id} open=${isOpen} expansion=${expansion}
         onToggled=${(open: boolean) => expansion.setCard(item.id, open)}

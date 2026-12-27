@@ -12,6 +12,7 @@
 
 import { useToggleToolbar } from '../../components/primitives/use-manual-tabs'
 import { resolveCopy } from '../../lib/copy'
+import { chatPictureChoice } from './keeper-chat-picture'
 import { html } from '../../lib/html'
 import {
   Suspense,
@@ -798,6 +799,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                     key=${draftScope ?? `chat:${epoch}:${activeKeeper.name}`}
                     keeper=${activeKeeper}
                     turnSnapshot=${turns}
+                    picture=${chatPictureChoice(activeKeeper.name, route.query, props.onNavigate)}
                     onInspect=${props.onInspect}
                     onSelectKeeper=${handleSelectKeeper}
                     onMutated=${() => void refreshRoster('manual')}

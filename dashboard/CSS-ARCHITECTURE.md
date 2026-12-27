@@ -14,7 +14,7 @@ order.
 | `chat.css` | Conversation and composer |
 | `surfaces.css` | Workspace styles |
 | `user-prefs.css` | Palette presets, accents and preference-driven presentation |
-| `looks/index.css` | Theme chooser and the five illustrated presets, including their artwork and motion |
+| `looks/index.css` | Theme chooser, illustrated presets, artwork and motion |
 
 Edit [design-system/tokens/source.ts](design-system/tokens/source.ts) to change
 generated tokens. Run `pnpm tokens:build` from `dashboard/` to regenerate them.
@@ -36,8 +36,19 @@ The picture presets use the same light or dark base. The root also carries
 colors remove that attribute without changing the stored choice. Each
 `styles/looks/<id>/theme.css` gives existing design tokens new values.
 Keep the illustrations free of status and text. Dashboard themes and the
-Lanes scene picker have independent catalogues and preferences. They share
-font assets under `src/assets/fonts/`.
+Lanes scene picker have independent catalogues and preferences. Display
+faces for the dashboard are registered in [looks/fonts.css](src/styles/looks/fonts.css).
+Each theme can use the files in `src/assets/fonts/` even when another theme
+is removed.
+
+To add an illustration, register its name, search terms and light or dark
+base in [appearance-names.ts](src/lib/appearance-names.ts). In `looks/index.css`
+import its stylesheet and bind the same panorama to the sample and the
+selected theme. The panorama fills a wide sample and the phone header.
+Draw it three times as wide as it is tall.
+The separate vignette fits the space left below the desktop navigation.
+Keep any entrance effect in the motion stylesheet so reduced motion applies
+to samples and the selected theme together.
 
 [Local palettes](docs/themes.md#내-팔레트) are stored under a separate key per ID.
 Tabs share the files and selection through the browser’s storage events.

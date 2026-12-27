@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { PICTURE_THEMES, type ThemePreset } from '../lib/appearance-names'
+import { PICTURE_THEMES, THEMES, type ThemePreset } from '../lib/appearance-names'
 import { readArtifactFoundationTheme } from '../lib/artifact-theme-tokens'
 import { h } from '../lib/html'
 import {
@@ -57,7 +57,7 @@ describe('dashboard theme selection', () => {
       theme, lanesLook: 'machine', accent: 'jade', reduceMotion: 'on',
     })
     expect(root.dataset.dashboardLook).toBe(theme)
-    const light = theme === 'machine' || theme === 'ink'
+    const light = THEMES[theme].scheme === 'light'
     expect(activeTheme.value).toBe(light ? 'light' : 'dark')
     expect(root.dataset.theme).toBe(light ? 'light' : undefined)
     expect(readArtifactFoundationTheme(root).colorScheme).toBe(activeTheme.value)

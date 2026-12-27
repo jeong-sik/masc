@@ -1,18 +1,4 @@
 /* The rack sits on a pink desk. Light hits the top edge of each key. */
-@font-face {
-  font-family: 'Dashboard Barlow';
-  src: url('../../../assets/fonts/barlow-700.woff2') format('woff2');
-  font-weight: 700;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: 'Dashboard Gothic';
-  src: url('../../../assets/fonts/gothic-700.woff2') format('woff2');
-  font-weight: 700;
-  font-display: swap;
-}
-
 :root[data-dashboard-look="machine"] {
   --bg-0: oklch(0.929 0.038 5);
   --bg-1: oklch(0.974 0.014 89);

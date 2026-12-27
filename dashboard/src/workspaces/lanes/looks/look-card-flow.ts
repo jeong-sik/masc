@@ -11,7 +11,8 @@ import { KeeperChooser } from './look-keeper-chooser'
 import { GONE, lostText, ownerText, silentText } from './look-card-words'
 import { amount as digits } from '../../../flow-views/kit/words'
 import { flowWaitingText, lineWaitingText } from '../../../flow-views/waiting'
-import { DayBars, Face } from './look-parts'
+import { DayBars, Face, momentOf } from './look-parts'
+import type { LineOrder } from '../../../flow-views/line-order'
 import type { Faces } from '../../../flow-views/open-stage'
 import { isGone, type FlowScene, type SceneEnd, type SceneFlow, type SceneLine } from '../../../flow-views/scene'
 import './look-card-flow.css'
@@ -29,7 +30,8 @@ function LineCount({ line, now }: { readonly line: SceneLine; readonly now: numb
   `
 }
 
-function LineRow({ line, faces, now, counts, leaving, onUnplug }: {
+function LineRow({ line, faces, now, counts, showLastDelivery, leaving, onUnplug }: {
+  readonly showLastDelivery: boolean
   readonly line: SceneLine
   readonly faces: Faces
   readonly now: number
@@ -49,6 +51,7 @@ function LineRow({ line, faces, now, counts, leaving, onUnplug }: {
       <span className="lk-line-words">
         <strong>${line.to.title}</strong>
         <span className="lk-soft">${line.events.map(event => event.title).join(' · ')}</span>
+        ${showLastDelivery && line.lastAt !== null && html`<span className="lk-soft">마지막 전달 ${momentOf(line.lastAt, now)}</span>`}
         ${silent !== null && html`<span className="lk-still">${silent}</span>`}
         ${line.lost !== null
           ? html`<span className="lk-lost">${lostText(line, line.lost, counts ? now : null)}</span>`
@@ -62,12 +65,12 @@ function LineRow({ line, faces, now, counts, leaving, onUnplug }: {
   `
 }
 
-/** The busiest line first, as in the picture. A line keeps its place while the card is open: a hand may be on its button. */
-function useSteadyLines(lines: readonly SceneLine[]): readonly (readonly [SceneLine, ...SceneLine[]])[] {
+/** The picture sets the order on opening. Existing lines keep their place across
+ * new readings so the button under a hand continues to act on the same address. */
+function useSteadyLines(lines: readonly SceneLine[], order: LineOrder): readonly (readonly [SceneLine, ...SceneLine[]])[] {
   const places = useRef(new Map<string, number>())
-  for (const line of [...lines].sort((a, b) => (b.delivered ?? 0) - (a.delivered ?? 0))) {
-    if (!places.current.has(line.id)) places.current.set(line.id, places.current.size)
-  }
+  const additions = lines.filter(line => !places.current.has(line.id))
+  for (const line of additions.sort(order.compare)) places.current.set(line.id, places.current.size)
   const placeOf = (line: SceneLine) => places.current.get(line.id) ?? 0
   const groups = new Map<string, [SceneLine, ...SceneLine[]]>()
   for (const line of [...lines].sort((a, b) => placeOf(a) - placeOf(b))) {
@@ -157,7 +160,8 @@ function MoveReceiver({ flow, scene, faces, moves, close }: {
   `
 }
 
-export function FlowCard({ flow, scene, clock, until, faces, moves, canWrite, said }: {
+export function FlowCard({ flow, scene, clock, until, faces, moves, canWrite, said, order: initial }: {
+  readonly order: LineOrder
   readonly flow: SceneFlow
   readonly scene: FlowScene
   readonly clock: ReadonlySignal<number>
@@ -186,7 +190,8 @@ export function FlowCard({ flow, scene, clock, until, faces, moves, canWrite, sa
   const last = formatRelativeTimeKo(flow.lastAt, now)
   const waiting = flowWaitingText(flow, now)
   const owner = ownerText(flow)
-  const senders = useSteadyLines(flow.lines)
+  const [order] = useState(initial)
+  const senders = useSteadyLines(flow.lines, order)
   // What it delivered went over some line, also where none of its lines could be read.
   const hasLines = flow.lines.length > 0 || (flow.delivered ?? 0) > 0
   const counts = flow.lines.length > 1 && flow.lines.some((line) => line.delivered !== null || line.waiting !== null)
@@ -237,6 +242,7 @@ export function FlowCard({ flow, scene, clock, until, faces, moves, canWrite, sa
           ${flow.day !== null && hasLines && html`<${DayBars} day=${flow.day} startsAt=${scene.dayStartsAt} until=${until} unit="건" totalShown=${true} />`}
           ${(hasLines || laying.length > 0) && html`
             <div className="lk-lines">
+              ${flow.lines.length > 1 && html`<p className="lk-soft" title="카드를 열었을 때의 순서입니다">보낸 곳별 · ${order.label}</p>`}
               ${senders.map((lines) => html`
                 <section key=${lines[0].from.key}>
                   <h3>${lines[0].from.title}</h3>
@@ -248,6 +254,7 @@ export function FlowCard({ flow, scene, clock, until, faces, moves, canWrite, sa
                         faces=${faces}
                         now=${now}
                         counts=${counts}
+                        showLastDelivery=${order.showLastDelivery === true && flow.lines.length > 1}
                         leaving=${leaving === line.id}
                         onUnplug=${mayChange ? () => { setLeaving(line.id); moves.unplug(flow.id, line.from.key, line.to.key) } : null}
                       />

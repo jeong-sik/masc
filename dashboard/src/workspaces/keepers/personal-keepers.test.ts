@@ -20,7 +20,7 @@ import { RoutedScreen } from '../../test-support/routed-screen'
 import { resetObserverStateForTests, startObserverStream } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
-import { resetRouterForTests } from '../../routes/router'
+import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { KeepersWorkspace } from './index'
 import {
@@ -1207,6 +1207,58 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
 
     try { sseController.close() } catch { /* stream closed */ }
     await streamPromise.catch(() => {})
+  })
+
+  it('keeps a personal draft and targets only the outcomes of this account on picture changes', async () => {
+    authSession.value = makeMaSession('worker')
+    const reads: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const operation = graphqlOperation(url, init)
+      if (operation === 'PersonalKeepersWireListQuery') {
+        return jsonResponse({ data: { personalKeepers: [
+          { keeperId: 'alpha', engineName: 'kp-alpha', runtimeId: 'rt-claude-sonnet', readers: 'OWNER_ONLY' },
+        ] } })
+      }
+      if (operation === 'PersonalKeepersWireProviderAccountsQuery') {
+        return jsonResponse({ data: { providerAccounts: SAMPLE_PROVIDER_ACCOUNTS } })
+      }
+      if (operation === 'IntegrationsReadQuery') return jsonResponse({ data: { personIntegrations: [] } })
+      reads.push(url)
+      if (url === '/api/v1/auth/keepers/conversation?keeper_id=alpha') {
+        return jsonResponse({
+          keeper_id: 'alpha', conversation_id: 'first', current_conversation_id: 'first',
+          conversations: [{ conversation_id: 'first', provider_account_id: 'pa-claude-1', started_at_ms: 1_700_000_000_000 }],
+          turns: [
+            { message: '실패', asked_at_ms: 1_700_000_000_001, outcome: 'answered', text: '실패', model: 'example', answered_at_ms: 1_700_000_000_002 },
+            { message: '실패', asked_at_ms: 1_700_000_000_003, outcome: 'unrecorded', model_may_have_read: true },
+          ],
+        })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    }))
+    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" onNavigate=${navigate} onInspect=${vi.fn()} />`)
+    const missing = await view.findByTestId('ma-turn-unrecorded')
+    const composer = view.getByLabelText('개인 Keeper 메시지 입력') as HTMLTextAreaElement
+    fireEvent.input(composer, { target: { value: '전송 전' } })
+    const choose = (id: string) => fireEvent.change(view.getByRole('combobox', { name: '대화 그림' }), { target: { value: id } })
+    const marked = () => view.container.querySelector('[data-chat-landmark]')
+    choose('lodge')
+    expect(currentRoute.value.path).toBe('/keepers/alpha/chat')
+    expect(currentRoute.value.query).toEqual({ scope: 'personal', chatPicture: 'lodge' })
+    expect(marked()).toBe(missing)
+    choose('ink')
+    expect(marked()).toBe(view.container.querySelector('article[data-role=assistant]'))
+    choose('quiet')
+    expect(marked()).toBe(missing.previousElementSibling)
+    choose('btop')
+    expect(marked()).toBeNull()
+    expect(view.container.querySelector('.kp-chat-jump')).toBeNull()
+    choose('')
+    expect(currentRoute.value.query).toEqual({ scope: 'personal' })
+    expect(view.getByLabelText('개인 Keeper 메시지 입력')).toBe(composer)
+    expect(composer.value).toBe('전송 전')
+    expect(reads).toEqual(['/api/v1/auth/keepers/conversation?keeper_id=alpha'])
   })
 
   it('sends the displayed conversation and keeps the draft when another tab starts one', async () => {

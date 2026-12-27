@@ -4,38 +4,45 @@
 @import './btop/theme.css';
 @import './machine/theme.css';
 @import './ink/theme.css';
+@import './lodge/theme.css';
 @import './palettes.css';
 @import './surfaces.css';
 @import './motion.css';
 
 /* The browser requests an image only when a surface uses it, including a
    sample in the picker. No workspace has to be loaded to show a theme. */
-:root[data-dashboard-look="glass"], [data-theme-option="glass"] {
+:root[data-dashboard-look="glass"], [data-theme-option="glass"], [data-illustration="glass"] {
   --look-panorama: url('./glass/panorama.svg?no-inline');
   --look-vignette: url('./glass/vignette.svg?no-inline');
   --look-arrival: dl-prism;
 }
 
-:root[data-dashboard-look="cult"], [data-theme-option="cult"] {
+:root[data-dashboard-look="cult"], [data-theme-option="cult"], [data-illustration="cult"] {
   --look-panorama: url('./cult/panorama.svg?no-inline');
   --look-vignette: url('./cult/vignette.svg?no-inline');
   --look-arrival: dl-kindle;
 }
 
-:root[data-dashboard-look="btop"], [data-theme-option="btop"] {
+:root[data-dashboard-look="btop"], [data-theme-option="btop"], [data-illustration="btop"] {
   --look-panorama: url('./btop/panorama.svg?no-inline');
   --look-vignette: url('./btop/vignette.svg?no-inline');
   --look-arrival: dl-scan;
 }
 
-:root[data-dashboard-look="machine"], [data-theme-option="machine"] {
+:root[data-dashboard-look="machine"], [data-theme-option="machine"], [data-illustration="machine"] {
   --look-panorama: url('./machine/panorama.svg?no-inline');
   --look-vignette: url('./machine/vignette.svg?no-inline');
   --look-arrival: dl-latch;
 }
 
-:root[data-dashboard-look="ink"], [data-theme-option="ink"] {
+:root[data-dashboard-look="ink"], [data-theme-option="ink"], [data-illustration="ink"] {
   --look-panorama: url('./ink/panorama.svg?no-inline');
   --look-vignette: url('./ink/vignette.svg?no-inline');
   --look-arrival: dl-brush;
+}
+
+:root[data-dashboard-look="lodge"], [data-theme-option="lodge"], [data-illustration="lodge"] {
+  --look-panorama: url('../../assets/illustrations/lodge.svg?no-inline');
+  --look-vignette: url('./lodge/vignette.svg?no-inline');
+  --look-arrival: dl-curtain;
 }

@@ -1,0 +1,116 @@
+/* A dark lacquer ground, gold fittings and a band of shell cut across the grain. */
+:root[data-dashboard-look="najeon"] {
+  --bg-0: oklch(0.185 0.021 321);
+  --bg-1: oklch(0.204 0.027 339);
+  --bg-2: oklch(0.237 0.030 342);
+  --bg-3: oklch(0.271 0.036 346);
+  --bg-4: oklch(0.304 0.039 350);
+  --line-1: oklch(0.387 0.048 35);
+  --line-2: oklch(0.487 0.064 50);
+  --line-3: oklch(0.615 0.078 65);
+  --fg-1: oklch(0.966 0.053 78);
+  --fg-2: oklch(0.869 0.031 28);
+  --fg-3: oklch(0.794 0.033 338);
+  --fg-4: oklch(0.727 0.025 314);
+  --cta-bg: oklch(0.869 0.092 174);
+  --cta-bg-hover: oklch(0.936 0.064 159);
+  --cta-fg: oklch(0.194 0.031 301);
+  --ok: oklch(0.811 0.132 154);
+  --ok-fg: oklch(0.886 0.103 150);
+  --warn: oklch(0.867 0.137 94);
+  --warn-fg: oklch(0.923 0.115 93);
+  --err: oklch(0.783 0.154 19);
+  --err-fg: oklch(0.841 0.122 24);
+  --info: oklch(0.812 0.108 233);
+  --info-fg: oklch(0.876 0.090 229);
+  --stalled: oklch(0.781 0.137 303);
+  --stalled-fg: oklch(0.852 0.118 307);
+  --idle: oklch(0.740 0.021 308);
+  --idle-fg: oklch(0.808 0.023 315);
+  --card-border: var(--line-2);
+  --field-border: var(--line-2);
+  --button-ghost-border: var(--line-2);
+  --input-edge-border: color-mix(in oklch, var(--fg-1) 49%, transparent);
+  --radius-sm: var(--r-0);
+  --radius-md: var(--r-1);
+  --radius-lg: var(--r-2);
+  --radius-xl: var(--r-3);
+  --card-radius: var(--radius-lg);
+  --field-radius: var(--radius-md);
+  --button-radius: 4px 12px;
+  --look-heading: 'Dashboard Hahmlet', 'AppleMyungjo', Batang, serif;
+  --look-paper:
+    radial-gradient(ellipse at 38% -10%, oklch(0.428 0.129 15 / 0.33), transparent 65%),
+    radial-gradient(ellipse at 105% 56%, oklch(0.446 0.086 185 / 0.14), transparent 50%),
+    linear-gradient(118deg, transparent 28%, oklch(0.808 0.092 329 / 0.044) 46%, transparent 49%),
+    repeating-linear-gradient(177deg, transparent 0 7px, oklch(0.722 0.113 68 / 0.022) 7px 8px);
+  --look-panel:
+    linear-gradient(118deg, transparent 46%, oklch(0.845 0.123 339 / 0.041) 67%,
+      oklch(0.967 0.051 83 / 0.052) 69%, oklch(0.789 0.127 182 / 0.044) 75%, transparent 92%),
+    linear-gradient(174deg, oklch(0.724 0.136 39 / 0.088), transparent 42%, oklch(0.115 0.040 290 / 0.30));
+  --look-rule: linear-gradient(100deg,
+    oklch(0.620 0.096 52), oklch(0.893 0.092 84) 13%, oklch(0.756 0.130 311) 27%,
+    oklch(0.897 0.087 177) 41%, oklch(0.981 0.028 93) 48%, oklch(0.810 0.121 344) 54%,
+    oklch(0.671 0.142 285) 64%, oklch(0.867 0.103 192) 81%, oklch(0.933 0.099 87) 91%,
+    oklch(0.624 0.090 45));
+  --look-active:
+    linear-gradient(123deg, transparent 12%, oklch(0.842 0.100 201 / 0.10) 37%, transparent 46%),
+    linear-gradient(101deg, oklch(0.285 0.055 192), oklch(0.302 0.065 279) 57%, oklch(0.320 0.092 343));
+  --look-shadow:
+    inset 0 1px 0 oklch(0.942 0.078 84 / 0.18),
+    inset 0 0 0 2px oklch(0.119 0.020 331 / 0.64),
+    inset 0 0 0 3px oklch(0.811 0.095 64 / 0.12),
+    0 2px 0 oklch(0.103 0.021 338),
+    0 4px 12px oklch(0.086 0.017 305 / 0.49);
+}
+
+:root[data-dashboard-look="najeon"][data-accent="brass"] {
+  --brass-1: oklch(0.820 0.103 78);
+  --brass-2: oklch(0.785 0.098 72);
+  --brass-3: oklch(0.744 0.092 66);
+  --focus: oklch(0.866 0.104 191);
+}
+
+:root[data-dashboard-look="najeon"] :is(.ap-brand-mark, .ap-brand-name) {
+  color: var(--fg-1);
+  font-family: var(--look-heading);
+  font-weight: 800;
+  font-size: var(--fs-14);
+  letter-spacing: 0.09em;
+  text-shadow: 0 1px 0 var(--bg-0);
+}
+
+:root[data-dashboard-look="najeon"] .ap-brand-mark {
+  border-radius: 40% 12%;
+  border-color: var(--brass-1);
+  background:
+    radial-gradient(circle, var(--bg-0) 52%, transparent 57%),
+    repeating-conic-gradient(from -10deg, transparent 0deg 25deg, var(--bg-0) 25deg 30deg),
+    var(--look-rule);
+  box-shadow: inset 0 0 0 1px var(--bg-0), 0 2px 0 var(--bg-0);
+}
+
+/* Two leaves flank a pearl inside the existing selection edge. */
+:root[data-dashboard-look="najeon"] .ap-rail-item.is-active::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset-inline-start: var(--sp-0);
+  inset-block: var(--sp-1);
+  width: var(--sp-1);
+  background: linear-gradient(150deg, var(--focus), var(--fg-1) 33%, var(--brass-1) 50%, var(--fg-1) 67%, var(--focus));
+  clip-path: polygon(0 0, 100% 15%, 100% 37%, 50% 40%, 100% 50%, 50% 60%, 100% 63%,
+    100% 85%, 0 100%, 0 75%, 50% 60%, 0 50%, 50% 40%, 0 25%);
+}
+
+:root[data-dashboard-look="najeon"] .ap-subtab.is-active:not(:focus-visible) {
+  border-radius: var(--button-radius);
+  box-shadow: inset 0 -2px 0 var(--brass-1), inset 0 1px 0 var(--line-3);
+}
+
+:root[data-dashboard-look="najeon"] .btn-primary:not(.ap-danger-solid, :disabled, :focus-visible) {
+  background-image: linear-gradient(121deg, oklch(0.890 0.097 279 / 0.30), transparent 31%,
+    oklch(1 0 0 / 0.40) 51%, oklch(0.908 0.098 345 / 0.35) 57%, transparent 82%);
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.53), inset 0 -2px 0 oklch(0.288 0.074 265 / 0.32),
+    0 2px 0 var(--bg-0), 0 4px 8px oklch(0.088 0.020 304 / 0.36);
+}

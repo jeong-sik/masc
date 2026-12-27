@@ -17,11 +17,13 @@ import { copyToClipboard } from '../../components/common/copyable-code'
 import { formatElapsedCompact } from './chat-blocks'
 import { useNowMs } from './turn-elapsed'
 import type { QueuedChatOperation } from './types'
+import type { ChatMark } from './use-chat-landmark'
 
 /** Queues with this many or more entries start collapsed to a 1-line summary bar. */
 export const QUEUE_AUTO_COLLAPSE_COUNT = 1
 
 export interface KeeperChatQueueStripProps {
+  readonly mark?: ChatMark
   readonly keeperName: string
   readonly queuedOps: readonly QueuedChatOperation[]
   readonly queueState: 'loading' | 'ready' | 'error'
@@ -179,6 +181,7 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
 
   return html`
     <section
+      ...${props.mark}
       className="kp-queue-strip"
       data-testid="chat-queue-strip"
       data-expanded=${isExpanded ? 'true' : 'false'}

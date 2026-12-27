@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200" viewBox="0 0 300 100" shape-rendering="crispEdges">
+  <defs>
+    <pattern id="silk" width="6" height="4" patternUnits="userSpaceOnUse">
+      <path fill="#fff1bc" d="M0 0h2v1H0zm3 2h1v1H3z"/>
+    </pattern>
+    <pattern id="grass" width="17" height="13" patternUnits="userSpaceOnUse">
+      <rect width="17" height="13" fill="#77934c"/>
+      <path fill="#92a552" d="M1 1h3v1H1zm5 1h1v1H6zm4 6h3v1h-3zM1 10h2v1H1zM8 4h5v1H8z"/>
+      <path fill="#517943" d="M2 5h2v1H2zm3 3h2v1H5zm8-8h2v1h-2zm-1 11h4v1h-4z"/>
+      <path fill="#c6b65f" d="M4 0h2v1H4zm5 10h1v1H9zm6-4h2v1h-2z"/>
+    </pattern>
+    <pattern id="bricks" width="8" height="6" patternUnits="userSpaceOnUse">
+      <rect width="8" height="6" fill="#684444"/>
+      <path fill="#bd8159" d="M0 0h7v2H0zM0 3h3v2H0zm4 0h4v2H4z"/>
+      <path fill="#e1a965" d="M0 0h4v1H0zm4 3h3v1H4z"/>
+    </pattern>
+    <path id="cloud" d="M0 4H6V3H11V1H17V0H25V2H29V3H33V4H44V5H22V6H7V5H0Z"/>
+    <g id="peak">
+      <path fill="#342740" d="M0 0H4V3H7V6H9V10H12V13H15V16H18V18H21V20H24V23H27V25H-24V22H-21V20H-18V17H-14V15H-12V13H-9V10H-7V8H-4V5H-2V2H0Z"/>
+      <path fill="#885e51" d="M0 3H3V10H1V13H0V18H-3V22H-6V24H-21V22H-17V19H-13V16H-10V14H-8V11H-5V9H-3V6H0Z"/>
+      <path fill="#d39b61" d="M0 5H2V9H0V11H-3V14H-5V17H-9V19H-12V22H-16V20H-14V17H-11V15H-8V12H-6V10H-3V7H0Z"/>
+      <path fill="#574053" d="M4 8H7V12H9V14H13V17H16V19H19V21H22V23H17V22H13V20H10V18H8V15H6V13H4ZM2 16H4V20H6V23H2Z"/>
+      <path fill="#ffc778" d="M0 2H3V4H5V7H8V11H5V9H3V11H1V9H-2V12H-5V13H-7V11H-5V9H-3V6H-1V4H0Z"/>
+      <path fill="#fff1cc" d="M0 2H3V5H4V7H2V6H0V8H-3V6H-1V4H0Z"/>
+    </g>
+    <g id="pine">
+      <path fill="#253535" d="M-1 0H1V2H2V4H3V6H2V7H4V10H1V12H-1V10H-4V7H-2V6H-3V4H-2V2H-1Z"/>
+      <path fill="#376149" d="M-1 2H1V4H2V5H0V6H1V7H2V9H-3V8H-1V6H-2V4H-1Z"/>
+      <path fill="#a7be5e" d="M-1 2H0V4H-1V5H-2V4H-1ZM-2 7H0V8H-2Z"/>
+    </g>
+    <g id="copse">
+      <use href="#pine" x="5"/>
+      <use href="#pine" x="14" y="1"/>
+      <use href="#pine" y="4"/>
+      <use href="#pine" x="10" y="6"/>
+      <use href="#pine" x="19" y="5"/>
+    </g>
+    <g id="range">
+      <use href="#peak" x="19" y="6"/>
+      <use href="#peak" x="52" y="3"/>
+      <use href="#peak" x="34" y="12"/>
+      <use href="#copse" x="2" y="21"/>
+      <use href="#copse" x="27" y="30"/>
+      <use href="#copse" x="54" y="22"/>
+    </g>
+    <path id="river" d="M79 31V39H72V45H59V49H52V56H57V60H65V67H72V77H63V81H54V87H51V92H57V96H67V103"/>
+    <path id="stream" d="M232 36V44H238V50H254V58H266V66H255V70H247V78H243V86H254V91H272V96H283V102"/>
+    <path id="roads" d="M-4 63H16V68H43V65H91V72H110V76H150V85H140V92H124V95H113V100M150 85H179V82H196V75H214V69H231V62H282V57H304"/>
+    <g id="bridge">
+      <path fill="#342236" d="M0 0H19V7H0Z"/>
+      <path fill="#e6a44e" d="M0 1H19V5H0Z"/>
+      <path fill="none" stroke="#93523f" stroke-dasharray="1 2" d="M1 3H18"/>
+      <path fill="#ffe292" d="M0 0H2V3H0zm17 0h2v3h-2zM0 4H2V7H0zm17 0h2v3h-2z"/>
+    </g>
+    <g id="flag">
+      <path fill="#21152a" d="M0 0H2V24H0ZM2 2H13V4H22V6H20V8H17V10H20V12H22V14H12V13H2Z"/>
+      <path fill="currentColor" d="M2 3H12V5H20V6H17V7H15V11H18V12H12V11H2Z"/>
+      <path fill="#ffcf63" d="M0 0H2V2H0ZM2 3H12V4H2zm0 7h10v1H2Z"/>
+      <path fill="#fff1cc" d="M6 5H8V6H9V8H8V9H6V8H5V6H6Z"/>
+    </g>
+    <g id="roof">
+      <path fill="#160e20" d="M-28-8H-25V-6H-20V-7H-17V-9H-14V-12H-11V-14H11V-12H14V-9H17V-7H20V-6H25V-8H28V-4H26V-2H22V0H-22V-2H-26V-4H-28Z"/>
+      <path fill="#285573" d="M-23-5H-18V-6H-16V-8H-13V-11H13V-8H16V-6H18V-5H23V-3H-23Z"/>
+      <path fill="#61bcad" d="M-18-5H-16V-7H-13V-9H-11V-7H-13V-5H-16V-4H-18ZM-9-10H-7V-8H-8V-5H-10V-8H-9ZM-4-10H-2V-5H-4ZM2-10H4V-5H2ZM7-10H9V-8H10V-5H8V-8H7ZM11-9H13V-7H16V-5H18V-4H16V-5H13V-7H11Z"/>
+      <path fill="#ffce64" d="M-12-14H12V-12H-12ZM-28-8H-26V-6H-24V-5H-27V-6H-28ZM26-8H28V-6H27V-5H24V-6H26ZM-24-4H-19V-3H19V-4H24V-2H19V-1H-19V-2H-24Z"/>
+    </g>
+    <g id="flame">
+      <path fill="#160e20" d="M-4 0H4V2H3V4H1V12H-1V4H-3V2H-4Z"/>
+      <path fill="#e97b32" d="M-4 0H4V2H-4ZM-3-1V-3H-5V-8H-3V-6H-2V-10H0V-14H2V-9H3V-7H5V-2H3V0H-3Z"/>
+      <path fill="#ffcc42" d="M-2 0V-2H-3V-5H-1V-7H0V-10H1V-5H3V-1H2V0Z"/>
+      <path fill="#fff6bf" d="M-1-4H1V0H-1ZM-1-16H1V-15H-1ZM4-11H5V-9H4Z"/>
+    </g>
+    <g id="rampart">
+      <path fill="#27152c" d="M0 0H8V4H12V0H20V4H24V0H32V4H36V0H44V20H0Z"/>
+      <path fill="url(#bricks)" d="M1 2H7V6H13V2H19V6H25V2H31V6H37V2H43V17H1Z"/>
+      <path fill="#e2a665" d="M0 0H8V2H0zm12 0h8v2h-8zm12 0h8v2h-8zm12 0h8v2h-8z"/>
+      <path fill="#4b3037" d="M4 7H6V10H4zm12 0h2v3h-2zm12 0h2v3h-2zm12 0h2v3h-2z"/>
+    </g>
+    <g id="watchtower">
+      <path fill="#17132a" d="M-10-22H10V0H-10Z"/>
+      <path fill="url(#bricks)" d="M-9-13H9V-2H-9Z"/>
+      <path fill="#c33929" d="M-8-22H8V-15H-8Z"/>
+      <path fill="#ffde83" d="M-7-20H-4V-17H-7ZM-1-20H2V-17H-1ZM5-20H7V-17H5Z"/>
+      <path fill="#402438" d="M-2-9H2V-1H-2Z"/>
+      <use href="#roof" transform="translate(0 -21) scale(.5)"/>
+    </g>
+  </defs>
+
+  <rect width="300" height="100" fill="#dc864b"/>
+  <path fill="#f3a857" d="M0 7H300V42H0Z"/>
+  <path fill="#ffce76" d="M0 19H300V42H0Z"/>
+  <path fill="url(#silk)" opacity=".43" d="M0 0H300V29H0Z"/>
+  <path fill="#f15d36" d="M182 3H194V5H198V8H201V12H203V24H201V28H198V31H194V33H182V31H178V28H175V24H173V12H175V8H178V5H182Z"/>
+  <g fill="#ffe8aa">
+    <use href="#cloud" x="1" y="5"/><use href="#cloud" x="82" y="10"/>
+    <use href="#cloud" x="191" y="11"/><use href="#cloud" x="257" y="5"/>
+    <path d="M59 5H79V6H59ZM103 4H112V5H103ZM127 13H141V14H127ZM168 16H191V17H168ZM211 6H237V7H211Z"/>
+  </g>
+  <path fill="#ac6060" d="M0 24H45V19H57V17H69V15H77V18H83V21H91V25H101V23H106V20H110V16H119V19H123V22H130V28H150V31H178V27H189V22H195V20H201V18H206V15H214V18H222V23H229V20H248V17H262V27H300V48H0Z"/>
+  <path fill="#6c5352" d="M0 24H47V31H69V27H77V24H84V22H89V25H95V30H106V27H113V32H130V29H186V34H196V27H205V23H214V28H221V31H243V24H300V48H0Z"/>
+  <path fill="#426247" d="M0 37H40V34H59V31H74V34H95V36H110V33H127V36H198V33H216V30H240V34H277V30H300V61H0Z"/>
+  <path fill="url(#grass)" d="M0 39H72V43H102V41H126V39H190V44H214V39H300V100H0Z"/>
+
+  <g fill="none" stroke-linejoin="miter">
+    <g stroke="#362634" stroke-width="12">
+      <use href="#river"/><use href="#stream"/>
+    </g>
+    <g stroke="#e9bf74" stroke-width="10">
+      <use href="#river"/><use href="#stream"/>
+    </g>
+    <g stroke="#275287" stroke-width="8">
+      <use href="#river"/><use href="#stream"/>
+    </g>
+    <g stroke="#3d89aa" stroke-width="5">
+      <use href="#river"/><use href="#stream"/>
+    </g>
+    <path stroke="#93dcdb" stroke-width="2" d="M62 44H73M51 49H58M52 55H57M66 78H72M50 89H57M237 49H251M254 57H266M248 71H257M241 85H254M255 92H272"/>
+    <use href="#roads" stroke="#694332" stroke-width="6"/>
+    <use href="#roads" stroke="#dfa550" stroke-width="4"/>
+    <use href="#roads" stroke="#fff1b1" stroke-width="2" stroke-dasharray="3 4"/>
+  </g>
+  <use href="#bridge" x="54" y="62"/><use href="#bridge" x="256" y="59"/>
+  <use href="#range" x="-10" y="9"/><use href="#peak" x="78" y="18"/>
+  <use href="#copse" x="75" y="37"/>
+  <use href="#range" transform="translate(299 8) scale(-1 1)"/>
+  <use href="#peak" x="223" y="13"/><use href="#copse" x="206" y="29"/>
+  <use href="#copse" x="276" y="38"/>
+  <use href="#peak" x="22" y="67"/><use href="#copse" x="2" y="84"/>
+  <use href="#copse" x="25" y="87"/><use href="#copse" x="78" y="80"/>
+  <use href="#peak" x="285" y="62"/><use href="#copse" x="270" y="81"/>
+  <use href="#copse" x="204" y="85"/><use href="#copse" x="222" y="77"/>
+  <use href="#copse" x="174" y="90"/><use href="#pine" x="259" y="72"/>
+  <use href="#watchtower" x="24" y="61"/><use href="#watchtower" x="279" y="54"/>
+  <use href="#flag" transform="translate(23 18) scale(.65)" color="#397cd4"/>
+  <use href="#flag" transform="translate(278 11) scale(.65)" color="#418748"/>
+
+  <!-- Gates on the river road. The distant roof remains above the nearer eaves. -->
+  <use href="#rampart" x="94" y="56"/><use href="#rampart" x="162" y="56"/>
+  <use href="#flag" x="101" y="24" color="#bc3735"/>
+  <use href="#flag" x="197" y="24" color="#bc3735"/>
+  <use href="#watchtower" x="102" y="76"/><use href="#watchtower" x="198" y="76"/>
+  <use href="#flag" x="149" y="2" color="#bc3735"/>
+  <path fill="#160e20" d="M133 28H167V53H133Z"/>
+  <path fill="#ce4332" d="M135 32H165V48H135Z"/>
+  <path fill="#ffce64" d="M138 34H162V45H138Z"/>
+  <path fill="#602036" d="M141 34H143V46H141ZM148 34H152V46H148ZM157 34H159V46H157Z"/>
+  <use href="#roof" transform="translate(150 35) scale(.8)"/>
+  <path fill="#160e20" d="M126 47H174V61H178V69H181V80H119V69H122V61H126Z"/>
+  <path fill="#bc3735" d="M128 50H172V60H128Z"/>
+  <path fill="#ffce64" d="M132 53H138V58H132ZM142 53H147V58H142ZM153 53H158V58H153ZM162 53H168V58H162Z"/>
+  <use href="#roof" transform="translate(150 53) scale(1.13 1)"/>
+  <path fill="url(#bricks)" d="M124 62H176V71H179V77H121V71H124Z"/>
+  <path fill="#ffbf5b" d="M124 61H176V63H124ZM121 76H179V78H121Z"/>
+  <path fill="#422035" d="M139 80V70H141V67H144V65H156V67H159V70H161V80Z"/>
+  <path fill="#160e20" d="M142 80V71H144V69H147V67H153V69H156V71H158V80Z"/>
+  <path fill="#b4462d" d="M145 80V73H147V71H153V73H155V80Z"/>
+  <path fill="#ffce64" d="M148 80V75H152V80Z"/>
+  <path fill="#ffefa6" d="M146 80H154V82H146ZM141 83H159V85H141Z"/>
+  <use href="#flame" x="130" y="66"/><use href="#flame" x="170" y="66"/>
+  <use href="#pine" x="92" y="70"/><use href="#pine" x="182" y="68"/>
+  <use href="#pine" x="191" y="70"/><use href="#pine" x="109" y="78"/>
+</svg>

@@ -16,6 +16,7 @@ import {
   canAccessMemberWorkspace,
   type AuthSession,
 } from '../core/auth'
+import { pictureId, type PictureId } from '../lib/picture-names'
 import type { ViewProvenance } from '../core/observer'
 import type { WorkspaceId } from '../workspaces/types'
 import {
@@ -773,6 +774,18 @@ export function routeAddress(route: Pick<ResolvedRoute, 'path' | 'query'>): stri
   return queryEntries.length > 0
     ? `${route.path}?${new URLSearchParams(queryEntries).toString()}`
     : route.path
+}
+
+export function chatPictureOf(query: ResolvedRoute['query']): PictureId | null {
+  return pictureId(query.chatPicture)
+}
+
+/** A chat presentation is part of the link. It does not set the dashboard theme. */
+export function chatPictureAddress(route: Pick<ResolvedRoute, 'path' | 'query'>, picture: PictureId | null): string {
+  const query = { ...route.query }
+  if (picture === null) delete query.chatPicture
+  else query.chatPicture = picture
+  return routeAddress({ path: route.path, query })
 }
 
 /** One Keeper's screen. The name alone can also identify an Operator Keeper, so the address keeps

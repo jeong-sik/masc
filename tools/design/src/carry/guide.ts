@@ -8,7 +8,7 @@ import type { Definition, Facet } from '../foundation.ts'
 import type { Loss } from '../loss.ts'
 import { declarations } from '../syntax.ts'
 import { attributeOf, isElement, nodesOf } from '../tree.ts'
-import { screenOf } from '../values.ts'
+import { madeFor } from '../values.ts'
 import { beginning } from './begin.ts'
 import { GIVES_WAY } from './components/element.ts'
 import { type Component, type Components, elementOf, PAGE, scopeRootOf, withNeeds } from './components/part.ts'
@@ -36,7 +36,7 @@ export const bare = (text: string): string => text.replace(/["'\s]|\b0(?=\.)/g, 
 const because = (reason: string | undefined) => (reason ? `, because ${prose(reason)}${/[.!?]$/.test(reason) ? '' : '.'}` : '.')
 
 function decisions(decided: Decided, isPage: boolean): string[] {
-  const { read, values } = decided, { narrow, wide } = screenOf(values), dark = read.definitions.some(d => hasDark(decided, d.name))
+  const { read, values } = decided, { narrow, wide } = madeFor(values), dark = read.definitions.some(d => hasDark(decided, d.name))
   const line = (d: Definition): string => {
     const comes = (dark: boolean) => told(valueOf(decided, d.name, dark))
     const made = (dark: boolean) => { const text = writtenOf(d, dark), is = comes(dark); return `${code(text)}${bare(is) === bare(text) ? '' : `, which is ${code(is)}`}` }
@@ -46,7 +46,7 @@ function decisions(decided: Decided, isPage: boolean): string[] {
   }
   return [
     '## How to read what was decided',
-    `${OPENING} What is made of other names follows them, so change those and not the result. ${code('16px..18px')} is 16px on a screen ${narrow}px wide, 18px on one ${wide}px wide, and grows evenly between.${dark ? ' What is said of the dark is for a device that is set to it.' : ''}`,
+    `${OPENING} What is made of other names follows them, so change those and not the result. ${narrow < wide ? `${code('16px..18px')} is 16px on a screen ${narrow}px wide, 18px on one ${wide}px wide, and grows evenly between.` : `All of it is for one width, ${narrow}px, and no length grows with the screen.`}${dark ? ' What is said of the dark is for a device that is set to it.' : ''}`,
     ...HEADINGS.flatMap(([heading, facets]) => {
       const some = read.definitions.filter(d => d.facet && facets.includes(d.facet))
       return some.length ? [`## ${heading}`, some.map(line).join('\n')] : []

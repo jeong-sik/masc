@@ -273,6 +273,9 @@ test('a DESIGN.md that went out from here comes back as the foundation that it t
   assert.deepEqual(whole(foundation), whole(BOWLS))
   // A name that another line is made of has to stay the same word.
   assert.match(foundation, /^ +card\.pad += 20px$/m)
+  // A poster is made for one width.
+  const POSTER = 'foundation poster "seen from the pier"\nscreen = 1123px\nscale\n  text.size = 17px\n'
+  assert.deepEqual(whole((await read(ours(POSTER))).foundation), whole(POSTER))
 })
 
 test('a DESIGN.md of ours that somebody changed holds how a value is made, and tells what it did not take', async () => {

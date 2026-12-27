@@ -16,14 +16,19 @@ const guitar = body => open(String.raw`\track "A" \instrument 25 ` + body)
 const word = (archive, bar, beat, verse) =>
   beatIn(archive.current.score, { ...at, bar, beat }).lyrics?.[verse] ?? ''
 
-function editor(archive, bar = 0) {
+function editor(archive, bar = 0, accept = () => true) {
   const host = document.createElement('section')
   document.body.append(host)
   onTestFinished(() => host.remove())
   let pos = { ...at, bar }
   function refresh() {
-    gpInspector(host, 'text', archive.current, pos, (change, move) => {
+    gpInspector(host, 'text', archive.current, pos, (change, move, afterWrite) => {
+      if (!accept()) {
+        refresh()
+        return false
+      }
       archive.edit(change)
+      afterWrite?.()
       pos = { ...pos, ...move }
       refresh()
       return true
@@ -42,6 +47,24 @@ function editor(archive, bar = 0) {
   return { refresh, field, input, action, preview, track, position: () => pos,
     pending: () => pendingLyrics(host, archive.current.tree) }
 }
+
+it('keeps a rejected verse visible immediately and consumes it only after a successful retry', () => {
+  const a = guitar(':4 0.1 r r r | :1 0.2')
+  let refuse = true
+  const { input, field, action, pending } = editor(a, 0, () => !refuse)
+  input('lyricStart', 2)
+  input('lyricText', '라')
+  action('applyLyrics').click()
+  expect(pending()).toBe(true)
+  expect(a.canUndo).toBe(false)
+  expect(field('lyricText').value).toBe('라')
+  expect(field('lyricStart').value).toBe('2')
+  expect(action('applyLyrics').disabled).toBe(false)
+  refuse = false
+  action('applyLyrics').click()
+  expect(pending()).toBe(false)
+  expect(word(open(a.current.bytes), 1, 0, 0)).toBe('라')
+})
 
 it('keeps separate drafts and cursor verses when switching between two parts and moving them', () => {
   const a = guitar(':4 0.1 0.1 r r | :1 0.2 \\track "B" \\instrument 25 :4 0.2 0.2 r r | :1 0.2')

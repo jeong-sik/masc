@@ -223,8 +223,11 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     select({ unit, bar: pos.bar, beat: pos.beat, ...move })
     focusPaper()
   }
-  function apply(change, move = {}) {
-    return commit(() => archive.edit(change), move)
+  function apply(change, move = {}, afterWrite) {
+    return commit(() => {
+      archive.edit(change)
+      afterWrite?.()
+    }, move)
   }
   function commit(write, move = {}, liveMix = false) {
     if (pending) return false

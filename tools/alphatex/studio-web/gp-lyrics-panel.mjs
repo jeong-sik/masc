@@ -119,11 +119,9 @@ export function lyricTools({ host, tree, score, pos, apply }) {
   prev.onclick = () => page(offset - pageSize)
   next.onclick = () => page(offset + pageSize)
   function commit(input, move) {
-    const prior = session.drafts.get(input.verse)
-    session.drafts.delete(input.verse)
-    let accepted = false
-    try { accepted = apply(setLyrics(pos, input), move) !== false }
-    finally { if (!accepted && prior) session.drafts.set(input.verse, prior) }
+    // The inspector redraws on both success and failure. Only a completed
+    // archive write consumes the draft before that redraw.
+    apply(setLyrics(pos, input), move, () => session.drafts.delete(input.verse))
   }
   action('applyLyrics').onclick = () => {
     const first = rows.find(row => row.after)

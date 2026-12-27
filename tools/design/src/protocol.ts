@@ -123,6 +123,8 @@ export interface Differ {
 
 /** What lies at a place of a drawing that somebody pointed at. */
 export interface Place { readonly ask: 'place'; readonly facts: Sha; readonly x: number; readonly y: number }
+/** The same point as a pin, without leaving one. */
+export interface Inspect { readonly ask: 'inspect'; readonly facts: Sha; readonly x: number; readonly y: number }
 
 /** What a page looks like while something happens to one of its elements. */
 export type State = 'hover' | 'focus' | 'pressed' | 'open' | 'checked' | 'disabled' | 'wrong'
@@ -185,7 +187,7 @@ export interface Lift {
   readonly lang: string
 }
 
-export type Question = Hello | ReadFoundation | ReadChanges | ReadFrames | ReadElement | EditSheet | FetchFonts | DrawDraft | Differ | Place | Look | Beside | Carry | Lift
+export type Question = Hello | ReadFoundation | ReadChanges | ReadFrames | ReadElement | EditSheet | FetchFonts | DrawDraft | Differ | Place | Inspect | Look | Beside | Carry | Lift
 export type Ask = Question['ask']
 
 // -- Answers. --
@@ -258,6 +260,26 @@ export interface Changed {
   readonly say: string
 }
 
+/** Measurements from one drawing. No source, rule text, links or arbitrary attributes. */
+export interface MeasuredElement {
+  readonly mark: string
+  readonly tag: string
+  readonly label: string
+  readonly part?: string
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+  readonly fill?: string
+  readonly font?: {
+    readonly family: string
+    readonly size: number
+    readonly weight: number
+    readonly style?: string
+    readonly ink?: string
+  }
+}
+
 export interface Answers {
   readonly hello: { readonly engine: string } & (
     | { readonly browser: string; readonly none?: never }
@@ -286,6 +308,8 @@ export interface Answers {
   readonly differ: { readonly changes: readonly Changed[]; /** What is the same to the pixel, a line each. */ readonly same: readonly string[] }
   /** Nothing is there on an empty ground. */
   readonly place: { readonly mark?: string; readonly say: string }
+  /** From the outermost measured box to the element under the pointer, empty off the page content. */
+  readonly inspect: { readonly path: readonly MeasuredElement[] }
   readonly look: { readonly picture: Sha; readonly width: number; readonly height: number; /** What is on the picture, a line each. */ readonly say: readonly string[] }
   readonly beside: { readonly picture: Sha; readonly width: number; readonly height: number }
   readonly carry: { readonly tar: Sha; readonly bytes: number; readonly files: readonly { readonly name: string; readonly bytes: number }[]; readonly lost: readonly Loss[] }

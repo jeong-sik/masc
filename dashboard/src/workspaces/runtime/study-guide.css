@@ -90,6 +90,13 @@
   align-self: center;
   overflow-wrap: anywhere;
 }
+/* Give the answers room on a phone without shrinking their touch targets. */
+.ap-shell[data-mobile="true"] .study-question-body:has(.study-guide) {
+  gap: var(--sp-2);
+  & .wk-section { gap: var(--sp-2); padding: var(--sp-2); }
+  & .wk-ask-prompt { gap: var(--sp-2); }
+  & .study-guide + .wk-prose { padding: var(--sp-2); }
+}
 .study-panel .study-guide + .wk-prose { font-size: var(--fs-14); }
 .study-panel .study-guide + .wk-prose p { color: inherit; }
 .study-panel .study-guide + :is(.wk-prose, .study-card-text)::before {

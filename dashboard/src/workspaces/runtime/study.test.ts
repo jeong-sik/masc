@@ -33,6 +33,16 @@ const instance = { instance_id: address.instance_id, runtime_presence: 'live', c
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value),
   { status, headers: { 'content-type': 'application/json' } })
 
+function Workspace({ id }: { id: PictureId }) {
+  useDisplayedPicture(id)
+  return null
+}
+const studyInWorkspace = (id?: PictureId) => html`
+  <${WorkspacePictureScope}>
+    <${StudyHost} />
+    ${id && html`<${Workspace} id=${id} />`}
+  <//>`
+
 describe('an operator in another workspace tab', () => {
   const originalFetch = globalThis.fetch
   let open: readonly unknown[]
@@ -235,16 +245,7 @@ describe('an operator in another workspace tab', () => {
       open = []
       return json({ recorded: true, declaration_id: quiz.declaration_id, ask_id: quiz.ask_id, answer_count: 1 })
     }
-    function Workspace({ id }: { id: PictureId }) {
-      useDisplayedPicture(id)
-      return null
-    }
-    const shell = (id?: PictureId) => html`
-      <${WorkspacePictureScope}>
-        <${StudyHost} />
-        ${id && html`<${Workspace} id=${id} />`}
-      <//>`
-    const view = render(shell())
+    const view = render(studyInWorkspace())
     fireEvent.click(await view.findByRole('button', { name: '바로 풀기' }))
     const round = within(await view.findByRole('dialog'))
     const group = round.getByRole('group', { name: '무엇을 기록할까요?' })
@@ -266,13 +267,13 @@ describe('an operator in another workspace tab', () => {
       expect([field.selectionStart, field.selectionEnd]).toEqual([1, 3])
     }
     const landscape = () => view.container.querySelector('.study-landscape')?.getAttribute('data-illustration')
-    view.rerender(shell('metro'))
+    view.rerender(studyInWorkspace('metro'))
     expect(guide()?.getAttribute('data-picture')).toBe('metro')
     expect(landscape()).toBe('metro')
     act(() => { updateUserPrefs({ theme: 'dark', contrast: 'high' }) })
     expect(guide()).toBeNull()
     expect(landscape()).toBeUndefined()
-    view.rerender(shell('btop'))
+    view.rerender(studyInWorkspace('btop'))
     expect(guide()).toBeNull()
     expect(round.getByRole('group', { name: '무엇을 기록할까요?' })).toBe(group)
     expect(document.activeElement).toBe(field)
@@ -282,7 +283,7 @@ describe('an operator in another workspace tab', () => {
     expect(landscape()).toBe('btop')
     act(() => { updateUserPrefs({ theme: 'dusk' }) })
     expect(landscape()).toBe('btop')
-    view.rerender(shell())
+    view.rerender(studyInWorkspace())
     expect(landscape()).toBe('dusk')
     expect(guide()?.getAttribute('data-picture')).toBe('dusk')
     expect(document.activeElement).toBe(field)
@@ -397,17 +398,33 @@ describe('an operator in another workspace tab', () => {
 
   it('defers only the named installation and drops private drafts at a session change', async () => {
     open = [quiz, { ...quiz, declaration_id: 'study-b', title: '다른 설치' }]
-    const view = render(html`<${StudyHost} />`)
+    updateUserPrefs({ theme: 'glass' })
+    const owner = makeSignedInSession({ accountId: 'first' })
+    authSession.value = owner
+    function AccountScreen() {
+      const session = authSession.value
+      const inChat = session.kind === 'signed_in' && session.accountId === owner.accountId
+      return studyInWorkspace(inChat ? 'ink' : undefined)
+    }
+    const view = render(html`<${AccountScreen} />`)
     fireEvent.click(await view.findByRole('button', { name: '나중에' }))
     expect(view.getByText('다른 설치')).toBeTruthy()
     act(() => openQuestion(decoded))
     const round = within(await view.findByRole('dialog'))
     fireEvent.click(round.getByRole('button', { name: '계획' }))
     expect(progressOf(decoded).draft.size).toBe(1)
+    expect(view.container.querySelector('.study-landscape')?.getAttribute('data-illustration')).toBe('ink')
     act(() => { authSession.value = makeSignedInSession({ role: 'worker' }); bumpSessionEpoch() })
     expect(progressOf(decoded).draft.size).toBe(0)
     expect(studyWindow.value).toBeNull()
     expect(view.queryByRole('dialog')).toBeNull()
+    expect(view.container.querySelector('.study-guide')).toBeNull()
+    open = [quiz]
+    act(() => { authSession.value = makeSignedInSession({ accountId: 'second' }); bumpSessionEpoch() })
+    fireEvent.click(await view.findByRole('button', { name: '바로 풀기' }))
+    const next = await view.findByRole('dialog')
+    expect(next.querySelector('.study-landscape')?.getAttribute('data-illustration')).toBe('glass')
+    expect(within(next).getByRole('button', { name: '계획', pressed: false })).toBeTruthy()
     expect(sent).toEqual([])
   })
 

@@ -49,15 +49,25 @@ export async function checkStudyPlaces({
   await visit(chat, '.kp-chat-feed .kp-msg')
   await choosePicture(page, picker, 'ink', mobile)
 
-  publish()
+  publish('afternoon-ask', '오후 퀴즈')
   await invite('ink')
   await capture(page, size + '-study-chat-invite')
   await openRound()
   await checkGuidePrompt({ panel, picture: 'ink', prompt: reading.prompt, pose: 'ask' })
   await checkLandscape(panel, 'ink', images)
   await capture(page, size + '-study-chat')
-  const picked = panel.getByRole('button', { name: reading.choices[1].label })
-  await picked.click()
+  const picked = panel.getByRole('button', { name: reading.choices.at(-1).label })
+  if (mobile) {
+    // A tap through a locator would first scroll the button into view.
+    const edges = await picked.evaluate(el => {
+      const region = el.closest('.study-question-body').getBoundingClientRect()
+      const button = el.getBoundingClientRect()
+      return { top: button.top - region.top, bottom: region.bottom - button.bottom, height: button.height }
+    })
+    assert(edges.top >= 0 && edges.bottom >= 0 && edges.height >= 44, JSON.stringify(edges))
+    console.info(size, 'study last choice', edges)
+    await picked.tap()
+  } else await picked.click()
   await close('나중에 계속')
 
   const resume = async (picture, name) => {
@@ -97,7 +107,34 @@ export async function checkStudyPlaces({
   await picked.click()
   assert.equal(await picked.getAttribute('aria-pressed'), 'false')
   await close('나중에 계속')
-  await bar.getByRole('button', { name: '나중에', exact: true }).click()
-  await bar.getByRole('button', { name: '풀이와 점수' }).waitFor()
+  const defer = async () => {
+    await bar.getByRole('button', { name: '나중에', exact: true }).click()
+    await bar.getByRole('button', { name: '풀이와 점수' }).waitFor()
+  }
+  await defer()
+  if (mobile) {
+    const title = '이번 주에 바꾼 작업과 Wiki에 남은 근거를 다시 읽는 저녁 퀴즈'
+    publish('evening-ask', title)
+    await invite(base)
+    await openRound()
+    const heading = panel.getByRole('heading', { name: title, exact: true })
+    const geometry = await heading.evaluate(el => {
+      const r = el.getBoundingClientRect()
+      const close = el.parentElement.querySelector('button').getBoundingClientRect()
+      return {
+        viewport: innerWidth, lines: Math.round(r.height / parseFloat(getComputedStyle(el).lineHeight)),
+        titleInside: r.left >= 0 && r.top >= 0 && r.bottom <= innerHeight && r.right <= close.left
+          && el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
+        closeInside: close.top >= 0 && close.right <= innerWidth && close.bottom <= innerHeight,
+      }
+    })
+    assert(geometry.lines > 1 && geometry.titleInside && geometry.closeInside, JSON.stringify(geometry))
+    const dismiss = panel.getByRole('button', { name: '닫기', exact: true })
+    await capture(page, size + '-study-long-title')
+    await dismiss.tap()
+    await panel.waitFor({ state: 'detached' })
+    await defer()
+    console.info(size, 'study long title', geometry)
+  }
   console.info(size, 'study pictures', { base, chat: 'ink', personal: 'metro', workflow: mobile ? null : 'lodge', palette: original[0] })
 }

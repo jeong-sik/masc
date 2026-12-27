@@ -128,16 +128,19 @@ async function inspectFields(fields, size) {
 
 const center = locator => locator.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
 
-export async function checkStudySetup({ page, size, installation, address, capture, notify }) {
-  // Close the earlier answer banner as a user would before configuring a new round.
-  const banner = page.locator('.study-bar')
-  await banner.getByRole('button', { name: '닫기' }).click()
-  await banner.waitFor({ state: 'detached' })
+// The Keeper header and the quiz settings share the same Relay read. Give
+// them one set of model orders from the first visit through the save.
+export async function withStudyAccount({ page, size, installation, address, capture, notify }, answerAndReview) {
   const { names, handle, jobs, requests, revision } = sample(installation, address)
   const origin = new URL(page.url()).origin
   const local = url => url.origin === origin && names.includes(url.pathname)
   await page.route(local, handle)
   try {
+    await answerAndReview()
+    assert.deepEqual(requests, [], 'Reading and answering must not change settings or start a quiz')
+    const banner = page.locator('.study-bar')
+    await banner.getByRole('button', { name: '닫기' }).click()
+    await banner.waitFor({ state: 'detached' })
     notify({ dataset: 'lane_addon_declarations' })
     await page.evaluate(path => { location.hash = path }, entityPath(ROUTE.lanesAddons, installation))
     const round = page.getByRole('region', { name: 'World 학습' })

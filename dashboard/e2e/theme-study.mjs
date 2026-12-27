@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { THEME_PRESETS, isPictureTheme } from '../src/lib/appearance-names.ts'
 import { checkButton, waitForColours } from './theme-inspection.mjs'
 import { useGalleryPalette } from './theme-palette-check.mjs'
-import { checkStudySetup } from './theme-study-setup.mjs'
+import { withStudyAccount } from './theme-study-setup.mjs'
 
 const address = {
   instance_id: 'practice-1', questions_lane: 'quiz/questions', topics_lane: 'quiz/topics',
@@ -107,15 +107,19 @@ async function checkSystemChange(page, step, picked) {
   assert.equal(backgrounds.size, 2, 'The current question follows the system theme without reopening')
 }
 
-export async function checkStudy({ page, mobile, choose, capture, notify }) {
-  const size = mobile ? 'phone' : 'desktop'
+export function checkStudy(context) {
+  const size = context.mobile ? 'phone' : 'desktop'
+  return withStudyAccount({ ...context, size, installation, address }, () => answerAndReview({ ...context, size }))
+}
+
+async function answerAndReview({ page, mobile, size, choose, capture, notify }) {
   const at = Math.floor(Date.now() / 1000)
   const ask = { ...target, title: '아침 퀴즈', asked_at: at, context: null, questions: [reading, writing] }
   let study = address
   const announce = () => notify({ dataset: 'dashboard_observation', topic: 'installation_asks' })
   const posts = []
   const images = new Map()
-  const upcoming = []
+  let upcoming = []
   let reads = 0
   let graded = false
   const onAsk = url => url.pathname === '/api/v1/lane-addons/asks'
@@ -295,8 +299,8 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     assert.equal(new Set(images.values()).size, presets.filter(isPictureTheme).length)
     await checkStudyPlaces({
       page, mobile, capture, size, bar, panel, reading, images, openRound, press, base: picture,
-      publish() {
-        upcoming.push({ ...ask, ask_id: 'afternoon-ask', title: '오후 퀴즈', study })
+      publish(ask_id, title) {
+        upcoming = [{ ...ask, ask_id, title, study }]
         announce()
       },
     })
@@ -308,5 +312,4 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     await page.unroute(onAnswer)
     await page.unroute(onResults)
   }
-  await checkStudySetup({ page, size, installation, address, capture, notify })
 }

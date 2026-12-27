@@ -222,9 +222,9 @@ let stable_replay_identity () = with_directory (fun root ->
     | Admission_new cp -> cp | _ -> Alcotest.fail "expected admission" in
   (match Admission.prepare ~identity:id2 ~message:message2 cp |> unwrap with
    | Admission_resume _ -> () | _ -> Alcotest.fail "journal recovery reinjected input");
-  let projected = Replay.project_model_input ~base_path:root recovered cp.messages |> unwrap in
+  let projected = Replay.project_model_input recovered cp.messages |> unwrap in
   Alcotest.(check int) "intact admission not projected twice" 1 (List.length projected);
-  let projected_missing = Replay.project_model_input ~base_path:root recovered [] |> unwrap in
+  let projected_missing = Replay.project_model_input recovered [] |> unwrap in
   Alcotest.(check int) "windowed evidence restored on wire" 1 (List.length projected_missing))
 
 let gate_and_answer_co_admission () = with_directory (fun root ->
@@ -476,7 +476,7 @@ let batched_replay_admission () = with_directory (fun root ->
   let without_second = List.filter (fun message ->
     not (Admission.contains ~identity:second_identity ~message:second_message [ message ]))
     restarted.messages in
-  let projected = Masc.Keeper_run_tools_hooks.project_model_input ~base_path:root
+  let projected = Masc.Keeper_run_tools_hooks.project_model_input
     ~gate_replay_evidence:model.replay_evidence without_second |> unwrap in
   Alcotest.(check int) "provider restores only the windowed second evidence" 4
     (List.length projected);
@@ -485,7 +485,7 @@ let batched_replay_admission () = with_directory (fun root ->
   let without_first = List.filter (fun message ->
     not (Admission.contains ~identity:first_identity ~message:first_message [ message ]))
     restarted.messages in
-  let restored_first = Masc.Keeper_run_tools_hooks.project_model_input ~base_path:root
+  let restored_first = Masc.Keeper_run_tools_hooks.project_model_input
     ~gate_replay_evidence:model.replay_evidence without_first |> unwrap in
   let tagged_first, tagged_second = match initial.messages with
     | [ _; first; second ] -> first, second
@@ -496,16 +496,16 @@ let batched_replay_admission () = with_directory (fun root ->
     ~outside_context_present:false ~prompt_context_present:false ~messages:restored_first |> unwrap in
   Alcotest.(check bool) "input attribution retains ordered inserted evidence" true
     (content = restored_first);
-  let unchanged = Masc.Keeper_run_tools_hooks.project_model_input ~base_path:root
+  let unchanged = Masc.Keeper_run_tools_hooks.project_model_input
     ~gate_replay_evidence:model.replay_evidence restarted.messages |> unwrap in
   Alcotest.(check bool) "intact evidence and newer messages remain unchanged" true
     (unchanged = restarted.messages);
-  let restored_both = Masc.Keeper_run_tools_hooks.project_model_input ~base_path:root
+  let restored_both = Masc.Keeper_run_tools_hooks.project_model_input
     ~gate_replay_evidence:model.replay_evidence [ original; later ] |> unwrap in
   Alcotest.(check bool) "both missing inputs are appended in resolution order" true
     (restored_both = [ original; later; first_message; second_message ]);
   let rejected messages =
-    match Masc.Keeper_run_tools_hooks.project_model_input ~base_path:root
+    match Masc.Keeper_run_tools_hooks.project_model_input
       ~gate_replay_evidence:model.replay_evidence messages with
     | Error _ -> ()
     | Ok _ -> Alcotest.fail "corrupt surviving evidence order must be refused" in

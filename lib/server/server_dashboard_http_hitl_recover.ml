@@ -226,7 +226,6 @@ let object_fields what = function
 ;;
 
 let rearm_json ~base_path ~requested_by ~approval_id ~input_hash ~sequence
-    ~slot_id ~call_id ~plan_fingerprint ~request_body_sha256
     ~expected_exact_attempt ~expected_disposition =
   (* Delegation, not a direct CAS: the Gate owns the admission rule (mode
      inspection #31321, row lookup, exact CAS, drain, and the durable
@@ -392,10 +391,6 @@ let handle_post state ~actor ~approval_id request reqd body =
                 ~approval_id
                 ~input_hash:parsed.input_hash
                 ~sequence:parsed.sequence
-                ~slot_id:parsed.slot_id
-                ~call_id:parsed.call_id
-                ~plan_fingerprint:parsed.plan_fingerprint
-                ~request_body_sha256:parsed.request_body_sha256
                 ~expected_exact_attempt:parsed.expected_exact_attempt
                 ~expected_disposition:parsed.expected_disposition
             with

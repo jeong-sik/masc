@@ -432,15 +432,15 @@ let step t ~now_mono input =
        its durable receipt authorizes ACK; ignored/control events need no host
        work. No seen set consumes a retry before host acceptance. *)
     (t, match emit with [] -> ack | _ :: _ -> emit)
-  | Connected, Envelope_received ({ kind = Hello_env _; envelope_id; _ } as env) ->
+  | Connected, Envelope_received ({ kind = Hello_env _; _ } as env) ->
     (* A mid-stream hello is unexpected; ack it and log, do not change state. *)
     (t, ack_effect env @ log `Warn "unexpected hello envelope while connected")
-  | Connected, Envelope_received ({ kind = Disconnect_env { reason }; envelope_id; _ } as env) ->
+  | Connected, Envelope_received ({ kind = Disconnect_env { reason }; _ } as env) ->
     let t, delay = enter_reconnect_pending t ~now_mono ~reason in
     ( t
     , ack_effect env @ [ Close_wss; Schedule_backoff { delay_sec = delay } ]
       @ log `Info ("slack disconnect envelope: " ^ reason) )
-  | Connected, Envelope_received ({ kind = Reconnect_env; envelope_id; _ } as env) ->
+  | Connected, Envelope_received ({ kind = Reconnect_env; _ } as env) ->
     let t, delay = enter_reconnect_pending t ~now_mono ~reason:"reconnect envelope" in
     (t, ack_effect env @ [ Close_wss; Schedule_backoff { delay_sec = delay } ])
   | Connected, Envelope_received ({ kind = Interactive_env; event; envelope_id } as env) ->
@@ -460,7 +460,7 @@ let step t ~now_mono input =
          | Agent_session_title_changed _ )
      | None ->
        (t, ack_effect env))
-  | Connected, Envelope_received ({ kind = Ignored_env _; envelope_id } as env) ->
+  | Connected, Envelope_received ({ kind = Ignored_env _; _ } as env) ->
     (* Envelope type we don't surface (slash_commands): ack only. *)
     (t, ack_effect env)
   | (Disconnected | Awaiting_hello | Connected | Reconnect_pending _), Envelope_parse_error msg ->

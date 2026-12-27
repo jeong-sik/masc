@@ -26,8 +26,8 @@ let test_repeated_browser_input_remains_deliverable () =
         let executed = ref [] in
         let scope, _, target = prepare_direct_execution () in
         let on_tool_boundary = if with_boundary then
-            Some (fun ~tool_name -> Masc.Keeper_agent_run.For_testing.official_client_tool_boundary
-              ~repetition_execution:(Some scope) ~tool_name) else None in
+            Some (fun ~tool_name:_ -> Masc.Keeper_agent_run.For_testing.official_client_tool_boundary
+              ~repetition_execution:(Some scope)) else None in
         let tool, terminal_error = one_dynamic_tool ~active ~runtime_label ~name:"BrowserInteract"
           ?on_tool_boundary
           (fun input -> executed := input :: !executed;

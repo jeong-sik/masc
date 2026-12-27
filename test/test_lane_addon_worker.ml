@@ -995,7 +995,7 @@ let container_files dir =
     if Filename.check_suffix name ".json" then count + 1 else count) 0 (Sys.readdir dir)
 let switch_engine dir id = write (Filename.concat dir "engine-id") id
 
-let recover_on env dir docker ~engine ~instance_id container_id =
+let recover_on env docker ~engine ~instance_id container_id =
   Worker.recover_stop ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec
     ~mgr:(Eio.Stdenv.process_mgr env) ~instance_id ~container_id ~engine
     ~docker_command:docker ()
@@ -1015,10 +1015,10 @@ let test_a_different_engine_cannot_confirm_a_release () = with_fixture (fun env 
   switch_engine dir "fixture-engine-b";
   check bool "recovery by exact ID is refused on another engine" true
     (is_mismatch ~recorded:docker_engine_a ~observed:docker_engine_b
-       (recover_on env dir docker ~engine:docker_engine_a ~instance_id:"engine-test" (Some id)));
+       (recover_on env docker ~engine:docker_engine_a ~instance_id:"engine-test" (Some id)));
   check bool "recovery by name is refused on another engine" true
     (is_mismatch ~recorded:docker_engine_a ~observed:docker_engine_b
-       (recover_on env dir docker ~engine:docker_engine_a ~instance_id:"engine-test" None));
+       (recover_on env docker ~engine:docker_engine_a ~instance_id:"engine-test" None));
   check bool "stopping the live worker is refused on another engine" true
     (is_mismatch ~recorded:docker_engine_a ~observed:docker_engine_b (Worker.stop worker));
   check bool "the container is still there after every refused release" true (Sys.file_exists container);
@@ -1032,13 +1032,13 @@ let test_an_engine_that_changes_during_a_query_does_not_confirm_absence () =
     write (Filename.concat dir "flip-on-ls") "flip";
     check bool "an absence read while the engine changed is refused" true
       (is_mismatch ~recorded:docker_engine_a ~observed:docker_engine_b
-         (recover_on env dir docker ~engine:docker_engine_a ~instance_id:"nothing-created"
+         (recover_on env docker ~engine:docker_engine_a ~instance_id:"nothing-created"
             (Some (String.make 64 'a')))))
 
 let test_an_unreadable_engine_identity_is_not_the_recorded_one () =
   with_fixture (fun env _sw dir docker ->
     write (Filename.concat dir "engine-id") "two words";
-    match recover_on env dir docker ~engine:docker_engine_a ~instance_id:"nothing-created" None with
+    match recover_on env docker ~engine:docker_engine_a ~instance_id:"nothing-created" None with
     | Error (Worker.Lifecycle (Masc.Lane_addon_lifecycle.Engine_mismatch
         {observed = Masc.Lane_addon_lifecycle.Unreadable_engine _; _})) -> ()
     | Ok _ | Error _ -> fail "an engine that cannot name itself must not confirm absence")

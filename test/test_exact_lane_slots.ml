@@ -79,7 +79,7 @@ let failure_names passed =
           { slot
           ; failure = Slots.Cli_failed { runtime_id = _; failure = Keeper_lane_cli_oneshot.Unknown_runtime _ }
           } -> "unknown " ^ Slots.id slot
-      | Walk.Failed { slot; failure = Slots.Http_unfit { slot_id = _; reason = _ } } ->
+      | Walk.Failed { slot = _; failure = Slots.Http_unfit { slot_id = _; reason = _ } } ->
         "unfit"
       | Walk.Failed { slot; failure = _ } -> "other failure " ^ Slots.id slot
       | Walk.Held { slot; until = _ } -> "held " ^ Slots.id slot)

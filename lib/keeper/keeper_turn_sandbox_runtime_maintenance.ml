@@ -17,9 +17,7 @@ let cleanup (t : t) =
      which removes stopped containers of any kind. *)
   match get_state t with
   | Not_started -> ()
-  | Running { container_name } ->
-    set_state t Not_started;
-    ignore container_name
+  | Running _ -> set_state t Not_started
 ;;
 
 type build_cleanup_report = { cleaned : int; failed : int }
@@ -167,7 +165,7 @@ let cleanup_attached_builds ~(config : Workspace.config) ~(meta : keeper_meta)
             | Some stdin_content ->
               let root = Keeper_sandbox_microvm.keeper_work_root ~keeper_name:meta.name in
               (match apple_endpoint_of_snapshot_owned ~fs ~scope ~config ~meta
-                  ~network_mode:meta.network_mode ~container_root:(container_root_of_meta meta)
+                  ~network_mode:meta.network_mode
                   ~uid:(Unix.getuid ()) ~gid:(Unix.getgid ()) ~container_name
                   ~observation:(Apple_running_guest {timeout_sec; admission=Diagnostic_read}) with
                | Error _ as error -> error

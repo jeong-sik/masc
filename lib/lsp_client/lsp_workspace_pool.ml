@@ -343,7 +343,7 @@ let initialize_and_install t ~key ~lang_id ~workspace_root proc =
 let start_locked t ~key ~language ~workspace_root ~proc_mgr ~commands =
   let lang_id = Lsp_process_manager.lang_id_of_language language in
   match
-    Lsp_process_manager.spawn ~sw:t.sw ~servers:commands ~lang_id ~workspace_root proc_mgr
+    Lsp_process_manager.spawn ~sw:t.sw ~servers:commands ~lang_id proc_mgr
   with
   | Error err -> Error (Server_failed { lang_id; failure = Server_not_started err })
   | Ok proc -> initialize_and_install t ~key ~lang_id ~workspace_root proc

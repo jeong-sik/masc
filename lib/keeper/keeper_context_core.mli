@@ -102,7 +102,6 @@ val checkpoint_write_error_to_string
     structure is rejected as [Tool_history_invalid] before any store call. No
     repair, synthetic ToolResult, or implicit context reduction occurs here. *)
 val save_agent_core_checkpoint :
-  base_path:string ->
   keeper_name:string ->
   session:session_context ->
   agent_name:string ->
@@ -117,7 +116,6 @@ val save_agent_core_checkpoint :
     recovery copy when the payload could not be encoded; on [Stale_noop] it is
     the one that was offered. *)
 val save_agent_core_checkpoint_classified :
-  base_path:string ->
   keeper_name:string ->
   session:session_context ->
   agent_name:string ->

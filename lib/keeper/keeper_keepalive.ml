@@ -672,7 +672,6 @@ let dispatch_event_exact_unit
 let record_keeper_stopped
       ?lifecycle_token
       (entry : Keeper_registry.registry_entry)
-      ~base_path:_
       ~keeper_name
       ~detail
   : bool
@@ -708,7 +707,6 @@ let record_keeper_stopped
 let record_keeper_crashed
       ?lifecycle_token
       (entry : Keeper_registry.registry_entry)
-      ~base_path:_
       ~keeper_name
       ~failure_reason
   : unit
@@ -1169,7 +1167,6 @@ let rec start_keepalive
           record_keeper_crashed
             ~lifecycle_token:launch_token
             reg
-            ~base_path:ctx.config.base_path
             ~keeper_name:live_meta.name
             ~failure_reason;
           (match
@@ -1201,7 +1198,6 @@ let rec start_keepalive
           record_keeper_crashed
             ~lifecycle_token:launch_token
             reg
-            ~base_path:ctx.config.base_path
             ~keeper_name:live_meta.name
             ~failure_reason
         in
@@ -1210,7 +1206,6 @@ let rec start_keepalive
             (record_keeper_stopped
                ~lifecycle_token:launch_token
                reg
-               ~base_path:ctx.config.base_path
                ~keeper_name:live_meta.name
                ~detail)
         in
@@ -1378,7 +1373,6 @@ let rec start_keepalive
            record_keeper_crashed
              ~lifecycle_token:launch_token
              reg
-             ~base_path:ctx.config.base_path
              ~keeper_name:live_meta.name
              ~failure_reason:(Keeper_registry.Exception detail);
            Keepalive_fork_rejected error))

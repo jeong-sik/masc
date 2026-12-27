@@ -72,7 +72,7 @@ val label : t -> Keeper_chat_events.tool_stream_occurrence -> string option
     when no call opened there. Slack titles a task card with it. *)
 
 val tool_subject :
-  redact_text:(string -> string) -> name:string -> args:string -> string option
+  redact_text:(string -> string) -> args:string -> string option
 (** The one argument a reader identifies a call by.
 
     [redact_text] sees the argument before it is shortened. Redacting the short

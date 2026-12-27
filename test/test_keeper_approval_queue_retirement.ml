@@ -43,7 +43,6 @@ let acknowledge_wake ~base_path ~keeper_name =
       select_queue_entry
         ~base_path
         ~keeper_name
-        ~now:(Unix.gettimeofday ())
         ~ready:(fun _ -> true)
     with
     | Ok (Some selection) -> selection

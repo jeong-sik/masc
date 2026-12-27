@@ -716,7 +716,7 @@ let append_model_evidence_block evidence blocks =
     ; replay_artifact_block evidence ]
 ;;
 
-let project_model_inputs ~base_path:_ evidence messages =
+let project_model_inputs evidence messages =
   let module Approval_ids = Set.Make (String) in
   let invalid detail = Error (Agent_core.Error.Internal detail) in
   let rec prepare seen reversed = function
@@ -757,8 +757,8 @@ let project_model_inputs ~base_path:_ evidence messages =
     restore inputs [] messages
 ;;
 
-let project_model_input ~base_path evidence messages =
-  project_model_inputs ~base_path [ evidence ] messages
+let project_model_input evidence messages =
+  project_model_inputs [ evidence ] messages
 ;;
 
 let approved_resolution_fragment ~approval_id ~tool_name ~input =

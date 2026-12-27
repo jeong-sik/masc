@@ -41,6 +41,10 @@
 ; compiler cannot see that participation, so such records compare field by
 ; field.
 ;
+; Warning 27 (unused parameter) joins them: a function that takes an argument
+; and never reads it tells every caller that the argument matters. A callback
+; that has no use for one writes [_].
+;
 ; Warning 4 (fragile match) joins them: a `| _ ->` over a variant we define
 ; keeps compiling when a constructor is added, so the new case silently takes
 ; the old default. With 4 on, the compiler names every match that has to
@@ -60,25 +64,25 @@
 (env
  (dev
   (flags
-   (:standard -w +4+32+69 -warn-error +a)))
+   (:standard -w +4+27+32+69 -warn-error +a)))
  (release
   (flags
-   (:standard -w +4+32+69 -warn-error +a)))
+   (:standard -w +4+27+32+69 -warn-error +a)))
  (ci
   (flags
-   (:standard -w +4+32+69 -warn-error +a))
+   (:standard -w +4+27+32+69 -warn-error +a))
   (link_flags
    (:standard -ccopt -s))))
 
 ; Vendored packages are local copies of external sources. Keep the repository's
-; strict warning policy for MASC code, but do not turn vendor warnings 4 and 69 into a
-; project build error. The subdir stanza applies this override without editing
+; strict warning policy for MASC code, but do not turn vendor warnings 4, 27 and 69
+; into a project build error. The subdir stanza applies this override without editing
 ; the vendored dune files or weakening warning 32 in the rest of the tree.
 (subdir vendor
  (env
-  (dev (flags (:standard -w -4-69)))
-  (release (flags (:standard -w -4-69)))
-  (ci (flags (:standard -w -4-69)))))
+  (dev (flags (:standard -w -4-27-69)))
+  (release (flags (:standard -w -4-27-69)))
+  (ci (flags (:standard -w -4-27-69)))))
 
 (install
  (package masc)

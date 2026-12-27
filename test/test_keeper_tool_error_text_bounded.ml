@@ -11,7 +11,7 @@
 
     The sibling telemetry on the same call was never affected —
     [tool_io_preview_fields ~output:raw_result] routes through
-    [Observability_redact.redact_tool_output]. [error_text] was the one
+    [Observability_redact.redact_preview]. [error_text] was the one
     consumer that skipped the redactor, which also meant it skipped secret
     masking. *)
 

@@ -47,7 +47,6 @@ val render_keeper_memory :
   grid:Cell_grid.t ->
   rect:Rect.t ->
   theme:Theme.t ->
-  bp:Layout.breakpoint ->
   model:Model.t ->
   keeper:string ->
   focused:bool ->

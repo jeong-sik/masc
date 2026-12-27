@@ -45,7 +45,6 @@ let check_history_free_invariants
 
 let check_step_invariants
     ~(prev_phase : SM.phase)
-    ~prev_conditions:(_ : SM.conditions)
     ~(prev_restart_count : int)
     ~(new_phase : SM.phase)
     ~(new_conditions : SM.conditions)

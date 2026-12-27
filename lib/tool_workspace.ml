@@ -412,7 +412,7 @@ type agent_state = Workspace_assertions.agent_state =
 let inspect_state ctx =
   let actual_name, resolve_failures = safe_resolve_agent_name ctx ~session_bound:true in
   match resolve_failures with
-  | failure :: _ ->
+  | _ :: _ ->
     (* #26656: [masc_check] is an assertion surface — it must not answer
        "passed"/"failed" from a state it could not read. Any non-backlog
        observation failure is a typed error instead of a claim. *)
@@ -427,7 +427,7 @@ let inspect_state ctx =
     in
     let current_task, task_failures = safe_current_task ctx ~session_bound:true in
     (match task_failures with
-     | failure :: _ -> Error (String.concat "; " task_failures)
+     | _ :: _ -> Error (String.concat "; " task_failures)
      | [] ->
        let binding =
          resolve_current_binding

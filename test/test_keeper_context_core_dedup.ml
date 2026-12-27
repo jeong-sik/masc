@@ -318,7 +318,6 @@ let test_checkpoint_save_load_preserves_exact_messages () =
       in
       (match
          C.save_agent_core_checkpoint
-           ~base_path:base_dir
            ~keeper_name:"checkpoint-exact"
            ~session
            ~agent_name:"checkpoint-exact"
@@ -403,7 +402,6 @@ let test_checkpoint_write_accepts_exact_open_tool_cycle () =
       in
       match
         C.save_agent_core_checkpoint
-          ~base_path:base_dir
           ~keeper_name:"checkpoint-open-cycle"
           ~session
           ~agent_name:"checkpoint-open-cycle"
@@ -448,7 +446,6 @@ let test_checkpoint_write_rejects_orphan_tool_result () =
       in
       (match
          C.save_agent_core_checkpoint
-           ~base_path:base_dir
            ~keeper_name:session_id
            ~session
            ~agent_name:session_id

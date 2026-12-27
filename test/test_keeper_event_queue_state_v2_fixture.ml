@@ -3,8 +3,8 @@ module Queue = Keeper_event_queue
 module Persistence = Keeper_event_queue_persistence
 
 (* The production peek, read back as the exact pending selection. *)
-let select_ready ~now ~ready state =
-  Option.bind (Keeper_event_queue_state.peek_when ~now ~ready state) (fun source ->
+let select_ready ~ready state =
+  Option.bind (Keeper_event_queue_state.peek_when ~ready state) (fun source ->
     List.find_opt
       (fun (selection : Keeper_event_queue_state.pending_selection) ->
          Keeper_event_queue.stimulus_identity_equal selection.source source)
@@ -12,9 +12,9 @@ let select_ready ~now ~ready state =
 ;;
 
 (* The production loader with the production peek. *)
-let select_queue_entry ~base_path ~keeper_name ~now ~ready =
+let select_queue_entry ~base_path ~keeper_name ~ready =
   Keeper_event_queue_persistence.load_state_result ~base_path ~keeper_name
-  |> Result.map (select_ready ~now ~ready)
+  |> Result.map (select_ready ~ready)
 ;;
 
 (* Prompts moved from code into config/prompts; load them so keeper world event
@@ -51,8 +51,8 @@ let post_ids queue =
   Queue.to_list queue |> List.map (fun (item : Queue.stimulus) -> item.post_id)
 ;;
 
-let select ?(now = Unix.gettimeofday ()) state =
-  select_ready ~now ~ready:(fun _ -> true) state
+let select state =
+  select_ready ~ready:(fun _ -> true) state
   |> require_some "pending selection"
 ;;
 

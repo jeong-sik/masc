@@ -6,7 +6,7 @@ include Server_routes_http_keeper_stream
 
 module Http = Http_server_eio
 
-let add_routes_with_transport ~port:_ ~host:_ ~sw ~transport_sw ~clock router =
+let add_routes_with_transport ~sw ~transport_sw ~clock router =
   (* Register connectors before routes are wired up *)
   Channel_gate_connector.register_rows (module Channel_gate_discord_state);
   Channel_gate_connector.register_rows (module Channel_gate_imessage_state);
@@ -54,10 +54,10 @@ let add_routes_with_transport ~port:_ ~host:_ ~sw ~transport_sw ~clock router =
   |> Server_dashboard_http_candle_config.add_routes ~sw ~clock
   |> Server_routes_http_routes_corp_farm.add_routes
 
-let make_routes_with_transport ~port ~host ~sw ~transport_sw ~clock =
+let make_routes_with_transport ~sw ~transport_sw ~clock =
   Http.Router.create ()
-  |> add_routes_with_transport ~port ~host ~sw ~transport_sw ~clock
+  |> add_routes_with_transport ~sw ~transport_sw ~clock
 
-let make_routes ~port ~host ~sw ~clock =
-  make_routes_with_transport ~port ~host ~sw ~transport_sw:sw ~clock
+let make_routes ~sw ~clock =
+  make_routes_with_transport ~sw ~transport_sw:sw ~clock
 ;;

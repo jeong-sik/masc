@@ -50,7 +50,7 @@ let config_root_of (config : Workspace.config) =
 (* The observers read [Query.patchbay] again. The frame names no cable and
    counts no effect: the reader takes both from its own read. A failed
    broadcast is counted and logged by [Workspace_dataset_event.announce]. *)
-let broadcast_patchbay_updated ~effect_count:_ =
+let broadcast_patchbay_updated () =
   Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
 
 let trigger_addon_refresh ~(config : Workspace.config) ~authority ~run_id
@@ -807,7 +807,7 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
             match effects with
             | [] -> ()
             | _ :: _ ->
-                broadcast_patchbay_updated ~effect_count:(List.length effects))
+                broadcast_patchbay_updated ())
           effects
       in
       {

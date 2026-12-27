@@ -21,7 +21,7 @@ let progress_keeper_tool_names_for_contract =
 (** Official tools stop the host loop only on an explicit terminal effect,
     which the host derives itself. Repetition observation failures stop the
     turn here; receipts alone never do. *)
-let official_client_tool_boundary ~repetition_execution ~tool_name:_ =
+let official_client_tool_boundary ~repetition_execution =
   match Option.bind repetition_execution Keeper_repetition_scope.Execution.failure with
   | Some error ->
     Error (Agent_core.Error.Internal (Keeper_repetition_snapshot.error_to_string error))
@@ -576,7 +576,6 @@ let run_turn
       ?on_gate_deferred
       ~turn_ctx_cell
       ~ctx_work
-      ~session
       ~turn_system
       ~user_message
       ~input_speaker
@@ -584,7 +583,6 @@ let run_turn
       ~history_messages
       ~shared_context
       ~accepted_receipt_waits:(Keeper_turn_resume.accepted_receipt_waits resume)
-      ~start_turn_count
       ~keeper_turn_id:manifest_keeper_turn_id
       ~turn_kind
       ~runtime_id
@@ -747,8 +745,8 @@ let run_turn
     Keeper_turn_record.leave_one turn_record (fun () ->
        (* Section 3: Dispatch — call Keeper_turn_driver.run_named / Agent.run. *)
        let turn_result =
-         let on_official_client_tool_boundary ~tool_name =
-           official_client_tool_boundary ~repetition_execution ~tool_name
+         let on_official_client_tool_boundary ~tool_name:_ =
+           official_client_tool_boundary ~repetition_execution
          in
          let cooperative_yield_probe =
            Some

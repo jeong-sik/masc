@@ -142,11 +142,10 @@ let iso8601_of_ms ms =
   | None -> ""
 ;;
 
-let play_origin_of_request request =
+let play_origin () =
   match Env_config_core.masc_http_base_url_opt () with
   | Some base -> Ok base.Public_base_url.text
   | None ->
-    ignore request;
     (match Server_request_authority.current () with
      | Some authority ->
        Ok
@@ -157,7 +156,7 @@ let play_origin_of_request request =
      | None -> Error Play_invite.No_public_base_url)
 ;;
 
-let issue_multi_account ~zone ~now_ms ~author ~config ~request ~body =
+let issue_multi_account ~zone ~now_ms ~author ~config ~body =
   match Yojson.Safe.from_string body with
   | exception Yojson.Json_error detail ->
     refuse Server_refusal.Code.Invalid_request detail
@@ -178,7 +177,7 @@ let issue_multi_account ~zone ~now_ms ~author ~config ~request ~body =
                  Masc_domain.max_token_expiry_hours
                  hours)
           else (
-            match play_origin_of_request request with
+            match play_origin () with
             | Error gap ->
               refuse
                 ~status:`Conflict
@@ -373,7 +372,6 @@ let add_routes router =
                      ~now_ms
                      ~author:(Authz_records.Author.Authenticated caller.Auth_gate.principal)
                      ~config
-                     ~request
                      ~body
                  | None, (Some _ | None) | Some _, None -> server_starting)
              in

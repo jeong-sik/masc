@@ -44,7 +44,7 @@ let make_backend () =
                 recovery=ref [] } in
   let backend : Runtime.For_testing.backend = {
     start = (fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id:_ ~(package : Types.package) ~binding:_ ~on_authority ~is_live_instance:_ ~on_created ->
-      let released, release = Eio.Promise.create () in
+      let _, release = Eio.Promise.create () in
       let stopped = ref false in
       Hashtbl.add state.modes instance_id package.id;
       let connection : Runtime.For_testing.connection = {browser=None;

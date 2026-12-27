@@ -87,8 +87,8 @@ let with_seeded_owner ?(registered = true) ?latched_reason ?(arrived_at = 1.) ~p
 ;;
 
 (* The production peek, read back as the exact pending selection. *)
-let select_ready ~now ~ready state =
-  Option.bind (Keeper_event_queue_state.peek_when ~now ~ready state) (fun source ->
+let select_ready ~ready state =
+  Option.bind (Keeper_event_queue_state.peek_when ~ready state) (fun source ->
     List.find_opt
       (fun (selection : Keeper_event_queue_state.pending_selection) ->
          Keeper_event_queue.stimulus_identity_equal selection.source source)
@@ -108,7 +108,6 @@ let with_pending_lane ?registered ?latched_reason ?arrived_at ~paused f =
            ~keeper_name
          |> require_ok "load pending accepted source incarnation"
          |> select_ready
-              ~now:(Unix.gettimeofday ())
               ~ready:(Queue.stimulus_identity_equal source)
          |> require_some "select pending accepted source"
          |> fun selection -> selection.admitted_revision

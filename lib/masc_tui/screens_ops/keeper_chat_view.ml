@@ -222,7 +222,7 @@ let render_chat_tab ?history_rows grid ~(rect : Rect.t) ~(theme : Theme.t)
       render_empty_chat_context grid ~rect:body_rect ~theme ~model ~name
         ~hist_obs keeper_opt
     else begin
-      Keeper_transcript_rows.draw_transcript_rows_arr grid ~rect:body_rect ~theme ~model ~pad_x
+      Keeper_transcript_rows.draw_transcript_rows_arr grid ~rect:body_rect ~theme ~pad_x
         ~scroll:model.fleet.chat_scroll_offset all_rows_arr;
       let max_s = Int.max 0 (total_r - body_rect.h) in
       let clamped_s = Int.max 0 (Int.min max_s model.fleet.chat_scroll_offset) in

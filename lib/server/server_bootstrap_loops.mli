@@ -136,7 +136,6 @@ val start_keeper_loops :
   claimed_persistence:claimed_keeper_persistence ->
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
-  net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
   proc_mgr:Eio_unix.Process.mgr_ty Eio.Process.mgr ->
   Mcp_server.server_state -> unit
 (** Spawn the keepalive bootstrap, supervisor sweep, and tool-execution

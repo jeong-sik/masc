@@ -150,8 +150,7 @@ let test_once_replay_crosses_the_barrier_again_after_a_transition () =
       |> require_ok label |> ignore
     in
     let complete_next applied_at =
-      let selection = select_queue_entry ~base_path ~keeper_name
-        ~now:applied_at ~ready:(fun _ -> true)
+      let selection = select_queue_entry ~base_path ~keeper_name ~ready:(fun _ -> true)
         |> require_ok "select" |> require_some "selection" in
       Persistence.terminalize_pending_turn_completed_result
         ~base_path ~keeper_name ~applied_at ~selection ()

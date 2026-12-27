@@ -314,8 +314,7 @@ let handle_in_process ctx descriptor args =
       (Keeper_tool_in_process_runtime.handle_context_status_with_outcome
          ~config:ctx.config
          ~meta:ctx.meta
-         ~ctx_work:ctx.ctx_work
-         ~args)
+         ~ctx_work:ctx.ctx_work)
   | Tool_peer_artifact ->
     Some (Keeper_peer_artifact.handle ~config:ctx.config ~meta:ctx.meta
       ~turn_sandbox_factory:ctx.turn_sandbox_factory ~args
@@ -332,8 +331,6 @@ let handle_in_process ctx descriptor args =
   | Tool_skill_validate ->
     Some
       (Keeper_skill_validate.handle
-         ~descriptors:(Keeper_capability_surface.descriptors ctx.capability_surface)
-         ~draft_context:(Some (ctx.capability_surface, ctx.meta.name))
          ~config:ctx.config
          ~args)
   | Tool_identity_link ->
@@ -368,7 +365,6 @@ let handle_in_process ctx descriptor args =
     Some
       (Keeper_skill_publish.handle
          ~capability_surface:(Some ctx.capability_surface)
-         ~descriptors:(Keeper_capability_surface.descriptors ctx.capability_surface)
          ~config:ctx.config
          ~keeper_name:ctx.meta.name
          ~args)
@@ -376,7 +372,6 @@ let handle_in_process ctx descriptor args =
     Some
       (Keeper_skill_update.handle
          ~capability_surface:(Some ctx.capability_surface)
-         ~descriptors:(Keeper_capability_surface.descriptors ctx.capability_surface)
          ~config:ctx.config
          ~keeper_name:ctx.meta.name
          ~args)
@@ -391,7 +386,6 @@ let handle_in_process ctx descriptor args =
     Some
       (Keeper_tool_memory_runtime.keeper_memory_search_with_outcome
          ?turn_ref:ctx.turn_ref
-         ?clock:ctx.clock
          ~config:ctx.config
          ~meta:ctx.meta
          ~ctx_work:ctx.ctx_work

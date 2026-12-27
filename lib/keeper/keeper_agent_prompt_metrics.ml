@@ -279,7 +279,6 @@ let add_segment_metric
       { bytes = prev.bytes + metric.bytes; fingerprint = None }
 
 let metric_of_block
-    ~role:(_ : Agent_core.Types.role)
     (block : Agent_core.Types.content_block) : prompt_segment_metrics =
   let bytes =
     match block with
@@ -397,7 +396,7 @@ let build_ctx_segments
           let bucket =
             input_component_of_block ~role:message.role ~origin:message.origin block
           in
-          let metric = metric_of_block ~role:message.role block in
+          let metric = metric_of_block block in
           if metric.bytes > 0 then add_segment_metric totals ~bucket metric)
         message.content)
     input_messages;

@@ -2093,7 +2093,7 @@ let test_goal_confirmation_roundtrip () =
             ~query:Masc_tui_protocol.Planning_graphql_query.query ()
         in
         match
-          Wire_planning.decode_planning_graphql ~observed_at
+          Wire_planning.decode_planning_graphql
             (Yojson.Safe.from_string response.body)
         with
         | Error e -> Alcotest.fail ("planning decode failed: " ^ e)

@@ -14,25 +14,16 @@ val metric_agent_core_bridge_cancel : string
 val metric_agent_core_sse_relay_retries : string
 val metric_agent_core_sse_relay_drops : string
 
-(** Histogram populated from AGENT_CORE [InferenceTelemetry] events that are
-    intentionally not relayed over SSE. Labels: [model_bucket], [phase], and
-    [token_bucket]. Cardinality bound: 8 model buckets * 2 phases * 5 token
-    buckets = 80 labelled series. *)
 val metric_agent_core_sse_relay_queue_depth : string
 
-(** Histogram populated from AGENT_CORE [InferenceTelemetry] events that are
-    intentionally not relayed over SSE. Labels: [model_bucket], [phase], and
-    [token_bucket]. Cardinality bound: 8 model buckets * 2 phases * 5 token
-    buckets = 80 labelled series. *)
-
 (** Histogram populated from AGENT_CORE [InferenceTelemetry.prompt_ms] and
-    [prompt_tokens]. Labels: [model_bucket] only. *)
+    [prompt_tokens]. *)
 val metric_agent_core_inference_prompt_tok_per_sec : string
 
 (** Histogram populated from AGENT_CORE [InferenceTelemetry.decode_tok_s] or
-    [decode_ms] plus [completion_tokens]. Labels: [model_bucket] only. *)
+    [decode_ms] plus [completion_tokens]. *)
 val metric_agent_core_inference_decode_tok_per_sec : string
 
 (** Histogram populated from [AgentCompleted] [usage.cost_usd].
-    Labels: [provider] and [model_bucket]. *)
+    Labelled [provider]. *)
 val metric_agent_core_inference_cost_usd : string

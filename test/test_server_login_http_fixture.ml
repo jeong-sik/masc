@@ -713,8 +713,6 @@ let with_unified_router ~t ~sw ?state f =
       Runtime_account_access.For_testing.with_published access (fun () ->
         let router =
           Server_routes_http.make_routes
-            ~port:0
-            ~host:""
             ~sw
             ~clock:(Eio.Stdenv.clock t.env)
           |> Server_route.get

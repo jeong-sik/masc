@@ -233,7 +233,7 @@ let test_wire_work () =
         }
       }|} kind (Yojson.Safe.to_string resume_phase)
     in
-    Wire_planning.decode_planning_graphql ~observed_at:t0 (parse_json json)
+    Wire_planning.decode_planning_graphql (parse_json json)
   in
   let check_resume kind expected =
     let snapshot, _ = expect_ok kind (read_goal kind (Some "VERIFYING")) in
@@ -1381,7 +1381,7 @@ let test_live_round1_wire_payloads () =
   in
   let snap, live_counts =
     expect_ok "live planning snapshot via GraphQL"
-      (Wire_planning.decode_planning_graphql ~observed_at:t0 live_planning_json)
+      (Wire_planning.decode_planning_graphql live_planning_json)
   in
   Alcotest.(check int) "live backlog done = 5" 5 live_counts.done_total;
   Alcotest.(check int) "3 live goals decoded" 3 (List.length snap.goals);

@@ -185,7 +185,7 @@ let project_receipt token config (receipt : Keeper_paused_work_disposition_recei
       Ok current
   in
   let* entry = registered_owner_opt config receipt in
-  let* committed =
+  let* _ =
     if current.paused
     then
       let* _paused = paused_meta receipt current in

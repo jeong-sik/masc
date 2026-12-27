@@ -207,7 +207,6 @@ val spawn :
   sw:Eio.Switch.t ->
   servers:servers ->
   lang_id:string ->
-  workspace_root:string ->
   Eio_unix.Process.mgr_ty Eio.Resource.t ->
   (lsp_process, spawn_error) result
 

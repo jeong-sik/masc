@@ -261,7 +261,7 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
       let planning =
         Planning_reads.fetch_planning_with_tasks ~observed_at
           ~fetch_planning:(fun () ->
-            Planning_reads.fetch_planning_graphql ~observed_at ~timeout_sec t ~epoch ~path)
+            Planning_reads.fetch_planning_graphql ~timeout_sec t ~epoch ~path)
           ~fetch_tasks:(fun () -> Planning_reads.fetch_planning_tasks ~timeout_sec t ~epoch)
       in
       reply (Reply_planning planning)

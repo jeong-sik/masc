@@ -46,18 +46,15 @@ val approval_preview_of_json : max_len:int -> Yojson.Safe.t -> string
     stays in view, and then cut to [max_len] bytes per string and as a whole. Markers stay whole, as in
     {!preview_json_strings}. *)
 
-val redact_tool_input : tool_name:string -> Yojson.Safe.t -> string option
+val redact_tool_input : Yojson.Safe.t -> string
 (** Produce a redacted preview of tool input JSON. The secrets a command in it is
     given are masked too ({!Command_secret_mask.redact_json}). *)
 
-val redact_tool_output : tool_name:string -> string -> string option
-(** Produce a redacted preview of tool output text. *)
-
-val redacted_tool_input_json : tool_name:string -> Yojson.Safe.t -> Yojson.Safe.t option
+val redacted_tool_input_json : Yojson.Safe.t -> Yojson.Safe.t
 (** Produce a redacted structured copy of tool input JSON, with the same masks as
     {!redact_tool_input}. *)
 
-val redacted_tool_output_json : tool_name:string -> string -> Yojson.Safe.t option
+val redacted_tool_output_json : string -> Yojson.Safe.t
 (** Produce a redacted structured copy of tool output when it is JSON,
     otherwise a redacted string. *)
 

@@ -223,9 +223,8 @@ let test_turn_runtime_projects_keeper_secret_dir () =
   Alcotest.(check bool) "turn container mounts file read-only" true
     (String_util.contains_substring log
        (ssh_path ^ ":/home/keeper/.ssh/id_ed25519:ro"));
-  let container_root = Keeper_sandbox.container_root meta.name in
   let container_masc_dir =
-    Keeper_sandbox_runtime.container_masc_config_dir ~container_root
+    Keeper_sandbox_runtime.container_masc_config_dir
     |> Filename.dirname
   in
   let github_container_dir =
@@ -334,9 +333,8 @@ let test_turn_runtime_redacts_the_stable_identity_mount () =
     (String_util.contains_substring other_raw other_token);
   if not (String_util.contains_substring other_raw "[REDACTED]")
   then Alcotest.failf "the other account's token was not redacted: %s" other_raw;
-  let container_root = Keeper_sandbox.container_root meta.name in
   let container_masc_dir =
-    Keeper_sandbox_runtime.container_masc_config_dir ~container_root
+    Keeper_sandbox_runtime.container_masc_config_dir
     |> Filename.dirname
   in
   let github_container_dir =

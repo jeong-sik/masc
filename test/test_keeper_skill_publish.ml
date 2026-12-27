@@ -115,7 +115,7 @@ let args ?(package_id = "proposed") ?(evidence = [ `String "memory:fact-1" ]) so
 ;;
 
 let call config args =
-  let result = Keeper_skill_publish.handle ~capability_surface:None ~descriptors:(Keeper_tool_descriptor.all_descriptors ()) ~config ~keeper_name ~args in
+  let result = Keeper_skill_publish.handle ~capability_surface:None ~config ~keeper_name ~args in
   match result.Keeper_tool_execution.data with
   | Some data -> result, data
   | None -> fail "missing typed result"
@@ -578,7 +578,7 @@ let test_refusal_names_the_path_and_why () =
   in
   let error =
     match
-      Server_skill_editor.create ~expected_kind:None ~descriptors:(Keeper_tool_descriptor.all_descriptors ())
+      Server_skill_editor.create ~expected_kind:None
         ~base_path
         ~source_id
         ~package_id:"blocked"
@@ -628,7 +628,6 @@ let call_update config args =
   let result =
     Keeper_skill_update.handle
       ~capability_surface:None
-      ~descriptors:(Keeper_tool_descriptor.all_descriptors ())
       ~config
       ~keeper_name
       ~args
@@ -737,7 +736,6 @@ let test_update_edits_a_skill_outside_the_selection () =
        let result =
          Keeper_skill_update.handle
            ~capability_surface:(Some surface)
-           ~descriptors:(Keeper_capability_surface.descriptors surface)
            ~config
            ~keeper_name
            ~args:(update_args corrected (revision_of original))

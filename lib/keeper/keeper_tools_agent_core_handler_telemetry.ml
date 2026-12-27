@@ -60,22 +60,10 @@ let tool_io_preview_fields ~tool_name ~input ?output () =
   if is_board_tool tool_name then [ "tool_io_redacted", `Bool true ]
   else
   Domain_pool_ref.submit_cpu_to_end_or_inline ~name:__FUNCTION__ @@ fun () ->
-  let input_preview = Observability_redact.redact_tool_input ~tool_name input in
-  let output_preview =
-    match output with
-    | Some output -> Observability_redact.redact_tool_output ~tool_name output
-    | None -> None
-  in
-  let input_json = Observability_redact.redacted_tool_input_json ~tool_name input in
-  let output_json =
-    match output with
-    | Some output -> Observability_redact.redacted_tool_output_json ~tool_name output
-    | None -> None
-  in
-  json_field "tool_args" input_json
-  @ json_field "tool_result" output_json
-  @ string_preview_field "tool_args_preview" input_preview
-  @ string_preview_field "tool_output_preview" output_preview
+  json_field "tool_args" (Some (Observability_redact.redacted_tool_input_json input))
+  @ json_field "tool_result" (Option.map Observability_redact.redacted_tool_output_json output)
+  @ string_preview_field "tool_args_preview" (Some (Observability_redact.redact_tool_input input))
+  @ string_preview_field "tool_output_preview" (Option.map Observability_redact.redact_preview output)
 ;;
 
 let agent_core_invocation_fields = function

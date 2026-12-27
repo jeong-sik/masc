@@ -184,7 +184,7 @@ let record_rendered ~now_ns ~render_us ~diff_us ~dirty_cells ~bytes_emitted t =
     max_render_us = max t.max_render_us render_us;
   }
 
-let record_skipped_backpressure ~now_ns:_ t =
+let record_skipped_backpressure t =
   {
     t with
     dirty = true;

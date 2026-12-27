@@ -213,7 +213,7 @@ let test_execute_without_catalog_image_fails_before_docker () =
 
 let test_execute_legacy_skips_docker () =
   setup ~sandbox:Keeper_types_profile_sandbox.Remote_ssh
-  @@ fun ~config ~meta ~playground ->
+  @@ fun ~config ~meta ~playground:_ ->
   let outside_cwd = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir outside_cwd) @@ fun () ->
   let raw =

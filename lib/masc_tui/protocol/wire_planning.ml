@@ -73,7 +73,7 @@ let map_graphql_backlog_counts (tb : Planning_graphql_t.task_backlog_counts) :
   let* cancelled = check_nonneg "cancelled" tb.Planning_graphql_t.cancelled in
   Ok { todo; claimed; in_progress; awaiting_verification; done_total; cancelled }
 
-let decode_planning_graphql ~observed_at:_ json =
+let decode_planning_graphql json =
   let* normalized = Planning_graphql_normalize.extract_normalized_data json in
   let* (root : Planning_graphql_t.query_root) =
     try

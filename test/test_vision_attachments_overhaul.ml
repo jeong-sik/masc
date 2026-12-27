@@ -323,7 +323,6 @@ let test_checkpoint_preserves_images_without_eviction () =
   let saved =
     match
       Keeper_context_core.save_agent_core_checkpoint
-        ~base_path:base_dir
         ~keeper_name:"alpha"
         ~session
         ~agent_name:"alpha"

@@ -135,7 +135,7 @@ let validate_registry_entry ~base_path name (entry : registry_entry) =
     validate_runtime_fields entry.meta.runtime
 ;;
 
-let validate_registry_meta ~base_path:_ name (meta : keeper_meta) =
+let validate_registry_meta name (meta : keeper_meta) =
   let expected_name = String.trim name in
   if not (String.equal (String.trim meta.name) expected_name)
   then Error (Name_mismatch { expected = expected_name; actual = meta.name })
@@ -157,15 +157,15 @@ let record_invalid_registry_entry ~operation ~name reason =
     name
     (registry_entry_validation_error_to_string reason)
 
-let canonicalize_registry_meta ~operation ~base_path name (meta : keeper_meta) =
-  match validate_registry_meta ~base_path name meta with
+let canonicalize_registry_meta ~operation name (meta : keeper_meta) =
+  match validate_registry_meta name meta with
   | Ok () -> meta
   | Error
       ((Name_mismatch _ | Meta_validation_failed _) as reason) ->
       let expected_name = String.trim name in
       let repaired = { meta with name = expected_name } in
       record_invalid_registry_entry ~operation ~name reason;
-      (match validate_registry_meta ~base_path name repaired with
+      (match validate_registry_meta name repaired with
        | Ok () -> repaired
        | Error repair_reason ->
            record_invalid_registry_entry ~operation ~name repair_reason;
@@ -492,7 +492,7 @@ let register_with_state_result
   let input_base_path = base_path in
   let resolved_path = Registry_base_path.of_input_exn input_base_path in
   let base_path = Registry_base_path.to_string resolved_path in
-  let meta = canonicalize_registry_meta ~operation:"register" ~base_path name meta in
+  let meta = canonicalize_registry_meta ~operation:"register" name meta in
   match
     Keeper_lifecycle_reservation.authorize_for_base_path
       ?token:lifecycle_token
@@ -807,7 +807,7 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
   let resolved_path = Registry_base_path.of_input_exn input_base_path in
   let base_path = Registry_base_path.to_string resolved_path in
   let meta =
-    canonicalize_registry_meta ~operation:"register_restarting" ~base_path name meta
+    canonicalize_registry_meta ~operation:"register_restarting" name meta
   in
   let key = registry_key_for_base_path ~base_path:resolved_path name in
   match

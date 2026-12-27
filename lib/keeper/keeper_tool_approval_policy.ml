@@ -186,7 +186,6 @@ let question_for ~redact_text ~tool_name ~input =
   let subject =
     Keeper_chat_tool_trail.tool_subject
       ~redact_text:(fun text -> mark_line_ends (redact_text text))
-      ~name:tool_name
       ~args:(Yojson.Safe.to_string (redact_input ~redact_text input))
   in
   match subject with

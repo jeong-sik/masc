@@ -140,7 +140,6 @@ let test_immediate_arrival_precedes_pending_normal_entries () =
       select_queue_entry
         ~base_path
         ~keeper_name
-        ~now:(Unix.gettimeofday ())
         ~ready:(fun _ -> true)
       |> require_ok "select head"
       |> require_some "head selection"
@@ -168,7 +167,6 @@ let test_durable_reprioritize_is_source_incarnation_fenced () =
     in
     let selection =
       select_ready
-        ~now:(Unix.gettimeofday ())
         ~ready:(Queue.stimulus_identity_equal second)
         state
       |> require_some "select exact priority source"
@@ -243,7 +241,6 @@ let test_durable_turn_terminal_restart () =
       select_queue_entry
         ~base_path
         ~keeper_name
-        ~now:(Unix.gettimeofday ())
         ~ready:(fun _ -> true)
       |> require_ok "peek turn source"
       |> require_some "turn selection"
@@ -330,7 +327,6 @@ let test_durable_turn_terminal_restart () =
       select_queue_entry
         ~base_path
         ~keeper_name
-        ~now:(Unix.gettimeofday ())
         ~ready:(Queue.stimulus_identity_equal selection.source)
       |> require_ok "select re-enqueued identical source"
       |> require_some "later identical selection"
@@ -372,7 +368,6 @@ let test_durable_inflight_selection_rejects_reinserted_source () =
       select_queue_entry
         ~base_path
         ~keeper_name
-        ~now:(Unix.gettimeofday ())
         ~ready:(fun _ -> true)
       |> require_ok "select first source incarnation"
       |> require_some "first source selection"
@@ -430,7 +425,6 @@ let test_durable_completed_turn_projects_reaction_ack () =
       select_queue_entry
         ~base_path
         ~keeper_name
-        ~now:(Unix.gettimeofday ())
         ~ready:(fun _ -> true)
       |> require_ok "select completed turn source"
       |> require_some "completed turn selection"
@@ -509,7 +503,6 @@ let test_owner_terminalizes_consecutive_turns_without_projection_gap () =
         select_queue_entry
           ~base_path
           ~keeper_name
-          ~now:(Unix.gettimeofday ())
           ~ready:(fun _ -> true)
         |> require_ok "select consecutive turn source"
         |> require_some "consecutive turn selection"

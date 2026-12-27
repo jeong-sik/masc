@@ -7,7 +7,7 @@ module H = Domain_helpers
 
 (* --- 3. Memory (World MVCC Conflicts with Violet/Amber Rails + Stacked_bar Heat) --- *)
 
-let writer_state_display ~lang = function
+let writer_state_display = function
   | Wire_world_memory.Writer_open ->
       (Glyph.Live_working, Theme.Status_active, Say.make ~ko:"열림" ~en:"Open")
   | Wire_world_memory.Writer_idle ->
@@ -428,7 +428,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                           Option.equal String.equal k.memory_diff_keeper
                             (Some w.keeper)
                         in
-                        let g, tone, lbl = writer_state_display ~lang w.state in
+                        let g, tone, lbl = writer_state_display w.state in
                         let snap_s =
                           match w.snapshot_file with
                           | Some (Wire_world_memory.Snapshot_file_present { sha; _ })
@@ -546,7 +546,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
              let tone, summary =
                match ans with
                | Wire_world_memory.Memory_act_done st ->
-                   let _, t, l = writer_state_display ~lang st in
+                   let _, t, l = writer_state_display st in
                    (t, Printf.sprintf "%s -> %s" kp (Say.resolve lang l))
                | Wire_world_memory.Memory_act_refused { code; detail } ->
                    let d = match detail with Some s -> " · " ^ s | None -> "" in
@@ -630,7 +630,7 @@ let draw_temporal_memory_diff ~(model : Model.t) ~grid ~cache
     match k.memory_diff_keeper with
     | Some keeper ->
         Masc_tui_screens_core.Memory_explorer.render_keeper_memory ~grid
-          ~rect:content ~theme ~bp ~model ~keeper ~focused
+          ~rect:content ~theme ~model ~keeper ~focused
           ~diff_scroll:k.diff_scroll_offset
     | None ->
         Masc_tui_screens_core.Memory_explorer.render_world_diff_body ~grid

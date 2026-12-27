@@ -438,7 +438,7 @@ let test_local_snapshot_cleanup_does_not_follow_replacement_symlink () =
 ;;
 
 let test_observe_does_not_provision_missing_identity () =
-  with_temp_base @@ fun base_path config ->
+  with_temp_base @@ fun _base_path config ->
   let keeper_name = "observe-missing-identity" in
   let config_dir = Github.config_dir ~config ~keeper_name in
   Alcotest.(check bool) "identity starts absent" false (Sys.file_exists config_dir);
@@ -589,7 +589,7 @@ let test_persistent_gitconfig_follows_a_host_change () =
 ;;
 
 let test_tool_projection_uses_safe_existing_identity () =
-  with_temp_base @@ fun base_path config ->
+  with_temp_base @@ fun _base_path config ->
   let keeper_name = "configured-identity" in
   let host_dir =
     match Github.ensure_config_dir ~config ~keeper_name with
@@ -810,7 +810,7 @@ let test_tool_projection_rejects_malformed_identity () =
 ;;
 
 let test_tool_projection_rejects_permissive_identity () =
-  with_temp_base @@ fun base_path config ->
+  with_temp_base @@ fun _base_path config ->
   let keeper_name = "permissive-identity" in
   let config_dir =
     match Github.ensure_config_dir ~config ~keeper_name with
@@ -851,7 +851,7 @@ let write_hosts ~config ~keeper_name content =
 (* The shape `gh auth login --insecure-storage` writes: the token sits under
    the host. *)
 let test_stored_token_reads_the_host_scalar () =
-  with_temp_base @@ fun base_path config ->
+  with_temp_base @@ fun _base_path config ->
   let keeper_name = "token-host" in
   write_hosts ~config ~keeper_name "github.com:\n  oauth_token: gho_fixture\n";
   match Github.stored_token ~config ~keeper_name ~hostname:"github.com" with

@@ -48,7 +48,6 @@ let read_private_jsonl_slice_locked_with_io ~io path ~from =
       test_exec_home_guard ~op:"read_private_jsonl_slice_locked" path;
       run_blocking_private_file_transaction
         ~label:"fs-compat-private-jsonl-read"
-        ~path
         (fun () ->
            with_append_path_mutex path (fun () ->
              evict_inactive_cached_writer_for_path path;
@@ -172,7 +171,6 @@ let read_private_jsonl_locked_with_errors
     test_exec_home_guard ~op:"read_private_jsonl_rows_locked" path;
     run_blocking_private_file_transaction
       ~label:"fs-compat-private-jsonl-rows-read"
-      ~path
       (fun () ->
          with_append_path_mutex path (fun () ->
            evict_inactive_cached_writer_for_path path;

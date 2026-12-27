@@ -23,7 +23,7 @@ let output_for_status ~(status : Unix.process_status) ~(stdout : string)
    error line stays first so a consumer reading only the head still sees the
    failure. Nothing is truncated here beyond the capture buffer's own caps --
    this is the same text a successful call would have returned. *)
-let process_error_output ?(stderr = "") ?(partial_stdout = "") ~label:_ ~reason
+let process_error_output ?(stderr = "") ?(partial_stdout = "") ~reason
     () =
   let stderr = String.trim stderr in
   let partial_stdout = String.trim partial_stdout in

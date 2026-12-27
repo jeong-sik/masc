@@ -36,7 +36,7 @@ let is_change (delivery : Masc.Sse.delivery) =
 (* Calls [f] with the stream of an observer session of the workspace, as a
    terminal reader holds one. The invalidation reaches observer sessions, not
    external subscribers. Only changes made after the call are delivered. *)
-let observing ~(config : Masc.Workspace.config) f =
+let observing f =
   let session_id = Printf.sprintf "schedules-announce-%d" (Unix.getpid ()) in
   let auth = Masc_test_deps.gate_principal "schedules-announce" in
   ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());
@@ -108,7 +108,7 @@ let insert config schedule_id =
 let test_each_write_is_announced_and_read () =
   with_workspace (fun clock config ->
     check (list string) "the list starts empty" [] (listed_ids config);
-    observing ~config (fun stream ->
+    observing (fun stream ->
       let read () = listed_ids config in
       let heard = ref [] in
       insert config "announced-first";
@@ -132,7 +132,7 @@ let test_a_tick_that_changes_nothing_is_not_announced () =
       let first = tick Server_bootstrap_maintenance.initial_schedule_runner_state in
       (* Lets a store write of the first tick be announced before listening. *)
       Eio.Time.sleep clock 0.05;
-      observing ~config (fun stream ->
+      observing (fun stream ->
         let heard = ref [] in
         ignore (tick first : Server_bootstrap_maintenance.schedule_runner_state);
         (* Lets a store write of this tick be announced too. *)

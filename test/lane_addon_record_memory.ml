@@ -11,11 +11,14 @@ let source = "keeper-local-id"
 let facet = "local-facet"
 let actor = "operator-recording-the-claim"
 
-let write ?(scope = "workspace") (config : Masc.Workspace.config) at fact_id claim =
+let proposal keeper_id : Masc.World_memory_types.proposal =
+  { keeper_id; source_fact_ids = [source] }
+
+let write ?(scope = "workspace") ?(provenance = Masc.World_memory_types.Proposed_by (proposal proposer))
+    (config : Masc.Workspace.config) at fact_id claim =
   written (Memory.upsert_fact ~base_path:config.base_path ~now:at ~actor ~fact_id ~claim
     ~category:Code_change ~facets:[facet] ~scope
-    ~provenance:(Proposed_by { keeper_id = proposer; source_fact_ids = [source] })
-    ~lifecycle:Working)
+    ~provenance ~lifecycle:Working)
 
 let transition (config : Masc.Workspace.config) at fact_id to_lifecycle =
   ignore (written (Memory.transition_fact_lifecycle ~base_path:config.base_path ~now:at ~actor
@@ -77,6 +80,24 @@ let visibility config =
   let after, _, rows = page config grant next in
   check string "the next public edit is eligible" "wf-released" (id (only rows));
   no_changes (page config grant after)
+
+let access (config : Masc.Workspace.config) =
+  let module Accounts = Masc_test_rbac_fixture in
+  let module Fact = Masc.World_memory_types in
+  Accounts.with_fixture ~base_path:config.base_path ~operator_keepers:[proposer] @@ fun fx ->
+  let personal = "kp-" ^ String.make 32 'a' in
+  Accounts.create_person_keeper fx ~owner:fx.worker_user_id ~keeper_id:"private" ~engine_name:personal;
+  ignore (write config 1. "wf-visible" "The operator knows this");
+  ignore (write ~provenance:(Fact.Proposed_by (proposal personal))
+    config 2. "wf-person" "A personal claim");
+  ignore (write ~provenance:(Fact.Proposed_by_keepers [proposal personal; proposal proposer])
+    config 3. "wf-joint" "A joint claim");
+  let cursor, _, rows = page config grant From_beginning in
+  check string "every proposer must be readable" "wf-visible" (id (only rows));
+  ignore (write config 4. "wf-next" "A later change");
+  Accounts.with_unreadable_zone (fun () -> unavailable config cursor);
+  let _, _, rows = page config grant cursor in
+  check string "retry from the same cursor after access recovers" "wf-next" (id (only rows))
 
 let changes_and_window config =
   ignore (write config 10.25 "wf-old" "Out of range");
@@ -141,10 +162,14 @@ let evidence config =
   unavailable config next
 
 let cases =
-  let case name test = test_case name `Quick (workspace test) in
+  let case name test =
+    test_case name `Quick (workspace (fun config ->
+      Masc_test_rbac_fixture.with_fixture ~base_path:config.base_path ~operator_keepers:[proposer]
+        (fun _ -> test config))) in
   [ test_case "only operators can grant shared World Memory" `Quick permissions;
     case "an absent ledger differs from an unreadable ledger" absent_or_broken;
     case "the current fact and its change must both be public" visibility;
+    test_case "readable Keepers and a retryable authorization error" `Quick (workspace access);
     case "window precision and later lifecycle changes" changes_and_window;
     case "resume across ties and recheck withdrawn claims" resume;
     case "claims require matching evidence in the retained log" evidence ]

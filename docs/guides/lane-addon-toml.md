@@ -851,6 +851,7 @@ kind = "world_memory"
 - `goals`는 목표의 제목, 단계, 우선순위, 성공 기준과 측정 절차를 읽는다. 마감일과 최근 검토 메모가 있으면 함께 읽는다.
 - `world_memory`는 `World_memory_store.max_change_log_rows` 범위에서 공유 항목의 추가와 수정을 읽는다.
   같은 시점의 원문과 변경 당시 버전이 같고, 현재도 활성 상태여야 한다.
+  항목을 제안한 Keeper 중 운영자가 읽을 수 없는 Keeper가 있으면 제외한다.
   Keeper 개인 메모와 출처 ID는 보내지 않는다. 기록 시각이 `since`와 같거나 뒤일 때만 처음 읽는다.
   저장소가 없으면 빈 목록, 읽을 수 없으면 `source_unavailable`로 답한다.
   `world_fact`에는 분류, 단계, 버전과 공유 문장을 담는다. 인용은 항목 ID와 읽은 내용의 해시로 고정한다.

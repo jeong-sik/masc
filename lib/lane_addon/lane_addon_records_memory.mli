@@ -8,5 +8,6 @@ type t = {
 }
 
 val read : base_path:string -> (t list, string) result
-(** Missing storage yields an empty collection. An unreadable inventory
-    or change log yields an error so a reader can retry the same page. *)
+(** Each contributing Keeper must be readable by the operator. Missing
+    storage yields an empty collection. Unreadable authorization, inventory
+    or change history yields an error so a reader can retry the same page. *)

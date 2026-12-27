@@ -686,41 +686,7 @@ let nonempty label value =
   if String.equal (String.trim value) "" then Error (label ^ " must not be empty") else Ok ()
 ;;
 
-let validate_judgment (judgment : Candidate.judgment) =
-  let* () = nonempty "partition judgment slot_id" judgment.slot_id in
-  let* () =
-    match judgment.source with
-    | Candidate.Cli_lane_slot -> Ok ()
-    | Candidate.Vendor_system_one provenance ->
-      let* () =
-        nonempty
-          "partition judgment vendor destination"
-          provenance.destination_uri
-      in
-      let* () =
-        nonempty
-          "partition judgment vendor answering identity"
-          provenance.answering_model_id
-      in
-      let* () =
-        nonempty
-          "partition judgment vendor request digest"
-          provenance.request_body_sha256
-      in
-      if String.equal judgment.slot_id provenance.answering_model_id
-      then Ok ()
-      else Error "partition judgment vendor identity must equal slot_id"
-    | Candidate.Exact_attempt { call_id; plan_fingerprint; request_body_sha256 } ->
-      let* () = nonempty "partition judgment call_id" call_id in
-      let* () = nonempty "partition judgment plan_fingerprint" plan_fingerprint in
-      nonempty "partition judgment request_body_sha256" request_body_sha256
-  in
-  let* () = valid_time "partition judgment judged_at" judgment.judged_at in
-  Keeper_board_attention_judgment.of_yojson
-    (Keeper_board_attention_judgment.to_yojson judgment.verdict)
-  |> Result.map ignore
-;;
-
+let validate_judgment = Candidate.validate_judgment ~context:"partition judgment"
 let validate_visit = Candidate.validate_visit ~context:"partition visit"
 
 let validate_slot = function

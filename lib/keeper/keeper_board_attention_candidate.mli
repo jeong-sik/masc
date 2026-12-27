@@ -235,6 +235,10 @@ val visit_of_yojson : Yojson.Safe.t -> (visit, string) result
 val validate_visit : context:string -> visit -> (unit, string) result
 (** Every string of a visit is nonblank. [context] prefixes the error. *)
 
+val validate_judgment : context:string -> judgment -> (unit, string) result
+(** Every string of a judgment is nonblank, its time is finite, and a vendor's
+    answering model is its slot. [context] prefixes the error. *)
+
 val signal_to_yojson : Board_dispatch.board_signal -> Yojson.Safe.t
 
 val candidate_id_of_signal :

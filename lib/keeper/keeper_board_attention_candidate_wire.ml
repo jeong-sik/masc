@@ -1338,12 +1338,6 @@ let candidate_of_json json =
     | Some author -> Ok author
     | None -> Error (Printf.sprintf "unknown Board attention candidate author %S" author_raw)
   in
-  let expected_id = candidate_id_of_signal ~keeper_name signal in
-  let* () =
-    if String.equal candidate_id expected_id
-    then Ok ()
-    else Error "candidate_id does not match the exact Keeper and Board signal identity"
-  in
   let* keeper_context = field ~context "keeper_context" fields in
   let* recorded_at_json = field ~context "recorded_at" fields in
   let* recorded_at =

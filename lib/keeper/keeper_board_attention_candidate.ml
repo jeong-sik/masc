@@ -670,7 +670,6 @@ let prune_consumed_behind_cursor ~base_path ~keeper_name ~open_partition_candida
         if removed = 0
         then Ok 0
         else
-          let* () = validate_for_persistence kept in
           let written =
             Fs_compat.rewrite_private_jsonl_durable_locked_at_cursor_result
               path

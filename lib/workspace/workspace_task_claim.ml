@@ -155,12 +155,7 @@ let claim_task_with_details_r
   =
   let open Result.Syntax in
   let* () = if not (is_initialized config) then Error (Masc_domain.System Masc_domain.System_error.NotInitialized) else Ok () in
-  let* () =
-    match validate_agent_name_r agent_name, validate_task_id_r task_id with
-    | Error e, _ -> Error e
-    | _, Error e -> Error e
-    | Ok _, Ok _ -> Ok ()
-  in
+  let* _agent_name = validate_agent_name_r agent_name in
   Workspace_task_observation.with_backlog_lock config (fun ~record ->
     match read_backlog_r config with
     | Error msg -> Error (Masc_domain.System (Masc_domain.System_error.IoError msg))

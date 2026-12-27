@@ -1065,11 +1065,6 @@ let commit_verdict_r
     then Error (Masc_domain.System Masc_domain.System_error.NotInitialized)
     else Ok ()
   in
-  let* () =
-    match validate_task_id_r task_id with
-    | Error e -> Error e
-    | Ok _ -> Ok ()
-  in
   let run_post_commit ~authority_actor label f =
     try f () with
     | Eio.Cancel.Cancelled _ as exn -> raise exn

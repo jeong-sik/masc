@@ -150,7 +150,8 @@ it('sends both missing jobs in one request, including the provider and account l
   await waitFor(() => expect(server.sent).toHaveLength(1))
   fireEvent.click(view.getByRole('button', { name: 'quiz-seoul/grade 모델 연결' }))
   fireEvent.click(together)
-  await act(async () => land({ kind: 'saved', revision: connected.revision, warnings: [], undo: null }, connected))
+  const warning = { ko: '한 작업에 새 설정을 적용하지 못했습니다.', en: 'A job did not pick up the settings.' }
+  await act(async () => land({ kind: 'saved', revision: connected.revision, warnings: [warning], undo: null }, connected))
   expect(server.sent).toEqual([{ revision: waiting.revision, changes: [unconfigured.name, grade.name].map(job => ({
     change: 'set_job', job, enabled: true, steps: [
       { service: 'one', model: 'first', effort: 'low', accounts: ['account-a'] },
@@ -162,6 +163,7 @@ it('sends both missing jobs in one request, including the provider and account l
   fireEvent.click(view.getByRole('button', { name: '출제·채점 모델' }))
   expect(view.queryByRole('link', { name: /quiz-seoul/ })).toBeNull()
   expect(view.getByText('응답 가능 2개')).toBeTruthy()
+  expect(view.getByRole('alert').textContent).toContain(warning.ko)
 })
 
 it('reopens selection after a conflict without configuring the remaining job or turning another job back on', async () => {
@@ -189,8 +191,10 @@ it.each([true, false])('checks every job after a lost response (both recorded: %
   await view.findByText(/저장됐는지 아직 모릅니다/)
   fireEvent.click(together)
   await act(async () => server.comesBack())
-  if (both) await view.findByText(/작업 2개에 .*복사했습니다/)
-  else {
+  if (both) {
+    await view.findByText(/작업 2개에 .*복사했습니다/)
+    expect(view.getByRole('alert').textContent).toContain('저장 응답에 담긴 경고는 확인할 수 없습니다')
+  } else {
     await view.findByText(/연결을 확인하지 못했습니다/)
     expect(view.queryByText(/복사했습니다/)).toBeNull()
     expect(view.getByRole('link', { name: /grade · 꺼짐/ })).toBeTruthy()

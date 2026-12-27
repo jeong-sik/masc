@@ -50,6 +50,10 @@ export function connectStudyJob(job: StudyJob, revision: string, orderName: stri
     says: { ko: `「${name}」에 「${orderName}」의 모델 순서를 복사했습니다.`, en: `Copied the steps of “${orderName}” to “${name}”.` },
     deed: { ko: `「${name}」에 모델을 연결한 것`, en: `connecting models to “${name}”` },
     gone: { ko: '모델 설정이 바뀌었습니다. 연결할 순서를 다시 확인하세요.', en: 'Model settings changed. Check the order again.' },
+    unanswered: {
+      ko: '모델 설정을 다시 읽어 연결을 확인했습니다. 저장 응답에 담긴 경고는 확인할 수 없습니다.',
+      en: 'The settings match the requested changes. Warnings from the lost save response are unavailable.',
+    },
     isUndrawn: true,
     draw: (settings: ModelSettings) => {
       if (settings.revision !== revision) return null

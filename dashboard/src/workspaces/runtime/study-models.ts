@@ -59,7 +59,7 @@ interface Fields {
 
 export function StudyModelFields({ jobs, settings, behind }: Fields) {
   const [choice, select] = useState<{ readonly revision: string; readonly name: string } | null>(null)
-  const [message, report] = useState<string | null>(null)
+  const [message, report] = useState<{ text: string; warnings: readonly string[] } | null>(null)
   const chosen = choice?.revision === settings.revision ? orderNamed(settings, choice.name) : undefined
   const plan = chosen && studyOrder(settings, chosen)
   const options = settings.orders.filter(order => order.steps.length > 0)
@@ -75,7 +75,11 @@ export function StudyModelFields({ jobs, settings, behind }: Fields) {
     report(null)
     const edit = connectStudyJobs([job, ...more], settings.revision, chosen.name)
     const result = await modelsLine.save(edit)
-    if (isEpochCurrent(epoch)) report(note(result, edit.says.ko, settings))
+    if (!isEpochCurrent(epoch)) return
+    report({
+      text: note(result, edit.says.ko, settings),
+      warnings: result.kind === 'saved' && result.saved ? result.saved.warnings.map(warning => warning.ko) : [],
+    })
   }
 
   const fields = expanded && html`
@@ -137,7 +141,10 @@ export function StudyModelFields({ jobs, settings, behind }: Fields) {
     </div>
     ${fields}
     ${isUnheard(busy) && html`<p role="status">저장됐는지 아직 모릅니다. 모델 설정을 다시 읽어 주세요.</p>`}
-    ${message && html`<p role="status">${message}</p>`}
+    ${message && html`
+      <p role="status">${message.text}</p>
+      ${message.warnings.length > 0 && html`<p role="alert">${message.warnings.join(' ')}</p>`}
+    `}
   `
 }
 

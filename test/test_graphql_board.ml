@@ -1411,6 +1411,65 @@ let a_direct_post () =
   create_post ~author:"alice" ~visibility:Board.Direct ~title:"Private"
     "for @bob only"
 
+let preview_recipients =
+  {|{ boardDirectRecipients(title: "For @alice", body: "@bob please check") {
+       __typename ... on BoardAudienceTargets { targets }
+       ... on BoardDirectRecipientsUnavailable { detail }
+     } }|}
+
+let test_confirming_direct_readers () =
+  with_board_workspace @@ fun ~base_path ~config ->
+  let open Yojson.Safe.Util in
+  let writer = member_reader "user-board-1" in
+  let preview =
+    ask ~config ~board_reader:writer preview_recipients "boardDirectRecipients"
+  in
+  let expected = ["alice"; "bob"] in
+  Alcotest.(check (list string)) "both the title and the body"
+    expected (texts "targets" preview);
+  let submit targets =
+    write ~config "createDirectBoardPost"
+      (Printf.sprintf
+         {|title: "For @alice", body: "@bob please check", hearth: "ops", confirmedTargets: [%s]|}
+         (String.concat ", " (List.map (Printf.sprintf "%S") targets)))
+      "... on BoardPostCreated { post { postId visibility } }"
+  in
+  fails "no confirmed reader" (submit []);
+  fails "a new name in the body" (submit ["alice"]);
+  fails "another person's confirmation" (submit ["alice"; "carol"]);
+  fails "the audience cannot be a broadcast"
+    (write ~config "createDirectBoardPost"
+       {|title: "For @alice", body: "@@all", confirmedTargets: ["alice"]|} "");
+  let feed reader =
+    posts_page ~config ~board_reader:reader "first: 10, sortBy: RECENT" |> post_ids
+  in
+  Alcotest.(check (list string)) "no preview or refusal published a post" [] (feed writer);
+  let created = submit expected |> member "post" in
+  let id = text "postId" created in
+  Alcotest.(check string) "a Direct post" "DIRECT" (text "visibility" created);
+  open_board ~base_path;
+  let read ?caller board_reader =
+    read_post_root ~config ?caller ~board_reader
+      ~fields:("title visibility author hearth " ^ audience_fields) id
+  in
+  let owner =
+    Board_access.Workspace_member { actor_id = "other-member"; owned_keeper_ids = ["bob"] }
+  in
+  List.iter (fun reader ->
+      let post = read reader in
+      Alcotest.(check (triple string string string)) "same author, visibility and hearth"
+        ("user-board-1", "DIRECT", "ops") (text "author" post, text "visibility" post, text "hearth" post);
+      Alcotest.(check (list string)) "confirmed targets persisted"
+        expected (texts "targets" (member "audience" post));
+      Alcotest.(check (list string)) "the post is in this feed" [id] (feed reader))
+    [writer; member_reader "alice"; owner];
+  let outside = member_reader "carol" in
+  Alcotest.(check (list string)) "other feed" [] (feed outside);
+  Alcotest.(check string) "a link gives no access" "BoardPostNotFound"
+    (text "__typename" (read outside));
+  Alcotest.(check string) "admin rights do not grant access" "BoardPostNotFound"
+    (text "__typename" (read ~caller:(Masc_test_deps.operator_caller ()) outside))
+
 let test_creating_a_sub_board () =
   with_board_workspace @@ fun ~base_path ~config ->
   let create slug access members =
@@ -1623,7 +1682,17 @@ let test_uploads_stay_with_what_names_them () =
           (post_ref (a_direct_post ()))
           unused)
        "");
-  Alcotest.(check bool) "its upload is not kept" false (is_kept unused)
+  Alcotest.(check bool) "its upload is not kept" false (is_kept unused);
+  let direct = create_post ~author:"user-board-1" ~visibility:Board.Direct
+                 ~title:"Personal" "for @bob only" in
+  let reply uploads =
+    write ~config "addBoardComment"
+      (Printf.sprintf {|postId: %S, content: "hello", attachmentIds: [%s]|}
+         (post_ref direct) (id_list uploads)) ""
+  in
+  fails "even the Direct author cannot make an upload workspace-readable" (reply [unused]);
+  Alcotest.(check bool) "no promotion before refusal" false (is_kept unused);
+  Alcotest.(check string) "can still send text" "BoardCommentAdded" (text "__typename" (reply []))
 
 let test_votes_and_reactions_come_back () =
   with_board_workspace @@ fun ~base_path:_ ~config ->
@@ -1876,9 +1945,14 @@ let test_who_may_ask () =
   let create_sub_board =
     {|mutation { createBoardSubBoard(input: { slug: "room", name: "Room", access: OPEN, members: [] }) { __typename } }|}
   in
+  let create_direct =
+    {|mutation { createDirectBoardPost(input: { title: "For @bob", body: "Notes", confirmedTargets: ["bob"] }) { __typename } }|}
+  in
   let for_members =
     [ "{ boardSubBoards { __typename } }"
     ; create_sub_board
+    ; preview_recipients
+    ; create_direct
     ; {|{ boardPost(id: "p-missing") { __typename } }|}
     ; "{ boardPosts(first: 1, sortBy: RECENT) { pageInfo { hasNextPage } } }"
     ; "{ boardPostMemories { unreadableKeepers } }"
@@ -1911,7 +1985,8 @@ let test_who_may_ask () =
       permission_set_id; name = "read-only";
       permissions = Authz_permission_set_event.Permissions.of_list [Masc_domain.CanReadState] }) ()
   in
-  refuses ("read-only worker", reader) create_sub_board;
+  List.iter (refuses ("read-only worker", reader))
+    [create_sub_board; preview_recipients; create_direct];
   Alcotest.(check (list string)) "can read, could not create" []
     (ask ~config ~caller:reader sub_boards_query "boardSubBoards"
      |> rows "subBoards" |> texts "slug");
@@ -2107,6 +2182,8 @@ let () =
             test_a_written_post_and_comment_come_back
         ; quick "create a sub-board and enforce its writers after reload"
             test_creating_a_sub_board
+        ; quick "confirm Direct readers and recheck access after restart"
+            test_confirming_direct_readers
         ; quick "uploads stay with what names them"
             test_uploads_stay_with_what_names_them
         ; quick "votes and reactions come back" test_votes_and_reactions_come_back

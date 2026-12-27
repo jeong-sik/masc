@@ -121,7 +121,8 @@ export function readWords(tools: Inside): Words {
       // A title on the border of its box brings the ground along that hides the line behind it.
       const free = s.position === 'absolute' || s.position === 'fixed' || s.transform !== 'none' || (alike && fill[3] === 1)
       is = e === document.body || !e.parentElement || e instanceof SVGElement || /auto|scroll|hidden|clip/.test(s.overflowX + s.overflowY) ? null
-        : seen ? e : free ? null : frameOf(e.parentElement)
+        // The list of a select opens beside it.
+        : seen ? e : free || e instanceof HTMLOptionElement ? null : frameOf(e.parentElement)
       frames.set(e, is)
     }
     return is

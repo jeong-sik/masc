@@ -1,13 +1,22 @@
 // The markup of one element, as somebody wrote it.
 import { type Element, elements } from '../nodes.ts'
+import { rowsOf } from '../parts/rows.ts'
+import { readMark } from '../parts/sheet.ts'
 import type { Answers } from '../protocol.ts'
-import { isBlank } from '../tree.ts'
+import { isBlank, pageOf } from '../tree.ts'
 import { NO_PAGE, refuse } from './refused.ts'
 
 interface Text { readonly name: string; readonly text: string }
 
-/** `e12/e3` is the third element of the part that e12 asks for. */
+/** `e12/e3` is the third element of the part that e12 asks for, and `act-button:2:hover/e3` that of the use that stands for its second kind. */
 export function elementAt(sheet: string, parts: readonly Text[], mark: string): Answers['element'] {
+  const shown = readMark(mark)
+  if (shown) {
+    const { given, part, kind, inner } = shown
+    if (given !== undefined) return elementAt(sheet, parts, given + inner)
+    const row = rowsOf(pageOf(sheet), parts.map(({ name, text }) => ({ name, html: text }))).rows.find(r => r.part === part && r.kind === kind) ?? refuse('no_place', `there is no ${mark} among the parts`)
+    return row.at === undefined ? elementAt(`<${part}></${part}>`, parts, `e1${inner}`) : elementAt(sheet, parts, row.at + inner)
+  }
   if (isBlank(sheet)) refuse('no_place', NO_PAGE)
   const [first = '', ...inner] = mark.split('/')
   const find = (text: string, name: string, part?: string): Element =>

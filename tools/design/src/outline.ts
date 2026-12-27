@@ -8,7 +8,8 @@ import type { Placed } from './eyes/nodes.ts'
 import type { Span } from './expression.ts'
 import { families } from './faces.ts'
 import { weightIn } from './fonts.ts'
-import { lengthOf } from './frames.ts'
+import { lengthOf, screenIn } from './frames.ts'
+import { once } from './parts/sheet.ts'
 import { type Named, type Nearest, nearestColour, partOf } from './stray.ts'
 import { type Place, usesIn } from './uses.ts'
 import { screenOf, type Values } from './values.ts'
@@ -110,8 +111,8 @@ function arranged(inside: readonly Branch[]): string | undefined {
 /** Two elements that differ in nothing but their words and their place. */
 const shapeOf = ({ node, inside }: Branch): string => [node.tag, node.size, node.weight, node.ink, node.outlined, node.fill, node.behind, Math.round(node.w / 4), ...inside.map(shapeOf)].join('|')
 
-export function outline(seen: Told, values?: Values): string {
-  const { width, fixed } = seen.frame, names = values ? namesAt(values, width, seen.frame.dark) : nothing
+export function outline(told: Told, values?: Values): string {
+  const seen = { ...told, nodes: once(told.nodes) }, { width, fixed } = seen.frame, names = values ? namesAt(values, screenIn(seen.frame), seen.frame.dark) : nothing
   // What most words have in common is told once, at the top.
   const most = (of: (n: Placed) => string) => {
     const counted = Map.groupBy(seen.nodes.filter(n => n.words), of)

@@ -2,11 +2,10 @@
 // that it has in the picture.
 import { type Cases, labelOf, type Met } from './cases.ts'
 import { listed, marks } from './difference/say.ts'
-import { allOf, TALLEST } from './eyes/look.ts'
+import { allOf, MEASURED_TO, TALLEST } from './eyes/look.ts'
 import { sayBroken } from './fresh.ts'
 import { silent, tellNothing } from './tell-states.ts'
 import { changed, tellMute, tellUnchanged } from './tell-stress.ts'
-import { MEASURED_TO } from './tell.ts'
 
 const FEW_FLAWS = 3
 

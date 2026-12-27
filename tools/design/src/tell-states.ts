@@ -3,12 +3,11 @@
 import { lines } from './difference/lines.ts'
 import { marks, quoted } from './difference/say.ts'
 import type { Able } from './eyes/able.ts'
-import { TALLEST } from './eyes/look.ts'
+import { MEASURED_TO, TALLEST } from './eyes/look.ts'
 import { fitting } from './fitting.ts'
 import { sayBroken } from './fresh.ts'
 import type { State } from './protocol.ts'
 import { MOST, type Nothing, type States, type Tried } from './states.ts'
-import { MEASURED_TO } from './tell.ts'
 
 const WHEN: Readonly<Record<State, string>> = {
   hover: 'under the pointer', focus: 'with the focus', pressed: 'while it is pressed', open: 'once it is open', checked: 'when it is checked', disabled: 'when it is disabled', wrong: 'with a wrong value',
@@ -24,7 +23,7 @@ const CLEAR = 3
 const BUBBLE = ', but for a bubble of the browser when the form is sent'
 
 /** What it means that nothing which is drawn shows the state. */
-export function silent(state: State, { typed, hand, bubble }: Able): string {
+export function silent(state: State, { typed, hand, bubble }: Pick<Able, 'typed' | 'hand' | 'bubble'>): string {
   switch (state) {
     case 'hover': return `nothing changes under the pointer${hand ? ', which becomes a hand' : ''}`
     case 'focus': return typed ? 'only the blinking line in it shows the focus' : 'nothing shows the focus, so whoever uses a keyboard does not see where they are (WCAG 2.4.7)'
@@ -49,11 +48,17 @@ const speaks = ({ changes: { laid } }: Tried): boolean => laid.things.some(({ wa
   return (!!is.node.words && !was?.node) || [[was?.dress.before, is.dress.before], [was?.dress.after, is.dress.after]].some(([wore, wears]) => /[^"'\s]/.test(wears?.['content'] ?? '') && JSON.stringify(wore) !== JSON.stringify(wears))
 })
 
+/** What it means that so little contrast shows the state. Of the others a little can be enough. */
+export function faint(state: State, contrast: number): string | undefined {
+  if (contrast >= CLEAR) return undefined
+  const by = `${Math.floor(contrast * 10) / 10}:1`
+  if (state === 'focus') return `the focus is hard to see: it changes what is there by ${by}, and ${CLEAR}:1 is clear (WCAG 2.4.11/2.4.13)`
+  return state === 'checked' ? `checked and unchecked are hard to tell apart: they differ by ${by}, and ${CLEAR}:1 is clear` : undefined
+}
 /** What is seen of the state, and is not enough. */
 function lacking(state: State, one: Tried): string | undefined {
-  const { noticed: { contrast }, moves, bubble } = one, by = `${Math.floor(contrast * 10) / 10}:1`
-  if (state === 'focus' && contrast < CLEAR && !moves.length) return `the focus is hard to see: it changes what is there by ${by}, and ${CLEAR}:1 is clear (WCAG 2.4.11/2.4.13)`
-  if (state === 'checked' && contrast < CLEAR && !moves.length) return `checked and unchecked are hard to tell apart: they differ by ${by}, and ${CLEAR}:1 is clear`
+  const { noticed: { contrast }, moves, bubble } = one, pale = moves.length ? undefined : faint(state, contrast)
+  if (pale !== undefined) return pale
   return state === 'wrong' && !speaks(one) ? `no words say what is wrong, unless a script writes them (WCAG 3.3.1)${bubble ? BUBBLE : ''}` : undefined
 }
 

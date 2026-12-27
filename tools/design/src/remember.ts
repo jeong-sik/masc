@@ -10,7 +10,7 @@ import type { Prints } from './eyes/prints.ts'
 import type { Worn } from './eyes/worn.ts'
 import type { Value } from './expression.ts'
 import { SCREEN } from './foundation.ts'
-import { lengthOf, nameOf } from './frames.ts'
+import { lengthOf, nameOf, screenIn } from './frames.ts'
 import { at } from './outline.ts'
 import type { Shown } from './studio.ts'
 import { screenOf, type Settled, type Values } from './values.ts'
@@ -75,7 +75,7 @@ function told(value: Value, values: Values, width: number): string {
 export function remember({ seen: { frame, whole, facts, nodes, worn, prints, counts } }: Pick<Shown, 'seen'>, values: Values, built: Built, specimen = false): Remembered {
   const named = ({ light, dark, needs, text }: Settled): Named => {
     const value = (frame.dark ? dark : undefined) ?? light, fluid = value.kind === 'number' && value.narrow !== value.wide && values.has(SCREEN)
-    return { kind: value.kind, is: told(value, values, frame.width), needs: fluid ? [...needs, SCREEN] : needs, text }
+    return { kind: value.kind, is: told(value, values, screenIn(frame)), needs: fluid ? [...needs, SCREEN] : needs, text }
   }
   const names = Object.fromEntries([...values].map(([name, settled]) => [name, named(settled)]))
   return { frame: nameOf(frame), ...(specimen ? { specimen } : {}), width: whole.width, height: whole.height, long: lengthOf(frame, facts.height), names, nodes, worn, many: { sizes: counts.sizes.length, weights: counts.weights.length, faces: counts.faces.length }, built, lined: linedOf(facts), prints }

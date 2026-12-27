@@ -17,8 +17,8 @@ export interface Hold {
   back(): Promise<void>
 }
 
-/** Runs inside the page. Gives the pseudo-classes to force, in the order of the elements that ask for them. */
-function turn(state: State, which: readonly number[], HELD: string, UNDO: string, FORCE: string): string[][] {
+/** Runs inside the page. Gives the pseudo-classes to force, in the order of the elements that ask for them. Popovers can be open `beside` each other. */
+function turn(state: State, which: readonly number[], beside: boolean, HELD: string, UNDO: string, FORCE: string): string[][] {
   const held: readonly HTMLElement[] = Reflect.get(globalThis, HELD) ?? [], undo: (() => void)[] = []
   Reflect.set(globalThis, UNDO, undo)
   const set = (e: Element, name: string, value: string | null) => {
@@ -39,8 +39,11 @@ function turn(state: State, which: readonly number[], HELD: string, UNDO: string
   const open = (e: HTMLElement) => {
     const thing = e.matches('dialog, [popover]') ? e : named(e, 'popovertarget') ?? named(e, 'commandfor')
     if (e instanceof HTMLDetailsElement) e.open = !e.open
-    else if (thing?.hasAttribute('popover')) { thing.showPopover(thing === e ? {} : { source: e }); undo.push(() => { thing.hidePopover() }) }
-    else if (thing instanceof HTMLDialogElement) {
+    else if (thing?.hasAttribute('popover')) {
+      // An auto one closes when the next one opens.
+      if (beside) set(thing, 'popover', 'manual')
+      thing.showPopover(thing === e ? {} : { source: e }); undo.push(() => { thing.hidePopover() })
+    } else if (thing instanceof HTMLDialogElement) {
       if (thing.open) set(thing, 'open', null)
       else { thing.showModal(); undo.push(() => { thing.close() }) }
     } else if (e.hasAttribute('aria-expanded')) {
@@ -118,7 +121,7 @@ function letGo(UNDO: string): void {
 }
 
 /** For a drawing in which `readAble` has found some elements. */
-export async function holding({ run, call, settle }: Pick<Drawing, 'run' | 'call' | 'settle'>): Promise<Hold> {
+export async function holding({ run, call, settle }: Pick<Drawing, 'run' | 'call' | 'settle'>, beside = false): Promise<Hold> {
   await call('DOM.enable')
   await call('CSS.enable')
   // Asked for once more, the document forgets every node, and with it what was forced on them.
@@ -127,7 +130,7 @@ export async function holding({ run, call, settle }: Pick<Drawing, 'run' | 'call
   let forced: readonly number[] = []
   return {
     async put(state, which) {
-      const wanted = await run(turn, state, which, HELD, UNDO, FORCE)
+      const wanted = await run(turn, state, which, beside, HELD, UNDO, FORCE)
       const { nodeIds } = await call('DOM.querySelectorAll', { nodeId: root.nodeId, selector: `[${FORCE}]` }) as { nodeIds: number[] }
       forced = nodeIds
       await Promise.all(nodeIds.map((id, i) => force(id, wanted[i] ?? [])))

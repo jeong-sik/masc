@@ -10,7 +10,7 @@ import type { Bytes } from './bytes.ts'
 import { settled } from './lines.ts'
 import { refuse } from './refused.ts'
 
-export const frameOf = (text: string): Frame => readFrame(text) ?? refuse('unreadable', `"${text}" is not a frame; write a width such as 390, a size such as 1080x1350, and "dark" after it for a dark screen`)
+export const frameOf = (text: string): Frame => readFrame(text) ?? refuse('unreadable', `"${text}" is not a frame; write a width such as 390, a size such as 1080x1350, or parts for the parts of the draft, and "dark" after it for a dark screen`)
 
 export async function jobOf(
   { lang, foundation, order, sheet, parts, pictures, fonts = [] }: Draft,

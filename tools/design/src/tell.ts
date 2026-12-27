@@ -6,11 +6,13 @@ import { isA11yPass } from './a11y.ts'
 import type { Below } from './between.ts'
 import { cssName } from './css.ts'
 import { quoted } from './difference/say.ts'
-import { type Frame, type Seen, TALLEST } from './eyes/look.ts'
+import type { Frame, Seen } from './eyes/look.ts'
 import { sayUnread } from './eyes/unread.ts'
 import { few } from './few.ts'
 import type { Unheld } from './fonts.ts'
 import { lengthOf, nameOf } from './frames.ts'
+import { atRest } from './parts/sheet.ts'
+import { tellKit } from './parts/tell.ts'
 import type { Bound, Reading } from './protocol.ts'
 import { partOf, type Stray } from './stray.ts'
 import { local, type Made, swapped } from './studio.ts'
@@ -22,9 +24,9 @@ const MOST_OF_A_KIND = 4, MOST_IN_A_LINE = 12, MOST_OF_AN_ADDRESS = 100
 const some = (lines: readonly string[], most = MOST_OF_A_KIND) => [...lines.slice(0, most), ...(lines.length > most ? [`and ${lines.length - most} more`] : [])]
 const group = (title: string, lines: readonly string[]) => (lines.length ? [title, ...lines.map(l => `  ${l}`)] : [])
 
-/** Stands before all else that is told of a draft without a page. */
-export const pageless = ({ specimen }: Made): string[] =>
-  (specimen ? ['there is no page yet, so this is a specimen of what is decided; promises about a page are measured once there is one'] : [])
+/** Stands before all else that is told of a draft without a page, where a page would be shown. */
+export const pageless = ({ specimen, shown }: Pick<Made, 'specimen' | 'shown'>): string[] =>
+  (specimen && shown.some(s => !s.parts) ? ['there is no page yet, so this is a specimen of what is decided; promises about a page are measured once there is one'] : [])
 
 /** What the draft refers to and is not there. A picture that stands empty tells of its file itself. */
 export function lackingIn({ shown, unnamed, missing, parts, misplaced, vain, refused }: Pick<Made, 'shown' | 'unnamed' | 'missing' | 'parts' | 'misplaced' | 'vain' | 'refused'>): string[] {
@@ -67,9 +69,6 @@ function sayStray({ property, value, at, times, nearest }: Stray): string {
 const drawnAt = ({ frame, whole }: Seen) => (frame.fixed && whole.height === frame.height ? nameOf(frame) : `${nameOf(frame)} (${whole.width}x${whole.height}px)`)
 const byWidth = (frames: readonly Frame[]) => frames.toSorted((a, b) => a.width - b.width).map(nameOf).join(', ')
 
-/** For an answer that shows more of a page than the largest picture holds, which is the one that is measured. */
-export const MEASURED_TO = `whether words and drawings are too pale or covered was measured only in the first ${TALLEST}px of the page`
-
 /** What was planted into pages that look right and was not found, so that nobody takes silence for praise. */
 const UNSEEN = eyes.counted.kinds.flatMap(kind => ('unseen' in kind ? [kind.unseen] : []))
 
@@ -85,7 +84,7 @@ export function emptyIn(shown: readonly Pick<Seen, 'frame' | 'ends' | 'room'>[])
 /** A picture says little about these: they can be missing from it, and stand on another machine in any font. */
 function sayUnheld({ first, last, letters }: Unheld, shown: Made['shown']): string {
   const all = [...letters], them = all.length > 1 ? 'them' : 'it'
-  const at = [...new Set(shown.flatMap(({ seen }) => seen.nodes.filter(n => n.family === first && all.some(letter => n.words.includes(letter))).map(n => n.mark)))]
+  const at = [...new Set(shown.flatMap(({ seen }) => seen.nodes.filter(n => n.family === first && all.some(letter => n.words.includes(letter))).map(n => atRest(n.mark))))]
   return `no font that comes with the page has ${few(all)}${at.length ? ` at ${few(at)}` : ''}: each machine draws ${them} in a font of its own, or not at all; name one that has ${them} after "${last}"`
 }
 
@@ -94,8 +93,15 @@ const sayBelow = ({ narrowest, turns }: Below): string =>
   `not looked at here: how it stands on a phone${turns.length ? `, and what its rules change at ${few(turns.map(turn => `${turn}px`))}` : ''}, since ${narrowest}px is the narrowest that it was drawn or measured at; ` +
   'draw it at 390, or say on the line screen, after because, why nobody opens it on one'
 
+/** What is told of the parts. By day and by night most of it is the same, and that is told once. */
+function kitIn(shown: Made['shown']): string[] {
+  const all = shown.flatMap(({ seen, parts }) => (parts ? [{ frame: nameOf(seen.frame), lines: tellKit(parts.kit, parts.came) }] : []))
+  return [...Map.groupBy(all.flatMap(({ frame, lines }) => lines.map(say => ({ frame, say }))), one => one.say)].map(([say, here]) => (here.length < all.length ? `${here.map(one => one.frame).join(', ')}: ${say}` : say))
+}
+
 /** What is worth knowing and breaks nothing. */
 export const notesOn = ({ specimen, crowded, shown, between, fonts, stray, unused, unfetched, lacking, unheld, stilled, a11y, briefFindings, usual }: Made, today = new Date()): string[] => [
+  ...kitIn(shown),
   ...crowded,
   ...(between.measured.length ? [`measured without a picture too: ${byWidth(between.measured)}`] : []),
   ...(between.left.length ? [`not looked at, though the page can break there: ${byWidth(between.left)}`] : []),

@@ -1,5 +1,6 @@
 // Draws a page at the sizes it is meant for, and tells what came out: the
 // picture, and the facts read from the page and from its pixels.
+import type { Asset } from '../compose.ts'
 import { LOST, MARK, MEANT, OF, OURS } from '../expand.ts'
 import { isPhone, lengthOf } from '../frames.ts'
 import { sidesIn } from './box-sides.ts'
@@ -94,6 +95,8 @@ export interface Drawing {
 }
 
 export const TALLEST = 16_000   // A picture of more rows is not drawn by Chromium, and WebP has room for 16,383.
+/** For an answer that shows more of a page than the largest picture holds, which is the one that is measured. */
+export const MEASURED_TO = `whether words and drawings are too pale or covered was measured only in the first ${TALLEST}px of the page`
 /** All of a page, also what its own picture leaves out because it is too long. */
 export const allOf = ({ frame, whole, facts }: Pick<Seen, 'frame' | 'whole' | 'facts'>): Region => ({ ...whole, height: lengthOf(frame, facts.height) })
 const HALF = 0.5         // Areas of colour are read from a picture half as wide.
@@ -177,25 +180,31 @@ export async function emulate(page: Pick<Page, 'call'>, frame: Frame, wasPhone =
   await page.call('Emulation.setEmulatedMedia', media)
 }
 
-/** Tells a page something before it is laid out for any frame. */
-type Begins = (page: Page) => Promise<unknown>
+/** What a page is given beside its text. One drawing can take more than one page, and each of them gets it. */
+interface Given {
+  /** Tells it something before it is laid out for any frame. */
+  readonly begins?: (page: Page) => Promise<unknown>
+  /** Pictures by the addresses, as they are written in the page, at which it asks for them. */
+  readonly brings?: ReadonlyMap<string, Pick<Asset, 'type' | 'data'>>
+}
 
-/** Opens a page and lays this out in it. What it asks for beside itself goes into `refused`. */
-async function load(browser: Browser, html: string, refused: string[], begins: Begins | undefined): Promise<Page> {
+/** Opens a page and lays this out in it. What else it asks for beside itself goes into `refused`. */
+async function load(browser: Browser, html: string, { begins, brings }: Given, refused: string[]): Promise<Page> {
   const page: Page = await browser.open()
   try {
     await page.call('Page.enable')
     let given = false
     page.on('Fetch.requestPaused', ({ requestId, request, resourceType }) => {
-      const { url } = request as { url: string }
+      const { url } = request as { url: string }, address = asWritten(url), picture = brings?.get(address)
+      const give = (type: string, body: Buffer, more: readonly { readonly name: string; readonly value: string }[] = []) =>
+        void page.call('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: type }, ...more], body: body.toString('base64') }).catch(() => undefined)
       // The first page that is asked for is the one to draw.
       if (!given && resourceType === 'Document') {
         given = true
-        const responseHeaders = [{ name: 'Content-Type', value: 'text/html; charset=utf-8' }, { name: 'Content-Security-Policy', value: POLICY }]
-        void page.call('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders, body: Buffer.from(html).toString('base64') }).catch(() => undefined)
+        give('text/html; charset=utf-8', Buffer.from(html), [{ name: 'Content-Security-Policy', value: POLICY }])
         return
       }
-      const address = asWritten(url)
+      if (picture) { give(picture.type, picture.data); return }
       if (!UNASKED.has(url) && !refused.includes(address)) refused.push(address)
       // A page that wants to be another one, by a refresh, stays where it is
       // when that is called off. Refused, it would become a page that tells of an error.
@@ -215,10 +224,9 @@ async function load(browser: Browser, html: string, refused: string[], begins: B
   } catch (problem) { await page.close().catch(() => undefined); throw problem }
 }
 
-/** One drawing can take more than one page, so what a page has to know goes into `begins`. */
-export async function draw(browser: Browser, html: string, begins?: Begins): Promise<Drawing> {
+export async function draw(browser: Browser, html: string, given: Given = {}): Promise<Drawing> {
   const refused: string[] = []
-  let page = await load(browser, html, refused, begins), phone = false, faces = ''
+  let page = await load(browser, html, given, refused), phone = false, faces = ''
   const shoot = async (clip: Region, scale: number, format: Record<string, unknown>) => {
     const left = await page.run(holdLeft, FAR)
     // Told to look beyond its window, Chromium hands the page its settings anew before it draws. Up to version 158 the mouse of
@@ -243,7 +251,7 @@ export async function draw(browser: Browser, html: string, begins?: Begins): Pro
     // WORKAROUND: up to Chromium 158 a page does not get its mouse back on a machine that has none (crbug.com/581922008). A new page has one.
     if (wasPhone && !phone && !(await page.run(() => matchMedia('(pointer: fine)').matches))) {
       const old = page
-      page = await load(browser, html, refused, begins)
+      page = await load(browser, html, given, refused)
       await old.close()
       if (faces) await wear()
       await emulate(page, frame)

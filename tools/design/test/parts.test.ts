@@ -33,7 +33,7 @@ test('a mark on the sheet says which part it is of, which kind, what the page ga
     'act-button': [undefined, 'act-button', 1, ''], 'act-button:2': [undefined, 'act-button', 2, ''], 'act-button:2:hover/e3': [undefined, 'act-button', 2, '/e3'], 'e9@seat-card:open/e2/e1': ['e9', 'seat-card', 1, '/e2/e1'],
   }
   for (const [mark, read] of Object.entries(marks)) assert.deepEqual(Object.values(readMark(mark) ?? {}), read, mark)
-  for (const mark of ['e12', 'e12/e3', 'act-button:flying', 'act button', 'act-button"]', '']) assert.equal(readMark(mark), undefined, mark)
+  for (const mark of ['e12', 'e12/e3', 'act-button:flying', 'act button', 'act-button"]', 'button', 'b.price', '']) assert.equal(readMark(mark), undefined, mark)
   assert.deepEqual(['act-button:2:hover/e3 > b', 'act-button'].map(mark => [stateAt(mark), atRest(mark)]), [['hover', 'act-button:2/e3 > b'], [undefined, 'act-button']])
 })
 

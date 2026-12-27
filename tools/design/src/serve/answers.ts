@@ -13,6 +13,7 @@ import { besides, type FontFolder, withCustomWhole } from '../fonts.ts'
 import { nameOf } from '../frames.ts'
 import { lift } from '../lift/lift.ts'
 import { outline } from '../outline.ts'
+import { atRest, readMark } from '../parts/sheet.ts'
 import type { Answers, Ask, Piece, Question, Shown } from '../protocol.ts'
 import { remember, type Remembered } from '../remember.ts'
 import { type Hand, type Job, openHand } from '../studio.ts'
@@ -58,10 +59,11 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
   }
   /** The first element that a selector finds stands for it, and has a mark to call it by from then on. */
   const firstOf = async (hand: Hand, job: Job, frame: string, selector: string): Promise<{ readonly at: string; readonly told: readonly string[] }> => {
-    const found = await hand.find(job, frameOf(frame), selector)
-    if (!found) return refuse('no_place', `"${selector}" is neither the mark of an element, such as e12, nor a selector, such as .price`)
-    const { marks: [at, ...more], all } = found
-    if (at === undefined) return refuse('no_place', all ? `what "${selector}" finds is not drawn at ${frame}` : `"${selector}" finds nothing on the page`)
+    const on = frameOf(frame), found = await hand.find(job, on, selector)
+    if (!found) return refuse('no_place', `"${selector}" is neither the mark of ${on.parts ? 'a part, such as act-button or act-button:hover' : 'an element, such as e12'}, nor a selector, such as .price`)
+    // On the sheet of the parts each of them stands once more in every state.
+    const [at, ...more] = new Set(found.marks.map(atRest))
+    if (at === undefined) return refuse('no_place', found.all ? `what "${selector}" finds is not drawn at ${frame}` : `"${selector}" finds nothing on the ${on.parts ? 'sheet of the parts' : 'page'}`)
     return { at, told: [more.length ? `"${selector}" finds ${few([at, ...more])}, and this is the first` : `"${selector}" is ${at}`] }
   }
 
@@ -89,8 +91,8 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
     draw: ({ draft, frames, brief }) => inTurn(async hand => {
       const job = await jobOf(draft, frames.map(frameOf), bytes, brief), made = await hand.make(job), values = job.foundation?.values ?? new Map()
       const keep = async (shown: (typeof made.shown)[number]): Promise<Shown> => {
-        const { seen, picture, glance } = shown
-        const [a, b, c, d] = await Promise.all([picture, glance, outline({ ...seen, carried: made.carried }, values), JSON.stringify(remember(shown, values, made.parts.built, made.specimen))].map(bytes.put))
+        const { seen, picture, glance, built, parts } = shown
+        const [a, b, c, d] = await Promise.all([picture, glance, outline({ ...seen, carried: made.carried }, values), JSON.stringify(remember(shown, values, built, made.specimen && !parts))].map(bytes.put))
         return { frame: nameOf(seen.frame), width: seen.whole.width, height: seen.whole.height, picture: a!, glance: b!, outline: c!, facts: d! }
       }
       return { page: await bytes.put(made.page), frames: await Promise.all(made.shown.map(keep)), bounds: made.bounds, lacking: lackingIn(made), notes: [...pageless(made), ...notesOn(made)], whole: !made.unfetched.length }
@@ -99,10 +101,13 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
     place: async question => placeAt(await facts(question.facts), question.x, question.y),
     inspect: async question => inspectAt(await facts(question.facts), question.x, question.y),
     look: ({ draft, frame, at: place, scale, state, stress, moments, cases }) => inTurn(async hand => {
-      if ([state, stress, moments, cases].filter(Boolean).length > 1) return refuse('bad_question', 'look at a state, at other content, at moments or at cases, one at a time')
+      const ways = [state, stress, moments, cases].filter(Boolean).length, { parts: isOfParts } = frameOf(frame)
+      if (ways > 1) return refuse('bad_question', 'look at a state, at other content, at moments or at cases, one at a time')
+      if (isOfParts && ways) return refuse('no_place', `at ${frame} each part stands in every state that it has; name one in at, such as act-button:hover, or look at a page`)
       const odd = (cases ?? []).find(one => one.at !== undefined && !MARKED.test(one.at))?.at
       if (odd !== undefined) return refuse('no_place', `"${odd}" is not the mark of an element; write one such as e12`)
-      const job = await jobOf(draft, [], bytes), { at, told } = place === undefined || MARKED.test(place) ? { at: place, told: [] } : await firstOf(hand, job, frame, place)
+      const isMark = (text: string) => (isOfParts ? readMark(text) !== undefined : MARKED.test(text))
+      const job = await jobOf(draft, [], bytes), { at, told } = place === undefined || isMark(place) ? { at: place, told: [] } : await firstOf(hand, job, frame, place)
       if (state) {
         const came = await hand.during(job, frameOf(frame), { state, at, scale })
         if (!('tried' in came)) return refuse('no_place', ...told, tellNothing(state, frame, at, came))
@@ -134,8 +139,8 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
       const { picture, width, height, columns, scale: shrunk } = await fold(eyes, seen), shown = shrunk * seen.scale
       const size = `${Math.round(seen.region.width)}x${Math.round(seen.region.height)}px`, cut = columns > 1 ? `, cut into ${columns} columns` : ''
       // Nearer to its own size than to twice that, it shows hardly more than the picture that came with the drawing.
-      const HALFWAY = 1.5, instead = scale === 2 && shown < HALFWAY ? [`a picture has no room for all of it at twice its size; name an element of up to ${AT_TWICE} with at, and that one is shown so`] : []
-      return { picture: await bytes.put(picture), width, height, say: [...told, `${at ?? 'the whole page'} at ${frame}, ${size}${cut}, shown at ${Math.round(shown * 100)}% of its size`, ...instead] }
+      const HALFWAY = 1.5, instead = scale === 2 && shown < HALFWAY ? [`a picture has no room for all of it at twice its size; name ${isOfParts ? 'a part' : 'an element'} of up to ${AT_TWICE} with at, and that one is shown so`] : []
+      return { picture: await bytes.put(picture), width, height, say: [...told, `${at ?? (isOfParts ? 'the whole sheet' : 'the whole page')} at ${frame}, ${size}${cut}, shown at ${Math.round(shown * 100)}% of its size`, ...instead] }
     }),
     beside: ({ cells }) => inTurn(async () => {
       const pictures = await Promise.all(cells.map(async c => ({ ...c, picture: await bytes.find(c.picture, `the picture "${c.label}"`) })))

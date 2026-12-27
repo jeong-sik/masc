@@ -28,6 +28,8 @@ export function readFrame(text: string): Frame | undefined {
   const width = Number(m[1]), height = m[2] ? Number(m[2]) : undefined
   return { width, height: height ?? (width < PHONE ? PHONE_HEIGHT : DESK.height), fixed: height !== undefined, dark: !!m[3] }
 }
+/** How wide the screen is that sizes go by. A part is as large as at a desk, however wide the sheet is that it stands on. */
+export const screenIn = ({ width, parts }: Pick<Frame, 'width' | 'parts'>): number => (parts ? DESK.width : width)
 /** Whether a frame represents a phone screen (narrow, non-fixed viewport) that should emulate touch and a coarse pointer. */
 export const isPhone = ({ width, fixed }: Pick<Frame, 'width' | 'fixed'>): boolean => !fixed && width < PHONE
 /** How long a page of this height is at a frame. A poster ends where its frame ends, and a page fills its screen. */

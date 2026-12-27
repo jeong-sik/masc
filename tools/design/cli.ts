@@ -125,7 +125,7 @@ const started = async () => startBrowser(await findBrowser(values.browser) ?? st
 
 /** Does its work with one browser, which draws a page after the other. */
 async function drawing<T>(work: (make: (draft: Draft) => Promise<Made>, hand: Hand, jobOf: (draft: Draft) => Promise<Job>) => Promise<T>): Promise<T> {
-  const frames = values.frames.split(',').map(f => readFrame(f) ?? stop(`"${f}" is not a frame; write 390 or 1080x1350`))
+  const frames = values.frames.split(',').map(f => readFrame(f) ?? stop(`"${f}" is not a frame; write 390, 1080x1350 or parts`))
   const assets = await pictures(), fonts = openFonts(values.fonts), fetcher = openFetcher(fonts)
   const browser = await started()
   try {
@@ -193,7 +193,7 @@ async function versionOf(draft: Draft, change: string): Promise<Version> {
 async function compare(sheet: string, change: string): Promise<void> {
   const before = await draftAt(sheet), { draft: after, marks, edited } = await versionOf(before, change)
   const { changes, same } = await drawing(async make => {
-    const facts = async (draft: Draft) => { const { shown, parts, specimen } = await make(draft); return shown.map(one => remember(one, draft.foundation?.values ?? new Map(), parts.built, specimen)) }
+    const facts = async (draft: Draft) => { const { shown, specimen } = await make(draft); return shown.map(one => remember(one, draft.foundation?.values ?? new Map(), one.built, specimen && !one.parts)) }
     return differ(await facts(before), await facts(after), marks)
   })
   const { asked, followed, unasked } = told(edited, changes), lines = (all: typeof changes) => all.map(c => c.say)

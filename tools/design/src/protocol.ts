@@ -116,7 +116,7 @@ export interface FetchFonts { readonly ask: 'fonts'; readonly draft: Draft }
 export interface DrawDraft {
   readonly ask: 'draw'
   readonly draft: Draft
-  /** "390", "1440 dark", "1080x1350", or a medium by its name, such as "slide". */
+  /** "390", "1440 dark", "1080x1350", or a medium by its name, such as "slide". At "parts" the parts stand beside each other, in every state that they have. */
   readonly frames: readonly string[]
   /** What was asked for. When non-empty on a non-specimen page, concrete URLs, emails, phone numbers and currency prices on the page are checked against it. */
   readonly brief: string
@@ -158,7 +158,7 @@ export interface Look {
   readonly ask: 'look'
   readonly draft: Draft
   readonly frame: string
-  /** An element: its mark, such as e12, or a selector, which stands for the first that it finds. Left out for the whole drawing. */
+  /** An element, by its mark such as e12, or at "parts" a part such as act-button, act-button:2 or act-button:hover; or by a selector, which stands for the first that it finds. Left out for the whole drawing. */
   readonly at?: string
   readonly scale: 1 | 2
   /** Puts the element into the state, or what in it can be so. Without one, an element of each kind on the page. */

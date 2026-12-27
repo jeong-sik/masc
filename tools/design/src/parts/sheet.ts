@@ -22,12 +22,11 @@ export interface Kit extends Rows, Pick<Composed, 'drawn' | 'parts' | 'misplaced
 /** The mark of a cell, with which all marks in it begin: `act-button`, `act-button:2`, `act-button:2:hover`. */
 export const markOf = ({ part, kind }: Pick<Row, 'part' | 'kind'>, seat: Seat = 'rest'): string => [part, ...(kind > 1 ? [kind] : []), ...(seat === 'rest' ? [] : [seat])].join(':')
 /** Before that stands the mark of what the page writes inside the use, as in `e9@seat-card:hover`, and behind it that of an element of the part. */
-const MARKED = new RegExp(`^(?:(e\\d+)@)?([a-z][^:/@\\s"\\\\]*)(?::(\\d+))?(?::(${STATES.join('|')}))?((?:/e\\d+)*)$`)
-/** What a mark on the sheet points at. None for one of a page. */
+const MARKED = new RegExp(`^(?:(e\\d+)@)?([a-z][a-z\\d]*(?:-[a-z\\d]+)+)(?::(\\d+))?(?::(${STATES.join('|')}))?((?:/e\\d+)*)$`)
+/** What a mark on the sheet points at. None for one of a page, whose elements have no hyphen in their marks as every part has in its name. */
 export function readMark(mark: string): { readonly given: string | undefined; readonly part: string; readonly kind: number; readonly inner: string } | undefined {
   const [, given, part, kind = '1', , inner = ''] = MARKED.exec(mark) ?? []
-  // An e with a number names an element of a page, as no name of a part does.
-  return part === undefined || /^e\d+$/.test(part) ? undefined : { given, part, kind: Number(kind), inner }
+  return part === undefined ? undefined : { given, part, kind: Number(kind), inner }
 }
 const IN_A_STATE = new RegExp(`:(${STATES.join('|')})(?=[/\\s]|$)`), EACH = new RegExp(IN_A_STATE, 'g')
 /** What happens at a place, by its mark. */

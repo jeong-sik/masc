@@ -1,13 +1,12 @@
 // Tells what becomes of a page with other content: what was changed, where a
 // list says nothing when nothing is in it, and what goes wrong only then.
 import { CHECKS } from './eyes/checks.ts'
-import { TALLEST } from './eyes/look.ts'
+import { MEASURED_TO, TALLEST } from './eyes/look.ts'
 import { quoted } from './difference/say.ts'
 import { fitting } from './fitting.ts'
 import { sayBroken } from './fresh.ts'
 import type { Stress } from './protocol.ts'
 import type { Done, Stressed, Unchanged } from './stress.ts'
-import { MEASURED_TO } from './tell.ts'
 
 const WITH: Readonly<Record<Stress, string>> = {
   long: 'with longer texts', short: 'with short texts', empty: 'with them gone', many: 'with more in the lists', large: 'with letters twice as large',

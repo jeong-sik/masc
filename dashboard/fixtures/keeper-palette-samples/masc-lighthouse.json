@@ -1,0 +1,10 @@
+{
+  "id": "lighthouse",
+  "name": "등대",
+  "base": "dusk",
+  "background": "#061d28",
+  "panel": "#0d2e38",
+  "text": "#f5f3e6",
+  "accent": "#ffd18b",
+  "action": "#9ae0d8"
+}

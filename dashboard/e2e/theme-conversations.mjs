@@ -11,7 +11,7 @@ import { checkPhoneTabs } from './theme-mobile-navigation.mjs'
 import { checkNarrowComposer } from './keeper-chat-reading.mjs'
 import { inspectCheckpointCleanup } from './checkpoint-inspection.mjs'
 
-async function readChat(chat) {
+export async function readChat(chat) {
   await waitForColours(chat)
   return chat.evaluate(root => {
     const item = selector => {

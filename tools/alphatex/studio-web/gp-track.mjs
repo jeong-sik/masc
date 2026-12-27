@@ -1,4 +1,5 @@
 import { append, attr, child, children, field, gpPlace, integer, one, textOf, words } from './gp-tree.mjs'
+import { notationFlags, writeNotation } from './gp-track-views.mjs'
 
 export const playbackStates = { Default: '일반', Solo: '솔로', Mute: '음소거' }
 export const stripSteps = 16
@@ -28,7 +29,7 @@ export function soundReference(change) {
 export function trackFields({ part, staff }) {
   const { name, color, playbackInfo: info } = staff.track
   return {
-    name,
+    name, notation: notationFlags(staff),
     // A missing abbreviation is derived from the name by the reader.
     shortName: textOf(part, 'ShortName'),
     color: '#' + hex(color.r) + hex(color.g) + hex(color.b),
@@ -134,14 +135,18 @@ function setProgram(place, program) {
 }
 
 export function setTrack(pos, changes) {
-  return (tree, score) => {
+  return (tree, score, views) => {
     const place = gpPlace(tree, score, pos), { part } = place
     const id = attr(part, 'id')
     if (!id || tree.order.length !== score.tracks.length || tree.order.indexOf(id) !== tree.order.lastIndexOf(id))
       throw new Error('선택한 트랙의 번호를 구별할 수 없습니다.')
     const expected = { ...changes }
+    let checkNotation
     for (const [key, value] of Object.entries(changes)) {
       switch (key) {
+        case 'notation':
+          checkNotation = writeNotation(views, score, pos.track, value)
+          break
         case 'name':
           expected.name = trackName(value)
           field(part, 'Name', expected.name)
@@ -171,6 +176,7 @@ export function setTrack(pos, changes) {
     }
     if ('volume' in changes || 'balance' in changes) setStrip(place, changes)
     return ({ tree, score }) => {
+      checkNotation?.(score)
       const actual = trackFields(gpPlace(tree, score, pos))
       if (Object.entries(expected).some(([key, value]) => actual[key] !== value)
         || (expected.shortName && score.tracks[pos.track].shortName !== expected.shortName))

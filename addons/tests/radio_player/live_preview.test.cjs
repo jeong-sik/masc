@@ -14,6 +14,7 @@ function fixture() {
       name, dataset: {}, disabled: false, hidden: false, open: false, value: "",
       showModal() { this.open = true; }, close() { this.open = false; },
       setAttribute(attr, value) { this[attr] = value; },
+      scrollIntoView() { this.revealed = (this.revealed ?? 0) + 1; },
       click() { if (!this.disabled && !this.hidden) return this.onclick(); },
       type(value) { this.value = value; this.oninput(); }, focus() {},
     });
@@ -289,11 +290,14 @@ test("only the current network check can update progress or end a retry", async 
   f.checks[0].resolve("unreachable");
   await first;
   assert.equal(result.dataset.state, "unreachable");
+  assert.ok(result.revealed > 0);
   const second = get("run").click();
   f.checks[1].progress("reconnecting");
   const waiting = result.textContent;
+  const reveals = result.revealed;
   f.checks[0].progress("connecting");
   assert.equal(result.textContent, waiting);
+  assert.equal(result.revealed, reveals);
   assert.equal(get("audio").disabled, true);
   f.checks[1].resolve("disconnected");
   await second;

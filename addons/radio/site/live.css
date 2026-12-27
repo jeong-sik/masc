@@ -1,7 +1,6 @@
 #preview-open { color: var(--accent); border-color: currentColor; }
 :is(#live-room, #preview-room) {
   --room-padding: clamp(15px, 4vw, 26px);
-  --room-surface: var(--panel);
   width: min(32rem, 94vw);
   max-height: 92dvh;
   box-sizing: border-box;
@@ -9,7 +8,7 @@
   scroll-padding-block: var(--room-padding);
   font: inherit;
   color: var(--text);
-  background: var(--room-surface);
+  background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 20px;
   box-shadow: 0 20px 80px #0006;
@@ -19,7 +18,7 @@
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
-.pearl :is(#live-room, #preview-room) { --room-surface: #fffbf6; }
+.pearl :is(#live-room, #preview-room) { background: #fffbf6; }
 :is(#live-room, #preview-room)::backdrop { background: #090611b5; }
 :is(#live-room, #preview-room) :is(p, h2, h3, dl, dd) { margin: 0; }
 :is(#live-room, #preview-room) p { line-height: 1.6; font-size: .91rem; }
@@ -117,14 +116,15 @@
     margin: -6px;
     scroll-padding-block: 8px;
   }
-  /* A longer result can push the stop or retry button past the panel edge. */
-  #preview-room #preview-check .call-controls {
-    position: sticky;
-    bottom: 0;
-    background: var(--room-surface);
-    margin-top: 12px;
-    padding-block: 6px;
+  /* Only the readings scroll. The controls cannot cover the active result. */
+  #preview-room > #preview-check:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
   }
+  #preview-check dl { overflow-y: auto; overscroll-behavior: contain; }
+  #preview-check > :is(p, .call-controls) { flex: none; }
 }
 #preview-channel { color: var(--accent); }
 #preview-room #preview-about { margin-top: 12px; color: var(--muted); }
@@ -184,5 +184,14 @@
   #preview-room #preview-about { margin-top: 6px; font-size: .82rem; }
   #preview-room .call-modes { margin: 9px 0; }
   #preview-room h2 { font-size: 1.25rem; margin-top: 0; }
-  #preview-check dl div { padding: 8px 0; }
+  #preview-check dl div {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    padding: 6px 0;
+    font-size: .87rem;
+  }
+  #preview-check dt { margin-bottom: 0; }
+  #preview-room #preview-check :is(.preview-caption, .call-controls) { margin-top: 8px; }
 }

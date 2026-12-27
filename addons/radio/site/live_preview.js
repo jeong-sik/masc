@@ -191,6 +191,9 @@
       const result = sound ? "audio-result" : "result";
       el(result).dataset.state = !available ? "unsupported" : running ? "busy" : outcome;
       put(result, available ? statuses[outcome] : t("Unavailable in this browser", "이 브라우저에서 지원하지 않아요."));
+      if (mode === "device" && current() && outcome !== "cancelled") {
+        el(result).scrollIntoView({ block: "nearest" });
+      }
     }
 
     function cancelCheck() {

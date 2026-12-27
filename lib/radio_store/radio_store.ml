@@ -21,6 +21,7 @@ module Handover = Radio_store_handover
 module Cues = Radio_store_cues
 module Lines = Radio_store_lines
 module Recipients = Radio_store_recipients
+module Assignments = Radio_store_assignments
 module Piece = Radio_store_piece
 module Ask = Radio_store_ask
 module Talk = Radio_store_talk

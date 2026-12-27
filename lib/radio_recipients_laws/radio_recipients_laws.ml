@@ -54,3 +54,23 @@ let together assignment link =
 
 let presenter same scheduled shift fresh programme =
   (&&) same (if scheduled then (&&) shift fresh else programme)
+
+(** val booking : bool -> bool -> bool -> bool -> bool -> decision **)
+
+let booking invited future assigned allowed original =
+  route ((&&) ((&&) ((&&) ((&&) invited future) assigned) allowed) original)
+    true
+
+(** val cover : bool -> bool -> bool -> bool -> bool -> bool -> decision **)
+
+let cover awaited same eligible busy closing room =
+  route
+    ((&&) ((&&) ((&&) ((&&) ((&&) awaited same) eligible) (negb busy))
+      (negb closing)) room) true
+
+(** val reply : bool -> bool -> bool -> bool -> bool -> decision **)
+
+let reply early declined decision_recorded current answer =
+  if (&&) early declined
+  then route decision_recorded true
+  else route ((&&) current ((||) declined answer)) true

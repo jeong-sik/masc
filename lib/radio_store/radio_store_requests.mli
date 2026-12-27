@@ -27,6 +27,9 @@ val state_of_string : string -> Laws.state option
 
 val find : Radio_store_database.t -> string -> (kept option, string) result
 
+val has_pending : Radio_store_database.t -> channel:string -> (bool, string) result
+(** Includes requests whose reply is reserved but has not aired. *)
+
 val pending_tracks : Radio_store_database.t -> channel:string -> (string list, string) result
 (** All pending requests, even those already being answered. *)
 

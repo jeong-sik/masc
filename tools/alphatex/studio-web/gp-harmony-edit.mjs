@@ -24,7 +24,7 @@ export function harmonyOf(tree) {
   return choices
 }
 
-export function copyHarmony(source, from, target, to) {
+export function copyBarSettings(source, from, target, to) {
   copyMix(source, from, target, to)
   const choice = source.harmony.get(from)
   if (choice) target.harmony.set(to, choice)

@@ -649,9 +649,13 @@ to = "keeper:%s.in.inbox"
       true (not doc.enabled && String.equal doc.name "Work" && String.equal doc.description "not model input"
             && U.member "added" answer = `List [`String "cable-2"] && U.member "removed" answer = `List []
             && List.map (fun (c : Patchbay_signal.cable) -> c.id) doc.cables = ["cable-2"]);
-    let pending () = get_ok (Masc.Keeper_registry_event_queue.pending_selections_result
-        ~base_path:t.base keeper) in
-    let before = pending () in
+    let queue () =
+      get_ok (Keeper_event_queue_persistence.durable_state_exists_result
+        ~base_path:t.base ~keeper_name:keeper),
+      get_ok (Masc.Keeper_registry_event_queue.durable_state_result
+        ~base_path:t.base keeper)
+    in
+    let before = queue () in
     let run ?(actor=`Null) ?(source="domain:tasks.out.task_done") text =
       review ~extra:["sample", `Assoc [
         "from", `String source; "actor", actor; "goal_id", `Null]] text in
@@ -677,7 +681,8 @@ to = "keeper:%s.in.inbox"
     status "cannot infer a Keeper which is not offered" 400 (run ~actor:(`String "unknown") exclude).status;
     status "unsupported example leaves the draft alone" 400
       (run ~source:"domain:tasks.out.all" exclude).status;
-    Alcotest.(check bool) "no queued or consumed rows" true (before = pending ());
+    Alcotest.(check bool) "no queued or consumed rows" true
+      (not (fst before) && before = queue ());
     let passages = get_ok (Masc.Patchbay_passage_store.read
         ~masc_root:(Common.masc_dir_from_base_path ~base_path:t.base) ~now:(Unix.gettimeofday ())) in
     Alcotest.(check bool) "even a would-be wake has no passage" true (passages.oldest_at = None);

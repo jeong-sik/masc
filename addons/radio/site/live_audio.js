@@ -49,7 +49,7 @@
             } catch { peer.waiting = false; }
           }
         }
-        if (audio) void audio.close().catch(() => { problem ||= "audio"; });
+        if (audio) void window.RadioLivePeer.closeAudio(audio).catch(() => { problem ||= "audio"; });
         onStatus("closing");
         closingTimer = setTimeout(finish, CLOSE_WAIT_MS);
       }

@@ -57,6 +57,17 @@
     return description(pc, await pc.createOffer(), signal);
   }
 
+  // WebKit can finish a pending resume after close and return to "running".
+  // Suspend joins the rendering queue without waiting for autoplay permission.
+  async function closeAudio(audio) {
+    if (audio.state === "closed") return;
+    try {
+      if (audio.state === "suspended") await audio.suspend();
+    } finally {
+      if (audio.state !== "closed") await audio.close();
+    }
+  }
+
   // Settle once, including when the user leaves during audio.resume() or ICE.
   async function measure(signal, duration, inspect) {
     if (signal.aborted) return "cancelled";
@@ -83,7 +94,7 @@
       clearTimeout(timer);
       signal.removeEventListener("abort", cancel);
       lifetime.abort();
-      if (audio.state !== "closed") await audio.close();
+      await closeAudio(audio);
     }
   }
 
@@ -152,7 +163,7 @@
       other = new RTCPeerConnection({ iceServers: [] });
       for (const pc of [local.pc, other]) {
         pc.onconnectionstatechange = () => {
-          if (["failed", "closed", "disconnected"].includes(pc.connectionState)) failed();
+          if (["failed", "closed", "disconnected"].includes(pc.connectionState)) finish("disconnected");
         };
         pc.ontrack = ({ track }) => { track.onended = failed; };
       }
@@ -194,5 +205,5 @@
     }
   }
 
-  window.RadioLivePeer = { sender, offer, check, checkAudio };
+  window.RadioLivePeer = { sender, offer, closeAudio, check, checkAudio };
 })();

@@ -172,6 +172,7 @@
           : t("Audio packets received both ways and data echoed", "양방향 무음 패킷과 데이터 왕복 확인"),
         cancelled: t("Stopped", "점검 중지됨"),
         gathering: t("The browser could not finish finding connection addresses.", "브라우저가 연결 주소를 준비하지 못했어요."),
+        disconnected: t("The connection failed or was interrupted.", "이 탭의 연결에 실패했거나 도중에 끊겼어요."),
         media: t("Data returned, but two-way audio was not verified.", "데이터는 도착했지만 양방향 오디오는 확인하지 못했어요."),
         timeout: sound ? t("No audio signal received in time.", "제한 시간 안에 오디오 신호를 받지 못했어요.")
           : t("No data reply. Check local network access.", "응답이 없어요. 로컬 네트워크 권한을 확인하세요."),

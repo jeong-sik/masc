@@ -12,7 +12,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-function fixture({ resume, gathering, reject, audioOnly = false } = {}) {
+function fixture({ resume, rendering, gathering, reject, audioOnly = false } = {}) {
   const peers = [], tracks = [], timers = new Map();
   const stop = new AbortController();
   let closed = false, disconnected = false;
@@ -32,8 +32,19 @@ function fixture({ resume, gathering, reject, audioOnly = false } = {}) {
     disconnect() { disconnected = true; },
   };
   class AudioContext {
-    async resume() { await resume; }
-    async close() { closed = true; }
+    state = "suspended";
+    async resume() {
+      if (resume) await resume;
+      if (this.state === "closed") return;
+      if (rendering) await rendering;
+      this.state = "running";
+      closed = false;
+    }
+    async suspend() {
+      if (rendering) await rendering;
+      this.state = "suspended";
+    }
+    async close() { closed = true; this.state = "closed"; }
     createConstantSource() { return silence; }
     createMediaStreamSource(stream) {
       input.stream = stream;
@@ -195,6 +206,18 @@ test("an abort while resuming audio cannot open a connection later", async () =>
   f.cleaned();
 });
 
+test("a queued render start cannot revive the audio context after cancellation", async () => {
+  const rendering = deferred();
+  const f = fixture({ rendering: rendering.promise });
+  f.stop.abort();
+  await settle();
+  rendering.resolve();
+  assert.equal(await f.result, "cancelled");
+  await settle();
+  assert.equal(f.peers.length, 0);
+  f.cleaned();
+});
+
 test("cancelling ICE or losing the peer releases all tracks", async () => {
   const ice = fixture({ gathering: true });
   await settle();
@@ -206,7 +229,7 @@ test("cancelling ICE or losing the peer releases all tracks", async () => {
   await settle();
   f.peers[1].connectionState = "failed";
   f.peers[1].onconnectionstatechange();
-  assert.equal(await f.result, "failed");
+  assert.equal(await f.result, "disconnected");
   f.cleaned();
 });
 

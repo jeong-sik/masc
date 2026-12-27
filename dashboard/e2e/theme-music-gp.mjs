@@ -153,8 +153,8 @@ async function checkPublication(page, studio, directory, size) {
   assert.deepEqual(bounds.slice(0, 2), ['svg', '0 1'])
   assert(bounds[2] > 0 && bounds[3] > 0)
   if (size === 'desktop') {
-    // Hold the system print dialog while Chromium prints the actual batch
-    // into a PDF using the app's print-media styles.
+    // Keep the batch mounted while checking the print stylesheet. Playwright
+    // also exposes the generated PDF in headless Chromium.
     const print = await page.evaluateHandle(() => {
       const original = window.print
       window.print = () => {}
@@ -162,13 +162,23 @@ async function checkPublication(page, studio, directory, size) {
     })
     try {
       await output('print').click()
-      await page.locator('body > .ms-print-batch > svg[data-tracks="0 1"]').first().waitFor({ state: 'attached' })
-      const pdf = await page.pdf({ path: join(directory, 'gp-parts.pdf'), preferCSSPageSize: true })
-      assert.equal(pdf.subarray(0, 5).toString(), '%PDF-')
+      const printed = page.locator('body > .ms-print-batch > svg[data-tracks="0 1"]').first()
+      await printed.waitFor({ state: 'attached' })
+      assert.equal(await printed.isVisible(), false)
+      await page.emulateMedia({ media: 'print' })
+      await printed.waitFor()
+      assert.equal(await panel.isVisible(), false)
+      if (page.context().browser().browserType().name() === 'chromium') {
+        const pdf = await page.pdf({ path: join(directory, 'gp-parts.pdf'), preferCSSPageSize: true })
+        assert.equal(pdf.subarray(0, 5).toString(), '%PDF-')
+      }
     } finally {
+      await page.emulateMedia({ media: 'screen' })
       await print.evaluate(original => { window.print = original; window.dispatchEvent(new Event('afterprint')) })
       await print.dispose()
     }
+    await panel.waitFor()
+    await page.locator('body > .ms-print-batch').waitFor({ state: 'detached' })
   }
   await output('close').click()
   await pick('undo').click()

@@ -1,9 +1,11 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
-type form = Comment | Delete
+type form = Comment | Delete | Author
 
 let matches_form form ~post_id = function
+  | Nav.Board_author_form { post_id = target; _ } ->
+      form = Author && String.equal post_id target
   | Nav.Board_comment { post_id = target; _ } ->
       form = Comment && String.equal post_id target
   | Nav.Board_delete_post { post_id = target; _ } ->
@@ -69,7 +71,7 @@ let settle_form form ~post_id ~modal_submission_id result (m : Model.t) =
             match m.nav.overlay with
             | Some (Nav.Inline_action kind) when Nav.equal_inline_action_kind modal.kind kind -> (
                 match form with
-                | Comment -> { m.nav with overlay = None }
+                | Comment | Author -> { m.nav with overlay = None }
                 | Delete -> { m.nav with overlay = m.nav.return_overlay; return_overlay = None })
             | Some (Nav.Inline_action _ | Nav.Palette | Nav.Account | Nav.Settings _
                    | Nav.Incidents | Nav.Queue_context _ | Nav.Ask_answer | Nav.Help
@@ -77,9 +79,9 @@ let settle_form form ~post_id ~modal_submission_id result (m : Model.t) =
             | None -> m.nav
           in
           { m with nav; inline_modal = None }
-      | Error err ->
+      | Error detail ->
           { m with inline_modal = Some { modal with submitting = false;
-                                         error = Some (Msg.http_error_detail err) } })
+                                         error = Some detail } })
   | Some _ | None -> m
 
 let viewing_post ~post_id (m : Model.t) =
@@ -122,8 +124,50 @@ let failed ~now ~context err m =
   in
   Model.with_toast ~now ~level:Model.Toast_error (Msg.http_error_summary err) next, cmds
 
+let author ~now ~post_id ~modal_submission_id result (m : Model.t) =
+  let settle answer = settle_form Author ~post_id ~modal_submission_id answer m in
+  let message ~level notice answer =
+    Model.with_toast ~now ~level notice (settle answer), []
+  in
+  let next, commands =
+    match result with
+    | Ok (Wire_board.Post_saved { unresolved_recipients = [] }) ->
+        message ~level:Model.Toast_success
+          (Say.make ~ko:"글을 변경했습니다." ~en:"Post updated.") (Ok ())
+    | Ok (Wire_board.Post_saved { unresolved_recipients }) ->
+        let names = String.concat ", " unresolved_recipients |> Text_util.sanitize_single_line in
+        message ~level:Model.Toast_warning
+          (Say.make ~ko:("저장했지만 알리지 못한 사람 · " ^ names)
+             ~en:("Saved. Recipients not found · " ^ names)) (Ok ())
+    | Ok Wire_board.Post_saved_without_readback ->
+        message ~level:Model.Toast_warning
+          (Say.make ~ko:"변경을 저장했습니다. 글을 다시 읽습니다."
+             ~en:"Saved. Reading the post again.") (Ok ())
+    | Ok (Wire_board.Post_refused reason) ->
+        let detail = Chat_secrets.scrub_secrets_in_text reason |> Text_util.sanitize_single_line in
+        message ~level:Model.Toast_warning (Say.literal detail) (Error detail)
+    | Error err ->
+        failed ~now ~context:(Say.make ~ko:"게시글 변경" ~en:"Update board post")
+          err (settle (Error (Msg.http_error_detail err)))
+  in
+  (* Even a transport failure may follow a committed write. A retry needs
+     the current author revision, and never redirects a different thread. *)
+  let knowledge = next.knowledge in
+  let next =
+    if Option.equal String.equal knowledge.active_thread_target (Some post_id) then
+      { next with knowledge =
+          { knowledge with active_thread = Observed.invalidate knowledge.active_thread } }
+    else next
+  in
+  let reads =
+    if viewing_post ~post_id next then [ refresh_thread ~post_id next; refresh_feed next ]
+    else [ refresh_feed next ]
+  in
+  next, reads @ commands
+
 let comment ~now ~post_id ~modal_submission_id result m =
-  let m = settle_form Comment ~post_id ~modal_submission_id result m in
+  let m = settle_form Comment ~post_id ~modal_submission_id
+      (Result.map_error Msg.http_error_detail result) m in
   match result with
   | Ok () ->
       let next = Model.with_toast ~now ~level:Model.Toast_success
@@ -155,11 +199,11 @@ let delete_post ~now ~post_id ~modal_submission_id result (m : Model.t) =
         else knowledge
       in
       let next =
-        settle_form Delete ~post_id ~modal_submission_id result { m with nav; knowledge }
+        settle_form Delete ~post_id ~modal_submission_id (Ok ()) { m with nav; knowledge }
         |> Model.with_toast ~now ~level:Model.Toast_success
              (Say.make ~ko:"게시글이 삭제되었습니다" ~en:"Board post deleted")
       in
       next, [refresh_feed next]
   | Error err ->
-      settle_form Delete ~post_id ~modal_submission_id result m
+      settle_form Delete ~post_id ~modal_submission_id (Error (Msg.http_error_detail err)) m
       |> failed ~now ~context:(Say.make ~ko:"게시글 삭제" ~en:"Delete board post") err

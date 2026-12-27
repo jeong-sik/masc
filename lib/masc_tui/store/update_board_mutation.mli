@@ -7,6 +7,11 @@ val recheck_post :
 (** After a local refusal, ask for the same post if it is still shown
     and there is no current read or non-retryable failure. *)
 
+val author :
+  now:Clock.Mono.t -> post_id:string -> modal_submission_id:int ->
+  (Masc_tui_protocol.Wire_board.author_receipt, Msg.http_error) result ->
+  Model.t -> Model.t * Cmd.t list
+
 val comment :
   now:Clock.Mono.t -> post_id:string -> modal_submission_id:int ->
   (unit, Msg.http_error) result ->

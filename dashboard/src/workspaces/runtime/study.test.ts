@@ -498,17 +498,24 @@ describe('an operator in another workspace tab', () => {
     const dialog = within(await view.findByRole('dialog'))
     const input = dialog.getByRole<HTMLTextAreaElement>('textbox')
     fireEvent.input(input, { target: { value: '내 답' } })
-    open = [{ ...quiz, study: { state: 'waiting_for_worker' }, questions: [quiz.questions[1]] }]
+    const state = reply === 'confirmed' ? 'disabled' : 'waiting_for_worker'
+    const settingsUrl = '#/lanes/addons/study-a?view=settings'
+    open = [{ ...quiz, study: { state }, questions: [quiz.questions[1]] }]
     await act(async () => { await readLaneAddonAsks('manual') })
     expect(input.value).toBe('내 답')
-    if (reply === 'confirmed') {
-      fireEvent.click(dialog.getByRole('button', { name: '나중에 계속' }))
+    const settings = dialog.queryByRole('link', { name: '연결과 설정' })
+    if (state === 'disabled') {
+      if (!settings) throw new Error('Missing link to the disabled installation')
+      expect(settings.getAttribute('href')).toBe(settingsUrl)
+      fireEvent.click(settings)
+      expect(studyWindow.peek()).toBeNull()
       fireEvent.click(await view.findByRole('button', { name: '이어 풀기' }))
-    }
+    } else expect(settings).toBeNull()
     const resumed = within(await view.findByRole('dialog'))
     expect(resumed.getByRole<HTMLTextAreaElement>('textbox').value).toBe('내 답')
     fireEvent.click(resumed.getByRole('button', { name: '제출하고 풀이 보기' }))
     await view.findByText(/답을 기록했습니다. 워커가 연결되면/)
+    expect(view.getByRole('link', { name: '연결과 설정' }).getAttribute('href')).toBe(settingsUrl)
     expect(reads).toBe(0)
     expect(progressOf(decoded).draft.size).toBe(0)
     expect(view.queryByRole('button', { name: '제출하고 풀이 보기' })).toBeNull()

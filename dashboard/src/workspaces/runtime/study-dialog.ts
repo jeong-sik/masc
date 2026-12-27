@@ -9,7 +9,7 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
-import { entityPath, ROUTE } from '../../routes/paths'
+import { addonSettingsPath, entityPath, ROUTE } from '../../routes/paths'
 import { AskQuestionEditor } from '../work/ask-question-editor'
 import type { AskAnswerDraft } from '../work/ask-answer'
 import { AddonAskCard } from './addon-asks'
@@ -68,8 +68,10 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
           <${SegmentedControl} className="study-steps" ariaLabel="문제 이동" value=${question.questionId} options=${options}
             onChange=${(id: string) => goToQuestion(ask, options.findIndex(option => option.value === id))} />
         </div>
-        ${current?.study && 'state' in current.study && html`
-          <p role="status">답은 지금 보낼 수 있습니다. 워커가 연결되면 풀이가 도착합니다.</p>`}
+        ${current?.study && 'state' in current.study && (current.study.state === 'disabled' ? html`
+          <p role="status">퀴즈가 꺼져 있어도 답은 저장됩니다. 풀이를 받으려면
+            <a href=${`#${addonSettingsPath(ask.declaration_id)}`} onClick=${closeStudy}>연결과 설정</a>에서 다시 켜세요.</p>`
+          : html`<p role="status">답은 지금 보낼 수 있습니다. 워커가 연결되면 풀이가 도착합니다.</p>`)}
         ${ask.context && html`<${MarkdownContent} class="wk-notice" text=${ask.context} />`}
         ${ask.keeper && html`<p>${ask.keeper.called
           ? `답하면 Keeper ${ask.keeper.name}에게도 전합니다.`
@@ -146,11 +148,13 @@ function Results({ target }: { target: StudyTarget }) {
       ? html`<${StudyFeedback} data=${read.data.results} askId=${target.askId} onLeave=${closeStudy} />`
       : read.kind === 'loading' ? html`<p role="status">학습 기록을 읽는 중…</p>`
         : read.kind === 'absent' && target.askId !== null
-          ? html`<p role="status">답을 기록했습니다. 워커가 연결되면 풀이를 불러옵니다.</p>`
+          ? html`<p role="status">답을 기록했습니다. 워커가 연결되면 풀이를 불러옵니다. 꺼 둔 퀴즈라면 연결과 설정에서 다시 켜세요.</p>`
         : html`<p className="study-error" role="alert">${read.kind === 'failed' ? read.error.message : '학습 기록을 확인하지 못했습니다.'}</p>`}
     <div className="study-line study-actions">
       <button type="button" className="btn-ghost" onClick=${reload}>${read.kind === 'value' && read.stale && !read.refreshError ? '갱신 중…' : '다시 읽기'}</button>
-      <a href=${`#${entityPath(ROUTE.lanesAddons, target.declarationId)}`} onClick=${closeStudy}>출제 설정</a>
+      ${waitingForStudyWorker(read)
+        ? html`<a href=${`#${addonSettingsPath(target.declarationId)}`} onClick=${closeStudy}>연결과 설정</a>`
+        : html`<a href=${`#${entityPath(ROUTE.lanesAddons, target.declarationId)}`} onClick=${closeStudy}>출제 설정</a>`}
       ${another && html`<button type="button" className="btn-primary" onClick=${() => openQuestion(another)}>다음 묶음 풀기</button>`}
     </div>
   `

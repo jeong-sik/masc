@@ -416,7 +416,7 @@ export interface StudyAddress extends StudyLanes {
 
 /** The declaration can offer a quiz before any worker can show its results. */
 export type LaneAddonAskTarget =
-  | { readonly study: StudyAddress | { readonly state: 'waiting_for_worker' }; readonly addon_id?: never }
+  | { readonly study: StudyAddress | { readonly state: 'waiting_for_worker' | 'disabled' }; readonly addon_id?: never }
   | { readonly study?: never; readonly addon_id?: string }
 
 export type LaneAddonAskRow = LaneAddonAskTarget & {

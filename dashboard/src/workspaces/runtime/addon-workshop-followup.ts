@@ -11,7 +11,7 @@ import { costNote } from './addon-workshop-model'
 import { currentAdmin } from './addon-operator'
 import { WorkshopJournal, type RevisionSource } from './addon-workshop-journal'
 import {
-  blocksAnswer, receipts, workshopActions as actions,
+  receipts, workshopActions as actions,
   type FollowUpRequest, type FollowUpState, type Ticket,
 } from './addon-workshop-receipts'
 import { requestKey, type QuestionTarget } from './addon-workshop-request'
@@ -82,11 +82,6 @@ function ticketForRun(tickets: ReadonlyMap<string, Ticket>, target: Address, run
   return undefined
 }
 
-export function followUpPending(target: Address, run: string, seq: number) {
-  // Recovery for an older revision must not lock the question on this one.
-  const ticket = receipts.value.get(ticketId(target, run, seq))
-  return blocksAnswer(ticket)
-}
 export function WorkshopFollowUp(props: Props) {
   const { run, controls, target } = props
   const identity = requestKey(target)

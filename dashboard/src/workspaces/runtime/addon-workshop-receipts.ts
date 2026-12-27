@@ -35,16 +35,24 @@ workspaceTargets.subscribe(() => {
   if (next !== endpoint) { endpoint = next; reset() }
 })
 
-// An accepted revision can still leave its old question in the list until
-// the worker reports the new sequence. Only a refusal releases it earlier.
-export function blocksAnswer(ticket: Ticket | undefined): boolean {
-  return ticket !== undefined && ticket.state !== 'rejected'
+/** A receipt outlives the workshop tab. Only a fresh read that began after
+ *  the request can confirm that another instance now serves the same Ask.
+ *  Missing rows, retiring workers and earlier responses cannot release it. */
+export function retireReplacedDecisions(before: ReadonlyMap<string, Ticket>, serving: ReadonlyMap<string, string>) {
+  const current = receipts.peek()
+  const next = new Map(current)
+  for (const [id, ticket] of before) {
+    if (ticket.askKey === undefined || current.get(id)?.request !== ticket.request) continue
+    const instance = serving.get(ticket.askKey)
+    if (instance !== undefined && instance !== ticket.request.instance_id) next.delete(id)
+  }
+  if (next.size !== current.size) receipts.value = next
 }
 
 /** The shell can reopen the same question while the workshop is unmounted. */
 export function decisionPending(askKey: string): boolean {
   for (const ticket of receipts.value.values()) {
-    if (ticket.askKey === askKey && blocksAnswer(ticket)) return true
+    if (ticket.askKey === askKey && ticket.state !== 'rejected') return true
   }
   return false
 }

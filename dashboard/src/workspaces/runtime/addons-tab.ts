@@ -117,7 +117,6 @@ import { actionSchemaOf, actionTitle, actionVariants, currentPages, LaneAddonAct
 import { AddonPage } from './addon-page'
 import { AddonRowActions } from './addon-row-actions'
 import { catalogOf } from './addon-workshop-contract'
-import { followUpPending } from './addon-workshop-followup'
 import { libraryOf } from './addon-library'
 import { AddonWorkshop, DecisionPreview, observedWorkshop, workshopDecisions } from './addon-workshop'
 import { AddonHostStatus } from './addon-host-status'
@@ -1585,19 +1584,16 @@ export function AddonsTab(props: WorkspaceViewProps) {
           <${StudyInvite} key=${key} ask=${ask} disabled=${!canAdminAddons || asksObs.stale} />
         `
         const decision = decisions?.get(ask.ask_id)
-        const changed = !!(decision?.run.progress.controls && selectedInstance && offer &&
-          followUpPending({ instance: selectedInstance, epoch, offer },
-            decision.run.id, decision.run.progress.controls.sequence))
         const preview = decision && selectedInstance && offer && html`
           <${DecisionPreview} key=${JSON.stringify([epoch, selectedInstance.incarnation, decision.run.id])} run=${decision.run}
-            target=${{ epoch, instance: selectedInstance, offer, decisions, catalog: workshopCatalog, library: libraryOf(selectedInstance.instance_id, rows),
+            target=${{ epoch, instance: selectedInstance, offer, catalog: workshopCatalog, library: libraryOf(selectedInstance.instance_id, rows),
               enabled: canUseAddons && workshopUnavailable === null && observedWorkshop(selectedInstance.instance_id, payload?.coverage),
               refresh: () => void loadAddons('manual') }} />`
         return html`
           <${AddonAskCard}
             key=${key} anchor=${decision?.anchor} preview=${preview}
             ask=${ask}
-            canAnswer=${canAdminAddons && !changed}
+            canAnswer=${canAdminAddons}
             ownScreen=${boardOfAsk(ask)}
             onRecorded=${(notice: string | null) => {
               if (mountedRef.current && isEpochCurrent(epoch)) setBanner(notice === null ? null : { kind: 'err', text: notice })

@@ -1028,8 +1028,8 @@ let modal_field_help ~key =
         (Say.make ~ko:"1 (최고) ~ 5 (최저)" ~en:"Integer 1 (highest) to 5 (lowest)")
   | "task_completion_contract" | "task_required_evidence" ->
       Some
-        (Say.make ~ko:"선택 입력입니다. 한 줄에 한 항목씩 적으세요."
-           ~en:"Optional. Enter one item per line.")
+        (Say.make ~ko:"생성 후 수정할 수 없습니다. 한 줄에 하나씩 적거나 비워 두세요."
+           ~en:"Fixed at creation. One per line or leave blank.")
   | "task_action" ->
       Some
         (Say.make

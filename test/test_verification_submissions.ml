@@ -212,7 +212,17 @@ let test_rejected_submission_captures_current_handoff_on_first_retry () =
     { summary; reason = None; next_step = None; failure_mode = None
     ; evidence_refs = [reference]
     ; updated_at = Some "2026-10-25T00:00:00Z"; updated_by = Some producer } in
-  ignore (Masc_test_deps.add_task config ~title:"Independent artifact retry" ~priority:1
+  let contract : Masc_domain.task_contract =
+    { completion_contract = [ "alpha is true"; "beta and gamma are false" ];
+      required_evidence = [ "The three values in one JSON report" ];
+      inspect_gate_evidence = []; verify_gate_evidence = [] }
+  in
+  let check_contract phase =
+    let task = receipt_task config in
+    Alcotest.(check bool) ("original requirements " ^ phase) true
+      (task.contract = Some contract)
+  in
+  ignore (Masc_test_deps.add_task config ~contract ~title:"Independent artifact retry" ~priority:1
     ~description:"No Goal association is required for a Task submission");
   let accepted = function
     | Ok _ -> ()
@@ -260,9 +270,11 @@ let test_rejected_submission_captures_current_handoff_on_first_retry () =
     id in
   Fs_compat.save_file artifact original_body;
   let first_id = submit "first-submit" in
+  check_contract "at the first submission";
   let authority = Masc_domain.Human_operator {operator_id="retry-operator"} in
   accepted (W.commit_verdict_r config ~task_id:"task-001" ~verification_id:first_id
     ~authority ~verdict:(Masc_domain.Verdict_rejected { reason="keep beta and gamma false"; flaws = None }) ());
+  check_contract "after rejection";
   (match (receipt_task config).handoff_context with
    | Some (Masc_domain.Handoff_decoded handoff) -> Alcotest.(check (list string))
        "rejection correlation does not become an evidence reference" [] handoff.evidence_refs
@@ -270,6 +282,7 @@ let test_rejected_submission_captures_current_handoff_on_first_retry () =
      Alcotest.fail "rejection must retain its correction handoff");
   Fs_compat.save_file artifact corrected_body;
   let retry_id = submit "first-retry" in
+  check_contract "after resubmission";
   Alcotest.(check bool) "the first retry has a fresh request" true (first_id <> retry_id);
   Alcotest.(check int) "no duplicate retry was needed" 2 (List.length !prepared);
   Alcotest.(check (list string)) "each committed snapshot notifies once"
@@ -285,7 +298,14 @@ let test_rejected_submission_captures_current_handoff_on_first_retry () =
     Yojson.Safe.Util.(receipt |> member "diagnostics" |> to_list |> List.map Yojson.Safe.to_string);
   let request id = match V.load_request base_path id with
     | Ok request -> request | Error detail -> Alcotest.fail detail in
-  let retry = request retry_id in
+  let first = request first_id and retry = request retry_id in
+  List.iter (fun (review : V.verification_request) ->
+      Alcotest.(check (list string)) "both reviews use the author's criteria"
+        contract.completion_contract review.criteria;
+      Alcotest.(check (list string)) "submitted artifacts do not replace requested evidence"
+        contract.required_evidence
+        Yojson.Safe.Util.(review.output |> member "required_artifacts" |> to_list |> List.map to_string))
+    [first; retry];
   Alcotest.(check string) "stored request retains its producer" producer retry.worker;
   let open Yojson.Safe.Util in
   Alcotest.(check int) "current claim has only artifact and current narrative" 2

@@ -241,7 +241,7 @@ let post t ~epoch (req : Cmd.post_request) =
       let result = read Wire_artifacts.decode_artifact_check_reply in
       say (Reply_artifact_check { id; result })
   | Post_artifact_share { id; _ } ->
-      let decode = Wire_artifacts.decode_artifact_share_response in
+      let decode = Wire_artifacts.decode_artifact_share_response ~expected_id:id in
       (* 409 answers with the version that is there. *)
       let refusal status = if status = 409 then Some decode else None in
       say (Reply_artifact_share { id; result = read_refusals decode ~refusal })

@@ -50,7 +50,31 @@ type artifact_revision_summary = {
   goal_id : string option;
 }
 
-type artifact_sharing = { shared : bool; version : int }
+type reader_access =
+  | Private
+  | Shared_without_address
+  | Shared_at of Masc_tui_core.External_url.t
+
+type artifact_sharing = { access : reader_access; version : int }
+
+let is_shared sharing =
+  match sharing.access with
+  | Private -> false
+  | Shared_without_address | Shared_at _ -> true
+
+let decode_sharing ~shared ~version url =
+  let* access =
+    match shared, url with
+    | false, None -> Ok Private
+    | false, Some _ -> Error "private artifact has a public link"
+    | true, None -> Ok Shared_without_address
+    | true, Some value ->
+        (match Masc_tui_core.External_url.of_string value with
+         | Some address -> Ok (Shared_at address)
+         | None -> Error "invalid artifact share URL")
+  in
+  if version < 0 then Error "negative artifact share version"
+  else Ok { access; version }
 
 type published_artifact_detail = {
   artifact : artifact_entry;
@@ -220,8 +244,10 @@ let decode_published_artifact_detail_read json =
         decode_list "publishedArtifact.revisions" decode_gql_artifact_revision
           doc.revisions
       in
-      let sharing = Some { shared = doc.shared; version = doc.share_version } in
-      Ok (Artifact_loaded { artifact; content = doc.content; revisions; sharing })
+      let* sharing =
+        decode_sharing ~shared:doc.shared ~version:doc.share_version doc.share_url
+      in
+      Ok (Artifact_loaded { artifact; content = doc.content; revisions; sharing = Some sharing })
   | Published_artifact_graphql_t.PublishedArtifactNotFound nf ->
       Error
         (Printf.sprintf "publishedArtifact %S not found" nf.missing_artifact_id)
@@ -252,8 +278,7 @@ type artifact_check_listing = {
 
 type artifact_share_result = {
   id : string;
-  shared : bool;
-  version : int;
+  current : artifact_sharing;
   outcome : [ `Applied | `Conflict ];
 }
 
@@ -368,12 +393,18 @@ let encode_artifact_share_request ~expected_workspace:(base_path, masc_root) ~id
       ("expected_artifact_sha256", `String expected_artifact_sha256);
     ]
 
-let decode_artifact_share_response json =
+let decode_artifact_share_response ~expected_id json =
   let* _, body = unwrap_v2_or_raw json in
   let* id = required_nonblank_string body "id" in
+  let* () =
+    if String.equal id expected_id then Ok ()
+    else Error "artifact share response names a different document"
+  in
   let* cur = required_object_field body "current" in
   let* shared = required_bool_field cur "shared" in
   let* version = required_nonnegative_int_field cur "version" in
+  let* url = required_nullable_string_field body "current_share_url" in
+  let* current = decode_sharing ~shared ~version url in
   let* receipt = required_object_field body "receipt" in
   let* outcome_str = required_nonblank_string receipt "outcome" in
   let* outcome =
@@ -382,4 +413,4 @@ let decode_artifact_share_response json =
     | "conflict" -> Ok `Conflict
     | other -> Error ("unknown artifact share outcome: " ^ other)
   in
-  Ok { id; shared; version; outcome }
+  Ok { id; current; outcome }

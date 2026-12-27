@@ -437,7 +437,9 @@ let test_published_artifacts_roundtrip () =
   Alcotest.(check string) "listed author" "keeper-doc" e0.author;
   Alcotest.(check string) "listed mime" "text/markdown" e0.body.mime;
   (* 2. Latest detail read via Query.publishedArtifact *)
+  let origin = "https://reports.example.test:9443" in
   let detail_json =
+    Masc_test_deps.with_http_base_url (Some origin) @@ fun () ->
     exec_get_path ~config (Wire_artifacts.published_artifact_detail_path ~id ())
   in
   let detail =
@@ -446,10 +448,13 @@ let test_published_artifacts_roundtrip () =
   in
   Alcotest.(check string) "latest content" "# Sprint v2\n" detail.content;
   Alcotest.(check int) "2 revisions" 2 (List.length detail.revisions);
-  Alcotest.(check (option (pair bool int))) "sharing true"
-    (Some (true, 1))
-    (Option.map (fun (s : Wire_artifacts.artifact_sharing) -> (s.shared, s.version))
-       detail.sharing);
+  (match detail.sharing with
+   | Some { access = Wire_artifacts.Shared_at url; version } ->
+       Alcotest.(check int) "version of the shared link" 1 version;
+       Alcotest.(check string) "terminal receives the configured anonymous view"
+         (origin ^ "/shared/artifacts/" ^ id) (url :> string)
+   | Some { access = (Private | Shared_without_address); _ } | None ->
+       Alcotest.fail "expected a shared link from the server");
   (* 3. Pinned revision 1 read via Query.publishedArtifact(revision: 1) *)
   let rev1_json =
     exec_get_path ~config

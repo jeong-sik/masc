@@ -140,11 +140,12 @@ class FirecrackerGuests(_Fixture):
         self.identity.mkdir(mode=0o700)
         self.disk = self.store / "volumes" / _WORKSPACE / "alice.ext4"
 
-    def request(self, *, workspace: str = _WORKSPACE, owner: int | None = None) -> dict[str, object]:
+    def request(self, *, workspace: str = _WORKSPACE, owner: int | None = None,
+                keeper: str = "alice") -> dict[str, object]:
         return {
-            "name": _GUEST, "image": _TAG,
+            "name": f"masc-keeper-vm-{keeper}-none-aaaaaaaa", "image": _TAG,
             "labels": {
-                "masc.mcp.keeper": "alice", "masc.mcp.network": "none",
+                "masc.mcp.keeper": keeper, "masc.mcp.network": "none",
                 "masc.mcp.base_path_hash": workspace, "masc.mcp.component": "keeper-sandbox",
                 "masc.mcp.kind": "keeper-vm", "masc.mcp.microvm_backend": "firecracker",
                 "masc.mcp.owner_pid": str(os.getpid() if owner is None else owner),
@@ -153,7 +154,7 @@ class FirecrackerGuests(_Fixture):
             "uid": os.geteuid(), "gid": os.getegid(), "vcpu_count": 1, "memory_mib": 512,
             "identity_revision": "fixture", "identity_dir": str(self.identity),
             "shim_path": str(self.kernel), "config_path": str(self.rootfs),
-            "work_root": "/masc-work/alice", "work_size": "16m", "dns": None,
+            "work_root": f"/masc-work/{keeper}", "work_size": "16m", "dns": None,
         }
 
     def ensure(self, request: dict[str, object]) -> dict[str, object]:
@@ -217,6 +218,44 @@ class FirecrackerGuests(_Fixture):
         self.run_cli("delete", "--force", *args, "--generation", str(current["generation"]), _GUEST)
         self.assertEqual([], json.loads(self.run_cli("list", *args)))
         self.assertTrue((neighbor / record.name).is_file())
+
+    def test_stop_remove_and_reboot_while_another_guest_is_locked_and_unavailable(self) -> None:
+        with subprocess.Popen([sys.executable, "-I", "-c", "import sys; sys.stdin.read()"],
+                              stdin=subprocess.PIPE) as other:
+            neighbor = self.ensure(self.request(keeper="bob", owner=other.pid))
+            alice = self.ensure(self.request(owner=other.pid))
+            other.communicate(timeout=5)
+        records = self.store / "guests" / _WORKSPACE
+        bad_slot = records / ("d" * 64)
+        bad_slot.mkdir(mode=0o700)
+        (bad_slot / "guest.json").write_bytes(b"unreadable")
+        blocked, = (path.parent for path in records.glob("*/guest.json") if path.parent != bad_slot
+                    and json.loads(path.read_bytes())["generation"] == neighbor["generation"])
+        # Keep the second VM alive but with no reachable API.
+        api = Path(str(neighbor["vsock"])).parent / "api"
+        offline = api.rename(api.with_name("offline"))
+        fd = os.open(blocked, os.O_DIRECTORY | os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            candidates = json.loads(self.run_cli("orphans", "--workspace", _WORKSPACE))
+            self.assertCountEqual(candidates, [
+                {"unreadable_slot": bad_slot.name},
+                {"keeper": "alice", "generation": alice["generation"]},
+                {"keeper": "bob", "generation": neighbor["generation"]},
+            ])
+            scope = ("--workspace", _WORKSPACE, "--keeper", "alice")
+            self.run_cli("delete", "--force", *scope, "--generation", str(alice["generation"]),
+                         "--owner-pid", str(os.getpid()), _GUEST)
+            self.assertEqual([], json.loads(self.run_cli("list", *scope)))
+            self.assertTrue(self.disk.is_file())
+            new = self.ensure(self.request())
+            self.assertNotEqual(alice["generation"], new["generation"])
+            self.run_cli("delete", "--force", *scope, "--generation", str(new["generation"]), _GUEST)
+            self.run_cli("volume", "delete", *scope)
+            self.assertFalse(self.disk.exists())
+        finally:
+            os.close(fd)
+            offline.rename(api)
 
     def test_inspect_does_not_wait_for_another_keepers_disk(self) -> None:
         current = self.ensure(self.request())

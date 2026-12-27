@@ -261,17 +261,23 @@ let stop ~base_path ~keeper_name ~timeout_sec =
 ;;
 
 let sweep ~base_path ~timeout_sec : Microvm.sweep_outcome =
-  let remove outcome (guest : Guest.t) =
-    if guest.owner_alive then outcome
-    else
-      match Guest.delete ~base_path ~timeout_sec guest with
-      | Ok () ->
-        forget ~base_path ~container_name:guest.name;
-        {outcome with Microvm.removed = guest.name :: outcome.Microvm.removed}
-      | Error detail ->
-        {outcome with Microvm.failed = (guest.name, detail) :: outcome.Microvm.failed}
+  let failure (outcome : Microvm.sweep_outcome) name detail =
+    {outcome with failed = (name, detail) :: outcome.failed} in
+  let remove (outcome : Microvm.sweep_outcome) = function
+    | Guest.Unreadable slot -> failure outcome slot "unreadable Firecracker owner record"
+    | Guest.Orphan {keeper_name; generation} ->
+      match Guest.current ~base_path ~timeout_sec ~keeper_name with
+      | Error detail -> failure outcome keeper_name detail
+      | Ok None -> outcome
+      | Ok (Some guest) when guest.owner_alive || guest.generation <> generation -> outcome
+      | Ok (Some guest) ->
+        match Guest.delete ~base_path ~timeout_sec guest with
+        | Error detail -> failure outcome guest.name detail
+        | Ok () ->
+          forget ~base_path ~container_name:guest.name;
+          {outcome with removed = guest.name :: outcome.removed}
   in
-  match Guest.list ~base_path ~timeout_sec with
+  match Guest.orphans ~base_path ~timeout_sec with
   | Error detail -> {removed=[]; failed=["inventory",detail]}
   | Ok guests -> List.fold_left remove {Microvm.removed=[]; failed=[]} guests
 ;;

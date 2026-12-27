@@ -138,6 +138,32 @@ def records(store: Path, workspace: str | None, name: str | None,
                 yield slot, guest
 
 
+def orphan_candidates(store: Path, workspace: str) -> list[dict[str, str]]:
+    """List candidates without taking a VM lock or probing a VMM API.
+
+    A candidate is only a pointer. The caller separately verifies the
+    current guest and requests deletion pinned to the same generation.
+    """
+    try:
+        root = directory(directory(store / "guests") / workspace)
+    except FileNotFoundError:
+        return []
+    result: list[dict[str, str]] = []
+    for slot in sorted(root.iterdir()):
+        try:
+            guest = load_guest(directory(slot))
+            if guest is None:
+                continue
+            with vm.pinned(guest.owner) as fd:
+                if fd is None:
+                    result.append({"keeper": guest.volume.keeper, "generation": guest.generation})
+        except (OSError, ValueError, OverflowError, RecursionError):
+            # Don't relay a malformed record or a host path. A damaged
+            # neighbor must not hide recoverable guests in this workspace.
+            result.append({"unreadable_slot": slot.name})
+    return result
+
+
 def select_guest(store: Path, workspace: str | None, name: str,
                  *, keeper: str | None = None) -> tuple[Path, Guest] | None:
     matches = tuple(records(store, workspace, name, keeper=keeper))

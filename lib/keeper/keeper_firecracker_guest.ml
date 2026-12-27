@@ -224,6 +224,31 @@ let delete ~timeout_sec ~base_path guest =
   | Some _ -> Error "Firecracker guest still present after removal"
 ;;
 
+type candidate = Orphan of { keeper_name : string; generation : string } | Unreadable of string
+
+(* A broken API or a damaged record belongs to one guest. Only a failure to
+   enumerate the workspace itself prevents recovery of all its guests. *)
+let orphans ~base_path ~timeout_sec =
+  let open Result.Syntax in
+  let* status, stdout = read ~timeout_sec ([command; "orphans"] @ workspace_args base_path) in
+  match status with
+  | Unix.WEXITED 0 ->
+    let* entries = rows stdout in
+    let parse entry =
+      match fields "candidate" entry with
+      | Error _ -> Unreadable "invalid record"
+      | Ok pairs ->
+        match pairs with
+        | ["unreadable_slot", `String slot] -> Unreadable slot
+        | _ ->
+          (match string pairs "keeper", string pairs "generation" with
+           | Ok keeper_name, Ok generation when List.length pairs = 2 ->
+             Orphan {keeper_name; generation}
+           | (Error _ | Ok _), (Error _ | Ok _) -> Unreadable "invalid candidate") in
+    Ok (List.map parse entries)
+  | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> failed status
+;;
+
 let remove_work ~timeout_sec ~base_path ~keeper_name =
   if not (String.equal keeper_name (Playground_paths.sanitize_keeper_name keeper_name))
   then invalid "work volume owner"

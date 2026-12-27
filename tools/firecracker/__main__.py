@@ -12,6 +12,7 @@ import sys
 from typing import NoReturn
 
 from boot_plan import Refusal, Volume, validate_plan, workspace_hash
+from fc_guest import orphan_candidates
 from fc_process import check_host
 from fc_runtime import delete_volume, ensure, inspect_guests, logs, stop
 from fc_store import decode, image_at, images, import_image, open_store
@@ -52,6 +53,8 @@ def arguments(argv: Sequence[str]) -> Options:
     remove.add_argument("--workspace", required=True, type=workspace_hash)
     remove.add_argument("--keeper", required=True)
     commands.add_parser("check")
+    orphans = commands.add_parser("orphans", allow_abbrev=False)
+    orphans.add_argument("--workspace", type=workspace_hash, required=True)
     boot = commands.add_parser("ensure", allow_abbrev=False, help="consume one Keeper boot request on stdin")
     boot.add_argument("--replace-generation", dest="generation",
                       help="replace only this unresponsive agent's generation")
@@ -93,6 +96,10 @@ def dispatch(args: Options) -> int:
             if image is None:
                 return 1
             print(json.dumps({"reference": image.reference}))
+        case "orphans":
+            if args.workspace is None:
+                raise Refusal("orphan inventory requires a workspace")
+            print(json.dumps(orphan_candidates(store, args.workspace)))
         case "list" | "inspect":
             name = args.name if args.action == "inspect" else None
             rows = inspect_guests(store, args.workspace, name, keeper=args.keeper)

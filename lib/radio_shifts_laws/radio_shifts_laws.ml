@@ -1083,18 +1083,17 @@ type commitment =
 
 let at_handover future ended m =
   let planned = From_plan (if future then m.mc_host else None) in
-  match m.mc_shift with
-  | Some s ->
-    (match s.sh_status with
-     | Invited -> planned
-     | Committed -> From_record m.mc_host
-     | On_air -> From_record m.mc_host
-     | Completed ->
-       From_record (if ended then Some s.sh_host else m.mc_host)
-     | Declined -> From_record m.mc_host
-     | Released -> From_record m.mc_host
-     | Superseded -> From_record m.mc_host)
-  | None -> planned
+  (match m.mc_shift with
+   | Some s ->
+     (match s.sh_status with
+      | Invited -> planned
+      | Committed -> From_record m.mc_host
+      | On_air -> From_record m.mc_host
+      | Completed -> From_record (if ended then Some s.sh_host else m.mc_host)
+      | Declined -> From_record m.mc_host
+      | Released -> From_record m.mc_host
+      | Superseded -> From_record m.mc_host)
+   | None -> planned)
 
 (** val always_busy : string list list -> string -> bool **)
 
@@ -1111,7 +1110,8 @@ let available_for_relief excluded turns roster =
     (&&) (negb (existsb ((=) who) excluded)) (negb (always_busy turns who)))
     roster
 
-(** val choose_relief : bool -> string list -> string list -> string option **)
+(** val choose_relief :
+    bool -> string list -> string list -> string option **)
 
 let choose_relief pending excluded roster =
   if pending

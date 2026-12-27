@@ -11,6 +11,7 @@ import {
 import { useFocusScope } from '../../lib/use-focus-scope'
 import { useLatestRead, useOneWrite } from '../../lib/use-request'
 import {
+  KEEPER_NETWORK_FIELD,
   fetchConfigSchemaApi,
   isConfigDraftRejection,
   patchOpForField,
@@ -24,7 +25,7 @@ import { say } from '../models/words'
 import { loadModelSettings, modelSettings } from '../runtime/model-names'
 import { INSTRUCTIONS_FIELD, keeperFieldCopy } from './keeper-config-copy'
 import {
-  KEEPER_ORDER_FIELD, NETWORK_FIELD, POLICY_NETWORK,
+  KEEPER_ORDER_FIELD, POLICY_NETWORK,
   keeperBootProblems, networkChoiceFits, type KeeperFieldDraft,
 } from './keeper-config-value'
 import { OrderChoices, type OrderChoice } from './order-choices'
@@ -108,7 +109,7 @@ function createFields(schema: ConfigSchemaData): Result<CreateFields, string> {
   const writable = (key: string) => fields.find((f) => f.full_key === key && f.writable && !f.secret) ?? null
   const instructions = writable(INSTRUCTIONS_FIELD)
   const profile = writable(SANDBOX_PROFILE_KEY)
-  const network = writable(NETWORK_FIELD)
+  const network = writable(KEEPER_NETWORK_FIELD)
   if (instructions?.kind.type !== 'text' || !profile) {
     return err(say('서버에서 개별 지시문이나 실행 환경을 설정할 수 없습니다.', 'The server does not offer both instructions and an execution environment.'))
   }
@@ -266,6 +267,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
     })
   }, [readSchema])
   const shown = fieldsForProfile(profileValue.trim())
+  const network = fields?.network
   const activationDefault = fields?.activation?.default_value
   const activationValue = chosenActivation ?? (typeof activationDefault === 'string' ? activationDefault : '')
 
@@ -466,12 +468,12 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
                       ${renderSandboxEditor(fields.backend, `${id}-backend`, backendValue, busy, updateBackend, MICROVM_BACKEND_UNSET)}
                     </div>
                   `}
-                  ${shown.microvmBackend && fields.network && html`
+                  ${shown.microvmBackend && network && html`
                     <div className="kp-field-row">
-                      <label className="kp-roster-name" htmlFor=${`${id}-network`}>${keeperFieldCopy(fields.network).label}</label>
-                      ${renderSandboxEditor(fields.network, `${id}-network`, networkValue, busy, updateNetwork,
+                      <label className="kp-roster-name" htmlFor=${`${id}-network`}>${keeperFieldCopy(network).label}</label>
+                      ${renderSandboxEditor(network, `${id}-network`, networkValue, busy, updateNetwork,
                         say('기본값 (네트워크 없음)', 'Default (no network)'),
-                        choice => networkChoiceFits(profileValue.trim(), backendValue.trim(), choice))}
+                        choice => networkChoiceFits(network, profileValue.trim(), backendValue.trim(), choice))}
                     </div>
                     ${networkValue === POLICY_NETWORK && html`
                       <div className="kp-roster-sub">${say(

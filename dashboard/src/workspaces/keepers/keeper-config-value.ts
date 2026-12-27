@@ -1,15 +1,12 @@
-import { serializeConfigValue, type ConfigFieldSpec } from '../../api/config-schema'
+import { KEEPER_NETWORK_FIELD as NETWORK_FIELD, serializeConfigValue, type ConfigFieldSpec } from '../../api/config-schema'
 import { configChoiceWord } from '../../lib/config-choice-words'
 
 /** The model order a Keeper goes by, as the schema of a Keeper names it. */
 export const KEEPER_ORDER_FIELD = 'runtime.assignments.runtime'
 
 const PROFILE_FIELD = 'keeper.sandbox_profile'
-export const NETWORK_FIELD = 'keeper.network_mode'
 const MICROVM_FIELD = 'keeper.microvm_backend'
 export const POLICY_NETWORK = 'policy'
-/** Mirrors the proxy-capable runtimes in Sandbox_readiness.network_modes. */
-const POLICY_BACKENDS: ReadonlySet<string> = new Set(['apple_container', 'firecracker'])
 
 // Retain the operator's text when a list is switched off, including a typed
 // empty list. Only the declaration below goes into a patch.
@@ -72,8 +69,10 @@ const NETWORK_OF: Readonly<Record<string, readonly string[]>> = {
 }
 
 /** The server resolves an omitted backend to Apple Container on macOS. */
-export function networkChoiceFits(profile: string, backend: string, choice: string): boolean {
-  if (choice === POLICY_NETWORK && profile === 'microvm' && backend !== '') return POLICY_BACKENDS.has(backend)
+export function networkChoiceFits(field: ConfigFieldSpec, profile: string, backend: string, choice: string): boolean {
+  if (choice === POLICY_NETWORK && profile === 'microvm' && backend !== '') {
+    return field.policy_backends?.includes(backend) === true
+  }
   return NETWORK_OF[profile]?.includes(choice) ?? true
 }
 
@@ -85,7 +84,7 @@ export function choiceFits(
     const other = fields.find(({ full_key }) => full_key === key)
     return (other && keeperValue(other, drafts[key])) ?? ''
   }
-  return networkChoiceFits(chosen(PROFILE_FIELD), chosen(MICROVM_FIELD), choice)
+  return networkChoiceFits(field, chosen(PROFILE_FIELD), chosen(MICROVM_FIELD), choice)
 }
 
 /** Whether the Keeper connects only where the operator's list says: as its file has it, or as chosen on the form. */

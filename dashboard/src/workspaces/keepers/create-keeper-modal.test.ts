@@ -289,7 +289,10 @@ describe('Keeper creation asks for a name and a role', () => {
 describe('Keeper creation asks where its commands run', () => {
   const endpoint = field('keeper', 'remote_endpoint', { type: 'string' }, null)
   const backend = field('keeper', 'microvm_backend', { type: 'enum', values: ['apple_container', 'microsandbox', 'nerdctl_kata', 'firecracker'] }, null)
-  const network = field('keeper', 'network_mode', { type: 'enum', values: ['none', 'inherit', 'policy'] }, 'none')
+  const network = {
+    ...field('keeper', 'network_mode', { type: 'enum', values: ['none', 'inherit', 'policy'] }, 'none'),
+    policy_backends: ['firecracker', 'apple_container'],
+  }
 
   beforeEach(() => {
     vi.resetAllMocks()

@@ -1,5 +1,5 @@
-// The largest place of a picture with nothing on it: one colour from side to
-// side. A page can keep every promise and leave half of a wide screen empty.
+// The places of a picture with nothing on them: one colour from side to side.
+// A page can keep every promise and leave half of a wide screen empty.
 // Only places count that are wide and high enough, since the margin beside a
 // long page can take more room than any of them. The margins of something that
 // stands in the middle do not, however wide they are.
@@ -10,9 +10,12 @@ const SQUARE = 8
 
 export interface Room { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 
-export function largestRoom({ width, height, channels, data }: Pixels, least: Pick<Room, 'width' | 'height'>): Room | undefined {
+const coloursOf = ({ width, channels, data }: Pixels) => (x: number, y: number): number => { const at = (y * width + x) * channels; return data[at]! << 16 | data[at + 1]! << 8 | data[at + 2]! }
+
+/** The largest place that is at least so wide and high. */
+export function largestRoom(picture: Pixels, least: Pick<Room, 'width' | 'height'>): Room | undefined {
+  const { width, height } = picture, colourAt = coloursOf(picture)
   const columns = Math.floor(width / SQUARE), rows = Math.floor(height / SQUARE), colours = new Int32Array(columns * rows)
-  const colourAt = (x: number, y: number) => { const at = (y * width + x) * channels; return data[at]! << 16 | data[at + 1]! << 8 | data[at + 2]! }
   /** The colour of a square that has only one. */
   const only = (column: number, row: number): number => {
     const left = column * SQUARE, top = row * SQUARE, colour = colourAt(left, top)
@@ -50,4 +53,27 @@ export function largestRoom({ width, height, channels, data }: Pixels, least: Pi
     }
   }
   return best.width ? { x: best.x * SQUARE, y: best.y * SQUARE, width: best.width * SQUARE, height: best.height * SQUARE } : undefined
+}
+
+/**
+ * Where the last thing on a page ends, if the screen is empty from there on. That place has to be higher than any
+ * empty one above, by so many rows: what stands in the middle, also of what a head leaves, has its margins there.
+ */
+export function endOf(picture: Pixels, screen: number, more: number): number | undefined {
+  const { width, height } = picture, colourAt = coloursOf(picture)
+  /** The first of the rows before this one that have a single colour, and all the same. */
+  const startOf = (next: number): number => {
+    const ground = colourAt(0, next - 1)
+    for (let y = next - 1; y >= 0; y--) for (let x = 0; x < width; x++) if (colourAt(x, y) !== ground) return y + 1
+    return 0
+  }
+  const end = startOf(height)
+  if (!end || screen - end < more) return undefined
+  let highest = 0
+  for (let y = end; y > 0;) {
+    const start = startOf(y)
+    highest = Math.max(highest, y - start)
+    y = Math.min(start, y - 1)
+  }
+  return screen - end - highest >= more ? end : undefined
 }

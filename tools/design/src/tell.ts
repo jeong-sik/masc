@@ -72,8 +72,14 @@ export const MEASURED_TO = `whether words and drawings are too pale or covered w
 /** What was planted into pages that look right and was not found, so that nobody takes silence for praise. */
 const UNSEEN = eyes.counted.kinds.flatMap(kind => ('unseen' in kind ? [kind.unseen] : []))
 
-export const emptyIn = ({ frame, room }: Pick<Seen, 'frame' | 'room'>): string[] =>
-  (room ? [`nothing stands in ${room.width}x${room.height}px from ${room.x},${room.y} at ${nameOf(frame)}`] : [])
+/** Places where nothing stands. Held against 60 pages that people made, none of them is told to end too early, at 1280 or at 390. */
+export function emptyIn(shown: readonly Pick<Seen, 'frame' | 'ends' | 'room'>[]): string[] {
+  const early = shown.flatMap(({ frame, ends }) => (ends ? [`${ends} of ${frame.height}px at ${nameOf(frame)}`] : []))
+  return [
+    ...(early.length ? [`nothing stands below ${few(early)}; each of 60 pages that people made goes on to the end of its screen, or stands in the middle`] : []),
+    ...shown.flatMap(({ frame, room }) => (room ? [`nothing stands in ${room.width}x${room.height}px from ${room.x},${room.y} at ${nameOf(frame)}`] : [])),
+  ]
+}
 
 /** A picture says little about these: they can be missing from it, and stand on another machine in any font. */
 function sayUnheld({ first, last, letters }: Unheld, shown: Made['shown']): string {
@@ -87,7 +93,7 @@ export const notesOn = ({ specimen, crowded, shown, between, fonts, stray, unuse
   ...crowded,
   ...(between.measured.length ? [`measured without a picture too: ${byWidth(between.measured)}`] : []),
   ...(between.left.length ? [`not looked at, though the page can break there: ${byWidth(between.left)}`] : []),
-  ...(specimen ? [] : shown.flatMap(({ seen }) => emptyIn(seen))),
+  ...(specimen ? [] : emptyIn(shown.map(({ seen }) => seen))),
   ...(stilled.length ? [`nothing runs in a drawing, so this was left out: ${some(stilled).join(', ')}`] : []),
   ...shown.map(({ seen: { frame, facts, whole } }) => ({ frame, long: lengthOf(frame, facts.height), drawn: whole.height })).filter(({ long, drawn }) => long > drawn)
     .map(({ frame, long, drawn }) => `the page is ${long}px long at ${nameOf(frame)}, and only its first ${drawn}px were drawn`),

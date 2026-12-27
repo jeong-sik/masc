@@ -114,6 +114,9 @@ export const onPhone = (html: string, css: string) => ruled(html, `@media (max-w
 /** Styles of the hint in a field that was planted. */
 export const onHint = (html: string, css: string) => ruled(html, `[${PLANTED}]::placeholder { ${css} }`)
 
+/** Nothing comes after what was planted. */
+export const asLast = (html: string) => ruled(html, `:is([${PLANTED}], :has([${PLANTED}])) ~ * { display: none !important }`)
+
 type Planting = Plant['plant']
 export const styled = (css: (page: Right, one: Both) => string, find: (page: Right) => Both | undefined = paragraph): Planting => page => {
   const one = find(page)

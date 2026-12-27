@@ -17,7 +17,7 @@ import { ownColours, PHOTOGRAPH } from './photographs.ts'
 import { type Pixels, readPng } from './png.ts'
 import { type Prints, prints } from './prints.ts'
 import { drawAll, rest, settleAll } from './rest.ts'
-import { largestRoom, type Room } from './room.ts'
+import { endOf, largestRoom, type Room } from './room.ts'
 import { FAR, goesLeft, holdLeft, letGo } from './side.ts'
 import { placesOf, strengths, strikesIn, type Struck } from './struck.ts'
 import { readStyles, type Written } from './styles.ts'
@@ -55,7 +55,9 @@ export interface Seen {
   readonly counts: Counts
   /** Held against what every drawing promises. */
   readonly measured: readonly Measured[]
-  /** The largest place with nothing on it, if there is one that is worth telling. */
+  /** Where the last thing on it ends, if that is far above the end of the screen. */
+  readonly ends: number | undefined
+  /** Or else the largest place with nothing on it, if there is one that is worth telling. */
   readonly room: Room | undefined
   /** What stands on it and was not measured. */
   readonly unread: readonly Unread[]
@@ -93,6 +95,8 @@ export const TALLEST = 16_000   // A picture of more rows is not drawn by Chromi
 /** All of a page, also what its own picture leaves out because it is too long. */
 export const allOf = ({ frame, whole, facts }: Pick<Seen, 'frame' | 'whole' | 'facts'>): Region => ({ ...whole, height: lengthOf(frame, facts.height) })
 const HALF = 0.5         // Areas of colour are read from a picture half as wide.
+/** Of 59 drawings of one screen 46 look right, and their last empty place is higher than any above by 11 hundredths of it at most. The others look cut short, and theirs is so by 16 to 47. */
+const CUT_SHORT = 1 / 7
 // A drawing from close by, with so much around it in px. The lines of an icon can be half a pixel thin, those of something larger are not.
 const ICON = 48, CLOSER = 4, CLOSE = 2, EDGE = 4
 export const QUALITY = 86
@@ -288,13 +292,14 @@ export async function draw(browser: Browser, html: string, begins?: Begins): Pro
       await page.run(showLetters)
       // Letters that fade in would otherwise be fading when the picture is taken.
       await page.run(settleAll)
-      // On a page a third of the screen across and two thirds down. A poster is seen as a whole.
-      const room = frame.fixed ? undefined : largestRoom(shot, { width: (frame.width * HALF) / 3, height: (frame.height * HALF * 2) / 3 })
+      // A poster is seen as a whole. Elsewhere a place has to be a third of the screen across and two thirds down.
+      const screen = frame.height * HALF, ends = frame.fixed ? undefined : endOf(shot, screen, screen * CUT_SHORT)
+      const room = frame.fixed || ends ? undefined : largestRoom(shot, { width: (frame.width * HALF) / 3, height: (screen * 2) / 3 })
       const lines = facts.lines.map(l => letters(l, drawn)), typed = facts.typed.map(t => letters(t, drawn)), meetings = facts.meetings.filter(m => bothShow(m, facts.lines, drawn))
       const blank = counted.bins.length === 1 && !lines.some(l => l.shown)
       return {
         frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(whole, 1)), tally: own, palette, counts: countsOf(facts, patches(own), frame),
-        room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF },
+        ends: ends && ends / HALF, room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF },
         measured: measure({ facts: { ...facts, controls }, lines, typed, meetings, figures, struck, showsSide: sidesIn(bare, HALF), nodes, frame, blank }),
         unread: unreadOf(facts, lines, worn),
       }

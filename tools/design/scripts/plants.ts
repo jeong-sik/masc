@@ -3,10 +3,10 @@
 // screens really do. How it gets into a page is in planting.ts.
 import { contrast, distance, fromHex, toRgb } from '../src/colour.ts'
 import type { Seen } from '../src/eyes/look.ts'
-import { edit, read } from '../src/nodes.ts'
+import { edit, elements, read } from '../src/nodes.ts'
 import {
-  added, away, both, type Colours, dress, HANGUL, isLong, largest, list, onHint, oneOf, onPhone, OPENING, pair, paragraph, PLANTED, put, row, SHAPE, share,
-  styled, subject, texts, thinned, top, words, type Both, type Plant, type Planted, type Right,
+  added, asLast, away, both, type Colours, dress, HANGUL, isLong, largest, list, onHint, oneOf, onPhone, OPENING, pair, paragraph, PLANTED, put, row, SHAPE, share,
+  styled, subject, texts, thinned, top, words, type Both, type Plant, type Planted, type Right, type Width,
 } from './planting.ts'
 
 /** How wide words are set, nearly, in em: Hangul fills most of its square, other letters half of it. */
@@ -31,6 +31,21 @@ function lone(page: Right): Planted | undefined {
   const em = wide(rest.join(' '))
   if (em <= wide(short) * WIDER || em * SET > FITS) return undefined
   return added(() => `<div ${PLANTED} style="margin:16px 0;font-size:${SET}px;line-height:1.3;${ALONE}">${broken(rest, short)}</div>`)(page)
+}
+/** Nothing after something that ends in the middle of the screen, at both widths or else on a phone. */
+function short(page: Right): Planted | undefined {
+  const HIGHEST = 0.4, LOWEST = 0.75, WIDTHS: readonly (readonly Width[])[] = [[390, 1440], [390]]
+  const all = both(page), ends = new Map(elements(page.html).map(e => [e.mark, e.to]))
+  const isMiddle = ({ mark }: Both, width: Width): boolean => {
+    const left = all.filter(o => ends.get(o.mark)! <= ends.get(mark)!).map(({ n, w }) => (width === 390 ? n : w))
+    const lowest = Math.max(...left.map(({ y, h }) => y + h)) / (width === 390 ? page.narrow : page.wide).frame.height
+    return lowest >= HIGHEST && lowest <= LOWEST
+  }
+  for (const at of WIDTHS) {
+    const last = all.findLast(one => at.every(width => isMiddle(one, width)))
+    if (last) return { html: asLast(dress(page.html, last.mark, '')), at }
+  }
+  return undefined
 }
 /** A text whose first line is full with these words, in any font: the same words above it make the width. */
 const endingWith = (line: string, rest: string) => `<div ${PLANTED} style="width:max-content;margin:16px 0;font-size:16px;word-break:keep-all">` +
@@ -250,6 +265,7 @@ export const PLANTS: readonly Plant[] = [
   { kind: 'words on the upper and the lower line of their box', checks: ['touch.line'], unseen: 'words on the upper or lower line of their box',
     plant: added(({ ink }, page) => `<div ${PLANTED} style="width:200px;padding:0 12px;border:1px solid ${ink};font-size:20px;line-height:.9">${words(page, 9)}</div>`) },
   { kind: 'an empty place as high as a screen', checks: ['room'], unseen: 'large empty places', plant: styled(() => 'margin-bottom:900px') },
+  { kind: 'a page that ends in the middle of the screen', checks: ['room'], unseen: 'pages that end far above the end of the screen', plant: short },
   { kind: 'bars whose lengths contradict their numbers', checks: ['bars'], unseen: 'bars that contradict their numbers', plant: chart([72, 60], [48, 120], [30, 200]) },
   { kind: 'one bar that is cut short', checks: ['bars'], unseen: 'bars that are cut short', plant: chart([90, 110], [45, 90], [30, 60], [15, 30]) },
   { kind: 'a large number that is pulled apart at its comma', checks: ['digits'], unseen: 'numbers that are pulled apart at their comma',

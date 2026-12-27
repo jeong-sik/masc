@@ -121,12 +121,15 @@ class PublishedRecordTests(unittest.TestCase):
                                          cwd=self.repo, env=self.env, text=True)
         return json.loads(record)["source"]
 
-    def stamp(self) -> str:
+    def raw_ocaml(self) -> str:
         # Dune runs the generator below the repository root.
-        build = self.repo / "_build/default/lib"
+        build = self.repo / "_build/default/lib/radio_source"
         build.mkdir(parents=True, exist_ok=True)
         script = self.repo / "scripts/lib/radio-source-id.sh"
-        generated = subprocess.check_output(["sh", script, "--ocaml"], cwd=build, env=self.env, text=True)
+        return subprocess.check_output(["sh", script, "--ocaml"], cwd=build, env=self.env, text=True)
+
+    def stamp(self) -> str:
+        generated = self.raw_ocaml()
         match = re.fullmatch(r'let stamp : string option = Some "([^"]+)"\n', generated)
         if match is None:
             self.fail(generated)
@@ -265,6 +268,99 @@ class PublishedRecordTests(unittest.TestCase):
         self.assertNotEqual(upgraded_package, initial_package)
         self.assertEqual(readings(upgraded_package, {MASC_SOURCE: new_stamp})["radio_version"], "same")
 
+    def test_dirty_decider_working_tree_emits_none_and_publisher_refuses_it(self):
+        # Seed OCaml decider sources and build rules in the fixture checkout.
+        for path in (
+            "bin/masc_radio_decide.ml",
+            "bin/masc_radio_recording.ml",
+            "bin/dune",
+            "lib/radio_clock_wire/radio_clock_wire.ml",
+            "lib/radio_recording/test/test_radio_recording.ml",
+            "scripts/embed-setup.py",
+            "elsewhere.txt",
+        ):
+            self.commit(path, f"Add {path}")
+        clean_stamp = self.stamp()
+
+        # Excluded docs, library test subtrees, and unrelated paths leave the stamp intact.
+        excluded_files = (
+            ("addons/radio/README.md", True),
+            ("addons/radio/UNTRACKED.md", False),
+            ("lib/radio_recording/test/test_radio_recording.ml", True),
+            ("lib/radio_recording/test/untracked_test.ml", False),
+            ("elsewhere.txt", True),
+        )
+        for rel, tracked in excluded_files:
+            target = self.repo / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text((target.read_text() if target.exists() else "") + "\n# local note\n")
+        self.assertEqual(self.stamp(), clean_stamp)
+        for rel, tracked in excluded_files:
+            if tracked:
+                self.git("checkout", "HEAD", "--", rel)
+            else:
+                (self.repo / rel).unlink()
+
+        # Any unstaged, staged, or untracked change to a shipped radio input or
+        # decider build rule must make --ocaml fail closed to None.
+        dirty_cases = (
+            ("unstaged decider", "bin/masc_radio_decide.ml", False, True),
+            ("staged decider", "bin/masc_radio_decide.ml", True, True),
+            ("unstaged library", "lib/radio_clock_wire/radio_clock_wire.ml", False, True),
+            ("untracked library ml", "lib/radio_clock_wire/uncommitted_extra.ml", False, False),
+            ("unstaged radio worker", "addons/radio/worker.py", False, True),
+            ("unstaged bin/dune", "bin/dune", False, True),
+            ("unstaged embed-setup.py", "scripts/embed-setup.py", False, True),
+        )
+        for label, rel, stage, tracked in dirty_cases:
+            with self.subTest(case=label):
+                target = self.repo / rel
+                target.write_text((target.read_text() if target.exists() else "") + "\n(* dirty *)\n")
+                if stage:
+                    self.git("add", rel)
+                self.assertEqual(self.raw_ocaml(), "let stamp : string option = None\n")
+                if stage:
+                    self.git("reset", "-q", "HEAD", "--", rel)
+                if tracked:
+                    self.git("checkout", "HEAD", "--", rel)
+                else:
+                    target.unlink()
+                self.assertEqual(self.stamp(), clean_stamp)
+
+        # Simulate publishing from a clean checkout with a decider binary compiled
+        # while a decider file was dirty: its generated stamp is None so --source-id
+        # exits 1, and install-radio.py refuses to publish or upgrade with it.
+        initial_decide = self.program("masc-radio-decide-clean", clock_model.names_line())
+        initial_recording = self.program("masc-radio-recording-clean", recording_decider.names_line())
+        initial = self.install("--decide", initial_decide, "--recording", initial_recording)
+        initial_package = Path(initial["manifest_path"]).parent
+        initial_record = json.loads((initial_package / RECORD).read_text())
+
+        # Advance HEAD so the installed package is older than the new checkout.
+        self.env = {**self.env, "GIT_COMMITTER_DATE": f"@{initial_record['changed_at'] + 1} +0000"}
+        self.commit("bin/masc_radio_decide.ml", "Commit new decider")
+        new_stamp = self.stamp()
+        self.assertEqual(readings(initial_package, {MASC_SOURCE: new_stamp})["radio_version"], "older")
+
+        # Dirty the decider source to observe the exact None stamp Dune embeds.
+        decider_src = self.repo / "bin/masc_radio_decide.ml"
+        decider_src.write_text(decider_src.read_text() + "\n(* uncommitted tweak *)\n")
+        self.assertEqual(self.raw_ocaml(), "let stamp : string option = None\n")
+        dirty_decide = self.program("masc-radio-decide-dirty", clock_model.names_line(), source_id="")
+        self.git("checkout", "HEAD", "--", "bin/masc_radio_decide.ml")
+        fresh_recording = self.program("masc-radio-recording-new", recording_decider.names_line())
+
+        for mode in (["--dry-run"], []):
+            refused = self.refusal("--decide", dirty_decide, "--recording", fresh_recording, *mode)
+            self.assertIn("does not report a valid radio source ID", refused)
+        self.assertIn(
+            "does not report a valid radio source ID",
+            self.upgrade("--decide", dirty_decide, "--recording", fresh_recording, refused=True),
+        )
+        live_package = Path(tomllib.loads(self.declaration.read_text())["manifest_path"]).parent
+        self.assertEqual(live_package, initial_package)
+        self.assertEqual(readings(live_package, {MASC_SOURCE: new_stamp})["radio_version"], "older")
+
     def test_an_unrelated_release_commit_cannot_reverse_the_order(self) -> None:
         split = self.git("rev-parse", "HEAD")
         initial = int(self.git("show", "-s", "--format=%ct", split))
@@ -341,8 +437,32 @@ class SourceIdDuneClosureTests(unittest.TestCase):
         record = json.loads(subprocess.check_output(["sh", str(script), str(ROOT)], text=True))
         self.assertRegex(record["source"], rf"\A(?:{OBJECT_ID.pattern})\Z")
         stamp = subprocess.check_output(["sh", str(script), "--ocaml"], cwd=ROOT, text=True)
-        expected_at = "unknown" if record["changed_at"] is None else str(record["changed_at"])
-        self.assertEqual(stamp, f'let stamp : string option = Some "{record["source"]}@{expected_at}"\n')
+        watched = subprocess.check_output(["sh", str(script), "--paths"], cwd=ROOT, text=True).splitlines()
+        pathspecs = [
+            *watched,
+            "bin/dune",
+            "scripts/embed-setup.py",
+            ":(exclude,glob)addons/radio/*.md",
+            ":(exclude,glob)lib/*/test/**",
+        ]
+        dirty_worktree = subprocess.run(
+            ["git", "--no-replace-objects", "--no-optional-locks", "-C", str(ROOT),
+             "diff", "--quiet", "--no-ext-diff", "--no-textconv", "HEAD", "--", *pathspecs],
+        ).returncode != 0
+        dirty_index = subprocess.run(
+            ["git", "--no-replace-objects", "--no-optional-locks", "-C", str(ROOT),
+             "diff", "--cached", "--quiet", "--no-ext-diff", "--no-textconv", "HEAD", "--", *pathspecs],
+        ).returncode != 0
+        untracked = subprocess.check_output(
+            ["git", "--no-replace-objects", "--no-optional-locks", "-C", str(ROOT),
+             "ls-files", "--others", "--exclude-standard", "--", *pathspecs],
+            text=True,
+        ).strip()
+        if dirty_worktree or dirty_index or untracked:
+            self.assertEqual(stamp, "let stamp : string option = None\n")
+        else:
+            expected_at = "unknown" if record["changed_at"] is None else str(record["changed_at"])
+            self.assertEqual(stamp, f'let stamp : string option = Some "{record["source"]}@{expected_at}"\n')
 
 
 if __name__ == "__main__":

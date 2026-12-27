@@ -4,22 +4,27 @@
 # programs (masc-radio-decide, masc-radio-recording) bundled into the package
 # and their transitive local Dune libraries.
 #
-# A MASC build embeds the name of its own checkout (lib/dune) and the radio
-# publisher writes the name of what it publishes (install-radio.py). A running
-# station compares the two, so both must ask this script.
+# A MASC build embeds the name of its own checkout (lib/radio_source/dune) and
+# the radio publisher writes the name of what it publishes (install-radio.py).
+# A running station compares the two, so both must ask this script.
+#
+# In --ocaml mode (used when compiling working-tree inputs), any unstaged,
+# staged, or untracked change in a shipped radio path or decider build rule
+# emits None so a dirty binary cannot report HEAD's source ID.
 #
 # Top-level Markdown under addons/radio/ and unit-test subtrees under
 # lib/*/test/ are left out of the package and binaries, so changes to them do
 # not make a published radio old.
 #
 # Usage: radio-source-id.sh DIRECTORY  the publication record as JSON
-#        radio-source-id.sh --ocaml    the OCaml module, None without a checkout
+#        radio-source-id.sh --ocaml    the OCaml module, None without a clean checkout
 #        radio-source-id.sh --paths    the tracked source paths, one per line
 set -u
 
 radio_record() (
   dir=$1
   mode=$2
+  export GIT_OPTIONAL_LOCKS=0
   # Shipped Python radio sources plus the bundled OCaml decider executables
   # (bin/masc_radio_decide.exe, bin/masc_radio_recording.exe) and their
   # transitive Dune library dependencies. Verified against Dune stanzas by
@@ -46,6 +51,22 @@ radio_record() (
   root=$(git -C "$dir" rev-parse --show-toplevel) || exit 1
   cd "$root" || exit 1
   head=$(git --no-replace-objects rev-parse --verify 'HEAD^{commit}') || exit 1
+  if [ "$mode" = ocaml ]; then
+    # Dune compiles the working tree, not HEAD. Emit Some only when every
+    # shipped radio input and decider build rule matches HEAD cleanly so a
+    # dirty binary cannot impersonate HEAD's --source-id.
+    unset GIT_DIFF_OPTS GIT_EXTERNAL_DIFF GIT_EXTERNAL_DIFF_TRUST_EXIT_CODE
+    git --no-replace-objects --no-optional-locks diff --quiet --no-ext-diff --no-textconv "$head" -- \
+      "$@" bin/dune scripts/embed-setup.py \
+      ':(exclude,glob)addons/radio/*.md' ':(exclude,glob)lib/*/test/**' >/dev/null 2>&1 || exit 1
+    git --no-replace-objects --no-optional-locks diff --cached --quiet --no-ext-diff --no-textconv "$head" -- \
+      "$@" bin/dune scripts/embed-setup.py \
+      ':(exclude,glob)addons/radio/*.md' ':(exclude,glob)lib/*/test/**' >/dev/null 2>&1 || exit 1
+    untracked=$(git --no-replace-objects --no-optional-locks ls-files --others --exclude-standard -- \
+      "$@" bin/dune scripts/embed-setup.py \
+      ':(exclude,glob)addons/radio/*.md' ':(exclude,glob)lib/*/test/**') || exit 1
+    [ -z "$untracked" ] || exit 1
+  fi
   files=$(git --no-replace-objects -c core.quotePath=true ls-tree -r --full-tree "$head" -- "$@") || exit 1
   [ -n "$files" ] || exit 1
   tab=$(printf '\t')

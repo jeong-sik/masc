@@ -220,6 +220,7 @@ let test_calendar_receipt ~state ~file:_ =
     match ok (Signal.last_receipt db ~binding ~coalesce) with
     | None -> None
     | Some notice -> Signal.text_in notice.payload "edition" in
+  let received_at = 14. in
   let b, c = using state (fun db ->
     let a = post db "A" "A" 10. in
     claim db a;
@@ -230,11 +231,14 @@ let test_calendar_receipt ~state ~file:_ =
     Alcotest.(check (option string)) "a queued replacement is not a receipt" (Some "A") (latest db);
     Alcotest.(check (option string)) "B has been replaced" (Some Signal.superseded)
       (Radio_newsroom_cases.read db b.id).stopped;
-    Alcotest.(check bool) "the editor received B while C was waiting" true (receipt db b.id 14.);
+    Alcotest.(check bool) "the editor received B while C was waiting" true (receipt db b.id received_at);
     b.id, c.id) in
   using state (fun db ->
     Alcotest.(check (option string)) "the editor last received B" (Some "B") (latest db);
-    Alcotest.(check bool) "the same receipt cannot settle twice" false (receipt db b 15.);
+    Alcotest.(check bool) "the same receipt cannot settle twice" false (receipt db b 15.));
+  using state (fun db ->
+    Alcotest.(check (option (float 0.))) "a retry keeps the original delivery time" (Some received_at)
+      (Radio_newsroom_cases.read db b).delivered_at;
     Alcotest.(check bool) "C still awaits its own check" true
       (Signal.Laws.waits (Radio_newsroom_cases.read db c).signal))
 

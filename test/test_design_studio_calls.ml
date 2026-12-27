@@ -370,7 +370,10 @@ let the_places_of_some_words_are_found ~sw folder =
     | Some (_, next) -> List.take (List.length found - 1) found @ all next in
   texts "each line once, in as many answers as it takes" rows (all (find "천천히"));
   Alcotest.(check bool) "only a text of a draft is searched" true
-    (call run "design_read" [ "of", string "slow-bread"; "what", string "brief"; "find", string "빵집" ]).refused
+    (call run "design_read" [ "of", string "slow-bread"; "what", string "brief"; "find", string "빵집" ]).refused;
+  List.iter (fun nothing ->
+      Alcotest.(check bool) "a search for nothing is refused" true (call run "design_read" (find nothing)).refused)
+    [ ""; "  " ]
 
 let a_picture_without_room_is_named ~sw folder =
   let run = start ~sw folder ~max_reply_bytes:4_000 in

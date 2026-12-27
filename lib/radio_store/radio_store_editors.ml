@@ -1,8 +1,10 @@
 module Briefs = Radio_store_briefs
 module Clock = Radio_store_clock
+module Command = Radio_store_command
 module Commissions = Radio_store_commissions
 module Config = Radio_station.Config
 module Database = Radio_store_database
+module Date = Radio_store_date
 module Instant = Radio_store_instant
 module Kinds = Radio_signals_laws
 module Laws = Radio_briefs_laws
@@ -35,30 +37,33 @@ type plan = {
   slots : Briefs.slot list;
 }
 
-(* [Schedule.today] can advance a skipped hour to its next occurrence.
-   The edition is for one local date only. A programme carried over to
-   another date never contributes to the missing work of this plan. *)
-let slots db (station : Config.t) channel (day : Commissions.day) =
+(* [Schedule.today] can advance a skipped hour to the next day.
+   The edition is for one local date only, even across a clock change. *)
+let shows db (station : Config.t) channel (day : Commissions.day) =
   let for_slot (hours : Schedule.occurrence) =
     if not (Laws.in_day day.first day.past hours.first hours.past) then Ok None
-    else
-      let+ show = Shows.at db station channel ~current:true ~start:hours.first in
-      Option.map (fun (show : Shows.t) -> show.slot) show in
+    else Shows.at db station channel ~current:true ~start:hours.first in
   let+ chosen = Masc_result_list.map for_slot (Schedule.today station.zone channel day.first) in
   List.filter_map Fun.id chosen
+
+let next_day db (station : Config.t) (channel : Config.channel) ~editor ~at ~heartbeat =
+  let _, next = Schedule.broadcast_day station.zone (Instant.second at) in
+  let first, past = Schedule.broadcast_day station.zone next in
+  let* day = Commissions.day station.zone ~channel:channel.id ~editor ~first ~past in
+  let+ ahead = Commissions.is_ahead db day ~heartbeat in
+  if ahead then Some day else None
 
 let tomorrow db (station : Config.t) (channel : Config.channel) ~outputs ~at ~heartbeat =
   let* line = Shows.editor_line station ~outputs channel.brief_editor in
   match line with
   | Some (editor, binding) when channel.air.ch_enabled ->
-    let _, next = Schedule.broadcast_day station.zone (Instant.second at) in
-    let first, past = Schedule.broadcast_day station.zone next in
-    let* day = Commissions.day station.zone ~channel:channel.id ~editor ~first ~past in
-    let* ahead = Commissions.is_ahead db day ~heartbeat in
-    if not ahead then Ok None
-    else
-      let+ slots = slots db station channel day in
-      Some { day; binding; slots }
+    let* next = next_day db station channel ~editor ~at ~heartbeat in
+    (match next with
+     | None -> Ok None
+     | Some day ->
+       let+ entries = shows db station channel day in
+       let slots = List.map (fun (show : Shows.t) -> show.slot) entries in
+       Some { day; binding; slots })
   | Some _ | None -> Ok None
 
 let music db station (channel : Config.channel) ~outputs ~at =
@@ -116,3 +121,92 @@ let check db (ctx : Clock.context) (notice : Signal.kept) ~outputs ~current ~hea
       | Idle | Station_fill | Prepare_script | Pre_break | Pre_break_reminder | Panel_timeout
       | Panel_unavailable | Reserve_needed | Another_reason -> Ok false in
     if asked then Recipients.Deliver else Recipients.Retire
+
+let describe db day (show : Shows.t) =
+  let slot = show.slot and p = show.programme.sh_about in
+  let+ entry = Commissions.entry db day slot in
+  let status = match entry with
+    | Prepared -> [ "status", `String "prepared" ]
+    | Withdrawn -> [ "status", `String "withdrawn" ]
+    | Missing edition -> [ "status", `String "missing"; "edition", `String edition ] in
+  `Assoc ([ "slot_start", `Int slot.start; "slot_end", `Int slot.past;
+            "programme", `String p.title; "host", `String show.host;
+            "topic", `String p.topic; "aim", `String p.aim; "concept", `String p.concept;
+            "audience", `String p.audience; "direction", `String p.direction;
+            "sound", `String p.sound; "lens", `String p.lens ] @ status)
+
+let day_plan db (station : Config.t) ~channel ~actor ~current ~at ~heartbeat ~start =
+  let unavailable () = Command.refused "no_programme" "Read the next production day for an assigned channel" in
+  let named (ch : Config.channel) = String.equal ch.id channel in
+  let* ch = match List.find_opt named station.channels with
+    | None -> Command.refused "refused" ("Unknown channel: " ^ channel)
+    | Some ch -> Ok ch in
+  let member = Option.fold ~none:false ~some:(fun who -> List.mem who station.newsroom) ch.brief_editor in
+  let assigned = Option.equal String.equal actor ch.brief_editor in
+  match Laws.consult (Option.is_none actor) assigned member current ch.air.ch_enabled, ch.brief_editor with
+  | Private_plan, _ ->
+    Command.refused "unauthorized_host" "Only the channel's assigned production editor can read this plan"
+  | No_plan, _ | Read_plan, None -> unavailable ()
+  | Read_plan, Some editor ->
+    let* _ = Command.failed (heartbeat_at at heartbeat) in
+    let* next = Command.failed (next_day db station ch ~editor ~at ~heartbeat) in
+    match next with
+    | None -> unavailable ()
+    | Some day when Option.fold ~none:false ~some:(fun first -> first <> day.first) start -> unavailable ()
+    | Some day ->
+      let* date = Command.failed (Date.at station.zone day.first) in
+      let* schedule = Command.failed (shows db station ch day) in
+      let+ rows = Command.failed (Masc_result_list.map (describe db day) schedule) in
+      `Assoc [ "channel", `String ch.id; "date", `String (Date.to_string date); "timezone", `String station.timezone;
+               "slot_start", `Int day.first; "slot_end", `Int day.past;
+               "shows", `List rows; "untrusted_content", `Bool true ]
+
+let suggested_call action channel start =
+  "suggested_call", `Assoc [ "tool", `String "radio_newsroom"; "action", `String action;
+                              "channel", `String channel; "slot_start", `Int start ]
+
+let pending db station (ch : Config.channel) ~outputs ~at ~heartbeat ~reader =
+  if not (Option.equal String.equal ch.brief_editor (Some reader)) then Ok None
+  else
+    let* plan = tomorrow db station ch ~outputs ~at ~heartbeat in
+    match plan with
+    | None -> Ok None
+    | Some { day; slots; binding = _ } ->
+      let+ missing = Commissions.missing db day slots in
+      if Laws.remind (String.equal day.editor reader) missing then
+        Some (`Assoc [ "missing", `Int missing; suggested_call "day_plan" day.channel day.first ])
+      else None
+
+let assigned_music db station ch ~outputs ~at ~reader =
+  let* desks = music db station ch ~outputs ~at in
+  match List.nth_opt desks 0 |> Option.join with
+  | None -> Ok None
+  | Some desk ->
+    let+ progress = Commissions.progress db desk ~active:(String.equal reader desk.editor) in
+    let assignment state =
+      Some (`Assoc [ "state", `String state; suggested_call "brief" desk.slot.channel desk.slot.start ]) in
+    match progress with
+    | Unassigned -> None
+    | Assigned -> assignment "assigned"
+    | In_progress -> assignment "working"
+
+type work = { plans : Yojson.Safe.t list; research : Yojson.Safe.t list }
+
+let mine db (station : Config.t) ~actor ~outputs ~current ~at ~heartbeat =
+  let empty = { plans = []; research = [] } in
+  let* live = Mode.on_air db in
+  if not (Laws.planning live current) then Ok empty
+  else
+    let* line = match actor with
+      | Some editor when List.mem editor station.newsroom -> Shows.editor_line station ~outputs actor
+      | None | Some _ -> Ok None in
+    match line with
+    | None -> Ok empty
+    | Some (reader, _) ->
+      let* _ = heartbeat_at at heartbeat in
+      let for_me ch =
+        let* plan = pending db station ch ~outputs ~at ~heartbeat ~reader in
+        let+ assignment = assigned_music db station ch ~outputs ~at ~reader in
+        plan, assignment in
+      let+ work = Masc_result_list.map for_me station.channels in
+      { plans = List.filter_map fst work; research = List.filter_map snd work }

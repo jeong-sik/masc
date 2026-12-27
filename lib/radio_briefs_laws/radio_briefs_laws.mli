@@ -112,3 +112,19 @@ val production_day : bool -> bool -> bool -> bool
 val still_ahead : int -> int -> bool -> bool -> bool
 
 val in_day : int -> int -> int -> int -> bool
+
+type consultation =
+| Private_plan
+| No_plan
+| Read_plan
+
+val consult : bool -> bool -> bool -> bool -> bool -> consultation
+
+val remind : bool -> int -> bool
+
+type research_status =
+| Unassigned
+| Assigned
+| In_progress
+
+val progress : bool -> bool -> research -> research_status

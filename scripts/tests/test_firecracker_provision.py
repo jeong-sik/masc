@@ -124,6 +124,21 @@ class Provision(unittest.TestCase):
             check.assert_called_once_with("tap-k1")
         self.assertEqual(boot["network-interfaces"], [{"iface_id": "eth0", "host_dev_name": "tap-k1"}])
 
+    def test_bad_tap_addresses_are_rejected_before_replacing_the_guest(self) -> None:
+        request = {**self.request, "dns": "192.0.2.1",
+                   "labels": {**self.labels, "masc.mcp.network": "inherit"}}
+        config = self.store / "networks" / self.base / "alice.toml"
+        config.parent.mkdir(parents=True)
+        with patch("boot_plan._check_tap") as check:
+            for address, gateway in (("2/30", "0"), ("2/30", "3"), ("0/30", "1"),
+                                     ("3/30", "1"), ("2/30", "2"), ("2/30", "5")):
+                with self.subTest(address=address, gateway=gateway), self.assertRaises(ValueError):
+                    config.write_text(f'tap="tap0"\naddress="192.0.2.{address}"\ngateway="192.0.2.{gateway}"\n')
+                    validate_plan(request, self.store)
+            check.assert_not_called()
+            config.write_text('tap="tap0"\naddress="192.0.2.0/31"\ngateway="192.0.2.1"\n')
+            self.assertIsNotNone(validate_plan(request, self.store).tap)
+
     def test_immutable_inputs_decide_guest_reuse(self) -> None:
         plan = validate_plan(self.request, self.store)
         later = {**self.request, "labels": {**self.labels, "masc.mcp.started_at": "101.0"}}

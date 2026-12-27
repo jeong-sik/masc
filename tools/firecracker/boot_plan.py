@@ -118,6 +118,10 @@ class Tap:
     gateway: IPv4Address
 
 
+def _usable_unicast(ip: IPv4Address) -> bool:
+    return not (ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip.is_reserved)
+
+
 def _network(store: Path, labels: Mapping[str, str], dns: object) -> Tap | None:
     mode = text(labels, _LABEL + "network")
     if mode == "none" and dns is None:
@@ -125,7 +129,7 @@ def _network(store: Path, labels: Mapping[str, str], dns: object) -> Tap | None:
     if mode != "inherit" or not isinstance(dns, str):
         raise Refusal("Firecracker requires none without DNS or inherit with DNS")
     resolver = IPv4Address(dns)
-    if resolver.is_loopback or resolver.is_link_local or resolver.is_unspecified or resolver.is_multicast:
+    if not _usable_unicast(resolver):
         raise Refusal("Firecracker needs a reachable DNS server")
     path = (store / "networks" / labels[_LABEL + "base_path_hash"]
             / (labels[_LABEL + "keeper"] + ".toml"))
@@ -143,6 +147,12 @@ def _network(store: Path, labels: Mapping[str, str], dns: object) -> Tap | None:
     gateway = IPv4Address(text(cfg, "gateway"))
     if gateway not in address.network or gateway == address.ip:
         raise Refusal("TAP gateway must be a separate address on the guest network")
+    network = address.network
+    for ip in (address.ip, gateway):
+        # Both ends of a point-to-point /31 are usable (RFC 3021).
+        if (not _usable_unicast(ip) or (network.prefixlen < 31
+                and ip in (network.network_address, network.broadcast_address))):
+            raise Refusal("TAP address and gateway must be usable IPv4 host addresses")
     _check_tap(name)
     return Tap(name, address, gateway)
 

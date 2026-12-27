@@ -175,6 +175,31 @@ const inOrder = (events: readonly Event[]) => [...events].sort((a, b) => a.at - 
 
 const NOTE_OFF = 0x80
 const NOTE_ON = 0x90
+
+// An excerpt can contain just the release of an earlier note. Do not
+// normalize that residue to the level of a fresh attack. Work in frames,
+// including all messages at A, as notes can end on that exact boundary.
+export function includesPerformance({ line, countIn: lead }: Song, from: number): boolean {
+  if (lead.time.length) return true
+  const held = new Map<number, number>()
+  for (let i = 0; i < line.time.length; i++) {
+    const frame = line.time[i]!
+    if (frame > from && held.size) return true
+    const offset = i * MESSAGE
+    const status = line.messages[offset + 1]!
+    const kind = status & 0xf0
+    if (kind !== NOTE_ON && kind !== NOTE_OFF) continue
+    const key = ((line.messages[offset]! << 4 | (status & 15)) << 7) | line.messages[offset + 2]!
+    const active = held.get(key) ?? 0
+    if (kind === NOTE_ON && line.messages[offset + 3]) {
+      if (frame >= from) return true
+      held.set(key, active + 1)
+    } else if (active > 1) held.set(key, active - 1)
+    else held.delete(key)
+  }
+  return held.size > 0
+}
+
 /** The channel for drums. */
 const DRUMS = 9
 /** General MIDI Level 2 has the click of a metronome on this key of a drum kit. */

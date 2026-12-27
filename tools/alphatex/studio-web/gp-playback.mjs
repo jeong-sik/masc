@@ -4,7 +4,7 @@ import { scoreTransport } from './gp-transport.mjs'
 // The score, bottom strip, practice controls and elapsed time follow one
 // player. Transport position never becomes an edit or a new bar selection.
 export function scorePlayback(ui, { bridge, archive, active, commit, stopPreview, mastering, highlight,
-  rangeOf, repeatLabel, fail }) {
+  rangeOf, repeatLabel, playbackChanged, fail }) {
   let player, playing, paused, prepared
   function prepare(part) {
     // A stem ignores mute and solo. Keep it out of the live mix cache.
@@ -29,6 +29,7 @@ export function scorePlayback(ui, { bridge, archive, active, commit, stopPreview
     transport.stop()
     highlight(undefined)
     labels()
+    playbackChanged?.()
   }
   function stop() {
     stopPreview()
@@ -43,6 +44,7 @@ export function scorePlayback(ui, { bridge, archive, active, commit, stopPreview
     practice.paused()
     transport.pause()
     labels()
+    playbackChanged?.()
   }
   function place(tick) {
     if (!active() || !playing) return
@@ -59,6 +61,7 @@ export function scorePlayback(ui, { bridge, archive, active, commit, stopPreview
     paused = null
     transport.start(performance, range, tick)
     labels()
+    playbackChanged?.()
     place(tick)
     if (change) player.change(make, wish)
     else player.play(make, wish, tick)
@@ -98,6 +101,7 @@ export function scorePlayback(ui, { bridge, archive, active, commit, stopPreview
   }
   return {
     toggle, space, stop, prepare,
+    get playing() { return !!playing },
     setMastering(next) { player?.setMastering(next) },
     moved() {
       if (playing?.range || paused?.range) stop()

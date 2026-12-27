@@ -5,14 +5,17 @@ const storageKey = 'masc.music.gp.shortcuts'
 const fixedKeys = new Set(['r'])
 const letters = Array.from('abcdefghijklmnopqrstuvwxyz').filter(key => !fixedKeys.has(key))
 const allowed = new Set(letters.flatMap(key => [key, 'shift+' + key]))
-const defaults = new Map([['panel.performance', 'shift+f']])
+const instrumentKey = 'mod+F6'
+const defaults = new Map([['panel.performance', 'shift+f'], ['panel.instrument', instrumentKey]])
 function effectiveKeys(bindings) {
   const keys = new Map(bindings)
   for (const [id, key] of defaults)
     if (!keys.has(id) && ![...keys.values()].includes(key)) keys.set(id, key)
   return keys
 }
-const display = key => key ? key.toUpperCase().replace('SHIFT+', 'Shift + ') : '지정 안 함'
+export const shortcutKeys = key => key === instrumentKey ? 'Control+F6 Meta+F6' : key.toUpperCase().replace('SHIFT+', 'Shift+')
+export const shortcutLabel = key => key === instrumentKey ? 'Ctrl / ⌘ + F6' : shortcutKeys(key).replace('Shift+', 'Shift + ')
+const display = key => key ? shortcutLabel(key) : '지정 안 함'
 const clean = text => text.normalize('NFC').toLowerCase().replace(/[\s·_-]+/gu, '')
 
 function readBindings() {
@@ -59,7 +62,7 @@ function layout(host) {
   return { dialog, ui }
 }
 
-export function commandPalette(host, { commands, focus, commit, fail, keysChanged }) {
+export function commandPalette(host, { commands, focus, commit, fail, keysChanged, visibility }) {
   let opened, bindings, issue
   try { bindings = readBindings() }
   catch (error) {
@@ -74,6 +77,7 @@ export function commandPalette(host, { commands, focus, commit, fail, keysChange
     opened = null
     dialog.onclose = null
     dialog.remove()
+    visibility?.()
   }
 
   function run(item) {
@@ -194,6 +198,7 @@ export function commandPalette(host, { commands, focus, commit, fail, keysChange
     }
     ui.search.oninput = () => filter()
     dialog.showModal()
+    visibility?.()
     filter()
     ui.search.focus()
   }
@@ -205,8 +210,9 @@ export function commandPalette(host, { commands, focus, commit, fail, keysChange
       if (!event.repeat) open()
       return true
     }
-    if (event.metaKey || event.ctrlKey) return false
-    const chord = (event.shiftKey ? 'shift+' : '') + key
+    const modified = event.metaKey || event.ctrlKey
+    if (modified && (key !== 'F6' || event.shiftKey)) return false
+    const chord = modified ? instrumentKey : (event.shiftKey ? 'shift+' : '') + key
     const pair = [...keys].find(([, value]) => value === chord)
     if (!pair) return false
     event.preventDefault()
@@ -219,5 +225,5 @@ export function commandPalette(host, { commands, focus, commit, fail, keysChange
     } catch (error) { fail(error) }
     return true
   }
-  return { open, handle, destroy, get keys() { return keys } }
+  return { open, handle, destroy, get keys() { return keys }, get opened() { return !!opened } }
 }

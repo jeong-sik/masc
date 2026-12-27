@@ -28,7 +28,8 @@ import { adjacentBeat, fromPlayedBeats, isBeatRange, passageName, withBeatAnchor
 import { passageTools } from './gp-passage-tools.mjs'
 import { moveToString } from './gp-transpose.mjs'
 import { writtenCommands } from './gp-command-list.mjs'
-import { commandPalette } from './gp-command-palette.mjs'
+import { commandPalette, shortcutKeys, shortcutLabel } from './gp-command-palette.mjs'
+import { instrumentTools } from './gp-instrument-panel.mjs'
 import { copyHarmonyFields, projectHarmony } from './gp-harmony.mjs'
 import { harmonyOf } from './gp-harmony-edit.mjs'
 import { compositionTools } from './gp-compose-panel.mjs'
@@ -36,9 +37,9 @@ import { compositionTools } from './gp-compose-panel.mjs'
 export function showGpEditor(host, { bridge, zip, bytes, title, profile, position, sourceOnly, project, saved, closed, clipboard = {} }) {
   const engine = bridge.notationEngine
   const archive = openGpArchive(bytes, { engine, zip, harmony: projectHarmony(project) })
-  let linked = archive.converted ? null : project, composer
+  let linked = archive.converted ? null : project, composer, instruments
   const { ui, dialog } = shell(host)
-  const lower = { compose: ui.compose, mix: ui.mix, practice: ui.practice }
+  const lower = { compose: ui.compose, instrument: ui.instrument, mix: ui.mix, practice: ui.practice }
   let soundDesk, mastering = dryMaster()
   let pos, page = 'effects', printing, waveExport, pending = false, disposed = false
   if (bridge.renderWave) {
@@ -72,6 +73,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       ui.entry.classList.toggle('is-entering', !!digits)
       ui.entry.textContent = string ? string + '번 줄 · ' +
         (digits ? digits + '…' : fret === null ? '빈 줄' : fret + '프렛') : ''
+      updateInstrument()
     },
   })
   const focusPaper = () => ui.paper.focus({ preventScroll: true })
@@ -82,7 +84,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   })
   const palette = commandPalette(host, {
     commands: () => writtenCommands({ current: archive.current, pos, ui, select, apply, selection, passage }),
-    focus: focusPaper, commit: entry.commit, fail, keysChanged: tabKeys,
+    focus: focusPaper, commit: entry.commit, fail, keysChanged: tabKeys, visibility: updateInstrument,
   })
   const rememberCursor = () => positions.set(archive.current.id, { ...pos, inputString: entry.state().string, unit: ui.unit.value })
   const repeatLabel = () => isBeatRange(pos) ? '선택 박 반복' : pos?.anchor !== pos?.bar ? '구간 반복' : '마디 반복'
@@ -94,6 +96,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
         soundDesk?.detach()
         composer?.stop()
         updateComposer()
+        updateInstrument()
       } else if (pos) inspect()
     },
   })
@@ -108,7 +111,11 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   const tools = editingPalette(ui.palette, actions)
   const overview = trackOverview(ui.overview, actions)
   const rehearsal = scorePlayback(ui, {
-    bridge, archive, active, commit: commitInput, stopPreview: () => composer?.stop(),
+    bridge, archive, active, commit: commitInput, playbackChanged: updateInstrument,
+    stopPreview() {
+      composer?.stop()
+      instruments?.stop()
+    },
     mastering: () => mastering, repeatLabel, rangeOf: writtenRange, fail,
     highlight(index, tick, lookup) {
       surface.play(index, tick, lookup)
@@ -136,12 +143,16 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     ui.showInspector.disabled = ui.showOverview.disabled = ui.showPalette.disabled = pending
     ui.scales.inert = pending
     ui.zoom.disabled = ui.focus.disabled = pending
-    ui.compose.inert = pending
-    ui.mix.inert = ui.practice.inert = pending
+    for (const panel of Object.values(lower)) panel.inert = pending
     dialog.setAttribute('aria-busy', String(pending))
   }
   function updateComposer() {
     composer?.update({ position: pos, project: linked, busy: pending, visible: page === 'compose' && !ui.inspector.hidden })
+  }
+  function updateInstrument() {
+    if (!instruments || !active() || !pos) return
+    const visible = page === 'instrument' && !ui.inspector.hidden && !printing && !waveExport && !palette.opened && !pending
+    instruments.update({ position: pos, visible, busy: !!entry.state().digits, playing: rehearsal.playing })
   }
   function inspect() {
     for (const node of ui.tabs.children) node.setAttribute('aria-pressed', String(node.dataset.panel === page))
@@ -158,6 +169,10 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       setHarmony: (span, choice) => commit(() => archive.setHarmony(span, choice)),
     })
     updateComposer()
+    if (page === 'instrument') instruments ??= instrumentTools(ui.instrument, {
+      bridge, archive, active, apply, pause: stop, report, fail,
+    })
+    updateInstrument()
     if (page === 'mix') soundDesk ??= mixer(ui.mix, {
       engine, select, report, fail, signal: bridge.signal, settings: () => mastering,
       apply: mix,
@@ -265,6 +280,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     pending = true
     refresh()
     updateComposer()
+    updateInstrument()
     report('새 프로젝트에 저장하고 있습니다.')
     try {
       const current = archive.current
@@ -279,7 +295,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     } catch (error) { fail(error) }
     finally {
       pending = false
-      if (active()) { refresh(); updateComposer() }
+      if (active()) { refresh(); updateComposer(); updateInstrument() }
     }
   }
   let external
@@ -312,8 +328,9 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
             tracks: current.score.tracks.map(({ name }, id) => ({ name, id })),
             ranges: [{ label: passageName(pos) + ' · 첫 연주', ticks: writtenRange }],
             performance: rehearsal.prepare,
-            closed() { waveExport = null; if (active()) ui.download.focus() },
+            closed() { waveExport = null; updateInstrument(); if (active()) ui.download.focus() },
           })
+          updateInstrument()
           return
         case 'gp': file = current.bytes; break
         case 'txt': {
@@ -339,6 +356,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     dialog.onclose = null
     entry.cancel()
     palette.destroy()
+    instruments?.destroy()
     composer?.destroy()
     soundDesk?.destroy()
     panels.destroy()
@@ -367,17 +385,18 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   }
   function tabKeys(keys) {
     for (const tab of ui.tabs.children) {
-      const key = keys.get('panel.' + tab.dataset.panel)?.toUpperCase().replace('SHIFT+', 'Shift+')
-      if (key) tab.setAttribute('aria-keyshortcuts', key)
+      const key = keys.get('panel.' + tab.dataset.panel)
+      if (key) tab.setAttribute('aria-keyshortcuts', shortcutKeys(key))
       else tab.removeAttribute('aria-keyshortcuts')
-      tab.title = key ? tab.textContent + ' · ' + key : tab.textContent
+      tab.title = key ? tab.textContent + ' · ' + shortcutLabel(key) : tab.textContent
     }
   }
-  for (const [key, title] of Object.entries({ compose: '작곡', mix: '믹서', practice: '연습', view: '보기', ...inspectorTabs, range: '구간', passage: '박 · 성부' })) {
+  for (const [key, title] of Object.entries({ compose: '작곡', instrument: '악기 입력', mix: '믹서', practice: '연습', view: '보기', ...inspectorTabs, range: '구간', passage: '박 · 성부' })) {
     const button = document.createElement('button')
     button.dataset.panel = key
     button.textContent = title
     button.onclick = () => {
+      if (pending || key === 'instrument' && !entry.commit()) return
       screen.exitFocus()
       panels.revealInspector()
       page = key
@@ -431,8 +450,9 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
         bridge, tree: archive.current.tree, score: archive.current.score, track: pos.track,
         tracks: screen.tracks(), profile: ui.profile.value, title: name(),
         selection: pos.bar === pos.anchor ? null : selectedBars(pos),
-        closed() { printing = null; if (active()) ui.print.focus() },
+        closed() { printing = null; updateInstrument(); if (active()) ui.print.focus() },
       })
+      updateInstrument()
     } catch (error) { fail(error) }
   }
   ui.download.onclick = download
@@ -451,6 +471,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     event.stopPropagation()
     if (pending || event.isComposing) return
     const key = event.key.toLowerCase()
+    if (event.key === 'F6' && (event.metaKey || event.ctrlKey) && palette.handle(event)) return
     if (ui.compose.contains(event.target) && event.target.closest('input,textarea,select,[contenteditable]')) return
     if (event.target === ui.paper && (screen.handle(event) || entry.handle(event) || palette.handle(event))) return
     if (key === 'p' && (event.metaKey || event.ctrlKey)) {

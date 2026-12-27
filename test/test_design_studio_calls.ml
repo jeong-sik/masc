@@ -289,13 +289,13 @@ let a_picture_without_room_is_named ~sw folder =
 let declares_observation_effects ~sw folder =
   let open Lane_addon_call_context in
   let port = List.find_opt (fun (tool : Mcp_protocol.Mcp_types.tool) ->
-      String.equal tool.name effects_tool) Tools.all in
+      String.equal tool.name effects_tool) Ports.all in
   (match port with
    | Some tool when supports_effects_tool tool.input_schema -> ()
    | _ -> Alcotest.fail "worker did not opt in to the effects port");
   let run = start ~sw folder in
   let response = State.answer run.worker effects_tool (Some (`Assoc [])) in
-  let listed = List.map (fun (tool : Mcp_protocol.Mcp_types.tool) -> tool.name) Tools.all in
+  let listed = List.map (fun (tool : Mcp_protocol.Mcp_types.tool) -> tool.name) Ports.all in
   let effects = match response.structured_content with
     | Some json -> ok (effects_of_json ~listed json)
     | None -> Alcotest.fail "missing effects declaration" in

@@ -4,12 +4,14 @@ module Designs = Design_studio_designs
 module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
 module Engine = Design_studio_engine
+module Exports = Design_studio_exports
 module Foundation = Design_studio_foundation
 module Jobs = Design_studio_jobs
 module Judge = Design_studio_judge
 module Kit = Design_studio_kit
 module Names = Design_studio_names
 module Operator = Design_studio_operator
+module Ports = Design_studio_ports
 module Protocol = Design_studio_protocol
 module Reply = Design_studio_reply
 module Report = Design_studio_report
@@ -78,7 +80,7 @@ let run { state; browser; folder; manifest; guide } env =
           ~chance:(Random.State.int (Random.State.make_self_init ())) ~sleep:(Eio.Time.sleep clock) in
       let worker = State.create kit ~guide ~max_reply_bytes in
       Server.run ~name:"masc-design-studio" ~version:manifest.revision ~max_reply_bytes
-        ~tools:(Operator.tool :: Tools.all)
+        ~tools:(Operator.tool :: Ports.all)
         (fun ?id name arguments -> State.answer ?id worker name arguments)
         ~transport:(Mcp_protocol_eio.Stdio_transport.create ~stdin:(Eio.Stdenv.stdin env)
                       ~stdout:(Eio.Stdenv.stdout env) ~max_size:max_int ());

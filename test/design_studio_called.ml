@@ -79,7 +79,7 @@ let call ?(keeper = "bakery") run tool arguments =
 
 let observed run =
   let nothing = [ "sources", `List [] ] in
-  State.answer run.worker Tools.observe (Some (`Assoc (("binding", `Assoc nothing) :: nothing)))
+  State.answer run.worker Ports.observe (Some (`Assoc (("binding", `Assoc nothing) :: nothing)))
 
 (* What the host gets from a tool of its own. [None]: a failure. *)
 let structured (result : Mcp_protocol.Mcp_types.tool_result) = match result.is_error, result.structured_content with

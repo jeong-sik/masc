@@ -23,7 +23,7 @@ let is_refused what ?keeper run arguments = is what true (call ?keeper run "desi
 
 let listing ?after run =
   let after = Option.to_list (Option.map (fun name -> "after", string name) after) in
-  Option.get (structured (State.answer run.worker Tools.host_requests (Some (`Assoc after))))
+  Option.get (structured (State.answer run.worker Ports.host_requests (Some (`Assoc after))))
 
 let listed ?after run = ok (Host.page_of_json ~after (listing ?after run))
 let names ?after run = List.map Host.request_id (listed ?after run)
@@ -36,7 +36,7 @@ let questions run = match listed run with
 let delivers run name result =
   let arguments : Yojson.Safe.t = `Assoc [ "request_id", string name; "result", `Assoc result ] in
   Option.map (fun answer -> ok (Host.accepted_of_json answer))
-    (structured (State.answer run.worker Tools.host_result (Some arguments)))
+    (structured (State.answer run.worker Ports.host_result (Some arguments)))
 
 (* What is shown to everybody. *)
 let shown run : Lane.output = ok (Lane.output_of_json (Option.get (structured (observed run))))
@@ -80,7 +80,7 @@ let state run = List.map stands (rounds run)
 (* It checks every call before the worker sees it, and lets no worker in whose
    schemas it cannot read. *)
 let the_host_can_check_what_tools_take ~sw:_ (_ : string) =
-  let taken = List.map (fun (export : Tools.export) -> export.name, Argument_shape.schema export.takes) Tools.exports in
+  let taken = List.map (fun (export : Exports.t) -> export.name, Argument_shape.schema export.takes) Exports.all in
   List.iter (fun (name, schema) ->
       is name true (Result.is_ok (Masc.Lane_addon_action.validate_value_schema schema)))
     ((Operator.tool.name, Operator.tool.input_schema) :: taken)

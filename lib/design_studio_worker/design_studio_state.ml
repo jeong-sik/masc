@@ -1,8 +1,10 @@
+module Exports = Design_studio_exports
 module Kit = Design_studio_kit
 module Lanes = Design_studio_lanes
 module Look = Design_studio_look
 module Make = Design_studio_make
 module Operator = Design_studio_operator
+module Ports = Design_studio_ports
 module Question = Design_studio_question
 module Read = Design_studio_read
 module Reply = Design_studio_reply
@@ -27,7 +29,7 @@ let wrong why = Error (Reply.Wrong why)
 let called kit ~guide arguments = match Lane_addon_call_context.of_json arguments with
   | Error why -> wrong why
   | Ok call ->
-    (match List.find_opt (fun (export : Tools.export) -> String.equal export.name call.tool) Tools.exports with
+    (match List.find_opt (fun (export : Exports.t) -> String.equal export.name call.tool) Exports.all with
      | None -> wrong ("There is no tool " ^ call.tool ^ ".")
      | Some export ->
        (match call.principal, Shape.read export.takes "arguments" call.arguments with
@@ -43,18 +45,18 @@ let answer ?id { kit; questions; guide; max_reply_bytes } name arguments =
     (match arguments with
      | `Assoc [] ->
        (* Reading may fill the drawing cache but does not change the draft rows. *)
-       let effects = List.map (fun (export : Tools.export) ->
-           export.name, if export.keeps then May_change else Reads_only) Tools.exports in
+       let effects = List.map (fun (export : Exports.t) ->
+           export.name, if export.keeps then May_change else Reads_only) Exports.all in
        Reply.observed (Ok (effects_to_json effects))
      | _ -> Reply.observed (Error "The observation effects port takes no arguments."))
   else if String.equal name Lane_addon_call_context.tool_name then
     Reply.result ?id ~max_reply_bytes (called kit ~guide arguments)
   else if String.equal name Operator.tool.name then
     Operator.answer ?id ~max_reply_bytes kit arguments
-  else if String.equal name Tools.observe then
-    of_the_host Tools.observation (fun () -> Lanes.observation kit.store)
-  else if String.equal name Tools.host_requests then
-    of_the_host Tools.further (fun after -> Question.listing questions ~after)
-  else if String.equal name Tools.host_result then
-    of_the_host Tools.delivery (fun (id, result) -> Question.delivered questions ~now:(kit.now ()) id result)
+  else if String.equal name Ports.observe then
+    of_the_host Ports.observation (fun () -> Lanes.observation kit.store)
+  else if String.equal name Ports.host_requests then
+    of_the_host Ports.further (fun after -> Question.listing questions ~after)
+  else if String.equal name Ports.host_result then
+    of_the_host Ports.delivery (fun (id, result) -> Question.delivered questions ~now:(kit.now ()) id result)
   else Reply.observed (Error (Printf.sprintf "the host calls %s through %s" name Lane_addon_call_context.tool_name))

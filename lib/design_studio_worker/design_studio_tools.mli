@@ -1,9 +1,8 @@
-(** What Keepers may ask, and the tools as the host lists them. *)
+(** What Keepers may ask. {!Design_studio_exports} reads it from their arguments. *)
 
 module Address = Design_studio_address
 module Foundation = Design_studio_foundation
 module Protocol = Design_studio_protocol
-module S = Mcp_protocol.Mcp_types
 
 type at_draft = { design : string; which : Address.which }
 
@@ -60,24 +59,15 @@ type asked =
   | Look of look
   | Show of show
 
-type export = {
-  name : string;
-  keeps : bool;  (** A call can write something down. *)
-  says : string;
-  takes : asked Argument_shape.t;
-}
-
-val exports : export list
-
 val what_text : what -> string
-
-val of_a_design : string Argument_shape.t
-(** The name of one. *)
 
 (** {1 Calls that an answer names} *)
 
 val draw_name : string
 val edit_name : string
+val read_name : string
+val look_name : string
+val show_name : string
 
 val to_read : ?what:what -> ?from:int -> string -> string
 (** Of an address. *)
@@ -86,21 +76,3 @@ val to_read_on : ?what:what -> from:int -> unit -> string
 (** In a list of all designs. *)
 
 val to_look : ?frame:string -> string list -> string
-
-(** {1 For the host} *)
-
-val observe : string
-val observation : unit Argument_shape.t
-
-val host_requests : string
-val further : string option Argument_shape.t
-(** The name after which the list goes on. *)
-
-val host_result : string
-val delivery : (string * Yojson.Safe.t) Argument_shape.t
-(** The name of a request, and what came of it. *)
-
-val tool : ?output_schema:Yojson.Safe.t -> ?keeps:bool -> string -> string -> Yojson.Safe.t -> S.tool
-(** Its name, what it does and what it takes. *)
-
-val all : S.tool list

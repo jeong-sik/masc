@@ -20,6 +20,8 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { WikiTab } from './wiki-tab'
+import { computeMarkdownLineDiff } from './wiki-diff'
+import type { WikiComparisonRequest } from './wiki-diff-worker'
 
 type Fixture = Record<string, unknown>
 type GraphqlCall = { readonly op: string; readonly variables: Fixture }
@@ -208,6 +210,7 @@ describe('WikiTab Relay index', () => {
     resetShellStateForTests()
     container.remove()
     globalThis.fetch = originalFetch
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
     resourceCache.clearAll()
     resetRelayEnvironmentForTest()
@@ -945,6 +948,89 @@ describe('WikiTab Relay index', () => {
       expect(form.queryByRole('button', { name: /내 수정본 저장/ })).toBeNull()
       expect(inputs).toHaveLength(2)
     }
+  })
+
+  it.each(['finish', 'unavailable', 'cancel', 'same text'])('only retries the compared Wiki draft when input outruns comparison (%s)', async mode => {
+    const jobs: Array<{ pair: WikiComparisonRequest; finish: () => void; fail: () => void }> = []
+    const terminate = vi.fn()
+    vi.stubGlobal('Worker', class {
+      onmessage: ((event: { data: ReturnType<typeof computeMarkdownLineDiff> }) => void) | null = null
+      onmessageerror: (() => void) | null = null
+      terminate = terminate
+      postMessage(pair: WikiComparisonRequest) {
+        jobs.push({
+          pair,
+          finish: () => this.onmessage?.({ data: computeMarkdownLineDiff(pair.server, pair.draft) }),
+          fail: () => this.onmessageerror?.(),
+        })
+      }
+    })
+    const inputs: unknown[] = []
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const call = parseGraphql(input, init)
+      if (call?.op === 'WikiTabIndexQuery') return jsonResponse({ data: { wikiIndex: indexPayload([wikiPage(1)], false) } })
+      if (call?.op === 'WikiPageDetailQuery') return jsonResponse({ data: { wikiPage: wikiDetail('page-001') } })
+      if (call?.op !== 'WikiTabSaveMutation') return jsonResponse({ data: {} })
+      inputs.push(call.variables.input)
+      const conflict = {
+        __typename: 'SaveWikiPageConflict', message: 'another revision',
+        currentPage: wikiDetail('page-001', { revision: 2, sha256: 'sha-other' }),
+      }
+      return jsonResponse({ data: { saveWikiPage: inputs.length === 1 ? conflict : {
+        ...savedEdit, revision: 3, sha256: 'sha-written',
+        savedPage: wikiDetail('page-001', { revision: 3, sha256: 'sha-written' }),
+      } } })
+    }
+
+    await mount()
+    const view = within(container)
+    const click = (name: string | RegExp) => fireEvent.click(view.getByRole('button', { name }))
+    click('편집')
+    const editor = view.getByLabelText('Markdown 본문 편집기')
+    const fill = (value: string) => fireEvent.input(editor, { target: { value } })
+    fill('First attempt')
+    click('저장')
+    await settle()
+    const comparison = view.getByRole('region', { name: '초안으로 바뀌는 내용' })
+    const retry = /내 수정본 저장/
+    const server = 'Body of page-001'
+    const latest = mode === 'same text' ? server : 'Last changes'
+    fill('Skip this intermediate version')
+    fill(latest)
+    expect(jobs.map(job => job.pair)).toEqual([{ server, draft: 'First attempt' }])
+    const [first] = jobs
+    if (!first) throw new Error('missing first comparison')
+    if (mode === 'cancel') {
+      click('취소')
+      act(first.finish)
+      expect(view.queryByRole('button', { name: retry })).toBeNull()
+      expect(terminate).toHaveBeenCalledOnce()
+      expect(inputs).toHaveLength(1)
+      return
+    }
+    if (mode === 'same text') {
+      act(first.finish)
+      expect(jobs).toHaveLength(1)
+    } else {
+      expect(comparison.getAttribute('aria-busy')).toBe('true')
+      click(retry)
+      expect(inputs).toHaveLength(1)
+      act(first.finish)
+      expect(comparison.textContent).not.toContain('First attempt')
+      expect(jobs.map(job => job.pair.draft)).toEqual(['First attempt', latest])
+      click(retry)
+      expect(inputs).toHaveLength(1)
+      const next = jobs[1]
+      if (!next) throw new Error('missing latest comparison')
+      act(mode === 'unavailable' ? next.fail : next.finish)
+      expect(comparison.textContent).toContain(latest)
+    }
+    expect(comparison.getAttribute('aria-busy')).toBe('false')
+    click(retry)
+    await settle()
+    expect(inputs).toHaveLength(2)
+    expect(inputs[1]).toMatchObject({ body: latest, expectedRevision: 2, expectedSha256: 'sha-other' })
+    expect(terminate).toHaveBeenCalledOnce()
   })
 
   it('focuses missing Wiki fields on save and opens the editor when the preview hides the empty body', async () => {

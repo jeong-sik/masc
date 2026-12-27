@@ -5,7 +5,9 @@ import { checkVoices } from './gp-voice-assist-check.mjs'
 import { spans, writtenRow } from './gp-beat-clip-links.mjs'
 import { copyModel, partOf, pitchPlan, writePositions } from './gp-beat-clip-pitch.mjs'
 
-export const maxBeatCopies = 99
+import { maxCopies as maxBeatCopies } from './gp-paste-options.mjs'
+
+export { maxBeatCopies }
 const clips = new WeakMap()
 
 // Even a GPIF row shared by many beats is expanded once per occurrence by

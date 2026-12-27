@@ -439,16 +439,23 @@ let owner t db (config : Config.t) ~desks ~heartbeat ~at role (notice : Signal.k
 (* A paused station can still be waiting for a correct receipt.
    Ask whether this assignment holds for live delivery. Do not
    publish, move the deadline or contact a replacement. *)
-let awaits_receipt t ~config ~desks ~heartbeat reading (notice : Signal.kept) ~at =
+let awaits_receipt t reading ~config ~resolve ~at (notice : Signal.kept) =
+  let+ standing, _, _ = inspect t reading ~config ~resolve ~playing:true notice ~at in
+  match standing with
+  | Goes | Waits -> true
+  | Needs_owner | Over | Passes_on -> false
+
+let unconfirmed t ~sender ~config ~desks ~heartbeat reading ~at ~other =
   if reading != t.station.records then Error "the newsroom and sender must share the station database"
-  else if notice.signal.sg_call.cl_kind <> Radio_signals_laws.Newsroom_brief ||
-          not (Radio_signals_laws.waits notice.signal) then Ok false
   else
     let resolve = owner t reading config ~desks ~heartbeat ~at in
-    let+ standing, _, _ = inspect t reading ~config ~resolve ~playing:true notice ~at in
-    match standing with
-    | Goes | Waits -> true
-    | Needs_owner | Over | Passes_on -> false
+    let current (notice : Signal.kept) =
+      match notice.signal.sg_call.cl_kind with
+      | Newsroom_brief -> awaits_receipt t reading ~config ~resolve ~at notice
+      | Script_review | Script_changes | Script_queued | Panel_ask | Panel_reply | Listener_request
+      | Break_due | Break_reminder | Standby_offer | Shift_start | Shift_closing | Shift_invite | Shift_prepare ->
+        other reading notice in
+    Radio_calls.Dispatch.unconfirmed sender reading ~current
 
 let reserve t ~config ~desks ~heartbeat writer (notice : Signal.kept) ~at =
   if notice.signal.sg_call.cl_kind <> Radio_signals_laws.Newsroom_brief then

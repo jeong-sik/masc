@@ -1,3 +1,3 @@
 ### Added
 
-- The OCaml station counts mismatched receipts only for calls that still await confirmation. Inspecting a newsroom assignment cannot reschedule it or pass it to another presenter.
+- The OCaml sender records mismatched receipts in memory. The station library can count the outstanding calls in one read transaction, checking newsroom assignments without rescheduling them. The worker response will follow separately.

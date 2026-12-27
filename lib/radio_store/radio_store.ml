@@ -55,4 +55,5 @@ module Commissions = Radio_store_commissions
 module Shows = Radio_store_shows
 module Editors = Radio_store_editors
 module Show_songs = Radio_store_show_songs
+module Programme_page = Radio_store_programme_page
 module Clock = Radio_store_clock

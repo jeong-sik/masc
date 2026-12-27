@@ -101,6 +101,23 @@ let notes db slot = Result.bind (versions db slot) (notes_of db slot)
 let excerpt_id slot note excerpt =
   digest [ `String "radio-report"; `String slot.name; `Int note.number; Excerpt.to_json excerpt ]
 
+let preparation slot ~rights notes =
+  match notes.now with
+  | None -> Ok None
+  | Some note ->
+    let* passage = match rights, note.excerpt with
+      | Some permissions, Some item when Excerpt.still_allowed permissions item ->
+        let* id = excerpt_id slot note item in
+        let fields = Excerpt.fields item @ [ "prepared_by", `String note.author; "id", `String id ] in
+        Ok [ "excerpt", `Assoc fields ]
+      | (Some _ | None), (Some _ | None) -> Ok [] in
+    let sources = match note.research with
+      | Some research -> [ "music_research", Research.to_json research ]
+      | None -> [] in
+    let order = if note.songs_first = 0 then [] else [ "story_after_songs", `Int note.songs_first ] in
+    Ok (Some (`Assoc ([ "author", `String note.author; "prepared_at", `Float note.written_at;
+                        "body", `String note.words; "untrusted_content", `Bool true ] @ order @ sources @ passage)))
+
 let window zone slot notes ~years_ago =
   let before = Option.bind notes.now (fun note -> note.research) in
   let as_before = Option.map (fun (research : Research.t) -> research.window.years_ago) before in

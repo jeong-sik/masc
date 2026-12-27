@@ -8,6 +8,7 @@ module Drawings = Design_studio_drawings
 module Engine = Design_studio_engine
 module Foundation = Design_studio_foundation
 module Jobs = Design_studio_jobs
+module Lift = Design_studio_lift
 module Names = Design_studio_names
 module Pins = Design_studio_pins
 module Protocol = Design_studio_protocol
@@ -26,6 +27,7 @@ type t = private {
   looks : (Protocol.picture, Engine.trouble) result Jobs.t;
       (** Pictures of a part of a page, or of several beside each other. *)
   tars : (string, Engine.trouble) result Jobs.t;  (** The files of releases. *)
+  lifts : (Lift.t, Engine.trouble) result Jobs.t;  (** What was made elsewhere. *)
   places : Pins.there option Jobs.t;  (** What lies at the place of a pin, by the pin's number. *)
   folder : string option;  (** Where the files of a caller are. *)
   now : unit -> float;

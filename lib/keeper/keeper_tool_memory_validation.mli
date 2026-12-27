@@ -1,9 +1,5 @@
 (** Pure memory mutation argument validation and typed failure evidence. *)
 
-type fact_store =
-  | Ordinary_current
-  | Source_bound_current
-
 (** Which half of a derivation arrived without the other. *)
 type derivation_half =
   | Rule_id_without_premise_ids
@@ -30,30 +26,8 @@ type derivation_rejection =
       ; premise_id : string
       }
 
-(** Why Memory could not acknowledge the write. A failed journal
-    confirmation stops the writer. Recovery determines whether the
-    write reached the journal. *)
-type memory_unwritable =
-  | Recovery_required of Librarian_store.recovery
-  (** The writer took this call. Check its commit evidence before retrying. *)
-  | Store_stopped of Librarian_store.stop
-  (** The Keeper's store is stopped. An operator resumes or adopts it. *)
-  | Keeper_not_registered
-  | No_writer_in_process
-  (** This process started no Memory writers for the workspace. The server
-      of the workspace has them. *)
-  | Refused_past_validation of Librarian_direct.refusal
-  (** The writer refused what this tool's validation lets through: a
-      turn without a trace, or a derivation it does not accept. *)
-  | Not_a_snapshot of Librarian_envelope.refusal
-  | Answer_of_another_write
-  (** The writer answered a claim as it answers a retraction, or a
-      retraction as it answers a claim. *)
-
-(** Pure validation result for a [keeper_memory_write] call. Splitting
-    this from the persistence step lets tests pin the error_kind
-    taxonomy without constructing a [Workspace.config]. *)
-
+(** Why a [keeper_memory_write] call wrote nothing, or cannot say what it
+    wrote. *)
 type memory_write_error_kind =
   | Content_empty
   | Source_path_invalid
@@ -65,65 +39,81 @@ type memory_write_error_kind =
   | Derivation_invalid of derivation_rejection
   | Derived_source_path_unsupported
   | Board_ref_invalid
+      (** [board_post_id] or [board_comment_id] is not a string, is blank, or
+          fails the Board id grammar. *)
   | Board_comment_without_post
+      (** [board_comment_id] was given without [board_post_id]. *)
   | Board_ref_with_derivation_unsupported
+      (** A Board reference is an observation source; a derived conclusion
+          cannot carry one. *)
   | Board_ref_with_source_path_unsupported
+      (** A source-bound claim already names its file; it cannot also name a
+          Board post. *)
   | Unsupported_derivation
   | Supersedes_invalid
+      (** [supersedes] is not a string holding a memory identity. *)
   | Supersedes_with_source_path_unsupported
+      (** [supersedes] names an ordinary current fact; a source-bound claim
+          is replaced by writing its [source_path] again. *)
   | Supersedes_self
+      (** The new claim has the exact bytes of the fact it supersedes. *)
   | Supersedes_not_current
+      (** No current fact has the [supersedes] identity, and the claim is
+          not current either. *)
   | Supersedes_premise_of_successor
-  | Memory_unwritable of memory_unwritable
+      (** The new claim is derived and one of its missing premises is the
+          fact [supersedes] removes. *)
+  | Memory_unwritable of Keeper_memory_writer_answer.unwritable
+      (** Memory took no write, for a reason that is not in the arguments. *)
   | Ordinary_persistence_failed
+      (** The ordinary store did not confirm the outcome of this write. *)
   | Source_persistence_failed of Keeper_memory_budget_laws.Replacement.evidence
+      (** The replacement stage distinguishes refusal, an uncertain save and
+          a confirmed rename. The last carries the published revision. *)
   | Commit_receipt_inconsistent
-  | No_memory_write_error
 
 type file_binding = { path : string; expected_sha256 : Keeper_memory_file.digest option }
 
-type memory_write_validation =
-  | Memory_write_ok of
+(** What a [keeper_memory_write] call asks for. A claim bound to a file has
+    only that file behind it. An ordinary one says what it was observed in or
+    derived from, and may take the place of another fact. *)
+type memory_write =
+  | Source_bound of
       { body : string
-      ; source : file_binding option
+      ; source : file_binding
+      }
+  | Ordinary of
+      { body : string
       ; basis : Keeper_memory_os_types.basis
       ; supersedes : string option
-      }
-  | Memory_write_invalid of
-      { error_kind : memory_write_error_kind
-      ; extras : (string * Yojson.Safe.t) list
       }
 
 type memory_retract_error_kind =
   | Memory_id_invalid
   | Reason_empty
   | Fact_not_found
-  | Retract_unwritable of memory_unwritable
+  | Retract_unwritable of Keeper_memory_writer_answer.unwritable
   | Retract_persistence_failed
-  | No_memory_retract_error
 
-type memory_retract_validation =
-  | Memory_retract_ok of
-      { memory_id : string
-      ; reason : string
-      }
-  | Memory_retract_invalid of memory_retract_error_kind
+type memory_retraction =
+  { memory_id : string
+  ; reason : string
+  }
 
 val memory_write_error_kind_to_string : memory_write_error_kind -> string
 
-(** Which of the reasons it was, as a token for a receipt. *)
-val memory_unwritable_to_string : memory_unwritable -> string
-
-(** Shared write and retract evidence. A confirmed pending snapshot
-    names the durable sequence and target revision. *)
-val recovery_fields : Librarian_store.recovery -> (string * Yojson.Safe.t) list
-
 val class_of_memory_write_error_kind : memory_write_error_kind -> Tool_result.tool_failure_class
 val memory_write_failure_effect : memory_write_error_kind -> Tool_result.failure_effect_disposition * string
+
+(** [rejected_field] and [expected] for a refusal this kind can answer: which
+    field to change and what it takes. Empty for the kinds whose payload
+    already carries its own coordinates. Derived from the kind, so no failure
+    site states it. *)
 val memory_write_rejection_fields : memory_write_error_kind -> (string * Yojson.Safe.t) list
-val validate_memory_write_args : Yojson.Safe.t -> memory_write_validation
+
+val validate_memory_write_args : Yojson.Safe.t -> (memory_write, memory_write_error_kind) result
 val memory_write_basis_receipt : Keeper_memory_os_types.basis -> Yojson.Safe.t
 val memory_retract_error_kind_to_string : memory_retract_error_kind -> string
 val class_of_memory_retract_error_kind : memory_retract_error_kind -> Tool_result.tool_failure_class
 val memory_retract_failure_effect : memory_retract_error_kind -> Tool_result.failure_effect_disposition * string
-val validate_memory_retract_args : Yojson.Safe.t -> memory_retract_validation
+val validate_memory_retract_args : Yojson.Safe.t -> (memory_retraction, memory_retract_error_kind) result

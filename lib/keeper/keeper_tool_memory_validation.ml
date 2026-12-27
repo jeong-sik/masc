@@ -1,8 +1,5 @@
+open Result.Syntax
 module StringSet = Set_util.StringSet
-
-type fact_store =
-  | Ordinary_current
-  | Source_bound_current
 
 (** Which half of a derivation arrived without the other. *)
 type derivation_half =
@@ -29,29 +26,6 @@ type derivation_rejection =
       ; premise_id : string
       }
 
-(** Why Memory could not acknowledge the write. A failed journal
-    confirmation stops the writer. Recovery determines whether the
-    write reached the journal. *)
-type memory_unwritable =
-  | Recovery_required of Librarian_store.recovery
-  (** The writer took this call. Check its commit evidence before retrying. *)
-  | Store_stopped of Librarian_store.stop
-  (** The Keeper's store is stopped. An operator resumes or adopts it. *)
-  | Keeper_not_registered
-  | No_writer_in_process
-  (** This process started no Memory writers for the workspace. The server
-      of the workspace has them. *)
-  | Refused_past_validation of Librarian_direct.refusal
-  (** The writer refused what this tool's validation lets through: a
-      turn without a trace, or a derivation it does not accept. *)
-  | Not_a_snapshot of Librarian_envelope.refusal
-  | Answer_of_another_write
-  (** The writer answered a claim as it answers a retraction, or a
-      retraction as it answers a claim. *)
-
-(** Pure validation result for a [keeper_memory_write] call. Splitting
-    this from the persistence step lets tests pin the error_kind
-    taxonomy without constructing a [Workspace.config]. *)
 type memory_write_error_kind =
   | Content_empty
   | Source_path_invalid
@@ -72,11 +46,10 @@ type memory_write_error_kind =
   | Supersedes_self
   | Supersedes_not_current
   | Supersedes_premise_of_successor
-  | Memory_unwritable of memory_unwritable
+  | Memory_unwritable of Keeper_memory_writer_answer.unwritable
   | Ordinary_persistence_failed
   | Source_persistence_failed of Keeper_memory_budget_laws.Replacement.evidence
   | Commit_receipt_inconsistent
-  | No_memory_write_error
 
 let memory_write_error_kind_to_string = function
   | Content_empty -> "content_empty"
@@ -102,62 +75,11 @@ let memory_write_error_kind_to_string = function
   | Ordinary_persistence_failed
   | Source_persistence_failed _ -> "persistence_failed"
   | Commit_receipt_inconsistent -> "commit_receipt_inconsistent"
-  | No_memory_write_error -> ""
-;;
-
-(* Which of the reasons it was. A stopped store is named by why it stopped;
-   the digests of a diverged one are the operator's to read, on the Memory
-   screen. *)
-let memory_unwritable_to_string = function
-  | Recovery_required (Append_unconfirmed _) -> "append_unconfirmed"
-  | Recovery_required (Snapshot_pending _) -> "snapshot_pending"
-  | Store_stopped (Log_diverged _) -> "store_stopped_log_diverged"
-  | Store_stopped Memory_unreadable -> "store_stopped_memory_unreadable"
-  | Store_stopped Log_unreadable -> "store_stopped_log_unreadable"
-  | Store_stopped Store_unwritable -> "store_stopped_store_unwritable"
-  | Store_stopped (Raised _) -> "store_stopped_raised"
-  | Keeper_not_registered -> "keeper_not_registered"
-  | No_writer_in_process -> "no_writer_in_process"
-  | Refused_past_validation refusal -> "refused_" ^ Librarian_direct.refusal_kind refusal
-  | Not_a_snapshot Revision_exhausted -> "not_a_snapshot_revision_exhausted"
-  | Not_a_snapshot (Revision_not_next _) -> "not_a_snapshot_revision_not_next"
-  | Not_a_snapshot (Facts_inconsistent _) -> "not_a_snapshot_facts_inconsistent"
-  | Not_a_snapshot (Not_encodable _) -> "not_a_snapshot_not_encodable"
-  | Answer_of_another_write -> "answer_of_another_write"
-;;
-
-let recovery_effect evidence =
-  match Librarian_registry_laws.recovered_line evidence with
-  | None ->
-    ( Tool_result.Effect_outcome_unknown
-    , "The writer could not confirm the commit. Recover the store and check the \
-       journal and current fact before deciding whether to retry." )
-  | Some _ ->
-    ( Tool_result.Proven_post_effect
-    , "The journal committed this change. The current snapshot may be behind. \
-       Recover the store before reading it and do not repeat this change." )
-;;
-
-let recovery_fields (evidence : Librarian_store.recovery) =
-  match Librarian_registry_laws.recovered_line evidence with
-  | None -> []
-  | Some line -> [ "commit_seq", `Int line.seq; "revision", `Int line.revision ]
-;;
-
-(* The dependency class says where a call failed. The separate effect
-   disposition says whether the change was durably committed. *)
-let class_of_memory_unwritable = function
-  | Recovery_required _ | Store_stopped _ | Keeper_not_registered | No_writer_in_process ->
-    Tool_result.Dependency_unavailable
-  | Refused_past_validation _ | Not_a_snapshot _ | Answer_of_another_write ->
-    Tool_result.Runtime_failure
 ;;
 
 (* What the model does next depends on which side failed. Input the caller
    can correct is a policy rejection; a store or source file that could not
-   be read or written is a dependency the arguments never reached; the
-   "no error" kind never travels with ok=false, so reaching it here is a
-   producer bug. *)
+   be read or written is a dependency the arguments never reached. *)
 let class_of_memory_write_error_kind = function
   | Content_empty
   | Source_path_invalid
@@ -191,25 +113,17 @@ let class_of_memory_write_error_kind = function
   | Ordinary_persistence_failed
   | Source_persistence_failed _ ->
     Tool_result.Dependency_unavailable
-  | Memory_unwritable unwritable -> class_of_memory_unwritable unwritable
+  | Memory_unwritable unwritable -> Keeper_memory_writer_answer.class_of_unwritable unwritable
   (* The store committed and then did not show what it committed: a
      producer bug, not a dependency that can answer on a later turn. *)
-  | Commit_receipt_inconsistent | No_memory_write_error -> Tool_result.Runtime_failure
-;;
-
-(* Decide the evidence and the explanation together. A stopped
-   dependency may have taken the call that caused it to stop. *)
-let unwritable_effect before = function
-  | Recovery_required evidence -> recovery_effect evidence
-  | Store_stopped _ | Keeper_not_registered | No_writer_in_process
-  | Refused_past_validation _ | Not_a_snapshot _ -> Tool_result.Proven_pre_effect, before
-  | Answer_of_another_write ->
-    ( Tool_result.Effect_outcome_unknown
-    , "The reply did not match the request. Check the journal before retrying." )
+  | Commit_receipt_inconsistent -> Tool_result.Runtime_failure
 ;;
 
 let memory_write_failure_effect = function
-  | Memory_unwritable reason -> unwritable_effect "The claim was not committed." reason
+  | Memory_unwritable reason ->
+    Keeper_memory_writer_answer.effect_of_unwritable
+      ~nothing_written:"The claim was not committed."
+      reason
   | Content_empty
   | Source_path_invalid
   | Source_sha256_invalid
@@ -250,12 +164,6 @@ let memory_write_failure_effect = function
     , "The claim may or may not have been committed. Search memory for it before \
        writing it again: a write for the same source_path replaces that path's \
        claim, and each write commits another revision." )
-  (* The "no error" kind reaching a failure is a producer bug; it proves
-     nothing about the store. *)
-  | No_memory_write_error ->
-    ( Tool_result.Effect_outcome_unknown
-    , "The claim may or may not have been committed. Search memory for it before \
-       writing it again." )
 ;;
 
 (* A memory identity is the one argument a model cannot guess, and the
@@ -384,158 +292,156 @@ let memory_write_rejection_fields error_kind =
   | Memory_unwritable _
   | Ordinary_persistence_failed
   | Source_persistence_failed _
-  | Commit_receipt_inconsistent
-  | No_memory_write_error -> []
+  | Commit_receipt_inconsistent -> []
 ;;
 
 type file_binding = { path : string; expected_sha256 : Keeper_memory_file.digest option }
 
-type memory_write_validation =
-  | Memory_write_ok of
+type memory_write =
+  | Source_bound of
       { body : string
-      ; source : file_binding option
+      ; source : file_binding
+      }
+  | Ordinary of
+      { body : string
       ; basis : Keeper_memory_os_types.basis
       ; supersedes : string option
       }
-  | Memory_write_invalid of
-      { error_kind : memory_write_error_kind
-      ; extras : (string * Yojson.Safe.t) list
-      }
 
-let validate_memory_write_args (args : Yojson.Safe.t) : memory_write_validation =
-  let title = Safe_ops.json_string ~default:"" "title" args |> String.trim in
-  let content = Safe_ops.json_string ~default:"" "content" args |> String.trim in
-  let source =
-    let fields = match args with `Assoc fields -> fields | _ -> [] in
-    let values key = List.filter_map
-      (fun (name, value) -> if String.equal name key then Some value else None) fields in
-    match values "source_path", values "source_sha256" with
-    | ([] | [`Null]), [] -> Ok None
-    | ([] | [`Null]), _ :: _ -> Error Source_sha256_without_path
-    | [`String raw], digests ->
-      let path = String.trim raw in
-      if path = "" || String.contains path '\n' || String.contains path '\r' then Error Source_path_invalid
-      else (match digests with
-        | [] -> Ok (Some { path; expected_sha256 = None })
-        | [`String value] ->
-          (match Keeper_memory_file.digest_of_wire value with
-           | Some digest -> Ok (Some { path; expected_sha256 = Some digest })
-           | None -> Error Source_sha256_invalid)
-        | _ -> Error Source_sha256_invalid)
-    | _ -> Error Source_path_invalid
+(* A digest that is null, or given twice, is a caller that did not read the
+   file as it says it did. *)
+let expected_digest : Yojson.Safe.t list -> _ = function
+  | [] -> Ok None
+  | [ `String wire ] ->
+    (match Keeper_memory_file.digest_of_wire wire with
+     | Some digest -> Ok (Some digest)
+     | None -> Error Source_sha256_invalid)
+  | _ -> Error Source_sha256_invalid
+;;
+
+let source_of_args args =
+  let values key =
+    match args with
+    | `Assoc fields ->
+      List.filter_map
+        (fun (name, value) -> if String.equal name key then Some value else None)
+        fields
+    | _ -> []
   in
-  (* A Board reference is an observation source: the claim was read from a
-     post, optionally from one of its comments. The ids are parsed by the
-     Board's own grammar; whether the post still exists is not checked at
-     write time, and recall does not check it either. *)
-  let board_ref =
-    let optional_string key =
-      match Safe_ops.safe_member key args with
-      | `Null -> Ok None
-      | `String raw ->
-        let value = String.trim raw in
-        if String.equal value "" then Error Board_ref_invalid else Ok (Some value)
-      | _ -> Error Board_ref_invalid
-    in
-    match optional_string "board_post_id", optional_string "board_comment_id" with
-    | Error error, _ | _, Error error -> Error error
-    | Ok None, Ok None -> Ok None
-    | Ok None, Ok (Some _) -> Error Board_comment_without_post
-    | Ok (Some post_id), Ok comment_id ->
-      (match Keeper_memory_os_types.board_ref_of_ids ~post_id ~comment_id with
-       | Ok board -> Ok (Some board)
-       | Error _ -> Error Board_ref_invalid)
-  in
-  let derivation =
-    match Safe_ops.safe_member "rule_id" args, Safe_ops.safe_member "premise_ids" args with
-    | `Null, `Null ->
-      (match board_ref with
-       | Ok (Some board) ->
-         Ok (Keeper_memory_os_types.Observed (Keeper_memory_os_types.Board board))
-       | Ok None | Error _ ->
-         Ok (Keeper_memory_os_types.Observed Keeper_memory_os_types.Transcript))
-    | `String raw_rule_id, `List premise_values ->
-      let rule_id = String.trim raw_rule_id in
-      (* Each arm names the element and the constraint it broke, because the
-         caller can only correct the premise it actually got wrong. The rule is
-         checked before the premises so a call wrong in both is not refused
-         twice. *)
-      let rec premise_ids index seen acc = function
-        | [] ->
-          (match acc with
-           | [] -> Error (Derivation_invalid Premise_ids_empty)
-           | _ :: _ ->
-             Ok
-               (Keeper_memory_os_types.Derived
-                  [ { rule_id; premise_ids = List.rev acc } ]))
-        | `String premise_id :: rest ->
-          if StringSet.mem premise_id seen
-          then Error (Derivation_invalid (Premise_repeated { index; premise_id }))
-          else if not (Keeper_memory_os_types.is_memory_id premise_id)
-          then Error (Derivation_invalid (Premise_not_a_memory_id { index; premise_id }))
-          else
-            premise_ids
-              (index + 1)
-              (StringSet.add premise_id seen)
-              (premise_id :: acc)
-              rest
-        | _ -> Error (Derivation_invalid (Premise_not_a_string { index }))
-      in
-      if String.equal rule_id ""
-      then Error (Derivation_invalid Rule_id_blank)
-      else premise_ids 0 StringSet.empty [] premise_values
-    | `Null, _ -> Error (Derivation_incomplete Premise_ids_without_rule_id)
-    | _, `Null -> Error (Derivation_incomplete Rule_id_without_premise_ids)
-    | `String _, _ -> Error (Derivation_invalid Premise_ids_not_an_array)
-    | _, _ -> Error (Derivation_invalid Rule_id_not_a_string)
-  in
-  (* The id is taken as sent: [is_memory_id] is the one grammar, and a padded
-     id is not the id a search returned. *)
-  let supersedes =
-    match Safe_ops.safe_member "supersedes" args with
-    | `Null -> Ok None
-    | `String memory_id when Keeper_memory_os_types.is_memory_id memory_id ->
-      Ok (Some memory_id)
-    | _ -> Error Supersedes_invalid
-  in
-  match source, derivation, board_ref, supersedes with
-  | Error error_kind, _, _, _
-  | _, Error error_kind, _, _
-  | _, _, Error error_kind, _
-  | _, _, _, Error error_kind ->
-    Memory_write_invalid { error_kind; extras = [] }
-  | Ok source, Ok basis, Ok board_ref, Ok supersedes ->
-    if Option.is_some supersedes && Option.is_some source
-    then
-      Memory_write_invalid
-        { error_kind = Supersedes_with_source_path_unsupported; extras = [] }
-    else if
-      Option.is_some source
-      && (match basis with
-          | Keeper_memory_os_types.Observed _ -> false
-          | Keeper_memory_os_types.Derived _ -> true)
-    then
-      Memory_write_invalid
-        { error_kind = Derived_source_path_unsupported; extras = [] }
-    else if
-      Option.is_some board_ref
-      && (match basis with
-          | Keeper_memory_os_types.Observed _ -> false
-          | Keeper_memory_os_types.Derived _ -> true)
-    then
-      Memory_write_invalid
-        { error_kind = Board_ref_with_derivation_unsupported; extras = [] }
-    else if Option.is_some board_ref && Option.is_some source
-    then
-      Memory_write_invalid
-        { error_kind = Board_ref_with_source_path_unsupported; extras = [] }
-    else if content = ""
-    then Memory_write_invalid { error_kind = Content_empty; extras = [] }
+  match values "source_path", values "source_sha256" with
+  | ([] | [ `Null ]), [] -> Ok None
+  | ([] | [ `Null ]), _ :: _ -> Error Source_sha256_without_path
+  | [ `String raw ], digests ->
+    let path = String.trim raw in
+    if String.equal path "" || String.contains path '\n' || String.contains path '\r'
+    then Error Source_path_invalid
     else
-      let body =
-        if title = "" then content else Printf.sprintf "**%s** %s" title content
-      in
-      Memory_write_ok { body; source; basis; supersedes }
+      let+ expected_sha256 = expected_digest digests in
+      Some { path; expected_sha256 }
+  | _ -> Error Source_path_invalid
+;;
+
+(* A Board reference is an observation source: the claim was read from a
+   post, optionally from one of its comments. The ids are parsed by the
+   Board's own grammar; whether the post still exists is not checked at
+   write time, and recall does not check it either. *)
+let board_ref_of_args args =
+  let id key =
+    match Safe_ops.safe_member key args with
+    | `Null -> Ok None
+    | `String raw ->
+      (match String.trim raw with
+       | "" -> Error Board_ref_invalid
+       | id -> Ok (Some id))
+    | _ -> Error Board_ref_invalid
+  in
+  let* post_id = id "board_post_id" in
+  let* comment_id = id "board_comment_id" in
+  match post_id, comment_id with
+  | None, None -> Ok None
+  | None, Some _ -> Error Board_comment_without_post
+  | Some post_id, comment_id ->
+    Keeper_memory_os_types.board_ref_of_ids ~post_id ~comment_id
+    |> Result.map Option.some
+    |> Result.map_error (fun (_ : Keeper_memory_os_types.wire_error) -> Board_ref_invalid)
+;;
+
+(* Each refusal names the element and the constraint it broke, because the
+   caller can only correct the premise it actually got wrong. *)
+let premise_ids_of_values values =
+  let invalid rejection = Error (Derivation_invalid rejection) in
+  let rec read index seen = function
+    | [] -> Ok []
+    | `String premise_id :: rest ->
+      if StringSet.mem premise_id seen
+      then invalid (Premise_repeated { index; premise_id })
+      else if not (Keeper_memory_os_types.is_memory_id premise_id)
+      then invalid (Premise_not_a_memory_id { index; premise_id })
+      else
+        let+ rest = read (index + 1) (StringSet.add premise_id seen) rest in
+        premise_id :: rest
+    | _ :: _ -> invalid (Premise_not_a_string { index })
+  in
+  match values with
+  | [] -> invalid Premise_ids_empty
+  | _ :: _ -> read 0 StringSet.empty values
+;;
+
+let derivation_of_args args =
+  match Safe_ops.safe_member "rule_id" args, Safe_ops.safe_member "premise_ids" args with
+  | `Null, `Null -> Ok None
+  | `Null, _ -> Error (Derivation_incomplete Premise_ids_without_rule_id)
+  | _, `Null -> Error (Derivation_incomplete Rule_id_without_premise_ids)
+  | `String raw_rule_id, `List values ->
+    let rule_id = String.trim raw_rule_id in
+    (* The rule is checked before the premises so a call wrong in both is not
+       refused twice. *)
+    if String.equal rule_id ""
+    then Error (Derivation_invalid Rule_id_blank)
+    else
+      let+ premise_ids = premise_ids_of_values values in
+      Some ({ rule_id; premise_ids } : Keeper_memory_os_types.derivation)
+  | `String _, _ -> Error (Derivation_invalid Premise_ids_not_an_array)
+  | _, _ -> Error (Derivation_invalid Rule_id_not_a_string)
+;;
+
+(* The id is taken as sent: [is_memory_id] is the one grammar, and a padded
+   id is not the id a search returned. *)
+let supersedes_of_args args =
+  match Safe_ops.safe_member "supersedes" args with
+  | `Null -> Ok None
+  | `String memory_id when Keeper_memory_os_types.is_memory_id memory_id -> Ok (Some memory_id)
+  | _ -> Error Supersedes_invalid
+;;
+
+let body_of_args args =
+  let text key = String.trim (Safe_ops.json_string ~default:"" key args) in
+  match text "title", text "content" with
+  | _, "" -> Error Content_empty
+  | "", content -> Ok content
+  | title, content -> Ok (Printf.sprintf "**%s** %s" title content)
+;;
+
+let validate_memory_write_args args =
+  let* source = source_of_args args in
+  let* derivation = derivation_of_args args in
+  let* board = board_ref_of_args args in
+  let* supersedes = supersedes_of_args args in
+  let ordinary (basis : Keeper_memory_os_types.basis) =
+    let+ body = body_of_args args in
+    Ordinary { body; basis; supersedes }
+  in
+  match source, derivation, board, supersedes with
+  | Some _, _, _, Some _ -> Error Supersedes_with_source_path_unsupported
+  | Some _, Some _, _, None -> Error Derived_source_path_unsupported
+  | None, Some _, Some _, _ -> Error Board_ref_with_derivation_unsupported
+  | Some _, None, Some _, None -> Error Board_ref_with_source_path_unsupported
+  | Some source, None, None, None ->
+    let+ body = body_of_args args in
+    Source_bound { body; source }
+  | None, Some derivation, None, _ -> ordinary (Derived [ derivation ])
+  | None, None, Some board, _ -> ordinary (Observed (Board board))
+  | None, None, None, _ -> ordinary (Observed Transcript)
 ;;
 
 (* The observed arms echo the stored wire shape; the derived arm reports a
@@ -554,9 +460,8 @@ type memory_retract_error_kind =
   | Memory_id_invalid
   | Reason_empty
   | Fact_not_found
-  | Retract_unwritable of memory_unwritable
+  | Retract_unwritable of Keeper_memory_writer_answer.unwritable
   | Retract_persistence_failed
-  | No_memory_retract_error
 
 let memory_retract_error_kind_to_string = function
   | Memory_id_invalid -> "memory_id_invalid"
@@ -564,21 +469,22 @@ let memory_retract_error_kind_to_string = function
   | Fact_not_found -> "fact_not_found"
   | Retract_unwritable _ -> "memory_unwritable"
   | Retract_persistence_failed -> "persistence_failed"
-  | No_memory_retract_error -> ""
 ;;
 
 let class_of_memory_retract_error_kind = function
   | Memory_id_invalid | Reason_empty -> Tool_result.Policy_rejection
   | Fact_not_found -> Tool_result.Workflow_rejection
-  | Retract_unwritable unwritable -> class_of_memory_unwritable unwritable
+  | Retract_unwritable unwritable -> Keeper_memory_writer_answer.class_of_unwritable unwritable
   | Retract_persistence_failed -> Tool_result.Dependency_unavailable
-  | No_memory_retract_error -> Tool_result.Runtime_failure
 ;;
 
 (* An absent fact alone does not decide what happened on a previous
    attempt. The current request's effect follows from its own answer. *)
 let memory_retract_failure_effect = function
-  | Retract_unwritable reason -> unwritable_effect "The retraction was not committed." reason
+  | Retract_unwritable reason ->
+    Keeper_memory_writer_answer.effect_of_unwritable
+      ~nothing_written:"The retraction was not committed."
+      reason
   | Memory_id_invalid | Reason_empty ->
     Tool_result.Proven_pre_effect, "The retraction was not committed."
   | Fact_not_found ->
@@ -587,26 +493,24 @@ let memory_retract_failure_effect = function
        snapshot. It may never have been current, an earlier retraction may have \
        removed it (even one whose result said it may or may not have committed), \
        or it may have been in a snapshot the store could not read and set aside." )
-  | Retract_persistence_failed | No_memory_retract_error ->
+  | Retract_persistence_failed ->
     ( Tool_result.Effect_outcome_unknown
     , "The retraction may have committed. Check the journal and current fact \
        before deciding whether to retry. An absent fact alone cannot identify \
        the request that removed it." )
 ;;
 
-type memory_retract_validation =
-  | Memory_retract_ok of
-      { memory_id : string
-      ; reason : string
-      }
-  | Memory_retract_invalid of memory_retract_error_kind
+type memory_retraction =
+  { memory_id : string
+  ; reason : string
+  }
 
-let validate_memory_retract_args (args : Yojson.Safe.t) =
+let validate_memory_retract_args args =
   let memory_id = Safe_ops.json_string ~default:"" "memory_id" args in
   let reason = Safe_ops.json_string ~default:"" "reason" args |> String.trim in
   if not (Keeper_memory_os_types.is_memory_id memory_id)
-  then Memory_retract_invalid Memory_id_invalid
+  then Error Memory_id_invalid
   else if String.equal reason ""
-  then Memory_retract_invalid Reason_empty
-  else Memory_retract_ok { memory_id; reason }
+  then Error Reason_empty
+  else Ok { memory_id; reason }
 ;;

@@ -285,10 +285,7 @@ let handle_memory_write_with_outcome
       ~(meta : keeper_meta)
       ~args
   =
-  Keeper_tool_memory_runtime.keeper_memory_write_with_outcome
-    ~config
-    ~meta
-    ~args
+  Keeper_tool_memory_write.write ~config ~meta ~args
 ;;
 
 let handle_constitution_write_with_outcome ~config ~(meta : keeper_meta) ~args =
@@ -304,10 +301,7 @@ let handle_memory_retract_with_outcome
       ~(meta : keeper_meta)
       ~args
   =
-  Keeper_tool_memory_runtime.keeper_memory_retract_with_outcome
-    ~config
-    ~meta
-    ~args
+  Keeper_tool_memory_write.retract ~config ~meta ~args
 ;;
 
 (* Browser calls retain the installation's advertised tool and verified owner.

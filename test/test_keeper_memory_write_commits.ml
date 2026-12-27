@@ -1,6 +1,7 @@
 open Test_keeper_memory_write_fixture
 
 module Runtime = Masc.Keeper_tool_memory_runtime
+module Validation = Masc.Keeper_tool_memory_validation
 module Current = Masc.Keeper_memory_os_current
 module Render = Masc.Keeper_memory_os_render
 
@@ -12,21 +13,23 @@ let make_derived_args ~content ~rule_id ~premise_ids =
     ]
 ;;
 
-let error_label = Runtime.memory_write_error_kind_to_string
+let error_label = Validation.memory_write_error_kind_to_string
 
 let assert_invalid ~expected = function
-  | Runtime.Memory_write_invalid { error_kind; _ } ->
-    Alcotest.(check string) "error kind" expected (error_label error_kind)
-  | Runtime.Memory_write_ok _ ->
+  | Error error_kind -> Alcotest.(check string) "error kind" expected (error_label error_kind)
+  | Ok (_ : Validation.memory_write) ->
     Alcotest.failf "expected invalid memory write: %s" expected
 ;;
 
-let assert_ok ~body = function
-  | Runtime.Memory_write_ok valid ->
-    Alcotest.(check string) "body" body valid.body
-  | Runtime.Memory_write_invalid { error_kind; _ } ->
-    Alcotest.failf "unexpected validation error: %s" (error_label error_kind)
+(* The body and basis of a write that is not bound to a file. *)
+let ordinary : (Validation.memory_write, Validation.memory_write_error_kind) result -> _ = function
+  | Ok (Ordinary { body; basis; supersedes = _ }) -> body, basis
+  | Ok (Source_bound _) -> Alcotest.fail "the write is bound to a file"
+  | Error error_kind -> Alcotest.failf "unexpected validation error: %s" (error_label error_kind)
 ;;
+
+let assert_ok ~body written = Alcotest.(check string) "body" body (fst (ordinary written))
+let basis_is what expected written = Alcotest.(check bool) what true (snd (ordinary written) = expected)
 
 let string_list_field key json =
   match json_field key json with
@@ -61,70 +64,52 @@ let test_board_reference_validation () =
           | Some comment_id -> [ "board_comment_id", `String comment_id ])
        @ extra)
   in
-  (match Runtime.validate_memory_write_args (board_args []) with
-   | Runtime.Memory_write_ok { basis; _ } ->
-     Alcotest.(check bool)
+  Validation.validate_memory_write_args (board_args [])
+  |> basis_is
        "post reference is an observation from the board"
-       true
-       (basis
-        = Masc.Keeper_memory_os_types.Observed
-            (Masc.Keeper_memory_os_types.Board (board_ref post_id)))
-   | Runtime.Memory_write_invalid { error_kind; _ } ->
-     Alcotest.failf "post reference rejected: %s" (error_label error_kind));
-  (match Runtime.validate_memory_write_args (board_args ~comment_id []) with
-   | Runtime.Memory_write_ok { basis; _ } ->
-     Alcotest.(check bool)
+       (Masc.Keeper_memory_os_types.Observed (Board (board_ref post_id)));
+  Validation.validate_memory_write_args (board_args ~comment_id [])
+  |> basis_is
        "comment reference carries the comment id"
-       true
-       (basis
-        = Masc.Keeper_memory_os_types.Observed
-            (Masc.Keeper_memory_os_types.Board (board_ref ~comment_id post_id)))
-   | Runtime.Memory_write_invalid { error_kind; _ } ->
-     Alcotest.failf "comment reference rejected: %s" (error_label error_kind));
-  Runtime.validate_memory_write_args
+       (Masc.Keeper_memory_os_types.Observed (Board (board_ref ~comment_id post_id)));
+  Validation.validate_memory_write_args
     (`Assoc [ "content", `String "x"; "board_post_id", `String "p-1 2" ])
   |> assert_invalid ~expected:"board_ref_invalid";
-  Runtime.validate_memory_write_args
+  Validation.validate_memory_write_args
     (`Assoc [ "content", `String "x"; "board_post_id", `List [] ])
   |> assert_invalid ~expected:"board_ref_invalid";
-  Runtime.validate_memory_write_args
+  Validation.validate_memory_write_args
     (`Assoc [ "content", `String "x"; "board_comment_id", `String comment_id ])
   |> assert_invalid ~expected:"board_comment_without_post";
-  Runtime.validate_memory_write_args
+  Validation.validate_memory_write_args
     (board_args
        [ "rule_id", `String "rule"; "premise_ids", `List [ `String (memory_id 'a') ] ])
   |> assert_invalid ~expected:"board_ref_with_derivation_unsupported";
-  Runtime.validate_memory_write_args (board_args [ "source_path", `String "notes.md" ])
+  Validation.validate_memory_write_args (board_args [ "source_path", `String "notes.md" ])
   |> assert_invalid ~expected:"board_ref_with_source_path_unsupported";
-  Runtime.validate_memory_write_args (make_args ~title:"" ~content:"plain")
-  |> function
-  | Runtime.Memory_write_ok { basis; _ } ->
-    Alcotest.(check bool)
-      "no board field means the transcript"
-      true
-      (basis
-       = Masc.Keeper_memory_os_types.Observed Masc.Keeper_memory_os_types.Transcript)
-  | Runtime.Memory_write_invalid { error_kind; _ } ->
-    Alcotest.failf "plain write rejected: %s" (error_label error_kind)
+  Validation.validate_memory_write_args (make_args ~title:"" ~content:"plain")
+  |> basis_is
+       "no board field means the transcript"
+       (Masc.Keeper_memory_os_types.Observed Transcript)
 ;;
 
 let test_validation_taxonomy () =
-  Runtime.validate_memory_write_args (make_args ~title:"" ~content:"")
+  Validation.validate_memory_write_args (make_args ~title:"" ~content:"")
   |> assert_invalid ~expected:"content_empty";
-  Runtime.validate_memory_write_args
+  Validation.validate_memory_write_args
     (make_source_args ~title:"" ~content:"body" ~source_path:"   ")
   |> assert_invalid ~expected:"source_path_invalid";
-  Runtime.validate_memory_write_args
+  Validation.validate_memory_write_args
     (`Assoc
        [ "title", `String ""
        ; "content", `String "body"
        ; "source_path", `List []
        ])
   |> assert_invalid ~expected:"source_path_invalid";
-  Runtime.validate_memory_write_args
+  Validation.validate_memory_write_args
     (`Assoc [ "content", `String "derived"; "rule_id", `String "rule" ])
   |> assert_invalid ~expected:"derivation_incomplete";
-  Runtime.validate_memory_write_args
+  Validation.validate_memory_write_args
     (make_derived_args
        ~content:"derived"
        ~rule_id:"rule"
@@ -132,7 +117,7 @@ let test_validation_taxonomy () =
   |> assert_invalid ~expected:"derivation_invalid";
   List.iter
     (fun premise_id ->
-       Runtime.validate_memory_write_args
+       Validation.validate_memory_write_args
          (make_derived_args
             ~content:"derived"
             ~rule_id:"rule"
@@ -143,7 +128,7 @@ let test_validation_taxonomy () =
     ; "sha256:" ^ String.make 64 'A'
     ; memory_id 'a' ^ "\n"
     ];
-  Runtime.validate_memory_write_args
+  Validation.validate_memory_write_args
     (`Assoc
        [ "content", `String "derived"
        ; "rule_id", `String "rule"
@@ -169,10 +154,10 @@ let mentions ~what text =
    intact. The refusal has to name the field and what it takes. *)
 let test_a_refused_derivation_names_the_field_and_what_it_takes () =
   let refusal args =
-    match Runtime.validate_memory_write_args args with
-    | Runtime.Memory_write_ok _ -> Alcotest.failf "expected a refused derivation"
-    | Runtime.Memory_write_invalid { error_kind; _ } ->
-      let fields = Runtime.memory_write_rejection_fields error_kind in
+    match Validation.validate_memory_write_args args with
+    | Ok (_ : Validation.memory_write) -> Alcotest.fail "expected a refused derivation"
+    | Error error_kind ->
+      let fields = Validation.memory_write_rejection_fields error_kind in
       let string_field name =
         match List.assoc_opt name fields with
         | Some (`String value) -> value
@@ -234,58 +219,49 @@ let test_a_refused_derivation_names_the_field_and_what_it_takes () =
 ;;
 
 let test_retract_validation_taxonomy () =
-  let error_label = Runtime.memory_retract_error_kind_to_string in
+  let error_label = Validation.memory_retract_error_kind_to_string in
   let assert_invalid expected = function
-    | Runtime.Memory_retract_invalid kind ->
-      Alcotest.(check string) "retract error kind" expected (error_label kind)
-    | Runtime.Memory_retract_ok _ ->
+    | Error kind -> Alcotest.(check string) "retract error kind" expected (error_label kind)
+    | Ok (_ : Validation.memory_retraction) ->
       Alcotest.failf "expected invalid memory retraction: %s" expected
   in
-  Runtime.validate_memory_retract_args
+  Validation.validate_memory_retract_args
     (make_retract_args ~memory_id:"not-an-id" ~reason:"incorrect")
   |> assert_invalid "memory_id_invalid";
-  Runtime.validate_memory_retract_args
+  Validation.validate_memory_retract_args
     (make_retract_args ~memory_id:(memory_id 'a') ~reason:"   ")
   |> assert_invalid "reason_empty";
   match
-    Runtime.validate_memory_retract_args
+    Validation.validate_memory_retract_args
       (make_retract_args ~memory_id:(memory_id 'a') ~reason:"  corrected  ")
   with
-  | Runtime.Memory_retract_ok { memory_id = identity; reason } ->
+  | Ok { memory_id = identity; reason } ->
     Alcotest.(check string) "exact identity" (memory_id 'a') identity;
     Alcotest.(check string) "normalized reason" "corrected" reason
-  | Runtime.Memory_retract_invalid kind ->
+  | Error kind ->
     Alcotest.failf "valid memory retraction rejected: %s" (error_label kind)
 ;;
 
 let test_valid_body_composition () =
-  Runtime.validate_memory_write_args (make_args ~title:"" ~content:"body")
+  Validation.validate_memory_write_args (make_args ~title:"" ~content:"body")
   |> assert_ok ~body:"body";
-  Runtime.validate_memory_write_args
+  Validation.validate_memory_write_args
     (make_args ~title:"hook" ~content:"body text")
   |> assert_ok ~body:"**hook** body text";
   let large_title = String.make 256 't' in
   let large_content = String.make 8192 'c' in
-  Runtime.validate_memory_write_args
+  Validation.validate_memory_write_args
     (make_args ~title:large_title ~content:large_content)
   |> assert_ok ~body:(Printf.sprintf "**%s** %s" large_title large_content);
-  (match
-     Runtime.validate_memory_write_args
-       (make_derived_args
-          ~content:"derived"
-          ~rule_id:"rule"
-          ~premise_ids:[ memory_id 'a'; memory_id 'b' ])
-   with
-   | Runtime.Memory_write_ok
-       { basis = Masc.Keeper_memory_os_types.Derived [ derivation ]; _ } ->
-     Alcotest.(check string) "rule identity" "rule" derivation.rule_id;
-     Alcotest.(check (list string))
-       "exact premise identities"
-       [ memory_id 'a'; memory_id 'b' ]
-       derivation.premise_ids
-   | Runtime.Memory_write_ok _ -> Alcotest.fail "derived input decoded as observed"
-   | Runtime.Memory_write_invalid { error_kind; _ } ->
-     Alcotest.failf "unexpected validation error: %s" (error_label error_kind))
+  Validation.validate_memory_write_args
+    (make_derived_args
+       ~content:"derived"
+       ~rule_id:"rule"
+       ~premise_ids:[ memory_id 'a'; memory_id 'b' ])
+  |> basis_is
+       "a derived claim keeps its rule and the exact premise identities"
+       (Masc.Keeper_memory_os_types.Derived
+          [ { rule_id = "rule"; premise_ids = [ memory_id 'a'; memory_id 'b' ] } ])
 ;;
 
 (* A plain observation commits to the current snapshot and is recallable
@@ -1094,7 +1070,7 @@ let test_source_tool_persistence_evidence () =
   Fs_compat.save_file (Filename.concat sandbox source_path) "bytes";
   let check_refused () =
     let args = make_source_args ~title:"Observation" ~content:"read the file" ~source_path in
-    let result = Runtime.keeper_memory_write_with_outcome ~config ~meta ~args in
+    let result = Masc.Keeper_tool_memory_write.write ~config ~meta ~args in
     let json = Yojson.Safe.from_string result.raw_output in
     let expected = Tool_result.Proven_pre_effect in
     Alcotest.(check bool) "failed" true (json_field "ok" json = `Bool false);
@@ -1130,7 +1106,7 @@ let test_source_tool_persistence_evidence () =
   Alcotest.(check string) "exhaustion cannot change the file" before (Fs_compat.load_file path);
   let effect_of evidence =
     fst
-      (Masc.Keeper_tool_memory_validation.memory_write_failure_effect
+      (Validation.memory_write_failure_effect
          (Source_persistence_failed evidence))
   in
   Alcotest.(check bool) "a confirmed replacement is committed" true
@@ -1156,7 +1132,7 @@ let test_source_tool_preserves_cancellation () =
   Fun.protect ~finally:stop @@ fun () ->
   let args = make_source_args ~title:"Observation" ~content:"file was read" ~source_path in
   Alcotest.check_raises "the tool preserves a wrapped cancellation after save" failure
-    (fun () -> ignore (Runtime.keeper_memory_write_with_outcome ~config ~meta ~args));
+    (fun () -> ignore (Masc.Keeper_tool_memory_write.write ~config ~meta ~args));
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   match Masc.Keeper_memory_source_current.read_for_keepers_dir ~keepers_dir ~keeper_id:meta.name with
   | Ok (Some snapshot) -> Alcotest.(check int) "already visible" 1 snapshot.revision

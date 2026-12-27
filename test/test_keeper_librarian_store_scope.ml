@@ -105,10 +105,10 @@ let keeper_remembers config claim =
     fail "the claim of the fixture was not written"
 ;;
 
-let retraction_text ((retraction : Cleanup.retraction), (result : Cleanup.retraction_result)) =
+let retraction_text ((retraction : Cleanup.retraction), (result : Masc.Keeper_memory_writer_answer.retracted)) =
   match result with
-  | Retraction_not_current -> retraction.memory_id ^ ": not current"
-  | Retraction_committed commit ->
+  | Not_current -> retraction.memory_id ^ ": not current"
+  | Retracted commit ->
     Printf.sprintf "%s: retracted, removed %s" retraction.memory_id
       (String.concat ","
          (List.map
@@ -122,7 +122,7 @@ let stopped_text (outcome : Cleanup.retractions_outcome) =
   | None -> "not stopped"
   | Some (retraction, why) ->
     retraction.memory_id ^ ": "
-    ^ Masc.Keeper_tool_memory_validation.memory_unwritable_to_string why
+    ^ Masc.Keeper_memory_writer_answer.unwritable_to_string why
 ;;
 
 let port = "the port is 8935"
@@ -309,7 +309,7 @@ let correction_text : Cleanup.correction_outcome -> string = function
   | Same_text -> "same text"
   | Claim_rests_on_fact -> "the claim rests on the fact"
   | Not_written why ->
-    "not written: " ^ Masc.Keeper_tool_memory_validation.memory_unwritable_to_string why
+    "not written: " ^ Masc.Keeper_memory_writer_answer.unwritable_to_string why
   | Unreadable (_ : string) -> "unreadable"
 ;;
 

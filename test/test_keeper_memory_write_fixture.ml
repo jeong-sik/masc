@@ -1,4 +1,3 @@
-module Runtime = Masc.Keeper_tool_memory_runtime
 module Current = Masc.Keeper_memory_os_current
 module Render = Masc.Keeper_memory_os_render
 
@@ -74,12 +73,12 @@ let empty_ctx () = Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:
 
 let write_tool ~config ~(meta : Masc.Keeper_meta_contract.keeper_meta) ~args =
   Masc_test_deps.Memory_tool_case.writer ~config meta.name;
-  Runtime.keeper_memory_write_with_outcome ~config ~meta ~args
+  Masc.Keeper_tool_memory_write.write ~config ~meta ~args
 ;;
 
 let retract_tool ~config ~(meta : Masc.Keeper_meta_contract.keeper_meta) ~args =
   Masc_test_deps.Memory_tool_case.writer ~config meta.name;
-  Runtime.keeper_memory_retract_with_outcome ~config ~meta ~args
+  Masc.Keeper_tool_memory_write.retract ~config ~meta ~args
 ;;
 
 let json_field key = function

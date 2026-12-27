@@ -145,7 +145,7 @@ let fields ({ warning; _ } : assessment) =
   | Some Mismatch ->
     report "snapshot_mismatch" "The snapshot is missing or differs from the journal. Check the store before relying on it." []
   | Some (Stopped stop) ->
-    let module V = Keeper_tool_memory_validation in
+    let module Answer = Keeper_memory_writer_answer in
     report "stopped" "The writer stopped. Recover the store before relying on this snapshot."
-      [ "stop", `String (V.memory_unwritable_to_string (V.Store_stopped stop)) ]
+      [ "stop", `String (Answer.unwritable_to_string (Answer.Store_stopped stop)) ]
 ;;

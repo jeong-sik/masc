@@ -235,8 +235,8 @@ let stopped_view ~keepers_dir ~keeper (stop : Store.stop) =
       ~keeper_id:keeper
   in
   let reason =
-    Keeper_tool_memory_validation.memory_unwritable_to_string
-      (Keeper_tool_memory_validation.Store_stopped stop)
+    Keeper_memory_writer_answer.unwritable_to_string
+      (Keeper_memory_writer_answer.Store_stopped stop)
   in
   let snapshot_file =
     match Store.read_snapshot_bytes path with

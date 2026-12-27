@@ -1,7 +1,7 @@
 (** Admin-only exact cleanup boundaries for Keeper-owned derived state. *)
 
 module Context = Keeper_librarian_context
-module Unwritable = Keeper_tool_memory_validation
+module Answer = Keeper_memory_writer_answer
 
 open Result.Syntax
 let permission = Masc_domain.CanAdmin
@@ -207,13 +207,9 @@ let respond_error request reqd ~status ~(code : Server_refusal.Code.t) detail =
        ])
 ;;
 
-type retraction_result =
-  | Retraction_committed of Librarian_log.commit
-  | Retraction_not_current
-
 type retractions_outcome =
-  { answered : (retraction * retraction_result) list
-  ; stopped : (retraction * Unwritable.memory_unwritable) option
+  { answered : (retraction * Answer.retracted) list
+  ; stopped : (retraction * Answer.unwritable) option
   }
 
 (* Each retraction is one direct write to the Keeper's Memory writer, in the
@@ -227,7 +223,7 @@ let retract_through_writer ~base_path ~keeper ~actor (parsed : current_memory_re
   | None ->
     (match parsed.retractions with
      | [] -> { answered = []; stopped = None }
-     | first :: _ -> stopped_at first Unwritable.No_writer_in_process [])
+     | first :: _ -> stopped_at first Answer.No_writer_in_process [])
   | Some writers ->
     let rec next answered = function
       | [] -> { answered = List.rev answered; stopped = None }
@@ -239,40 +235,29 @@ let retract_through_writer ~base_path ~keeper ~actor (parsed : current_memory_re
              ~by:(Librarian_effects.Operator actor)
              ~trace:parsed.plan_id
              (Retract { id = memory_id; reason })
+           |> Answer.retracted
          with
-         | Written commit -> next ((retraction, Retraction_committed commit) :: answered) rest
-         | Already_absent -> next ((retraction, Retraction_not_current) :: answered) rest
-         | Already_held | Already_done ->
-           stopped_at retraction Unwritable.Answer_of_another_write answered
-         | Refused refusal ->
-           stopped_at retraction (Unwritable.Refused_past_validation refusal) answered
-         | Not_a_snapshot refusal ->
-           stopped_at retraction (Unwritable.Not_a_snapshot refusal) answered
-         | Recovery_required evidence ->
-           stopped_at retraction (Unwritable.Recovery_required evidence) answered
-         | Unavailable (Store_stopped stop) ->
-           stopped_at retraction (Unwritable.Store_stopped stop) answered
-         | Unavailable Writers_closed ->
-           stopped_at retraction Unwritable.No_writer_in_process answered
-         | Unavailable Keeper_retired ->
-           stopped_at retraction Unwritable.Keeper_not_registered answered)
+         | Ok result -> next ((retraction, result) :: answered) rest
+         | Error why -> stopped_at retraction why answered)
     in
     next [] parsed.retractions
 ;;
 
 (* A committed retraction says what left Memory in the two fields the
    Keeper's retraction receipt uses. *)
-let retraction_json (({ memory_id; reason = (_ : string) } : retraction), result) =
+let retraction_json
+      (({ memory_id; reason = (_ : string) } : retraction), (result : Answer.retracted))
+  =
   match result with
-  | Retraction_not_current ->
+  | Not_current ->
     `Assoc [ "memory_id", `String memory_id; "outcome", `String "not_current" ]
-  | Retraction_committed commit ->
+  | Retracted commit ->
     `Assoc
       ([ "memory_id", `String memory_id
        ; "outcome", `String "retracted"
        ; "revision", `Int commit.revision
        ]
-       @ Keeper_tool_memory_runtime.removal_receipt commit.effects)
+       @ Keeper_tool_memory_write.removal_receipt commit.effects)
 ;;
 
 type correction_outcome =
@@ -281,7 +266,7 @@ type correction_outcome =
   | Not_current
   | Same_text
   | Claim_rests_on_fact
-  | Not_written of Unwritable.memory_unwritable
+  | Not_written of Answer.unwritable
   | Unreadable of string
 
 let correction_outcome_token = function
@@ -290,7 +275,7 @@ let correction_outcome_token = function
   | Not_current -> "not_current"
   | Same_text -> "same_text"
   | Claim_rests_on_fact -> "claim_rests_on_fact"
-  | Not_written why -> Unwritable.memory_unwritable_to_string why
+  | Not_written why -> Answer.unwritable_to_string why
   | Unreadable (_ : string) -> "snapshot_unreadable"
 ;;
 
@@ -318,7 +303,7 @@ let corrected_basis ~facts (fact : Keeper_memory_os_types.fact)
 let correct_through_writer ~base_path ~keeper ~actor (parsed : correction_request) =
   let binding = Keeper_memory_writers.binding ~base_path in
   match binding.table with
-  | None -> Not_written Unwritable.No_writer_in_process
+  | None -> Not_written Answer.No_writer_in_process
   | Some writers ->
     (match
        Keeper_memory_os_current.read_for_keepers_dir
@@ -355,41 +340,37 @@ let correct_through_writer ~base_path ~keeper ~actor (parsed : correction_reques
                   ; category = fact.category
                   ; basis = corrected_basis ~facts fact
                   })
+             |> Answer.stated
            with
-           | Written commit -> Corrected commit
-           | Already_done -> Already_corrected
-           | Refused Unknown_fact -> Not_current
-           | Refused Supersedes_itself -> Same_text
+           | Ok (Committed commit) -> Corrected commit
+           | Ok Already_done -> Already_corrected
+           | Ok (Refused Unknown_fact) -> Not_current
+           | Ok (Refused Supersedes_itself) -> Same_text
            (* A corrected fact that stays derived has the premises the old one
               had, and those held without it. Only a derived fact that already
               says the claim can lack one, and only by resting on the fact this
               write takes out. *)
-           | Refused (Premises_missing _) -> Claim_rests_on_fact
-           | Refused ((Blank_claim | Blank_trace | Malformed_derivation) as refusal) ->
-             Not_written (Unwritable.Refused_past_validation refusal)
-           | Already_held | Already_absent -> Not_written Unwritable.Answer_of_another_write
-           | Not_a_snapshot refusal -> Not_written (Unwritable.Not_a_snapshot refusal)
-           | Recovery_required evidence ->
-             Not_written (Unwritable.Recovery_required evidence)
-           | Unavailable (Store_stopped stop) -> Not_written (Unwritable.Store_stopped stop)
-           | Unavailable Writers_closed -> Not_written Unwritable.No_writer_in_process
-           | Unavailable Keeper_retired -> Not_written Unwritable.Keeper_not_registered)))
+           | Ok (Refused (Premises_missing _)) -> Claim_rests_on_fact
+           | Ok (Refused ((Blank_claim | Blank_trace | Malformed_derivation) as refusal)) ->
+             Not_written (Answer.Refused_past_validation refusal)
+           | Ok Already_held -> Not_written Answer.Answer_of_another_write
+           | Error why -> Not_written why)))
 ;;
 
 (* Keep the same failure evidence for the operator and Keeper tools. *)
-let recovery_fields : Unwritable.memory_unwritable -> (string * Yojson.Safe.t) list = function
+let recovery_fields : Answer.unwritable -> (string * Yojson.Safe.t) list = function
   | Recovery_required evidence as reason ->
     let disposition, message =
-      Unwritable.memory_retract_failure_effect (Retract_unwritable reason)
+      Keeper_tool_memory_validation.memory_retract_failure_effect (Retract_unwritable reason)
     in
     [ "effect_disposition", `String (Tool_result.failure_effect_disposition_to_string disposition)
     ; "what_committed", `String message
-    ] @ Unwritable.recovery_fields evidence
+    ] @ Answer.recovery_fields evidence
   | Store_stopped _ | Keeper_not_registered | No_writer_in_process
   | Refused_past_validation _ | Not_a_snapshot _ | Answer_of_another_write -> []
 ;;
 
-let status_of_unwritable : Unwritable.memory_unwritable -> Httpun.Status.t = function
+let status_of_unwritable : Answer.unwritable -> Httpun.Status.t = function
   | Recovery_required _ | Store_stopped _ | Keeper_not_registered | No_writer_in_process ->
     `Service_unavailable
   | Refused_past_validation _ | Not_a_snapshot _ | Answer_of_another_write ->
@@ -437,7 +418,7 @@ let handle_current_memory state ~actor request reqd keeper_name body =
          (`Assoc
             ([ "ok", `Bool false
             ; Server_refusal.code_field Server_refusal.Code.(Memory_cleanup Memory_unwritable)
-            ; "unwritable", `String (Unwritable.memory_unwritable_to_string why)
+            ; "unwritable", `String (Answer.unwritable_to_string why)
             ; "keeper", `String keeper_name
             ; "plan_id", `String parsed.plan_id
             ; "stopped_at_memory_id", `String memory_id
@@ -489,7 +470,7 @@ let handle_memory_correction state ~actor request reqd keeper_name body =
      | Corrected commit ->
        corrected
          (("revision", `Int commit.revision)
-          :: Keeper_tool_memory_runtime.removal_receipt commit.effects)
+          :: Keeper_tool_memory_write.removal_receipt commit.effects)
      | Already_corrected -> corrected []
      | Not_current ->
        respond_error request reqd ~status:`Conflict

@@ -82,14 +82,10 @@ val parse_correction_request :
 val parse_working_context_request :
   string -> (working_context_request, string) result
 
-type retraction_result =
-  | Retraction_committed of Librarian_log.commit
-  | Retraction_not_current
-
 type retractions_outcome =
-  { answered : (retraction * retraction_result) list
+  { answered : (retraction * Keeper_memory_writer_answer.retracted) list
   (** In the order of the request. *)
-  ; stopped : (retraction * Keeper_tool_memory_validation.memory_unwritable) option
+  ; stopped : (retraction * Keeper_memory_writer_answer.unwritable) option
   (** The first failure and its evidence. Later requests were not sent. *)
   }
 
@@ -113,7 +109,7 @@ type correction_outcome =
   | Claim_rests_on_fact
   (** The claim is a current memory derived from the one it would replace, so
       Memory would lose both. Nothing was written. *)
-  | Not_written of Keeper_tool_memory_validation.memory_unwritable
+  | Not_written of Keeper_memory_writer_answer.unwritable
   | Unreadable of string
   (** The snapshot could not be read, which is not an empty Memory. Nothing
       was written. *)

@@ -804,7 +804,7 @@ let check_pinned_tools ~config ~(meta : Masc.Keeper_meta_contract.keeper_meta) ~
   let open Yojson.Safe.Util in
   let keeper_id = meta.name in
   let write fields =
-    let result = Runtime.keeper_memory_write_with_outcome ~config ~meta ~args:(`Assoc fields) in
+    let result = Masc.Keeper_tool_memory_write.write ~config ~meta ~args:(`Assoc fields) in
     Yojson.Safe.from_string result.raw_output
   in
   let check_history expected output =
@@ -823,7 +823,7 @@ let check_pinned_tools ~config ~(meta : Masc.Keeper_meta_contract.keeper_meta) ~
   check int "search reads the writer journal" 1 (List.length (search "first journal"));
   let memory_id = member "memory_id" result |> to_string in
   let args = `Assoc [ "memory_id", `String memory_id; "reason", `String "retired" ] in
-  let retracted = Runtime.keeper_memory_retract_with_outcome ~config ~meta ~args in
+  let retracted = Masc.Keeper_tool_memory_write.retract ~config ~meta ~args in
   check_history (1, 1) (Yojson.Safe.from_string retracted.raw_output);
   let source = write [ "content", `String "verified text"; "source_path", `String source_path ] in
   check int "source follows the same table" 2 (member "revision" source |> to_int);
@@ -938,7 +938,7 @@ let test_replacement_during_verification () =
       Fs_compat.mkdir_p (Filename.dirname path);
       Fs_compat.save_file path "before";
       let args = `Assoc [ "source_path", `String source_path; "content", `String "matching" ] in
-      let result = Runtime.keeper_memory_write_with_outcome ~config ~meta ~args in
+      let result = Masc.Keeper_tool_memory_write.write ~config ~meta ~args in
       ignore (Yojson.Safe.from_string result.raw_output |> member "revision" |> to_int))
       source_paths;
     let cursor =
@@ -1042,7 +1042,7 @@ let test_a_search_is_matched_on_the_pool () =
   in
   let claim = "a worker reads this claim" in
   let (_ : Masc.Keeper_tool_execution.t) =
-    Runtime.keeper_memory_write_with_outcome ~config ~meta
+    Masc.Keeper_tool_memory_write.write ~config ~meta
       ~args:(`Assoc [ "content", `String claim ])
   in
   let search source =
@@ -1482,7 +1482,7 @@ let test_context_status_writer_change_outcomes () =
          Fs_compat.mkdir_p (Filename.dirname path);
          Fs_compat.save_file path "before";
          let args = `Assoc [ "source_path", `String source_path; "content", `String "tracked" ] in
-         let result = Runtime.keeper_memory_write_with_outcome ~config ~meta ~args in
+         let result = Masc.Keeper_tool_memory_write.write ~config ~meta ~args in
          ignore (Yojson.Safe.from_string result.raw_output |> member "revision" |> to_int))
       source_paths;
     List.iter

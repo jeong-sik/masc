@@ -1722,9 +1722,10 @@
   const readingText = () => requestText(
     "Requests are closed while the station reads a book.", "낭독 시간에는 신청을 받지 않습니다.",
   );
-  // A POST can reach the studio even if the receipt never reaches this page.
-  // Keep the submitted identity in memory only, independent of subsequent edits.
-  const unconfirmedRequests = new Set();
+  // Here a second ordinary submit stays blocked. An explicit retry can
+  // replay this tab's original ID even if another tab has since confirmed it.
+  const unconfirmedRequests = new Map();
+  const retryRequest = $("request-retry");
 
   function requestDraft() {
     const entered = requestQuery.value.trim();
@@ -1755,13 +1756,20 @@
   function updateRequestState(outcome = "") {
     const blocker = requestBlocker();
     $("request-submit").disabled = blocker !== null;
+    if (retryRequest) {
+      const focused = document.activeElement === retryRequest;
+      retryRequest.hidden = blocker !== "unconfirmed" &&
+        !(blocker === "sending" && unconfirmedRequests.has(requestDraft().key));
+      retryRequest.setAttribute("aria-disabled", String(blocker !== "unconfirmed"));
+      if (focused && retryRequest.hidden) requestQuery.focus();
+    }
     const notice = blocker && {
       reading: readingText(),
       channel: requestText("Waiting for a channel…", "채널을 확인하고 있어요."),
       sending: requestText("Sending…", "보내는 중…"),
       unconfirmed: requestText(
-        "Receipt unconfirmed. We kept the draft and blocked a repeat request on this page.",
-        "접수 여부를 확인하지 못했어요. 초안은 남겨 두고 이 화면에서 같은 신청을 다시 보내지 않아요.",
+        "No receipt yet. Retry to send only if the station did not receive it.",
+        "접수증을 받지 못했어요. 다시 시도하면 미접수일 때만 새로 등록합니다.",
       ),
     }[blocker];
     $("req-feedback").textContent = [outcome, notice].filter(Boolean).join(" ");
@@ -1790,6 +1798,7 @@
       "req-search": requestText("Search", "검색"),
       "req-note-label": requestText("Message for the host (optional)", "DJ에게 남길 사연 (선택)"),
       "request-submit": requestText("Send request", "신청하기"),
+      "request-retry": requestText("Retry same request", "같은 신청 다시 시도"),
       "react-enjoy": requestText("Nice", "좋아요"),
       "react-music": requestText("Track", "노래 좋다"),
       "react-talk": requestText("Talk", "이야기 좋다"),
@@ -1982,10 +1991,9 @@
   });
   $("req-search")?.addEventListener("click", () => search(true));
 
-  $("request-form").addEventListener("submit", async (ev) => {
-    ev.preventDefault();
+  async function submitRequest(retry) {
     if (composing) return;
-    if (requestBlocker() !== null) return updateRequestState();
+    if (requestBlocker() !== (retry ? "unconfirmed" : null)) return updateRequestState();
     const { entered, chosen, listener, payload, key } = requestDraft();
     if (!entered) {
       updateRequestState(requestText("Enter a song or artist.", "신청할 곡이나 가수 이름을 입력해 주세요."));
@@ -1995,8 +2003,9 @@
     const changed = () => composing || chosen !== selection || entered !== requestQuery.value.trim()
       || listener !== $("req-listener").value.trim() || payload.note !== $("req-note").value.trim()
       || payload.channel !== activeChannel;
+    let ticket = unconfirmedRequests.get(key);
     const unconfirmed = () => {
-      unconfirmedRequests.add(key);
+      unconfirmedRequests.set(key, ticket);
       return requestDraft().key !== key
         ? requestText("Previous request unconfirmed.", "앞선 신청의 접수 여부를 확인할 수 없습니다.") : "";
     };
@@ -2006,11 +2015,26 @@
     updateRequestState();
     let outcome = "";
     try {
+      if (!ticket) {
+        try {
+          ticket = await window.RadioRequestReceipts.reserve(key);
+        } catch {
+          outcome = requestText(
+            "Not sent. Allow site storage and use HTTPS or localhost to retry safely.",
+            "신청 번호를 저장하지 못해 보내지 않았어요. 사이트 저장을 허용하고 HTTPS나 로컬 주소에서 다시 시도해 주세요.",
+          );
+          return;
+        }
+      }
+      if (readingNow || submittedChannel !== channelSeq) {
+        outcome = requestText("The programme changed before sending.", "전송 전에 방송이 바뀌어 보내지 않았어요.");
+        return;
+      }
       const resp = await fetch("/request", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, submission_id: ticket.id }),
       });
       const data = await resp.json();
       const receipt = resp.status === 201 && data?.accepted === true
@@ -2018,10 +2042,18 @@
         && data.channel === payload.channel;
       const refused = resp.status >= 400 && resp.status < 500;
       const reading = resp.status === 409 && data?.reason === "reading_programme";
+      let retained = false;
+      if (receipt) {
+        unconfirmedRequests.delete(key);
+        try { await ticket.confirm(); } catch { retained = true; }
+      }
       // Editing the next song does not change which programme refused this one.
       // A later channel or an already observed reopening supersedes that refusal.
       if (!receipt && !refused) {
         outcome = unconfirmed();
+      } else if (resp.status === 409 && data?.reason === "submission_mismatch") {
+        outcome = requestText("Request ID already used for different details. Check with the station.",
+          "다른 신청에 쓰인 번호입니다. 방송국에 접수 내역을 확인해 주세요.");
       } else if (reading && submittedChannel === channelSeq
           && submittedEpoch === readingEpoch) {
         refusedThrough = onAirSeq;
@@ -2042,13 +2074,20 @@
         clearChoice();
         closeSearch();
       }
+      if (retained) outcome += " " + requestText("An identical request may still return this receipt.",
+        "임시 번호가 남아 같은 내용을 다시 신청하면 이번 접수증이 돌아올 수 있어요.");
     } catch (_) {
       outcome = unconfirmed();
     } finally {
       sendingRequest = false;
       updateRequestState(outcome);
     }
+  }
+  $("request-form").addEventListener("submit", ev => {
+    ev.preventDefault();
+    return submitRequest(false);
   });
+  retryRequest?.addEventListener("click", () => submitRequest(true));
   const appleBtn = $("apple-connect-btn");
   if (appleBtn) {
     appleBtn.addEventListener("click", async () => {

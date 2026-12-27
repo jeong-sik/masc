@@ -19,7 +19,6 @@ type run_record = private {
 }
 
 type error =
-  | Invalid_task_id of { task_id : string; detail : string }
   | Invalid_text of string
   | Missing_run of { task_id : string; path : string }
   | Missing_revision of { task_id : string; revision : int }
@@ -55,13 +54,13 @@ val run_json_path : Workspace_utils.config -> string -> string
     one another's writes. *)
 
 val read_run :
-  Workspace_utils.config -> string -> (run_record, error) result
+  Workspace_utils.config -> Validation.Task_id.t -> (run_record, error) result
 
 (** [init config ~task_id ~agent_name] starts a blank plan.
     An existing plan remains addressable at its previous number. *)
 val init :
   Workspace_utils.config ->
-  task_id:string ->
+  task_id:Validation.Task_id.t ->
   agent_name:string option ->
   (run_record, error) result
 
@@ -70,7 +69,7 @@ val init :
     touching either the archive or the plan. [Missing_run] requires init. *)
 val update_plan :
   Workspace_utils.config ->
-  task_id:string ->
+  task_id:Validation.Task_id.t ->
   revise:(run_record -> string) ->
   (run_record, error) result
 
@@ -78,7 +77,7 @@ val update_plan :
 
 val read_revision :
   Workspace_utils.config ->
-  task_id:string ->
+  task_id:Validation.Task_id.t ->
   revision:int ->
   (run_record, error) result
 (** Read the specified commit of this task without initializing a run.
@@ -91,7 +90,7 @@ val get :
   ?agent_name:string ->
   ?revision:int ->
   Workspace_utils.config ->
-  task_id:string ->
+  task_id:Validation.Task_id.t ->
   (Yojson.Safe.t, error) result
 
 (** Newest readable runs first. A timestamp that does not parse sorts last.

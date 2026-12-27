@@ -21,7 +21,6 @@ type run_record = {
 }
 
 type error =
-  | Invalid_task_id of { task_id : string; detail : string }
   | Invalid_text of string
   | Missing_run of { task_id : string; path : string }
   | Missing_revision of { task_id : string; revision : int }
@@ -31,8 +30,6 @@ type error =
   | Storage_failure of string
 
 let error_to_string = function
-  | Invalid_task_id { task_id; detail } ->
-    Printf.sprintf "Invalid task_id %S: %s" task_id detail
   | Invalid_text field ->
     Printf.sprintf "%s must be UTF-8 text without control characters other than newline, return or tab" field
   | Missing_run { task_id; path } ->
@@ -49,11 +46,6 @@ let error_to_string = function
 (* A committed plan must be byte-for-byte the text that was accepted.
    Reject anything the workspace JSON encoder would change. *)
 let preserves_text s = String.equal s (Safe_ops.sanitize_text_utf8 s)
-
-let validate_task_id task_id : (string, error) result =
-  match Validation.Task_id.validate task_id with
-  | Ok validated -> Ok (Validation.Task_id.to_string validated)
-  | Error detail -> Error (Invalid_task_id { task_id; detail })
 
 let revision run = Option.fold ~none:0 ~some:succ run.previous_revision
 
@@ -138,7 +130,8 @@ let task_component = String.map (function ':' -> '~' | c -> c)
 let task_of_component entry =
   let task_id = String.map (function '~' -> ':' | c -> c) entry in
   if String.equal (task_component task_id) entry
-  then Result.to_option (validate_task_id task_id)
+     && Result.is_ok (Validation.Task_id.validate task_id)
+  then Some task_id
   else None
 
 let run_dir (config : config) task_id =
@@ -189,7 +182,7 @@ let current config task_id =
             (Printf.sprintf "Task %s has archived revisions but no current run.json" task_id))
 
 let read_run config task_id =
-  let* task_id = validate_task_id task_id in
+  let task_id = Validation.Task_id.to_string task_id in
   let* found = current config task_id in
   Option.to_result ~none:(Missing_run {task_id; path = run_json_path config task_id}) found
 
@@ -232,14 +225,13 @@ let create_run_locked config ~task_id ~agent_name ~previous =
     { task_id; agent_name; plan = ""; previous_revision = None; created_at; updated_at = created_at }
 
 let init config ~task_id ~agent_name =
-  let* task_id = validate_task_id task_id in
+  let task_id = Validation.Task_id.to_string task_id in
   with_run_lock config ~task_id (fun () ->
     let* previous = current config task_id in
     create_run_locked config ~task_id ~agent_name ~previous)
 
 let update_plan config ~task_id ~revise =
-  let* task_id = validate_task_id task_id in
-  with_run_lock config ~task_id (fun () ->
+  with_run_lock config ~task_id:(Validation.Task_id.to_string task_id) (fun () ->
     let* run = read_run config task_id in
     let plan = revise run in
     if not (preserves_text plan) then Error (Invalid_text "plan")
@@ -249,7 +241,7 @@ let update_plan config ~task_id ~revise =
 (* Selecting an explicit revision never creates a run. Capture the head
    once: older records cannot be replaced once that head is committed. *)
 let read_revision config ~task_id ~revision:number =
-  let* task_id = validate_task_id task_id in
+  let task_id = Validation.Task_id.to_string task_id in
   let* head = current config task_id in
   match head with
   | None -> Error (Missing_revision { task_id; revision = number })
@@ -267,7 +259,7 @@ let get ?agent_name ?revision config ~task_id =
   let+ run = match revision with
     | Some number -> read_revision config ~task_id ~revision:number
     | None ->
-      let* task_id = validate_task_id task_id in
+      let task_id = Validation.Task_id.to_string task_id in
       with_run_lock config ~task_id (fun () ->
         let* found = current config task_id in
         match found with

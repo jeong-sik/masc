@@ -314,16 +314,7 @@ let test_traversal_task_id_is_rejected () =
        require_failure Tool_result.Workflow_rejection Tool_result.Proven_pre_effect
          (call config "masc_run_plan" [ "task_id", `String bad_id; "plan", `String "p" ]);
        require_failure Tool_result.Workflow_rejection Tool_result.Proven_pre_effect
-         (call config "masc_run_get" [ "task_id", `String bad_id ]);
-       (match Masc.Run_eio.init config ~task_id:bad_id ~agent_name:None with
-        | Error _ -> ()
-        | Ok _ -> fail ("Run_eio.init accepted invalid task_id: " ^ bad_id));
-       (match Masc.Run_eio.update_plan config ~task_id:bad_id ~revise:(Fun.const "p") with
-        | Error (Masc.Run_eio.Invalid_task_id _) -> ()
-        | Ok _ | Error _ -> fail ("Run_eio.update_plan did not return Invalid_task_id for: " ^ bad_id));
-       (match Masc.Run_eio.get config ~task_id:bad_id with
-        | Error _ -> ()
-        | Ok _ -> fail ("Run_eio.get accepted invalid task_id: " ^ bad_id)))
+         (call config "masc_run_get" [ "task_id", `String bad_id ]))
     bad_ids;
   check bool "escaped directory was not created" false
     (Sys.file_exists (Filename.concat (Masc.Workspace.masc_dir config) "escaped"))
@@ -423,6 +414,7 @@ let test_lease_takeover () =
   let committed, signal_commit = Eio.Promise.create () in
   let (), replacement = Eio.Fiber.pair
     (fun () ->
+      let task_id = Result.get_ok (Validation.Task_id.validate task_id) in
       let stale = Masc.Run_eio.update_plan expiring ~task_id ~revise:(fun current ->
         Eio.Promise.resolve signal_snapshot ();
         Eio.Promise.await committed;

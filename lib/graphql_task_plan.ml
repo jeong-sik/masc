@@ -17,17 +17,22 @@ let read ~config ~task_id requested =
     | Ok run -> Ok (Some run)
     | Error (Run_eio.Missing_run _) -> Ok None
     | Error (Run_eio.Missing_revision _) -> Error Revision_not_found
-    | Error (Run_eio.Invalid_task_id _ | Run_eio.Invalid_text _
-            | Run_eio.Invalid_run _ | Run_eio.Unreadable_run _
-            | Run_eio.Publication_refused _ | Run_eio.Storage_failure _) ->
+    | Error (Run_eio.Invalid_text _ | Run_eio.Invalid_run _
+            | Run_eio.Unreadable_run _ | Run_eio.Publication_refused _
+            | Run_eio.Storage_failure _) ->
         Error Unreadable
   in
+  let stored read =
+    match Validation.Task_id.validate task_id with
+    | Ok task_id -> from_store (read task_id)
+    | Error _ -> Error Unreadable
+  in
   match requested with
-  | None -> from_store (Run_eio.read_run config task_id)
+  | None -> stored (Run_eio.read_run config)
   | Some text ->
       match int_of_string_opt text with
       | Some revision when revision >= 0 && String.equal text (string_of_int revision) ->
-          from_store (Run_eio.read_revision config ~task_id ~revision)
+          stored (fun task_id -> Run_eio.read_revision config ~task_id ~revision)
       | Some _ | None -> Error Invalid_revision
 
 let make_field ~authorize ~task_id_of =

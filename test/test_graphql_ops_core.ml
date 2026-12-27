@@ -385,6 +385,16 @@ let require_saved = function
   | Error detail -> Alcotest.fail (Run_eio.error_to_string detail)
 ;;
 
+let init_plan config ~task_id ~agent_name =
+  let task_id = Result.get_ok (Validation.Task_id.validate task_id) in
+  require_saved (Run_eio.init config ~task_id ~agent_name)
+;;
+
+let save_plan config ~task_id text =
+  let task_id = Result.get_ok (Validation.Task_id.validate task_id) in
+  require_saved (Run_eio.update_plan config ~task_id ~revise:(Fun.const text))
+;;
+
 let test_read_committed_plan () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let task_id = add_history_task config in
@@ -435,8 +445,8 @@ let test_read_committed_plan () =
   Alcotest.(check string) "no plan" "TaskPlanNotStarted"
     Yojson.Safe.Util.(empty |> member "__typename" |> to_string);
   Alcotest.(check bool) "reading starts no run" false (Sys.file_exists current_path);
-  require_saved (Run_eio.init config ~task_id ~agent_name:(Some "author"));
-  let save text = require_saved (Run_eio.update_plan config ~task_id ~revise:(Fun.const text)) in
+  init_plan config ~task_id ~agent_name:(Some "author");
+  let save = save_plan config ~task_id in
   save "first\nplan";
   save "second";
   let before = Fs_compat.load_file current_path in
@@ -483,8 +493,8 @@ let test_plan_without_task () =
    | Error detail -> Alcotest.fail (Masc_domain.show_masc_error detail));
   let check (task_id, expected) =
     (* The run store can hold a plan independently of the task backlog. *)
-    require_saved (Run_eio.init config ~task_id ~agent_name:None);
-    require_saved (Run_eio.update_plan config ~task_id ~revise:(Fun.const "orphan plan"));
+    init_plan config ~task_id ~agent_name:None;
+    save_plan config ~task_id "orphan plan";
     let result = inspect_plan ~config ~caller:(make_worker_caller ()) ~task_id () in
     Alcotest.(check int) "inspection succeeded" 0 (List.length (error_list result));
     let open Yojson.Safe.Util in

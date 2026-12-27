@@ -22,21 +22,20 @@ let task_id_required ~tool_name ~start_time : Tool_result.result =
     ~start_time
     "task_id is required"
 
-let validated_task_id ~tool_name ~start_time args : (string, Tool_result.result) result =
+let validated_task_id ~tool_name ~start_time args
+  : (Validation.Task_id.t, Tool_result.result) result =
   let task_id = get_string args "task_id" "" in
   if String.equal task_id "" then
     Error (task_id_required ~tool_name ~start_time)
   else
-    match Validation.Task_id.validate task_id with
-    | Ok validated -> Ok (Validation.Task_id.to_string validated)
-    | Error detail ->
-      Error
-        (Tool_result.make_err
-           ~tool_name
-           ~class_:Tool_result.Workflow_rejection
-           ~effect_disposition:Tool_result.Proven_pre_effect
-           ~start_time
-           (Printf.sprintf "Invalid task_id: %s" detail))
+    Validation.Task_id.validate task_id
+    |> Result.map_error (fun detail ->
+      Tool_result.make_err
+        ~tool_name
+        ~class_:Tool_result.Workflow_rejection
+        ~effect_disposition:Tool_result.Proven_pre_effect
+        ~start_time
+        (Printf.sprintf "Invalid task_id: %s" detail))
 
 let invalid_input ~tool_name ~start_time detail =
   Tool_result.make_err ~tool_name ~start_time ~class_:Tool_result.Workflow_rejection
@@ -46,7 +45,7 @@ let run_error ~tool_name ~start_time ~operation error =
   let detail = Run_eio.error_to_string error in
   let class_, effect_disposition, message =
     match error with
-    | Run_eio.Invalid_task_id _ | Run_eio.Invalid_text _ | Run_eio.Missing_revision _ ->
+    | Run_eio.Invalid_text _ | Run_eio.Missing_revision _ ->
       Tool_result.Workflow_rejection, Tool_result.Proven_pre_effect, detail
     | Run_eio.Missing_run _ ->
       Tool_result.Workflow_rejection, Tool_result.Proven_pre_effect,

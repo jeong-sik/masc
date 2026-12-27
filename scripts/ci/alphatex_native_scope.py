@@ -23,6 +23,16 @@ def git_output(repo: Path, command: str, *args: str) -> bytes | None:
     return result.stdout
 
 
+def is_node_test(path: bytes) -> bool:
+    """Match the files Bash expands for node --test test/*.test.mjs."""
+    directory, _, name = path.rpartition(b"/")
+    return (
+        directory == b"tools/alphatex/test"
+        and not name.startswith(b".")
+        and name.endswith(b".test.mjs")
+    )
+
+
 def web_only(repo: Path, event: Mapping[str, str]) -> bool:
     branch = event.get("GITHUB_HEAD_REF")
     if (
@@ -34,9 +44,10 @@ def web_only(repo: Path, event: Mapping[str, str]) -> bool:
     ):
         return False
 
-    # A stale event or shallow checkout cannot identify the inputs that changed.
+    # For an ordinary PR the selector compared the merge with its first
+    # parent. Require the same comparison here, even if main advanced.
     commit = git_output(repo, "rev-list", "-1", "--parents", "HEAD")
-    expected = [event.get("GITHUB_SHA"), event.get("BASE_SHA"), event.get("HEAD_SHA")]
+    expected = [event.get("GITHUB_SHA"), event.get("SINCE"), event.get("HEAD_SHA")]
     if commit is None or os.fsdecode(commit).split() != expected:
         return False
 
@@ -49,6 +60,8 @@ def web_only(repo: Path, event: Mapping[str, str]) -> bool:
     for path in diff.removesuffix(b"\0").split(b"\0"):
         if path.startswith(b"tools/alphatex/studio-web/") and path.endswith((b".mjs", b".css")):
             changed_web = True
+        elif is_node_test(path):
+            continue
         elif not path.startswith((
             b"dashboard/src/", b"dashboard/e2e/", b"docs/", b"knowledge/research/", b"changelog.d/",
         )):

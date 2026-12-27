@@ -554,6 +554,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_alphatex == 'true'
     uses: ./.github/workflows/alphatex-native.yml
+    with:
+      since: ${{ needs.changes.outputs.suite_since }}
 
   binary-free:
     needs: changes

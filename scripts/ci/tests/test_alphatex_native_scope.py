@@ -1,6 +1,7 @@
 # pyright: strict
 """Exercise the Swift probe selection and the native harness command."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -13,6 +14,7 @@ import unittest
 SCRIPT = Path(__file__).resolve().parents[1] / "alphatex_native_scope.py"
 WEB = "tools/alphatex/studio-web/editor.mjs"
 NATIVE = "tools/alphatex/native/test-clock.mjs"
+JS_TEST = "tools/alphatex/test/score-surface.test.mjs"
 
 
 class SwiftScope(unittest.TestCase):
@@ -45,7 +47,7 @@ class SwiftScope(unittest.TestCase):
         merge = self.git("commit-tree", tree, "-p", self.base, "-p", head, "-m", "merge")
         self.git("update-ref", "HEAD", merge)
         return dict(GITHUB_EVENT_NAME="pull_request", GITHUB_BASE_REF="main",
-                    GITHUB_HEAD_REF="web", GITHUB_SHA=merge, BASE_SHA=self.base,
+                    GITHUB_HEAD_REF="web", GITHUB_SHA=merge, SINCE=self.base,
                     HEAD_SHA=head, STACK_JSON="null")
 
     def decision(self, repo: Path, event: dict[str, str]) -> str:
@@ -63,10 +65,25 @@ class SwiftScope(unittest.TestCase):
         self.git("clone", "-q", "--depth=2", self.repo.as_uri(), str(shallow))
         self.assertEqual(self.decision(shallow, event), "web_only=true")
 
+    def test_studio_with_its_node_tests_still_omits_the_swift_probes(self) -> None:
+        self.write(JS_TEST)
+        self.assertEqual(self.decision(self.repo, self.merge()), "web_only=false")
+        self.write(WEB)
+        self.write("tools/alphatex/test/score-bar-index.test.mjs")
+        self.write("dashboard/src/score.test.ts")
+        event = self.merge()
+        self.assertEqual(self.decision(self.repo, event), "web_only=true")
+        stack = {**event, "STACK_JSON": '{"number": 12}'}
+        self.assertEqual(self.decision(self.repo, stack), "web_only=false")
+        self.write("tools/alphatex/test/helpers/captured-midi-fixture.mjs")
+        self.assertEqual(self.decision(self.repo, self.merge()), "web_only=false")
+
     def test_keep_native_for_mixed_or_unknown_changes(self) -> None:
         self.write(WEB)
         for path in ("tools/alphatex/native/Clock.swift", "tools/alphatex/helper.mjs",
                      "tools/alphatex/test/helpers/input.mjs", "tools/alphatex/pnpm-lock.yaml",
+                     "tools/alphatex/test/helpers/score.test.mjs", "tools/alphatex/test/input.mjs",
+                     "tools/alphatex/test/.hidden.test.mjs", "tools/alphatex/test/score.test.mjs.bak",
                      "tools/alphatex/studio-web/package.json", ".github/workflows/alphatex-native.yml",
                      "scripts/ci/alphatex_native_scope.py", "unclassified"):
             with self.subTest(path=path):
@@ -74,6 +91,36 @@ class SwiftScope(unittest.TestCase):
                 self.assertEqual(self.decision(self.repo, self.merge()), "web_only=false")
                 self.git("read-tree", self.base)
                 self.git("add", "--", WEB)
+
+    def test_compare_with_the_selected_main_even_when_the_event_predates_it(self) -> None:
+        self.write("tools/alphatex/native/Clock.swift")
+        self.git("commit", "-qm", "main moved")
+        main = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-qb", "web", self.base)
+        self.write(WEB)
+        self.write(JS_TEST)
+        self.git("commit", "-qm", "studio and its tests")
+        head = self.git("rev-parse", "HEAD")
+        tree = self.git("merge-tree", "--write-tree", main, head)
+        merge = self.git("commit-tree", tree, "-p", main, "-p", head, "-m", "merge")
+        self.git("update-ref", "HEAD", merge)
+        event = dict(GITHUB_EVENT_NAME="pull_request", GITHUB_BASE_REF="main",
+                     GITHUB_HEAD_REF="web", GITHUB_SHA=merge, BASE_SHA=self.base,
+                     HEAD_SHA=head, STACK_JSON="null")
+        selected = subprocess.check_output(
+            [sys.executable, str(SCRIPT.with_name("pr_source_changes.py")),
+             "--git-dir", str(self.repo), "--remote", "origin", "--merge", merge,
+             "--paths-out", str(self.repo.parent / "paths")],
+            env={**os.environ, **event}, text=True,
+        )
+        checks: dict[str, object] = json.loads(selected)
+        self.assertIs(checks["alphatex"], True)
+        since = checks["suite_since"]
+        assert isinstance(since, str)
+        self.assertEqual(since, main)
+        self.assertEqual(self.decision(self.repo, {**event, "SINCE": since}), "web_only=true")
+        for wrong in ("", self.base, head):
+            self.assertEqual(self.decision(self.repo, {**event, "SINCE": wrong}), "web_only=false")
 
     def test_a_move_from_native_keeps_both_sides_of_the_diff(self) -> None:
         (self.repo / WEB).parent.mkdir(parents=True)
@@ -112,7 +159,7 @@ class SwiftScope(unittest.TestCase):
         for key, value in (("GITHUB_EVENT_NAME", "workflow_dispatch"),
                            ("GITHUB_BASE_REF", "feature"), ("GITHUB_HEAD_REF", "release/v1"),
                            ("STACK_JSON", '{"number": 12}'), ("STACK_JSON", "unknown"),
-                           ("BASE_SHA", event["HEAD_SHA"]), ("HEAD_SHA", self.base),
+                           ("SINCE", event["HEAD_SHA"]), ("HEAD_SHA", self.base),
                            ("GITHUB_SHA", self.base)):
             with self.subTest(key=key):
                 self.assertEqual(self.decision(self.repo, {**event, key: value}), "web_only=false")

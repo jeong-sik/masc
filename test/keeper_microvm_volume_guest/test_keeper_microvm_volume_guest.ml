@@ -7,6 +7,8 @@ module Marker = Masc.Keeper_sandbox_microvm_volume_claim_scripts
 module Record = Masc.Keeper_microvm_volume_record
 module Copying = Masc.Keeper_microvm_volume_copying
 module Asking = Masc.Keeper_microvm_volume_asking
+module Ask = Masc.Keeper_ask
+module Store = Masc.Keeper_ask_store
 module Removal = Masc.Keeper_microvm_old_volume_removal
 
 let with_folders ~image use =
@@ -19,8 +21,10 @@ let with_folders ~image use =
     let workspace name =
       let base_path = Filename.concat root name in
       Unix.mkdir base_path 0o700;
-      if not (String.starts_with ~prefix:(base_path ^ "/") (Record.path ~base_path ~keeper_name))
-      then Alcotest.fail "record is outside the trial";
+      List.iter (fun path ->
+        if not (String.starts_with ~prefix:(base_path ^ "/") path)
+        then Alcotest.fail "record is outside the trial")
+        [ Record.path ~base_path ~keeper_name; Store.log_path ~base_path ~keeper_name ];
       base_path
     in
     let base_path = workspace "first" and second = workspace "second" in
@@ -74,25 +78,37 @@ let test_both_failures () =
     (fun () -> T.with_cleanup ~finally:Fun.id interrupted)
 ;;
 
+(* The store validates a fixture reply inside the trial workspace. Nothing
+   is submitted to a running Keeper or to the operator's queue. *)
+let answer_copy ~base_path ~keeper_name (ask : Ask.ask) =
+  let responder : Ask.responder =
+    { surface = Masc.Surface_ref.Dashboard { session_id = None }
+    ; actor_id = None
+    ; display_name = None
+    }
+  in
+  let submissions = [ "other_volume", Ask.Chose { choice_ids = [ "copy" ] } ] in
+  match Store.answer ~admit:(fun _ -> Ok ()) ~base_path ~keeper_name ~ask_id:ask.ask_id
+          ~submissions ~responder ~now:ask.asked_at with
+  | Ok _ -> ()
+  | Error failure -> Alcotest.fail (Store.answer_failure_to_string failure)
+;;
+
 let exercise (t : T.t) second =
   let { T.base_path; keeper_name; source; copy; image; other; _ } = t in
   let timeout_sec = T.timeout_sec and created_at = T.at in
   let run = T.run t ~allow:[] in
   let record () = T.ok (Record.load ~base_path ~keeper_name) in
-  let boot workspace expected =
-    let chosen =
-      Asking.for_boot
-        { Asking.run
-        ; run_helper = (fun _ -> Alcotest.fail "unexpected copy on restart")
-        ; available_bytes = Copying.available_bytes
-        ; in_background = (fun _ -> Alcotest.fail "unexpected background work")
-        ; timeout_sec
-        ; base_path = workspace
-        ; keeper_name
-        ; created_at
-        ; image
-        }
-    in
+  let request =
+    { Asking.run
+    ; run_helper = (fun _ -> Alcotest.fail "unexpected copy on restart")
+    ; available_bytes = Copying.available_bytes
+    ; in_background = (fun _ -> Alcotest.fail "unexpected background work")
+    ; timeout_sec; base_path; keeper_name; created_at; image
+    }
+  in
+  let boot ?(run = run) workspace expected =
+    let chosen = Asking.for_boot { request with run; base_path = workspace } in
     Alcotest.(check string) "boot selects the recorded volume" expected (T.ok chosen)
   in
   let remove_source ~allow =
@@ -147,14 +163,48 @@ test ! -e unfinished|}
      Alcotest.(check string) "pending target" copy stopped.copy;
      Alcotest.(check string) "original kept" source stopped.working_on
    | None -> Alcotest.fail "no interrupted copy on disk");
-  T.ok (Copying.go_on_without_copy ~run:(T.run t ~allow:[ copy ]) ~timeout_sec ~base_path
-          ~keeper_name ~created_at ~record:pending);
+  let question () =
+    match Store.rows_result ~base_path ~keeper_name with
+    | Ok (Store.Stored_rows [ _, (ask, Ask.Open) ]) -> ask
+    | Ok (Store.Stored_rows _ | Store.Missing_log) ->
+      Alcotest.fail "expected exactly one durable recovery question"
+    | Error error -> Alcotest.fail (Store.read_error_to_string error)
+  in
+  let before_delete = ref None in
+  let recover ~timeout_sec argv =
+    let allow = [ copy ] in
+    if T.removable t ~allow argv = Some copy then
+      before_delete := Some (question ()).Ask.ask_id;
+    T.run t ~allow ~timeout_sec argv
+  in
+  boot ~run:recover base_path source;
   Alcotest.(check bool) "no unfinished destination" false (List.mem copy (T.listed ()));
   boot base_path source;
+  let ask = question () in
+  Alcotest.(check (option string)) "same question before deletion and after another boot"
+    (Some ask.Ask.ask_id) !before_delete;
   read source original;
   Printf.printf "Recovered the original after an interruption following allocation.\n%!";
-  Alcotest.(check string) "verified copy" copy (make_copy (T.copy_helper t));
-  T.ok (Copying.tell_the_original ~run ~timeout_sec ~base_path ~keeper_name ~image);
+  answer_copy ~base_path ~keeper_name ask;
+  let queued = ref None in
+  let in_background job =
+    if Option.is_some !queued then Alcotest.fail "more than one retry";
+    queued := Some job;
+    Ok ()
+  in
+  let retry = Asking.for_boot { request with run_helper = T.copy_helper t; in_background } in
+  (match retry, !queued with
+   | Error _, Some job -> job ()
+   | Error detail, None -> Alcotest.fail detail
+   | Ok _, _ -> Alcotest.fail "boot proceeded before the copy completed");
+  let leaving_at =
+    match record () with
+    | Some { Record.leaving = Some { old_volume; because = { answer = Record.Copy; at } }; _ }
+      when String.equal old_volume source -> at
+    | _ -> Alcotest.fail "the retry did not record leaving the source for its copy"
+  in
+  T.ok (Copying.tell_the_original ~run:(T.run ~leaving_at t ~allow:[]) ~timeout_sec
+          ~base_path ~keeper_name ~image);
   boot base_path copy;
   read copy (original ^ "\ntest ! -e " ^ Filename.quote Marker.volume_claims_marker_name);
   write copy "printf new > work/after-copy";

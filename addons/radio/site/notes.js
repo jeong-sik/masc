@@ -4,11 +4,12 @@
 
   // The station may still be looking an artist up when the song starts.
   const ASK_AGAIN_MS = 30000;
+  const READ_FIRST = ["story", "artist"];
 
   function create({ parts, words, fetchJson, picture, link }) {
     const { box, cover, title, performer, pages } = parts;
-    // A listener who folds a page keeps it folded for the next song.
-    const folded = new Map([["story", false], ["artist", false], ["albums", true], ["plays", true]]);
+    // A page the listener folds or opens stays that way for the next song.
+    const folded = new Map();
     let shown = null;
     let again = null;
 
@@ -21,10 +22,23 @@
 
     function page(name, heading, ...content) {
       const el = element("details", `notes-page notes-${name}`);
-      el.open = !folded.get(name);
       el.append(element("summary", "", heading), ...content);
-      el.addEventListener("toggle", () => folded.set(name, !el.open));
-      return el;
+      return { name, el };
+    }
+
+    // The lists wait folded behind something to read. With nothing to read they open.
+    function place(found) {
+      const read = found.some(({ name }) => READ_FIRST.includes(name));
+      for (const { name, el } of found) {
+        const start = folded.has(name) ? !folded.get(name) : !read || READ_FIRST.includes(name);
+        el.open = start;
+        // Opening it here fires toggle too. That is not the listener's choice.
+        el.addEventListener("toggle", () => {
+          if (folded.has(name) || el.open !== start) folded.set(name, !el.open);
+        });
+      }
+      pages.replaceChildren(...found.map(({ el }) => el));
+      box.hidden = !found.length;
     }
 
     function storyPage({ speaker, text }) {
@@ -62,16 +76,14 @@
       title.textContent = notes.title;
       performer.textContent = notes.performer;
       cover.replaceChildren(...[picture(notes.cover, notes.title, "song")].filter(Boolean));
-      const found = [
+      place([
         story && storyPage(story),
         artist?.about && artistPage(artist),
         artist?.albums.length && listPage("albums", words.albums(artist.albums.length),
           artist.albums.map((one) => [String(one.year), one.title])),
         plays.count && listPage("plays", words.plays(plays.count),
           plays.recent.map((one) => [words.day(one.started_at), one.title])),
-      ].filter(Boolean);
-      pages.replaceChildren(...found);
-      box.hidden = !found.length;
+      ].filter(Boolean));
     }
 
     async function read(segment, last) {

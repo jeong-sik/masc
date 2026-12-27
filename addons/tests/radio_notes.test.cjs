@@ -87,6 +87,22 @@ test("a page a listener folds stays folded for the next song", async () => {
   assert.deepEqual(opened().map(([, open]) => open), [false, true, true, false]);
 });
 
+test("a song with only its plays opens them, and the next song with a story folds them again", async () => {
+  const { parts, opened, show } = page({ a: { ...bare, plays: full.plays }, b: full, c: full });
+  await show("a");
+  assert.deepEqual(opened(), [["6 plays", true]]);
+  // The browser reports the page this section opened as a toggle as well.
+  parts.pages.children[0].listeners.toggle();
+  await show("b");
+  assert.deepEqual(opened().map(([, open]) => open), [true, true, false, false]);
+  const plays = parts.pages.children[3];
+  Object.assign(plays, { open: true }).listeners.toggle();
+  Object.assign(plays, { open: false }).listeners.toggle();
+  Object.assign(plays, { open: true }).listeners.toggle();
+  await show("c");
+  assert.deepEqual(opened().map(([, open]) => open), [true, true, false, true]);
+});
+
 test("a song with nothing to read shows no section, and the last song's does not stay", async () => {
   const { parts, show } = page({ a: full, b: bare });
   for (const next of ["b", "missing"]) {

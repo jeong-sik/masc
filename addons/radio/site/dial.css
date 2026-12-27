@@ -40,18 +40,10 @@
 }
 
 .weather {
-  border-block: 1px solid var(--border);
-  margin-block: 14px;
-  font-size: 14px;
   line-height: 1.55;
   word-break: keep-all;
 }
-.weather summary {
-  cursor: pointer;
-  padding: 12px 0;
-  font-weight: 600;
-}
-#weather-setting { color: var(--accent); font-size: 13px; margin-left: 1em; white-space: nowrap; }
+#weather-setting { color: var(--accent); font-size: 0.8125rem; white-space: nowrap; }
 .weather p { margin: 0 0 10px; }
 .weather-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .weather-controls button, .weather-controls select { min-height: 40px; }
@@ -71,9 +63,7 @@
 }
 
 .brand {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+  min-width: 0;
 }
 
 .brand p {
@@ -86,10 +76,10 @@
 }
 
 .masthead-status {
-  display: inline-flex;
+  display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
 }
 
 .sse-pill {
@@ -243,7 +233,6 @@
 
 @media (max-width: 540px) {
   .masthead-status {
-    flex: none;
     flex-direction: column;
     align-items: flex-end;
     gap: 5px;
@@ -361,17 +350,35 @@
 
 /* Broadcast Audio Console + Live VU Meter */
 .listen-controls {
+  container: listen / inline-size;
   margin-top: 14px;
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
 
+.listen-main,
 .listen-bar,
 #player-options {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
+
+.listen-main {
+  align-items: center;
+  gap: 10px 18px;
+  margin-bottom: 14px;
+}
+
+/* Two to a row in a narrow column, one row where they all fit. Either way both edges line up. */
+.listen-bar button { flex: 1 1 calc(50% - 8px); }
+
+@container listen (min-width: 600px) {
+  .listen-bar button { flex-basis: auto; }
+}
+
+/* Without the Apple Music button the other three fit in one row. */
+.listen-bar:has(#apple-connect-btn[hidden]) button { flex-basis: auto; }
 
 .listen-controls button {
   min-height: 44px;
@@ -400,8 +407,7 @@
 }
 
 #player-caption { color: var(--muted); }
-#listen-help { margin-left: auto; }
-#hear { margin-top: 8px; }
+#hear { margin: 0 0 14px; }
 .listen-controls [aria-expanded="true"],
 .listen-controls [aria-pressed="true"] {
   color: var(--accent);
@@ -426,13 +432,6 @@
 #player-options button { flex: 1 1 125px; }
 
 @media (max-width: 480px) {
-  .listen-bar {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
-    gap: 5px;
-  }
-  .listen-bar button { padding-inline: 6px; font-size: 0.82rem; }
-  #player-caption { display: block; font-size: 0.8125rem; }
   #player-options button { flex-basis: 44%; }
   #player-current { overflow-wrap: anywhere; }
 }
@@ -461,14 +460,8 @@
   to { width: 35%; transform: translateX(286%); }
 }
 
-.console-controls:not(:has(> :not([hidden]))) { display: none; }
-
-.console-controls {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
+/* The meter has nothing to show until the listener tunes in. */
+.listen-controls:not(:has(#tune.is-tuned)) + .console { display: none; }
 
 .meter-block {
   display: flex;
@@ -502,12 +495,17 @@
 
 .volume-block {
   display: flex;
+  flex: 1 1 180px;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 
 .volume-block input[type="range"] {
-  width: 96px;
+  flex: 1;
+  width: 0;
+  max-width: 260px;
+  height: 44px;
+  margin: 0;
   accent-color: var(--accent);
 }
 
@@ -518,21 +516,11 @@
   color: #bfd4ff;
   font-weight: 600;
 }
-.listener-mix {
-  margin-top: 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg);
-  font-size: .86rem;
-}
-.listener-mix summary { padding: 11px 14px; cursor: pointer; font-weight: 650; }
-.listener-mix summary::marker, #mix-count { color: var(--accent); }
-#mix-count { margin-left: 12px; font-size: 0.8125rem; font-weight: 500; }
+#mix-count { color: var(--accent); font-size: 0.8125rem; font-weight: 500; }
 .mix-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
   gap: 8px;
-  padding: 0 10px;
 }
 .mix-channel {
   display: grid;
@@ -562,7 +550,7 @@
   font-size: 0.8125rem;
 }
 .mix-channel button[aria-pressed="true"] { color: #12151a; background: var(--fader); font-weight: 650; }
-.mix-footer { display: flex; align-items: center; gap: 10px; padding: 10px 12px; }
+.mix-footer { display: flex; align-items: center; gap: 10px; padding-block: 10px 12px; }
 .mix-footer small { color: var(--muted); font-size: 0.8125rem; flex: 1; word-break: keep-all; }
 .mix-footer #mix-reset { padding: 6px 10px; font-size: 0.8125rem; }
 
@@ -1012,8 +1000,9 @@ body {
   background: var(--bg);
 }
 
+/* Clipped, not scrolled, so the request form can stay in view beside the long lists. */
 .shell {
-  overflow: hidden;
+  overflow: clip;
 }
 
 .hero {
@@ -1035,6 +1024,11 @@ body {
   box-sizing: border-box;
   max-width: 1280px;
   margin-inline: auto;
+}
+
+/* The pale half pads itself, so its lists start on the same line as everything above. */
+.pearl > * {
+  max-width: 1240px;
 }
 
 .hero-in {
@@ -1070,11 +1064,12 @@ body {
   letter-spacing: -0.01em;
   margin: 0;
   font: 400 36px/1.05 var(--display);
+  white-space: nowrap;
 }
 
 .channel-bar {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
   gap: 8px;
 }
 
@@ -1099,7 +1094,8 @@ body {
 }
 
 .np-title {
-  font: 400 clamp(32px, 3.4vw, 46px)/1.12 var(--display);
+  font: 400 clamp(28px, 2.8vw, 40px)/1.18 var(--display);
+  text-wrap: balance;
 }
 
 .np-text {
@@ -1118,6 +1114,7 @@ body {
 #tune {
   min-height: 60px;
   padding-inline: 30px;
+  white-space: nowrap;
   border-radius: 32px;
   font-size: 1.15rem;
   color: #1b1220;
@@ -1131,11 +1128,7 @@ body {
 }
 
 .console {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px 16px;
-  align-items: center;
-  margin-top: 12px;
+  margin-top: 14px;
 }
 
 /* ---- Compartments: the canvas draws them, the buttons hold their words ---- */
@@ -1323,6 +1316,70 @@ body {
   font: 400 24px/1.25 var(--display);
 }
 
+/* ---- One fold mark for every section that opens ---- */
+
+.band-tools summary,
+.notes-page summary,
+.card > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.band-tools summary::-webkit-details-marker,
+.notes-page summary::-webkit-details-marker,
+.card > summary::-webkit-details-marker {
+  display: none;
+}
+
+.band-tools summary::after,
+.notes-page summary::after,
+.card > summary::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 3px 4px auto;
+  border: solid var(--accent);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.band-tools details[open] > summary::after,
+.notes-page[open] > summary::after,
+.card[open] > summary::after {
+  margin-bottom: -4px;
+  transform: rotate(225deg);
+}
+
+/* The listener's own settings: the same box, folded or open. */
+.band-tools {
+  display: grid;
+  gap: 10px;
+}
+
+.band-tools > details {
+  padding-inline: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 0.88rem;
+}
+
+.band-tools summary {
+  min-height: 48px;
+  font-weight: 650;
+}
+
+.band-tools summary > :last-child {
+  margin-left: auto;
+}
+
+.band-tools summary::after {
+  margin-left: 0;
+}
+
 .band-drawer {
   display: grid;
   gap: 14px;
@@ -1379,7 +1436,6 @@ body {
 
 .notes-page summary {
   padding: 12px 0;
-  cursor: pointer;
   font: 400 1.25rem/1.35 var(--display);
 }
 
@@ -1589,10 +1645,7 @@ body {
 .schedule-card,
 .replay-card {
   margin-top: 30px;
-}
-
-.card > summary {
-  cursor: pointer;
+  word-break: keep-all;
 }
 
 .up-next {
@@ -1622,7 +1675,7 @@ body {
   grid-template-columns: 44px minmax(0, 1fr) auto;
   gap: 1px 14px;
   align-items: center;
-  padding: 11px 4px;
+  padding: 11px 0;
   border-bottom: 1px solid var(--line);
 }
 
@@ -1669,7 +1722,12 @@ a.row-title:hover {
 }
 
 .rows > .muted {
-  padding: 18px 4px;
+  padding: 18px 0;
+}
+
+/* A row that is a button lights up as a whole, so its words keep off the edge. */
+button.row {
+  padding-inline: 8px;
 }
 
 /* The timetable reads by the hour, so the hour leads. */
@@ -1714,7 +1772,7 @@ a.row-title:hover {
 
 .show-desc {
   margin: 0;
-  padding: 12px 4px 18px calc(4.6rem + 44px + 32px);
+  padding: 4px 0 18px calc(4.6rem + 44px + 28px);
   border-bottom: 1px solid var(--line);
   line-height: 1.6;
 }
@@ -1759,7 +1817,7 @@ a.row-title:hover {
   }
 
   .show-desc {
-    padding-left: 4px;
+    padding-left: 0;
   }
 }
 
@@ -1785,6 +1843,11 @@ a.row-title:hover {
   background: var(--panel);
 }
 
+.reactions .chip {
+  min-height: 40px;
+  padding-inline: 14px;
+}
+
 .script-filters .chip {
   min-height: 34px;
   padding-inline: 13px;
@@ -1801,14 +1864,35 @@ a.row-title:hover {
 .script-log {
   max-height: 640px;
   overflow-y: auto;
-  padding-right: 8px;
+  padding: 0 8px 24px 0;
+  mask-image: linear-gradient(#000 calc(100% - 40px), transparent);
+}
+
+/* Side by side, the talk runs as far down as the songs do, and the form stays in view. */
+@media (min-width: 1024px) {
+  .script-card {
+    align-self: stretch;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .script-log {
+    flex: 1 0 640px;
+    height: 0;
+    max-height: none;
+  }
+
+  .request-card {
+    position: sticky;
+    top: 0;
+  }
 }
 
 .script-entry {
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr);
   gap: 3px 14px;
-  padding: 14px 4px;
+  padding: 14px 0;
   border-bottom: 1px solid var(--line);
 }
 
@@ -1844,6 +1928,12 @@ a.row-title:hover {
 .script-badge,
 .script-title {
   color: var(--muted);
+}
+
+/* What an announcement is about gets its own line under the name and the time. */
+.script-meta .script-title {
+  order: 1;
+  flex-basis: 100%;
 }
 
 .script-entry.is-panel .script-badge {
@@ -1927,10 +2017,6 @@ body.is-mini .np-title {
 }
 
 @media (max-width: 620px) {
-  .hero-in {
-    padding-inline: 16px;
-  }
-
   .hero-cabinet {
     flex-basis: 100%;
   }

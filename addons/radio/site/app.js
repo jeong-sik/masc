@@ -846,7 +846,7 @@
         if (isSpot && item.title && item.title !== item.speaker) {
           const titleEl = document.createElement("span");
           titleEl.className = "script-title";
-          titleEl.textContent = `· ${item.title}`;
+          titleEl.textContent = item.title;
           meta.appendChild(titleEl);
         }
 

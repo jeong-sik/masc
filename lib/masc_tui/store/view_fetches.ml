@@ -1218,8 +1218,7 @@ let fetches_for_workspace ~force (m : Model.t) =
                   | Observed.Failed { retryable = false; _ }
                   | Observed.Loading _
                     when not force ->
-                      Option.equal String.equal m.knowledge.active_thread_target
-                        (Some post_id)
+                      Knowledge_state.targets_post ~post_id m.knowledge
                   | Observed.Loading _
                   | Observed.Value { freshness = Observed.Stale; _ }
                   | Observed.Absent

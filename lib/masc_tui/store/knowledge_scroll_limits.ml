@@ -142,7 +142,7 @@ let knowledge_detail_max_scroll (m : Model.t) =
               in
               let comment_lines =
                 let target_matches =
-                  Option.equal String.equal k.active_thread_target (Some p.id)
+                  Knowledge_state.targets_post ~post_id:p.id k
                 in
                 match k.active_thread with
                 | Observed.Value { data = tp, cs; _ }

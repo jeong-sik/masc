@@ -71,7 +71,7 @@ let read_board_selection ~(before : Model.t) (m : Model.t) =
             String.equal tp.id post_id
         | Observed.Failed { retryable = false; _ }
         | Observed.Loading _ ->
-            Option.equal String.equal knowledge.active_thread_target (Some post_id)
+            Knowledge_state.targets_post ~post_id knowledge
         | Observed.Value { freshness = Observed.Stale; _ }
         | Observed.Absent
         | Observed.Unreported

@@ -350,8 +350,7 @@ let jump_to_knowledge_thread ?zoomed ?return_from (m : Model.t)
     | Observed.Value { data = tp, _; freshness = Observed.Fresh; _ } ->
         String.equal tp.id post_id
     | Observed.Failed { retryable = false; _ } ->
-        Option.equal String.equal m.knowledge.active_thread_target
-          (Some post_id)
+        Knowledge_state.targets_post ~post_id m.knowledge
     | Observed.Loading _
     | Observed.Value { freshness = Observed.Stale; _ }
     | Observed.Absent

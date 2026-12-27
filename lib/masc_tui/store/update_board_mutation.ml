@@ -104,7 +104,7 @@ let refresh_thread ~post_id (m : Model.t) =
 let recheck_post ~now ~post_id ((m, cmds) as outcome) =
   if not (viewing_post ~post_id m) then outcome else
   let waiting_or_refused =
-    Option.equal String.equal m.knowledge.active_thread_target (Some post_id)
+    Knowledge_state.targets_post ~post_id m.knowledge
     && match m.knowledge.active_thread with
        | Observed.Loading read
        | Observed.Value { reading = Observed.Reading read; _ } ->
@@ -154,7 +154,7 @@ let author ~now ~post_id ~modal_submission_id result (m : Model.t) =
      the current author revision, and never redirects a different thread. *)
   let knowledge = next.knowledge in
   let next =
-    if Option.equal String.equal knowledge.active_thread_target (Some post_id) then
+    if Knowledge_state.targets_post ~post_id knowledge then
       { next with knowledge =
           { knowledge with active_thread = Observed.invalidate knowledge.active_thread } }
     else next
@@ -194,7 +194,7 @@ let delete_post ~now ~post_id ~modal_submission_id result (m : Model.t) =
         else m.nav, m.knowledge
       in
       let knowledge =
-        if Option.equal String.equal knowledge.active_thread_target (Some post_id) then
+        if Knowledge_state.targets_post ~post_id knowledge then
           { knowledge with active_thread = Observed.absent; active_thread_target = None }
         else knowledge
       in

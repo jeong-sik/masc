@@ -520,7 +520,8 @@ export async function checkRoutes({ withView, size, directory, capture, errors }
   let viewport = null
   for (const [index, view] of [...manifest, ...additionalViews].entries()) {
     const { id, path, selector } = view
-    if (path !== ROUTE.workTasks) continue
+    if (path !== ROUTE.workTasks && (size === 'phone' ||
+        ![ROUTE.lanes, ROUTE.knowledgeWiki, ROUTE.workSchedules, ROUTE.workCandle].includes(path))) continue
     const result = { id, path, selector, themes: {} }
     results.push(result)
     const captureTheme = PICTURE_THEMES[index % PICTURE_THEMES.length]

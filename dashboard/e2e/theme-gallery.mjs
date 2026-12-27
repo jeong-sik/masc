@@ -2,11 +2,10 @@
 // One browser process. Each journey and viewport has its own storage and media.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { chromium, firefox, webkit } from 'playwright'
 import { createServer, preview } from 'vite'
 import { PICTURE_THEMES, COLOR_THEMES, THEMES } from '../src/lib/appearance-names.ts'
 import { ROUTE } from '../src/routes/paths.ts'
@@ -24,6 +23,17 @@ import { checkStudy } from './theme-study.mjs'
 import { checkExtension, inspect, checkButton, checkLanesControls, resizeDashboard, setContrast } from './theme-inspection.mjs'
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
+
+process.env.DEBUG = 'pw:browser'
+const { chromium, firefox, webkit } = await import('playwright')
+
+function displayEvent(label, step) {
+  const events = '/sys/fs/cgroup/memory.events'
+  const memory = existsSync(events) ? readFileSync(events, 'utf8').trim().split('\n') : []
+  const processes = spawnSync('ps', ['-e', '-o', 'comm=,rss='], { encoding: 'utf8' })
+  const rendering = processes.stdout?.trim().split('\n').filter(p => /WebKit|MiniBrowser/.test(p))
+  console.info('WebKit page event', JSON.stringify({ label, step, memory, rendering, time: performance.now() }))
+}
 
 const { values } = parseArgs({ options: {
   built: { type: 'boolean' }, browser: { type: 'string', default: 'chromium' }, headed: { type: 'boolean' },
@@ -136,7 +146,7 @@ async function scenario(origin, mobile, journey, route) {
   // Firefox takes the touch viewport directly, without mobile meta-viewport emulation.
   const context = await browser.newContext({ viewport, screen: viewport, hasTouch: mobile, isMobile: mobile && engine !== firefox,
     reducedMotion: mobile ? 'reduce' : 'no-preference', timezoneId: 'Asia/Seoul' })
-  let crashed = false
+  let crashed = false, released = false, stage = 'open'
   try {
     // Playwright's serviceWorkers:block injects a navigator.serviceWorker
     // read even into sandboxed srcdoc frames. Keep those opaque and stop
@@ -152,14 +162,20 @@ async function scenario(origin, mobile, journey, route) {
     })
     const page = await context.newPage()
     const label = [engine.name(), size, journey].join(' ')
-    page.once('crash', () => { crashed = true })
+    displayEvent(label, 'begin')
+    page.once('crash', () => { crashed = true; displayEvent(label, 'crash ' + stage) })
+    page.once('close', () => { if (!released) displayEvent(label, 'unexpected close ' + stage) })
+    context.once('close', () => { if (!released) displayEvent(label, 'unexpected context close ' + stage) })
     page.on('pageerror', error => errors.push(label + ': ' + error))
     const trigger = page.locator('.dl-trigger')
     const dialog = page.locator('[role=dialog].dl-gallery')
     const option = id => dialog.locator(`[data-theme-option="${id}"]`)
     const choose = async id => {
+      stage = 'before opening ' + id
       await trigger.click()
+      stage = 'choosing ' + id
       await option(id).click()
+      stage = 'chosen ' + id
       await dialog.waitFor({ state: 'detached' })
       assert(await trigger.evaluate(button => document.activeElement === button), 'Restore focus')
     }
@@ -303,6 +319,8 @@ async function scenario(origin, mobile, journey, route) {
     if (mobile) await checkNarrowBar(page)
     console.info(size, 'selected, navigated, reloaded, restored')
   } catch (error) {
+    displayEvent([engine.name(), size, journey].join(' '), 'caught ' + stage)
+    console.error(error)
     const [page] = context.pages()
     if (page && !crashed && !page.isClosed()) {
       try {
@@ -313,6 +331,7 @@ async function scenario(origin, mobile, journey, route) {
     }
     throw error
   } finally {
+    released = true
     await context.close()
   }
 }
@@ -336,8 +355,8 @@ try {
   const outputs = spawnSync('pactl', ['list', 'short', 'sinks'], { encoding: 'utf8' })
   console.info('Audio output on hosted runner', { status: outputs.status, missing: outputs.error?.code,
     sinks: outputs.stdout, soundDevices: existsSync('/dev/snd') })
-  for (const journey of ['routes']) {
-    for (const mobile of [false, true]) {
+  for (const journey of ['palettes', 'routes']) {
+    for (const mobile of journey === 'routes' ? [false, true] : [false]) {
       try {
         if (journey === 'routes') {
           const size = mobile ? 'phone' : 'desktop'

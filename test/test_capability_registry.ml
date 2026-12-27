@@ -15,16 +15,12 @@ let test_public_visible_surface_exposes_masc_transition () =
 
 
 let test_board_post_capability_merges_public_and_keeper_projections () =
-  let capability =
-    Lib.Capability_registry.all_capabilities_from Lib.Config.raw_all_tool_schemas
-    |> List.find (fun (capability : Lib.Capability_registry.capability_def) ->
-           String.equal capability.Lib.Capability_registry.capability_id
-             "masc_board_post")
-  in
   let projections_for surface =
-    capability.projections
-    |> List.filter (fun (projection : Lib.Capability_registry.projection) ->
-      projection.surface = surface)
+    Lib.Capability_registry.all_projection_seeds_from Lib.Config.raw_all_tool_schemas
+    |> List.filter_map (fun (seed : Lib.Capability_registry.capability_seed) ->
+      if String.equal seed.capability_id "masc_board_post" && seed.projection.surface = surface
+      then Some seed.projection
+      else None)
   in
   let public = projections_for Lib.Capability_registry.Public_mcp in
   let keeper = projections_for Lib.Capability_registry.Keeper in

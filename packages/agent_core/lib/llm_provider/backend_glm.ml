@@ -19,10 +19,10 @@ let request_json = Request_artifact_internal.payload
 let request_payload artifact = Yojson.Safe.to_string (request_json artifact)
 let request_output_token_receipt = Request_artifact_internal.output_token_receipt
 
-type glm_error_class =
-  | Glm_quota_exceeded
-  | Glm_rate_limited
+type glm_error_class = Vendor_error_catalog.glm_code_class =
   | Glm_auth_error
+  | Glm_rate_limited
+  | Glm_quota_exceeded
   | Glm_server_error
   | Glm_invalid_request
   | Glm_context_overflow
@@ -41,16 +41,7 @@ type glm_error =
 (** Classify Glm errors only by the provider's documented code field.
     Code tables are declared in [packages/agent_core/vendor_errors.toml] under
     the [glm] section and loaded via {!Vendor_error_catalog.classify_glm_code}. *)
-let classify_glm_error ~code : glm_error_class option =
-  match Vendor_error_catalog.classify_glm_code code with
-  | Some Vendor_error_catalog.Glm_auth_error -> Some Glm_auth_error
-  | Some Vendor_error_catalog.Glm_rate_limited -> Some Glm_rate_limited
-  | Some Vendor_error_catalog.Glm_quota_exceeded -> Some Glm_quota_exceeded
-  | Some Vendor_error_catalog.Glm_server_error -> Some Glm_server_error
-  | Some Vendor_error_catalog.Glm_invalid_request -> Some Glm_invalid_request
-  | Some Vendor_error_catalog.Glm_context_overflow -> Some Glm_context_overflow
-  | None -> None
-;;
+let classify_glm_error ~code = Vendor_error_catalog.classify_glm_code code
 
 let http_code_of_glm_error_class = function
   | Glm_quota_exceeded -> 429

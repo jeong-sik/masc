@@ -139,26 +139,13 @@ let repository_observation_json ~base_path (repo : Repo_manager_types.repository
   | `Assoc fields -> `Assoc (fields @ git_fields)
   | other -> other
 
+(* [name] is one {!Repo_store.list_branches} answered: a branch of origin has
+   its short name there. *)
 let branch_json ~(default_branch : Repo_manager_types.Branch.t) name =
-  let remote_prefix = "remotes/" in
-  let is_remote =
-    String.starts_with ~prefix:remote_prefix name
-    || String.starts_with ~prefix:"origin/" name
-  in
-  let short_name =
-    if String.starts_with ~prefix:remote_prefix name then
-      String.sub name (String.length remote_prefix)
-        (String.length name - String.length remote_prefix)
-    else name
-  in
-  let default_names =
-    [ (default_branch :> string); Repo_git.origin_ref default_branch ]
-  in
   `Assoc
     [
-      ("name", `String short_name);
-      ("is_default", `Bool (List.exists (String.equal short_name) default_names));
-      ("is_remote", `Bool is_remote);
+      ("name", `String name);
+      ("is_default", `Bool (String.equal name (default_branch :> string)));
     ]
 
 let slug_of_repo_name name =

@@ -15,12 +15,12 @@
     The manifest is structured in five layers.  Each layer has a single
     authoritative source of truth and a clear boundary:
 
-    - {b Layer 1 — Identity}: [keeper_name], [trace_id],
-      [generation].  Stable across every event in a turn.  SSOT is the
-      keeper registry entry at turn start.
+    - {b Layer 1 — Identity}: [keeper_name], [trace_id].  Stable across
+      every event in a turn.  SSOT is the keeper registry entry at turn
+      start.
 
     - {b Layer 2 — Time}: [ts], [source_clock], [clock_refs].  Provides
-      wall / monotonic / logical / provider / event_bus provenance.
+      wall / monotonic / logical / event_bus provenance.
       SSOT is the runtime clock snapshot taken when the event is emitted.
 
     - {b Layer 3 — Event}: [event_kind].  Tracks turn/routing/context

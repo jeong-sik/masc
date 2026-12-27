@@ -761,13 +761,6 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   Eval_calibration.install_written_observer (fun ~base_path ->
     Graphql_harness_health.invalidate_harness_health_cache ~base_path ();
     Workspace_dataset_event.announce Workspace_dataset_event.Harness_verdicts);
-  Keeper_oauth_pending.install_change_observer (fun ~base_path:_ ~keeper ->
-    Workspace_dataset_event.announce (Workspace_dataset_event.Keeper_oauth_attempts { keeper }));
-  (* The Clients roster draws what an agent record says (listed, type,
-     status, current Task, Keeper) and what the workspace state lists as
-     active. A heartbeat that moves only last_seen changes neither. *)
-  Workspace_agent_record.install_rows_changed_observer (fun _ ->
-    Workspace_dataset_event.announce Workspace_dataset_event.Clients);
   (* The rack lists the Keepers whose Slack guests no patch lets in. The zone
      calls this under its lock, so no external callback runs here. *)
   let connector_paths_changed () =
@@ -1047,7 +1040,7 @@ let initialize_owner_state_blocking
       ()
   in
   Server_base_path_diagnostics.log_startup_warning path_diagnostics;
-  if Server_base_path_diagnostics.startup_should_abort path_diagnostics
+  if path_diagnostics.Server_base_path_diagnostics.startup_rejected
   then
     raise
       (Owner_initialization_failed

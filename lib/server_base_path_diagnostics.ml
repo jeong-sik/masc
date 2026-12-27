@@ -17,7 +17,6 @@ type t = {
   effective_has_masc_dir : bool;
   roots_diverge : bool;
   startup_rejected : bool;
-  startup_abort_eligible : bool;
   warning : string option;
 }
 
@@ -107,7 +106,6 @@ let detect ?cwd ?input_base_path ?resolution_source
       ~error:current_task_error
   in
   let startup_rejected = Option.is_some warning in
-  let startup_abort_eligible = startup_rejected in
   {
     process_cwd = cwd_norm;
     input_base_path;
@@ -120,12 +118,8 @@ let detect ?cwd ?input_base_path ?resolution_source
     effective_has_masc_dir;
     roots_diverge;
     startup_rejected;
-    startup_abort_eligible;
     warning;
   }
-
-let startup_should_abort diag =
-  diag.startup_rejected || diag.startup_abort_eligible
 
 let startup_lines (diag : t) =
   let lines =
@@ -145,7 +139,7 @@ let startup_lines (diag : t) =
          Some "   Path startup rejection: enabled"
        else
          None);
-      (if startup_should_abort diag then
+      (if diag.startup_rejected then
          Some
            (Printf.sprintf "   Current Task selection directory: %s (%s)"
               diag.current_task_path diag.current_task_shape)
@@ -180,7 +174,6 @@ let to_yojson (diag : t) =
        ("effective_has_masc_dir", `Bool diag.effective_has_masc_dir);
        ("roots_diverge", `Bool diag.roots_diverge);
        ("startup_rejected", `Bool diag.startup_rejected);
-       ("startup_abort_eligible", `Bool diag.startup_abort_eligible);
      ]
     @ List.filter_map (fun item -> item)
         [

@@ -58,9 +58,7 @@ let test_divergent_cwd_is_observational_only () =
   Alcotest.(check bool) "effective .masc exists" true diag.effective_has_masc_dir;
   Alcotest.(check bool) "warning removed" false (Option.is_some diag.warning);
   Alcotest.(check bool) "startup_rejected stays false" false
-    diag.startup_rejected;
-  Alcotest.(check bool) "startup_abort_eligible stays false" false
-    diag.startup_abort_eligible
+    diag.startup_rejected
 
 let test_explicit_cli_resolution_source_remains_observational_only () =
   with_temp_dir "base-path-explicit-cli" @@ fun root ->
@@ -79,9 +77,7 @@ let test_explicit_cli_resolution_source_remains_observational_only () =
       ()
   in
   Alcotest.(check bool) "startup_rejected false for explicit cli source" false
-    diag.startup_rejected;
-  Alcotest.(check bool) "startup_abort_eligible false" false
-    diag.startup_abort_eligible
+    diag.startup_rejected
 
 let test_to_yojson_exposes_effective_paths () =
   let diag =
@@ -125,8 +121,6 @@ let test_to_yojson_exposes_gate_fields () =
   let json = Server_base_path_diagnostics.to_yojson diag in
   Alcotest.(check bool) "startup_rejected field" false
     (json |> member "startup_rejected" |> to_bool);
-  Alcotest.(check bool) "startup_abort_eligible field" false
-    (json |> member "startup_abort_eligible" |> to_bool);
   Alcotest.(check string) "current_task_shape absent" "absent"
     (json |> member "current_task_shape" |> to_string)
 
@@ -145,8 +139,6 @@ let test_current_task_directory_allows_startup () =
     diag.current_task_shape;
   Alcotest.(check bool) "startup_rejected false" false
     diag.startup_rejected;
-  Alcotest.(check bool) "startup abort false" false
-    (Server_base_path_diagnostics.startup_should_abort diag);
   Alcotest.(check (option string)) "no warning" None diag.warning
 
 let test_current_task_file_rejects_startup () =
@@ -163,10 +155,6 @@ let test_current_task_file_rejects_startup () =
   Alcotest.(check string) "current_task shape" "regular_file"
     diag.current_task_shape;
   Alcotest.(check bool) "startup_rejected true" true diag.startup_rejected;
-  Alcotest.(check bool) "startup_abort_eligible true" true
-    diag.startup_abort_eligible;
-  Alcotest.(check bool) "startup abort true" true
-    (Server_base_path_diagnostics.startup_should_abort diag);
   Alcotest.(check bool) "warning is provided" true (Option.is_some diag.warning);
   let open Yojson.Safe.Util in
   let json = Server_base_path_diagnostics.to_yojson diag in

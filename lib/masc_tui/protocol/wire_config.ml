@@ -419,13 +419,6 @@ let decode_written_value ~kind ~secret raw =
       | `String s -> Ok (Val_string s)
       | other -> Ok (Val_structured other))
 
-let is_safe_secret_default_display s =
-  match String.lowercase_ascii (String.trim s) with
-  | "" | "(unset)" | "unset" | "(none)" | "none" | "(empty)" | "empty"
-  | "[redacted]" | "redacted" | "(redacted)" | "<unset>" | "<none>" ->
-      true
-  | _ -> false
-
 type entity =
   | Entity_ssh_pool of string
   | Entity_section of string
@@ -488,18 +481,12 @@ let decode_schema_field_with_meta json =
   let* secret = required_bool_field json "secret" in
   let* writable = required_bool_field json "writable" in
   let* raw_val = required_member json "current_value" in
-  let is_secret = secret || is_secret_kind kind in
   let* value = decode_written_value ~kind ~secret raw_val in
   let* default_value =
     if not (has_field json "default_value") then Ok None
     else
       match member "default_value" json with
       | `Null -> Ok None
-      | `String s when is_secret ->
-          if is_safe_secret_default_display s then Ok None
-          else
-            Error
-              "secret redaction violation: raw string value is forbidden for secret field"
       | raw_def ->
           (* [Config_schema_projection] can emit descriptive text for non-numeric
              [default_value] rows when the registry default is not directly typed. *)

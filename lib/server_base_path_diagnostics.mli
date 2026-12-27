@@ -28,7 +28,9 @@ type t = {
       (** [true] when the normalised process cwd differs from
           [effective_base_path]. *)
   startup_rejected : bool;
-  startup_abort_eligible : bool;
+      (** [true] when startup must stop instead of serving with malformed
+          runtime state, such as a file or an inaccessible path at the
+          selection directory. [warning] says what is wrong. *)
   warning : string option;
 }
 
@@ -63,10 +65,6 @@ val served_paths :
   effective_base_path:string ->
   effective_masc_root:string ->
   string * string
-
-(** [true] when startup must stop instead of serving with malformed runtime
-    state such as a file or inaccessible path at the selection directory. *)
-val startup_should_abort : t -> bool
 
 (** {1 Reporting} *)
 

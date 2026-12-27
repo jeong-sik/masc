@@ -173,7 +173,7 @@ function spotsOf({ frame, laid: { things, boxes: { holder } } }: Framed, marks: 
   return [...all].flatMap(t => { const node = t[side]?.node; return node?.w && node.h && !isHeld(t) ? [{ frame, x: node.x, y: node.y, width: node.w, height: node.h }] : [] })
 }
 
-const plural = (text: string) => text.replace(/^(is|was|says|has)\b/, verb => ({ is: 'are', was: 'were', says: 'say', has: 'have' })[verb] ?? verb)
+const plural = (text: string) => text.replace(/^(is|was|says|has)\b/, verb => ({ is: 'are', was: 'were', says: 'say', has: 'have' })[verb] ?? verb).replace(/(, with \d+ elements?) in it\b/, '$1 in each')
 
 /** What is said of the element `of` alone does not name it: that is for whoever tells of nothing but it. */
 export function lines(frames: readonly Framed[], of?: string): Changed[] {

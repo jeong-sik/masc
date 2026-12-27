@@ -7,7 +7,7 @@ open Update_action_steps
 
 let as_admin ~now (m : Model.t) act =
   match Rbac.decide m.auth_session Rbac.Admin_only with
-  | Denied reason -> rbac_denied_toast ~now reason m
+  | Denied reason -> Notice.denied ~now reason m
   | Allowed -> act ()
 
 let removing ~now (m : Model.t) ~ko ~en what req =

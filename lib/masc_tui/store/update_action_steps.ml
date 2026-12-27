@@ -198,14 +198,9 @@ let apply_staged_tui_pref_if_needed ~now ~key (m : Model.t)
               { m2 with config = config2 }
           , cmds )
 
-let rbac_denied_toast ~now reason (m : Model.t) =
-  ( Model.with_toast ~now ~level:Model.Toast_warning
-      (Rbac.deny_reason_say reason) m
-  , [] )
-
 let submit_settings_config ~now ~dry_run (m : Model.t) =
   match Rbac.decide m.auth_session Rbac.Admin_only with
-  | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+  | Rbac.Denied reason -> Notice.denied ~now reason m
   | Rbac.Allowed -> (
       match Config_store.build_patch_request ~dry_run m.config with
       | Ok patch ->
@@ -450,7 +445,7 @@ let upvote_board_target ~now (m : Model.t) =
 
 let toggle_board_pin ~now (m : Model.t) =
   match Rbac.decide m.auth_session Rbac.Admin_only with
-  | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+  | Rbac.Denied reason -> Notice.denied ~now reason m
   | Rbac.Allowed -> (
       match selected_board_post_for_crud m with
   | Some p ->
@@ -590,7 +585,7 @@ let back_out_of_personal_memory (m : Model.t) =
 
 let begin_personal_memory_confirmation ~now (m : Model.t) =
   match Rbac.decide m.auth_session Rbac.Admin_only with
-  | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+  | Rbac.Denied reason -> Notice.denied ~now reason m
   | Rbac.Allowed ->
       ( set_personal_memory m
           (Personal_memory_store.begin_confirmation m.personal_memory)
@@ -600,7 +595,7 @@ let begin_personal_memory_confirmation ~now (m : Model.t) =
    A blank reason sends nothing. *)
 let send_personal_memory_retraction ~now (m : Model.t) =
   match Rbac.decide m.auth_session Rbac.Admin_only with
-  | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+  | Rbac.Denied reason -> Notice.denied ~now reason m
   | Rbac.Allowed -> (
       let plan_id = "tui-retract-" ^ Random_id.uuid_v7 () in
       match Personal_memory_store.send ~plan_id m.personal_memory with
@@ -621,7 +616,7 @@ let send_personal_memory_retraction ~now (m : Model.t) =
 let request_keeper_interrupt ?(from_escape = false) ~now ~keeper ~target
     (m : Model.t) =
   match Rbac.decide m.auth_session Rbac.Workspace_write with
-  | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+  | Rbac.Denied reason -> Notice.denied ~now reason m
   | Rbac.Allowed ->
   let fleet0, drafts =
     match target with
@@ -665,7 +660,7 @@ let expected_ws_pair (m : Model.t) =
 let dispatch_keeper_lifecycle ~now ~op ~toast ~include_expected_workspace
     (m : Model.t) keeper =
   match Rbac.decide m.auth_session Rbac.Admin_only with
-  | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+  | Rbac.Denied reason -> Notice.denied ~now reason m
   | Rbac.Allowed ->
   let expected_workspace =
     if include_expected_workspace then expected_ws_pair m else None

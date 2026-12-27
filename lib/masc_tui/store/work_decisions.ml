@@ -60,9 +60,7 @@ let approve_verification_request ~now (m : Model.t)
     (v : Wire_verification.verification_request) =
   match Rbac.decide m.auth_session Rbac.Admin_only with
   | Rbac.Denied reason ->
-      ( Model.with_toast ~now ~level:Model.Toast_warning
-          (Rbac.deny_reason_say reason) m
-      , [] )
+      Notice.denied ~now reason m
   | Rbac.Allowed -> (
       match check_verification_verdict_precondition m v with
       | Error msg -> (Model.with_toast ~now ~level:Model.Toast_info msg m, [])
@@ -91,9 +89,7 @@ let reject_verification_request ~now (m : Model.t)
     (v : Wire_verification.verification_request) =
   match Rbac.decide m.auth_session Rbac.Admin_only with
   | Rbac.Denied reason ->
-      ( Model.with_toast ~now ~level:Model.Toast_warning
-          (Rbac.deny_reason_say reason) m
-      , [] )
+      Notice.denied ~now reason m
   | Rbac.Allowed -> (
       match check_verification_verdict_precondition m v with
       | Error msg -> (Model.with_toast ~now ~level:Model.Toast_info msg m, [])
@@ -128,7 +124,7 @@ let goal_measure_target (m : Model.t) : (Nav.goal_measure_target, Say.t) result 
 let request_goal_complete_guarded ~now (m : Model.t) (g : Wire_goals.goal) =
   match Rbac.decide m.auth_session Rbac.Workspace_write with
   | Rbac.Denied reason ->
-      (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
+      Notice.denied ~now reason m
   | Rbac.Allowed ->
   match g.phase with
   | Wire_goals.Executing -> (

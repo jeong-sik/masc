@@ -31,9 +31,6 @@ val apply_staged_tui_pref_if_needed :
   Config_store.t ->
   (Model.t * Cmd.t list) option
 
-val rbac_denied_toast :
-  now:Clock.Mono.t -> Rbac.deny_reason -> Model.t -> Model.t * Cmd.t list
-
 val save_settings_config :
   now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 

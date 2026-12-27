@@ -38,228 +38,206 @@ let dispatch_token_editor_key ~now (m : Model.t)
       | Keymap.Input.Page_down
       | Keymap.Input.Function _ -> Update_key_dispatch.quit_only ~now m norm)
 
+(* --- The person's token --- *)
+
+(* The first press asks, and the second clears. *)
+let clear_token ~now (m : Model.t) =
+  if m.account.clear_token_armed then
+    Update_session.apply_runtime_token_swap ~now ~token:None
+      { m with account = Account_store.disarm_clear_token m.account }
+  else
+    Notice.warn ~now
+      (Say.make ~ko:"한 번 더 [c]를 누르면 토큰을 해제합니다 (Esc 취소)"
+         ~en:"Press [c] again to clear token (Esc to cancel)")
+      { m with account = Account_store.arm_clear_token m.account }
+
+let open_personal_keepers ~now (m : Model.t) =
+  Update_actions.execute_action ~now
+    {
+      m with
+      nav = { m.nav with overlay = None; return_overlay = None };
+      fleet = Fleet_roster.set_fleet_mode Nav.Fleet_personal m.fleet;
+    }
+    (Keymap.Switch_workspace Nav.Keepers)
+
+(* --- The person's accounts at providers --- *)
+
+let select delta (m : Model.t) =
+  ({ m with account = Account_store.move_selection ~delta m.account }, [])
+
+let with_selected_account ~now ~none (m : Model.t) act =
+  match Account_store.selected_provider_account m.account with
+  | Some account -> act account
+  | None -> Notice.warn ~now none m
+
+(* An account is a key the person gave or a login. [open_form] is for a key. *)
+let with_selected_key ~now ~is_a_login (m : Model.t) open_form =
+  with_selected_account ~now
+    ~none:(Say.make ~ko:"선택한 계정이 없습니다" ~en:"No account selected")
+    m
+    (fun (account : Wire_account.provider_account) ->
+      match account.kind with
+      | Wire_account.Provider_key _ ->
+          Nav_forms.open_inline_modal m
+            (open_form ~provider_account_id:account.provider_account_id
+               ~integration_id:account.integration_id)
+      | Wire_account.Provider_login -> Notice.warn ~now is_a_login m)
+
+let replace_key ~now m =
+  with_selected_key ~now
+    ~is_a_login:
+      (Say.make
+         ~ko:"로그인 계정은 API 키 교체를 지원하지 않습니다 ([l] 재로그인)"
+         ~en:"Login accounts cannot rotate API keys (use [l] to re-login)")
+    m
+    (fun ~provider_account_id ~integration_id ->
+      Nav.Ma_provider_key_replace_form { provider_account_id; integration_id })
+
+let remove_key ~now m =
+  with_selected_key ~now
+    ~is_a_login:
+      (Say.make ~ko:"API 키 계정만 삭제할 수 있습니다"
+         ~en:"Only API-key accounts can be removed here")
+    m
+    (fun ~provider_account_id ~integration_id ->
+      Nav.Ma_provider_key_remove_confirm { provider_account_id; integration_id })
+
+(* The form asks which model to check the account with, so it opens only when
+   there is one to choose. *)
+let check_account ~now (m : Model.t) =
+  with_selected_account ~now
+    ~none:
+      (Say.make ~ko:"검증할 계정을 선택하세요" ~en:"Select an account to check")
+    m
+    (fun ({ provider_account_id; integration_id; _ } :
+           Wire_account.provider_account) ->
+      match
+        Account_check_form.to_choose
+          (Account_store.offer_of ~integration_id m.account)
+      with
+      | Ok (_ : Wire_account.person_model list) ->
+          Nav_forms.open_inline_modal m
+            (Nav.Ma_provider_verify_form { provider_account_id; integration_id })
+      | Error why -> Notice.warn ~now why m)
+
+(* --- A login that is under way in a provider's CLI --- *)
+
+let with_active_login ~now ~none (m : Model.t) act =
+  match Runtime_accounts_store.active_setup_login_id m.runtime with
+  | Some login_id -> act login_id
+  | None -> Notice.info ~now none m
+
+let answer_login ~now (m : Model.t) =
+  with_active_login ~now
+    ~none:
+      (Say.make ~ko:"진행 중인 CLI 로그인 세션이 없습니다"
+         ~en:"No active CLI login session")
+    m
+    (fun login_id ->
+      Nav_forms.open_inline_modal m (Nav.Setup_login_input_form { login_id }))
+
+let cancel_login ~now (m : Model.t) =
+  with_active_login ~now
+    ~none:
+      (Say.make ~ko:"취소할 진행 중인 CLI 로그인이 없습니다"
+         ~en:"No active CLI login session to cancel")
+    m
+    (fun login_id ->
+      ( Model.with_toast ~now ~level:Model.Toast_info
+          (Say.make
+             ~ko:("CLI 로그인 취소 중: " ^ login_id)
+             ~en:("Cancelling CLI login: " ^ login_id))
+          m
+      , [
+          Cmd.Http_post
+            {
+              epoch = m.epoch;
+              req = Cmd.Post_setup_login_cancel { login_id };
+            };
+        ] ))
+
+let read_login ~now (m : Model.t) =
+  with_active_login ~now
+    ~none:
+      (Say.make ~ko:"조회할 진행 중인 CLI 로그인이 없습니다"
+         ~en:"No active CLI login session to poll")
+    m
+    (fun login_id ->
+      ( Model.with_toast ~now ~level:Model.Toast_info
+          (Say.make
+             ~ko:("로그인 상태 조회 중: " ^ login_id)
+             ~en:("Polling login status: " ^ login_id))
+          m
+      , [
+          Cmd.Http_get
+            {
+              epoch = m.epoch;
+              req = Cmd.Get_setup_login_status { login_id };
+            };
+        ] ))
+
+(* --- The keys --- *)
+
+(* What changes the person's accounts at providers asks for the right to. *)
+let account_letter ~now = function
+  | "l" ->
+      Some (fun m -> Nav_forms.open_inline_modal m Nav.Ma_provider_login_form)
+  | "K" ->
+      Some (fun m -> Nav_forms.open_inline_modal m Nav.Ma_provider_key_add_form)
+  | "u" -> Some (replace_key ~now)
+  | "d" -> Some (remove_key ~now)
+  | "v" -> Some (check_account ~now)
+  | "e" -> Some (answer_login ~now)
+  | "x" -> Some (cancel_login ~now)
+  | "L" -> Some (read_login ~now)
+  | _ -> None
+
+let dispatch_letter ~now (m : Model.t) = function
+  | "t" ->
+      Some ({ m with account = Account_store.open_token_editor m.account }, [])
+  | "c" -> Some (clear_token ~now m)
+  | "f" -> Some (Update_session.revert_runtime_token_to_default ~now m)
+  | "p" ->
+      Some
+        (Notice.if_allowed ~now Rbac.Manage_own_keeper m
+           (open_personal_keepers ~now))
+  | "r" -> Some (Update_actions.execute_action ~now m Keymap.Refresh)
+  | "?" -> Some (Update_actions.execute_action ~now m Keymap.Open_help)
+  | "j" -> Some (select 1 m)
+  | "k" -> Some (select (-1) m)
+  | "g" -> Some (select (-Store_scroll.past_the_end) m)
+  | "G" -> Some (select Store_scroll.past_the_end m)
+  | "o" ->
+      Option.map
+        (fun url -> (m, [ Cmd.Open_external_url url ]))
+        m.runtime.setup_login_auth_url
+  | letter ->
+      account_letter ~now letter
+      |> Option.map (Notice.if_allowed ~now Rbac.Manage_own_provider m)
+
 let dispatch_account_overlay_key ~now (m : Model.t)
     (norm : Keymap.Input.key_event) =
   if m.account.token_editor.active then
     Some (dispatch_token_editor_key ~now m norm)
   else
     let norm = Keymap.replay_ime_event norm in
-    let require_ma_own_provider f =
-      match Rbac.decide m.auth_session Rbac.Manage_own_provider with
-      | Rbac.Allowed -> f ()
-      | Rbac.Denied reason ->
-          ( Model.with_toast ~now ~level:Model.Toast_warning
-              (Rbac.deny_reason_say reason) m
-          , [] )
-    in
     match norm.key with
-    | Keymap.Input.Char "t" when Update_key_text.is_printable_key norm ->
-        Some
-          ({ m with account = Account_store.open_token_editor m.account }, [])
-    | Keymap.Input.Char "c" when Update_key_text.is_printable_key norm ->
-        if m.account.clear_token_armed then
-          Some
-            (Update_session.apply_runtime_token_swap ~now ~token:None
-               {
-                 m with
-                 account = Account_store.disarm_clear_token m.account;
-               })
-        else
-          Some
-            ( Model.with_toast ~now ~level:Model.Toast_warning
-                (Say.make
-                   ~ko:"한 번 더 [c]를 누르면 토큰을 해제합니다 (Esc 취소)"
-                   ~en:"Press [c] again to clear token (Esc to cancel)")
-                { m with account = Account_store.arm_clear_token m.account }
-            , [] )
-    | Keymap.Input.Char "f" when Update_key_text.is_printable_key norm ->
-        Some (Update_session.revert_runtime_token_to_default ~now m)
-    | Keymap.Input.Char "p" when Update_key_text.is_printable_key norm -> (
-        match Rbac.decide m.auth_session Rbac.Manage_own_keeper with
-        | Rbac.Allowed ->
-            let m_closed =
-              {
-                m with
-                nav = { m.nav with overlay = None; return_overlay = None };
-                fleet = Fleet_roster.set_fleet_mode Nav.Fleet_personal m.fleet;
-              }
-            in
-            Some
-              (Update_actions.execute_action ~now m_closed
-                 (Keymap.Switch_workspace Nav.Keepers))
-        | Rbac.Denied reason ->
-            Some
-              ( Model.with_toast ~now ~level:Model.Toast_warning
-                  (Rbac.deny_reason_say reason) m
-              , [] ))
-    | Keymap.Input.Char "r" when Update_key_text.is_printable_key norm ->
-        Some (Update_actions.execute_action ~now m Keymap.Refresh)
-  | Keymap.Input.Char "j" when Update_key_text.is_printable_key norm ->
-      Some
-        ({ m with account = Account_store.move_selection ~delta:1 m.account }, [])
-  | Keymap.Input.Char "k" when Update_key_text.is_printable_key norm ->
-      Some
-        ({ m with account = Account_store.move_selection ~delta:(-1) m.account }, [])
-  | Keymap.Input.Char "g" when Update_key_text.is_printable_key norm ->
-      Some
-        ( { m with
-            account = Account_store.move_selection ~delta:(-Store_scroll.past_the_end) m.account }
-        , [] )
-  | Keymap.Input.Char "G" when Update_key_text.is_printable_key norm ->
-      Some
-        ( { m with
-            account = Account_store.move_selection ~delta:Store_scroll.past_the_end m.account }
-        , [] )
-  | Keymap.Input.Char "?" when Update_key_text.is_printable_key norm ->
-      Some (Update_actions.execute_action ~now m Keymap.Open_help)
-  | Keymap.Input.Char "o" when Update_key_text.is_printable_key norm ->
-      Option.map
-        (fun url -> (m, [ Cmd.Open_external_url url ]))
-        m.runtime.setup_login_auth_url
-  | Keymap.Input.Char "l" when Update_key_text.is_printable_key norm ->
-      Some
-        (require_ma_own_provider (fun () ->
-             Nav_forms.open_inline_modal m Nav.Ma_provider_login_form))
-  | Keymap.Input.Char "K" when Update_key_text.is_printable_key norm ->
-      Some
-        (require_ma_own_provider (fun () ->
-             Nav_forms.open_inline_modal m Nav.Ma_provider_key_add_form))
-  | Keymap.Input.Char "u" when Update_key_text.is_printable_key norm ->
-      Some
-        (require_ma_own_provider (fun () ->
-             match Account_store.selected_provider_account m.account with
-             | Some { provider_account_id; integration_id; kind = Wire_account.Provider_key _; _ } ->
-                 Nav_forms.open_inline_modal m
-                   (Nav.Ma_provider_key_replace_form
-                      { provider_account_id; integration_id })
-             | Some { kind = Wire_account.Provider_login; _ } ->
-                 ( Model.with_toast ~now ~level:Model.Toast_warning
-                     (Say.make
-                        ~ko:"로그인 계정은 API 키 교체를 지원하지 않습니다 ([l] 재로그인)"
-                        ~en:"Login accounts cannot rotate API keys (use [l] to re-login)")
-                     m
-                 , [] )
-             | None ->
-                 ( Model.with_toast ~now ~level:Model.Toast_warning
-                     (Say.make ~ko:"선택한 계정이 없습니다"
-                        ~en:"No account selected")
-                     m
-                 , [] )))
-  | Keymap.Input.Char "d" when Update_key_text.is_printable_key norm ->
-      Some
-        (require_ma_own_provider (fun () ->
-             match Account_store.selected_provider_account m.account with
-             | Some { provider_account_id; integration_id; kind = Wire_account.Provider_key _; _ } ->
-                 Nav_forms.open_inline_modal m
-                   (Nav.Ma_provider_key_remove_confirm
-                      { provider_account_id; integration_id })
-             | Some { kind = Wire_account.Provider_login; _ } ->
-                 ( Model.with_toast ~now ~level:Model.Toast_warning
-                     (Say.make
-                        ~ko:"API 키 계정만 삭제할 수 있습니다"
-                        ~en:"Only API-key accounts can be removed here")
-                     m
-                 , [] )
-             | None ->
-                 ( Model.with_toast ~now ~level:Model.Toast_warning
-                     (Say.make ~ko:"선택한 계정이 없습니다"
-                        ~en:"No account selected")
-                     m
-                 , [] )))
-  | Keymap.Input.Char "v" when Update_key_text.is_printable_key norm ->
-      Some
-        (require_ma_own_provider (fun () ->
-             match Account_store.selected_provider_account m.account with
-             | Some { provider_account_id; integration_id; _ } -> (
-                 match
-                   Account_check_form.to_choose
-                     (Account_store.offer_of ~integration_id m.account)
-                 with
-                 | Ok (_ : Wire_account.person_model list) ->
-                     Nav_forms.open_inline_modal m
-                       (Nav.Ma_provider_verify_form
-                          { provider_account_id; integration_id })
-                 | Error why ->
-                     (Model.with_toast ~now ~level:Model.Toast_warning why m, []))
-             | None ->
-                 ( Model.with_toast ~now ~level:Model.Toast_warning
-                     (Say.make ~ko:"검증할 계정을 선택하세요"
-                        ~en:"Select an account to check")
-                     m
-                 , [] )))
-  | Keymap.Input.Char "e" when Update_key_text.is_printable_key norm ->
-      Some
-        (require_ma_own_provider (fun () ->
-             match Runtime_accounts_store.active_setup_login_id m.runtime with
-             | Some login_id ->
-                 Nav_forms.open_inline_modal m
-                   (Nav.Setup_login_input_form { login_id })
-             | None ->
-                 ( Model.with_toast ~now ~level:Model.Toast_info
-                     (Say.make ~ko:"진행 중인 CLI 로그인 세션이 없습니다"
-                        ~en:"No active CLI login session")
-                     m
-                 , [] )))
-  | Keymap.Input.Char "x" when Update_key_text.is_printable_key norm ->
-      Some
-        (require_ma_own_provider (fun () ->
-             match Runtime_accounts_store.active_setup_login_id m.runtime with
-             | Some login_id ->
-                 ( Model.with_toast ~now ~level:Model.Toast_info
-                     (Say.make
-                        ~ko:("CLI 로그인 취소 중: " ^ login_id)
-                        ~en:("Cancelling CLI login: " ^ login_id))
-                     m
-                 , [
-                     Cmd.Http_post
-                       {
-                         epoch = m.epoch;
-                         req = Cmd.Post_setup_login_cancel { login_id };
-                       };
-                   ] )
-             | None ->
-                 ( Model.with_toast ~now ~level:Model.Toast_info
-                     (Say.make ~ko:"취소할 진행 중인 CLI 로그인이 없습니다"
-                        ~en:"No active CLI login session to cancel")
-                     m
-                 , [] )))
-  | Keymap.Input.Char "L" when Update_key_text.is_printable_key norm ->
-      Some
-        (require_ma_own_provider (fun () ->
-             match Runtime_accounts_store.active_setup_login_id m.runtime with
-             | Some login_id ->
-                 ( Model.with_toast ~now ~level:Model.Toast_info
-                     (Say.make
-                        ~ko:("로그인 상태 조회 중: " ^ login_id)
-                        ~en:("Polling login status: " ^ login_id))
-                     m
-                 , [
-                     Cmd.Http_get
-                       {
-                         epoch = m.epoch;
-                         req = Cmd.Get_setup_login_status { login_id };
-                       };
-                   ] )
-             | None ->
-                 ( Model.with_toast ~now ~level:Model.Toast_info
-                     (Say.make ~ko:"조회할 진행 중인 CLI 로그인이 없습니다"
-                        ~en:"No active CLI login session to poll")
-                     m
-                 , [] )))
-  | Keymap.Input.Char _
-  | Keymap.Input.Enter
-  | Keymap.Input.Tab
-  | Keymap.Input.Backspace
-  | Keymap.Input.Escape
-  | Keymap.Input.Delete
-  | Keymap.Input.Insert
-  | Keymap.Input.Up
-  | Keymap.Input.Down
-  | Keymap.Input.Left
-  | Keymap.Input.Right
-  | Keymap.Input.Home
-  | Keymap.Input.End
-  | Keymap.Input.Page_up
-  | Keymap.Input.Page_down
-  | Keymap.Input.Function _ ->
-      None
+    | Keymap.Input.Char letter when Update_key_text.is_printable_key norm ->
+        dispatch_letter ~now m letter
+    | Keymap.Input.Char _
+    | Keymap.Input.Enter
+    | Keymap.Input.Tab
+    | Keymap.Input.Backspace
+    | Keymap.Input.Escape
+    | Keymap.Input.Delete
+    | Keymap.Input.Insert
+    | Keymap.Input.Up
+    | Keymap.Input.Down
+    | Keymap.Input.Left
+    | Keymap.Input.Right
+    | Keymap.Input.Home
+    | Keymap.Input.End
+    | Keymap.Input.Page_up
+    | Keymap.Input.Page_down
+    | Keymap.Input.Function _ ->
+        None

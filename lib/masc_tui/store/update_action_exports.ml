@@ -2,7 +2,6 @@ open Masc_tui_core
 open Masc_tui_protocol
 open Update_action_reads
 open Update_action_modals
-open Update_action_steps
 
 (* Link targets and board: evidence use the public post number, including
    while reading a comment or a thread opened outside the current list. *)
@@ -544,12 +543,12 @@ let open_external ~now (m : Model.t) =
       match m.config.target with
       | Wire_config.Target_runtime -> (
           match Rbac_policy.decide_editor_target m.auth_session Cmd.Edit_runtime_toml with
-          | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+          | Rbac.Denied reason -> Notice.denied ~now reason m
           | Rbac.Allowed ->
               (m, [ Cmd.Open_editor_escape_hatch Cmd.Edit_runtime_toml ]))
       | Wire_config.Target_keeper name -> (
           match Rbac_policy.decide_editor_target m.auth_session (Cmd.Edit_keeper_toml name) with
-          | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+          | Rbac.Denied reason -> Notice.denied ~now reason m
           | Rbac.Allowed ->
               (m, [ Cmd.Open_editor_escape_hatch (Cmd.Edit_keeper_toml name) ]))
       | Wire_config.Target_keeper_create ->
@@ -818,7 +817,7 @@ let open_external ~now (m : Model.t) =
 
 let toggle_artifact_share ~now (m : Model.t) =
   match Rbac.decide m.auth_session Rbac.Admin_only with
-  | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+  | Rbac.Denied reason -> Notice.denied ~now reason m
   | Rbac.Allowed ->
   match active_artifact_target m with
   | None -> (m, [])

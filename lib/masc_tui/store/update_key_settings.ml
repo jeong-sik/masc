@@ -153,10 +153,7 @@ let dispatch_settings_overlay_key ~now (m : Model.t)
               | Rbac.Denied r -> r
               | Rbac.Allowed -> Rbac.Requires_admin
             in
-            Some
-              ( Model.with_toast ~now ~level:Model.Toast_warning
-                  (Rbac.deny_reason_say reason) m
-              , [] ))
+            Some (Notice.denied ~now reason m))
   else
   let norm = Keymap.replay_ime_event norm in
   let has_tree = Config_store.is_two_pane_width ~cols:m.viewport.cols in

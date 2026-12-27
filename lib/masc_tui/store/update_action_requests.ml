@@ -214,7 +214,7 @@ let draft_wardrobe_request ~now (m : Model.t) =
                 Drafts.set_current_text_and_cursor ~text ~cursor:(String.length request) drafts
           in
           ({ chat with drafts }, commands))
-  | Some _, Rbac.Denied reason -> rbac_denied_toast ~now reason m
+  | Some _, Rbac.Denied reason -> Notice.denied ~now reason m
   | None, _ -> (m, [])
 
 let context_primary_action ~now (m : Model.t) =
@@ -224,7 +224,7 @@ let context_primary_action ~now (m : Model.t) =
   match active_artifact_target m with
   | Some art -> (
       match Rbac.decide m.auth_session Rbac.Admin_only with
-      | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+      | Rbac.Denied reason -> Notice.denied ~now reason m
       | Rbac.Allowed ->
       match
         Knowledge_documents_store.artifact_check_for ~id:art.id ~revision:art.revision
@@ -506,7 +506,7 @@ let unbind_connector ~now (m : Model.t) =
   match active_keeper_for_tab Nav.Keeper_identity m with
   | Some keeper -> (
       match Rbac.decide m.auth_session Rbac.Admin_only with
-      | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+      | Rbac.Denied reason -> Notice.denied ~now reason m
       | Rbac.Allowed ->
       match Keeper_identity_rows.selected_identity_entry m ~name:keeper with
       | Some
@@ -548,7 +548,7 @@ let unbind_connector ~now (m : Model.t) =
       when Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_connectors
       -> (
         match Rbac.decide m.auth_session Rbac.Admin_only with
-        | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+        | Rbac.Denied reason -> Notice.denied ~now reason m
         | Rbac.Allowed ->
         match Runtime_connectors_store.selected_connector m.runtime with
         | Some conn -> (
@@ -633,7 +633,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
             match
               Rbac.decide m.auth_session Rbac.Admin_only
             with
-            | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+            | Rbac.Denied reason -> Notice.denied ~now reason m
             | Rbac.Allowed -> (
                 match Keeper_identity_rows.turned_switch ~provider switch with
                 | Error why ->
@@ -732,7 +732,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
                   Rbac.decide m.auth_session
                     Rbac.Admin_only
                 with
-                | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+                | Rbac.Denied reason -> Notice.denied ~now reason m
                 | Rbac.Allowed ->
                     ( Model.with_toast ~now ~level:Model.Toast_info
                         (Say.make
@@ -761,7 +761,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
                   Rbac.decide m.auth_session
                     Rbac.Admin_only
                 with
-                | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+                | Rbac.Denied reason -> Notice.denied ~now reason m
                 | Rbac.Allowed ->
                     ( Model.with_toast ~now ~level:Model.Toast_info
                         (Say.make
@@ -802,7 +802,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
                     Rbac.decide m.auth_session
                       Rbac.Admin_only
                   with
-                  | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+                  | Rbac.Denied reason -> Notice.denied ~now reason m
                   | Rbac.Allowed ->
                       restore_preset_on_second_press ~now ~name:p.name m)
               | None -> (m, [])
@@ -836,7 +836,7 @@ let account_login ~now (m : Model.t) =
   match active_keeper_for_tab Nav.Keeper_identity m with
   | Some keeper -> (
       match Rbac.decide m.auth_session Rbac.Admin_only with
-      | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+      | Rbac.Denied reason -> Notice.denied ~now reason m
       | Rbac.Allowed ->
       let default_login provider =
         ( Model.with_toast ~now ~level:Model.Toast_info
@@ -893,7 +893,7 @@ let poll_account_login ~now (m : Model.t) =
   match active_keeper_for_tab Nav.Keeper_identity m with
   | Some keeper -> (
       match Rbac.decide m.auth_session Rbac.Admin_only with
-      | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+      | Rbac.Denied reason -> Notice.denied ~now reason m
       | Rbac.Allowed ->
       let ks =
         Keeper_context_store.get_keeper ~keeper m.keeper_context
@@ -968,7 +968,7 @@ let dismiss_errors ~now (m : Model.t) =
 
 let board_vote ~now (m : Model.t) (dir : [ `Up | `Down ]) =
   match Rbac.decide m.auth_session Rbac.Workspace_write with
-  | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+  | Rbac.Denied reason -> Notice.denied ~now reason m
   | Rbac.Allowed ->
   let target_opt =
     if Option.is_some m.nav.overlay then None
@@ -1159,7 +1159,7 @@ let probe_sandbox ~now (m : Model.t) =
   match target_opt with
   | Some (target, label) -> (
       match Rbac.decide m.auth_session Rbac.Admin_only with
-      | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+      | Rbac.Denied reason -> Notice.denied ~now reason m
       | Rbac.Allowed ->
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make
@@ -1181,7 +1181,7 @@ let refresh_browser_tabs ~now (m : Model.t) =
       when Nav.equal_runtime_tab m.runtime.active_tab
              Nav.Runtime_addons_browser -> (
         match Rbac.decide m.auth_session Rbac.Workspace_read with
-        | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+        | Rbac.Denied reason -> Notice.denied ~now reason m
         | Rbac.Allowed when m.runtime.addon_view <> Browser ->
             Addon_navigation.show Browser m
         | Rbac.Allowed ->
@@ -1327,7 +1327,7 @@ let keeper_stop_armed ~now (m : Model.t) =
   if not (Pane_focus.is_keeper_lifecycle_surface m) then (m, [])
   else
     match Rbac.decide m.auth_session Rbac.Admin_only with
-    | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+    | Rbac.Denied reason -> Notice.denied ~now reason m
     | Rbac.Allowed ->
     match Model.target_keeper_for_lifecycle m with
     | None ->

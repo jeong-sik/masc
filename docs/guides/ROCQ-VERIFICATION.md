@@ -73,13 +73,27 @@ while some of its operations are outside these theorems.
 ## Read the report from a workflow run
 
 The `rocq-proofs` job of the [PR type-check workflow](../../.github/workflows/pr-type-check.yml)
-runs on matching pull requests and manual dispatch. A native stack is
+runs on matching pull requests. A native stack is
 verified once, at its top pull request. The job runs the verifier tests
 and publishes `verified.json` after verification succeeds. Open
 the successful job's run and select `rocq-verification-<sha>-<attempt>`.
 Check the repository, workflow revision, run, attempt and checkout commit
 before trusting the artifact. For a pull request, the SHA can identify
 the test merge commit. Record the reviewed branch head separately.
+
+A manual type-check on an unprotected topic branch compares the selected
+commit to its common ancestor with main. It skips Rocq only for a nonempty
+diff that leaves the verifier inputs and selection code unchanged. It reads
+both trees, so a proof moved out of the inventory still counts. The server
+and radio checks run as usual. A skipped job supplies no verification report.
+
+Main, release branches, tags, protected refs and composition runs always
+request Rocq. A missing comparison, a checkout mismatch or a Git failure
+also keeps the proof job. To request a report even for unchanged proofs, run
+
+```sh
+gh workflow run pr-type-check.yml --ref "$branch" -f force_rocq=true
+```
 
 To include the dependency report, request it on a manual run of the
 same workflow. Use main or a separate branch without an open pull

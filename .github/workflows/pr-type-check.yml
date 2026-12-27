@@ -70,6 +70,11 @@ on:
         required: false
         default: ''
         type: string
+      force_rocq:
+        description: Verify proofs even when this branch has no changes to Rocq inputs
+        required: false
+        default: false
+        type: boolean
       rocq_composition:
         description: Include dependencies between extracted Rocq decisions in the verification run
         required: false
@@ -168,7 +173,9 @@ jobs:
       src: ${{ steps.filter.outputs.src }}
       dashboard_since: ${{ steps.filter.outputs.dashboard_since }}
       dashboard_elsewhere: ${{ steps.share.outcome == 'success' && steps.share.outputs.dashboard_elsewhere == 'true' }}
-      rocq: ${{ steps.filter.outputs.rocq }}
+      rocq: >-
+        ${{ steps.filter.outputs.rocq == 'true' &&
+            (steps.manual_proofs.outcome != 'success' || steps.manual_proofs.outputs.unchanged != 'true') }}
       radio_web: ${{ steps.filter.outputs.radio_web }}
       graphql_schema: ${{ steps.filter.outputs.graphql_schema }}
       binary_free: ${{ steps.filter.outputs.binary_free }}
@@ -215,7 +222,7 @@ jobs:
           printf 'payload base.sha: %s\n' "${BASE_SHA:-none}"
           printf 'payload stack: %s\n' "${STACK_JSON:-none}"
           if [ -z "${PR_NUMBER:-}" ]; then
-            echo "workflow_dispatch — no PR to filter, running the check"
+            echo "workflow_dispatch — check server and radio, then compare proof inputs on topic branches"
             echo "src=true" >> "$GITHUB_OUTPUT"
             echo "rocq=true" >> "$GITHUB_OUTPUT"
             echo "radio_web=true" >> "$GITHUB_OUTPUT"
@@ -381,6 +388,26 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # Only a successful comparison can narrow a manual run. A timeout or
+      # missing result leaves rocq=true. PRs keep the merge-tree decision.
+      - name: Compare proof inputs on a manually selected branch
+        id: manual_proofs
+        if: github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_ROCQ: ${{ inputs.force_rocq }}
+          ROCQ_COMPOSITION: ${{ inputs.rocq_composition }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          python3 scripts/ci/manual_rocq.py >> "$GITHUB_OUTPUT"
 
       # Wheels only, each pinned by hash, nothing resolved on the runner.
       - name: Install the radio add-on's Python packages

@@ -173,7 +173,9 @@ as a PR. It checks Relay, types, module reachability, layout and lint, then
 runs tests related to added or modified files. An invalid or unavailable base
 fails the dashboard job. Omitting the input skips it. The manual result does
 not count as the PR's `dashboard` job. Dispatching `pr-type-check.yml` still
-requests the server, radio and proof checks even with `dashboard_since` set.
+requests the server and radio checks even with `dashboard_since` set.
+On a topic branch the proof check compares the selected commit with its
+common ancestor with main. Use `-f force_rocq=true` to verify unchanged proofs.
 
 With `native-tui-source-sha`, `pr-check.yml` also offers an
 exact-source macOS TUI artifact and focused behavior checks. The default native
@@ -291,7 +293,8 @@ branch rules. This is reuse of preparation, not measured RC speedup or reuse of
 another commit's release artifact.
 
 The `rocq-proofs` job of `pr-type-check.yml` checks proof inputs and OCaml
-extraction parity on matching pull requests and manual dispatch. See [Rocq verification](guides/ROCQ-VERIFICATION.md).
+extraction parity. See [Rocq verification](guides/ROCQ-VERIFICATION.md) for
+manual selection and the reports each run produces.
 Specialized host and packaging proofs remain manual.
 
 ### Run behavior locally before submitting a repair

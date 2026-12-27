@@ -498,7 +498,7 @@ let cancelled_or_restarted_delegation_wakes_the_asker () =
       |> Result.get_ok
     in
     let persist failed_op =
-      ignore (Projection.persist ~base_path ~keeper_name:delegate failed_op |> Result.get_ok)
+      ignore (Projection.persist ~base_path ~keeper_name:delegate failed_op)
     in
     let check_told label operation_ids =
       queued_answers ~base_path ~keeper_name:asker

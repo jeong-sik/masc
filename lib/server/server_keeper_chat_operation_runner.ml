@@ -866,9 +866,8 @@ let on_operation_execution_settled ~base_path ~keeper_name ~claimed_operation_id
           (Keeper_chat_failure_projection.error_to_string error) in
       let turn_failure_seq =
         match Keeper_chat_failure_projection.persist ~base_path ~keeper_name operation with
-        | Error error -> log_pending error; None
-        | Ok Not_failed -> None
-        | Ok (Projected { transcript; journal }) ->
+        | Not_failed -> None
+        | Projected { transcript; journal } ->
           (match transcript with Ok () -> () | Error error -> log_pending error);
           (match journal with
            | Ok (Keeper_chat_event_log.Recorded_terminal_error { seq; _ }) -> Some seq

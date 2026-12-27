@@ -921,14 +921,14 @@ let test_transcript_failure_preserves_journal_and_live_terminal () =
     settled_failure (received_frames received);
   let project () = Projection.persist ~base_path ~keeper_name operation in
   (match project () with
-   | Ok (Projection.Projected
+   | Projection.Projected
        {transcript=Error (Projection.Transcript_unavailable _);
-        journal=Ok (Journal.Existing_terminal_error {seq=0;ts=42.;_})}) -> ()
+        journal=Ok (Journal.Existing_terminal_error {seq=0;ts=42.;_})} -> ()
    | _ -> fail "the pending transcript and durable journal outcomes were conflated");
   Unix.rmdir transcript_path;
   List.iter (fun () -> match project () with
-    | Ok (Projection.Projected {transcript=Ok ();
-        journal=Ok (Journal.Existing_terminal_error {seq=0;ts=42.;_})}) -> ()
+    | Projection.Projected {transcript=Ok ();
+        journal=Ok (Journal.Existing_terminal_error {seq=0;ts=42.;_})} -> ()
     | _ -> fail "repair did not fill only the missing transcript projection") [(); ()];
   let key = Identity.Operation (Identity.Request_id.of_string operation_id |> Result.get_ok) in
   let rows = Keeper_chat_store.load ~base_dir:base_path ~keeper_name
@@ -966,17 +966,16 @@ let test_persist_all_projects_each_failure_once () =
   let earlier = failed "op-persist-earlier" (now -. 20.) in
   let later = failed "op-persist-later" (now -. 10.) in
   (match Projection.persist ~base_path ~keeper_name earlier with
-   | Ok (Projection.Projected {transcript=Ok (); journal=Ok _}) -> ()
+   | Projection.Projected {transcript=Ok (); journal=Ok _} -> ()
    | _ -> fail "the earlier failure was not projected");
   let projected () =
     Projection.persist_all ~base_path ~keeper_name [earlier; later]
     |> List.map (fun ((operation : Keeper_chat_operation.t), outcome) ->
       match outcome with
-      | Ok (Projection.Projected {transcript=Ok (); journal=(None | Some (Ok _))}) ->
+      | Projection.Projected {transcript=Ok (); journal=(None | Some (Ok _))} ->
         Keeper_chat_operation.Operation_id.to_string operation.operation_id
-      | Ok Projection.Not_failed -> fail "a Failed operation read as not failed"
-      | Ok (Projection.Projected _) -> fail "a projection was refused"
-      | Error error -> fail (Projection.error_to_string error)) in
+      | Projection.Not_failed -> fail "a Failed operation read as not failed"
+      | Projection.Projected _ -> fail "a projection was refused") in
   check (list string) "every failure is answered in order"
     ["op-persist-earlier"; "op-persist-later"] (projected ());
   let rows operation_id =
@@ -1023,11 +1022,11 @@ let test_persist_all_records_journals_when_the_transcript_fails () =
   |> List.iter (fun ((operation : Keeper_chat_operation.t), outcome) ->
     let operation_id = Keeper_chat_operation.Operation_id.to_string operation.operation_id in
     match outcome with
-    | Ok (Projection.Projected
-        {transcript=Error (Projection.Transcript_unavailable _); journal=Some (Ok _)}) ->
+    | Projection.Projected
+        {transcript=Error (Projection.Transcript_unavailable _); journal=Some (Ok _)} ->
       check int (operation_id ^ " keeps one journal terminal") 1
         (List.length (read_journal ~base_path ~keeper_name ~operation_id))
-    | Ok _ | Error _ -> fail (operation_id ^ ": a failed transcript suppressed the journal"))
+    | _ -> fail (operation_id ^ ": a failed transcript suppressed the journal"))
 
 (* The transcript could not take the row, and the journal took the end all the
    same. Before the owner is returned a start leaves such a failure alone. The
@@ -1044,8 +1043,8 @@ let test_a_finished_failure_gets_its_missing_row_after_ready () =
    | Unix.Unix_error (Unix.EEXIST, _, _) -> ());
   Unix.mkdir transcript 0o700;
   (match Projection.persist ~base_path ~keeper_name operation with
-   | Ok (Projection.Projected {transcript=Error _; journal=Ok _}) -> ()
-   | Ok _ | Error _ -> fail "the fixture needs a journal end without a transcript row");
+   | Projection.Projected {transcript=Error _; journal=Ok _} -> ()
+   | _ -> fail "the fixture needs a journal end without a transcript row");
   Unix.rmdir transcript;
   check int "a finished failure gets no answer before the owner is returned" 0
     (List.length (Projection.persist_all ~base_path ~keeper_name [operation]));
@@ -1153,7 +1152,7 @@ let test_a_restart_writes_the_rows_of_the_calls_that_ran () =
       failed_operation ~kind:Interrupted_by_restart keeper_name (op_id operation_id)) members
     |> Projection.persist_all ~base_path ~keeper_name
     |> List.iter (function
-      | _, Ok (Projection.Projected {transcript=Ok (); journal=Some (Ok _)}) -> ()
+      | _, Projection.Projected {transcript=Ok (); journal=Some (Ok _)} -> ()
       | _ -> fail "a member of the cut request was not settled") in
   let rows () =
     Transcript.load ~base_dir:base_path ~keeper_name
@@ -1317,8 +1316,8 @@ let rows_of_a_stopped_reopened_run ~opened ~first_run_saved =
     | Error detail -> fail detail in
   (match Projection.persist ~base_path ~keeper_name
       (failed_operation keeper_name (op_id operation)) with
-   | Ok (Projection.Projected { transcript = Ok (); journal = Ok _ }) -> ()
-   | Ok _ | Error _ -> fail "the stopped run was not settled");
+   | Projection.Projected { transcript = Ok (); journal = Ok _ } -> ()
+   | _ -> fail "the stopped run was not settled");
   let rows =
     Transcript.load ~base_dir:base_path ~keeper_name
     |> List.map (fun (row : Transcript.chat_message) ->
@@ -1354,8 +1353,8 @@ let test_a_start_leaves_a_pruned_journal_removed () =
   (match Projection.persist_all ~base_path ~keeper_name
       [ failed "op-pruned" (now -. window -. Masc_time_constants.hour)
       ; failed "op-recent" (now -. Masc_time_constants.hour) ] with
-   | [ _, Ok (Projection.Projected {transcript=Ok (); journal=None})
-     ; _, Ok (Projection.Projected {transcript=Ok (); journal=Some (Ok _)}) ] -> ()
+   | [ _, Projection.Projected {transcript=Ok (); journal=None}
+     ; _, Projection.Projected {transcript=Ok (); journal=Some (Ok _)} ] -> ()
    | _ -> fail "the start did not tell a pruned journal from one never written");
   check bool "nothing is written for the pruned journal" false
     (Sys.file_exists
@@ -2311,7 +2310,7 @@ let test_recover_classification_without_settlement () =
     Fun.protect ~finally:(fun () -> Unix.rmdir path; Unix.rename (path ^ ".before") path)
       (fun () ->
         match Projection.persist ~base_path ~keeper_name failed with
-        | Ok (Projection.Projected { transcript = Ok (); journal = Error (Journal_unavailable _) }) -> ()
+        | Projection.Projected { transcript = Ok (); journal = Error (Journal_unavailable _) } -> ()
         | _ -> fail "the interrupted settlement must have no journal receipt"));
   let operations = with_store Keeper_chat_operation_store.open_existing (fun store -> ok (Keeper_chat_operation_store.list_failed store)) in
   let recovered = match operations with
@@ -2325,7 +2324,7 @@ let test_recover_classification_without_settlement () =
    | None -> fail "the durable failure needs a run end");
   let recover () = Projection.persist_all ~base_path ~keeper_name operations in
   (match recover () with
-   | [ _, Ok (Projected { transcript = Ok (); journal = Some (Ok receipt) }) ] ->
+   | [ _, Projected { transcript = Ok (); journal = Some (Ok receipt) } ] ->
      (match receipt with
       | Journal.Recorded_terminal_error { seq = 1; _ } -> ()
       | _ -> fail "the settlement did not follow the earlier segment")

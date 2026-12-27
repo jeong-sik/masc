@@ -195,11 +195,10 @@ let record_failed_operation_rows pool ~keeper_name operations =
         (Keeper_chat_operation.Operation_id.to_string operation.operation_id)
         (Keeper_chat_failure_projection.error_to_string error) in
     match outcome with
-    | Ok Keeper_chat_failure_projection.Not_failed -> ()
-    | Ok (Projected {transcript; journal}) ->
+    | Keeper_chat_failure_projection.Not_failed -> ()
+    | Projected {transcript; journal} ->
       (match transcript with Ok () -> () | Error error -> log_pending error);
-      (match journal with None | Some (Ok _) -> () | Some (Error error) -> log_pending error)
-    | Error error -> log_pending error)
+      (match journal with None | Some (Ok _) -> () | Some (Error error) -> log_pending error))
 ;;
 
 let test_on_record_failed_operations : (keeper_name:string -> Keeper_owner.t -> unit) option Atomic.t =

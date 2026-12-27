@@ -98,8 +98,8 @@ let with_installed_keeper f =
   make_dir (Filename.dirname transcript);
   Unix.mkdir transcript 0o755;
   (match Projection.persist ~base_path ~keeper_name failed with
-   | Ok (Projection.Projected { transcript = Error _; journal = Ok _ }) -> ()
-   | Ok _ | Error _ -> fail "the fixture needs a journal end without a transcript row");
+   | Projection.Projected { transcript = Error _; journal = Ok _ } -> ()
+   | _ -> fail "the fixture needs a journal end without a transcript row");
   Unix.rmdir transcript;
   Eio.Switch.run @@ fun sw ->
   check int "the start installs the Keeper" 1

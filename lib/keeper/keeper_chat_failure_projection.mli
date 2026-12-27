@@ -2,7 +2,6 @@
     store owns the verdict; journal and transcript are recoverable views of it.
     No model judgment, admission lookup, or operation mutation occurs here. *)
 type error =
-  | Invalid_identity of string
   | Transcript_unavailable of string
   | Journal_unavailable of string
 
@@ -26,7 +25,7 @@ val journal_trail :
 
 val persist :
   base_path:string -> keeper_name:string -> Keeper_chat_operation.t ->
-  (journaled outcome, error) result
+  journaled outcome
 (** The committed failure supplies the public notice. The transcript gets the
     failure row and, with it, a row for every call that the request's journal
     says ran and that has none ({!Keeper_chat_store.append_settled_failure_once}):
@@ -39,7 +38,7 @@ val persist :
     projection's failure; retry the same immutable operation on recovery. *)
 val persist_all :
   base_path:string -> keeper_name:string -> Keeper_chat_operation.t list ->
-  (Keeper_chat_operation.t * (journaled option outcome, error) result) list
+  (Keeper_chat_operation.t * journaled option outcome) list
 (** What a stop left half done, finished at a start of the server before the
     Keeper's owner is returned. The operations are the ones that ever failed.
     The end of an operation goes into its journal last, after the transcript
@@ -52,8 +51,8 @@ val persist_all :
     written, and a transcript or a wake that had answered with an error waits
     for {!retry_all}.
 
-    Those that are not Failed or whose identity is invalid are answered first,
-    then, unless every journal has its end, the Failed ones in order. A
+    Those that are not Failed are answered first, then, unless every journal
+    has its end, the Failed ones in order. A
     transcript that cannot be read or written fails every Failed operation's
     transcript projection; each missing end is still attempted.
 

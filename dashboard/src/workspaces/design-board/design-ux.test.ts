@@ -1,12 +1,12 @@
 // Unit and interaction tests for Design Board UX quick wins.
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as images from '../../components/attachments/validation'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
 import { designBoardPath, designDraftLink, designStoryLink } from '../../routes/paths'
-import { resetRouterForTests } from '../../routes/router'
+import { navigate, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { aDraft, aRound, designStudio, type KeptDesign } from '../../test-support/design-worker'
 import { graphqlOperation } from '../../test-support/graphql-request'
@@ -319,14 +319,17 @@ describe('design-board UX interactions', () => {
     expect(screen.queryByRole('region', { name: '단축키 안내' })).toBeNull()
   })
 
+  function draftWithReader(): KeptDesign {
+    return {
+      design: 'slow-bread', brief: '동네 빵집', owner: 'bakery', readers: ['flour'],
+      frames: ['390'], drafts: [aDraft(2, [makeShot('390', 390, 844, 'a')])], rounds: [],
+      pins: [{ id: 1, draft: 2, frame: '390', x: 32, y: 96, mark: 'header.hero', on: '아침 빵', say: '더 크게', at: START }],
+    }
+  }
+
   it('allows selecting a reader Keeper and includes pin mark/on in RevisionRequest', async () => {
     const messages: Record<string, unknown>[] = []
-    const shot = [makeShot('390', 390, 844, 'a')]
-    const { installation } = setupBoard([{
-      design: 'slow-bread', brief: '동네 빵집', owner: 'bakery', readers: ['flour'],
-      frames: ['390'], drafts: [aDraft(2, shot)], rounds: [],
-      pins: [{ id: 1, draft: 2, frame: '390', x: 32, y: 96, mark: 'header.hero', on: '아침 빵', say: '더 크게', at: START }],
-    }], { onChat: body => messages.push(body) })
+    const { installation } = setupBoard([draftWithReader()], { onChat: body => messages.push(body) })
     resetRouterForTests(designDraftLink(installation, 'slow-bread', 2))
     render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${installation} />`)
 
@@ -344,6 +347,55 @@ describe('design-board UX interactions', () => {
     expect(messages).toHaveLength(1)
     expect(messages[0]?.name).toBe('flour')
     expect(String(messages[0]?.message)).toContain('header.hero 「아침 빵」')
+  })
+
+  it('keeps a revision private until the writer replaces a removed recipient', async () => {
+    vi.spyOn(images, 'readImageDimensions').mockResolvedValue({ width: 390, height: 844 })
+    vi.spyOn(images, 'createLocalPreviewUrl').mockReturnValue('blob:revision-ref')
+    const file = new File(['screen'], 'ref.png', { type: 'image/png' })
+    const messages: Record<string, unknown>[] = []
+    const uploads: unknown[] = []
+    const { installation } = setupBoard([draftWithReader()], {
+      onChat: body => messages.push(body),
+      onUpload: body => uploads.push(body),
+    })
+    const draft = designDraftLink(installation, 'slow-bread', 2)
+    const send = () => screen.getByRole<HTMLButtonElement>('button', { name: '수정 요청 보내기' })
+    const recipient = () => screen.getByRole<HTMLSelectElement>('combobox', { name: '받는 Keeper' })
+    resetRouterForTests(draft)
+    render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${installation} />`)
+
+    fireEvent.click(await screen.findByRole('button', { name: '화면 가져오기' }))
+    fireEvent.change(screen.getByLabelText('이미지 선택'), { target: { files: [file] } })
+    fireEvent.click(screen.getByRole('button', { name: '가져오기' }))
+    await screen.findByRole('button', { name: '참고 화면 변경' })
+    fireEvent.click(screen.getByRole('button', { name: '수정 요청' }))
+    fireEvent.change(recipient(), { target: { value: 'flour' } })
+    expect(recipient().value).toBe('flour')
+    fireEvent.input(screen.getByLabelText('수정할 내용'), { target: { value: '위치를 옮겨 주세요' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /아침 빵/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /자료 함께 보내기/ }))
+    await waitFor(() => expect(send().disabled).toBe(false))
+
+    act(() => { navigate(designStoryLink(installation, 'slow-bread')) })
+    fireEvent.click(await screen.findByRole('button', { name: 'flour 빼기' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'flour 빼기' })).toBeNull())
+    act(() => { navigate(draft) })
+    fireEvent.click(await screen.findByRole('button', { name: '수정 요청' }))
+    expect(send().disabled).toBe(true)
+    expect(recipient().value).toBe('')
+    fireEvent.click(send())
+    expect(uploads).toHaveLength(0)
+    expect(messages).toHaveLength(0)
+
+    fireEvent.change(recipient(), { target: { value: 'bakery' } })
+    await waitFor(() => expect(send().disabled).toBe(false))
+    fireEvent.click(send())
+    await screen.findByText(/서버가 접수했습니다/)
+    expect(uploads).toEqual([file])
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ name: 'bakery', message: expect.stringContaining('위치를 옮겨 주세요') })
+    expect(messages[0]?.message).not.toContain('아침 빵')
   })
 
   it('filters DesignWaiting by searchbox query and status tabs without exposing a textbox role', async () => {

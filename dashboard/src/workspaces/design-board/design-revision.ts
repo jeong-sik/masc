@@ -10,14 +10,14 @@ import type { Reference } from './design-reference'
 import type { Design } from './design-store'
 
 interface Revision extends Writing {
-  readonly recipient: string
+  readonly recipient?: string
   readonly text: string
   readonly omitted: readonly number[]
   readonly include: Reference | null
 }
 
 type RevisionState = RequestState<Revision>
-const blank: Revision = { kind: 'writing', recipient: '', text: '', omitted: [], include: null }
+const blank: Revision = { kind: 'writing', text: '', omitted: [], include: null }
 // Changing the comparison or revisiting this drawing must not lose an outstanding request's identity.
 const requests = new WeakMap<Board, Map<string, Signal<RevisionState>>>()
 
@@ -85,20 +85,21 @@ export function RevisionRequest({ board, design, draft, reference }: {
   const { roster, people } = useRecipients()
   const body = () => {
     if (state.kind !== 'writing') return receipt(request, state, blank, people)
-    const recipient = candidates.includes(state.recipient) ? state.recipient : (candidates[0] ?? owner)
-    const available = people.some(one => one.name === recipient)
+    const recipient = state.recipient ?? owner
+    const removed = !candidates.includes(recipient)
+    const available = !removed && people.some(one => one.name === recipient)
     const words = board.pins.of(design.design).filter(one => one.draft === draft)
     const pins = words.flatMap(({ way }) => way.kind === 'kept' ? [way.pin] : [])
     const selected = pins.filter(pin => !state.omitted.includes(pin.id))
     const include = reference === state.include ? reference : null
     const ready = available && (selected.length > 0 || state.text.trim() !== '')
     return html`
-      <strong>시안 ${draft} · ${recipient}에게 수정 요청</strong>
+      <strong>시안 ${draft} · ${removed ? '수정 요청' : `${recipient}에게 수정 요청`}</strong>
       <p>원본을 유지하고 새 시안을 요청합니다.</p>
-      ${candidates.length > 1 && html`
+      ${(removed || candidates.length > 1) && html`
         <label className="db-revision-recipient">
           <span>받는 Keeper</span>
-          <select aria-label="받는 Keeper" value=${recipient}
+          <select aria-label="받는 Keeper" value=${removed ? '' : recipient}
             onChange=${({ currentTarget }: ChangeEvent<HTMLSelectElement>) => {
               request.value = {
                 ...blank,
@@ -108,6 +109,7 @@ export function RevisionRequest({ board, design, draft, reference }: {
                 recipient: currentTarget.value,
               }
             }}>
+            ${removed && html`<option value="" disabled>Keeper 선택</option>`}
             ${candidates.map(name => html`
               <option key=${name} value=${name}>
                 ${name === owner ? `${name} (만든 Keeper)` : name}
@@ -136,7 +138,8 @@ export function RevisionRequest({ board, design, draft, reference }: {
           <span>참고 자료 함께 보내기 · ${[reference.image?.file.name, reference.link?.href].filter(Boolean).join(' · ')}</span>
         </label>`}
       ${state.error && html`<p role="alert">${state.error}</p>`}
-      ${!available && (roster.kind === 'loading'
+      ${removed && html`<p role="alert">선택한 Keeper가 공유 목록에서 빠졌습니다. 받는 Keeper를 다시 선택해 주세요.</p>`}
+      ${!removed && !available && (roster.kind === 'loading'
         ? html`<p role="status">받을 Keeper를 확인하고 있습니다.</p>`
         : html`<p role="alert">${recipient}와 대화할 수 있는지 확인하지 못했습니다.</p>`)}
       <div className="db-reference-row">

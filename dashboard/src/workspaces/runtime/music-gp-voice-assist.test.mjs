@@ -3,6 +3,7 @@ import { expect, it } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { importMidiSource, midiSourcePattern } from '../../../../tools/alphatex/midi-source.mjs'
+import { ticksPerQuarter } from '../../../../tools/alphatex/score-performance.mjs'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { editPitch, noteAt, tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
 import { editBeat, editMeasure } from '../../../../tools/alphatex/studio-web/gp-rhythm.mjs'
@@ -17,7 +18,7 @@ const reopen = editor => open(editor.current.bytes)
 const head = (editor, pos = {}) => noteAt(editor.current.score, { ...at, ...pos })
 const stave = editor => editor.current.score.tracks[0].staves[0]
 const played = editor => midiSourcePattern(importMidiSource(editor.performance().bytes))
-  .notes.map(n => [n.tick, n.pitch, n.duration])
+  .notes.map(n => [n.start, n.pitch, n.duration, n.velocity])
 const ringing = { strings: [1], enabled: true, mark: 'letRing', allVoices: false }
 
 it('copies whole voices into slot four while keeping gaps, other tracks and subsequent edits independent', () => {
@@ -54,8 +55,9 @@ it('copies whole voices into slot four while keeping gaps, other tracks and subs
 })
 
 it('moves and swaps occupied and empty slots without shifting sounding attacks or deleting a different bar', () => {
-  const editor = guitar(':1 0.1 | 1.1 | 2.1')
+  const editor = guitar(':1 0.1 | :1 1.1 | :1 2.1')
   const original = played(editor)
+  expect(original.map(([start]) => start)).toEqual([0, 4 * ticksPerQuarter, 8 * ticksPerQuarter])
   editor.edit(changeVoices(at, 0, 1, 3, 'move'))
   expect(stave(editor).bars[0].voices[0].isEmpty).toBe(true)
   expect(head(editor, { voice: 3, bar: 1 }).fret).toBe(1)

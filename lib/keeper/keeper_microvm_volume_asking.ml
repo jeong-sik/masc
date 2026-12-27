@@ -8,6 +8,13 @@ module Record = Keeper_microvm_volume_record
 module Store = Keeper_ask_store
 module String_set = Set.Make (String)
 
+let applies_to ~(profile : Keeper_types_profile_sandbox.sandbox_profile)
+    ~(backend : Keeper_microvm_backend.t option) =
+  match profile with
+  | Micro_vm -> backend = Some Keeper_microvm_backend.Apple_container
+  | Docker | Remote_ssh -> false
+;;
+
 type t =
   { run : Copying.run
   ; run_helper : string list -> Unix.process_status * string * string

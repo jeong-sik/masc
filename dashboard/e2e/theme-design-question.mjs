@@ -193,7 +193,11 @@ export async function checkDesignQuestion({ page, origin, size, capture }) {
       const screen = page.viewportSize()
       await page.setViewportSize(devices['iPhone 14'].viewport)
       assert(await inSight(handIn), 'A short window must keep the button that hands them in, too')
+      assert(await inSight(named('접기')), 'A short window must not cut off the last row of buttons')
       await keep('short')
+      await press(named('접기'))
+      assert(await inSight(named('확대 200%')), 'The buttons to look with must be back when the panel is folded')
+      await press(named('맡기러 가기'))
       await page.setViewportSize(screen)
     }
     console.info(size, 'design question', what, { room: Math.round(room), ready: ready[what],

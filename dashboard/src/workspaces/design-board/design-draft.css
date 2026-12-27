@@ -90,7 +90,7 @@
 
 .db-asked:has(.db-versions[data-writing]) > p,
 .db-versions[data-writing] > :is(button, a),
-.db-view:has(.db-versions[data-writing]) > :is(.db-cushion, .db-seam) {
+.db-view:has(.db-versions[data-writing]) :is(.db-cushion, .db-seam) {
   display: none;
 }
 
@@ -104,16 +104,6 @@
 
 .db-revision-actions {
   margin-left: auto;
-}
-
-.db-beam:has(.db-revision-actions) {
-  display: flex;
-  flex-direction: column;
-  overflow-y: auto;
-}
-
-.db-beam:has(.db-revision-actions) > .db-bar {
-  flex: none;
 }
 
 .db-room :is(.db-reference, .db-revision) {

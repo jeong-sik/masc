@@ -37,29 +37,12 @@ let prior db (cut : Cut.t) log =
       | After at -> Ok (Some at, None)
       | From_start -> Ok (Some first, None)
 
-(* Reach the earlier questions through the reply and decision indexes.
-   The join in [Ask.rows] still supplies both pieces for the same thread.
-   A current question is included even if no answer was ever queued. *)
-let candidates db cut log =
-  let* at, id = prior db cut log in
-  let from =
-    "panel_asks a JOIN ( \
-       SELECT id FROM segments WHERE channel=?1 AND kind='voice' AND started_at>=?2 AND started_at<?3 \
-       UNION SELECT previous.ask_segment_id FROM segments r \
-         JOIN panel_asks previous ON previous.reply_segment_id=r.id \
-         WHERE ?8=0 AND r.channel=?1 AND r.started_at>=?2 AND r.started_at<?3 AND r.programme_key=?4 \
-       UNION SELECT ask_segment_id FROM panel_asks WHERE ?8=0 AND channel=?1 \
-         AND state IN ('declined','expired') AND updated_at<?3 \
-         AND (updated_at>=?2 OR ?9 IS NULL OR updated_at>?9 OR (updated_at=?9 AND ask_segment_id=?10)) \
-     ) candidates ON candidates.id=a.ask_segment_id" in
-  Ask.found db ~from
-    "a.channel=?1 AND q.channel=?1 AND q.programme_key=?4 AND q.started_at<?3 \
-       AND (?7 IS NULL OR q.started_at>?7) AND (?8=0 OR q.started_at>=?2) \
-       AND (?6 IS NULL OR q.start_seq<=?6) AND (?5 IS NULL OR q.started_at<?2 OR q.start_seq>?5) \
-       AND NOT EXISTS (SELECT 1 FROM channel_closures c WHERE c.channel=q.channel \
-                        AND c.closed_at=q.started_at AND c.segment_id=q.id) \
-     ORDER BY q.started_at,a.id"
-    (Cut.parameters cut @ [ Radio_store_column.real_or_null at; Db.text_or_null id ])
+let candidates db (cut : Cut.t) log =
+  let* previous = prior db cut log in
+  let after = match cut.edge with After at -> Some at | Entire | From_start -> None in
+  Ask.in_slot db ~channel:cut.slot.sh_channel ~first:cut.slot.sh_start ~past:cut.slot.sh_end
+    ~programme:(Some cut.key) ~range:cut.range ~after ~restart:(cut.edge = Cut.From_start)
+    ~previous ~order:By_question
 
 let linked_reply (cut : Cut.t) exchange (question : Laws.piece) asked =
   let ( let* ) = Option.bind in

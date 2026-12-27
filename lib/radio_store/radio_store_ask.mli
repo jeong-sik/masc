@@ -34,6 +34,18 @@ val find : Radio_store_database.t -> string -> (kept option, string) result
 val by_question : Radio_store_database.t -> string -> (kept option, string) result
 val by_reply : Radio_store_database.t -> string -> (kept option, string) result
 
+type order = By_question | By_reply
+
+val in_slot :
+  Radio_store_database.t -> channel:string -> first:int -> past:int -> programme:string option ->
+  range:(int * int) option -> after:float option -> restart:bool -> previous:(float option * string option) ->
+  order:order -> (kept list, string) result
+(** Candidates for the live recap and the closed shift. A start range
+    is exclusive at the lower bound, inclusive at the upper bound.
+    [previous] is the earliest decision that can still lead to a
+    presenter's return. Each caller checks the joined voices and actual
+    airtime before including a candidate. *)
+
 val conversation : Radio_store_database.t -> channel:string -> thread:string -> (kept list, string) result
 (** The last turn first. *)
 

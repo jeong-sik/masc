@@ -852,9 +852,12 @@ Definition latest_intact (e : exchange) (asked answered_here : bool) : bool :=
     end in
   live && survives asked (question e) && response.
 
+Definition since_close (first stopped closed : nat) :=
+  (stopped <? first) && (closed <? first).
+
 Definition continues (first stopped closed : nat) (e : exchange)
     (asked answered_here : bool) : bool :=
-  (stopped <? first) && (closed <? first) && latest_intact e asked answered_here.
+  since_close first stopped closed && latest_intact e asked answered_here.
 
 Theorem a_later_answer_cannot_reopen_a_conversation :
   forall first stopped closed e asked answered_here,
@@ -862,7 +865,7 @@ Theorem a_later_answer_cannot_reopen_a_conversation :
     stopped < first /\ closed < first.
 Proof.
   intros first stopped closed e asked answered_here H.
-  unfold continues in H. rewrite !andb_true_iff, !Nat.ltb_lt in H. tauto.
+  unfold continues, since_close in H. rewrite !andb_true_iff, !Nat.ltb_lt in H. tauto.
 Qed.
 
 Theorem no_withdrawn_question_can_continue :
@@ -900,7 +903,7 @@ Theorem an_open_question_can_continue :
 Proof.
   intros first stopped closed e q A B S Q D R.
   apply Nat.ltb_lt in A. apply Nat.ltb_lt in B.
-  unfold continues, latest_intact. cbv zeta.
+  unfold continues, since_close, latest_intact. cbv zeta.
   rewrite A, B, S, Q, R. unfold survives. rewrite D. reflexivity.
 Qed.
 
@@ -914,7 +917,7 @@ Theorem an_answered_question_can_continue :
 Proof.
   intros first stopped closed e q r id A B S Q N R D E.
   apply Nat.ltb_lt in A. apply Nat.ltb_lt in B.
-  unfold continues, latest_intact. cbv zeta.
+  unfold continues, since_close, latest_intact. cbv zeta.
   rewrite A, B, S, Q, N, R. unfold survives. rewrite D, E. reflexivity.
 Qed.
 
@@ -984,9 +987,11 @@ Proof.
   - destruct s, related, by_cut; cbn; intuition discriminate.
 Qed.
 
+Definition recorded_words (p : piece) :=
+  pc_recorded p && match pc_words p with Some _ => true | None => false end.
+
 Definition on_record (p : piece) :=
-  pc_recorded p &&
-  match pc_words p with Some _ => true | None => false end &&
+  recorded_words p &&
   match pc_status p with
   | Playing | Finished | Skipped => began p
   | Queued | Failed | Cancelled => false
@@ -995,7 +1000,7 @@ Definition on_record (p : piece) :=
 Theorem a_question_needs_its_recording :
   forall p, on_record p = true -> pc_recorded p = true /\ began p = true.
 Proof.
-  intros p H. unfold on_record in H.
+  intros p H. unfold on_record, recorded_words in H.
   apply andb_true_iff in H as [R S]. apply andb_true_iff in R as [R _].
   split; [exact R|]. destruct (pc_status p); try discriminate; exact S.
 Qed.
@@ -1052,4 +1057,125 @@ Proof.
   intros. unfold response_within.
   assert (Hcut : (at_time <? past) = false) by (apply Nat.ltb_ge; assumption).
   rewrite Hcut, andb_false_r. reflexivity.
+Qed.
+
+(** The bulletin given to a presenter counts interruptions, but only a
+    heard, uninterrupted conversation can be offered for continuation.
+    An answer may belong to a question in the preceding clock hour. *)
+
+Inductive playback := No_recording | Queued_answer | Started_answer (p : piece).
+
+Definition on_programme (key : option string) (p : piece) : bool :=
+  match key with Some id => named (pc_programme p) id | None => true end.
+
+Definition during (first past at_time : nat) : bool :=
+  (first <=? at_time) && (at_time <? past).
+
+Definition playback_of (key : option string) (first past : nat)
+    (q : piece) (asked : nat) (e : exchange) : playback :=
+  if answered (ak_state (ex_ask e)) then
+    match reply e with
+    | None => No_recording
+    | Some r =>
+        if on_programme key r then
+          match pc_started r with
+          | Some at_time =>
+              if on_record r && (at_time <? past) && follows_question q r asked at_time
+              then Started_answer r else No_recording
+          | None =>
+              if queued r && recorded_words r && during first past (pc_created r)
+              then Queued_answer else No_recording
+          end
+        else No_recording
+    end
+  else No_recording.
+
+Definition arrives_here (first : nat) (a : playback) : bool :=
+  match a with
+  | Started_answer r =>
+      match pc_started r with Some stamp => first <=? stamp | None => false end
+  | No_recording | Queued_answer => false
+  end.
+
+Definition declined_here (first past : nat) (a : ask) : bool :=
+  match ak_state a with
+  | Declined | Expired => during first past (ak_updated a)
+  | _ => false
+  end.
+
+Definition recap_turn (key : option string) (first past : nat)
+    (e : exchange) : option (piece * playback) :=
+  match question e with
+  | None => None
+  | Some q =>
+      match pc_started q with
+      | None => None
+      | Some asked =>
+          let a := playback_of key first past q asked e in
+          let carried :=
+            match key with
+            | None => false
+            | Some _ => arrives_here first a || declined_here first past (ex_ask e)
+            end in
+          if on_programme key q && on_record q && (asked <? past)
+            && ((first <=? asked) || carried)
+          then Some (q, a) else None
+      end
+  end.
+
+Definition resume_from (stopped : nat) (q r : piece) : bool :=
+  (stopped <? pc_admitted q) && on_air q && on_air r.
+
+Theorem reopening_starts_with_a_new_invitation :
+  forall first stopped closed, since_close first stopped closed = true <->
+    stopped < first /\ closed < first.
+Proof. intros. unfold since_close. rewrite andb_true_iff, !Nat.ltb_lt. tauto. Qed.
+
+Theorem a_withdrawn_guest_has_no_recording_in_the_recap :
+  forall key first past q at_time e,
+    ak_state (ex_ask e) = Withdrawn ->
+    playback_of key first past q at_time e = No_recording.
+Proof. intros. unfold playback_of. rewrite H. reflexivity. Qed.
+
+Theorem a_recalled_reply_started_before_the_cut :
+  forall key first past q at_time e r,
+    playback_of key first past q at_time e = Started_answer r ->
+    reply e = Some r /\ on_record r = true /\
+    exists stamp, pc_started r = Some stamp /\ stamp < past /\
+                  follows_question q r at_time stamp = true.
+Proof.
+  intros key first past q at_time e r H. unfold playback_of in H.
+  destruct (answered (ak_state (ex_ask e))); [| discriminate].
+  destruct (reply e) as [p |]; [| discriminate].
+  destruct (on_programme key p); [| discriminate].
+  destruct (pc_started p) as [stamp |] eqn:T.
+  - destruct (on_record p && (stamp <? past) && follows_question q p at_time stamp)
+      eqn:P; [| discriminate].
+    injection H as H. subst r. rewrite !andb_true_iff, Nat.ltb_lt in P.
+    split; [reflexivity|]. split; [tauto|]. exists stamp.
+    split; [first [reflexivity | exact T] | tauto].
+  - destruct (queued p && recorded_words p && during first past (pc_created p)); discriminate.
+Qed.
+
+Theorem no_unsounded_question_in_the_recap :
+  forall key first past e q a,
+    recap_turn key first past e = Some (q, a) ->
+    question e = Some q /\ on_record q = true.
+Proof.
+  intros key first past e q a H. unfold recap_turn in H.
+  destruct (question e) as [asked |]; [| discriminate].
+  destruct (pc_started asked); [| discriminate]. cbv zeta in H.
+  match type of H with
+  | (if ?b then _ else _) = _ => destruct b eqn:B
+  end; [| discriminate].
+  inversion H. subst. split; [reflexivity |].
+  rewrite !andb_true_iff in B. tauto.
+Qed.
+
+Theorem no_interrupted_piece_can_prompt_a_return :
+  forall stopped q r, resume_from stopped q r = true ->
+    stopped < pc_admitted q /\ on_air q = true /\ on_air r = true.
+Proof.
+  intros stopped q r H. unfold resume_from in H.
+  rewrite !andb_true_iff, Nat.ltb_lt in H. tauto.
 Qed.

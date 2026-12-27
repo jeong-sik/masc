@@ -66,6 +66,13 @@ val opening :
 
 val latest_turn : Radio_store_database.t -> string -> (kept option, string) result
 
+type closure = private { channel : string; stopped : int; closed : int }
+
+val closure : Radio_store_database.t -> channel:string -> now:float -> (closure, string) result
+val since_close : Radio_store_database.t -> closure -> thread:string -> (bool, string) result
+(** Did this conversation open after the last effective stop? The
+    admission number of the opening question controls this decision. *)
+
 val continuing :
   Radio_store_database.t -> channel:string -> thread:string -> now:float ->
   matches:(Radio_store_piece.kept -> (bool, string) result) -> (kept option, string) result

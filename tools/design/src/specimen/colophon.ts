@@ -98,7 +98,7 @@ ${open.length ? `<p>${says.open}: ${open.map(facet => says[facet]).join(', ')}</
 
 export const colophonStyle = (facts: Facts): string => `.colophon { isolation: isolate; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: ${distance(facts, 'gap').css} 1.4em; padding: ${distance(facts, 'gap.section').css} ${edgeOf(facts).css}; line-height: 1.75 }
 .colophon > * { grid-column: 1 / -1 } .facet { display: grid; grid-template-columns: subgrid; row-gap: 0; align-items: baseline }
-.facet p { text-wrap: wrap } .entry { display: inline-block; vertical-align: top; margin-inline-end: 1.4em }
+.facet p { display: flex; flex-wrap: wrap; column-gap: 1.4em; text-wrap: wrap }
 .mark { display: inline-block; width: 2.4em; margin-inline: .3em .1em }
 .dab { width: 1em; height: .8em } .length { height: .7em; background: currentColor } .corner, .cast { height: 1em; vertical-align: -.15em } .corner { background: currentColor }
 .cast { position: relative; z-index: -1; margin-inline: .8em .6em } .stroke { vertical-align: .3em; border-block-start: ${facts.decided.values.has('rule.width') ? v('rule.width') : '1px'} solid }

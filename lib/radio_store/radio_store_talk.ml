@@ -210,17 +210,29 @@ let recorded_close db ~channel ~now =
       [ Db.text channel; Db.real now ] (fun row -> Db.number_at row 0) in
   Db.only rows
 
+type closure = { channel : string; stopped : int; closed : int }
+
+let closure db ~channel ~now =
+  let* stopped = number_in db (closed_through channel) in
+  let+ closed = recorded_close db ~channel ~now in
+  { channel; stopped; closed }
+
+let since_close db barrier ~thread =
+  let+ first = opening_index db ~channel:barrier.channel ~thread in
+  match first with
+  | Some admitted -> Laws.since_close admitted barrier.stopped barrier.closed
+  | None -> false
+
 let continuing db ~channel ~thread ~now ~matches =
   let* first = opening_index db ~channel ~thread in
   let* latest = latest_turn db thread in
   match first, latest with
   | Some first, Some kept when String.equal kept.ask.ak_channel channel ->
-    let* stopped = number_in db (closed_through channel) in
-    let* closed = recorded_close db ~channel ~now in
+    let* barrier = closure db ~channel ~now in
     let check = Option.fold ~none:(Ok false) ~some:matches in
     let* asked = check kept.question in
     let+ answered = check kept.reply in
-    if Laws.continues first stopped closed (exchange kept) asked answered then Some kept else None
+    if Laws.continues first barrier.stopped barrier.closed (exchange kept) asked answered then Some kept else None
   | (None | Some _), (None | Some _) -> Ok None
 
 let stopped_at db ~channel =

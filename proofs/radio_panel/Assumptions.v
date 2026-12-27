@@ -35,3 +35,8 @@ Print Assumptions a_carried_turn_needs_a_new_event.
 Print Assumptions no_earlier_start_is_a_reply.
 Print Assumptions in_slot_replies_have_the_recorded_start_number.
 Print Assumptions no_reply_at_or_after_the_cut.
+Print Assumptions reopening_starts_with_a_new_invitation.
+Print Assumptions a_withdrawn_guest_has_no_recording_in_the_recap.
+Print Assumptions a_recalled_reply_started_before_the_cut.
+Print Assumptions no_unsounded_question_in_the_recap.
+Print Assumptions no_interrupted_piece_can_prompt_a_return.

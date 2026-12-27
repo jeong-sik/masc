@@ -87,9 +87,28 @@ let format_karma_badge ~lang (p : Wire_board.board_post) =
   if String.equal karma_part "" then score_part
   else score_part ^ Typography.sep_dot ^ karma_part
 
+let board_keys (model : Model.t) (post : Wire_board.board_post option) =
+  let reply, vote =
+    match post with
+    | Some p when Rbac.is_allowed model.auth_session Rbac.Workspace_write ->
+        let reply =
+          match Knowledge_board_store.comment_refusal ~post_id:p.id model.knowledge with
+          | Some _ -> None
+          | None -> Some (Say.make ~ko:"[c] 답글" ~en:"[c] Reply")
+        in
+        (reply, Some (Say.make ~ko:"+ / - 투표(2회)" ~en:"+ / - Vote (2x)"))
+    | Some _ | None -> (None, None)
+  in
+  let with_actions navigation =
+    Say.concat ~sep:Typography.sep_dot
+      (navigation :: List.filter_map Fun.id [ reply; vote ])
+  in
+  (reply, with_actions)
+
 let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
     ~lang ~now_unix ~(model : Model.t) ~(k : Knowledge_state.t)
     (post_opt : Wire_board.board_post option) ~focused =
+  let reply, with_actions = board_keys model post_opt in
   let chain_subtitle (p : Wire_board.board_post) =
     let hearth_s =
       match p.hearth with Some h -> "#" ^ h | None -> "#general"
@@ -133,19 +152,12 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
           H.make_badge ~glyph:Glyph.Delta_up ~tone:Theme.Status_ok
             (format_karma_badge ~lang p)
         in
-        let can_board_write =
-          Rbac.is_allowed model.auth_session Rbac.Workspace_write
-        in
         let hotkey =
           match selected with
           | Some _ ->
-              if can_board_write then
-                Say.make
-                  ~ko:"[v] 본문 · < / > 댓글 이동 · [c] 답글 · + / - 투표(2회)"
-                  ~en:"[v] Post · < / > Comment · [c] Reply · + / - Vote (2x)"
-              else
-                Say.make ~ko:"[v] 본문 · < / > 댓글 이동"
-                  ~en:"[v] Post · < / > Comment"
+              with_actions
+                (Say.make ~ko:"[v] 본문 · < / > 댓글 이동"
+                   ~en:"[v] Post · < / > Comment")
           | None -> Say.make ~ko:"[v] 본문" ~en:"[v] Post"
         in
         let inner =
@@ -260,9 +272,6 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
     | None -> false
   in
   let inner =
-    let can_board_write =
-      Rbac.is_allowed model.auth_session Rbac.Workspace_write
-    in
     let img_hint_ko = if has_board_images then " · [M] 이미지" else "" in
     let img_hint_en = if has_board_images then " · [M] Image" else "" in
     Card.draw ~cache grid ~rect ~theme
@@ -270,13 +279,9 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
          ~hotkey:
            (Say.resolve lang
               (if zoomed then
-                 if can_board_write then
-                   Say.make
-                     ~ko:("[v] 댓글 전문 · < / > 댓글 · [c] 답글 · +/- 투표" ^ img_hint_ko)
-                     ~en:("[v] Comments · < / > Step · [c] Reply · +/- Vote" ^ img_hint_en)
-                 else
-                   Say.make ~ko:("[v] 댓글 전문 · < / > 댓글" ^ img_hint_ko)
-                     ~en:("[v] Comments · < / > Step" ^ img_hint_en)
+                 with_actions
+                   (Say.make ~ko:("[v] 댓글 전문 · < / > 댓글" ^ img_hint_ko)
+                      ~en:("[v] Comments · < / > Step" ^ img_hint_en))
                else
                  Say.make
                    ~ko:("[Enter/z] 확대 · [v] 댓글 전문 · < / > 댓글" ^ img_hint_ko)
@@ -306,13 +311,7 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
         let vis_part =
           if String.equal vis "" then "" else Typography.sep_dot ^ vis
         in
-        (* A row of the list does not name the later post of a closed one.
-           The read of its thread does. *)
-        let extras =
-          match Observed.to_option k.active_thread with
-          | Some (tp, _) when String.equal tp.Wire_board.id p.id -> tp.extras
-          | Some _ | None -> p.extras
-        in
+        let extras = Knowledge_board_store.post_extras p k in
         let closed_tag =
           match extras with
           | Some
@@ -704,10 +703,12 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                         in
                         H.draw_divider ~grid ~rect:content ~y:!y ~theme
                           ~label:
-                            (Printf.sprintf "%s (%s) · [c] %s"
+                            (Printf.sprintf "%s (%s)%s"
                                (Say.resolve lang (Say.make ~ko:"댓글" ~en:"Comments"))
                                page_s
-                               (Say.resolve lang (Say.make ~ko:"댓글" ~en:"Reply")))
+                               (match reply with
+                                | Some key -> Typography.sep_dot ^ Say.resolve lang key
+                                | None -> ""))
                           ();
                         incr y
                       end
@@ -913,16 +914,14 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Some { Wire_board.line = None; _ } | None ->
           false
     in
+    let _, with_actions = board_keys model selected_post in
     let space_hint =
       if has_expandable_chain then
-        Say.make ~ko:"[→/Tab] 댓글 · [Space] 계승 · [c] 댓글 · + / - 투표(2회)"
-          ~en:"[→/Tab] Comments · [Space] Chain · [c] Reply · + / - Vote(2x)"
+        Say.make ~ko:"[→/Tab] 댓글 · [Space] 계승" ~en:"[→/Tab] Comments · [Space] Chain"
       else if k.board_signal_only then
-        Say.make ~ko:"[→/Tab] 댓글 · [s] 전체 · [c] 댓글 · + / - 투표(2회)"
-          ~en:"[→/Tab] Comments · [s] All · [c] Reply · + / - Vote(2x)"
+        Say.make ~ko:"[→/Tab] 댓글 · [s] 전체" ~en:"[→/Tab] Comments · [s] All"
       else
-        Say.make ~ko:"[→/Tab] 댓글 · [s] 신호만 · [c] 댓글 · + / - 투표(2회)"
-          ~en:"[→/Tab] Comments · [s] Signal · [c] Reply · + / - Vote(2x)"
+        Say.make ~ko:"[→/Tab] 댓글 · [s] 신호만" ~en:"[→/Tab] Comments · [s] Signal"
     in
     let more_sub =
       match Observed.to_option k.board with
@@ -933,7 +932,7 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     let list_inner =
       Card.draw ~cache grid ~rect:panes.list ~theme
         (H.card_spec ?subtitle:more_sub ~focused:(Pane_focus.pane_focused model 0)
-           ~hotkey:(Say.resolve lang space_hint)
+           ~hotkey:(Say.resolve lang (with_actions space_hint))
            list_title)
     in
     if not (Rect.is_empty list_inner) then begin
@@ -1163,7 +1162,7 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                      | Some _ | None -> ()
                    end;
                    let closed_prefix =
-                     match p.extras with
+                     match Knowledge_board_store.post_extras p k with
                      | Some { Wire_board.closed_by = Some _; _ } -> "[CLOSED] "
                      | Some { Wire_board.closed_by = None; _ } | None -> ""
                    in

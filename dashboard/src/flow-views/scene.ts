@@ -92,16 +92,21 @@ export interface ScenePassage {
   readonly lost: SceneLost | null
 }
 
+export interface SceneEvent {
+  /** The source port's opaque address, independent of its display name. */
+  readonly key: string
+  readonly title: string
+  /** Null when the server has not reported whether this port can emit. */
+  readonly produced: boolean | null
+}
+
 /** Every cable of a flow that runs from one module to one other. */
 export interface SceneLine extends ScenePassage {
   /** Stays the same while both ends stay. */
   readonly id: string
   readonly from: SceneEnd
   readonly to: SceneEnd
-  /** The display names of the events it carries. */
-  readonly carries: readonly string[]
-  /** Those of `carries` that nobody sends any more. */
-  readonly silent: readonly string[]
+  readonly events: readonly SceneEvent[]
 }
 
 /** Every line of a flow that ends at one module. Its waiting rows are the receiver's, whoever sent them. */

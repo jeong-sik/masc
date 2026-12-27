@@ -1,9 +1,11 @@
 /** One line from an event to a Keeper: why it cannot be laid, and what is said about one that is. */
 
 import { inJack, moduleAddrKey, outJack, type ParsedModuleAddr } from '../../../lib/patchbay-address'
+import { parseEffectFilter, sameEffectFilter } from '../../../patchbay/patchbay-effect-filter'
+import { hasGate, sameGate } from '../../../patchbay/patchbay-gate'
 import {
   canConnectJacks, humanFilterLabel, humanGateLabel, parseInJack, parseOutJack, patchRequiresOperatorAuthority,
-  rejectReasonCode, WAKE_OPTIONS, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
+  rejectReasonCode, WAKE_OPTIONS, type JackRejectReason, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
 } from '../../../patchbay/patchbay-model'
 import { boundEvent, groupNames } from './lane-events'
 
@@ -21,18 +23,27 @@ export interface LaneFacts {
   readonly takenIds: Iterable<string>
 }
 
-export const ALREADY = rejectReasonCode('duplicate_cable')
+export type LineRefusal =
+  | { readonly kind: 'port'; readonly reason: JackRejectReason }
+  | { readonly kind: 'detail'; readonly words: string }
+
+export const ALREADY: LineRefusal = { kind: 'port', reason: 'duplicate_cable' }
+const detail = (words: string): LineRefusal => ({ kind: 'detail', words })
+
+export function refusalWords(why: LineRefusal): string {
+  return why.kind === 'port' ? rejectReasonCode(why.reason) : why.words
+}
 
 export function keeperInbox(keeper: string): string {
   return inJack(moduleAddrKey({ kind: 'keeper', name: keeper }), 'inbox')
 }
 
 /** The server has already evaluated the stored document for this reader. */
-export function flowRefusal(flow: PatchbayPatch): string | null {
+export function flowRefusal(flow: PatchbayPatch): LineRefusal | null {
   if (flow.access?.editable === true) return null
-  if (flow.access?.owner?.mine === false) return '다른 사람의 흐름입니다'
-  if (flow.operatorAuthority) return '관리자만 바꿀 수 있습니다'
-  return '지금은 바꿀 수 없습니다'
+  if (flow.access?.owner?.mine === false) return detail('다른 사람의 흐름입니다')
+  if (flow.operatorAuthority) return detail('관리자만 바꿀 수 있습니다')
+  return detail('지금은 바꿀 수 없습니다')
 }
 
 /**
@@ -64,8 +75,8 @@ function bringing(
   const sender = parseOutJack(jack)?.owner
   const every = sender === undefined ? null : outJack(moduleAddrKey(sender), 'all')
   return cables.find((cable) => {
-    if ((cable.fromJack !== jack && cable.fromJack !== every) || cable.gate !== null) return false
-    if (cable.whenFilter !== 'any' && cable.whenFilter !== '') return false
+    if (cable.fromJack !== jack && cable.fromJack !== every) return false
+    if (hasGate(cable.gate) || parseEffectFilter(cable.whenFilter).kind !== 'every') return false
     if (cable.excludeActor && (sender === undefined || !CAUSED_BY_NOBODY.has(sender.kind))) return false
     const to = parseInJack(cable.toJack)
     if (to?.target.kind === 'keeper') return to.port.kind === 'keeper_inbox' && to.target.name === keeper
@@ -83,32 +94,41 @@ export function lineRefusal(
   others: readonly PatchbayCable[],
   jack: string,
   keeper: string,
-): string | null {
-  if (!facts.keepers.has(keeper)) return '없는 Keeper입니다'
+): LineRefusal | null {
+  if (!facts.keepers.has(keeper)) return detail('없는 Keeper입니다')
   const never = boundEvent(jack) ?? withheldFrom(facts, flow, keeper)
-  if (never !== null) return never
+  if (never !== null) return detail(never)
   const peers = flow.enabled ? patches.patches.filter((peer) => peer.enabled && peer.id !== flow.id) : []
   const check = canConnectJacks(jack, keeperInbox(keeper), flow.utilities, others, {
     isAdmin: facts.isAdmin, owned: flow.access?.owner != null, peerEnabledPatches: peers,
   })
-  if (!check.ok) return rejectReasonCode(check.reason)
+  if (!check.ok) return { kind: 'port', reason: check.reason }
   const beside = bringing(facts, patches, flow, others, jack, keeper)
   if (beside !== undefined) {
     const target = parseInJack(beside.toJack)?.target
-    return target?.kind === 'group' ? `${groupNames(patches).get(target.id) ?? target.id} 그룹으로 이미 받습니다` : '이미 모든 이벤트를 받습니다'
+    return detail(target?.kind === 'group' ? `${groupNames(patches).get(target.id) ?? target.id} 그룹으로 이미 받습니다` : '이미 모든 이벤트를 받습니다')
   }
   const carried = peers.some((peer) => bringing(facts, patches, peer, peer.cables, jack, keeper) !== undefined)
-  return carried ? '다른 흐름이 이미 전합니다' : null
+  return carried ? detail('다른 흐름이 이미 전합니다') : null
 }
 
 export function wakeLabel(cable: PatchbayCable): string {
   return WAKE_OPTIONS.find((option) => option.mode === cable.wake)?.label ?? cable.wake
 }
 
+/** The settings copied to a new Keeper cable, including who may receive it. */
+export type DeliverySettings = Pick<PatchbayCable, 'wake' | 'excludeActor' | 'whenFilter' | 'gate'>
+
+export function sameDelivery(a: DeliverySettings, b: DeliverySettings): boolean {
+  return a.wake === b.wake && a.excludeActor === b.excludeActor
+    && sameGate(a.gate, b.gate) && sameEffectFilter(a.whenFilter, b.whenFilter)
+}
+
 export function conditionLabel(patches: PatchbaySnapshot, cable: PatchbayCable): string | null {
   const parts = [
-    ...(cable.whenFilter === 'any' || cable.whenFilter === '' ? [] : [humanFilterLabel(cable.whenFilter)]),
-    ...(cable.gate === null ? [] : [humanGateLabel(cable.gate, groupNames(patches))]),
+    ...(cable.excludeActor ? ['작성자 본인 제외'] : []),
+    ...(parseEffectFilter(cable.whenFilter).kind === 'every' ? [] : [humanFilterLabel(cable.whenFilter)]),
+    ...(hasGate(cable.gate) ? [humanGateLabel(cable.gate, groupNames(patches))] : []),
   ]
   return parts.length > 0 ? parts.join(' · ') : null
 }

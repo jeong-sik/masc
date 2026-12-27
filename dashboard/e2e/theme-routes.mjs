@@ -10,6 +10,7 @@ import { boardSearch, missingPortraits, reviewedSubmission, searchTerm } from '.
 import { waitForColours } from './theme-inspection.mjs'
 import { documentId } from './theme-route-fixtures.mjs'
 import { checkLegibility } from './theme-legibility.mjs'
+import { checkKeeperLimits } from './theme-keeper-limits.mjs'
 
 // Wait inside the workspace for its own data, a filter, or an action. The
 // navigation and the address both change before the previous view unmounts.
@@ -409,6 +410,7 @@ async function checkView(page, choose, view, result, captureTheme, screenshot) {
     await summary.press('Space', wait)
     await reason.waitFor({ ...wait, state: 'hidden' })
   }
+  if (path === ROUTE.keepers) await checkKeeperLimits(page, screenshot, wait)
   const failures = await main.locator(
     '.ap-error[role=alert]:visible, .ap-inline-alert--err:visible, .kn-notice--err:visible, .wk-notice--err:visible, ' +
     '[data-testid=addon-subscriptions-unread]:visible, [data-testid=connector-load-error-panel]:visible',

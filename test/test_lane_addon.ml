@@ -2352,6 +2352,36 @@ export = [%S]
     (String_util.contains_substring keeper_unready_msg failed_id);
   detach config failed_id;
   await_unlisted clock config failed_id;
+  (* A name can be ambiguous to a Keeper and still have exactly one
+     provider for an external caller. Both the inventory and dispatch
+     have to decide over the installations this caller can use. *)
+  let call_live sender = request ~sender "tools/call"
+    (`Assoc ["name",`String live_tool;"arguments",`Assoc []]) in
+  let duplicate = attach_keeper_only "duplicate" live_tool in
+  await clock (fun () -> int "observation_seq" (instance config duplicate) > 0);
+  let before = List.length !(state.principals) in
+  let hidden = call_live external_agent |> member "error" |> text "message" in
+  let keeper_conflict = call_live keeper_bearer |> member "error" |> text "message" in
+  List.iter (fun id ->
+    check bool "an external conflict discloses no Keeper installation" false
+      (String_util.contains_substring hidden id);
+    check bool "the Keeper sees both conflicting providers" true
+      (String_util.contains_substring keeper_conflict id)) [live_id; duplicate];
+  check Alcotest.int "neither call reached a worker" before (List.length !(state.principals));
+  detach config duplicate;
+  await_phase clock config duplicate "detached";
+  let shared = attach_exporting config dir "shared" [live_tool] in
+  await clock (fun () -> int "observation_seq" (instance config shared) > 0);
+  check (list string) "a hidden provider cannot mask an external tool" [live_tool]
+    (listed ~sender:external_agent [live_tool]);
+  check (list string) "both providers still conflict for a Keeper" []
+    (listed ~sender:keeper_bearer [live_tool]);
+  let served = call_live external_agent |> member "result" |> member "content"
+    |> Yojson.Safe.Util.to_list |> List.map (text "text") in
+  check (list string) "only the shared worker answers" [shared] served;
+  check Alcotest.int "the external call ran exactly once" (before + 1) (List.length !(state.principals));
+  detach config shared;
+  await_phase clock config shared "detached";
   detach config live_id;
   await_phase clock config live_id "detached")
 

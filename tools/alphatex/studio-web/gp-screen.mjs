@@ -1,4 +1,5 @@
 import { scoreDesign } from './gp-design-panel.mjs'
+import { stylesheetPanel } from './gp-stylesheet-panel.mjs'
 import { ConcertKeyError, concertPlan } from './gp-concert.mjs'
 
 // These settings are local to an editing window. A visible part can be
@@ -105,9 +106,10 @@ export function screenView(engine, current, index, profile, options, cache = {})
   }
 }
 
-export function scoreScreen(ui, dialog, { engine, current, position, redraw, playbackView, fail, commit, reading, apply }) {
+export function scoreScreen(ui, dialog, { engine, current, position, redraw, playbackView, fail, commit, reading, apply, applyStyle }) {
   let state = defaults(), controls = new WeakMap()
   const design = scoreDesign({ current, commit, apply, fail })
+  let stylesheet
   const notation = {}
   const file = ui.profile.querySelector('[value="score-tab"]')
   const fileLabel = file.textContent, profileHint = ui.profile.title
@@ -218,7 +220,7 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, pla
           <option value="Automatic">악보에 맞춤</option><option value="Hidden">숨김</option>
           <option value="ShowWithBars">빔으로 묶기</option><option value="ShowWithBeams">하나씩 표시</option>
         </select></label>
-        <label>마디 번호<input data-view="numbers" type="checkbox"></label>
+        <label>마디 번호 허용<input data-view="numbers" type="checkbox"></label>
         <label>재생 표시<select data-view="cursor">
           <option value="smooth">부드럽게 이동</option><option value="beat">박마다 이동</option>
           <option value="bar">마디만</option><option value="none">숨김</option>
@@ -286,6 +288,8 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, pla
         update({ parts: 'picked', chosen: new Set(keep) }, move)
       }
     }
+    stylesheet ??= stylesheetPanel({ current, commit, applyStyle })
+    host.append(stylesheet())
     if (prior) el(prior)?.focus({ preventScroll: true })
     host.scrollTop = scroll
     controls.set(host.firstElementChild, { snapshot, state, track: pos.track, bar: pos.bar })

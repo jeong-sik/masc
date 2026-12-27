@@ -192,11 +192,14 @@ val slack_files_to_fields : slack_files -> (string * Yojson.Safe.t) list
 
 val blocks_of_args :
   surface:string -> Yojson.Safe.t -> (rich_block list option, string) result
-(** Decode the optional [blocks] tool argument: Slack Block Kit blocks for
-    chat.postMessage. Slack-only, and the array must be non-empty. The blocks
-    themselves are checked as part of the message they go out in, once their
-    secrets are masked ({!Keeper_surface_slack_post.slack_post_blocks}).
-    Content stays the notification fallback text. *)
+(** The Slack Block Kit blocks a post's arguments ask for: [blocks] as it is
+    given, or the shipped [template] filled with [values]
+    ({!Slack_template.fill}). Slack-only, one of the two, and the array must be
+    non-empty. The blocks themselves are checked as part of the message they go
+    out in, once their secrets are masked
+    ({!Keeper_surface_slack_post.slack_post_blocks}), so an approval holds the
+    filled blocks and never the template's name. Content stays the notification
+    fallback text. *)
 
 type delivery_target =
   | Delivered_to_native of Keeper_native_origin_reply.t

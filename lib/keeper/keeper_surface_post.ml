@@ -331,21 +331,47 @@ let slack_files_to_fields = function
   | Slack_text_only -> []
   | Slack_files (first, rest) -> [ attachment_ids_field (first :: rest) ]
 
+let blocks_of_template ~id values =
+  let { Slack_template_catalog.templates; refused = _ } = Slack_template_catalog.shipped () in
+  match List.find_opt (fun template -> String.equal (Slack_template.id template) id) templates with
+  | None ->
+    Error
+      (Printf.sprintf "there is no template %S; the templates are %s" id
+         (String.concat ", " (List.map Slack_template.id templates)))
+  | Some template ->
+    Slack_template.fill template values
+    |> Result.map_error (fun error ->
+      Printf.sprintf "template %s: %s" id (Slack_template.fill_error_to_string error))
+
 let blocks_of_args ~surface args =
+  let open Result.Syntax in
   match args with
   | `Assoc fields ->
-    (match List.filter (fun (name, _) -> name = "blocks") fields with
-     | [] -> Ok None
-     | [ (_, `List items) ] ->
-       if
-         Keeper_continuation_channel.kind_of_channel_word surface
-         <> Keeper_continuation_channel.Kind_slack
-       then Error "blocks is supported only for Slack posts"
-       else if items = [] then
-         Error "blocks must not be empty; omit it to render content instead"
-       else Ok (Some items)
-     | [ _ ] -> Error "blocks must be an array of Block Kit block objects"
-     | _ -> Error "blocks must not be repeated")
+    let once name =
+      match List.filter (fun (field, _) -> String.equal field name) fields with
+      | [] -> Ok None
+      | [ (_, value) ] -> Ok (Some value)
+      | _ :: _ :: _ -> Error (name ^ " must not be repeated")
+    in
+    let* blocks = once "blocks" in
+    let* template = once "template" in
+    let* values = once "values" in
+    (match blocks, template, values with
+     | None, None, None -> Ok None
+     | (Some _, _, _ | _, Some _, _ | _, _, Some _)
+       when Keeper_continuation_channel.kind_of_channel_word surface
+            <> Keeper_continuation_channel.Kind_slack ->
+       Error "blocks, template and values are supported only for Slack posts"
+     | Some (`List []), None, None ->
+       Error "blocks must not be empty; omit it to render content instead"
+     | Some (`List items), None, None -> Ok (Some items)
+     | Some _, None, None -> Error "blocks must be an array of Block Kit block objects"
+     | Some _, _, _ ->
+       Error "blocks cannot be given together with template or values"
+     | None, Some (`String id), Some (`Assoc values) ->
+       Result.map Option.some (blocks_of_template ~id values)
+     | None, _, _ ->
+       Error "a template needs its id in template and an object of its slots' values in values")
   | _ -> Error "keeper_surface_post arguments must be an object"
 
 let message_matches_target target (message : Keeper_chat_store.chat_message) =

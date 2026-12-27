@@ -11,8 +11,8 @@ rendered natively by Discord and by Slack's Block Kit markdown block. To \
 create a real highlighted user mention, pass stable participant ids (on \
 Slack, also the channel's members) \
 in mention_user_ids; never guess ids from display names. A Slack post may \
-reply inside an existing thread (thread_ts), carry Block Kit blocks, or upload \
-files (attachment_ids), and a Discord post may carry a Components V2 layout, files (attachment_ids) or \
+reply inside an existing thread (thread_ts), carry Block Kit blocks (blocks, or \
+a template MASC fills), or upload files (attachment_ids), and a Discord post may carry a Components V2 layout, files (attachment_ids) or \
 one voice message (as_voice_message); see those parameters. Posting to an unbound surface is an error. These endpoints \
 are read by a person, so an unchanged status reposted every cycle crowds \
 their view and says nothing the previous one did not; when there is nothing \
@@ -118,6 +118,23 @@ shared, and the post can be sent again."""
 
 [params.items]
 type = "object"
+
+[[params]]
+name = "template"
+type = "string"
+description = """
+Id of a Slack message template to send instead of blocks. MASC checks values \
+and builds the blocks, so a wrong value is refused before anything is sent. \
+keeper_surface_read with surface='slack' and mode='templates' lists the ids, \
+their slots and an example. Slack surface only."""
+
+[[params]]
+name = "values"
+type = "object"
+description = """
+The template's values by slot name, such as {"title": "Overdue", \
+"page_size": 10, "rows": [["Key", "Days"], ["PK-1", 3]]}. Leave an optional \
+slot out to drop its block."""
 
 [[params]]
 name = "components"

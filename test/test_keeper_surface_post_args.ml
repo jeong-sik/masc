@@ -631,6 +631,34 @@ let test_blocks_args_decode () =
   | Error _ -> ()
   | Ok _ -> fail "more than max_rich_blocks blocks were accepted"
 
+(* A template becomes blocks where [blocks] is read, so masking, the limits and
+   the approval that follow see one shape. *)
+let test_template_args_become_blocks () =
+  let decode ?(surface = "slack") fields = SP.blocks_of_args ~surface (`Assoc fields) in
+  let template id = "template", `String id in
+  let values fields =
+    "values", `Assoc (List.map (fun (name, text) -> name, `String text) fields)
+  in
+  let whole = values [ "title", "배포 끝"; "detail", "샌드박스 2에 올렸어요" ] in
+  (match decode [ template "notification"; whole ] with
+   | Ok (Some blocks) ->
+     check (list string) "the optional footer that was left out has no block"
+       [ "header"; "section" ]
+       (List.map (fun block -> Yojson.Safe.Util.(to_string (member "type" block))) blocks)
+   | Ok None -> fail "the template was not read"
+   | Error message -> fail message);
+  List.iter
+    (fun (label, decoded) -> check bool label true (Result.is_error decoded))
+    [ "a missing value", decode [ template "notification"; values [ "title", "배포 끝" ] ]
+    ; "an unknown template", decode [ template "no_such"; whole ]
+    ; "a template without values", decode [ template "notification" ]
+    ; "values without a template", decode [ whole ]
+    ; ( "a template beside blocks"
+      , decode [ template "notification"; whole; "blocks", `List [ block () ] ] )
+    ; ( "a template outside Slack"
+      , decode ~surface:"discord" [ template "notification"; whole ] )
+    ]
+
 (* A question button under words the Keeper chose would record an answer to a
    question its reader never saw. *)
 let test_nested_block_limits_and_replay () =
@@ -734,6 +762,8 @@ let suites =
             test_thread_ts_args_decode
       ; test_case "blocks decode closes its domain" `Quick
             test_blocks_args_decode
+      ; test_case "a template becomes blocks or is refused" `Quick
+            test_template_args_become_blocks
       ; test_case "nested blocks and reserved controls on replay" `Quick
             test_nested_block_limits_and_replay
       ; test_case "blocks cannot carry question buttons" `Quick

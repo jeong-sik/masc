@@ -66,7 +66,7 @@ val image_unresolved_message : Keeper_sandbox_image_resolver.error -> string
 
 val image : t -> (string, Keeper_sandbox_image_resolver.error) result
 
-val docker_container_name_for_image : t -> image:string -> string
+val docker_container_name : t -> launch:Keeper_sandbox_docker_launch.t -> string
 
 module For_testing :
   sig

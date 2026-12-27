@@ -111,7 +111,9 @@ let image t = t.image
    a keeper whose network config changed must not adopt a container wired to
    the old network. The resolved image reference is also part of the
    coordinate: a newly promoted build must not adopt the old image. This
-   distinguishes references, not mutations behind the same tag. So is the host
+   distinguishes references, not mutations behind the same tag. The resource
+   arguments belong to the same coordinate because starting a stopped guest
+   retains its creation limits. The name also includes the host
    folder of the mounted account files: Docker looks the mounts of a container
    up again, by their names, each time it starts the container. An earlier
    version mounted those files from the tree that the Keeper writes, and what
@@ -120,13 +122,13 @@ let image t = t.image
    turn runtimes keep their cached container until that turn ends. Teardown
    lists by label rather than by name and takes all builds that remain: a new
    turn cannot know whether another turn still uses an older container. *)
-let docker_container_name_for_image (t : t) ~image =
+let docker_container_name (t : t) ~launch =
   Keeper_sandbox_container_name.make
     (Keeper_sandbox_container_name.Docker_persistent
        { keeper_name = t.meta.name
        ; network_mode = t.network_mode
        ; base_path = t.config.base_path
-       ; image
+       ; launch
        ; user_identity_dir =
            Keeper_sandbox_runtime.docker_user_identity_dir
              ~base_path:t.config.base_path
@@ -159,7 +161,7 @@ module For_testing = struct
 
   let keeper_docker_container_name t =
     match t.image with
-    | Ok image -> docker_container_name_for_image t ~image
+    | Ok image -> docker_container_name t ~launch:(Keeper_sandbox_docker_launch.resolve ~image)
     | Error error -> invalid_arg (image_unresolved_message error)
   let policy_route_holds = policy_route_holds
   let microvm_adoption = microvm_adoption

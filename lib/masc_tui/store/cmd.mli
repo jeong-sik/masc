@@ -261,6 +261,7 @@ type post_request =
     }
   | Post_gate_resolution of {
       id : string;
+      via : Wire_gate.decision_route;
       approved : bool;
       reason : string option;
     }

@@ -197,6 +197,7 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   (* Which Keepers this account answers is on their rows
      ([Rbac.Keeper_answer]), read before the command is made. *)
   | Cmd.Post_ask_answer _
+  | Cmd.Post_gate_resolution { via = Keeper_review; _ }
   | Cmd.Post_tool_approval _ ->
       Rbac.Workspace_write
   (* Admin_only mutations (including D4 host-affecting connector/addon routes) *)
@@ -213,7 +214,7 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_lane_addon_retain _
   | Cmd.Post_prompt_override _
   | Cmd.Post_tui_preference _
-  | Cmd.Post_gate_resolution _
+  | Cmd.Post_gate_resolution { via = Dashboard_gate; _ }
   | Cmd.Post_goal_confirmation _
   | Cmd.Post_verification_verdict _
   | Cmd.Post_memory_act _
@@ -355,6 +356,7 @@ let route_access_of_inline_action : Nav.inline_action_kind -> Rbac.route_access
   | Nav.Goal_upsert_form _
   | Nav.Goal_drop _
   | Nav.Goal_measure_form _
+  | Nav.Gate_reject _
   | Nav.Addon_invoke_action _
   | Nav.Addon_act_form _ ->
       Rbac.Workspace_write
@@ -377,7 +379,6 @@ let route_access_of_inline_action : Nav.inline_action_kind -> Rbac.route_access
   | Nav.Addon_decl_form _
   | Nav.Wiki_edit_form
   | Nav.Prompt_override_form _
-  | Nav.Gate_reject _
   | Nav.Verification_reject _
   | Nav.Harness_overrule _
   | Nav.Task_cancel _

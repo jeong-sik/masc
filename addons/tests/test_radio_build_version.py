@@ -48,6 +48,24 @@ class ReadingTests(unittest.TestCase):
             with self.subTest(masc):
                 self.assertEqual(self.version(masc), "unknown")
 
+    def test_bad_publication_fields_do_not_stop_startup_or_identify_a_build(self) -> None:
+        for changes in (
+            {"source": None}, {"source": "abc"}, {"commit": 42}, {"commit": "unknown"},
+            {"commit": None}, {"changed_at": None}, {"changed_at": "yesterday"},
+            {"changed_at": False}, {"changed_at": -1}, {"commit": "b" * 64},
+        ):
+            with self.subTest(changes=changes), self.assertLogs("radio.build_version", "WARNING"):
+                self.record(**changes)
+                for source in (SOURCE, OTHER):
+                    self.assertEqual(readings(self.package, {MASC_SOURCE: f"{source}@{CHANGED}"}),
+                                     {"radio_version": "unknown"})
+
+    def test_a_long_object_id_matches_the_build(self) -> None:
+        source = "a" * 64
+        self.record(source=source, commit="b" * 64)
+        self.assertEqual(self.version(f"{source}@{CHANGED}"), "same")
+        self.assertEqual(self.version(f"{OTHER}@{CHANGED + 1}"), "older")
+
     def test_a_shallow_publisher_names_no_commit_and_no_direction(self):
         self.record(commit=None, changed_at=None)
         self.assertEqual(self.version(f"{OTHER}@{CHANGED}"), "different")

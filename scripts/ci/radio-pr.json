@@ -22,6 +22,7 @@
     "addons/tests/radio_fixture.py",
     "addons/tests/radio_script_desk_case.py",
     "addons/tests/stdio_fixture.py",
+    "addons/tests/test_radio_publication.py",
     "addons/tests/test_radio_reserve.py",
     "scripts/install-radio.py",
     "scripts/lib/stable_executable.py",

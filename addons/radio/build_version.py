@@ -19,7 +19,8 @@ from typing import Literal
 LOG = logging.getLogger("radio.build_version")
 RECORD = "source.json"
 MASC_SOURCE = "MASC_RADIO_SOURCE"
-NAMED = re.compile(r"([0-9a-f]{40}|[0-9a-f]{64})@([0-9]{1,12})")
+OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+NAMED = re.compile(rf"({OBJECT_ID.pattern})@([0-9]{{1,12}})")
 SHORT_COMMIT = 11
 
 Version = Literal["same", "older", "newer", "different", "unknown"]
@@ -37,14 +38,25 @@ class Package:
     def read(cls, root: Path) -> Package | None:
         record = root / RECORD
         try:
-            body = json.loads(record.read_text(encoding="utf-8"))
-            return cls(body["source"], body["commit"], body["changed_at"], record.stat().st_mtime)
+            body: object = json.loads(record.read_text(encoding="utf-8"))
+            published = record.stat().st_mtime
         except FileNotFoundError:
             return None  # A worker run from a checkout, or published before the record existed.
-        except (OSError, ValueError, KeyError, TypeError) as exc:
+        except (OSError, ValueError) as exc:
             # A reading must never keep the station from starting.
             LOG.warning("Cannot read which source this radio was published from: %s", exc)
             return None
+        # A shallow boundary omits both the commit and its timestamp.
+        match body:
+            case {"source": str() as source, "commit": None, "changed_at": None} if OBJECT_ID.fullmatch(source):
+                return cls(source, None, None, published)
+            case {"source": str() as source, "commit": str() as commit, "changed_at": int() as at} if (
+                OBJECT_ID.fullmatch(source) and OBJECT_ID.fullmatch(commit) and len(source) == len(commit)
+                and not isinstance(at, bool) and at >= 0
+            ):
+                return cls(source, commit, at, published)
+        LOG.warning("Invalid radio publication record in %s", record)
+        return None
 
 
 def compare(package: Package | None, masc: str | None) -> Version:

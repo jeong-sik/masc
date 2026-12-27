@@ -108,10 +108,7 @@ let refusal_class_and_effect = function
 
 let previous_fields = function
   | None -> []
-  | Some (previous : Update.previous_body) ->
-    [ "previous_content_revision", `String previous.content_revision
-    ; "previous_body_path", `String previous.path
-    ]
+  | Some previous -> Update.previous_fields previous
 ;;
 
 let current_fields = function

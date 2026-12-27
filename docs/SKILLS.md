@@ -49,8 +49,8 @@ package, `evidence`를 담은 `skill_write` 행을 시도한다.
 `project-agents`만 고칠 수 있다. revision이 그 사이 바뀌었으면 쓰기 전에
 `stale_content_revision`으로 거절하고, 현재 원문(`current_source_text`)과 그 revision을 함께
 돌려준다. 본문이 같으면 `unchanged`로 답한다. 전체 원문은 `keeper_skill`에
-`file="SKILL.md"`를 주어 읽는다. 덮어쓰기 전 본문은 `.masc/skill-history/<revision>.md`에
-남고, 감사 행의 `previous_revision`과 Board 영수증이 그 파일을 가리킨다. 쓰기 결과를 알 수
+`file="SKILL.md"`를 주어 읽는다. 이전 원문은 아래의 보관 규칙에 따라 남는다.
+감사 행의 `previous_revision`과 Board 영수증이 그 판을 가리킨다. 쓰기 결과를 알 수
 없을 때(`write_outcome_unknown`)도 같은 파일을 `previous_body_path`로 돌려주고 Board
 영수증을 남긴다. 그때는 파일이 옛 본문일 수도, 새 본문일 수도 있어 그 사본이 옛 본문의
 유일한 기록일 수 있다. 파일이 게시된 카탈로그 밖에서 바뀌었거나 앞선 쓰기가 게시되지
@@ -196,12 +196,39 @@ rejection으로 격리한다. 격리된 Skill은 턴 목록에서 빠지고, 올
 3. **실행 및 기록**: 모델이 `keeper_skill`을 호출하면 고정 스냅샷의 본문(또는 선택
    `file` 리소스)을 돌려주고, `masc_keeper_skill_reads_total` 지표와 `tool_calls`
    스토어(`lib/keeper_tool_call_log.ml`)에 기록한다.
-4. **Skill Studio 편집 (CAS)**: 대시보드 편집기는 exact reference로
-   `/api/v1/skills/editor/read` → `/preview` → `/save` (신규 생성은 `/create`)를
-   호출한다. 서버는 `CanAdmin` 권한과 `read-write` source 확인, 발행 revision과 디스크
-   bytes의 CAS 일치, 문서 검증, 원자적 쓰기, 스냅샷 재발행을 순서대로 강제한다. 외부
-   편집 충돌 시 `revision_conflict`로 거부하고, 쓰기 후 재발행만 실패하면
+4. **Skill Studio 편집 (CAS)**. 대시보드와 터미널은 읽은 판을 지정해서 저장한다.
+   `/api/v1/skills/editor/` 아래의 `read`로 원문을 읽고 `save`로 바꾼다.
+   `preview`는 미리보기, `create`는 새 Skill을 만들 때 쓴다.
+   서버는 관리자 권한과 쓰기 권한을 확인한다.
+   발행한 판과 디스크의 원문이 요청한 판과 일치해야 한다.
+   새 글의 형식을 확인하고 이전 원문을 보관한 뒤 파일을 바꾸고 다시 발행한다.
+   편집이 겹치면 `revision_conflict`로 거절한다. 쓰기 후 재발행만 실패하면
    `saved_but_unpublished`로 분리한다. `DELETE /api/v1/skills/editor`로 삭제한 패키지는
    소스 루트 아래 `.masc-skill-delete-recovery/`에 격리 보관한다. `/create`, `/save`,
    `DELETE`는 감사 원장에 행을 남기려 했으면 그 결과를 답의 `audit_status`로 알린다.
    값의 뜻은 `keeper_skill_publish` 결과와 같다.
+
+### 이전 원문을 다시 읽는 방법
+
+사람과 Keeper가 저장할 때 같은 규칙을 쓴다.
+원문이 바뀌면 저장 응답에 이전 판 번호(`previous_content_revision`)가 남는다.
+`previous_body_root`를 보고 아래 폴더에서 `previous_body_path`를 연다.
+
+| 설정의 `anchor` | `previous_body_root` | 시작할 폴더 | `previous_body_path` |
+| --- | --- | --- | --- |
+| `base-path` | `workspace` | 작업 공간 | `.masc/skill-history/<이전 판 번호>.md` |
+| `user-home` 또는 `absolute` | `source` | 해당 Skill 소스의 루트 | `.masc-skill-history/<이전 판 번호>.md` |
+
+예를 들어 `user-home`의 `path`가 `.agents/skills`면 그 폴더 안에서 찾는다.
+별도 소스의 원문은 작업 공간에 복사하지 않는다.
+원문을 되돌리려면 최신 판을 열어 차이를 확인한다.
+보관한 원문을 편집기에 붙여 넣고 미리보기로 확인한 뒤 저장한다.
+이때 교체한 판도 남는다. 옛 원문에는 삭제한 내용도 들어 있으니 접근 권한에 유의한다.
+
+그대로 저장하면 `unchanged`로 끝나고 사본을 만들지 않는다.
+`previous_body_not_saved`가 나오면 원문을 바꾸지 않았다.
+보관할 자리에 다른 파일이 있거나 권한이 맞지 않는지 확인한다.
+`saved_but_unpublished`면 파일은 바뀌었다. 목록을 다시 발행하고 확인한다.
+`write_failed`와 함께 이전 판 경로를 받았다면 교체 결과가 불확실하다.
+다시 저장하기 전에 디스크의 `SKILL.md`와 보관본을 비교한다.
+MASC 외부에서 파일을 직접 바꾸는 편집기는 서버의 쓰기 잠금을 쓰지 않는다.

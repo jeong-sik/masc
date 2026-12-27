@@ -303,6 +303,7 @@ module Code = struct
     | Invalid_package_id
     | Source_too_large
     | Validation_failed
+    | Previous_body_not_saved
     | Write_failed
     | Quarantine_failed
     | Recovery_required
@@ -626,6 +627,7 @@ module Code = struct
     | Invalid_package_id -> "invalid_package_id"
     | Source_too_large -> "source_too_large"
     | Validation_failed -> "validation_failed"
+    | Previous_body_not_saved -> "previous_body_not_saved"
     | Write_failed -> "write_failed"
     | Quarantine_failed -> "quarantine_failed"
     | Recovery_required -> "recovery_required"
@@ -925,6 +927,7 @@ module Code = struct
     | Source_too_large -> `Payload_too_large
     | Invalid_workspace
     | Source_read_failed
+    | Previous_body_not_saved
     | Write_failed
     | Quarantine_failed -> `Internal_server_error
 

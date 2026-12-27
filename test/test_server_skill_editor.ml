@@ -39,18 +39,41 @@ let named_skill_text name description body =
     body
 ;;
 
-let setup base_path ~access =
-  let root = Filename.concat base_path "skills" in
-  let package = Filename.concat root "sample" in
-  Unix.mkdir root 0o700;
-  Unix.mkdir package 0o700;
-  let skill_path = Filename.concat package "SKILL.md" in
-  let source_text = skill_text "Original description." "# Original" in
-  write_file skill_path source_text;
+let workspace_history base_path = Filename.concat base_path ".masc/skill-history"
+
+let check_no_history base_path =
+  check bool "no workspace history" false (Sys.file_exists (workspace_history base_path))
+;;
+
+let check_previous ~root ~relative_to ~original wire =
+  let field name = Yojson.Safe.Util.(wire |> member name |> to_string) in
+  check string "history is relative to its owner" relative_to (field "previous_body_root");
+  let revision =
+    Skill_reference.content_revision_of_source_text original
+    |> Skill_reference.content_revision_to_string
+  in
+  check string "previous revision" revision (field "previous_content_revision");
+  let relative = field "previous_body_path" in
+  check bool "no absolute host path" true (Filename.is_relative relative);
+  let file = Filename.concat root relative in
+  check string "stored under the old revision" (revision ^ ".md") (Filename.basename file);
+  check string "original bytes can be recovered" original (In_channel.with_open_bin file In_channel.input_all);
+  check int "no group or public access" 0 ((Unix.stat file).st_perm land 0o077)
+;;
+
+let skill_fixture ~base_path ~access location =
+  let root, anchor, configured, user_home =
+    match location with
+    | `Workspace -> Filename.concat base_path "skills", "base-path", "skills", None
+    | `Home home -> Filename.concat home "skills", "user-home", "skills", Some home
+    | `Absolute folder ->
+      let path = Filename.concat folder "skills" in
+      path, "absolute", path, None
+  in
   let config_text =
     Printf.sprintf
-      "[skills]\nresource-read-max-bytes = 16384\n\n[[skills.sources]]\nid = \"workspace\"\nanchor = \"base-path\"\npath = \"skills\"\naccess = %S\n"
-      access
+      "[skills]\nresource-read-max-bytes = 16384\n\n[[skills.sources]]\nid = \"workspace\"\nanchor = %S\npath = %S\naccess = %S\n"
+      anchor configured access
   in
   let workspace =
     match Service.workspace_of_base_path ~base_path with
@@ -61,9 +84,20 @@ let setup base_path ~access =
     Ok
       (Service.refresh
          ~workspace
-         ~user_home:None
+         ~user_home
          ~read_config:(fun () -> { Service.path = "/fixture/runtime.toml"; source_text = config_text }))
   in
+  root, refresh
+;;
+
+let setup ?(location = `Workspace) base_path ~access =
+  let root, refresh = skill_fixture ~base_path ~access location in
+  let package = Filename.concat root "sample" in
+  Unix.mkdir root 0o700;
+  Unix.mkdir package 0o700;
+  let skill_path = Filename.concat package "SKILL.md" in
+  let source_text = skill_text "Original description." "# Original" in
+  write_file skill_path source_text;
   let snapshot =
     match refresh () with
     | Ok (Service.Published snapshot | Unchanged snapshot) -> snapshot
@@ -107,6 +141,7 @@ let test_load_preview_and_publish () =
      check bool "new exact reference" false
        (Skill_reference.equal reference preview.profile.reference);
      let save_json = Editor.save_outcome_to_yojson outcome in
+     check_previous ~root:base_path ~relative_to:"workspace" ~original save_json;
      check string "wire status is saved_and_published" "saved_and_published"
        Yojson.Safe.Util.(save_json |> member "status" |> to_string);
      (match Skill_reference.of_yojson
@@ -163,7 +198,8 @@ let test_invalid_candidate_is_never_written () =
            (fun () -> really_input_string channel (in_channel_length channel))
        in
        check string (label ^ ": original survives") original persisted)
-    invalid_sources
+    invalid_sources;
+  check_no_history base_path
 ;;
 
 let test_invalid_new_skill_is_never_created () =
@@ -272,7 +308,8 @@ let test_external_edit_causes_revision_conflict () =
       ~finally:(fun () -> close_in_noerr channel)
       (fun () -> really_input_string channel (in_channel_length channel))
   in
-  check string "external edit survives" external_text persisted
+  check string "external edit survives" external_text persisted;
+  check_no_history base_path
 ;;
 
 let test_read_only_source_rejects_save () =
@@ -285,7 +322,7 @@ let test_read_only_source_rejects_save () =
        Yojson.Safe.Util.(Editor.loaded_to_yojson loaded |> member "access" |> to_string));
   let candidate = skill_text "Edited." "# Edited" in
   match Editor.save ~base_path ~reference ~source_text:candidate ~refresh with
-  | Error Editor.Source_read_only -> ()
+  | Error Editor.Source_read_only -> check_no_history base_path
   | Error error -> fail ("wrong error: " ^ Editor.error_to_string error)
   | Ok _ -> fail "read-only source accepted a write"
 ;;
@@ -308,18 +345,20 @@ let test_oversized_candidate_is_never_written () =
       ~finally:(fun () -> close_in_noerr channel)
       (fun () -> really_input_string channel (in_channel_length channel))
   in
-  check string "original survives" original persisted
+  check string "original survives" original persisted;
+  check_no_history base_path
 ;;
 
 let test_saved_but_unpublished_is_explicit () =
   with_workspace @@ fun base_path ->
-  let skill_path, _, reference, _ = setup base_path ~access:"read-write" in
+  let skill_path, original, reference, _ = setup base_path ~access:"read-write" in
   let edited = skill_text "Edited description." "# Edited" in
   let refresh () = Error "injected publication failure" in
   (match Editor.save ~base_path ~reference ~source_text:edited ~refresh with
    | Ok (Editor.Saved_but_unpublished { reason; _ } as outcome) ->
      check string "failure is preserved" "injected publication failure" reason;
      let wire = Editor.save_outcome_to_yojson outcome in
+     check_previous ~root:base_path ~relative_to:"workspace" ~original wire;
      check string "wire status is saved_but_unpublished" "saved_but_unpublished"
        Yojson.Safe.Util.(wire |> member "status" |> to_string);
      check string "wire retains the actual publication failure" reason
@@ -568,6 +607,180 @@ let read_file path =
   Fun.protect
     ~finally:(fun () -> close_in_noerr channel)
     (fun () -> really_input_string channel (in_channel_length channel))
+;;
+
+let test_unchanged_skips_history () =
+  with_workspace @@ fun base_path ->
+  let _, original, reference, _ = setup base_path ~access:"read-write" in
+  let refresh () = fail "unchanged text must not publish" in
+  match Editor.save ~base_path ~reference ~source_text:original ~refresh with
+  | Ok (Editor.Unchanged _ as result) ->
+    check_no_history base_path;
+    let receipt = Editor.save_outcome_to_yojson result in
+    check bool "no receipt for bytes not replaced" true
+      (Yojson.Safe.Util.member "previous_body_path" receipt = `Null)
+  | Ok (Saved_and_published _ | Saved_but_unpublished _) -> fail "same text was written"
+  | Error error -> fail (Editor.error_to_string error)
+;;
+
+let test_private_history () =
+  List.iter
+    (fun location ->
+       with_workspace @@ fun base_path ->
+       with_workspace @@ fun folder ->
+       let location = match location with `Home -> `Home folder | `Absolute -> `Absolute folder in
+       let skill_path, original, reference, refresh =
+         setup ~location base_path ~access:"read-write"
+       in
+       let root = Filename.concat folder "skills" in
+       let source_text = skill_text "Edited elsewhere." "# Changed" in
+       match Editor.save ~base_path ~reference ~source_text ~refresh with
+       | Ok (Editor.Saved_and_published _ as outcome) ->
+         check_previous ~root ~relative_to:"source" ~original (Editor.save_outcome_to_yojson outcome);
+         check_no_history base_path;
+         check string "the chosen file changed" source_text (read_file skill_path);
+         (match refresh () with
+          | Ok (Service.Published snapshot | Unchanged snapshot) ->
+            check int "history is absent from the catalog" 1
+              (List.length (Snapshot.effective_entries snapshot))
+          | Error _ | Ok Workspace_retired -> fail "publication failed")
+       | Ok (Unchanged _ | Saved_but_unpublished _) -> fail "replacement not published"
+       | Error error -> fail (Editor.error_to_string error))
+    [ `Home; `Absolute ]
+;;
+
+let test_history_refusal () =
+  List.iter
+    (fun obstruction ->
+       with_workspace @@ fun base_path ->
+       with_workspace @@ fun elsewhere ->
+       let skill_path, original, reference, _ = setup base_path ~access:"read-write" in
+       let history = workspace_history base_path in
+       Unix.mkdir (Filename.dirname history) 0o700;
+       let name = Skill_reference.content_revision_to_string reference.content_revision ^ ".md" in
+       let archive = Filename.concat history name in
+       let other = Filename.concat elsewhere name in
+       let different = "a different text" in
+       let blocked_file =
+         match obstruction with
+         | `Directory_link -> Unix.symlink elsewhere history; None
+         | `Leaf_link ->
+           Unix.mkdir history 0o700;
+           write_file other different;
+           Unix.symlink other archive;
+           Some other
+         | `Wrong_contents ->
+           Unix.mkdir history 0o700;
+           Out_channel.with_open_gen [ Open_wronly; Open_creat; Open_binary ] 0o600 archive
+             (fun out -> Out_channel.output_string out different);
+           Some archive
+       in
+       let refresh () = fail "refused replacement must not publish" in
+       let source_text = skill_text "Must not replace the original." "# Attempt" in
+       (match Editor.save ~base_path ~reference ~source_text ~refresh with
+        | Error (Editor.Previous_body_not_saved as error) ->
+          check string "refusal code" "previous_body_not_saved" (Editor.error_code error);
+          check bool "no recovery receipt" true (Option.is_none (Editor.error_previous error))
+        | Error error -> fail (Editor.error_to_string error)
+        | Ok _ -> fail "replacement without a readable, matching original");
+       check string "original survives" original (read_file skill_path);
+       match blocked_file with
+       | None -> check bool "no write through directory link" false (Sys.file_exists other)
+       | Some path -> check string "other file untouched" different (read_file path))
+    [ `Directory_link; `Leaf_link; `Wrong_contents ]
+;;
+
+let test_retry_unconfirmed_archive () =
+  with_workspace @@ fun base_path ->
+  let skill_path, original, reference, refresh = setup base_path ~access:"read-write" in
+  let revision = Skill_reference.content_revision_to_string reference.content_revision in
+  let path = Filename.concat (workspace_history base_path) (revision ^ ".md") in
+  let module KF = Masc.Keeper_fs in
+  let stage = KF.Parent_directory_fsync_after_rename in
+  (match KF.For_testing.save_bytes_durable_atomic ~ownership_root:base_path
+           ~before_stage:(fun step -> if step = stage then failwith "injected sync failure")
+           path original with
+   | Error { renamed = true; stage = KF.Parent_directory_fsync_after_rename; _ } -> ()
+   | Error error -> fail (KF.durable_write_error_to_string error)
+   | Ok () -> fail "injected sync failure did not reach the archive");
+  let before = Unix.lstat path in
+  check string "an unconfirmed rename is already readable" original (read_file path);
+  let source_text = skill_text "Retry." "# After retry" in
+  match Editor.save ~base_path ~reference ~source_text ~refresh with
+  | Ok (Editor.Saved_and_published _ as result) ->
+    check bool "retry committed a fresh file" true ((Unix.lstat path).st_ino <> before.st_ino);
+    check_previous ~root:base_path ~relative_to:"workspace" ~original
+      (Editor.save_outcome_to_yojson result);
+    check string "the requested edit is installed" source_text (read_file skill_path)
+  | Ok (Unchanged _ | Saved_but_unpublished _) -> fail "retry did not publish"
+  | Error error -> fail (Editor.error_to_string error)
+;;
+
+let test_history_refuses_a_linked_root_before_mkdir () =
+  with_workspace @@ fun base_path ->
+  with_workspace @@ fun elsewhere ->
+  let link = Filename.concat base_path "linked-root" in
+  Unix.symlink elsewhere link;
+  let original = skill_text "Private." "# Original" in
+  let revision = Skill_reference.content_revision_of_source_text original in
+  (match Server_skill_history.keep ~base_path:link ~source_root:base_path
+           ~anchor:Skill_source_config.Base_path ~revision original with
+   | Error _ -> ()
+   | Ok _ -> fail "accepted a symbolic link in place of the history root");
+  check int "no subfolder created through a link" 0 (Array.length (Sys.readdir elsewhere))
+;;
+
+let test_two_edits_from_same_revision () =
+  with_workspace @@ fun base_path ->
+  let skill_path, original, reference, refresh = setup base_path ~access:"read-write" in
+  let save source_text () = Editor.save ~base_path ~reference ~source_text ~refresh in
+  let first = skill_text "First writer." "# First" in
+  let second = skill_text "Second writer." "# Second" in
+  let saved, expected =
+    match Eio.Fiber.pair (save first) (save second) with
+    | Ok result, Error (Editor.Revision_conflict _) -> result, first
+    | Error (Editor.Revision_conflict _), Ok result -> result, second
+    | Ok _, Ok _ -> fail "both updates replaced the same revision"
+    | Error error, _ | _, Error error -> fail (Editor.error_to_string error)
+  in
+  check_previous ~root:base_path ~relative_to:"workspace" ~original
+    (Editor.save_outcome_to_yojson saved);
+  check string "only the accepted change remains" expected (read_file skill_path);
+  check int "only its predecessor was kept" 1 (Array.length (Sys.readdir (workspace_history base_path)))
+;;
+
+let test_source_rebound_under_lock () =
+  with_workspace @@ fun base_path ->
+  with_workspace @@ fun folder ->
+  let skill_path, original, reference, refresh = setup base_path ~access:"read-write" in
+  let other_path =
+    let lock = Masc.Keeper_fs.acquire_path_lock skill_path in
+    Fun.protect
+      ~finally:(fun () -> Masc.Keeper_fs.release_path_lock skill_path lock)
+      (fun () ->
+         Eio.Switch.run @@ fun sw ->
+         let waiting, other_path =
+           Eio.Mutex.use_rw ~protect:true (Masc.Keeper_fs.path_lock_mutex lock) (fun () ->
+             let waiting = Eio.Fiber.fork_promise ~sw (fun () ->
+               let source_text = skill_text "Wrong path." "# Attempt" in
+               Editor.save ~base_path ~reference ~source_text ~refresh)
+             in
+             let other_path, _, other_reference, _ =
+               setup ~location:(`Home folder) base_path ~access:"read-write"
+             in
+             check bool "the second root serves the same identity and revision" true
+               (Skill_reference.equal reference other_reference);
+             waiting, other_path)
+         in
+         (match Eio.Promise.await_exn waiting with
+          | Error (Editor.Source_path_rejected Identity_changed) -> ()
+          | Error error -> fail (Editor.error_to_string error)
+          | Ok _ -> fail "save followed a moved source beyond the lock");
+         other_path)
+  in
+  check string "locked path unchanged" original (read_file skill_path);
+  check string "new source unchanged" original (read_file other_path);
+  check_no_history base_path
 ;;
 
 let test_delete_exact_reference_and_publish () =
@@ -1255,6 +1468,15 @@ let () =
     "server Skill editor"
     [ ( "editor"
       , [ test_case "load preview and publish" `Quick test_load_preview_and_publish
+        ; test_case "unchanged writes no history" `Quick test_unchanged_skips_history
+        ; test_case "user and absolute history stay with the source" `Quick test_private_history
+        ; test_case "missing trustworthy archive refuses replacement" `Quick test_history_refusal
+        ; test_case "retry re-commits an archive left visible after sync failed" `Quick
+            test_retry_unconfirmed_archive
+        ; test_case "no directory creation under a linked root" `Quick
+            test_history_refuses_a_linked_root_before_mkdir
+        ; test_case "two edits from one revision" `Quick test_two_edits_from_same_revision
+        ; test_case "source changes while waiting for the lock" `Quick test_source_rebound_under_lock
         ; test_case "invalid candidate is never written" `Quick test_invalid_candidate_is_never_written
         ; test_case "invalid new Skill is never created" `Quick
             test_invalid_new_skill_is_never_created

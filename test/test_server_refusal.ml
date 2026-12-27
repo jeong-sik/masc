@@ -235,6 +235,7 @@ let test_preregistered_draft_and_ssot_codes () =
     ; C.Diagnostics C.Memprof_unknown_site, "memprof_unknown_site", 404
     ; C.Skill_editor C.Source_read_only, "source_read_only", 403
     ; C.Skill_editor C.Source_too_large, "source_too_large", 413
+    ; C.Skill_editor C.Previous_body_not_saved, "previous_body_not_saved", 500
     ; C.Skill_editor C.Recovery_required, "recovery_required", 409
     ]
   in

@@ -101,6 +101,139 @@ let http_too_large = 413
 let http_too_many_requests = 429
 let server_error_first = 500
 let server_error_last = 599
+let rate_limit_base_seconds = 60.0
+let rate_limit_max_backoff_seconds = 3600.0
+let rate_limit_max_retry_after_seconds = 86_400.0
+(* 60 * 2^6 = 3840 >= 3600, so clamping the shift avoids integer overflow on
+   long outages while reaching the 3600s cap. *)
+let rate_limit_max_backoff_shift = 6
+
+type retry_after =
+  | Delay_seconds of float
+  | Until_unix of float
+
+type 'stamp rate_limit_backoff =
+  { attempts : int
+  ; next_retry_at : float
+  ; stamp : 'stamp
+  }
+
+let is_ascii_digit = function
+  | '0' .. '9' -> true
+  | _ -> false
+;;
+
+let parse_fixed_digits ~len text =
+  if String.length text = len && String.for_all is_ascii_digit text
+  then int_of_string_opt text
+  else None
+;;
+
+let is_leap_year year = (year mod 4 = 0 && year mod 100 <> 0) || year mod 400 = 0
+
+let days_in_month ~year ~month =
+  match month with
+  | 1 | 3 | 5 | 7 | 8 | 10 | 12 -> 31
+  | 4 | 6 | 9 | 11 -> 30
+  | 2 -> if is_leap_year year then 29 else 28
+  | _ -> 0
+;;
+
+(* Days since 1970-01-01 (Howard Hinnant's civil calendar algorithm). *)
+let days_from_civil ~year ~month ~day =
+  let y = if month <= 2 then year - 1 else year in
+  let era = (if y >= 0 then y else y - 399) / 400 in
+  let yoe = y - (era * 400) in
+  let m = month + if month > 2 then -3 else 9 in
+  let doy = ((153 * m) + 2) / 5 + day - 1 in
+  let doe = (yoe * 365) + (yoe / 4) - (yoe / 100) + doy in
+  (era * 146_097) + doe - 719_468
+;;
+
+let month_of_abbrev = function
+  | "Jan" -> Some 1
+  | "Feb" -> Some 2
+  | "Mar" -> Some 3
+  | "Apr" -> Some 4
+  | "May" -> Some 5
+  | "Jun" -> Some 6
+  | "Jul" -> Some 7
+  | "Aug" -> Some 8
+  | "Sep" -> Some 9
+  | "Oct" -> Some 10
+  | "Nov" -> Some 11
+  | "Dec" -> Some 12
+  | _ -> None
+;;
+
+let is_weekday_abbrev = function
+  | "Mon," | "Tue," | "Wed," | "Thu," | "Fri," | "Sat," | "Sun," -> true
+  | _ -> false
+;;
+
+let parse_imf_fixdate value =
+  let open Option.Syntax in
+  match String.split_on_char ' ' value with
+  | [ weekday; day_s; month_s; year_s; time_s; "GMT" ] when is_weekday_abbrev weekday ->
+    let* day = parse_fixed_digits ~len:2 day_s in
+    let* month = month_of_abbrev month_s in
+    let* year = parse_fixed_digits ~len:4 year_s in
+    if year < 1970 || day < 1 || day > days_in_month ~year ~month
+    then None
+    else (
+      match String.split_on_char ':' time_s with
+      | [ hour_s; min_s; sec_s ] ->
+        let* hour = parse_fixed_digits ~len:2 hour_s in
+        let* minute = parse_fixed_digits ~len:2 min_s in
+        let* second = parse_fixed_digits ~len:2 sec_s in
+        if hour > 23 || minute > 59 || second > 60
+        then None
+        else (
+          let days = days_from_civil ~year ~month ~day in
+          let sec = min second 59 in
+          Some (float_of_int ((days * 86_400) + (hour * 3600) + (minute * 60) + sec)))
+      | [] | _ :: _ -> None)
+  | [] | _ :: _ -> None
+;;
+
+(* RFC 9110 §10.2.3: Retry-After carries either delay-seconds (1*DIGIT) or an
+   IMF-fixdate. Invalid values return None and fall back to exponential
+   backoff. *)
+let parse_retry_after value =
+  let trimmed = String.trim value in
+  if String.length trimmed > 0 && String.for_all is_ascii_digit trimmed
+  then Option.map (fun seconds -> Delay_seconds (float_of_int seconds)) (int_of_string_opt trimmed)
+  else Option.map (fun unix -> Until_unix unix) (parse_imf_fixdate trimmed)
+;;
+
+let retry_after_of_headers headers =
+  List.find_map
+    (fun (name, value) ->
+       if String.equal (String.lowercase_ascii name) "retry-after"
+       then parse_retry_after value
+       else None)
+    headers
+;;
+
+let rate_limit_backoff_seconds attempts =
+  let shift = min (max 0 (attempts - 1)) rate_limit_max_backoff_shift in
+  Float.min rate_limit_max_backoff_seconds
+    (rate_limit_base_seconds *. float_of_int (1 lsl shift))
+;;
+
+let rate_limit_wait_seconds ~now ~attempts ~retry_after =
+  let backoff = rate_limit_backoff_seconds attempts in
+  let hinted =
+    match retry_after with
+    | None -> None
+    | Some (Delay_seconds seconds) -> Some seconds
+    | Some (Until_unix target) -> Some (target -. now)
+  in
+  match hinted with
+  | Some seconds when Float.is_finite seconds && seconds > 0.0 ->
+    Float.max backoff (Float.min rate_limit_max_retry_after_seconds seconds)
+  | Some _ | None -> backoff
+;;
 
 (* Hive's answer text is cut to this before it reaches a status or the log. *)
 let max_kept_body_bytes = 512
@@ -140,6 +273,7 @@ type ('item, 'stamp) t =
   ; mutable preparing : preparing option
         (** not in [length]; between [ready] and [raw] in age *)
   ; mutable mode : 'stamp mode
+  ; mutable rate_limit : 'stamp rate_limit_backoff option
   ; mutable counts : counts
   ; started_at : float
   ; mutable last_success_at : float option
@@ -172,6 +306,7 @@ let create ~capacity ~max_bytes ~prepare ~yield ~read_token ~same_stamp ~post ~r
       ; held = []
       ; preparing = None
       ; mode = Sending
+      ; rate_limit = None
       ; counts = { sent = 0; buffer_full = 0; hive_rejected = 0; result_unknown = 0 }
       ; started_at = now ()
       ; last_success_at = None
@@ -346,7 +481,7 @@ let prepare_added t =
 type outcome =
   | Delivered
   | Retry of retry
-  | Too_many_requests
+  | Too_many_requests of retry_after option
   | Stop_until_new_record of stop
   | Stop_until_restart of stop
 
@@ -385,19 +520,23 @@ let rec send_chunks t ~token chunks =
       locked t (fun () ->
         t.counts <- update t.counts;
         t.held <- List.concat rest;
-        Option.iter (fun at -> t.last_success_at <- Some at) success)
+        Option.iter
+          (fun at ->
+            t.last_success_at <- Some at;
+            t.rate_limit <- None)
+          success)
     in
     let unknown stop =
       gone ~success:None (fun c -> { c with result_unknown = c.result_unknown + records });
       Stop_until_restart stop
     in
-    let by_status status ~answered ~refused =
+    let by_status status ~retry_after ~answered ~refused =
       match classify status with
       | Answered -> answered ()
       | Too_large when records > 1 ->
         let first, second = halves chunk in
         send_chunks t ~token (first :: second :: rest)
-      | Over_quota -> Too_many_requests
+      | Over_quota -> Too_many_requests retry_after
       | Server_failed -> Retry (Server_error status)
       | Too_large | Refused_status -> Stop_until_new_record (refused ())
     in
@@ -410,8 +549,11 @@ let rec send_chunks t ~token chunks =
     (match
        t.post ~headers:(Report.request_headers ~token ~request_id:(t.request_id ())) ~body
      with
-     | Ok { status; body; headers = _ } ->
-       by_status status
+     | Ok { status; body; headers } ->
+       let retry_after =
+         if status = http_too_many_requests then retry_after_of_headers headers else None
+       in
+       by_status status ~retry_after
          ~answered:(fun () ->
            match Report.read_answer body with
            | Report.Counted { accepted; rejected } when accepted + rejected = records ->
@@ -424,7 +566,7 @@ let rec send_chunks t ~token chunks =
          ~refused:(fun () -> Refused { status; body = cut body })
      | Error (Masc_http_client.Request_failed (Masc_http_client.Pool.Body_limit_exceeded { status; limit }))
        ->
-       by_status status
+       by_status status ~retry_after:None
          ~answered:(fun () -> unknown (Answer_too_large { status; limit }))
          ~refused:(fun () -> Answer_too_large { status; limit })
      | Error (Masc_http_client.Request_failed (Masc_http_client.Pool.Invalid_request _) as failure) ->
@@ -445,17 +587,34 @@ let send_one t ~token ~stamp =
   | batch ->
     (match send_chunks t ~token [ batch ] with
      | outcome ->
-       let mode, failure =
-         match outcome with
-         | Delivered -> Sending, None
-         | Retry retry -> Retrying retry, Some (Will_retry retry)
-         | Too_many_requests -> Rate_limited, Some Quota_exceeded
-         | Stop_until_new_record stop -> Stopped_until_new_record { stamp; stop }, Some (Stopped stop)
-         | Stop_until_restart stop -> Stopped_until_restart stop, Some (Stopped stop)
-       in
        let at = t.now () in
        locked t (fun () ->
          return_held t;
+         let mode, failure =
+           match outcome with
+           | Delivered ->
+             t.rate_limit <- None;
+             Sending, None
+           | Retry retry ->
+             t.rate_limit <- None;
+             Retrying retry, Some (Will_retry retry)
+           | Too_many_requests retry_after ->
+             let attempts =
+               match t.rate_limit with
+               | Some { attempts; stamp = prev_stamp; next_retry_at = _ }
+                 when t.same_stamp prev_stamp stamp -> attempts + 1
+               | Some _ | None -> 1
+             in
+             let wait = rate_limit_wait_seconds ~now:at ~attempts ~retry_after in
+             t.rate_limit <- Some { attempts; next_retry_at = at +. wait; stamp };
+             Rate_limited, Some Quota_exceeded
+           | Stop_until_new_record stop ->
+             t.rate_limit <- None;
+             Stopped_until_new_record { stamp; stop }, Some (Stopped stop)
+           | Stop_until_restart stop ->
+             t.rate_limit <- None;
+             Stopped_until_restart stop, Some (Stopped stop)
+         in
          t.mode <- mode;
          Option.iter (fun failure -> t.last_failure <- Some { at; failure }) failure)
      | exception exn ->
@@ -479,6 +638,7 @@ let tick t =
   prepare_added t;
   let before = mode t in
   let token = t.read_token () in
+  let now = t.now () in
   let send, resumed =
     locked t (fun () ->
       match t.mode, token with
@@ -491,15 +651,22 @@ let tick t =
         else (
           t.mode <- Sending;
           Some (value, stamp), true)
-      | Waiting_for_token _, Graphql_hive_publisher.Token { value; stamp } ->
-        t.mode <- Sending;
+      | (Sending | Retrying _), Graphql_hive_publisher.Token { value; stamp } ->
         Some (value, stamp), false
-      | (Sending | Retrying _ | Rate_limited), Graphql_hive_publisher.Token { value; stamp } ->
-        Some (value, stamp), false
+      | (Rate_limited | Waiting_for_token _), Graphql_hive_publisher.Token { value; stamp } ->
+        (match t.rate_limit with
+         | Some { next_retry_at; stamp = limited_stamp; attempts = _ }
+           when t.same_stamp limited_stamp stamp ->
+           t.mode <- Rate_limited;
+           (if now < next_retry_at then None else Some (value, stamp)), false
+         | Some _ | None ->
+           t.rate_limit <- None;
+           t.mode <- Sending;
+           Some (value, stamp), false)
       | ( (Sending | Retrying _ | Rate_limited | Waiting_for_token _ | Stopped_until_new_record _)
         , Graphql_hive_publisher.No_token reason ) ->
-        (* As in layer 1: a record that no longer reads ends a stop, and the
-           next readable one sends. *)
+        (* A failed read tells us nothing about whether the record changed.
+           Keep the 429 deadline until we can compare the stamps. *)
         t.mode <- Waiting_for_token reason;
         None, false)
   in
@@ -510,12 +677,16 @@ let tick t =
 
 let shutdown t =
   prepare_added t;
-  match mode t, t.read_token () with
-  | (Sending | Retrying _ | Waiting_for_token _), Graphql_hive_publisher.Token { value; stamp } ->
-    send_one t ~token:value ~stamp
-  | (Sending | Retrying _ | Waiting_for_token _), Graphql_hive_publisher.No_token _
-  | ( (Rate_limited | Stopped_until_new_record _ | Stopped_until_restart _)
-    , (Graphql_hive_publisher.Token _ | Graphql_hive_publisher.No_token _) ) -> ()
+  let can_send =
+    locked t (fun () ->
+      match t.mode with
+      | Sending | Retrying _ | Waiting_for_token _ -> Option.is_none t.rate_limit
+      | Rate_limited | Stopped_until_new_record _ | Stopped_until_restart _ -> false)
+  in
+  if can_send then
+    match t.read_token () with
+    | Graphql_hive_publisher.Token { value; stamp } -> send_one t ~token:value ~stamp
+    | Graphql_hive_publisher.No_token _ -> ()
 ;;
 
 let counts t = locked t (fun () -> t.counts)

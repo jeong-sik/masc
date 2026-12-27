@@ -13,7 +13,7 @@
     names and is no rule about what a function does. The arms moved:
 
     [Copy_selected], [Open_external], [Toggle_artifact_share], [Copy_hash],
-    [Copy_public_url].
+    [Copy_public_url], [Copy_board_post_number].
 
     The module is private to the library: nothing outside [masc_tui_store] can
     call these functions. *)
@@ -21,6 +21,8 @@
 open Masc_tui_core
 
 val copy_selected : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
+
+val copy_board_post_number : Model.t -> Model.t * Cmd.t list
 
 val open_external : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 

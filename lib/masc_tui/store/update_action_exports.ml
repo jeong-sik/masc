@@ -4,6 +4,17 @@ open Update_action_reads
 open Update_action_modals
 open Update_action_steps
 
+(* Link targets and board: evidence use the public post number, including
+   while reading a comment or a thread opened outside the current list. *)
+let copy_board_post_number (m : Model.t) =
+  if Option.is_some m.nav.overlay || m.nav.filter_focused
+     || Sidebar_layout.sidebar_has_focus m || Drafts.is_focused m.drafts
+  then (m, [])
+  else
+    match selected_board_post_for_crud m with
+    | None -> (m, [])
+    | Some post -> (m, [ Cmd.Copy_clipboard post.id ])
+
 let copy_selected ~now (m : Model.t) =
   let copy_artifact_body (a : Wire_artifacts.artifact_entry) =
     let fmt_label =

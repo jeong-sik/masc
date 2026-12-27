@@ -6,7 +6,10 @@ export const rhythmFields = ['grid', 'voices', 'dotted', 'triplets', 'extend']
 export const grids = [0, 1, 2, 4, 8, 16, 32, 64]
 
 export function linesOf(source) {
-  return [...source.tracks, ...source.parts].map((track, i) => {
+  // The MIDI reader lists lanes by first event. A late entrance must not
+  // change the order of the source tracks in the score or the inspector.
+  const tracks = source.tracks.toSorted((a, b) => a.index - b.index || a.channel - b.channel)
+  return [...tracks, ...source.parts].map((track, i) => {
     const { id, channel, notes, index } = track
     const name = track.name?.trim() || 'Track ' + (i + 1)
     const program = track.sound?.program ?? track.program ?? 0

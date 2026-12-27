@@ -18,3 +18,9 @@ val guest :
 val together : decision -> decision -> decision
 
 val presenter : bool -> bool -> bool -> bool -> bool -> bool
+
+val booking : bool -> bool -> bool -> bool -> bool -> decision
+
+val cover : bool -> bool -> bool -> bool -> bool -> bool -> decision
+
+val reply : bool -> bool -> bool -> bool -> bool -> decision

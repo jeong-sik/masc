@@ -16,6 +16,7 @@ import machine from './machine/small.webp'
 import news from './news/small.webp'
 import metro from './metro/small.webp'
 import stitch from './stitch/small.webp'
+import najeon from './najeon/small.webp'
 
 export type { LookId }
 
@@ -95,5 +96,13 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
     accent: 'oklch(0.82 0.15 68)',
     small: stitch,
     load: () => import('./stitch/index'),
+  },
+  najeon: {
+    name: '자개',
+    ground: 'oklch(0.185 0.021 321)',
+    ink: 'oklch(0.966 0.053 78)',
+    accent: 'oklch(0.82 0.103 78)',
+    small: najeon,
+    load: () => import('./najeon/index'),
   },
 }

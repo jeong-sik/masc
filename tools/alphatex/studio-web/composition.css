@@ -158,6 +158,29 @@
 .ms-next-bar header {justify-content: space-between}
 .ms-next-bar p:empty, .ms-next-bar [data-compose=ideas]:empty {display: none}
 .ms-next-bar [data-compose=direction] {color: var(--fg-3)}
+.ms-next-bar [data-compose=styles] {display: flex; flex-wrap: wrap; gap: 4px}
+.ms-next-bar [data-compose=styles]:empty {display: none}
+.ms-next-bar [data-continuation] {
+  display: block;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: var(--focus);
+}
+.ms-next-bar [data-compose=evidence] {color: var(--fg-3); overflow-wrap: anywhere}
+.ms-phrase-question {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+  border-inline-start: 2px solid var(--brass-1);
+  padding-inline: 10px;
+}
+.ms-phrase-question label {display: flex; align-items: center; flex-wrap: wrap; gap: 6px}
+.ms-phrase-question p {margin: 0; overflow-wrap: anywhere}
+.ms-phrase-question [data-compose=draft] {margin-block: 5px; white-space: pre-line}
+.ms-phrase-question details[open] {grid-column: 1 / -1}
+.music-studio .ms-phrase-question summary {background: transparent; color: var(--fg-2); border: 0; padding-inline: 0}
 .ms-next-bar [data-compose=ideas] {display: grid; gap: 3px}
 .ms-next-bar [data-compose=ideas] > div {
   display: grid;
@@ -182,6 +205,7 @@
   padding-inline: 0;
 }
 @container music-composition (max-width: 46rem) {
+  .ms-phrase-question {grid-template-columns: minmax(0, 1fr)}
   .ms-composition-grid {grid-template-columns: minmax(0, 1fr)}
   .ms-next-bar {border-inline-start: 0; border-block-start: 1px solid var(--line-1)}
   .ms-neck .ms-group {margin-inline-start: 0}

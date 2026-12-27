@@ -2,6 +2,7 @@ import { makeOption } from './gp-option.mjs'
 import { checkedHarmony, composition, drumChannel, fretsOf, hearingAt, scaleNames, styles, tonics } from './harmony.mjs'
 import { pitchName } from './piano-roll.mjs'
 import { comparisonPanel } from './song-comparison.mjs'
+import { continuation, questionFor, topics } from './composition-conversation.mjs'
 
 const chordBasis = { given: '지정', written: 'GP 코드', held: '동시에 울리는 음', collection: '구간의 음 모음' }
 const kindLabel = { chord: '코드톤', scale: '음계음', tension: '어보이드 후보', other: '다른 음' }
@@ -159,22 +160,37 @@ export function compositionPanel(host, actions) {
           <label><input type="checkbox" data-compose="leadIn">앞 마디부터 이어 듣기</label>
           <p data-compose="nextHarmony"></p><p data-compose="nextCaution"></p>
           <div data-compose="ideas"></div>
+          <p data-compose="evidence"></p>
           <p data-compose="direction"></p>
-          <button type="button" data-compose="ask">Keeper에게 이 구간 묻기</button>
+          <div data-compose="styles" role="group" aria-label="다른 느낌으로 들어 보기"></div>
         </section>
       </div>
+      <section class="ms-phrase-question">
+        <label>이번 구간에서<select data-compose="topic"></select></label>
+        <p data-compose="advice" role="status"></p>
+        <details>
+          <summary>질문 초안</summary>
+          <p data-compose="draft"></p>
+          <button type="button" data-compose="ask">Keeper 질문창에 담기</button>
+        </details>
+      </section>
       <section class="ms-comparison" data-compose="compare"></section>
     </section>`
   host.append(panel)
   const ui = Object.fromEntries([...panel.querySelectorAll('[data-compose]')].map(node => [node.dataset.compose, node]))
   const form = panel.querySelector('form')
-  const compare = comparisonPanel(ui.compare, actions)
+  let state, analysis, formKey, pending, writing = false, ahead = false, evidence = null
+  const compare = comparisonPanel(ui.compare, actions, result => {
+    if (result === evidence) return
+    evidence = result
+    paint()
+  })
   const options = items => items.map(value => makeOption(value, value))
   ui.tonic.append(makeOption('선택', ''), ...options(tonics))
   ui.scale.append(makeOption('선택', ''), ...options(scaleNames))
   ui.genre.append(...Array.from(styles, ([value, { name }]) => makeOption(name, value)))
+  ui.topic.append(...Array.from(topics, ([value, { label }]) => makeOption(label, value)))
   ui.ask.hidden = !actions.ask
-  let state, analysis, formKey, pending, writing = false, ahead = false
 
   function setWriting(enabled) {
     writing = enabled
@@ -235,15 +251,47 @@ export function compositionPanel(host, actions) {
       insert.disabled = busy || !writable
       insert.dataset.insertIdea = idea.kind
       insert.onclick = () => play(idea.pitch, destination, true, fretting ? idea.string : undefined)
-      row.append(hear, caption(idea.title + (finger && ' · ' + finger)), insert)
+      const label = caption(idea.title + (finger && ' · ' + finger))
+      const move = continuation(idea.pitch, evidence)
+      if (move) {
+        const counts = document.createElement('small')
+        counts.dataset.continuation = String(move.step)
+        counts.textContent = move.label
+        label.append(counts)
+      }
+      row.append(hear, label, insert)
       return row
     }))
     const color = ideas.find(idea => idea.kind === 'style')
+    ui.evidence.textContent = !evidence ? '' : evidence.intervals.length
+      ? '비교한 구간 중 모든 음정이 같은 곡에서 ' + pitchName(evidence.lastPitch) + ' 기준의 다음 이동을 비교합니다.'
+      : '음정이 모두 같고 다음 음도 있는 구간이 없어 진행을 비교하지 못했습니다.'
+    ui.styles.replaceChildren(...analysis.styles.filter(choice => choice.id !== ui.genre.value).map(choice => {
+      const button = document.createElement('button')
+      button.type = 'button'
+      const hint = !current.classes.size ? '시도' : choice.fresh ? '새 음' : '앞에 나온 음'
+      button.textContent = hint + ' ' + choice.tone.name + ' · ' + styles.get(choice.id).name
+      button.dataset.styleChoice = choice.id
+      button.disabled = busy
+      button.onclick = () => { ui.genre.value = choice.id; draw(); ui.genre.focus() }
+      return button
+    }))
     const context = color && current.classes.size ? (color.fresh ? '새 음 ' : '앞에 나온 ') + color.tone.name + ' · ' : ''
     ui.direction.textContent = ideas.length ? context + styles.get(ui.genre.value).idea :
       analysis.portProblem ? analysis.portProblem :
       analysis.target?.scale || analysis.target?.chord ? '현재 지판에서 첫 박에 넣을 음을 찾지 못했어요.' :
         '음계를 지정하거나 마디에 음을 더해 보세요.'
+  }
+
+  function drawQuestion() {
+    const { current, next, borrowed } = analysis
+    const basis = current.scaleSource === 'candidate' ? ' (연주한 음을 모두 포함)' : ''
+    const here = scaleText(current) + basis + ' · ' + chordText(current)
+    const upcoming = borrowed ? '앞 음계를 이어 가면 어떨까요?' :
+      next ? '다음 마디는 ' + scaleText(next) + ' · ' + chordText(next) + '입니다.' : ''
+    const topic = ui.topic.value
+    ui.advice.textContent = topics.get(topic).suggest(analysis, state, evidence)
+    ui.draft.textContent = questionFor(topic, ui.genre.value, selectionName(state), here, upcoming)
   }
 
   function drawForm() {
@@ -273,11 +321,19 @@ export function compositionPanel(host, actions) {
 
   function draw() {
     if (!state || !panel.open) return
+    const previous = evidence
+    compare(state)
+    // A changed selection invalidates comparison evidence synchronously.
+    if (previous === evidence) paint()
+  }
+
+  function paint() {
+    if (!state || !panel.open) return
     const { track, instrument, picked, entry, busy } = state
     ui.ahead.textContent = instrument.chromatic ? '다음 마디 건반' : '다음 마디 지판'
     ui.write.textContent = instrument.chromatic ? '건반으로 입력' : '지판으로 입력'
     const fingers = state.fretboard.stringed ? state.fretboard.positions() : undefined
-    analysis = composition({ ...state, fingers }, ui.genre.value)
+    analysis = composition({ ...state, fingers }, ui.genre.value, evidence)
     const { current, target, borrowed } = analysis
     drawForm()
     if (!target) ahead = false
@@ -304,7 +360,7 @@ export function compositionPanel(host, actions) {
     const suggested = ahead && fingers ? new Map(analysis.ideas.map(idea => [idea.pitch, idea.string])) : null
     drawNeck(instrument, displayed, pitches, suggested)
     drawIdeas()
-    compare(state)
+    drawQuestion()
   }
 
   form.oninput = () => { pending = formKey }
@@ -336,15 +392,8 @@ export function compositionPanel(host, actions) {
     actions.setSection(null)
   }
   ui.genre.onchange = draw
-  ui.ask.onclick = () => {
-    const { current, next, borrowed } = analysis
-    const basis = current.scaleSource === 'candidate' ? ' (연주한 음을 모두 포함)' : ''
-    const here = selectionName(state) + ' · ' + scaleText(current) + basis + ' · ' + chordText(current)
-    const upcoming = borrowed ? '앞 음계를 이어 가면 어떨까요?' : next ? '다음 마디는 ' + scaleText(next) + ' · ' + chordText(next) + '입니다.' : ''
-    const genre = styles.get(ui.genre.value)
-    actions.ask(here + '\n' + upcoming + ' ' + genre.name +
-      ' 느낌으로 연결할 첫 음과 색다른 대안, 길게 머물 때 주의할 음을 이유와 함께 알려 주세요.')
-  }
+  ui.topic.onchange = drawQuestion
+  ui.ask.onclick = () => { if (state && !state.busy && actions.ask) actions.ask(ui.draft.textContent) }
   panel.ontoggle = () => {
     if (panel.open) draw()
     else { ahead = false; setWriting(false); actions.stopSample(); compare(null) }

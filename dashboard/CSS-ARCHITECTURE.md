@@ -115,6 +115,12 @@ Firefox uses a touch viewport for the phone layout. Playwright's
 Check Safari and physical devices separately. All three engines check print
 layout. Only Chromium also writes a PDF.
 
+All three engines reload the saved picture with increased system contrast
+and again without it. For live changes, Chromium and WebKit switch contrast
+alone. In Playwright Firefox 151 the contrast override updated a new media
+query but left a mounted one unchanged. The Firefox run switches the system
+colour scheme together with contrast and requires a native contrast event.
+
 Chromium uploads the desktop and phone captures under `dashboard-looks-<commit>`.
 The other runs append `-firefox` or `-webkit`. Each archive includes
 `browser.json` and the saved choices under `desktop-saved.json` and

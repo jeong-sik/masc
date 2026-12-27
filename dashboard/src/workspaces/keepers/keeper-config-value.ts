@@ -68,10 +68,13 @@ const NETWORK_OF: Readonly<Record<string, readonly string[]>> = {
   remote_ssh: ['inherit'],
 }
 
-/** The server resolves an omitted backend to Apple Container on macOS. */
-export function networkChoiceFits(field: ConfigFieldSpec, profile: string, backend: string, choice: string): boolean {
-  if (choice === POLICY_NETWORK && profile === 'microvm' && backend !== '') {
-    return field.policy_backends?.includes(backend) === true
+/** Resolve an omitted runtime for this choice without adding it to the patch. */
+export function networkChoiceFits(
+  field: ConfigFieldSpec, profile: string, backend: ConfigFieldSpec | null | undefined, selected: string, choice: string,
+): boolean {
+  if (choice === POLICY_NETWORK && profile === 'microvm') {
+    const runtime = selected || backend?.default_value
+    return typeof runtime === 'string' && field.policy_backends?.includes(runtime) === true
   }
   return NETWORK_OF[profile]?.includes(choice) ?? true
 }
@@ -80,11 +83,10 @@ export function choiceFits(
   field: ConfigFieldSpec, choice: string, fields: readonly ConfigFieldSpec[], drafts: Readonly<Record<string, KeeperFieldDraft>>,
 ): boolean {
   if (field.full_key !== NETWORK_FIELD) return true
-  const chosen = (key: string) => {
-    const other = fields.find(({ full_key }) => full_key === key)
-    return (other && keeperValue(other, drafts[key])) ?? ''
-  }
-  return networkChoiceFits(field, chosen(PROFILE_FIELD), chosen(MICROVM_FIELD), choice)
+  const profile = fields.find(f => f.full_key === PROFILE_FIELD)
+  const backend = fields.find(f => f.full_key === MICROVM_FIELD)
+  const chosen = (f: ConfigFieldSpec | undefined) => (f && keeperValue(f, drafts[f.full_key])) ?? ''
+  return networkChoiceFits(field, chosen(profile), backend, chosen(backend), choice)
 }
 
 /** Whether the Keeper connects only where the operator's list says: as its file has it, or as chosen on the form. */
@@ -124,6 +126,10 @@ export function keeperBootProblems(
       problems.push({ field, message: 'Docker와 microVM으로 시작하려면 샌드박스 이미지가 필요합니다.' })
     }
     if (profile && chosen !== null && !choiceFits(field, chosen, fields, drafts)) {
+      if (profile === 'microvm' && !microvm && chosen === POLICY_NETWORK) {
+        problems.push({ field, message: '허용 목록을 쓰려면 프록시를 지원하는 microVM 런타임을 선택하세요.' })
+        continue
+      }
       const environment = profile === 'microvm' && microvm
         ? `microVM 백엔드가 「${configChoiceWord(MICROVM_FIELD, microvm)}」`
         : `실행 환경이 「${configChoiceWord(PROFILE_FIELD, profile)}」`

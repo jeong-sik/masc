@@ -473,7 +473,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
                       <label className="kp-roster-name" htmlFor=${`${id}-network`}>${keeperFieldCopy(network).label}</label>
                       ${renderSandboxEditor(network, `${id}-network`, networkValue, busy, updateNetwork,
                         say('기본값 (네트워크 없음)', 'Default (no network)'),
-                        choice => networkChoiceFits(network, profileValue.trim(), backendValue.trim(), choice))}
+                        choice => networkChoiceFits(network, profileValue.trim(), fields.backend, backendValue.trim(), choice))}
                     </div>
                     ${networkValue === POLICY_NETWORK && html`
                       <div className="kp-roster-sub">${say(

@@ -481,6 +481,15 @@ let test_create_firecracker_keeper () =
     let name = "firecracker-made" in
     let field = keeper_field ~config Config_schema_projection.Target_keeper_create
         "keeper.microvm_backend" in
+    let declared_default = match field.default_value with
+      | Config_schema_projection.Val_null -> None
+      | Config_schema_projection.Val_string value -> Some value
+      | _ -> Alcotest.fail "invalid default microVM runtime" in
+    Alcotest.(check (option string)) "the editor resolves an omitted runtime like boot"
+      (Option.map Keeper_microvm_backend.to_string (Keeper_microvm_backend.default_for_host ()))
+      declared_default;
+    Alcotest.(check bool) "a host default is not a declared runtime" true
+      (field.current_value = Config_schema_projection.Val_null);
     let selected = match field.kind with
       | Shared_types.Config_field_kind.Enum {first; rest} ->
         (match List.find_opt (String.equal "firecracker") (first :: rest) with

@@ -388,6 +388,20 @@ describe('Keeper creation asks where its commands run', () => {
     }
   })
 
+  it('uses the advertised host default for policy without writing it to the new Keeper', async () => {
+    schema([instructions, profile, image, { ...backend, default_value: 'apple_container' }, network])
+    const { view, create, onCreated, enterRole } = form()
+    fireEvent.change(await view.findByRole('combobox', { name: '실행 환경' }), { target: { value: 'microvm' } })
+    enterRole()
+    fireEvent.change(view.getByRole('combobox', { name: '샌드박스 이미지' }), { target: { value: 'base' } })
+    fireEvent.change(view.getByRole('combobox', { name: '네트워크 접근' }), { target: { value: 'policy' } })
+    create()
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('keeper-alpha'))
+    expect(postConfigPatchApi).toHaveBeenCalledWith(expect.objectContaining({
+      changes: [withRole, set(profile, 'microvm'), set(image, 'base'), set(network, 'policy')],
+    }))
+  })
+
   it('sends an explicit Firecracker policy and blocks a conflicting runtime change', async () => {
     schema([instructions, profile, image, backend, network])
     const { view, create, onCreated, enterRole } = form()
@@ -395,9 +409,13 @@ describe('Keeper creation asks where its commands run', () => {
     enterRole()
     fireEvent.change(view.getByRole('combobox', { name: '샌드박스 이미지' }), { target: { value: 'base' } })
     const runtime = view.getByRole('combobox', { name: 'microVM 런타임' })
-    fireEvent.change(runtime, { target: { value: 'firecracker' } })
     const access = view.getByRole('combobox', { name: '네트워크 접근' }) as HTMLSelectElement
+    expect([...access.options].some(option => option.value === 'policy')).toBe(false)
+    fireEvent.change(runtime, { target: { value: 'firecracker' } })
     fireEvent.change(access, { target: { value: 'policy' } })
+    fireEvent.change(runtime, { target: { value: '' } })
+    create()
+    expect(postConfigPatchApi).not.toHaveBeenCalled()
     fireEvent.change(runtime, { target: { value: 'nerdctl_kata' } })
     expect(access.value).toBe('policy')
     create()

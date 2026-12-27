@@ -82,6 +82,8 @@ def main() -> None:
                         '--browser-journey', str(script), '--output-dir', str(result)],
                        timeout=480, check=True)
         receipt = json.loads((result / 'receipt.json').read_text())
+        if not receipt['schedule_notes']['request_to_result']:
+            raise RuntimeError('missing scheduled note read')
         if receipt['result'] != 'PASS' or receipt['binary_commit'] != revision or receipt['backend'] != 'docker':
             raise RuntimeError('unmatched first-turn receipt')
         print('CHAT_PROOF ' + json.dumps({'source': revision, 'claims': receipt['claims'],

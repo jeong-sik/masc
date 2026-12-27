@@ -94,6 +94,126 @@ def proof_from(value, marker):
                  and isinstance(obj.get('hostname'), str) and type(obj.get('uid')) is int), None)
 
 
+class NoteRead:
+    """The scheduled model may use the two identities only if it actually saw them."""
+
+    def __init__(self, row, message, note, other):
+        self.name = 'masc_schedule_notes_list'
+        self.call_id = 'scheduled-notes-read'
+        self.args = dict(schedule_id=row['schedule_id'], expected_schedule_instance_id=row['schedule_instance_id'])
+        self.prompt = message
+        self.note = note
+        self.other = other
+        self.discovery = False
+        self.issued = False
+        self.done = None
+
+    def reply(self, model, incoming):
+        messages = incoming.get('messages', [])
+        text = json.dumps(messages, ensure_ascii=False)
+        results = [m.get('content') for m in messages
+                   if m.get('role') == 'tool' and m.get('tool_call_id') == self.call_id]
+        if self.other in text:
+            raise SmokeError('a note on the other schedule reached this turn')
+        if results:
+            if not self.issued or len(results) != 1:
+                raise SmokeError('unexpected result lineage for schedule notes')
+            pages = [o for o in objects(results[0]) if isinstance(o.get('notes'), list)]
+            valid = any(o.get('schedule_id') == self.args['schedule_id'] and o.get('total_count') == 1
+                        and len(o['notes']) == 1 and o['notes'][0].get('body') == self.note
+                        and o['notes'][0].get('schedule_id') == self.args['schedule_id'] for o in pages)
+            if not valid:
+                print('NOTE_PROOF result=' + json.dumps(dict(pages=len(pages), marker=self.note in text,
+                    kinds=[o['error_kind'] for o in objects(results[0]) if 'error_kind' in o])), flush=True)
+                raise SmokeError('the real Keeper result did not contain the note on its own schedule')
+            self.done = dict(wake_ids=2, note_in_wake=False, via_search=self.discovery, notes_in_result=1,
+                             other_in_result=False, tool=self.name, request_to_result=True)
+            return model.completion({'role': 'assistant', 'content': 'SCHEDULE_NOTE_ACK_' + self.note}, 'stop')
+        if self.note in text:
+            raise SmokeError('schedule note was visible before the notes tool returned')
+        identifiers = sum(x in text for x in self.args.values())
+        if self.prompt not in text or identifiers != 2:
+            print('NOTE_PROOF unexpected_input=' + json.dumps(dict(prompt=self.prompt in text,
+                  identities=identifiers, tools=len(incoming.get('tools', [])))), flush=True)
+            raise SmokeError('scheduled model request lacked the wake or either exact identity')
+        if self.issued:
+            raise SmokeError('no matching ToolResult in the next request')
+        offered = {tool.get('function', {}).get('name') for tool in incoming.get('tools', [])}
+        if self.name in offered:
+            name, args, call_id = self.name, self.args, self.call_id
+            self.issued = True
+        elif not self.discovery and 'keeper_tool_search' in offered:
+            self.discovery = True
+            name, args, call_id = 'keeper_tool_search', {'names': [self.name]}, 'discover-notes'
+        else:
+            raise SmokeError('no schedule notes tool after discovery')
+        print('NOTE_PROOF call=' + name + ' prompt=present wake_ids=2 note_in_wake=false', flush=True)
+        return model.completion({'role': 'assistant', 'content': None, 'tool_calls': [
+            {'id': call_id, 'type': 'function',
+             'function': {'name': name, 'arguments': json.dumps(args)}}]}, 'tool_calls')
+
+
+def check_scheduled_notes(url, credential, keeper, model, server):
+    from lib.mcp_http_wire import response_for
+
+    def write(name, body):
+        print('NOTE_PROOF operator=' + name, flush=True)
+        result = json.loads(request(url + '/api/v1/tools/' + name, credential, body))
+        if result.get('ok') is not True:
+            raise SmokeError('schedule operator write rejected: ' + name)
+        return result['data']
+
+    def identity(row):
+        return {'schedule_id': row['schedule_id'], 'expected_schedule_instance_id': row['schedule_instance_id']}
+
+    def append(row, note):
+        name = 'masc_schedule_note_add'
+        protocol = '2026-07-28'
+        uid = str(uuid.uuid4())
+        args = {**identity(row), 'body': note}
+        packet = dict(jsonrpc='2.0', id=uid, method='tools/call',
+                      params={'name': name, 'arguments': args, '_meta': {
+                          'io.modelcontextprotocol/protocolVersion': protocol,
+                          'io.modelcontextprotocol/clientCapabilities': {}}})
+        headers = {**credential, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream',
+                   'Mcp-Protocol-Version': protocol, 'Mcp-Method': 'tools/call', 'Mcp-Name': name}
+        call = urllib.request.Request(url + '/mcp', data=json.dumps(packet).encode(), headers=headers)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), RejectRedirects())
+        with opener.open(call, timeout=10) as response:
+            answer = response_for(response, response.headers.items(), uid)
+        result = answer.get('result', {})
+        if result.get('isError') or not any(o.get('note_count') == 1 and
+                o.get('note', {}).get('body') == note and o['note'].get('schedule_id') == row['schedule_id']
+                for o in objects(result.get('content'))):
+            raise SmokeError('MCP did not confirm the exact note and target')
+        print('NOTE_PROOF append=confirmed', flush=True)
+
+    other, wanted = 'other-' + uuid.uuid4().hex, 'read-' + uuid.uuid4().hex
+    second = write('masc_schedule_create', dict(keeper_name=keeper, due_in_sec=3600,
+                   message='Isolated cancellation control', recurrence_kind='one_shot'))
+    append(second, other)
+    write('masc_schedule_cancel', identity(second))
+    instruction = ('Read the note on this schedule by calling masc_schedule_notes_list with the '
+                   'schedule_id and expected_schedule_instance_id from this wake. Report the note.')
+    row = write('masc_schedule_create', dict(keeper_name=keeper, due_in_sec=15, urgency='immediate',
+                message=instruction, delivery='queue', recurrence_kind='one_shot'))
+    if row['schedule_id'] == second['schedule_id']:
+        raise SmokeError('control id reused')
+    append(row, wanted)
+    probe = NoteRead(row, instruction, wanted, other)
+    with model.lock:
+        model.scheduled_read = probe
+
+    def observed(remaining):
+        if model.error:
+            raise SmokeError(model.error)
+        return probe.done
+
+    proof = wait_until('scheduled invocation and its ToolResult', observed, server, timeout=140)
+    print('NOTE_PROOF ' + json.dumps(proof, sort_keys=True), flush=True)
+    return proof
+
+
 class ModelFixture:
     def __init__(self, marker, output):
         self.marker, self.output = marker, output
@@ -106,9 +226,12 @@ class ModelFixture:
         self.call_id = 'first-turn-proof-call'
         self.final = 'FIRST_KEEPER_TURN_COMPLETED_' + marker
         self.filename = 'first-turn-proof.json'
+        self.scheduled_read = None
 
     def reply(self, request):
         with self.lock:
+            if self.scheduled_read is not None:
+                return self.scheduled_read.reply(self, request)
             self.record(request)
             messages = request.get('messages', [])
             results = [m for m in messages if m.get('role') == 'tool'
@@ -1018,6 +1141,8 @@ def run(args):
                             'raw_guest': 'tool-proof.json',
                             'model_projected': 'tool-proof-model-projected.json',
                             'raw_guest_after_recreation': 'volume-recreated-proof.json'}
+                    if driver is not None:
+                        receipt['schedule_notes'] = check_scheduled_notes(url, credential, keeper, fixture, server)
                     (output / 'receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
                     if driver is None:
                         print(json.dumps(receipt))

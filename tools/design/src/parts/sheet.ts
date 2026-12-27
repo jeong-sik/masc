@@ -43,7 +43,7 @@ export function once<T extends { readonly mark: string }>(all: readonly T[]): T[
 const OF_THE_SCREEN = /(?<![\w#.-])(-?[\d.]+)[sld]?v(w|h|i|b|min|max)\b/g
 const atDesk = (css: string) => css.replace(OF_THE_SCREEN, (_, share: string, side: string) => `${(Number(share) * (['w', 'i', 'max'].includes(side) ? DESK.width : DESK.height)) / 100}px`)
 /** An id has another end in each cell, and the rules that ask for it go on to find it. */
-const byBeginning = (css: string) => css.replace(/(?<!["'])#([A-Za-z_][\w-]*)(?=[^{};]*\{)/g, ':is(#$1, [id|="$1"])')
+export const byBeginning = (css: string) => css.replace(/(?<!["'])#([A-Za-z_][\w-]*)(?=[^{};]*\{)/g, ':is(#$1, [id|="$1"])')
 
 /**
  * The cells lie freely, so that none gives way to another, and with room on every side until each has its place. What is
@@ -70,10 +70,11 @@ const BY_ID: ReadonlySet<string> = new Set([
 
 /** What the ids in a cell end with. */
 export const endOf = (cell: string): string => `-${cell.replaceAll(':', '-')}`
-/** One use stands in many cells. Its ids and its groups are its own in each, or a press in one would open or choose something in another. */
-function setApart(cell: Tree.Element, name: string): void {
-  const all = [...nodesOf(cell)].filter(isElement), ids = new Set(all.flatMap(e => attributeOf(e, 'id') ?? [])), end = endOf(name)
-  const own = (id: string) => (ids.has(id) ? id + end : id)
+export const idsIn = (cell: Tree.Element): ReadonlySet<string> => new Set([...nodesOf(cell)].flatMap(e => (isElement(e) ? attributeOf(e, 'id') ?? [] : [])))
+/** One use stands in many cells. Its ids and its groups are its own in each, or a press in one would open or choose something in another. `others` has the ids that a cell can name and has not itself, by what they were. */
+export function setApart(cell: Tree.Element, name: string, others: ReadonlyMap<string, string> = new Map()): void {
+  const all = [...nodesOf(cell)].filter(isElement), ids = idsIn(cell), end = endOf(name)
+  const own = (id: string) => (ids.has(id) ? id + end : others.get(id) ?? id)
   for (const e of all) {
     const isInGroup = e.tagName === 'details' || attributeOf(e, 'type') === 'radio'
     e.attrs = e.attrs.filter(a => a.name !== 'autofocus').map(a => {
@@ -89,7 +90,7 @@ function setApart(cell: Tree.Element, name: string): void {
 
 const PICTURES = 'design-pictures/'
 /** The shapes that a page keeps for all its drawings, such as those of its icons. By their marks a difference finds where they were written. */
-const shapesIn = (page: Tree.Document, marks: ReadonlyMap<number, string>): Tree.Element[] => [...nodesOf(page)].filter(isElement).flatMap(node => {
+export const shapesIn = (page: Tree.Document, marks: ReadonlyMap<number, string>): Tree.Element[] => [...nodesOf(page)].filter(isElement).flatMap(node => {
   const kept = node.tagName === 'svg' ? node.childNodes.filter(n => n.nodeName === 'symbol' || n.nodeName === 'defs') : [], mark = marks.get(node.sourceCodeLocation?.startOffset ?? -1)
   return kept.length ? [{ ...node, attrs: [...(mark ? [{ name: MARK, value: mark }] : []), { name: 'style', value: 'position: absolute; width: 0; height: 0' }], childNodes: kept }] : []
 })

@@ -17,6 +17,7 @@ import { asksIn, componentsOf, lossesOf, PAGE, scopeRootOf } from './components/
 import { reactFiles } from './components/react.ts'
 import { fontsOf, handedOn } from './fonts.ts'
 import { GUIDE, guide } from './guide.ts'
+import { PARTS, partsFile } from './parts.ts'
 import { scopedCss } from './scope.ts'
 import { SHEET, sheetFile } from './sheet.ts'
 import { FOUNDATION_CSS, foundationCss, GROUND_CSS, groundCss } from './styles.ts'
@@ -122,6 +123,7 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
   })
   files.set(drawn, handedOn(page))
   if (isPage) files.set(SHEET, opens.page)
+  if (release.spots && parts.length) files.set(PARTS, partsFile(design, { sheet, lang, parts, assets: release.assets, page, whole: worn.rules, spots: release.spots }))
   for (const { frame, picture } of release.drawings) files.set(`drawings/${inPath(frame)}.webp`, picture)
   if (story.length) files.set('story.txt', `${story.join('\n')}\n`)
 

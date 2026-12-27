@@ -13,7 +13,7 @@ import type { State } from '../protocol.ts'
 import type { Spot } from '../remember.ts'
 import { ONE_BY_ONE } from '../states.ts'
 import { count, findHung, isListOpen, label, leave, listsIn, movingIn, opensElsewhere, paintApart, place, reachesAt, selectorsIn } from './cells.ts'
-import { COLUMN, layOut, type Place, type Seat, WIDTHS } from './layout.ts'
+import { called, COLUMN, layOut, type Place, WIDTHS } from './layout.ts'
 import { CELL } from './rows.ts'
 import { atRest, type Kit, markOf, stateAt } from './sheet.ts'
 
@@ -44,10 +44,6 @@ const NTH = `${OURS}nth`, HUNG = `${OURS}hung`, APART = `${OURS}apart`
 const IN_TURN: readonly State[] = ['hover', 'focus', 'pressed', 'open', 'checked', 'disabled', 'wrong']
 /** Of these one element in a cell is so at a time. */
 const ONCE: ReadonlySet<State> = new Set<State>([...ONE_BY_ONE, 'open'])
-const NAMES: Readonly<Record<Seat, { readonly ko: string; readonly en: string }>> = {
-  rest: { ko: '평소', en: 'at rest' }, hover: { ko: '마우스 올림', en: 'hover' }, focus: { ko: '포커스', en: 'focus' }, pressed: { ko: '누름', en: 'pressed' },
-  open: { ko: '펼침', en: 'open' }, checked: { ko: '고름', en: 'checked' }, disabled: { ko: '못 씀', en: 'disabled' }, wrong: { ko: '틀림', en: 'wrong' },
-}
 
 /** These speak of a page as a whole, or of how things lie beside each other. That is ours here. */
 const OF_A_PAGE: ReadonlySet<Check> = new Set<Check>(['blank', 'below', 'margin', 'columns', 'cut', 'edge', 'loose', 'lone', 'uneven', 'seam', 'digits'])
@@ -127,7 +123,7 @@ export async function setOut(drawing: Drawing, dress: (frame: Frame) => Promise<
   })
   // One fault of a part is the same in all of its states.
   const measured = seen.measured.filter(m => !OF_A_PAGE.has(m.check) && !isAllowed(m)).map(m => (m.like === undefined ? m : { ...m, like: atRest(m.like) }))
-  const said = laid.names.map(({ x, y, ...of }) => ({ x, y, text: 'part' in of ? of.part : NAMES[of.seat][lang.startsWith('ko') ? 'ko' : 'en'], isPart: 'part' in of }))
+  const said = laid.names.map(({ x, y, ...of }) => ({ x, y, text: 'part' in of ? of.part : called(of.seat, lang), isPart: 'part' in of }))
   // A cell is shown with its ring and with what opens there, and by the name of a part all of its cells are.
   const boxes = cells.map(({ row, seat }, i) => {
     const { x, y, reach: { left, top, right, bottom } } = places[i]!

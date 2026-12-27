@@ -1,8 +1,13 @@
 // The parts of a draft beside each other: in every state that a hand can bring
 // them into, in no other, and with nothing found that is the fault of the sheet.
+// And the page of them that goes out, where a hand does it.
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
-import { startBrowser } from '../../src/eyes/browser.ts'
+import { PARTS, partsFile } from '../../src/carry/parts.ts'
+import { type Browser, startBrowser } from '../../src/eyes/browser.ts'
 import { MARK } from '../../src/expand.ts'
 import { nameOf, readFrame } from '../../src/frames.ts'
 import { house } from '../../src/house.ts'
@@ -14,6 +19,7 @@ import { lackingIn, pageless } from '../../src/tell.ts'
 import { verdictOf } from '../../src/verdict.ts'
 import { decided } from '../decided.ts'
 import { browser as program, noFonts } from '../program.ts'
+import { visit } from '../visit.ts'
 
 const PATIENT = { skip: !program, timeout: 300_000 }, SHEET = readFrame('parts')!
 const foundation = decided(`foundation tea-house "ordered while somebody waits behind you"
@@ -38,9 +44,9 @@ const PAGE = `<main><h1>Tea</h1><act-button>Order</act-button><act-button opens=
   <more-menu id="more"><p>All teas are from this spring.</p></more-menu><pick-one label="Tea"><option>Green</option><option>Black</option></pick-one></main>`
 const job = (html: string, ...frames: readonly string[]): Job => ({ html, lang: 'en', foundation, parts, assets: new Map(), frames: frames.map(name => readFrame(name)!) })
 
-const drawing = async (work: (hand: Hand) => Promise<void>) => {
+const drawing = async (work: (hand: Hand, eyes: Browser) => Promise<void>) => {
   const browser = await startBrowser(program!)
-  try { await work(openHand(browser, noFonts)) } finally { await browser.close() }
+  try { await work(openHand(browser, noFonts), browser) } finally { await browser.close() }
 }
 const sheetIn = ({ shown }: Made) => { const { seen, parts } = shown.find(s => s.parts)!; return { seen, ...parts! } }
 
@@ -81,4 +87,44 @@ test('a page that gives its parts a look of its own hears that they go out witho
   const { borrowed, bounds } = await hand.make(job(`<style>.act { margin: 8px; width: 200px } p { color: #57534e }</style>${PAGE}`, 'parts'))
   assert.deepEqual(borrowed, { 'day-note': ['color'] })
   assert.deepEqual(bounds.filter(b => b.sort !== 'house' && b.readings.length).map(b => b.text), ['contrast(ink, paper) >= 7'])
+}))
+
+test('the parts go out as a page that somebody can press and type into, and each press reaches one of them', PATIENT, t => drawing(async (hand, eyes) => {
+  const set = [
+    ...parts, { name: 'tea-note', html: '<style>#note { padding: 16px }</style><div popover id="{id=note}">Steep it for three minutes.</div>' },
+    { name: 'text-field', html: `<style>.field { display: grid } .why { display: none } .field:has(:user-invalid) .why { display: block }</style>
+      <label class="field">{label}<input type="{type=text}"><span class="why">Not an address</span></label>` },
+  ]
+  const sheet = `${PAGE}<text-field type="email" label="Mail"></text-field>`, made = await hand.make({ ...job(sheet, 'parts'), parts: set }), { came: { spots } } = sheetIn(made)
+  const folder = await mkdtemp(join(tmpdir(), 'design-parts-')), file = join(folder, PARTS)
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  await writeFile(file, partsFile('tea-house 1.0.0', { sheet, lang: 'en', parts: set, assets: new Map(), page: made.page, whole: [], spots }))
+  const page = await visit(eyes, file, '1440')
+  const press = async (selector: string) => {
+    const at = await page.run((selector: string) => {
+      const e = document.querySelector(selector)!
+      e.scrollIntoView({ block: 'center' })
+      const { x, y, width, height } = e.getBoundingClientRect()
+      return { x: x + width / 2, y: y + height / 2 }
+    }, selector)
+    for (const type of ['mousePressed', 'mouseReleased']) await page.call('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 })
+  }
+  const count = (selector: string) => page.run((selector: string) => document.querySelectorAll(selector).length, selector)
+  const opened = () => page.run(() => document.querySelector(':popover-open')?.textContent ?? '')
+  const reasons = () => page.run(() => [...document.querySelectorAll('.why')].map(e => e.checkVisibility()))
+
+  // What no hand brings about is there from the start, once for each part that can be so.
+  assert.deepEqual([await count('.act'), await count('.act:disabled'), await reasons()], [4, 2, [false, false, true]])
+  await press('.check input')
+  assert.deepEqual([await count('.check input'), await count('input:checked')], [3, 1])
+  // A button of one part opens what is in another.
+  await press('.act[popovertarget]')
+  assert.match(await opened(), /this spring/)
+  // Nothing on the page opens this one, so it has a button here.
+  await press('[data-opens]')
+  assert.match(await opened(), /three minutes/)
+  await press('[type="email"]')
+  await page.call('Input.insertText', { text: 'rye' })
+  await press('[role="heading"]')
+  assert.deepEqual(await reasons(), [true, false, true])
 }))

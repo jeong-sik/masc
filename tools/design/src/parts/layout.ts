@@ -8,6 +8,12 @@ export const STATES: readonly State[] = ['hover', 'focus', 'pressed', 'checked',
 /** A part as it is, or what happens to it. Each has a column, in this order. */
 export type Seat = 'rest' | State
 export const SEATS: readonly Seat[] = ['rest', ...STATES]
+const NAMES: Readonly<Record<Seat, { readonly ko: string; readonly en: string }>> = {
+  rest: { ko: '평소', en: 'at rest' }, hover: { ko: '마우스 올림', en: 'hover' }, focus: { ko: '포커스', en: 'focus' }, pressed: { ko: '누름', en: 'pressed' },
+  open: { ko: '펼침', en: 'open' }, checked: { ko: '고름', en: 'checked' }, disabled: { ko: '못 씀', en: 'disabled' }, wrong: { ko: '틀림', en: 'wrong' },
+}
+/** What is written over such a column. `lang` is that of the page. */
+export const called = (seat: Seat, lang: string): string => NAMES[seat][/^ko\b/i.test(lang) ? 'ko' : 'en']
 /** `row` is the place of a kind of a part in the list of all kinds. */
 export interface Cell { readonly row: number; readonly seat: Seat }
 

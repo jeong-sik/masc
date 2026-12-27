@@ -49,7 +49,8 @@ export interface Composed {
   readonly missing: readonly string[]
 }
 
-const dataUrl = (type: string, data: Buffer) => `data:${type};base64,${data.toString('base64')}`
+/** With all of its bytes in it. */
+export const dataUrl = (type: string, data: Buffer): string => `data:${type};base64,${data.toString('base64')}`
 
 const percent = (n: number) => `${Math.round(n * 1000) / 10}%`
 const even = ({ scale, above, below }: Levelled) => ` size-adjust: ${percent(scale)}; ascent-override: ${percent(above)}; descent-override: ${percent(below)}; line-gap-override: 0%;`
@@ -66,8 +67,6 @@ export function face({ family, weight, italic, stretch, level, data, format }: C
   return `@font-face { font-family: "${family}"; font-weight: ${weight}; font-style: ${italic ? 'italic' : 'normal'};${stretch ? ` font-stretch: ${stretch};` : ''}${level ? even(levelled(level)) : ''} src: ${src}; }`
 }
 
-/** Whoever opens the page that leaves sees what was drawn: nothing runs there, and nothing comes from outside. */
-const SEALED = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; base-uri 'none'; form-action 'none'"
 
 interface Marked extends Holder { readonly key: string; readonly holder: Marked | undefined }
 /** The marked elements, and what holds each. The outermost ones of a part have one mark, so they are told apart by their tags, and then by their order. */
@@ -133,6 +132,11 @@ export function furnish(page: Tree.Document, { lang, css }: Pick<Sheet, 'lang' |
   return { stilled, outside, fonts }
 }
 export const markupOf = (page: Tree.Document): string => `<!doctype html>\n${written(page)}\n`
+/** Whoever opens a page that leaves sees what was drawn: nothing runs there, and nothing comes from outside. `fonts` says where these may come from. */
+export function seal(page: Tree.Document, fonts = 'data:'): void {
+  const rule = `default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src ${fonts}; media-src data:; base-uri 'none'; form-action 'none'`
+  headOf(page).childNodes.unshift(...onLines([element('meta', { 'http-equiv': 'Content-Security-Policy', content: rule })]))
+}
 
 /** A whole page to draw, and to give away. In its head the foundation comes first, then the parts, then what the author wrote, which wins. */
 export function compose({ html, lang, css, parts, assets }: Sheet): Composed {
@@ -143,6 +147,6 @@ export function compose({ html, lang, css, parts, assets }: Sheet): Composed {
   const misplaced = misplacedIn(page), vain = vainIn(page, told.used), missing = picture(page, name => { const a = assets.get(name); return a && dataUrl(a.type, a.data) }), drawn = markupOf(page)
   for (const node of nodesOf(page)) if (isElement(node)) node.attrs = node.attrs.filter(a => !a.name.startsWith(OURS))
   // While it is drawn, what it still asks for is refused one by one, so that its author can hear of it.
-  headOf(page).childNodes.unshift(...onLines([element('meta', { 'http-equiv': 'Content-Security-Policy', content: SEALED })]))
+  seal(page)
   return { drawn, leaving: rules => { fonts.childNodes = element('style', {}, rules).childNodes; return markupOf(page) }, parts: told, misplaced, vain, stilled, outside, missing }
 }

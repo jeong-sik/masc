@@ -12,7 +12,7 @@ import { asksIn, type Components } from './components/part.ts'
 export const SHEET = 'sheet.html'
 
 /** Not every browser takes the files beside a page on a disk for its own, so their scheme names them too. */
-const BESIDE = "file: 'self'"
+export const BESIDE = "file: 'self'"
 /** The rule of page.html, with these files let in. What was refused to the drawing is not loaded here either. */
 const RULE = `default-src 'none'; script-src ${BESIDE}; style-src ${BESIDE} 'unsafe-inline'; img-src ${BESIDE} data:; font-src ${BESIDE} data:; media-src data:; base-uri 'none'; form-action 'none'`
 

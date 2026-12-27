@@ -19,7 +19,7 @@ test('a draft without a page shows what is decided, and a line more is in the ne
   await hello()
   const sheet = await kept.put(' \n'), read = async (name: string) => (await drawn.get(name))!.toString('utf8')
   const draftOf = async (text: string): Promise<Draft> => ({ lang: 'en', foundation: await told({ ask: 'read', text }), order: [...decided(text).values.keys()], sheet, parts: [], pictures: [] })
-  const draw = async (draft: Draft) => { const made = await told({ ask: 'draw', draft, frames: ['390'], brief: '' }); return { made, shown: made.frames[0]! } }
+  const draw = async (draft: Draft, frame = '390') => { const made = await told({ ask: 'draw', draft, frames: [frame], brief: '' }); return { made, shown: made.frames[0]! } }
   const next = await draftOf(ONE_MORE), before = await draw(await draftOf(BREAD)), after = await draw(next)
   const line = (await read(after.shown.outline)).split('\n').find(l => l.includes('ember'))
   assert.doesNotMatch(await read(before.shown.outline), /ember/)
@@ -43,6 +43,12 @@ test('a draft without a page shows what is decided, and a line more is in the ne
   const page = await draw({ ...next, sheet: await kept.put('<main><h1>Slow bread</h1></main>') })
   assert.deepEqual((await told({ ask: 'differ', before: [after.shown.facts], after: [page.shown.facts] })).changes.map(c => c.key), ['<page>'])
 
-  const { files } = await told({ ask: 'carry', draft: next, page: after.made.page, pictures: [{ frame: '390', picture: after.shown.picture, facts: after.shown.facts }], name: 'slow-bread', version: '1.0.0', story: [] })
-  assert.deepEqual(files.map(f => f.name).filter(name => name.endsWith('.html')), ['slow-bread/specimen.html'])
+  const goesOut = async (draft: Draft, { made: { page }, shown: { frame, picture, facts } }: typeof after) => {
+    const { files } = await told({ ask: 'carry', draft, page, pictures: [{ frame, picture, facts }], name: 'slow-bread', version: '1.0.0', story: [] })
+    return files.map(f => f.name).filter(name => name.endsWith('.html'))
+  }
+  assert.deepEqual(await goesOut(next, after), ['slow-bread/specimen.html'])
+  // Its parts can be drawn before there is a page, and go out as they were seen.
+  const set: Draft = { ...next, parts: [{ name: 'act-button', text: await kept.put('<button type="button">Order</button>') }] }
+  assert.deepEqual(await goesOut(set, await draw(set, 'parts')), ['slow-bread/parts.html', 'slow-bread/parts/act-button.html', 'slow-bread/specimen.html'])
 })

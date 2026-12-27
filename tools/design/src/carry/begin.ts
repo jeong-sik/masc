@@ -3,6 +3,7 @@
 import { picture } from '../compose.ts'
 import { attributeOf, isElement, nodesOf, partOf, written } from '../tree.ts'
 import { type Component, type Components, PAGE, partAt, withNeeds } from './components/part.ts'
+import { PARTS } from './parts.ts'
 
 /** Lines of code. The fence is longer than any inside. */
 function fenced(language: string, lines: readonly string[]): string {
@@ -50,12 +51,13 @@ export function beginning({ name, foundation, components, called, files, address
     ...needs.flatMap(c => { const file = `components/${c.name === PAGE ? page : c.name}`, scoped = `${file}.scoped.css`; return c.css ? [isAlone && files.has(scoped) ? scoped : `${file}.css`] : [] }),
   ]
   const worn = foundation ? ` A page that loads its styles wears the design as a whole. Where an element has \`${wears}\`, only that one does, with the paper, ink and text of the page, and the site around it stays as it was.` : ''
+  const tried = files.has(PARTS) ? `, and \`${PARTS}\` to press each part and type into it. Both have` : '. It has'
   const elsewhere = parts.length ? ['### In another framework', 'Carry over the markup and styles in `parts/`. There `{name}` stands for the attribute of that name, `{name=words}` has the words for when there is none, and `asset:` is for a picture in `pictures/`.'] : []
   if (!components.has(PAGE)) {
     const elements = parts.filter(c => c.element)
     return [
       '## How to begin',
-      `Nobody has written a page yet. Open \`specimen.html\` to see what is decided. It has everything inside. To build with it, put this folder beside your pages. Lines break by the language of a page, so give yours the \`lang\` that \`specimen.html\` has.${worn}`,
+      `Nobody has written a page yet. Open \`specimen.html\` to see what is decided${tried} everything inside. To build with it, put this folder beside your pages. Lines break by the language of a page, so give yours the \`lang\` that \`specimen.html\` has.${worn}`,
       '### Without a framework',
       'A page of your own begins like this:',
       fenced('html', [...styles(elements, true).map(loads), ...elements.map(runs)]),
@@ -67,7 +69,7 @@ export function beginning({ name, foundation, components, called, files, address
   }
   return [
     '## How to begin',
-    `Open \`page.html\` to see it. It has everything inside. To build with it, put this folder beside your pages. Lines break by the language of a page, so give yours the \`lang\` that \`sheet.html\` has.${worn}`,
+    `Open \`page.html\` to see it${tried} everything inside. To build with it, put this folder beside your pages. Lines break by the language of a page, so give yours the \`lang\` that \`sheet.html\` has.${worn}`,
     '### Without a framework',
     `Begin with \`sheet.html\`, the page as it was written, with the files beside it. A rule in its head lets it load those files and nothing else, so take that out when the site needs more.${example ? ' A part goes into a page of your own like this:' : ''}`,
     ...(example ? [fenced('html', [

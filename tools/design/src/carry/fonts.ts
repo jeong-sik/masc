@@ -12,10 +12,13 @@ import { inPath } from './tar.ts'
 const CARRIED = /^(@font-face \{ font-family: "([^"]+)"; font-weight: ([\d ]+); font-style: (normal|italic);.* src: )url\([^)]*\)( format\("woff2"\); \})$/gm
 /** A font that a drawn page carries, and its rule for a file that lies elsewhere. */
 export interface Face { readonly family: string; readonly weight: string; readonly italic: boolean; rule(address: string): string }
+/** A style sheet that the engine wrote into a page that it drew. It comes before anything that the author could have written like it. */
+export function stylesOf(page: string, from: 'foundation' | 'fonts'): string {
+  const styles = nodesOf(pageOf(page)).find((n): n is Tree.Element => isElement(n) && n.tagName === 'style' && attributeOf(n, 'data-from') === from)
+  return styles ? textIn(styles) : ''
+}
 export function facesIn(page: string): readonly Face[] {
-  // What the engine wrote comes before anything that the author could have written like it.
-  const styles = nodesOf(pageOf(page)).find((n): n is Tree.Element => isElement(n) && n.tagName === 'style' && attributeOf(n, 'data-from') === 'fonts')
-  return [...(styles ? textIn(styles) : '').matchAll(CARRIED)].map(([, before, family = '', weight = '', style, after]) => ({ family, weight, italic: style === 'italic', rule: address => `${before}url("${address}")${after}` }))
+  return [...stylesOf(page, 'fonts').matchAll(CARRIED)].map(([, before, family = '', weight = '', style, after]) => ({ family, weight, italic: style === 'italic', rule: address => `${before}url("${address}")${after}` }))
 }
 
 const NOTE = '/* These fonts have only the letters of this page and are not for use outside of it: do not take them out. The whole ones that come along are in fonts/, each with its licence. */\n'

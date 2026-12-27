@@ -154,7 +154,9 @@ studio. It holds the page as it was drawn and as it was written, its
 foundation, the same as CSS, as a Tailwind theme and as design tokens, its parts
 as components for any page and for React, its pictures, its fonts with their
 licences, and the drawings. As long as there is no page, the specimen of its
-foundation goes out instead. `DESIGN.md` in it says how to build with it.
+foundation goes out instead. A draft that was drawn at `parts` brings
+`parts.html` too, where every part can be pressed and typed into without a
+script. `DESIGN.md` in it says how to build with it.
 `release.json` lists every file with its SHA-256 and says what a format had no
 place for.
 

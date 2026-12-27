@@ -13,6 +13,7 @@ import { beginning } from './begin.ts'
 import { GIVES_WAY } from './components/element.ts'
 import { type Component, type Components, elementOf, PAGE, scopeRootOf, withNeeds } from './components/part.ts'
 import { type Decided, hasDark, valueOf, writtenOf } from './decided.ts'
+import { PARTS } from './parts.ts'
 
 export const GUIDE = 'DESIGN.md'
 /** Whoever reads such a file again knows it for one of ours by this sentence. */
@@ -132,6 +133,7 @@ export function guide({ name, version, decided, components, called, files, addre
     ['page.html', 'is the page as it was drawn. It opens alone, with its fonts and pictures inside.'],
     ['specimen.html', 'is no page, since nobody had written one yet. It shows what is decided, in use and in the amounts that it is meant for. It opens alone, with its fonts inside.'],
     ['sheet.html', 'is the page as it was written, with the files beside it.'],
+    ['parts.html', 'has every part in each of its kinds, to be pressed and typed into, and below that those that cannot be used or hold a wrong value. It opens alone and runs nothing, so what a script of the site would do does not happen there.'],
     ['foundation.css', `has every name as a custom property, with what it is made of still in it, and the fonts with their measures. It goes before the styles of the site. ${code('foundation.txt')} says the same for Design Studio, which drew this.`],
     ['fonts.css', 'has the fonts of the page with their measures.'],
     ['ground.css', `takes away the look of the browser from whatever wears the foundation, and sets the page in its paper, ink and text. The parts were drawn on it. Everything else wins over it, so what a site says of every ${code('p')} or ${code('a')} shows in them too.`],
@@ -141,7 +143,7 @@ export function guide({ name, version, decided, components, called, files, addre
     ['parts/', 'has the parts as they were written.'],
     ['pictures/', 'has the pictures.'],
     ['fonts/', 'has the whole fonts, for words that the drawing did not have. The licence of a font goes wherever the font goes.'],
-    ['drawings/', isPage ? 'shows how it has to look.' : `has pictures of ${code('specimen.html')}.`],
+    ['drawings/', isPage || has(PARTS) ? 'shows how it has to look.' : `has pictures of ${code('specimen.html')}.`],
     ['story.txt', 'tells where the design came from, and when somebody chose it or that nobody did.'],
     ['release.json', 'names every file with its SHA-256.'],
     ['verify.mjs', `checks every file in ${code('release.json')} against its SHA-256 and verifies token completeness; run ${code('node verify.mjs')} in CI.`],

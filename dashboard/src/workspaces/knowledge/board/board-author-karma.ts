@@ -12,6 +12,7 @@ const karmaFragment = graphql`
 `
 
 export type AuthorKarma =
+  | { readonly kind: 'pending' }
   | { readonly kind: 'known'; readonly value: number }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
@@ -23,6 +24,7 @@ export function karmaOf(entry: BoardAuthorKarma_entry$key, failure: ApiError | n
 }
 
 export function BoardAuthorKarma({ total }: { readonly total: AuthorKarma }) {
+  if (total.kind === 'pending') return null
   if (total.kind === 'unavailable') {
     return html`<span className="kn-badge kn-badge--idle" title=${total.reason}>추천 합계 확인 불가</span>`
   }

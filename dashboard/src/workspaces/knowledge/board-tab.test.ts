@@ -664,9 +664,44 @@ describe('an open post', () => {
     const credit = () => screen.getByLabelText('게시글 상세').querySelector<HTMLDataElement>('data')?.value
     expect(credit()).toBe('9')
     board.posts[0] = { ...original, author: 'dawn' }
+    const release = hold('BoardPostQuery')
     announce('p-2')
+    await waitFor(() => expect(board.variablesOf('BoardPostQuery')).toHaveLength(2))
+    expect(credit()).toBeUndefined()
+    await release()
     await waitFor(() => expect(credit()).toBe('2'))
-    expect(board.variablesOf('BoardPostQuery')).toHaveLength(1)
+    expect(board.variablesOf('BoardPostQuery')).toHaveLength(2)
+  })
+
+  it('does not let a delayed list response restore a total the thread could not read', async () => {
+    const reply = fakeComment('c-1', { author: 'moon' })
+    openBoard([fakePost('p-1', { author: reply.author, comments: [reply] }), fakePost('p-2')], undefined,
+      () => { board.credits.set(reply.author, 9) })
+    await post().findByText(reply.content)
+    expect(post().getAllByText('받은 추천 9')).toHaveLength(2)
+    const other = fakePost('p-2', { title: 'Other post updated' })
+    board.posts[1] = other
+    let complete = () => {}
+    const held = new Promise<void>(resolve => { complete = resolve })
+    board.instead.set('BoardListQuery', async answer => {
+      const earlier = answer()
+      await held
+      return earlier
+    })
+    board.instead.set('BoardPostQuery', answer => {
+      board.unreadableSources = ['VOTES']
+      const partial = answer()
+      board.unreadableSources = []
+      return partial
+    })
+    announce()
+    await waitFor(() => expect(post().getAllByText('추천 합계 확인 불가')).toHaveLength(2))
+    expect(list().queryByText(other.title)).toBeNull()
+    complete()
+    await list().findByText(other.title)
+    expect(screen.getByLabelText('게시글 상세').querySelector('data')).toBeNull()
+    expect(post().getAllByText('추천 합계 확인 불가')).toHaveLength(2)
+    expect(board.variablesOf('BoardPostQuery')).toHaveLength(2)
   })
 
   it('withdraws old totals after a vote if refreshing its thread fails, without repeating the vote', async () => {

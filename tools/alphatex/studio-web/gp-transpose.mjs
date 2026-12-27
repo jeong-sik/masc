@@ -65,16 +65,17 @@ function checkScore(score, next, staff, instrument, rows) {
   }
 }
 
-function plan(tree, score, pos, step, settings) {
+function plan(tree, score, pos, step, settings, placement) {
   const staff = selectedStaff(score, pos)
   if (staff.isPercussion) throw new Error('타악기 보표에서는 이조나 조율을 바꿀 수 없습니다.')
   const current = writtenInstrument(tree, score, pos)
   const instrument = settings ? changedInstrument(current, settings) : current
   const span = settings ? { first: 0, last: staff.bars.length - 1 } : checkRange(staff, pos)
-  const rows = planPitches(staff, span, instrument, step, settings?.keep)
+  const rows = planPitches(staff, span, instrument, step, settings?.keep, placement)
   const moved = ({ source, string, fret }) => source.isStringed
     && (source.string !== staff.tuning.length + 1 - string || source.fret !== fret)
   const edits = rows.filter(row => row.step !== 0 || moved(row))
+  if (placement && !edits.length) throw new Error('이 구간에서 바꿀 운지가 없습니다.')
   const first = edits[0]
   return {
     pitches: edits.filter(row => row.step !== 0).length, positions: edits.filter(moved).length,
@@ -100,6 +101,25 @@ export function planTransposition(tree, score, pos, semitones) {
 export function planTuning(tree, score, pos, settings) {
   if (!settings) throw new Error('바꿀 조율과 카포를 선택하세요.')
   return plan(tree, score, pos, 0, settings)
+}
+
+export function planFingering(tree, score, pos, { low, high, open }) {
+  const instrument = writtenInstrument(tree, score, pos)
+  if (!instrument) throw new Error('줄과 프렛이 있는 보표를 선택하세요.')
+  const lastFret = instrument.frets - instrument.capo
+  integer(low, 1, lastFret, '시작 프렛')
+  integer(high, low, lastFret, '마지막 프렛')
+  if (typeof open !== 'boolean') throw new Error('개방현 사용 여부를 선택하세요.')
+  return plan(tree, score, pos, 0, null, { low, high, open })
+}
+
+export function moveToString(pos, string) {
+  return (tree, score) => {
+    const staff = selectedStaff(score, pos), note = noteAt(score, pos)
+    if (!note?.isStringed) throw new Error('줄을 옮길 음표를 선택하세요.')
+    integer(string, 1, staff.tuning.length, '옮길 줄')
+    return plan(tree, score, pos, 0, null, { note, string }).change(tree, score)
+  }
 }
 
 export const transposeWritten = (pos, semitones) =>

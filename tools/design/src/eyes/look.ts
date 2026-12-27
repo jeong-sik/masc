@@ -169,23 +169,22 @@ export async function emulate(page: Pick<Page, 'call'>, frame: Frame): Promise<v
 export async function draw(browser: Browser, html: string): Promise<Drawing> {
   const page: Page = await browser.open()
   const refused: string[] = []
-  let active: Frame | undefined
+  let phone = false
   const shoot = async (clip: Region, scale: number, format: Record<string, unknown>) => {
     const left = await page.run(holdLeft, FAR)
-    const { data } = await page.call('Page.captureScreenshot', { ...format, captureBeyondViewport: true, clip: { ...clip, x: clip.x + left, scale } })
-    // WORKAROUND: Chromium <= 158 (crbug.com/581922008, fixed in M159) applies --blink-settings directly to Settings
-    // whenever captureBeyondViewport refreshes WebPreferences, clobbering DevToolsEmulator pointer/hover overrides;
-    // re-apply touch emulation so phone frames keep (pointer: coarse) and (hover: none).
-    if (active && isPhone(active)) await page.call('Emulation.setTouchEmulationEnabled', emulationOf(active).touch)
+    // Told to look beyond its window, Chromium hands the page its settings anew before it draws. Up to version 158 the mouse of
+    // `--blink-settings` then takes the place of the finger (crbug.com/581922008), and a phone would be measured with a finger
+    // and drawn with a mouse. With `mainFrameClipsContent` off, as in browser.ts, all of a page is painted without being told.
+    const { data } = await page.call('Page.captureScreenshot', { ...format, captureBeyondViewport: !phone, clip: { ...clip, x: clip.x + left, scale } })
     if (left) await page.run(letGo)
     return Buffer.from(String(data), 'base64')
   }
   const points = async (clip: Region, scale: number) =>
     readPng(await shoot({ ...clip, width: filling(clip.width, scale), height: filling(clip.height, scale) }, scale, { format: 'png', optimizeForSpeed: true }))
   const lay = async (frame: Frame) => {
-    active = frame
+    phone = isPhone(frame)
     await emulate(page, frame)
-    if (!isPhone(frame) && !(await page.run(() => matchMedia('(pointer: fine)').matches))) {
+    if (!phone && !(await page.run(() => matchMedia('(pointer: fine)').matches))) {
       // WORKAROUND: Chromium <= 158 (crbug.com/581922008) bypasses DevToolsEmulator when applying --blink-settings,
       // so disabling touch on a mouseless Linux host reverts to pointer: none until WebPreferences are refreshed.
       await page.call('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true, captureBeyondViewport: true, clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 } })

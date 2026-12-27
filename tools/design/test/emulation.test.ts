@@ -49,6 +49,32 @@ test('phone frames enable mobile touch and coarse-pointer emulation without shri
   assert.deepEqual(calls[6]!.params, { enabled: false, configuration: 'desktop' })
 })
 
+test('a phone is drawn with the finger that it is measured with, and every other frame with the mouse', { ...drawing, timeout: 120_000 }, async t => {
+  const eyes = await startBrowser(browser!)
+  t.after(() => eyes.close())
+  const RED = '#ff0000', BLUE = '#0000ff', PAPER = '#ffffff'
+  // For a finger the button is higher, and red. The last strip of the page lies far below its window.
+  const html = compose({
+    html: `<style>body { margin: 0 } button { display: block; width: 200px; height: 32px; border: 0 } main { height: 6000px } footer { height: 40px }
+      button, footer { background: ${BLUE} } @media (pointer: coarse) and (hover: none) { button { height: 48px } button, footer { background: ${RED} } }</style>
+      <button aria-label="Order"></button><main></main><footer></footer>`,
+    lang: 'en', css: '', parts: [], assets: new Map(),
+  }).drawn
+  const page = await draw(eyes, html)
+  try {
+    for (const [name, high, colour, below, last] of [
+      ['390', 48, RED, RED, RED], ['1440', 32, BLUE, PAPER, BLUE], ['390 dark', 48, RED, RED, RED], ['390x844', 32, BLUE, PAPER, PAPER], ['390', 48, RED, RED, RED],
+    ] as const) {
+      const seen = await page.see(readFrame(name)!), { data, width, height, channels } = await page.pixels()
+      const at = (x: number, y: number) => `#${Buffer.from(data.subarray((y * width + x) * channels, (y * width + x) * channels + 3)).toString('hex')}`
+      assert.equal(seen.nodes.find(n => n.tag === 'button')?.h, high, `${name} was measured with the other pointer`)
+      assert.deepEqual([at(10, 16), at(10, 40), at(10, height - 20)], [colour, below, last], `${name} was drawn with the other pointer`)
+      // The colours that are counted are those of the first of its pictures.
+      assert.ok(seen.palette.some(p => p.hex === colour) && !seen.palette.some(p => p.hex === (colour === RED ? BLUE : RED)), `${name}: ${seen.palette.map(p => p.hex).join(' ')}`)
+    }
+  } finally { await page.close() }
+})
+
 test('atMoments preserves frame prefers-color-scheme alongside prefers-reduced-motion', async () => {
   const mediaCalls: Record<string, unknown>[] = []
   const phone = readFrame('390 dark')!

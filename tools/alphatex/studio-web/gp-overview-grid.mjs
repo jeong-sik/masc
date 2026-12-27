@@ -1,0 +1,218 @@
+import { isBeatRange } from './gp-beat-selection.mjs'
+import { selectedBars } from './gp-selection.mjs'
+
+// One source for the CSS dimensions, pointer coordinates and scroll window.
+const step = 32
+const bound = (n, length) => Math.max(0, Math.min(n, length - 1))
+const sourceDistance = { 1: 1, 2: 2, 3: 2 } // alphaTab SimileMark
+
+// A single repeat echoes one bar back. Both halves of a double repeat
+// echo two bars back. Follow chains without recursing on a long score.
+function playedBar(staff, index) {
+  let bar = staff.bars[index]
+  while (bar?.simileMark) {
+    const back = sourceDistance[bar.simileMark]
+    if (!back || index < back) break
+    index -= back
+    bar = staff.bars[index]
+  }
+  return bar
+}
+
+function cell(document, score, track, index) {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.tabIndex = -1
+  button.style.setProperty('--column', index)
+  button.dataset.bar = index
+  button.setAttribute('aria-colindex', index + 2)
+  const number = index + 1
+  if (track) {
+    const filled = track.staves.some(staff => playedBar(staff, index)?.isRestOnly === false)
+    button.setAttribute('role', 'gridcell')
+    button.dataset.overview = 'cell'
+    button.dataset.track = track.index
+    button.dataset.filled = filled
+    button.title = (track.index + 1) + ' · ' + track.name + ' · ' + number + '마디 · ' + (filled ? '연주' : '쉼')
+  } else {
+    const section = score.masterBars[index].section
+    button.setAttribute('role', 'columnheader')
+    button.dataset.overview = 'bar'
+    button.textContent = number
+    button.title = [number + '마디', section?.marker, section?.text].filter(Boolean).join(' · ')
+    if (section) button.dataset.section = 'true'
+  }
+  button.setAttribute('aria-label', button.title)
+  return button
+}
+
+function row(label, index) {
+  const node = label.ownerDocument.createElement('div')
+  node.dataset.overview = index < 0 ? 'head' : 'row'
+  node.setAttribute('role', 'row')
+  node.setAttribute('aria-rowindex', index + 2)
+  label.setAttribute('aria-colindex', '1')
+  node.append(label)
+  return { node, cells: new Map(), index, name: label.querySelector('[data-overview=name]') }
+}
+
+function paint(button, current, selected, playing) {
+  if (button.getAttribute('aria-selected') !== String(selected)) button.setAttribute('aria-selected', selected)
+  if (button.hasAttribute('aria-current') !== current) {
+    if (current) button.setAttribute('aria-current', 'true')
+    else button.removeAttribute('aria-current')
+    button.tabIndex = current && button.dataset.overview === 'cell' ? 0 : -1
+  }
+  if (button.hasAttribute('data-playing') !== playing) {
+    if (playing) button.dataset.playing = 'true'
+    else delete button.dataset.playing
+  }
+}
+
+function reveal(offset, index, space) {
+  const start = index * step
+  if (start < offset) return start
+  return Math.max(offset, start + step - Math.max(step, space))
+}
+
+// Keep each mixer available to Tab. Render only the visible rectangle of
+// bars plus the keyboard focus and edit point, in order for screen readers.
+export function overviewGrid(scroll, corner, strip, signal) {
+  const doc = scroll.ownerDocument, view = doc.defaultView
+  const sheet = doc.createElement('div'), head = row(corner, -1)
+  sheet.dataset.overview = 'sheet'
+  scroll.style.setProperty('--step', step + 'px')
+  sheet.setAttribute('role', 'grid')
+  sheet.setAttribute('aria-multiselectable', 'true')
+  sheet.setAttribute('aria-label', '트랙과 마디')
+  sheet.setAttribute('aria-description', '방향키로 이동, Shift로 구간 선택, Enter로 악보에 돌아갑니다.')
+  sheet.append(head.node)
+  scroll.append(sheet)
+  let current, pos, rows = [], preview, playing, rebuild = false
+  const width = () => (scroll.clientWidth || view.innerWidth) - corner.offsetWidth
+  const height = () => (scroll.clientHeight || view.innerHeight) - step
+  const visible = () => !signal.aborted && current && !scroll.parentElement.hidden
+  function show(track, bar) {
+    if (!visible()) return
+    if (bar !== undefined) scroll.scrollLeft = reveal(scroll.scrollLeft, bar, width())
+    if (track !== undefined) scroll.scrollTop = reveal(scroll.scrollTop, track, height())
+  }
+  function draw() {
+    if (!visible()) return
+    if (rebuild) return update(current, pos)
+    const { score } = current
+    const cursor = preview ?? pos
+    const { first, last } = selectedBars(cursor)
+    const shared = first !== last && !isBeatRange(cursor)
+    const left = Math.max(0, Math.floor(scroll.scrollLeft / step) - 1)
+    const right = Math.min(score.masterBars.length, Math.ceil((scroll.scrollLeft + width()) / step) + 1)
+    const top = Math.floor(scroll.scrollTop / step) - 1
+    const bottom = Math.ceil((scroll.scrollTop + height()) / step) + 1
+    const focused = doc.activeElement
+    for (const { node, cells, index, name } of [head, ...rows]) {
+      const header = index < 0, active = index === cursor.track
+      const shown = header || index >= top && index < bottom
+      if (!header && node.dataset.current !== String(active)) {
+        node.dataset.current = active
+        name.setAttribute('aria-pressed', active)
+      }
+      if (!shown && !cells.size && index !== pos.track) continue
+      const keep = new Set()
+      if (shown) for (let col = left; col < right; col++) keep.add(col)
+      if (header || index === pos.track) keep.add(pos.bar)
+      if (node.contains(focused) && focused.hasAttribute('data-bar')) keep.add(Number(focused.dataset.bar))
+      for (const [col, button] of cells) if (!keep.has(col)) {
+        button.remove()
+        cells.delete(col)
+      }
+      let next = null
+      for (const col of [...keep].sort((a, b) => b - a)) {
+        if (!cells.has(col)) {
+          const button = cell(doc, score, score.tracks[index], col)
+          node.insertBefore(button, next)
+          cells.set(col, button)
+        }
+        const button = cells.get(col)
+        const selected = (header || active || shared) && first <= col && col <= last
+        paint(button, (header || index === pos.track) && col === pos.bar, selected, playing === col)
+        next = button
+      }
+    }
+  }
+  function update(snapshot, position) {
+    const before = pos
+    pos = position
+    rebuild ||= current?.score !== snapshot.score
+    current = snapshot
+    if (!visible()) return
+    let refocus
+    if (rebuild) {
+      rebuild = false
+      const { score } = snapshot
+      const old = doc.activeElement
+      if (sheet.contains(old) && old.dataset.overview) {
+        const index = Number(old.closest('[data-track]')?.dataset.track)
+        const field = old.dataset.overview
+        if (field === 'cell') refocus = () => focusCell()
+        else if (Number.isInteger(index))
+          refocus = () => rows[index]?.node.querySelector('[data-overview="' + field + '"]')?.focus({ preventScroll: true })
+      }
+      const x = scroll.scrollLeft, y = scroll.scrollTop
+      sheet.style.setProperty('--bars', score.masterBars.length)
+      sheet.setAttribute('aria-rowcount', score.tracks.length + 1)
+      sheet.setAttribute('aria-colcount', score.masterBars.length + 1)
+      for (const button of head.cells.values()) button.remove()
+      head.cells.clear()
+      for (const item of rows) item.node.remove()
+      rows = score.tracks.map(track => {
+        const label = strip(snapshot, track.index)
+        const entry = row(label, track.index)
+        entry.node.style.setProperty('--track-tint', label.style.getPropertyValue('--track-tint'))
+        return entry
+      })
+      sheet.append(...rows.map(entry => entry.node))
+      scroll.scrollLeft = x
+      scroll.scrollTop = y
+    }
+    if (before?.track !== pos.track || before?.bar !== pos.bar) show(pos.track, pos.bar)
+    draw()
+    refocus?.()
+  }
+  function play(bar) {
+    if (!current || signal.aborted || playing === bar) return
+    playing = bar
+    if (!preview) show(undefined, playing ?? pos.bar)
+    draw()
+  }
+  function focusCell() {
+    rows[pos.track]?.cells.get(pos.bar)?.focus({ preventScroll: true })
+  }
+  function point(clientX) {
+    const start = scroll.getBoundingClientRect().left + scroll.clientLeft + corner.offsetWidth
+    const x = clientX - start
+    const bar = bound(Math.floor((scroll.scrollLeft + x) / step), current.score.masterBars.length)
+    return { bar, direction: x < 0 ? -1 : x >= width() ? 1 : 0 }
+  }
+  function resize() {
+    if (!visible()) return
+    if (rebuild) update(current, pos)
+    show(pos.track, playing ?? pos.bar)
+    draw()
+  }
+  scroll.addEventListener('scroll', draw, { signal })
+  signal.addEventListener('abort', () => {
+    current = pos = preview = undefined
+    head.cells.clear()
+    rows = []
+    sheet.replaceChildren()
+  }, { once: true })
+  return {
+    update, play, focusCell, resize, point,
+    page: () => Math.max(1, Math.floor(width() / step)),
+    preview(next) {
+      preview = next
+      if (preview) show(undefined, preview.bar)
+      draw()
+    },
+  }
+}

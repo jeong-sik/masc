@@ -197,11 +197,19 @@ let private_incoming t ~max_bytes =
 let with_private_child parent name use =
   let path = Eio.Path.(parent / name) in
   let before = Eio.Path.stat ~follow:false path in
-  if before.kind <> `Directory || before.uid <> Int64.of_int (Unix.geteuid ()) || before.perm land 0o077 <> 0
-  then Error Unavailable else
+  let matches (st : Eio.File.Stat.t) =
+    st.dev = before.dev && st.ino = before.ino && st.kind = `Directory
+    && st.uid = Int64.of_int (Unix.geteuid ()) && st.perm land 0o077 = 0
+  in
+  if not (matches before) then Error Unavailable else
   Eio.Path.with_open_dir path @@ fun child ->
   let held = Eio.Path.stat ~follow:true child in
-  if held.dev <> before.dev || held.ino <> before.ino then Error Unavailable else use child
+  let attached () =
+    match Eio.Path.stat ~follow:false path with
+    | current -> matches current
+    | exception Eio.Io _ -> false
+  in
+  if not (matches held) then Error Unavailable else use child attached
 
 let owned_directory (st : Eio.File.Stat.t) =
   st.kind = `Directory && st.uid = Int64.of_int (Unix.geteuid ()) && st.perm land 0o022 = 0
@@ -293,7 +301,7 @@ let reconcile ~name ~content ~existing (failure : Fs_compat.capability_write_err
                | Publication_incomplete | Publication_uncertain | Storage_error _) as reason) ->
           Error reason
 
-let publish ~fs ~registry_root ~with_outbox ~root ~dev ~ino ~components ~name ~content ~existing =
+let publish ~fs ~registry_root ~attached ~with_outbox ~root ~dev ~ino ~components ~name ~content ~existing =
   let* target = Fs_compat.capability_publication_target ~allowed_root_path:root
       ~allowed_root_device:dev ~allowed_root_inode:ino ~parent_components:components
       ~target_leaf:name ~permissions:0o600 |> Result.map_error (fun _ -> Unavailable) in
@@ -305,11 +313,13 @@ let publish ~fs ~registry_root ~with_outbox ~root ~dev ~ino ~components ~name ~c
   let key = Filename.concat Filename.dir_sep
       (Printf.sprintf "keeper-exchange-recovery:%Ld:%Ld" held.dev held.ino) in
   File_lock_eio.with_mutex_canonical key @@ fun () ->
+  if not (attached ()) then Error Unavailable else
   Eio.Switch.run @@ fun sw ->
   let* registry = Fs_compat.Publication_recovery.open_registry ~sw ~fs ~registry_root
       |> Result.map_error (fun _ -> Unavailable) in
   let write recovery =
     with_outbox @@ fun parent ->
+    if not (attached ()) then Error Unavailable else
     match Fs_compat.create_capability_file_exclusive ~recovery ~parent ~target content with
     | Ok () -> Ok (entry name content)
     | Error failure -> reconcile ~name ~content ~existing failure
@@ -317,6 +327,7 @@ let publish ~fs ~registry_root ~with_outbox ~root ~dev ~ino ~components ~name ~c
   let* result = Fs_compat.Publication_recovery.with_lane ~registry ~owner:"exchange" write
       |> Result.map_error (fun _ -> Unavailable) in
   match result with
+  | Lane_released (Ok _) when not (attached ()) -> Error Publication_uncertain
   | Lane_released result -> result
   | Lane_release_failed _ -> Error Publication_uncertain
 
@@ -326,10 +337,13 @@ let send_private t ~name ~content =
   | Some fs ->
     try
       Eio.Path.with_open_dir Eio.Path.(fs / t.root) @@ fun state ->
-      with_private_child state dirname @@ fun exchange ->
-      with_private_child exchange t.keeper @@ fun room ->
-      with_private_child room "from-keeper" @@ fun outbox ->
-      if is_repository outbox then Error Invalid_name else
+      with_private_child state dirname @@ fun exchange exchange_attached ->
+      with_private_child exchange t.keeper @@ fun room room_attached ->
+      with_private_child room "from-keeper" @@ fun outbox outbox_attached ->
+      let attached () = exchange_attached () && room_attached () && outbox_attached () in
+      let with_outbox write =
+        if is_repository outbox then Error Invalid_name else write outbox
+      in
       let held = Eio.Path.stat ~follow:true outbox in
       let directory = Filename.concat t.directory "from-keeper" in
       let existing () =
@@ -341,7 +355,7 @@ let send_private t ~name ~content =
         | Ok (Some result) -> result
         | Ok None | Error _ -> Error Unavailable
       in
-      publish ~fs ~registry_root:room ~with_outbox:(fun f -> f outbox) ~root:directory ~dev:held.dev ~ino:held.ino
+      publish ~fs ~registry_root:room ~attached ~with_outbox ~root:directory ~dev:held.dev ~ino:held.ino
         ~components:[] ~name ~content ~existing
     with Eio.Io _ -> Error Unavailable
 
@@ -371,7 +385,7 @@ let send folder ~name ~content =
            File_lock_eio.with_mutex_canonical key @@ fun () ->
            try
              Eio.Path.with_open_dir Eio.Path.(fs / Filename.dirname binding.registry) @@ fun state ->
-             with_private_child state (Filename.basename binding.registry) @@ fun registry_root ->
+             with_private_child state (Filename.basename binding.registry) @@ fun registry_root attached ->
              let with_outbox write =
                (* Resolve again after both waits. A sync client may have moved
                   the directory or put another one under the same name. *)
@@ -380,7 +394,7 @@ let send folder ~name ~content =
                if held.dev = parent.dev && held.ino = parent.ino then write outbox
                else Error Unavailable
              in
-             publish ~fs ~registry_root ~with_outbox ~root:root_dir
+             publish ~fs ~registry_root ~attached ~with_outbox ~root:root_dir
                ~dev:(Int64.of_int stat.st_dev) ~ino:(Int64.of_int stat.st_ino)
                ~components:directory ~name ~content
                ~existing:(fun () ->

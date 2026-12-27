@@ -173,7 +173,7 @@ each model once regardless of how many accounts back it.
   `masc models` plumbing CLI reads and writes JSON on stdin/stdout (and
   `masc models check-default` prints plain text).
 
-Measured on 26 December 2026 by a script that works both screens of a running
+Measured on 28 December 2026 by a script that works both screens of a running
 server. The workspace is a made-up one with eight Keepers, four orders and six
 accounts, and stand-ins took the place of the model services. A press is a click
 or a key, and a field is a value you type. Scrolling is not counted. The 0.88.0
@@ -185,15 +185,15 @@ in a larger settings file.
 | --- | --- | --- | --- |
 | Connect a second Claude Code subscription | 12 presses, 2 fields | 4 presses | 3 presses, 1 field |
 | Add a GLM key and use its model | 11 presses, 2 fields | 4 presses, 1 field | 4 presses, 2 fields |
-| Add a model with its context and effort | 11 presses, 2 fields | 7 presses, 1 field | 7 presses, 1 field |
-| Have every Keeper try A, then B, then C | 11 presses, 5 fields | 7 presses | 12 presses, 3 fields |
+| Add a model with its context and effort | 11 presses, 2 fields | 4 presses, 1 field | 3 presses, 1 field |
+| Have every Keeper try A, then B, then C | 11 presses, 5 fields | 6 presses | 5 presses, 3 fields |
 | Move one Keeper to another order | 6 presses | 3 presses | 4 presses, 1 field |
 | See why a Keeper answers with this model | 9 presses, 2 fields | 2 presses | 2 presses, 1 field |
 | See which accounts rest and until when | 7 presses | 1 press | 2 presses |
 | Replace a model everywhere | 68 lines by hand | 5 presses | 5 presses, 1 field |
 
-In the terminal the model, its effort and its context are one line: `sol high 200k`.
-`/` goes to an order, a model, an account or an internal job by its name.
+On both screens the model, its effort and its context are one line: `sol high 200k`.
+In the terminal, `/` goes to an order, a model, an account or an internal job by its name.
 
 MASC follows the exact order you declare rather than picking models by price or
 benchmarks. New workspaces cap context at 400,000 tokens by default, adjustable

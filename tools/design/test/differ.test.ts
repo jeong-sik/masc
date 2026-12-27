@@ -212,7 +212,8 @@ test('two drawings of a page are the same, and what looks otherwise without a re
   // Nothing reads the first letter of an element on its own. That the page is laid out otherwise is no reason for it.
   for (const page of ['', 'body{position:relative}']) {
     const { asked, unasked } = await after({ edits: [{ old: 'margin:0}', new: `margin:0} ${page} span::first-letter{color:#f00}` }] })
-    assert.deepEqual(keys(asked), ['<style>'])
+    // Each rule that was written is told on its own.
+    assert.deepEqual([...new Set(keys(asked))], ['<style>'])
     assert.ok(unasked.length > 0)
     for (const { key } of unasked) assert.match(key, / pixels$/)
   }

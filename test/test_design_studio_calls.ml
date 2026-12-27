@@ -179,6 +179,23 @@ let what_is_left_out_is_as_before ~sw folder =
 
 (* -- Answers. -- *)
 
+(* The engine tells what became of a page that was typed anew under the name <page>. *)
+let a_page_typed_anew_was_asked_for ~sw folder =
+  let run = start ~sw folder in
+  let knows = run.played.reply in
+  let change key because say =
+    `Assoc [ "key", string key; "because", `List (List.map string because); "say", string say ] in
+  run.played.reply <- (fun asked -> match asked.ask with
+    | "differ" ->
+      let changes = [ change "<page>" [] "the page was typed anew";
+                      change "e1 place" [ "<page>" ] "e1 moved down by 26px" ] in
+      Answers (`Assoc [ "changes", `List changes; "same", `List [] ])
+    | _ -> knows asked);
+  ignore (does run "design_draw" first : told);
+  let anew = does run "design_draw" [ "design", string "slow-bread"; "page", string "<p>빵</p>"; "from", `Int 1 ] in
+  has anew.text "also, not asked for: nothing";
+  has anew.text "so\n  e1 moved down by 26px\nyou changed\n  the page was typed anew"
+
 let last_line text = List.hd (List.rev (String.split_on_char '\n' text))
 
 (* The text of a draft, put together from as many answers as it takes. *)
@@ -292,6 +309,7 @@ let () =
       test "two Keepers go on from one draft" two_keepers_go_on_from_one_draft;
       test "what is left out is as before" what_is_left_out_is_as_before ];
     "answers", [
+      test "a page that was typed anew was asked for" a_page_typed_anew_was_asked_for;
       test "a long text is read to its end" a_long_text_is_read_to_its_end;
       test "a picture without room is named" a_picture_without_room_is_named;
       test "declares observation effects" declares_observation_effects;

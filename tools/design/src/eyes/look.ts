@@ -14,6 +14,7 @@ import { type Facts, readPage } from './page.ts'
 import { type Patch, patches, type Tally, tally } from './palette.ts'
 import { ownColours, PHOTOGRAPH } from './photographs.ts'
 import { type Pixels, readPng } from './png.ts'
+import { type Prints, prints } from './prints.ts'
 import { drawAll, rest, settleAll } from './rest.ts'
 import { largestRoom, type Room } from './room.ts'
 import { FAR, goesLeft, holdLeft, letGo } from './side.ts'
@@ -43,6 +44,8 @@ export interface Seen {
   readonly nodes: readonly Placed[]
   /** Why each of them looks as it does. */
   readonly worn: Worn
+  /** Tells whether two drawings are the same to the pixel, and where not. */
+  readonly prints: Prints
   /** The colours that the page paints itself, without those of its photographs. */
   readonly tally: Tally
   /** All that are on the picture. */
@@ -209,7 +212,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       const lines = facts.lines.map(l => letters(l, drawn)), typed = facts.typed.map(t => letters(t, drawn)), meetings = facts.meetings.filter(m => bothShow(m, facts.lines, drawn))
       const blank = counted.bins.length === 1 && !lines.some(l => l.shown)
       return {
-        frame, whole, facts, lines, nodes, worn, tally: own, palette, counts: countsOf(facts, patches(own), frame),
+        frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(whole, 1)), tally: own, palette, counts: countsOf(facts, patches(own), frame),
         room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF },
         measured: measure({ facts: { ...facts, controls }, lines, typed, meetings, figures, nodes, frame, blank }), unread: unreadOf(facts, lines, worn),
       }

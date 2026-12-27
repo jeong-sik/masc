@@ -986,6 +986,7 @@ let test_ux_sweep_12_fixes () =
         {
           Wire_board.id = Printf.sprintf "c-%d" i;
           parent_id = None;
+          author_karma = Observed.unreported;
           audience_label = None;
           author = "beta";
           body = Printf.sprintf "Comment #%d discussing details." i;

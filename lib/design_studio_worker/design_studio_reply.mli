@@ -5,6 +5,9 @@ module S = Mcp_protocol.Mcp_types
 
 val most : int
 
+val most_in_a_file : int
+(** The host stores no larger file for a Keeper. *)
+
 (** A text that can be longer than an answer. *)
 type long = {
   title : string option;  (** A line above it, when it does not stand alone. *)
@@ -60,7 +63,8 @@ val one_text : string -> string -> from:int -> call:(int -> string) -> (answer, 
 
 val result :
   ?id:Mcp_protocol.Jsonrpc.id -> max_reply_bytes:int -> (answer, refusal) result -> S.tool_result
-(** A picture or a file that finds no room in the reply gives way to its words. *)
+(** A picture or a file that finds no room in the reply gives way to its words,
+    and so does a file that the host would not store. *)
 
 val observed : (Yojson.Safe.t, string) result -> S.tool_result
 (** For the host. *)

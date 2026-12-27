@@ -269,6 +269,12 @@ also keeps two derived views:
   and `target_id` and the persisted `kind:id:voter` format are unchanged.
   New self-votes are refused. Replayed self-votes, downvotes and votes on
   deleted targets produce no karma. The vote log supplies the ledger.
+  GraphQL `BoardEntry.authorKarma` counts these credits across the posts
+  this reader can see and their comments. `votes` is the upvotes minus
+  downvotes on the individual entry. Ask for `unreadableKarmaSources` with
+  `authorKarma`. The count covers the rows that could be read. Display it
+  as a total only when the source list is empty. A missing post, comment
+  or vote source can leave the count incomplete. Reactions do not affect it.
 - **Flair**: a display tag the author writes as `[flair:<name>]` in the body,
   read against the fixed catalog `Board_votes.available_flairs`. An unknown
   name shows no flair. Flair decides nothing; it is only drawn.

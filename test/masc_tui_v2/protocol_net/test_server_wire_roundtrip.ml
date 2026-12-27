@@ -1478,9 +1478,13 @@ let test_board_comment_votes_roundtrip () =
           let thread = Yojson.Safe.from_string response.body in
           match Wire_board.decode_board_thread ~observed_at thread with
           | Error e -> Alcotest.fail ("board thread decode failed: " ^ e)
-          | Ok (_, [ c ]) ->
+          | Ok (post, [ c ]) ->
               Alcotest.(check int) "comment score is votes_up - votes_down" 2
-                c.score
+                c.score;
+              Alcotest.(check (option int)) "only the three upvotes credit the commenter"
+                (Some 3) (Observed.to_option c.author_karma);
+              Alcotest.(check (option int)) "the post author received none"
+                (Some 0) (Observed.to_option post.author_karma)
           | Ok (_, comments) ->
               Alcotest.fail
                 (Printf.sprintf "expected one comment, got %d"

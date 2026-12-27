@@ -13,10 +13,6 @@ let picture (kit : Kit.t) (design : Designs.t) draft frame =
   | Drawings.Drawn drawn -> List.find_opt (fun (shown : Protocol.shown) -> String.equal shown.frame frame) drawn.shown
   | Being_drawn | Not_drawn _ | Never_drawn -> None
 
-(* The host lets in one call at a time, so everybody else waits as long. *)
-let seconds_of_a_call = 1.
-let soon (kit : Kit.t) = Engine.after kit.engine seconds_of_a_call
-
 (* The engine may be starting. *)
 let seconds_for_a_place = 120.
 
@@ -49,5 +45,5 @@ let known (kit : Kit.t) (design : Designs.t) ~until ({ place = { draft; frame; _
      (* The store tells its own trouble. *)
      | Ok None | Error (_ : string) -> pin)
 
-let of_one kit design pin = known kit design pin ~until:(soon kit)
-let of_all kit design pins = List.map (known kit design ~until:(soon kit)) pins
+let of_one kit design pin = known kit design pin ~until:(Kit.soon kit)
+let of_all kit design pins = List.map (known kit design ~until:(Kit.soon kit)) pins

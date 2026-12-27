@@ -6,12 +6,15 @@ import { html } from '../../lib/html'
 import type { Shot } from './design-answers'
 import { scaleFor } from './design-lie'
 import type { Shelf } from './design-pictures'
-import { DesignPins, EarlierWords, holding, placeOn, type Pinning } from './design-pinning'
+import { DesignPins, EarlierWords, holding, placeOn, wordsOn, type Pinning } from './design-pinning'
 import type { Left } from './design-pins'
 import type { Stand } from './design-stand'
 
 /** Under the end of a page there is room for the clip, so that nothing of the page stays behind it. */
 const UNDER_THE_END = 88
+
+/** What lies over the page of a draft that is drawn at this scale. */
+type Over = (draft: number, scale: number) => ReactNode
 
 /** One draft on the stage. */
 export interface Sheet {
@@ -60,8 +63,8 @@ function Earlier({ shelf, shot, scale }: { shelf: Shelf; shot: Shot; scale: numb
 }
 
 /** One draft in its place. A page that is shorter than the others stays at its end while they scroll on. */
-function Pane({ shelf, sheet: { draft, name, shot, before }, place, stand, pinning, children }: {
-  shelf: Shelf; sheet: Sheet; place: number; stand: Stand; pinning: Pinning; children: ReactNode
+function Pane({ shelf, sheet: { draft, name, shot, before }, place, stand, pinning, over, children }: {
+  shelf: Shelf; sheet: Sheet; place: number; stand: Stand; pinning: Pinning; over: Over | undefined; children: ReactNode
 }) {
   const [held, hold] = useState<string | null>(null)
   const { seats, pane, width, height } = stand
@@ -88,6 +91,7 @@ function Pane({ shelf, sheet: { draft, name, shot, before }, place, stand, pinni
             ${before !== undefined && html`
               ${before.words.some(({ key }) => key === held) && html`<${Earlier} shelf=${shelf} shot=${before.shot} scale=${scale} />`}
               <${EarlierWords} words=${before.words} shot=${shot} scale=${scale} onHold=${hold} />`}
+            ${over?.(draft, scale)}
             <${DesignPins} pinning=${pinning} draft=${draft} shot=${shot} scale=${scale} />
           </div>`}
       <div className="db-foot">${children}</div>
@@ -106,7 +110,18 @@ function Seam({ stand, place, names }: { stand: Stand; place: number; names: str
     </button>`
 }
 
-/** Puts a pin in the middle of what is in view of a draft, for whoever does not point with a finger. */
+/** Two pins that are nearer to each other than this, on the screen, cover each other's tags. */
+const TAG = { width: 160, height: 48 }
+
+/** Heights to try between these two, from the middle outwards. */
+function* outwards(top: number, bottom: number): Generator<number> {
+  const middle = (top + bottom) / 2
+  yield middle
+  for (let off = TAG.height; middle - off > top; off += TAG.height) yield* [middle + off, middle - off]
+}
+
+/** Puts a pin in the middle of what is in view of a draft, or near it where one is, for whoever does not point with a
+ *  finger. */
 function Cushion({ stand, sheet, pinning }: { stand: Stand; sheet: Sheet; pinning: Pinning }) {
   const { draft, shot } = sheet
   if (shot === undefined) return null
@@ -114,8 +129,11 @@ function Cushion({ stand, sheet, pinning }: { stand: Stand; sheet: Sheet; pinnin
     const view = stand.stage.current?.getBoundingClientRect()
     const box = stand.stage.current?.querySelector(`[data-draft="${draft}"] .db-page`)?.getBoundingClientRect()
     if (view === undefined || box === undefined) return
-    const top = (Math.max(view.top, box.top) + Math.min(view.bottom, box.bottom)) / 2
-    const at = placeOn(shot, box, (box.left + box.right) / 2, top)
+    const left = (box.left + box.right) / 2, scale = box.width / shot.width
+    const taken = wordsOn(pinning.words, draft, shot.frame).filter(({ x }) => Math.abs(box.left + x * scale - left) < TAG.width)
+    const heights = [...outwards(Math.max(view.top, box.top), Math.min(view.bottom, box.bottom))]
+    const free = heights.find(height => taken.every(({ y }) => Math.abs(box.top + y * scale - height) >= TAG.height))
+    const at = placeOn(shot, box, left, free ?? heights[0]!)
     if (at !== null) pinning.point({ kind: 'place', place: { draft, frame: shot.frame, ...at } })
   }
   return html`
@@ -124,13 +142,14 @@ function Cushion({ stand, sheet, pinning }: { stand: Stand; sheet: Sheet; pinnin
     </button>`
 }
 
-export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, children }: {
+export function DesignStage({ shelf, sheets, tall, stand, pinning, over, foot, children }: {
   shelf: Shelf
   sheets: readonly Sheet[]
   /** The height of the longest page, in CSS pixels. */
   tall: number
   stand: Stand
   pinning: Pinning
+  over?: Over
   /** What holds a draft at its foot, by its turn. */
   foot: (index: number) => ReactNode
   /** What stands above the drafts. */
@@ -165,6 +184,7 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, childre
             ${sheets.map((sheet, index) => html`
               <${Pane}
                 key=${sheet.draft} shelf=${shelf} sheet=${sheet} place=${stand.lying.indexOf(index)} stand=${stand} pinning=${pinning}
+                over=${over}
               >${foot(index)}<//>`)}
           </div>
         </div>

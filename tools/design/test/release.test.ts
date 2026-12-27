@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { carry, type Release } from '../src/carry/carry.ts'
 import { placeOf, put } from '../src/carry/folder.ts'
 import { facesIn } from '../src/carry/fonts.ts'
+import type { Printed } from '../src/carry/print.ts'
 import { type Parcel, tar } from '../src/carry/tar.ts'
 import { type Asset, face } from '../src/compose.ts'
 import { OURS } from '../src/expand.ts'
@@ -69,7 +70,7 @@ const release: Release = {
   // Two of the parts have names that come to one name in React, but for a capital.
   parts: [{ name: 'day-row', html: `<!-- ${HOSTILE} --><p title="{only}"><slot></slot></p>` }, { name: 'a-bc', html: '<i>1</i>' }, { name: 'a-b-c', html: '<i>2</i>' }],
   assets: new Map([picture('a/../../Day'), picture('day.svg'), picture('a-day.svg'), picture('unused.png', 'image/png'), picture('../../.zshenv')]),
-  page: `<!doctype html>\n<html><head><style data-from="fonts">${face(FONT, FONT.data)}</style></head><body></body></html>\n`, drawings: [{ frame: '1440 dark', picture: Buffer.from('drawn') }],
+  page: `<!doctype html>\n<html><head><style data-from="fonts">${face(FONT, FONT.data)}</style></head><body></body></html>\n`, drawings: [{ frame: '1440 dark', picture: Buffer.from('drawn') }], printed: [],
 }
 const fontless: WholeFonts = { whole: async () => undefined }
 /** The files of a release by their paths inside it, and what it lost. */
@@ -147,6 +148,21 @@ test('a part and a picture of a release run nothing either, and one that never d
   // What has been written anew has to be a drawing still, and by the rules of XML.
   assert.equal(text('pictures/a.svg').trim(), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><image></image><foreignObject><p title="a &#60; b">1<br></br>2</p></foreignObject></svg>')
   assert.deepEqual(lost.filter(l => l.in === 'pictures/a.svg').map(l => l.what), ['script', 'https://there.example/a.png'])
+})
+
+test('what was made for paper goes out with the rest, and the guide tells how large it is and what it lost', async () => {
+  const made = (frame: string): Printed => ({
+    files: [parcel(`images/${frame}.png`), parcel(`print/${frame}.pdf`)], say: [`images/${frame}.png has 9x9 px.`, `print/${frame}.pdf is one page of 3x2 mm.`],
+    lost: [{ in: `print/${frame}.pdf`, what: 'div.sun', outcome: 'frozen', say: 'It is a picture there.' }],
+  })
+  const { held, lost, text } = await carried({ printed: ['600x400', '600x400-dark'].map(made) }), guide = text('DESIGN.md')
+  assert.deepEqual([...held.keys()].filter(name => /^(images|print)\//.test(name)), ['images/600x400-dark.png', 'images/600x400.png', 'print/600x400-dark.pdf', 'print/600x400.pdf'])
+  assert.deepEqual((JSON.parse(text('release.json')) as { print?: string[] }).print, ['600x400', '600x400-dark'].flatMap(frame => made(frame).say))
+  for (const words of ['images/600x400-dark.png has 9x9 px.', 'print/600x400.pdf is one page of 3x2 mm.', 'div.sun']) assert.ok(guide.includes(words), words)
+  // That a printer works with inks is told once for all of them, and not where nothing is for a printer.
+  assert.equal(lost.filter(l => l.in === 'print/').length, 1)
+  const bare = await carried()
+  assert.ok(!bare.lost.some(l => l.in.startsWith('print/')) && !('print' in (JSON.parse(bare.text('release.json')) as object)))
 })
 
 test('a whole font goes out as it came, and with its licence', async t => {

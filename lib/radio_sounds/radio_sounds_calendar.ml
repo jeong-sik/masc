@@ -44,6 +44,14 @@ let window t ~now =
 let following t ~after = Option.map snd (relative t (Instant.second after))
 
 let member values key = List.is_empty values || List.mem key values
+let targets rule id = member rule.channels id
+
+let in_month rule ~supplied ~channel ~month ~first ~past =
+  let overlaps =
+    Option.fold ~none:true ~some:(fun end_ -> float_of_int first < end_) rule.past &&
+    Option.fold ~none:true ~some:(fun start -> start < float_of_int past) rule.first in
+  Laws.in_month supplied (targets rule channel) (member rule.months month) overlaps
+
 let begun rule at = Option.fold ~none:true ~some:(fun first -> first <= at) rule.first
 
 let occupied t months at stop =
@@ -65,15 +73,15 @@ let covers t rule ~channel ~at ~seconds =
     else Error "the recording needs a finite, positive span" in
   let+ months = occupied t rule.months at stop in
   let whole = Option.fold ~none:true ~some:(fun past -> stop <= past) rule.past in
-  Laws.covers (member rule.channels channel) (begun rule at) whole months
+  Laws.covers (targets rule channel) (begun rule at) whole months
+
+let lookup t minute =
+  Option.to_result (List.assoc_opt minute t.minutes) ~none:"the booking is not in this station calendar"
 
 let minute t rule =
   match rule.minute with
   | None -> Ok None
-  | Some minute ->
-    match List.assoc_opt minute t.minutes with
-    | Some search -> Ok (Some search)
-    | None -> Error "the booking is not in this station calendar"
+  | Some minute -> Result.map Option.some (lookup t minute)
 
 let due t rule ~channel ~at ~seconds =
   let* lookup = minute t rule in
@@ -87,11 +95,11 @@ let due t rule ~channel ~at ~seconds =
     let+ allowed = covers t rule ~channel ~at ~seconds in
     if Laws.due slot now t.width opened allowed then Some slot else None
 
-let next t rule ~channel ~after ~until ~seconds ~rested ~served =
+let seek t rule ~channel ~after ~inclusive ~until ~seconds ~rested ~served =
   let* lookup = minute t rule in
   match lookup with
   | None -> Ok None
-  | Some _ when not (member rule.channels channel) -> Ok None
+  | Some _ when not (targets rule channel) -> Ok None
   | Some around ->
     (* The first instant worth checking is either the end of a rest
        or the inclusive opening of the campaign. Check the window
@@ -103,8 +111,30 @@ let next t rule ~channel ~after ~until ~seconds ~rested ~served =
       else
         let* booking = due t rule ~channel ~at ~seconds in
         match booking with
-        | Some slot when at > after && Laws.unserved served slot -> Ok (Some at)
+        | Some slot when (inclusive || at > after) && Laws.unserved served slot -> Ok (Some at)
         | Some _ | None ->
           let _, later = around (Instant.second at) in
           seek (float_of_int later) in
     seek earliest
+
+let next t rule ~channel ~after ~until ~seconds ~rested ~served =
+  seek t rule ~channel ~after ~inclusive:false ~until ~seconds ~rested ~served
+
+let times t ~minute ~first ~past =
+  let* around = lookup t minute in
+  let rec collect rev time =
+    if time >= past then Ok (List.rev rev)
+    else collect (time :: rev) (snd (around time)) in
+  let before, after = around first in
+  collect [] (if before = first then first else after)
+
+let first_play t rule ~channel ~first ~past ~seconds =
+  let from = float_of_int first and until = float_of_int past in
+  let start = Option.fold ~none:from ~some:(Float.max from) rule.first in
+  if start >= until then Ok None
+  else match rule.minute with
+    | None ->
+      let+ allowed = covers t rule ~channel ~at:start ~seconds in
+      if allowed then Some start else None
+    | Some _ ->
+      seek t rule ~channel ~after:start ~inclusive:true ~until ~seconds ~rested:None ~served:None

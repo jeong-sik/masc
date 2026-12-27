@@ -912,6 +912,7 @@ let suites =
                 {
                   id = "w3-c1";
                   parent_id = None;
+                  author_karma = Observed.unreported;
                   audience_label = None;
                   author = "beta";
                   body = "First comment body";
@@ -924,6 +925,7 @@ let suites =
                 {
                   id = "w3-c2";
                   parent_id = Some "w3-c1";
+                  author_karma = Observed.unreported;
                   audience_label = None;
                   author = "gamma";
                   body = "Second comment body";

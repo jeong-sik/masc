@@ -404,6 +404,18 @@ if (offers('design_release')) await part('A draft goes out', async () => {
   note('lanes-with-releases', 'lane_observe', await host('lane_observe', { binding: { sources: [] }, sources: [] }))
 })
 
+await part('An element inside a part', async () => {
+  const design = 'boat-times', of = at(1, design)
+  await keeps('rows', HARU, 'design_draw', { design, brief: '배 시간을 표로 보여 주세요', page: '<table><tbody><boat-time at="09:00">첫 배</boat-time></tbody></table>', parts: { 'boat-time': '<tr><td>{at}</td><td><slot></slot></td></tr>' } }, design)
+  await drawn('rows', HARU, design, 1)
+  const told = await call('read-inside-a-part', HARU, 'design_read', { of: `${of}#boat-time/e2` })
+  if (told.refused && told.text.includes('is not an address')) return console.log('  this worker does not read inside a part')
+  check('a cell is read by its place in the part', told.text.includes('<td>{at}</td>'), told.text.slice(0, 400))
+  await refused('read-inside-no-such-part', HARU, 'design_read', { of: `${of}#boat-tide/e2` })
+  await refused('read-no-element-inside-a-part', HARU, 'design_read', { of: `${of}#boat-time/e99` })
+  await refused('look-inside-a-part', HARU, 'design_look', { of: [`${of}#boat-time/e2`] })
+})
+
 const POSTER = 'boat-poster', PAPER = { draft: at(1, POSTER), print: { size: 'A3', bleed: '3mm' } }
 if (takes('design_release', PAPER)) await part('A sheet for print', async () => {
   await keeps('poster', HARU, 'design_draw', { design: POSTER, brief: '선착장 게시판에 붙일 포스터', page: notice('내일 첫 배는 10시입니다').page, frames: ['1080x1350'] }, POSTER)

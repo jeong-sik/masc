@@ -153,6 +153,10 @@ val for_delivery :
     question and audio clearance. A queue notice alone does not say
     that the recording has survived expiry or cancellation. *)
 
+val wired : outputs:string list -> string -> (bool, string) result
+(** Whether the presenter and the editor both have a line for scripts.
+    An empty list means the host has not reported the installed lines. *)
+
 val brought_to_the_editor : Radio_store_database.t -> event:string -> (kept option, string) result
 (** The script whose last version this event brought. *)
 

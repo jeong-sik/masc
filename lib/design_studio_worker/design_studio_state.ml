@@ -1,3 +1,4 @@
+module Colours = Design_studio_colours
 module Exports = Design_studio_exports
 module Kit = Design_studio_kit
 module Lanes = Design_studio_lanes
@@ -25,6 +26,8 @@ let for_a_keeper kit ~guide ~keeper = function
   | Look asked -> Look.answer kit ~keeper asked
   | Show asked -> Show.answer kit ~keeper asked
   | Release asked -> Pack.answer kit ~keeper asked
+  | Import (asked, sent) -> Make.import kit ~keeper (asked, sent)
+  | Colours { design; file } -> Colours.answer kit ~design file
 
 let wrong why = Error (Reply.Wrong why)
 

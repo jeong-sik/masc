@@ -37,16 +37,38 @@ let promise = closed (
     let+ what = need "text" text and+ verdict = need "verdict" (word "verdict") and+ say = need "say" any_text in
     String.concat ", " [ verdict; what; say ])
 
+(* Some of it can lie beside the page. *)
+let spot = closed (
+    let anywhere = whole ~least:(- largest) ~most:largest in
+    let+ x = need "x" anywhere and+ y = need "y" anywhere and+ width = need "width" from_one
+    and+ height = need "height" from_one in
+    Printf.sprintf "%dx%d at (%d, %d)" width height x y)
+
+let flaw = closed (
+    let+ check = need "check" text and+ at = need "at" (by_name (many ~least:1 spot)) in
+    String.concat "; " (check :: List.map (fun (frame, spots) -> frame ^ ": " ^ String.concat ", " spots) at))
+
+(* Where something was on the draft before, and where it is now. *)
+let since = closed (
+    let moved = closed (
+        let+ was = need "was" (many spot) and+ is = need "is" (many spot) in
+        Printf.sprintf "[%s] -> [%s]" (String.concat ", " was) (String.concat ", " is)) in
+    let+ changed = need "changed" (by_name moved) and+ unasked = need "unasked" (by_name moved) in
+    let told = List.map (fun (frame, moved) -> frame ^ ": " ^ moved) in
+    told changed, told unasked)
+
 type draft = {
-  n : int; state : string; why : string option; frames : string list; faults : int; promises : string list }
+  n : int; state : string; why : string option; frames : string list; faults : int; flaws : string list;
+  promises : string list }
 
 let draft = closed (
     let+ n = need "n" from_one and+ _ = need "from" (or_null from_one) and+ _ = need "took" (Foundation.by_facet text)
     and+ _ = need "wears" (or_null text) and+ _ = need "note" any_text and+ _ = need "who" any_text
     and+ _ = need "at" number and+ state = need "state" (word "state")
     and+ why = may "why" text and+ frames = need "shots" (many shot) and+ faults = need "faults" count
-    and+ _ = need "report" (many any_text) and+ promises = need "promises" (many promise) in
-    { n; state; why; frames; faults; promises })
+    and+ flaws = need "flaws" (many flaw) and+ _ = need "report" (many any_text)
+    and+ promises = need "promises" (many promise) in
+    { n; state; why; frames; faults; flaws; promises })
 
 let answer = closed (
     let+ said = need "answer" (word "answer") and+ draft = may "draft" from_one

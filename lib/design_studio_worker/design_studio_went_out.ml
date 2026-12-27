@@ -69,10 +69,27 @@ let carried kit (release : Releases.t) =
 let how_to_use_it = "DESIGN.md"
 let what_is_in_it = "release.json"
 
-let told (release : Releases.t) { Carried.story; lost; files } =
+(* Nobody should take it for a defect. A person can have such a file: the
+   dashboard reads a release in pieces. *)
+let no_room called bytes =
+  if bytes <= Reply.most_in_a_file then called ^ " finds no room in an answer here."
+  else
+    Printf.sprintf "%s has %d bytes, and a Keeper receives files of up to %d. The operator can download the whole \
+                    release in the dashboard." called bytes Reply.most_in_a_file
+
+let is_handed_over (release : Releases.t) = release.bytes <= Reply.most_in_a_file
+
+let not_as_one_file (release : Releases.t) =
+  Printf.sprintf "%s Its files come one by one, such as %s" (no_room (whole_file release) release.bytes)
+    (Tools.to_read (Releases.address release) ~file:how_to_use_it)
+
+let told (release : Releases.t) { Carried.story; print; lost; files } =
   let read file = Tools.to_read (Releases.address release) ~file in
   let long title lines =
     Reply.Long { title = Some title; text = String.concat "\n" lines; from = 0; call = Fun.const (read what_is_in_it) } in
+  let print = match print with
+    | [] -> []
+    | lines -> [ Reply.Lines ("For print:" :: List.map (fun line -> "  " ^ line) lines) ] in
   let lost = match Loss.lines lost with
     | [] -> []
     | lines -> [ long "What did not come along:" lines ] in
@@ -80,8 +97,10 @@ let told (release : Releases.t) { Carried.story; lost; files } =
     (if String.equal release.note "" then [] else [ "Its note: " ^ Address.one_line release.note ])
     @ story
     @ [ "How to build with it: " ^ read how_to_use_it;
-        Printf.sprintf "All of it as one file, %d bytes: %s" release.bytes (read (whole_file release)) ])
-  :: lost
+        if is_handed_over release then
+          Printf.sprintf "All of it as one file, %d bytes: %s" release.bytes (read (whole_file release))
+        else not_as_one_file release ])
+  :: print @ lost
   @ [ long "Its files, with their bytes:"
         (List.map (fun (path, bytes) -> Printf.sprintf "  %s %d" path (String.length bytes)) files) ]
 
@@ -99,13 +118,11 @@ let media bytes = match Image_format.of_bytes bytes with
   | None -> if is_text bytes then Text_format.wire_mime Plain else "application/octet-stream"
 
 let whole release bytes =
-  let read = Tools.to_read (Releases.address release) ~file:how_to_use_it in
-  { Reply.called = whole_file release; media = Carried.media; bytes;
-    instead = Printf.sprintf "%s finds no room in an answer here. Its files come one by one, such as %s"
-        (whole_file release) read }
+  { Reply.called = whole_file release; media = Carried.media; bytes; instead = not_as_one_file release }
 
 let handed_over release (tar, carried) lines =
-  { (Reply.only (Lines lines :: told release carried)) with files = [ whole release tar ] }
+  let files = if is_handed_over release then [ whole release tar ] else [] in
+  { (Reply.only (Lines lines :: told release carried)) with files }
 
 let file kit release called ~from =
   let address = Releases.address release in
@@ -121,7 +138,7 @@ let file kit release called ~from =
           (String.concat ", " (List.map fst files))))
     | Some bytes ->
       let attached = { Reply.called = Printf.sprintf "%s/%s" address called; media = media bytes; bytes;
-                       instead = called ^ " finds no room in an answer here." } in
+                       instead = no_room called (String.length bytes) } in
       if not (is_text bytes) then Ok { (Reply.lines [ title ^ ":" ]) with files = [ attached ] }
       else
         let+ answer = Reply.one_text title bytes ~from ~call:(fun from -> Tools.to_read address ~file:called ~from) in

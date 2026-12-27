@@ -42,6 +42,10 @@ val hands_back :
 val answer_before : Radio_store_database.t -> kept -> programme:string -> now:float -> (float option, string) result
 (** When the answer to the question before this one ended. *)
 
+val last_track : Radio_store_database.t -> channel:string -> (string option, string) result
+(** The stored start of the last track. A clock rollback alone does
+    not change its identity. *)
+
 val note_song : Radio_store_database.writing -> kept -> programme:string -> (unit, string) result
 (** Notes the last song when this question takes the conversation up again
     after it. It belongs in the transaction that asks. *)

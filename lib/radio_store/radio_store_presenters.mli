@@ -34,6 +34,10 @@ val may : Radio_station.Config.t -> string -> bool
 val now :
   Radio_store_database.t -> Radio_station.Config.t -> Radio_station.Config.channel -> at:float -> (t, string) result
 
+val on_duty : t -> host:string -> bool
+(** The current presenter holds the microphone. A continuous channel
+    may cross its hourly boundary before the next shift is recorded. *)
+
 val microphone : t -> Radio_shifts_laws.microphone
 (** Who has this place in the timetable, including the shift behind it. *)
 

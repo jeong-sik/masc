@@ -86,7 +86,7 @@ describe('WikiTab body links', () => {
     slug,
     file: `${slug}.md`,
     title: slug,
-    summary: '',
+    summary: `Summary of ${slug}`,
     source: 'OBSERVATION',
     author: 'librarian',
     created: '2026-11-20T00:00:00Z',
@@ -611,10 +611,12 @@ describe('WikiTab body links', () => {
     leave()
     const saved = pageData('page-b', 'Unsaved body of page B', [])
     saved.revision = 2
+    saved.sha256 = 'sha-page-b-2'
     answerSave(jsonResponse({
       data: {
         saveWikiPage: {
-          __typename: 'SaveWikiPageSuccess', action: 'UPDATED', slug: 'page-b', revision: 2, savedPage: saved,
+          __typename: 'SaveWikiPageSuccess', action: 'UPDATED', slug: 'page-b', revision: 2,
+          sha256: saved.sha256, warnings: [], missingMediaRefs: [], savedPage: saved,
         },
       },
     }))
@@ -716,7 +718,13 @@ describe('WikiTab body links', () => {
   it('enables attachment upload controls alongside CAS Markdown editing & WikiEmbedPicker for Admin', async () => {
     authSession.value = makeSignedInSession({ accountId: 'acc-admin', email: 'admin@example.com', displayName: 'Admin', role: 'admin', csrfToken: 'csrf-ma-admin' })
 
-    let putCalled = false
+    const writes: unknown[] = []
+    // The index, linked page and detail share this node in Relay. All
+    // three reads must see the same version, regardless of arrival order.
+    let page = {
+      ...pageData('page-a', 'Initial body', []),
+      ...indexPage('page-a', 'Page A', 'Attachment notes'),
+    }
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const gql = parseGraphqlReq(url, init)
@@ -725,31 +733,35 @@ describe('WikiTab body links', () => {
           data: {
             wikiIndex: {
               pagesTotal: 1, pagesReadable: 1, pagesUnreadable: 0,
-              pages: [indexPage('page-a', 'Page A', '')],
+              pages: [page],
               lint: emptyIndexLint,
             },
           },
         }))
       }
+      if (gql?.op === 'WikiTabLinkedPageQuery' && gql.variables.slug === 'page-a') {
+        return Promise.resolve(jsonResponse({ data: { wikiPages: [{ id: page.id }] } }))
+      }
       if (gql?.op === 'WikiPageDetailQuery' && gql.variables.slug === 'page-a') {
-        return Promise.resolve(jsonResponse({ data: { wikiPage: pageData('page-a', 'Initial body', []) } }))
+        return Promise.resolve(jsonResponse({ data: { wikiPage: page } }))
       }
       if (gql?.op === 'WikiTabSaveMutation') {
-        putCalled = true
-        const saved = pageData('page-a', 'Updated in Admin', [])
-        saved.revision = 2
-        saved.sha256 = 'sha-page-a-2'
+        writes.push(gql.variables.input)
+        page = {
+          ...page, revision: 2, sha256: 'sha-page-a-2',
+          detail: { ...page.detail, bodyMarkdown: 'Updated in Admin' },
+        }
         return Promise.resolve(jsonResponse({
           data: {
             saveWikiPage: {
               __typename: 'SaveWikiPageSuccess',
               action: 'UPDATED',
-              slug: 'page-a',
-              revision: 2,
-              sha256: 'sha-page-a-2',
+              slug: page.slug,
+              revision: page.revision,
+              sha256: page.sha256,
               warnings: [],
               missingMediaRefs: [],
-              savedPage: saved,
+              savedPage: page,
             },
           },
         }))
@@ -788,7 +800,11 @@ describe('WikiTab body links', () => {
     expect(saveBtn).toBeDefined()
     act(() => saveBtn!.click())
     await settle()
-    expect(putCalled).toBe(true)
+    expect(writes).toMatchObject([{
+      slug: 'page-a', title: 'Page A', summary: 'Attachment notes', body: 'Updated in Admin',
+      expectedRevision: 1, expectedSha256: 'sha-page-a',
+    }])
+    expect(container.querySelector('.kn-md-panel')?.textContent).toContain('Updated in Admin')
   })
 
   it('uses Relay Connection variables for facets, sorting and filtering', async () => {

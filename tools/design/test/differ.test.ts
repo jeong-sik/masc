@@ -88,6 +88,7 @@ test('whatever comes of a change leads back to it', PATIENT, async t => {
     // It leaves less room to what is measured by it, and no room for two cards beside each other.
     'a rule of the sheet': { edits: [{ old: 'main{padding:16px', new: 'main{padding:50px' }] },
     'the styles of the page itself': { edits: [{ old: 'body{margin:0', new: 'body{margin:0;padding:12px' }] },
+    'the ground of the page, which shows wherever nothing lies on it': { edits: [{ old: 'body{margin:0', new: 'body{margin:0;background:#f1e4d0' }] },
     'a rule that is for others now': { edits: [{ old: '.note{', new: 'td{' }] },
     'a rule that stands before the one that it had the last word over': { edits: [{ old: WIDE, new: '' }, { old: 'body{', new: `${WIDE} body{` }] },
     'a margin that reaches out of what holds it': { edits: [{ old: '.note{', new: '.note{margin-bottom:40px;' }] },
@@ -208,11 +209,14 @@ test('two drawings of a page are the same, and what looks otherwise without a re
   const { after } = await studio(t, LIST, ['390']), again = await after({})
   assert.deepEqual(again.changes, [])
   assert.ok(again.same.length > 0)
-  // Nothing reads the first letter of an element on its own.
-  const { asked, unasked } = await after({ edits: [{ old: 'margin:0}', new: 'margin:0} span::first-letter{color:#f00}' }] })
-  assert.deepEqual(keys(asked), ['<style>'])
-  assert.ok(unasked.length > 0)
-  for (const { key } of unasked) assert.match(key, / pixels$/)
+  // Nothing reads the first letter of an element on its own. That the page is laid out otherwise is no reason for it.
+  for (const page of ['', 'body{position:relative}']) {
+    const { asked, unasked } = await after({ edits: [{ old: 'margin:0}', new: `margin:0} ${page} span::first-letter{color:#f00}` }] })
+    // Each rule that was written is told on its own.
+    assert.deepEqual([...new Set(keys(asked))], ['<style>'])
+    assert.ok(unasked.length > 0)
+    for (const { key } of unasked) assert.match(key, / pixels$/)
+  }
 })
 
 test('only what is drawn counts as gone or new in a page typed anew', PATIENT, async t => {
@@ -256,6 +260,12 @@ i{display:block;width:90px;height:60px;background:#b3401a} .tall{height:var(--da
   assert.deepEqual(await named('e3', 'e4', 'e5'), ['e3', 'e5'])
 })
 
+test('of several that are gone with more in them, the line says how much went with each', PATIENT, async t => {
+  const html = '<main><section><h2>Rye</h2><p>Dark</p></section><section><h2>Fig</h2><p>Sweet</p></section><footer>Since 1987</footer></main>'
+  const { asked } = await (await studio(t, { html }, ['390'])).after({ edits: [{ remove: 'e2' }, { remove: 'e5' }] })
+  assert.deepEqual(asked.map(({ say }) => say.split(', ').at(-1)), ['with 2 elements in each'])
+})
+
 test('a sentence is quoted as somebody reads it, also where some of it stands in an element of its own', PATIENT, async t => {
   const long = 'Flour and water. '.repeat(13), { after } = await studio(t, { html: `<main><p>We bake <b>60 loaves</b> a day.</p><p>${long}<b>Rye</b> is back on Monday.</p></main>` }, ['390'])
   const said = async (mark: string, was: string, now: string) => (await after({ edits: [{ in: mark, old: was, new: now }] })).asked.find(({ key }) => key === mark)?.say ?? ''
@@ -278,6 +288,20 @@ test('what a name does to letters and colours is told with the name, and the ele
   assert.deepEqual(dress((await after({ foundation, edits: [{ old: 'color:var(--line)', new: 'color:#2050c0' }] })).followed), ['e2 colour'])
 })
 
+test('a change says where it is seen in both drawings, and what it only pushed on says no place', PATIENT, async t => {
+  const html = `<style>body{margin:0} h1{margin:0;font-size:20px;line-height:var(--day)} p{margin:0;height:30px;color:var(--line)}</style>
+<main><h1>Slow bread</h1><p>Rye and <b>oats</b></p><p>Fig</p></main>`
+  const { after } = await studio(t, { html, foundation: SPACES }, ['390'])
+  const seen = async (change: Change) => (await after(change)).changes.flatMap(({ key, was, is }) => (was || is ? [[key, ...[was, is].map(all => all?.map(({ frame, x, y, width, height }) => [frame, x, y, width, height].join(' ')))]] : []))
+  // The page grows with its title, in the same line, and both lines under it lie lower.
+  const title = ['390 0 0 390 60', '390 0 0 390 90'].map(spot => [spot])
+  assert.deepEqual(await seen({ foundation: SPACES.replace('60px', '90px') }), [['day', ...title], ['e1 size', ...title]])
+  // The bold word stands in a line that is marked as a whole.
+  const lines = ['390 0 60 390 30', '390 0 90 390 30']
+  assert.deepEqual(await seen({ foundation: SPACES.replace('#2a1c12', '#b3401a') }), [['line', lines, lines]])
+  assert.deepEqual(await seen({ edits: [{ put: '<p>Nut</p>', where: 'before', of: 'e3' }, { remove: 'e5' }] }), [['e3', undefined, ['390 0 60 390 30']], ['was e5', ['390 0 90 390 30'], undefined]])
+})
+
 test('what moves by less than anybody sees is not told, and what it pushes leads back to its author', PATIENT, async t => {
   // Two boxes fill their row to the pixel. With one less the second of them goes below the first.
   const html = '<style>body{margin:0} div{width:200px;font-size:0} i{display:inline-block;width:100px;height:40px;background:#b3401a}</style><main><div><i></i><i></i></div></main>'
@@ -286,6 +310,12 @@ test('what moves by less than anybody sees is not told, and what it pushes leads
   assert.ok(followed.every(({ say }) => !say.includes('199')))
   // That the two stand beside each other no more is what nobody asked for.
   assert.deepEqual(keys(unasked), ['e3 e4 top'])
+})
+
+test('what moved leads back to what moved it, and not to words that are only written among it', PATIENT, async t => {
+  const html = '<style>body{margin:0} p{margin:0;height:30px} .sub{margin-bottom:40px}</style><main><p class="sub">Open on Thursday</p><p>Rye</p><p>Can I stop?</p></main>'
+  const { changes } = await (await studio(t, { html }, ['390'])).after({ edits: [{ old: 'bottom:40px', new: 'bottom:28px' }, { in: 'e4', old: ' stop', new: '' }] })
+  assert.deepEqual(changes.filter(({ key }) => / place$/.test(key)).map(({ key, because }) => [key, because]), [['e3 place', ['<style>']]])
 })
 
 test('the picture is said to be the same only where most of it is', PATIENT, async t => {

@@ -36,3 +36,17 @@ val due : int -> int -> int -> bool -> bool -> bool
 val unserved : int option -> int -> bool
 
 val playable : int option -> int -> bool -> bool -> bool
+
+val in_month : bool -> bool -> bool -> bool -> bool
+
+val fits_day : bool -> bool -> bool -> bool -> bool
+
+val inside_rest : int -> int -> int -> int -> bool
+
+val stronger : int -> int -> int -> bool
+
+val scheduled : bool -> bool -> bool -> bool
+
+val current : bool -> bool -> bool -> bool
+
+val page : bool -> bool -> bool -> bool

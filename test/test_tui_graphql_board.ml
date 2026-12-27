@@ -260,20 +260,28 @@ let test_a_feed_names_what_was_not_read () =
    | Ok (_ : int) -> ()
    | Error err -> Alcotest.fail (Board.show_board_error err));
   react post_id;
-  let listed label unread =
+  let listed label unread credits =
     let page = feed ~config () in
     Alcotest.(check (list string)) (label ^ ": the rows") [ post_id ] (ids page);
-    Alcotest.(check bool) label true (page.unreadable_sources = unread)
+    Alcotest.(check bool) label true (page.unreadable_sources = unread);
+    Alcotest.(check (list (option int))) (label ^ ": author credits") [ credits ]
+      (List.map (fun (row : Wire_board.board_post) ->
+           Observed.to_option row.author_karma) page.posts)
   in
-  listed "a whole Board" [];
+  listed "a whole Board" [] (Some 1);
   List.iter
-    (fun (label, path_of, source) ->
-      while_damaged ~base_path path_of (fun () -> listed label [ source ]))
-    [ ("posts", Board.persist_path, Wire_board.Source_posts)
-    ; ("comments", Board.comments_path, Wire_board.Source_comments)
-    ; ("votes", Board.vote_log_path, Wire_board.Source_votes)
-    ; ("reactions", Board.reactions_path, Wire_board.Source_reactions)
+    (fun (label, path_of, source, credits) ->
+      while_damaged ~base_path path_of (fun () -> listed label [ source ] credits))
+    [ ("posts", Board.persist_path, Wire_board.Source_posts, None)
+    ; ("comments", Board.comments_path, Wire_board.Source_comments, None)
+    ; ("votes", Board.vote_log_path, Wire_board.Source_votes, None)
+    ; ("reactions", Board.reactions_path, Wire_board.Source_reactions, Some 1)
     ];
+  while_damaged ~base_path Board.vote_log_path (fun () ->
+      match expect_ok "thread" (thread ~config post_id) with
+      | { author_karma = Observed.Failed _; _ },
+        [ { author_karma = Observed.Failed _; _ } ] -> ()
+      | _ -> Alcotest.fail "both authors' credits need a complete vote log");
   while_damaged ~base_path Board.reactions_path (fun () ->
       let post, _ = expect_ok "thread" (thread ~config post_id) in
       Alcotest.(check bool) "an open post says its reactions were not read" true

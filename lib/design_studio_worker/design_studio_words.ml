@@ -28,16 +28,13 @@ let is_lang text = match String.split_on_char '-' text with
         between 2 8 word && String.for_all (fun letter -> is_letter letter || is_digit letter) word) more
   | [] -> false
 
-let is_part text = match Design_studio_address.words_of_a_name text with
-  | Some (_ :: _ :: _) -> true
-  | Some ([] | [ _ ]) | None -> false
-
 let is_picture text =
   let is_first letter = is_letter letter || is_digit letter || letter = '_' || letter = '-' in
   is_first text.[0] && String.for_all (fun letter -> is_first letter || letter = '.' || letter = '/') text
 
 let lang = spelled is_lang "must be a language such as ko or en-GB"
-let part_name = spelled is_part "must be small letters and digits with a hyphen in between, such as bread-day"
+let part_name =
+  spelled Design_studio_address.is_part "must be small letters and digits with a hyphen in between, such as bread-day"
 let picture_name = spelled is_picture "must be letters from a to z, digits, dots and hyphens, such as loaf.webp"
 
 (* -- As JSON. -- *)

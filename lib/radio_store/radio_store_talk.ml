@@ -123,8 +123,10 @@ let talk_before db (intro : Piece.kept) =
         (fun row -> Db.text_or_null_at row 0) in
     Ok (Option.join (List.nth_opt asked 0))
 
+let last_track db ~channel = Database.meta db ("last_track:" ^ channel)
+
 let last_song db channel =
-  let* id = Database.meta db ("last_track:" ^ channel) in
+  let* id = last_track db ~channel in
   match id with
   | None -> Ok None
   | Some id ->

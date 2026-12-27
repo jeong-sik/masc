@@ -20,6 +20,7 @@ import { followReads } from '../../core/observer-notice'
 import { formatObserved } from '../../core/resource-cache'
 import { EQUIPMENT_IDS, PORTRAIT_ITEM_LABELS, PORTRAIT_SLOTS, isPortraitSlot, type KeeperEquipment, type KeeperPortraitStyle, type KeeperScene } from '../../lib/keeper-portrait'
 import { canFetchPortraitForSession, useAuthenticatedPortrait } from '../../lib/portrait-cache'
+import { ROUTE } from '../../routes/paths'
 import type { ResolvedRoute } from '../../routes/router'
 import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-access'
 import { KeeperMemoryScene } from './keeper-memory-scene'
@@ -204,7 +205,10 @@ function Wardrobe({ route, keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleT
     <div className="kp-scroll-pane" data-keeper-tab="portrait-candle">
       <div className="kp-card-head">
         <h3>초상화 · Candle</h3>
-        <${RefreshButton} reading=${loading} onRefresh=${() => { setSceneRefresh(value => value + 1); return loadAll() }} />
+        <div className="kp-pill-row">
+          ${canReadItems && html`<a className="btn-ghost btn-sm" href=${`#${ROUTE.workCandle}`}>모든 Keeper의 Candle</a>`}
+          <${RefreshButton} reading=${loading} onRefresh=${() => { setSceneRefresh(value => value + 1); return loadAll() }} />
+        </div>
       </div>
 
       <p className="kp-roster-sub" role="note" title="장신구를 골라 미리 입혀 보세요. 실제 구매와 착용은 Keeper가 자신의 지갑에서 결정합니다.">

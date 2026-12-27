@@ -327,9 +327,9 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     defaultProvenance: 'LIVE SSE',
     subtabs: [
       { id: 'pulse', labelCopy: NAV_SUBTAB_COPY.pulse, path: ROUTE.pulse, access: 'member', activeSubroutes: ['pulse'], defaultProvenance: 'LIVE SSE' },
-      { id: 'quotas', labelCopy: NAV_SUBTAB_COPY.quotas, path: ROUTE.runtimeQuotas, access: 'member', activeSubroutes: ['quotas', 'quotas-limits', 'usage', 'job-runs'], defaultProvenance: 'SYNCED' },
+      { id: 'quotas', labelCopy: NAV_SUBTAB_COPY.quotas, path: ROUTE.runtimeQuotas, access: 'member', activeSubroutes: ['quotas', 'quotas-limits', 'usage'], defaultProvenance: 'SYNCED' },
       { id: 'tools', labelCopy: NAV_SUBTAB_COPY.tools, path: ROUTE.runtimeTools, access: 'member', activeSubroutes: ['tools'], defaultProvenance: 'SYNCED' },
-      { id: 'sandboxes', labelCopy: NAV_SUBTAB_COPY.sandboxes, path: ROUTE.infraSandboxes, access: 'admin', activeSubroutes: ['sandboxes', 'disk', 'logs'], defaultProvenance: 'SYNCED' },
+      { id: 'sandboxes', labelCopy: NAV_SUBTAB_COPY.sandboxes, path: ROUTE.infraSandboxes, access: 'admin', activeSubroutes: ['sandboxes', 'disk', 'logs', 'job-runs'], defaultProvenance: 'SYNCED' },
     ],
   },
   {

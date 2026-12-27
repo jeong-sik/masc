@@ -347,9 +347,9 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 같
 | `Knowledge` | `공유 기억` / `Shared Memory` | — | `member` |
 | `Knowledge` | `스킬` / `Skills` | — | `member` |
 | `Observability` | `Pulse` / `Pulse` | — | `member` |
-| `Observability` | `사용량 · 한도` / `Usage & Quotas` | `지금 실행` / `Running Now`, `한도` / `Limits` (`admin`), `사용량 · 비용` / `Usage & Cost`, `내부 작업 기록` / `Internal Job Runs` (`admin`) | `member` |
+| `Observability` | `사용량 · 한도` / `Usage & Quotas` | `지금 실행` / `Running Now`, `한도` / `Limits` (`admin`), `사용량 · 비용` / `Usage & Cost` | `member` |
 | `Observability` | `도구` / `Tools` | — | `member` |
-| `Observability` | `인프라` / `Infra` | `샌드박스` / `Sandboxes`, `디스크` / `Disk`, `로그` / `Logs` | `admin` |
+| `Observability` | `인프라` / `Infra` | `샌드박스` / `Sandboxes`, `디스크` / `Disk`, `로그` / `Logs`, `내부 작업 기록` / `Internal Job Runs` | `admin` |
 | `Models` | `모델 순서 · 계정` / `Model Orders & Accounts` | — | `admin` |
 | `Models` | `모델 답` / `Model Answers` | — | `admin` |
 | `Account` | `내 계정` / `My Account` | `프로필 · 화면` / `Profile & UI` (`public`), `액세스 토큰` / `Access Tokens` (`member`), `내 모델 계정` / `My Model Accounts` (`member`), `Slack` / `Slack` (`public`) | `public` |

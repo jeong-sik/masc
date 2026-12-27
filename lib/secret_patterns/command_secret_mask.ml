@@ -884,7 +884,7 @@ let without_quote_signs text = Re.replace_string quote_sign ~by:"" text
    deeper one than this is not looked for, so that the time stays in line with the length. *)
 let deepest_text = 8
 
-let add_quoted_part out text nested { first; opener; past } =
+let add_quoted_part out text nested ({ first; opener; past } : quoted) =
   let rec loop i =
     if i < past
     then (
@@ -915,7 +915,7 @@ let add_quoted_part out text nested { first; opener; past } =
 
 type shell_word =
   { value : string
-  ; quoted : bool
+  ; has_quote : bool
   ; starts_with_assign : bool
   }
 
@@ -957,7 +957,7 @@ let is_valid_fn_name s =
           s)
 ;;
 
-let tokenize_shell text marks =
+let tokenize_shell text (marks : marks) =
   let len = String.length text in
   let is_digit = function
     | '0' .. '9' -> true
@@ -1010,7 +1010,7 @@ let tokenize_shell text marks =
              loop (j + 1)))
     in
     let past = loop start in
-    ( { value = Buffer.contents out; quoted = !quoted; starts_with_assign = !starts_with_assign }
+    ( { value = Buffer.contents out; has_quote = !quoted; starts_with_assign = !starts_with_assign }
     , past )
   in
   let rec scan i ~tick_stop acc =
@@ -1101,8 +1101,8 @@ let starts_fn_body_after_keyword = function
      | RParen :: tail -> starts_fn_body_after_parens tail
      | LParen :: _ | Word _ :: _ | Newline :: _ | Sep :: _ | Redir :: _ | [] -> true)
   | Newline :: _ -> true
-  | Word { value; quoted; _ } :: _ ->
-    (not quoted)
+  | Word { value; has_quote; _ } :: _ ->
+    (not has_quote)
     && List.exists
          (String.equal value)
          [ "{"; "[["; "if"; "for"; "while"; "until"; "case"; "select"; "repeat"; "foreach" ]
@@ -1111,7 +1111,7 @@ let starts_fn_body_after_keyword = function
 
 let starts_compound_body = function
   | LParen :: _ -> true
-  | Word { value; quoted; _ } :: _ -> (not quoted) && String.equal value "{"
+  | Word { value; has_quote; _ } :: _ -> (not has_quote) && String.equal value "{"
   | Newline :: _ | RParen :: _ | Sep :: _ | Redir :: _ | [] -> false
 ;;
 
@@ -1150,7 +1150,7 @@ let collect_tokens tokens names =
        | None ->
          (match pos with
           | Cmd_start ->
-            if (not w.quoted) && String.equal w.value "function"
+            if (not w.has_quote) && String.equal w.value "function"
             then (
               match rest with
               | Word name :: after
@@ -1165,7 +1165,7 @@ let collect_tokens tokens names =
                   ~after_redir:false
                   ~paren_depth
                   rest)
-            else if (not w.quoted) && opens_shell_command w.value
+            else if (not w.has_quote) && opens_shell_command w.value
             then loop Cmd_start ~after_redir:false ~paren_depth rest
             else if String.equal w.value "alias"
             then loop In_alias ~after_redir:false ~paren_depth rest
@@ -1211,7 +1211,7 @@ let collect_tokens tokens names =
    counts as one itself when given a non-option argument: a variable can hold the names that it
    sets. *)
 let own_names =
-  let rec collect text marks ~depth names =
+  let rec collect text (marks : marks) ~depth names =
     collect_tokens (tokenize_shell text marks) names;
     if depth > 0
     then
@@ -1226,7 +1226,7 @@ let own_names =
              collect sub sub_marks ~depth:(depth - 1) names))
         marks.nested
   in
-  fun text marks ->
+  fun text (marks : marks) ->
     let names = ref Names.empty in
     collect text marks ~depth:deepest_text names;
     !names
@@ -1234,7 +1234,7 @@ let own_names =
 
 (* Where the last command starts, when a quote in it opens a text that has no end, as the one of
    [don't] in a program text. No shell runs that command. *)
-let last_command text { quoted; last_quoted; _ } =
+let last_command text ({ quoted; last_quoted; _ } : marks) =
   let starts_a_line i =
     i = 0
     || (Char.equal text.[i - 1] '\n'

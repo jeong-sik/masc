@@ -352,7 +352,7 @@ let test_harness_corrections () =
   let latest = find "second" rows in
   Alcotest.(check string) "last machine reason" "missing file"
     (latest |> member "verdict" |> member "reason" |> to_string);
-  Alcotest.(check string) "same target" notes_hash
+  Alcotest.(check string) "same target" (notes_hash :> string)
     (latest |> member "verdict" |> member "notesHash" |> to_string);
   let human row = row |> member "latestReadableLabel" |> member "decision" |> to_string in
   Alcotest.(check string) "latest human judgment" "REJECT" (human latest);
@@ -365,7 +365,13 @@ let test_harness_corrections () =
   let refused = exec_ok ~config ~caller:worker ~allow_mutations:false query in
   Alcotest.(check bool) "a member cannot reuse the administrator response" true
     (member "data" refused = `Null && to_list (member "errors" refused) <> []);
-  Dated_jsonl.append (Cal.store ~base_path) (`Assoc []);
+  let store = Cal.store ~base_path in
+  let written =
+    match Dated_jsonl.read_recent store 2 with
+    | [ `Assoc machine; _ ] -> machine
+    | _ -> Alcotest.fail "expected the last machine and human rows"
+  in
+  Dated_jsonl.append store (`Assoc (("notes_hash", `String "abc") :: List.remove_assoc "notes_hash" written));
   let partial = read () in
   Alcotest.(check int) "unreadable record in the evaluator window" 1
     (partial |> member "unreadableRecordCount" |> to_int);

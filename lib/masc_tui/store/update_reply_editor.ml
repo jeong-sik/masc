@@ -57,45 +57,35 @@ let prompt ~now ~modal_submission_id ~key ~cleared result (m : Model.t) =
         |> Model.with_toast ~now ~level:Model.Toast_success toast
       , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_prompts } ] )
 
-let skill_feedback ~action ~reference (outcome : Wire_skills.skill_editor_outcome) =
-  let is_warning =
-    match Wire_skills.classify_skill_write_status outcome.status with
-    | Wire_skills.Skill_saved_unpublished
-    | Wire_skills.Skill_created_shadowed
-    | Wire_skills.Skill_created_unpublished
-    | Wire_skills.Skill_deleted_unpublished ->
-        true
-    | Wire_skills.Skill_saved_published
-    | Wire_skills.Skill_created_published
-    | Wire_skills.Skill_deleted_published
-    | Wire_skills.Skill_write_other _ ->
-        false
+let skill_feedback ~reference (outcome : Wire_skills.skill_editor_outcome) =
+  let level, ko, en =
+    match outcome.status with
+    | Skill_unchanged ->
+        Model.Toast_info, "이미 같은 원문입니다", "The Skill already has this text"
+    | Skill_saved_published _ ->
+        Model.Toast_success, "저장하고 발행했습니다", "Skill saved and published"
+    | Skill_saved_unpublished _ ->
+        Model.Toast_warning, "파일은 저장했지만 발행하지 못했습니다", "Skill saved but not published"
+    | Skill_created_published ->
+        Model.Toast_success, "새 스킬을 발행했습니다", "Skill created and published"
+    | Skill_created_shadowed ->
+        Model.Toast_warning, "스킬을 만들었지만 같은 이름의 다른 소스가 우선합니다",
+        "Skill created but a different source takes precedence"
+    | Skill_created_unpublished ->
+        Model.Toast_warning, "스킬을 만들었지만 발행하지 못했습니다", "Skill created but not published"
+    | Skill_deleted_published ->
+        Model.Toast_success, "스킬을 삭제했습니다", "Skill deleted"
+    | Skill_deleted_unpublished ->
+        Model.Toast_warning, "파일을 옮겼지만 목록에 반영하지 못했습니다",
+        "Skill moved to recovery but the catalog has not been updated"
   in
-  let reason_suffix =
+  let detail =
     match outcome.reason with
-    | Some r when not (String.equal (String.trim r) "") ->
-        " — " ^ Chat_secrets.scrub_secrets_in_text (String.trim r)
-    | Some _ | None -> ""
+    | Some reason -> " · " ^ Chat_secrets.scrub_secrets_in_text reason
+    | None -> ""
   in
-  let toast =
-    let act_ko, act_en =
-      match action with
-      | `Create -> ("생성", "created")
-      | `Save -> ("저장", "saved")
-      | `Delete -> ("삭제", "deleted")
-    in
-    Say.make
-      ~ko:
-        (Printf.sprintf "스킬 %s (%s · %s)%s" act_ko reference
-           outcome.status reason_suffix)
-      ~en:
-        (Printf.sprintf "Skill %s (%s · %s)%s" act_en reference
-           outcome.status reason_suffix)
-  in
-  let level =
-    if is_warning then Model.Toast_warning else Model.Toast_success
-  in
-  level, toast
+  let message action = Printf.sprintf "%s · %s%s" reference action detail in
+  level, Say.make ~ko:(message ko) ~en:(message en)
 
 let refresh_skills ~close_inspector (m_base : Model.t) =
   if close_inspector then
@@ -179,6 +169,9 @@ let skill ~now ~modal_submission_id ~action ~reference result (m : Model.t) =
   | Error err ->
       let context = Say.make ~ko:("스킬 편집 오류: " ^ reference) ~en:("Skill editor error: " ^ reference) in
       fail ~now ~owned ~context err m
+  | Ok ({ Wire_skills.status = Skill_unchanged; _ } as outcome) ->
+      let level, toast = skill_feedback ~reference outcome in
+      Model.with_toast ~now ~level toast (close_form ~owned m), []
   | Ok outcome ->
       let inspected = inspected_skill m in
       let close_inspector =
@@ -187,7 +180,14 @@ let skill ~now ~modal_submission_id ~action ~reference result (m : Model.t) =
         | `Create | `Save -> false
       in
       let runtime = after_skill_write ~owned ~action ~reference ~inspected m in
-      let level, toast = skill_feedback ~action ~reference outcome in
+      let runtime =
+        match outcome.status with
+        | Skill_saved_published history | Skill_saved_unpublished history ->
+            { runtime with last_skill_history = Some history }
+        | Skill_created_published | Skill_created_shadowed | Skill_created_unpublished
+        | Skill_deleted_published | Skill_deleted_unpublished | Skill_unchanged -> runtime
+      in
+      let level, toast = skill_feedback ~reference outcome in
       close_form ~owned { m with runtime }
       |> Model.with_toast ~now ~level toast
       |> refresh_skills ~close_inspector

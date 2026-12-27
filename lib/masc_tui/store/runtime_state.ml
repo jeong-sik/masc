@@ -115,6 +115,7 @@ type t = {
   skill_editor_tools_auth_denied : bool;
   skill_editor_loaded : (string * Wire_skills.skill_editor_loaded) Observed.t;
   skill_editor_preview : Wire_skills.skill_editor_preview Observed.t;
+  last_skill_history : Wire_skills.skill_history option;
   skill_selected_index : int;
   skill_scroll_offset : int;
   async_requests : Wire_async_requests.async_requests_snapshot Observed.t;
@@ -276,6 +277,7 @@ let empty =
     skill_editor_tools_auth_denied = false;
     skill_editor_loaded = Observed.absent;
     skill_editor_preview = Observed.absent;
+    last_skill_history = None;
     skill_selected_index = 0;
     skill_scroll_offset = 0;
     async_requests = Observed.unreported;

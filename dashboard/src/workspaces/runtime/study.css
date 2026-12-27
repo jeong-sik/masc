@@ -229,7 +229,12 @@
 .ap-shell[data-mobile="true"] .study-bar { gap: var(--sp-1); padding-inline: var(--sp-2); }
 .ap-shell[data-mobile="true"] .study-bar button { padding-inline: var(--sp-2); min-height: 2.75rem; }
 .ap-shell[data-mobile="true"] .study-bar a { display: inline-flex; align-items: center; min-height: 2.75rem; }
-.ap-shell[data-mobile="true"] .study-intro > span { display: none; }
+.ap-shell[data-mobile="true"] .study-intro > :is(b, span) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ap-shell[data-mobile="true"] .study-intro > span { font-size: var(--fs-12); }
 .ap-shell[data-mobile="true"] .study-panel button { min-height: 2.75rem; }
 .ap-shell[data-mobile="true"] .study-steps { flex-wrap: nowrap; overflow-x: auto; }
 .ap-shell[data-mobile="true"] .study-steps button { flex: none; min-width: 2.75rem; }

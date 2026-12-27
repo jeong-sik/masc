@@ -10,6 +10,7 @@ const address = {
   measures_lane: 'quiz/measures', sessions_lane: 'quiz/sessions', review_lane: 'quiz/review',
   scorecard_lane: 'quiz/scorecard',
 }
+const smallPhone = { width: 320, height: 568 }
 const askId = 'morning-ask'
 const installation = 'morning-study'
 const instance = { instance_id: address.instance_id, runtime_presence: 'live', configuration: { id: installation }, stopping: false }
@@ -121,8 +122,15 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     notify({ dataset: 'dashboard_observation', topic: 'installation_asks' })
     await start.waitFor()
     assert(await filter.evaluate(el => document.activeElement === el), 'An arriving question took focus')
+    const viewport = page.viewportSize()
+    if (mobile) await page.setViewportSize(smallPhone)
+    const preview = bar.getByRole('status').locator('span')
     await fits(bar)
+    assert(await preview.isVisible(), 'Show the question count and first topic before opening the quiz')
+    await fits(preview)
+    await reachable(start)
     await capture(page, size + '-study-invite')
+    if (mobile) await page.setViewportSize(viewport)
     for (const theme of ['dark', ...PICTURE_THEMES, 'palette']) {
       const palette = theme === 'palette' ? await useGalleryPalette(page) : null
       if (!palette && theme !== 'dark') await choose(theme)
@@ -163,7 +171,7 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     }
     await page.emulateMedia({ contrast: 'more' })
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
-    if (mobile) await page.setViewportSize({ width: 320, height: 568 })
+    if (mobile) await page.setViewportSize(smallPhone)
     await fits(panel)
     await capture(page, size + '-study-contrast')
     await reachable(panel.getByRole('button', { name: /다음 문제/ }))

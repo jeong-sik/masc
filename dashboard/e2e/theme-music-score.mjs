@@ -5,6 +5,7 @@ import { THEME_PRESETS } from '../src/lib/appearance-names.ts'
 import { ACCENT_IDS } from '../src/lib/user-prefs.ts'
 import { checkStudioCanvases } from './theme-music-canvases.mjs'
 import { checkGpEditor } from './theme-music-gp.mjs'
+import { checkStudioPage } from './theme-music-page.mjs'
 
 // The gallery has no running Music lane. Give its page the same editor
 // modules and styles without a project, player or model connection.
@@ -169,6 +170,7 @@ export async function checkMusicScore(page, choose, directory, size) {
     await choose('dark')
     await checkStudioCanvases(page, url, size)
     await checkGpEditor(page, url, directory, size)
+    if (size === 'desktop') await checkStudioPage(page, { prefix, url, serveScore, directory })
   } finally {
     await score.evaluate(({ host, surface, face }) => {
       surface.destroy()

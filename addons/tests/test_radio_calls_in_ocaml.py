@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import hashlib
 import hmac
@@ -21,6 +22,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -76,6 +78,7 @@ class Masc(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), Answer)
         self.manners = manners
         self.calls: list[tuple[str, str | None, str | None, bytes]] = []
+        self.received = threading.Event()
         self.over = threading.Event()
 
     def handle_error(self, request: object, client_address: object) -> None:
@@ -93,6 +96,7 @@ class Answer(BaseHTTPRequestHandler):
         manner = self.server.manners[len(self.server.calls)]
         self.server.calls.append((self.path, self.headers.get("Content-Type"),
                                   self.headers.get("X-MASC-Signature"), body))
+        self.server.received.set()
         output = self.path.rsplit("/", 1)[1]
         event = patchbay_signal.event_id(STATION, output, json.loads(body)["delivery_id"])
         status, said = answer(manner, event)
@@ -363,6 +367,45 @@ class CallsInOcaml(unittest.TestCase):
         self.assertEqual(end, ["too late", False, None])
         self.assertEqual(left["stopped"], "preparation_expired")
         self.assertEqual(len(server.calls), 1)
+
+    def test_a_live_call_takes_the_line_without_losing_the_first_receipt(self) -> None:
+        start = int(time.time()) + 60
+        payload = {"channel": "main", "host": "ann", "slot_start": start}
+        returns = {"mic-ann": "return-dee"}
+        prepare: Request = ["post", "mic-ann", SignalKind.SHIFT_PREPARE.value, payload,
+                            "next", None, True, returns, 1.0]
+        live: Request = ["post", "mic-ann", SignalKind.SHIFT_START.value, payload,
+                         "live", None, False, returns, 2.0]
+        [first] = self.done([prepare])
+        assert isinstance(first, dict)
+        # The station must cancel the first HTTP request to send the second.
+        # The server holds its answer until both requests have left the station.
+        with ThreadPoolExecutor(max_workers=1) as pool, answering(Masc(["after 20", "kept"])) as server:
+            sending = pool.submit(records.ask, self.folder / "state",
+                                  [["dispatch", str(self.workspace), server.server_port]])
+            self.assertTrue(server.received.wait(PATIENCE))
+            [second] = self.done([live])
+            assert isinstance(second, dict)
+            self.assertEqual(sending.result(timeout=PATIENCE), [{"ok": None}])
+            self.assertEqual([json.loads(body)["delivery_id"] for _, _, _, body in server.calls],
+                             [first["id"], second["id"]])
+        # Reopen the station. Neither another preparation nor a failed attempt
+        # can erase the possibility that the first request reached the peer.
+        event = patchbay_signal.event_id(STATION, "return-dee", first["id"])
+        received = patchbay_signal.event_id(STATION, "return-dee", second["id"])
+        _, before, sent, again, watching, late, after, waiting = self.done([
+            ["lost", first["id"], False, None, time.time()],
+            ["signal", first["id"]], ["signal", second["id"]], prepare, ["watched", [first["id"]]],
+            ["delivered", first["id"], event, time.time()], ["signal", first["id"]], ["how many wait"],
+        ])
+        assert isinstance(before, dict) and isinstance(sent, dict) and isinstance(after, dict)
+        self.assertEqual((before["stopped"], before["receipt"], before["attempts"], before["unsent"]),
+                         ("preparation_unconfirmed", None, 0, False))
+        self.assertEqual(sent["receipt"], received)
+        self.assertEqual(again, {"id": first["id"], "wakes": False})
+        self.assertEqual(watching, {first["id"]: "unconfirmed"})
+        self.assertIs(late, True)
+        self.assertEqual((after["receipt"], after["stopped"], waiting), (event, None, 0))
 
     def test_a_second_attempt_waits_longer(self) -> None:
         slow = f"after {PATIENCE + 1}"

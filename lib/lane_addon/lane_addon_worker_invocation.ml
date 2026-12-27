@@ -1,6 +1,6 @@
 open Lane_addon_types
 open Result.Syntax
-let run ~invocation ~authorize ~principal ~name ~arguments ~call =
+let run ~invocation ~authorize ~principal ~files ~name ~arguments ~call =
   let invoke admission =
     match invocation, admission with
     | Direct, Some _ -> Error (Lane_addon_call_context.Host_refusal
@@ -11,7 +11,7 @@ let run ~invocation ~authorize ~principal ~name ~arguments ~call =
           | Some (Lane_addon_call_context.Checked_webhook_recipient {recheck;_}) -> Some recheck
           | None | Some (Webhook_recipient _ | Controller _) -> None in
         call ~check ~name:Lane_addon_call_context.tool_name
-          ~arguments:(Lane_addon_call_context.to_json_with_admission ~admission
+          ~arguments:(Lane_addon_call_context.to_json_with_admission ~admission ~files
             ~tool:name ~arguments ~principal) in
   let release_controller ~holder ~reason =
     match invocation with

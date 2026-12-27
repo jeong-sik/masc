@@ -24,12 +24,13 @@ let browser_source_table configuration ~backend source =
       | Some table -> Ok table
       | None -> unstarted (Printf.sprintf "the runtime.toml this server loaded has no [%s] table"
           (Browser_configuration.source_path source)))
-let backend ~store ~artifact_store () = match !override with
+let backend ~store ~artifact_store ~base_path () = match !override with
   | Some backend -> backend
   | None ->
     let clock = Eio_context.get_clock_opt () in
     let control_timeout_sec = Env_config_runtime.Lane_addon_control.command_timeout_sec () in
     let scope = Agent_core_sha256.hex (Lane_addon_store.root store) in
+    let stored_files = Lane_addon_stored_file.reader ~base_path in
     {
       Lane_addon_instance.start = (fun ~sw ~state_owner ~instance_id ~installation_id ~package ~binding ~on_authority ~is_live_instance ~on_created ->
         match package.execution with
@@ -168,7 +169,7 @@ let backend ~store ~artifact_store () = match !override with
                 Lane_addon_instance.observation_effect=(fun name -> Lane_addon_native_worker.observation_effect worker name);
                 Lane_addon_instance.call_operator=(fun ~admit ~arguments -> Lane_addon_native_worker.call_operator worker ~admit ~arguments);
                 Lane_addon_instance.call_exported_tool=(fun ~on_result ~on_dispatch ~authorize ~principal ~name ~arguments ->
-                  Lane_addon_native_worker.call_exported_tool ~on_result ~on_dispatch ?authorize ~principal ?finalize_result worker ~name ~arguments
+                  Lane_addon_native_worker.call_exported_tool ~on_result ~on_dispatch ?authorize ~principal ?finalize_result ~stored_files worker ~name ~arguments
                   |> Result.map_error (function
                     | Lane_addon_native_worker.Protocol (Lane_addon_worker_protocol.Host_refusal refusal) -> Lane_addon_call_context.Host_refusal refusal
                     | (Lane_addon_native_worker.Invalid_specification _ | Start_failed _ | Admission _
@@ -231,7 +232,7 @@ let backend ~store ~artifact_store () = match !override with
             observation_effect=(fun name -> Lane_addon_worker.observation_effect worker name);
             call_operator=(fun ~admit ~arguments -> Lane_addon_worker.call_operator worker ~admit ~arguments);
             call_exported_tool=(fun ~on_result ~on_dispatch ~authorize ~principal ~name ~arguments ->
-              Lane_addon_worker.call_exported_tool ~on_result ~on_dispatch ?authorize ~principal worker ~name ~arguments
+              Lane_addon_worker.call_exported_tool ~on_result ~on_dispatch ?authorize ~principal ~stored_files worker ~name ~arguments
               |> Result.map_error (function
                 | Lane_addon_worker.Host_refusal refusal -> Lane_addon_call_context.Host_refusal refusal
                 | (Lane_addon_worker.Stopped | Invalid_package _ | Docker_failed _ | Engine_failed _ | Control_timed_out _ | Engine_fault _ | Lifecycle _ | Protocol_failed _ | Invalid_observation _) as error ->

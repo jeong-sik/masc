@@ -77,7 +77,7 @@ let with_worker ?other_backend ~machine ~create ~clock ~sw ~base_path f =
               List.mem tool.name package.exported_tools) tools);
             call_exported_tool=(fun ~on_result ~on_dispatch ~authorize ~principal ~name ~arguments ->
               Masc.Lane_addon_worker_invocation.run ~invocation:package.tool_invocation
-                ~authorize ~principal ~name ~arguments
+                ~authorize ~principal ~files:Lane_addon_call_context.no_files ~name ~arguments
                 ~call:(fun ~check ~name ~arguments -> Eio.Mutex.use_ro mutex (fun () ->
                   match Option.fold ~none:(Ok ()) ~some:(fun recheck -> recheck ()) check with
                   | Error why -> Error (Lane_addon_call_context.Host_refusal why)

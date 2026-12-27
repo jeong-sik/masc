@@ -4,7 +4,7 @@ let hook_of_string = function
   | "validate_input" -> Some Validate_input
   | "validate_output" -> Some Validate_output
   | _ -> None
-type t = { name : string; checks : (hook * Yojson.Safe.t) list }
+type t = { name : string; checks : (hook * Yojson.Safe.t) list; stored_files : Lane_addon_stored_file.mark list }
 open Result.Syntax
 let selection_of_json = function
   | `List values ->
@@ -20,12 +20,13 @@ let selection_of_json = function
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
       Error "tool hooks require an array"
 let prepare ~hooks (tool : Mcp_protocol.Mcp_types.tool) =
-  let* recipient_schema = Lane_addon_call_context.webhook_input_schema tool.input_schema in
+  let* stored_files, input_schema = Lane_addon_stored_file.of_input_schema tool.input_schema
+    |> Result.map_error (fun detail -> tool.name ^ ": " ^ detail) in
   let rec loop checks = function
-    | [] -> Ok { name = tool.name; checks = List.rev checks }
+    | [] -> Ok { name = tool.name; checks = List.rev checks; stored_files }
     | hook :: rest ->
         let* schema = match hook with
-          | Validate_input -> Ok (Option.value recipient_schema ~default:tool.input_schema)
+          | Validate_input -> Ok input_schema
           | Validate_output -> (match tool.output_schema with
               | Some schema -> Ok schema
               | None -> Error (tool.name ^ ": validate_output requires outputSchema")) in
@@ -33,6 +34,7 @@ let prepare ~hooks (tool : Mcp_protocol.Mcp_types.tool) =
           |> Result.map_error (fun detail -> tool.name ^ ": " ^ hook_name hook ^ ": " ^ detail) in
         loop ((hook, schema) :: checks) rest in
   loop [] hooks
+let stored_files t = t.stored_files
 let check t schema value =
   Lane_addon_action.validate_input ~schema ~name:t.name value |> Result.map (fun _ -> ())
 let before_call t arguments =

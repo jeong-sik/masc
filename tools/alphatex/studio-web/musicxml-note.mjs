@@ -47,10 +47,11 @@ export function quarterLength(beat) {
   const divisor = gcd(units, parts)
   return [units / divisor, parts / divisor]
 }
-export function partDivisions(track) {
+export function partDivisions(track, repeats = new Map()) {
   let divisions = ticksPerQuarter
-  for (const staff of track.staves) for (const bar of staff.bars) for (const voice of bar.voices) {
-    for (const beat of voice.beats) {
+  for (const staff of track.staves) for (const bar of staff.bars) {
+    if (repeats.has(bar)) continue
+    for (const voice of bar.voices) for (const beat of voice.beats) {
       const [, parts] = quarterLength(beat)
       divisions *= parts / gcd(divisions, parts)
       if (!(divisions > 0 && Number.isSafeInteger(divisions)))

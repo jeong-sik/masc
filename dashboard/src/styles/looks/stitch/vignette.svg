@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="210" viewBox="0 0 180 210" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <defs>
+    <linearGradient id="berry" x2=".93" y2=".4">
+      <stop stop-color="#76143f"/><stop offset=".28" stop-color="#ff6f7b"/><stop offset=".62" stop-color="#a62151"/><stop offset="1" stop-color="#5e213c"/>
+    </linearGradient>
+    <linearGradient id="jade" x2=".8" y2=".62">
+      <stop stop-color="#195064"/><stop offset=".36" stop-color="#7bddc6"/><stop offset=".57" stop-color="#269994"/><stop offset="1" stop-color="#16485c"/>
+    </linearGradient>
+    <linearGradient id="amber" x2=".7" y2=".85">
+      <stop stop-color="#ffe488"/><stop offset=".4" stop-color="#ffad47"/><stop offset="1" stop-color="#b43a2f"/>
+    </linearGradient>
+    <linearGradient id="cord" x1="0" y1="0" x2=".35" y2="1">
+      <stop stop-color="#d77325"/><stop offset=".19" stop-color="#fff0ad"/><stop offset=".37" stop-color="#e79937"/>
+      <stop offset=".55" stop-color="#fff7bd"/><stop offset=".85" stop-color="#e59431"/><stop offset="1" stop-color="#ffc455"/>
+    </linearGradient>
+    <linearGradient id="pleats" x2="1" y2=".04">
+      <stop stop-color="#150620" stop-opacity=".54"/><stop offset=".16" stop-color="#170826" stop-opacity="0"/>
+      <stop offset=".26" stop-color="#fff6d3" stop-opacity=".19"/><stop offset=".36" stop-color="#351432" stop-opacity=".23"/>
+      <stop offset=".43" stop-color="#ffdfa8" stop-opacity=".14"/><stop offset=".7" stop-color="#321134" stop-opacity="0"/>
+      <stop offset=".88" stop-color="#301022" stop-opacity=".35"/><stop offset="1" stop-color="#1b0a1c" stop-opacity=".68"/>
+    </linearGradient>
+    <radialGradient id="round" cx=".47" cy=".34" r=".66">
+      <stop stop-color="#ffebb7" stop-opacity=".12"/><stop offset=".63" stop-color="#f9af92" stop-opacity="0"/>
+      <stop offset=".87" stop-color="#290c2d" stop-opacity=".22"/><stop offset="1" stop-color="#180c2a" stop-opacity=".73"/>
+    </radialGradient>
+    <radialGradient id="bead" cx=".3" cy=".22" r=".8">
+      <stop stop-color="#f7fff8"/><stop offset=".36" stop-color="#85e6ec"/><stop offset=".7" stop-color="#2ba29b"/><stop offset="1" stop-color="#183654"/>
+    </radialGradient>
+    <pattern id="twill" patternUnits="userSpaceOnUse" width="4" height="4">
+      <path d="M0 0 4 4M2-2 6 2M-2 2 2 6" stroke="#311036" opacity=".21"/>
+      <path d="M0 1 1 2M2 3 3 4M2-1 3 0" stroke="#fff7da" opacity=".53"/>
+    </pattern>
+    <pattern id="petals" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M0 10 10 0 20 10 10 20ZM5 10Q10 8 10 5Q12 10 15 10Q10 12 10 15Q8 10 5 10Z" stroke="#fff0a7" stroke-width=".85"/>
+    </pattern>
+    <path id="pouch" d="M49 65Q16 88 12 137C9 170 35 187 67 190Q97 195 126 185C157 175 173 154 165 124Q157 85 130 65Z"/>
+    <clipPath id="cut"><use href="#pouch"/></clipPath>
+    <path id="seams" d="M5 109H114M34 68 45 109V172M45 129H87M87 109V195M8 171H87M45 171 87 129M76 64 87 109M114 64V148H170M87 148H114M87 185 127 148M127 148 166 176M114 96H165"/>
+    <path id="tie" d="M52 64Q89 73 130 63M51 70Q85 80 131 69M91 73C62 60 27 28 9 46C-4 64 38 82 91 73C135 84 182 68 171 48C155 23 113 65 91 73Z"/>
+    <path id="knot" d="M0-9C-14-26 14-26 0-9L-9 0C-26 14-26-14-9 0L0 9C14 26-14 26 0 9L9 0C26-14 26 14 9 0Z"/>
+    <g id="petal">
+      <path d="M0-3C-12-10-6-21 0-16C6-21 12-10 0-3Z" fill="url(#berry)" stroke="#ffe5a4" stroke-width="1.5"/>
+      <path d="M0-5V-13M-3-12-1-6M3-12 1-6" stroke="#ffad93" stroke-width=".9"/>
+    </g>
+    <g id="tassel">
+      <path d="M-5 0C-10 11-6 33-11 47Q0 54 12 47C5 30 9 10 5 0Z" fill="url(#amber)" stroke="#50172b" stroke-width="2"/>
+      <path d="M-4 5Q-4 33-8 46M-1 5Q0 30-3 48M3 5Q1 33 3 48M5 8Q4 35 9 46" stroke="#a33829" stroke-width="1.1"/>
+      <path d="M-3 5Q-2 27-6 46M1 5Q-1 33 0 49M4 4Q3 36 6 47" stroke="#ffe092" stroke-width="1.6"/>
+      <path d="M-6 5-7-3 0-8 7-3 6 5Z" fill="url(#berry)" stroke="#f2b462" stroke-width="1.4"/>
+      <circle cy="-12" r="6.5" fill="url(#bead)" stroke="#ffd594" stroke-width="1.6"/>
+      <path d="M-6-1H6M-6 2H6" stroke="#ffce67" stroke-width="1.4"/>
+    </g>
+  </defs>
+  <ellipse cx="90" cy="187" rx="76" ry="10" fill="#140d25" opacity=".53"/>
+  <path d="M49 69 28 23Q42 9 65 17Q87-5 113 16Q133 11 151 25L130 69Z" fill="url(#berry)" stroke="#321331" stroke-width="3"/>
+  <path d="M29 24Q47 8 64 18Q90-6 113 17Q133 11 150 25L114 52 68 50Z" fill="#401631" stroke="url(#cord)" stroke-width="2.6"/>
+  <path d="M44 20Q62 21 73 38L83 69H52Z" fill="url(#jade)" stroke="#381831" stroke-width="2"/>
+  <path d="M30 23Q45 17 55 38L63 68 46 64Z" fill="url(#berry)"/>
+  <path d="M115 23Q127 13 146 24L130 67H95Z" fill="url(#jade)" stroke="#381831" stroke-width="2"/>
+  <path d="M127 31Q138 19 151 24L130 67H112Z" fill="url(#berry)"/>
+  <path d="M61 17Q78 15 87 25Q103 11 117 18L105 68H74Z" fill="url(#berry)" stroke="#381831" stroke-width="2"/>
+  <path d="M87 25 96 23 90 65ZM43 33 52 41 60 64ZM131 36 137 32 118 66Z" fill="#fff0ad" opacity=".45"/>
+  <path d="M29 24Q41 19 49 28M49 20Q59 20 65 27M62 18Q74 15 87 25Q105 13 117 18M122 19Q134 16 146 24M130 30Q141 21 150 25" stroke="url(#cord)" stroke-width="2.4"/>
+  <path d="M40 30 53 59M57 27 70 60M69 23 79 60M109 22 102 61M124 27 111 60M141 28 126 60" stroke="#fff4bd" stroke-dasharray="3 3" stroke-width="1.3"/>
+  <use href="#pouch" fill="#294079" stroke="#241229" stroke-width="5"/>
+  <g clip-path="url(#cut)">
+    <path d="M7 65H34L45 109H7ZM45 109H87V129H45ZM87 65H114V109H87L76 65ZM87 148H127L87 185Z" fill="url(#amber)"/>
+    <path d="M34 65H76L87 109H45ZM45 171 87 129V171ZM114 96H170V148H114ZM87 185 127 148 166 176V196H87Z" fill="url(#jade)"/>
+    <path d="M5 109H45V171H5ZM87 109H114V148H87ZM114 65H165V96H114ZM45 171H87V196H45Z" fill="url(#berry)"/>
+    <path d="M45 129H87L45 171ZM127 148H170V180Z" fill="#66579b"/>
+    <path d="M7 109H45V171H7ZM34 65H76L87 109H45ZM114 96H170V148H114Z" fill="url(#petals)" opacity=".35"/>
+    <use href="#pouch" fill="url(#twill)"/>
+    <use href="#pouch" fill="url(#pleats)"/>
+    <path d="M61 71Q31 99 26 119Q46 90 61 71ZM69 74 46 125 74 73ZM108 72 143 121 116 71Z" fill="#311027" opacity=".21"/>
+    <use href="#seams" stroke="#290c28" stroke-width="4" opacity=".58"/>
+    <use href="#seams" stroke="#ffedc7" stroke-width="1.15" stroke-dasharray="3 3" x="-2.8" y="-2.8"/>
+    <use href="#pouch" fill="url(#round)"/>
+    <use href="#pouch" stroke="#d88645" stroke-width="3"/>
+  </g>
+  <g transform="translate(63 149) rotate(-18)">
+    <use href="#petal"/><use href="#petal" transform="rotate(72)"/><use href="#petal" transform="rotate(144)"/>
+    <use href="#petal" transform="rotate(216)"/><use href="#petal" transform="rotate(288)"/>
+    <circle r="5" fill="url(#cord)" stroke="#812944" stroke-width="1.6"/>
+  </g>
+  <use href="#tie" y="2" stroke="#23132b" stroke-width="8" opacity=".82"/>
+  <use href="#tie" stroke="url(#cord)" stroke-width="5"/>
+  <use href="#tie" stroke="#fff0c5" stroke-width="2" stroke-dasharray="1 3"/>
+  <path d="M91 74C113 80 129 96 129 132M91 74Q141 79 152 116" stroke="#2b1126" stroke-width="5"/>
+  <path d="M91 73C113 79 129 95 129 131M91 73Q141 78 152 115" stroke="url(#cord)" stroke-width="3.4"/>
+  <use href="#tassel" transform="translate(152 130) rotate(-12) scale(.82)"/>
+  <use href="#tassel" transform="translate(129 145) rotate(6)"/>
+  <g transform="translate(90 76) rotate(45)">
+    <use href="#knot" stroke="#511832" stroke-width="7.5"/>
+    <use href="#knot" stroke="url(#cord)" stroke-width="4.6"/>
+    <use href="#knot" stroke="#fff5c1" stroke-width="1.3" stroke-dasharray="2 2"/>
+    <circle r="7" fill="url(#bead)" stroke="#ffda6e" stroke-width="2.2"/>
+  </g>
+</svg>

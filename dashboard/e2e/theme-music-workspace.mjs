@@ -76,7 +76,7 @@ export async function checkWorkspace(page, app, dialog, pick, action, control, d
       paper: box('[data-gp=paper]').height,
     }
   })
-  assert(bounds.topFits && bounds.levelsFit && bounds.paletteFits && bounds.paper > 60, JSON.stringify(bounds))
+  assert(bounds.topFits && bounds.levelsFit && bounds.paletteFits && bounds.paper >= 100, JSON.stringify(bounds))
   await palette('durationEighth').click()
   await palette('PalmMuted').click()
   await pick('format').selectOption('gp')

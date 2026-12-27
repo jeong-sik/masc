@@ -6,7 +6,7 @@ import { shell } from '../../../../tools/alphatex/studio-web/gp-editor-ui.mjs'
 function mount() {
   const { dialog, ui } = shell(document.body)
   const node = ui.divider, main = node.parentElement, panel = ui.tabs.parentElement
-  const dimensions = { frame: 664, tabs: 40, handle: 24 }
+  const dimensions = { frame: 664, tabs: 40, handle: 24, palette: 0, scales: 0 }
   let resize, captured
   const disconnect = vi.fn()
   vi.stubGlobal('ResizeObserver', class {
@@ -18,6 +18,8 @@ function mount() {
   // and request each layout change through the same observer as a dialog.
   Object.defineProperty(main, 'clientHeight', { get: () => dimensions.frame })
   Object.defineProperty(ui.tabs, 'offsetHeight', { get: () => dimensions.tabs })
+  Object.defineProperty(ui.palette, 'offsetHeight', { get: () => dimensions.palette })
+  Object.defineProperty(ui.scales, 'offsetHeight', { get: () => dimensions.scales })
   Object.defineProperties(node, {
     offsetHeight: { get: () => dimensions.handle },
     setPointerCapture: { configurable: true, value(id) { captured = id } },
@@ -81,6 +83,23 @@ it('exposes the bottom pane height and moves the grip up and down without sendin
   expect(height()).toBe(initial)
   layout('mix', { frame: 764 })
   expect(height()).toBe(initial + 50)
+})
+
+it('reserves the paper itself below a horizontal palette and a scale after expanding the mixer', () => {
+  const { height, value, ui, layout, key } = mount()
+  key('End')
+  const preferred = height()
+  const frame = 405, tabs = 52, handle = 24, palette = 51, scales = 74
+  ui.palette.classList.add('is-horizontal')
+  layout('tools', { frame, tabs, handle, palette })
+  expect(frame - handle - height() - palette).toBe(128)
+  layout('tools', { scales })
+  expect(height()).toBe(value('max'))
+  expect(frame - handle - height() - palette - scales).toBe(102)
+  expect(height()).toBeGreaterThan(tabs)
+  ui.palette.classList.remove('is-horizontal')
+  layout('mix', { frame: 664, tabs: 40, scales: 0, palette: 664 })
+  expect(height()).toBe(preferred)
 })
 
 it('reserves content on both sides in a short editor and recovers the preferred height when space returns', () => {

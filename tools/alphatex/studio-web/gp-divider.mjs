@@ -10,6 +10,11 @@ export function panelDivider(node, { size = '--gp-tools-height', heightLabel = '
   minimum = toolRoom, remaining = scoreRoom } = {}) {
   const main = node.parentElement, panel = node.nextElementSibling
   const tabs = panel.querySelector(':scope > nav')
+  // Only the inspector shares its available height with the score.
+  // The outer divider moves the whole score and inspector together.
+  const score = main.querySelector(':scope > .ms-gp-score-area')
+  const palette = score?.querySelector('[data-gp=palette]')
+  const scales = score?.querySelector('[data-gp=scales]')
   const doc = node.ownerDocument, view = doc.defaultView
   const events = new view.AbortController()
   const { signal } = events
@@ -64,16 +69,18 @@ export function panelDivider(node, { size = '--gp-tools-height', heightLabel = '
   function measure() {
     if (signal.aborted) return
     const rail = node.offsetHeight, navigation = tabs?.offsetHeight ?? 0
-    const room = main.clientHeight - rail - navigation
+    const tools = palette?.classList.contains('is-horizontal') ? palette.offsetHeight : 0
+    const room = main.clientHeight - rail - navigation - tools - (scales?.offsetHeight ?? 0)
     // CSS removes the handle for the desktop side inspector. Its two
     // columns never consume the stored height of the last bottom panel.
     if (!rail || room < 2) return deactivate()
-    // Split the space left after the tab strip. On short screens reserve
-    // one third for each scroll area, keeping the middle third adjustable.
+    // Fixed rows stay outside both scroll areas. A previously enlarged
+    // inspector must still leave room for the staff when these rows open.
     const reserve = Math.max(1, Math.floor(room / 3))
+    const paper = score ? Math.max(1, Math.floor(room / 2)) : reserve
     limits = {
       min: navigation + Math.min(minimum, reserve),
-      max: navigation + room - Math.min(remaining, reserve),
+      max: navigation + room - Math.min(remaining, paper),
       initial: navigation + Math.round(room * (typeof initial === 'function' ? initial() : initial)),
     }
     node.tabIndex = 0
@@ -150,6 +157,8 @@ export function panelDivider(node, { size = '--gp-tools-height', heightLabel = '
   observer.observe(main)
   observer.observe(node)
   if (tabs) observer.observe(tabs)
+  if (palette) observer.observe(palette)
+  if (scales) observer.observe(scales)
   measure()
   return () => {
     if (signal.aborted) return

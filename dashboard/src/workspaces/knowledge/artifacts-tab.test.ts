@@ -2,7 +2,7 @@
 
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, type AuthSession } from '../../core/auth'
 import { rereadMountedViews } from '../../core/observer'
@@ -1357,6 +1357,12 @@ describe('ArtifactsTab external sharing', () => {
     expect(pressed(view.getByTestId('artifact-share-toggle'))).toBe('false')
   })
 
+  function expectReportRevision(container: HTMLElement, revision: number) {
+    const list = within(container).getByRole('list', { name: '발행된 산출물 목록' })
+    const report = within(list).getByRole('button', { name: /Report/ })
+    expect(within(report).getByText(`r${revision}`)).toBeTruthy()
+  }
+
   type PublicationStep = 'receipt' | 'draft' | 'document'
 
   function servePublication(held: PublicationStep | null, sameRevision = false) {
@@ -1452,6 +1458,7 @@ describe('ArtifactsTab external sharing', () => {
   it.each(['receipt', 'draft', 'document'] as const)('shows the new revision in the list and keeps B private when A waits for its %s', async held => {
     const { idA, idB, readsOfB, blocked, release, listReads } = servePublication(held)
     const view = render(tab(idA))
+    await waitFor(() => expectReportRevision(view.container, 1))
     fireEvent.click(await view.findByTestId('artifact-open-draft-btn'))
     fireEvent.click(await view.findByTestId('artifact-draft-publish-btn'))
     await waitFor(() => expect(blocked()).toBe(true))
@@ -1463,22 +1470,29 @@ describe('ArtifactsTab external sharing', () => {
     expect(view.container.textContent).toContain('body of B')
     expect(view.container.textContent).not.toContain('body of A')
     expect(readsOfB).not.toContain(2)
-    await view.findByRole('button', { name: /Report.*\br2\b/ })
+    await waitFor(() => expectReportRevision(view.container, 2))
     expect(listReads()).toBe(2)
   })
 
-  it('invalidates the catalog when the reader leaves before confirmation', async () => {
+  it.each(['before', 'after'] as const)('refreshes the catalog when reopened %s confirmation', async timing => {
     const { idA, idB, blocked, release, listReads } = servePublication('receipt')
     const view = render(tab(idA))
+    await waitFor(() => expectReportRevision(view.container, 1))
     fireEvent.click(await view.findByTestId('artifact-open-draft-btn'))
     fireEvent.click(await view.findByTestId('artifact-draft-publish-btn'))
     await waitFor(() => expect(blocked()).toBe(true))
     view.unmount()
-    await act(async () => { release(); await settle() })
-    expect(listReads()).toBe(1)
+    const confirm = () => act(async () => { release(); await settle() })
+    if (timing === 'after') await confirm()
     const reopened = render(tab(idB))
-    await reopened.findByRole('button', { name: /Report.*\br2\b/ })
+    await waitFor(() => expect(reopened.container.textContent).toContain('body of B'))
+    if (timing === 'before') {
+      expectReportRevision(reopened.container, 1)
+      await confirm()
+    }
+    await waitFor(() => expectReportRevision(reopened.container, 2))
     expect(listReads()).toBe(2)
+    expect(reopened.container.textContent).toContain('body of B')
   })
 
   it('does not refresh the next session with a previous publication receipt', async () => {

@@ -189,8 +189,8 @@ importers:
         specifier: 3.5.147
         version: 3.5.147
       '@coderline/alphatab':
-        specifier: 1.8.4
-        version: 1.8.4
+        specifier: 1.9.0
+        version: 1.9.0
       cli-truncate:
         specifier: ^6.1.1
         version: 6.1.1
@@ -235,9 +235,17 @@ packages:
     resolution: {integrity: sha512-9RDWV6cralGAvKFU/aozCPAverWcBTQJHpUh6Y7gBlggEwsVjorIp3tuzVCDfV+SqkSMsJtZOiJ9R2CdJKJIVw==}
     engines: {node: '>=18.0.0'}
 
-  '@coderline/alphatab@1.8.4':
-    resolution: {integrity: sha512-VN5rfTZZWgA63Ny1aDKCp02k3Qm9CHhg4Q9AnK0kHm7G+fNDNZo36TeToPDFoJ6VpB9+AHcCrHwHFUP1tKqdsw==}
+  '@coderline/alphatab@1.9.0':
+    resolution: {integrity: sha512-pG/Um03DdiTW7i9KR+rPTRRnzIW5oJBWs67altBXtCkxGvUG1RuvkgRTZO3GIaOD2vATjcw+5OevMZl9I2/T+Q==}
     engines: {node: '>=6.0.0'}
+    peerDependencies:
+      '@coderline/alphatab-vite': ^1.9.0
+      '@coderline/alphatab-webpack': ^1.9.0
+    peerDependenciesMeta:
+      '@coderline/alphatab-vite':
+        optional: true
+      '@coderline/alphatab-webpack':
+        optional: true
 
   '@esbuild/aix-ppc64@0.28.2':
     resolution: {integrity: sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ==}
@@ -560,7 +568,7 @@ snapshots:
       '@coderline/alphaskia-macos': 3.5.147
       '@coderline/alphaskia-windows': 3.5.147
 
-  '@coderline/alphatab@1.8.4': {}
+  '@coderline/alphatab@1.9.0': {}
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true

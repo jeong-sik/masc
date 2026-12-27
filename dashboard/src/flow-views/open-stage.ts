@@ -44,10 +44,15 @@ export interface StageProps {
   readonly signal: AbortSignal
 }
 
-/** A host may display a writable source through a read-only surface. */
-export function asViewer(scene: FlowScene): FlowScene {
-  if (!scene.flows?.some(flow => flow.canChange)) return scene
-  return { ...scene, flows: scene.flows.map(flow => flow.canChange ? { ...flow, canChange: false } : flow) }
+/** A host can offer replies, connection edits, both or neither. Never widen the source's permissions. */
+export function sceneForHand(scene: FlowScene, hand: Pick<LookHand, 'edits' | 'opensAnswerForm'>): FlowScene {
+  const flows = !hand.edits && scene.flows?.some(flow => flow.canChange)
+    ? scene.flows.map(flow => flow.canChange ? { ...flow, canChange: false } : flow)
+    : scene.flows
+  const asks = !hand.opensAnswerForm && scene.asks?.some(ask => ask.canAnswer)
+    ? scene.asks.map(ask => ask.canAnswer ? { ...ask, canAnswer: false } : ask)
+    : scene.asks
+  return flows === scene.flows && asks === scene.asks ? scene : { ...scene, flows, asks }
 }
 
 function isField(target: EventTarget | null): boolean {
@@ -127,7 +132,7 @@ export async function openStage(box: HTMLElement, look: LookModule, props: Stage
   }, { signal: end.signal })
   root.addEventListener('webglcontextlost', () => fail(new NoGpu('context lost')), { capture: true, signal: end.signal })
 
-  const scene = props.hand.edits ? props.scene : computed(() => asViewer(props.scene.value))
+  const scene = computed(() => sceneForHand(props.scene.value, props.hand))
   const follow = effect(() => {
     void scene.value
     void props.faces.loaded.value

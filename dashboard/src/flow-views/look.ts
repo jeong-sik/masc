@@ -45,7 +45,9 @@ export interface LookHand {
   readonly point: (thing: Thing | null) => void
   /** Opens the card of this thing beside the hand, and beside its box when no hand pressed. */
   readonly open: (thing: Thing) => void
-  /** A viewer supplies just point and open. */
+  /** Opening an ask in this host can show an answer form. The ask must allow it too. */
+  readonly opensAnswerForm?: boolean
+  /** A host may withdraw the actions while the stage is open. Read them at each interaction. */
   readonly edits?: LookEdits
 }
 
@@ -107,11 +109,6 @@ export interface LookFont {
 export interface LookModule {
   /** Only `:host` and what is inside it. */
   readonly css: string
-  /**
-   * How the look dresses what the screen hangs over it: `.lk-card` (`data-kind` is `keeper`, `flow`, `ask` or
-   * `question`, `data-tint` the flow's colour) and `.lk-words`. It holds only inside the frame, and ends with the look.
-   */
-  readonly cards?: string
   readonly fonts: readonly LookFont[]
   readonly mount: (stage: LookStage) => Drawing
 }

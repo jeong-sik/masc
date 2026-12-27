@@ -1,0 +1,11 @@
+import type { LookId } from '../../../../lib/flow-view-ids'
+
+// Only the Lanes host uses these cards. Loading the drawing by itself never
+// fetches a card stylesheet or needs to know the structure of a dialog.
+export const cardStyles: Readonly<Record<LookId, () => Promise<string>>> = {
+  glass: async () => (await import('./glass')).cards,
+  cult: async () => (await import('./cult')).cards,
+  btop: async () => (await import('./btop')).cards,
+  machine: async () => (await import('./machine')).cards,
+  ink: async () => (await import('./ink')).cards,
+}

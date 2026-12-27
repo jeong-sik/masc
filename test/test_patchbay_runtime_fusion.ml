@@ -540,10 +540,95 @@ wake = "carry"
     "the outbox drains cleanly after the later Task event" true
     (Option.is_none (outbox_head ()))
 
+let test_delayed_deliberation_reads_the_archived_task () =
+  with_workspace @@ fun ~base_path:_ ~config_root:_ ~config ->
+  let task_id = create_one config "Check the tide" in
+  let verification_id = submit_for_review config ~producer:"builder" ~task_id in
+  let event = task_submitted ~event_id:"ev-delayed" ~task_id in
+  let pending = ref None in
+  let asked, ground = answering_ground ~fork:(fun start -> pending := Some start) () in
+  let endings = ref [] in
+  let emit ~patch_id:_ ~happened_at:_ ~outcome:_ (signal : S.trigger_envelope) =
+    endings := (signal.subject_key, signal.fact) :: !endings;
+    Ok ()
+  in
+  let dispatch () =
+    Masc.Patchbay_fusion_host.dispatch_deliberate ~ground ~config ~emit
+      ~headline:"The Task was submitted." ~patch_id:"p" ~cable_id:"c"
+      ~wiring:(panel_wiring ()) event
+  in
+  (match dispatch () with
+   | Patchbay_passage.Delivered { row_id = Some _ } -> ()
+   | Delivered { row_id = None } | Already_held _ | Refused _ | Not_delivered _ ->
+       Alcotest.fail "the delayed request was not admitted");
+  decide_task config ~task_id ~verification_id ~verdict:Masc_domain.Verdict_approved;
+  (* Move the completed Task beyond the retention window before the fork runs. *)
+  let backlog = Workspace_backlog.read_backlog config in
+  let age (task : Masc_domain.task) =
+    match task.task_status with
+    | Done done_task when task.id = task_id ->
+        { task with task_status = Done { done_task with completed_at = "2000-01-02T00:00:00Z" } }
+    | Done _ | Todo | Claimed _ | InProgress _ | AwaitingVerification _ | Cancelled _ -> task
+  in
+  Workspace.write_backlog config { backlog with tasks = List.map age backlog.tasks };
+  ignore (Workspace.archive_terminal_tasks config ~days:1 ());
+  let archived =
+    match Workspace.read_task_inspection_r config ~task_id with
+    | Ok (Workspace.Inspected_task { task; location = Task_archive }) -> task
+    | Ok (Inspected_task { location = Task_backlog; _ } | Task_deletion_recorded _ | Task_unobserved) ->
+        Alcotest.fail "the completed Task was not archived"
+    | Error detail -> Alcotest.fail detail
+  in
+  ignore (create_one config "Different live Task");
+  (match !pending with
+   | Some start -> start ()
+   | None -> Alcotest.fail "no deliberation was scheduled");
+  (match !asked, !endings with
+   | [ request ], [ (subject, S.Fusion_settled) ] ->
+       Alcotest.(check string) "published about the archived Task" task_id subject;
+       let lines = String.split_on_char '\n' request.prompt in
+       Alcotest.(check bool) "the panel reads the original Task" true
+         (List.mem (Printf.sprintf "Task %s: %s" task_id archived.title) lines);
+       Alcotest.(check bool) "the panel reads its completed state" true
+         (List.mem ("Status: " ^ Masc_domain.task_status_to_string archived.task_status) lines)
+   | _ -> Alcotest.fail "expected one question and its settled answer");
+  match dispatch () with
+  | Patchbay_passage.Already_held _ -> ()
+  | Delivered _ | Refused _ | Not_delivered _ ->
+      Alcotest.fail "the same event must not start a second deliberation"
+
+let test_missing_and_unreadable_task_pointers () =
+  with_workspace @@ fun ~base_path:_ ~config_root:_ ~config ->
+  let module Brief = Masc.Patchbay_fusion_brief in
+  let task_id = create_one config "Withdrawn question" in
+  let event = task_submitted ~event_id:"ev-gone" ~task_id in
+  let read_cause () =
+    match event.refs with
+    | [] -> Alcotest.fail "missing Task pointer"
+    | first :: rest ->
+        match Brief.read ~config ~headline:"Review" ~event first rest with
+        | Ok _ -> Alcotest.fail "an unread Task gave the panel a prompt"
+        | Error { pointer; cause } ->
+            Alcotest.(check string) "the exact missing Task" task_id pointer.id;
+            cause
+  in
+  (match Workspace.delete_task_r config ~task_id with
+   | Ok Workspace.Task_deleted -> ()
+   | Ok (Task_already_absent | Task_delete_cleanup_failed _) -> Alcotest.fail "Task was not deleted"
+   | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error));
+  Alcotest.(check bool) "the Task was deleted" true (read_cause () = Brief.Record_absent);
+  write_raw (Workspace_utils_paths_backend.archive_path config) "{";
+  Alcotest.(check bool) "cannot inspect the archive" true
+    (read_cause () = Brief.Record_unreadable)
+
 let suites =
   [ ( "fusion"
     , [ Alcotest.test_case "a cable runs one deliberation for one event"
             `Quick test_a_cable_runs_one_deliberation_for_one_event
+      ; Alcotest.test_case "a delayed panel reads the archived Task once"
+          `Quick test_delayed_deliberation_reads_the_archived_task
+      ; Alcotest.test_case "a deleted Task and an archive read failure give different causes"
+          `Quick test_missing_and_unreadable_task_pointers
       ; Alcotest.test_case "edits and receipt replay stay with one panel"
           `Quick test_panel_snapshot_and_replay
       ; Alcotest.test_case "a rejected patch keeps its signal until repaired after restart"

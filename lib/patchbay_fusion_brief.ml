@@ -133,13 +133,15 @@ let read_pointer ~(config : Workspace.config)
     (part, cause) result =
   match pointer.kind with
   | FC.Task_ref -> (
-      match
-        List.find_opt
-          (fun (task : Masc_domain.task) -> String.equal task.id pointer.id)
-          (Workspace.get_tasks_safe config)
-      with
-      | Some task -> Ok (Text (task_text task))
-      | None -> Error Record_absent)
+      (* A queued event can outlive the Task's stay in the backlog. *)
+      match Workspace.read_task_inspection_r config ~task_id:pointer.id with
+      | Ok (Workspace.Inspected_task { task; _ }) -> Ok (Text (task_text task))
+      | Ok (Workspace.Task_unobserved | Workspace.Task_deletion_recorded _) ->
+          Error Record_absent
+      | Error detail ->
+          Log.Keeper.warn "patchbay_fusion_brief: Task %s not read: %s"
+            pointer.id detail;
+          Error Record_unreadable)
   | FC.Goal_ref -> (
       match Goal_store.find_goal config ~goal_id:pointer.id with
       | Goal_store.Goal_found goal -> Ok (Text (goal_text ~config goal))

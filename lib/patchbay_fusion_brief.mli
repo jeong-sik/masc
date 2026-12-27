@@ -8,6 +8,9 @@
     body a signed webhook received, the output an Add-on committed and the
     result of an action it finished are read as text. A pointer of any other kind is named by its kind, id and revision.
 
+    The Task may have moved to the archive since this event was queued.
+    Both a walk and a deliberation read it there by the same Task id.
+
     An Add-on's output is read at the revision the pointer names
     ({!Patchbay_addon_evidence}): the commit the event is about, whatever the
     Add-on committed after it.

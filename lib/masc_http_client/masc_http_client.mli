@@ -61,6 +61,7 @@ val request :
   ?max_body_bytes:int ->
   ?resolved_addresses:Eio.Net.Ipaddr.v4v6 list ->
   ?path_encoding:[ `Default | `Unreserved ] ->
+  ?completed:response Eio.Promise.u ->
   method_:Pool.http_method ->
   url:string ->
   headers:(string * string) list ->
@@ -71,6 +72,11 @@ val request :
     a case. Every buffered helper below is this call with [failure] turned
     into text; a caller that says a failure on a screen, or acts on its case,
     calls this instead.
+
+    [completed] takes a fresh resolver per attempt. It only receives
+    the fully read, bounded and decoded response. An enclosing timeout
+    may still cancel the request during cleanup. Inspect the promise
+    after that wait. A failure can leave the promise unresolved.
 
     [path_encoding] defaults to [`Default] for ordinary HTTP requests.
     Use [`Unreserved] to keep punctuation escaped in object path segments.

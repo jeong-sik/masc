@@ -40,26 +40,28 @@ let receipt ~event body =
      | (Some _ | None), (Some _ | None) -> Laws.T_none)
   | Ok (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) | Error _ -> Laws.T_none
 
-let ask t ~output ~key ({ body; event } : Letter.t) =
+let answered ~event (reply : Masc_http_client.response) =
+  Laws.A_said (status reply.status, receipt ~event reply.body), Printf.sprintf "MASC answered %d" reply.status
+
+let ask t ~output ~key ~completed ({ body; event } : Letter.t) =
   let signature = Digestif.SHA256.(to_hex (hmac_string ~key body)) in
   match
-    Masc_http_client.request ~max_body_bytes:most ~method_:`POST
+    Masc_http_client.request ~completed ~max_body_bytes:most ~method_:`POST
       ~url:(Printf.sprintf "http://127.0.0.1:%d/api/v1/lane-webhooks/%s/%s" t.port t.installation output)
       ~headers:[ "Content-Type", "application/json"; "X-MASC-Signature", "sha256=" ^ signature ] ~body ()
   with
-  | Ok reply ->
-    Laws.A_said (status reply.status, receipt ~event reply.body), Printf.sprintf "MASC answered %d" reply.status
+  | Ok reply -> answered ~event reply
   | Error failure ->
     let answer = match Masc_http_client.reach_of_failure failure with
       | Masc_http_client.Not_sent -> Laws.A_no_line
       | Masc_http_client.Maybe_sent -> Laws.A_nothing in
     answer, Masc_http_client.failure_to_string failure
 
-let post t (kept : Signal.kept) letter =
+let post t (kept : Signal.kept) ~completed letter =
   let output = Signal.line kept in
   match key t ~output with
   | Error reason -> Laws.A_no_line, reason
-  | Ok key -> ask t ~output ~key letter
+  | Ok key -> ask t ~output ~key ~completed letter
 
 (* -- What becomes of the signal. -- *)
 
@@ -167,17 +169,30 @@ let transmit clock t (kept : Signal.kept) letter ~until ~now ~stop =
     | Some remaining when remaining <= window -> remaining, Deadline
     | None | Some _ -> window, Timed_out in
   let timer () = Eio.Time.sleep clock delay; on_expiry in
+  let received, completed = Eio.Promise.create () in
   let send () =
     Eio.Fiber.check ();
-    let answer, trouble = post t kept letter in
+    let answer, trouble = post t kept ~completed letter in
     Answer (answer, trouble) in
-  if delay <= 0. then Deadline
-  else match stop with
-    | Some stop when Eio.Promise.is_resolved stop -> Preempted
-    | Some stop ->
-      let stopped () = Eio.Promise.await stop; Preempted in
-      Eio.Fiber.any ~combine [ timer; stopped; send ]
-    | None -> Eio.Fiber.any ~combine [ timer; send ]
+  let run () =
+    if delay <= 0. then Deadline
+    else match stop with
+      | Some stop when Eio.Promise.is_resolved stop -> Preempted
+      | Some stop ->
+        let stopped () = Eio.Promise.await stop; Preempted in
+        Eio.Fiber.any ~combine [ timer; stopped; send ]
+      | None -> Eio.Fiber.any ~combine [ timer; send ] in
+  (* All transport fibers have finished here. A body can have passed the
+     reader's checks just before cancellation of its client-scope watcher.
+     Keep the caller's own cancellation outside this recovery path. *)
+  match run () with
+  | Answer _ as answer -> answer
+  | (Preempted | Deadline | Timed_out) as interrupted ->
+    match Eio.Promise.peek received with
+    | None -> interrupted
+    | Some reply ->
+      let answer, trouble = answered ~event:letter.event reply in
+      Answer (answer, trouble)
 
 let deliver clock db t ~now ~connections ?check ?stop (kept : Signal.kept) =
   let* start = start db t kept ~check ~now in

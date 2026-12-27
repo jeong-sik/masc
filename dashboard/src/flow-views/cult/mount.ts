@@ -114,7 +114,7 @@ export function mount(stage: LookStage): Drawing {
   }
 
   function speak(at: Plan, facts: FlowScene): void {
-    if (pull?.refusal !== undefined && pull.refusal !== null) words.say({ text: pull.refusal, x: Math.min(pull.x + 20, at.width - 230), y: Math.min(pull.y + 18, at.height - 40), refused: true })
+    if (pull?.refusal !== undefined && pull.refusal !== null) words.say({ text: pull.refusal, x: pull.x + 20, y: pull.y + 18, refused: true })
     else words.say(words.spokenName(facts, at, pull === null ? lit : pull.over === null ? null : { kind: 'keeper', id: pull.over }))
   }
 
@@ -129,7 +129,7 @@ export function mount(stage: LookStage): Drawing {
       if (learned) { sprites.forget(scale); stoneIs = ''; frontIs = ''; backIs = '' }
       // It is built in four frames, so that none of them holds the page: who stands where, the plan, the hall with its words, and those who stand there.
       if (held === null) {
-        held = hallOf(next, room, unix, null)
+        held = hallOf(next, room, unix, null, measure)
         stage.wake()
         return true
       }

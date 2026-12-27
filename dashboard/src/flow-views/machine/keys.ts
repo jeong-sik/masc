@@ -8,7 +8,7 @@ import { needsQueueSpace } from '../kit/places'
 import { directKeeper, type FlowScene, type SceneKeeper } from '../scene'
 import type { Cell, Stud } from './board'
 import type { Plan } from './plan'
-import { FIGURE_ROW, LOW_KEY, plugRow, tagRoom } from './cables'
+import { FIGURE_ROW, LOW_KEY, plugRow } from './cables'
 import { hueOf } from './tints'
 import { clamp, drawn, figureFont, keeperFont, textFont } from './type'
 
@@ -236,7 +236,7 @@ export function keysIn(layer: HTMLElement, faces: Faces, measure: Measure): Keys
       clock = unix
       const known = new Map(scene.keepers.map((k) => [k.name, k])), asks = new Set(scene.asks?.map((a) => a.keeper))
       const left = new Map<string, Left[]>(), reach = new Map<string, number>()
-      for (const { leads } of plan.cables.trunks) for (const l of leads) reach.set(l.keeper, Math.max(reach.get(l.keeper) ?? 0, l.x + l.r + tagRoom(l.tag)))
+      for (const { leads } of plan.cables.trunks) for (const l of leads) reach.set(l.keeper, Math.max(reach.get(l.keeper) ?? 0, l.tag === null ? l.x + l.r : l.tag.x + l.tag.w))
       for (const flow of scene.flows ?? []) for (const { end, waiting } of flow.receivers) {
         const only = directKeeper(end)
         if (only !== undefined && waiting !== null && waiting.count > 0) left.set(only, [...left.get(only) ?? [], { tint: flow.tint, count: waiting.count, oldestAt: waiting.oldestAt, taken: waiting.takenBy?.includes(only) === true }])

@@ -1,6 +1,6 @@
 /** Everything written on the stone that is no row and no receiver: the questions, how many work, and what is not there. */
 
-import { at, el, keyed, put } from '../kit/elements'
+import { at, caption, el, keyed, put, type Caption } from '../kit/elements'
 import { facesWith } from '../kit/faces'
 import type { Lighting } from '../kit/lighting'
 import { amount, type Measure } from '../kit/words'
@@ -22,20 +22,20 @@ export interface Labels {
   /** How much each flow has just brought, beside the place where its light leaves the window. */
   readonly news: (plan: Plan, fresh: ReadonlyMap<string, number>) => void
   /** Words beside a thing or a hand: a name that has no room of its own, or why a line cannot lead there. */
-  readonly say: (words: { readonly text: string; readonly x: number; readonly y: number; readonly refused: boolean } | null) => void
+  readonly say: (words: Caption | null) => void
 }
 
 /** How many work. Null when that was not read: a paused Keeper is known to rest, and says nothing about the others. */
-export function howMany({ keepers }: FlowScene): { readonly number: string; readonly words: string } | null {
+export function howMany({ keepers }: FlowScene): { readonly number: string; readonly lines: readonly string[] } | null {
   const { kind, running, unread } = activityCount(keepers)
   if (kind === 'unknown') return null
-  return { number: runningCount(running, unread, amount), words: `/ ${amount(keepers.length)}명이\n일합니다` }
+  return { number: runningCount(running, unread, amount), lines: [`/ ${amount(keepers.length)}명이`, '일합니다'] }
 }
 
-const unseenWords = ({ keepers }: FlowScene): string => `Keeper ${amount(keepers.length)}명\n작업 상태 모름`
+const unseenLines = ({ keepers }: FlowScene) => [`Keeper ${amount(keepers.length)}명`, '작업 상태 모름']
 
 export function vigilWidth(scene: FlowScene, measure: Measure): number {
-  const known = howMany(scene), lines = (known?.words ?? unseenWords(scene)).split('\n')
+  const known = howMany(scene), lines = known?.lines ?? unseenLines(scene)
   return Math.max(...lines.map((line) => measure(line, `600 15px ${FACE.korean}`))) + (known === null ? 0 : measure(known.number, `700 58px ${FACE.number}`) + 10) + 24
 }
 
@@ -53,8 +53,8 @@ export function labelsIn(layer: HTMLElement, portrait: (keeper: string) => HTMLI
   })
 
   const vigil = el('div', 'vigil', el('b', ''), el('small', '')), more = el('div', 'more')
-  const nobody = el('p', 'nobody'), noFlows = el('p', 'nobody'), words = el('div', 'words')
-  layer.append(vigil, more, nobody, noFlows, words)
+  const nobody = el('p', 'nobody'), noFlows = el('p', 'nobody'), words = caption('words')
+  layer.append(vigil, more, nobody, noFlows, words.element)
   const news = keyed<{ readonly flow: string; readonly count: number; readonly x: number; readonly y: number }>(layer, (n) => n.flow, () => el('div', 'news'), (n, element) => {
     at(element, n.x, n.y)
     put(element, `+${amount(n.count)}`)
@@ -73,7 +73,7 @@ export function labelsIn(layer: HTMLElement, portrait: (keeper: string) => HTMLI
       stands.place(plan, (keeper) => known.get(keeper)?.activity !== 'unobserved')
       const count = howMany(scene)
       put(vigil.firstElementChild, count?.number ?? '')
-      put(vigil.lastElementChild, count?.words ?? unseenWords(scene))
+      put(vigil.lastElementChild, (count?.lines ?? unseenLines(scene)).join('\n'))
       more.hidden = plan.strip.more === null
       if (plan.strip.more !== null) { put(more, `외 ${plan.strip.more.asks.length}건`); at(more, plan.strip.more.x, plan.strip.more.y) }
       nobody.hidden = scene.keepers.length > 0
@@ -99,12 +99,6 @@ export function labelsIn(layer: HTMLElement, portrait: (keeper: string) => HTMLI
         return count === undefined ? [] : [{ flow: flow.id, count, x: edgeAt(w, middle) - 4, y: middle }]
       }))
     },
-    say(said) {
-      words.hidden = said === null
-      if (said === null) return
-      put(words, said.text)
-      words.classList.toggle('refused', said.refused)
-      at(words, said.x, said.y)
-    },
+    say: words.show,
   }
 }

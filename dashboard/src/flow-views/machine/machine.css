@@ -53,12 +53,12 @@
 .slip.folded { justify-content: center; padding: 0; flex-direction: column; gap: 5px; }
 .slip + .slip::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; background: radial-gradient(circle, rgb(var(--shade) / .75) 1.300px, transparent 1.700px) 0 0 / 3px 7px; }
 @keyframes print { from { translate: -60px; opacity: 0; } }
-.words { min-width: 0; flex: 1; }
-.slip h2 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 6px; color: var(--ink-2); font: 600 15px/1 var(--narrow); white-space: nowrap; }
-.slip h2 b { font-weight: 600; }
+.words { min-width: 0; flex: 1; display: flex; flex-direction: column; max-height: 100%; }
+.slip h2 { flex: none; display: flex; align-items: baseline; gap: 8px; margin: 0 0 6px; color: var(--ink-2); font: 600 15px/15px var(--narrow); white-space: nowrap; }
+.slip h2 b { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .slip em { font: 700 13px/1 var(--korean); color: #C01D10; white-space: nowrap; }
 .slip h2 i { font: 700 12px/1 var(--korean); color: var(--ink-2); }
-.slip p { margin: 0; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; font-weight: 700; line-height: 1.32; letter-spacing: -.03em; word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
+.slip p { min-height: 0; margin: 0; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; font-weight: 700; line-height: 1.32; letter-spacing: -.03em; word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
 .folded em { font-size: 12px; }
 .rest b { font: 700 20px/1 var(--figures); color: #C01D10; }
 
@@ -212,7 +212,7 @@
 .plug { z-index: 4; translate: -50% -50%; border-radius: 50%; background: radial-gradient(circle at 40% 32%, #fff 0 12%, var(--light) 30%, transparent 33%), radial-gradient(circle at 36% 30%, color-mix(in oklab, var(--main), white 45%), var(--main) 45%, var(--deep) 100%); box-shadow: 0 0 0 1px color-mix(in oklab, var(--deep), black 25%), 0 2px 3px rgb(50 30 0 / .55); transition: opacity .18s, scale .12s; }
 .plug.faint { opacity: .8; }
 .plug.torn { background: radial-gradient(circle at 40% 32%, var(--main) 0 20%, #3A1710 48%, #150705 100%); box-shadow: 0 0 0 1.5px #150705; }
-.tag { z-index: 3; translate: 0 -50%; padding: 0 5px 0 6px; border-radius: 0 5px 5px 0; color: #fff; background: var(--deep); font: 700 13px/17px var(--figures); white-space: nowrap; box-shadow: 0 1px 2px rgb(50 30 0 / .4); transition: opacity .18s; }
+.tag { z-index: 3; display: grid; place-items: center; border-radius: 0 5px 5px 0; color: #fff; background: var(--deep); white-space: nowrap; box-shadow: 0 1px 2px rgb(50 30 0 / .4); transition: opacity .18s; }
 
 .clock { z-index: 5; border-radius: 50%; filter: drop-shadow(0 5px 0 var(--side)) drop-shadow(0 7px 3px rgb(var(--shade) / .5)) drop-shadow(12px 24px 18px rgb(var(--shade) / .45)); }
 .clock svg { display: block; width: 100%; height: 100%; }
@@ -222,7 +222,7 @@
 .middle span { font: 700 max(12px, 7.5em)/1 var(--korean); }
 .middle b { font: 600 17em/1 var(--figures); letter-spacing: -.02em; }
 
-.say { z-index: 8; padding: 7px 14px 8px; border-radius: 12px; white-space: nowrap; color: #FFF6E6; font: 700 15px/1.2 var(--korean); background: #B9130A; box-shadow: 0 3px 0 #6D0A05, 0 8px 14px rgb(var(--shade) / .5); }
+.say { z-index: 8; padding: 7px 14px 8px; border-radius: 12px; color: #FFF6E6; font: 700 15px/1.2 var(--korean); background: #B9130A; box-shadow: 0 3px 0 #6D0A05, 0 8px 14px rgb(var(--shade) / .5); }
 
 .dim { opacity: .28; }
 .stud.dim { opacity: 1; }

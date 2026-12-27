@@ -214,5 +214,5 @@ function nameOf(plan: Plan, scene: FlowScene, lit: Thing | null, showsName: (kee
   }
   if (showsName(lit.id)) return null
   const low = box.y + box.height + 40 > plan.height
-  return { text: lit.id, x: Math.min(box.x, plan.width - 260), y: low ? box.y - 36 : box.y + box.height + 6, refused: false }
+  return { text: lit.id, x: box.x, y: low ? box.y - 36 : box.y + box.height + 6, refused: false }
 }

@@ -1,12 +1,13 @@
 /** Every word of the hall, as elements that keep their places. */
 
-import { el, keyed, put } from '../kit/elements'
+import { fitQuestion } from '../kit/question'
+import { caption, el, keyed, put, type Caption } from '../kit/elements'
 import type { Lighting } from '../kit/lighting'
 import { amount, fitLines, fitName, spanOf, tailStart, type Measure } from '../kit/words'
 import type { Thing } from '../look'
 import { runningCount } from '../../lib/keeper-activity'
 import { activityCount, type FlowScene } from '../scene'
-import { fontAt, type Face } from './fonts'
+import { fontAt, NAME_SIZES, NAME_SPACE, type Face } from './fonts'
 import { wordsAt } from './letters'
 import { hallHasTitles } from './moons'
 import { boxOf, nameSizes, TAG, type Letter, type Plan, type Share, type Soul } from './plan'
@@ -31,12 +32,10 @@ interface Word {
 
 /** How much of the width of a flame is bright enough for dark numbers. */
 const IN_FLAME = 0.95
-/** The foot of a letter needs this much for the count of its questions beside the time. */
-const COUNTED_W = 218
+const QUESTION_SIZES = [25, 22.5, 20, 18.5, 17, 16, 15, 14] as const
 const PLUM = '#a3818b', NAME = '#e9cfb0', HEAD = '#bb979b', SLEEP = '#d8bca6'
 const always = () => true
 
-type Caption = { readonly text: string; readonly x: number; readonly y: number; readonly refused: boolean }
 export interface Words {
   readonly place: (scene: FlowScene, plan: Plan, unix: number) => void
   readonly shine: (light: Lighting) => void
@@ -45,10 +44,9 @@ export interface Words {
 }
 
 export function wordsIn(layer: HTMLElement, measure: Measure): Words {
-  const said = el('div', 'say'), letters = el('div', 'letters'), stage = el('div', 'words')
+  const said = caption('say'), letters = el('div', 'letters'), stage = el('div', 'words')
   const completeNames = new Set<string>()
-  layer.append(stage, letters, said)
-  said.hidden = true
+  layer.append(stage, letters, said.element)
   const words = keyed<Word>(stage, (w) => w.key, (w) => el('div', `w ${w.hold} ${w.look ?? ''}`), (w, element) => {
     element.className = `w ${w.hold} ${w.look ?? ''}${element.classList.contains('off') ? ' off' : ''}`
     element.style.left = `${Math.round(w.x * 2) / 2}px`
@@ -66,7 +64,7 @@ export function wordsIn(layer: HTMLElement, measure: Measure): Words {
       }
     }
   })
-  const open = keyed<Letter>(letters, (l) => l.ask.id, () => el('section', 'letter', el('h3', ''), el('p', ''), el('div', 'foot', el('b', ''), el('small', ''))), (letter, element) => {
+  const open = keyed<Letter>(letters, (l) => l.ask.id, () => el('section', 'letter', el('h3', ''), el('p', ''), el('div', 'foot', el('b', ''), el('small', ''))), (letter, element, previous) => {
     const { ask, x, y, w, h } = letter, from = wordsAt(letter), [title, text, foot] = [...element.children]
     if (!(title instanceof HTMLElement) || !(text instanceof HTMLElement)) return
     element.hidden = letter.folded
@@ -75,17 +73,21 @@ export function wordsIn(layer: HTMLElement, measure: Measure): Words {
     const name = fitName(ask.keeper, w - from - 26, { from: 17, to: 13 }, fontAt('name'), measure)
     title.style.fontSize = `${name.size}px`
     put(title, name.head + name.tail)
-    // As large as the sheet lets it be.
-    const room = w - from - 26, high = h - 24 - 19 - 34, needs = (size: number) => Math.ceil(measure(ask.text, fontAt('korean')(size)) / room * 1.08)
-    const size = [25, 22.5, 20, 18.5, 17, 16, 15, 14].find((s) => needs(s) * s * 1.2 <= high - (s > 17 ? 7 : 0)) ?? 14
-    text.style.fontSize = `${size}px`
-    text.style.setProperty('-webkit-line-clamp', String(Math.max(1, Math.floor(high / (size * 1.2)))))
-    put(text, ask.text)
     put(foot?.querySelector('b') ?? null, ask.canAnswer ? '답하기' : '읽기')
+    if (!previous || previous.folded || previous.w !== w || previous.h !== h ||
+      previous.ask.text !== ask.text || previous.ask.canAnswer !== ask.canAnswer) {
+      put(text, ask.text)
+      fitQuestion(text, QUESTION_SIZES)
+    }
   })
-  const tickLetter = (letter: Letter, unix: number) => {
-    const { ask, w } = letter, span = ask.askedAt === null ? null : spanOf(unix - ask.askedAt), counts = ask.questionCount > 1 && w - wordsAt(letter) - 24 >= COUNTED_W
-    return [counts ? `질문 ${ask.questionCount}개` : null, span === null ? null : `${span.n}${span.unit} 지남`].filter((part) => part !== null).join(' · ')
+  const tickLetter = ({ ask, folded }: Letter, element: HTMLElement, unix: number) => {
+    const footer = element.querySelector('small')
+    if (folded || !footer) return
+    const span = ask.askedAt === null ? null : spanOf(unix - ask.askedAt)
+    const age = span === null ? '' : `${span.n}${span.unit} 지남`
+    const combined = ask.questionCount > 1 ? [`질문 ${ask.questionCount}개`, age].filter(Boolean).join(' · ') : age
+    const fits = !age || ask.questionCount <= 1 || measure(combined, fontAt('small')(13)) <= footer.clientWidth
+    put(footer, fits ? combined : age)
   }
 
   let shown: Lighting | null = null
@@ -99,19 +101,12 @@ export function wordsIn(layer: HTMLElement, measure: Measure): Words {
       completeNames.clear()
       words.sync([...moonWords(plan), ...soulWords(scene, plan, unix, measure, completeNames), ...hallWords(scene, plan, measure)])
       open.sync(plan.letters)
-      open.each((letter, element) => { put(element.querySelector('small'), tickLetter(letter, unix)) })
+      open.each((letter, element) => tickLetter(letter, element, unix))
       if (shown !== null) shine(shown)
     },
     shine,
-    spokenName: (scene, plan, lit) => spokenName(scene, plan, lit, measure, completeNames),
-    say(next) {
-      said.hidden = next === null
-      if (next === null) return
-      put(said, next.text)
-      said.classList.toggle('no', next.refused)
-      said.style.left = `${next.x}px`
-      said.style.top = `${next.y}px`
-    },
+    spokenName: (scene, plan, lit) => spokenName(scene, plan, lit, completeNames),
+    say: said.show,
   }
 }
 
@@ -192,7 +187,7 @@ function soulWords(scene: FlowScene, plan: Plan, unix: number, measure: Measure,
       const gallery = seat.place === 'gallery'
       if (gallery || crypt?.names === true) {
         const got = brought.get(name), tone: readonly [string, string] = [HEAD, sleeps ? (gallery ? '#dcc0a6' : '#cbae9e') : '#ffd9a0']
-        const { lines: text, clipped } = nameLines(name, seat.w - 3, { head: 12, tail: gallery ? 15 : 14 }, tone, measure, gallery ? 2 : 1)
+        const { lines: text, clipped } = nameLines(name, seat.w - NAME_SPACE, NAME_SIZES[seat.place], tone, measure, gallery ? 2 : 1)
         const replacesHead = time !== null && !gallery && text.length >= 2
         if (!clipped && !replacesHead) completeNames.add(name)
         if (time !== null) {
@@ -248,7 +243,7 @@ function hallWords(scene: FlowScene, plan: Plan, measure: Measure): Word[] {
 }
 
 /** The whole name of a lit thing that shows none, or only a part of it, where it stands. */
-function spokenName(scene: FlowScene, plan: Plan, lit: Thing | null, measure: Measure, completeNames: ReadonlySet<string>): Caption | null {
+function spokenName(scene: FlowScene, plan: Plan, lit: Thing | null, completeNames: ReadonlySet<string>): Caption | null {
   let text: string | null = null
   if (lit?.kind === 'flow') {
     const moon = plan.moons.find((m) => m.flow.id === lit.id)
@@ -258,6 +253,6 @@ function spokenName(scene: FlowScene, plan: Plan, lit: Thing | null, measure: Me
   } else if (lit?.kind === 'ask') text = scene.asks?.find((ask) => ask.id === lit.id && !plan.letters.some((l) => l.ask.id === ask.id && !l.folded))?.keeper ?? null
   const box = lit === null || text === null ? null : boxOf(plan, lit)
   if (box === null || text === null) return null
-  const w = measure(text, fontAt('name')(17)) + 34, low = box.y + box.height + 40 > plan.height
-  return { text, x: Math.max(8, Math.min(plan.width - w - 8, box.x + box.width / 2 - w / 2)), y: low ? box.y - 42 : box.y + box.height + 8, refused: false }
+  const low = box.y + box.height + 40 > plan.height
+  return { text, x: box.x + box.width / 2, centered: true, y: low ? box.y - 42 : box.y + box.height + 8, refused: false }
 }

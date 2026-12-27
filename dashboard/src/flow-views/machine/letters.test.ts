@@ -6,6 +6,23 @@ import type { SceneAsk } from '../scene'
 import { lettersIn } from './letters'
 import { paperOf } from './paper'
 
+it('keeps space for a short question next to a very long one', () => {
+  const asks = sample(2, 0).asks ?? []
+  const room = { x: 0, y: 0, w: 630, h: 140 }
+  const measure = (text: string) => [...text].length * 14
+  const pair = asks.map((ask, i) => ({ ...ask, text: i ? '이소식을전할까요'.repeat(100) : '어느쪽으로보낼까요' }))
+  for (const order of [pair, [...pair].reverse()]) {
+    const paper = paperOf(order, room, measure)
+    const short = paper.slips.find(s => s.ask === pair[0])
+    const long = paper.slips.find(s => s.ask === pair[1])
+    if (!short || !long || !paper.strip) throw new Error('both questions need their own targets')
+    expect(short.folded || long.folded).toBe(false)
+    expect(short.w - short.face).toBeGreaterThanOrEqual(measure(short.ask.text))
+    expect(long.w).toBeGreaterThan(short.w)
+    expect(short.w + long.w).toBeCloseTo(paper.strip.w)
+  }
+})
+
 describe('question bell', () => {
   it('restarts the bell animation only on a newly observed question, including after a failed read', () => {
     const layer = document.createElement('div')

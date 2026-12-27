@@ -1,5 +1,6 @@
 /** The paper strip with the questions, and the bell that prints it. */
 
+import { fitQuestion } from '../kit/question'
 import { el, keyed, put } from '../kit/elements'
 import type { Faces } from '../kit/faces'
 import type { Lighting } from '../kit/lighting'
@@ -12,6 +13,7 @@ const BELL = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.2a1.6 
 
 /** A folded slip narrower than this says only the number and its unit. */
 const WITH_THE_LAST_LETTER = 54
+const QUESTION_SIZES = [23, 21, 19, 17, 16, 15] as const
 
 export interface Letters {
   readonly place: (paper: Paper, asks: readonly SceneAsk[] | null, unix: number) => void
@@ -26,31 +28,45 @@ export function lettersIn(layer: HTMLElement, faces: Faces, measure: Measure): L
   const strip = el('div', 'strip'), rest = el('div', 'slip folded rest', el('b', ''))
   let piled: readonly string[] = [], asked: readonly SceneAsk[] = []
   layer.append(strip, rest)
-  const slips = keyed<Slip>(layer, ({ ask }) => ask.id, () => el('div', 'slip'), (slip, paper) => {
-    const { ask, words, face, x, y, w, h } = slip, made = JSON.stringify([ask.text, ask.keeper, ask.questionCount, words, Math.round(face), Math.round(w)])
+  const slips = keyed<Slip>(layer, ({ ask }) => ask.id, () => el('div', 'slip'), (slip, paper, previous) => {
+    const { ask, folded, face, x, y, w, h } = slip
     paper.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`
-    if (paper.dataset.made === made) return
-    paper.dataset.made = made
-    paper.classList.toggle('folded', words === null)
+    if (previous && previous.folded === folded && previous.face === face && previous.w === w && previous.h === h &&
+      previous.ask.text === ask.text && previous.ask.keeper === ask.keeper && previous.ask.questionCount === ask.questionCount) return
+    paper.classList.toggle('folded', folded)
     const picture = faces.make(ask.keeper, face), age = el('em', '')
-    if (words === null) { paper.replaceChildren(picture, age); return }
-    const head = el('h2', ''), room = w - face - 46, extra = ask.questionCount > 1 && room > 215 ? el('i', '', `질문 ${ask.questionCount}개`) : null
-    const name = askedBy(ask.keeper, room - 62 - (extra === null ? 0 : 58), measure), title = el('b', '', name.head + name.tail)
-    title.style.fontSize = `${name.size}px`
-    head.append(title, age, ...extra === null ? [] : [extra])
+    if (folded) { paper.replaceChildren(picture, age); return }
+    const head = el('h2', '', el('b', '', ask.keeper), age)
+    if (ask.questionCount > 1) head.append(el('i', '', `질문 ${ask.questionCount}개`))
     const text = el('p', '', ask.text)
-    text.style.cssText = `font-size:${words.size}px;-webkit-line-clamp:${words.lines}`
-    const column = el('div', 'words')
-    column.append(head, text)
-    paper.replaceChildren(picture, column)
+    paper.replaceChildren(picture, el('div', 'words', head, text))
+    fitQuestion(text, QUESTION_SIZES)
   })
   layer.append(body)
 
   let before: ReadonlySet<string> | null = null
+  // Refitting the header costs a layout read. A new slip has no cached age, even if its timestamp is missing.
+  const displayedAge = new WeakMap<HTMLElement, string>()
   const tick = (unix: number) => {
-    slips.each(({ ask, words, w }, paper) => {
+    slips.each(({ ask, folded, w }, paper) => {
+      const age = paper.querySelector('em')
+      if (!age) return
       const { n, unit } = spanOf(unix - (ask.askedAt ?? unix))
-      put(paper.querySelector('em'), ask.askedAt === null ? '' : `${n}${unit}${words === null && w < WITH_THE_LAST_LETTER ? '' : '째'}`)
+      const elapsed = ask.askedAt === null ? '' : `${n}${unit}${folded && w < WITH_THE_LAST_LETTER ? '' : '째'}`
+      if (displayedAge.get(age) === elapsed) return
+      displayedAge.set(age, elapsed)
+      put(age, elapsed)
+      const title = paper.querySelector('h2 b')
+      if (!(title instanceof HTMLElement)) return
+      const extra = paper.querySelector('h2 i')
+      if (extra instanceof HTMLElement) extra.hidden = false
+      let name = askedBy(ask.keeper, title.clientWidth, measure)
+      if (extra instanceof HTMLElement && name.clipped) {
+        extra.hidden = true
+        name = askedBy(ask.keeper, title.clientWidth, measure)
+      }
+      title.style.fontSize = `${name.size}px`
+      put(title, name.head + name.tail)
     })
   }
   return {

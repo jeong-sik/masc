@@ -34,7 +34,8 @@ function problem(issue: unknown) {
 function WaitTime({ seconds }: { seconds: number }) {
   const date = new Date(seconds * 1000)
   return html`<time dateTime=${date.toISOString()}>${date.toLocaleString('ko-KR', {
-    month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZoneName: 'short',
+    month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short',
+    second: date.getSeconds() ? '2-digit' : undefined,
   })}</time>`
 }
 
@@ -44,7 +45,7 @@ export function ModelWaitNotice({ wait }: { wait: ModelWait }) {
       ${wait.atRisk && html`<b>${wait.label}</b>`}
       ${wait.until !== null && html`<div>재시도 가능 · <${WaitTime} seconds=${wait.until} /></div>`}
       ${wait.deadline !== null && html`<div>응답 기한 · <${WaitTime} seconds=${wait.deadline} /></div>`}
-      ${wait.atRisk && html`<p className="lw-warning">기한 전에 다시 시도하기 어렵습니다. 더 일찍 응답할 수 있는 모델을 연결하세요.</p>`}
+      ${wait.atRisk && html`<p className="lw-warning">현재 연결로는 기한 안에 답을 받기 어렵습니다.</p>`}
       ${wait.atRisk && canManageWorkspaceContent(authSession.value) && html`<a className="lw-link" href=${'#' + ROUTE.models}>모델 연결 확인 →</a>`}
     </div>`
 }
@@ -58,12 +59,12 @@ export function AddonHostStatus({ instance, refresh }: { instance: LaneAddonInst
     : problem(host?.issue)
   const requests = hostWaits(instance)
   if (!notice && !requests.length) return null
-  const groups = new Map<string, { label: string; until: number | null; ids: string[] }>()
-  for (const { id, label, until } of requests) {
-    const key = JSON.stringify([label, until])
-    const group = groups.get(key) ?? { label, until, ids: [] }
-    group.ids.push(id ?? '번호 미확인')
-    groups.set(key, group)
+  // A changing retry time must not close an operator's expanded group.
+  const groups = new Map<string, typeof requests>()
+  for (const request of requests) {
+    const group = groups.get(request.label) ?? []
+    group.push(request)
+    groups.set(request.label, group)
   }
   return html`
     <section className="la-overview la-host-status" data-attention=${!!notice || undefined} aria-label="Add-on 요청">
@@ -71,12 +72,17 @@ export function AddonHostStatus({ instance, refresh }: { instance: LaneAddonInst
         <strong>${live ? 'Add-on 전체' : '이전 실행'} · ${notice ? '요청 처리 확인 필요' : '요청 대기'}</strong>
         ${notice && html`<p>${notice}</p>`}
       </div>
-      ${Array.from(groups, ([key, { label, until, ids }]) => html`
-        <details key=${key}>
-          <summary>${failed ? '마지막 확인 · ' : ''}${label} · ${ids.length}건${until !== null && html`
-            · ${live && !failed ? '재시도 가능' : '당시 재시도 기준'} <${WaitTime} seconds=${until} />`}</summary>
-          <ul aria-label="요청 번호">${ids.map((id, i) => html`<li key=${i}><code>${id}</code></li>`)}</ul>
-        </details>`)}
+      ${Array.from(groups, ([label, group]) => {
+        const common = group.every(row => row.until === group[0]!.until) ? group[0]!.until : null
+        const caption = live && !failed ? '재시도 가능' : '당시 재시도 기준'
+        return html`<details key=${label}>
+          <summary>${failed ? '마지막 확인 · ' : ''}${label} · ${group.length}건${common !== null && html`
+            · ${caption} <${WaitTime} seconds=${common} />`}</summary>
+          <ul aria-label="요청 번호">${group.map(({ id, until }, i) => html`<li key=${i}>
+            <code>${id ?? '번호 미확인'}</code>${common === null && until !== null && html`
+              · ${caption} <${WaitTime} seconds=${until} />`}</li>`)}</ul>
+        </details>`
+      })}
       ${live && html`<div className="la-toolbar"><button type="button" className="btn-ghost" onClick=${refresh}>요청 상태 다시 불러오기</button></div>`}
     </section>`
 }

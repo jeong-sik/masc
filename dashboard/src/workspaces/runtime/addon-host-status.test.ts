@@ -58,14 +58,15 @@ it('keeps retry times attached to their own requests as the host updates', () =>
     instance=${{ ...worker, host_requests: { waiting } }} refresh=${vi.fn()} />`
   const view = render(renderWaits([held('a', first), held('b', first + 60), held('c', first), held('d', 'bad')]))
   const group = (id: string) => screen.getByText(id).closest('details')!
-  const clock = (id: string) => group(id).querySelector('summary time')?.dateTime
+  const clock = (id: string) => screen.getByText(id).closest('li')!.querySelector('time')?.dateTime
   expect(group('a')).toBe(group('c'))
   expect(clock('a')).toBe(new Date(first * 1000).toISOString())
   expect(clock('b')).toBe(new Date((first + 60) * 1000).toISOString())
   expect(clock('d')).toBeUndefined()
   fireEvent.click(group('b').querySelector('summary')!)
-  view.rerender(renderWaits([held('b', first + 60)]))
+  view.rerender(renderWaits([held('b', first + 120)]))
   expect(group('b').open).toBe(true)
+  expect(group('b').querySelector<HTMLTimeElement>('summary time')?.dateTime).toBe(new Date((first + 120) * 1000).toISOString())
   expect(screen.queryByText('a')).toBeNull()
 })
 

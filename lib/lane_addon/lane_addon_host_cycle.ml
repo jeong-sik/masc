@@ -120,6 +120,8 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
      cycle's scheduling and export evidence intact. *)
   let previous = e.Lane_addon_instance.host_status in
   let rechecked = previous.rechecked in
+  let revise_wait id wait =
+    if not (List.is_empty previous.exact_waiting) then Hashtbl.replace rechecked id wait in
   Fun.protect ~finally:(fun () ->
     Hashtbl.clear rechecked;
     e.Lane_addon_instance.host_cycle_resolved_asks <- None) @@ fun () ->
@@ -175,6 +177,12 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
                  "Lane Add-on exact attempt ended installation=%s output=%s result=%s elapsed_ms=%.0f running_at_start=%d"
                  owner.Lane_addon_retained_binding.id output result
                  (Monotonic_deadline.elapsed_ms stopwatch) running_at_start in
+             (* A routine reread may find the very same hold. Keep the notice
+                stable through resolution and retire it only on a callable path. *)
+             let runner ~before_dispatch ~after_failed_call ~lane_key ~schema ~size_refused request =
+               let+ call = runner ~before_dispatch ~after_failed_call ~lane_key ~schema ~size_refused request in
+               revise_wait exact.request_id None;
+               call in
              let result =
                try Eio.Cancel.sub (fun cancellation ->
                  Hashtbl.replace e.Lane_addon_instance.cancel_exact exact.request_id (Eio.Cancel.cancel cancellation);
@@ -347,14 +355,12 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
   (* One request from its retained result or its work to its delivery. *)
   let run_request ~position request ~running_at_start =
     let request_id = Lane_addon_host_request.request_id request in
-    if not (List.is_empty previous.exact_waiting) then
-      (match request with
-       | Lane_addon_host_request.Exact_output _ -> Hashtbl.replace rechecked request_id None
-       | Lane_addon_host_request.Read_records _ | Read_file _ | Read_result _ | Ask _
-       | Lane_addon_host_request.Withdraw_ask _ | Web_search _ | Storage _ -> ());
     let settled request_end =
       (match request_end with
-       | Request_delivered -> Hashtbl.replace delivered request_id ()
+       | Request_delivered ->
+           (* Delivery can come straight from a saved result. *)
+           revise_wait request_id None;
+           Hashtbl.replace delivered request_id ()
        | Request_waiting _ | Request_failed _ ->
            (* Tried at most once per cycle, so it cannot keep a cycle running. *)
            Hashtbl.replace tried request_id ());
@@ -369,8 +375,7 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
           Result.map (fun () -> Request_delivered) (deliver request result)
       | Wait reason ->
           (match reason with
-           | Lane_addon_instance.Exact_waiting exact ->
-               if Hashtbl.mem rechecked request_id then Hashtbl.replace rechecked request_id (Some exact)
+           | Lane_addon_instance.Exact_waiting exact -> revise_wait request_id (Some exact)
            | Lane_addon_instance.Awaiting_operator | Lane_addon_instance.Source_unavailable _ -> ());
           Ok (Request_waiting {request_id; reason}) in
     match attempted with

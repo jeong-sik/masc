@@ -962,6 +962,7 @@ let test_a_waiting_request_does_not_take_the_turn_of_the_next_page () =
 
 let test_rechecking_a_wait_does_not_hide_its_neighbours () =
   let pending, release = Eio.Promise.create () and inside, signal = Eio.Promise.create () in
+  let checking, check_started = Eio.Promise.create () and checked, finish_check = Eio.Promise.create () in
   let first = 2_000_000_000. and later = 2_000_000_150. in
   let make_runner state : Exact.runner =
     fun ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ request ->
@@ -971,7 +972,10 @@ let test_rechecking_a_wait_does_not_hide_its_neighbours () =
       | Answer _ ->
         match request.request_id with
         | "a" | "d" -> Ok answered
-        | "b" -> Error (Exact.Every_slot_held { until = later })
+        | "b" ->
+          Eio.Promise.resolve check_started ();
+          Eio.Promise.await checked;
+          Error (Exact.Every_slot_held { until = later })
         | "c" -> Ok (fun ~validate ->
             Eio.Promise.resolve signal ();
             Eio.Promise.await pending;
@@ -989,9 +993,14 @@ let test_rechecking_a_wait_does_not_hide_its_neighbours () =
       check_waits "all requests held" (List.map (fun id -> id, first) ids) (waits config);
       state.mode := Answer `Null;
       publish_lane_change ();
+      Eio.Promise.await checking;
+      let resolving = waits config in
+      Eio.Promise.resolve finish_check ();
       Eio.Promise.await inside;
       let during = waits config in
       Eio.Promise.resolve release ();
+      check_waits "checking availability leaves the previous notice in place"
+        [ "b", first; "c", first; "d", first ] resolving;
       check_waits "delivered a and running c no longer wait, b has a new time and d is untouched"
         [ "b", later; "d", first ] during;
       await clock (fun () -> cycles config >= 2);

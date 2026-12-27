@@ -1,3 +1,4 @@
+import { useRef, type UIEvent } from 'react'
 import { html } from '../../lib/html'
 import { useWikiComparison } from './use-wiki-comparison'
 import { wikiDraftContent } from './wiki-save'
@@ -17,10 +18,20 @@ export function WikiConflict({ draft, busy, openPage, onRetry }: WikiConflictPro
   const serverBody = conflict?.serverPage.body_markdown
   const { body, title, summary, tags } = wikiDraftContent(draft)
   const { changes, local } = useWikiComparison(serverBody, body)
+  const comparisonBody = useRef<HTMLDivElement>(null)
   if (!conflict) return null
 
   const { serverPage } = conflict
   const saved = serverPage.frontmatter
+  const comparisonKey = `${draft.base.kind}:${serverPage.slug}:${saved.revision}:${serverPage.sha256}`
+  // A pending comparison replaces the entire body with a progress message.
+  // Reserve its previous height only if the reader scrolled into the result.
+  const rememberHeight = (event: UIEvent<HTMLDivElement>) => {
+    const result = comparisonBody.current
+    if (changes === null || !result) return
+    const height = event.currentTarget.scrollTop > 0 ? result.offsetHeight : 0
+    result.style.setProperty('--kn-comparison-height', `${height}px`)
+  }
   const fields = [
     { name: '제목', before: saved.title, after: title },
     { name: '요약', before: saved.summary, after: summary },
@@ -38,7 +49,8 @@ export function WikiConflict({ draft, busy, openPage, onRetry }: WikiConflictPro
       ${draft.base.kind === 'new' && html`
         <div className="kn-body-sm">다시 저장하면 기존 문서의 출처 유형을 유지합니다.</div>
       `}
-      <div className="kn-diff-box" role="region" aria-label="초안으로 바뀌는 내용" aria-busy=${changes === null} tabIndex=${0}>
+      <div className="kn-diff-box" role="region" aria-label="초안으로 바뀌는 내용" aria-busy=${changes === null}
+        key=${comparisonKey} onScroll=${rememberHeight} tabIndex=${0}>
         ${local && html`<div className="kn-sub-id">백그라운드 비교를 사용할 수 없어 이 창에서 비교합니다.</div>`}
         ${fields.length > 0 && html`
           <div className="kn-grid-auto">
@@ -51,19 +63,21 @@ export function WikiConflict({ draft, busy, openPage, onRetry }: WikiConflictPro
             `)}
           </div>
         `}
-        ${changes === null
-          ? html`<div className="kn-sub-id">지금 쓴 본문을 비교하고 있습니다.</div>`
-          : changes.length === 0
-            ? html`<div className="kn-sub-id">서버 문서와 초안의 본문이 같습니다.</div>`
-            : html`
-              <div className="kn-sub-id">− 서버 본문　+ 내 초안</div>
-              <pre>${changes.map((chunk, idx) => html`
-                <span
-                  key=${idx}
-                  className=${chunk.kind === 'added' ? 'kn-diff-added' : chunk.kind === 'removed' ? 'kn-diff-removed' : 'kn-diff-equal'}
-                >${chunk.kind === 'added' ? '+ ' : chunk.kind === 'removed' ? '- ' : '  '}${chunk.text}</span>
-              `)}</pre>
-            `}
+        <div className="kn-diff-body" ref=${comparisonBody}>
+          ${changes === null
+            ? html`<div role="status" className="kn-sub-id">지금 쓴 본문을 비교하고 있습니다.</div>`
+            : changes.length === 0
+              ? html`<div className="kn-sub-id">서버 문서와 초안의 본문이 같습니다.</div>`
+              : html`
+                <div className="kn-sub-id">− 서버 본문　+ 내 초안</div>
+                <pre>${changes.map((chunk, idx) => html`
+                  <span
+                    key=${idx}
+                    className=${chunk.kind === 'added' ? 'kn-diff-added' : chunk.kind === 'removed' ? 'kn-diff-removed' : 'kn-diff-equal'}
+                  >${chunk.kind === 'added' ? '+ ' : chunk.kind === 'removed' ? '- ' : '  '}${chunk.text}</span>
+                `)}</pre>
+              `}
+        </div>
       </div>
       <div className="kn-actions">
         <button type="button" className="btn-ghost" disabled=${busy} onClick=${openPage.open}>

@@ -950,7 +950,7 @@ describe('WikiTab Relay index', () => {
     }
   })
 
-  it.each(['finish', 'unavailable', 'cancel', 'same text'])('only retries the compared Wiki draft when input outruns comparison (%s)', async mode => {
+  it.each(['finish', 'unavailable', 'cancel', 'same text', 'another revision'])('only retries the compared Wiki draft when input outruns comparison (%s)', async mode => {
     const jobs: Array<{ pair: WikiComparisonRequest; finish: () => void; fail: () => void }> = []
     const terminate = vi.fn()
     vi.stubGlobal('Worker', class {
@@ -976,6 +976,10 @@ describe('WikiTab Relay index', () => {
         __typename: 'SaveWikiPageConflict', message: 'another revision',
         currentPage: wikiDetail('page-001', { revision: 2, sha256: 'sha-other' }),
       }
+      if (mode === 'another revision' && inputs.length === 2) {
+        const currentPage = wikiDetail('page-001', { revision: 3, sha256: 'sha-newer', title: 'Changed title' })
+        return jsonResponse({ data: { saveWikiPage: { ...conflict, currentPage } } })
+      }
       return jsonResponse({ data: { saveWikiPage: inputs.length === 1 ? conflict : {
         ...savedEdit, revision: 3, sha256: 'sha-written',
         savedPage: wikiDetail('page-001', { revision: 3, sha256: 'sha-written' }),
@@ -995,11 +999,34 @@ describe('WikiTab Relay index', () => {
     const retry = /내 수정본 저장/
     const server = 'Body of page-001'
     const latest = mode === 'same text' ? server : 'Last changes'
+    const [first] = jobs
+    if (!first) throw new Error('missing first comparison')
+    if (mode === 'another revision') {
+      act(first.finish)
+      comparison.scrollTop = 180
+      fireEvent.scroll(comparison)
+      fill(latest)
+      expect(comparison.textContent).not.toContain('First attempt')
+      click(retry)
+      expect(inputs).toHaveLength(1)
+      const edited = jobs[1]
+      if (!edited) throw new Error('missing edited comparison')
+      act(edited.finish)
+      const current = () => view.getByRole('region', { name: '초안으로 바뀌는 내용' })
+      expect(current().scrollTop).toBe(180)
+      expect(current().textContent).toContain(latest)
+      click(retry)
+      await settle()
+      expect(inputs[1]).toMatchObject({ body: latest, expectedRevision: 2, expectedSha256: 'sha-other' })
+      expect(current().scrollTop).toBe(0)
+      expect(current().textContent).toContain('Changed title')
+      expect(view.getByDisplayValue(latest)).toBe(editor)
+      click('취소')
+      return
+    }
     fill('Skip this intermediate version')
     fill(latest)
     expect(jobs.map(job => job.pair)).toEqual([{ server, draft: 'First attempt' }])
-    const [first] = jobs
-    if (!first) throw new Error('missing first comparison')
     if (mode === 'cancel') {
       click('취소')
       act(first.finish)

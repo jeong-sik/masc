@@ -340,188 +340,170 @@ let validate_entry_exact_attempt
     Error "exact attempt and summary status are not a valid current-schema pair"
 ;;
 
-let pending_entry_of_yojson ~base_path json =
+(* A malformed row is left out and its reason kept. States that cannot be
+   together may hide what became of a judge's call, so such a row refuses the
+   whole snapshot. *)
+type entry_error =
+  | Malformed of string
+  | States_disagree of string
+
+let decode_pending_entry ~base_path json =
+  let open Result.Syntax in
+  let surface = "gate_pending.entry" in
+  let malformed result = Result.map_error (fun detail -> Malformed detail) result in
   match json with
   | `Assoc fields ->
-    let open Result.Syntax in
-    let surface = "gate_pending.entry" in
-    let* () =
-      reject_unknown_fields
-        ~surface
-        ~allowed:
-          [ "id"
-          ; "keeper_name"
-          ; "tool_name"
-          ; "input_hash"
-          ; "input"
-          ; "sequence"
-          ; "requested_at"
-          ; "turn_id"
-          ; "origin"
-          ; "request_context"
-          ; "request_context_version"
-          ; "observation"
-          ; "cable_handover"
-          ; "task_id"
-          ; "goal_id"
-          ; "continuation_channel"
-          ; "summary_status"
-          ; "exact_attempt"
-          ; "summary_attempt_disposition"
-          ]
-        fields
-    in
-    let* id = required_string ~surface "id" fields in
-    let* keeper_name = required_string ~surface "keeper_name" fields in
-    let* tool_name = required_string ~surface "tool_name" fields in
-    let* input_hash = required_string ~surface "input_hash" fields in
-    let* input = required_member ~surface "input" fields in
-    let expected_hash =
-      Keeper_approval_request_fingerprint.request_fingerprint input
+    let* id, input_hash, sequence, summary_status, exact_attempt, summary_attempt_disposition =
+      malformed
+        (let* id = required_string ~surface "id" fields in
+         let* input_hash = required_string ~surface "input_hash" fields in
+         let* sequence = required_positive_int ~surface "sequence" fields in
+         let* summary_json = required_member ~surface "summary_status" fields in
+         let* summary_status = summary_status_of_yojson_with_error summary_json in
+         let* exact_attempt_json = required_member ~surface "exact_attempt" fields in
+         let* exact_attempt = exact_attempt_state_of_yojson_with_error exact_attempt_json in
+         let* disposition_json =
+           required_member ~surface "summary_attempt_disposition" fields
+         in
+         let* summary_attempt_disposition =
+           summary_attempt_disposition_of_yojson_with_error disposition_json
+         in
+         Ok
+           ( id
+           , input_hash
+           , sequence
+           , summary_status
+           , exact_attempt
+           , summary_attempt_disposition ))
     in
     let* () =
-      if String.equal input_hash expected_hash
-      then Ok ()
-      else Error (Printf.sprintf "%s.input_hash does not match input" surface)
+      validate_entry_exact_attempt
+        ~id
+        ~input_hash
+        ~sequence
+        ~summary_status
+        ~summary_attempt_disposition
+        exact_attempt
+      |> Result.map_error (fun detail -> States_disagree detail)
     in
-    let* sequence = required_positive_int ~surface "sequence" fields in
-    let* requested_at = required_float ~surface "requested_at" fields in
-    let* turn_id = optional_nonnegative_int ~surface "turn_id" fields in
-    let* origin_json = required_member ~surface "origin" fields in
-    let* origin = Keeper_approval_origin.of_yojson origin_json in
-    let* request_context =
-      match
-        List.assoc_opt "request_context" fields,
-        List.assoc_opt "request_context_version" fields
-      with
-      | (None | Some `Null), (None | Some `Null) -> Ok None
-      | Some context, Some (`Int version)
-        when Int.equal version exact_request_context_version ->
-        Ok (Some context)
-      | Some _, (None | Some `Null) ->
-        Error (surface ^ ".request_context requires request_context_version")
-      | (None | Some `Null), Some (`Int version) ->
-        Error
-          (Printf.sprintf
-             "%s.request_context_version=%d requires request_context"
-             surface
-             version)
-      | Some _, Some (`Int version) ->
-        Error
-          (Printf.sprintf
-             "%s.request_context_version=%d is unsupported"
-             surface
-             version)
-      | _, Some _ ->
-        Error
-          (Printf.sprintf
-             "%s.request_context_version must be an integer or null"
-             surface)
-    in
-    let* observation =
-      match List.assoc_opt "observation" fields with
-      | None | Some `Null -> Ok None
-      | Some json ->
-        (match observed_refusal_of_yojson json with
-         | Ok refusal -> Ok (Some refusal)
-         | Error detail -> Error (Printf.sprintf "%s.%s" surface detail))
-    in
-    let* cable_handover =
-      match List.assoc_opt "cable_handover" fields with
-      | None -> Ok None
-      | Some json ->
-        cable_handover_of_yojson json
-        |> Result.map Option.some
-        |> Result.map_error (Printf.sprintf "%s.%s" surface)
-    in
-    let* task_id = optional_string ~surface "task_id" fields in
-    let* goal_id = optional_string ~surface "goal_id" fields in
-    let* continuation_json = required_member ~surface "continuation_channel" fields in
-    let* continuation_channel = Keeper_continuation_channel.of_yojson continuation_json in
-      let* summary_json = required_member ~surface "summary_status" fields in
-      let* summary_status = summary_status_of_yojson_with_error summary_json in
-      let* exact_attempt_json = required_member ~surface "exact_attempt" fields in
-      let* exact_attempt = exact_attempt_state_of_yojson_with_error exact_attempt_json in
-      let* summary_attempt_disposition_json =
-        required_member ~surface "summary_attempt_disposition" fields
-      in
-      let* summary_attempt_disposition =
-        summary_attempt_disposition_of_yojson_with_error
-          summary_attempt_disposition_json
-      in
-      let* () =
-        validate_entry_exact_attempt
-          ~id
-          ~input_hash
-          ~sequence
-          ~summary_status
-          ~summary_attempt_disposition
-          exact_attempt
-      in
-      Ok
-        { id
-      ; keeper_name
-      ; tool_name
-      ; input_hash
-      ; input
-      ; sequence
-      ; requested_at
-      ; turn_id
-      ; origin
-      ; request_context
-      ; observation
-      ; cable_handover
-      ; task_id
-      ; goal_id
-      ; continuation_channel
-        ; audit_base_path = base_path
-        ; summary_status
-        ; exact_attempt
-        ; summary_attempt_disposition
-        }
-  | _ -> Error "gate_pending.entry must be a JSON object"
+    malformed
+      (let* () =
+         reject_unknown_fields
+           ~surface
+           ~allowed:
+             [ "id"
+             ; "keeper_name"
+             ; "tool_name"
+             ; "input_hash"
+             ; "input"
+             ; "sequence"
+             ; "requested_at"
+             ; "turn_id"
+             ; "origin"
+             ; "request_context"
+             ; "request_context_version"
+             ; "observation"
+             ; "cable_handover"
+             ; "task_id"
+             ; "goal_id"
+             ; "continuation_channel"
+             ; "summary_status"
+             ; "exact_attempt"
+             ; "summary_attempt_disposition"
+             ]
+           fields
+       in
+       let* keeper_name = required_string ~surface "keeper_name" fields in
+       let* tool_name = required_string ~surface "tool_name" fields in
+       let* input = required_member ~surface "input" fields in
+       let expected_hash =
+         Keeper_approval_request_fingerprint.request_fingerprint input
+       in
+       let* () =
+         if String.equal input_hash expected_hash
+         then Ok ()
+         else Error (Printf.sprintf "%s.input_hash does not match input" surface)
+       in
+       let* requested_at = required_float ~surface "requested_at" fields in
+       let* turn_id = optional_nonnegative_int ~surface "turn_id" fields in
+       let* origin_json = required_member ~surface "origin" fields in
+       let* origin = Keeper_approval_origin.of_yojson origin_json in
+       let* request_context =
+         match
+           List.assoc_opt "request_context" fields,
+           List.assoc_opt "request_context_version" fields
+         with
+         | (None | Some `Null), (None | Some `Null) -> Ok None
+         | Some context, Some (`Int version)
+           when Int.equal version exact_request_context_version ->
+           Ok (Some context)
+         | Some _, (None | Some `Null) ->
+           Error (surface ^ ".request_context requires request_context_version")
+         | (None | Some `Null), Some (`Int version) ->
+           Error
+             (Printf.sprintf
+                "%s.request_context_version=%d requires request_context"
+                surface
+                version)
+         | Some _, Some (`Int version) ->
+           Error
+             (Printf.sprintf
+                "%s.request_context_version=%d is unsupported"
+                surface
+                version)
+         | _, Some _ ->
+           Error
+             (Printf.sprintf
+                "%s.request_context_version must be an integer or null"
+                surface)
+       in
+       let* observation =
+         match List.assoc_opt "observation" fields with
+         | None | Some `Null -> Ok None
+         | Some json ->
+           (match observed_refusal_of_yojson json with
+            | Ok refusal -> Ok (Some refusal)
+            | Error detail -> Error (Printf.sprintf "%s.%s" surface detail))
+       in
+       let* cable_handover =
+         match List.assoc_opt "cable_handover" fields with
+         | None -> Ok None
+         | Some json ->
+           cable_handover_of_yojson json
+           |> Result.map Option.some
+           |> Result.map_error (Printf.sprintf "%s.%s" surface)
+       in
+       let* task_id = optional_string ~surface "task_id" fields in
+       let* goal_id = optional_string ~surface "goal_id" fields in
+       let* continuation_json = required_member ~surface "continuation_channel" fields in
+       let* continuation_channel = Keeper_continuation_channel.of_yojson continuation_json in
+       Ok
+         { id
+         ; keeper_name
+         ; tool_name
+         ; input_hash
+         ; input
+         ; sequence
+         ; requested_at
+         ; turn_id
+         ; origin
+         ; request_context
+         ; observation
+         ; cable_handover
+         ; task_id
+         ; goal_id
+         ; continuation_channel
+         ; audit_base_path = base_path
+         ; summary_status
+         ; exact_attempt
+         ; summary_attempt_disposition
+         })
+  | _ -> Error (Malformed "gate_pending.entry must be a JSON object")
 ;;
 
-let pending_entry_invariant_error json =
-  match json with
-  | `Assoc fields ->
-    (match
-       List.assoc_opt "id" fields,
-       List.assoc_opt "input_hash" fields,
-       List.assoc_opt "sequence" fields,
-       List.assoc_opt "summary_status" fields,
-       List.assoc_opt "exact_attempt" fields,
-       List.assoc_opt "summary_attempt_disposition" fields
-     with
-     | Some (`String id),
-       Some (`String input_hash),
-       Some (`Int sequence),
-       Some summary_json,
-       Some exact_attempt_json,
-       Some summary_attempt_disposition_json ->
-       (match
-          summary_status_of_yojson_with_error summary_json,
-          exact_attempt_state_of_yojson_with_error exact_attempt_json,
-          summary_attempt_disposition_of_yojson_with_error
-            summary_attempt_disposition_json
-        with
-        | Ok summary_status, Ok exact_attempt, Ok summary_attempt_disposition ->
-          (match
-             validate_entry_exact_attempt
-               ~id
-               ~input_hash
-               ~sequence
-               ~summary_status
-               ~summary_attempt_disposition
-               exact_attempt
-           with
-           | Ok () -> None
-           | Error reason -> Some reason)
-        | Error _, _, _
-        | _, Error _, _
-        | _, _, Error _ -> None)
-     | _ -> None)
-  | _ -> None
+let pending_entry_of_yojson ~base_path json =
+  decode_pending_entry ~base_path json
+  |> Result.map_error (function Malformed detail | States_disagree detail -> detail)
 ;;
 
 let approval_decision_of_yojson json =
@@ -730,22 +712,20 @@ let parse_list ~surface parse = function
   | _ -> Error (surface ^ " must be an array")
 ;;
 
-let parse_list_with_entry_errors ~surface ?(fatal_error = fun _ -> None) parse = function
+let pending_entries_of_yojson ~surface ~base_path = function
   | `List values ->
     let rec loop index acc errors = function
       | [] -> Ok (List.rev acc, List.rev errors)
       | value :: rest ->
-        (match parse value with
-         | Ok parsed -> loop (index + 1) (parsed :: acc) errors rest
-         | Error reason ->
-           (match fatal_error value with
-            | Some fatal -> Error fatal
-            | None ->
-              loop
-                (index + 1)
-                acc
-                (Printf.sprintf "%s[%d]: %s" surface index reason :: errors)
-                rest))
+        (match decode_pending_entry ~base_path value with
+         | Ok entry -> loop (index + 1) (entry :: acc) errors rest
+         | Error (States_disagree reason) -> Error reason
+         | Error (Malformed reason) ->
+           loop
+             (index + 1)
+             acc
+             (Printf.sprintf "%s[%d]: %s" surface index reason :: errors)
+             rest)
     in
     loop 0 [] [] values
   | _ -> Error (surface ^ " must be an array")
@@ -868,10 +848,9 @@ let snapshot_of_yojson ~base_path json =
     let* pending_json = required_member ~surface "pending" fields in
     let* delivery_json = required_member ~surface "deliveries" fields in
     let* pending_entries, pending_entry_errors =
-      parse_list_with_entry_errors
+      pending_entries_of_yojson
         ~surface:"gate_pending.pending"
-        ~fatal_error:pending_entry_invariant_error
-        (pending_entry_of_yojson ~base_path)
+        ~base_path
         pending_json
     in
     let* delivery_entries =

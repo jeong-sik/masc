@@ -103,7 +103,3 @@ val replay_log_lines :
     belong to the caller; this function never repairs evidence. *)
 
 val exact_attempt_quarantine_summary_status : exact_attempt_quarantine_cause -> summary_status
-val validate_entry_exact_attempt :
-  id:string -> input_hash:string -> sequence:int -> summary_status:summary_status ->
-  summary_attempt_disposition:summary_attempt_disposition -> exact_attempt_state ->
-  (unit, string) result

@@ -615,6 +615,41 @@ let test_a_handover_survives_the_store () =
     ]
 ;;
 
+(* One waiting request that cannot be read leaves the others waiting. States
+   that cannot be together may hide what became of a judge's call, so they
+   refuse the whole store, also in a row that has another fault. *)
+let test_only_states_that_disagree_refuse_the_whole_store () =
+  let module SMap = Set_util.StringMap in
+  let base_path = "/workspace" in
+  let encode = Queue_codec.pending_entry_to_yojson in
+  let good = waiting_row ~base_path ~sequence:1 "approval-A" in
+  let without_origin row = match encode row with
+    | `Assoc fields -> `Assoc (List.remove_assoc "origin" fields)
+    | _ -> fail "a row must be an object" in
+  let load second =
+    let store = Queue_codec.snapshot_to_yojson ~base_path ~next_sequence:3 ~generation:1
+        ~pending_map:SMap.empty ~delivery_map:SMap.empty in
+    let store = match store with
+      | `Assoc fields ->
+        `Assoc (("pending", `List [ encode good; second ]) :: List.remove_assoc "pending" fields)
+      | _ -> fail "a store must be an object" in
+    Queue_codec.snapshot_of_text ~base_path (Yojson.Safe.to_string store) in
+  let other = waiting_row ~base_path ~sequence:2 "approval-B" in
+  (match load (without_origin other) with
+   | Ok (waiting, _, _, _, reasons) ->
+     check (list string) "the row that reads still waits" [ good.id ]
+       (List.map fst (SMap.bindings waiting));
+     check int "and the other one says why it does not" 1 (List.length reasons)
+   | Error reason -> fail ("one unreadable row refused the store: " ^ reason));
+  let settled_without_an_attempt =
+    { other with summary_attempt_disposition = Rule_types.Summary_attempt_settled } in
+  List.iter (fun row ->
+    match load row with
+    | Error _ -> ()
+    | Ok _ -> fail "a store with states that disagree was read")
+    [ encode settled_without_an_attempt; without_origin settled_without_an_attempt ]
+;;
+
 let test_resolution_order_wire_refuses_unproven_order () =
   let base_path = "/workspace" in
   let make_delivery id request_sequence resolution_sequence : Queue_codec.persisted_delivery =
@@ -1538,6 +1573,8 @@ let () =
         ; test_case "resolution order wire refuses missing or conflicting authority" `Quick
             test_resolution_order_wire_refuses_unproven_order
         ; test_case "a handover survives the store" `Quick test_a_handover_survives_the_store
+        ; test_case "only states that disagree refuse the whole store" `Quick
+            test_only_states_that_disagree_refuse_the_whole_store
         ; test_case "logical origin dedup and retained delivery wire" `Quick
             test_origin_dedup_and_retained_delivery_wire
         ; test_case

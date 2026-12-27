@@ -3,7 +3,8 @@
 // draws once, with 72 dots to an inch, and repeats that (GeneratedImage::DrawPattern
 // and Pattern::CreateShader), so the dots of a dotted ground come out as crosses.
 // A gradient goes into a PDF as one through sRGB, however its colours meet on the
-// screen. Of a soft shadow inside a box only a part arrives. The functions run in
+// screen, and where two of them meet in an edge, each program has it somewhere
+// else. Of a soft shadow inside a box only a part arrives. The functions run in
 // the page.
 import { called } from './paper.ts'
 
@@ -25,16 +26,43 @@ export function listed(list: string): string[] {
   return all
 }
 
+/** Says this of an element, or of what is drawn beside it. What an element says of itself wins over every rule, and what is beside it has only rules. */
+function change(e: HTMLElement | SVGElement, part: string, now: readonly (readonly [name: string, value: string])[]): void {
+  if (!part) { for (const [name, value] of now) e.style.setProperty(name, value, 'important'); return }
+  const mark = `data-ground-${document.styleSheets.length}`
+  e.setAttribute(mark, '')
+  document.head.appendChild(document.createElement('style')).append(`[${mark}]${part}{${now.map(([name, value]) => `${name}:${value}!important`).join(';')}}`)
+}
+
+/** Writes the lengths of gradients in px. A browser keeps them as they were written, and 2em are more or less in a box with other letters, such as one that a ground is moved to, or a picture of it. */
+export function inPx(): void {
+  const LENGTH = '--ground-length', WRITTEN = /(?<![\w.#-])-?(?:\d*\.)?\d+(?:r?(?:em|ex|ch|cap|ic|lh)|[sld]?v(?:[whib]|min|max)|cq(?:[whib]|min|max)|cm|mm|q|in|pt|pc)\b/gi
+  CSS.registerProperty({ name: LENGTH, syntax: '<length>', inherits: false, initialValue: '0px' })
+  for (const e of document.querySelectorAll<HTMLElement | SVGElement>('*')) for (const part of ['', '::before', '::after']) for (const name of ['background-image', 'mask-image']) {
+    const style = getComputedStyle(e, part || null), images = listed(style.getPropertyValue(name))
+    const now = images.map(image => (/^[a-z-]*gradient\(/.test(image) ? image.replace(WRITTEN, length => { change(e, part, [[LENGTH, length]]); return style.getPropertyValue(LENGTH) }) : image))
+    if (now.some((image, i) => image !== images[i])) change(e, part, [[name, now.join(', ')]])
+  }
+}
+inPx.uses = [listed, change]
+
 function stopsOf(gradient: string): string[] { return listed(gradient.slice(gradient.indexOf('(') + 1, gradient.lastIndexOf(')'))) }
 stopsOf.uses = [listed]
 
-/** Two of its colours meet in one place, or as good as. */
-function hasEdges(gradient: string): boolean {
-  const SAME = 0.5, at = stopsOf(gradient).map(stop => /\)\s+(-?[\d.]+)(px|%|deg)$/.exec(stop))
+/** Whether it repeats itself, or goes round a point. */
+function comesBack(gradient: string): boolean { return /^[a-z-]*(repeating|conic)-/.test(gradient) }
+
+/** Whether two of its colours meet in one place, or as good as. Its line is so many px long. */
+function hasEdges(gradient: string, along: number): boolean {
+  // Less than this is no more than how far an edge is put from its place (see `raise`).
+  const STEEP = 1 / 64, OF: Readonly<Record<string, number>> = { '%': 1 / 100, px: 1 / along, deg: 1 / 360, grad: 1 / 400, rad: 1 / (2 * Math.PI), turn: 1 }
+  const share = (place: string) => [...place.matchAll(/([+-]?)\s*([\d.]+)(%|[a-z]+)/g)].reduce((sum, [, sign = '', n, unit = '']) => sum + Number(`${sign}${n}`) * (OF[unit] ?? NaN), 0)
+  const stops = stopsOf(gradient).flatMap(stop => { const [, colour, place] = /^([a-z-]+\([^()]*\))\s*(.*)$/.exec(stop) ?? []; return colour ? [{ colour, place }] : [] }), last = stops.length - 1
+  const at = stops.map(({ place }, i) => (place ? share(place) : i === 0 ? 0 : i === last ? 1 : NaN))
   // A colour that is said to begin before the one ahead of it begins where that one ends.
-  return at.some((one, i) => { const next = at[i + 1]; return one && next && (Number(next[1]) === 0 || (one[2] === next[2] && Number(next[1]) - Number(one[1]) <= SAME)) })
+  return stops.some(({ colour }, i) => i > 0 && colour !== stops[i - 1]!.colour && at[i]! - at[i - 1]! <= STEEP) || (comesBack(gradient) && stops[0]?.colour !== stops[last]?.colour)
 }
-hasEdges.uses = [stopsOf]
+hasEdges.uses = [stopsOf, comesBack]
 
 /** Whether somebody would see that a PDF joins its colours through sRGB. */
 function meetsElsewhere(gradient: string): boolean {
@@ -144,20 +172,16 @@ async function sunkIn(style: CSSStyleDeclaration): Promise<{ readonly now: reado
 sunkIn.uses = [listed, boxOf, pictureOf]
 
 /**
- * Puts them there, and tells where. On a Mac a gradient that fades is one of
- * those pictures of 72 dots too, whether it repeats itself or not
- * (metafile_utils.cc). With `fading` those that have edges are looked for as well.
+ * Puts them there, and tells where. PDFium, which is in Chrome, draws a gradient
+ * in 256 steps and an edge in it up to 1/128 of its length too far on, and cairo
+ * and pdf.js draw one that comes back to its first colour in cells of up to 10 px.
+ * On a Mac one that fades is a picture of 72 dots (metafile_utils.cc). So none
+ * with an edge stays a gradient, and none that comes back.
  */
-export async function raise(fading: boolean): Promise<readonly Raised[]> {
+export async function raise(): Promise<readonly Raised[]> {
   // A filter that changes nothing makes something a picture of 300 dots to an inch, as Skia makes everything under a filter.
   const NOTHING = 'drop-shadow(0 0 0 #0000)', FILTERED = 300
-  const FADES = /rgba\(|\/\s*[\d.]+%?\s*\)/, found: Raised[] = [], sheet = document.head.appendChild(document.createElement('style'))
-  /** What an element says of itself wins over every rule. What is drawn beside it has only rules. */
-  const change = (e: HTMLElement | SVGElement, part: string, now: readonly (readonly [name: string, value: string])[]) => {
-    const mark = `data-ground-${sheet.childNodes.length}`
-    if (!part) for (const [name, value] of now) e.style.setProperty(name, value, 'important')
-    else { e.setAttribute(mark, ''); sheet.append(`[${mark}]${part}{${now.map(([name, value]) => `${name}:${value}!important`).join(';')}}\n`) }
-  }
+  const found: Raised[] = []
   for (const e of document.querySelectorAll<HTMLElement | SVGElement>('*')) {
     if (!e.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue
     const own = getComputedStyle(e)
@@ -175,8 +199,8 @@ export async function raise(fading: boolean): Promise<readonly Raised[]> {
           const gradient = /^[a-z-]*gradient\(/.test(image), address = /^url\("(data:image\/svg.*)"\)$/s.exec(image)?.[1]?.replace(/\\(.)/gs, '$1')
           const size = gradient ? { width: 0, height: 0, sized: false } : address === undefined ? undefined : sizeIn(address), tile = size && tileOf(style, kind, layer, size, part ? undefined : e.getBoundingClientRect())
           if (!tile) continue
-          const edges = !gradient || tile.small || hasEdges(image)
-          if (!tile.repeated && !(gradient && (meetsElsewhere(image) || (fading && edges && FADES.test(image))))) continue
+          const edges = !gradient || tile.small || hasEdges(image, Math.hypot(tile.width, tile.height))
+          if (!tile.repeated && !(gradient && (edges || comesBack(image) || meetsElsewhere(image)))) continue
           const picture = await pictureOf(`color:${style.color};background:${image} 0 0/${tile.width}px ${tile.height}px`, tile, edges)
           images[layer] = `url("${picture.address}")`; sizes[layer] = `${tile.width}px ${tile.height}px`
           found.push({ what, as: 'ground', dots: picture.dots })
@@ -187,4 +211,4 @@ export async function raise(fading: boolean): Promise<readonly Raised[]> {
   }
   return found
 }
-raise.uses = [called, listed, hasEdges, meetsElsewhere, sizeIn, tileOf, pictureOf, sunkIn]
+raise.uses = [called, listed, change, comesBack, hasEdges, meetsElsewhere, sizeIn, tileOf, pictureOf, sunkIn]

@@ -126,6 +126,13 @@ test('what lies behind a page lies on paper where the drawing has it', { skip: !
     const { pdf, held } = await made(browser, '<style>html{height:250.4px;background:linear-gradient(#000,#fff)}</style>'), { width, channels, data } = readPng(held.get('images/600x400.png')!)
     const again = Array.from({ length: FRAME.height }, (_, y) => data[y * width * channels]!).findIndex((light, y, all) => light < (all[y - 1] ?? 0) - 100), [tile] = picturesOn(pdf)
     if (!tile || Math.abs((tile.down / tile.dots) * 96 - again) > 0.2) amiss.push(`a gradient begins again at ${again}, and on paper after ${tile && (tile.down / tile.dots) * 96}`)
+    // 2em are 80 px for a body with such letters. Neither the box that this is moved to nor the picture of it has them, and a gradient that stays one has its edge somewhere else in Chrome.
+    const edged = await made(browser, `<style>body{margin:0;height:400px;font-size:40px;background:linear-gradient(#fff 2em,${INK} 2em)}</style>`), { down = 1, across = 1 } = picturesOn(edged.pdf)[0] ?? {}
+    const picture = Array.from({ length: edged.pdf.next }, (_, object) => ({ object })).find(one => edged.pdf.under(one, '/Subtype') === '/Image'), bytes = Buffer.from(picture ? edged.pdf.body(picture) : '', 'latin1')
+    const edge = (Array.from({ length: down }, (_, y) => bytes[y * across * 3] ?? 255).findIndex(light => light < 128) / down) * FRAME.height, seen = inkIn(edged.held.get('images/600x400.png')!)
+    if (seen.y !== 80 || Math.abs(edge - seen.y) > 0.5) amiss.push(`an edge at ${seen.y} is at ${edge} on paper`)
+    // Whatever is drawn beside it says no more of its colours than this.
+    if (edged.pdf.under(picture, '/ColorSpace') !== '/DeviceRGB') amiss.push('a picture of a ground has colours of its own')
     // The border of a root would be under such a ground, so that one stays, and it is told.
     const { lost } = await made(browser, `<style>html{border:9px solid ${INK};background:${LOAF} 10px 10px/100px no-repeat}</style>`)
     if (lost.map(l => l.what).join() !== 'html,the page') amiss.push(`a root with a border tells of ${JSON.stringify(lost)}`)

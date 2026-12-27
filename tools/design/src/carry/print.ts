@@ -12,7 +12,7 @@ import type { Loss } from '../loss.ts'
 import { groundOf, layGround } from './behind.ts'
 import { withEmoji } from './emoji.ts'
 import { type Bleed, edgeOf, finish } from './finish.ts'
-import { raise, type Raised } from './grounds.ts'
+import { inPx, raise, type Raised } from './grounds.ts'
 import { endLinks, keepDark, keepWhole, namesAt, type Odd, oddOnPaper, onSheet } from './paper.ts'
 import { readPdf } from './pdf.ts'
 import { type Pictured, picturesOn } from './pictured.ts'
@@ -34,7 +34,7 @@ export interface Printed {
 }
 
 /** Told once for all that is printed. */
-export const INKS: Loss = { in: 'print/', what: 'colours', outcome: 'approximated', say: 'They are RGB there. The printer turns them into inks.' }
+export const INKS: Loss = { in: 'print/', what: 'colours', outcome: 'approximated', say: 'They are sRGB there. The printer turns them into inks.' }
 
 const PX = 96   // In an inch, wherever CSS says px.
 /** Under so many dots to an inch a picture looks soft on paper. */
@@ -98,13 +98,14 @@ async function picturesOf(sheet: Drawing, frame: Frame, size: Size | undefined):
 async function pageOf(sheet: Drawing, frame: Frame, bleed: Bleed | undefined): Promise<Printed> {
   const { width, height, dark } = frame, around = bleed?.around ?? 0, at = `print/${stem(frame)}.pdf`
   await sheet.run(onSheet, width, height, around)
+  await sheet.run(inPx)
   const mac = platform() === 'darwin', ground = await sheet.run(groundOf, width, height), whole = await sheet.run(keepWhole, width, height)
   if (typeof ground === 'object') await sheet.run(layGround, ground, width, height)
   if (dark) await sheet.run(keepDark)
   const links = await sheet.run(endLinks)
   await sheet.call('Emulation.setEmulatedMedia', { media: 'screen', features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] })
   await sheet.settle()
-  const odd = Map.groupBy(await sheet.run(oddOnPaper, mac), o => o.why), raised = Map.groupBy(await sheet.run(raise, mac), r => `${RAISED[r.as]} is a picture there with ${r.dots} dots to an inch.`)
+  const odd = Map.groupBy(await sheet.run(oddOnPaper, mac), o => o.why), raised = Map.groupBy(await sheet.run(raise), r => `${RAISED[r.as]} is a picture there with ${r.dots} dots to an inch.`)
   await sheet.settle()
 
   const paper = { paperWidth: (width + 2 * around) / PX, paperHeight: (height + 2 * around) / PX, marginTop: 0, marginBottom: 0, marginLeft: 0, marginRight: 0 }

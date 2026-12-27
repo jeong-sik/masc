@@ -28,9 +28,30 @@ export interface Sheet {
   readonly bleed: Bleed | undefined
 }
 
+/** What sRGB says of itself in a profile: where its red, its green and its blue lie, and how much light a number stands for (IEC 61966-2-1). */
+const SRGB = { rXYZ: [0.4361, 0.2225, 0.0139], gXYZ: [0.3851, 0.7169, 0.0971], bXYZ: [0.1431, 0.0606, 0.7141], rTRC: [2.4, 0.9479, 0.0521, 0.0774, 0.0405] }
+/** A profile begins with a list of what it says, and where: https://www.color.org/specification/ICC.1-2022-05.pdf, 7.3. */
+function saysSrgb(profile: Buffer): boolean {
+  const LIST = 128, ENTRY = 12, ONE = 65536, NEAR = 0.001, all = Array.from({ length: profile.length > LIST ? profile.readUInt32BE(LIST) : 0 }, (_, i) => LIST + 4 + i * ENTRY)
+  return Object.entries(SRGB).every(([name, numbers]) => {
+    const entry = all.find(at => profile.toString('latin1', at, at + 4) === name), from = entry === undefined ? undefined : profile.readUInt32BE(entry + 4) + (name === 'rTRC' ? 12 : 8)
+    return from !== undefined && from + numbers.length * 4 <= profile.length && numbers.every((n, i) => Math.abs(profile.readInt32BE(from + i * 4) / ONE - n) < NEAR)
+  })
+}
+/**
+ * A browser says of each picture that its colours are sRGB, and does not say it
+ * of any other colour. A printer that takes those for something else would show
+ * the picture of a ground in another colour than what is drawn beside it.
+ */
+function inOneSpace(file: Buffer): Buffer {
+  const pdf = readPdf(file), same = Buffer.from(file)
+  for (const { 0: said, 1: object, index } of file.toString('latin1').matchAll(/\[\/ICCBased (\d+) 0 R\]/g)) if (saysSrgb(Buffer.from(pdf.body({ object: Number(object) }), 'latin1'))) same.write('/DeviceRGB'.padEnd(said.length), index, 'latin1')
+  return same
+}
+
 /** The same page on paper of exactly its size, with its groups where every viewer finds them, and the same bytes for the same page. */
-export function finish(file: Buffer, { width, height, titled, bleed }: Sheet): Buffer {
-  const pdf = readPdf(file), { under, words } = pdf, now = inPageSpace(pdf), about = under(pdf.trailer, '/Info'), contents = under(pdf.page, '/Contents')
+export function finish(written: Buffer, { width, height, titled, bleed }: Sheet): Buffer {
+  const file = inOneSpace(written), pdf = readPdf(file), { under, words } = pdf, now = inPageSpace(pdf), about = under(pdf.trailer, '/Info'), contents = under(pdf.page, '/Contents')
   // The day and the program tell of the machine, and the day is never the same twice.
   const told = titled ? /\/(?:CreationDate|ModDate) \([^()]*\)\s*/g : /\/(?:CreationDate|ModDate|Title) \([^()]*\)\s*/g
   if (isReference(about)) now.set(about.object, { words: put(words(about).replace(told, ''), '/Creator', '(Design Studio)') })

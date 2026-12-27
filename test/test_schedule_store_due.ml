@@ -60,16 +60,6 @@ let test_cancel_matching_withdrawal_respects_running_and_failure () =
    | Error err -> fail (store_error_to_string err))
 ;;
 
-let test_store_rejects_non_scheduled_initial_status () =
-  with_workspace
-  @@ fun config ->
-  let req = { (make_request ()) with status = Due } in
-  match insert_request config ~runner_tick_sec req with
-  | Ok _ -> fail "expected invalid initial status"
-  | Error (Invalid_initial_status _) -> ()
-  | Error err -> fail (store_error_to_string err)
-;;
-
 let test_cancel_request_marks_cancelled () =
   with_workspace
   @@ fun config ->
@@ -1605,9 +1595,7 @@ let test_notes_split_works_on_memory_backend () =
 
 let suites =
   [ ( "lifecycle"
-    , [ test_case "non-scheduled initial status rejected" `Quick
-            test_store_rejects_non_scheduled_initial_status
-      ; test_case "cancel request marks cancelled" `Quick
+    , [ test_case "cancel request marks cancelled" `Quick
             test_cancel_request_marks_cancelled
       ; test_case "a request the reader would refuse is not written" `Quick
             test_a_request_the_reader_would_refuse_is_not_written

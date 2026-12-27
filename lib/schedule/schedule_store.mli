@@ -66,7 +66,6 @@ type store_error =
       ; scheduled_by_id : string
       ; wake_target : string option
       }
-  | Invalid_initial_status of string
   | Invalid_timing of string
       (** A new due time or rule cannot run with the recurrence that would be saved. *)
   | Transition_refused of

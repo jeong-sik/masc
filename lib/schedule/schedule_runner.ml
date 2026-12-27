@@ -221,7 +221,6 @@ let replay_settlement config ~clock (pending : pending_settlement) =
        None, None
      | Schedule_store.Schedule_already_exists
      | Schedule_store.Not_schedule_owner _
-     | Schedule_store.Invalid_initial_status _
      | Schedule_store.Invalid_timing _
      | Schedule_store.Transition_refused _
      | Schedule_store.Occurrence_may_have_begun _

@@ -46,7 +46,6 @@ type store_error =
       ; scheduled_by_id : string
       ; wake_target : string option
       }
-  | Invalid_initial_status of string
   | Invalid_timing of string
   | Transition_refused of
       { schedule_id : string
@@ -220,7 +219,6 @@ let store_error_to_string = function
       "schedule %s was scheduled by %s and would not wake %s; a caller \
        changes only the schedules it made or the ones that wake it"
       schedule_id scheduled_by_id caller
-  | Invalid_initial_status reason -> "invalid initial schedule status: " ^ reason
   | Invalid_timing reason -> "invalid schedule timing: " ^ reason
   | Transition_refused { schedule_id; current; attempted; last_wake = _ } ->
     let current = Schedule_domain.schedule_status_to_string current in
@@ -1679,18 +1677,6 @@ let fail_wake_for_recovery ~now ~reason wake =
   }
 ;;
 
-let validate_initial_request (request : Schedule_domain.schedule_request) =
-  if Schedule_domain.is_terminal request.status then
-    Error (Invalid_initial_status "terminal requests cannot be inserted")
-  else
-    match request.status with
-    | Scheduled -> Ok ()
-    | Due | Running | Succeeded | Failed | Cancelled | Expired ->
-      Error
-        (Invalid_initial_status
-           "new requests must start scheduled")
-;;
-
 let check_new_timing request =
   Schedule_domain.validate_new_timing request |> Result.map_error (fun reason -> Invalid_timing reason)
 ;;
@@ -1719,7 +1705,6 @@ let insert_request config ~runner_tick_sec ?passes_per_run
     match find_schedule state ~schedule_id with
     | Some _ -> Error Schedule_already_exists
     | None ->
-      let* () = validate_initial_request request in
       let* () = check_new_timing request in
       let* () = interval_fires_as_declared ~runner_tick_sec ?passes_per_run request in
       let* () = expiry_reaches_first_due ~runner_tick_sec request in
@@ -1732,7 +1717,8 @@ let insert_request config ~runner_tick_sec ?passes_per_run
         else Ok ()
       in
       let request =
-        { request with schedule_id; created_at = Some (now ()); edited_at = None; prior_instance_ids = [] }
+        { request with schedule_id; status = Scheduled; created_at = Some (now ()); edited_at = None
+        ; prior_instance_ids = [] }
       in
       let schedules = request :: state.schedules in
       let next_state =
@@ -1845,7 +1831,6 @@ let update_request config ~authority ~now ~runner_tick_sec ?passes_per_run
             ; expires_at
             }
         in
-        let* () = validate_initial_request request in
         let* () = changed_due_not_past ~now ~current request in
         let* () =
           match timing_update with
@@ -1866,7 +1851,8 @@ let update_request config ~authority ~now ~runner_tick_sec ?passes_per_run
           |> List.sort_uniq String.compare
         in
         let request =
-          { request with created_at = current.created_at
+          { request with status = Scheduled
+          ; created_at = current.created_at
           ; edited_at = Some (Unix.gettimeofday ())
           ; prior_instance_ids }
         in

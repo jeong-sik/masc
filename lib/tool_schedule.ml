@@ -1172,7 +1172,6 @@ let refusal_of_service_error (err : Schedule_service.service_error) =
   | Schedule_service.Store_error
       ( Schedule_store.Schedule_already_exists
       | Schedule_store.Schedule_not_found
-      | Schedule_store.Invalid_initial_status _
       | Schedule_store.Invalid_timing _
       | Schedule_store.Running_wake_absent _
       | Schedule_store.Running_wake_settled _
@@ -2078,7 +2077,6 @@ let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
               | Error
                   ((Schedule_store.Schedule_already_exists
                    | Schedule_store.Not_schedule_owner _
-                   | Schedule_store.Invalid_initial_status _
                    | Schedule_store.Invalid_timing _
                    | Schedule_store.Transition_refused _
                    | Schedule_store.Occurrence_may_have_begun _

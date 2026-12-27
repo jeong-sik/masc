@@ -403,7 +403,8 @@ let check_gate_scope ~base_path ~(fx : Masc_test_rbac_fixture.t) ~send ~target ~
 let rec end_turn config ~keeper_name =
   let module Queue = Keeper_registry_event_queue in
   let base_path = config.Workspace.base_path in
-  match Queue.pending_selections_result ~base_path keeper_name |> ok Fun.id with
+  match Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name
+        |> ok Fun.id with
   | [] -> ()
   | selection :: _ ->
       match Queue.terminalize_pending_turn_completed_result ~base_path keeper_name

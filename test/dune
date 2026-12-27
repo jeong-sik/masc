@@ -4314,11 +4314,14 @@
 (rule
  (alias runtest-test_shim_execution_receipts)
  (enabled_if (= %{system} linux))
- (deps test_shim_execution_receipts.py ../bin/masc_exec_shim.exe
+ (deps test_shim_execution_receipts.py linux_task_files.py shim_process_checks.py
+       ../bin/masc_exec_shim.exe
        test_exec_shim_standard_descriptors.exe)
  (action
-  (run python3 %{dep:test_shim_execution_receipts.py} %{dep:../bin/masc_exec_shim.exe}
-       %{dep:test_exec_shim_standard_descriptors.exe})))
+  (progn
+   (run python3 -B %{dep:shim_process_checks.py})
+   (run python3 -B %{dep:test_shim_execution_receipts.py} %{dep:../bin/masc_exec_shim.exe}
+        %{dep:test_exec_shim_standard_descriptors.exe}))))
 
 (alias
  (name runtest)

@@ -622,7 +622,8 @@ let update_keeper_with ~apply_profile ?(preserve_prompt_defaults = false)
       Keeper_manifest_patch.apply p.patch.sandbox_image
         (declared_or_live p.profile_defaults p.profile_defaults.sandbox_image old.sandbox_image);
     network_mode;
-    microvm_backend = p.profile_defaults.microvm_backend;
+    microvm_backend =
+      Keeper_meta_contract.microvm_backend_for_profile ~sandbox_profile p.profile_defaults;
     microvm_memory = p.profile_defaults.microvm_memory;
     microvm_cpus = p.profile_defaults.microvm_cpus;
     activation_mode;

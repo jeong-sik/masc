@@ -203,6 +203,12 @@ val microvm_backend_of_profile_defaults :
     overlay reads this, so a caller that has no meta yet (keeper up) finds the
     same runtime the overlay would. *)
 
+val microvm_backend_for_profile :
+  sandbox_profile:Keeper_types_profile.sandbox_profile ->
+  Keeper_types_profile.keeper_profile_defaults -> Keeper_microvm_backend.t option
+(** Apply the host default only to a microVM. Use this before the first
+    keepalive launch as well as when applying a saved profile. *)
+
 val missing_required_sandbox_profile_error :
   keeper_name:string ->
   Keeper_types_profile.keeper_profile_defaults ->

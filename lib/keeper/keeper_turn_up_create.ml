@@ -151,7 +151,8 @@ let create_keeper ~expected_config_revision (ctx : _ context)
         sandbox_profile;
         sandbox_image = p.profile_defaults.sandbox_image;
         network_mode;
-        microvm_backend = p.profile_defaults.microvm_backend;
+        microvm_backend =
+          Keeper_meta_contract.microvm_backend_for_profile ~sandbox_profile p.profile_defaults;
         microvm_memory = p.profile_defaults.microvm_memory;
         microvm_cpus = p.profile_defaults.microvm_cpus;
         mention_targets;

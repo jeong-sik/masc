@@ -213,7 +213,14 @@ let microvm_backend_of_profile_defaults
   match defaults.microvm_backend with
   | Some _ as declared -> declared
   | None -> Keeper_microvm_backend.default_for_host ()
+;;
 
+(* Creation and update can start the keepalive proxy before a TOML reload.
+   Resolve its transport from the same profile as the first guest turn. *)
+let microvm_backend_for_profile ~sandbox_profile defaults =
+  match (sandbox_profile : Keeper_types_profile.sandbox_profile) with
+  | Micro_vm -> microvm_backend_of_profile_defaults defaults
+  | Docker | Remote_ssh -> None
 ;;
 
 (* The profile facts boot refuses a Keeper without, in boot's order: a
@@ -314,10 +321,7 @@ let effective_meta_of_profile_defaults
              field stays [None]: the TOML load already refuses the key there,
              and carrying a value no dispatch reads would be a second place
              for the answer to live. *)
-          microvm_backend =
-            (match sandbox_profile with
-             | Micro_vm -> microvm_backend_of_profile_defaults defaults
-             | Docker | Remote_ssh -> None);
+          microvm_backend = microvm_backend_for_profile ~sandbox_profile defaults;
           (* The guest's size is TOML-owned for the same reason, and only a
              Micro_vm keeper has a guest to size. [None] is the workspace
              default, resolved where the guest boots. *)

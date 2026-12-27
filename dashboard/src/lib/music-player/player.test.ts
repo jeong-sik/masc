@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { FontFile, Listener } from './player'
+import type { FontFile, Listener, Pulse } from './player'
 import type { ToPage } from './protocol'
 import type { Instrument, Wish } from './song'
 import type { Ear } from './test-support/ear'
-import { midiFile, note, said, smallFont, tempo, type Said } from './test-support/files'
+import { meter, midiFile, note, said, smallFont, tempo, type Said } from './test-support/files'
 import { Speakers } from './test-support/speakers'
 
 const thread = vi.hoisted(() => ({ ears: [] as Ear[], broken: false }))
@@ -35,6 +35,7 @@ const scale = song(note(0, 400, 60), note(480, 400, 62), note(960, 400, 64), not
 
 class Heard implements Listener {
   readonly ticks: number[] = []
+  readonly pulses: Pulse[] = []
   readonly passes: Array<readonly [speed: number, pass: number]> = []
   readonly loads: number[] = []
   readonly failures: Array<readonly [why: string, playing: boolean]> = []
@@ -45,6 +46,9 @@ class Heard implements Listener {
   }
   place(tick: number) {
     this.ticks.push(tick)
+  }
+  pulse(value: Pulse) {
+    this.pulses.push(value)
   }
   practice({ speed, pass }: { speed: number; pass: number }) {
     this.passes.push([speed, pass])
@@ -98,6 +102,102 @@ const begun = (heard: Heard, times = 1) => vi.waitFor(() => expect(heard.begins)
 const failed = (heard: Heard) => vi.waitFor(() => expect(heard.failures).toHaveLength(1), PATIENCE)
 
 describe('the player of a page', () => {
+  it('shows a muted two-bar lead and a meter change only as each beat reaches the device', async () => {
+    const { heard, player: one } = player()
+    const file = song([meter(0, 2, 5), meter(120, 1, 5)], note(0, 10, 60))
+    speakers.latency = 1024
+    one.play(as(file), { ...plain, metronome: true, visualMetronome: true,
+      countIn: true, countInBars: 2, clickVolume: 0 }, 0)
+    await begun(heard)
+    await speakers.pass(1024)
+    speakers.picture()
+    expect(heard.pulses).toEqual([])
+    await speakers.pass(1024)
+    speakers.picture()
+    expect(heard.pulses).toEqual([{ counting: true, beat: 1, beats: 2, bar: 1, bars: 2 }])
+    expect(heard.ticks).toEqual([])
+    await speakers.pass(18_432)
+    speakers.picture()
+    expect(heard.pulses).toEqual([
+      { counting: true, beat: 1, beats: 2, bar: 1, bars: 2 },
+      { counting: true, beat: 2, beats: 2, bar: 1, bars: 2 },
+      { counting: true, beat: 1, beats: 2, bar: 2, bars: 2 },
+      { counting: true, beat: 2, beats: 2, bar: 2, bars: 2 },
+      { counting: false, beat: 1, beats: 2 },
+      { counting: false, beat: 2, beats: 2 },
+      { counting: false, beat: 1, beats: 1 },
+    ])
+    expect(heard.loads).toEqual([1, 0])
+    expect(keys()).toEqual([60])
+    expect(heard.failures).toEqual([])
+    one.close()
+  })
+
+  it('drops late visual beats after disabling, seeking and stopping, then shows the resumed beat', async () => {
+    const { heard, player: one } = player()
+    const file = as(song([])), visual = { ...plain, visualMetronome: true }
+    speakers.hold()
+    one.play(file, visual, 0)
+    await begun(heard)
+    await speakers.pass(3000)
+    const sent = vi.spyOn(port(), 'postMessage')
+    const changed = () => vi.waitFor(() => expect(sent).toHaveBeenCalledWith(expect.objectContaining({ kind: 'change' }), []), PATIENCE)
+    one.change(file, plain)
+    await changed()
+    speakers.arrive()
+    expect(heard.pulses).toEqual([])
+    // Enable again before the audio thread applies the intervening change.
+    sent.mockClear()
+    one.change(file, visual)
+    await changed()
+    await speakers.pass(3000)
+    expect(heard.pulses).toEqual([{ counting: false, beat: 1, beats: 4 }])
+    speakers.hold()
+    await speakers.pass(SECOND / 2)
+    one.move(file, visual, 2 * TICKS + 50)
+    await begun(heard, 2)
+    speakers.arrive()
+    await speakers.pass(3000)
+    expect(heard.pulses.map(value => value.beat)).toEqual([1, 3])
+    speakers.hold()
+    await speakers.pass(SECOND / 2)
+    one.stop()
+    speakers.arrive()
+    await speakers.pass(3000)
+    expect(heard.pulses.map(value => value.beat)).toEqual([1, 3])
+    one.play(file, visual, 3 * TICKS + 50)
+    await begun(heard, 3)
+    await speakers.pass(3000)
+    expect(heard.pulses.map(value => value.beat)).toEqual([1, 3, 4])
+    expect(heard.loads).toEqual([])
+    expect(keys()).toEqual([])
+    expect(heard.failures).toEqual([])
+    one.close()
+  })
+
+  it.each([false, true])('finishes a short final beat without waiting for a hidden display (hidden: %s)', async hidden => {
+    const { heard, player: one } = player()
+    const visibility = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    try {
+      speakers.latency = 2048
+      one.play(as(midiFile(TICKS, 8, [])), { ...plain, visualMetronome: true }, 0)
+      await begun(heard)
+      await speakers.pass(1024)
+      expect(heard.pulses).toEqual([])
+      expect(heard.ends).toBe(0)
+      if (hidden) {
+        visibility.mockReturnValue(true)
+        document.dispatchEvent(new Event('visibilitychange'))
+      } else await speakers.pass(3000)
+      expect(heard.pulses).toEqual(hidden ? [] : [{ counting: false, beat: 1, beats: 4 }])
+      expect(heard.ends).toBe(1)
+      expect(speakers.awake).toBe(false)
+    } finally {
+      visibility.mockRestore()
+      one.close()
+    }
+  })
+
   it('sets the master before startup and can bypass it while the sound thread is already running', async () => {
     const { heard, player: one } = player()
     const settings = { enabled: true, gain: -6, bass: 0, mid: 0, treble: 0, drive: 0, reverb: 0, compression: 0 }

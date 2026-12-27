@@ -228,6 +228,9 @@ export class PlayerCore {
       case 'change': {
         // A song that was to play and is changed before anyone heard it plays as the changed one.
         const waiting = this.next ?? this.turns?.order
+        // Off and on can both arrive between two audio blocks. The page
+        // cleared its indicator even if the intervening song never played.
+        if (waiting && !waiting.song.line.pulses && order.song.line.pulses) this.pulses?.reset()
         if (waiting?.kind === 'play') {
           this.turns = null
           this.next = { ...waiting, song: order.song }

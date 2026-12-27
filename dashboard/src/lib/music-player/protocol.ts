@@ -1,5 +1,6 @@
 // What the page and the audio thread tell each other.
 import type { Order, Where } from './core'
+import type { Pulse } from './song'
 
 export const PLAYER = 'masc-music-player'
 
@@ -18,6 +19,7 @@ export type ToAudio = Order | { readonly kind: 'close' }
 /** `at` is the frame of the audio context where it is true. */
 export type ToPage =
   | { readonly kind: 'place'; readonly at: number; readonly where: Where }
+  | { readonly kind: 'pulse'; readonly at: number; readonly song: number; readonly pulse: Pulse }
   | { readonly kind: 'ended'; readonly song: number }
   /** Nothing plays, nothing is prepared, and nothing can be heard any more. */
   | { readonly kind: 'silent' }

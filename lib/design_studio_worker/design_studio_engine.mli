@@ -47,6 +47,9 @@ val ask : t -> until:unit Eio.Promise.t Lazy.t -> 'a Protocol.question -> ('a, t
 (** The answer is waited for until then, whatever the engine is busy with, its
     start included. The question goes on after that. *)
 
+val name : t -> until:unit Eio.Promise.t Lazy.t -> (string, trouble) result
+(** Of the engine that answers now. It is started when it does not run. *)
+
 val drawn_by : t -> 'a Protocol.question -> ('a * maker, trouble) result
 (** A question that needs the browser, and who answered it. The answer is waited
     for until it is there. Without a browser the engine is started again:

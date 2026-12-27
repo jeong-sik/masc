@@ -109,8 +109,18 @@ let rec ready engine = match engine.now with
     Promise.resolve tell found;
     found
 
-let wake engine =
-  Fiber.fork_daemon ~sw:engine.sw (fun () -> Result.iter_error note_down (ready engine); `Stop_daemon)
+(* It starts in a fiber of its own: whoever waits for it can leave before it is
+   there. *)
+let coming engine =
+  let found, tell = Promise.create () in
+  Fiber.fork_daemon ~sw:engine.sw (fun () ->
+      let now = ready engine in
+      Result.iter_error note_down now;
+      Promise.resolve tell now;
+      `Stop_daemon);
+  found
+
+let wake engine = ignore (coming engine : (ready, trouble) result Promise.t)
 
 (* An engine without a browser is started again for a drawing: somebody may have
    installed one. Questions that it has open need none, so it stays for them. *)
@@ -179,12 +189,18 @@ let understood question json =
   Result.iter_error note_down read;
   read
 
-let ask engine ~until question =
-  let answer = asked engine question in
-  let* { by = _; json } = Fiber.first (fun () -> Promise.await answer) (fun () ->
+let within engine ~until answer =
+  Fiber.first (fun () -> Promise.await answer) (fun () ->
       Promise.await (Lazy.force until);
-      Error (if is_starting engine then Starting else Not_yet)) in
+      Error (if is_starting engine then Starting else Not_yet))
+
+let ask engine ~until question =
+  let* { by = _; json } = within engine ~until (asked engine question) in
   understood question json
+
+let name engine ~until =
+  let+ found = within engine ~until (coming engine) in
+  found.hello.engine
 
 let made_by ({ engine; browser } : Protocol.hello) = match browser with
   | Ok browser -> Ok { engine; browser }

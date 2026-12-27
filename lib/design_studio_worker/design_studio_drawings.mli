@@ -37,9 +37,12 @@ val make : t -> asked -> fetch:bool -> until:unit Eio.Promise.t Lazy.t -> (made,
     are brought from outside first. A page that is too heavy is not drawn again. *)
 
 val pair :
-  t -> before:asked -> after:asked -> made -> until:unit Eio.Promise.t Lazy.t -> (made * made, trouble) result
-(** The drawings of two drafts, both by the same engine and browser. [made] is
-    the one of the second that is there already. *)
+  t -> engine:string -> before:asked -> after:asked -> made -> until:unit Eio.Promise.t Lazy.t ->
+  (made * made, asked * trouble) result
+(** The drawings of two drafts, both by this engine and by the same browser.
+    What an engine writes down about a drawing is for itself: another one can
+    write it in another way. [made] is the one of the second that is there
+    already. An [Error] names the draft that has no drawing. *)
 
 type state =
   | Drawn of Protocol.drawn

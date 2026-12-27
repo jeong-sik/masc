@@ -138,9 +138,9 @@ let two_that_are_compared_have_one_maker ~sw folder =
     | Ok made -> made
     | Error trouble -> Alcotest.fail (said (Error trouble)) in
   let pair run ~before ~after there =
-    match Drawings.pair run.drawings ~before ~after there ~until:(lazy for_ever) with
+    match Drawings.pair run.drawings ~engine:run.played.engine ~before ~after there ~until:(lazy for_ever) with
     | Ok (first, second) -> said (Ok first) ^ ", " ^ said (Ok second)
-    | Error trouble -> said (Error trouble) in
+    | Error (_, trouble) -> said (Error trouble) in
   let old = start ~sw folder draws in
   let before = draft old "<h1>빵</h1>" and after = draft old ~n:2 "<h1>느린 빵</h1>" in
   ignore (made old before : Drawings.made);

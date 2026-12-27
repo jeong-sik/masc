@@ -196,6 +196,32 @@ let a_page_typed_anew_was_asked_for ~sw folder =
   has anew.text "also, not asked for: nothing";
   has anew.text "so\n  e1 moved down by 26px\nyou changed\n  the page was typed anew"
 
+(* What an engine writes down about a drawing is for itself. The next one can
+   write it in another way, and cannot read what it did not write. *)
+let another_engine_draws_what_it_compares ~sw folder =
+  let old = start ~sw folder in
+  ignore (does old "design_draw" first : told);
+  ignore (does old "design_edit" (edit [ swap "느린" "바쁜" ]) : told);
+  let run = start ~sw folder in
+  run.played.engine <- "engine-2";
+  let knows = run.played.reply and wrote = ref [] in
+  let facts shown = text_of (get "facts" shown) in
+  run.played.reply <- (fun asked -> match asked.ask, knows asked with
+    | "draw", Answers drawn ->
+      wrote := List.map facts (list_of (get "frames" drawn)) @ !wrote;
+      Answers drawn
+    | "differ", answer ->
+      let of_both = List.concat_map (fun side -> list_of (get side asked.question)) [ "before"; "after" ] in
+      if List.for_all (fun name -> List.mem (text_of name) !wrote) of_both then answer else Refuses "fault"
+    | _, answer -> answer);
+  let report () = (does run "design_read" [ "of", string "slow-bread/2"; "what", string "report" ]).text in
+  let asks () = List.rev_map (fun asked -> asked.ask) run.played.heard in
+  Alcotest.(check bool) "it is held against the draft before it" false
+    (String_util.contains_substring (report ()) "cannot be held against");
+  texts "both are drawn by the engine that compares them" [ "draw"; "draw"; "differ" ] (asks ());
+  ignore (report () : string);
+  texts "and once is enough" [ "draw"; "draw"; "differ"; "differ" ] (asks ())
+
 let last_line text = List.hd (List.rev (String.split_on_char '\n' text))
 
 (* The text of a draft, put together from as many answers as it takes. *)
@@ -310,6 +336,7 @@ let () =
       test "what is left out is as before" what_is_left_out_is_as_before ];
     "answers", [
       test "a page that was typed anew was asked for" a_page_typed_anew_was_asked_for;
+      test "another engine draws what it compares" another_engine_draws_what_it_compares;
       test "a long text is read to its end" a_long_text_is_read_to_its_end;
       test "a picture without room is named" a_picture_without_room_is_named;
       test "declares observation effects" declares_observation_effects;

@@ -138,16 +138,20 @@ let make studio asked ~fetch ~until = made studio asked ~by:None ~fetch ~until
 
 let same_maker (one : made) (other : made) = one.maker = other.maker
 
-(* The second drawing can be one of an engine that is no longer here. Then the
-   first one is by the engine of now, and the second is made again. *)
-let pair studio ~before ~after there ~until =
-  let made asked (other : made) = made studio asked ~by:(Some other.maker) ~fetch:false ~until in
-  let* first = made before there in
+(* The second drawing can be one of an engine or of a browser that is no longer
+   here. Then it is made again. *)
+let pair studio ~engine ~before ~after there ~until =
+  let made asked maker =
+    Result.map_error (fun trouble -> asked, trouble) (made studio asked ~by:(Some maker) ~fetch:false ~until) in
+  let* there =
+    if String.equal there.maker.Engine.engine engine then Ok there
+    else made after { there.maker with Engine.engine } in
+  let* first = made before there.maker in
   if same_maker first there then Ok (first, there)
   else
-    let* second = made after first in
+    let* second = made after first.maker in
     if same_maker first second then Ok (first, second)
-    else Error (Unanswered (Engine.Broke_off "another browser took the place of the first one"))
+    else Error (after, Unanswered (Engine.Broke_off "another browser took the place of the first one"))
 
 (* -- What is known without drawing. -- *)
 

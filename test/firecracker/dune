@@ -2,4 +2,4 @@
 (executable
  (name test_firecracker_smoke)
  (modules test_firecracker_smoke)
- (libraries masc_test_deps eio_main exec_ssh_protocol cstruct unix))
+ (libraries masc_test_deps masc.tool_projection eio_main exec_ssh_protocol cstruct unix))

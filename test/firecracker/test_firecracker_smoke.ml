@@ -75,6 +75,58 @@ let disconnect_agent endpoint =
   | Remote.Openssh _ | Remote.Docker_exec _ -> failwith "the Keeper did not use Firecracker vsock"
 ;;
 
+(* These are the Keeper tool handlers, including path translation, command
+   policy, the turn factory and the same inline result projection. The
+   manual fixture has no provider or external account. *)
+let tools ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keeper_meta) =
+  let open Yojson.Safe.Util in
+  Prompt_defaults.init ();
+  let meta = { meta with always_allow = Some true } in
+  let _installed = Keeper_approval_queue.install_persistence ~base_path:config.base_path
+    |> Result.map_error Keeper_approval_queue_result.install_error_to_string
+    |> require "fixture tool approvals" in
+  let factory = Keeper_sandbox_factory.create ~config ~meta () in
+  let turn_sandbox_factory = Some factory in
+  let result_projection = Tool_output.default_model_projection in
+  let answer operation (execution : Keeper_tool_execution.t) =
+    let data = Yojson.Safe.from_string execution.raw_output in
+    match execution.disposition with
+    | Tool_result.Completed () ->
+      expect (operation ^ " did not report success") (member "ok" data = `Bool true);
+      data
+    | Tool_result.Deferred _ | Tool_result.Failed _ ->
+      failwith (operation ^ " refused in the disposable guest: " ^ execution.raw_output) in
+  let path = "files/probe.txt" and content = "written by the Keeper" in
+  let file = ["path", `String path] in
+  let run () =
+    let written = Keeper_tool_filesystem_runtime.handle_file_write_with_outcome
+        ~config ~meta ~turn_sandbox_factory
+        ~publication_recovery:
+          { Keeper_publication_recovery_availability.provider =
+              Keeper_publication_recovery_availability.non_runtime_provider
+          ; keeper_name = meta.name }
+        ~args:(`Assoc (file @ ["mode", `String "overwrite"; "content", `String content]))
+        () |> answer "Write" in
+    expect "Write used another backend" (member "via" written = `String "microvm");
+    let read = Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
+        ~config ~meta ~turn_sandbox_factory
+        ~fits_ceiling:(Tool_projection.within_ceiling ~model_projection:result_projection)
+        ~args:(`Assoc file) |> answer "Read" in
+    expect "Read did not see the written guest bytes"
+      (member "via" read = `String "microvm" && member "content" read = `String content);
+    let executed = Keeper_tool_execute_runtime.handle_tool_execute_with_outcome
+        ~config ~meta ~turn_sandbox_factory ~result_projection
+        ~shell_ir_rewrite:Keeper_shell_tool_command.refuse_reserved_command
+        ~args:(`Assoc ["argv", `List [`String "cat"; `String path]]) ()
+        |> answer "Execute" in
+    expect "Execute did not read the written file over Firecracker"
+      (member "microvm_backend" executed = `String "firecracker"
+       && member "output" executed = `String content);
+    report "Keeper Write, Read and Execute through the turn factory"
+  in
+  Eio_guard.protect ~finally:(fun () -> Keeper_sandbox_factory.cleanup factory) run
+;;
+
 type stage = Leave_guest | Recover
 
 let sweep ~base_path =
@@ -172,7 +224,8 @@ let exercise ~base_path ~fs ~stage =
     expect "a stale read authority crossed boots" (Result.is_error (read original) && Result.is_error (read before_stop));
     ignore (command ~exit:1 restarted ["test"; "-f"; "/tmp/first-boot"]);
     expect "work data was lost at restart" (require "read after reboot" (read (capture ())) = body);
-    report "new boot, stale route refusal, empty scratch and retained work bytes"
+    report "new boot, stale route refusal, empty scratch and retained work bytes";
+    tools ~config ~meta
   in
   let run () = match stage with
     | Leave_guest ->

@@ -74,7 +74,7 @@ masc sandbox-image promote --base-path "$base" --runtime firecracker base "$ref"
 ```
 
 `build-rootfs.sh`는 새 루트에 `/sbin/masc-init`과 마운트 지점을 넣는다.
-사용자 이미지에는 `sh`, coreutils, `cmp`, `mount`, `ip`, `git`, `rg`와
+사용자 이미지에는 `sh`, coreutils, `cmp`, `mount`, `flock`, `ip`, `git`, `rg`와
 실제 명령에 필요한 프로그램을 넣는다. Podman의 환경 변수나 진입점은
 전달하지 않는다. `config/sandbox-images.toml`에 있는 이름에 맞춰
 실행 파일과 도구 디렉터리를 배치한다.
@@ -173,9 +173,14 @@ masc-firecracker logs --workspace "$workspace" --tail 30 "$guest"
 - API가 실행 중이어도 vsock 응답이 없으면 커널, `/sbin/masc-init`,
   디스크 순서와 shim 출처를 확인한다. 게스트가 응답하지 않는 동안
   같은 명령을 다른 경로로 다시 보내지 않는다.
+  실행을 준비할 때 응답하지 않는 이전 게스트는 작업 디스크를 보존한 채
+  교체한다. 교체 직전에 소유자와 부팅 세대를 다시 확인한다.
 - API 소켓, 소유 프로세스, 볼륨 잠금이 일치하지 않으면 다른 게스트를
   종료하지 않는다. 동시에 같은 작업 디스크를 연 서버가 있는지 확인한다.
   디스크를 새로 포맷하거나 잠금 파일을 지우지 않는다.
+- 서버 시작 시 이전 서버가 남긴 게스트를 확인한다. `masc-firecracker
+  orphans --workspace "$workspace"`는 정리 후보를 조회한다. 읽을 수 없는
+  기록은 따로 남긴다. 명령 자체는 게스트를 지우지 않는다.
 - 관리 중인 Keeper는 MASC에서 중지한다. 직접 중지해야 할 때는
   작업을 먼저 멈추고 `masc-firecracker stop --workspace "$workspace" --generation "$generation" "$guest"`처럼
   관찰한 세대를 지정한다. 중지한 기록과 디스크는 남는다.
@@ -198,5 +203,7 @@ bash scripts/firecracker/smoke.sh "$kernel" "$rootfs"
 
 첫 프로세스가 파일을 쓰고 게스트를 남긴 채 종료한다. 다음 프로세스가
 이전 게스트를 정리하고 같은 작업 파일을 읽는다. 명령과 바이너리 데이터를
-보내고 종료 코드를 확인한다. 소켓이 끊긴 경우 새 게스트가 복구하는지도 본다. 두 번째 턴은 같은 게스트를 쓰고 재기동 뒤에는 작업 파일을 다시 읽는다.
+보내고 종료 코드를 확인한다. 두 번째 턴이 같은 게스트를 쓰는지 확인한다.
+소켓이 끊긴 경우 게스트를 교체하고 작업 파일을 다시 읽는다.
+마지막에는 Keeper의 `Write`로 만든 파일을 `Read`와 `Execute`로 확인한다.
 게스트와 작업 디스크는 정리한다. 가져온 시험 이미지 태그는 계정에 남는다.

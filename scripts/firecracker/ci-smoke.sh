@@ -41,7 +41,8 @@ opam exec -- dune build -j 4 bin/main_eio.exe bin/masc_exec_shim.exe test/firecr
 root="$temp/root"
 mkdir -p "$root"/{etc,sbin,opt,usr/bin,usr/local/bin}
 ln -s usr/bin "$root/bin"
-for program in sh bash cat cmp mount ip stat mkdir id test readlink df git rg head tail env; do
+for program in sh bash cat cmp mount ip stat mkdir id test readlink df git rg head tail env \
+    mktemp flock chmod mv rm sha256sum; do
     install -m 0755 "$(type -P "$program")" "$root/usr/bin/$program"
 done
 # Inspect one ELF at a time. Batched ldd output also contains absolute

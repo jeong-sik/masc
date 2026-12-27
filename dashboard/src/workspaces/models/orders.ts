@@ -25,7 +25,7 @@ function KeepersOnNone({ onNewOrder }: { readonly onNewOrder: (keeper: string) =
     <article className="mdl-card" hidden=${looks !== null && !isUnassignedFound(looks, shown)} data-unassigned="true" data-testid="models-no-model">
       <header className="mdl-card-head"><h3>${say('모델이 없는 Keeper', 'Keepers without a model')}</h3></header>
       <p className="mdl-hint">${say('순서로 옮기면 응답할 수 있습니다.', 'Move them to an order, and they can answer.')}</p>
-      <${OrderKeepers} keepers=${without} jobs=${0} onNewOrder=${onNewOrder} />
+      <${OrderKeepers} keepers=${without} jobs=${0} patches=${[]} onNewOrder=${onNewOrder} />
     </article>
   `
 }

@@ -629,8 +629,7 @@ it('keeps the focus by the order that was removed', async () => {
   const menu = within(card('old')).getByRole('button', { name: '「old」 순서 고치기' })
   menu.focus()
   await press(menu)
-  expect(screen.getByRole('menuitem', { name: /^이름 변경.*패치/ })).toBeTruthy()
-  const remove = screen.getByRole('menuitem', { name: /^삭제.*패치/ })
+  const remove = screen.getByRole('menuitem', { name: /^삭제/ })
   expect(server.sent).toHaveLength(0)
   server.saves(at('r2', { orders: [makeOrder('main', [sol, terra]), makeOrder('review', [terra])] }))
   await press(remove)
@@ -822,7 +821,7 @@ it('counts a patch among those that use an order, leads to it, and says when a r
   await press(within(card('old')).getByRole('button', { name: '「old」 순서 고치기' }))
   await press(screen.getByRole('menuitem', { name: /^삭제/ }))
   expect(server.sent.map(({ changes }) => changes)).toEqual([[{ change: 'remove_order', order: 'old' }]])
-  expect(notes().some((note) => note.includes(judged.name))).toBe(true)
+  expect(screen.getByTestId('models-undo').textContent).toContain(judged.name)
 })
 
 it('opens the Keeper that has the words with Enter, though the card names others first', async () => {

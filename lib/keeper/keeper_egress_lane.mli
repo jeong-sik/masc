@@ -37,7 +37,8 @@ val request_line_read_timeout_s : float
     that connects and says nothing; it does not bound an admitted tunnel,
     which may be long-lived. *)
 
-type address = Tcp of int | Vsock of string
+type vsock = private { path : string; device : int; inode : int }
+type address = Tcp of int | Vsock of vsock
 
 type endpoint =
   { address : address

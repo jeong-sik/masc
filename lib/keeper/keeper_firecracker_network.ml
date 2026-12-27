@@ -6,7 +6,7 @@ open Keeper_turn_sandbox_runtime_start_failure
 type t =
   | Closed
   | Tap of Ipaddr.t
-  | Policy of { socket : string; auth : string }
+  | Policy of { socket : Keeper_egress_lane.vsock; auth : string }
 
 let listener ~base_path ~keeper_name =
   Keeper_turn_sandbox_runtime_container.bound_egress_proxy ~base_path ~keeper_name
@@ -39,7 +39,7 @@ let fields = function
     let env = Egress_proxy_decision.client_env ~proxy_url
       |> List.map (fun (key, value) -> key, `String value) in
     [ "dns", `Null
-    ; "policy", `Assoc [ "socket", `String socket; "port", `Int port; "env", `Assoc env ]
+    ; "policy", `Assoc [ "socket", `String socket.path; "port", `Int port; "env", `Assoc env ]
     ]
 ;;
 
@@ -48,10 +48,28 @@ let policy_socket = function
   | Policy { socket; _ } -> Some socket
 ;;
 
-let still_bound ~base_path ~keeper_name = function
-  | None -> true
+(* Recheck the actual route on warm turns and diagnostic reads, which do
+   not go through launcher ensure. Inventory and stop must remain available
+   when this link is missing. Never probe with an empty CONNECT request. *)
+let check ?host_socket ~base_path ~keeper_name = function
+  | None -> Ok ()
   | Some expected ->
     match listener ~base_path ~keeper_name with
-    | Some { address = Vsock socket; _ } -> String.equal expected socket
-    | Some { address = Tcp _; _ } | None -> false
+    | Some { address = Vsock socket; _ } when socket == expected ->
+      (try
+         let info = Unix.lstat socket.path in
+         if info.st_kind <> Unix.S_SOCK || info.st_dev <> socket.device
+            || info.st_ino <> socket.inode || info.st_uid <> Unix.geteuid ()
+         then Error "Firecracker policy socket changed"
+         else match host_socket with
+           | None -> Ok ()
+           | Some uds ->
+             let link = Printf.sprintf "%s_%d" uds Exec_ssh_protocol.Relay.policy_port in
+             if Unix.readlink link = socket.path then Ok ()
+             else Error "Firecracker policy socket link changed"
+       with Unix.Unix_error (error, call, _) ->
+         Error (Printf.sprintf "Firecracker policy route unavailable: %s: %s"
+           call (Unix.error_message error)))
+    | Some { address = (Tcp _ | Vsock _); _ } | None ->
+      Error "Firecracker policy listener is gone or changed"
 ;;

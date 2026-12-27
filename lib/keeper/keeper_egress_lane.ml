@@ -50,7 +50,8 @@ let open_rules ~base_path ~keeper_name ~on_unreadable =
   Ok (List.length initial, rules)
 ;;
 
-type address = Tcp of int | Vsock of string
+type vsock = { path : string; device : int; inode : int }
+type address = Tcp of int | Vsock of vsock
 
 type endpoint =
   { address : address
@@ -83,7 +84,11 @@ let with_listener ~net ~(transport : Keeper_microvm_backend.policy_transport) ~s
          unlinks the Unix socket when this switch closes. *)
       let path = Filename.concat (Runtime_process_folder.temp_dir ())
           (Random_id.prefixed ~prefix:"fc-" ~bytes:socket_name_bytes) in
-      Eio.Net.listen ~sw ~backlog:listen_backlog net (`Unix path), Vsock path
+      let socket = Eio.Net.listen ~sw ~backlog:listen_backlog net (`Unix path) in
+      let info = Unix.lstat path in
+      if info.st_kind <> Unix.S_SOCK || info.st_uid <> Unix.geteuid () then
+        failwith "egress listener is not a socket owned by the server";
+      socket, Vsock { path; device = info.st_dev; inode = info.st_ino }
     | Host_gateway ->
       (* Host-only guests reach the gateway, not the host loopback. *)
       let socket = Eio.Net.listen ~sw ~backlog:listen_backlog ~reuse_addr:true

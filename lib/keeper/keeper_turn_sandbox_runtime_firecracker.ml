@@ -25,7 +25,7 @@ type binding =
   { guest : Guest.t
   ; identity : process_github_identity_snapshot
   ; environment : (string * string) list
-  ; policy_socket : string option
+  ; policy_socket : Keeper_egress_lane.vsock option
   }
 
 let bindings : (string * string, binding) Hashtbl.t = Hashtbl.create 0
@@ -161,13 +161,15 @@ let start ?(launch = Guest.Reconcile) ~timeout_sec (t : t) =
   let claimed = ref false in
   Eio_guard.protect ~finally:(fun () -> if created && not !claimed then identity.cleanup ())
     (fun () ->
-      let* () =
-        if Network.still_bound ~base_path ~keeper_name policy_socket then Ok ()
-        else Error (Policy_network_unavailable "Firecracker proxy changed before launch") in
+      let check_policy ?host_socket () =
+        Network.check ?host_socket ~base_path ~keeper_name policy_socket
+        |> Result.map_error (fun detail -> Policy_network_unavailable detail) in
+      let* () = check_policy () in
       let plan = request t ~image ~size ~container_name ~network ~config_dir ~identity in
       let validate = check_guest ~container_name ~keeper_name ~image ~size
           ~revision:identity.revision ~network_mode:t.network_mode in
       let* guest = ensure_agent ~timeout_sec t ~plan ~validate ~launch in
+      let* () = check_policy ~host_socket:guest.host_socket () in
       (match lookup ~base_path ~keeper_name with
        | Some old when old.guest.generation <> guest.generation ->
          forget ~base_path ~container_name:old.guest.name
@@ -201,9 +203,14 @@ let resume ~timeout_sec (t : t) ~container_name =
   let stale = Error (Guest_ownership_unverified "Firecracker guest binding changed during this turn") in
   match lookup ~base_path ~keeper_name with
   | None -> stale
-  | Some bound when not (bound_to_turn t bound
-      && Network.still_bound ~base_path ~keeper_name bound.policy_socket) -> stale
+  | Some bound when not (bound_to_turn t bound) -> stale
   | Some bound ->
+    let* () =
+      let host_socket = match observed with
+        | Some {state=Guest.Running; host_socket; _} -> Some host_socket
+        | Some {state=Guest.Stopped; _} | None -> None in
+      Network.check ?host_socket ~base_path ~keeper_name bound.policy_socket
+      |> Result.map_error (fun detail -> Policy_network_unavailable detail) in
     match observed with
     | None -> restart Guest.Reconcile
     | Some guest when guest.generation <> bound.guest.generation -> stale
@@ -235,9 +242,8 @@ let attached ~turn ~config:(config : Workspace.config) ~keeper_name ~container_n
       else
         let* () = verify_microvm_shim ~base_path ~backend ~guest_name:container_name
           |> Result.map_error Keeper_microvm_shim_readiness.error_message in
-        let* () =
-          if Network.still_bound ~base_path ~keeper_name bound.policy_socket then Ok ()
-          else Error "Firecracker policy listener is gone or changed" in
+        let* () = Network.check ~host_socket:current.host_socket
+            ~base_path ~keeper_name bound.policy_socket in
         Ok (Remote.of_firecracker_socket ~base_path ~keeper_name ~container_name
             ~remote_root:Microvm.work_volume_guest_root ~gh_config_dir
             ~injected_env:bound.environment ~env_allowlist:Microvm.remote_env_allowlist

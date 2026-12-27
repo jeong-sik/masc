@@ -167,7 +167,7 @@ let call_exported_tool_on_owner ~webhook ~on_complete ~on_result ~authorize ~pri
       | Some m -> Ok m | None -> Error (Lane_addon_exports.Unavailable "Add-on owner is unavailable") in
     let reading = Lane_addon_instance.live_reading m access in
     let current = match webhook with
-      | None -> Lane_addon_exports.export_current ~reserved reading export
+      | None -> Lane_addon_exports.export_current ?principal ~reserved reading export
       | Some route ->
         List.exists (fun candidate -> candidate == export)
           (Lane_addon_exports.directed_exports reading ~reserved ~route).exports in

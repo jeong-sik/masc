@@ -53,11 +53,22 @@ let reading_exports reading = List.concat_map served_exports (public_served read
 let browser_reading_exports (reading : Lane_addon_instance.live_reading) =
   reading.Lane_addon_instance.ready |> List.filter (fun ((e : Lane_addon_instance.entry), _) -> not (serves_public_tools e.Lane_addon_instance.package.worker_service))
   |> List.concat_map installation_exports
+(* Resolve names over the same providers at discovery and at dispatch.
+   Once two names have collided, the conflict carries instance IDs only:
+   it is too late to apply the packages' caller policies. *)
+let for_caller principal exports =
+  match principal with
+  | None -> exports
+  | Some caller ->
+      List.filter (fun export ->
+        Lane_addon_tool_export.permits_principal caller (Lane_addon_tool_export.tool_callers export))
+        exports
+
 (* [export] is still served by the incarnation that published it: a public
    export where its name is not quarantined, a browser export by identity.
    The owning domain asks it for every Add-on call, so it makes the exports of
    this one name only. *)
-let export_current ~reserved (reading : Lane_addon_instance.live_reading) (export : tool_export) =
+let export_current ?principal ~reserved (reading : Lane_addon_instance.live_reading) (export : tool_export) =
   let same (current : tool_export) =
     Lane_addon_tool_export.equal_owner current.owner export.owner && current.tool = export.tool in
   let named served = served_exports { served with tools =
@@ -65,7 +76,7 @@ let export_current ~reserved (reading : Lane_addon_instance.live_reading) (expor
       String.equal tool.name export.tool.name) served.tools } in
   List.exists same
     (Lane_addon_tool_export.isolate_name ~reserved ~name:export.tool.name
-       (List.concat_map named (public_served reading)))
+       (for_caller principal (List.concat_map named (public_served reading))))
   || List.exists same (browser_reading_exports reading)
 (* A held export that is no longer live names its own incarnation's state when
    that incarnation is still visible. *)
@@ -95,9 +106,15 @@ let serving_now ~config ~access = Eio_context.run_on_owner_domain (fun () ->
 
 let serving_exports serving = List.concat_map served_exports serving.installations
 
-let exports_of_serving ~reserved serving : export_snapshot =
-  let isolated = Lane_addon_tool_export.isolate ~reserved (serving_exports serving) in
-  { exports = isolated.exports; conflicts = isolated.conflicts; unready = serving.not_serving }
+let exports_of_serving ?principal ~reserved serving : export_snapshot =
+  let exports = for_caller principal (serving_exports serving) in
+  let isolated = Lane_addon_tool_export.isolate ~reserved exports in
+  let unready = match principal with
+    | None -> serving.not_serving
+    | Some caller ->
+        List.filter (fun (u : Lane_addon_unready.t) ->
+          Lane_addon_tool_export.permits_principal caller u.tool_callers) serving.not_serving in
+  { exports = isolated.exports; conflicts = isolated.conflicts; unready }
 
 let tool_export_snapshot ~config ~access ~reserved =
   exports_of_serving ~reserved (serving_now ~config ~access)

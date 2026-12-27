@@ -5,18 +5,20 @@
     a link cannot be made to send a signed-in browser anywhere else. *)
 type t =
   | Home
+  | Models
   | Patchbay
 
 val all : t list
 
-(** ["home"], ["patchbay"]: the value of [--page] and of the link's query. *)
+(** ["home"], ["models"], ["patchbay"]: the value of [--page] and of the link's query. *)
 val name : t -> string
 
 (** ["page"], the query key of {!link_path}. *)
 val query_key : string
 
 (** Where the browser goes after sign-in: ["/dashboard"] for [Home],
-    ["/dashboard#/lanes?view=patchbay"] for [Patchbay]. *)
+    ["/dashboard#/models"] for [Models], ["/dashboard#/lanes?view=patchbay"]
+    for [Patchbay]. *)
 val path : t -> string
 
 (** ["/auth/local?page=<name>#<code>"]. The code stays in the fragment, which

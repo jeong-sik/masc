@@ -177,7 +177,7 @@ function OpenRoom(props: LookRoomProps & Pick<SceneInput, 'keepers' | 'asks' | '
   readonly known: Known
 }) {
   const { flowRead, transport, asks, clock, keepers, turns, tasks } = props
-  const look = useMemo(() => ({ ...LOOKS[props.look], loadCards: cardStyles[props.look] }), [props.look])
+  const look = useMemo(() => ({ ...LOOKS[props.look], id: props.look, loadCards: cardStyles[props.look] }), [props.look])
   const patches = flowRead.kind === 'value' ? flowRead.snapshot : null
   const { isAdmin, canWrite, keeperOwners } = props
   const reread = useFlowReread(props.flowsAsked, props.flowsAnswered, props.askFlows)

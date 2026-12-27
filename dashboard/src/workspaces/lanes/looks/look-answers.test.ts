@@ -45,6 +45,7 @@ let reply: (response: Response) => void
 async function look() {
   const stages: LookStage[] = []
   const entry: LaneLook = {
+    id: 'ink',
     loadCards: async () => '',
     name: '시험', ground: 'black', ink: 'white', accent: 'gold', small: '',
     load: async () => ({

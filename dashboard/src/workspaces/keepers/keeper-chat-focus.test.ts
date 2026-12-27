@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { html } from '../../lib/html'
+import { PICTURE_IDS } from '../../lib/picture-names'
+import { resetUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
+import { chatPictureOf, resolveRoute } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { keeperRosterRows } from '../../test-support/keeper-rows'
 import { KEEPER_CHAT_INPUT_LABEL } from './keeper-chat-composer'
+import { chatPictureChoice } from './keeper-chat-picture'
 import { KeeperChatTab } from './keeper-chat-tab'
 
 const [keeper] = keeperRosterRows([{ name: 'scout', ownership: { kind: 'operator' } }])
@@ -36,9 +40,45 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  resetUserPrefs()
   document.body.replaceChildren()
   resetAuthStateForTests()
   vi.unstubAllGlobals()
+})
+
+it('changes only this conversation and respects contrast, the current draft and the dashboard choice', () => {
+  updateUserPrefs({ theme: 'cult', lanesLook: 'dusk' })
+  let route = resolveRoute('#/keepers/scout/chat?scope=personal&chatPicture=unknown')
+  const navigate = (address: string) => {
+    route = resolveRoute(address)
+    view.rerender(chat())
+  }
+  const chat = () => html`<${KeeperChatTab} keeper=${keeper} picture=${chatPictureChoice(keeper.name, route.query, navigate)}
+    onInspect=${vi.fn()} onMutated=${vi.fn()} />`
+  const view = render(chat())
+  const draft = box() as HTMLTextAreaElement
+  const theme = () => draft.closest<HTMLElement>('.kp-chat-main')?.dataset.illustration
+  const select = screen.getByRole('combobox', { name: '대화 그림' })
+  expect(theme()).toBe('cult')
+  fireEvent.input(draft, { target: { value: '전송 전 입력' } })
+  for (const picture of PICTURE_IDS) {
+    fireEvent.change(select, { target: { value: picture } })
+    expect(theme()).toBe(picture)
+    expect(route.query.scope).toBe('personal')
+    expect(route.path).toBe('/keepers/scout/chat')
+    expect(box()).toBe(draft)
+    expect(draft.value).toBe('전송 전 입력')
+  }
+  expect(userPrefs.value).toMatchObject({ theme: 'cult', lanesLook: 'dusk' })
+  act(() => { updateUserPrefs({ contrast: 'high' }) })
+  expect(theme()).toBeUndefined()
+  act(() => { updateUserPrefs({ contrast: 'normal', theme: 'lodge' }) })
+  expect(theme()).toBe(chatPictureOf(route.query))
+  fireEvent.change(select, { target: { value: '' } })
+  expect(route.query).toEqual({ scope: 'personal' })
+  expect(theme()).toBe('lodge')
+  act(() => { updateUserPrefs({ theme: 'dark' }) })
+  expect(theme()).toBeUndefined()
 })
 
 it('takes what is typed once it opens, and Escape gives the keys back to the page', () => {

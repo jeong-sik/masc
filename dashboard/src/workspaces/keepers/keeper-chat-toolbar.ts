@@ -1,5 +1,6 @@
 import { PopoverMenu } from '../../components/primitives/popover-menu'
 import { html } from '../../lib/html'
+import { ChatPictureSelect, type ChatPictureChoice } from './keeper-chat-picture'
 import {
   internalModeLabel,
   nextInternalMode,
@@ -16,6 +17,7 @@ function withCount(label: string, count: number): string {
 
 /** What the conversation shows, and what opens beside it. */
 export function KeeperChatToolbar(props: {
+  readonly picture?: ChatPictureChoice
   readonly prefs: ChatBlockPrefs
   readonly updatePrefs: (update: (cur: ChatBlockPrefs) => ChatBlockPrefs) => void
   /** The server leaves broadcasts out of the pages it sends, so this one is not only a display choice. */
@@ -82,6 +84,7 @@ export function KeeperChatToolbar(props: {
             },
           ]}
         />
+        ${props.picture && html`<${ChatPictureSelect} ...${props.picture} />`}
         ${props.hasEarlier && html`
           <button type="button" className="btn-ghost" disabled=${props.isLoading} onClick=${props.onLoadEarlier}>
             이전 대화 불러오기

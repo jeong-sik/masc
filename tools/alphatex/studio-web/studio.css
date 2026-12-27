@@ -7,6 +7,9 @@
 @import './backing-track.css';
 @import './score-print.css';
 @import './gp-editor.css';
+@import './gp-mixer.css';
+@import './gp-practice.css';
+@import './line-input.css';
 @import './gp-print.css';
 @import './wave-export.css';
 @import './ascii-import.css';

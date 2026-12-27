@@ -163,6 +163,13 @@ let read ~base_path { mark; reference; found } =
             | None -> Opaque_binary) in
       Ok (reference, { Call.mime_type = Attachment_store.mime_type_of_content content; bytes })
 
+(* Two arguments can name the same file. It is read once, and sent once. *)
+let each_file_once named =
+  List.fold_left (fun kept one ->
+    if List.exists (fun { reference; _ } -> String.equal reference one.reference) kept then kept else one :: kept)
+    [] named
+  |> List.rev
+
 type reader =
   principal:Call.principal -> mark list -> Yojson.Safe.t -> (Call.sent_files, Call.host_refusal) result
 
@@ -173,8 +180,8 @@ let reader ~base_path ~principal marks arguments =
       Error (Call.Rejected "Only a Keeper can send a stored file.")
   | (_ :: _ as sent), Keeper keeper ->
       Systhread_host.run ~label:"addon-stored-file" (fun () ->
-        let+ files = Masc_result_list.map (fun argument ->
-          Result.bind (find ~base_path ~keeper argument) (read ~base_path)) sent in
+        let* named = Masc_result_list.map (find ~base_path ~keeper) sent in
+        let+ files = Masc_result_list.map (read ~base_path) (each_file_once named) in
         Call.files_to_send files)
 
 let no_reader ~principal:(_ : Call.principal) marks arguments =

@@ -96,6 +96,12 @@ let envelope = function
   | Ok reply -> Option.get reply.Mcp_protocol.Mcp_types.structured_content
   | Error _ -> fail "the call did not reach the worker"
 
+(* What the call brought to the worker. *)
+let brought answer =
+  match Call.of_json (envelope answer) with
+  | Ok brought -> brought
+  | Error detail -> fail detail
+
 let rejected = function
   | Error (Protocol.Host_refusal (Call.Rejected why)) -> why
   | Error _ -> fail "the call failed for another reason"
@@ -156,17 +162,16 @@ let test_the_whole_way () =
   let arguments =
     `Assoc [ "page", `String stored; "orders", `String orders.id; "why", `String "a phone is narrower" ]
   in
-  let brought =
-    match Call.of_json (envelope (call worker ~principal:(Call.Keeper keeper) arguments)) with
-    | Ok brought -> brought
-    | Error detail -> fail detail
-  in
+  let came = brought (call worker ~principal:(Call.Keeper keeper) arguments) in
   check string "one call" "lane_call\n" (worker.called ());
-  check bool "the arguments are the ones the Keeper wrote" true (Yojson.Safe.equal arguments brought.arguments);
+  check bool "the arguments are the ones the Keeper wrote" true (Yojson.Safe.equal arguments came.arguments);
   check (list (triple string string string)) "each file under the reference that names it"
     [ stored, "application/octet-stream", page
     ; orders.id, Attachment_store.mime_type_of_content orders.content, rows ]
-    (List.map (fun (reference, { Call.mime_type; bytes }) -> reference, mime_type, bytes) brought.files)
+    (List.map (fun (reference, { Call.mime_type; bytes }) -> reference, mime_type, bytes) came.files);
+  let twice = `Assoc [ "page", `String stored; "orders", `String stored ] in
+  check (list string) "a file that two arguments name comes once" [ stored ]
+    (List.map fst (brought (call worker ~principal:(Call.Keeper keeper) twice)).files)
 
 let test_a_file_of_another_keeper () =
   with_worker [ "page", marked ~max_bytes:4096 ] @@ fun worker ->
@@ -178,9 +183,21 @@ let test_a_file_of_another_keeper () =
       | Block _ -> ()
       | _ -> fail "somebody was asked about a file that this Keeper may not read")
     [ theirs.id; Agent_core_sha256.to_hex theirs.sha256 ];
-  ignore (rejected (call worker ~principal:Call.Operator (named theirs.id)));
+  List.iter (fun principal -> ignore (rejected (call worker ~principal (named theirs.id))))
+    Call.[ Operator; Authenticated_agent keeper; Host_actor keeper; Anonymous ];
   check string "the worker heard nothing of it" "" (worker.called ());
   ignore (envelope (call worker ~principal:(Call.Keeper "keeper-b") (named theirs.id)))
+
+let test_what_names_no_file () =
+  with_worker [ "page", marked ~max_bytes:4096 ] @@ fun worker ->
+  List.iter (fun reference ->
+      let arguments = `Assoc [ "page", `String reference ] in
+      ignore (rejected (call worker ~principal:(Call.Keeper keeper) arguments));
+      match ask worker ~keeper arguments with
+      | Block _ -> ()
+      | _ -> fail "somebody was asked about a file that is not there")
+    [ "page.html"; String.make 64 '0'; Attachment_store.id_prefix ^ String.make 64 '0' ];
+  check string "the worker heard nothing of it" "" (worker.called ())
 
 let test_a_file_over_the_bound () =
   with_worker [ "page", marked ~max_bytes:100 ] @@ fun worker ->
@@ -210,18 +227,23 @@ let test_a_mark_this_host_does_not_know () =
   check bool "the mark that it knows" true (starts (marked ~max_bytes:1));
   List.iter (fun (what, property) -> check bool what false (starts property))
     [ "a bound above the largest file", marked ~max_bytes:(Tool_blob_store.max_served_bytes + 1)
+    ; "a bound that lets nothing in", marked ~max_bytes:0
+    ; "a bound that stands alone", `Assoc [ "type", `String "string"; Call.stored_file_marker, `Int 1 ]
     ; "a number", `Assoc [ "type", `String "integer"; mark ]
     ; "the items of a list", `Assoc [ "type", `String "array"; "items", marked ~max_bytes:1 ]
     ; "another word", `Assoc [ "type", `String "string"; "x-io.github.jeong-sik/masc.stored-folder", `Bool true ]
     ];
   check bool "a worker that is not told who calls" false
-    (starts ~tool_invocation:Lane_addon_types.Direct (marked ~max_bytes:1))
+    (starts ~tool_invocation:Lane_addon_types.Direct (marked ~max_bytes:1));
+  (* No mark can stand on it, and no turn can offer the tool. *)
+  check bool "an argument that is no schema" false (starts (`String "string"))
 
 let () =
   run "A stored file as an argument of an Add-on"
     [ "host",
       [ test_case "the worker gets the bytes, a person the name and size" `Quick test_the_whole_way
       ; test_case "a file of another Keeper goes nowhere" `Quick test_a_file_of_another_keeper
+      ; test_case "what names no file goes nowhere" `Quick test_what_names_no_file
       ; test_case "a file over the bound goes nowhere" `Quick test_a_file_over_the_bound
       ; test_case "a package without a mark" `Quick test_a_package_without_a_mark
       ; test_case "a mark that this host does not know" `Quick test_a_mark_this_host_does_not_know

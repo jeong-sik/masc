@@ -2004,7 +2004,7 @@ export function mountStudio(host, bridge) {
     if (range) add('선택 ' + range.firstBar + '–' + range.lastBar + '마디', range)
     if (loop) add('반복 A–B', loop)
     waveExport = openWaveExport(host.firstElementChild, {
-      bridge, title: song.title, tracks: all(), ranges,
+      bridge, title: song.title, tracks: all(), ranges, backing: backing.mix(),
       async performance(id) {
         if (original !== draft) throw new Error('편집 중인 악보가 바뀌었습니다. 구간과 트랙을 다시 고르세요.')
         return { bytes: await (id === undefined ? songMidi() : prepareMidi([id])) }

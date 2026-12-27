@@ -10,6 +10,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 BINARY = str(Path(sys.argv.pop(1)).resolve())
@@ -122,10 +123,20 @@ class SandboxImageCatalogCliTest(unittest.TestCase):
                               env=env, text=True, capture_output=True)
 
     def install_fake_stores(self, root, *commands):
-        """Each command answers `image inspect` with TEST_INSPECT_EXIT: 0 holds the tag, 1 does not."""
+        """Firecracker checks the reference. Other stores use TEST_INSPECT_EXIT."""
         capture = root / 'capture.py'
-        capture.write_text('''import os, sys
+        capture.write_text('''import json, os, pathlib, sys
 args = sys.argv[2:]
+if pathlib.Path(sys.argv[1]).name == 'masc-firecracker':
+    if len(args) != 3 or args[:2] != ['image', 'inspect']:
+        sys.exit(2)
+    if args[2] == 'guest:malformed':
+        print('{}')
+    else:
+        # Even a matching payload must be discarded on a nonzero exit.
+        reference = 'guest:installed' if args[2] == 'guest:wrong' else args[2]
+        print(json.dumps({'reference': reference}))
+    sys.exit({'guest:absent': 1, 'guest:corrupt': 2}.get(args[2], 0))
 if args[:2] == ['image', 'inspect']:
     sys.exit(int(os.environ['TEST_INSPECT_EXIT']))
 sys.exit(0)
@@ -191,6 +202,27 @@ sys.exit(0)
                                 'base', '--privileged:x')
             self.assertNotEqual(flag.returncode, 0, 'a flag-shaped reference was promoted')
             self.assertIn('is not repository:tag', flag.stderr)
+
+    def test_firecracker_promotes_only_an_exact_installed_pair(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.install_fake_stores(root, 'masc-firecracker')
+            base = root / 'workspace'
+            config = base / '.masc' / 'config'
+            config.mkdir(parents=True)
+            catalog = config / 'sandbox-image-builds.toml'
+
+            def promote(tag: str) -> subprocess.CompletedProcess[str]:
+                return self.run_cli(root, base, 'promote', 'base', tag, '--runtime', 'firecracker')
+
+            first = promote('guest:installed')
+            self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+            selected = tomllib.loads(catalog.read_text())
+            self.assertEqual(selected['images']['base']['firecracker']['reference'], 'guest:installed')
+            for tag in ('guest:absent', 'guest:corrupt', 'guest:wrong', 'guest:malformed'):
+                with self.subTest(tag=tag):
+                    self.assertNotEqual(promote(tag).returncode, 0)
+                    self.assertEqual(tomllib.loads(catalog.read_text()), selected)
 
     def test_promote_asks_each_microvm_runtime_its_own_store(self):
         with tempfile.TemporaryDirectory() as directory:

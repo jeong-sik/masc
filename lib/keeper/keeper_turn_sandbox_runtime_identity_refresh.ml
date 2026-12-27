@@ -43,6 +43,11 @@ let stop_container_for_github_identity_refresh ?timeout_sec t =
               |> Result.map (function
                 | Keeper_microvm_github_identity.Removed | Keeper_microvm_github_identity.Already_absent -> ())
               |> Result.map_error Keeper_microvm_github_identity.error_message)))
+    | Ok Keeper_microvm_backend.Firecracker ->
+      (* The launcher validates the replacement inputs before stopping the
+         old generation. Let ensure do both under the same disk lock. *)
+      set_state t Not_started;
+      Ok ()
     | Ok (Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox) ->
     with_microvm_lifecycle_lock ~keeper_name:t.meta.name ~operation:"identity_refresh" (fun () ->
       let container_name = keeper_vm_name t in
@@ -116,7 +121,7 @@ let prepare_github_identity_secret_files ?timeout_sec t =
   if is_microvm t
   then (
     (match microvm_backend_of t with
-     | Ok Keeper_microvm_backend.Apple_container | Error _ -> ()
+     | Ok (Keeper_microvm_backend.Apple_container | Keeper_microvm_backend.Firecracker) | Error _ -> ()
      | Ok (Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox) ->
        ignore (bind_registered_microvm_identity t (keeper_vm_name t)));
     (* The guest's identity is its boot-time snapshot, keeper-lifetime by

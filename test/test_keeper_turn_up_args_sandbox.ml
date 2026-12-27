@@ -168,7 +168,7 @@ remote_root = "/srv/masc/playground"
 let test_microvm_backend_persistence_round_trip () =
   with_persisting_context @@ fun ctx ->
   with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" @@ fun () ->
-  (* The fixture starts with Docker's promoted builds. Add both microVM
+  (* The fixture starts with Docker's promoted builds. Add the microVM
      stores to that same catalog: the test writer replaces the file on each
      call, which would erase the first backend before [parse] sees it. *)
   let module Catalog = Keeper_sandbox_image_catalog in
@@ -196,7 +196,8 @@ let test_microvm_backend_persistence_round_trip () =
          | Ok catalog -> catalog
          | Error error -> fail (Catalog.change_error_to_string error))
       catalog
-      [ Keeper_microvm_backend.Nerdctl_kata; Keeper_microvm_backend.Apple_container ]
+      [ Keeper_microvm_backend.Nerdctl_kata; Keeper_microvm_backend.Firecracker
+      ; Keeper_microvm_backend.Apple_container ]
   in
   (match Catalog.save ~config_root ~expected catalog with
    | Ok () -> ()
@@ -263,13 +264,17 @@ let test_microvm_backend_persistence_round_trip () =
     { base_meta with sandbox_profile = Keeper_types_profile_sandbox.Micro_vm;
                      microvm_backend = omitted.profile_defaults.microvm_backend };
   check (option string) "omitted backend survives update" (Some "nerdctl_kata") (read_back ());
-  let changed = parse_or_fail (`Assoc
-      [ "name", `String name; "sandbox_profile", `String "microvm" ; "sandbox_image", `String "base"
-      ; "microvm_backend", `String "apple_container" ]) in
-  persist changed
-    { base_meta with sandbox_profile = Keeper_types_profile_sandbox.Micro_vm;
-                     microvm_backend = changed.profile_defaults.microvm_backend };
-  check (option string) "explicit backend update persists" (Some "apple_container") (read_back ());
+  let switch_backend backend =
+    let changed = parse_or_fail (`Assoc
+        [ "name", `String name; "sandbox_profile", `String "microvm" ; "sandbox_image", `String "base"
+        ; "microvm_backend", `String backend ]) in
+    persist changed
+      { base_meta with sandbox_profile = Keeper_types_profile_sandbox.Micro_vm;
+                       microvm_backend = changed.profile_defaults.microvm_backend };
+    check (option string) "explicit backend update persists" (Some backend) (read_back ())
+  in
+  switch_backend "firecracker";
+  switch_backend "apple_container";
   let clear =
     parse_or_fail
       (`Assoc

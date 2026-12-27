@@ -1,26 +1,32 @@
 type architecture = Arm64 | X64
 type host = Macos | Linux of architecture | Unsupported
-type backend = Docker | Apple_container | Nerdctl_kata | Microsandbox | Remote_ssh
+type backend = Docker | Apple_container | Nerdctl_kata | Firecracker | Microsandbox | Remote_ssh
 type state = Service_ready | Missing_prerequisite of string | Unsupported_host of string
   | Unsupported_capability of string | Probe_failed of string | Needs_configuration of string
 type guest_verification = Not_run
 type entry = { backend : backend; state : state; guest_verification : guest_verification }
 type command_error = Missing_command | Command_failed
 type runner = string list -> (string, command_error) result
-let all = [Docker; Apple_container; Nerdctl_kata; Microsandbox; Remote_ssh]
-let backend_id = function Docker -> "docker" | Apple_container -> "apple_container"
-  | Nerdctl_kata -> "nerdctl_kata" | Microsandbox -> "microsandbox" | Remote_ssh -> "remote_ssh"
-let backend_of_id id = List.find_opt (fun b -> String.equal id (backend_id b)) all
+let all = [Docker; Apple_container; Nerdctl_kata; Firecracker; Microsandbox; Remote_ssh]
 let profile = function Docker -> Keeper_sandbox_config.Docker
-  | Apple_container | Nerdctl_kata | Microsandbox -> Keeper_sandbox_config.Micro_vm
+  | Apple_container | Nerdctl_kata | Firecracker | Microsandbox -> Keeper_sandbox_config.Micro_vm
   | Remote_ssh -> Keeper_sandbox_config.Remote_ssh
-let microvm_backend = function
+let microvm_backend : backend -> Keeper_microvm_backend.t option = function
   | Apple_container -> Some Keeper_microvm_backend.Apple_container
   | Nerdctl_kata -> Some Keeper_microvm_backend.Nerdctl_kata
+  | Firecracker -> Some Keeper_microvm_backend.Firecracker
   | Microsandbox -> Some Keeper_microvm_backend.Microsandbox
   | Docker | Remote_ssh -> None
-let of_microvm = function Keeper_microvm_backend.Apple_container -> Apple_container
-  | Nerdctl_kata -> Nerdctl_kata | Microsandbox -> Microsandbox
+let of_microvm : Keeper_microvm_backend.t -> backend = function
+  | Keeper_microvm_backend.Apple_container -> Apple_container
+  | Keeper_microvm_backend.Nerdctl_kata -> Nerdctl_kata
+  | Keeper_microvm_backend.Firecracker -> Firecracker
+  | Keeper_microvm_backend.Microsandbox -> Microsandbox
+let backend_id backend =
+  match microvm_backend backend with
+  | Some runtime -> Keeper_microvm_backend.to_string runtime
+  | None -> Keeper_sandbox_config.sandbox_profile_to_string (profile backend)
+let backend_of_id id = List.find_opt (fun b -> String.equal id (backend_id b)) all
 let architecture = function "arm64" | "aarch64" -> Some Arm64 | "x86_64" -> Some X64 | _ -> None
 let oldest_macos = 26
 let detect_host ~run =
@@ -169,6 +175,13 @@ let probe ~host ~run ~require_rootless ~require_userns backend =
          else Missing_prerequisite kernel_missing_reason
        | Error reason -> Probe_failed reason)
      | (Missing_prerequisite _ | Unsupported_host _ | Unsupported_capability _ | Probe_failed _ | Needs_configuration _) as unanswered -> unanswered)
+  | Firecracker, Macos -> Unsupported_host "Firecracker requires Linux with read/write access to /dev/kvm"
+  | Firecracker, Linux (Arm64 | X64) ->
+    let cli = Keeper_microvm_backend.cli_name Keeper_microvm_backend.Firecracker in
+    command ~run [cli; "check"] (fun stdout ->
+      json stdout (function
+        | `Assoc ["ready", `Bool true] -> Service_ready
+        | _ -> Probe_failed "The Firecracker host check did not confirm readiness"))
   | Nerdctl_kata, Macos -> Unsupported_host "Kata setup requires a Linux host with hardware virtualization"
   | (Nerdctl_kata, Linux (Arm64)) | (Nerdctl_kata, Linux (X64)) ->
     command ~run ["nerdctl"; "info"; "--format"; "{{json .}}"] (fun stdout ->
@@ -202,29 +215,36 @@ let state_id = function Service_ready -> "service_ready" | Missing_prerequisite 
   | Unsupported_host _ -> "unsupported_host" | Unsupported_capability _ -> "unsupported_capability"
   | Probe_failed _ -> "probe_failed" | Needs_configuration _ -> "needs_configuration"
 let network_modes = function
-  | Docker | Nerdctl_kata -> [Keeper_types_profile_sandbox.Network_none; Network_inherit]
+  | Docker | Nerdctl_kata | Firecracker -> [Keeper_types_profile_sandbox.Network_none; Network_inherit]
   | Apple_container -> [Keeper_types_profile_sandbox.Network_none; Network_inherit; Network_policy]
   | Microsandbox -> []
   | Remote_ssh -> [Keeper_types_profile_sandbox.Network_inherit]
+let boundaries backend =
+  match profile backend with
+  | Keeper_sandbox_config.Docker -> "container", "host_mount"
+  | Keeper_sandbox_config.Micro_vm -> "virtual_machine", "guest_volume"
+  | Keeper_sandbox_config.Remote_ssh -> "remote_account", "remote_directory"
 let catalog_json ~host entries =
   let recommended = recommend ~host entries in
   `Assoc ["schema", `String "masc.sandbox_readiness.v1";
     "recommended", (match recommended with None -> `Null | Some b -> `String (backend_id b));
-    "candidates", `List (List.map (fun (row : entry) -> `Assoc [
+    "candidates", `List (List.map (fun (row : entry) ->
+      let execution_boundary, workspace_storage = boundaries row.backend in
+      `Assoc [
       "id", `String (backend_id row.backend);
       "profile", `String (Keeper_sandbox_config.sandbox_profile_to_string (profile row.backend));
       "state", `String (state_id row.state); "reason", `String (state_message row.state);
       "guest_verification", `String "not_run";
       "capabilities", `Assoc [
-        "execution_boundary", `String (match row.backend with Docker -> "container" | Apple_container | Nerdctl_kata | Microsandbox -> "virtual_machine" | Remote_ssh -> "remote_account");
+        "execution_boundary", `String execution_boundary;
         "network_modes", `List (List.map (fun mode -> `String (Keeper_types_profile_sandbox.network_mode_to_string mode)) (network_modes row.backend));
-        "workspace_storage", `String (match row.backend with Docker -> "host_mount" | Apple_container | Nerdctl_kata | Microsandbox -> "guest_volume" | Remote_ssh -> "remote_directory")];
+        "workspace_storage", `String workspace_storage];
       "setup_args", `List (List.map (fun value -> `String value)
         (["--sandbox-profile"; Keeper_sandbox_config.sandbox_profile_to_string (profile row.backend)]
          @ match microvm_backend row.backend with None -> []
            | Some backend -> ["--microvm-backend"; Keeper_microvm_backend.to_string backend]));
       "recommended", `Bool (recommended = Some row.backend);
-      "advanced", `Bool (List.mem row.backend [Nerdctl_kata; Microsandbox; Remote_ssh])]) entries)]
+      "advanced", `Bool (List.mem row.backend [Nerdctl_kata; Firecracker; Microsandbox; Remote_ssh])]) entries)]
 let inspect ~run ~backend =
   let host = detect_host ~run in
   let backends = match backend with None -> all | Some backend -> [backend] in

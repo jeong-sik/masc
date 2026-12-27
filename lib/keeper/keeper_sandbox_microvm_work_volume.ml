@@ -255,7 +255,7 @@ let apple_volume_inspect_argv ~volume_name =
 let read_work_volume_discard_default ~backend ~volume_name:expected ~timeout_sec =
   let unreadable failure = Superblock_unreadable failure in
   match (backend : Backend.t) with
-  | Backend.Microsandbox | Backend.Nerdctl_kata -> unreadable (Discard_backend_unsupported backend)
+  | Backend.Microsandbox | Backend.Nerdctl_kata | Backend.Firecracker -> unreadable (Discard_backend_unsupported backend)
   | Backend.Apple_container ->
     match Keeper_microvm_cli_output.read ~timeout_sec ~argv:(apple_volume_inspect_argv ~volume_name:expected) with
     | Error error -> unreadable (Discard_inspect_unavailable error)

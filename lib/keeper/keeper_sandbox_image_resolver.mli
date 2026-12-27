@@ -21,6 +21,10 @@ type error =
 (** What is wrong and, where the operator can fix it, the commands to run. *)
 val error_to_string : error -> string
 
+val firecracker_import_instructions : name:string -> string
+(** How to install a kernel and root filesystem in the Firecracker store
+    and select the imported reference for this catalog name. *)
+
 val error_code : error -> string
 (** Stable category for localized presentation; the diagnostic text remains
     available separately. *)

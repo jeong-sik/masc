@@ -196,5 +196,6 @@ let cleanup_attached_builds ~(config : Workspace.config) ~(meta : keeper_meta)
          | Ok (Keeper_sandbox_runtime.Docker_container_stopped
               | Keeper_sandbox_runtime.Docker_container_absent) -> Ok None
          | Error detail -> Error detail))
-  | (Keeper_types_profile_sandbox.Micro_vm, Some (Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Nerdctl_kata))
+  | (Keeper_types_profile_sandbox.Micro_vm, Some (Keeper_microvm_backend.Microsandbox
+      | Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Firecracker))
   | (Keeper_types_profile_sandbox.Micro_vm, None) | ((Docker | Remote_ssh), _) -> Ok None

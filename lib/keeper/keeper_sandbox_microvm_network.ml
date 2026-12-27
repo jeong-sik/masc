@@ -199,7 +199,7 @@ let network_args_for
       ~(policy_proxy : policy_proxy option)
       (mode : Keeper_types_profile_sandbox.network_mode)
   =
-  match (backend : Backend.t) with
+  match (backend : Backend.container) with
   | Backend.Apple_container ->
     apple_network_args ~dns ~policy_proxy (boot_plan_network ~keeper_name mode)
   | Backend.Nerdctl_kata ->
@@ -257,7 +257,7 @@ let policy_network_create_argv_for backend ~keeper_name =
     Ok
       (command_argv_for backend
        @ [ "network"; "create"; "--internal"; policy_network_name ~keeper_name ])
-  | Backend.Microsandbox | Backend.Nerdctl_kata ->
+  | Backend.Microsandbox | Backend.Nerdctl_kata | Backend.Firecracker ->
     Error
       (Printf.sprintf
          "microvm_policy_network_unsupported: %s has no policy lane, so it has no \
@@ -276,7 +276,7 @@ let policy_network_delete_argv_for backend ~network_name =
         (Printf.sprintf
            "microvm_policy_network_invalid_name: refusing to delete non-policy network %S"
            network_name)
-  | Backend.Microsandbox | Backend.Nerdctl_kata ->
+  | Backend.Microsandbox | Backend.Nerdctl_kata | Backend.Firecracker ->
     Error
       (Printf.sprintf
          "microvm_policy_network_unsupported: %s has no policy lane, so it has no \
@@ -293,7 +293,7 @@ let policy_network_list_argv_for backend =
        is absent" and boot a guest onto one nobody created. The machine form
        is asked for explicitly, the same way [msb inspect] is. *)
     Ok (command_argv_for backend @ [ "network"; "list"; "--format"; "json" ])
-  | Backend.Microsandbox | Backend.Nerdctl_kata ->
+  | Backend.Microsandbox | Backend.Nerdctl_kata | Backend.Firecracker ->
     Error
       (Printf.sprintf
          "microvm_policy_network_unsupported: %s has no policy lane, so it has no \
@@ -430,7 +430,7 @@ let policy_network_inspect_argv_for backend ~keeper_name =
        do not agree, and assuming they did made every policy boot fail at
        reading the gateway. *)
     Ok (command_argv_for backend @ [ "network"; "inspect"; policy_network_name ~keeper_name ])
-  | Backend.Microsandbox | Backend.Nerdctl_kata ->
+  | Backend.Microsandbox | Backend.Nerdctl_kata | Backend.Firecracker ->
     Error
       (Printf.sprintf
          "microvm_policy_network_unsupported: %s has no policy lane, so it has no \

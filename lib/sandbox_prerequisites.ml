@@ -441,7 +441,12 @@ let rec catalog ?model_dir ?(apple_builder=Builder_unchecked)
     [open_ ~id:"kata_official_install" ~label:"Open Kata and containerd installation instructions"
        ~detail:"Prepare hardware virtualization, containerd, nerdctl and the Kata runtime. This advanced backend is checked before image preparation."
        ~source_url:url url]
-  | Sandbox (Apple_container | Nerdctl_kata | Microsandbox | Remote_ssh), _ -> []
+  | Sandbox Firecracker, Linux _ ->
+    let url = "https://github.com/jeong-sik/masc/blob/main/docs/guides/FIRECRACKER.md" in
+    [open_ ~id:"firecracker_host_setup" ~label:"Open Firecracker host setup instructions"
+       ~detail:"Prepare Linux KVM access for the MASC account, install Firecracker and masc-firecracker, then import and promote a kernel and root filesystem. Run masc-firecracker check to verify host prerequisites."
+       ~source_url:url url]
+  | Sandbox (Apple_container | Nerdctl_kata | Firecracker | Microsandbox | Remote_ssh), _ -> []
 
 let effect_json = function
   | Install_official_cli client -> `Assoc ["kind", `String "official_cli_install";

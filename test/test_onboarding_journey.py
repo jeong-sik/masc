@@ -444,6 +444,15 @@ class Journey(StepByStep):
         self.assertEqual(pick.call_count, 1)
         self.assertEqual(pick.call_args.args[0], '3 · Prepare a sandbox')
 
+    def test_advanced_selection_passes_the_firecracker_setup_arguments(self):
+        args = ['--sandbox-profile', 'microvm', '--microvm-backend', 'firecracker']
+        catalog = dict(schema='masc.sandbox_readiness.v1', candidates=[dict(
+            id='firecracker', state='service_ready', reason='', advanced=True,
+            recommended=False, setup_args=args)])
+        with patch.object(SETUP, 'sandbox_catalog', return_value=catalog), \
+                patch.object(SETUP, 'pick', side_effect=[[1], [0]]):
+            self.assertEqual(SETUP.select_sandbox('/bin/masc', '/workspace'), args)
+
     def test_unavailable_sandbox_never_selects_host_or_another_backend(self):
         catalog = dict(schema='masc.sandbox_readiness.v1', candidates=[dict(
             id='docker', state='missing_prerequisite', reason='Docker is missing', advanced=False,

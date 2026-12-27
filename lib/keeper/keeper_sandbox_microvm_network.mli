@@ -32,7 +32,7 @@ val apple_network_args :
   Keeper_microvm_boot_plan.network -> (string list, string) result
 
 val network_args_for :
-  Keeper_microvm_backend.t ->
+  Keeper_microvm_backend.container ->
   dns:string option ->
   keeper_name:string ->
   policy_proxy:policy_proxy option ->

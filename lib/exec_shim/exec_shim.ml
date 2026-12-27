@@ -2310,10 +2310,13 @@ let main () =
        pipes. Only the relay supplies the child's standard streams. *)
     reserve_missing_standard_descriptors ();
     Shim_agent.main ~host_signal_number ~argv0 ~socket ~owner
+  | [ argv0; flag; owner ] when String.equal flag Exec_ssh_protocol.Relay.serve_vsock_flag ->
+    reserve_missing_standard_descriptors ();
+    Shim_agent.main_vsock ~host_signal_number ~argv0 ~owner
   | [ _ ] ->
     (match closed_standard_descriptors () with
      | [] -> run ()
      | _ :: _ -> exit closed_standard_descriptor_exit_code)
   | _ ->
-    prerr_endline "usage: masc-exec-shim [--probe | --serve SOCKET UID:GID]";
+    prerr_endline "usage: masc-exec-shim [--probe | --serve SOCKET UID:GID | --serve-vsock UID:GID]";
     exit 2

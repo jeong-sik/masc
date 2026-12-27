@@ -1533,8 +1533,7 @@ let keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime ~group_kind ~
         ~description:"Container or microVM image reference"
     | Microvm_backend ->
       field key ~cat:Cat_sandbox_infra ~kind:(enum Keeper_microvm_backend.valid_strings)
-        ~description:
-          "Hypervisor runtime for microvm profile (apple_container | microsandbox | nerdctl_kata)"
+        ~description:"Choose a microVM runtime. Firecracker requires a Linux server with KVM."
     | Microvm_memory ->
       field key ~cat:Cat_sandbox_infra ~kind:Config_field_kind.Line
         ~description:

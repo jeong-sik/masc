@@ -836,7 +836,7 @@ let test_relay_request_kinds_are_closed () =
     (fun kind ->
        check bool "a kind byte reads back as its kind" true
          (Relay.request_kind_of_byte (Relay.request_kind_byte kind) = Some kind))
-    Relay.[ Run; Probe; Interactive_run ];
+    Relay.[ Run; Probe; Interactive_run; Vsock_interactive_run ];
   check char "interactive runs have a distinct wire kind" 'I'
     (Relay.request_kind_byte Relay.Interactive_run);
   check int "interactive relay contract has its own version" 2 Relay.version;

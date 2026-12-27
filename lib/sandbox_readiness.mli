@@ -2,7 +2,7 @@
     is not proof that a guest booted or that its tools work. *)
 type architecture = Arm64 | X64
 type host = Macos | Linux of architecture | Unsupported
-type backend = Docker | Apple_container | Nerdctl_kata | Microsandbox | Remote_ssh
+type backend = Docker | Apple_container | Nerdctl_kata | Firecracker | Microsandbox | Remote_ssh
 type state = Service_ready | Missing_prerequisite of string | Unsupported_host of string
   | Unsupported_capability of string | Probe_failed of string | Needs_configuration of string
 type guest_verification = Not_run

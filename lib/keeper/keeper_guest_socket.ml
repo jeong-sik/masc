@@ -3,6 +3,37 @@
 
 module Relay = Exec_ssh_protocol.Relay
 
+type connection = Published_socket | Firecracker_vsock
+
+let connection_name = function
+  | Published_socket -> "agent_socket"
+  | Firecracker_vsock -> "firecracker_vsock"
+;;
+
+(* Eio adds the Unix socket path to connection exceptions, and the backend
+   can include it in the syscall arguments too. Keeper-facing Firecracker
+   diagnostics retain the OS cause without the private runtime directory. *)
+let io_detail connection exn =
+  match connection with
+  | Published_socket -> Printexc.to_string exn
+  | Firecracker_vsock ->
+    let open System_error_class in
+    let cause =
+      match errno_of_exn exn with
+      | Some Enoent -> "socket missing"
+      | Some (Eacces | Eperm) -> "permission denied"
+      | Some Econnrefused -> "connection refused"
+      | Some Etimedout -> "connection timed out"
+      | Some Epipe -> "peer closed the socket"
+      | Some (Emfile | Enfile) -> "file descriptor limit reached"
+      | Some Enospc -> "no space left"
+      | Some (Eaddrinuse | Eaddrnotavail) -> "address unavailable"
+      | Some (Other_errno error) -> Unix.error_message error
+      | None -> "I/O failure"
+    in
+    "Firecracker vsock: " ^ cause
+;;
+
 type expected =
   { uid : int
   ; gid : int
@@ -142,7 +173,7 @@ type read_failure =
 (* The next chunk, reading more as needed. Only a read moves the undecoded
    rest, so a stream of small chunks costs one copy per read rather than one
    per chunk. *)
-let rec next_chunk flow buffer inbox =
+let rec next_chunk connection flow buffer inbox =
   match Relay.decode inbox.bytes ~pos:inbox.pos with
   | Error error -> Error (Undecodable error)
   | Ok (Relay.Chunk { chunk; consumed }) ->
@@ -154,9 +185,9 @@ let rec next_chunk flow buffer inbox =
        let rest = String.sub inbox.bytes inbox.pos (String.length inbox.bytes - inbox.pos) in
        inbox.bytes <- rest ^ Cstruct.to_string (Cstruct.sub buffer 0 read);
        inbox.pos <- 0;
-       next_chunk flow buffer inbox
+       next_chunk connection flow buffer inbox
      | exception End_of_file -> Error Stream_ended
-     | exception (Eio.Io _ as exn) -> Error (Stream_failed (Printexc.to_string exn)))
+     | exception (Eio.Io _ as exn) -> Error (Stream_failed (io_detail connection exn)))
 ;;
 
 type 'a connection_result =
@@ -169,18 +200,64 @@ type ending =
 
 let finite_and_positive seconds = Float.is_finite seconds && seconds > 0.
 
+(* https://github.com/firecracker-microvm/firecracker/blob/main/docs/vsock.md
+   The reply names the assigned host port, not the requested guest port.
+   The reserved host range [2^30, 2^31) uses exactly ten decimal digits.
+   Read exactly that reply, leaving a coalesced hello on the stream. *)
+let vsock_connect = Printf.sprintf "CONNECT %d\n" Relay.vsock_port
+let first_host_port = 1 lsl 30
+let past_host_ports = 1 lsl 31
+let ack_line port = Printf.sprintf "OK %d\n" port
+let ack_length = String.length (ack_line first_host_port)
+
+let request_vsock flow buffer =
+  Eio.Flow.copy_string vsock_connect flow;
+  let reply = Cstruct.sub buffer 0 ack_length in
+  Eio.Flow.read_exact flow reply;
+  let line = Cstruct.to_string reply in
+  match String.split_on_char ' ' line with
+  | [ "OK"; port ] ->
+    (match int_of_string_opt (String.trim port) with
+     | Some port -> port >= first_host_port && port < past_host_ports
+                    && String.equal line (ack_line port)
+     | None -> false)
+  | [] | [ _ ] | [ _; _ ] | _ :: _ :: _ :: _ -> false
+;;
+
+let read_hello connection flow buffer inbox =
+  let hello () =
+    match next_chunk connection flow buffer inbox with
+    | Error Stream_ended -> Retry "the connection ended"
+    | Error (Stream_failed detail) -> Retry detail
+    | Error (Undecodable error) ->
+      Finished (Error (Incompatible ("the agent's first chunk: " ^ decode_error_to_string error)))
+    | Ok (Relay.Stdout _ | Relay.Stderr _ | Relay.Exit _) ->
+      Finished (Error (Incompatible "the agent's first chunk was not a hello"))
+    | Ok (Relay.Hello hello) -> Finished (Ok hello)
+  in
+  match connection with
+  | Published_socket -> hello ()
+  | Firecracker_vsock ->
+    (match request_vsock flow buffer with
+     | true -> hello ()
+     | false -> Finished (Error (Incompatible "invalid Firecracker vsock acknowledgement"))
+     | exception End_of_file -> Retry "Firecracker closed before the vsock acknowledgement"
+     | exception (Eio.Io _ as exn) -> Retry (io_detail connection exn))
+;;
+
 (* Each attempt owns its socket. Only a connection or hello failure can
    retry; [exchange] runs once after an accepted hello and is never replayed.
    Both connection and hello waits spend the original connect deadline. *)
-let with_accepted_connection ~net ~clock ~accept ~socket ~connect_deadline ~attempts exchange =
-  let connection ~remaining =
+let with_accepted_connection ~net ~clock ~connection ~accept ~socket ~connect_deadline
+    ~attempts exchange =
+  let try_connect ~remaining =
     incr attempts;
     Eio.Switch.run @@ fun sw ->
     let connect () =
       match Eio.Net.connect ~sw net (`Unix socket) with
       | flow -> Ok (Ok flow)
-      | exception (Eio.Io _ as exn) -> Ok (Error (Printexc.to_string exn))
-      | exception (Unix.Unix_error _ as exn) -> Ok (Error (Printexc.to_string exn))
+      | exception ((Eio.Io _ | Unix.Unix_error _) as exn) ->
+        Ok (Error (io_detail connection exn))
     in
     match Eio.Time.with_timeout clock remaining connect with
     | Error `Timeout -> Retry "the connection wait exhausted the connect budget"
@@ -191,15 +268,12 @@ let with_accepted_connection ~net ~clock ~accept ~socket ~connect_deadline ~atte
       let wait = Float.min hello_wait_sec (connect_deadline -. Eio.Time.now clock) in
       if wait <= 0. then Retry "the connect budget ran out before the hello"
       else
-        match Eio.Time.with_timeout clock wait (fun () -> Ok (next_chunk flow buffer inbox)) with
+        match Eio.Time.with_timeout clock wait
+                (fun () -> Ok (read_hello connection flow buffer inbox)) with
         | Error `Timeout -> Retry (Printf.sprintf "no hello within %.1fs" wait)
-        | Ok (Error Stream_ended) -> Retry "the connection ended"
-        | Ok (Error (Stream_failed detail)) -> Retry detail
-        | Ok (Error (Undecodable error)) ->
-          Finished (Error (Incompatible ("the agent's first chunk: " ^ decode_error_to_string error)))
-        | Ok (Ok (Relay.Stdout _ | Relay.Stderr _ | Relay.Exit _)) ->
-          Finished (Error (Incompatible "the agent's first chunk was not a hello"))
-        | Ok (Ok (Relay.Hello hello)) ->
+        | Ok (Retry detail) -> Retry detail
+        | Ok (Finished (Error refusal)) -> Finished (Error refusal)
+        | Ok (Finished (Ok hello)) ->
           match accept hello with
           | Some refusal -> Finished (Error (Refused refusal))
           | None -> Finished (Ok (exchange flow buffer inbox ~attempts:!attempts))
@@ -208,7 +282,7 @@ let with_accepted_connection ~net ~clock ~accept ~socket ~connect_deadline ~atte
     let remaining = connect_deadline -. Eio.Time.now clock in
     if remaining <= 0. then Error (Unreachable { attempts = !attempts; last })
     else
-      match connection ~remaining with
+      match try_connect ~remaining with
       | Finished result -> result
       | Retry reason ->
         Eio.Time.sleep clock
@@ -219,8 +293,8 @@ let with_accepted_connection ~net ~clock ~accept ~socket ~connect_deadline ~atte
   attempt "no connection was tried"
 ;;
 
-let run ~net ~clock ?on_stdout_chunk ?on_stderr_chunk ~accept ~socket ~connect_budget_sec
-      ~budget_sec request =
+let run ~net ~clock ?(connection = Published_socket) ?on_request_write
+      ?on_stdout_chunk ?on_stderr_chunk ~accept ~socket ~connect_budget_sec ~budget_sec request =
   if not (finite_and_positive connect_budget_sec && finite_and_positive budget_sec)
   then Not_sent (Bad_budget { connect_budget_sec; budget_sec })
   else (
@@ -245,7 +319,7 @@ let run ~net ~clock ?on_stdout_chunk ?on_stderr_chunk ~accept ~socket ~connect_b
           Option.iter (fun callback -> callback bytes) callback
         in
         let rec read () =
-          match next_chunk flow buffer inbox with
+          match next_chunk connection flow buffer inbox with
           | Error Stream_ended -> Broke "the stream ended before the exit chunk"
           | Error (Stream_failed reason) ->
             Broke ("the stream ended before the exit chunk: " ^ reason)
@@ -263,12 +337,13 @@ let run ~net ~clock ?on_stdout_chunk ?on_stderr_chunk ~accept ~socket ~connect_b
           | Ok (Relay.Hello _) -> Broke "a second hello"
         in
         let send () =
+          Option.iter (fun notify -> notify ()) on_request_write;
           match
             Eio.Flow.copy_string (String.make 1 (Relay.request_kind_byte kind) ^ frame) flow
           with
           | () -> Ok (read ())
           | exception (Eio.Io _ as exn) ->
-            Ok (Broke ("writing the request: " ^ Printexc.to_string exn))
+            Ok (Broke ("writing the request: " ^ io_detail connection exn))
         in
         let rendered_stdout () = Exec_buffer.render stdout in
         let rendered_stderr () = Exec_buffer.render stderr in
@@ -280,7 +355,7 @@ let run ~net ~clock ?on_stdout_chunk ?on_stderr_chunk ~accept ~socket ~connect_b
         | Error `Timeout ->
           Timed_out { stdout = rendered_stdout (); stderr = rendered_stderr () })
     in
-    match with_accepted_connection ~net ~clock ~accept ~socket ~connect_deadline
+    match with_accepted_connection ~net ~clock ~connection ~accept ~socket ~connect_deadline
         ~attempts:(ref 0) exchange with
     | Ok outcome -> outcome
     | Error error -> Not_sent error)
@@ -365,7 +440,30 @@ let validate_interactive_frame frame =
       Error (Invalid_request "the guest stdio port requires a V3 Interactive request")
 ;;
 
-let with_stdio ~net ~clock ~expected ~socket ~connect_budget_sec ~budget_sec ~frame
+(* The Firecracker host socket turns send EOF into a shutdown of both
+   directions (firecracker's vsock/csm/connection.rs). Frame only the
+   interactive input, so its end can precede the final output and Exit.
+   The caller still writes ordinary bytes. *)
+let vsock_input_header length =
+  let header = Cstruct.create Relay.vsock_input_header_bytes in
+  Cstruct.BE.set_uint16 header 0 length;
+  header
+;;
+
+let write_input connection flow buffers =
+  match connection with
+  | Published_socket -> Eio.Flow.single_write flow buffers
+  | Firecracker_vsock ->
+    match List.find_opt (fun bytes -> not (Cstruct.is_empty bytes)) buffers with
+    | None -> 0
+    | Some bytes ->
+      let length = min (Cstruct.length bytes) Relay.vsock_input_max_bytes in
+      Eio.Flow.write flow [ vsock_input_header length; Cstruct.sub bytes 0 length ];
+      length
+;;
+
+let with_stdio ~net ~clock ?(connection = Published_socket)
+    ~expected ~socket ~connect_budget_sec ~budget_sec ~frame
     ~on_dispatch ~on_request_write ~on_stderr_chunk ~on_stdout_tail callback =
   match validate_interactive_frame frame with
   | Error error -> Error (Transport_failed error)
@@ -409,17 +507,19 @@ let with_stdio ~net ~clock ~expected ~socket ~connect_budget_sec ~budget_sec ~fr
         let module Output = struct
           type t = unit
           let single_write () buffers =
-            match Eio.Flow.single_write flow buffers with
+            match write_input connection flow buffers with
             | count -> count
-            | exception (Eio.Io _ as exn) -> fail_transport (Write_failed (Printexc.to_string exn))
+            | exception (Eio.Io _ as exn) -> fail_transport (Write_failed (io_detail connection exn))
           let copy () ~src = Eio.Flow.Pi.simple_copy ~single_write () ~src
         end in
         let output = Eio.Resource.T ((), Eio.Flow.Pi.sink (module Output)) in
         let terminal, resolve_terminal = Eio.Promise.create () in
         let returned, resolve_returned = Eio.Promise.create () in
+        let end_input_error = ref None in
         let rec decode () =
-          match next_chunk flow buffer inbox with
-          | Error Stream_ended -> fail_transport Ended_before_exit
+          match next_chunk connection flow buffer inbox with
+          | Error Stream_ended ->
+            fail_transport (Option.value !end_input_error ~default:Ended_before_exit)
           | Error (Stream_failed detail) -> fail_transport (Read_failed detail)
           | Error (Undecodable error) -> fail_transport (Invalid_chunk error)
           | Ok (Relay.Hello _) -> fail_transport Unexpected_hello
@@ -442,6 +542,33 @@ let with_stdio ~net ~clock ~expected ~socket ~connect_budget_sec ~budget_sec ~fr
           in
           drain ()
         in
+        let start_request () =
+          let kind request = String.make 1 (Relay.request_kind_byte request) in
+          match connection with
+          | Published_socket -> Eio.Flow.copy_string (kind Relay.Interactive_run ^ frame) output
+          | Firecracker_vsock ->
+            (match Eio.Flow.copy_string (kind Relay.Vsock_interactive_run) flow with
+             | () -> Eio.Flow.copy_string frame output
+             | exception (Eio.Io _ as exn) ->
+               fail_transport (Write_failed (io_detail connection exn)))
+        in
+        let finish_input () =
+          match Eio.Promise.peek terminal, connection with
+          | Some _, (Published_socket | Firecracker_vsock) -> ()
+          | None, Published_socket ->
+            (match Eio.Flow.shutdown flow `Send with
+             | () -> ()
+             | exception (Eio.Io _ as exn) ->
+               fail_transport (Shutdown_failed (Printexc.to_string exn)))
+          | None, Firecracker_vsock ->
+            (* A guest that has exited may close before this write while
+               the decoder is still delivering its output. Only a complete
+               Exit can settle that race as a successful exchange. *)
+            match Eio.Flow.write flow [ vsock_input_header 0 ] with
+            | () -> ()
+            | exception (Eio.Io _ as exn) ->
+              end_input_error := Some (Shutdown_failed (io_detail connection exn))
+        in
         let use () =
           let remaining = deadline -. Eio.Time.now clock in
           if remaining <= 0. then
@@ -449,17 +576,11 @@ let with_stdio ~net ~clock ~expected ~socket ~connect_budget_sec ~budget_sec ~fr
               { attempts; last = "the budget ran out before request writing" }));
           write_started := true;
           invoke on_request_write;
-          Eio.Flow.copy_string
-            (String.make 1 (Relay.request_kind_byte Relay.Interactive_run) ^ frame) output;
+          start_request ();
           let value = invoke (fun () -> callback ~input ~output) in
-          (match Eio.Promise.peek terminal with
-           | Some _ -> ()
-           | None ->
-             match Eio.Flow.shutdown flow `Send with
-             | () -> ()
-             | exception (Eio.Io _ as exn) ->
-               fail_transport (Shutdown_failed (Printexc.to_string exn)));
-          drain_tail ();
+          (match connection with
+           | Published_socket -> finish_input (); drain_tail ()
+           | Firecracker_vsock -> Eio.Fiber.both finish_input drain_tail);
           Eio.Promise.resolve resolve_returned value
         in
         (* Either failure cancels its sibling. In particular, a reader must
@@ -469,7 +590,7 @@ let with_stdio ~net ~clock ~expected ~socket ~connect_budget_sec ~budget_sec ~fr
     in
     let run () =
       let exchange () =
-        Ok (with_accepted_connection ~net ~clock ~accept:(refusal ~expected)
+        Ok (with_accepted_connection ~net ~clock ~connection ~accept:(refusal ~expected)
           ~socket ~connect_deadline ~attempts exchange)
       in
       match Eio.Time.with_timeout clock budget_sec exchange with

@@ -112,7 +112,7 @@ Keeper나 운영자가 대화 밖에서 다시 열어볼 수 있게 게시한 �
 Keeper가 외부 효과를 일으키는 도구를 호출하기 직전에 거치는 인가 경계다. 전역 모드(`Always_allow`, `Auto_judge`, `Manual`), Keeper 플래그(`always_allow`), 상시 규칙, 사람 승인(HITL)을 순차 확인한다. 한 요청의 승인 대기는 해당 Keeper의 요청만 보류하며 다른 Keeper나 작업을 멈추지 않는다.
 
 ### Sandbox (샌드박스)
-Keeper의 명령 실행과 파일 편집을 격리하는 실행 환경이다. `docker`, `microvm`(`apple_container`, `nerdctl_kata`, `microsandbox`), `remote_ssh` 세 프로필과 명시적 네트워크 정책(`none`, `inherit`, `policy`)을 지원한다.
+Keeper의 명령 실행과 파일 편집을 격리하는 실행 환경이다. `docker`, `microvm`(`apple_container`, `firecracker`, `nerdctl_kata`, `microsandbox`), `remote_ssh` 세 프로필과 명시적 네트워크 정책(`none`, `inherit`, `policy`)을 지원한다.
 
 ### Memory OS
 MASC가 소유하는 영속 도메인 기억 계층이다. 각 Keeper의 단일 사서 기록기(`Librarian_writer`)가 `<keeper>.memory-log.jsonl`과 `<keeper>.memory-current.json`을 관리하며, 직접 기록(`keeper_memory_write`), 정확한 ID 기반 철회(`keeper_memory_retract`), Librarian 추출·정리(Molt)를 모두 단일 원장으로 기록한다. 작업 공간 전체가 함께 읽는 기억은 `.masc/world_memory.db`에 있고, 어느 Keeper의 사실들이 같은 주장인지는 큐레이터가 `.masc/workspace-memory/ledger.json`에 적는다.

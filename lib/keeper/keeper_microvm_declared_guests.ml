@@ -126,7 +126,7 @@ let declared_guest ~base_path keeper_name (defaults : Keeper_types_profile.keepe
        | Profile.Micro_vm ->
          match Keeper_meta_contract.microvm_backend_of_profile_defaults defaults with
          | None -> Unresolved
-         | Some (Backend.Microsandbox | Backend.Nerdctl_kata) -> Not_apple
+         | Some (Backend.Microsandbox | Backend.Nerdctl_kata | Backend.Firecracker) -> Not_apple
          | Some Backend.Apple_container ->
            let network_mode = match defaults.network_mode with
              | Some mode -> mode

@@ -288,7 +288,7 @@ describe('Keeper creation asks for a name and a role', () => {
 
 describe('Keeper creation asks where its commands run', () => {
   const endpoint = field('keeper', 'remote_endpoint', { type: 'string' }, null)
-  const backend = field('keeper', 'microvm_backend', { type: 'enum', values: ['apple_container', 'microsandbox', 'nerdctl_kata'] }, null)
+  const backend = field('keeper', 'microvm_backend', { type: 'enum', values: ['apple_container', 'microsandbox', 'nerdctl_kata', 'firecracker'] }, null)
 
   beforeEach(() => {
     vi.resetAllMocks()
@@ -373,12 +373,15 @@ describe('Keeper creation asks where its commands run', () => {
     expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({
       changes: [withRole, set(profile, 'microvm'), set(image, 'base')],
     }))
-    fireEvent.change(runtimePicker, { target: { value: 'nerdctl_kata' } })
-    create()
-    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(2))
-    expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({
-      changes: [withRole, set(profile, 'microvm'), set(image, 'base'), set(backend, 'nerdctl_kata')],
-    }))
+    for (const runtime of ['nerdctl_kata', 'firecracker']) {
+      onCreated.mockClear()
+      fireEvent.change(runtimePicker, { target: { value: runtime } })
+      create()
+      await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
+      expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({
+        changes: [withRole, set(profile, 'microvm'), set(image, 'base'), set(backend, runtime)],
+      }))
+    }
   })
 
   it('takes a typed image name when the server sends a line instead of its list', async () => {

@@ -182,6 +182,8 @@ let test_non_apple_profiles_do_not_keep_old_apple_guests () =
       "[keeper]\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n";
     write (Filename.concat directory "kata.toml")
       "[keeper]\nsandbox_profile = \"microvm\"\nsandbox_image = \"base\"\nmicrovm_backend = \"nerdctl_kata\"\n";
+    write (Filename.concat directory "firecracker.toml")
+      "[keeper]\nsandbox_profile = \"microvm\"\nsandbox_image = \"base\"\nmicrovm_backend = \"firecracker\"\n";
     write (Filename.concat directory "remote.toml")
       "[keeper]\nsandbox_profile = \"remote_ssh\"\nremote_endpoint = \"endpoint\"\n";
     let declarations = Declared.read ~base_path in
@@ -189,7 +191,7 @@ let test_non_apple_profiles_do_not_keep_old_apple_guests () =
     List.iter (fun keeper ->
       let name = guest ~base_path keeper Profile.Network_none in
       expect_deleted ~name ~keeper (Declared.select ~base_path ~declarations (row ~base_path ~name ~keeper)))
-      ["container"; "kata"; "remote"])
+      ["container"; "kata"; "firecracker"; "remote"])
 ;;
 
 let test_canonical_host_backend_and_network_defaults () =
@@ -203,7 +205,7 @@ let test_canonical_host_backend_and_network_defaults () =
     let selected = Declared.select ~base_path ~declarations (row ~base_path ~name ~keeper:"defaulted") in
     match Backend.default_for_host () with
     | Some Backend.Apple_container -> expect_preserved Declared.Declared_guest selected
-    | Some (Backend.Microsandbox | Backend.Nerdctl_kata) -> expect_deleted ~name ~keeper:"defaulted" selected
+    | Some (Backend.Microsandbox | Backend.Nerdctl_kata | Backend.Firecracker) -> expect_deleted ~name ~keeper:"defaulted" selected
     | None -> expect_preserved Declared.Invalid_declaration selected)
 ;;
 

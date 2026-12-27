@@ -425,7 +425,7 @@ Press **+ Keeper 만들기** to open the creation dialog.
    inside the empty field is a hint. Enter your own text before saving.
 3. Under **실행 환경**, select the environment you prepared. For Docker or
    microVM, choose the `base` image under **샌드박스 이미지**. For microVM, also
-   select Apple Container, nerdctl/Kata or microsandbox in **microVM 런타임**.
+   select Apple Container, Firecracker, nerdctl/Kata or microsandbox in **microVM 런타임**.
    For remote SSH, select the endpoint in **원격 SSH 연결**.
 4. Under **언제 일하나**, choose **부르면 답하기** (Answers when called,
    `on_demand`) for this walkthrough. The Keeper can answer your first message
@@ -596,6 +596,7 @@ first build needs network access to fetch the Debian base image and packages.
 |---|---|---|
 | Linux + Docker Engine or macOS + Docker Desktop | Start the Linux Docker daemon, then run `masc sandbox-image` | Server install and image creation/tool execution are checked separately |
 | Apple Silicon + Apple Container | macOS 26+ and `container` installed, then a build naming the runtime below. See [Apple's requirements](https://github.com/apple/container#requirements). | Check image preparation and guest startup on this backend |
+| Linux + Firecracker | [Prepare KVM, install the launcher and import a kernel and ext4 root](guides/FIRECRACKER.md). Set `microvm_backend = "firecracker"`. | Test the guest separately. `none` needs no TAP. `inherit` needs a dedicated TAP. |
 | Linux + nerdctl/Kata | containerd/nerdctl/Kata with virtualization support, an explicit backend, and an image created in that store | Work volume created idempotently and confirmed with inspect; real Kata verification needed, policy networking not supported |
 | remote SSH | A Linux machine, VM, or container with SSH, a shim, and tools. See the [SSH endpoint runbook](operations/ssh-endpoints-runbook.md). | Verify tool execution over SSH on that endpoint. |
 
@@ -610,7 +611,9 @@ masc sandbox-image --runtime apple_container
 masc sandbox-image --runtime nerdctl_kata
 ```
 
-Each build gets its own tag, `masc-sandbox-base:<UTC minute>-<input hash>`,
+Firecracker uses an imported kernel and root disk. Run `masc-firecracker image import` and `masc sandbox-image promote --runtime firecracker` before setup as described in the [Firecracker guide](guides/FIRECRACKER.md).
+
+Each container build gets its own tag, `masc-sandbox-base:<UTC minute>-<input hash>`,
 and the command prints it. A tag already in the store is refused rather than
 rebuilt, so a build never changes under a tag. A Keeper does not name the tag:
 its `sandbox_image` is an image name the binary ships (`base`, `ocaml`, from

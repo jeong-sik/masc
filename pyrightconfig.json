@@ -2,7 +2,10 @@
   "executionEnvironments": [
     {
       "root": "scripts/tests",
-      "extraPaths": ["scripts", "scripts/lib", "test", "scripts/harness/tui"]
+      "extraPaths": ["scripts", "scripts/lib", "test", "scripts/harness/tui", "tools/firecracker"]
+    },
+    {
+      "root": "tools/firecracker"
     },
     {
       "root": "scripts/harness/tui"

@@ -1503,7 +1503,7 @@ def select_setup_server(binary, base_path, port, require_new_owner=False, resume
 
 SANDBOX_STEP = '3 · Prepare a sandbox'
 SANDBOX_NAMES = {'docker': 'Docker', 'apple_container': 'Apple Container', 'nerdctl_kata': 'Kata (nerdctl)',
-                 'microsandbox': 'microsandbox', 'remote_ssh': 'Remote SSH'}
+                 'firecracker': 'Firecracker', 'microsandbox': 'microsandbox', 'remote_ssh': 'Remote SSH'}
 
 
 def sandbox_catalog(binary, *, backend=None):
@@ -1647,7 +1647,7 @@ SETUP_MODEL_FAILED = 3
 def native_setup(binary, base, port, sandbox_args):
     """Run `masc setup` on the workspace and return its exit status.
 
-    It checks the workspace's model, builds the sandbox image when a backend
+    It checks the workspace's model, prepares the sandbox image when a backend
     is named, signs in and leaves the server running. --no-browser leaves the
     Patchbay to open_patchbay, which runs only once setup has finished, and
     keeps setup from entering this journey again.

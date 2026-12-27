@@ -12,12 +12,13 @@ MASC가 직접 띄우는 microVM의 운영 절차다. Docker와 SSH까지 비교
 
 ```toml
 sandbox_profile = "microvm"
-microvm_backend = "apple_container"   # | "microsandbox" | "nerdctl_kata"
+microvm_backend = "apple_container"   # | "microsandbox" | "nerdctl_kata" | "firecracker"
 ```
 
 | 값 | CLI | 어디서 |
 |---|---|---|
 | `apple_container` | `container` | Apple Silicon, macOS 26 이상 (macOS 기본값) |
+| `firecracker` | `masc-firecracker` + `firecracker` | Linux/KVM, [이미지와 호스트 준비](guides/FIRECRACKER.md) |
 | `microsandbox` | `msb` | macOS · Linux(KVM) · Windows(WHP) |
 | `nerdctl_kata` | `nerdctl` + `--runtime io.containerd.kata.v2` | Linux (containerd, Kata가 요구하는 가상화 지원) |
 
@@ -30,13 +31,18 @@ Linux에서 Keeper를 만드는 방법은
 
 ### 백엔드별 부팅과 작업 볼륨 계약
 
-세 값 다 TOML 에서 통과하지만, 백엔드마다 작업 볼륨과 격리 플래그 지원이 다르다.
+백엔드마다 작업 볼륨과 네트워크 지원 범위가 다르다. Firecracker의 디스크 준비와 부팅은 [전용 가이드](guides/FIRECRACKER.md)를 따른다.
 
 | 값 | 부팅 결과 | 작업 볼륨·격리 동작 |
 |---|---|---|
 | `apple_container` | 뜬다 | sparse ext4 작업 볼륨(`masc-keeper-ws-<작업 공간 해시>-work-<keeper>`)과 부팅마다 새로 만드는 빌드 볼륨(`masc-keeper-ws-<작업 공간 해시>-build-<keeper>`)을 붙인다. 그 작업 볼륨이 없고 옛 이름(`masc-keeper-work-<keeper>`)의 볼륨이 있으면 그 작업 볼륨을 붙인다. 빌드 볼륨은 이때도 작업 공간 이름이 든 것을 쓴다. Keeper 해산 시 소유권을 확인할 수 없으면 볼륨 자동 삭제를 건너뛴다 |
 | `nerdctl_kata` | 뜬다 (`network_mode = "none"` 또는 `"inherit"`) | `nerdctl volume create` + `inspect` 로 호스트 관리형 디렉터리 볼륨을 확인해 붙인다 (`capacity_enforced=false; host filesystem capacity applies`). `network_mode = "policy"` 는 지원하지 않는다 |
 | `microsandbox` | `microvm_constraint_unexpressible` | 작업 볼륨(`msb volume create --kind dir`)은 준비되지만, `msb 0.6.16` 에 `--cap-drop` 과 `--read-only` 가 없어 프로필이 요구하는 격리 플래그를 줄 수 없으므로 부팅을 거절한다 |
+| `firecracker` | Linux/KVM에서 커널과 ext4 이미지로 부팅 | 작업 공간과 Keeper별로 ext4 작업 디스크를 보존한다. `none`과 전용 TAP을 준비한 `inherit`를 지원한다. 명령과 파일은 vsock으로 주고받는다 |
+
+#### Apple·Kata·microsandbox의 볼륨 이름과 정리
+
+Firecracker는 [작업 공간과 Keeper별 작업 디스크](guides/FIRECRACKER.md)를 사용한다. 아래 주의 사항은 컨테이너 볼륨을 쓰는 세 백엔드에 적용된다.
 
 옛 이름의 Apple 볼륨과 다른 백엔드의 볼륨 이름에는 작업 공간이 포함되지 않는다. 같은 런타임 저장소에서 서로
 다른 작업 공간의 Keeper가 같은 이름을 쓰면 같은 작업 볼륨을 재사용할 수 있다.
@@ -127,7 +133,9 @@ shim 이 서버와 다른 릴리즈에서 나온 것이면 서버는 `remote_shi
 남기고 계속 돈다. 그 줄에는 이 호스트에서 바꿀 파일 경로가 적혀 있다
 (`<base>/.masc/microvm/shim/masc-exec-shim` 과 옆의 `.sha256`). 바꾸는 방법은 아래
 "shim 받기"다. SSH 엔드포인트용 `masc-exec-ssh-bootstrap` 은 게스트에 쓰지 않는다.
-게스트는 이 디렉터리를 마운트로 읽고, 요청마다 마운트된 shim 이 새로 실행된다.
+Firecracker는 부팅할 때 이 디렉터리에서 shim을 읽어 세대별 읽기 전용 디스크에
+넣는다. 새 버전 적용에는 게스트 재기동이 필요하다.
+컨테이너 기반 게스트는 디렉터리를 마운트하고 요청마다 그 shim을 실행한다.
 Apple 게스트에서는 게스트 agent 가 요청마다 그 경로의 shim 을 띄우고
 (`Keeper_sandbox_remote.Agent_socket`, `Keeper_sandbox_remote.carrier` 의 `Guest_agent`),
 `nerdctl_kata`·`microsandbox` 게스트에서는 서버가 요청마다 exec 로 띄운다
@@ -209,8 +217,8 @@ install -m 755 ~/masc-shim/masc-exec-shim-linux-arm64 "$shim_dir/masc-exec-shim"
 grep ' masc-exec-shim-linux-arm64$' ~/masc-shim/SHA256SUMS > "$shim_dir/masc-exec-shim.sha256"
 ```
 
-Apple Container의 게스트 agent는 이 디렉터리의 shim이다. Kata에서는 서버가
-요청마다 게스트 안에서 shim을 실행한다. 두 백엔드 모두 서버와 같은 소스에서
+Apple Container와 Firecracker의 게스트 agent는 이 디렉터리에서 가져온 shim이다. Kata에서는 서버가
+요청마다 게스트 안에서 shim을 실행한다. 세 백엔드 모두 서버와 같은 소스에서
 빌드한 shim이 필요하다. 서버와 shim 은 `lib/build_commit/probe-commit.sh` 가 만든 같은 모듈
 (`Source_identity`)을 링크하고, 두 바이너리에는
 `MASC_SOURCE_IDENTITY=<commit>/clean;` 또는
@@ -220,7 +228,7 @@ Apple Container의 게스트 agent는 이 디렉터리의 shim이다. Kata에서
 값이 없으면 `microvm_shim_other_source` 로 거절한다. 게스트 agent 의 hello 도 같은
 값을 싣고, 서버는 다르면 그 agent 를 쓰지 않는다. 이 값이 생기기 전에 빌드한
 shim(0.73.1 이하 릴리즈, 이 변경 전 checkout 빌드)은 값이 없다.
-거절은 멈추거나 지울 게스트가 있는 백엔드(Apple `container`, nerdctl·Kata,
+거절은 멈추거나 지울 게스트가 있는 백엔드(Apple `container`, Firecracker, nerdctl·Kata,
 microsandbox) 모두에서 그 게스트를 건드리기 전에 난다.
 릴리즈 서버는 같은 태그의 자산이 맞는다(`scripts/install.sh --version vX.Y.Z
 --force --base-path <workspace>`). checkout 으로 빌드한 서버는 어떤 릴리즈 자산과도 맞지 않으니, 같은

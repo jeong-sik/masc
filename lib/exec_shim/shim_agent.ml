@@ -13,6 +13,10 @@ external no_new_privs : unit -> bool = "ocaml_shim_agent_no_new_privs"
 external mark_inherited_descriptors_close_on_exec : unit -> unit
   = "ocaml_shim_agent_cloexec_inherited"
 
+external listen_vsock : int -> int -> Unix.file_descr = "ocaml_shim_agent_listen_vsock"
+external accept_vsock : Unix.file_descr -> Unix.file_descr option
+  = "ocaml_shim_agent_accept_vsock"
+
 type owner =
   { uid : int
   ; gid : int
@@ -61,6 +65,8 @@ type start_error =
       ; detail : string
       }
   | Remount_failed of string
+  | Root_writable
+  | Root_check_failed of string
   | Drop_failed of string
 
 let start_error_to_string = function
@@ -79,6 +85,8 @@ let start_error_to_string = function
       directory
   | Listen_failed { socket; detail } -> Printf.sprintf "listen on %s: %s" socket detail
   | Remount_failed detail -> "re-mount / read-only: " ^ detail
+  | Root_writable -> "the Firecracker guest root must already be read-only"
+  | Root_check_failed detail -> "check read-only root: " ^ detail
   | Drop_failed detail -> "drop to the Keeper's uid and gid: " ^ detail
 ;;
 
@@ -152,22 +160,48 @@ let drop owner =
   | exception Failure detail -> Error (Drop_failed detail)
 ;;
 
-let start ~socket ~owner =
+type address = Published of string | Vsock
+
+let bind = function
+  | Published socket ->
+    let open Result.Syntax in
+    if Filename.is_relative socket
+    then Error (Socket_path_relative socket)
+    else (
+      let directory = Filename.dirname socket in
+      let* () = make_socket_directory directory in
+      let* () = on_root_filesystem directory in
+      listen socket)
+  | Vsock ->
+    (match listen_vsock Relay.vsock_port listen_backlog with
+     | fd -> Ok fd
+     | exception Unix.Unix_error (error, call, argument) ->
+       Error (Listen_failed
+         { socket = Printf.sprintf "vsock port %d" Relay.vsock_port
+         ; detail = unix_detail error call argument }))
+;;
+
+let prepare_root = function
+  | Published _ -> remount ()
+  | Vsock ->
+    (* The root block device is read-only from boot. Never remount a
+       misconfigured guest and make its hello look like a successful boot. *)
+    (match root_read_only () with
+     | true -> Ok ()
+     | false -> Error Root_writable
+     | exception Unix.Unix_error (error, call, argument) ->
+       Error (Root_check_failed (unix_detail error call argument)))
+;;
+
+let start_agent address ~owner =
   let open Result.Syntax in
   let euid = Unix.geteuid () in
   if euid <> 0
   then Error (Not_root { euid })
-  else if Filename.is_relative socket
-  then Error (Socket_path_relative socket)
   else (
-    let directory = Filename.dirname socket in
-    let* () = make_socket_directory directory in
-    let* () = on_root_filesystem directory in
-    let* listener = listen socket in
-    (* The socket exists on the root filesystem now, so it can go read-only;
-       and while the agent is still root, so it can re-mount at all. *)
+    let* listener = bind address in
     match
-      let* () = remount () in
+      let* () = prepare_root address in
       drop owner
     with
     | Ok () -> Ok listener
@@ -175,6 +209,8 @@ let start ~socket ~owner =
       Unix.close listener;
       Error error)
 ;;
+
+let start ~socket ~owner = start_agent (Published socket) ~owner
 
 let hello () : Relay.hello =
   { Relay.relay_version = Relay.version
@@ -233,6 +269,55 @@ end
    back-pressure a slow reader puts on [container exec] today. *)
 let pending_high_water = 4 * Relay.max_payload_bytes
 
+(* Firecracker translates EOF at the host socket into a shutdown of both
+   directions. A zero-length input block closes only the shim's stdin. Keep
+   the two header bytes separate from the relay's reusable payload buffer,
+   since a header can arrive over two polls with output in between. *)
+module Input = struct
+  type progress = Header of int | Payload of int
+  type t = Raw | Blocks of { header : bytes; mutable progress : progress }
+  type event = Received of int | Need_more | End_input | Disconnected
+
+  let create = function
+    | Relay.Run | Relay.Probe | Relay.Interactive_run -> Raw
+    | Relay.Vsock_interactive_run ->
+      Blocks { header = Bytes.create Relay.vsock_input_header_bytes; progress = Header 0 }
+  ;;
+
+  let can_read input ~room =
+    match input with
+    | Blocks { progress = Header _; _ } -> true
+    | Raw | Blocks { progress = Payload _; _ } -> room > 0
+  ;;
+
+  let read input conn buffer ~room =
+    match input with
+    | Raw ->
+      (match Unix.read conn buffer 0 room with
+       | 0 -> End_input
+       | count -> Received count)
+    | Blocks block ->
+      match block.progress with
+      | Header offset ->
+        let size = Bytes.length block.header in
+        (match Unix.read conn block.header offset (size - offset) with
+         | 0 -> Disconnected
+         | count when offset + count < size ->
+           block.progress <- Header (offset + count);
+           Need_more
+         | _ ->
+           match Bytes.get_uint16_be block.header 0 with
+           | 0 -> End_input
+           | size -> block.progress <- Payload size; Need_more)
+      | Payload left ->
+        match Unix.read conn buffer 0 (min room left) with
+        | 0 -> Disconnected
+        | count ->
+          block.progress <- (if count = left then Header 0 else Payload (left - count));
+          Received count
+  ;;
+end
+
 type output =
   { fd : Unix.file_descr
   ; chunk : string -> Relay.chunk
@@ -263,6 +348,7 @@ let exit_of_status ~host_signal_number = function
 (* Keep both stream directions nonblocking through terminal delivery. The
    interactive EOF contract is cancellation, not a finite input flush. *)
 let pump ~kind ~conn ~pid ~stdin_w ~outputs ~host_signal_number =
+  let input = Input.create kind in
   let to_child = Pending.create () in
   let to_host = Pending.create () in
   let child_stdin = ref (Some stdin_w) in
@@ -291,7 +377,7 @@ let pump ~kind ~conn ~pid ~stdin_w ~outputs ~host_signal_number =
   let host_send_closed () =
     host_sending := false;
     match kind with
-    | Relay.Interactive_run -> close_child_stdin ()
+    | Relay.Interactive_run | Relay.Vsock_interactive_run -> close_child_stdin ()
     | Relay.Run | Relay.Probe ->
       if Pending.is_empty to_child then close_child_stdin ()
   in
@@ -304,6 +390,7 @@ let pump ~kind ~conn ~pid ~stdin_w ~outputs ~host_signal_number =
            I must cancel even when the input queue cannot accept a read. *)
         (match kind with
          | Relay.Interactive_run -> host_send_closed ()
+         | Relay.Vsock_interactive_run -> host_gone ()
          | Relay.Run | Relay.Probe -> ())
       | Shim_stream.Connected -> ()
   in
@@ -365,8 +452,9 @@ let pump ~kind ~conn ~pid ~stdin_w ~outputs ~host_signal_number =
        | Some _ | None -> ());
       if not !finished then begin
         let output_room () = pending_high_water - Pending.length to_host - 5 in
+        let room = min (Bytes.length buffer) (pending_high_water - Pending.length to_child) in
         let reads =
-          (if !host_sending && Pending.length to_child < pending_high_water
+          (if !host_sending && Input.can_read input ~room
            then [ conn ] else [])
           @ (if not !host_reading || output_room () > 0
              then List.map (fun output -> output.fd) !open_outputs else [])
@@ -391,10 +479,11 @@ let pump ~kind ~conn ~pid ~stdin_w ~outputs ~host_signal_number =
            Observe it before forwarding any further queued interactive input. *)
         poll_peer ();
         if !host_sending && List.memq conn readable then begin
-          let room = min (Bytes.length buffer) (pending_high_water - Pending.length to_child) in
-          match Unix.read conn buffer 0 room with
-          | 0 -> host_send_closed ()
-          | read ->
+          match Input.read input conn buffer ~room with
+          | Input.End_input -> host_send_closed ()
+          | Input.Disconnected -> host_gone ()
+          | Input.Need_more -> ()
+          | Input.Received read ->
             if Option.is_some !child_stdin then
               Pending.push to_child (Bytes.sub_string buffer 0 read)
           | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.EINTR), _, _) -> ()
@@ -444,6 +533,8 @@ let read_kind conn =
   read ()
 ;;
 
+let report message = prerr_endline ("masc-exec-shim agent: " ^ message)
+
 let run_child ~kind ~conn ~program ~argv ~env ~host_signal_number =
   let stdin_r, stdin_w = Unix.pipe ~cloexec:true () in
   let stdout_r, stdout_w = Unix.pipe ~cloexec:true () in
@@ -459,7 +550,7 @@ let run_child ~kind ~conn ~program ~argv ~env ~host_signal_number =
   | Error detail ->
     (* No exit chunk: the host reads a connection that ends without one as a
        transport failure, which is what a shim that never ran is. *)
-    prerr_endline (Printf.sprintf "masc-exec-shim --serve: run %s: %s" program detail);
+    report (Printf.sprintf "run %s: %s" program detail);
     List.iter Unix.close [ stdin_w; stdout_r; stderr_r ]
   | Ok pid ->
     pump ~kind ~conn ~pid ~stdin_w
@@ -476,7 +567,7 @@ let relay ~conn ~program ~env ~host_signal_number =
   | () ->
     (match read_kind conn with
      | None -> ()
-     | Some ((Relay.Run | Relay.Interactive_run) as kind) ->
+     | Some ((Relay.Run | Relay.Interactive_run | Relay.Vsock_interactive_run) as kind) ->
        run_child ~kind ~conn ~program ~argv:[| program |] ~env ~host_signal_number
      | Some Relay.Probe ->
        run_child ~kind:Relay.Probe ~conn ~program ~argv:[| program; "--probe" |]
@@ -506,23 +597,26 @@ let fork_relay ~listener ~conn ~program ~env ~host_signal_number =
      | exception exn ->
        (* A forked relay must never return into the accept loop it was
           forked from. *)
-       prerr_endline ("masc-exec-shim --serve: relay: " ^ Printexc.to_string exn);
+       report ("relay: " ^ Printexc.to_string exn);
        Unix._exit 1)
   | _relay -> Unix.close conn
   | exception Unix.Unix_error (error, call, argument) ->
-    prerr_endline ("masc-exec-shim --serve: " ^ unix_detail error call argument);
+    report (unix_detail error call argument);
     Unix.close conn
 ;;
 
-let serve ~listener ~program ~host_signal_number =
+let accept_published listener = Some (fst (Unix.accept ~cloexec:true listener))
+
+let serve_with accept ~listener ~program ~host_signal_number =
   let env = Unix.environment () in
   let rec loop () =
     reap_children ();
     (match Unix.select [ listener ] [] [] reap_interval_sec with
      | [], _, _ -> ()
      | _ :: _, _, _ ->
-       (match Unix.accept ~cloexec:true listener with
-        | conn, _ -> fork_relay ~listener ~conn ~program ~env ~host_signal_number
+       (match accept listener with
+        | Some conn -> fork_relay ~listener ~conn ~program ~env ~host_signal_number
+        | None -> ()
         | exception
             Unix.Unix_error
               ((Unix.EINTR | Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.ECONNABORTED), _, _) ->
@@ -531,7 +625,7 @@ let serve ~listener ~program ~host_signal_number =
           (* The agent holds one descriptor between connections, so this is
              the VM running out of something. Ending the agent ends the VM,
              and masc boots a new one. *)
-          prerr_endline ("masc-exec-shim --serve: " ^ unix_detail error call argument);
+          report (unix_detail error call argument);
           exit 1)
      | exception Unix.Unix_error (Unix.EINTR, _, _) -> ());
     loop ()
@@ -539,12 +633,16 @@ let serve ~listener ~program ~host_signal_number =
   loop ()
 ;;
 
+let serve ~listener ~program ~host_signal_number =
+  serve_with accept_published ~listener ~program ~host_signal_number
+;;
+
 let fail message =
-  prerr_endline ("masc-exec-shim --serve: " ^ message);
+  report message;
   exit 1
 ;;
 
-let main ~host_signal_number ~argv0 ~socket ~owner =
+let run_agent address ~host_signal_number ~argv0 ~owner =
   (* Every EPIPE branch above depends on this: with SIGPIPE at its default, a
      host that goes away would kill the relay writing to it. Forked relays
      inherit the disposition. *)
@@ -561,7 +659,17 @@ let main ~host_signal_number ~argv0 ~socket ~owner =
             relay runs"
            argv0)
     else (
-      match start ~socket ~owner with
+      match start_agent address ~owner with
       | Error error -> fail (start_error_to_string error)
-      | Ok listener -> serve ~listener ~program:argv0 ~host_signal_number)
+      | Ok listener ->
+        let accept = match address with Published _ -> accept_published | Vsock -> accept_vsock in
+        serve_with accept ~listener ~program:argv0 ~host_signal_number)
+;;
+
+let main ~host_signal_number ~argv0 ~socket ~owner =
+  run_agent (Published socket) ~host_signal_number ~argv0 ~owner
+;;
+
+let main_vsock ~host_signal_number ~argv0 ~owner =
+  run_agent Vsock ~host_signal_number ~argv0 ~owner
 ;;

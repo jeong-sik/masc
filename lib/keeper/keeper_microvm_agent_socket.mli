@@ -1,6 +1,5 @@
-(** The guest agent of an Apple microVM keeper, seen from its boot: where its
-    socket is on both sides, the boot plan that starts it, and the host path
-    made ready just before that boot. *)
+(** Guest agent probes for Apple and Firecracker, and the Apple boot plan
+    that publishes the guest's Unix socket. *)
 
 val guest_path : string
 (** Where the agent binds inside the guest. It is on the root filesystem:
@@ -70,6 +69,12 @@ val check_agent :
     before it adopts a running agent guest, since attaching does not go
     through the boot plan assessment. Only [Agent_unusable] says anything
     about the guest. *)
+
+val check_firecracker_agent :
+  host_socket:string -> expected:Keeper_guest_socket.expected ->
+  connect_budget_sec:float -> budget_sec:float -> agent_check
+(** The same probe as {!check_agent} on the Firecracker vsock device's
+    host Unix socket. *)
 
 type preparation_error =
   | Directory_unusable of

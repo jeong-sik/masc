@@ -1108,7 +1108,8 @@ let review_route t =
         (match meta.microvm_backend with
          | Some Keeper_microvm_backend.Apple_container ->
            Keeper_sandbox_remote_lane.apple_snapshot_route ~config:t.config ~meta
-         | None | Some (Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox) ->
+         | None | Some (Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox
+                        | Keeper_microvm_backend.Firecracker) ->
            let* endpoint = Keeper_sandbox_remote_lane.attached_guest_endpoint ~config:t.config ~meta () in
            Ok (Keeper_sandbox_remote_lane.microvm_endpoint_route endpoint)) in
     Ok (keeper_review_route meta route)

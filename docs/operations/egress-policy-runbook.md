@@ -16,6 +16,7 @@ on a host-only network with no route except the proxy.
 | Backend | Policy lane |
 |---|---|
 | `microvm` + `apple_container` | Available |
+| `microvm` + `firecracker` | Refused. A dedicated TAP has no proxy-only route. See [Firecracker networking](../guides/FIRECRACKER.md#네트워크를-쓰는-경우). |
 | `microvm` + `microsandbox` | Refused — msb's network profiles are unmeasured, and msb does not boot under masc today |
 | `microvm` + `nerdctl_kata` | Refused — a Kata guest's egress boundary is unmeasured |
 | `docker` | Refused — the Docker egress boundary is unmeasured |

@@ -449,8 +449,8 @@ val supports_interactive_stdin : probe -> bool
 
 (** {1 Guest agent relay}
 
-    The connection between masc and a microVM guest agent reached through
-    [container run --publish-socket].
+    The connection between masc and a microVM guest agent over a published
+    Unix socket or a connected Firecracker vsock stream.
     One connection carries one request. masc writes a {!Relay.request_kind}
     byte and then, for a run, an ordinary request frame ({!encode_request}).
     The agent answers with chunks: a [Hello] first, then the shim child's
@@ -469,6 +469,13 @@ module Relay : sig
   (** The shim argument that makes it the agent:
       [masc-exec-shim --serve SOCKET UID:GID]. *)
 
+  val serve_vsock_flag : string
+  (** [masc-exec-shim --serve-vsock UID:GID] in a Firecracker guest. *)
+
+  val vsock_port : int
+  (** The guest's reserved port. Binding it on Linux requires
+      [CAP_NET_BIND_SERVICE], which the agent drops before serving. *)
+
   type request_kind =
     | Run  (** a finite request frame follows; queued input precedes EOF *)
     | Probe  (** the agent answers with the shim's [--probe] output *)
@@ -476,9 +483,18 @@ module Relay : sig
         (** ['I']: a V3 interactive frame with empty initial payload follows,
             then raw input. Send-half-close cancels immediately, discarding
             queued input while leaving output delivery open. *)
+    | Vsock_interactive_run
+        (** ['V']: the same V3 frame and subsequent input, carried in
+            blocks with a big-endian unsigned 16-bit byte count. A zero
+            count cancels stdin while the relay still owes output and Exit.
+            Firecracker maps a host half-close to a full vsock shutdown. *)
 
   val request_kind_byte : request_kind -> char
   val request_kind_of_byte : char -> request_kind option
+
+  val vsock_input_header_bytes : int
+  val vsock_input_max_bytes : int
+  (** Wire limits for a single {!Vsock_interactive_run} input block. *)
 
   type exit_status =
     | Exited of int
@@ -492,7 +508,7 @@ module Relay : sig
           knew none). The host runs only an agent whose identity equals its
           own (RFC host-and-shim-share-one-build-identity). *)
     ; root_read_only : bool
-      (** the agent re-mounted the guest root read-only after binding *)
+      (** the guest root is mounted read-only *)
     ; uid : int  (** the uid the agent runs as once it has dropped root *)
     ; gid : int
     ; no_new_privs : bool

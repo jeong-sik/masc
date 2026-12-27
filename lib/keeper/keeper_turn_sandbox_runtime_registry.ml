@@ -7,14 +7,15 @@ type process_github_identity_snapshot =
 
 type github_identity_snapshot =
   | Process_identity of process_github_identity_snapshot
+  | Firecracker_identity of { generation : string; snapshot : process_github_identity_snapshot }
   | Guest_identity of Keeper_microvm_github_identity.snapshot
 
 let identity_host_dir = function
-  | Process_identity snapshot -> snapshot.host_dir
+  | Process_identity snapshot | Firecracker_identity {snapshot; _} -> snapshot.host_dir
   | Guest_identity snapshot -> Keeper_microvm_github_identity.path snapshot
 
 let identity_revision = function
-  | Process_identity snapshot -> snapshot.revision
+  | Process_identity snapshot | Firecracker_identity {snapshot; _} -> snapshot.revision
   | Guest_identity snapshot -> Keeper_microvm_github_identity.revision snapshot
 
 type github_identity_snapshots =

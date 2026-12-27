@@ -106,9 +106,10 @@ let with_stdio prepared ~on_dispatch ~on_receipt ~on_stderr_chunk
              Request.record_incomplete prepared ~failure:Remote.Local_timeout
                ~detail:"interactive carrier exceeded its host wall-clock budget";
              Error Host_timeout)
-    | `Guest (net, clock), Request.Guest { socket; expected; connect_budget_sec } ->
+    | `Guest (net, clock), Request.Guest { agent; connect_budget_sec } ->
       (
-         match Keeper_guest_socket.with_stdio ~net ~clock ~expected ~socket
+         match Keeper_guest_socket.with_stdio ~net ~clock ~connection:agent.connection
+             ~expected:agent.expected ~socket:agent.host_socket
              ~connect_budget_sec ~budget_sec:launch.budget_sec ~frame:launch.frame
              ~on_dispatch ~on_request_write
              ~on_stderr_chunk:(Stderr.stream_chunk stderr) ~on_stdout_tail use with

@@ -24,7 +24,7 @@ let run_every_step base_path port ~open_browser sandbox =
     ~load_models:(fun ~config_root -> Masc_cli_models.load_saved ~config_root ~base_path ~port)
     ~open_patchbay:(fun () -> Masc_cli_dashboard.run ~base_path ~port ~page:Dashboard_page.Patchbay)
 
-(* The sandbox backend setup checks and builds the base image for, from its
+(* The sandbox backend setup checks and prepares the base image for, from its
    two flags. cmdliner cannot fail a flag on the value of another, so the
    pairing is checked here: a backend only means something under microvm,
    and a microvm profile names its backend, since setup does not choose one
@@ -69,9 +69,9 @@ let cmd =
   let sandbox_profile =
     let doc =
       Printf.sprintf
-        "Sandbox to check on this computer and build the base image for (%s). No Keeper \
-         file is written: each Keeper names its sandbox when it is created. Omitted, \
-         setup skips the sandbox."
+        "Check the sandbox on this computer and prepare its base image (%s). \
+         Import and promote a Firecracker image before setup. Each Keeper names its \
+         sandbox at creation. Omit this option to skip sandbox setup."
         (String.concat ", " Keeper_sandbox_config.valid_sandbox_profile_strings)
     in
     Arg.(value & opt (some string) None & info [ "sandbox-profile" ] ~docv:"PROFILE" ~doc)

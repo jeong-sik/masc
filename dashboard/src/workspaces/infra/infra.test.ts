@@ -452,7 +452,7 @@ describe('workspaces/infra', () => {
     // the table and are said once above it.
     const same = container.querySelector('[data-testid="sandbox-microvm-same"]')!.textContent
     expect(same).toContain('상태')
-    expect(same).toContain('컨테이너 있음')
+    expect(same).toContain('게스트 있음')
     expect(same).toContain('Shim')
     expect(same).toContain('일치')
     const headers = [...container.querySelectorAll('[data-testid="sandbox-microvm"] th')].map((th) => th.textContent ?? '')
@@ -505,14 +505,17 @@ describe('workspaces/infra', () => {
     }
   })
 
-  it('says the container list was not read only while a Keeper uses MicroVM', async () => {
+  it('shows inventory failures only for the backend selected by a Keeper', async () => {
     let guests: readonly Record<string, unknown>[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => isSandboxesFleetGqlUrl(String(input))
       ? sandboxesGqlResponse({
           probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_300 },
           shim_parity: { status: 'matched' },
           microvm_guests: guests,
-          unobserved_reasons: [{ scope: 'apple_container', reason: 'exit 127' }],
+          unobserved_reasons: [
+            { scope: 'apple_container', reason: 'exit 127' },
+            { scope: 'firecracker', reason: 'KVM unavailable' },
+          ],
         })
       : jsonResponse({})) as typeof fetch
     const missing = () => container.querySelector('[data-testid="sandbox-unobserved-reasons"]')
@@ -524,6 +527,12 @@ describe('workspaces/infra', () => {
     guests = [{ keeper: 'alpha', backend: 'apple_container', presence: 'unavailable' }]
     container.querySelector<HTMLButtonElement>('.refresh-btn')!.click()
     await vi.waitFor(() => expect(missing()?.textContent).toContain('exit 127'))
+    expect(missing()?.textContent).not.toContain('KVM unavailable')
+
+    guests = [{ keeper: 'alpha', backend: 'firecracker', presence: 'unavailable' }]
+    container.querySelector<HTMLButtonElement>('.refresh-btn')!.click()
+    await vi.waitFor(() => expect(missing()?.textContent).toContain('KVM unavailable'))
+    expect(missing()?.textContent).not.toContain('exit 127')
   })
 
   it('keeps a pool column whose rows read alike but explain apart on hover', async () => {

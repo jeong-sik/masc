@@ -58,7 +58,7 @@ let microvm_backend_flag =
   let doc =
     Printf.sprintf
       "MicroVM runtime (%s), valid only with --sandbox-profile microvm. \
-       Linux requires an explicit backend; the server validates the selection."
+       Linux requires an explicit backend. Firecracker needs KVM and a promoted kernel and root filesystem."
       (String.concat ", " Keeper_microvm_backend.valid_strings)
   in
   Arg.(value & opt (some string) None & info [ "microvm-backend" ] ~docv:"BACKEND" ~doc)
@@ -361,6 +361,10 @@ let cmd =
       [ "  masc keeper-create --create-only --name scout --sandbox-profile docker"
       ; "                     --sandbox-image base --network-mode inherit"
       ; "                     --instructions 'Search the web.'"
+      ; ""
+      ; "  masc keeper-create --create-only --name builder --sandbox-profile microvm"
+      ; "                     --microvm-backend firecracker --sandbox-image base"
+      ; "                     --network-mode none --instructions 'Inspect local files.'"
       ; ""
       ; "  masc keeper-create --edit"
       ]

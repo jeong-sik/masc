@@ -1,4 +1,4 @@
-(** Framed exec-shim transport for OpenSSH, MicroVM container exec, and
+(** Framed exec-shim transport for OpenSSH, microVM agents, container exec and
     Docker Observe. Transport identity remains explicit in reports and errors.
     Docker uses already mapped guest paths and preserves its output paths;
     its shared host mounts permit only the filesystem-and-network Observe
@@ -20,15 +20,18 @@ type container_exec =
   ; shim_path : string
   }
 
+type agent_socket =
+  { host_socket : string
+  ; expected : Keeper_guest_socket.expected
+  ; connection : Keeper_guest_socket.connection
+  }
+
 type microvm_delivery =
   | Exec_per_request of
       { prefix : string list
       ; probe_prefix : string list option
       }
-  | Agent_socket of
-      { host_socket : string
-      ; expected : Keeper_guest_socket.expected
-      }
+  | Agent_socket of agent_socket
 
 type microvm =
   { container_name : string
@@ -387,7 +390,7 @@ let of_container_exec
     }
 ;;
 
-let of_agent_socket
+let of_socket connection
       ~base_path
       ~keeper_name
       ~remote_root
@@ -403,7 +406,28 @@ let of_agent_socket
   =
   of_microvm ~base_path ~keeper_name ~remote_root ~gh_config_dir ~injected_env
     ~env_allowlist ~connect_timeout_sec ~max_concurrent_sessions
-    { container_name; shim_path; delivery = Agent_socket { host_socket; expected } }
+    { container_name; shim_path; delivery = Agent_socket { host_socket; expected; connection } }
+;;
+
+let of_agent_socket = of_socket Keeper_guest_socket.Published_socket
+let of_firecracker_socket = of_socket Keeper_guest_socket.Firecracker_vsock
+
+(* Each Firecracker boot has a different socket path. Once the owner has
+   confirmed replacement or absence, no future turn can use the old probe
+   and semaphore. Existing calls retain their own references. *)
+let forget_firecracker_guest ~base_path ~container_name =
+  Stdlib.Mutex.protect shared_states_mu (fun () ->
+    Hashtbl.filter_map_inplace (fun (base, transport, _, _, _, _) shared ->
+      match transport with
+      | Microvm { container_name = name; delivery = Agent_socket agent; _ } ->
+        (match agent.connection with
+         | Keeper_guest_socket.Published_socket -> Some shared
+         | Keeper_guest_socket.Firecracker_vsock ->
+           if String.equal base base_path && String.equal name container_name
+           then None else Some shared)
+      | Openssh _ | Docker_exec _ | Microvm { delivery = Exec_per_request _; _ } ->
+        Some shared)
+      shared_states)
 ;;
 
 let of_docker_exec
@@ -509,10 +533,7 @@ type carrier =
       { openssh : openssh
       ; request : string list
       }
-  | Guest_agent of
-      { host_socket : string
-      ; expected : Keeper_guest_socket.expected
-      }
+  | Guest_agent of agent_socket
 
 (* What the login shell of an OpenSSH endpoint runs for [command]. *)
 let ready_command command = Printf.sprintf "echo %s && exec %s" ready_line command
@@ -534,8 +555,7 @@ let carrier t =
       { request = prefix @ [ shim_path ]
       ; probe = Option.value probe_prefix ~default:prefix @ [ shim_path; probe_flag ]
       }
-  | Microvm { delivery = Agent_socket { host_socket; expected }; _ } ->
-    Guest_agent { host_socket; expected }
+  | Microvm { delivery = Agent_socket socket; _ } -> Guest_agent socket
 ;;
 
 let host_label t =
@@ -751,10 +771,15 @@ let log_first_dispatch t =
     Log.Keeper.info
       "remote microvm dispatch enabled container=%s shim=%s"
       container_name shim_path
-  | Microvm { container_name; delivery = Agent_socket { host_socket; _ }; _ } ->
-    Log.Keeper.info
-      "remote microvm dispatch enabled container=%s agent_socket=%s"
-      container_name host_socket
+  | Microvm { container_name; delivery = Agent_socket agent; _ } ->
+    (match agent.connection with
+     | Keeper_guest_socket.Published_socket ->
+       Log.Keeper.info
+         "remote microvm dispatch enabled container=%s agent_socket=%s"
+         container_name agent.host_socket
+     | Keeper_guest_socket.Firecracker_vsock ->
+       Log.Keeper.info "remote microvm dispatch enabled container=%s transport=%s"
+         container_name (Keeper_guest_socket.connection_name agent.connection))
   | Docker_exec c ->
     Log.Keeper.info
       "Docker Observe dispatch enabled container=%s shim=%s"
@@ -792,14 +817,8 @@ let request_not_ready ?connection ~waited_sec (cause : Keeper_ssh_connection.unr
      :: Option.to_list (Option.map connection_ended connection))
 ;;
 
-(* Where a shim is installed is the transport's, so the repair is too. An
-   OpenSSH endpoint keeps its shim on the remote host and the bootstrap
-   uploads it. A microVM guest runs the host's copy through a read-only mount
-   ({!Config_dir_resolver.microvm_shim_dir}), so the repair is on this host
-   and reaches a running guest's next request, which execs the shim anew
-   ([carrier]). For a Docker container the server knows only the path
-   it execs: nothing in this tree starts one or places its shim. One line for
-   all three sent the operator of a microVM to the SSH bootstrap (#42726). *)
+(* The transport determines where the operator replaces the shim and
+   whether the running guest can see the replacement. *)
 let outdated_shim_repair t =
   let asset =
     Printf.sprintf "the masc-exec-shim-linux-ARCH asset of %s" Build_version.current
@@ -815,11 +834,18 @@ let outdated_shim_repair t =
         (Config_dir_resolver.microvm_shim_dir ~base_path:t.base_path)
         (Filename.basename m.shim_path)
     in
+    let activate =
+      match m.delivery with
+      | Agent_socket { connection = Keeper_guest_socket.Firecracker_vsock; _ } ->
+        "Restart the Firecracker guest to load the new read-only shim disk"
+      | Agent_socket { connection = Keeper_guest_socket.Published_socket; _ }
+      | Exec_per_request _ ->
+        "The next request runs the updated shim through the guest mount"
+    in
     Printf.sprintf
       "on this host, replace %s with %s and the .sha256 beside it with that \
-       asset's SHA256SUMS line (docs/MICROVM-REMOTE-RUNBOOK.md); guests run \
-       that copy through a mount, so their next request uses it"
-      host_shim asset
+       asset's SHA256SUMS line (docs/MICROVM-REMOTE-RUNBOOK.md). %s"
+      host_shim asset activate
   | Docker_exec c ->
     Printf.sprintf
       "replace the shim container %s runs at %s with %s; whatever started that \
@@ -913,13 +939,14 @@ let agent_not_sent_to_string = function
 
 (* One request to an [Agent_socket] guest. [connect_timeout_sec] bounds the
    wait for the agent's hello and [budget_sec] the whole call. *)
-let run_agent_socket t ?on_stdout_chunk ?on_stderr_chunk ~budget_sec ~host_socket ~expected
-      request =
+let run_agent_socket t ?on_request_write ?on_stdout_chunk ?on_stderr_chunk ~budget_sec
+      { host_socket; expected; connection } request =
   match agent_socket_context () with
   | Error detail -> Error detail
   | Ok (net, clock) ->
     Ok
-      (Keeper_guest_socket.run ~net ~clock ?on_stdout_chunk ?on_stderr_chunk
+      (Keeper_guest_socket.run ~net ~clock ~connection ?on_request_write
+         ?on_stdout_chunk ?on_stderr_chunk
          ~accept:(Keeper_guest_socket.refusal ~expected) ~socket:host_socket
          ~connect_budget_sec:(float_of_int t.connect_timeout_sec) ~budget_sec request)
 ;;
@@ -1113,10 +1140,9 @@ let ask_shim t =
      | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
      | exception exn -> Error (unreachable t (Printexc.to_string exn)))
   | Ssh_client { openssh; _ } -> ask_shim_over_ssh t openssh
-  | Guest_agent { host_socket; expected } ->
+  | Guest_agent agent ->
     (match
-       run_agent_socket t ~budget_sec:(preflight_timeout_sec t) ~host_socket ~expected
-         Keeper_guest_socket.Probe
+       run_agent_socket t ~budget_sec:(preflight_timeout_sec t) agent Keeper_guest_socket.Probe
      with
      | Error detail -> Error (unreachable t detail)
      | Ok (Keeper_guest_socket.Exited { code; stdout; stderr }) ->
@@ -1529,11 +1555,7 @@ module Stdio_request = struct
         ; env : string array
         ; ready_within_sec : float option
         }
-    | Guest of
-        { socket : string
-        ; expected : Keeper_guest_socket.expected
-        ; connect_budget_sec : float
-        }
+    | Guest of { agent : agent_socket; connect_budget_sec : float }
 
   type carrier_binding =
     | Process_binding of { argv : string list; env_sha256 : string }
@@ -1585,9 +1607,9 @@ module Stdio_request = struct
             ; "prefix", strings_json prefix
             ; "probe_prefix", optional_strings_json probe_prefix
             ]
-        | Agent_socket { host_socket; expected } ->
+        | Agent_socket { host_socket; expected; connection } ->
           `Assoc
-            [ "kind", `String "agent_socket"
+            [ "kind", `String (Keeper_guest_socket.connection_name connection)
             ; "socket", `String host_socket
             ; "uid", `Int expected.uid
             ; "gid", `Int expected.gid
@@ -1631,8 +1653,8 @@ module Stdio_request = struct
     let bound_carrier = match carrier with
       | Process { argv; env; ready_within_sec = _ } ->
         Process_binding { argv; env_sha256 = json_sha256 (strings_json (Array.to_list env)) }
-      | Guest { socket; expected; connect_budget_sec } ->
-        Guest_binding { socket; uid = expected.uid; gid = expected.gid; connect_budget_sec }
+      | Guest { agent = { host_socket; expected; _ }; connect_budget_sec } ->
+        Guest_binding { socket = host_socket; uid = expected.uid; gid = expected.gid; connect_budget_sec }
     in
     { bound_base_path = endpoint.base_path
     ; bound_keeper_name = (keeper endpoint).keeper_name
@@ -1793,9 +1815,8 @@ module Stdio_request = struct
          | Local_process { request; _ } -> Ok (process request ~ready_within_sec:None)
          | Ssh_client { request; _ } ->
            Ok (process request ~ready_within_sec:(Some (ready_wait_sec endpoint)))
-         | Guest_agent { host_socket; expected } ->
-           Ok (Guest { socket = host_socket; expected;
-             connect_budget_sec = float_of_int endpoint.connect_timeout_sec }))
+         | Guest_agent agent ->
+           Ok (Guest { agent; connect_budget_sec = float_of_int endpoint.connect_timeout_sec }))
     in
     match prepared_carrier with
     | Error refusal -> Error refusal
@@ -2033,12 +2054,10 @@ let send_to_process request ~budget ~frame ~on_request_write ~on_stdout_chunk ~o
   Wire_answered { ended = Wire_status status; stdout; raw_stderr }
 ;;
 
-let send_to_agent t ~host_socket ~expected ~budget ~frame ~on_request_write ~on_stdout_chunk
+let send_to_agent t agent ~budget ~frame ~on_request_write ~on_stdout_chunk
       ~on_stderr_chunk =
-  on_request_write ();
   match
-    run_agent_socket t ~on_stdout_chunk ~on_stderr_chunk ~budget_sec:budget ~host_socket
-      ~expected
+    run_agent_socket t ~on_request_write ~on_stdout_chunk ~on_stderr_chunk ~budget_sec:budget agent
       (Keeper_guest_socket.Run { frame })
   with
   | Error detail -> Wire_not_sent detail
@@ -2251,10 +2270,10 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
           let* v = Result.map_error refused (major ()) in
           let (_ : session) = take_session ~sw t.shared.semaphore in
           Ok (v, Atomic.get t.shared.probe_answer, send_to_process request)
-        | Guest_agent { host_socket; expected } ->
+        | Guest_agent agent ->
           let* v = Result.map_error refused (major ()) in
           let (_ : session) = take_session ~sw t.shared.semaphore in
-          Ok (v, Atomic.get t.shared.probe_answer, send_to_agent t ~host_socket ~expected)
+          Ok (v, Atomic.get t.shared.probe_answer, send_to_agent t agent)
         | Ssh_client { openssh; _ } ->
           (* The slot comes first: a connection borrowed before it could be
              due for replacement by the time the slot is free. *)

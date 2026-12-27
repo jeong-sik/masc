@@ -78,7 +78,7 @@ describe('decodeSandboxFleetResult', () => {
     })
     const [guest] = fleet.guests
     expect(guest).toBeDefined()
-    expect(presenceWord(guest!)).toEqual({ text: '컨테이너 있음', tone: 'muted', raw: 'present' })
+    expect(presenceWord(guest!)).toEqual({ text: '게스트 있음', tone: 'muted', raw: 'present' })
     expect(guestSpecWord(guest!)).toEqual({
       text: 'Apple 컨테이너 · 2코어 · 2048MiB · 네트워크 제한 없음',
       tone: 'muted',
@@ -107,7 +107,7 @@ describe('decodeSandboxFleetResult', () => {
       microvmGuests: [
         makeGuest({
           presence: '%future added value',
-          backend: 'firecracker',
+          backend: 'future_backend',
           networkMode: '%future added value',
           guestSize: { cpus: null, memoryMib: null },
         }),
@@ -116,6 +116,7 @@ describe('decodeSandboxFleetResult', () => {
       unobservedReasons: [{ scope: 'keeper:alpha', reason: 'TOML parse error' }],
     })
     const [guest] = fleet.guests
+    expect(guest!.backend).toEqual({ kind: 'unknown', raw: 'future_backend' })
     expect(presenceWord(guest!)).toEqual({ text: '%future added value', tone: 'warn', raw: '%future added value' })
     expect(guestSpecWord(guest!).tone).toBe('warn')
     expect(networkWord(fleet.docker[0]!.network)).toEqual({ text: '%future added value', tone: 'warn', raw: '%future added value' })
@@ -158,17 +159,19 @@ describe('microVmSegments', () => {
       microvmGuests: [
         makeGuest({ keeper: 'a', presence: 'ABSENT' }),
         makeGuest({ keeper: 'b', presence: 'RUNNING' }),
-        makeGuest({ keeper: 'c', presence: 'RUNNING' }),
+        makeGuest({ keeper: 'c', presence: 'RUNNING', backend: 'firecracker' }),
         makeGuest({ keeper: 'd', presence: '%future added value' }),
         makeGuest({ keeper: 'e', presence: 'STOPPED' }),
         makeGuest({ keeper: 'f', presence: 'PRESENT' }),
       ],
     })
-    expect(microVmSegments(fleet.guests).map(({ word, count }) => [word.text, count])).toEqual([
-      ['실행 중', 2],
-      ['멈춤', 1],
-      ['컨테이너 있음', 1],
-      ['컨테이너 없음', 1],
+    const firecracker = fleet.guests.find(guest => guest.keeper === 'c')
+    expect(firecracker?.backend).toEqual({ kind: 'known', code: 'firecracker' })
+    expect(microVmSegments(fleet.guests).map(({ word, count }) => [word.raw, count])).toEqual([
+      ['running', 2],
+      ['stopped', 1],
+      ['present', 1],
+      ['absent', 1],
       ['%future added value', 1],
     ])
   })

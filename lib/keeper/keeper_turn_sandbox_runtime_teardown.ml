@@ -152,6 +152,12 @@ let sweep_abandoned_microvm_guests
   let outcomes, removed = with_microvm_inventory_lock (fun () ->
     let other = sweep_process_bound_microvm_guests ~base_path ~command_available
         ~timeout_sec ~is_pid_alive ~run_argv in
+    let other =
+      if command_available Keeper_firecracker_guest.command then
+        (Keeper_microvm_backend.Firecracker,
+         Keeper_turn_sandbox_runtime_firecracker.sweep ~base_path ~timeout_sec)
+        :: other
+      else other in
     if not (command_available (Keeper_microvm_backend.cli_name backend)) then other, []
     else
       let removed = ref [] in
@@ -319,7 +325,8 @@ let teardown_keeper_sandbox_by_name
            Keeper_types_profile_sandbox.all_network_modes in
        let perform stop_guest release_identity =
          let helper_observation = match microvm_backend with
-           | Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Nerdctl_kata -> Ok ()
+           | Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Nerdctl_kata
+           | Keeper_microvm_backend.Firecracker -> Ok ()
            | Keeper_microvm_backend.Apple_container ->
              ensure_apple_volume_helpers_absent ~keeper_name ~timeout_sec:helper_timeout_sec in
          let guest_cleanup = List.fold_left (fun previous (network_mode, guest_name) ->
@@ -341,6 +348,10 @@ let teardown_keeper_sandbox_by_name
          | (Error _ as error), Ok () -> error
          | Ok (), helper_observation -> helper_observation in
        match microvm_backend with
+       | Keeper_microvm_backend.Firecracker ->
+         with_microvm_lifecycle_lock ~keeper_name ~operation:"firecracker_stop" (fun () ->
+           Keeper_turn_sandbox_runtime_firecracker.stop ~base_path:config.base_path
+             ~keeper_name ~timeout_sec)
        | Keeper_microvm_backend.Apple_container ->
          with_apple_lifecycle_scope ~keeper_name
            ~unavailable:(microvm_start_failure_message Runtime_context_unavailable)
@@ -412,6 +423,9 @@ let remove_keeper_volumes_by_name
             "microvm_volume_removal_backend_unresolved: keeper %s's volumes \
              cannot be removed without the runtime that created them"
             keeper_name)
+     | Some Keeper_microvm_backend.Firecracker ->
+       with_microvm_lifecycle_lock ~keeper_name ~operation:"firecracker_volume_removal" (fun () ->
+         Keeper_firecracker_guest.remove_work ~base_path ~keeper_name ~timeout_sec)
      | Some Keeper_microvm_backend.Apple_container ->
        with_microvm_inventory_lock (fun () ->
          remove_apple_keeper_volumes_for_workspace_with

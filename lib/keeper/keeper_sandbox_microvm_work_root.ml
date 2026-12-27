@@ -240,7 +240,8 @@ sys.exit(1 if failed else 0)|py} build_target_dir_mode) in
 
 (** The keeper's root on the work volume, created inside the guest.
 
-    The host does not access it directly; all backends provision through guest exec. The
+    The container runtimes provision through guest exec. Firecracker checks
+    its work disk before its guest agent listens. The
     volume root is initially owned by root, and Apple Container's user
     namespace refuses even guest root changing a mode afterwards, so the
     directory is made as root with the mode it will keep. [-m] applies only
@@ -254,7 +255,7 @@ let work_root_dir_mode = "0777"
    that root. Change only search bits, inside the mounted guest; do not grant
    write/list access or alter existing child permissions. *)
 let work_volume_search_argv_for backend ~container_name =
-  match (backend : Backend.t) with
+  match (backend : Backend.container) with
   | Backend.Apple_container | Backend.Microsandbox -> None
   | Backend.Nerdctl_kata ->
     Some

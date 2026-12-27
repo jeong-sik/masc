@@ -1,5 +1,5 @@
-(** Infrastructure domain sub-store: Unified Sandboxes ([apple_container]
-    microVMs + [remote_ssh] pools + Docker + host storage/GC), Repositories &
+(** Infrastructure domain sub-store: Unified Sandboxes (microVM guests +
+    [remote_ssh] pools + Docker + host storage/GC), Repositories &
     Read-Only Diffs, and Unified Activity & System Logs bounded ring with typed
     [Stream_gap] accounting. *)
 

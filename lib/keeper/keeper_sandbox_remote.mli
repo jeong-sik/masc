@@ -23,6 +23,12 @@ type container_exec =
   ; shim_path : string  (** Absolute guest path of [masc-exec-shim]. *)
   }
 
+type agent_socket =
+  { host_socket : string  (** Unix socket on the host. *)
+  ; expected : Keeper_guest_socket.expected  (** Required owner in the hello. *)
+  ; connection : Keeper_guest_socket.connection  (** Protocol before the hello. *)
+  }
+
 (** How a request reaches a microVM guest's shim. *)
 type microvm_delivery =
   | Exec_per_request of
@@ -33,14 +39,7 @@ type microvm_delivery =
         (** the same without stdin-streaming flags, for probes; [None] uses
             [prefix] *)
       }  (** one exec of the shim per request *)
-  | Agent_socket of
-      { host_socket : string
-        (** the host end of the VM's [container run --publish-socket] *)
-      ; expected : Keeper_guest_socket.expected
-        (** the Keeper uid and gid the agent's hello must report *)
-      }
-      (** one connection per request to the guest agent
-          ([masc-exec-shim --serve]) *)
+  | Agent_socket of agent_socket  (** One connection per request to the guest agent. *)
 
 type microvm =
   { container_name : string  (** the running guest *)
@@ -98,6 +97,29 @@ val of_agent_socket :
     [connect_timeout_sec] bounds how long a request waits for the agent's
     hello; an agent whose hello {!Keeper_guest_socket.refusal} refuses gets no
     request. *)
+
+val of_firecracker_socket :
+  base_path:string ->
+  keeper_name:string ->
+  remote_root:string ->
+  gh_config_dir:string ->
+  injected_env:(string * string) list ->
+  env_allowlist:string list ->
+  connect_timeout_sec:int ->
+  max_concurrent_sessions:int ->
+  container_name:string ->
+  shim_path:string ->
+  host_socket:string ->
+  expected:Keeper_guest_socket.expected ->
+  t
+(** Connect to the vsock device's Unix socket for this Firecracker boot.
+    The port negotiation precedes every probe, request and interactive
+    session. The same owner and source checks apply as in {!of_agent_socket}. *)
+
+val forget_firecracker_guest : base_path:string -> container_name:string -> unit
+(** Release per-boot session and probe state under the Keeper lifecycle
+    owner after confirmed removal or replacement, before lending a new
+    endpoint. In-flight users retain their own references. *)
 
 val of_docker_exec :
   base_path:string ->
@@ -177,11 +199,7 @@ type carrier =
             [masc-exec-shim]. The framed request is written only after that
             line was read *)
       }
-  | Guest_agent of
-      { host_socket : string  (** the host end of the VM's [--publish-socket] *)
-      ; expected : Keeper_guest_socket.expected
-        (** the Keeper uid and gid the agent's hello must report *)
-      }
+  | Guest_agent of agent_socket
       (** an {!Agent_socket} guest: each request and probe is one connection
           to its agent, and no local process carries it *)
 
@@ -378,8 +396,9 @@ type lane_report =
 val outdated_shim_repair : t -> string
 (** What an operator does when this endpoint's shim came from another release
     than this server, as the [remote_shim_outdated] WARN says it. The shim is
-    installed in a different place per transport: on the remote host for
-    OpenSSH and in this host's microVM shim directory for a microVM guest.
+    installed on the OpenSSH host or in this host's microVM shim directory.
+    Firecracker copies it onto a read-only disk at boot. Container runtimes
+    mount the host directory.
     For Docker the server knows only the path it execs in the container, and
     the sentence says no more than that. *)
 
@@ -549,11 +568,7 @@ module Stdio_request : sig
           (** [Some] for OpenSSH: the frame waits this long for
               {!ready_line}, and [budget_sec] counts from that line *)
         }
-    | Guest of
-        { socket : string
-        ; expected : Keeper_guest_socket.expected
-        ; connect_budget_sec : float
-        }
+    | Guest of { agent : agent_socket; connect_budget_sec : float }
 
   type runtime = Process_runtime | Guest_runtime
   val runtime : t -> runtime

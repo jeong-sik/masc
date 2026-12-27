@@ -6,31 +6,22 @@
     and until RFC-0405 one runtime was assumed: Apple's [container], which
     exists only on macOS 26+.
 
-    A backend answers the argv this codebase already builds — the CLI shape
-    consumers reach through {!Keeper_sandbox_microvm} — and the parse of what
-    that CLI reports back. Everything above that line is shared: the work
-    volume, the shim mount, the identity snapshot, the session ceiling. Those
-    are this codebase's model of a guest, and they do not change with the
-    hypervisor under it. *)
+    Container-only builders take [container], so a Firecracker guest cannot
+    be booted with container run flags or entered with a container exec. *)
 
-type t =
-  | Apple_container
-      (** [container] (Apple Containerization, macOS 26+). One VM per
-          container through Virtualization.framework. *)
-  | Microsandbox
-      (** [msb] (microsandbox, libkrun). Runs where KVM is available, which
-          includes Linux — the platform Apple's runtime cannot serve. *)
-  | Nerdctl_kata
-      (** [nerdctl] driving containerd with the Kata Containers runtime. A
-          Kata pod is a microVM with its own kernel and a [kata-agent] that
-          takes OCI Exec over vsock, so a guest can be booted detached and
-          driven across turns the way the other two are. The CLI is Docker's
-          grammar, and [nerdctl inspect --mode dockercompat] answers the
-          Docker state format, so this backend reuses that parse rather than
-          needing one of its own. The mode is named on every call: the
-          reference documents the flag and states no default. *)
+type _ runtime =
+  | Apple_container : 'a runtime
+  | Microsandbox : 'a runtime
+  | Nerdctl_kata : 'a runtime
+  | Firecracker : [ `All ] runtime
 
-val to_string : t -> string
+type t = [ `All ] runtime
+type container = [ `Container ] runtime
+
+val container : t -> container option
+(** Narrow a backend only where a container CLI is required. *)
+
+val to_string : 'a runtime -> string
 val of_string : string -> t option
 val all : t list
 
@@ -41,14 +32,14 @@ val valid_strings : string list
 val kata_containerd_shim : string
 (** Containerd runtime identity used for Kata boot and inventory scoping. *)
 
-val run_runtime_args : t -> string list
+val run_runtime_args : container -> string list
 (** Extra argv the boot needs to get a microVM rather than whatever the CLI
     would default to. Apple's [container] and [msb] are microVM runtimes by
     construction and answer none; [nerdctl] drives containerd, whose default
     is a shared-kernel runtime, so the Kata shim has to be named or the guest
     would be a container wearing this profile's name. *)
 
-val cli_name : t -> string
+val cli_name : 'a runtime -> string
 (** The executable this backend drives. A backend whose CLI is absent is
     refused rather than substituted, so the name reaches the refusal. *)
 
@@ -59,6 +50,7 @@ val cli_name : t -> string
     that has to name the runtime. Read off each CLI rather than assumed from
     a family resemblance. *)
 type recipe_delivery =
+  | Imports_kernel_rootfs  (** A Linux kernel and an ext4 root disk. *)
   | On_stdin
       (** [build -t <tag> -]: Docker's grammar, recipe on stdin, no context. *)
   | In_a_context_directory
@@ -81,6 +73,7 @@ type exec_runtime =
 (** How a keeper request reaches the shim in a running guest. The runtime
     decides; a keeper TOML has no key for it. *)
 type request_delivery =
+  | Firecracker_agent  (** Connect to a specific VM generation over vsock. *)
   | Guest_agent
       (** The guest's first process is the shim's agent
           ([masc-exec-shim --serve]), and the runtime publishes its socket on
@@ -90,10 +83,8 @@ type request_delivery =
       (** One [exec] of the shim per request, through the runtime's CLI. *)
 
 val request_delivery : t -> request_delivery
-(** [Guest_agent] for Apple's [container]: it is the one runtime that
-    publishes a guest socket, and its [container exec -i] leaves a pipe end
-    open in the VM runtime on every call. [Exec_per_request] for
-    [msb] and [nerdctl]. *)
+(** Apple publishes the agent's Unix socket. Firecracker multiplexes a
+    guest vsock port on a host Unix socket. msb and nerdctl exec the shim. *)
 
 val default_for_host : unit -> t option
 (** The backend to assume when a keeper declares [Micro_vm] without naming
@@ -147,7 +138,7 @@ type constraint_argv =
   | Not_expressible of string
       (** Why this runtime cannot say it, in the operator's words. *)
 
-val run_constraint_argv : t -> guest_constraint -> constraint_argv
+val run_constraint_argv : container -> guest_constraint -> constraint_argv
 (** How one runtime spells one guarantee on the detached Keeper [run], or why
     it cannot. nerdctl 2.3.5 rejects [--rm] together with [-d], so its
     [Remove_on_exit] is recorded as dropped; explicit teardown and the
@@ -155,13 +146,13 @@ val run_constraint_argv : t -> guest_constraint -> constraint_argv
     Every pair is enumerated: a runtime added later has to answer each
     guarantee rather than inherit a default that would drop it. *)
 
-val command_separator : t -> string list
+val command_separator : container -> string list
 (** What has to sit between this CLI's own arguments and the command the
     guest runs. [\["--"\]] for [msb], which otherwise reads the first word of
     the command as another option and stops; empty for [container] and
     [nerdctl], which take the command bare. *)
 
-val exec_stdin_args : t -> string list
+val exec_stdin_args : container -> string list
 (** How this CLI is told to keep stdin open on an exec. [\["-i"\]] for
     [container] and [nerdctl]; [\["--stream"\]] for [msb], which rejects [-i]
     and spells the same thing without a PTY. *)

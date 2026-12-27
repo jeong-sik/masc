@@ -207,7 +207,7 @@ let apple_guest_facts ~container_name raw =
 
 let running_of_inspect_json_for backend raw =
   match (backend : Backend.t) with
-  | Backend.Apple_container -> running_of_apple_inspect_json raw
+  | Backend.Apple_container | Backend.Firecracker -> running_of_apple_inspect_json raw
   | Backend.Microsandbox -> running_of_microsandbox_inspect_json raw
   | Backend.Nerdctl_kata -> running_of_nerdctl_state_json raw
 ;;
@@ -216,7 +216,8 @@ let running_of_inspect_json_for backend raw =
    human table unless asked, so the machine form is requested explicitly. *)
 let inspect_argv_for backend ~container_name =
   match (backend : Backend.t) with
-  | Backend.Apple_container -> command_argv_for backend @ [ "inspect"; container_name ]
+  | Backend.Apple_container | Backend.Firecracker ->
+    command_argv_for backend @ [ "inspect"; container_name ]
   | Backend.Microsandbox ->
     command_argv_for backend @ [ "inspect"; container_name; "--format"; "json" ]
   (* [nerdctl inspect] documents [--mode=(dockercompat|native)] and states no
@@ -243,6 +244,6 @@ let logs_tail_argv_for backend ~tail ~container_id =
   match (backend : Backend.t) with
   | Backend.Apple_container ->
     command_argv_for backend @ [ "logs"; "-n"; string_of_int tail; container_id ]
-  | Backend.Microsandbox | Backend.Nerdctl_kata ->
+  | Backend.Microsandbox | Backend.Nerdctl_kata | Backend.Firecracker ->
     command_argv_for backend @ [ "logs"; "--tail"; string_of_int tail; container_id ]
 ;;

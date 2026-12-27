@@ -156,20 +156,23 @@ let bind_registered_microvm_identity t container_name =
 ;;
 
 let stop_and_delete_microvm_container ?timeout_sec ~backend container_name =
+  match Keeper_microvm_backend.container backend with
+  | None -> Error "Firecracker teardown requires a workspace and guest generation"
+  | Some cli ->
   let stop_st, stop_out =
     run_argv_with_status
       ?timeout_sec
-      (Keeper_sandbox_microvm.stop_argv_for backend ~container_name)
+      (Keeper_sandbox_microvm.stop_argv_for cli ~container_name)
   in
   let delete_st, delete_out =
     run_argv_with_status
       ?timeout_sec
-      (Keeper_sandbox_microvm.delete_force_argv_for backend ~container_name)
+      (Keeper_sandbox_microvm.delete_force_argv_for cli ~container_name)
   in
   (* Both commands can race a guest that is already absent, so their exit
      codes are only diagnostics. The postcondition is authoritative: do not
      release the intended host identity snapshot until the guest name is gone. *)
-  let absence = match backend with
+  let absence = match cli with
     | Keeper_microvm_backend.Apple_container ->
       let timeout_sec = match timeout_sec with Some seconds -> seconds
         | None -> Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Cleanup_rm () in

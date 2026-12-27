@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { importer } from '@coderline/alphatab'
 import { strFromU8, unzipSync } from 'fflate'
 import { checkInstrumentEntry } from './theme-music-instruments.mjs'
+import { checkTrackNotation } from './theme-music-notation.mjs'
 import { scalePath } from '../../tools/alphatex/studio-web/gp-scale-data.mjs'
 import { checkReferences } from './theme-music-comparison.mjs'
 
@@ -121,6 +122,7 @@ export async function checkEngraving(page, app, studio, dialog, pick, action, co
   await pick('voice').selectOption({ value: '0' })
   await pick('beat').selectOption({ value: '0' })
   await visibleFret(page, dialog)
+  await checkTrackNotation(page, app, studio, dialog, pick, action, control, download, directory, size)
   await ensemble(page, app, dialog, pick, action, control, directory, size)
   await checkInstrumentEntry(page, dialog, pick, download, directory, size)
   const tab = name => dialog.locator('[data-panel="' + name + '"]')

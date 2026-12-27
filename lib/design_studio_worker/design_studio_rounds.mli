@@ -48,6 +48,7 @@ type t = {
   ask : string;  (** The name of the question for the host, which never comes again. *)
   question : string;
   decides : Decides.t option;  (** [None]: it was asked before a round had such a word. *)
+  because : string option;  (** Why the Keeper asks, in its own words for the person. *)
   lot : int list;  (** Its drafts, in the order that was drawn by lot. *)
   differ : Foundation.facet list;  (** The facets in which they are not the same. *)
   shown : (int * shot list) list;
@@ -60,6 +61,7 @@ type fresh = {
   design : string;
   question : string;
   decides : Decides.t;
+  because : string option;
   lot : int list;
   differ : Foundation.facet list;
   shown : (int * shot list) list;
@@ -67,7 +69,7 @@ type fresh = {
 }
 
 type put =
-  | Already of t  (** The same drafts wait for an answer to the same question. *)
+  | Already of t  (** The same drafts wait for an answer to the same question, asked for the same reason. *)
   | Asked of { round : t; instead_of : t option }
       (** A design has one open question. The one before it is taken back. *)
 
@@ -84,7 +86,7 @@ val finish : Store.t -> t -> ending -> now:float -> (unit, string) result
 (** {1 Reading them} *)
 
 val open_of : Store.db -> string -> (t option, string) result
-val asks_the_same : t -> question:string -> decides:Decides.t -> drafts:int list -> bool
+val asks_the_same : t -> question:string -> decides:Decides.t -> because:string option -> drafts:int list -> bool
 
 val waiting : Store.db -> ((t * Yojson.Safe.t) list, string) result
 (** All that have no ending, the oldest first, with what the host was asked. *)

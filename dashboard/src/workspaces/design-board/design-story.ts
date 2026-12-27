@@ -13,6 +13,7 @@ import { FACET_NAMES, personOf, Reasons, saidIn } from './design-hand'
 import { Leaf, useNear, useTable } from './design-leaf'
 import { frameLabel } from './design-look'
 import { sayingOf } from './design-marks'
+import { Note } from './design-note'
 import type { Shelf } from './design-pictures'
 import { glassOf } from './design-pinning'
 import { DesignReaders } from './design-readers'
@@ -76,7 +77,7 @@ function Drawn({ board, design: { design, drafts }, draft }: { board: Board; des
       <div>
         <h2>시안 <b>${draft.n}</b></h2>
         ${missing !== null && html`<p>${missing}</p>`}
-        ${draft.note !== '' && html`<p>${draft.note}</p>`}
+        ${draft.note !== '' && html`<${Note} text=${draft.note} />`}
         ${draft.from !== null && html`
           <div className="db-lineage">
             <a className="db-from" href=${link(draft.from)}>

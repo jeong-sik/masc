@@ -82,6 +82,17 @@
   font-weight: 600;
 }
 
+.db-asked > .db-because {
+  color: var(--db-on-mat);
+}
+
+/* Why the Keeper asks can be as long as the question. On a phone, too, a draft is still to be seen below both. */
+@container db-room (width < 720px) {
+  .db-asked > h1 ~ p {
+    font-size: var(--fs-14);
+  }
+}
+
 .db-asked a {
   display: inline-block;
   padding-block: var(--sp-1);

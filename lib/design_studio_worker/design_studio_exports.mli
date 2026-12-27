@@ -13,5 +13,8 @@ val all : t list
 val of_a_design : string Argument_shape.t
 (** The name of one. *)
 
+val note : string Argument_shape.fields
+(** Why a draft was made. Empty if nobody said. *)
+
 val case : (Design_studio_protocol.change * string option) Argument_shape.t
 (** One state or stress, optionally applied to a marked element. *)

@@ -111,7 +111,8 @@ let answer ({ said; because; words; who; at } : Rounds.answer) : Yojson.Safe.t =
   `Assoc ([ "answer", `String (Rounds.said_text said); "because", texts (List.map Foundation.facet_text because);
             "words", `String words; "who", or_null (fun who -> `String who) who; "at", `Float at ] @ draft)
 
-let round ({ design; round; ask; question; decides; lot; differ; shown; who; at; state } : Rounds.t) : Yojson.Safe.t =
+let round ({ design; round; ask; question; decides; because; lot; differ; shown; who; at; state } : Rounds.t)
+  : Yojson.Safe.t =
   let answer, withdrawn = match state with
     | Rounds.Open -> `Null, `Null
     | Taken_back why | Ended (Withdrawn why) -> `Null, `String why
@@ -120,7 +121,8 @@ let round ({ design; round; ask; question; decides; lot; differ; shown; who; at;
   let above decides =
     `Assoc [ "what", `String (Decides.text decides); "say", `String (Question.above decides ~lot) ] in
   `Assoc [ "design", `String design; "round", `Int round; "ask", `String ask; "question", `String question;
-           "decides", or_null above decides; "order", `List (List.map (fun n -> `Int n) lot);
+           "decides", or_null above decides; "because", or_null (fun because -> `String because) because;
+           "order", `List (List.map (fun n -> `Int n) lot);
            "differ", texts (List.map Foundation.facet_text differ); "shown", Rounds.shown_json shown;
            "who", `String who; "at", `Float at; "answer", answer; "withdrawn", withdrawn ]
 

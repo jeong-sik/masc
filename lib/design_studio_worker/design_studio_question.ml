@@ -64,9 +64,10 @@ let questions (round : Rounds.t) =
         ~hint:"제목은 조금 더 작게요" ]
 
 let request (design : Designs.t) (round : Rounds.t) : Yojson.Safe.t =
-  let above = Option.fold round.decides ~none:"" ~some:(fun decides -> "\n\n" ^ above decides ~lot:round.lot) in
-  let context = Printf.sprintf "**%s** · %s\n\n그림은 디자인 화면에서 봅니다.%s" design.name
-      (Reply.clipped (Address.one_line design.brief)) above in
+  let about = Printf.sprintf "**%s** · %s" design.name (Reply.clipped (Address.one_line design.brief)) in
+  let above = Option.map (fun decides -> above decides ~lot:round.lot) round.decides in
+  let context = String.concat "\n\n" (
+      [ about; "그림은 디자인 화면에서 봅니다." ] @ Option.to_list above @ Option.to_list round.because) in
   `Assoc [ "kind", `String "ask"; "request_id", `String round.ask; "keeper", `String round.who;
            "context", `String context; "questions", `List (questions round) ]
 

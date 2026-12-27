@@ -12,6 +12,7 @@ import { designDraftLink, entityPath, ROUTE } from '../../routes/paths'
 import { loadKeeperRosterSource } from '../keepers/keeper-roster-read'
 import type { Card } from './design-answers'
 import type { Board } from './design-board'
+import { beginning } from './design-note'
 import { ReferenceEditor, ReferencePicture, referenceOf, type Reference } from './design-reference'
 import { receipt, send, useRecipients, type RequestState, type Writing } from './design-request'
 import { RevisionRequest } from './design-revision'
@@ -96,6 +97,9 @@ export function messageOf(
 
 interface StartProps { readonly board: Board; readonly designs: readonly Card[] }
 
+// An option is one line.
+const NOTE_IN_A_LIST = 40
+
 function ChangeDraft({ board, designs, choice }: StartProps & { choice: Signal<Original> }) {
   const { design, draft } = choice.value
   const card = designs.find(row => row.design === design)
@@ -122,7 +126,7 @@ function ChangeDraft({ board, designs, choice }: StartProps & { choice: Signal<O
             choice.value = { design, draft: chosen?.n ?? null }
           }}>
           <option value="">시안 선택</option>
-          ${loaded?.drafts.map(row => html`<option key=${row.n} value=${row.n}>시안 ${row.n}${row.note && ' · ' + row.note}</option>`)}
+          ${loaded?.drafts.map(row => html`<option key=${row.n} value=${row.n}>시안 ${row.n}${row.note && ' · ' + beginning(row.note, NOTE_IN_A_LIST)}</option>`)}
         </select>
       </label>
     </div>

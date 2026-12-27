@@ -349,6 +349,7 @@ let clause_3_provenance_and_immutable_parents ~sw folder =
   let b_before, b_bytes_before = snapshot run 2 in
   let base_render = render_of run ~design:"slow-bread" 1 in
   let donor_render = render_of run ~design:"slow-bread" 2 in
+  let note = String.concat " " (List.init 70 (fun _ -> "천천히 구운")) in
   let mix_args =
     [
       "design", string "slow-bread";
@@ -358,6 +359,7 @@ let clause_3_provenance_and_immutable_parents ~sw folder =
       "donor_render", string donor_render;
       "facets", `List [ string "type" ];
       "amend", `List [ `Assoc [ "name", string "paper"; "value", string "#f3ece0" ] ];
+      "note", string note;
     ]
   in
   let p_status, p_result, p_effect = operates run (action "mix_preview" mix_args) in
@@ -377,6 +379,7 @@ let clause_3_provenance_and_immutable_parents ~sw folder =
   let saved = Option.get (ok (Store.read reopened.kit.store (fun db -> Drafts.find db ~design:"slow-bread" 3))) in
   Alcotest.(check (option int)) "reopened parent traces to A" (Some 1) saved.parent;
   is "reopened took traces to B" true (saved.took = [ Foundation.Type, "slow-bread/2" ]);
+  check "reopened note, as long as that of any other draft" note saved.note;
   let mixed_render = render_of reopened ~design:"slow-bread" 3 in
   let f_status, f_result, f_effect =
     operates reopened

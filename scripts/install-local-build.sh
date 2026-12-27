@@ -603,14 +603,6 @@ for exe in ${core_dune_companion_exes[@]+"${core_dune_companion_exes[@]}"}; do
     exit 1
   fi
 done
-# A new workspace skips the runtime check but installs every script.
-# Refuse an incomplete checkout before replacing the server or any worker.
-for target in "${script_companion_targets[@]}"; do
-  if [ ! -f "$repo/$target" ] || [ ! -r "$repo/$target" ]; then
-    echo "install-local-build: missing or unreadable script $repo/$target; nothing installed" >&2
-    exit 1
-  fi
-done
 if [ "$skip_build" = true ]; then
   build_hint="Build it, or drop --skip-build."
 else
@@ -726,6 +718,14 @@ PY
         echo "install-local-build: workspace $workspace_root could not be checked; nothing installed." >&2
         exit 2
       fi
+      # A new workspace skips the runtime check but installs every script.
+      # Refuse an incomplete checkout before replacing the server or any worker.
+      for target in "${script_companion_targets[@]}"; do
+        if [ ! -f "$repo/$target" ] || [ ! -r "$repo/$target" ]; then
+          echo "install-local-build: missing or unreadable script $repo/$target; nothing installed" >&2
+          exit 1
+        fi
+      done
       if [ "$workspace_kind" = directory ]; then
         echo "install-local-build: checking runtime.toml of $workspace_root (workspace from $workspace_source)"
         MASC_DEPLOYMENT_PREFLIGHT_HELPER="$preflight_helper" \

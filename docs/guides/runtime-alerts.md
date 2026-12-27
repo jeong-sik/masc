@@ -67,6 +67,13 @@ The server computes the list from what it holds in memory and does not store
 it. After a restart, refusals and rests learned before are unknown until the
 server sees them again. The list does not report them as cleared.
 
+One stop cannot be in the list. When the server cannot trust its authorization
+records any more, as after another program wrote to them, it refuses everyone,
+and this list with them. The server's desktop then gets one notice, the server
+log one error with the reason, and a watcher a `503`. Restart the server. If it
+does not start, run `masc auth status`
+([Signing in](sign-in.md#when-the-accounts-keep-the-server-from-starting)).
+
 ## Where the list is shown
 
 | Where | What it shows | What it needs |

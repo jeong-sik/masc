@@ -1,10 +1,6 @@
-(** A refused request must leave a line naming the endpoint that produced it.
-
-    A 401/403 is about the credential the client presented, and the client is
-    not where it is decided. [Server_auth.respond_auth_error] answers both
-    protocols and leaves one line whose details carry the protocol, the path
-    and the status. The raw bearer is never part of it. The door of
-    multi-account mode writes the same line: [test_server_login_http]. *)
+(** Both HTTP protocols leave one refusal entry with a fixed route label,
+    status, protocol and category. Account-mode requests exercise the same
+    logger in [test_server_login_http]. *)
 
 open Alcotest
 
@@ -53,7 +49,7 @@ let test_respond_auth_error_emits_line () =
   with
   | None -> fail "respond_auth_error left no refusal line"
   | Some (entry : Log.Ring.entry) ->
-    check bool "details carry the protocol, the path and the status, and no more" true
+    check bool "details carry only the protocol, route label, status and category" true
       (Yojson.Safe.equal
          entry.details
          (`Assoc
@@ -99,7 +95,7 @@ let test_a_read_failure_is_unavailable () =
              }))
      = `Service_unavailable)
 
-let test_store_diagnostic_is_logged_only () =
+let test_store_outage_logs_only_the_refusal_class () =
   let check_refusal system_error =
     let error = Masc_domain.System system_error in
     let baseline = baseline_seq () in
@@ -115,18 +111,14 @@ let test_store_diagnostic_is_logged_only () =
     in
     check string "only the public message and code appear in the response"
       (Yojson.Safe.to_string expected) body;
-    let lines =
-      auth_lines_since baseline
-      |> List.filter (fun (entry : Log.Ring.entry) ->
-        String.equal entry.message "HTTP auth rejected: h1 keeper_chat -> 503")
-    in
-    match lines with
-    | [ entry ] ->
-        let open Yojson.Safe.Util in
-        check string "the refusal log gives only a classification"
-          "unavailable" (entry.Log.Ring.details |> member "reason" |> to_string);
-        check bool "the diagnostic is absent" true
-          (entry.Log.Ring.details |> member "diagnostic" = `Null)
+    match auth_lines_since baseline with
+    | [ (entry : Log.Ring.entry) ] ->
+        check string "the message uses the route label"
+          "HTTP auth rejected: h1 keeper_chat -> 503" entry.message;
+        check bool "a store outage leaves only the public refusal fields" true
+          (Yojson.Safe.equal entry.details
+             (`Assoc [ "protocol", `String "h1"; "route", `String "keeper_chat"
+                     ; "status", `Int 503; "reason", `String "unavailable" ]))
     | _ -> fail "expected one log entry for the refused request"
   in
   check_refusal (Masc_domain.System_error.IoError "failed to read /synthetic/credentials");
@@ -148,5 +140,5 @@ let () =
         ; test_case "a long path leaves a short line" `Quick
             test_a_long_path_leaves_a_short_line
         ; test_case "store outages log a fixed classification" `Quick
-            test_store_diagnostic_is_logged_only
+            test_store_outage_logs_only_the_refusal_class
         ] ) ]

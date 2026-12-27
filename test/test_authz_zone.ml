@@ -1272,6 +1272,7 @@ let a_retried_revocation_closes_its_blocks () =
 let publication_name = function
   | Z.Recorded kind -> "Recorded " ^ R.Kind.to_string kind
   | Z.Held -> "Held"
+  | Z.Stopped uncertain -> "Stopped: " ^ Z.uncertain_to_string uncertain
 ;;
 
 (* RFC a-notice-names-the-read-that-changed 3.7: a reader of a part of the

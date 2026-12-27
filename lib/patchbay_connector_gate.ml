@@ -95,6 +95,7 @@ let changes_connector_paths = function
   (* A held person acts for no patch, and the publication does not name who is
      held. *)
   | Authz_zone.Held -> true
+  | Authz_zone.Stopped (_ : Authz_zone.uncertain) -> false
   | Authz_zone.Recorded kind -> (
       let module K = Authz_record.Kind in
       match kind with

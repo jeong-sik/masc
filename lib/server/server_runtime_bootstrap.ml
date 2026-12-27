@@ -743,6 +743,11 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   Server_dashboard_observation_broadcast.install ~state ~sw ~mono_clock;
   Server_provider_rest_broadcast.install ~sw ~clock ~config
     ~tell_operator:Server_runtime_alerts.tell_operator;
+  Option.iter
+    (fun (zone, (_ : unit -> int)) ->
+      Server_accounts_stopped.install ~sw ~zone
+        ~tell_operator:Server_accounts_stopped.tell_operator)
+    (Runtime_account_access.current_multi_account_zone ());
   Server_keeper_cost_broadcast.install ~sw ~clock ~config;
   Runtime_metrics_history.install ~sw ~clock ~config;
   Server_turn_preview_broadcast.install ~sw ~clock;

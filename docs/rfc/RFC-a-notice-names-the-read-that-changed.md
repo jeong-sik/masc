@@ -603,7 +603,7 @@ L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤
 - 1·2 는 아래 라이브러리가 구독을 열고 서버가 구독한다. `lib/auth`·`lib/runtime` 은 알림 모듈을 부르지 않는다.
   - 같은 꼴이 있다. `Tool_metrics.subscribe_written`, `Goal_event_observation.subscribe` 다(`server_dashboard_snapshot_sources.ml:190-196`).
   - 구독자는 쓰는 쪽을 막지 않고 신호만 남긴다(`lib/server/proactive_refresh.mli:113-114` 와 같은 약속).
-- 1 의 구독 값은 닫힌 합 `Recorded of Authz_record.Kind.t | Held` 다(종류 `lib/auth/authz_record.mli:47`).
+- 1 의 구독 값은 닫힌 합 `Recorded of Authz_record.Kind.t | Held | Stopped of uncertain` 이다(종류 `lib/auth/authz_record.mli:47`).
   - 영역은 게시한 상태를 세 자리에서 바꾼다(`lib/auth/authz_zone.ml`). 세 자리 모두 구독에 알린다.
   - `:446` 은 앞서 포기한 의도의 막힘을 이번 기록보다 먼저 게시한다(`hold_revocations`, `:410-415`). 상태에 없던 막힘이 생길 때만 `Held` 를 낸다. 붙이지 못한 시도의 막힘은 `:474` 에서 이미 게시됐다. 그 시도를 재시도가 포기해도 상태는 그대로다.
   - `:474` 는 기록을 붙이지 못하면 이번 감소의 막힘을 게시한다. 기록은 없다. 그때 `Held` 를 낸다.
@@ -614,6 +614,7 @@ L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤
   - `Recorded` 는 이 목록이 읽는 것을 바꾸는 종류에만 알린다. 계정(`Provider_account`)·삭제(`Purge`)·Runtime·사람(`Principal`)이다. 사람을 지우면 목록이 읽는 membership 이 빠진다. 로그인 세션처럼 바꿀 수 없는 종류에는 알리지 않는다.
   - 막힘 취소(`Revocation_cancel`)에는 알리지 않는다. 취소는 주인이 있는 대상, 곧 초대·등록·사람의 막힘만 지운다(`Authz_state.owner_behind`, 없으면 `Cancel_owner_unknown`). 목록은 자격 증명(`Credential`)의 막힘만 읽는다(`Authz_state.account_removal`, `key_replacement_given_up`, `Authz_provider_account.availability`).
   - 권한 회수(`Permission_revocation`)에는 알리지 않는다. 이 기록은 grant 만 받는다(`lib/auth/authz_state.ml:1163-1221`). 목록은 Runtime 을 주인으로 읽고 grant 는 읽지 않는다(`lib/auth/authz_runtime.ml:41-43`).
+  - `Stopped` 에는 알리지 않는다. 게시한 상태가 아니다. 쓰기가 실패해 영역을 더는 믿지 못한다는 말이고, `Server_accounts_stopped` 가 듣고 운영자에게 한 번 알린다.
   - 가르는 함수는 `Provider_accounts_view.changes_the_list` 다. 관찰 방송이 `Provider_accounts_view.subscribe_changed` 로 듣는다.
 - ATD 에 `provider_accounts` 를 더한다. 비교 기준은 두지 않는다. 쓰기 하나가 알림 하나다.
 - 사람이 만든 Keeper 목록(`personalKeepers`)도 같은 길로 알린다. 이름은 `personal_keepers` 다. 이 목록을 바꾸는 기록은 `Keeper` 하나다(`Personal_keepers_view.subscribe_changed`). 대시보드의 개인 Keepers 와 개인 연결 기록, TUI 의 개인 Keepers 가 이 이름을 따른다.

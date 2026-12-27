@@ -7,6 +7,7 @@ import { exportAsciiTab } from './ascii-tab.mjs'
 import { beatCount, playedSelection, selectedBars, writtenTools } from './gp-selection.mjs'
 import { exportMusicXml } from './musicxml-export.mjs'
 import { gpInspector, inspectorTabs } from './gp-inspector.mjs'
+import { showDiagrams } from './gp-scale-panel.mjs'
 import { previewSurface, writtenPosition } from './gp-preview.mjs'
 import { noteAt } from './gp-pitches.mjs'
 import { mixer } from './gp-mixer.mjs'
@@ -147,6 +148,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     ui.midiOut.disabled = pending
     ui.save.disabled = ui.download.disabled = ui.print.disabled = ui.close.disabled = ui.commands.disabled = pending
     ui.tools.inert = pending
+    ui.scales.inert = pending
     ui.zoom.disabled = ui.focus.disabled = pending
     ui.compose.inert = pending
     ui.mix.inert = ui.practice.inert = pending
@@ -188,7 +190,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     const { score } = archive.current
     const previous = pos
     if (change.unit) ui.unit.value = change.unit
-    const cursor = locate(ui, score, { ...pos, ...change, anchor: change.anchor ?? change.bar ?? previous?.anchor })
+    const cursor = locate(ui, score, { ...pos, ...change, anchor: change.anchor ?? change.bar ?? previous?.anchor }, screen.tracks)
     const tab = score.tracks[cursor.track].staves[cursor.staff]
     const stringMode = ui.unit.querySelector('[value=string]')
     stringMode.disabled = !tab.isStringed || !tab.showTablature || tab.isPercussion || ui.profile.value === 'score'
@@ -205,6 +207,13 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       if (isBeatRange(pos)) page = 'passage'
       else if (pos.anchor !== pos.bar) page = 'range'
     }
+    showDiagrams(ui.scales, archive.current, pos, move => {
+      if (pending || !entry.commit()) return
+      screen.exitFocus()
+      page = 'scale'
+      select(move)
+      ui.tools.scrollTop = 0
+    })
     if (redraw || pos.track !== previous?.track || pos.staff !== previous?.staff) surface.paint(score, pos, ui.profile.value)
     surface.highlight(pos, true)
     refresh()
@@ -387,7 +396,8 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     soundDesk?.detach()
     try {
       printing = openGpPrint(host, {
-        bridge, score: archive.current.score, track: pos.track, tracks: screen.tracks(), profile: ui.profile.value, title: name(),
+        bridge, tree: archive.current.tree, score: archive.current.score, track: pos.track,
+        tracks: screen.tracks(), profile: ui.profile.value, title: name(),
         selection: pos.bar === pos.anchor ? null : selectedBars(pos),
         closed() { printing = null; if (active()) ui.print.focus() },
       })

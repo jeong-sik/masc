@@ -4,7 +4,7 @@ import { addPitches } from './gp-pitches.mjs'
 import { editBeat } from './gp-rhythm.mjs'
 import { selectedStaff, writtenInstrument } from './gp-transpose-instrument.mjs'
 import { integer } from './gp-tree.mjs'
-import { pitch as headFields } from './gp-voice-assist-check.mjs'
+import { sameNote } from './gp-voice-assist-check.mjs'
 import { fretAt, placeFingers } from './score-fingering.mjs'
 
 const highest = 127
@@ -152,7 +152,7 @@ export function putInstrumentChord(current, position, notes) {
             chord.displayStart !== (slot.beat?.displayStart ?? 0) || chord.displayDuration !== slot.duration ||
             !slot.inserted && chord.dynamics !== slot.beat.dynamics)
           throw new Error('다시 연 악보의 박이나 셈여림이 달라 화음 입력을 취소했습니다.')
-        if (slot.beat?.notes.some((head, i) => headFields.some(key => head[key] !== chord.notes[i][key])))
+        if (slot.beat?.notes.some((head, i) => !sameNote(head, chord.notes[i])))
           throw new Error('기존 음표나 주법이 달라 화음 입력을 취소했습니다.')
         if (inputs.some(({ pitch }, i) => pitchOf(chord.notes[count + i]) !== pitch))
           throw new Error('다시 연 악보의 실음이 달라 화음 입력을 취소했습니다.')

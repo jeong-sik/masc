@@ -8,6 +8,7 @@ import { ROUTE_MANIFEST } from '../src/routes/router.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { boardSearch, missingPortraits, reviewedSubmission, searchTerm } from './theme-fixtures.mjs'
 import { waitForColours } from './theme-inspection.mjs'
+import { checkDefaultCard } from './theme-chooser.mjs'
 import { documentId, documentReaderUrl } from './theme-route-fixtures.mjs'
 import { checkLegibility } from './theme-legibility.mjs'
 import { checkKeeperLimits } from './theme-keeper-limits.mjs'
@@ -162,13 +163,28 @@ async function readBrowserTabs(page, main) {
   }
 }
 
+// A locator resolves again after every change. Hold the original element
+// so that replacing an editor and copying just its text cannot pass.
+async function visitPictures(target, result, visit) {
+  const original = await target.elementHandle(wait)
+  try {
+    for (const id of PICTURE_THEMES) {
+      result.current = id
+      await visit(id, original)
+    }
+    delete result.current
+  } finally {
+    await original.dispose()
+  }
+}
+
 // Use the real foreground and fill of the mounted content. A root attribute
 // and an inherited custom property alone cannot distinguish an unstyled page.
-async function measure(target) {
+async function measure(target, original) {
   await target.evaluate(element => element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }),
     undefined, wait)
   await waitForColours(target)
-  return target.evaluate(element => {
+  return target.evaluate((element, first) => {
     const rect = element.getBoundingClientRect()
     const left = Math.max(0, rect.left)
     const top = Math.max(0, rect.top)
@@ -183,6 +199,7 @@ async function measure(target) {
     const parent = getComputedStyle(element.parentElement)
     return {
       selected: root.dataset.dashboardLook,
+      retained: element === first,
       visible: left < right && top < bottom && element.contains(hit),
       hit: hit && [hit.tagName, ...hit.classList].join('.'),
       inherits: foreground !== '' && foreground === theme.getPropertyValue('--fg-1').trim(),
@@ -191,7 +208,7 @@ async function measure(target) {
       shadow: style.boxShadow !== 'none',
       chassis: token('--pb-chassis-bg') === token('--bg-0'),
     }
-  }, undefined, wait)
+  }, original, wait)
 }
 
 async function copyDocumentLink(page, main, screenshot) {
@@ -424,11 +441,11 @@ async function checkView(page, choose, view, result, captureTheme, screenshot) {
   if (edit && !board) await target.fill(draft, wait)
   if (path === ROUTE.workTasks) await target.selectOption('todo', wait)
   const colours = new Set()
-  for (const id of PICTURE_THEMES) {
-    result.current = id
+  await visitPictures(target, result, async (id, original) => {
     await choose(id)
-    const sample = await measure(target)
+    const sample = await measure(target, original)
     assert.equal(sample.selected, id)
+    assert(sample.retained, selector + ' was replaced while switching to ' + id)
     assert(sample.visible, selector + ' is off-screen or covered by ' + sample.hit)
     assert(sample.inherits, selector + ' lost the dashboard foreground')
     if (edit) assert.equal(await target.inputValue(wait), draft)
@@ -453,8 +470,7 @@ async function checkView(page, choose, view, result, captureTheme, screenshot) {
       await screenshot()
       result.capture = id
     }
-  }
-  delete result.current
+  })
   assert.equal(colours.size, PICTURE_THEMES.length, 'Content colours must change with each theme')
   if (view.id === 'document') await copyDocumentLink(page, main, screenshot)
   if (path === ROUTE.workTasks) {
@@ -546,12 +562,18 @@ export async function checkRoutes({ withView, size, directory, capture, errors }
         assert.deepEqual(page.viewportSize(), viewport, 'All visits in a report use the same viewport')
         const finish = recordFailedReads(page, result)
         let recovered = null
+        const alerts = () => page.locator('.ap-main [role=alert]:visible').allTextContents()
         try {
           recovered = await checkView(page, choose, view, result, captureTheme, (suffix = '') => capture(page, join(folder, id + suffix)))
-          result.alerts = await page.locator('.ap-main [role=alert]:visible').allTextContents()
+          result.alerts = await alerts()
           await choose('dark')
           await page.evaluate(address => { location.hash = address }, ROUTE.lanes)
           await page.locator(targets[ROUTE.lanes]).waitFor(wait)
+          result.returned = await checkDefaultCard(page)
+        } catch (error) {
+          try { result.alerts ??= await alerts() }
+          catch (readError) { result.alertError = String(readError) }
+          throw error
         } finally {
           finish(recovered)
         }

@@ -127,9 +127,11 @@ The other runs append `-firefox` or `-webkit`. Each archive includes
 `browser.json` and the saved choices under `desktop-saved.json` and
 `phone-saved.json`. The picker has to restore the chosen option and the
 rendered colours after reloading without a theme in the URL.
-Each route starts at Lanes with fresh storage. Its controls stay mounted
-while all the pictures are selected. The reader returns to Lanes in the
-default theme before the next context opens.
+Dark and light high-contrast captures use the colours in the design source.
+Each route starts at Lanes with fresh storage. The test follows the same
+element through all picture choices. The report records its identity
+check as `retained` and the actual default card colours on returning
+to Lanes as `returned`.
 Screenshots illustrate the run. Interaction,
 image loading, computed contrast and selection persistence are checked in
 [the browser scenario](e2e/theme-gallery.mjs). The route tour also opens

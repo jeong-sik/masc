@@ -201,7 +201,8 @@ async function scenario(origin, mobile, journey, route) {
       return
     }
     if (journey === 'saved') {
-      const saved = await checkSavedThemes(page, choose, dawn)
+      const saved = await checkSavedThemes(page, choose, dawn, mode =>
+        capture(page, size + '-saved-contrast-' + mode))
       await writeFile(join(directory, size + '-saved.json'), JSON.stringify(saved, null, 2))
       console.info(label, saved.length, 'choices survived reload without a URL override')
       return

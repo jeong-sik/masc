@@ -95,6 +95,25 @@ test('an option of a list is a component and no element, and so is a list that i
   assert.deepEqual([option.tag, option.props['value'], option.inside], ['option', '1', ['rye']])
 })
 
+test('a list in React shows the option that is chosen on the page, and React hears of it on the list', () => {
+  const PARTS = {
+    'ui-select': '<p>{label} <select><option value="" disabled selected>Choose</option><slot></slot></select></p>', 'day-select': '<div><ui-select label="Day"><slot></slot></ui-select></div>',
+    'own-select': '<select><option>rye</option><option selected="{far}" value="2">fig</option></select>',
+  }
+  const under = (one: unknown, tag: string): readonly Drawn[] => (Array.isArray(one) ? one.flatMap(o => under(o, tag)) : typeof one === 'string' ? [] : [...((one as Drawn).tag === tag ? [one as Drawn] : []), ...under((one as Drawn).inside, tag)])
+  /** The words that the list of a page shows. React takes the first option that is known by what it is told, and else goes by the options. */
+  const shown = (sheet: string) => {
+    const [list] = under(run(made(PARTS, { sheet }).react, PAGE, {}), 'select'), options = under(list, 'option'), told = list!.props['defaultValue'], says = options.filter(o => o.props['selected'])
+    return { words: wordsIn(told === undefined ? says.at(-1) ?? options[0] : options.find(o => (o.props['value'] ?? wordsIn(o)) === told)), warns: says.length > 0 }
+  }
+  for (const [sheet, words] of [
+    ['<ui-select><option>Thu</option></ui-select>', 'Choose'], ['<ui-select><option>Thu</option><option selected>\n Fri  noon </option></ui-select>', 'Fri noon'], ['<day-select><option selected>Thu</option><option>Fri</option></day-select>', 'Thu'],
+    ['<own-select></own-select>', 'rye'], ['<own-select far></own-select>', 'fig'], ['<select><option selected>one</option><optgroup label="more"><option selected value="2">two</option></optgroup></select>', 'two'], ['<select value="b"><option>a</option><option>b</option></select>', 'a'],
+  ] as const) assert.deepEqual(shown(sheet), { words, warns: false }, sheet)
+  // These would show another one, so they say it themselves. React shows that too, with a warning.
+  for (const sheet of ['<select><option value="">a</option><option value="" selected>b</option></select>', '<select multiple><option>a</option><option selected>b</option></select>']) assert.deepEqual(shown(sheet), { words: 'b', warns: true }, sheet)
+})
+
 test('white space between tags is left out of a component only where no style of the design draws it', () => {
   const LIST = '<ul class="a">\n  <li>rye</li>\n  <li>fig</li>\n</ul>'
   const words = (css: string) => [

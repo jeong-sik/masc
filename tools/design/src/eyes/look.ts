@@ -72,8 +72,12 @@ export interface Drawing {
   picture(region?: Region, scale?: number): Promise<Buffer>
   /** The same, point by point. */
   pixels(region?: Region, scale?: number): Promise<Pixels>
+  /** Brings all that moves to its end. */
+  settle(): Promise<void>
   /** Runs a function in the page as it is laid out now. */
   readonly run: Page['run']
+  /** Asks the browser itself something about the page. */
+  readonly call: Page['call']
   /** Where an element of the last frame lies on the page. */
   find(selector: string): Promise<Region | undefined>
   fonts(): Promise<Drawn[]>
@@ -90,6 +94,12 @@ const HALF = 0.5         // Areas of colour are read from a picture half as wide
 // A drawing from close by, with so much around it in px. The lines of an icon can be half a pixel thin, those of something larger are not.
 const ICON = 48, CLOSER = 4, CLOSE = 2, EDGE = 4
 export const QUALITY = 86
+
+/**
+ * As much of a length as fills whole points of a picture. Chromium mixes a point that lies only partly on the page
+ * with what is beyond, by another share from picture to picture. The page has no such colour, and no light that flashes there.
+ */
+const filling = (px: number, scale: number): number => Math.max(1, Math.floor(px * scale)) / scale
 
 function placed(selector: string): Region | null {
   const e = document.querySelector(selector)
@@ -131,6 +141,8 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
     if (left) await page.run(letGo)
     return Buffer.from(String(data), 'base64')
   }
+  const points = async (clip: Region, scale: number) =>
+    readPng(await shoot({ ...clip, width: filling(clip.width, scale), height: filling(clip.height, scale) }, scale, { format: 'png', optimizeForSpeed: true }))
   const lay = async ({ width, height, dark }: Frame) => {
     await page.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
     await page.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] })
@@ -169,8 +181,9 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
   } catch (problem) { await page.close().catch(() => undefined); throw problem }
 
   return {
-    refused, run: page.run,
-    pixels: async (region = whole, scale = 1) => readPng(await shoot(region, scale, { format: 'png', optimizeForSpeed: true })),
+    refused, run: page.run, call: page.call,
+    settle: () => page.run(rest),
+    pixels: (region = whole, scale = 1) => points(region, scale),
     async wants(frame) { await lay(frame); return page.run(readCuts) },
     async carry(rules) {
       await page.run((text: string) => { document.querySelector('style[data-from="fonts"]')!.textContent = text }, rules)
@@ -186,7 +199,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       // In the words of `refused`, so that the two can be held against each other.
       const facts: Facts = { ...read, pictures: read.pictures.map(p => ({ ...p, lost: p.lost && asWritten(p.lost) })) }
       whole = { x: 0, y: 0, width: frame.width, height: Math.min(TALLEST, lengthOf(frame, facts.height)) }
-      const pixels = async (region = whole, scale = HALF) => readPng(await shoot(region, scale, { format: 'png', optimizeForSpeed: true }))
+      const pixels = (region = whole, scale = HALF) => points(region, scale)
       const painted = async (colour: string, shadows = false) => { await page.run(paintLetters, colour, shadows); return pixels() }
       const shot = await pixels(), counted = tally(shot), palette = patches(counted)
       const own = PHOTOGRAPH.test(html) ? await ownColours(page, shot, pixels) : counted

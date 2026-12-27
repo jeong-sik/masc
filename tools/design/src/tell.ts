@@ -4,7 +4,7 @@
 import eyes from '../data/eyes.json' with { type: 'json' }
 import { cssName } from './css.ts'
 import { quoted } from './difference/say.ts'
-import type { Frame, Seen } from './eyes/look.ts'
+import { type Frame, type Seen, TALLEST } from './eyes/look.ts'
 import { sayUnread } from './eyes/unread.ts'
 import { few } from './few.ts'
 import { lengthOf, nameOf } from './frames.ts'
@@ -58,6 +58,9 @@ function sayStray({ property, value, at, times, nearest }: Stray): string {
 /** The name of a poster says how large it is, unless it has more rows than a picture can have. */
 const drawnAt = ({ frame, whole }: Seen) => (frame.fixed && whole.height === frame.height ? nameOf(frame) : `${nameOf(frame)} (${whole.width}x${whole.height}px)`)
 const byWidth = (frames: readonly Frame[]) => frames.toSorted((a, b) => a.width - b.width).map(nameOf).join(', ')
+
+/** For an answer that shows more of a page than the largest picture holds, which is the one that is measured. */
+export const MEASURED_TO = `whether words and drawings are too pale or covered was measured only in the first ${TALLEST}px of the page`
 
 /** What was planted into pages that look right and was not found, so that nobody takes silence for praise. */
 const UNSEEN = eyes.counted.kinds.flatMap(kind => ('unseen' in kind ? [kind.unseen] : []))

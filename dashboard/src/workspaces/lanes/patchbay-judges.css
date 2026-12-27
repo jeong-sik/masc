@@ -17,6 +17,9 @@
   outline-offset: 1px;
 }
 .pb-approval .pb-judge-id {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
   padding: 5px 8px;
   border: 1px solid var(--pb-hairline-strong);
   border-radius: 4px;

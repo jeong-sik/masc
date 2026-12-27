@@ -32,7 +32,10 @@ async function capture(name, fullPage = false) {
   receipt.screenshots[name] = createHash('sha256').update(bytes).digest('hex')
 }
 const query = `query A12Readback { patchbay {
-  templates { templateId card { order } patch { id enabled cables { id fromJack toJack } } }
+  templates { templateId card { order } patch {
+    id enabled cables { id fromJack toJack }
+    utilities { id kind fusionPreset modelSeat { order minAnswered } }
+  } }
   refusedTemplates { reason }
   patches { id enabled cables { id fromJack toJack } }
   refusedPatches { idOrFile reason }
@@ -43,6 +46,117 @@ async function checkDrawing(id, cables) {
   const ids = await page.locator('[data-cable-id]').evaluateAll(nodes => nodes.map(n => n.dataset.cableId))
   verify(id, () => assert.deepEqual([...ids].sort(), cables.map(cable => cable.id).sort()))
   return ids
+}
+
+// A control can fit the editor while its caption wraps one character at a
+// time or the native select hides the end of the chosen option. Measure
+// both with the installed fonts and the browser's own select decorations.
+async function measureFields(editor, phase, width) {
+  check = phase
+  await page.evaluate(() => document.fonts.ready.then(() => undefined))
+  const layout = await editor.evaluate(root => {
+    const bounds = root.getBoundingClientRect()
+    const fields = []
+    for (const input of root.querySelectorAll('input[type=text], input[type=number], select')) {
+      const box = input.getBoundingClientRect()
+      const label = input.labels[0]
+      const caption = [...label.childNodes].find(n => n.nodeType === Node.TEXT_NODE && n.textContent.trim())
+      const range = document.createRange()
+      range.selectNodeContents(caption)
+      const intrinsicWidth = probe => {
+        probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;width:max-content;max-width:none'
+        label.append(probe)
+        const width = probe.getBoundingClientRect().width
+        probe.remove()
+        return width
+      }
+      const text = document.createElement('span')
+      text.textContent = caption.textContent.trim()
+      const field = { type: input.type, left: box.left, right: box.right, width: box.width,
+        caption: range.getBoundingClientRect().width, textWidth: intrinsicWidth(text) }
+      if (input instanceof HTMLSelectElement) {
+        const choice = input.cloneNode(false)
+        choice.append(input.selectedOptions[0].cloneNode(true))
+        field.choiceWidth = intrinsicWidth(choice)
+      }
+      fields.push(field)
+    }
+    return { viewport: innerWidth, left: bounds.left, right: bounds.right, fields,
+      overflow: root.scrollWidth - root.clientWidth, pageOverflow: document.documentElement.scrollWidth - innerWidth }
+  })
+  receipt.panelLayouts[phase] = layout
+  verify(phase, () => {
+    assert.equal(layout.viewport, width)
+    assert.ok(layout.fields.length > 0 && layout.left >= 0 && layout.right <= layout.viewport)
+    assert.equal(layout.overflow, 0)
+    assert.equal(layout.pageOverflow, 0)
+    for (const field of layout.fields) {
+      assert.ok(field.width > 0 && field.left >= layout.left && field.right <= layout.right)
+      assert.ok(field.caption >= field.textWidth)
+      if (field.choiceWidth !== undefined) assert.ok(field.width >= field.choiceWidth)
+    }
+  })
+}
+
+async function checkPanels(baseline, readback) {
+  stage = 'panel-editor'
+  check = 'panel-template'
+  const template = catalog => catalog.templates.find(item => item.templateId === 'fusion-trio')
+  const selected = template(baseline)
+  assert.equal(selected.patch.enabled, false)
+  const panels = selected.patch.utilities.filter(item => item.kind === 'FUSION_PANEL')
+  const final = selected.patch.utilities.find(item => item.kind === 'FUSION_FINAL')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.getByTestId('pb-preset-menu-btn').click()
+  await page.getByTestId(`pb-template-${selected.templateId}`).click()
+  const editor = page.getByTestId('pb-model-seats')
+  await editor.locator('summary').click()
+  const first = editor.getByTestId(`pb-model-seat-${panels[0].id}`)
+  const order = first.getByTestId('pb-judge-order')
+  const name = first.getByRole('textbox', { name: '자리 이름' })
+  const judge = editor.getByTestId(`pb-model-seat-${final.id}`)
+  const quorum = judge.getByLabel('심의에 필요한 답')
+  const original = await name.inputValue()
+  const minimum = String(final.modelSeat.minAnswered)
+  assert.equal(await order.inputValue(), panels[0].modelSeat.order ?? '')
+  assert.equal(await quorum.inputValue(), minimum)
+  receipt.panelLayouts = {}
+  for (const [width, height] of [[1440, 900], [390, 844], [320, 784]]) {
+    await page.setViewportSize({ width, height })
+    await order.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    await measureFields(editor, `panel-${width}`, width)
+  }
+  await capture('panel-320')
+  check = 'panel-keyboard'
+  await name.fill(original + '-edit')
+  await name.press('Tab')
+  assert.equal(await name.inputValue(), original + '-edit')
+  const focused = await order.evaluate(el => el === document.activeElement)
+  verify(check, () => assert.ok(focused))
+  await name.fill(original)
+  assert.equal(await name.inputValue(), original)
+  check = 'panel-quorum'
+  await editor.getByTestId(`pb-add-panel-${final.fusionPreset}`).click()
+  await quorum.selectOption(String(panels.length + 1))
+  assert.equal(await quorum.getAttribute('aria-invalid'), 'true')
+  const id = await quorum.getAttribute('aria-describedby')
+  assert.ok(id)
+  const warning = judge.locator(`[role="status"][id="${id}"]`)
+  await warning.waitFor()
+  await warning.evaluate(el => el.scrollIntoView({ block: 'center' }))
+  await measureFields(editor, 'panel-unwired', 320)
+  await capture('panel-unwired')
+  check = 'panel-recovery'
+  await quorum.selectOption(minimum)
+  assert.equal(await quorum.getAttribute('aria-invalid'), 'false')
+  assert.equal(await quorum.getAttribute('aria-describedby'), null)
+  assert.equal(await warning.count(), 0)
+  const after = await readback()
+  verify('panel-recovery', () => {
+    assert.deepEqual(template(after), selected)
+    assert.deepEqual(after.patches, baseline.patches)
+  })
 }
 try {
   const key = readFileSync(`${workspace}/.masc/auth/local-operator.key`, 'utf8').trim()
@@ -204,6 +318,7 @@ try {
       const returned = await trigger.evaluate((el) => el === document.activeElement)
       verify(check, () => assert.ok(returned))
     }
+    await checkPanels(reopened, readback)
   } else {
     stage = 'refusal-readback'
     const result = await readback()

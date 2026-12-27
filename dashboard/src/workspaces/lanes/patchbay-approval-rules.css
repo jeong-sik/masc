@@ -40,6 +40,12 @@
 }
 .pb-approval-head { justify-content: space-between; }
 .pb-approval label { display: inline-flex; gap: 6px; align-items: center; min-width: 0; }
+/* Move the control below its caption before either is squeezed. Keep
+   checkboxes beside their text, including in a narrow editor on desktop. */
+.pb-approval label:has(> .pb-judge-id, > .pb-dsl-select) {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
 .pb-approval fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .pb-approval legend { padding: 0 0 6px; color: var(--pb-muted); }
 .pb-approval input { margin: 0; accent-color: var(--pb-blue); }

@@ -677,6 +677,15 @@
   overflow: auto;
 }
 
+.kn-diff-box[aria-busy="true"] .kn-diff-body {
+  min-block-size: var(--kn-comparison-height, 0px);
+}
+
+.kn-diff-body [role="status"] {
+  position: sticky;
+  inset-block-start: 0;
+}
+
 .kn-diff-box pre {
   margin: 0;
   font: inherit;

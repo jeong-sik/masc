@@ -1,3 +1,5 @@
+import { interpretation } from './score-interpretation.mjs'
+
 // Playback adjustments travel with a Studio copy, independently of GPIF
 // note values. A fresh alphaTab parse creates a new object for every note.
 export const expressionPath = 'Content/MascStudioPerformance.json'
@@ -48,9 +50,10 @@ export function decodeExpression(bytes) {
 }
 
 export function scoreExpression(engine, score, value = { notes: [], drums: [] }) {
-  if (!Array.isArray(value?.notes) || !Array.isArray(value.drums))
+  if (!Array.isArray(value?.notes) || !Array.isArray(value.drums) ||
+      (value.tracks !== undefined && !Array.isArray(value.tracks)))
     throw new Error('Studio의 음표 발음과 드럼 믹스를 읽지 못했습니다.')
-  const sounds = new Map(), kits = new Map()
+  const sounds = new Map(), kits = new Map(), styles = new Map()
   const staves = value.notes.length ? score.tracks.flatMap(track => track.staves) : []
   const notes = value.notes.map(row => {
     if (!row || ![row.staff, row.bar, row.voice, row.beat, row.note].every(n => Number.isSafeInteger(n) && n >= 0))
@@ -72,5 +75,13 @@ export function scoreExpression(engine, score, value = { notes: [], drums: [] })
     kits.set(row.track, setting)
     return { track: row.track, ...setting }
   })
-  return { sounds, kits, rows: { notes, drums } }
+  const tracks = (value.tracks ?? []).map(row => {
+    if (!integer(row?.track, 0, score.tracks.length - 1) ||
+        score.tracks[row.track].staves.some(staff => staff.isPercussion) || styles.has(row.track))
+      throw new Error('연주 설정을 적용할 일반 악기 트랙이 없거나 중복됐습니다.')
+    const setting = interpretation(row)
+    styles.set(row.track, setting)
+    return { track: row.track, ...setting }
+  })
+  return { sounds, kits, styles, rows: { notes, drums, tracks } }
 }

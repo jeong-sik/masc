@@ -144,7 +144,7 @@ export function gpTree(doc, previousParts) {
     }
     return copy
   }
-  return { doc, root, order, parts, masters, row, create, at, setLinks, diagrams, noteSound, drumMix,
+  return { doc, root, order, parts, masters, row, create, at, setLinks, diagrams, noteSound, drumMix, interpretation: new Map(),
     harmony: new WeakMap(), mix: new WeakMap() }
 }
 

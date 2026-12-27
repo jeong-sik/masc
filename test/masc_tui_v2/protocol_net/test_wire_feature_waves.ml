@@ -1133,6 +1133,7 @@ let test_wave3_live_wire_codecs () =
                   reason = "";
                   evaluator_runtime = "opus";
                   notes_hash = valid_hash;
+                  verification_id = Some "review-wave-3";
                 };
               ];
             recent_verdicts_unreadable_count = 0;
@@ -1161,6 +1162,8 @@ let test_wave3_live_wire_codecs () =
     (Wire_verification.harness_verdict_label (List.hd hh.recent_verdicts));
   Alcotest.(check string) "harness notes_hash exact" valid_hash
     (List.hd hh.recent_verdicts).notes_hash;
+  Alcotest.(check (option string)) "harness review request"
+    (Some "review-wave-3") (List.hd hh.recent_verdicts).review_request_id;
   let vev =
     expect_ok "decode_verification_evidence"
       (Wire_verification.decode_verification_evidence

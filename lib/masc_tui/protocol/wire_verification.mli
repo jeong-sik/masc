@@ -116,6 +116,8 @@ type harness_verdict_row = {
   reason : string;
   evaluator_runtime : string;
   notes_hash : string;
+  review_request_id : string option;
+  (** Only verdicts on a recorded review identify a verification request. *)
 }
 
 val harness_verdict_decision_to_string : harness_verdict_decision -> string

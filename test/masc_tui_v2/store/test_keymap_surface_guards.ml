@@ -62,6 +62,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
             reason = "";
             evaluator_runtime = "opus";
             notes_hash = valid_hash;
+            review_request_id = None;
           };
           {
             timestamp = 1795253800.0;
@@ -72,6 +73,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
             reason = "";
             evaluator_runtime = "opus";
             notes_hash = "not-a-valid-64-hex";
+            review_request_id = None;
           };
         ];
       unreadable_verdicts_count = 0;

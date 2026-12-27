@@ -38,6 +38,7 @@ type harness_verdict_row = {
   reason : string;
   evaluator_runtime <json name="evaluatorRuntime"> : string;
   notes_hash <json name="notesHash"> : string;
+  verification_id <json name="verificationId"> : string nullable;
 }
 
 type harness_health_snapshot = {

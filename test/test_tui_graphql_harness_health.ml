@@ -126,8 +126,22 @@ let test_live_harness_health_roundtrip () =
       model_absent_runtimes = [];
     }
   in
-  Calibration.record_verdict ~base_path ~task_id:"task-hh-ok-reason"
-    ~req:req_ok_reason ~result:res_ok_reason ();
+  let module Original = Masc.Verifier_review_original in
+  let verification_id = "verification-hh-reason" in
+  let question : Review.verdict_question =
+    { completion_contract = None; required_evidence = []; evidence_posture = Review.Note_only
+    ; few_shot_block = ""; confirmation = None }
+  in
+  let lookup : Original.lookup =
+    { granted_root = Review.Producer_tree [ "docs" ]; granted_tools = [ "lookup_read" ]
+    ; question_digest = String.make 64 'a'; authority_digest = String.make 64 'b' }
+  in
+  let original =
+    Original.prepare ~generator_runtime:None ~verification_id ~attempt:1
+      ~question ~lookup req_ok_reason
+    |> ok_or_fail "prepare original review"
+  in
+  Calibration.record_review_verdict ~base_path ~original ~result:res_ok_reason;
   let req_rej : Review.review_request =
     {
       task_title = "Missing evidence";
@@ -191,12 +205,15 @@ let test_live_harness_health_roundtrip () =
         | None -> Alcotest.failf "%s missing row %s" label tid
       in
       let r_ok = find_row "task-hh-ok" in
+      Alcotest.(check (option string)) "standalone verdict has no request" None r_ok.review_request_id;
       Alcotest.(check harness_decision_testable) "ok decision"
         Wire_verification.Harness_approve r_ok.decision;
       Alcotest.(check string) "ok reason empty" "" r_ok.reason;
       Alcotest.(check string) "ok verdict empty reason" "approve"
         (Wire_verification.harness_verdict_label r_ok);
       let r_ok_reason = find_row "task-hh-ok-reason" in
+      Alcotest.(check (option string)) "request from the recorded review"
+        (Some verification_id) r_ok_reason.review_request_id;
       Alcotest.(check harness_decision_testable) "ok-reason decision"
         Wire_verification.Harness_approve r_ok_reason.decision;
       Alcotest.(check string) "ok-reason reason" "all checks green"
@@ -245,7 +262,7 @@ let test_fail_closed_on_errors_blank_task_id_and_malformed () =
             "distinctRuntimeCount":0,"verdictsWithGeneratorRuntime":0,"distinctRuntimeRate":null,
             "unreadableRecordCount":0},
           "recentVerdicts":[{"timestamp":1.0,"taskId":"   ","taskTitle":"t","agentName":"a",
-            "decision":"APPROVE","reason":"","evaluatorRuntime":"r","notesHash":""}],
+            "decision":"APPROVE","reason":"","evaluatorRuntime":"r","notesHash":"","verificationId":null}],
           "recentVerdictsUnreadableCount":0}}}|}
   in
   (match Wire_verification.decode_harness_health blank_task with
@@ -262,7 +279,7 @@ let test_fail_closed_on_errors_blank_task_id_and_malformed () =
             "distinctRuntimeCount":0,"verdictsWithGeneratorRuntime":0,"distinctRuntimeRate":null,
             "unreadableRecordCount":0},
           "recentVerdicts":[{"timestamp":1.0,"taskId":"t-1","taskTitle":"t","agentName":"a",
-            "decision":"MAYBE","reason":"","evaluatorRuntime":"r","notesHash":""}],
+            "decision":"MAYBE","reason":"","evaluatorRuntime":"r","notesHash":"","verificationId":null}],
           "recentVerdictsUnreadableCount":0}}}|}
   in
   (match Wire_verification.decode_harness_health unknown_enum with

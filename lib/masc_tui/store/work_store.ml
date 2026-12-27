@@ -249,6 +249,7 @@ let filtered_harness_verdicts t =
           (fun (v : Wire_verification.harness_verdict_row) ->
             Text_util.contains_ci ~needle:q v.task_id
             || Text_util.contains_ci ~needle:q v.task_title
+            || Option.exists (Text_util.contains_ci ~needle:q) v.review_request_id
             || Text_util.contains_ci ~needle:q v.agent_name
             || Text_util.contains_ci ~needle:q (Wire_verification.harness_verdict_label v))
           hh.recent_verdicts
@@ -264,6 +265,7 @@ let preserve_harness_selection previous next =
         List.find_index
           (fun (v : Wire_verification.harness_verdict_row) ->
             String.equal v.task_id selected.task_id
+            && Option.equal String.equal v.review_request_id selected.review_request_id
             && Float.equal v.timestamp selected.timestamp
             && String.equal v.notes_hash selected.notes_hash)
           (filtered_harness_verdicts next)

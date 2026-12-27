@@ -499,6 +499,7 @@ let test_ux_batch2_modals_settings_overlays () =
             decision = Wire_verification.Harness_reject;
             reason = "";
             evaluator_runtime = "claude";
+            review_request_id = Some "review-first";
             notes_hash =
               "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
           };
@@ -529,7 +530,8 @@ let test_ux_batch2_modals_settings_overlays () =
 
   let first = List.hd hh_valid_sample.recent_verdicts in
   let second =
-    { first with task_id = "tk-new"; notes_hash = String.make 64 'f' }
+    { first with task_id = "tk-new"; notes_hash = String.make 64 'f'
+    ; review_request_id = Some "review-second" }
   in
   let apply_verdicts (m : Model.t) recent_verdicts =
     let reply = Msg.Reply_harness_health (Ok { hh_valid_sample with recent_verdicts }) in
@@ -547,6 +549,15 @@ let test_ux_batch2_modals_settings_overlays () =
   let shifted = apply_verdicts m_harness_base [ second; first ] in
   Alcotest.(check bool) "new verdict keeps the selected overrule target"
     true (targets shifted first.notes_hash);
+  let by_request =
+    { shifted with work = Work_store.set_filter "review-first" shifted.work }
+  in
+  Alcotest.(check bool) "finding a request keeps its own submission selected"
+    true (Work_store.filtered_harness_verdicts by_request.work = [ first ]
+          && targets by_request first.notes_hash);
+  let replaced = { first with review_request_id = Some "review-replacement" } in
+  Alcotest.(check bool) "a different request at the same time does not inherit selection"
+    true (Option.is_none (overrule_overlay (apply_verdicts shifted [ replaced ])));
   let removed = apply_verdicts shifted [ second ] in
   Alcotest.(check bool) "removed verdict clears the overrule target"
     true (Option.is_none (overrule_overlay removed));

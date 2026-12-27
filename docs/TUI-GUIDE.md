@@ -297,9 +297,10 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      completion verification (when `Executing`), `x` pause (or opens the
      drop-reason modal when already `Paused`).
    - Verification hotkeys: `a` approve verdict, `x` reject modal (both guarded
-     locally when already resolved or superseded), `h` / `X` context-aware
-     harness overrule modal (auto-fills a linked 64-hex `notes_hash` and places
-     the cursor on `reason`, or warns if no valid verdict is linked). Inside
+     locally when already resolved or superseded). Press `h` or `X` to
+     correct the model verdict for the selected verification request.
+     The task and request IDs must both match. A pending submission with no
+     verdict cannot open a correction for an earlier submission. Inside
      **Verification Dive**, press `v` to switch between **Evidence**
      (GraphQL `Query.verificationEvidence`, which needs `CanAdmin`), **Summary**
      (GraphQL `Query.verificationSummary`), and **Rocq**
@@ -308,8 +309,11 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
 2. **Tasks**: workspace task backlog (`Space` cycles the status chip
    All → Active → AwaitingVerify → Todo → Unlinked → Done, `/` narrows by title
    or id within the chip, `Enter` dives into Task detail, `n` opens new
-   Task form, `x` opens Task cancel modal, `h` / `X` opens harness overrule
-   modal).
+   Task form, `x` opens Task cancel modal). Press `h` or `X` to correct a
+   verdict. A task awaiting verification uses its current request. Otherwise,
+   the shortcut needs a complete sample with one matching submission.
+   Use **Harness** to choose among recent verdicts. Selecting a task inside
+   a Goal never opens a correction for another task in the same Goal.
 3. **Schedules**: dedicated 1st-class scheduled automations list (always
    reachable even when tasks or schedules are empty; `n` opens new Schedule
    form).
@@ -337,10 +341,14 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    metrics with the time of the last verdict, and selected verdict detail (`Query.harnessHealth` via `GET /graphql`)
    including exact 64-hex `notes_hash`. A review that ended without a verdict is
    not on this tab; its request says so in the Verification pane of **Goals**.
-   Press `y` (approve) or `n` (reject) to
-   open the `Harness_overrule` modal (pre-seeded only when the selected verdict
-   carries a valid 64-char lowercase hex `notes_hash`; strict 64-hex validation
-   enforced on submit).
+   Press `/` to find a verdict by verification request ID when the review
+   recorded one. Select the verdict and press `y` (approve) or `n` (reject).
+   Enter your reason. The correction stays attached to the selected
+   `notes_hash` even if the list changes while you type. It leaves task
+   status unchanged. Saving from the terminal withdraws any previously
+   shared excerpt for that submission from future examples. The title and
+   verdict can still appear. To share an excerpt, open **Work → Tasks** in
+   the dashboard, preview the submission and select it before you save.
 
 #### Approvals
 

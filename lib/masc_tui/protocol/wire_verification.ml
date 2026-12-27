@@ -271,6 +271,7 @@ type harness_verdict_row = {
   reason : string;
   evaluator_runtime : string;
   notes_hash : string;
+  review_request_id : string option;
 }
 
 type harness_calibration = {
@@ -337,6 +338,12 @@ let decode_harness_verdict_row_graphql
   if String.equal task_id "" then
     Error "harnessHealth.recentVerdicts[].taskId must not be blank"
   else
+    let* review_request_id =
+      match row.verification_id with
+      | None -> Ok None
+      | Some id ->
+          Result.map Option.some (nonblank_text ~what:"verificationId" id)
+    in
     let decision =
       match row.decision with
       | Harness_health_graphql_t.APPROVE -> Harness_approve
@@ -352,6 +359,7 @@ let decode_harness_verdict_row_graphql
         reason = row.reason;
         evaluator_runtime = row.evaluator_runtime;
         notes_hash = String.trim row.notes_hash;
+        review_request_id;
       }
 
 let decode_harness_health json =

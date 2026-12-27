@@ -79,6 +79,7 @@ type harness_verdict_row = {
   hvr_reason : string;
   hvr_evaluator_runtime : string;
   hvr_notes_hash : string;
+  hvr_verification_id : string option;
 }
 
 type harness_health_snapshot = {
@@ -328,6 +329,9 @@ let verdict_row (item : Eval_calibration.verdict_record) =
     hvr_reason = Harness_note.mask_for_review hvr_reason;
     hvr_evaluator_runtime = item.evaluator_runtime;
     hvr_notes_hash = (item.notes_hash :> string);
+    hvr_verification_id =
+      Option.map (fun (source : Eval_calibration.review_source) -> source.verification_id)
+        item.review_source;
   }
 
 let load_harness_health_snapshot ?since ?until ~base_path () =
@@ -466,6 +470,10 @@ let harness_verdict_row_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (r : harness_verdict_row) -> r.hvr_notes_hash)
+      ; Schema.field "verificationId"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : harness_verdict_row) -> r.hvr_verification_id)
       ]
 
 (* The member health query is cached across readers. Keep individual human

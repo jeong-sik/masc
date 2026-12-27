@@ -2384,6 +2384,7 @@ type HarnessVerdictRow {
   reason: String!
   evaluatorRuntime: String!
   notesHash: String!
+  verificationId: String
 }
 
 type Keeper implements Node {

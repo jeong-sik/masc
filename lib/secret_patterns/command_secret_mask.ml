@@ -308,63 +308,568 @@ let masked text ~first ~last =
       ]
 ;;
 
-(* {1 [name: value]} *)
+(* {1 The quotes of a command} *)
 
 let rec back_while text accepts i =
   if i > 0 && accepts text.[i - 1] then back_while text accepts (i - 1) else i
 ;;
 
+let rec skip_while text accepts i =
+  if i < String.length text && accepts text.[i] then skip_while text accepts (i + 1) else i
+;;
+
 (* A [\] in front of the character at [i] takes its meaning away. *)
 let is_escaped text i = (i - back_while text (Char.equal '\\') i) mod 2 = 1
+
+let is_word_char c = not (is_space c || is_line_end c || is_shell_sign c)
+
+let ends_a_redirect text past =
+  past > 0
+  &&
+  match text.[past - 1] with
+  | '<' | '>' -> true
+  | '-' -> starts_at text (past - 3) "<<-"
+  | '|' | '&' -> starts_at text (past - 2) ">" || starts_at text (past - 2) "<"
+  | _ -> false
+;;
+
+(* What a command can stand behind, when it is the first word of one itself. *)
+let opens_a_command word = List.exists (String.equal word) [ "then"; "do"; "else"; "{" ]
 
 type quote =
   | Double
   | Single
   | Escaping (* [$'x'] *)
 
+(* What makes a shell take a text as one. *)
+type opener =
+  | Quote of quote
+  | Here of { expands : bool } (* a [<<'E'], or a [<<E], which replaces names in the text *)
+
+(* All characters of one text have the same of these. *)
+type quoted =
+  { first : int
+  ; opener : opener
+  ; mutable past : int (* its end, as far as it is read *)
+  }
+
+(* What a [<<] says of the text behind its line. *)
+type here_text =
+  { ending : string (* the line that ends it *)
+  ; strips_tabs : bool (* tabs in front of that line do not count *)
+  ; expands : bool
+  }
+
+(* The [<<] at [i], and the end of its word. None when that is not known. *)
+let here_text_at text i =
+  let strips_tabs = starts_at text (i + 2) "-" in
+  let word = skip_while text is_space (if strips_tabs then i + 3 else i + 2) in
+  let read first ~accepts ~closing ~expands =
+    let last = skip_while text accepts first in
+    let past = last + String.length closing in
+    if last > first
+       && starts_at text last closing
+       && not (past < String.length text && is_word_char text.[past])
+    then Some ({ ending = String.sub text first (last - first); strips_tabs; expands }, past)
+    else None
+  in
+  let is_plain = function
+    | '"' | '\'' | '\\' | '$' | '`' | '\n' -> false
+    | _ -> true
+  in
+  if starts_at text word "\""
+  then read (word + 1) ~accepts:is_plain ~closing:"\"" ~expands:false
+  else if starts_at text word "'"
+  then read (word + 1) ~accepts:is_plain ~closing:"'" ~expands:false
+  else if starts_at text word "\\"
+  then read (word + 1) ~accepts:is_name_char ~closing:"" ~expands:false
+  else read word ~accepts:is_name_char ~closing:"" ~expands:true
+;;
+
+(* The end of the text from [start], and the end of the line that ends it. A line goes on
+   behind a [\]. *)
+let here_text_past text start { ending; strips_tabs; expands } =
+  let rec read i ~goes_on =
+    let line_past = skip_while text (fun c -> not (Char.equal c '\n')) i in
+    let first = if strips_tabs then skip_while text (Char.equal '\t') i else i in
+    if (not goes_on) && line_past - first = String.length ending && starts_at text first ending
+    then Some (max start (i - 1), line_past)
+    else if line_past = String.length text
+    then None
+    else read (line_past + 1) ~goes_on:(expands && is_escaped text line_past)
+  in
+  read start ~goes_on:false
+;;
+
+(* The end of the [${..}] at [i]. None when a sign in it can end it earlier or later. *)
+let braces_past text i =
+  let opens_another i =
+    i < String.length text
+    &&
+    match text.[i] with
+    | '(' | '{' | '[' | '\'' | '"' -> true
+    | _ -> false
+  in
+  let is_plain = function
+    | '"' | '\\' | '`' | '$' | '{' | '}' | '\n' -> false
+    | _ -> true
+  in
+  let rec read i =
+    if i >= String.length text then None
+    else (
+      match text.[i] with
+      | '}' -> Some (i + 1)
+      | '\\' -> read (i + 2)
+      | '"' ->
+        (* [${A:-"b"}] *)
+        let closing = skip_while text is_plain (i + 1) in
+        if starts_at text closing "\"" then read (closing + 1) else None
+      | '\'' | '`' | '{' | '\n' -> None
+      | '$' when opens_another (i + 1) -> None
+      | _ -> read (i + 1))
+  in
+  read (i + 2)
+;;
+
+(* The end of the [`..`] at [i] in double quotes. None when it holds a [\] or a line end. *)
+let ticks_past text i =
+  let closing =
+    skip_while
+      text
+      (function
+        | '`' | '\\' | '\n' -> false
+        | _ -> true)
+      (i + 1)
+  in
+  if starts_at text closing "`" then Some (closing + 1) else None
+;;
+
+(* The backtick that closes the one in front of [i]. A shell looks for it before it reads
+   what is between them. None when a [\] there stands for another one. *)
+let rec closing_tick text i ~stop =
+  if i >= stop then None
+  else (
+    match text.[i] with
+    | '`' -> Some i
+    | '\\' when List.exists (starts_at text (i + 1)) [ "\\"; "`"; "$" ] -> None
+    | '\\' -> closing_tick text (i + 2) ~stop
+    | _ -> closing_tick text (i + 1) ~stop)
+;;
+
+(* The sign that closes the text in single quotes that goes on at [i], or [stop]. *)
+let rec closing_quote text i ~escapes ~stop =
+  if i >= stop then stop
+  else (
+    match text.[i] with
+    | '\'' -> i
+    | '\\' when escapes -> closing_quote text (i + 2) ~escapes ~stop
+    | _ -> closing_quote text (i + 1) ~escapes ~stop)
+;;
+
+(* A [$'x'] with a [\'] in it. dash knows no [$'x'], and the text ends there for it. *)
+let rec holds_escaped_quote text i ~stop =
+  i < stop
+  &&
+  if Char.equal text.[i] '\\'
+  then starts_at text (i + 1) "'" || holds_escaped_quote text (i + 2) ~stop
+  else holds_escaped_quote text (i + 1) ~stop
+;;
+
+let rec comment_past text i ~stop =
+  if i < stop && not (is_line_end text.[i]) then comment_past text (i + 1) ~stop else i
+;;
+
+let rec holds_line_end text i ~stop =
+  i < stop && (Char.equal text.[i] '\n' || holds_line_end text (i + 1) ~stop)
+;;
+
+(* Whether a backtick is open, and the place of the one that closes it. *)
+type ticks =
+  | No_ticks
+  | Ticks of int
+  | Ticks_around of int (* in front of the [$(] in double quotes that the place is in *)
+
+(* What is open at a place outside of quotes. *)
+type opened =
+  { parentheses : int
+  ; is_sum : bool (* a [((] is one of them *)
+  ; ticks : ticks
+  ; here_texts : here_text list (* the texts behind this line, the last one first *)
+  ; nesting : nesting option
+  }
+
+(* The [$(] in double quotes that a place is in. It has quotes of its own, and all of it is a
+   part of the text around it. *)
+and nesting =
+  { outermost : quoted
+  ; opened_at : int (* the [$(] in the outermost text *)
+  ; around : opened
+  }
+
+let nothing_open =
+  { parentheses = 0; is_sum = false; ticks = No_ticks; here_texts = []; nesting = None }
+;;
+
+type marks =
+  { quoted : quoted option array (* the quoted text that each character is in *)
+  ; nested : (int, int) Hashtbl.t
+    (* the end of each [$(] in double quotes that is in no other one, by its start *)
+  ; tick_ends : (int, int) Hashtbl.t
+    (* the backtick that closes each one that opens outside of quotes, by the place behind it *)
+  ; last_quoted : quoted option
+  ; read_to : int
+    (* The quotes behind this are not known: a sign there is not read, as the [)] of a [case]
+       in a [$(], or no shell reads on. *)
+  }
+
+(* The line that ends a text behind a [<<] can be missing. It is looked for in all that
+   follows, so only this often: the time stays in line with the length. *)
+let most_missing_ends = 8
+
+(* With [~guesses] a sign that is not read counts as a letter. *)
+let read_marks text ~guesses =
+  let len = String.length text in
+  let quoted = Array.make len None in
+  let nested = Hashtbl.create 1 in
+  let tick_ends = Hashtbl.create 1 in
+  let last_quoted = ref None in
+  let missing_ends = ref 0 in
+  let starts first opener =
+    let part = { first; opener; past = first } in
+    last_quoted := Some part;
+    part
+  in
+  let mark part i past =
+    let past = min past len in
+    let marked = Some part in
+    for j = i to past - 1 do
+      quoted.(j) <- marked
+    done;
+    part.past <- past
+  in
+  let mark_nested opened i past =
+    match opened.nesting with
+    | None -> ()
+    | Some { outermost; _ } -> mark outermost i past
+  in
+  let limit opened =
+    match opened.ticks with
+    | No_ticks -> len
+    | Ticks stop | Ticks_around stop -> stop
+  in
+  let starts_word i = i = 0 || not (is_word_char text.[i - 1] || is_escaped text (i - 1)) in
+  let names_case i =
+    starts_word i
+    && starts_at text i "case"
+    && not (i + 4 < len && is_word_char text.[i + 4])
+  in
+  (* Without its [)] a [$(] says nothing of the quotes in it. *)
+  let ends opened i =
+    match opened.nesting with
+    | None -> i
+    | Some { outermost; opened_at; _ } ->
+      Array.fill quoted opened_at (len - opened_at) None;
+      outermost.past <- opened_at;
+      opened_at
+  in
+  (* The end of the last of the texts behind the line that ends at [line_past]. *)
+  let rec here_texts_past here_texts ~line_past ~is_nested =
+    match here_texts with
+    | [] -> Some line_past
+    | _ :: _ when line_past >= len -> Some len
+    | here_text :: later ->
+      let first = line_past + 1 in
+      let mark_text past =
+        if not is_nested
+        then mark (starts first (Here { expands = here_text.expands })) first past
+      in
+      let found =
+        if !missing_ends < most_missing_ends then here_text_past text first here_text else None
+      in
+      (match found with
+       | Some (past, line_past) ->
+         mark_text past;
+         here_texts_past later ~line_past ~is_nested
+       | None ->
+         incr missing_ends;
+         mark_text len;
+         if is_nested then None else Some len)
+  in
+  let rec outside i opened =
+    if i >= len then ends opened len
+    else (
+      match text.[i] with
+      | '\\' -> steps_to (i + 2) i opened
+      | '`' ->
+        (match opened.ticks with
+         | Ticks _ -> steps_to (i + 1) i { opened with ticks = No_ticks }
+         (* It closes the one in front of the [$(], which is still open. *)
+         | Ticks_around _ -> does_not_know i { opened with ticks = No_ticks }
+         | No_ticks ->
+           (match closing_tick text (i + 1) ~stop:len with
+            | Some stop ->
+              Hashtbl.replace tick_ends (i + 1) stop;
+              steps_to (i + 1) i { opened with ticks = Ticks stop }
+            | None -> does_not_know i opened))
+      | '"' ->
+        mark_nested opened i (i + 1);
+        (match opened.nesting with
+         | None -> inside (i + 1) opened (starts (i + 1) (Quote Double))
+         | Some { outermost; _ } -> inside (i + 1) opened outermost)
+      | '\'' -> single_quotes i opened ~first:(i + 1) Single
+      | '$' when starts_at text i "$'" -> single_quotes i opened ~first:(i + 2) Escaping
+      (* [$$] is a number. In front of a ['] zsh reads the second [$] with the quote. *)
+      | '$' when starts_at text i "$$" && not (starts_at text (i + 2) "'") ->
+        steps_to (i + 2) i opened
+      (* [$(b)#] goes on, and a [#] behind [(b)] starts a comment. *)
+      | '#' when starts_at text (i - 1) ")" -> does_not_know i opened
+      | '#' when starts_word i ->
+        let is_comment =
+          match opened.ticks with
+          | Ticks _ -> true
+          (* Behind a [`b`] the word goes on. *)
+          | No_ticks | Ticks_around _ -> not (starts_at text (i - 1) "`")
+        in
+        let stop = if is_comment then limit opened else i + 1 in
+        steps_to (comment_past text (i + 1) ~stop) i opened
+      | '(' ->
+        let is_sum = opened.is_sum || starts_at text (i + 1) "(" in
+        steps_to (i + 1) i { opened with parentheses = opened.parentheses + 1; is_sum }
+      | ')' when opened.parentheses > 0 ->
+        let parentheses = opened.parentheses - 1 in
+        steps_to (i + 1) i { opened with parentheses; is_sum = opened.is_sum && parentheses > 0 }
+      | ')' ->
+        (match opened.nesting with
+         | None -> outside (i + 1) opened
+         | Some nesting -> closes_nesting i opened nesting)
+      | '<' when starts_at text i "<<<" -> steps_to (i + 3) i opened
+      | '<' when starts_at text i "<<" ->
+        let found =
+          match opened.ticks with
+          | No_ticks when not opened.is_sum -> here_text_at text i
+          | No_ticks | Ticks _ | Ticks_around _ -> None
+        in
+        (match found with
+         | Some (here_text, past) ->
+           steps_to past i { opened with here_texts = here_text :: opened.here_texts }
+         | None when guesses -> steps_to (i + 2) i opened
+         | None -> ends opened i)
+      | '\n' when not (List.is_empty opened.here_texts) ->
+        (match opened.ticks with
+         (* The line goes on behind the [`..`]. *)
+         | Ticks _ -> does_not_know i opened
+         | No_ticks | Ticks_around _ ->
+           let here_texts = List.rev opened.here_texts in
+           let opened = { opened with here_texts = [] } in
+           let is_nested = Option.is_some opened.nesting in
+           (match here_texts_past here_texts ~line_past:i ~is_nested with
+            | Some past -> steps_to past i opened
+            | None -> does_not_know i opened))
+      (* The [)] behind a pattern of a [case] closes nothing. *)
+      | 'c' when Option.is_some opened.nesting && names_case i -> does_not_know i opened
+      | _ -> steps_to (i + 1) i opened)
+
+  and steps_to past i opened =
+    mark_nested opened i past;
+    outside past opened
+
+  and does_not_know i opened = if guesses then steps_to (i + 1) i opened else ends opened i
+
+  and single_quotes i opened ~first quote =
+    let stop = limit opened in
+    let closing = closing_quote text first ~escapes:(quote = Escaping) ~stop in
+    let is_unclear =
+      match quote with
+      | Escaping when holds_escaped_quote text first ~stop:closing -> true
+      | Double | Single | Escaping ->
+        (* It hides the start of a text behind a [<<]. *)
+        (not (List.is_empty opened.here_texts)) && holds_line_end text first ~stop:closing
+    in
+    if is_unclear && not guesses
+    then ends opened i
+    else (
+      if Option.is_none opened.nesting then mark (starts first (Quote quote)) first closing;
+      steps_to (min (closing + 1) stop) i opened)
+
+  and closes_nesting i opened { outermost; opened_at; around } =
+    let is_whole =
+      match opened.ticks with
+      | No_ticks | Ticks_around _ -> List.is_empty opened.here_texts
+      | Ticks _ -> false
+    in
+    if is_whole || guesses
+    then (
+      mark outermost i (i + 1);
+      if Option.is_none around.nesting then Hashtbl.replace nested opened_at (i + 1);
+      (* A guess can have gone over the backtick that closes the one around. *)
+      let around = if limit around > i then around else { around with ticks = No_ticks } in
+      inside (i + 1) around outermost)
+    else ends opened i
+
+  (* In the double quotes that [part] is in. *)
+  and inside i opened part =
+    if i >= len then ends opened len
+    else (
+      match text.[i] with
+      | '"' ->
+        mark_nested opened i (i + 1);
+        outside (i + 1) opened
+      | '\\' -> goes_on_to (i + 2) i opened part
+      | '`' ->
+        (match opened.ticks with
+         | Ticks _ -> outside i opened
+         | Ticks_around _ -> does_not_know_inside i { opened with ticks = No_ticks } part
+         | No_ticks ->
+           (match ticks_past text i with
+            | Some past -> goes_on_to past i opened part
+            | None -> does_not_know_inside i opened part))
+      | '$' when starts_at text i "$(" ->
+        let opened_at =
+          match opened.nesting with
+          | None -> i
+          | Some { opened_at; _ } -> opened_at
+        in
+        let ticks =
+          match opened.ticks with
+          | No_ticks -> No_ticks
+          | Ticks stop | Ticks_around stop -> Ticks_around stop
+        in
+        mark part i (i + 2);
+        outside
+          (i + 2)
+          { nothing_open with ticks; nesting = Some { outermost = part; opened_at; around = opened } }
+      | '$' when starts_at text i "${" ->
+        (match braces_past text i with
+         | Some past when past <= limit opened -> goes_on_to past i opened part
+         | Some _ | None -> does_not_know_inside i opened part)
+      | '$' when starts_at text i "$[" -> does_not_know_inside i opened part
+      | '\n' when not (List.is_empty opened.here_texts) -> does_not_know_inside i opened part
+      | _ -> goes_on_to (i + 1) i opened part)
+
+  and goes_on_to past i opened part =
+    mark part i past;
+    inside past opened part
+
+  and does_not_know_inside i opened part =
+    if guesses then goes_on_to (i + 1) i opened part else ends opened i
+  in
+  let read_to = outside 0 nothing_open in
+  { quoted; nested; tick_ends; last_quoted = !last_quoted; read_to }
+;;
+
+(* What is known of the command that a word is in. *)
+type command =
+  | First_word (* the word is the first one *)
+  | Second_word
+  | Says
+    (* it runs none of its words: [echo], and a line of a log, of a settings file or of JSON,
+       as [INFO: a], [header = a] and [{"a": 1}] *)
+  | Runs (* it can do anything with them *)
+  | Not_known
+    (* behind a [)], a backtick or a [\n] with no quotes, which is a line end in printed JSON *)
+
 (* The part of a word in front of a character. *)
 type word =
   { word_from : int
   ; has_quote_sign : bool
   ; has_code_sign : bool (* a [=], or a space or a shell sign that is quoted *)
+  ; command : command
   }
+
+(* The words that a header has in front of a value: a shell would run the first of them. *)
+let is_a_scheme name =
+  List.exists (String.equal (String.lowercase_ascii name)) [ "basic"; "bearer"; "token"; "digest" ]
+;;
+
+module Names = Set.Make (String)
 
 (* A text with its quotes read. Every name in the text asks about the same words,
    so what is read of them is kept: the time stays in line with the length. *)
 type reading =
   { text : string
-  ; quoted_from : int array (* where the quoted text around each character starts, or -1 *)
-  ; quotes : (int, quote) Hashtbl.t (* the sign of each quoted text, by its start *)
-  ; read_to : int (* the quotes behind this are not known *)
+  ; marks : marks
+  ; guess : reading Lazy.t option (* what the quotes can be, when some are not known *)
   ; words : word array Lazy.t (* for each place in the text, and its end *)
+  ; own_names : Names.t Lazy.t
+    (* of the whole text that this one is in: a shell can hand on what it knows *)
   ; inside : (int, (reading * int array) option) Hashtbl.t
     (* the quoted texts as a shell gets them, by their start *)
+  ; joined : (int, joined) Hashtbl.t (* the text that each of them is a part of, the same way *)
   ; texts_followed : (int, bool) Hashtbl.t (* {!follows_a_text}, by the place *)
-  ; double_ends : int array Lazy.t (* {!value_ends} for each quote sign *)
+  ; line_ends : int array Lazy.t (* {!next_places} of a line end *)
+  ; broken_from : int option Lazy.t (* {!last_command} *)
+  ; double_ends : int array Lazy.t (* {!ends_a_value} for each quote sign *)
   ; single_ends : int array Lazy.t
   }
 
-let is_quoted { quoted_from; _ } i = i >= 0 && i < Array.length quoted_from && quoted_from.(i) >= 0
-let is_word_char c = not (is_space c || is_line_end c || is_shell_sign c)
+(* The quoted texts of one word that a shell joins, as in ['a'"b"c]. *)
+and joined =
+  { joined_from : int
+  ; places : int array (* where each character from there on is in the joined text *)
+  ; is_argument : bool (* and not a text behind a [<<] *)
+  ; inner : reading Lazy.t
+  }
+
+let quoted_at { marks = { quoted; _ }; _ } i =
+  if i >= 0 && i < Array.length quoted then quoted.(i) else None
+;;
+
+let is_quoted reading i = Option.is_some (quoted_at reading i)
+
+(* The command at [i], where a word starts, from the word in front of it. *)
+let command_at text i { word_from; command; _ } =
+  let behind_a_word word =
+    match command with
+    | First_word when String.equal word "" || opens_a_command word -> First_word
+    | First_word when String.equal word "echo" || String.ends_with ~suffix:":" word -> Says
+    | First_word -> Second_word
+    | Second_word when String.equal word "" -> Second_word
+    | Second_word when String.equal word "=" -> Says
+    | Second_word -> Runs
+    | (Says | Runs | Not_known) as command -> command
+  in
+  match text.[i - 1] with
+  | '\n' -> First_word
+  | (';' | '|' | '&' | '(') when not (ends_a_redirect text i) -> First_word
+  | ')' | '`' -> Not_known
+  | c when is_space c -> behind_a_word (String.sub text word_from (i - 1 - word_from))
+  | _ ->
+    (match command with
+     | First_word | Second_word -> Not_known
+     | (Says | Runs | Not_known) as command -> command)
+;;
 
 (* Where the word that goes on at each place, outside of quotes, starts. *)
 let read_words text ~is_quoted =
   let len = String.length text in
-  let words = Array.make (len + 1) { word_from = 0; has_quote_sign = false; has_code_sign = false } in
+  let words =
+    Array.make
+      (len + 1)
+      { word_from = 0; has_quote_sign = false; has_code_sign = false; command = First_word }
+  in
   let is_escaped = ref false in
   for i = 1 to len do
     let c = text.[i - 1] in
     let goes_on = is_word_char c || is_quoted (i - 1) || !is_escaped in
+    let is_written_end =
+      !is_escaped && (Char.equal c 'n' || Char.equal c 'r') && not (is_quoted (i - 1))
+    in
     words.(i)
-      <- (if starts_at text (i - 2) "\\\n" then words.(i - 2)
+      <- (if Char.equal c '\n' && !is_escaped then words.(i - 2)
           else if goes_on
           then (
             let word = words.(i - 1) in
             { word with
               has_quote_sign = word.has_quote_sign || Char.equal c '"' || Char.equal c '\''
             ; has_code_sign = word.has_code_sign || Char.equal c '=' || not (is_word_char c)
+            ; command = (if is_written_end then Not_known else word.command)
             })
-          else { word_from = i; has_quote_sign = false; has_code_sign = false });
+          else
+            { word_from = i
+            ; has_quote_sign = false
+            ; has_code_sign = false
+            ; command = command_at text i words.(i - 1)
+            });
     is_escaped := Char.equal c '\\' && not !is_escaped
   done;
   words
@@ -372,104 +877,108 @@ let read_words text ~is_quoted =
 
 let word_at reading i = (Lazy.force reading.words).(i)
 
-(* For each place the next [sign], or the next character that ends a value or says that
-   the text is more than one. *)
-let value_ends text sign =
-  let len = String.length text in
-  let ends = Array.make (len + 1) len in
-  for i = len - 1 downto 0 do
-    let c = text.[i] in
-    ends.(i)
-      <- (if Char.equal c sign || not (is_word_char c) || is_more_than_a_value c
-          then i
-          else ends.(i + 1))
-  done;
-  ends
+let quote_sign = Re.(compile (alt [ str "\\\n"; set "\"'\\" ]))
+let without_quote_signs text = Re.replace_string quote_sign ~by:"" text
+
+(* The names that a text gives a meaning of its own: [Bearer() { "$@"; }], [function Bearer {] and
+   [alias Cookie:='']. In [() => x], [f();], [a = f()] and [new Token()] of another language there
+   is none. An [alias] counts as one itself: a variable can hold the names that it sets. *)
+let own_names =
+  let open Re in
+  let blank = set " \t" in
+  let functions =
+    compile
+      (seq
+         [ group (opt (alt [ str "new "; str "= " ]))
+         ; group (rep1 (compl [ set " \t\r\n;|&(){}<>=,$" ]))
+         ; rep blank
+         ; char '('
+         ; rep blank
+         ; char ')'
+         ; rep blank
+         ; group (opt (set "=:,;)."))
+         ])
+  in
+  let name = group (rep1 (compl [ set " \t\r\n;|&(){}=" ])) in
+  let behind_function = compile (seq [ bow; str "function"; rep1 blank; name ]) in
+  let alias = compile (seq [ bow; str "alias"; eow ]) in
+  let before_equals = compile (seq [ name; char '=' ]) in
+  let is_a_function found =
+    String.equal (Re.Group.get found 1) "" && String.equal (Re.Group.get found 3) ""
+  in
+  fun text ->
+    let text = without_quote_signs text in
+    let words = Secret_patterns.with_ascii_words text in
+    let names re = List.map (fun found -> Re.Group.get found 1) (all re words) in
+    let functions =
+      List.filter is_a_function (all functions text)
+      |> List.map (fun found -> Re.Group.get found 2)
+    in
+    let aliases = if execp alias words then "alias" :: names before_equals else [] in
+    Names.of_list (List.concat [ functions; names behind_function; aliases ])
 ;;
 
-(* A [$(], a [${] or a backtick in double quotes and a [<<] have quotes of their
-   own, so the reading ends there, and what is behind counts as not quoted. *)
-let read_quotes text =
+(* Where the last command starts, when a quote in it opens a text that has no end, as the one of
+   [don't] in a program text. No shell runs that command. *)
+let last_command text { quoted; last_quoted; _ } =
+  let starts_a_line i =
+    i = 0
+    || (Char.equal text.[i - 1] '\n'
+        && Option.is_none quoted.(i - 1)
+        && not (is_escaped text (i - 1)))
+  in
+  let rec line_start i = if starts_a_line i then i else line_start (i - 1) in
+  match last_quoted with
+  | Some { first; past; _ } when past = String.length text -> Some (line_start first)
+  | Some _ | None -> None
+;;
+
+(* For each place the next character that [accepts] takes, or the end of the text. *)
+let next_places text accepts =
   let len = String.length text in
-  let quoted_from = Array.make len (-1) in
-  let quotes = Hashtbl.create 1 in
-  let quoted i ~first = if i < len then quoted_from.(i) <- first in
-  let starts_word i =
-    i = 0 || not (is_word_char text.[i - 1] || is_escaped text (i - 1))
-  in
-  let in_backticks = ref false in
-  let rec outside i =
-    if i >= len then len
-    else (
-      match text.[i] with
-      | '\\' -> outside (i + 2)
-      | '`' ->
-        in_backticks := not !in_backticks;
-        outside (i + 1)
-      | '"' -> opens Double (i + 1)
-      | '\'' -> opens Single (i + 1)
-      | '$' when starts_at text i "$$" -> outside (i + 2)
-      | '$' when starts_at text i "$'" -> opens Escaping (i + 2)
-      (* [$(b)#] goes on, and a [#] behind [(b)] starts a comment, as one behind the
-         first backtick of [`# b`] does. *)
-      | '#' when starts_at text (i - 1) ")" -> i
-      | '#' when starts_at text (i - 1) "`" -> if !in_backticks then i else outside (i + 1)
-      | '#' when starts_word i -> comment i
-      | '<' when starts_at text i "<<<" -> outside (i + 3)
-      | '<' when starts_at text i "<<" -> i
-      | _ -> outside (i + 1))
-  and comment i =
-    if i >= len then len else if is_line_end text.[i] then outside i else comment (i + 1)
-  and opens quote first =
-    Hashtbl.replace quotes first quote;
-    match quote with
-    | Double -> double first ~first
-    | Single | Escaping -> single first ~first ~escapes:(quote = Escaping)
-  and double i ~first =
-    if i >= len then len
-    else (
-      match text.[i] with
-      | '"' -> outside (i + 1)
-      | '`' -> i
-      | '$' when starts_at text i "$(" || starts_at text i "${" -> i
-      | '\\' ->
-        quoted i ~first;
-        quoted (i + 1) ~first;
-        double (i + 2) ~first
-      | _ ->
-        quoted i ~first;
-        double (i + 1) ~first)
-  and single i ~first ~escapes =
-    if i >= len then len
-    else (
-      match text.[i] with
-      | '\'' -> outside (i + 1)
-      | '\\' when escapes ->
-        quoted i ~first;
-        quoted (i + 1) ~first;
-        single (i + 2) ~first ~escapes
-      | _ ->
-        quoted i ~first;
-        single (i + 1) ~first ~escapes)
-  in
-  let read_to = outside 0 in
-  let is_quoted i = quoted_from.(i) >= 0 in
+  let places = Array.make (len + 1) len in
+  for i = len - 1 downto 0 do
+    places.(i) <- (if accepts text.[i] then i else places.(i + 1))
+  done;
+  places
+;;
+
+(* [sign], and what ends a value or says that the text is more than one. *)
+let ends_a_value ~sign c =
+  Char.equal c sign || (not (is_word_char c)) || is_more_than_a_value c
+;;
+
+let rec read text ~guesses ~own_names =
+  let marks = read_marks text ~guesses in
+  let is_quoted i = Option.is_some marks.quoted.(i) in
+  let words = lazy (read_words text ~is_quoted) in
   { text
-  ; quoted_from
-  ; quotes
-  ; read_to
-  ; words = lazy (read_words text ~is_quoted)
+  ; marks
+  ; guess =
+      (if guesses || marks.read_to = String.length text then None
+       else Some (lazy (read text ~guesses:true ~own_names)))
+  ; words
+  ; own_names
   ; inside = Hashtbl.create 1
+  ; joined = Hashtbl.create 1
   ; texts_followed = Hashtbl.create 1
-  ; double_ends = lazy (value_ends text '"')
-  ; single_ends = lazy (value_ends text '\'')
+  ; line_ends = lazy (next_places text is_line_end)
+  ; broken_from = lazy (last_command text marks)
+  ; double_ends = lazy (next_places text (ends_a_value ~sign:'"'))
+  ; single_ends = lazy (next_places text (ends_a_value ~sign:'\''))
   }
 ;;
 
-(* The quoted text from [first] to [past] as a shell gives it to the command, and
-   the place in it of each character. None when a [$'x'] has an escape that is not
-   read here: [\x3e] is a [>]. *)
-let without_quoting text quote ~first ~past =
+let read_quotes text = read text ~guesses:false ~own_names:(lazy (own_names text))
+
+(* A text in quotes in the text of a reading. *)
+let read_inside { own_names; _ } text = read text ~guesses:false ~own_names
+let defines_no_name { own_names; _ } = Names.is_empty (Lazy.force own_names)
+
+(* The quoted text as a shell gives it to the command, and the place in it of each character.
+   What stands in a [$(] is a command of its own and stays as it is. None when a [$'x'] has an
+   escape that is not read here: [\x3e] is a [>]. *)
+let without_quoting { text; marks = { nested; _ }; _ } { first; opener; past } =
   let out = Buffer.create (past - first) in
   let places = Array.make (past - first + 1) 0 in
   let place i = places.(i - first) <- Buffer.length out in
@@ -483,19 +992,29 @@ let without_quoting text quote ~first ~past =
         Option.iter (Buffer.add_char out) shown;
         read (i + 2)
       in
-      match quote, text.[i], next with
-      | Double, '\\', Some '\n' -> escape None
-      | Double, '\\', Some ('"' | '\\' | '$' | '`')
-      | Escaping, '\\', Some ('"' | '\\' | '\'') -> escape next
-      | Escaping, '\\', Some 'n' -> escape (Some '\n')
-      | Escaping, '\\', Some 't' -> escape (Some '\t')
-      | Escaping, '\\', _ -> None
-      | (Double | Single | Escaping), c, _ ->
+      match opener, text.[i], next with
+      | (Quote Double | Here { expands = true }), '\\', Some '\n' -> escape None
+      | Quote Double, '\\', Some '"'
+      | (Quote Double | Here { expands = true }), '\\', Some ('\\' | '$' | '`')
+      | Quote Escaping, '\\', Some ('"' | '\\' | '\'') -> escape next
+      | Quote Escaping, '\\', Some 'n' -> escape (Some '\n')
+      | Quote Escaping, '\\', Some 't' -> escape (Some '\t')
+      | Quote Escaping, '\\', _ -> None
+      | Quote Double, '$', Some '(' ->
+        let stop = Option.value (Hashtbl.find_opt nested i) ~default:(i + 1) in
+        for j = i to stop - 1 do
+          place j;
+          Buffer.add_char out text.[j]
+        done;
+        read stop
+      | (Quote (Double | Single | Escaping) | Here _), c, _ ->
         Buffer.add_char out c;
         read (i + 1))
   in
   read first
 ;;
+
+(* {1 [name: value]} *)
 
 (* The start of the quote signs that end at [past]. *)
 let rec back_quote_signs text past =
@@ -594,37 +1113,46 @@ let mapped_value reading ~cut ~around from =
   else None
 ;;
 
-(* Whether the word has a quoted part before [i]. A shell that reads the word
-   again sees the parts as one text: [bash -c "sudo "-p" password: run"]. *)
+(* Whether the quoted text is the first part of its word. A shell that reads the word again
+   sees the parts as one text: [bash -c "sudo "-p" password: run"]. *)
 let is_glued reading i = (word_at reading i).has_quote_sign
+
+(* A text in quotes can hold others, as in [bash -c "ssh h 'run'"], and each is read again. A
+   deeper one than this is not looked for, so that the time stays in line with the length. *)
+let deepest_text = 8
 
 (* The innermost quoted text around [i], and where [i] and [start], which is not
    in front of it, are in it; none if the text is only a part of its word. A shell
    can read that text again, as [bash -c] and [ssh] do. *)
-let rec innermost reading i ~start =
-  if not (is_quoted reading i) then Some (reading, i, start)
-  else (
-    let first = reading.quoted_from.(i) in
-    if is_glued reading (first - 1) then None
-    else (
+let innermost reading i ~start =
+  let inside reading part =
+    match Hashtbl.find_opt reading.inside part.first with
+    | Some inside -> inside
+    | None ->
       let inside =
-        match Hashtbl.find_opt reading.inside first with
-        | Some inside -> inside
-        | None ->
-          let len = String.length reading.text in
-          let rec past i = if i < len && reading.quoted_from.(i) = first then past (i + 1) else i in
-          let inside =
-            without_quoting reading.text (Hashtbl.find reading.quotes first) ~first ~past:(past i)
-            |> Option.map (fun (text, places) -> read_quotes text, places)
-          in
-          Hashtbl.add reading.inside first inside;
-          inside
+        without_quoting reading part
+        |> Option.map (fun (text, places) -> read_inside reading text, places)
       in
-      match inside with
-      | None -> None
-      | Some (inner, places) ->
-        let place i = places.(min (i - first) (Array.length places - 1)) in
-        innermost inner (place i) ~start:(place start)))
+      Hashtbl.add reading.inside part.first inside;
+      inside
+  in
+  let is_a_part reading { first; opener; _ } =
+    match opener with
+    | Quote _ -> is_glued reading (first - 1)
+    | Here _ -> false
+  in
+  let rec read reading i ~start ~depth =
+    match quoted_at reading i with
+    | None -> Some (reading, i, start)
+    | Some part when depth = 0 || is_a_part reading part -> None
+    | Some part ->
+      (match inside reading part with
+       | None -> None
+       | Some (inner, places) ->
+         let place i = places.(min (i - part.first) (Array.length places - 1)) in
+         read inner (place i) ~start:(place start) ~depth:(depth - 1))
+  in
+  read reading i ~start ~depth:deepest_text
 ;;
 
 (* A word that takes the next one as its value, or says that code is next. *)
@@ -646,9 +1174,6 @@ let is_echo_option word =
        (String.sub word 1 (String.length word - 1))
 ;;
 
-(* What a command can stand behind, when it is the first word of one itself. *)
-let opens_a_command word = List.exists (String.equal word) [ "then"; "do"; "else"; "{" ]
-
 (* The end of the word in front of the spaces that end at [i], and whether there
    are any. *)
 let before_unquoted_spaces reading i =
@@ -664,23 +1189,13 @@ let before_unquoted_spaces reading i =
   loop i ~spaced:false
 ;;
 
-let ends_a_redirect text past =
-  past > 0
-  &&
-  match text.[past - 1] with
-  | '<' | '>' -> true
-  | '-' -> starts_at text (past - 3) "<<-"
-  | '|' | '&' -> starts_at text (past - 2) ">" || starts_at text (past - 2) "<"
-  | _ -> false
-;;
-
 (* Whether the word that ends at [past] is an option of [echo], and that [echo] is
    what runs. It takes no value for these, and prints all that is behind them. Where
    the quotes are not known, the word may be a part of another. *)
 let rec is_option_of_echo reading past =
   let start = (word_at reading past).word_from in
   is_echo_option (String.sub reading.text start (past - start))
-  && past <= reading.read_to
+  && past <= reading.marks.read_to
   &&
   let past = fst (before_unquoted_spaces reading start) in
   let start = (word_at reading past).word_from in
@@ -742,7 +1257,7 @@ and read_what_is_before reading i =
         | ';' | '|' | '&' | '(' -> not (is_escaped text (past - 1))
         | '{' | '[' | ',' ->
           (* [{user: a,password: b}] *)
-          (past <= reading.read_to || not (word_at reading past).has_quote_sign)
+          (past <= reading.marks.read_to || not (word_at reading past).has_quote_sign)
           && goes_on_in_a_text reading past
         (* A [)] and a backtick can close a part of the word: [A=$(b)password: run]. *)
         | _ -> false))
@@ -796,7 +1311,7 @@ let names_a_text reading ~start ~before ~after =
   | None -> false
   | Some (reading, at, start) ->
     let text = reading.text in
-    let is_read = at < reading.read_to in
+    let is_read = at < reading.marks.read_to in
     let line_starts_at i =
       i = 0 || (is_line_end text.[i - 1] && not (starts_at text (i - 2) "\\"))
     in
@@ -819,8 +1334,6 @@ let names_a_text reading ~start ~before ~after =
        else follows_a_text reading start)
 ;;
 
-let starts_a_text reading start = names_a_text reading ~start ~before:"" ~after:""
-
 (* Whether the name from [start], behind a written break, is on a line of a text.
    In [printf 'user: a\npassword: b'] it is. A shell that reads
    ['A=a\npassword: run'] sees one word before what runs. *)
@@ -833,86 +1346,481 @@ let names_a_line reading ~start =
     follows_a_text reading start || goes_on_in_a_text reading start
 ;;
 
-(* {1 Arguments that nothing runs} *)
+(* {1 The text that a program gets} *)
 
-(* It sends what it is given, and has no option that runs a program. *)
-let curl = "curl"
-let curl_name = Re.(compile (seq [ bow; str curl; eow ]))
-let quote_sign = Re.(compile (alt [ str "\\\n"; set "\"'\\" ]))
-
-(* The text can say what the name runs, as [curl() { eval "$2"; }] and
-   [alias c"ur"l='bash -c'] do. So it has to stand in no other place than where it is the
-   first word of a command, read with the quote signs and without them. *)
-let names_curl_only_as_a_command text ~calls =
-  List.for_all
-    (fun text -> calls = List.length (Re.all curl_name text))
-    [ text; Re.replace_string quote_sign ~by:"" text ]
+(* What stands between two texts of one word, as in [{"a":"b","c":"d"}]. *)
+let divides_texts = function
+  | '=' | ':' | ',' | '{' | '}' | '[' | ']' | '+' -> true
+  | _ -> false
 ;;
 
-type next_word =
-  | Of_a_command (* the first one *)
-  | Of_curl
-  | Of_curl_redirect (* the target of [<] or [>] *)
-  | Of_another
-
-let sent_arguments text =
+(* The end of the text that goes on at [i] in its word, and the quoted texts that are joined in
+   it. One in a [${..}] is no part of it. *)
+let part_past reading i =
+  let text = reading.text in
   let len = String.length text in
-  let reading = read_quotes text in
-  let goes_on i =
-    i < len && (is_quoted reading i || is_word_char text.[i] || is_escaped text i)
-  in
-  let rec word_past i = if goes_on i then word_past (i + 1) else i in
-  let rec has_unquoted_expansion i ~past =
-    i < past
-    && (((not (is_quoted reading i))
-         && (not (is_escaped text i))
-         &&
-         match text.[i] with
-         | '$' | '{' -> true
-         | _ -> false)
-        || has_unquoted_expansion (i + 1) ~past)
-  in
-  let rec defines_a_function i =
-    if i < len && is_space text.[i] then defines_a_function (i + 1) else starts_at text i "("
-  in
-  let behind_sign i next =
-    match text.[i], next with
-    | ('\n' | ';' | '('), _ -> Of_a_command
-    | ('|' | '&'), (Of_curl | Of_curl_redirect)
-      when starts_at text (i - 1) ">" || starts_at text (i - 1) "<" ->
-      Of_curl_redirect
-    | '&', Of_curl when starts_at text i "&>" -> Of_curl_redirect
-    | ('|' | '&'), _ -> Of_a_command
-    | ('<' | '>'), (Of_curl | Of_curl_redirect) -> Of_curl_redirect
-    | (' ' | '\t'), _ -> next
-    | _, (Of_a_command | Of_curl | Of_curl_redirect | Of_another) -> Of_another
-  in
-  let rec read i next ~calls arguments =
-    if i >= reading.read_to then calls, arguments
-    else if starts_at text i "\\\n" && not (is_quoted reading i)
-    then read (i + 2) next ~calls arguments
-    else if not (goes_on i) then read (i + 1) (behind_sign i next) ~calls arguments
-    else (
-      let past = word_past i in
-      let word = String.sub text i (past - i) in
-      if past > reading.read_to || (past = reading.read_to && reading.read_to < len)
-      then calls, arguments
+  let rec read i parts =
+    match quoted_at reading i with
+    | Some part -> read part.past (part :: parts)
+    | None ->
+      if i >= len || not (is_word_char text.[i]) then i, parts
       else (
-        match next with
-        | Of_curl_redirect -> read past Of_curl ~calls arguments
-        | Of_curl ->
-          let arguments =
-            if has_unquoted_expansion i ~past then arguments else (i, past) :: arguments
-          in
-          read past next ~calls arguments
-        | Of_a_command when opens_a_command word -> read past next ~calls arguments
-        | Of_a_command when String.equal word curl && not (defines_a_function past) ->
-          read past Of_curl ~calls:(calls + 1) arguments
-        | Of_a_command | Of_another -> read past Of_another ~calls arguments))
+        match text.[i] with
+        | '\\' -> read (min len (i + 2)) parts
+        | '[' when starts_at text i mask -> read (i + String.length mask) parts
+        | '$' when starts_at text i "${" ->
+          (match braces_past text i with
+           | Some past -> read past parts
+           | None -> read (i + 1) parts)
+        | c when divides_texts c -> i, parts
+        | _ -> read (i + 1) parts)
   in
-  let calls, arguments = read 0 Of_a_command ~calls:0 [] in
-  if names_curl_only_as_a_command text ~calls then List.rev arguments else []
+  read i []
 ;;
+
+let goes_on reading i =
+  i < String.length reading.text && (is_quoted reading i || is_word_char reading.text.[i])
+;;
+
+(* The end of the word that goes on at [i]. *)
+let rec word_past reading i =
+  let past, _ = part_past reading i in
+  if goes_on reading past then word_past reading (past + 1) else past
+;;
+
+(* The text from [joined_from] to [past] as the program gets it. *)
+let join reading ~joined_from ~past ~is_argument =
+  let text = reading.text in
+  let out = Buffer.create (past - joined_from) in
+  let places = Array.make (past - joined_from + 1) 0 in
+  let place i place_in_text = places.(i - joined_from) <- place_in_text in
+  let rec read i =
+    let from = Buffer.length out in
+    place i from;
+    if i < past
+    then (
+      match quoted_at reading i with
+      | Some part ->
+        (match without_quoting reading part with
+         | Some (shown, inner) ->
+           Array.iteri (fun k place_in_part -> place (part.first + k) (from + place_in_part)) inner;
+           Buffer.add_string out shown
+         | None ->
+           for j = part.first to part.past do
+             place j (from + j - part.first)
+           done;
+           Buffer.add_substring out text part.first (part.past - part.first));
+        read part.past
+      | None ->
+        (match text.[i] with
+         | '\\' when i + 1 < past ->
+           place (i + 1) from;
+           if not (Char.equal text.[i + 1] '\n') then Buffer.add_char out text.[i + 1];
+           read (i + 2)
+         | '"' | '\'' -> read (i + 1)
+         | '$' when i + 1 < past && List.exists (starts_at text (i + 1)) [ "\""; "'" ] ->
+           read (i + 1)
+         | c ->
+           Buffer.add_char out c;
+           read (i + 1)))
+  in
+  read joined_from;
+  let shown = Buffer.contents out in
+  { joined_from; places; is_argument; inner = lazy (read_inside reading shown) }
+;;
+
+(* The end of the word that goes on at [i]. Each quoted text in it is kept with those that it is
+   joined with, all at once: a word can hold many of them, and each of them asks. *)
+let rec join_word reading i =
+  let past, parts = part_past reading i in
+  (match parts with
+   | [] -> ()
+   | { opener; _ } :: _ ->
+     let is_argument =
+       match opener with
+       | Quote _ -> true
+       | Here _ -> false
+     in
+     let joined = join reading ~joined_from:i ~past ~is_argument in
+     List.iter (fun { first; _ } -> Hashtbl.replace reading.joined first joined) parts);
+  if goes_on reading past then join_word reading (past + 1) else past
+;;
+
+let join_words reading =
+  let rec read i = if i < String.length reading.text then read (join_word reading i + 1) in
+  read 0
+;;
+
+(* The text that the program gets the quoted one in. *)
+let text_around reading { first; past; _ } =
+  if Hashtbl.length reading.joined = 0 then join_words reading;
+  match Hashtbl.find_opt reading.joined first with
+  | Some joined -> joined
+  | None ->
+    (* It stands in a [${..}]. *)
+    let joined = join reading ~joined_from:first ~past ~is_argument:true in
+    Hashtbl.replace reading.joined first joined;
+    joined
+;;
+
+let place_inside { joined_from; places; _ } i =
+  places.(max 0 (min (i - joined_from) (Array.length places - 1)))
+;;
+
+(* The other way round: the end of the first [stop] characters of the joined text. *)
+let place_around { joined_from; places; _ } stop =
+  let rec search low high =
+    if low >= high
+    then joined_from + low
+    else (
+      let middle = (low + high) / 2 in
+      if places.(middle) < stop then search (middle + 1) high else search low middle)
+  in
+  search 0 (Array.length places - 1)
+;;
+
+(* Whether the quotes around [i] are the ones a shell sees. Of a text that goes on behind
+   [read_to] they are not known. *)
+let knows reading i =
+  Option.is_none reading.guess
+  || (i < reading.marks.read_to
+      &&
+      match quoted_at reading i with
+      | Some { past; _ } -> past < reading.marks.read_to
+      | None -> true)
+;;
+
+let known_or_guessed reading i =
+  match reading.guess with
+  | Some guess when not (knows reading i) -> Lazy.force guess
+  | Some _ | None -> reading
+;;
+
+(* {1 The flags that a header is given to} *)
+
+let long_header_flags = [ "--header"; "--proxy-header" ]
+
+(* The options of [curl] that can stand in front of the [H] in one word, as in [-sSH]: they take
+   no value. *)
+let takes_no_value = function
+  | '0' .. '4' | '6' | 'a' | 'B' | 'f' | 'g' | 'G' | 'i' | 'I' | 'j' | 'J' | 'k' | 'l' | 'L' | 'M'
+  | 'n' | 'N' | 'O' | 'p' | 'q' | 'R' | 's' | 'S' | 'v' | 'V' | 'Z' | '#' -> true
+  | _ -> false
+;;
+
+let header_flag_past word =
+  let is_long flag = String.equal word flag || String.starts_with ~prefix:(flag ^ "=") word in
+  match List.find_opt is_long long_header_flags with
+  | Some flag -> Some (String.length flag)
+  | None ->
+    let past = skip_while word takes_no_value 1 in
+    if starts_at word 0 "-" && starts_at word past "H" then Some (past + 1) else None
+;;
+
+let is_header_flag word =
+  match header_flag_past word with
+  | Some past -> past = String.length word
+  | None -> false
+;;
+
+let start_of_quotes text name =
+  let first = back_while text is_quote_sign name in
+  if starts_at text (first - 1) "$" then first - 1 else first
+;;
+
+(* Whether the word of the header, or what follows the [=] of a flag, is what [-H] is given. *)
+let is_behind_a_header_flag reading name =
+  let text = reading.text in
+  let past = fst (before_unquoted_spaces reading (start_of_quotes text name)) in
+  let past = if starts_at text (past - 1) "=" then past - 1 else past in
+  let { word_from; _ } = word_at reading past in
+  is_header_flag (String.sub text word_from (past - word_from))
+;;
+
+(* {1 Where the value of a header stands} *)
+
+type place =
+  | Text of int
+  | Next_word of { can_run : bool }
+  | Glued
+  | Prose of int
+
+let line_past reading i = (Lazy.force reading.line_ends).(i)
+
+(* Whether a shell that starts a command at [i] runs no value: [Basic x] runs the scheme, and
+   [sid=x] nothing. *)
+let runs_no_value reading i =
+  let text = reading.text in
+  let is_field_char c = Char.equal c '.' || is_name_char c in
+  let field_past = skip_while text is_field_char i in
+  let scheme_past = skip_while text is_name_char i in
+  let next = skip_while text is_space scheme_past in
+  (field_past > i && starts_at text field_past "=")
+  || (next > scheme_past
+      && next < String.length text
+      && is_a_scheme (String.sub text i (scheme_past - i)))
+;;
+
+(* Whether the word at [i] is in a command that runs none of its words, or in the first word of a
+   command. Not in a text that gives a name a meaning of its own: [echo() { "$2"; }]. *)
+let is_said reading i =
+  let { command; has_code_sign; _ } = word_at reading i in
+  (match command with
+   | Says -> true
+   | First_word -> not has_code_sign
+   | Second_word | Runs | Not_known -> false)
+  && defines_no_name reading
+;;
+
+(* Whether no shell runs the text in quotes at [value], also when it is the next word behind the
+   name. *)
+let is_no_program reading ~name ~value =
+  let text = reading.text in
+  let quotes = if starts_at text value "$" then value + 1 else value in
+  runs_no_value reading (skip_quote_signs text quotes)
+  || is_said reading name
+;;
+
+(* A header that starts a line, an entry of a list or a line of a patch. A carriage return is a
+   letter to a shell. Its flag can be in front of it, as in [--header=Cookie: a]. *)
+let starts_a_line text name ~is_argument =
+  let line_starts_at i = i = 0 || (Char.equal text.[i - 1] '\n' && not (is_escaped text (i - 1))) in
+  let back = back_while text is_space in
+  let is_set = starts_at text (name - 1) "=" in
+  let flag_past = if is_set then name - 1 else if is_argument then back name else name in
+  let flag = back_while text is_name_char flag_past in
+  let first =
+    back (if is_header_flag (String.sub text flag (flag_past - flag)) then flag else name)
+  in
+  line_starts_at first
+  || (match text.[first - 1] with
+      | '-' | '+' | '*' | '#' | '^' -> line_starts_at (back (first - 1))
+      | _ -> false)
+;;
+
+(* [http.extraHeader=Authorization: Basic a], as one argument or as a line. *)
+let is_a_setting reading ~name ~value =
+  let text = reading.text in
+  let is_setting_char = function
+    | '.' | ':' | '/' | '*' | '@' -> true
+    | c -> is_name_char c
+  in
+  starts_at text (name - 1) "="
+  && runs_no_value reading value
+  &&
+  let first = back_while text is_setting_char (name - 1) in
+  first < name - 1 && (first = 0 || Char.equal text.[first - 1] '\n')
+;;
+
+let rec starts_a_word reading name =
+  let text = reading.text in
+  let past, spaced = before_unquoted_spaces reading name in
+  past = 0
+  ||
+  match text.[past - 1] with
+  | '\\' | '<' | '>' -> false
+  | '|' | '&' -> spaced && not (ends_a_redirect text past)
+  | '=' when not spaced ->
+    (* [--header=Cookie:x] *)
+    let flag = back_while text is_name_char (past - 1) in
+    starts_at text flag "-" && starts_a_word reading flag
+  | _ -> spaced
+;;
+
+(* Behind the letters of [f"x"], which a program knows and a shell does not. *)
+let past_sign_letters text i =
+  Prose_text_mask.opening_sign text i ~stop:(String.length text)
+  |> Option.fold ~none:i ~some:fst
+;;
+
+(* The value in [{'Cookie': 'a=b; c=d'}] ends with its quotes. In [sudo -p 'Cookie': 'run'] a
+   program stands there. *)
+let pair_past reading { first; past; _ } ~name ~value =
+  let value = past_sign_letters reading.text value in
+  match quoted_at reading (value + 1) with
+  | Some quoted
+    when first = name
+         && past <= value
+         && quoted.first = value + 1
+         && is_no_program reading ~name ~value -> Some quoted.past
+  | Some _ | None -> None
+;;
+
+(* [Cookie:sid=x] as all of a text. *)
+let is_one_word text ~value =
+  (not (is_space text.[value - 1]))
+  && (not (List.exists (starts_at text value) [ "\""; "'"; "`" ]))
+  && not (String.exists (fun c -> is_space c || is_line_end c) text)
+;;
+
+(* No host or image has a name like [X-Api-Key] or [Cookie]: [http h X-Api-Key:ab/c]. But
+   [curl Cookie:x@h.test/run] has a user of this name, [Cookie:$x] can be any word, and
+   [Cookie::get] is a function in a program. *)
+let is_a_header_word text ~name ~value ~past =
+  let word = String.sub text name (value - name) in
+  let lower = String.lowercase_ascii word in
+  let can_be_another = function
+    | '@' | '$' -> true
+    | _ -> false
+  in
+  ((not (String.equal lower word)) || starts_at lower 0 "x-")
+  && not
+       (names_a_file text value
+        || starts_at text value ":"
+        || Prose_text_mask.holds text value ~stop:past can_be_another)
+;;
+
+(* A header that is one word can be something else: [docker run cookie:v2]. Behind [-H] it is
+   one. A flag in front can have taken the [-H], as in [curl -A -H Cookie:x@h.test/run], so the
+   value ends in front of what can be a host. *)
+let place_in_a_word reading ~name ~value ~past =
+  let text = reading.text in
+  if not (is_behind_a_header_flag reading name || is_a_header_word text ~name ~value ~past)
+  then Glued
+  else if start_of_quotes text name > (word_at reading name).word_from then Text past
+  else (
+    let is_no_host c = not (Char.equal c '@' || is_space c || is_line_end c) in
+    let host = skip_while text is_no_host value in
+    Text (if starts_at text host "@" then min past host else past))
+;;
+
+(* The place of a value behind a name that is in a command. *)
+let place_in_a_command reading ~name ~value =
+  let text = reading.text in
+  let is_glued = not (is_space text.[value - 1]) in
+  let starts = starts_a_word reading name in
+  let rest_past = if starts && is_glued then Some (word_past reading value) else None in
+  if Option.is_none rest_past && not (follows_a_text reading name) then None
+  else (
+    match rest_past with
+    | Some past when not (String.exists is_space (String.sub text value (past - value))) ->
+      Some (place_in_a_word reading ~name ~value ~past)
+    | Some past when starts_at text value "\\ " ->
+      (* [-H Cookie:\ sid=x] *)
+      if is_behind_a_header_flag reading name then Some (Text past) else None
+    | Some _ | None ->
+      if List.exists (starts_at text value) [ "\""; "'"; "$\""; "$'" ]
+         && (is_glued || is_no_program reading ~name ~value)
+      then Some (Text (fst (part_past reading value)))
+      else if starts
+      then Some (Next_word { can_run = not (is_said reading name) })
+      else None)
+;;
+
+let value_place reading ~name ~value =
+  let rec read reading ~name ~value ~is_argument ~is_guess ~depth =
+    let is_guess = is_guess || not (knows reading name) in
+    let reading = known_or_guessed reading name in
+    let text = reading.text in
+    match quoted_at reading name with
+    | Some _ when depth = 0 -> None
+    | Some part ->
+      (match pair_past reading part ~name ~value with
+       | Some past -> Some (Text past)
+       | None -> read_inner reading (text_around reading part) ~name ~value ~is_guess ~depth)
+    | None when value >= String.length text -> None
+    | None when starts_a_line text name ~is_argument || is_a_setting reading ~name ~value ->
+      Some (Text (line_past reading value))
+    (* [printf 'a\nCookie: b']. For a shell that runs the text, the [\n] is a letter. *)
+    | None when Prose_text_mask.is_behind_a_line_end text name ->
+      Some (if is_no_program reading ~name ~value then Text (line_past reading value) else Glued)
+    | None ->
+      (match Hashtbl.find_opt reading.marks.tick_ends name with
+       (* In [`Cookie: a`] a shell runs [Cookie:]. *)
+       | Some tick -> Some (Text (min tick (line_past reading value)))
+       | None -> place_in_a_command reading ~name ~value)
+  and read_inner reading joined ~name ~value ~is_guess ~depth =
+    let inner = Lazy.force joined.inner in
+    let around = place_around joined in
+    let inner_name = place_inside joined name in
+    let inner_value = place_inside joined value in
+    (* Not in [sudo -p 'Cookie': run]. *)
+    let is_in_the_word =
+      inner_value < String.length inner.text || not (is_space reading.text.[value - 1])
+    in
+    if joined.is_argument
+       && inner_name = 0
+       && is_in_the_word
+       && is_one_word inner.text ~value:inner_value
+    then Some (place_in_a_word reading ~name ~value ~past:(around (String.length inner.text)))
+    else (
+      match
+        read
+          inner
+          ~name:inner_name
+          ~value:inner_value
+          ~is_argument:joined.is_argument
+          ~is_guess
+          ~depth:(depth - 1)
+      with
+      | Some (Text stop) -> Some (Text (around stop))
+      | Some (Prose stop) -> Some (Prose (around stop))
+      | Some (Next_word { can_run = false } | Glued) as place -> place
+      | (Some (Next_word { can_run = true }) | None) as place ->
+        (match Lazy.force inner.broken_from with
+         | Some from when inner_name >= from && not (joined.is_argument || is_guess) ->
+           Some (Prose (around (line_past inner inner_value)))
+         | Some _ | None -> place))
+  in
+  read reading ~name ~value ~is_argument:false ~is_guess:false ~depth:deepest_text
+;;
+
+(* {1 The places of all headers} *)
+
+(* Whether the text gives the word there a meaning of its own, so that what is behind it can
+   run. *)
+let is_own { text; own_names; _ } ~first ~past =
+  let word = without_quote_signs (String.sub text first (past - first)) in
+  Names.mem (String.trim word) (Lazy.force own_names)
+;;
+
+let is_own_scheme reading i = is_own reading ~first:i ~past:(skip_while reading.text is_name_char i)
+
+let value_places reading =
+  List.map (fun (name, value) ->
+    if is_own reading ~first:name ~past:value
+    then None
+    else (
+      match value_place reading ~name ~value with
+      (* [function Token { "$@"; }; flock Authorization: Token run] *)
+      | Some (Next_word { can_run = true })
+        when is_own_scheme reading (skip_quote_signs reading.text value) -> None
+      | (Some (Text _ | Next_word _ | Glued | Prose _) | None) as place -> place))
+;;
+
+type token_place =
+  | Given
+  | Can_run
+
+let token_place reading i =
+  let rec read reading i ~is_guess ~depth =
+    let is_guess = is_guess || not (knows reading i) in
+    let reading = known_or_guessed reading i in
+    match quoted_at reading i with
+    | Some _ when depth = 0 -> None
+    | Some part ->
+      let joined = text_around reading part in
+      let sign = i - 1 in
+      let letters = back_while reading.text (String.contains Prose_text_mask.sign_letters) sign in
+      (* [f"Bearer x"] *)
+      let i =
+        if part.first = i && past_sign_letters reading.text letters = sign then letters else i
+      in
+      read (Lazy.force joined.inner) (place_inside joined i) ~is_guess ~depth:(depth - 1)
+    | None when i >= String.length reading.text || not (follows_a_text reading i) -> None
+    | None ->
+      let past = fst (before_unquoted_spaces reading i) in
+      let given = Some (if is_guess then Can_run else Given) in
+      if past = 0 || Char.equal reading.text.[past - 1] '\n' then given
+      else if starts_a_command reading i then None
+      else if (not (is_space reading.text.[i - 1])) || is_said reading i then given
+      else Some Can_run
+  in
+  if is_own_scheme reading i then None
+  else read reading i ~is_guess:false ~depth:deepest_text
+;;
+
+(* {1 The mask of a command} *)
 
 (* The value in the [name: value] whose [:] is at [i], when the name is one of a
    secret. In [{"password":"x"}] name and value are one word, and it is no program.
@@ -940,13 +1848,10 @@ let mapping text ~cut ~reading i =
     else (
       let reading = Lazy.force reading in
       let around =
-        if from < len && is_quoted reading from
-        then (
-          match Hashtbl.find_opt reading.quotes reading.quoted_from.(from) with
-          | Some Double -> "\""
-          | Some Single -> "'"
-          | Some Escaping | None -> "")
-        else ""
+        match quoted_at reading from with
+        | Some { opener = Quote Double; _ } -> "\""
+        | Some { opener = Quote Single; _ } -> "'"
+        | Some { opener = Quote Escaping | Here _; _ } | None -> ""
       in
       match mapped_value reading ~cut ~around from with
       | None -> None

@@ -1,4 +1,5 @@
 module Prose = Prose_text_mask
+module Command = Command_secret_mask
 
 let starts_at = Prose.starts_at
 let cover = Prose.cover
@@ -22,73 +23,62 @@ let is_name_char = function
    a quote, start a shell expansion, or divide one value from the next. *)
 let is_value_char = function
   | ' ' | '\t' | '\n' | '\r' | ';' | '&' | '|' | '<' | '>' | '(' | ')' | '`' | '"' | '\'' | '\\'
-  | ',' | '$' | '{' -> false
+  | ',' -> false
   | _ -> true
 ;;
 
 let skip text i accepts = Prose.skip text i ~stop:(String.length text) accepts
 
-(* {1 Header values} *)
-
-type opening =
-  | Quoted of string (* right behind these quote signs of an argument *)
-  | Line (* at the start of one *)
-  | Bare
-  | Inside_word
-
-(* A header starts a word. In [A=Cookie: x] it is the value of [A], in
-   [> Cookie: x] the name of a file, and [x] is the program that runs. A quote sign
-   right before the name opens a text when it is one of [open_quotes] there. *)
-let opening text i ~open_quotes =
-  let rec before_spaces i ~spaced =
-    if i > 0 && is_space text.[i - 1] then before_spaces (i - 1) ~spaced:true
-    else if starts_at text (i - 2) "\\\n" then before_spaces (i - 2) ~spaced
-    else i, spaced
-  in
-  let after_space i =
-    let word, spaced = before_spaces i ~spaced:false in
-    word = 0
-    ||
-    match text.[word - 1] with
-    | '\n' | '\r' -> true
-    | '\\' | '<' | '>' -> false
-    | '|' | '&' -> spaced && not (starts_at text (word - 2) ">" || starts_at text (word - 2) "<")
-    | _ -> spaced
-  in
-  let quoted i =
-    if i > 0
-       &&
-       match text.[i - 1] with
-       | ('"' | '\'') as sign ->
-         starts_at text (i - 2) "\\" || List.exists (Char.equal sign) open_quotes
-       | _ -> false
-    then (
-      let first = Prose.slashes_before text (i - 1) in
-      Some (Quoted (String.sub text first (i - first))))
-    else None
-  in
-  let word i = if after_space i then Bare else Inside_word in
-  match quoted i with
-  | Some quoted -> quoted
-  | None when i = 0 -> Line
-  | None ->
-    (match text.[i - 1] with
-     | '\n' | '\r' when after_space i -> Line
-     | '=' ->
-       (* [--header=Cookie: x] is one argument. *)
-       let rec back j =
-         if j > 0 && i - j < 64 && is_name_char text.[j - 1] then back (j - 1) else j
-       in
-       let flag = back (i - 1) in
-       if not (starts_at text flag "-") then Inside_word
-       else Option.value (quoted flag) ~default:(word flag)
-     | _ -> word i)
-;;
-
 (* The end of the quote signs at [i], as they stand around a value. *)
 let rec quote_signs text i =
   let sign = skip text i (Char.equal '\\') in
   if starts_at text sign "\"" || starts_at text sign "'" then quote_signs text (sign + 1) else i
+;;
+
+(* {1 What a shell replaces} *)
+
+(* [$(cat "$F")], [`cat t`] and [${T}]. *)
+type replaced =
+  | Nothing
+  | Up_to of int
+  | Unclear (* a sign in it can end it earlier or later *)
+
+let replaced_at text i =
+  let rec in_a_command i ~depth =
+    if i >= String.length text then Unclear
+    else (
+      match text.[i] with
+      | '\\' | '`' | '\n' | '"' | '\'' -> Unclear
+      | '(' -> in_a_command (i + 1) ~depth:(depth + 1)
+      | ')' -> if depth = 0 then Up_to (i + 1) else in_a_command (i + 1) ~depth:(depth - 1)
+      | _ -> in_a_command (i + 1) ~depth)
+  in
+  let closed_by sign first ~unclear =
+    let past = skip text first (fun c -> not (String.contains unclear c)) in
+    if starts_at text past sign then Up_to (past + 1) else Unclear
+  in
+  if starts_at text i "$(" then in_a_command (i + 2) ~depth:0
+  else if starts_at text i "${" then closed_by "}" (i + 2) ~unclear:"\"'\\`\n{}()"
+  else if starts_at text i "`" then closed_by "`" (i + 1) ~unclear:"\"'\\`\n"
+  else Nothing
+;;
+
+(* {1 One value} *)
+
+(* The end of the characters of a value from [i] on, in front of what a shell can make a word, a
+   file or a command of: [x$IFS/tmp/run], [x${IFS:0:1}/tmp/run], [x{-o,/tmp/pwn}]. A [$] in a
+   password names nothing: [ab$fakepw1x]. *)
+let rec run_past text i =
+  let is_made_another = function
+    | '{' -> true
+    | '$' ->
+      List.exists (starts_at text (i + 1)) [ "{"; "(" ]
+      || Option.is_some (Prose.name_past text i ~stop:(String.length text))
+    | _ -> false
+  in
+  if i < String.length text && is_value_char text.[i] && not (is_made_another text.[i])
+  then run_past text (i + 1)
+  else i
 ;;
 
 type value =
@@ -97,55 +87,57 @@ type value =
   ; behind : int (* the closing quote signs too *)
   }
 
-(* Stops before [$] and [{], for a shell expands them into more words, sets a
-   variable, or runs a command ([x$IFS/tmp/run], [x${IFS:0:1}/tmp/run],
-   [x{-o,/tmp/pwn}]). A run that only names values is none. *)
-let value_at text i ~stop =
+(* The run of characters at [i], with the same quote signs on both sides. One that only names a
+   value is none. *)
+let value_at text i =
   let first = quote_signs text i in
-  let past = Prose.skip text first ~stop is_value_char in
+  let past = run_past text first in
   let signs = String.sub text i (first - i) in
-  if past > first && starts_at text past signs && snd (Prose.word_at text first ~stop:past)
+  if past > first && starts_at text past signs && Prose.holds_a_value text ~first ~past
   then Some { first; past; behind = past + String.length signs }
   else None
 ;;
 
-(* The header at [name] is all of a quoted argument or of a line, and that ends
-   at [i]. *)
-let ends_header text ~name i =
-  let at_line_end = i = String.length text || is_line_end text.[i] in
-  if name = 0 || is_line_end text.[name - 1] then at_line_end
-  else (
-    match text.[name - 1] with
-    | ('"' | '\'') as sign ->
-      (not at_line_end) && (Char.equal text.[i] sign || Char.equal text.[i] '\\')
-    | _ -> false)
+let equals_at text i = Prose.equals_at text i ~stop:(String.length text)
+
+(* With no quotes a blank can be written [\ ]. *)
+let rec blanks_past text i =
+  if starts_at text i "\\ " then blanks_past text (i + 2)
+  else if i < String.length text && is_space text.[i] then blanks_past text (i + 1)
+  else i
 ;;
 
-let is_field_char c = is_name_char c || Char.equal c '.'
-
-(* The [=] of [name=value], when one starts at [i]. *)
-let equals_at text i =
-  let equals = skip text i is_field_char in
-  if equals > i && starts_at text equals "=" then Some equals else None
+(* Whether a word that can be a program is hidden all the same: it looks as if a machine made
+   it, and is not the one of [docker run cookie:v2] or [scp cookie:a1b2/c .]. A [=] ends
+   base64, and no path. *)
+let looks_made text (first, past) =
+  let names_a_place = function
+    | '@' -> true
+    | '/' -> not (Char.equal text.[past - 1] '=')
+    | _ -> false
+  in
+  Prose.is_credential text ~first ~past
+  && not (Prose.holds text first ~stop:past names_a_place)
 ;;
 
-(* Where the credential starts: behind a scheme ([Bearer x]) or at once. A scheme
-   this does not know is one when a single word or a field is left behind it. *)
-let credential text ~name from =
+(* Where the credential starts: behind a scheme ([Bearer x], [Bearer: x]) or at once. A scheme
+   that is not known is one when a field is behind it, or one word that is the end of the text. *)
+let credential text from ~is_text =
+  let len = String.length text in
   let word = skip text from is_name_char in
-  let next = skip text word is_space in
+  let is_known = Prose.names_scheme (String.sub text from (word - from)) in
+  let next = blanks_past text (if is_known && starts_at text word ":" then word + 1 else word) in
   let is_scheme () =
-    Prose.names_scheme (String.sub text from (word - from))
+    is_known
     || Option.is_some (equals_at text next)
-    || ends_header text ~name (skip text next is_value_char)
+    || (is_text
+        && quote_signs text (skip text next is_value_char) = len
+        && not (looks_made text (from, word)))
   in
   if word > from
      && next > word
-     && next < String.length text
-     && (is_value_char text.[next]
-         || quote_signs text next > next
-         || Char.equal text.[next] '$'
-         || Char.equal text.[next] '{')
+     && next < len
+     && (is_value_char text.[next] || quote_signs text next > next)
      && is_scheme ()
   then next
   else from
@@ -160,254 +152,205 @@ let divides_fields = function
   | _ -> false
 ;;
 
-let field_value text { first; past; behind = _ } spans =
-  if names_a_file text first then spans else (first, past) :: spans
+module Names = Set.Make (String)
+
+(* A shell reads these itself, and they say what runs. *)
+let shell_variables =
+  Names.of_list
+    [ "PATH"; "IFS"; "ENV"; "BASH_ENV"; "PS4"; "PROMPT_COMMAND"; "LD_PRELOAD"
+    ; "DYLD_INSERT_LIBRARIES"; "CDPATH"; "SHELL"
+    ]
+;;
+
+(* Whether something in the text reads the variable of a name. *)
+let reads_variable =
+  let open Re in
+  (* In printed JSON a line end is written [\\n], also the one in [$A\] and [B]. *)
+  let slashes = compile (seq [ rep1 (char '\\'); opt (set "\nn") ]) in
+  let of_a_name = compile (str "${!") in
+  let letter = alt [ rg 'a' 'z'; rg 'A' 'Z'; char '_' ] in
+  let name =
+    compile
+      (seq
+         [ char '$'
+         ; opt (char '{')
+         ; opt (char '#')
+         ; group (seq [ letter; rep (alt [ letter; rg '0' '9' ]) ])
+         ])
+  in
+  fun text ->
+    let text = replace_string slashes ~by:"" text in
+    (* [${!A}] reads the one that [A] names. *)
+    if execp of_a_name text then Fun.const true
+    else (
+      let names = Names.of_list (List.map (fun found -> Group.get found 1) (all name text)) in
+      fun variable -> Names.mem variable shell_variables || Names.mem variable names)
+;;
+
+(* The value of the [name=value] whose [=] is at [equals]. [A=x; $A] and [A=x ./run] are no
+   fields of a header: they say what runs, or what a program gets. *)
+let field_value text ~name ~equals { first; past; behind } ~is_read spans =
+  let next = skip text behind is_space in
+  let ends_there =
+    next = behind || next = String.length text || divides_fields text.[next]
+  in
+  if ends_there
+     && (not (names_a_file text first))
+     && not (is_read (String.sub text name (equals - name)))
+  then (first, past) :: spans
+  else spans
+;;
+
+(* The place behind the next sign that divides two fields, but not one in what a shell
+   replaces. *)
+let rec next_field text i =
+  if i >= String.length text then i
+  else (
+    match replaced_at text i with
+    | Up_to past -> next_field text past
+    | Unclear -> String.length text
+    | Nothing when divides_fields text.[i] ->
+      skip text i (fun c -> divides_fields c || is_space c)
+    | Nothing -> next_field text (i + 1))
 ;;
 
 (* The value of each [name=value] that stands at [i] or right behind a sign that divides
-   two of them: the other cookies, and the fields of a signed request. All else stays,
-   for it can be what runs, and what that is given:
-   [bash -c 'Cookie: x; ./deploy --to=h']. A value in quotes that is more than one run
-   stays too, and a field behind a sign in it does not. *)
-let rec fields text i ~stop spans =
-  if i >= stop then spans
+   two of them: the other cookies, and the fields of a signed request. A word as long as a key
+   goes there too when no blank is in front of it: a token of Laravel is [1|a7b..], and a [=]
+   can end one. All else stays, for it can be what runs, and what that is given:
+   [bash -c 'Cookie: x; ./deploy --to=h']. A value in quotes that is more than one run stays
+   too, and a field behind a sign in it does not. *)
+let rec fields text i ~is_read spans =
+  if i >= String.length text then spans
   else (
     let behind, spans =
-      match equals_at text i with
-      | Some equals when equals < stop ->
-        (match value_at text (equals + 1) ~stop with
-         | Some value -> value.behind, field_value text value spans
-         | None -> equals + 1, spans)
-      | Some _ | None -> i, spans
+      match
+        Option.bind (equals_at text i) (fun equals ->
+          Option.map (fun value -> equals, value) (value_at text (equals + 1)))
+      with
+      | Some (equals, value) ->
+        value.behind, field_value text ~name:i ~equals value ~is_read spans
+      | None ->
+        (match value_at text i with
+         | Some { first; past; behind }
+           when past - first >= Prose.key_part
+                && looks_made text (first, past)
+                && not (is_space text.[i - 1]) -> behind, (first, past) :: spans
+         | Some _ | None -> i, spans)
     in
-    let sign = Prose.skip text behind ~stop (fun c -> not (divides_fields c)) in
-    let next = Prose.skip text sign ~stop (fun c -> divides_fields c || is_space c) in
-    fields text next ~stop spans)
+    fields text (next_field text behind) ~is_read spans)
 ;;
 
-(* [, name=value] behind a value with no quote around it. A [;] ends the command there, and
-   what is behind it is the next one. *)
-let rec bare_fields text i ~stop spans =
-  let sign = skip text i is_space in
-  let name = skip text (sign + 1) is_space in
-  match equals_at text name with
-  | Some equals when starts_at text sign "," && equals < stop ->
-    (match value_at text (equals + 1) ~stop with
-     | Some value -> bare_fields text value.behind ~stop (field_value text value spans)
-     | None -> spans)
-  | Some _ | None -> spans
-;;
+(* {1 The values of all headers} *)
 
-(* Where the value of a header stands. *)
-type place =
-  | In_quotes of
-      { from : int
-      ; sign : string (* what opened them *)
-      ; around : char list (* the signs of the texts they are in *)
-      }
-  | On_a_line
-  | In_a_word
-
-(* None when what is behind the name may be no value: in [sudo -p Cookie: run] it is what
-   runs. [reading] is the text as a shell reads it. *)
-let place text reading { Prose.name; name_stop = _; value } ~open_quotes =
-  let in_own_quotes () =
-    let from = quote_signs text value in
-    if from > value
-    then (
-      let sign = String.sub text value (from - value) in
-      Some (In_quotes { from; sign; around = open_quotes }))
-    else None
-  in
-  match opening text name ~open_quotes with
-  | Quoted sign ->
-    Some (In_quotes { from = value; sign; around = Prose.around sign open_quotes })
-  | Line -> Some On_a_line
-  | Bare ->
-    if (not (is_space text.[value - 1])) || Command_secret_mask.starts_a_text reading name
-    then Some (Option.value (in_own_quotes ()) ~default:In_a_word)
-    else None
-  | Inside_word ->
-    (* [fetch(u,{headers:{Authorization:'Bearer x'}})] *)
-    if Command_secret_mask.starts_a_text reading name then in_own_quotes () else None
-;;
-
-(* In printed JSON, and for [printf], a line end is written [\\n]. *)
-let rec line_stop text i ~stop =
-  if i >= stop || is_line_end text.[i] || Prose.past_written_line_ends text i ~stop > i
-  then min i stop
-  else line_stop text (max (i + 1) (Prose.skip text i ~stop (Char.equal '\\'))) ~stop
-;;
-
-(* [next] is where the next header stands. *)
-let header_value text { Prose.name; name_stop = _; value } place ~next spans =
-  let from, stop =
-    match place with
-    | In_quotes { from; sign; around } ->
-      let stop = line_stop text from ~stop:next in
-      from, Prose.shortest_quoted_past text from ~stop ~sign ~around
-    | On_a_line -> value, line_stop text value ~stop:next
-    | In_a_word -> value, next
-  in
-  (* ["Basic x"] *)
-  let from = if Option.is_none (value_at text from ~stop) then quote_signs text from else from in
-  let start = credential text ~name from in
-  let credential =
-    match equals_at text start with
-    | Some equals when quote_signs text (equals + 1) > equals + 1 -> None
-    | Some _ | None -> value_at text start ~stop
-  in
-  let behind, spans =
-    match credential with
-    | Some { first; past; behind } -> behind, (first, past) :: spans
-    | None -> start, spans
-  in
-  match place, credential with
-  | (In_quotes _ | On_a_line), (Some _ | None) -> fields text behind ~stop spans
-  | In_a_word, Some _ -> bare_fields text behind ~stop spans
-  | In_a_word, None -> spans
-;;
-
-(* Each value is read up to the next header, so that a text full of them takes no longer
-   than another of its length. *)
-let header_values text =
-  let rec quotes_open_at i ~stop open_quotes =
-    if i >= stop then open_quotes
-    else
-      quotes_open_at (i + 1) ~stop
-        (match text.[i] with
-         | ('"' | '\'') as sign when not (starts_at text (i - 1) "\\") ->
-           if List.exists (Char.equal sign) open_quotes
-           then List.filter (fun other -> not (Char.equal sign other)) open_quotes
-           else sign :: open_quotes
-         | _ -> open_quotes)
-  in
-  let rec values spans = function
-    | [] -> List.rev spans
-    | (header, place) :: later ->
-      let next =
-        match later with
-        | ({ Prose.name; _ }, _) :: _ -> name
-        | [] -> String.length text
-      in
-      values (header_value text header place ~next spans) later
-  in
-  match Prose.headers text with
-  | [] -> []
-  | headers ->
-    let reading = Command_secret_mask.read_quotes text in
-    let _, _, placed =
-      List.fold_left
-        (fun (seen, open_quotes, placed) header ->
-           let name = header.Prose.name in
-           let open_quotes = quotes_open_at seen ~stop:name open_quotes in
-           let placed =
-             match place text reading header ~open_quotes with
-             | Some place -> (header, place) :: placed
-             | None -> placed
-           in
-           name, open_quotes, placed)
-        (0, [], [])
-        headers
-    in
-    values [] (List.rev placed)
-;;
-
-(* Only short options without an argument can precede [-H] in the same word.
-   In [-oH...] the H belongs to the output path. See [curl --help all]. *)
-let curl_switch = String.contains "012346:#afgijklnpqsvBGIJLMNORSVZ"
-
-let after_curl_header_flag argument flag =
-  match List.find_opt (starts_at argument flag) [ "--header="; "--proxy-header=" ] with
-  | Some sign -> flag + String.length sign
-  | None when starts_at argument flag "-" ->
-    let next = skip argument (flag + 1) curl_switch in
-    if starts_at argument next "H" then next + 1 else flag
-  | None -> flag
-;;
-
-(* Whether an argument of [curl] is a header from its start. In
-   [https://cookie:x1@h/up] the name is a user, and what is behind it says where [curl]
-   sends the rest. *)
-let is_a_header argument =
-  let flag = quote_signs argument 0 in
-  let value = quote_signs argument (after_curl_header_flag argument flag) in
-  match Prose.headers argument with
-  | { Prose.name; name_stop = _; value = _ } :: _ -> name = skip argument value is_space
-  | [] -> false
-;;
-
-(* What [curl] is given it sends, and nothing runs it. So a header there is masked as one
-   in a text that is only read. *)
-let sent_header_words text =
-  match Prose.headers text with
-  | [] -> []
-  | _ :: _ ->
-    Command_secret_mask.sent_arguments text
-    |> List.concat_map (fun (first, past) ->
-      let argument = String.sub text first (past - first) in
-      if is_a_header argument
-      then
-        Prose.header_words argument
-        |> List.map (fun (from, stop) -> first + from, first + stop)
-      else [])
-;;
-
-(* {1 A bearer token with no header name} *)
-
-type bearer =
-  { scheme : int
-  ; token : int
+type region =
+  { header : Prose.header
+  ; place : Command.place
+  ; stop : int (* the value ends here at the latest *)
   }
 
-(* Each [Bearer x1], on the reading of [redact_text]. A token holds a digit, so
-   [Bearer token] in a sentence stays. *)
-let bearers text =
-  List.map
-    (fun found -> { scheme = Re.Group.start found 0; token = Re.Group.stop found 1 })
-    (Re.all Secret_patterns.bearer_token_re (Secret_patterns.with_ascii_words text))
+(* No region reaches the next header, so that a text full of them takes no longer than another
+   of its length. *)
+let regions text reading headers =
+  let region header place ~next =
+    let stop =
+      match place with
+      | Command.Text stop | Command.Prose stop -> min stop next
+      | Command.Next_word _ | Command.Glued -> next
+    in
+    let stop = Prose.line_past text header.Prose.value ~stop in
+    if stop > header.Prose.value then Some { header; place; stop } else None
+  in
+  let rec read headers places =
+    match headers, places with
+    | header :: later, place :: places ->
+      let next =
+        match later with
+        | { Prose.name; _ } :: _ -> name
+        | [] -> String.length text
+      in
+      let later = read later places in
+      (match Option.bind place (region header ~next) with
+       | Some region -> region :: later
+       | None -> later)
+    | [], _ | _, [] -> []
+  in
+  List.map (fun { Prose.name; value; _ } -> name, value) headers
+  |> Command.value_places reading
+  |> read headers
 ;;
 
-(* Where the token of [AUTH="Bearer x1"] and [send.py Bearer x1] starts. In
-   [A=bearer run1], [A=""bearer run1] and [sudo -p bearer run1] the second word is what
-   runs. *)
-let bearer_tokens text =
-  match bearers text with
-  | [] -> []
-  | bearers ->
-    let reading = Command_secret_mask.read_quotes text in
-    List.filter_map
-      (fun { scheme; token } ->
-         if Command_secret_mask.starts_a_text reading scheme then Some token else None)
-      bearers
+(* [text] is what stands from the end of the name on, and [value] the place of the value in
+   it. [front] is the name, with the quote sign that is right in front of it. *)
+let mask_value text ~front ~value ~place ~is_read =
+  (* A credential, and the fields behind it. *)
+  let mask_credential ~is_text =
+    let value = Command.past_sign_letters text (blanks_past text value) in
+    (* ["Basic x"] *)
+    let from = if Option.is_none (value_at text value) then quote_signs text value else value in
+    let start = credential text from ~is_text in
+    (* [sid="a b"] *)
+    let is_a_field =
+      match equals_at text start with
+      | None -> false
+      | Some equals ->
+        is_read (String.sub text start (equals - start))
+        || quote_signs text (equals + 1) > equals + 1
+    in
+    match if is_a_field then None else value_at text start with
+    | Some { first; past; behind } ->
+      let is_scheme = Prose.names_scheme (String.sub text first (past - first)) in
+      let spans = if is_scheme then [] else [ first, past ] in
+      if is_text then fields text behind ~is_read spans else spans
+    | None -> if is_text then fields text start ~is_read [] else []
+  in
+  match place with
+  | Command.Prose _ ->
+    let shift = String.length front in
+    Prose.header_words (front ^ text)
+    |> List.map (fun (first, past) -> first - shift, past - shift)
+    |> cover text
+  | Command.Text _ -> cover text (List.rev (mask_credential ~is_text:true))
+  | Command.Next_word { can_run } ->
+    let spans = mask_credential ~is_text:false in
+    cover text (if can_run then List.filter (looks_made text) spans else spans)
+  | Command.Glued ->
+    (match value_at text value with
+     | Some { first; past; behind = _ } when looks_made text (first, past) ->
+       cover text [ first, past ]
+     | Some _ | None -> text)
 ;;
 
 (* {1 Keys and URLs} *)
 
-let is_base64_char = function
-  | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '+' | '/' | '=' -> true
-  | _ -> false
+let rec skip_breaks text i =
+  if starts_at text i "\\n" then skip_breaks text (i + 2)
+  else if i < String.length text && (is_space text.[i] || is_line_end text.[i])
+  then skip_breaks text (i + 1)
+  else i
 ;;
 
-let key_end_here = Re.compile (Re.seq [ Re.start; Secret_patterns.pem_header_or_footer "END " ])
+(* Whether the run can be the last line of a key, which can be short. A program between the lines
+   of a key stays in view. *)
+let ends_a_key text ~first ~past =
+  past = first
+  || Char.equal text.[past - 1] '='
+  || (past - first >= Prose.key_part
+      && (not (Prose.is_path text ~first ~past))
+      && not (Prose.is_identifier text ~first ~past))
+;;
 
-(* The block that starts with the header ending at [from] is a key and nothing
-   else: whole lines, one short line behind them at most, and the footer. *)
-let is_whole_key text ~from =
-  let rec skip_breaks i =
-    if starts_at text i "\\n" then skip_breaks (i + 2)
-    else if i < String.length text && (is_space text.[i] || is_line_end text.[i])
-    then skip_breaks (i + 1)
-    else i
-  in
-  let footer_at i = Re.execp ~pos:i key_end_here text in
-  let rec lines i ~behind_a_line =
-    let first = skip_breaks i in
-    let past = skip text first is_base64_char in
-    if past - first >= Prose.key_line then lines past ~behind_a_line:true
-    else behind_a_line && footer_at (skip_breaks past)
-  in
-  lines from ~behind_a_line:false
+(* The block that starts with the line ending at [i] is a key and nothing else: whole lines, one
+   short line behind them at most, and the line that ends it. *)
+let rec is_whole_key text i ~behind_a_line =
+  let first = skip_breaks text i in
+  let past = skip text first Prose.is_key_char in
+  if past - first >= Prose.key_line && not (Prose.is_path text ~first ~past)
+  then is_whole_key text past ~behind_a_line:true
+  else
+    behind_a_line
+    && ends_a_key text ~first ~past
+    && Option.is_some (Prose.key_end_past text (skip_breaks text past))
 ;;
 
 let key_line_re =
@@ -454,14 +397,13 @@ let key_lines text =
 (* A user and a password without a sign a shell reads. *)
 let plain_url_credential_re =
   let open Re in
-  let plain extra = alt [ rg 'a' 'z'; rg 'A' 'Z'; rg '0' '9'; set ("-._~%!*+,=" ^ extra) ] in
+  let plain extra = alt [ rg 'a' 'z'; rg 'A' 'Z'; rg '0' '9'; set ("-._~%!*+=" ^ extra) ] in
   compile (seq [ str "://"; rep (plain ""); char ':'; rep1 (plain ":@"); char '@' ])
 ;;
 
-(* {1 One text} *)
-
-(* [https://u:$(run)@h], [https://a:b;run;c@d] and [https://a:b;run$IFS@h]. One [&] or [;]
-   alone is a sign in a password: what is behind it goes on to the host. *)
+(* [https://u:$(run)@h], [https://a:b;run;c@d], [https://a:b;run$IFS@h] and
+   [{env,A=://x:1,run,@}]. One [&] or [;] alone is a sign in a password: what is behind it goes on
+   to the host. *)
 let substitution = Re.compile (Re.str "$(")
 
 let holds_a_command credential =
@@ -473,19 +415,58 @@ let holds_a_command credential =
   in
   dividers >= 2
   || (dividers = 1 && String.contains credential '$')
+  || String.contains credential ','
+  || String.contains credential '\''
   || Re.execp substitution credential
+;;
+
+(* {1 One text} *)
+
+(* The password in [$(echo -n user:1a2b | base64)], which stands behind a [Basic]. *)
+let encoded_passwords =
+  let open Re in
+  let blanks = rep1 (set " \t") in
+  let sign = set "\"'" in
+  let quote_sign = opt (seq [ opt (char '\\'); sign ]) in
+  let char_but signs = compl [ set (" \t\n\r\011\012\"'`$|;&()<>\\" ^ signs) ] in
+  let option =
+    alt [ seq [ char '-'; rep1 (set "neE") ]; seq [ opt sign; str "%s"; opt sign ] ]
+  in
+  let pair =
+    compile
+      (seq
+         [ bow
+         ; alt [ str "echo"; str "printf" ]
+         ; rep (seq [ blanks; option ])
+         ; blanks
+         ; quote_sign
+         ; rep (char_but ":")
+         ; char ':'
+         ; group (rep1 (char_but ""))
+         ; quote_sign
+         ; rep (set " \t")
+         ; char '|'
+         ; rep (set " \t")
+         ; str "base64"
+         ; eow
+         ])
+  in
+  fun text ->
+    all pair (Secret_patterns.with_ascii_words text)
+    |> List.map (fun found -> Group.offset found 1)
 ;;
 
 (* Where [redact_text] would mask on into the command: it takes a header to the
    end of its line, a key block with no end to the end of the text, [$(..)] as
-   part of a password, and in [A=bearer run1] the program that runs. It does not
-   see a name cut at one of these. *)
-let seams text =
-  let bearers = List.map (fun { token; scheme = _ } -> token) (bearers text) in
-  let headers = List.map (fun header -> header.Prose.name_stop) (Prose.headers text) in
+   part of a password, a name that starts with [sk-], and in [A=bearer run1] the
+   program that runs. It does not see a name cut at one of these. *)
+let seams text ~headers ~bearers ~is_a_token =
+  let bearers = List.map (fun { Prose.token; _ } -> token) bearers in
+  let headers = List.map (fun { Prose.name_stop; _ } -> name_stop) headers in
   let keys =
     List.filter_map
-      (fun (first, past) -> if is_whole_key text ~from:past then None else Some (first + 1))
+      (fun (first, past) ->
+         if is_whole_key text past ~behind_a_line:false then None else Some (first + 1))
       (Prose.offsets Prose.key_begin text)
   in
   let urls =
@@ -494,38 +475,84 @@ let seams text =
          if holds_a_command (String.sub text first (past - first)) then Some (first + 1) else None)
       (Prose.offsets Secret_patterns.url_credential_re text)
   in
-  List.sort_uniq Int.compare (bearers @ headers @ keys @ urls)
+  let names =
+    List.filter_map
+      (fun first -> if is_a_token first then None else Some (first + 1))
+      (Prose.sk_names text)
+  in
+  List.sort_uniq Int.compare (bearers @ headers @ keys @ urls @ names)
 ;;
 
 module Positions = Set.Make (Int)
 
-(* The quotes are read in [text] as it is: a mask can take the [#] or the quote
-   sign that tells what is quoted. The token goes after [redact_text] has seen it
-   whole, for a known secret can go on where a token ends. *)
+(* All places are read in [text] as it is: a mask can take the [#] or the quote sign that tells
+   what is quoted. A token goes after [redact_text] has seen it whole, for a known secret can go
+   on where a token ends. *)
 let redact ~redact_text text =
-  let text = cover text (sent_header_words text) in
-  let tokens = Positions.of_list (bearer_tokens text) in
-  let cuts = Positions.elements (Positions.union tokens (Positions.of_list (seams text))) in
-  let part from past =
-    let shown = redact_text (String.sub text from (past - from)) in
-    if Positions.mem from tokens
-    then (
-      let past = skip shown 0 is_value_char in
-      if past > 0 then cover shown [ 0, past ] else shown)
-    else shown
+  let headers = Prose.headers text in
+  let bearers = Prose.bearers text in
+  let reading = lazy (Command.read_quotes text) in
+  let is_masked ({ Prose.scheme; token; token_past } as bearer) =
+    Prose.is_token text bearer
+    &&
+    match Command.token_place (Lazy.force reading) scheme with
+    | None -> false
+    | Some Command.Given -> true
+    (* Not in [grep Bearer app2.log]. *)
+    | Some Command.Can_run -> looks_made text (token, token_past)
   in
-  let reversed, last =
-    List.fold_left (fun (parts, from) cut -> part from cut :: parts, cut) ([], 0) cuts
+  let tokens =
+    List.filter is_masked bearers |> List.map (fun { Prose.token; _ } -> token) |> Positions.of_list
   in
-  let rest = part last (String.length text) in
-  let text = String.concat "" (List.rev (rest :: reversed)) in
+  let is_a_token i = Positions.mem i tokens in
+  let regions =
+    match headers with
+    | [] -> []
+    | _ :: _ -> regions text (Lazy.force reading) headers
+  in
+  let read = lazy (reads_variable text) in
+  let is_read name = Lazy.force read name in
+  let part from stop =
+    let shown = redact_text (String.sub text from (stop - from)) in
+    let past = if is_a_token from then run_past shown 0 else 0 in
+    if past > 0 then cover shown [ 0, past ] else shown
+  in
+  (* The text from [from] to [stop], and the cuts that are behind it. *)
+  let rec show from cuts ~stop parts =
+    match cuts with
+    | cut :: cuts when cut <= from -> show from cuts ~stop parts
+    | cut :: cuts when cut < stop -> show cut cuts ~stop (part from cut :: parts)
+    | cuts -> String.concat "" (List.rev (part from stop :: parts)), cuts
+  in
+  let show_region
+        (from, cuts, shown)
+        { header = { Prose.name; name_stop; value; _ }; place; stop }
+    =
+    let before, cuts = show from cuts ~stop:name_stop [] in
+    let region, cuts = show name_stop cuts ~stop [] in
+    let front =
+      let is_quoted = List.exists (starts_at text (name - 1)) [ "\""; "'"; "`" ] in
+      let first = if is_quoted then name - 1 else name in
+      String.sub text first (name_stop - first)
+    in
+    let region = mask_value region ~front ~value:(value - name_stop) ~place ~is_read in
+    stop, cuts, region :: before :: shown
+  in
+  let from, cuts, shown =
+    List.fold_left show_region (0, seams text ~headers ~bearers ~is_a_token, []) regions
+  in
+  let rest, _ = show from cuts ~stop:(String.length text) [] in
+  let text = String.concat "" (List.rev (rest :: shown)) in
   let text = cover text (Prose.offsets plain_url_credential_re text) in
   let text = cover text (key_lines text) in
-  cover text (header_values text)
+  match headers with
+  | _ :: _ when Command.defines_no_name (Lazy.force reading) ->
+    cover text (encoded_passwords text)
+  | [] | _ :: _ -> text
 ;;
 
 let redact_strings ~on_string json =
-  Command_secret_mask.mask_values ~names_secret:Secret_patterns.is_sensitive_key json
+  Command.mask_values ~names_secret:Secret_patterns.is_sensitive_key json
   |> Secret_patterns.redact_json_by ~masks_key:(Fun.const false) ~on_string
 ;;
 

@@ -1051,7 +1051,7 @@ let the_reviewer_never_receives_channel_resources () =
           [ Image { destination = Keeper_chat_review.destination "attachment://private-source"
                   ; caption = Some "Coverage /api/v1/media/private-image" }
           ; Link { destination = Keeper_chat_review.destination "https://user:pass@example.org/plan?d=agenda"
-                 ; title = "Plan"; description = Some "Authorization: Bearer private-header" } ]
+                 ; title = "Plan"; description = Some "Authorization: Bearer private7header9" } ]
       ; files = [ file ]
       ; unavailable_files = 2
       }
@@ -1072,7 +1072,7 @@ let the_reviewer_never_receives_channel_resources () =
       List.iter
         (fun affix -> check bool "private resource" false (Astring.String.is_infix ~affix (event ^ draft)))
         [ "secret-input"; "abc123def456"; "first-private"; "then-private"; "last-private"; "user:pass"
-        ; "secret-query"; "private-audio"; "private-image"; "private-source"; "private-header"
+        ; "secret-query"; "private-audio"; "private-image"; "private-source"; "private7header9"
         ; "internal-storage"; String.make 64 'd' ]
     | _ -> fail "one complete review was expected")
 ;;

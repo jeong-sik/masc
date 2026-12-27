@@ -3334,7 +3334,7 @@ let test_review_masks_confidential_text () =
     ^ "file:///private-file attachment://private-upload.png "
     ^ "https://masc.example.org/api/v1/attachments/private-download "
     ^ "https://masc.example.org/api%2Fv1%2Fvoice/audio/private-clip "
-    ^ "/api/v1/media/private-media\nAuthorization: Bearer secret-header"
+    ^ "/api/v1/media/private-media\nAuthorization: Bearer secret7header9"
   in
   let _, reviews, sent, _ =
     run_reviewed (fun ~draft:_ -> Error "held")
@@ -3347,7 +3347,7 @@ let test_review_masks_confidential_text () =
     check bool "review has the answer" true (contains draft "Result");
     check bool "the media label remains" true (contains draft "chart");
     List.iter (fun secret -> check bool "no private values" false (contains draft secret))
-      [ id; other; alias; "secret-query"; "secret-header"; "person"; "secret-pass"
+      [ id; other; alias; "secret-query"; "secret7header9"; "person"; "secret-pass"
       ; "single-user"; "signed-value"; "private-client"; "private-nested"; "private-second"
       ; "private-fragment"; "private-file"; "private-upload"
       ; "masc.example.org"; "private-download"; "private-clip"; "private-media"

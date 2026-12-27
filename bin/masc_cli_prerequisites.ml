@@ -95,7 +95,7 @@ let apple_builder host dependency =
     when Sandbox.apple_container_needs_default_kernel ~run:Sandbox.system_runner ->
     Prerequisites.Needs_default_kernel
   | ( Sandbox.Macos | Sandbox.Linux _ | Sandbox.Unsupported ),
-    ( Prerequisites.Sandbox (Docker | Apple_container | Nerdctl_kata | Microsandbox | Remote_ssh)
+    ( Prerequisites.Sandbox (Docker | Apple_container | Nerdctl_kata | Firecracker | Microsandbox | Remote_ssh)
     | Prerequisites.Official_cli _
     | Prerequisites.Pdf_tools | Prerequisites.Presentation_tools _
     | Prerequisites.Whisper_cli
@@ -147,7 +147,7 @@ let actions ~searxng_container host dependency =
      | Prerequisites.Builder_unchecked -> Verified_apple_install :: standard)
   | Sandbox.Macos, Prerequisites.Sandbox Docker ->
     Verified_docker_install :: Verified_docker_launch :: standard
-  | (Sandbox.Macos, Prerequisites.Sandbox (Sandbox.Nerdctl_kata | (Sandbox.Microsandbox | Sandbox.Remote_ssh)))
+  | (Sandbox.Macos, Prerequisites.Sandbox (Sandbox.Nerdctl_kata | Sandbox.Firecracker | Sandbox.Microsandbox | Sandbox.Remote_ssh))
   | (Sandbox.Macos, (Prerequisites.Official_cli _ | Prerequisites.Pdf_tools | Prerequisites.Whisper_cli | Prerequisites.Presentation_tools _ | Prerequisites.Ego_browser))
   | ((Sandbox.Unsupported | Sandbox.Linux _), _)
   | (Sandbox.Macos, Prerequisites.Searxng _) -> standard

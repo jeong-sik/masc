@@ -1,27 +1,27 @@
 ---
 rfc: "host-and-shim-share-one-build-identity"
-title: "서버와 exec shim 은 같은 소스 신원을 갖고, 서버는 같은 신원의 shim 만 쓴다"
+title: "서버와 exec shim 은 같은 소스 신원을 갖는다"
 status: Draft
 created: 2026-11-18
-updated: 2026-11-18
+updated: 2026-12-28
 author: vincent + claude
 supersedes: []
 superseded_by: null
 related: []
 ---
 
-# 서버와 exec shim 은 같은 소스 신원을 갖고, 서버는 같은 신원의 shim 만 쓴다
+# 서버와 exec shim 은 같은 소스 신원을 갖는다
 
 ## 0. 요약
 
 - 2026-11-17~18 운영 서버는 relay 2 를 말하는 소스 빌드였고, 마운트된 guest shim 은 0.73.1 릴리즈 자산(relay 1)이었다. microVM Keeper 13개의 실행 요청이 모두 보내지지 않았고, 화면에는 아무것도 나오지 않았다(§1).
 - 원인은 하나다. 서버와 shim 이 서로 다른 곳에서 오고, 둘을 잇는 열쇠가 릴리즈 버전 문자열이다. 소스에서 규약이 바뀌어도 버전 문자열은 그대로라서, 설치기는 다른 빌드의 shim 을 아무 말 없이 가져온다.
-- 이 RFC 는 규칙 하나를 세운다. **서버는 자기와 같은 소스 신원(source identity)을 가진 shim 만 쓴다.**
+- 이 RFC 는 규칙 하나를 세운다. **서버는 자기와 같은 소스 신원(source identity)을 가진 shim 을 쓴다.** microVM 게스트에서는 신원이 다르면 거절하고, SSH 기기에서는 알린다(D4).
 - 규칙에서 결정 넷이 나온다.
   - D1. 소스 신원 `{ commit; state }` 를 dune 규칙 하나가 만든다. 서버와 shim 은 같은 생성 모듈을 링크한다. shim 은 신원을 hello 에 싣고, 바이트에도 선언으로 남긴다.
   - D2. 호환 열쇠는 신원 전체의 정확한 일치다. relay 버전 범위나 협상은 두지 않는다.
   - D3. shim 은 서버가 준비한다. 소스 빌드는 같은 checkout 에서 Linux 컨테이너로 shim 을 빌드하고, 릴리즈 설치는 같은 태그의 자산을 받아 신원으로 확인한다. 다른 빌드의 shim 을 받는 경로는 모두 지운다.
-  - D4. 원격 SSH 엔드포인트도 같은 열쇠를 쓴다. 신원이 다르면 서버가 고정된 SSH 채널로 자기 shim 을 올리고, 올릴 권한이 없으면 typed 거절로 끝난다.
+  - D4. SSH 기기도 같은 열쇠로 비교한다. 이 호스트에서 도는 기기에는 서버가 켜질 때 자기 shim 을 놓는다. 신원이 다른 기기는 거절하지 않고, 로그와 화면이 다르다고 말한다(§3.4).
 - 운영자 결정(2026-11-18, 원문 취지): 「정석으로 고친다. 필요하면 전부 하드컷한다. 이런 일이 다시는 없어야 한다.」
 - 출발점은 #52973(병합됨)이다. relay 번호 선언, `Shim_relay_version_mismatch`, 모든 백엔드에서 지우기 전에 확인하는 `boot_shim` 이 이미 main 에 있다. 이 RFC 는 선언과 거절의 열쇠를 relay 번호에서 소스 신원으로 바꾸고, `boot_shim` 경로는 그대로 쓴다(§1.3).
 - 마이그레이션은 없다. 신원을 선언하지 않은 shim 은 모두 거절된다(§6).
@@ -71,10 +71,11 @@ related: []
 
 ## 2. 규칙
 
-**서버는 자기와 같은 소스 신원을 가진 shim 만 쓴다. 신원은 빌드가 새기고, 서버와 shim 은 같은 생성 모듈에서 읽는다.**
+**서버는 자기와 같은 소스 신원을 가진 shim 을 쓴다. 신원은 빌드가 새기고, 서버와 shim 은 같은 생성 모듈에서 읽는다.**
 
 - 같은 신원이면 같은 소스다. 같은 소스면 규약도 같다. 그래서 relay 버전을 따로 맞출 필요가 없다.
-- 신원을 모르면(선언 없음, 서버도 신원 없음) 같다고 볼 근거가 없으니 거절한다.
+- microVM 게스트의 shim 은 서버가 준비하므로 다르면 거절한다. 신원을 모를 때도(선언 없음, 서버도 신원 없음) 같다고 볼 근거가 없으니 거절한다.
+- SSH 기기의 shim 은 서버가 못 바꾸는 것도 있어 다르면 알린다. 까닭은 §3.4 에 있다.
 
 ## 3. 설계
 
@@ -116,14 +117,18 @@ val scan : string -> scan  (* 바이너리 바이트에서 선언을 모두 찾�
 - 릴리즈 설치: `install.sh` 는 서버 tarball 과 같은 태그의 shim 자산을 받는다. 설치 뒤 같은 하위 명령으로 확인한다.
 - 지우는 것: `install-local-build.sh --refresh-guest-shim`(다른 빌드의 릴리즈 자산을 받는다), sha256 sidecar 와 `Shim_verified`/`Shim_unverified` 구분(신원이 대신한다), `build-shim-static.sh`(같은 일을 하는 두 번째 빌드 경로. SSH fixture 는 `build-shim.sh` 를 쓴다).
 
-### 3.4 원격 SSH 엔드포인트 (D4)
+### 3.4 SSH 기기 (D4)
 
-- probe 응답에 `source_identity` 를 싣는다. `Shim_build_id`(release, suffix)와 `remote_shim_outdated` WARN 은 지운다.
-- 서버는 첫 dispatch 전 probe 에서 신원을 비교한다. 다르면:
-  - 엔드포인트가 bootstrap 때 root 또는 `sudo -n` 으로 shim 을 설치했으면(bootstrap 이 이미 판정한다), 서버가 같은 고정 SSH 채널로 자기 shim 을 올린다. bootstrap 의 `install_shim` 을 lib 로 옮겨 둘이 같은 코드를 쓴다. 올린 뒤 probe 를 다시 해서 신원이 같아야 dispatch 한다.
-  - 권한이 없거나 엔드포인트 arch 의 shim 을 서버가 갖고 있지 않으면 `Remote_shim_other_source` 로 거절한다. 문구는 `masc-exec-ssh-bootstrap --endpoint <name>` 한 줄이다.
-- 서버가 올릴 shim 은 §3.3 의 설치가 `<base>/.masc/shim/<arch>/masc-exec-shim` 에 둔 파일이다. 서버는 쓰기 전에 그 파일의 신원을 다시 읽는다.
-- `Docker_exec` 전송은 다른 사람이 띄운 컨테이너라서 서버가 올리지 않는다. typed 거절만 한다.
+- probe 응답에 `source_identity` 를 싣고, 서버는 이것을 자기 신원과 비교한다. 릴리즈 번호는 비교하지 않는다. 릴리즈 사이의 빌드는 모두 앞 릴리즈의 번호를 갖기 때문이다.
+- 이 호스트에서 도는 기기(sshd 를 둔 컨테이너 등)는 `<base>/.masc/ssh/<기기>/` 폴더에 `masc-exec-shim` 과 `masc-exec-shim.conf` 를 두고 읽기 전용으로 붙인다. 서버는 켜질 때 이런 폴더마다 자기 shim 을 놓는다(`Keeper_ssh_machine_shims`). 놓는 shim 은 §3.3 의 설치가 `<base>/.masc/microvm/shim/` 에 둔 파일이다. 기기가 폴더의 파일을 바로 실행하면 서버를 올릴 때 따로 할 일이 없다.
+- 놓기 전에 확인한다. 하나라도 걸리면 그 폴더는 그대로 두고 까닭을 남긴다.
+  - 서버의 shim 이 자기 신원과 같고 sidecar 와 맞는다.
+  - 새 shim 이 기기의 설정을 받는다. shim 과 서버가 같은 문법을 쓴다(`Exec_shim_config`). 설정을 거절하는 shim 은 모든 명령을 `remote_ssh_shim_config_error` 로 끝낸다.
+  - 두 shim 이 같은 CPU 용이다.
+- 신원이 다른 기기에도 명령은 보낸다. 다른 컴퓨터에 있는 기기에는 서버가 파일을 놓을 수 없어서, 그 기기는 서버보다 늦게 바뀐다. 거절하면 그사이 그 기기를 쓰는 Keeper 가 모두 멈춘다. 함께 돌 수 없는 짝은 프로토콜 major 와 `effect_box` 가 이미 거절한다.
+- 다르다는 것은 세 곳에 보인다. 서버 로그의 `remote_shim_outdated`, `keeper_lane_status` 의 `shim_source` 와 `server_source`, 대시보드 Sandboxes 화면의 `Shim` 칸이다. 놓지 못한 폴더는 로그와 그 화면에 까닭과 함께 나온다.
+- SSH 채널로 올리지 않는다. 로그인 계정이 shim 을 바꿀 수 있으면 Keeper 의 명령도 자기를 가두는 프로그램을 바꿀 수 있다. 그래서 기기의 shim 은 root 소유이고, 서버가 로그인하는 계정에는 그것을 바꿀 권한이 없어야 한다.
+- `Docker_exec` 전송은 다른 사람이 띄운 컨테이너라서 서버가 파일을 놓지 않는다.
 
 ### 3.5 CI·릴리즈 불변식
 
@@ -141,7 +146,7 @@ val scan : string -> scan  (* 바이너리 바이트에서 선언을 모두 찾�
 | 옛 바이트로 떠 있는 agent | hello 신원이 다르다 → 디스크 shim 이 맞을 때만 교체 |
 | 선언 없는 shim (≤0.73.1 전부) | `Undeclared` → 거절 |
 | 신원 없는 서버 빌드 | `server = None` → 모든 shim 거절 |
-| 원격 엔드포인트가 옛 shim | probe 신원 비교 → 서버가 올리거나 거절(L3) |
+| SSH 기기가 옛 shim | 이 호스트의 기기는 서버가 켜질 때 놓는다. 나머지는 probe 신원 비교로 보인다(L3) |
 | 릴리즈가 다른 commit 의 shim 을 실음 | 릴리즈 워크플로 비교(L4) |
 
 ## 5. 대안
@@ -154,7 +159,7 @@ val scan : string -> scan  (* 바이너리 바이트에서 선언을 모두 찾�
 ### B. 규약 범위 협상
 
 - 장점: 서버와 shim 을 따로 올릴 수 있다.
-- 단점: 따로 올릴 이유가 없다. microVM shim 은 서버 호스트 디렉터리에서 마운트된다. 원격 엔드포인트도 서버가 이미 쓰는 SSH 채널로 올릴 수 있다. 범위를 두면 지원 범위의 모든 짝을 시험해야 한다. 지금 그 시험은 없다.
+- 단점: 따로 올릴 이유가 없다. microVM shim 은 서버 호스트 디렉터리에서 마운트된다. 이 호스트의 SSH 기기도 서버가 켜질 때 놓은 파일을 쓴다. 범위를 두면 지원 범위의 모든 짝을 시험해야 한다. 지금 그 시험은 없다.
 
 ### C. 버전 문자열로 계속 받기
 
@@ -180,7 +185,7 @@ val scan : string -> scan  (* 바이너리 바이트에서 선언을 모두 찾�
 | `MASC_BUILD_COMMIT` 만 넘기는 빌드(`Dockerfile.oneclick`, `docker-compose.yml`) | L1 | `MASC_BUILD_SOURCE_STATE` 도 넘긴다. 안 넘기면 그 서버는 shim 을 하나도 쓰지 않는다 |
 | hello 거절 `Other_relay_version`, #52973 의 relay 선언과 `microvm_shim_relay_version_mismatch` | L1 | 없음 |
 | `--refresh-guest-shim`, sha256 sidecar | L2 | `<base>/.masc/microvm/shim/masc-exec-shim.sha256` 를 지운다 |
-| `Shim_build_id`, `remote_shim_outdated`, 원격 `/usr/local/share/masc/exec-shim.version` | L3 | 엔드포인트의 version 파일은 지워도 되고 남아도 읽지 않는다 |
+| 릴리즈 번호로 하던 SSH 기기 비교, 원격 `/usr/local/share/masc/exec-shim.version` | L3 | 엔드포인트의 version 파일은 지워도 되고 남아도 읽지 않는다. 신원을 싣지 않는 shim(0.92.0 이하)은 새 shim 을 깔 때까지 「빌드 표시 없음」으로 보인다 |
 | `build-shim-static.sh` | L2 | 없음 |
 
 ## 7. 층
@@ -189,7 +194,7 @@ val scan : string -> scan  (* 바이너리 바이트에서 선언을 모두 찾�
 |---|---|---|
 | L1 (#52978) | `Source_identity` 생성, shim hello·바이트 선언, `Other_source` 거절, readiness `Shim_from_other_source`(#52973 의 relay 선언 대체), `build-shim*.sh`·`build-linux-release.sh` 가 신원을 넘김 | (1) dune 빌드 shim 바이트의 선언 = `current`. (2) 선언 없는 shim·다른 commit·다른 state·선언 둘 → readiness 거절, 다시 설치하면 통과. (3) 다른 신원 hello → `Other_source`, 신원 없는 hello → `Other_source { agent = None }`. (4) 다른 신원 shim 이 마운트된 Apple 게스트를 두 턴 요청해도 stop·delete·run 0회. (5) 선언 문법: 접두어만, 종료 문자 없음, 대문자 hex, 길이 틀림은 선언이 아니다 |
 | L2 | `install-local-build.sh` 가 같은 checkout 에서 shim 을 빌드·확인·설치. `install.sh` 가 같은 태그 자산을 신원으로 확인. `--refresh-guest-shim`·sidecar·`build-shim-static.sh` 삭제. `masc microvm-shim-check` 하위 명령 | (1) 하위 명령: 같은 신원 0, 다른 신원·선언 없음 0 이 아닌 종료. (2) 설치 스크립트 dry-run 이 서버와 shim 을 같은 checkout 에서 빌드하는 명령을 낸다. (3) 다른 신원 shim 이면 설치가 바이너리를 바꾸기 전에 멈춘다 |
-| L3 | probe 에 신원, 서버의 원격 shim 올리기, `Remote_shim_other_source`, `Shim_build_id`·WARN 삭제 | (1) SSH fixture 에서 다른 신원 shim 엔드포인트 → 서버가 올린 뒤 probe 신원 같음 → dispatch. (2) 권한 없는 엔드포인트 → 거절, 요청 0. (3) `Docker_exec` → 거절 |
+| L3 | probe 에 신원, 서버가 켜질 때 기기 폴더에 shim 놓기, 신원 비교를 로그·lane status·대시보드에 보이기 | (1) 서버가 켜지면 기기 폴더의 shim 이 서버의 것이고, 그때 돌던 명령은 처음 연 파일을 끝까지 읽는다. (2) 설정을 거절하거나 CPU 가 다르거나 서버의 shim 이 자기 것이 아니면 폴더는 그대로이고 까닭이 남는다. 옆 기기는 놓인다. (3) 릴리즈 번호가 같고 신원이 다른 shim → 로그·lane status·화면이 다르다고 말한다 |
 | L4 | `probe-shim-artifact.py` 선언 확인, 릴리즈 워크플로 신원 비교 | (1) 다른 commit 으로 빌드한 shim 을 넣으면 probe 가 실패. (2) 릴리즈 dry-run 이 runtime 과 shim 선언이 다르면 실패 |
 
 - L1 만으로 이번 사건은 「보이지 않는 실패」에서 「무엇을 다시 설치할지 말하는 typed 거절」로 바뀐다. 다시는 어긋난 짝이 돌지 않는다. 어긋난 짝이 생기지 않게 하는 것은 L2·L3 이다.
@@ -209,4 +214,3 @@ val scan : string -> scan  (* 바이너리 바이트에서 선언을 모두 찾�
 ## 10. 열린 질문
 
 - Q1. macOS 소스 설치에서 shim 빌드 CLI 를 Apple `container` 로 할지 docker 로 할지. `container` 는 이미 필수라 추가 의존이 없다. docker 는 지금 스크립트가 쓴다. L2 에서 정한다.
-- Q2. 원격 엔드포인트 자동 올리기를 기본으로 켤지, 엔드포인트 선언의 값으로 켤지. 이 RFC 는 bootstrap 이 판정한 권한이 있으면 켠다.

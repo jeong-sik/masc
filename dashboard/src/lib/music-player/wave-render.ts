@@ -1,5 +1,7 @@
 import { arithmeticOf } from './arithmetic'
 import { PlayerCore } from './core'
+import { checkedMastering, type Mastering } from './mastering'
+import { OUTPUT_GAIN } from './protocol'
 import { readSmf } from './smf'
 import { instrumentsOf, songOf, TempoMap, type Instrument, type Song, type TickRange } from './song'
 
@@ -25,6 +27,8 @@ interface Source {
   readonly bytes: Uint8Array
   readonly range?: TickRange | null
   readonly maxBytes?: number
+  readonly mastering?: Mastering | null
+  readonly normalize?: boolean
 }
 
 interface Sound {
@@ -42,6 +46,8 @@ export type WaveReply =
   | { readonly kind: 'failed'; readonly message: string }
 
 interface Plan {
+  readonly mastering: Mastering | null
+  readonly normalize: boolean
   readonly song: Song
   readonly instruments: readonly Instrument[]
   readonly from: number
@@ -49,7 +55,9 @@ interface Plan {
   readonly room: number
 }
 
-function planFor({ bytes, range, maxBytes = RIFF_BYTES }: Source): Plan {
+function planFor({ bytes, range, maxBytes = RIFF_BYTES, mastering, normalize = true }: Source): Plan {
+  if (typeof normalize !== 'boolean') throw new Error('WAV 음량 설정을 확인하세요.')
+  const settings = mastering == null ? null : checkedMastering(mastering)
   if (!Number.isSafeInteger(maxBytes) || maxBytes < HEADER_BYTES) throw new Error('WAV 파일 크기 한도를 확인하세요.')
   const room = Math.floor((Math.min(maxBytes, RIFF_BYTES) - HEADER_BYTES) / FRAME_BYTES)
   const smf = readSmf(bytes)
@@ -72,7 +80,7 @@ function planFor({ bytes, range, maxBytes = RIFF_BYTES }: Source): Plan {
     { repeat: null, speed: 100, countIn: false, metronome: false }, 0)
   const instruments = instrumentsOf(song)
   if (!instruments.length) throw new Error('WAV로 만들 연주가 없습니다. 음표와 음소거 설정을 확인하세요.')
-  return { song, instruments, from, written, room }
+  return { song, instruments, from, written, room, mastering: settings, normalize }
 }
 
 function header(frames: number) {
@@ -96,6 +104,7 @@ function header(frames: number) {
 
 function ready(plan: Plan, sound: Sound) {
   const core = new PlayerCore(arithmeticOf(sound.program, RATE), RATE)
+  if (plan.mastering) core.tell({ kind: 'mastering', settings: plan.mastering })
   for (const [id, bytes] of sound.fonts) core.tell({ kind: 'font', id, bytes })
   for (const [index, instrument] of plan.instruments.entries()) {
     const font = sound.ids[index]
@@ -144,7 +153,9 @@ function measure(plan: Plan, sound: Sound, progress: Progress) {
       return offset + left.length - keep < QUIET_FRAMES
     })
   if (peak < SILENCE) throw new Error('선택 구간에서 소리가 나지 않습니다. 악기와 음량을 확인하세요.')
-  return { frames: keep, gain: TARGET / peak }
+  // When printing a mix at playback level, do not amplify quiet passages.
+  // Apply the same attenuation to both channels only if PCM would clip.
+  return { frames: keep, gain: plan.normalize ? TARGET / peak : Math.min(OUTPUT_GAIN, 1 / peak) }
 }
 
 // Measure once, then replay from the same immutable inputs. This avoids

@@ -8,6 +8,7 @@ import { editMeasure, editBeat } from '../../../../tools/alphatex/studio-web/gp-
 import { editPitch, noteAt, tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
 import { setMark } from '../../../../tools/alphatex/studio-web/gp-marks.mjs'
 import { writtenPosition } from '../../../../tools/alphatex/studio-web/gp-preview.mjs'
+import { field } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
 import { importMidiSource, midiSourcePattern, tempoEvent } from '../../../../tools/alphatex/midi-source.mjs'
 
 const at = { track: 0, staff: 0, bar: 0, voice: 0, beat: 0, note: 0 }
@@ -18,6 +19,22 @@ const start = () => {
   return openGpArchive(new engine.exporter.Gp7Exporter().export(input.readScore()), { engine, zip })
 }
 const played = editor => midiSourcePattern(importMidiSource(editor.performance().bytes))
+
+it('auditions solo and mute without losing the other tracks in an export', () => {
+  const editor = start()
+  const listen = () => midiSourcePattern(importMidiSource(editor.performance({ listen: true }).bytes))
+  const set = (index, value) => editor.edit(tree => {
+    field(tree.row('Tracks', tree.order[index]), 'PlaybackState', value)
+  })
+  expect(played(editor).notes).toHaveLength(4)
+  set(1, 'Solo')
+  expect(listen().notes.map(n => n.track)).toEqual([1])
+  set(1, 'Mute')
+  expect(listen().notes.map(n => n.track)).toEqual([0, 0, 0])
+  set(0, 'Mute')
+  expect(listen).toThrow(/음소거/)
+  expect(played(editor).notes).toHaveLength(4)
+})
 
 it('opens the selected beat and follows the matching pitch into a second voice', () => {
   const editor = start()

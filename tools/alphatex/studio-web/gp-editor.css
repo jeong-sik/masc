@@ -43,7 +43,15 @@
 .ms-gp-editor footer { justify-content:space-between; border-top:1px solid var(--line-2); font-size:12px; line-height:1.45; overflow:auto; max-height:20dvh }
 .ms-gp-editor [data-gp=caution] { color:var(--fg-2) }
 .ms-gp-editor .is-error { color:var(--err-fg) }
-.ms-gp-selected-bar,.ms-gp-selected-note,.ms-gp-playing { position:absolute; pointer-events:none; box-sizing:border-box }
+.ms-gp-selected-bar,.ms-gp-range-bar,.ms-gp-selected-note,.ms-gp-playing { position:absolute; pointer-events:none; box-sizing:border-box }
+.ms-gp-range-bar { background:var(--brass-soft); border-bottom:2px solid var(--brass-border) }
+.ms-gp-editor .ms-score { user-select:none; -webkit-user-select:none }
+.ms-gp-main [data-selection=meters] { display:grid; gap:4px; width:100% }
+.ms-gp-main [data-selection=meters] button { text-align:start; font-variant-numeric:tabular-nums }
+.ms-gp-editor button[data-meter=over],.ms-gp-editor button[data-meter=invalid] { color:var(--err-fg) }
+.ms-gp-editor button[data-meter=under] { color:var(--warn-fg) }
+.ms-gp-main [data-selection=meters] [aria-current=true] { border-color:var(--focus) }
+.ms-gp-main [data-gp=tools] p { color:var(--fg-2); font-size:12px; line-height:1.55 }
 .ms-gp-selected-bar { background:var(--brass-soft); border-bottom:2px solid var(--brass-1) }
 .ms-gp-selected-note { outline:2px solid var(--focus); outline-offset:3px; border-radius:3px; background:var(--brass-soft) }
 .ms-gp-playing { background:var(--selection-bg-inactive); border-inline:2px solid var(--focus) }
@@ -52,11 +60,12 @@
   .ms-gp-main aside { border-left:none; border-top:1px solid var(--line-2) }
   .ms-gp-editor :is(header,nav,footer,.ms-gp-location) { padding:5px; gap:4px }
   .ms-gp-editor header { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto auto }
-  .ms-gp-actions { display:flex; grid-column:1/-1; grid-row:2; gap:4px; min-width:0; overflow:auto }
+  .ms-gp-actions { display:flex; grid-column:1/-1; grid-row:2; order:1; gap:4px; min-width:0; overflow:auto }
+  .ms-gp-editor header > :not(.ms-gp-actions) { grid-row:1 }
   .ms-gp-editor .ms-gp-location { flex-wrap:nowrap; overflow:auto }
   .ms-gp-editor :is(.ms-gp-actions,.ms-gp-location) > * { flex-shrink:0; white-space:nowrap }
   .ms-gp-main nav { flex-wrap:nowrap; overflow:auto }
 }
 @media (forced-colors:active) {
-  .ms-gp-editor button[aria-pressed=true],.ms-gp-selected-bar,.ms-gp-selected-note { outline:2px solid Highlight }
+  .ms-gp-editor button[aria-pressed=true],.ms-gp-selected-bar,.ms-gp-range-bar,.ms-gp-selected-note { outline:2px solid Highlight }
 }

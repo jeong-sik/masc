@@ -17,6 +17,9 @@ import { practiceControls } from './practice.mjs'
 import { backingTrack } from './backing-track.mjs'
 import { instrumentInput } from './instrument-input.mjs'
 import { mountScorePrint } from './score-print.mjs'
+import { downloadBlob } from './score-download.mjs'
+import { openWaveExport } from './wave-export.mjs'
+import { openAsciiImport } from './ascii-import.mjs'
 import { showGpEditor } from './gp-editor.mjs'
 import { drawWrittenScore } from './gp-preview.mjs'
 import { compositionAudition, transitionMidi, passageMidi } from './composition-audition.mjs'
@@ -25,12 +28,7 @@ const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
 const isConflict = (error) => ['conflict', 'conflict_cas'].includes(error?.code)
 function download(file, type) {
-  const url = URL.createObjectURL(new Blob([decode(file.data)], { type }))
-  const a = document.createElement('a')
-  a.href = url
-  a.download = file.name
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  downloadBlob(new Blob([decode(file.data)], { type }), file.name)
 }
 function labelButton(name, handler) {
   const b = document.createElement('button')
@@ -80,6 +78,7 @@ export function mountStudio(host, bridge) {
       <details class="ms-popover ms-library" data-el="libraryMenu"><summary>프로젝트</summary>
         <div><label>저장한 프로젝트<select data-el="library" aria-label="프로젝트"></select></label>
           <span data-el="libraryStatus" role="status" hidden></span><button data-el="refreshLibrary">목록 새로고침</button>
+          <button data-el="textTab" aria-haspopup="dialog" hidden>텍스트 TAB 붙여넣기</button>
           <form data-el="newForm"><input data-el="title" aria-label="새 프로젝트 제목" placeholder="새 프로젝트 제목"><button data-el="create" type="submit">새 MIDI 곡</button>
             <button data-el="createGuitar" type="submit">새 기타 악보</button></form></div></details>
       <button data-el="import">파일 열기</button><input data-el="file" type="file" accept=".wav,.wave,.mid,.midi,.rmi,.rmid,${scoreExtensions.join(',')},.cpr,.dawproject" hidden>
@@ -90,6 +89,7 @@ export function mountStudio(host, bridge) {
       <details class="ms-popover ms-files" data-el="fileMenu"><summary aria-label="프로젝트 파일 작업" title="파일 작업">···</summary><div>
         <button data-el="copy">다른 이름으로 저장</button><button data-el="reload">저장본 다시 열기</button>
         <button data-el="export">MIDI 내보내기</button><button data-el="exportGp" hidden>GP 악보 내보내기</button>
+        <button data-el="exportWave" aria-haspopup="dialog" hidden>WAV 내보내기</button>
         <button data-el="original">원본 다운로드</button></div></details>
     </header>
     <p class="ms-message" data-el="message" role="status"></p>
@@ -202,7 +202,7 @@ export function mountStudio(host, bridge) {
     future = [],
     score,
     view = 'roll'
-  let inspecting = false, waveEditor, cubaseView, gpEditor
+  let inspecting = false, waveEditor, cubaseView, gpEditor, waveExport, tabImport
   const span = () => Number(ui.zoom.value)
   let first = 0,
     high = 78,
@@ -533,10 +533,10 @@ export function mountStudio(host, bridge) {
       .filter((t) => !mute.has(t.id) && (!alone.size || alone.has(t.id)))
       .map((t) => t.id)
   }
-  async function prepareMidi() {
+  async function prepareMidi(tracks = audibleTrackIds()) {
     validatePartRoutes(draft.parts, draft.tracks)
     const midi = applySourceEdits(song.kind, song.midi, sourceEdits())
-    return performanceMidi(timing, midi, draft.parts, audibleTrackIds(), trackSounds(draft.tracks), maxTick)
+    return performanceMidi(timing, midi, draft.parts, tracks, trackSounds(draft.tracks), maxTick)
   }
   const songMidi = () => (made ??= prepareMidi())
   // The song that plays goes on as the edited one, without a break.
@@ -1290,6 +1290,7 @@ export function mountStudio(host, bridge) {
     ui.original.hidden = !audio && !song.source
     ui.exportGp.hidden = song.id.startsWith('native-') || !['phrase', 'midi', 'dawproject'].includes(song.kind)
     ui.gpEditor.hidden = !bridge.notationEngine || (ui.exportGp.hidden && !score)
+    ui.exportWave.hidden = audio || !bridge.renderWave
     ui.cprShow.hidden = song.kind !== 'cubase' || !song.source
     write(ui.export, audio ? 'WAV 내보내기' : 'MIDI 내보내기')
     if (audio) {
@@ -1407,6 +1408,11 @@ export function mountStudio(host, bridge) {
       try {
         const input = scoreSource(song.source.name, decode(song.source.data))
         score = typeof input === 'string' ? parseAlphaTex(bridge.notationEngine, input) : bridge.score(input)
+        for (const part of draft.tracks) {
+          const mix = score.tracks[part.index]?.playbackInfo
+          if (mix?.isMute) mute.add(part.id)
+          if (mix?.isSolo) solo.add(part.id)
+        }
       } catch (e) {
         fail(e)
       }
@@ -1548,7 +1554,7 @@ export function mountStudio(host, bridge) {
     render()
     const id = ++owner
     const commands = [ui.create, ui.createGuitar, ui.startGuitar, ui.import, ui.startImport, ui.cprImport, ui.library,
-      ui.reload, ui.export, ui.exportGp, ui.gpEditor, ui.addTrack]
+      ui.reload, ui.export, ui.exportGp, ui.exportWave, ui.gpEditor, ui.addTrack]
     for (const el of commands) el.disabled = true
     try {
       message('')
@@ -1772,6 +1778,24 @@ export function mountStudio(host, bridge) {
   }
   listen(ui.import, pickFile)
   listen(ui.startImport, pickFile)
+  function readTab(source, name) {
+    if (!active() || tabImport) return
+    stop(false)
+    notePlayer.stop()
+    ui.libraryMenu.open = false
+    tabImport = openAsciiImport(host.firstElementChild, {
+      bridge, source, name,
+      accept: file => operation(() => open({
+        op: 'import', gpCopy: true, name: file.name, data: bridge.encode(file.bytes),
+      }), true),
+      closed() { tabImport = null; if (active()) ui.import.focus() },
+    })
+  }
+  if (bridge.notationEngine) {
+    ui.file.accept += ',.txt,.tab'
+    ui.textTab.hidden = false
+    listen(ui.textTab, () => { if (!busy) readTab('') })
+  }
   listen(ui.refreshLibrary, library)
   listen(ui.retryLibrary, library)
   // A CPR shown from a file can go into the library: as a new revision of the
@@ -1858,7 +1882,11 @@ export function mountStudio(host, bridge) {
     ui.file.value = ''
     if (!file) return
     void operation(async () => {
-      if (file.name.toLowerCase().endsWith('.cpr')) {
+      if (/\.(?:txt|tab)$/iu.test(file.name)) {
+        if (!bridge.notationEngine) throw new Error('텍스트 TAB은 악보를 표시할 수 있는 Dashboard에서 여세요.')
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
+        readTab(text, file.name.replace(/\.[^.]+$/u, ''))
+      } else if (file.name.toLowerCase().endsWith('.cpr')) {
         let parser, doc, view, bytes
         try {
           ;[parser, view] = await Promise.all([import('./cubase-project.mjs'), import('./cubase-arrange.mjs')])
@@ -1934,6 +1962,24 @@ export function mountStudio(host, bridge) {
       if (active()) download(f, audio ? 'audio/wav' : 'audio/midi')
     }),
   )
+  listen(ui.exportWave, () => {
+    if (waveExport || busy || !song || song.kind === 'audio') return
+    stop(false)
+    notePlayer.stop()
+    const ranges = []
+    function add(label, { startTick, endTick }) {
+      ranges.push({ label, ticks: () => ({ startTick, endTick }) })
+    }
+    if (range) add('선택 ' + range.firstBar + '–' + range.lastBar + '마디', range)
+    if (loop) add('반복 A–B', loop)
+    waveExport = openWaveExport(host.firstElementChild, {
+      bridge, title: song.title, tracks: all(), ranges,
+      async performance(id) {
+        return { bytes: await (id === undefined ? songMidi() : prepareMidi([id])) }
+      },
+      closed() { waveExport = null; if (active()) ui.fileMenu.querySelector('summary').focus() },
+    })
+  })
   listen(ui.exportGp, () => operation(async () => {
     const file = await bridge.command({ op: 'export', format: 'gp', ...body() })
     if (active()) {
@@ -2168,6 +2214,8 @@ export function mountStudio(host, bridge) {
     selectAccess?.(undefined)
     proposals?.close()
     inputs.destroy()
+    waveExport?.destroy()
+    tabImport?.destroy()
     gpEditor?.destroy()
     printing.destroy()
     notation.destroy()

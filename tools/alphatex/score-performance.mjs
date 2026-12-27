@@ -262,7 +262,14 @@ export function scorePerformance(alphaTab, { score, settings }, { tracks, notati
     if (melodic(fit) <= melodicChannels.length) { lanes = fit; break }
   }
   const ports = []
-  const routes = parts.map((part, index) => part.drums ? [{ port: 0, channel: drumChannel }] : takeChannels(ports, lanes[index].length))
+  // Drum kits always play on channel 10. Give each kit its own port so
+  // controllers, mute and overlapping hits cannot leak between kits.
+  let nextKitPort = 0
+  const routes = parts.map((part, index) => {
+    if (!part.drums) return takeChannels(ports, lanes[index].length)
+    if (nextKitPort > 0xff) throw new Error('타악기 트랙을 나눌 수 있는 MIDI 포트를 모두 사용했습니다.')
+    return [{ port: nextKitPort++, channel: drumChannel }]
+  })
   // Reserve sounding lanes first. Playback can stay on one port, but a
   // Studio import needs a channel event to retain each editable staff.
   for (const [index, own] of routes.entries()) {

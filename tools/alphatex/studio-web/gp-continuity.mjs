@@ -16,8 +16,8 @@ export function writtenBeats(score, first, last = first) {
     .flatMap(b => b.voices.flatMap(v => v.beats))))
 }
 
-const carries = new Set(['Tempo', 'Sound', 'SustainPedal', 'Volume', 'Pan', 'Balance'])
-function point(node) {
+export const carries = new Set(['Tempo', 'Sound', 'SustainPedal', 'Volume', 'Pan', 'Balance'])
+export function point(node) {
   const nested = one(one(node, 'Value'), 'BarIndex')
   const outer = one(node, 'Bar')
   const index = Number((nested ?? outer)?.textContent)
@@ -27,7 +27,7 @@ function point(node) {
   return { node, index, position, type: textOf(node, 'Type'), nested, outer }
 }
 
-function move(event, index) {
+export function move(event, index) {
   for (const target of [event.nested, event.outer])
     if (target && Number(target.textContent) === event.index) target.textContent = String(index)
 }

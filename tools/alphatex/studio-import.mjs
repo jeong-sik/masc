@@ -22,7 +22,10 @@ export async function importBacking(name, original) {
     throw new Error('Choose a Guitar Pro, MusicXML, AlphaTex, Standard MIDI or DAWproject file')
   // Every Studio request loads this module, and only this one needs the score engine.
   const { playScore } = await import('./score-midi.mjs')
-  const { score, midi, bars } = playScore(scoreSource(name, original), { preserveSilentTracks: true })
+  const source = ['.xml', '.musicxml', '.mxl'].includes(extension)
+    ? await (await import('./musicxml-source.mjs')).musicXmlSource(original)
+    : { bytes: scoreSource(name, original) }
+  const { score, midi, bars } = playScore(source.bytes, { preserveSilentTracks: true, headings: source.headings })
   return { kind: 'gp', title: score.title || basename(name, extname(name)), bytes: exportMidiSource(midi),
     trackNames: score.tracks.map(track => track.name), bars }
 }

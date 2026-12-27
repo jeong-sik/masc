@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { studioCommand } from '../studio-command.mjs'
 import { readScore } from '../score-reader.mjs'
 import { exporter } from '@coderline/alphatab'
+import { zip } from './zip-fixture.mjs'
 
 const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <score-partwise version="4.0">
@@ -40,6 +41,32 @@ test('the library can reopen each saved GP copy by its own title without renamin
     assert.equal(readScore(Buffer.from(project.source.data, 'base64')).score.title, 'Study')
   }
   await assert.rejects(run({ op: 'import', gpCopy: true, name: 'Study.mid', data: first }), /GP/)
+})
+
+test('the project list and part names retain authored spacing in plain and compressed MusicXML', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'masc-studio-mxl-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const title = 'A & B\u00a0<연습>  1', part = 'Lead\u00a0& Bass'
+  const score = xml.replace('<part-list>',
+    '<work><work-title>A &amp; B&#160;&lt;연습&gt;  1</work-title></work><movement-title>Movement 1</movement-title><part-list>')
+    .replace('<part-name>Test', '<part-name><![CDATA[Lead\u00a0& Bass]]>')
+  const container = { name: 'META-INF/container.xml',
+    text: '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>' +
+      '<rootfile full-path="folder/part.musicxml"/></rootfiles></container>' }
+  const entry = { name: 'folder/part.musicxml', text: score }
+  for (const [name, bytes] of [['source.xml', Buffer.from(score)], ['copy.mxl', zip([entry, container])]]) {
+    const data = bytes.toString('base64')
+    const { id } = await studioCommand(root, { op: 'import', name, data })
+    const reopened = await studioCommand(root, { op: 'open', id })
+    assert.equal(reopened.title, title)
+    assert.equal(reopened.tracks[0].name, part)
+    assert.equal((await studioCommand(root, { op: 'list' })).projects.find(item => item.id === id).title, title)
+    assert.deepEqual(reopened.source, { name, data })
+  }
+  for (const entries of [[container], [entry, container, entry], [{ ...entry, checksum: 1 }, container]]) {
+    await assert.rejects(studioCommand(root, { op: 'import', name: 'broken.mxl', data: zip(entries).toString('base64') }))
+  }
+  assert.equal((await studioCommand(root, { op: 'list' })).projects.length, 2)
 })
 
 for (const [name, text, pitch] of [['Test.MusicXML', xml, 60], ['Study.atex', ':1 0.1', 64]]) {

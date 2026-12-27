@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { importer } from '@coderline/alphatab'
 
 // Exercise real archive editing, renderer bounds and playback expansion with
 // an in-memory project. No library, hardware access or Keeper is involved.
@@ -31,9 +33,10 @@ async function openGp(base) {
     score: load, encode, remember() {}, recall() {},
     createPlayer(listener) {
       return {
-        async play(make) {
+        async play(make, wish) {
           const output = midiSourcePattern(importMidiSource(await make()))
           results.attacks = output.notes.length
+          if (wish.repeat) results.loop = wish.repeat
           listener.began()
         },
         stop() {}, change() {}, move() {}, close() {},
@@ -102,6 +105,111 @@ async function openGp(base) {
   return { host, close, results, blackHead: String.fromCodePoint(engine.model.MusicFontSymbol.NoteheadBlack) }
 }
 
+async function download(page, button, extension) {
+  const [file] = await Promise.all([page.waitForEvent('download'), button.click()])
+  assert.equal(await file.failure(), null)
+  assert(file.suggestedFilename().endsWith('.' + extension))
+  return readFile(await file.path())
+}
+
+async function checkPublication(page, studio, directory, size) {
+  const pick = name => studio.locator('[data-gp="' + name + '"]')
+  await pick('play').click()
+  for (const ext of ['musicxml', 'mxl']) {
+    await pick('format').selectOption(ext)
+    const file = await download(page, pick('download'), ext)
+    const score = importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(file))
+    assert.equal(score.masterBars.length, 2)
+    assert.equal(score.masterBars[1].repeatCount, 2)
+    const first = score.tracks[0].staves[0].bars[0].voices[0].beats[0]
+    assert.equal(first.notes[0].isPalmMute, true)
+    assert.equal(first.notes[0].realValue, 64)
+  }
+  await studio.locator('[data-panel=track]').click()
+  await studio.locator('[data-gp-field=copyName]').fill('Study part')
+  await studio.locator('[data-gp-action=duplicateTrack]').click()
+  assert.equal(await pick('track').inputValue(), '1')
+  await pick('print').click()
+  const panel = studio.locator('.ms-gp-print[open]')
+  const output = key => panel.locator('[data-gp-print="' + key + '"]')
+  await output('preview').locator('svg[data-tracks="1"]').waitFor()
+  const toggle = output('toggle')
+  if (!(await output('all').isVisible())) await toggle.click()
+  await output('all').click()
+  if (await toggle.isVisible() && (await toggle.getAttribute('aria-pressed')) === 'true') await toggle.click()
+  const sheet = output('preview').locator('svg[data-tracks="0 1"]')
+  await sheet.waitFor()
+  assert.equal(await sheet.locator('g[data-first-bar]').first().getAttribute('data-first-bar'), '1')
+  assert.equal(await sheet.locator('g[data-last-bar]').last().getAttribute('data-last-bar'), '2')
+  await panel.screenshot({ path: join(directory, size + '-gp-parts.png') })
+  const image = await download(page, output('png'), 'png')
+  assert.equal(image.readUInt32BE(0), 0x89504e47)
+  const svg = await download(page, output('svg'), 'svg')
+  const bounds = await page.evaluate(text => {
+    const doc = new DOMParser().parseFromString(text, 'image/svg+xml')
+    return [doc.documentElement.localName, doc.documentElement.dataset.tracks,
+      doc.documentElement.viewBox.baseVal.width, doc.documentElement.viewBox.baseVal.height]
+  }, svg.toString('utf8'))
+  assert.deepEqual(bounds.slice(0, 2), ['svg', '0 1'])
+  assert(bounds[2] > 0 && bounds[3] > 0)
+  if (size === 'desktop') {
+    // Hold the system print dialog while Chromium prints the actual batch
+    // into a PDF using the app's print-media styles.
+    const print = await page.evaluateHandle(() => {
+      const original = window.print
+      window.print = () => {}
+      return original
+    })
+    try {
+      await output('print').click()
+      await page.locator('body > .ms-print-batch > svg[data-tracks="0 1"]').first().waitFor({ state: 'attached' })
+      const pdf = await page.pdf({ path: join(directory, 'gp-parts.pdf'), preferCSSPageSize: true })
+      assert.equal(pdf.subarray(0, 5).toString(), '%PDF-')
+    } finally {
+      await print.evaluate(original => { window.print = original; window.dispatchEvent(new Event('afterprint')) })
+      await print.dispose()
+    }
+  }
+  await output('close').click()
+  await pick('undo').click()
+  assert.equal(await pick('track').locator('option').count(), 1)
+  console.info(size, 'MusicXML and MXL reopened, GP part copy, written score pagination and SVG/PNG export passed')
+}
+
+async function checkBarSelection(page, app, dialog, pick, action, control, directory, size) {
+  if (size === 'desktop') {
+    const [start, end] = await app.evaluate(({ host, blackHead }) => {
+      const glyphs = [...host.querySelectorAll('[data-gp=paper] g.at > text')].filter(el => el.textContent === blackHead)
+      return [glyphs[0], glyphs.at(-1)].map(el => {
+        const x = el.getAttribute('text-anchor') === 'middle' ? 0 : el.getComputedTextLength() / 2
+        const p = new DOMPoint(x, 0).matrixTransform(el.getScreenCTM())
+        return { x: p.x, y: p.y }
+      })
+    })
+    await page.mouse.move(start.x, start.y)
+    await page.mouse.down()
+    await page.mouse.move(end.x, end.y, { steps: 10 })
+    await page.mouse.up()
+  } else {
+    await pick('span').tap()
+    await control('toBar').fill('2')
+    await action('chooseBars').tap()
+  }
+  assert.deepEqual([await control('fromBar').inputValue(), await control('toBar').inputValue()], ['1', '2'])
+  assert.equal(await dialog.locator('.ms-gp-range-bar:visible').count(), 1)
+  await pick('repeat').click()
+  await page.waitForFunction(({ results }) => results.loop, app)
+  assert.deepEqual(await app.evaluate(({ results }) => results.loop), { startTick: 0, endTick: 7680 })
+  await pick('repeat').click()
+  await action('copyBars').click()
+  await action('pasteBars').click()
+  assert.equal(await pick('bar').getAttribute('max'), '4')
+  assert.deepEqual([await control('fromBar').inputValue(), await control('toBar').inputValue()], ['3', '4'])
+  await dialog.screenshot({ path: join(directory, size + '-gp-selection.png') })
+  await pick('undo').click()
+  assert.equal(await pick('bar').getAttribute('max'), '2')
+}
+
 export async function checkGpEditor(page, url, directory, size) {
   const app = await page.evaluateHandle(openGp, url)
   const studio = page.locator('.gp-test-host')
@@ -116,6 +224,8 @@ export async function checkGpEditor(page, url, directory, size) {
     for (const key of ['save', 'close']) {
       const button = await pick(key).boundingBox()
       assert(button.x >= 0 && button.x + button.width <= page.viewportSize().width)
+      const title = await dialog.locator('header strong').boundingBox()
+      assert(title.y >= button.y && title.y < button.y + button.height)
     }
     for (const index of [1, 0]) {
       // Read the painted symbol, independently of the editor's hit boxes.
@@ -157,6 +267,7 @@ export async function checkGpEditor(page, url, directory, size) {
     await page.waitForFunction(({ results }) => results.imports === 1, app)
     assert.deepEqual(await app.evaluate(({ results }) => results),
       { imports: 1, attacks: 6, palmMute: [true, false, false, false], repeat: 2, sourceUnchanged: true })
+    await checkPublication(page, studio, directory, size)
     await pick('close').click()
     await dialog.waitFor({ state: 'detached' })
     await studio.locator('[data-el=gpEditor]').click()
@@ -164,16 +275,13 @@ export async function checkGpEditor(page, url, directory, size) {
     await studio.locator('.ms-gp-editor').waitFor({ state: 'detached' })
     await studio.locator('[data-el=gpEditor]').click()
     await dialog.locator('[data-gp=paper] svg').first().waitFor()
+    await checkBarSelection(page, app, dialog, pick, action, control, directory, size)
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'detached' })
     await studio.locator('[data-print=open]').click()
     await studio.locator('[data-print=preview] svg').first().waitFor()
     await studio.locator('dialog[open]').screenshot({ path: join(directory, size + '-score-printing.png') })
-    for (const type of ['svg', 'png']) {
-      const [file] = await Promise.all([page.waitForEvent('download'), studio.locator('[data-print=' + type + ']').click()])
-      assert.equal(await file.failure(), null)
-      assert(file.suggestedFilename().endsWith('.' + type))
-    }
+    for (const type of ['svg', 'png']) await download(page, studio.locator('[data-print=' + type + ']'), type)
     await studio.locator('[data-print=close]').click()
     console.info(size, 'GP marks, undo, repeat playback, independent GP copy and SVG/PNG downloads passed')
   } finally {

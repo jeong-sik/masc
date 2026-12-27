@@ -1,5 +1,5 @@
-import { printLayout, printPapers } from './score-print-layout.mjs'
-import { printBook, printPage, savePage } from './score-print-page.mjs'
+import { printLayout } from './score-print-layout.mjs'
+import { fillPaperSizes, printBook, printPage, savePage } from './score-print-page.mjs'
 
 function controls(dialog) {
   dialog.innerHTML = `
@@ -70,11 +70,7 @@ function controls(dialog) {
 function fill(ui, source) {
   ui.title.value = source.song.title
   ui.performance.hidden = !source.song.bars?.length
-  for (const name of printPapers.keys()) {
-    const option = document.createElement('option')
-    option.value = option.textContent = name
-    ui.paper.append(option)
-  }
+  fillPaperSizes(ui.paper)
   ui.profile.value = source.profile
   const choice = ui.range.options[1]
   choice.disabled = !source.range

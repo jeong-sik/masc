@@ -74,6 +74,7 @@ function marker(host, name) {
 
 export function previewSurface(host, render, select) {
   let bars, beats, selectBar, selectSymbol, sounding, playing, position, current, profile
+  let markers = [], drag
   function highlight(pos, follow = false) {
     position = pos
     const measure = bars.get(pos.bar)
@@ -81,6 +82,13 @@ export function previewSurface(host, render, select) {
     const head = beat?.notes?.find(n => n.note.index === pos.note)
     selectBar(measure)
     selectSymbol(head?.noteHeadBounds ?? beat?.visualBounds)
+    const first = Math.min(pos.anchor ?? pos.bar, pos.bar), last = Math.max(pos.anchor ?? pos.bar, pos.bar)
+    let slot = 0
+    for (let bar = first; bar <= last; bar++) if (bar !== pos.bar) {
+      const mark = markers[slot++] ??= marker(host, 'ms-gp-range-bar')
+      mark(bars.get(bar))
+    }
+    while (slot < markers.length) markers[slot++]()
     if (follow) reveal(measure)
   }
   function reveal(box) {
@@ -96,6 +104,7 @@ export function previewSurface(host, render, select) {
     const points = []
     bars = drawWrittenScore(host, render, score, pos.track, profile, bounds => points.push(bounds))
     beats = points
+    markers = []
     selectBar = marker(host, 'ms-gp-selected-bar')
     selectSymbol = marker(host, 'ms-gp-selected-note')
     sounding = marker(host, 'ms-gp-playing')
@@ -109,15 +118,46 @@ export function previewSurface(host, render, select) {
     sounding(box)
     reveal(box)
   }
-  host.onclick = e => {
-    if (!bars) return
+  function hit(e) {
     const rect = host.getBoundingClientRect()
-    const selected = findSymbol(beats, bars,
-      e.clientX - rect.left + host.scrollLeft, e.clientY - rect.top + host.scrollTop)
-    if (selected) select(selected)
+    return findSymbol(beats, bars,
+      e.clientX - rect.left - host.clientLeft + host.scrollLeft,
+      e.clientY - rect.top - host.clientTop + host.scrollTop)
+  }
+  host.onpointerdown = e => {
+    if (!bars || !e.isPrimary || e.button !== 0 || e.pointerType === 'touch') return
+    const start = hit(e)
+    if (!start) return
+    e.preventDefault()
+    host.focus({ preventScroll: true })
+    host.setPointerCapture(e.pointerId)
+    const anchor = e.shiftKey ? position.anchor ?? position.bar : start.bar
+    drag = { id: e.pointerId, anchor, last: start.bar }
+    select({ ...start, anchor })
+  }
+  host.onpointermove = e => {
+    if (drag?.id !== e.pointerId) return
+    const end = hit(e)
+    if (!end || end.bar === drag.last) return
+    drag.last = end.bar
+    select({ ...end, anchor: drag.anchor })
+  }
+  host.onpointerup = host.onpointercancel = host.onlostpointercapture = e => {
+    if (drag?.id === e.pointerId) drag = null
+  }
+  // A touch drag scrolls the score. A completed tap still picks a symbol.
+  host.onclick = e => {
+    if (!bars || (e.pointerType && e.pointerType !== 'touch')) return
+    const selected = hit(e)
+    if (selected) select({ ...selected, anchor: e.shiftKey ? position.anchor : selected.bar })
   }
   const repaint = () => { if (current && position && host.isConnected) paint(current, position, profile) }
   const observer = new ResizeObserver(repaint)
   observer.observe(host)
-  return { highlight, paint, play, repaint, destroy() { observer.disconnect(); host.onclick = null } }
+  function destroy() {
+    observer.disconnect()
+    host.onclick = host.onpointerdown = host.onpointermove = host.onpointerup = null
+    host.onpointercancel = host.onlostpointercapture = null
+  }
+  return { highlight, paint, play, repaint, destroy }
 }

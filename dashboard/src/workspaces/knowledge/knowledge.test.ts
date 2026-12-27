@@ -884,19 +884,19 @@ describe('workspaces/knowledge', () => {
     for (const said of ['Port is 8935', 'sangsu', 'atlas', 'port-a']) expect(portA).toContain(said)
     for (const said of ['Port is 8080', 'dreamer', 'port-b']) expect(portB).toContain(said)
 
-    // Librarian Writers tab: 1-click resume & adopt fire exact POST /api/v1/keepers/sangsu/memory/act
+    // The memory job of each Keeper: trying again and taking the file as it is fire exact POST /api/v1/keepers/sangsu/memory/act
     const writersTab = [...container.querySelectorAll('button[role="tab"]')].find((b) =>
-      b.textContent?.includes('Librarian Writers'),
+      b.textContent?.includes('기억 정리'),
     ) as HTMLButtonElement
     writersTab.click()
     await flushUi(2)
 
-    const resumeBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'resume') as HTMLButtonElement
+    const resumeBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === '다시 시도') as HTMLButtonElement
     resumeBtn.click()
     await flushUi()
     expect(actPosts[0]).toEqual({ url: '/api/v1/keepers/sangsu/memory/act', body: { action: 'resume' } })
 
-    const adoptBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'adopt') as HTMLButtonElement
+    const adoptBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === '지금 파일 그대로 쓰기') as HTMLButtonElement
     adoptBtn.click()
     await flushUi()
     expect(actPosts[1]).toEqual({

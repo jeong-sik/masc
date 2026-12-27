@@ -8,6 +8,7 @@ import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests } from '../../core/time-window'
 import { html } from '../../lib/html'
+import { MEMORY_JOB_PATH } from '../../routes/paths'
 import { resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { renderInShell } from '../../test-support/relay-shell'
@@ -45,11 +46,23 @@ describe('what the Memory tab says of the shared memory', () => {
     const view = renderInShell(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     fireEvent.click(await view.findByRole('button', { name: '관계와 상세' }))
     const briefing = within(await view.findByRole('region', { name: '브리핑' }))
-    fireEvent.click(view.getByRole('tab', { name: /^Librarian Writers/ }))
-    return { view, briefing, writers: view.getByRole('region', { name: '사서 기록기 상태 및 복구' }) }
+    fireEvent.click(view.getByRole('tab', { name: /^기억 정리/ }))
+    return { view, briefing, writers: view.getByRole('region', { name: '기억 정리' }) }
   }
   const total = (view: Awaited<ReturnType<typeof open>>['view'], name: string) =>
     view.queryByText(name, { selector: '.ov-kpi-k' })?.nextElementSibling?.textContent?.trim()
+
+  it('opens at the memory job of each Keeper when the address names it', async () => {
+    resetRouterForTests(MEMORY_JOB_PATH)
+    answer = () => worldMemoryGraphqlBody({
+      writers: { errorCount: 0, warnCount: 0, keepers: [
+        { keeper: 'beta', state: 'RESTING', stopReason: null, availableActs: ['RESUME'], snapshotFile: null },
+      ] },
+    })
+    const view = renderInShell(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const table = await view.findByRole('region', { name: '기억 정리' })
+    expect(table.textContent).toContain('beta')
+  })
 
   it('gives the numbers and the state that the server gave', async () => {
     const { view, briefing, writers } = await open({
@@ -65,7 +78,7 @@ describe('what the Memory tab says of the shared memory', () => {
     expect(total(view, '판 번호 · 관계 수')?.replace(/\s+/g, ' ')).toBe('r15 · 1')
     expect(briefing.getByText('Two decisions stand.')).toBeTruthy()
     expect(briefing.getByText('출처 2')).toBeTruthy()
-    for (const said of ['오류: 1', '경고: 2', 'beta', '읽기 실패: absent']) expect(writers.textContent).toContain(said)
+    for (const said of ['오류 1', '경고 2', 'beta', 'absent']) expect(writers.textContent).toContain(said)
   })
 
   it('leaves out a relation of a memory with itself', async () => {

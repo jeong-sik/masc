@@ -12,6 +12,8 @@ export type MemoryRecoveryActPayload =
     }
   | { readonly action: 'skip_line'; readonly offset: number }
 
+export type MemoryRecoveryAct = MemoryRecoveryActPayload['action']
+
 function readIndex(value: string | number | undefined): number | null | undefined {
   if (value === undefined) return undefined
   if (typeof value === 'string') {
@@ -24,7 +26,7 @@ function readIndex(value: string | number | undefined): number | null | undefine
 }
 
 export function buildMemoryRecoveryPayload(input: {
-  action: 'resume' | 'adopt' | 'restart_reading' | 'skip_item' | 'skip_line'
+  action: MemoryRecoveryAct
   observed?: string
   turnLog?: string
   line?: string | number

@@ -66,6 +66,12 @@ export function jobRunsPath(job: string): string {
   return `${ROUTE.jobRuns}?job=${encodeURIComponent(job)}`
 }
 
+/** The shared memory screen, open at one of its lists. */
+export const MEMORY_SECTION_QUERY = 'section'
+
+/** How the job that picks what a Keeper remembers stands for each Keeper. */
+export const MEMORY_JOB_PATH = `${ROUTE.knowledgeMemory}?${MEMORY_SECTION_QUERY}=writers`
+
 /** The settings that hold the words, whatever page they stand on. */
 export function settingsSearchPath(words: string): string {
   return `${ROUTE.settings}?q=${encodeURIComponent(words)}`

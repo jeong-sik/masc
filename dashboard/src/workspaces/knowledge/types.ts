@@ -83,14 +83,17 @@ export interface WorldClaimRow {
   readonly revision: number | null
 }
 
+export type MemoryWriterState = 'booting' | 'retired' | 'idle' | 'asking' | 'resting' | 'refused_at_bottom' | 'stopped'
+
 export interface LibrarianWriterRow {
   readonly keeper: string
-  readonly state: string
+  readonly state: MemoryWriterState
   readonly stopReason: string | null
-  readonly availableActs: readonly string[]
+  /** What the server would do now if asked. */
+  readonly availableActs: readonly MemoryRecoveryAct[]
   readonly snapshotSha: string | null
   readonly snapshotBytes: number | null
   readonly snapshotFault: string | null
 }
 
-export { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'
+export { buildMemoryRecoveryPayload, type MemoryRecoveryAct, type MemoryRecoveryActPayload } from '../../lib/memory-recovery'

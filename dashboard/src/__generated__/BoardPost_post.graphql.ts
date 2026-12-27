@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d099cef2e8dcba4b6fca4fa6caba4641>>
+ * @generated SignedSource<<f1598478a0bfd8069c96e120943ef6da>>
  * @lightSyntaxTransform
  */
 
@@ -14,6 +14,7 @@ export type BoardPost_post$data = {
     readonly " $fragmentSpreads": FragmentRefs<"AttachmentNodes_attachments">;
   }>;
   readonly author: string;
+  readonly authorRevision: string | null | undefined;
   readonly body: string;
   readonly closed: {
     readonly closedBy: string;
@@ -63,6 +64,13 @@ const node: ReaderFragment = {
       "args": null,
       "kind": "ScalarField",
       "name": "author",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "authorRevision",
       "storageKey": null
     },
     {
@@ -199,6 +207,6 @@ const node: ReaderFragment = {
   "abstractKey": null
 };
 
-(node as any).hash = "ffef8ab0b447fa451e6b42dd3f4aa96e";
+(node as any).hash = "9ef750293edab9833c5069ebcc4c30e9";
 
 export default node;

@@ -206,20 +206,17 @@ let parse_definition_written written =
      | Ok (value, dark) -> value, dark, because
      | Error (_ : string) -> expr_part, None, because)
 
-let has_balanced_syntax text =
-  let len = String.length text in
-  let rec scan i in_quote depth =
-    if i >= len then (not in_quote) && depth = 0
-    else
-      let c = text.[i] in
-      if c = '"' then scan (i + 1) (not in_quote) depth
-      else if in_quote then scan (i + 1) in_quote depth
-      else if c = '=' then false
-      else if c = '(' then scan (i + 1) in_quote (depth + 1)
-      else if c = ')' then if depth <= 0 then false else scan (i + 1) in_quote (depth - 1)
-      else scan (i + 1) in_quote depth
-  in
-  scan 0 false 0
+(* -- Expression validator & dependency extractor matching tools/design/src/expression.ts. -- *)
+
+type expr_tok =
+  | Number of float * string
+  | Word of string
+  | Text of string
+  | Hex of string
+  | Mark of string
+
+let allowed_units = [ ""; "px"; "em"; "ms"; "%"; "deg" ]
+let max_expr_tokens = 1000
 
 let dedup_preserve_order items =
   let rec go seen acc = function
@@ -230,106 +227,297 @@ let dedup_preserve_order items =
   in
   go [] [] items
 
-(* Mirrors tools/design/src/expression.ts namesIn for value expressions. *)
-let extract_deps_of_expr expr =
-  let trimmed = String.trim expr in
-  let len = String.length trimmed in
-  if len = 0 || trimmed.[0] = '"' then []
-  else
-    let rec skip_spaces i =
-      if i < len && is_space trimmed.[i] then skip_spaces (i + 1) else i
-    in
-    let rec skip_quote i =
-      if i >= len then len
-      else if trimmed.[i] = '"' then i + 1
-      else skip_quote (i + 1)
-    in
-    let rec skip_hex i =
-      if i < len && (is_hex trimmed.[i] || is_alpha trimmed.[i]) then skip_hex (i + 1) else i
-    in
-    let rec skip_number_unit i =
-      if i < len && (is_digit trimmed.[i] || (trimmed.[i] = '.' && i + 1 < len && is_digit trimmed.[i + 1])) then
-        skip_number_unit (i + 1)
-      else
-        let rec skip_unit j =
-          if j < len && (is_alpha trimmed.[j] || trimmed.[j] = '%') then skip_unit (j + 1) else j
+let tokenize_expr expr =
+  let len = String.length expr in
+  let rec skip_spaces i = if i < len && is_space expr.[i] then skip_spaces (i + 1) else i in
+  let rec read_alnum i =
+    if i < len && (is_digit expr.[i] || is_alpha expr.[i]) then read_alnum (i + 1) else i
+  in
+  let rec read_digits i = if i < len && is_digit expr.[i] then read_digits (i + 1) else i in
+  let rec read_unit i =
+    if i < len && (is_alpha expr.[i] || expr.[i] = '%') then read_unit (i + 1) else i
+  in
+  let rec read_ident i =
+    if i < len && is_ident_body expr.[i] then read_ident (i + 1)
+    else if i + 1 < len && expr.[i] = '.' && (is_lower expr.[i + 1] || is_digit expr.[i + 1]) then
+      read_ident (i + 2)
+    else i
+  in
+  let rec read_quote i =
+    if i >= len then Error "따옴표가 닫히지 않았습니다."
+    else if expr.[i] = '"' then Ok i
+    else read_quote (i + 1)
+  in
+  let is_single_mark = function
+    | '+' | '-' | '*' | '/' | '(' | ')' | ',' | '|' | ':' -> true
+    | _ -> false
+  in
+  let rec go i count acc =
+    let i = skip_spaces i in
+    if i >= len then Ok (List.rev acc)
+    else if count >= max_expr_tokens then
+      Error (Printf.sprintf "식은 토큰 %d개를 넘을 수 없습니다." max_expr_tokens)
+    else
+      let c = expr.[i] in
+      if c = '.' && i + 1 < len && expr.[i + 1] = '.' then go (i + 2) (count + 1) (Mark ".." :: acc)
+      else if c = '#' then
+        let j = read_alnum (i + 1) in
+        if j = i + 1 then Error "'#' 뒤에 색상 값이 없습니다."
+        else go j (count + 1) (Hex (String.sub expr i (j - i)) :: acc)
+      else if is_digit c || (c = '.' && i + 1 < len && is_digit expr.[i + 1]) then
+        let int_end = read_digits i in
+        let num_end =
+          if int_end < len && expr.[int_end] = '.' && int_end + 1 < len && is_digit expr.[int_end + 1] then
+            read_digits (int_end + 1)
+          else int_end
         in
-        skip_unit i
-    in
-    let rec read_ident i =
-      if i < len && is_ident_body trimmed.[i] then read_ident (i + 1)
-      else if i + 1 < len && trimmed.[i] = '.' && (is_lower trimmed.[i + 1] || is_digit trimmed.[i + 1]) then
-        read_ident (i + 2)
-      else i
-    in
-    let rec scan i acc =
-      if i >= len then List.rev acc
+        let unit_end = read_unit num_end in
+        let num_text = String.sub expr i (num_end - i) in
+        let unit = String.sub expr num_end (unit_end - num_end) in
+        if not (List.mem unit allowed_units) then
+          Error (Printf.sprintf "\"%s\" 단위는 쓸 수 없습니다. px, em, ms, %%, deg 중 하나를 써 주세요." unit)
+        else
+          (match Float.of_string_opt num_text with
+           | Some value when Float.is_finite value ->
+             go unit_end (count + 1) (Number (value, unit) :: acc)
+           | Some _ | None -> Error "계산할 수 없는 숫자입니다.")
+      else if is_lower c then
+        let j = read_ident (i + 1) in
+        go j (count + 1) (Word (String.sub expr i (j - i)) :: acc)
+      else if c = '"' then
+        let* close = read_quote (i + 1) in
+        let text = String.sub expr (i + 1) (close - i - 1) in
+        go (close + 1) (count + 1) (Text text :: acc)
+      else if is_single_mark c then go (i + 1) (count + 1) (Mark (String.make 1 c) :: acc)
       else
-        let c = trimmed.[i] in
-        if is_space c then scan (i + 1) acc
-        else if c = '"' then scan (skip_quote (i + 1)) acc
-        else if c = '#' then scan (skip_hex (i + 1)) acc
-        else if is_digit c || (c = '.' && i + 1 < len && is_digit trimmed.[i + 1]) then
-          scan (skip_number_unit i) acc
-        else if is_lower c then
-          let j = read_ident (i + 1) in
-          let name = String.sub trimmed i (j - i) in
-          let next = skip_spaces j in
-          if next < len && trimmed.[next] = '(' then scan j acc
-          else scan j (name :: acc)
-        else scan (i + 1) acc
-    in
-    dedup_preserve_order (scan 0 [])
+        let snippet = String.sub expr i (Int.min 24 (len - i)) in
+        Error (Printf.sprintf "\"%s\" 부분을 읽을 수 없습니다." (String.trim snippet))
+  in
+  go 0 0 []
 
-let build_amended_line (existing : Foundation.line) name raw_value =
+let is_valid_hex_colour text =
+  let len = String.length text in
+  (len = 4 || len = 5 || len = 7 || len = 9)
+  && text.[0] = '#'
+  &&
+  let rec check i = if i >= len then true else is_hex text.[i] && check (i + 1) in
+  check 1
+
+let valid_family_name name =
+  not
+    (String.exists
+       (fun c ->
+          let code = Char.code c in
+          c = '\\' || c = '<' || code < 0x20 || code = 0x7f)
+       name)
+
+let call_arity = function
+  | "mix" -> Some 3
+  | "alpha" -> Some 2
+  | "over" -> Some 3
+  | "clear" -> Some 3
+  | "shadow" -> Some 4
+  | _ -> None
+
+type expr_reader = {
+  tokens : expr_tok array;
+  mutable pos : int;
+}
+
+let peek_tok r = if r.pos < Array.length r.tokens then Some r.tokens.(r.pos) else None
+
+let next_tok r =
+  if r.pos < Array.length r.tokens then (
+    let tok = r.tokens.(r.pos) in
+    r.pos <- r.pos + 1;
+    Ok tok)
+  else Error "값이 중간에 끝났습니다."
+
+let sees_mark mark r =
+  match peek_tok r with
+  | Some (Mark m) -> String.equal m mark
+  | Some (Number _ | Word _ | Text _ | Hex _) | None -> false
+
+let take_mark mark r =
+  if sees_mark mark r then (
+    r.pos <- r.pos + 1;
+    true)
+  else false
+
+let wants_mark mark r =
+  if take_mark mark r then Ok () else Error (Printf.sprintf "\"%s\" 기호가 필요합니다." mark)
+
+let parse_plain allowed r =
+  let neg = take_mark "-" r in
+  match next_tok r with
+  | Ok (Number (value, unit)) ->
+    (match List.assoc_opt unit allowed with
+     | None -> Error (Printf.sprintf "%g%s 단위는 여기에 쓸 수 없습니다." value unit)
+     | Some scale -> Ok (if neg then -.value *. scale else value *. scale))
+  | Ok (Word _ | Text _ | Hex _ | Mark _) -> Error "숫자가 필요합니다."
+  | Error _ as e -> e
+
+let parse_face first r =
+  let rec loop families =
+    if take_mark "," r then
+      match next_tok r with
+      | Ok (Text fam | Word fam) -> loop (fam :: families)
+      | Ok (Number _ | Hex _ | Mark _) ->
+        Error "글꼴 이름은 따옴표로 감싸거나 serif, sans-serif, monospace 같은 기본 이름을 써 주세요."
+      | Error _ as e -> e
+    else Ok (List.rev families)
+  in
+  let* families = loop [ first ] in
+  if List.for_all valid_family_name families then Ok []
+  else Error "글꼴 이름에는 역슬래시, '<', 제어 문자를 넣을 수 없습니다."
+
+let parse_oklch r =
+  let* l = parse_plain [ "", 1.; "%", 0.01 ] r in
+  let* c = parse_plain [ "", 1.; "%", 0.004 ] r in
+  let* (_h : float) = parse_plain [ "", 1.; "deg", 1. ] r in
+  let* a = if take_mark "/" r then parse_plain [ "", 1.; "%", 0.01 ] r else Ok 1. in
+  let* () = wants_mark ")" r in
+  if l < 0. || l > 1. then Error "oklch 밝기는 0에서 1 사이여야 합니다."
+  else if c < 0. then Error "oklch 채도는 0 이상이어야 합니다."
+  else if a < 0. || a > 1. then Error "oklch 투명도는 0에서 1 사이여야 합니다."
+  else Ok []
+
+let parse_curve r =
+  let rec read_points acc =
+    let* p = parse_plain [ "", 1. ] r in
+    let acc = p :: acc in
+    if take_mark "," r then read_points acc else Ok (List.rev acc)
+  in
+  let* points = read_points [] in
+  let* () = wants_mark ")" r in
+  match points with
+  | [ a; _b; c; _d ] ->
+    if a < 0. || a > 1. || c < 0. || c > 1. then
+      Error "curve의 첫 번째와 세 번째 숫자는 0에서 1 사이여야 합니다."
+    else Ok []
+  | [] | [ _ ] | [ _; _ ] | [ _; _; _ ] | _ :: _ :: _ :: _ :: _ :: _ ->
+    Error "curve는 숫자 4개를 받습니다."
+
+let rec parse_range r =
+  let* left = parse_sum r in
+  if take_mark ".." r then
+    let+ right = parse_sum r in
+    left @ right
+  else Ok left
+
+and parse_sum r =
+  let rec loop acc =
+    if take_mark "+" r || take_mark "-" r then
+      let* right = parse_product r in
+      loop (acc @ right)
+    else Ok acc
+  in
+  let* first = parse_product r in
+  loop first
+
+and parse_product r =
+  let rec loop acc =
+    if take_mark "*" r || take_mark "/" r then
+      let* right = parse_single r in
+      loop (acc @ right)
+    else Ok acc
+  in
+  let* first = parse_single r in
+  loop first
+
+and parse_single r =
+  if take_mark "(" r then
+    let* inner = parse_range r in
+    let+ () = wants_mark ")" r in
+    inner
+  else if take_mark "-" r then parse_single r
+  else
+    match next_tok r with
+    | Ok (Number _) -> Ok []
+    | Ok (Hex hex) ->
+      if is_valid_hex_colour hex then Ok []
+      else Error (Printf.sprintf "%s은 올바른 16진 색상이 아닙니다." hex)
+    | Ok (Text first) -> parse_face first r
+    | Ok (Word word) ->
+      if sees_mark "(" r then parse_call word r else Ok [ word ]
+    | Ok (Mark mark) -> Error (Printf.sprintf "\"%s\" 앞에 값이 없습니다." mark)
+    | Error _ as e -> e
+
+and parse_call name r =
+  let* () = wants_mark "(" r in
+  if String.equal name "oklch" then parse_oklch r
+  else if String.equal name "curve" then parse_curve r
+  else
+    match call_arity name with
+    | None ->
+      Error (Printf.sprintf "%s() 함수는 지원하지 않습니다. oklch, curve, mix, alpha, over, clear, shadow만 쓸 수 있습니다." name)
+    | Some arity ->
+      let rec read_args acc =
+        let* arg = parse_sum r in
+        let acc = arg :: acc in
+        if take_mark "," r then read_args acc else Ok (List.rev acc)
+      in
+      let* args = read_args [] in
+      let* () = wants_mark ")" r in
+      if List.length args = arity then Ok (List.concat args)
+      else Error (Printf.sprintf "%s()는 값 %d개를 받습니다." name arity)
+
+let validate_and_extract_deps expr =
+  let* tokens = tokenize_expr expr in
+  match tokens with
+  | [] -> Error "값이 비어 있습니다."
+  | _ :: _ ->
+    let r = { tokens = Array.of_list tokens; pos = 0 } in
+    let* deps = parse_range r in
+    if r.pos < Array.length r.tokens then Error "값 뒤에 남는 토큰이 있습니다."
+    else Ok (dedup_preserve_order deps)
+
+let build_amended_line ~(post_take : Foundation.line) name raw_value =
   if has_forbidden_control raw_value then
     Error (Invalid_amend { name; why = "줄바꿈이나 제어 문자는 넣을 수 없습니다." })
   else
     let trimmed = String.trim raw_value in
     if String.equal trimmed "" then Error (Invalid_amend { name; why = "값이 비어 있습니다." })
     else
-      match existing.sort with
+      match post_take.sort with
       | Foundation.Promise _ ->
         Error (Invalid_amend { name; why = "keep 약속 줄은 토큰 수정으로 바꿀 수 없습니다." })
       | Top | Under _ ->
-        let _old_val, old_dark, old_because = parse_definition_written existing.text.written in
+        let _old_val, post_take_dark, post_take_because = parse_definition_written post_take.text.written in
         let expr_part, new_because = split_reason trimmed in
         let* new_light, new_dark =
           Result.map_error (fun why -> Invalid_amend { name; why }) (split_light_dark expr_part)
         in
-        if String.equal new_light "" then
-          Error (Invalid_amend { name; why = "값이 비어 있습니다." })
-        else if not (has_balanced_syntax new_light) then
-          Error (Invalid_amend { name; why = "괄호나 따옴표가 맞지 않거나 '='이 포함됐습니다." })
-        else
-          let* () =
-            match new_dark with
-            | Some dark when not (has_balanced_syntax dark) ->
-              Error (Invalid_amend { name; why = "다크 모드 값의 괄호나 따옴표가 맞지 않습니다." })
-            | Some _ | None -> Ok ()
-          in
-          let has_pipe = Option.is_some new_dark in
-          let effective_dark = if has_pipe then new_dark else old_dark in
-          let effective_because =
-            match new_because with
-            | Some _ as b -> b
-            | None -> old_because
-          in
-          let dark_suffix = Option.fold ~none:"" ~some:(fun d -> " | dark: " ^ d) effective_dark in
-          let because_suffix = Option.fold ~none:"" ~some:(fun b -> " because " ^ b) effective_because in
-          let written = Printf.sprintf "%s = %s%s%s" existing.key new_light dark_suffix because_suffix in
-          let deps =
-            dedup_preserve_order
-              (extract_deps_of_expr new_light
-               @ Option.fold ~none:[] ~some:extract_deps_of_expr effective_dark)
-          in
-          Ok
-            {
-              Laws.key = existing.key;
-              sort = existing.sort;
-              needs = deps;
-              text = { Foundation.written; wrong = None };
-            }
+        let* light_deps =
+          Result.map_error (fun why -> Invalid_amend { name; why }) (validate_and_extract_deps new_light)
+        in
+        let effective_dark =
+          match new_dark with
+          | Some _ as d -> d
+          | None -> post_take_dark
+        in
+        let* dark_deps =
+          match effective_dark with
+          | None -> Ok []
+          | Some dark ->
+            Result.map_error (fun why -> Invalid_amend { name; why }) (validate_and_extract_deps dark)
+        in
+        let effective_because =
+          match new_because with
+          | Some _ as b -> b
+          | None -> post_take_because
+        in
+        let dark_suffix = Option.fold ~none:"" ~some:(fun d -> " | dark: " ^ d) effective_dark in
+        let because_suffix = Option.fold ~none:"" ~some:(fun b -> " because " ^ b) effective_because in
+        let written = Printf.sprintf "%s = %s%s%s" post_take.key new_light dark_suffix because_suffix in
+        let deps = dedup_preserve_order (light_deps @ dark_deps) in
+        Ok
+          {
+            Laws.key = post_take.key;
+            sort = post_take.sort;
+            needs = deps;
+            text = { Foundation.written; wrong = None };
+          }
 
 (* -- Loading and verifying pinned parents. -- *)
 
@@ -440,14 +628,14 @@ let apply_ordered_amends (crossed : Foundation.t) (amends : (string * string) li
   let rec collect current acc = function
     | [] -> Ok (List.rev acc)
     | (name, raw_value) :: rest ->
-      (match Laws.line_of String.equal name current with
-       | None -> Error (Unknown_token name)
-       | Some existing ->
-         let* updated = build_amended_line existing name raw_value in
+      (match Laws.line_of String.equal name crossed.lines, Laws.line_of String.equal name current with
+       | Some post_take, Some (_ : Foundation.line) ->
+         let* updated = build_amended_line ~post_take name raw_value in
          let change = Laws.Put updated in
          (match Laws.amend String.equal [ change ] current with
           | Laws.Amended next_lines -> collect next_lines (change :: acc) rest
-          | Not_there missing -> Error (Unknown_token missing)))
+          | Not_there missing -> Error (Unknown_token missing))
+       | None, (Some _ | None) | Some _, None -> Error (Unknown_token name))
   in
   let* changes = collect crossed.lines [] amends in
   match Foundation.amend changes crossed with
@@ -559,7 +747,8 @@ let call_of_request (req : mix_request) words_sha : Drafts.call =
 let apply_mix (kit : Kit.t) (req : mix_request) : (applied, error) result =
   let* base_design, base_draft, base_words, preview = compute_mix kit req in
   let new_words = { base_words with Words.foundation = Some preview.foundation } in
-  if Option.is_some base_words.foundation && new_words = base_words then Error No_changes
+  if (Option.is_none base_words.foundation && preview.foundation.lines = []) || new_words = base_words then
+    Error No_changes
   else
     let* words_sha = Result.map_error (fun why -> Storage why) (Words.put kit.kept new_words) in
     let call = call_of_request req words_sha in

@@ -35,7 +35,7 @@ const EMPTY_FACETS: readonly Facet[] = []
 
 const HEX_COLOUR = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i
 const OKLCH_COLOUR =
-  /^oklch\(\s*\d*(?:\.\d+)?%?\s+\d*(?:\.\d+)?%?\s+\d*(?:\.\d+)?(?:deg)?(?:\s*\/\s*\d*(?:\.\d+)?%?)?\s*\)$/i
+  /^oklch\(\s*(?:\d+(?:\.\d+)?|\.\d+)%?\s+(?:\d+(?:\.\d+)?|\.\d+)%?\s+(?:\d+(?:\.\d+)?|\.\d+)(?:deg)?(?:\s*\/\s*(?:\d+(?:\.\d+)?|\.\d+)%?)?\s*\)$/i
 
 /** Canonical render identity derived synchronously from drawn shots (matches OCaml Design_studio_mix.render_id_of_drawn). */
 export function renderIdOf(draft: Pick<Draft, 'state' | 'shots'>): string | null {
@@ -77,6 +77,14 @@ export function clearAmendEntry(
   name: string,
 ): readonly MixAmendEntry[] {
   return current.filter(entry => entry.name !== name)
+}
+
+/** Keeps only overrides whose token exists in the retained token set (e.g. base tokens after dropping a facet or switching donor). */
+export function pruneAmendEntries(
+  current: readonly MixAmendEntry[],
+  retainedNames: ReadonlySet<string>,
+): readonly MixAmendEntry[] {
+  return current.filter(entry => retainedNames.has(entry.name))
 }
 
 export interface MixSelection {
@@ -169,7 +177,7 @@ export interface DesignMixProps {
   readonly design: Design
   readonly draft: Draft
   readonly initialDonor: number | null
-  readonly onCreated: (created: MixApplied) => void
+  readonly onCreated: (created: MixApplied) => void | Promise<void>
 }
 
 export function DesignMix({ board, design, draft, initialDonor, onCreated }: DesignMixProps) {
@@ -181,7 +189,9 @@ export function DesignMix({ board, design, draft, initialDonor, onCreated }: Des
   const [facets, setFacets] = useState<readonly Facet[]>(EMPTY_FACETS)
   const [amend, setAmend] = useState<readonly MixAmendEntry[]>([])
   const [draftInputs, setDraftInputs] = useState<Readonly<Record<string, string>>>({})
+  const [baseTokenNames, setBaseTokenNames] = useState<ReadonlySet<string> | null>(null)
   const [view, setView] = useState<MixViewState>(() => (baseRender === null ? { kind: 'not_drawn' } : { kind: 'loading' }))
+  const [previewError, setPreviewError] = useState<string | null>(null)
   const [applying, setApplying] = useState(false)
   const [applyError, setApplyError] = useState<string | null>(null)
 
@@ -207,6 +217,8 @@ export function DesignMix({ board, design, draft, initialDonor, onCreated }: Des
   useEffect(() => {
     setAmend([])
     setDraftInputs({})
+    setBaseTokenNames(null)
+    setPreviewError(null)
     setApplyError(null)
   }, [design.design, draft.n])
 
@@ -218,6 +230,7 @@ export function DesignMix({ board, design, draft, initialDonor, onCreated }: Des
 
     if (baseRender === null) {
       setView({ kind: 'not_drawn' })
+      setPreviewError(null)
       return
     }
 
@@ -225,6 +238,11 @@ export function DesignMix({ board, design, draft, initialDonor, onCreated }: Des
     const isCurrent = () => active && generation.current === reqGen && activeKey.current === key
 
     setView(prev => (prev.kind === 'ready' ? prev : { kind: 'loading' }))
+
+    const applyFailure = (reason: string) => {
+      setPreviewError(reason)
+      setView(prev => (prev.kind === 'ready' ? prev : { kind: 'failed', reason }))
+    }
 
     const run = async () => {
       const usePreview = (donorNumber !== null && donorRender !== null) || amend.length > 0
@@ -236,9 +254,11 @@ export function DesignMix({ board, design, draft, initialDonor, onCreated }: Des
         )
         if (!isCurrent() || reply === null) return
         if (!reply.ok) {
-          setView({ kind: 'failed', reason: reply.error })
+          applyFailure(reply.error)
           return
         }
+        setPreviewError(null)
+        setBaseTokenNames(new Set(reply.value.lines.map(line => line.name)))
         setView({
           kind: 'ready',
           lines: reply.value.lines,
@@ -264,8 +284,12 @@ export function DesignMix({ board, design, draft, initialDonor, onCreated }: Des
       const reply = await board.line.readIfCurrent('mix_preview', payload, isCurrent)
       if (!isCurrent() || reply === null) return
       if (!reply.ok) {
-        setView({ kind: 'failed', reason: reply.error })
+        applyFailure(reply.error)
         return
+      }
+      setPreviewError(null)
+      if (effectiveFacets.length === 0) {
+        setBaseTokenNames(new Set(reply.value.lines.map(line => line.name)))
       }
       setView({
         kind: 'ready',
@@ -283,18 +307,42 @@ export function DesignMix({ board, design, draft, initialDonor, onCreated }: Des
     return () => { active = false }
   }, [board.line, design.design, draft.n, baseRender, donorNumber, donorRender, effectiveFacets, amend, key])
 
+  const pruneOrphanedOverrides = () => {
+    setAmend(prev => (baseTokenNames !== null ? pruneAmendEntries(prev, baseTokenNames) : []))
+    setDraftInputs(prev => {
+      if (baseTokenNames === null) return {}
+      const next: Record<string, string> = {}
+      for (const [name, value] of Object.entries(prev)) {
+        if (baseTokenNames.has(name)) next[name] = value
+      }
+      return next
+    })
+  }
+
   const handleDonorChange = ({ currentTarget: { value } }: ChangeEvent<HTMLSelectElement>) => {
     const next = value === '' ? null : Number(value)
     setDonorDraft(next)
     if (next === null) setFacets(EMPTY_FACETS)
-    setDraftInputs({})
+    pruneOrphanedOverrides()
     setApplyError(null)
   }
 
   const handleToggleFacet = (facet: Facet) => {
     if (donorNumber === null || donorRender === null) return
+    const removing = facets.includes(facet)
     setFacets(prev => toggleFacet(prev, facet))
-    setDraftInputs({})
+    if (removing) {
+      pruneOrphanedOverrides()
+    } else {
+      const amendedNames = new Set(amend.map(entry => entry.name))
+      setDraftInputs(prev => {
+        const next: Record<string, string> = {}
+        for (const [name, value] of Object.entries(prev)) {
+          if (amendedNames.has(name)) next[name] = value
+        }
+        return next
+      })
+    }
     setApplyError(null)
   }
 
@@ -332,7 +380,9 @@ export function DesignMix({ board, design, draft, initialDonor, onCreated }: Des
   }
 
   const handleApply = async () => {
-    if (applying || baseRender === null || view.kind !== 'ready' || view.changedNames.length === 0) return
+    if (applying || baseRender === null || view.kind !== 'ready' || previewError !== null || view.changedNames.length === 0) {
+      return
+    }
     const reqGen = generation.current
     const reqKey = activeKey.current
     const payload = buildMixPayload({
@@ -350,7 +400,7 @@ export function DesignMix({ board, design, draft, initialDonor, onCreated }: Des
       const became = await board.line.act('mix_apply', payload)
       if (generation.current !== reqGen || activeKey.current !== reqKey) return
       if (became.kind === 'done') {
-        onCreated(became.value)
+        await onCreated(became.value)
         return
       }
       setApplyError(became.say)
@@ -367,7 +417,8 @@ export function DesignMix({ board, design, draft, initialDonor, onCreated }: Des
           return address === undefined ? [] : [`${MIX_FACET_LABELS[facet]}(${address})`]
         })
       : []
-  const canApply = !applying && baseRender !== null && view.kind === 'ready' && view.changedNames.length > 0
+  const canApply =
+    !applying && baseRender !== null && view.kind === 'ready' && previewError === null && view.changedNames.length > 0
 
   return html`
     <section className="db-hand db-mix" aria-label="섞는 책상">
@@ -401,6 +452,7 @@ export function DesignMix({ board, design, draft, initialDonor, onCreated }: Des
       ${view.kind === 'not_drawn' && html`<p role="status">기준 시안이 아직 그려지지 않아 섞을 수 없습니다.</p>`}
       ${view.kind === 'loading' && html`<p role="status">토대를 읽고 있습니다.</p>`}
       ${view.kind === 'failed' && html`<p role="alert">${view.reason}</p>`}
+      ${view.kind === 'ready' && previewError !== null && html`<p role="alert">${previewError}</p>`}
 
       ${view.kind === 'ready' && html`
         <div className="db-mix-summary" aria-live="polite">

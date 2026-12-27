@@ -318,11 +318,11 @@ let clause_2_reverting_amend_restores_post_take ~sw folder =
   let reset_empty = preview_with [] in
   check "reset via empty amend restores text" (Foundation.text post_take.foundation) (Foundation.text reset_empty.foundation);
   is "reset via empty amend restores lines" true (post_take.lines = reset_empty.lines);
-  (* Way 2: sequential ordered amend restoring original post-take values. *)
+  (* Way 2: sequential ordered amend restoring original post-take values, including reverting added | dark:. *)
   let reverted =
     preview_with
       [
-        "paper", "#f5efe2";
+        "paper", "#f5efe2 | dark: #181a1f";
         "title.face", "\"MaruBuri\", serif";
         "paper", "#faf6ee";
         "title.face", "\"Gowun Batang\", serif";
@@ -330,6 +330,7 @@ let clause_2_reverting_amend_restores_post_take ~sw folder =
   in
   check "reverted text byte-identical to post_take" (Foundation.text post_take.foundation) (Foundation.text reverted.foundation);
   is "reverted lines byte-identical to post_take" true (post_take.lines = reverted.lines);
+  Alcotest.(check (option string)) "reverted dark cleared back to post_take None" None (token_by_name reverted.lines "paper").dark;
   texts "reverted order identical" post_take.order reverted.order;
   texts "reverted changed_names identical" post_take.changed_names reverted.changed_names;
   check "reverted paper back to base origin" "base" (Mix.origin_text (token_by_name reverted.lines "paper").origin);
@@ -559,14 +560,47 @@ let dependency_closure_and_flaw_rejection ~sw folder =
    | Error (Mix.Unknown_token "no.such") -> ()
    | Ok _ -> Alcotest.fail "unknown token must be rejected"
    | Error other -> Alcotest.fail ("unexpected error: " ^ Mix.error_message other));
-  (match Mix.preview_mix run.kit { Mix.base; donor = None; facets = []; amend = [ "paper", "#000\nkeep sizes <= 99" ]; note = "" } with
-   | Error (Mix.Invalid_amend { name = "paper"; why = _ }) -> ()
-   | Ok _ -> Alcotest.fail "newline injection must be rejected"
-   | Error other -> Alcotest.fail ("unexpected error: " ^ Mix.error_message other));
-  (* No-op apply_mix fails closed without creating a duplicate draft. *)
+  (* Expression grammar validation: invalid hex, unit, function, arity, trailing token, newline injection. *)
+  List.iter
+    (fun (label, bad_value) ->
+       match Mix.preview_mix run.kit { Mix.base; donor = None; facets = []; amend = [ "paper", bad_value ]; note = "" } with
+       | Error (Mix.Invalid_amend { name = "paper"; why = _ }) -> ()
+       | Ok _ -> Alcotest.failf "%s (%s) must be rejected" label bad_value
+       | Error other -> Alcotest.failf "%s unexpected error: %s" label (Mix.error_message other))
+    [
+      "invalid hex", "#zzzzzz";
+      "invalid hex length", "#12345";
+      "unsupported unit", "16rem";
+      "unsupported function", "rgb(0, 0, 0)";
+      "wrong arity", "mix(paper, #000)";
+      "trailing tokens", "12px 12px";
+      "oklch out of range", "oklch(1.5 0.1 200)";
+      "newline injection", "#000\nkeep sizes <= 99";
+    ];
+  (* Parenthesized font stacks are valid and have zero token deps. *)
+  (match Mix.preview_mix run.kit
+           { Mix.base; donor = None; facets = []; amend = [ "title.face", "(\"Gowun Batang\", serif)" ]; note = "" }
+   with
+   | Ok p -> texts "parenthesized font stack has no deps" [] (token_by_name p.lines "title.face").deps
+   | Error e -> Alcotest.fail (Mix.error_message e));
+  (* No-op apply_mix fails closed without creating a duplicate draft (both with and without a foundation). *)
   (match Mix.apply_mix run.kit { Mix.base; donor = None; facets = []; amend = []; note = "" } with
    | Error Mix.No_changes -> ()
    | Ok _ -> Alcotest.fail "no-op mix_apply must be rejected"
+   | Error other -> Alcotest.fail ("unexpected error: " ^ Mix.error_message other));
+  ignore
+    (does run "design_draw"
+       [
+         "design", string "plain-page";
+         "brief", string "토대 없는 페이지";
+         "page", string "<p>토대 없음</p>";
+         "frames", `List [ string "390" ];
+       ]
+     : told);
+  let plain_pin = pin_of run ~design:"plain-page" 1 in
+  (match Mix.apply_mix run.kit { Mix.base = plain_pin; donor = None; facets = []; amend = []; note = "" } with
+   | Error Mix.No_changes -> ()
+   | Ok _ -> Alcotest.fail "empty-foundation no-op mix_apply must be rejected"
    | Error other -> Alcotest.fail ("unexpected error: " ^ Mix.error_message other));
   numbers "zero drafts created by rejected calls" [ 2; 1 ] (kept run)
 

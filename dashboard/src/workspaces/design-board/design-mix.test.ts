@@ -26,6 +26,7 @@ import {
   clearAmendEntry,
   groupTokensByFacet,
   mixSelectionKey,
+  pruneAmendEntries,
   renderIdOf,
   setAmendEntry,
   swatchColorOf,
@@ -132,8 +133,16 @@ describe('design-mix pure logic and wire schemas', () => {
 
     expect(swatchColorOf('#faf6ee')).toBe('#faf6ee')
     expect(swatchColorOf('oklch(0.96 0.004 174)')).toBe('oklch(0.96 0.004 174)')
+    expect(swatchColorOf('oklch(  )')).toBeNull()
+    expect(swatchColorOf('oklch( . . . )')).toBeNull()
     expect(swatchColorOf('url(https://example.org/x.png)')).toBeNull()
     expect(swatchColorOf('"Gowun Batang", serif')).toBeNull()
+    expect(
+      pruneAmendEntries(
+        [{ name: 'paper', value: '#eee' }, { name: 'donor.only', value: '#111' }],
+        new Set(['paper', 'ink']),
+      ),
+    ).toEqual([{ name: 'paper', value: '#eee' }])
 
     const grouped = groupTokensByFacet([
       line('title.face', 'type', '"Gowun Batang", serif'),
@@ -316,11 +325,106 @@ describe('DesignMix drawer interaction and stale-response rejection', () => {
       expect(screen.queryByRole('button', { name: 'paper 되돌리기' })).toBeNull()
     })
 
-    // Submit "새 시안으로 만들기" -> calls mix_apply with pinned base_render & donor_render and navigates to draft 4.
+    // Submit "새 시안으로 만들기" -> waits for store readDesign BEFORE navigating (no "그런 시안이 없습니다." flash).
     fireEvent.click(screen.getByRole('button', { name: '새 시안으로 만들기' }))
     await waitFor(() => {
       expect(actions.some(a => a.kind === 'mix_apply' && a.base_render === render1 && a.donor_render === render2)).toBe(true)
       expect(currentRoute.peek().query.draft).toBe('4')
+    })
+    expect(screen.queryByText('그런 시안이 없습니다.')).toBeNull()
+    await screen.findByRole('heading', { name: /시안 4/ })
+  })
+
+  it('keeps token inputs and reset mounted on partial-typing errors and prunes donor-only overrides when facet drops', async () => {
+    const render1 = `390:${'1'.repeat(64)}`
+    const render2 = `390:${'2'.repeat(64)}`
+    mountDraft(async (_path, body) => {
+      const action = actionOf(body)
+      if (!action || action.kind !== 'mix_preview') return undefined
+      const facets = (action.facets as readonly Facet[] | undefined) ?? []
+      const amend = (action.amend as readonly { readonly name: string; readonly value: string }[] | undefined) ?? []
+      const tookType = facets.includes('type')
+      for (const entry of amend) {
+        if (entry.name === 'donor.font' && !tookType) {
+          return Response.json({
+            status: 'failed_before_effect',
+            result: { code: 'invalid', message: '토대에 donor.font 항목이 없습니다.' },
+          })
+        }
+        if (entry.value.startsWith('"') && !entry.value.endsWith('"')) {
+          return Response.json({
+            status: 'failed_before_effect',
+            result: { code: 'invalid', message: '따옴표가 닫히지 않았습니다.' },
+          })
+        }
+      }
+      const paperOverride = amend.find(e => e.name === 'paper')?.value
+      const donorFontOverride = amend.find(e => e.name === 'donor.font')?.value
+      const lines: MixTokenLine[] = [
+        line('paper', 'colour', paperOverride ?? '#faf6ee', {
+          origin: paperOverride !== undefined ? 'amended' : 'base',
+          post_take_value: '#faf6ee',
+        }),
+        ...(tookType
+          ? [
+              line('donor.font', 'type', donorFontOverride ?? '"Gowun Batang", serif', {
+                origin: donorFontOverride !== undefined ? 'amended' : 'taken',
+                post_take_value: '"Gowun Batang", serif',
+              }),
+            ]
+          : []),
+      ]
+      const changedNames = [
+        ...(paperOverride !== undefined ? ['paper'] : []),
+        ...(tookType ? ['donor.font'] : []),
+      ]
+      const preview: MixPreview = {
+        design: 'slow-bread',
+        base: { design: 'slow-bread', draft: 1, render: render1 },
+        donor: { design: 'slow-bread', draft: 2, render: render2 },
+        facets,
+        lines,
+        promises: [],
+        order: lines.map(l => l.name),
+        pulled_deps: [],
+        changed_names: changedNames,
+        stayed_names: [],
+        took: tookType ? { type: 'slow-bread/2' } : {},
+        text: 'foundation slow-bread',
+      }
+      return Response.json({ status: 'confirmed', result: preview })
+    }, 2)
+
+    fireEvent.click(await screen.findByRole('button', { name: '섞기' }))
+    const paperInput = await screen.findByLabelText<HTMLInputElement>('paper 값')
+
+    // Partial invalid input shows preview error while keeping the input live and disabling submit.
+    fireEvent.change(paperInput, { target: { value: '"MaruBuri' } })
+    await screen.findByText(/따옴표가 닫히지 않았습니다/)
+    expect(screen.getByLabelText<HTMLInputElement>('paper 값').value).toBe('"MaruBuri')
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '새 시안으로 만들기' }).disabled).toBe(true)
+
+    // Finishing the valid value clears the error and re-enables submit without losing editor state.
+    fireEvent.change(paperInput, { target: { value: '#f5efe2' } })
+    await waitFor(() => {
+      expect(screen.queryByText(/따옴표가 닫히지 않았습니다/)).toBeNull()
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: '새 시안으로 만들기' }).disabled).toBe(false)
+    })
+
+    // Take "글자" facet (introduces donor-only token donor.font), amend donor.font, then toggle "글자" OFF.
+    fireEvent.click(screen.getByRole('button', { name: '글자' }))
+    const donorFontInput = await screen.findByLabelText<HTMLInputElement>('donor.font 값')
+    fireEvent.change(donorFontInput, { target: { value: '"MaruBuri"' } })
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'donor.font 되돌리기' })).toBeTruthy()
+    })
+
+    // Dropping "글자" prunes donor.font override while keeping base paper override, with zero Unknown_token error.
+    fireEvent.click(screen.getByRole('button', { name: '글자' }))
+    await waitFor(() => {
+      expect(screen.queryByLabelText('donor.font 값')).toBeNull()
+      expect(screen.getByLabelText<HTMLInputElement>('paper 값').value).toBe('#f5efe2')
+      expect(screen.queryByText(/donor.font 항목이 없습니다/)).toBeNull()
     })
   })
 

@@ -119,9 +119,9 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
           design=${design}
           draft=${draft}
           initialDonor=${before?.n ?? null}
-          onCreated=${(created: MixApplied) => {
+          onCreated=${async (created: MixApplied) => {
+            await board.store.readDesign(design.design)
             setOpen(null)
-            void board.store.readDesign(design.design)
             navigate(designDraftLink(installationId, design.design, created.draft, { compare: draft.n, frame }))
           }}
         />`}

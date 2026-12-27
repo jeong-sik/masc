@@ -681,7 +681,7 @@
   min-block-size: var(--kn-comparison-height, 0px);
 }
 
-.kn-diff-body [role="status"] {
+.kn-diff-progress {
   position: sticky;
   inset-block-start: 0;
 }

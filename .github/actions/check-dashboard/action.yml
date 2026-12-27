@@ -13,14 +13,7 @@ runs:
       shell: bash
       env:
         SINCE: ${{ inputs.since }}
-      run: |
-        set -euo pipefail
-        if [[ ! "$SINCE" =~ ^[0-9a-f]{40}$ ]]; then
-          echo "Use a full lowercase commit SHA for the dashboard comparison" >&2
-          exit 1
-        fi
-        git fetch -q --no-tags --depth=1 origin "$SINCE"
-        test "$(git rev-parse --verify 'FETCH_HEAD^{commit}')" = "$SINCE"
+      run: bash "$GITHUB_ACTION_PATH/fetch-base.sh" "$SINCE"
 
     - name: Set up Node
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

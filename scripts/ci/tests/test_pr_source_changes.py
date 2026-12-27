@@ -424,6 +424,39 @@ class PullRequestChecks(unittest.TestCase):
         self.assertIs(plan["rocq"], False)
         self.assertIs(plan["graphql_schema"], False)
 
+    def test_dashboard_comparison_requires_the_requested_commit(self) -> None:
+        path = "dashboard/view.ts"
+        base = self.commit(path, "export const view = 1\n")
+        self.run_git("tag", "-a", "snapshot", "-m", "annotated tag")
+        tag = self.run_git("rev-parse", "refs/tags/snapshot")
+        self.commit("README.md", "between revisions\n")
+        head = self.commit(path, "export const view = 2\n")
+        self.run_git("branch", "moving", head)
+        self.shallow_fetch(head)
+
+        def fetch(ref: str) -> subprocess.CompletedProcess[str]:
+            script = ROOT / ".github/actions/check-dashboard/fetch-base.sh"
+            return subprocess.run(
+                ["bash", str(script), ref], cwd=self.git, env=self.env,
+                capture_output=True, text=True, check=False,
+            )
+
+        result = fetch(base)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.run_git("rev-parse", "FETCH_HEAD"), base)
+        self.assertEqual(self.run_git("diff", "--name-only", base, head, "--", "dashboard"), path)
+
+        # A resolvable branch still must not replace the comparison commit.
+        for value in ("moving", "", base[:12], base + "\nsecond line"):
+            with self.subTest(value=value):
+                self.assertNotEqual(fetch(value).returncode, 0)
+                self.assertEqual(self.run_git("rev-parse", "FETCH_HEAD"), base)
+        # Both names look like object IDs. One identifies a tag, the other
+        # is absent. Neither may reuse a previous successful fetch.
+        for value in (tag, "f" * 40):
+            with self.subTest(value=value):
+                self.assertNotEqual(fetch(value).returncode, 0)
+
     def test_an_empty_diff_needs_no_selection(self) -> None:
         self.run_git("commit", "--allow-empty", "-q", "-m", "unchanged")
         plan = self.decision(self.run_git("rev-parse", "HEAD"))

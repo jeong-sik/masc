@@ -24,9 +24,10 @@ let actual_manifest_frame state =
     | Ok value -> value | Error detail -> Alcotest.fail detail in
   let frame = manifest.max_reply_bytes in
   let worker = start ~max_reply_bytes:frame state and host = host_with_posts () in
-  (* A miss exposes the same explanation in the answer and the review card.
-     The author response fits, while the two copies together do not. *)
-  let explanation = "왜 바뀌었나요?\n" ^ String.make (frame / 2) 'm' in
+  (* A review refers back to the first question. Its explanation appears
+     twice in the study but only once in the log. Fill three quarters of a
+     reply so the draft fits and even the Base64 log alone cannot fit. *)
+  let explanation = "왜 바뀌었나요?\n" ^ String.make (frame - frame / 4) 'm' in
   let ask_id = miss ~explanation worker host in
   let snapshot = observe worker in
   let rev = revision snapshot in
@@ -68,6 +69,9 @@ let actual_manifest_frame state =
   let full = materialize reopened final in
   let large = observe (start ~max_reply_bytes:(frame * 3) state) in
   check "all lanes match an unpaged observation" true (Yojson.Safe.equal large full);
+  let log = read_file (Filename.concat state "operator-quiz/log.jsonl") in
+  check "the encoded log alone crosses the shipped limit" true
+    (String.length (Base64.encode_string log) > frame);
   let export = act reopened "backup" ["kind", `String "export"] in
   check_string "no backup was written" "failed_before_effect" (str (get "status" export));
   check "no partial artifact" true (get "output" export = `Null);

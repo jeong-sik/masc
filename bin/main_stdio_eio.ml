@@ -258,15 +258,14 @@ let run_cmd cli_base_path =
   let state = activated.Server_runtime_bootstrap.state in
   Server_slack_in_process_gateway.prepare_without_gateway ~state;
   Server_startup_state.mark_state_ready ();
-  ignore
-    (Server_runtime_bootstrap.start_post_ready_owner_lanes
-       ~sw
-       ~clock
-       ~net
-       ~env
-       ~access
-       ~failed_operations:activated.Server_runtime_bootstrap.failed_operations
-       state);
+  Server_runtime_bootstrap.start_post_ready_owner_lanes
+    ~sw
+    ~clock
+    ~net
+    ~env
+    ~access
+    ~failed_operations:activated.Server_runtime_bootstrap.failed_operations
+    state;
   Fun.protect
     ~finally:(fun () ->
       Eio.Cancel.protect (fun () ->

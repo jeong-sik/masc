@@ -269,7 +269,7 @@ val start_post_ready_owner_lanes :
   access:Runtime_account_access.published ->
   failed_operations:Keeper_failed_operation_retry.t ->
   Mcp_server.server_state ->
-  string * string
+  unit
 (** Start the transport-neutral post-readiness lanes in their required order:
     the application-owned system-LLM completion authority, then background
     maintenance. Both HTTP and stdio use this sequence. The maintenance starts

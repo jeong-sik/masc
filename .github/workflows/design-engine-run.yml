@@ -24,8 +24,7 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: bypass }
-          - { os: macos-26, what: bypass }
+          - { os: ubuntu-24.04, what: said-on-main }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

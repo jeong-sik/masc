@@ -3,7 +3,7 @@
 // one more of them, for React.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { HOLE, holesIn, slotOf } from '../../built.ts'
-import { bodyOf } from '../../compose.ts'
+import { bodyOf, withPictures } from '../../compose.ts'
 import type { Part } from '../../expand.ts'
 import type { Loss } from '../../loss.ts'
 import { type Asked, still, type Stilled } from '../../still.ts'
@@ -181,7 +181,7 @@ export function withNeeds(names: Iterable<string>, components: Components): read
 }
 
 /** Its element as a page writes it, with every attribute that it takes and the words of each that is not given. */
-export function elementOf({ name, holes }: Component): string {
-  const given = [...holes].map(([hole, otherwise]) => ` ${hole}="${(otherwise ?? '…').replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`)
+export function elementOf({ name, holes }: Component, address: (picture: string) => string | undefined): string {
+  const given = [...holes].map(([hole, otherwise]) => ` ${hole}="${withPictures(otherwise ?? '…', address).replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`)
   return `<${name}${given.join('')}>`
 }

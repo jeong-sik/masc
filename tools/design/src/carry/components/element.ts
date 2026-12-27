@@ -83,7 +83,7 @@ export function elementFile(component: Component, components: Components, design
   const nodes = [...nodesOf(tree)], filled = nodes.flatMap(n => (isElement(n) ? n.attrs.filter(a => hasHole(a.value)) : [])), anyPicture = filled.some(a => ANY_PICTURE.test(a.value))
   const inner = new Set(nodes.flatMap(n => (slotOf(n) !== undefined && 'parentNode' in n && n.parentNode && partAt(components, n.parentNode)?.name) || []))
   const takers = [...components.values()].filter(c => c.element && c.slots.size).map(c => c.name), hasPictures = markup.includes('${pictures}') || anyPicture
-  return `// ${onOneLine(`${elementOf(component)} is a part of ${design}.`)}${about.map(say => `
+  return `// ${onOneLine(`${elementOf(component, picture => { const file = pictures.get(picture); return file && `../pictures/${file}` })} is a part of ${design}.`)}${about.map(say => `
 // ${onOneLine(say)}`).join('')}${named.length ? `
 // ${onOneLine(`What stands inside it goes where the part has a place for it: ${named.map(s => `slot="${s}"`).join(', ')}${slots.has('') ? ', and the rest without a word' : ''}.`)}` : ''}
 // A page loads components/${name}.js with "defer"${css ? ` and links components/${name}.css` : ''}.${needs.size ? ` It needs ${[...needs].join(', ')} as well.` : ''}${hasPictures ? `

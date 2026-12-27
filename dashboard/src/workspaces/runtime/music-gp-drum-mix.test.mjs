@@ -167,6 +167,33 @@ it('retains drafts across selection and failed writes, rejecting stale actions a
   expect(apply).toHaveBeenCalledOnce()
 })
 
+it('carries only changed drum controls over a revision undo and redo', () => {
+  const { editor, change, action, input, draw, pending } = mount()
+  change('drumVolume-36', 55)
+  action('drumMute-42').click()
+  action('drumMix').click()
+  change('drumPan-36', 27)
+  change('drumVolume-38', 90)
+  editor.undo()
+  draw()
+  expect(input('drumVolume-36').valueAsNumber).toBe(100)
+  expect(action('drumMute-42').getAttribute('aria-pressed')).toBe('false')
+  expect(input('drumPan-36').valueAsNumber).toBe(27)
+  expect(input('drumVolume-38').valueAsNumber).toBe(90)
+  editor.redo()
+  draw()
+  expect(input('drumVolume-36').valueAsNumber).toBe(55)
+  expect(action('drumMute-42').getAttribute('aria-pressed')).toBe('true')
+  editor.undo()
+  draw()
+  action('drumMix').click()
+  expect(pending()).toBe(false)
+  expect(mix(saved(editor)).rows).toEqual([
+    { key: 36, volume: 100, pan: 27, mute: false, solo: false },
+    { key: 38, volume: 90, pan: 0, mute: false, solo: false },
+  ])
+})
+
 it('offers a way to clear a solo even after removing its last written hit', () => {
   const { editor, action, draw } = mount()
   action('drumSolo-38').click()

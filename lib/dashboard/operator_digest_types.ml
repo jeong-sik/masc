@@ -176,21 +176,15 @@ let dedup_recommendations (items : recommended_action list) =
   in
   items |> List.sort compare_recommendation |> loop [] []
 
-(** [is_workspace_target_type v] is true when [v] is the canonical
-    workspace target from the operator target codec. *)
-let is_workspace_target_type value =
-  match Operator_action_constants.target_type_of_string value with
-  | Some Operator_action_constants.Workspace -> true
-  | Some Operator_action_constants.Keeper
-  | Some Operator_action_constants.Goal
-  | None -> false
-;;
-
-let normalize_digest_target_type value =
-  match value with
+let check_digest_target_type = function
+  | None -> Ok ()
   | Some raw ->
-      let normalized = String.trim raw |> String.lowercase_ascii in
-      if is_workspace_target_type normalized
-      then Ok Operator_action_constants.workspace_target_type
-      else Error Operator_action_constants.workspace_target_type_error
-  | None -> Ok Operator_action_constants.workspace_target_type
+    (match
+       Operator_action_constants.target_type_of_string
+         (String.lowercase_ascii (String.trim raw))
+     with
+     | Some Operator_action_constants.Workspace -> Ok ()
+     | Some Operator_action_constants.Keeper
+     | Some Operator_action_constants.Goal
+     | None -> Error Operator_action_constants.workspace_target_type_error)
+;;

@@ -401,6 +401,24 @@ let test_digest_defaults_to_workspace_target () =
         Operator_action_constants.workspace_target_type
         Yojson.Safe.Util.(digest_json |> member "target_type" |> to_string))
 
+let test_digest_refuses_a_target_that_is_not_the_workspace () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  let base_dir = temp_dir () in
+  Fun.protect
+    ~finally:(fun () -> cleanup_dir base_dir)
+    (fun () ->
+      let config = Workspace.default_config base_dir in
+      let refused when_ =
+        Alcotest.(check bool) when_ true
+          (Result.is_error
+             (Operator_control.digest_json ~target_type:"keeper" ~caller:operator_turn
+                config))
+      in
+      refused "before the workspace is set up";
+      ignore (Workspace.init config ~agent_name:(Some "operator"));
+      refused "afterwards")
+
 (* A Keeper whose metadata does not read has no attention row. Without its name
    here the digest would say the workspace is ok. *)
 let test_digest_names_the_keeper_it_could_not_read () =
@@ -1045,6 +1063,10 @@ let () =
             "digest defaults to workspace target"
             `Quick
             test_digest_defaults_to_workspace_target
+        ; Alcotest.test_case
+            "the digest refuses a target that is not the workspace"
+            `Quick
+            test_digest_refuses_a_target_that_is_not_the_workspace
         ; Alcotest.test_case
             "the digest names the Keeper it could not read"
             `Quick

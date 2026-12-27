@@ -347,6 +347,7 @@ let workspace_state_json config =
       ]
 
 let compute_digest ~actor ~target_type ~caller (config : Workspace.config) =
+  let* () = check_digest_target_type target_type in
   if not (Workspace.is_initialized config) then
     Ok
       (`Assoc
@@ -362,34 +363,28 @@ let compute_digest ~actor ~target_type ~caller (config : Workspace.config) =
           ("pending_confirm_summary", pending_confirm_summary_json_of_scope (pending_confirm_scope_of_entries ?actor []));
         ])
   else
-    let* target_type = normalize_digest_target_type target_type in
     let workspace_state_json = workspace_state_json config in
-    match Operator_action_constants.target_type_of_string target_type with
-    | Some Operator_action_constants.Workspace ->
-        let confirm_scope = pending_confirm_scope ?actor ~caller config in
-        let keeper_attention, read_errors = keeper_attention_items ~caller config in
-        let attention_items =
-          workspace_attention_items confirm_scope.all_entries
-          @ keeper_attention
-          |> List.sort compare_attention
-        in
-        Ok
-          (`Assoc
-            [
-              ("trace_id", `String (trace_id "opsd"));
-              ( "target_type"
-              , `String Operator_action_constants.workspace_target_type );
-              ("target_id", `Null);
-              ("health", `String (health_from_attention_items attention_items));
-              ("attention_items", `List (List.map attention_item_to_yojson attention_items));
-              ("attention_summary", summary_of_attention_items attention_items);
-              ("read_errors", `List (List.map (fun what -> `String what) read_errors));
-              ("pending_confirm_summary", pending_confirm_summary_json_of_scope confirm_scope);
-              ("workspace", workspace_state_json);
-            ])
-    | Some Operator_action_constants.Keeper
-    | Some Operator_action_constants.Goal
-    | None -> Error "unsupported target_type"
+    let confirm_scope = pending_confirm_scope ?actor ~caller config in
+    let keeper_attention, read_errors = keeper_attention_items ~caller config in
+    let attention_items =
+      workspace_attention_items confirm_scope.all_entries
+      @ keeper_attention
+      |> List.sort compare_attention
+    in
+    Ok
+      (`Assoc
+        [
+          ("trace_id", `String (trace_id "opsd"));
+          ( "target_type"
+          , `String Operator_action_constants.workspace_target_type );
+          ("target_id", `Null);
+          ("health", `String (health_from_attention_items attention_items));
+          ("attention_items", `List (List.map attention_item_to_yojson attention_items));
+          ("attention_summary", summary_of_attention_items attention_items);
+          ("read_errors", `List (List.map (fun what -> `String what) read_errors));
+          ("pending_confirm_summary", pending_confirm_summary_json_of_scope confirm_scope);
+          ("workspace", workspace_state_json);
+        ])
 
 let digest_json ?actor ?target_type ~caller config =
   Pool_work.submit

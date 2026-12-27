@@ -75,9 +75,9 @@ val summary_of_attention_items : attention_item list -> Yojson.Safe.t
     highest-severity representative. *)
 val dedup_recommendations : recommended_action list -> recommended_action list
 
-(** {1 Target type normalisation} *)
+(** {1 Target type} *)
 
-(** Accepts [None] → [Ok "workspace"]; [Some raw] is trimmed + lowercased, and
-    is accepted only when the result is the canonical ["workspace"] target
-    type. Otherwise returns the canonical workspace-target validation error. *)
-val normalize_digest_target_type : string option -> (string, string) result
+(** The digest is about the workspace. A caller leaves the target out or names
+    the workspace; white space around it and capitals do not matter. Another
+    target is refused with the workspace-target validation error. *)
+val check_digest_target_type : string option -> (unit, string) result

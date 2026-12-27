@@ -1,6 +1,5 @@
 import { gpPrintLayout, gpPrintPage } from './gp-print-layout.mjs'
-import { printPapers } from './score-print-layout.mjs'
-import { printBook, savePage } from './score-print-page.mjs'
+import { fillPaperSizes, printBook, savePage } from './score-print-page.mjs'
 
 function controls(dialog, { score, track, profile = 'source', title }) {
   dialog.innerHTML = `
@@ -75,7 +74,7 @@ function controls(dialog, { score, track, profile = 'source', title }) {
   // both staves on would replace a saved slash or numbers-only part.
   ui.profile.value = profile === 'score-tab' ? 'source' : profile
   ui.first.max = ui.last.max = ui.last.value = String(score.masterBars.length)
-  for (const name of printPapers.keys()) ui.paper.add(new Option(name, name))
+  fillPaperSizes(ui.paper)
   const boxes = score.tracks.map((part, i) => {
     const label = document.createElement('label')
     const box = document.createElement('input')

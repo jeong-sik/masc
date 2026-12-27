@@ -1,5 +1,14 @@
 import { paintScore } from './score-engraving.mjs'
 import { staffSpace } from './score-layout.mjs'
+import { printPapers } from './score-print-layout.mjs'
+
+export function fillPaperSizes(select) {
+  for (const name of printPapers.keys()) {
+    const option = document.createElement('option')
+    option.value = option.textContent = name
+    select.append(option)
+  }
+}
 
 const ns = 'http://www.w3.org/2000/svg'
 export const scorePrintFont = 'MASC Bravura'

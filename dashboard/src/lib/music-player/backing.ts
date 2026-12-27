@@ -1,8 +1,9 @@
 import { CENTS_PER_OCTAVE, Elastic, interpolate, pitchPlan, type PitchPlan } from './backing-elastic'
+import { OUTPUT_GAIN } from './protocol'
 import type { Smf } from './smf'
 import { FULL_SPEED, TempoMap } from './song'
 
-/** Only a page and its audio worklet hold these samples. */
+/** Local to the editor, its audio worklet and an explicitly requested mix. */
 export interface Recording {
   readonly sampleRate: number
   readonly channels: readonly Float32Array[]
@@ -28,6 +29,18 @@ export interface BackingAudio {
   readonly id: number
   readonly clip: Recording
   readonly gain: number
+}
+
+/** The output gain compensates for the synthesizer's headroom. A recording
+ * is already at its own level, both in the worklet and in an exported mix. */
+export function recordingGain(volume: number): number {
+  if (!Number.isFinite(volume) || volume < 0 || volume > 1) throw new Error('반주 음량을 확인하세요.')
+  return volume / OUTPUT_GAIN
+}
+
+/** Solo keeps the score clock, count-in and click, without loading note instruments. */
+export function backingParts(smf: Smf, track: Omit<Backing, 'id'> | null): Smf {
+  return track?.solo ? { ...smf, messages: [] } : smf
 }
 
 interface Span {
@@ -59,10 +72,17 @@ function boundary(position: number): number {
   return Math.abs(position - nearest) <= tolerance ? nearest : position
 }
 
+// A browser can supply channel data from a different realm.
+function sampleChannel(value: unknown): value is Float32Array {
+  return ArrayBuffer.isView(value) && Object.prototype.toString.call(value) === '[object Float32Array]'
+}
+
 export function checkBacking({ clip, points, settings, solo }: Backing): void {
+  if (!clip || !Array.isArray(clip.channels) || !Array.isArray(points))
+    throw new Error('반주 파일과 동기화점을 확인하세요.')
   const { channels, sampleRate } = clip
   const length = channels[0]?.length
-  if (!length || channels.length > 2 || channels.some(ch => ch.length !== length)
+  if (!length || channels.length > 2 || [...channels].some(ch => !sampleChannel(ch) || ch.length !== length)
     || !Number.isFinite(sampleRate) || sampleRate <= 0) {
     throw new Error('모노 또는 스테레오 반주 파일을 고르세요.')
   }
@@ -70,7 +90,9 @@ export function checkBacking({ clip, points, settings, solo }: Backing): void {
   if (!first || first.tick !== 0 || first.seconds >= length / sampleRate) {
     throw new Error('반주 시작 시각을 확인하세요.')
   }
-  for (const [index, { tick, seconds }] of points.entries()) {
+  for (const [index, point] of points.entries()) {
+    if (!point) throw new Error('반주 동기화점을 확인하세요.')
+    const { tick, seconds } = point
     const previous = points[index - 1]
     if (!Number.isSafeInteger(tick) || !Number.isFinite(seconds)
       || !Number.isFinite(seconds * sampleRate) || seconds > length / sampleRate
@@ -100,6 +122,7 @@ export function checkBacking({ clip, points, settings, solo }: Backing): void {
  * remove tempo changes from the performance, so keep them as mapping breaks. */
 export function backingPath(track: Backing, smf: Smf, playback: TempoMap, rate: number): BackingPath {
   checkBacking(track)
+  if (track.points.at(-1)!.tick > smf.end) throw new Error('악보의 끝을 넘는 반주 동기화점이 있습니다.')
   if (!Number.isFinite(rate) || rate <= 0) throw new Error('출력 장치의 표본 주파수를 확인하세요.')
   const score = new TempoMap(smf.clock, smf.tempos, rate)
   const sampleRate = track.clip.sampleRate
@@ -161,7 +184,15 @@ export function backingTime(path: BackingPath, clip: Recording, frame: number): 
   return positionAt(path, frame) / clip.sampleRate
 }
 
-// Worklet-local state belongs to a single playback path. No PCM samples or
+/** An excerpt outside the recording or its trim can still contain only a
+ * note release. Such a tail must not be raised to the normalization target. */
+export function includesBacking(path: BackingPath, clip: Recording, from: number, until: number): boolean {
+  const { mix } = path
+  return boundary(positionAt(path, from)) < (mix?.end ?? clip.channels[0]!.length)
+    && boundary(positionAt(path, until - 1)) >= (mix?.begin ?? 0)
+}
+
+// Playback state belongs to a single path. No PCM samples or
 // previous play positions travel with a change of settings.
 class Pass {
   expected = -1

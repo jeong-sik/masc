@@ -11,7 +11,7 @@ type FontWith = (instrument: Instrument, signal: AbortSignal) => Promise<FontFil
 /** Only the editor's MIDI mix and the explicit export settings enter the
  * worker. Its only instrument source is the player's. */
 export function exportWave(bytes: Uint8Array, fontWith: FontWith, signal: AbortSignal,
-  { range, maxBytes, onProgress, mastering, normalize, rmsDb, metronome, countIn, stems }: WaveOptions = {}): Promise<Blob> {
+  { range, maxBytes, onProgress, mastering, normalize, rmsDb, metronome, countIn, stems, backing }: WaveOptions = {}): Promise<Blob> {
   return new Promise((resolve, reject) => {
     let worker: Worker | null = null
     const close = () => {
@@ -85,7 +85,10 @@ export function exportWave(bytes: Uint8Array, fontWith: FontWith, signal: AbortS
       onProgress?.(0)
       if (signal.aborted) return
       const copy = new Uint8Array(bytes)
-      send({ kind: 'score', bytes: copy, range, maxBytes, mastering, normalize, rmsDb, metronome, countIn, stems }, [copy.buffer])
+      // The worker clones a requested recording. Never transfer buffers still
+      // used by the waveform, playback, or a retry after cancellation.
+      send({ kind: 'score', bytes: copy, range, maxBytes, mastering, normalize, rmsDb,
+        metronome, countIn, stems, backing }, [copy.buffer])
     } catch (error) { fail(error) }
   })
 }

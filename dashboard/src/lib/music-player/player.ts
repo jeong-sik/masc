@@ -2,7 +2,7 @@
 // player reads the song, brings the instruments, and tells the audio thread.
 import program from 'virtual:masc-sound'
 import workletUrl from './worklet.ts?worker&url'
-import { backingPath, checkBacking, type Backing } from './backing'
+import { backingParts, backingPath, checkBacking, recordingGain, type Backing } from './backing'
 import type { Progress, Where } from './core'
 import { OUTPUT_GAIN, PLAYER, type Setup, type ToAudio, type ToPage } from './protocol'
 import { checkedMastering, type Mastering } from './mastering'
@@ -132,7 +132,7 @@ export class MusicPlayer {
   private backing: Backing | null = null
   private backingId = 0
   private backingNode: AudioWorkletNode | null = null
-  private backingGain = 1 / OUTPUT_GAIN
+  private backingGain = recordingGain(1)
   private master: Mastering | null = null
   /** Where the next song begins, unless it goes on in the place of one that plays. */
   private start: Start | null = null
@@ -173,10 +173,7 @@ export class MusicPlayer {
   }
 
   setBackingVolume(volume: number): void {
-    if (!Number.isFinite(volume) || volume < 0 || volume > 1) throw new Error('반주 음량을 확인하세요.')
-    // The shared output gain compensates for the synthesizer's headroom.
-    // A recording is already at its own level.
-    this.backingGain = volume / OUTPUT_GAIN
+    this.backingGain = recordingGain(volume)
     if (this.backingNode && this.backing) this.post(this.backingNode, { kind: 'backingGain', gain: this.backingGain })
   }
 
@@ -265,9 +262,7 @@ export class MusicPlayer {
       const smf = readSmf(midi)
       const { map, speed } = playbackTiming(smf, context.sampleRate, wish)
       const countIn = wish.countIn && (this.start?.counts ?? this.counting)
-      // Solo keeps the score clock, count-in and optional click. Suppress
-      // note events before instrument loading and loop restoration.
-      const parts = this.backing?.solo ? { ...smf, messages: [] } : smf
+      const parts = backingParts(smf, this.backing)
       let score = songOf(id, parts, map, { ...wish, speed, countIn }, this.start?.tick ?? this.tick)
       await Promise.all(instrumentsOf(score).map(instrument => this.bring(line, instrument)))
       // The song that was to be changed can have ended meanwhile.

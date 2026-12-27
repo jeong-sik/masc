@@ -7,7 +7,7 @@ import { html } from '../../lib/html'
 import { designAskLink, designDraftLink, designQuestionLink, designStoryLink } from '../../routes/paths'
 import { resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { aDraft, aRound, designStudio, type Between, type KeptDesign } from '../../test-support/design-worker'
+import { aDraft, aRound, designStudio, sha256, type Between, type KeptDesign, type KeptFile } from '../../test-support/design-worker'
 import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import type { Shot } from './design-answers'
@@ -55,8 +55,8 @@ function loseAllBut(kind: 'board' | 'design', page: object): void {
 }
 const lastDraft = () => ({ ...bread, lang: 'ko', readers: [], drafts: bread.drafts.slice(0, 1), rounds: [], pins: [], releases: [] })
 
-function openAt(link: string, design: KeptDesign = bread) {
-  const studio = designStudio({ designs: [design], installation: board, between: (path, body) => between(path, body) })
+function openAt(link: string, design: KeptDesign = bread, files = new Map<string, KeptFile>()) {
+  const studio = designStudio({ designs: [design], files, installation: board, between: (path, body) => between(path, body) })
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     return isLaneAddonsRelayUrl(url) ? Response.json(studio.addons()) : await studio.fetch(url, init) ?? Response.json({})
@@ -113,7 +113,8 @@ it('keeps a late difference out of a different pair of drafts', async () => {
 })
 
 it('distinguishes case outcomes for the selected frame', async () => {
-  const picture = '2'.repeat(64)
+  const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
+  const picture = await sha256(bytes)
   const design: KeptDesign = {
     ...bread,
     drafts: [aDraft(2, [{ frame: '390', width: 390, height: 900, picture, glance: picture, render: '5'.repeat(64) }])],
@@ -130,7 +131,7 @@ it('distinguishes case outcomes for the selected frame', async () => {
       : { kind: 'failed', lines: ['이 검사를 완료하지 못했습니다.'] }
     return Promise.resolve(Response.json({ status: 'confirmed', result }))
   }
-  openAt(designDraftLink(board, 'slow-bread', 2), design)
+  openAt(designDraftLink(board, 'slow-bread', 2), design, new Map([[picture, { type: 'image/png', bytes }]]))
   fireEvent.click(await screen.findByRole('button', { name: '자세히' }))
   fireEvent.click(screen.getByRole('button', { name: '포인터 올림' }))
   await screen.findByText('검사 완료')

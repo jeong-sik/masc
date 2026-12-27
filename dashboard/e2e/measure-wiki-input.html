@@ -31,6 +31,7 @@ const state = {
 window.receipt = { lines: mode === 'short' ? 1 : 1200, bytes: new TextEncoder().encode(initial).length, series: [] }
 function Frame() {
   const [draft, setDraft] = useState(state)
+  const [busy, setBusy] = useState(false)
   const save = conflict => {
     const { serverPage } = conflict
     const result = prepareWikiSave(draft, { revision: serverPage.frontmatter.revision, sha256: serverPage.sha256 })
@@ -40,9 +41,17 @@ function Frame() {
       matched: input.body === document.querySelector('textarea').value && input.body.endsWith(initial),
       version: input.expectedRevision, hash: input.expectedSha256, prefix: input.body.slice(0, 8),
     }
+    setBusy(true)
+    window.replyWithNext = () => {
+      const fresh = { ...serverPage, sha256: 'newer', frontmatter: {
+        ...serverPage.frontmatter, revision: 10, title: '서버가 바꾼 제목',
+      } }
+      setDraft(d => ({ ...d, casConflict: { ...conflict, serverPage: fresh } }))
+      setBusy(false)
+    }
   }
   return html`<main className="kn-detail-pad">
-    <${WikiConflict} draft=${draft} busy=${false} onRetry=${save} openPage=${{ label: '다시 읽기', open: () => {} }}/>
+    <${WikiConflict} draft=${draft} busy=${busy} onRetry=${save} openPage=${{ label: '다시 읽기', open: () => {} }}/>
     <textarea className="kn-textarea kn-textarea--editor" aria-label="본문" value=${draft.body}
       onInput=${event => setDraft({ ...draft, body: event.currentTarget.value })} />
   </main>`

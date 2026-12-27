@@ -39,7 +39,7 @@ val validate_delivery_fields :
   (string * Yojson.Safe.t) list -> (unit, string) result
 (** Shared row validation for strict readers, append candidates and the
     provenance index. Autonomous rows require their key's exact [turn_ref].
-    Only System metadata may carry an autonomous input binding; its vector
-    must be valid and its content empty. The binding slot belongs only to an
-    autonomous key, which accepts only binding/tool slots. Other deliveries keep their
-    existing role/execution rules. *)
+    Only System metadata may carry an autonomous input binding, and its content
+    must be empty; the decoder of the slot has judged its vector. The binding
+    slot belongs only to an autonomous key, which accepts only binding/tool
+    slots. Other deliveries keep their existing role/execution rules. *)

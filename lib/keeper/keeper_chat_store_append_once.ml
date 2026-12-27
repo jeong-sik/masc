@@ -347,7 +347,6 @@ let append_tool_calls_once
 let append_autonomous_tool_calls_once ~base_dir ~keeper_name ~turn_ref
     ~input_binding ~(tool_calls : tool_call list) () =
   let open Result.Syntax in
-  let* () = Keeper_chat_delivery_identity.validate_approval_input_bindings input_binding in
   try
     ensure_dir_once ~base_dir;
     let redaction = redaction_for ~base_dir ~keeper_name in

@@ -396,7 +396,6 @@ let quarantine_of index delivery_key =
 ;;
 
 let validate_indexed_autonomous_inputs index ~delivery_key inputs =
-  let* () = Keeper_chat_delivery_identity.validate_approval_input_bindings inputs in
   match delivery_key with
   | Keeper_chat_delivery_identity.Autonomous_turn _ ->
     let* quarantine = quarantine_of index delivery_key in

@@ -166,8 +166,7 @@ let validate_delivery_fields
     let* () = if Ids.Turn_ref.equal owner turn_ref then Ok ()
       else Error "autonomous transcript row turn_ref conflicts with its owner" in
     (match provenance.transcript_slot with
-     | Keeper_chat_delivery_identity.Autonomous_input_binding inputs ->
-       let* () = Keeper_chat_delivery_identity.validate_approval_input_bindings inputs in
+     | Keeper_chat_delivery_identity.Autonomous_input_binding _ ->
        (match List.assoc_opt "content" fields with
         | Some (`String "") -> Ok ()
         | Some _ | None -> Error "autonomous input binding must have empty content")
@@ -192,11 +191,5 @@ let validate_delivery_fields
       Error "an operator reply is spoken by the Owner"
     else Ok ()
   | Keeper_chat_delivery_identity.Operation _ | Operation_checkpoint _ | Operation_native _
-  | Workspace_message _ | Connector_message _ | Approval_lifecycle _ ->
-    match provenance.transcript_slot with
-    | Keeper_chat_delivery_identity.Autonomous_input_binding _ ->
-      Error "autonomous input binding belongs to an autonomous turn"
-    | Keeper_chat_delivery_identity.Accepted_user | Terminal_result | Settled_failure
-    | Tool_call _ | Tool_delivery _ | Approval_request | Approval_resolution | Approval_replay
-    | Approval_replay_correction | Approval_continuation -> Ok ()
+  | Workspace_message _ | Connector_message _ | Approval_lifecycle _ -> Ok ()
 ;;

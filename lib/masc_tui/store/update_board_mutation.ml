@@ -96,6 +96,26 @@ let refresh_feed (m : Model.t) =
 let refresh_thread ~post_id (m : Model.t) =
   Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_board_thread { post_id } }
 
+(* The notice that the author reopened the post may never have arrived.
+   Check the visible thread on the reader's next attempt. A read never
+   submits the comment, even when the answer says the post is open. *)
+let recheck_closed_post ~now ~post_id ((m, cmds) as outcome) =
+  if not (viewing_post ~post_id m) then outcome else
+  let waiting_or_refused =
+    Option.equal String.equal m.knowledge.active_thread_target (Some post_id)
+    && match m.knowledge.active_thread with
+       | Observed.Loading read
+       | Observed.Value { reading = Observed.Reading read; _ } ->
+           Observed.read_is_current ~epoch:m.epoch ~now read
+       | Observed.Failed failure
+       | Observed.Value { reading = Observed.Read_failed failure; _ } ->
+           not failure.retryable
+       | Observed.Value { reading = Observed.Idle; _ }
+       | Observed.Absent | Observed.Unreported -> false
+  in
+  if waiting_or_refused then outcome
+  else (m, refresh_thread ~post_id m :: cmds)
+
 let failed ~now ~context err m =
   let next, cmds =
     Update_incident.record_http_incident ~now ~source:Health.Source_client_http ~context err m

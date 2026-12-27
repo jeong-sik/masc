@@ -221,7 +221,9 @@ let open_board_comment_for_selected ~now (m : Model.t) =
         Nav_forms.open_inline_modal m (Nav.Board_comment { post_id; parent_id })
       in
       match Knowledge_board_store.comment_refusal ~post_id m.knowledge with
-      | Some reason -> (Model.with_toast ~now ~level:Model.Toast_warning reason m, [])
+      | Some reason ->
+          Update_board_mutation.recheck_closed_post ~now ~post_id
+            (Model.with_toast ~now ~level:Model.Toast_warning reason m, [])
       | None ->
           if Pane_focus.is_board_detail_active m
              && m.knowledge.thread_view = Knowledge_state.Thread_comments

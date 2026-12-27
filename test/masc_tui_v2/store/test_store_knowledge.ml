@@ -1001,9 +1001,15 @@ let test_board_closes_during_reply () =
   let press m input = Update.step ~now:t2 m (Msg.Key_event input) in
   let type_key m value = fst (press m (char_key value)) in
   let send m = press m (key Keymap.Input.Enter) in
+  let thread_reads = List.filter_map (function
+    | Cmd.Http_get { req = Cmd.Get_board_thread { post_id }; _ } -> Some post_id
+    | _ -> None)
+  in
   let refused m input =
     let next, cmds = press m input in
     Alcotest.(check bool) "no form for a closed post" true (Option.is_none next.inline_modal);
+    Alcotest.(check (list string)) "ask about the same post when opening"
+      [closed.id] (thread_reads cmds);
     Alcotest.(check bool) "no write when opening" false
       (List.exists (function Cmd.Http_post _ -> true | _ -> false) cmds)
   in
@@ -1027,9 +1033,20 @@ let test_board_closes_during_reply () =
   let _, moved_cmds = send moved in
   Alcotest.(check bool) "a change of selection does not retarget a draft" false
     (List.exists (function Cmd.Http_post _ -> true | _ -> false) moved_cmds);
+  Alcotest.(check (list string)) "do not disturb a different selection" [] (thread_reads moved_cmds);
   let stopped, cmds = send (thread t1 closed writing) in
   Alcotest.(check bool) "no write after closure" false
     (List.exists (function Cmd.Http_post _ -> true | _ -> false) cmds);
+  Alcotest.(check (list string)) "ask about the post when sending" [closed.id] (thread_reads cmds);
+  let waiting, second = send stopped in
+  Alcotest.(check (list string)) "a second Enter shares the pending read" [] (thread_reads second);
+  Alcotest.(check bool) "no write while waiting" false
+    (List.exists (function Cmd.Http_post _ -> true | _ -> false) second);
+  let failed = Observed.failure ~reason:"post unavailable" ~retryable:false ~at:t2 in
+  let refused_thread = Observed.settle (Observed.answer_failed failed) waiting.knowledge.active_thread in
+  let still_closed = { waiting with knowledge = { waiting.knowledge with active_thread = refused_thread } } in
+  Alcotest.(check (list string)) "a permanent refusal is not retried" []
+    (thread_reads (snd (send still_closed)));
   (match stopped.inline_modal with
    | None -> Alcotest.fail "lost the draft"
    | Some form ->
@@ -1037,14 +1054,25 @@ let test_board_closes_during_reply () =
        Alcotest.(check bool) "editable after refusal" true
          (Option.is_some form.error && not form.submitting));
   let reopened = { open_post with updated_at_unix = Some 103. } in
-  let _, sent = send (feed t2 [reopened] stopped) in
-  let comments = List.filter_map (function
+  let comments cmds = List.filter_map (function
       | Cmd.Http_post { req = Cmd.Post_board_comment { post_id; parent_id; content; _ }; _ } ->
           Some (post_id, parent_id, content)
-      | _ -> None) sent in
+      | _ -> None) cmds in
+  let sends_original m = comments (snd (send m)) in
   Alcotest.(check (list (triple string (option string) string)))
-    "reopen sends the saved reply to the same comment"
-    [("topic", Some "parent", "ok")] comments;
+    "a new feed permits sending to the same comment"
+    [("topic", Some "parent", "ok")] (sends_original (feed t2 [reopened] stopped));
+  let reread, result =
+    Update.step ~now:t2 waiting (Msg.Http_reply {
+      epoch = waiting.epoch;
+      reply = Msg.Reply_board_thread { post_id = closed.id; result = Ok (reopened, [parent]) };
+    })
+  in
+  Alcotest.(check (list (triple string (option string) string)))
+    "reading a reopened post never sends a draft" [] (comments result);
+  Alcotest.(check (list (triple string (option string) string)))
+    "Enter after the reply sends the original draft exactly once"
+    [("topic", Some "parent", "ok")] (sends_original reread);
   let other = { closed with id = "unrelated" } in
   let moved = thread t2 other (feed t1 [open_post; other] on_board) in
   Alcotest.(check bool) "another closed thread does not block this post" true

@@ -149,6 +149,24 @@ export async function checkSavedThemes(page, choose, card) {
     await checkClosed(page, dialog, before.preset)
     results.push({ id, ...restored })
   }
+  // Read an existing choice on a fresh document with just the system
+  // contrast changed. Its stored preset must survive both reloads.
+  const saved = results.findLast(row => row.picture)
+  assert(saved)
+  const { id, ...paint } = saved
+  if (id !== results.at(-1).id) await choose(id)
+  for (const contrast of ['more', 'no-preference']) {
+    await page.emulateMedia({ contrast })
+    await page.reload()
+    await card.waitFor()
+    const current = await read()
+    const high = contrast === 'more'
+    assert.equal(await page.evaluate(() => matchMedia('(prefers-contrast: more)').matches), high)
+    assert.equal(current.preset, saved.preset)
+    assert.equal(current.picture, high ? null : saved.picture)
+    if (!high) assert.deepEqual(current, paint)
+  }
+  console.info('Only system contrast changed across both reloads', id)
   return results
 }
 

@@ -1,7 +1,7 @@
 // What is measured beside what was asked for: other widths, and empty places.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { between, turnsIn } from '../src/between.ts'
+import { below, between, turnsIn } from '../src/between.ts'
 import { endOf, largestRoom } from '../src/eyes/room.ts'
 import { nameOf, readFrame } from '../src/frames.ts'
 import { decided } from './decided.ts'
@@ -35,6 +35,14 @@ test('a page is measured where it changes and at the narrowest of its screens, a
   assert.deepEqual(at('390 dark', '@media (min-width: 900px)'), ['360 dark'])
   assert.deepEqual(at('360,1440', '@media (min-width: 1440px)', '@media (max-width: 300px)'), ['1439'])
   assert.deepEqual(at('1080x1350', '@media (min-width: 900px)'), [])
+})
+
+test('what is below the narrowest screen is told of a page that was seen on no phone, and never of a poster', () => {
+  const at = (seen: string, ...conditions: string[]) => below(seen.split(',').map(f => readFrame(f)!), conditions)
+  assert.deepEqual(at('1440,1280', '@media (max-width: 700px)', '@media (min-width: 1300px)', '@container (max-width: 300px)', '@media (width >= 900px) @container (max-width: 400px)'), { narrowest: 1280, turns: [700, 899] })
+  assert.deepEqual(at('700,1080x1350', '@media (max-width: 700px)'), { narrowest: 700, turns: [] })
+  assert.equal(at('1440,699', '@media (max-width: 400px)'), undefined)
+  assert.equal(at('1080x1350', '@media (max-width: 700px)'), undefined)
 })
 
 test('the largest empty place is found beside things and between them, and none that is too narrow or too low', () => {
@@ -84,4 +92,20 @@ test('a page that breaks only where nobody looked is told so', { ...drawing, tim
   assert.deepEqual(frames.map(f => f.frame), ['390', '1440'])
   assert.ok(notes.some(n => /measured without a picture too: 899, 900/.test(n)), notes.join('\n'))
   assert.ok(bounds.some(b => b.readings.some(r => r.say?.startsWith('900: '))), JSON.stringify(bounds.map(b => b.readings.map(r => r.say))))
+})
+
+test('a page that was seen on no phone is told so once, unless a reason stands behind its screens', { ...drawing, timeout: 120_000 }, async t => {
+  const { hello, told, draft } = await start(t)
+  await hello()
+  const page = await draft('<style>@media (max-width:700px){p{color:navy}}</style><p>당번</p>')
+  const notesWith = async (screen: string, ...frames: string[]) => {
+    const foundation = await told({ ask: 'read', text: `foundation a\nscreen = ${screen}` }), { notes } = await told({ ask: 'draw', draft: { ...page, foundation, order: ['screen'] }, frames, brief: '' })
+    return notes.filter(note => note.includes('on a phone'))
+  }
+  // The narrowest of its screens is measured too.
+  const [note = '', ...more] = await notesWith('1280px..1440px', '1360', '1440')
+  assert.ok(/\b700px.*\b1280px/.test(note), note)
+  assert.deepEqual(more, [])
+  assert.deepEqual(await notesWith('1280px..1440px because 당번은 책상 앞에서만 본다', '1440'), [])
+  assert.deepEqual(await notesWith('360px..1440px', '1440'), [])
 })

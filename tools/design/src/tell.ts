@@ -3,6 +3,7 @@
 // says where. The add-on writes the same lines, with its own verdicts.
 import eyes from '../data/eyes.json' with { type: 'json' }
 import { isA11yPass } from './a11y.ts'
+import type { Below } from './between.ts'
 import { cssName } from './css.ts'
 import { quoted } from './difference/say.ts'
 import { type Frame, type Seen, TALLEST } from './eyes/look.ts'
@@ -88,6 +89,11 @@ function sayUnheld({ first, last, letters }: Unheld, shown: Made['shown']): stri
   return `no font that comes with the page has ${few(all)}${at.length ? ` at ${few(at)}` : ''}: each machine draws ${them} in a font of its own, or not at all; name one that has ${them} after "${last}"`
 }
 
+/** Somebody who draws a page for a desk alone can have good reasons, and says them in the foundation. */
+const sayBelow = ({ narrowest, turns }: Below): string =>
+  `not looked at here: how it stands on a phone${turns.length ? `, and what its rules change at ${few(turns.map(turn => `${turn}px`))}` : ''}, since ${narrowest}px is the narrowest that it was drawn or measured at; ` +
+  'draw it at 390, or say on the line screen, after because, why nobody opens it on one'
+
 /** What is worth knowing and breaks nothing. */
 export const notesOn = ({ specimen, crowded, shown, between, fonts, stray, unused, unfetched, lacking, unheld, stilled, a11y, briefFindings, usual }: Made, today = new Date()): string[] => [
   ...crowded,
@@ -115,6 +121,7 @@ export const notesOn = ({ specimen, crowded, shown, between, fonts, stray, unuse
   ...group('not in the brief', specimen ? [] : some(briefFindings.map(f => f.say))),
   ...group('written out instead of named', (['colour', 'size', 'face', 'time'] as const).flatMap(sort => some(stray.filter(s => s.sort === sort).map(sayStray)))),
   ...(unused.length ? [`decided and used nowhere: ${some(unused, MOST_IN_A_LINE).join(', ')}`] : []),
+  ...(between.below ? [sayBelow(between.below)] : []),
   ...sayUnread(shown.map(s => s.seen.unread)),
   ...(UNSEEN.length ? [`not looked at: ${UNSEEN.join(', ')}`] : []),
   ...(usual ? [sayUsual(usual, today)] : []),

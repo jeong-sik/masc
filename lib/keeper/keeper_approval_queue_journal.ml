@@ -102,7 +102,7 @@ let resolution_identity = function
   | Policy_decision (source, created_by) -> source, created_by
 ;;
 
-let journal_resolution ~expected_keeper ~origin ~base_path ~id ~decision ~remember_rule ~rule_expires_at =
+let journal_resolution ~(expected : pending_approval) ~origin ~base_path ~id ~decision ~remember_rule ~rule_expires_at =
   let source, created_by = resolution_identity origin in
   (* A person's answer arrives with the account that gave it. A policy can
      only bring the judge's. *)
@@ -120,7 +120,14 @@ let journal_resolution ~expected_keeper ~origin ~base_path ~id ~decision ~rememb
     match resolution_target_unlocked ~base_path ~id with
     | Error _ as error -> error
     | Ok (Pending_resolution entry | Journaled_resolution { entry; _ })
-      when not (String.equal entry.keeper_name expected_keeper) -> Error (Not_found id)
+      when not
+        (String.equal entry.keeper_name expected.keeper_name
+         && String.equal entry.tool_name expected.tool_name
+         && String.equal entry.input_hash expected.input_hash
+         && (not (Keeper_gate_types.is_scoped_review entry.tool_name)
+             || Keeper_continuation_channel.same_route
+                  entry.continuation_channel expected.continuation_channel)) ->
+      Error (Not_found id)
     | Ok (Pending_resolution entry | Journaled_resolution { entry; _ })
       when Keeper_gate_types.is_scoped_review entry.tool_name
            && not (may_answer entry.tool_name) ->

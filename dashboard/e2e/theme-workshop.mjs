@@ -13,6 +13,19 @@ const reader = {
 }
 const workshop = { ...progress, detail: '날개를 접기 전과 후의 공기 흐름을 그렸습니다.', journal: { ...progress.journal, suggested: true } }
 
+const patch = 'studio-review'
+
+export function workshopConnections(id) {
+  return id === instance.instance_id ? [
+    { kind: 'input', effect: 'provided', name: 'question', detail: '그림으로 설명할 질문' },
+    { kind: 'output', effect: 'provided', name: 'draft', detail: '첫 그림과 설명' },
+    { kind: 'action', effect: 'provided', name: 'revise', detail: '수정 요청' },
+    { kind: 'patch', effect: 'dependent', name: patch, detail: '초안을 검토 담당자에게 전달합니다.' },
+    { kind: 'consumer', effect: 'dependent', name: 'studio-editor', detail: '구독 · draft' },
+    { kind: 'storage', effect: 'retained', name: 'journal', detail: '검토 기록' },
+  ] : null
+}
+
 export function workshopRack() {
   const worker = {
     ...instance, configuration: { id: instance.instance_id, revision: 'sample' }, action_schema: schema, binding: { sources: [] }, visibility: { kind: 'shared' },
@@ -67,7 +80,52 @@ async function checkEditor(control, size, field) {
   assert(geometry.focused && geometry.contained && geometry.reachable, 'The active editor must be reachable inside its pane')
 }
 
-export async function checkWorkshop({ page, size, capture }) {
+async function checkConnections(page, size, impact, notify) {
+  const link = impact.getByRole('link', { name: patch })
+  await link.waitFor()
+  await link.evaluate(async el => {
+    await document.fonts.ready
+    el.scrollIntoView({ block: 'center', behavior: 'instant' })
+    el.focus({ preventScroll: true })
+  })
+  const layout = () => impact.evaluate(panel => {
+    const link = panel.querySelector('a')
+    if (!link || link !== document.activeElement) throw new Error('Lost the focused patch on refresh')
+    const box = link.getBoundingClientRect()
+    const scroll = []
+    for (let node = panel; node; node = node.parentElement) {
+      if (node.scrollTop) scroll.push(node.scrollTop)
+    }
+    return { x: box.x, y: box.y, height: panel.getBoundingClientRect().height, scroll }
+  })
+  const before = await layout()
+  const match = url => url.pathname === '/api/v1/lane-addons/impact'
+    && url.searchParams.get('installation_id') === instance.instance_id
+  for (const change of [{ dataset: 'patchbay' }, { dataset: 'dashboard_observation', topic: 'scheduled_automation' }]) {
+    // Hold the HTTP reply across a paint so a list removed only while busy
+    // cannot pass by returning to its original position before measurement.
+    const hold = Promise.withResolvers()
+    await page.route(match, async route => {
+      await hold.promise
+      await route.fallback()
+    }, { times: 1 })
+    try {
+      notify({ type: 'workspace_dataset_changed', ...change })
+      await impact.locator('button[aria-busy="true"]').waitFor()
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+      const pending = await layout()
+      console.info('workshop connections', size, change.topic ?? change.dataset, JSON.stringify({ before, pending }))
+      assert.deepEqual(pending, before, 'The patch must stay in place during an automatic refresh')
+    } finally {
+      hold.resolve()
+      await page.unroute(match)
+    }
+    await impact.locator('button[aria-busy="false"]').waitFor()
+    assert.deepEqual(await layout(), before, 'An unchanged reply must preserve scroll and patch focus')
+  }
+}
+
+export async function checkWorkshop({ page, size, capture, notify }) {
   const writes = []
   const observe = request => {
     if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/lane-addons/actions') {
@@ -131,6 +189,8 @@ export async function checkWorkshop({ page, size, capture }) {
     await panel.getByRole('button', { name: /연결과 설정/ }).click()
     await impact.waitFor()
     await logs.waitFor()
+    await checkConnections(page, size, impact, notify)
+    await capture(page, size + '-workshop-connections')
     assert.equal(await editor.inputValue(), final)
     assert.deepEqual(writes, [], 'Editing must not submit a request')
   } finally {

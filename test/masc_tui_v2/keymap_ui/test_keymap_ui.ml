@@ -592,7 +592,7 @@ let test_chart_degradation_and_tiers () =
     let grid = Cell_grid.create ~cols:w ~rows:h in
     let rows =
       Chart.draw grid ~rect:(Rect.make ~x:0 ~y:0 ~w ~h) ~theme:Theme.default ~caps
-        ~lang:Say.En spec
+        ~lang:Say.Lang_en spec
     in
     let glyphs =
       List.concat_map

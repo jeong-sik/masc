@@ -1,6 +1,7 @@
 import { batch, signal } from '@preact/signals-react'
 import { answerLaneAddonAsk, findStudyAddress } from '../../api/addon-asks'
 import { addonAsks, addonAskKey, readLaneAddonAsks } from './addon-asks-read'
+import { decisionPending } from './addon-workshop-receipts'
 import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { holdUnsaved } from '../../core/unsaved'
 import { accessLost } from '../../core/transport'
@@ -165,7 +166,7 @@ export async function sendRound(ask: LaneAddonAskRow, onRecorded?: (note: string
   const epoch = currentSessionEpoch()
   const now = progressOf(ask)
   const current = currentQuestion(ask)
-  if (!current || now.sending || !canManageWorkspaceContent(authSession.peek())) return
+  if (!current || now.sending || decisionPending(addonAskKey(current)) || !canManageWorkspaceContent(authSession.peek())) return
   // A worker can stop while the operator is typing. Keep the open
   // quiz's intent, but take its address only from a current worker.
   const study = current.study ? current : ask.study && current.addon_id === undefined ? ask : null

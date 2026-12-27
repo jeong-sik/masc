@@ -6,7 +6,7 @@ import { answersOf, type AskAnswerDraft } from '../work/ask-answer'
 import { entityPath, ROUTE } from '../../routes/paths'
 import { closeStudy, currentQuestion, progressOf, putAnswer, sendRound } from './study-session'
 import { addonAskKey } from './addon-asks-read'
-import { decisionPending } from './addon-workshop-followup'
+import { decisionPending } from './addon-workshop-receipts'
 import { AskQuestionEditor } from '../work/ask-question-editor'
 import type { AskPlace, LaneAddonAskRow } from './types'
 
@@ -59,7 +59,7 @@ export function AddonAskCard({ ask, canAnswer, ownScreen, onRecorded, preview, a
             type="button"
             className="btn-primary"
             disabled=${sending || !currentQuestion(ask) || answered.kind === 'missing'}
-            onClick=${() => { if (!decisionPending(key)) void sendRound(ask, onRecorded) }}
+            onClick=${() => void sendRound(ask, onRecorded)}
           >
             질문 응답 제출
           </button>

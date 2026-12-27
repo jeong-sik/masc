@@ -1,19 +1,21 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
-import { signal } from '@preact/signals-react'
-import { apiGet, apiMutate, authSession, isEpochCurrent, sessionEpoch } from '../../core'
-import { canWriteWorkspaceContent, resolveWorkspaceUrl, workspaceTargets } from '../../core/auth'
+import { apiGet, apiMutate, authSession, isEpochCurrent } from '../../core'
+import { canWriteWorkspaceContent, resolveWorkspaceUrl } from '../../core/auth'
 import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
 import { randomUuid } from '../../lib/uuid'
 import { answerInFlight } from './study-session'
 import { followKind, sameAction, type Controls, type Operation } from './addon-workshop-contract'
-import { costNote, type WorkshopOffer } from './addon-workshop-model'
+import { costNote } from './addon-workshop-model'
 import { currentAdmin } from './addon-operator'
 import { WorkshopJournal, type RevisionSource } from './addon-workshop-journal'
+import {
+  blocksAnswer, receipts, workshopActions as actions,
+  type FollowUpRequest, type FollowUpState, type Ticket,
+} from './addon-workshop-receipts'
 import { requestKey, type QuestionTarget } from './addon-workshop-request'
 
-const actions = '/api/v1/lane-addons/actions'
 const labels = { show_plans: '기획안 다시 열기', revise: '수정 요청', resume: '이어서 제작', reopen: '공개 여부 다시 선택', stop: '작업 중단' }
 const impact = {
   show_plans: '이미 작성한 기획안의 선택 창을 다시 엽니다. 아직 제작하지 않습니다.',
@@ -23,37 +25,14 @@ const impact = {
   stop: '진행 중인 작업을 중단합니다. 이미 보낸 기록은 남고 사용한 모델 비용은 취소되지 않습니다.',
 }
 const producing = (op: Operation) => op === 'revise' || op === 'resume'
-interface Request {
-  instance_id: string
-  expected_incarnation: string
-  request_id: string
-  action: {
-    kind: typeof followKind
-    run: string
-    expected_seq: number
-    operation: Operation
-    note?: string
-    confirm: WorkshopOffer['scope'] | 'confirm_action'
-  }
-}
-type State = 'sending' | 'queued' | 'running' | 'unverified' | 'unknown' | 'confirmed' | 'rejected'
-interface Ticket { owner: string; request: Request; state: State; askKey: string | undefined; sources: readonly RevisionSource[] }
 interface Draft {
   operation: Operation
   sequence: number
   note: string
   sources: readonly RevisionSource[]
 }
-const receipts = signal<ReadonlyMap<string, Ticket>>(new Map())
-const reset = () => { receipts.value = new Map() }
-sessionEpoch.subscribe(reset)
-let endpoint = resolveWorkspaceUrl(actions)
-workspaceTargets.subscribe(() => {
-  const next = resolveWorkspaceUrl(actions)
-  if (next !== endpoint) { endpoint = next; reset() }
-})
 
-function receipt(raw: unknown, request: Request): State {
+function receipt(raw: unknown, request: FollowUpRequest): FollowUpState {
   if (!isRecord(raw) || raw.instance_id !== request.instance_id || raw.incarnation !== request.expected_incarnation
     || raw.request_id !== request.request_id || !sameAction(raw.action, request.action)) return 'unverified'
   switch (raw.state) {
@@ -65,7 +44,7 @@ function receipt(raw: unknown, request: Request): State {
   }
 }
 
-const messages: Record<State, string> = {
+const messages: Record<FollowUpState, string> = {
   sending: '요청을 보내고 있습니다.',
   queued: '접수됐습니다. 담당자의 확인을 기다립니다.',
   running: '플러그인이 요청을 확인하고 있습니다.',
@@ -106,14 +85,7 @@ function ticketForRun(tickets: ReadonlyMap<string, Ticket>, target: Address, run
 export function followUpPending(target: Address, run: string, seq: number) {
   // Recovery for an older revision must not lock the question on this one.
   const ticket = receipts.value.get(ticketId(target, run, seq))
-  return !!ticket && ticket.state !== 'rejected'
-}
-/** The shell can reopen the same question while the workshop is unmounted. */
-export function decisionPending(askKey: string): boolean {
-  for (const ticket of receipts.value.values()) {
-    if (ticket.askKey === askKey && ticket.state !== 'rejected') return true
-  }
-  return false
+  return blocksAnswer(ticket)
 }
 export function WorkshopFollowUp(props: Props) {
   const { run, controls, target } = props
@@ -182,7 +154,7 @@ function Actions({ target, run, askKey, subject, controls, sameScope, journal, s
   const answering = () => askKey !== undefined && answerInFlight(askKey)
   const allowed = () => enabled && isEpochCurrent(epoch) && canWriteWorkspaceContent(authSession.peek())
     && resolveWorkspaceUrl(actions) === base
-  function set(request: Request, state: State) {
+  function set(request: FollowUpRequest, state: FollowUpState) {
     if (!isEpochCurrent(epoch) || resolveWorkspaceUrl(actions) !== base) return
     const key = ticketId(target, run, request.action.expected_seq)
     const saved = receipts.peek().get(key)
@@ -202,7 +174,7 @@ function Actions({ target, run, askKey, subject, controls, sameScope, journal, s
   async function invoke(op: Operation) {
     if (op !== choice || answering() || !available(op)
       || (op === 'revise' && !note.trim()) || note.length > controls.noteLimit) return
-    const request: Request = {
+    const request: FollowUpRequest = {
       instance_id: instance.instance_id, expected_incarnation: instance.incarnation, request_id: 'follow-' + randomUuid(),
       action: { kind: followKind, operation: op, run, expected_seq: controls.sequence,
         ...(op !== 'reopen' && op !== 'show_plans' && note.trim() && { note: note.trim() }),
@@ -247,7 +219,7 @@ function Actions({ target, run, askKey, subject, controls, sameScope, journal, s
     })
   }
 
-  function canRestore(action: Request['action']) {
+  function canRestore(action: FollowUpRequest['action']) {
     return action.note && producing(action.operation) && permitted.includes(action.operation)
       && action.expected_seq <= controls.sequence
   }

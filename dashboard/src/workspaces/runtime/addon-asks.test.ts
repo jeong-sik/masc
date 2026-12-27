@@ -10,7 +10,7 @@ import { RoutedScreen } from '../../test-support/routed-screen'
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import { AddonsTab } from './addons-tab'
 import { StudyHost } from '../../shell/study-host'
-import { currentQuestion, studyWindow } from './study-session'
+import { currentQuestion, sendRound, studyWindow } from './study-session'
 import { addonAsks, readLaneAddonAsks } from './addon-asks-read'
 import { DecisionPreview, workshopDecisions } from './addon-workshop'
 import { workshopOffer, workshopRuns } from './addon-workshop-model'
@@ -291,7 +291,9 @@ async function prepareWorkshopDecision() {
   const revision = within(preview.getByRole('region', { name: '수정 요청' }))
   fireEvent.input(revision.getByRole('textbox'), { target: { value: '그림을 크게' } })
   const revise = revision.getByRole<HTMLButtonElement>('button', { name: /비용·제출 범위/ })
-  return { card, other, preview, revise }
+  const pending = observed.data.asks.find(row => row.declaration_id === 'guide' && row.ask_id === 'round-1')
+  if (!pending) throw new Error('Missing the publication decision')
+  return { card, other, preview, revise, pending }
 }
 
 it('does not revise a workshop while an answer for the same decision is in flight', async () => {
@@ -312,41 +314,47 @@ it('does not revise a workshop while an answer for the same decision is in fligh
   expect(answered).toHaveLength(1)
 })
 
-it.each(['confirmed', 'failed_before_effect'])('shares a pending revision with the dialog for just that installation (%s)', async state => {
-  const { card, other, preview, revise } = await prepareWorkshopDecision()
-  const fetch = globalThis.fetch
-  let finish!: () => void
-  globalThis.fetch = async (input, init) => {
-    if (String(input) !== '/api/v1/lane-addons/actions' || init?.method !== 'POST') return fetch(input, init)
-    const request = JSON.parse(String(init.body))
-    return new Promise<Response>(resolve => {
-      finish = () => resolve(json({ ...request, incarnation: instance.incarnation, state, result: { run: run.subject_id } }))
-    })
-  }
-  fireEvent.click(revise)
-  const action = { name: '질문 응답 제출' }
-  expect(card.queryByRole('button', action)).toBeNull()
-  expect(within(other).getByRole('button', action)).toBeDefined()
-  preview.unmount()
-  const host = render(html`<${StudyHost} />`)
-  fireEvent.click(await host.findByRole('button', { name: '이어 답하기' }))
-  const dialog = within(await host.findByRole('dialog'))
-  expect(dialog.queryByRole('button', action)).toBeNull()
-  const link = { name: '작업실에서 확인' }
-  expect(dialog.getByRole('link', link).getAttribute('href')).toBe('#/lanes/addons/guide')
-  await act(async () => { finish() })
-  expect(dialog.getByRole<HTMLTextAreaElement>('textbox').value).toBe('검토한 초안')
-  if (state === 'failed_before_effect') {
-    expect(dialog.queryByRole('link', link)).toBeNull()
-    fireEvent.click(await dialog.findByRole('button', action))
-    await waitFor(() => expect(answered).toMatchObject([{ declaration_id: 'guide', ask_id: 'round-1' }]))
-  } else {
+it.each(['queued', 'running', 'outcome_unknown', 'confirmed', 'failed_before_effect'])(
+  'shares a pending revision with the dialog for just that installation (%s)', async state => {
+    const { card, other, preview, revise, pending } = await prepareWorkshopDecision()
+    const fetch = globalThis.fetch
+    let finish!: () => void
+    globalThis.fetch = async (input, init) => {
+      if (String(input) !== '/api/v1/lane-addons/actions' || init?.method !== 'POST') return fetch(input, init)
+      const request = JSON.parse(String(init.body))
+      return new Promise<Response>(resolve => {
+        finish = () => resolve(json({ ...request, incarnation: instance.incarnation, state, result: { run: run.subject_id } }))
+      })
+    }
+    fireEvent.click(revise)
+    const action = { name: '질문 응답 제출' }
+    expect(card.queryByRole('button', action)).toBeNull()
+    expect(within(other).getByRole('button', action)).toBeDefined()
+    preview.unmount()
+    const host = render(html`<${StudyHost} />`)
+    fireEvent.click(await host.findByRole('button', { name: '이어 답하기' }))
+    const dialog = within(await host.findByRole('dialog'))
     expect(dialog.queryByRole('button', action)).toBeNull()
-    fireEvent.click(dialog.getByRole('link', link))
-    expect(studyWindow.peek()).toBeNull()
+    const link = { name: '작업실에서 확인' }
+    expect(dialog.getByRole('link', link).getAttribute('href')).toBe('#/lanes/addons/guide')
+    // A click dispatched from an older render must also stop at the submission boundary.
+    await sendRound(pending)
     expect(answered).toEqual([])
-  }
-})
+    await act(async () => { finish() })
+    expect(dialog.getByRole<HTMLTextAreaElement>('textbox').value).toBe('검토한 초안')
+    if (state === 'failed_before_effect') {
+      expect(dialog.queryByRole('link', link)).toBeNull()
+      fireEvent.click(await dialog.findByRole('button', action))
+      await waitFor(() => expect(answered).toMatchObject([{ declaration_id: 'guide', ask_id: 'round-1' }]))
+    } else {
+      expect(dialog.queryByRole('button', action)).toBeNull()
+      await sendRound(pending)
+      fireEvent.click(dialog.getByRole('link', link))
+      expect(studyWindow.peek()).toBeNull()
+      expect(answered).toEqual([])
+    }
+  },
+)
 
 it('forgets what one session put down when another takes over', async () => {
   asks = [ask('table', 'The gate', [question('act')])]

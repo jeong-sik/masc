@@ -75,7 +75,7 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
   }
   return html`
     <${DesignStage} shelf=${shelf} sheets=${sheets} tall=${tall} stand=${stand} pinning=${pinning} foot=${foot}>
-      <div className="db-versions">
+      <div className="db-versions" data-writing=${open === 'revision' || undefined}>
         <h1>${versionName(design, draft.n)}</h1>
         ${(alternatives.length > 0 || reference?.image) && html`
           <label>비교
@@ -97,9 +97,9 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
       </div>
       ${missing !== null && html`<p>${missing}</p>`}
       ${draft.note !== '' && html`<p>${draft.note}</p>`}
-      <p>
+      <p className="db-edition">
         ${displayed && `${displayed.width}px · `}${draft.who} · ${formatRelativeTime(draft.at)}
-        ${image && ` · 참고 원본 ${image.width} × ${image.height}px`}
+        ${image && html`<span>참고 원본 ${image.width} × ${image.height}px</span>`}
       </p>
     <//>
     <footer className="db-beam">
@@ -125,7 +125,10 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
                 ${open === 'findings' ? '접기' : '자세히'}
               </button>`}
             <button type="button" className="db-key" aria-expanded=${open === 'revision'}
-              onClick=${() => setOpen(open === 'revision' ? null : 'revision')}>
+              onClick=${() => {
+                if (open !== 'revision') stand.bring(sheets.length - 1)
+                setOpen(open === 'revision' ? null : 'revision')
+              }}>
               ${open === 'revision' ? '요청 접기' : '수정 요청'}
             </button>
           </div>`}

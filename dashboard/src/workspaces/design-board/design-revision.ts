@@ -133,7 +133,7 @@ export function RevisionRequest({ board, design, draft, reference }: {
         const ready = available && (selected.length > 0 || state.text.trim() !== '')
         return html`
           <strong>시안 ${draft} · ${owner}에게 수정 요청</strong>
-          <p>원본과 수정안을 보드에서 다시 고르게 해 달라고 요청합니다.</p>
+          <p>원본을 유지하고 새 시안을 요청합니다.</p>
           ${pins.map(pin => html`
             <label key=${pin.id}>
               <input type="checkbox" checked=${!state.omitted.includes(pin.id)}

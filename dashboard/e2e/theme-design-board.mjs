@@ -69,9 +69,19 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await primary.locator('img.db-page').click()
   await press('더 크게')
   await primary.locator('button.db-pin[data-way=kept]').waitFor()
+  if (size === 'phone') await press('참고 화면 보기')
   await press('수정 요청')
   await board.getByLabel('수정할 내용').fill('중계를 대진 옆에 놓아 주세요.')
+  await board.getByRole('button', { name: '수정 요청 보내기', disabled: false }).waitFor()
   assert.equal(messages.length, 0)
+  const visible = await primary.evaluate(pane => {
+    const picture = pane.querySelector('img.db-page').getBoundingClientRect()
+    const clip = pane.querySelector('.db-clip').getBoundingClientRect()
+    const stage = pane.closest('.db-stage').getBoundingClientRect()
+    return picture.top >= stage.top && picture.bottom <= stage.bottom + 1
+      && picture.left >= stage.left - 1 && picture.right <= stage.right + 1 && clip.top >= picture.bottom
+  })
+  assert(visible, 'The example game time, location and broadcast must be visible while writing the request')
   await capture(page, size + '-design-request')
   const overflow = await board.locator('.db-versions, .db-hand, .db-bar').evaluateAll(nodes =>
     nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className))

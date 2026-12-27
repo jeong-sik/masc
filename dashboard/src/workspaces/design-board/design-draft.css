@@ -1,4 +1,4 @@
-/* The drawing stays in place when a different comparison is selected. */
+/* The primary draft and its comparison. */
 .db-versions,
 .db-versions label {
   display: flex;
@@ -69,6 +69,29 @@
 .db-versions a {
   max-width: 100%;
   overflow-wrap: anywhere;
+}
+
+.db-asked > .db-edition {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-3);
+  font-size: var(--fs-14);
+}
+
+/* Only voting needs the clip within reach on a long page. While reading a draft,
+   it belongs after the drawing, even when a panel has reduced the available height. */
+.db-view:has(.db-versions) .db-foot {
+  position: static;
+}
+
+.db-asked:has(.db-versions[data-writing]) {
+  padding-block: var(--sp-2);
+}
+
+.db-asked:has(.db-versions[data-writing]) > p,
+.db-versions[data-writing] > :is(button, a),
+.db-view:has(.db-versions[data-writing]) > :is(.db-cushion, .db-seam) {
+  display: none;
 }
 
 .db-revision-actions,
@@ -143,6 +166,11 @@
 }
 
 @container db-room (width < 720px) {
+  .db-bar:has(.db-revision-actions) > .db-thumbs {
+    /* Both thumbnails, the gap and their focus rings. */
+    flex-basis: calc(2 * 44px + var(--db-gap) + 10px);
+  }
+
   .db-revision-actions {
     flex: 1 0 auto;
   }

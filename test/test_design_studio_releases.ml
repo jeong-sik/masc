@@ -1,0 +1,123 @@
+(* masc.design_studio_worker, what goes out: a version is given once, it tells
+   those who use the last one what the new one asks of them, and a release says
+   who had chosen its draft by then. *)
+
+open Design_studio_worker
+open Design_studio_played
+open Design_studio_called
+module Laws = Design_records_laws
+
+let check = Alcotest.(check string)
+let texts = Alcotest.(check (list string))
+let is what expected found = Alcotest.(check bool) what expected found
+
+(* -- The records. -- *)
+
+let read run act = ok (Store.read run.kit.store act)
+
+let draft run n = match read run (fun db -> Drafts.find db ~design:"slow-bread" n) with
+  | Some draft -> draft
+  | None -> Alcotest.failf "there is no draft %d" n
+
+let next run n = read run (fun db -> Releases.next db run.kit.names run.kit.kept (draft run n))
+
+let keeps run n plan =
+  ok (Releases.keep run.kit.store run.kit.names run.kit.kept (draft run n) plan ~tar:(Bytes.name "its files") ~bytes:9
+        ~note:"" ~who:"bakery" ~now:1.)
+
+let told ({ version; kind; draft; chosen; _ } : Releases.t) =
+  let chosen = match chosen with
+    | Some { round; who; at = _ } -> Printf.sprintf "%s in round %d" (Option.value who ~default:"somebody") round
+    | None -> "nobody" in
+  Printf.sprintf "%s %s, draft %d, chosen by %s" (Address.version version) (Releases.kind_text kind) draft chosen
+
+let plan run n = match next run n with
+  | Releases.Goes_out plan -> plan
+  | There_already release -> Alcotest.failf "it is there already: %s" (told release)
+
+let goes_out run n = match keeps run n (plan run n) with
+  | Some release -> told release
+  | None -> Alcotest.fail "nobody came in between"
+
+let all run = List.map told (read run (fun db -> Releases.of_design db "slow-bread"))
+
+let gives_out run ~draft version = ok (Names.give_out run.kit.names "slow-bread" { Names.draft; version = Some version })
+
+let somebody_takes run n =
+  let asked = Option.get (read run (fun db -> Rounds.open_of db "slow-bread")) in
+  let answer = { Rounds.said = This n; because = []; words = ""; who = Some "mina"; at = 7. } in
+  ok (Rounds.finish run.kit.store asked (Answered answer) ~now:7.)
+
+(* -- The tests. -- *)
+
+let a_version_is_given_once ~sw folder =
+  let run = two_drafts ~sw folder in
+  let decides n line =
+    let draft = Printf.sprintf "slow-bread/%d" n in
+    ignore (does run "design_edit" (edit ~draft [ "foundation", string line ]) : told) in
+  check "the first one" "1.0.0 first, draft 1, chosen by nobody" (goes_out run 1);
+  check "another page" "1.0.1 patch, draft 2, chosen by nobody" (goes_out run 2);
+  decides 2 "crust = #853";
+  check "a name more" "1.1.0 minor, draft 3, chosen by nobody" (goes_out run 3);
+  (* It stopped after the number and before the release. *)
+  gives_out run ~draft:3 { Laws.major = 1; minor = 2; patch = 0 };
+  decides 3 "rule = #777";
+  let later = start ~sw folder in
+  check "the number is passed over" "1.3.0 minor, draft 4, chosen by nobody" (goes_out later 4);
+  let stays n expected = match next later n with
+    | There_already release -> check "the same again" expected (told release)
+    | Goes_out _ -> Alcotest.fail "nothing is new in it" in
+  stays 4 "1.3.0 minor, draft 4, chosen by nobody";
+  stays 1 "1.0.0 first, draft 1, chosen by nobody";
+  let without_ink = [ "design", string "slow-bread"; "page", string page; "foundation", string "paper = #fff" ] in
+  ignore (does later "design_draw" without_ink : told);
+  check "names that are gone" "2.0.0 major, draft 5, chosen by nobody" (goes_out later 5)
+
+let nobody_knows_the_last_one ~sw folder =
+  let run = two_drafts ~sw folder in
+  gives_out run ~draft:2 { Laws.major = 1; minor = 1; patch = 0 };
+  check "what it had cannot be said" "2.0.0 first, draft 1, chosen by nobody" (goes_out run 1)
+
+let somebody_chooses_it_later ~sw folder =
+  let run = two_drafts ~sw folder in
+  check "before anybody was asked" "1.0.0 first, draft 2, chosen by nobody" (goes_out run 2);
+  ignore (does run "design_show" (ask [ 1; 2 ]) : told);
+  somebody_takes run 2;
+  check "and after that" "1.0.1 patch, draft 2, chosen by mina in round 1" (goes_out run 2);
+  texts "the first one stays as it was"
+    [ "1.0.1 patch, draft 2, chosen by mina in round 1"; "1.0.0 first, draft 2, chosen by nobody" ] (all run)
+
+let a_plan_can_be_too_late ~sw folder =
+  let run = two_drafts ~sw folder in
+  let first = plan run 1 in
+  check "another draft goes out" "1.0.0 first, draft 2, chosen by nobody" (goes_out run 2);
+  is "its number is taken" true (keeps run 1 first = None);
+  let second = plan run 1 in
+  ignore (does run "design_show" (ask [ 1; 2 ]) : told);
+  somebody_takes run 1;
+  is "it says that nobody chose it" true (keeps run 1 second = None);
+  texts "nothing was kept" [ "1.0.0 first, draft 2, chosen by nobody" ] (all run)
+
+(* What counts as the same never goes out. *)
+let the_same_is_all_of_it ~sw:_ (_ : string) =
+  let picture bytes = { Words.called = "loaf.webp"; media = "image/webp"; bytes } in
+  let words = {
+    Words.lang = "ko"; foundation = None; sheet = Bytes.name page; parts = []; pictures = [ picture "one" ] } in
+  let pieces ?(frames = [ "390" ]) ?round words = Pieces.of_a_draft words ~frames ~round in
+  List.iter (fun (what, expected, now) ->
+      check what expected (Releases.kind_text (Laws.kind String.equal String.equal (Some (pieces words)) now))) [
+    "the same", "same", pieces words;
+    "another picture", "patch", pieces { words with pictures = [ picture "another" ] };
+    "another language", "patch", pieces { words with lang = "en" };
+    "another frame", "patch", pieces words ~frames:[ "390"; "1440" ];
+    "somebody chose it", "patch", pieces words ~round:1 ]
+
+let () =
+  let test name run = Alcotest.test_case name `Quick (with_folder run) in
+  Alcotest.run "design_studio_releases" [
+    "a version", [
+      test "is given once" a_version_is_given_once;
+      test "goes up when nobody knows the last one" nobody_knows_the_last_one;
+      test "is another one when somebody chooses later" somebody_chooses_it_later;
+      test "is not kept when it is no longer right" a_plan_can_be_too_late;
+      test "is the same for the same alone" the_same_is_all_of_it ] ]

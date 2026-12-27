@@ -5910,6 +5910,7 @@
 (include stanzas/test_design_studio_trouble.inc)
 (include stanzas/test_design_studio_rounds.inc)
 (include stanzas/test_design_studio_board.inc)
+(include stanzas/test_design_studio_releases.inc)
 (include stanzas/test_operator_quiz_projection.inc)
 (include stanzas/test_operator_quiz_golden.inc)
 (include stanzas/test_operator_quiz_flow.inc)

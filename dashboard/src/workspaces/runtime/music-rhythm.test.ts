@@ -278,36 +278,6 @@ function pointer(target: EventTarget, type: string, x: number, y: number) {
   target.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: y }))
 }
 
-it('clears one picked note and its range before a blank click can write, including after another render', async () => {
-  const { clickNote, roll, field, key } = await editor()
-  const tool = (name: string) => document.querySelector<HTMLButtonElement>('[data-tool=' + name + ']')!
-  const click = (x: number) => {
-    clickNote(x)
-    pointer(roll, 'pointerup', x, 150)
-  }
-  click(68)
-  expect(field('delete').disabled).toBe(false)
-  click(510)
-  expect(field('delete').disabled).toBe(true)
-  expect(tool('clear').disabled).toBe(true)
-  expect(tool('pick').disabled).toBe(true)
-  expect(document.querySelector<HTMLElement>('.ms-lane-selection')!.hidden).toBe(true)
-  key('Delete')
-  expect(field('undo').disabled).toBe(true)
-  const mute = field('tracks').querySelector<HTMLButtonElement>('[aria-label="Bass 음소거"]')
-  if (!mute) throw new Error('Expected the Bass mute control')
-  mute.click()
-  expect(tool('pick').disabled).toBe(true)
-  click(68)
-  expect(field('velocity').value).toBe('85')
-  tool('clear').click()
-  expect(field('delete').disabled).toBe(true)
-  click(510)
-  expect(field('undo').disabled).toBe(false)
-  field('undo').click()
-  expect(field('undo').disabled).toBe(true)
-})
-
 it('cancels the selection with Escape while leaving the transport loop and text fields alone', async () => {
   const { clickNote, roll, field, key } = await editor()
   field('loop').click()

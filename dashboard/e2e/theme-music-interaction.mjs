@@ -170,7 +170,24 @@ export async function checkInteraction(page, app, directory) {
   assert((await wheel(page, rows, 1200))[0] > 0)
   await el('toggleTracks').click()
   assert.equal(await rows.isVisible(), false)
-  await app.screenshot({ path: join(directory, 'phone-music-scroll.png') })
+  const compact = await app.locator('.ms-collaboration').evaluate(panel => {
+    const items = Array.from(panel.querySelectorAll(':scope > details > summary, :scope > div > details > summary'))
+      .filter(el => el.clientHeight)
+    return { available: panel.clientWidth, items: items.map(el => ({
+      width: el.clientWidth, content: el.scrollWidth, height: el.clientHeight,
+    })) }
+  })
+  assert(compact.items.length >= 2)
+  for (const item of compact.items) {
+    assert(item.width >= compact.available * 0.9)
+    assert(item.content <= item.width + 1)
+    assert(item.height < 64)
+  }
+  const toggleInput = el('inputTools').locator(':scope > summary')
+  await toggleInput.click()
+  assert(await el('inputTools').evaluate(el => el.open))
+  await toggleInput.click()
+  await page.screenshot({ path: join(directory, 'phone-music-scroll.png') })
   await el('file').setInputFiles(project('Another score'))
   await el('name').filter({ hasText: 'Another score' }).waitFor()
   await source.locator('svg').first().waitFor()
@@ -179,5 +196,5 @@ export async function checkInteraction(page, app, directory) {
   assert.equal(await rows.isVisible(), true)
   assert.equal(await rows.evaluate(node => node.scrollTop), 0)
   assert.equal(await el('trackName').innerText(), 'Part 1')
-  console.info('MUSIC_SCROLL', JSON.stringify({ top, visible, length, initial, measures, tracks }))
+  console.info('MUSIC_SCROLL', JSON.stringify({ top, visible, length, initial, measures, tracks, compact }))
 }

@@ -99,12 +99,12 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
       return route.fulfill({ status: 400 })
     })
     await page.goto(origin + '/dashboard/#' + musicStudioPath(installation), { waitUntil: 'domcontentloaded' })
-    const app = page.locator('.rt-music-studio .music-studio')
     if (exercise) {
-      await exercise(page, app, directory)
+      await exercise(page, page.getByRole('region', { name: 'Music Studio', exact: true }), directory)
       assert.deepEqual(errors, [])
       return
     }
+    const app = page.locator('.rt-music-studio .music-studio')
     const el = key => app.locator('[data-el="' + key + '"]')
     const tab = key => app.locator('[data-tab="' + key + '"]')
     const text = ['E','B','G','D','A','E'].map((label, index) =>

@@ -25,6 +25,9 @@ let given_foundation =
         | Ok address -> Result.map (fun draft -> Worn draft) (draft_or otherwise address)
         | Error (_ : string) -> Error otherwise) text
 
+let no_more_than most = checked (fun items ->
+    if List.length items > most then Error (Printf.sprintf "must hold at most %d" most) else Ok items)
+
 let of_a_design = told "Its name, such as slow-bread" (checked Address.design_of_text text)
 let from_one = whole ~least:1 ~most:largest
 
@@ -125,16 +128,55 @@ let read = closed (
        subject, what, file, from))
 
 let most_beside = 6
+let most_moments = 12
+let most_cases = 6
+
+let mark = checked Address.mark_of_text text
+let state = one_of (List.map (fun state -> Protocol.state_text state, state)
+                      [ Protocol.Hover; Focus; Pressed; Open; Checked; Disabled; Wrong ])
+let stress = one_of (List.map (fun stress -> Protocol.stress_text stress, stress)
+                       [ Protocol.Long; Short; Empty; Many; Large ])
+
+let case = closed (
+    that (function
+        | (Some state, None), at -> Ok (Protocol.Into state, at)
+        | (None, Some stress), at -> Ok (With stress, at)
+        | (Some _, Some _ | None, None), _ -> Error "Each case is a state or a stress, with at for one element")
+      (let+ state = may "state" state and+ stress = may "stress" stress and+ at = may "at" mark in
+       (state, stress), at))
+
+let how =
+  that (function
+      | (None, None), (None, None) -> Ok Protocol.At_rest
+      | (Some state, None), (None, None) -> Ok (Changed (Into state))
+      | (None, Some stress), (None, None) -> Ok (Changed (With stress))
+      | (None, None), (Some moments, None) -> Ok (At_moments moments)
+      | (None, None), (None, Some cases) -> Ok (In_cases cases)
+      | _ -> Error "Give one of state, stress, moments and cases at a time")
+    (let+ state = may "state" (told "The element under the pointer, with the focus and so on; without at, one of \
+                                     each kind on the page. wrong is a field with a wrong value" state)
+     and+ stress = may "stress" (told "The page with other content: long or short texts, empty lists, many rows, \
+                                       letters twice as large" stress)
+     and+ moments = may "moments" (told "How it stands at up to 12 instants after the page has opened, in ms, \
+                                         such as [0, 150, 600]" (no_more_than most_moments (many ~least:1 count)))
+     and+ cases = may "cases" (told "Up to six states and stresses in one picture, beside the drawing at rest, such \
+                                     as [{\"state\":\"wrong\",\"at\":\"e12\"},{\"stress\":\"empty\"}]"
+                                 (no_more_than most_cases (many ~least:1 case))) in
+     (state, stress), (moments, cases))
 
 let look = closed (
-    let few = checked (fun subjects ->
-        if List.length subjects > most_beside then Error (Printf.sprintf "must hold at most %d" most_beside)
-        else Ok subjects) (many ~least:1 address) in
-    let+ subjects = need "of" (told "One draft or element, or up to six to see beside each other" few)
-    and+ frame = may "frame" (told "The first one of the draft unless you say" text)
-    and+ at = may "at" (told "An element, such as e12" (checked Address.mark_of_text text))
-    and+ scale = may "scale" (told "2 shows it twice as large" (whole ~least:1 ~most:2)) in
-    Look { subjects; frame; at; scale = Option.value scale ~default:1 })
+    let is_at_rest = function Protocol.At_rest -> true | Changed _ | At_moments _ | In_cases _ -> false in
+    that (fun ((subjects, frame), (at, scale), how) ->
+        if List.compare_length_with subjects 1 > 0 && not (is_at_rest how) then
+          Error "state, stress, moments and cases show one draft or element at a time"
+        else Ok (Look { subjects; frame; at; scale = Option.value scale ~default:1; how }))
+      (let+ subjects = need "of" (told "One draft or element, or up to six to see beside each other"
+                                   (no_more_than most_beside (many ~least:1 address)))
+       and+ frame = may "frame" (told "The first one of the draft unless you say" text)
+       and+ at = may "at" (told "An element, such as e12" mark)
+       and+ scale = may "scale" (told "2 shows it twice as large" (whole ~least:1 ~most:2))
+       and+ how = how in
+       (subjects, frame), (at, scale), how))
 
 (* -- Showing. -- *)
 
@@ -143,9 +185,8 @@ let longest_question = 200
 
 let show = closed (
     let numbers = checked (fun numbers ->
-        if List.length numbers > most_shown then Error (Printf.sprintf "must hold at most %d" most_shown)
-        else if List.compare_lengths (List.sort_uniq Int.compare numbers) numbers < 0 then Error "names a draft twice"
-        else Ok numbers) (many ~least:1 from_one) in
+        if List.compare_lengths (List.sort_uniq Int.compare numbers) numbers < 0 then Error "names a draft twice"
+        else Ok numbers) (no_more_than most_shown (many ~least:1 from_one)) in
     that (function
         | design, (Some drafts, Some question), (None, None) -> Ok (Show (Ask { design; drafts; question }))
         | design, (None, None), (Some round, Some because) -> Ok (Show (Take_back { design; round; because }))
@@ -182,7 +223,8 @@ let all = [
             Changes nothing. A release is open to every Keeper, a draft to those that come into its design." };
   { name = look_name; keeps = false; takes = look;
     says = "See a draft, an element of it, or several drafts beside each other.\n\
-            Changes nothing. The answer is one picture and a line for what is on it. " ^ in_columns ^ "." };
+            Changes nothing. The answer is one picture and what there is to say of it. state, stress, moments and \
+            cases show one draft or element as the drawing at rest does not. " ^ in_columns ^ "." };
   { name = show_name; keeps = true; takes = show;
     says = "Put up to five drafts of a design before a person, with one question.\n\
             The answer comes to you as that person's message: do not wait for it, and do not ask again. A new question \

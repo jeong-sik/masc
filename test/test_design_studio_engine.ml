@@ -39,7 +39,7 @@ let ask ~sw engine mark = later ~sw (fun () ->
 let markup text : Yojson.Safe.t = `Assoc [ "text", `String text ]
 
 let words = { Words.lang = "ko"; foundation = None; sheet = page; parts = []; pictures = [] }
-let look frame = Protocol.look { Protocol.words; order = [] } ~frame ~at:None ~scale:1
+let look frame = Protocol.look { Protocol.words; order = [] } ~frame ~at:None ~scale:1 Protocol.At_rest
 
 let draw ~sw engine frame = later ~sw (fun () ->
     Result.map (fun (_, (maker : Engine.maker)) -> maker.browser) (Engine.drawn_by engine (look frame)))

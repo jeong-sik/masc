@@ -66,7 +66,10 @@ for design_edit. After an edit read `also, not asked for` first: there an edit b
 a promise breaks, change the page, not the promise.
 
 THEN
-- Look at the picture once: is the thing seen first the one you decided on?
+- Look at the picture once: is the thing seen first the one you decided on? Then look with design_look at
+  what a drawing at rest does not show, where the page has it: state for what is pressed or typed into,
+  stress for longer texts and empty lists, moments for what moves. cases puts several states and
+  stresses in one picture, beside the drawing at rest.
 - After two rounds of repair, go on from the best draft, which need not be the last, or take another
   direction. More rounds polish a weak one.
 - design_show puts one to five drafts before a person. Let them differ in what comes first and in how

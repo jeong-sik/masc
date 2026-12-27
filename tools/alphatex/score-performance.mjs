@@ -8,13 +8,10 @@ import { meterBytes, midiPortCount, midiSourceFromTracks, tempoBytes } from './m
 import { scoreExpression } from './score-expression.mjs'
 import { noteWheel, soundNotes, wheelCenter } from './score-note-sound.mjs'
 import { drumLanes } from './score-drum-mix.mjs'
-import { interpretTrack } from './score-interpretation.mjs'
+import { interpretTrack, shortestNote } from './score-interpretation.mjs'
 import { controllers, cueOffset, mixLanes, performedSteps, stripAt, tempoPoints, tempoSteps, writtenBars } from './score-mix.mjs'
 
 export const ticksPerQuarter = 960
-// A brush longer than its beat gives notes that end before they start, and
-// some players drop a note that ends as it starts. This is about 5 ms.
-const shortestNote = 10
 const drumChannel = 9
 const melodicChannels = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15]
 const wheelMax = 16383

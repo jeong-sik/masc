@@ -449,8 +449,8 @@ val supports_interactive_stdin : probe -> bool
 
 (** {1 Guest agent relay}
 
-    The connection between masc and a microVM guest agent reached through
-    [container run --publish-socket].
+    The connection between masc and a microVM guest agent over a published
+    Unix socket or a connected Firecracker vsock stream.
     One connection carries one request. masc writes a {!Relay.request_kind}
     byte and then, for a run, an ordinary request frame ({!encode_request}).
     The agent answers with chunks: a [Hello] first, then the shim child's

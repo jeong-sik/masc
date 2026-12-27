@@ -283,20 +283,18 @@ let check_refused ~what (status, stderr) ~needle =
      failf "%s died on signal %d" what signal);
   check bool (what ^ " names the reason") true (contains ~needle stderr)
 
-(* Through the binary, so the [--serve] argv reaches the agent. A root owner
-   is refused before any root step, so this one runs as root too. *)
+(* Go through both CLI entrypoints. Refusals precede the privileged bind. *)
 let test_serve_argv_reaches_the_agent () =
   (* As root a refusal the code under test failed to make would re-mount the
      test host's /. *)
   if Unix.geteuid () = 0 then skip ();
   with_temp_dir @@ fun dir ->
   let socket = Filename.concat (Filename.concat dir "agent") "agent.sock" in
-  check_refused ~what:"a root owner"
-    (run_binary [| "--serve"; socket; "0:0" |])
-    ~needle:"names root";
-  check_refused ~what:"a start without root"
-    (run_binary [| "--serve"; socket; "502:20" |])
-    ~needle:"effective uid"
+  List.iter (fun args ->
+    let start owner = run_binary (Array.append args [| owner |]) in
+    check_refused ~what:"a root owner" (start "0:0") ~needle:"names root";
+    check_refused ~what:"a start without root" (start "502:20") ~needle:"effective uid")
+    [ [| "--serve"; socket |]; [| "--serve-vsock" |] ]
 
 let test_relay_runs_a_request () =
   with_temp_dir @@ fun dir ->

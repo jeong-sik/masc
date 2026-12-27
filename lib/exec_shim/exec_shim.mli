@@ -687,9 +687,10 @@ val probe : unit -> Exec_ssh_protocol.probe
 val main : unit -> unit
 (** [masc-exec-shim --probe] prints {!probe} via
     {!Exec_ssh_protocol.render_probe} and exits [0];
-    [masc-exec-shim --serve SOCKET UID:GID] reserves missing standard
-    descriptors and runs the guest agent ({!Shim_agent.main}); with no
-    arguments runs [run], or exits
+    [masc-exec-shim --serve SOCKET UID:GID] and
+    [masc-exec-shim --serve-vsock UID:GID] reserve missing standard
+    descriptors and run the guest agent ({!Shim_agent.main} or
+    {!Shim_agent.main_vsock}). With no arguments runs [run], or exits
     {!closed_standard_descriptor_exit_code} before reading anything when
     {!closed_standard_descriptors} is not empty; anything else prints usage
     and exits [2]. *)

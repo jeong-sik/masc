@@ -18,4 +18,5 @@ Extraction "radio_shifts_laws.ml"
   elsewhere booked with_status moved follows on_duty over outstanding observes
   held_at released answered lapsed asked_already relief_from
   may_cover presents tidied entering opened to_book to_accept to_decline to_release
-  listed participant authority closing to_cue preparing incoming private_line after_reading.
+  listed participant authority closing to_cue preparing incoming private_line after_reading
+  at_handover available_for_relief choose_relief.

@@ -141,11 +141,12 @@ let relief_work db ~channel ~who ~at =
       let+ programme = Db.text_at row 1 in
       other, programme)
 
-let guest (station : Config.t) who =
-  List.mem who station.panelists
-  || List.exists (fun (ch : Config.channel) ->
-       List.exists (fun (show : _ Radio_schedule_laws.show) -> List.mem who show.sh_panel) ch.air.ch_shows)
-       station.channels
+let guests (station : Config.t) =
+  let invited (ch : Config.channel) =
+    List.concat_map (fun (show : _ Radio_schedule_laws.show) -> show.sh_panel) ch.air.ch_shows in
+  station.panelists @ List.concat_map invited station.channels
+
+let guest station who = List.mem who (guests station)
 
 let require_participant station ~by =
   match by with

@@ -22,6 +22,7 @@ const keeperPath = `/keepers/${encodeURIComponent(keeper)}`
 const accountPath = `/api/v1${keeperPath}/items`
 const browser = await chromium.launch({ headless: true })
 const requests = []
+const resources = []
 const captures = []
 const completed = []
 let stage = 'context'
@@ -38,7 +39,7 @@ async function publish(passed) {
     source_sha: sourceSha, keeper, owned_item: ownedItem,
     scope: 'Native HTTP fixture with synthetic credit. The operator previews and drafts. Keeper tools buy and equip.',
     browser_version: browser.version(), entry_paths: completed,
-    page_error_count: pageErrors, chat_submissions: sends, requests, captures, stage, passed,
+    page_error_count: pageErrors, chat_submissions: sends, requests, resources, captures, stage, passed,
   }
   await writeFile(`${output}/browser-evidence.json`, JSON.stringify(result, null, 2) + '\n')
 }
@@ -115,15 +116,32 @@ async function journey(name, viewport, mobile) {
     page = await context.newPage()
     page.setDefaultTimeout(15000)
     page.on('pageerror', () => { pageErrors++ })
+    const started = performance.now()
+    const pending = new Map()
     page.on('request', request => {
-      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/keepers/chat/stream') sends++
+      const url = new URL(request.url())
+      if (url.origin !== origin) return
+      if (request.method() === 'POST' && url.pathname === '/api/v1/keepers/chat/stream') sends++
+      // Keep asset failures separate from API refusals. Never record query
+      // parameters, request bodies, headers or browser storage.
+      const row = {
+        stage, at_ms: Math.round(performance.now() - started), type: request.resourceType(),
+        asset: url.pathname.startsWith('/dashboard/assets/') ? url.pathname.slice('/dashboard/assets/'.length) : null,
+        status: null,
+      }
+      resources.push(row)
+      pending.set(request, row)
     })
     page.on('response', response => {
+      const row = pending.get(response.request())
+      if (row) row.status = response.status()
+      pending.delete(response.request())
       const url = new URL(response.url())
       if (url.origin === origin && url.pathname.startsWith('/api/')) {
         requests.push({ path: url.pathname, status: response.status() })
       }
     })
+    page.on('requestfailed', request => pending.delete(request))
     const panel = page.locator(tab)
     const start = requests.length
     stage = name + '-navigation'

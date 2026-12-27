@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { COLOR_THEMES, PICTURE_THEMES } from '../src/lib/appearance-names.ts'
+import { COLOR_THEMES, PICTURE_THEMES, THEME_PRESETS, isPictureTheme } from '../src/lib/appearance-names.ts'
+import { waitForColours } from './theme-inspection.mjs'
 
 const focusedChoice = dialog => dialog.locator('button[data-theme-option]:focus')
 
@@ -101,6 +102,50 @@ export async function checkNarrowChooser(page, capture) {
   await checkFocus(dialog, 'dark')
   await dialog.locator('[data-theme-option=machine]').tap()
   await dialog.waitFor({ state: 'detached' })
+}
+
+// A theme query would save the selection again on every load. Read the
+// rendered card as well as the picker's own choice on an unqualified URL.
+export async function checkSavedThemes(page, choose, card) {
+  const dialog = page.locator('[role=dialog].dl-gallery')
+  const read = async () => {
+    await waitForColours(card)
+    return card.evaluate(el => {
+      const root = document.documentElement
+      const style = getComputedStyle(el)
+      return {
+        preset: root.dataset.themePreset,
+        picture: root.dataset.dashboardLook ?? null,
+        text: style.color, panel: style.backgroundColor,
+        header: getComputedStyle(document.querySelector('.ap-topbar')).backgroundColor,
+      }
+    })
+  }
+  const results = []
+  for (const id of THEME_PRESETS) {
+    await choose(id)
+    if (id === 'system') {
+      for (const colorScheme of ['dark', 'light']) {
+        await page.emulateMedia({ colorScheme })
+        await page.locator('html[data-theme-preset="' + colorScheme + '"]').waitFor()
+      }
+    }
+    const before = await read()
+    assert.equal(before.preset, id === 'system' ? 'light' : id)
+    assert.equal(before.picture, isPictureTheme(id) ? id : null)
+    assert(!new URL(page.url()).searchParams.has('theme'))
+    await page.reload()
+    await card.waitFor()
+    const restored = await read()
+    assert.deepEqual(restored, before, 'Restore the same painted surfaces after choosing ' + id)
+    await page.locator('.dl-trigger').click()
+    await checkFocus(dialog, id)
+    assert.equal(await focusedChoice(dialog).getAttribute('aria-pressed'), 'true')
+    await page.keyboard.press('Escape')
+    await checkClosed(page, dialog, before.preset)
+    results.push({ id, ...restored })
+  }
+  return results
 }
 
 // A computed animation name also exists when its keyframes never ran.

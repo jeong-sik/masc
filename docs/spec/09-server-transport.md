@@ -230,12 +230,10 @@ SSE 세션은 세 종류로 분류된다(`Sse.session_kind`):
 type broadcast_target =
   | All
   | Observers
-  | Instance_observers of string
   | Presence_only
 ```
 
-서버 프로세스 하나는 base path 하나만 맡는다. 그래서 대상은 세션 종류로 고르고,
-`Instance_observers` 는 Observer 가 등록한 workspace instance 로 한 번 더 고른다.
+서버 프로세스 하나는 base path 하나만 맡는다. 그래서 대상은 세션 종류로만 고른다.
 
 보내기 함수는 모두 주제(`Sse.About.t`)를 필수 인자로 받는다. 주제는 `Workspace`, `Keeper k`, `Operators` 중 하나다.
 대상은 세션 종류를 고르고, 주제는 그 안에서 읽는 사람을 고른다.

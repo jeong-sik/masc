@@ -69,8 +69,7 @@ let publish ~base_path source_dir =
         Skill_catalog_snapshot_service.refresh ~workspace ~user_home:None
           ~read_config:(fun () -> observation)
       with
-      | Published _ | Unchanged _ -> ()
-      | Workspace_retired -> Alcotest.fail "fixture workspace retired during setup")
+      | Published _ | Unchanged _ -> ())
 
 let setup_one_skill ~body =
   let base_path = Filename.temp_dir "masc-mcp-skills-" "" in

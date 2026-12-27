@@ -19,7 +19,9 @@ type published = private
 type publication =
   | Published of Skill_catalog_snapshot.t
   | Unchanged of Skill_catalog_snapshot.t
-  | Workspace_retired
+
+val published_snapshot : publication -> Skill_catalog_snapshot.t
+(** The snapshot that is current after the publication. *)
 
 type additional_source = {
   source : Skill_source_config.source;
@@ -81,8 +83,5 @@ val update_additional_sources :
 val current : workspace:workspace -> Skill_catalog_snapshot.t option
 val current_published : workspace:workspace -> published option
 (** The current snapshot with the runtime.toml path it was built from. *)
-val retire : workspace:workspace -> unit
-(** Remove an inactive workspace slot. The slot is removed only if it is still
-    the registered instance for the canonical workspace identity. *)
 
 val workspace_base_path : workspace -> string

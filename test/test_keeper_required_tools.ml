@@ -509,11 +509,9 @@ explicit-full-keeper = "native_fallback_fixture"
     | Error _ -> fail "fixture workspace not available"
     | Ok workspace -> workspace
   in
-  Eio.Switch.on_release sw (fun () -> Skills.retire ~workspace);
   (match Skills.refresh ~workspace ~user_home:None
            ~read_config:(fun () -> { path = config_path; source_text = In_channel.with_open_bin config_path In_channel.input_all }) with
-   | Published _ | Unchanged _ -> ()
-   | Workspace_retired -> fail "fixture workspace already retired");
+   | Published _ | Unchanged _ -> ());
   let config = Workspace.default_config root in
   let surface keeper_name =
     let meta = Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String keeper_name ]) in

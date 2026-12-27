@@ -66,10 +66,10 @@ val of_event : Sse.external_event -> t option
     content are retained in [t]. *)
 
 val subscribe :
-  sw:Eio.Switch.t -> base_path:string -> ?observer_instance_id:string ->
+  sw:Eio.Switch.t -> base_path:string ->
   (t -> unit) -> unit
 (** Subscribe before the initial read.
-    Instance and visibility selection belong to {!Sse.subscribe_publication_inputs}.
+    Visibility selection belongs to {!Sse.subscribe_publication_inputs}.
     Non-external observer publications (Schedule, Goal and exports included)
     use that same exact publication boundary. Coverage gaps, tool calls,
     approval audits and agent records use their own after-write hooks.

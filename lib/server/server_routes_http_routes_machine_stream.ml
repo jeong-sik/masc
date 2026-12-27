@@ -51,8 +51,7 @@ let serve ~sw ~clock ~config ~machine ~may_read reqd =
     in
     (* Install the wake before sampling, including on a fresh connection. A
        newer commit during the read or socket flush keeps the wake pending. *)
-    Sse.subscribe_external ~id ~may_read ~callback
-      ~observer_instance_id:Instance.id ();
+    Sse.subscribe_external ~id ~may_read ~callback ();
     let rec send event sample =
       match Response.send response event with
       | Written -> wait sample

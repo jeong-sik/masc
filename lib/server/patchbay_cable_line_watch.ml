@@ -157,7 +157,6 @@ let install ~(config : Workspace.config) ~sw ~clock =
         if Eio.Stream.is_empty changes then Eio.Stream.add changes ())
   in
   Input.subscribe ~sw ~base_path
-    ~observer_instance_id:Server_observer_instance.id
     (fun input -> if can_wake input then signal ());
   let watch = create () in
   let interval_s = Server_observation_retry.initial_delay_s in

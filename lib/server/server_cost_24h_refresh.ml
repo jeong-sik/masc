@@ -56,7 +56,6 @@ let install ~(config : Workspace.config) ~sw ~clock =
       if Eio.Stream.is_empty changes then Eio.Stream.add changes ())
   in
   Input.subscribe ~sw ~base_path:config.base_path
-    ~observer_instance_id:Server_observer_instance.id
     (fun input -> if may_move_the_cost input then signal ());
   let announce = Workspace_dataset_event.announce_dashboard_observation ~scope:`Workspace in
   let last = ref None in

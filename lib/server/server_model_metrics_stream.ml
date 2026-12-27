@@ -355,7 +355,6 @@ let serve ~sw ~clock ~base_path ~request ~may_read reqd =
       (* Subscribe before the first pool read. A concurrent committed source
          retains one trailing read, including while the first answer is sent. *)
       Sse.subscribe_external ~id ~may_read ~callback
-        ~observer_instance_id:Server_observer_instance.id
         ~is_alive:(fun () -> Atomic.get active) ();
       let send frame =
         match Server_sse_response.send output frame with

@@ -251,10 +251,9 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                 Login_routes.Bad_request_400
                 (Server_mcp_transport_http_headers.last_event_id_error_to_string err))
          | Ok last_event_id_opt ->
-           let observer_instance_id = Server_observer_instance.id in
            let handshake, cursor =
              Sse_wire.negotiate_observer
-               ~instance_id:observer_instance_id
+               ~instance_id:Server_observer_instance.id
                ~current_event_id:(Sse.current_id ())
                ~headers:(Httpun.Headers.to_list request.headers)
                ~last_event_id:last_event_id_opt
@@ -283,9 +282,7 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
               capture and live pump startup can be lost; overlap is deduplicated
               by [seen_replay_ids]. *)
            let unsubscribe =
-             Sse.subscribe_publication_inputs
-               ~observer_instance_id
-               (Server_sse_pump.Queue.push queue)
+             Sse.subscribe_publication_inputs (Server_sse_pump.Queue.push queue)
            in
            let response, replay_opt =
              try
@@ -297,7 +294,6 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                      (fun last_event_id ->
                        let replay =
                          Sse.replay_after_for_account_observer
-                           ~observer_instance_id
                            ~may_read:
                              (Server_keeper_event_readers.reads ~state:auth.state auth.caller)
                            last_event_id

@@ -174,7 +174,7 @@ let account_observer_resumes_only_its_own_run () =
         { instance_id = first.instance_id; event_id = Masc.Sse.current_id () }
       in
       let marker = "account-observer-resumed-event" in
-      Masc.Sse.broadcast_to ~about:Masc.Sse.About.Workspace (Masc.Sse.Instance_observers first.instance_id)
+      Masc.Sse.broadcast_to ~about:Masc.Sse.About.Workspace Masc.Sse.Observers
         (`Assoc
            [ "type", `String "workspace_dataset_changed"
            ; "dataset", `String "goals"
@@ -268,7 +268,7 @@ let whoami_carries_the_observer_position () =
         (header Sse_wire.instance_header by_token);
       let marker = "whoami-position-replayed-event" in
       Masc.Sse.broadcast_to ~about:Masc.Sse.About.Workspace
-        (Masc.Sse.Instance_observers cursor.instance_id)
+        Masc.Sse.Observers
         (`Assoc
            [ "type", `String "workspace_dataset_changed"
            ; "dataset", `String "goals"
@@ -1235,13 +1235,12 @@ let hub_keeper_events_reach_only_their_readers () =
                  | `Other | `Admin -> false)
                 (saw stream [ "keeper_composite_changed"; owned_name ]))
             presences;
-          (* An event about the Operator Keepers, sent to this workspace instance:
+          (* An event about the Operator Keepers, sent to the observers:
              the Admin browser session reads it, a Member and an Admin PAT do not. *)
           let fork_event = "keeper_forks_changed" in
           Masc.Sse.broadcast_to
             ~about:Masc.Sse.About.Operators
-            (Masc.Sse.Instance_observers
-               Server_observer_instance.id)
+            Masc.Sse.Observers
             (`Assoc [ "type", `String fork_event; "name", `String fleet_name ]);
           await admin_observer fork_event;
           let after_operators = "hub-topic-after-operators" in

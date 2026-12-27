@@ -1213,8 +1213,6 @@ let initialize_owner_state_blocking
      Log.Server.error
        "Skill snapshot workspace rejected at boot: %s"
        (Server_skill_snapshot_runtime.error_to_string error)
-   | Ok Workspace_retired ->
-     Log.Server.warn "Skill snapshot workspace retired during boot publication"
    | Ok (Published _ | Unchanged _) ->
      (* The publication logged the config state it published, naming the reason
         and the runtime.toml path when the [skills] table was rejected. *)

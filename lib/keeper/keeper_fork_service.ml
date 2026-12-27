@@ -31,10 +31,10 @@ let wake keeper expected =
 
 (* The journal is operator-only. A notification carries no ticket,
    conversation, count or receipt. Readers reauthorize the actual read. *)
-let publish ~instance ~keeper =
+let publish ~keeper =
   let event = "keeper_forks_changed" in
   Sse_announcement.send ~event ~keeper_name:keeper (fun () ->
-    Sse.broadcast_to ~about:Sse_about.Operators (Sse.Instance_observers instance)
+    Sse.broadcast_to ~about:Sse_about.Operators Sse.Observers
       (`Assoc ["type",`String event; "name",`String keeper;
                "ts_unix",`Float (Time_compat.now ())]))
 ;;
@@ -198,7 +198,7 @@ let offer ~changed ~base_path ~(panel : panel) ~runner ~keeper ~event =
     | Thought _ | Panel _ | Panel_delivery _ | Dialogue _ -> resume "invitation owner mismatch"
 ;;
 
-let start_with ~walk ~sw ~base_path ~instance ~(panel : panel) ~(channel : channel) =
+let start_with ~walk ~sw ~base_path ~(panel : panel) ~(channel : channel) =
   (* Panel admission holds the queue lock. Never run an observer or any
      external subscriber there. Collapse consecutive hints per Keeper. *)
   let module Names = Set_util.StringSet in
@@ -247,7 +247,7 @@ let start_with ~walk ~sw ~base_path ~instance ~(panel : panel) ~(channel : chann
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec loop () =
       Eio.Semaphore.acquire ready;
-      Names.iter (fun keeper -> publish ~instance ~keeper) (Atomic.exchange pending Names.empty);
+      Names.iter (fun keeper -> publish ~keeper) (Atomic.exchange pending Names.empty);
       loop () in
     loop ());
   Ok runner

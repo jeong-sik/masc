@@ -1,0 +1,123 @@
+/* The coloured pieces meet at flat seams. Keep the weave behind the writing. */
+:root[data-dashboard-look="stitch"] {
+  --bg-0: oklch(0.240 0.034 300);
+  --bg-1: oklch(0.264 0.041 292);
+  --bg-2: oklch(0.291 0.046 288);
+  --bg-3: oklch(0.323 0.050 286);
+  --bg-4: oklch(0.354 0.052 284);
+  --line-1: oklch(0.425 0.052 307);
+  --line-2: oklch(0.514 0.060 312);
+  --line-3: oklch(0.629 0.062 323);
+  --fg-1: oklch(0.966 0.060 82);
+  --fg-2: oklch(0.895 0.043 52);
+  --fg-3: oklch(0.804 0.037 340);
+  --fg-4: oklch(0.754 0.028 316);
+  --cta-bg: oklch(0.820 0.150 68);
+  --cta-bg-hover: oklch(0.914 0.124 81);
+  --cta-fg: oklch(0.207 0.051 322);
+  --ok: oklch(0.815 0.124 163);
+  --ok-fg: oklch(0.877 0.117 160);
+  --warn: oklch(0.864 0.154 95);
+  --warn-fg: oklch(0.922 0.137 97);
+  --err: oklch(0.782 0.156 18);
+  --err-fg: oklch(0.854 0.122 22);
+  --info: oklch(0.819 0.117 232);
+  --info-fg: oklch(0.884 0.094 224);
+  --stalled: oklch(0.785 0.134 307);
+  --stalled-fg: oklch(0.854 0.113 311);
+  --idle: oklch(0.761 0.024 285);
+  --idle-fg: oklch(0.827 0.026 285);
+  --card-border: var(--line-1);
+  --field-border: var(--line-2);
+  --button-ghost-border: var(--line-2);
+  --input-edge-border: color-mix(in oklch, var(--fg-1) 52%, transparent);
+  --radius-sm: var(--r-0);
+  --radius-md: var(--r-1);
+  --radius-lg: var(--r-2);
+  --card-radius: 4px 4px 12px 4px;
+  --button-radius: 4px 4px 8px 4px;
+  --field-radius: var(--radius-md);
+  --look-heading: 'Dashboard Bagel', 'Dashboard Gothic', var(--font-sans);
+  --look-paper:
+    repeating-linear-gradient(90deg, oklch(0.947 0.057 76 / 0.024) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(0deg, oklch(0.124 0.067 340 / 0.13) 0 1px, transparent 1px 4px),
+    linear-gradient(90deg, oklch(0.502 0.120 185 / 0.13) 18%, transparent 18% 78%,
+      oklch(0.502 0.175 339 / 0.14) 78%),
+    linear-gradient(0deg, oklch(0.480 0.166 265 / 0.12) 31%, transparent 31% 83%,
+      oklch(0.642 0.141 32 / 0.078) 83%);
+  --look-panel:
+    repeating-linear-gradient(135deg, transparent 0 3px, oklch(0.946 0.067 83 / 0.026) 3px 4px),
+    linear-gradient(105deg, oklch(0.772 0.118 185 / 0.055), transparent 46%,
+      oklch(0.750 0.132 3 / 0.047) 79%, oklch(0.766 0.136 325 / 0.073) 79%, transparent 99%);
+  --look-rule: repeating-linear-gradient(90deg,
+    oklch(0.695 0.198 6) 0 28px, oklch(0.818 0.116 186) 28px 76px,
+    oklch(0.912 0.078 82) 76px 88px, oklch(0.627 0.153 273) 88px 112px,
+    oklch(0.819 0.147 67) 112px 144px, oklch(0.718 0.159 336) 144px 160px);
+  --look-active:
+    repeating-linear-gradient(135deg, transparent 0 3px, oklch(0.946 0.061 74 / 0.055) 3px 4px),
+    linear-gradient(90deg, oklch(0.374 0.073 188) 0 16%, oklch(0.341 0.062 199) 16%,
+      oklch(0.335 0.066 230) 70%, oklch(0.346 0.076 296) 70% 89%, oklch(0.374 0.103 351) 89%);
+  --look-shadow:
+    inset 0 1px 0 oklch(0.968 0.050 84 / 0.15),
+    inset 0 -2px 0 oklch(0.145 0.051 322 / 0.39),
+    0 2px 0 oklch(0.159 0.036 303 / 0.67),
+    0 4px 8px oklch(0.118 0.028 305 / 0.24);
+}
+
+:root[data-dashboard-look="stitch"][data-accent="brass"] {
+  --brass-1: oklch(0.820 0.150 68);
+  --brass-2: oklch(0.796 0.146 61);
+  --brass-3: oklch(0.769 0.138 54);
+  --focus: oklch(0.873 0.105 184);
+}
+
+:root[data-dashboard-look="stitch"] :is(.ap-brand-mark, .ap-brand-name) {
+  font: 700 var(--fs-16) var(--look-heading);
+  color: var(--fg-1);
+  text-shadow: 0 2px 0 var(--bg-0);
+  letter-spacing: var(--track-caps);
+}
+
+:root[data-dashboard-look="stitch"] .ap-brand-mark {
+  position: relative;
+  background: conic-gradient(from 90deg at 53% 46%,
+    oklch(0.444 0.140 356) 25%, oklch(0.407 0.128 265) 25% 50%,
+    oklch(0.444 0.083 181) 50% 75%, oklch(0.472 0.137 36) 75%);
+  border-color: var(--brass-1);
+  border-radius: var(--button-radius);
+}
+
+:root[data-dashboard-look="stitch"] .ap-brand-mark::before {
+  content: "";
+  position: absolute;
+  inset: var(--sp-0);
+  pointer-events: none;
+  border: 1px dashed var(--fg-1);
+  border-radius: inherit;
+  opacity: 0.66;
+}
+
+:root[data-dashboard-look="stitch"] .ap-rail-item.is-active::before {
+  content: "";
+  position: absolute;
+  inset-block: var(--sp-1);
+  inset-inline-start: var(--sp-0);
+  pointer-events: none;
+  width: var(--sp-0);
+  background: repeating-linear-gradient(170deg, var(--brass-1) 0 4px, transparent 4px 6px);
+}
+
+:root[data-dashboard-look="stitch"] .ap-subtab.is-active:not(:focus-visible) {
+  border-style: dashed;
+  border-radius: var(--button-radius);
+}
+
+:root[data-dashboard-look="stitch"] .btn-primary:not(.ap-danger-solid, :disabled, :focus-visible) {
+  background-image:
+    repeating-linear-gradient(90deg, var(--cta-fg) 0 4px, transparent 4px 8px),
+    linear-gradient(130deg, oklch(1 0 0 / 0.22), transparent 36%, oklch(1 0 0 / 0.14) 86%, transparent 86%);
+  background-size: calc(100% - var(--sp-2)) 1px, cover;
+  background-repeat: no-repeat;
+  background-position: center bottom var(--sp-0), center;
+  box-shadow: inset 0 -2px 0 oklch(0.345 0.107 24 / 0.29), 0 2px 0 var(--bg-0);
+}

@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="200" viewBox="0 0 180 200" fill="none" stroke-linejoin="round">
+  <defs>
+    <radialGradient id="halo">
+      <stop stop-color="#fff3a1"/><stop offset=".22" stop-color="#ffb83d" stop-opacity=".81"/>
+      <stop offset=".56" stop-color="#ff6366" stop-opacity=".41"/><stop offset="1" stop-color="#ff2e86" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="water" x2=".23" y2="1">
+      <stop stop-color="#bc5878"/><stop offset=".40" stop-color="#654879"/>
+      <stop offset=".83" stop-color="#1d5681"/><stop offset="1" stop-color="#112841"/>
+    </linearGradient>
+    <linearGradient id="beam">
+      <stop stop-color="#ffc55c" stop-opacity="0"/><stop offset=".52" stop-color="#fff1ac" stop-opacity=".95"/>
+      <stop offset="1" stop-color="#ffbe6f" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="ember" x2=".38" y2="1">
+      <stop stop-color="#ff5784"/><stop offset=".5" stop-color="#ff7531"/><stop offset="1" stop-color="#fff89d"/>
+    </linearGradient>
+    <linearGradient id="copper" x2=".05" y2="1">
+      <stop stop-color="#f7a85f"/><stop offset=".47" stop-color="#ad4861"/><stop offset="1" stop-color="#4b294b"/>
+    </linearGradient>
+    <linearGradient id="indigo" x2="0" y2="1">
+      <stop stop-color="#555197"/><stop offset=".62" stop-color="#312451"/><stop offset="1" stop-color="#100f30"/>
+    </linearGradient>
+    <path id="star" fill="#fff8de" d="M0-6Q.6-.6 4 0Q.6.6 0 6Q-.6.6-4 0Q-.6-.6 0-6"/>
+    <g id="house">
+      <path d="M-13-6V-42L0-36 13-42V-6L0 0Z" fill="url(#indigo)" stroke="#151233" stroke-width="2"/>
+      <path d="M-13-6V-42L0-36V0Z" fill="url(#copper)"/>
+      <path d="M-13-42 0-48 13-42 0-36Z" fill="#544579" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M-9-36V-9M-4-34V-7" stroke="#ffdf86" stroke-dasharray="4 3" stroke-width="3"/>
+      <path d="M4-34V-7M9-36V-9" stroke="currentColor" stroke-dasharray="4 3" stroke-width="3"/>
+      <path d="M-8-42 0-45 8-42 0-39Z" fill="#241832"/>
+    </g>
+    <g id="bollard">
+      <path d="M0 0V-9" stroke="#110e2c" stroke-width="2"/>
+      <circle cy="-9" r="8" fill="url(#halo)"/><circle cy="-9" r="1.8" fill="#fff3ae"/>
+    </g>
+  </defs>
+
+  <circle cx="86" cy="48" r="48" fill="url(#halo)" opacity=".79"/>
+  <path d="M1 75 86 39 179 22V45L86 52 1 101Z" fill="url(#beam)" opacity=".66"/>
+  <path d="M12 83 86 44 168 29M22 90 86 49 166 40" stroke="url(#beam)"/>
+  <use href="#star" x="32" y="45"/><use href="#star" x="143" y="66"/>
+  <use href="#star" x="119" y="17"/>
+  <path d="M23 63h.1M44 59h.1M70 13h.1M124 49h.1M157 85h.1M47 95h.1" stroke="#a5f0ff" stroke-width="2.3" stroke-linecap="round"/>
+
+  <!-- A cutaway of the harbour with a floating jetty on the near side. -->
+  <path d="M6 150 90 115 174 150V159L90 194 6 159Z" fill="#151330" stroke="#564377" stroke-width="2"/>
+  <path d="M6 150 90 115 174 150 90 185Z" fill="url(#water)" stroke="#74d8ff" stroke-width="1.6"/>
+  <path d="M6 155 90 190 174 155" stroke="#6852a8" stroke-width="2"/>
+  <path d="M30 158h36m-25 4h17m8 0h11m-20 6h32m-12 11h18m15-7h8m11-8h8m-2-6h19m-8-4h20" stroke="#68e6ff" stroke-width="1.4"/>
+  <path d="M9 146 88 113 160 143 120 160 93 149 59 163Z" fill="#14142f" stroke="#ffb057" stroke-width="1.5"/>
+  <path d="M9 142 88 109 160 139 120 156 93 145 59 159Z" fill="#503852" stroke="#c88567" stroke-width="1.5"/>
+  <path d="M12 147 59 163 93 149 120 160 159 144" stroke="#ffeb92" stroke-width="2.5" stroke-dasharray="3 4"/>
+  <use href="#house" transform="translate(56 133) scale(.89 1.53)" color="#ff6da1"/>
+  <use href="#house" transform="translate(118 133) scale(.95 1.37)" color="#56edff"/>
+
+  <path d="M58 130V112L66 108V83L74 79V60L86 55 98 60V79L106 83V108L114 112V130L86 142Z" fill="url(#indigo)" stroke="#17112e" stroke-width="3"/>
+  <path d="M58 130V112L66 108V83L74 79V60L86 65V142Z" fill="url(#copper)"/>
+  <path d="M58 112 66 108V83L74 79V60L86 65 98 60V79L106 83V108L114 112" stroke="#ffcf61" stroke-width="2"/>
+  <path d="M86 66V140M80 67V135M92 67V135" stroke="#ffeca1" stroke-width="2.4"/>
+  <path d="M74 85V133M69 87V130M62 115V128" stroke="#ffc765" stroke-dasharray="4 3" stroke-width="2.3"/>
+  <path d="M98 85V133M103 87V130M110 115V128" stroke="#6af1ff" stroke-dasharray="4 3" stroke-width="2.3"/>
+  <path d="M72 79 86 85 100 79M65 108 86 117 107 108M58 126 86 138 114 126" stroke="#fe9168" stroke-width="2"/>
+  <path d="M70 54 86 47 102 54V60L86 67 70 60Z" fill="#742947" stroke="#ffda6f" stroke-width="1.8"/>
+  <path d="M70 54 86 61 102 54" stroke="#fff9bb" stroke-width="2"/>
+  <path d="M76 53 86 57 96 53V46L86 43 76 46Z" fill="#fff9b5" stroke="#ffb83d"/>
+  <path d="M78 52V44M94 52V44" stroke="#a43451" stroke-width="1.7"/>
+  <path d="M86 48C70 46 72 33 77 26C76 32 80 32 81 30C79 20 93 15 89 6C106 17 89 29 99 30C104 42 92 49 86 48Z" fill="url(#ember)"/>
+  <path d="M86 48C76 44 81 36 85 32Q90 28 89 22C96 30 88 34 94 36Q98 44 86 48Z" fill="#fff7ba"/>
+  <path d="M86 47Q81 43 87 36Q94 45 86 47Z" fill="#fff"/>
+
+  <use href="#house" transform="translate(35 145) scale(.92 .94)" color="#65eeff"/>
+  <use href="#house" transform="translate(57 151) scale(.84 .65)" color="#ff89b7"/>
+  <use href="#house" transform="translate(135 144) scale(.9 .87)" color="#ffb769"/>
+  <use href="#bollard" x="17" y="144"/><use href="#bollard" x="76" y="152"/>
+  <use href="#bollard" x="117" y="154"/><use href="#bollard" x="155" y="140"/>
+  <path d="M74 157h17m-13 4h17m-12 4h5m-11 4h9m-4 5h14m-9 5h8" stroke="#ffd079" stroke-width="1.8"/>
+  <path d="M91 161 121 165 109 171 96 169Z" fill="#15122d" stroke="#fff4bf" stroke-width="1.7"/>
+  <path d="M97 161V156L111 158V164" fill="#f58957" stroke="#fff4bf" stroke-width="1.5"/>
+  <path d="M104 156V149M101 159v3m5-2v3" stroke="#ffeca3" stroke-width="2"/>
+</svg>

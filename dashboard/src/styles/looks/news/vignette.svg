@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 200" fill="none">
+  <defs>
+    <pattern id="dots" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(33)">
+      <circle cx="2" cy="2" r="1.1" fill="#201624"/>
+    </pattern>
+    <pattern id="hatch" width="3" height="3" patternUnits="userSpaceOnUse" patternTransform="rotate(30)">
+      <path d="M1 0v3" stroke="#201624" stroke-width="1.1"/>
+    </pattern>
+    <linearGradient id="page">
+      <stop stop-color="#e9aa93"/><stop offset=".11" stop-color="#ffe0c5"/>
+      <stop offset=".43" stop-color="#fff3d6"/><stop offset="1" stop-color="#ffd1ac"/>
+    </linearGradient>
+    <g id="spark" fill="#ffe5be">
+      <path d="M0-12Q1-1 8 0 1 1 0 12-1 1-8 0-1-1 0-12Z"/>
+    </g>
+    <g id="lens" stroke="#201624">
+      <circle cy="1.3" r="14" stroke="#d75932" stroke-width="3"/>
+      <circle r="13.5" fill="#fff5d8" stroke-width="3.5"/>
+      <path d="M-10 2Q-10-7-3-9" stroke="#7088b0" stroke-width="2"/>
+      <ellipse cx=".8" cy="2" rx="3.6" ry="6" fill="#201624"/>
+      <circle cx="2" r="1.2" fill="#fff" stroke="none"/>
+    </g>
+    <path id="flame" d="M88 60C53 41 103 29 90 5c19 14 10 27 19 34 7 7 2 22-21 21Z"/>
+    <g id="column" stroke="#201624" stroke-width="1.5">
+      <path d="M0 1h12m2 0h13M0 5h17m1 0h9M0 9h9m2 0h16M0 13h20m2 0h5M0 17h19"/>
+    </g>
+    <g id="mitt" stroke="#201624" stroke-width="2.5">
+      <path d="M6-10C-7-10-7 12 5 12h5q5-1 4-6 6-2 2-9 3-6-2-8z" fill="#fff0c6"/>
+      <path d="M5-3h11M6 5h8"/>
+    </g>
+  </defs>
+
+  <circle cx="92" cy="102" r="73" fill="#d5332a"/>
+  <circle cx="88" cy="99" r="73" fill="#1e45aa" stroke="#201624" stroke-width="2"/>
+  <circle cx="88" cy="99" r="70" fill="url(#dots)" opacity=".56"/>
+  <circle cx="88" cy="99" r="67" stroke="#ffe4d5" stroke-width="1.4"/>
+  <g stroke="#ffe4d5" stroke-width="1.5">
+    <path d="M68 49l-6-7m14 3-3-10m39 17 8-6m-8-4 5-7M42 88l-8-2m11 10-14 1m107-8 7-4m-8 12 14 1"/>
+  </g>
+  <use href="#spark" x="39" y="69"/><use href="#spark" transform="translate(138 71) scale(.76)"/>
+  <use href="#spark" transform="translate(118 59) scale(.38)"/>
+  <use href="#spark" transform="translate(59 51) scale(.43)"/>
+
+  <!-- Warm wax and the rim of the spectacles stand clear of the blue plate. -->
+  <use href="#flame" x="3" y="2" fill="#ffb11b"/>
+  <use href="#flame" fill="#ef3921" stroke="#201624" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M91 56c-14-5 8-16 4-30q20 27-4 30" fill="#ffbd1d"/>
+  <path d="M91 56q-5-4 6-13 4 13-6 13" fill="#fffad9"/>
+  <path d="M92 52l-3 18" stroke="#201624" stroke-width="4" stroke-linecap="round"/>
+  <path d="M52 75l-6-26 23 18 44-1 20-21-5 28v63H50z" fill="#201624" stroke="#201624" stroke-width="3.4" stroke-linejoin="round"/>
+  <path d="M54 70l-2-11 12 10m52 0 11-13-1 12" fill="#e34426"/>
+  <path d="M53 71q35-9 72-2v64H53z" fill="#ffdf9b"/>
+  <path d="M57 74q29-8 54-4v47l-53-6z" fill="#fff3d5"/>
+  <path d="M116 71h10v47h-10zm-63 29 63 7v20H53z" fill="url(#dots)" opacity=".48"/>
+  <path d="M52 72q23-9 71-4l1 8q-5-6-8 0t-6-3Q81 68 52 76z" fill="#fff6df"/>
+  <path d="M51 84l6 1m64-2 7-3m-42 6q4-4 7-1" stroke="#201624" stroke-width="4"/>
+  <use href="#lens" x="72" y="86"/><use href="#lens" x="107" y="84"/>
+  <path d="M62 102l-2 5m6-4-1 4m47-6-2 4m7-5-2 5" stroke="#cf3029" stroke-width="2"/>
+  <path d="M84 102q6 7 12-1" stroke="#201624" stroke-width="2.4" stroke-linecap="round"/>
+
+  <!-- The two halves share a gutter. Thin sheets slip below the cover. -->
+  <path d="M9 108l71 15 76-20 13 66-76 25-73-20z" fill="#201624"/>
+  <path d="M19 165l74 20 71-21-1 5-70 21-72-18z" fill="#ffe4d5" stroke="#201624" stroke-width="2"/>
+  <g transform="matrix(1 .25 .12 1 10 102)">
+    <path d="M0 0h75v65H0z" fill="url(#page)" stroke="#201624" stroke-width="3"/>
+    <path d="M5 6h64v12H5z" fill="#b31e28"/>
+    <path d="M9 12h9m3 0h27m3 0h13" stroke="#fff3d6" stroke-width="3.5"/>
+    <path d="M5 22h64M5 25h64M39 29v31M23 54h11m7 0h27" stroke="#201624" stroke-width="1.6"/>
+    <use href="#column" x="8" y="30"/><use href="#column" x="42" y="30"/>
+    <path d="M66 1h8v62h-8z" fill="url(#hatch)" opacity=".45"/>
+  </g>
+  <g transform="matrix(1 -.28 .12 1 85 120.75)">
+    <path d="M0 0h76v65H0z" fill="url(#page)" stroke="#201624" stroke-width="3"/>
+    <path d="M6 6h52v7H6zM61 6h10v7H61zM6 16h64v2H6z" fill="#201624"/>
+    <path d="M7 22h32v29H7z" fill="#1e45aa"/>
+    <circle cx="29" cy="31" r="7" fill="#ffac35"/>
+    <path d="M7 41h4v-8h3v-4h2v-3h2v6h3v10h6v-5h7v4h5v10H7z" fill="#201624"/>
+    <path d="M14 35v4m0 2v3m4-9v4m10 2h4m-4 3h4" stroke="#ffefc9" stroke-width="1.4"/>
+    <use href="#column" x="43" y="23"/>
+    <path d="M43 45h13m2 0h8M43 49h22M7 57h50m3 0h10" stroke="#201624" stroke-width="2"/>
+  </g>
+  <use href="#mitt" transform="translate(10 144) rotate(-10)"/>
+  <use href="#mitt" transform="translate(169 139) scale(-1 1) rotate(9)"/>
+</svg>

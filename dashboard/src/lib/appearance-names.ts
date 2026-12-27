@@ -2,7 +2,10 @@ import type { BilingualCopy } from './copy'
 import type { DensityPref } from './user-prefs'
 
 export const COLOR_THEMES = ['system', 'dark', 'midnight', 'ash', 'light', 'paper-sepia'] as const
-export const PICTURE_THEMES = ['glass', 'cult', 'btop', 'machine', 'ink'] as const
+export const PICTURE_THEMES = [
+  'glass', 'cult', 'btop', 'machine', 'ink',
+  'news', 'metro', 'stitch', 'najeon', 'city', 'samguk',
+] as const
 export const THEME_PRESETS = [...COLOR_THEMES, ...PICTURE_THEMES] as const
 export type ColorTheme = typeof COLOR_THEMES[number]
 export type PictureTheme = typeof PICTURE_THEMES[number]
@@ -21,6 +24,12 @@ export const THEMES = {
   btop: { name: { ko: '터미널', en: 'Terminal' }, scheme: 'dark', keywords: ['모니터', 'crt'] },
   machine: { name: { ko: '기계', en: 'Machine' }, scheme: 'light', keywords: ['랙', 'rack', 'cable'] },
   ink: { name: { ko: '먹', en: 'Ink' }, scheme: 'light', keywords: ['수묵화', '한지', 'brush'] },
+  news: { name: { ko: '촛불일보', en: 'Candle Daily' }, scheme: 'light', keywords: ['신문', '활판', 'newspaper', 'print'] },
+  metro: { name: { ko: '노선도', en: 'Metro' }, scheme: 'light', keywords: ['지하철', '환승', 'subway', 'transit'] },
+  stitch: { name: { ko: '조각보', en: 'Bojagi' }, scheme: 'dark', keywords: ['비단', '바느질', 'patchwork', 'silk'] },
+  najeon: { name: { ko: '자개', en: 'Mother-of-pearl' }, scheme: 'dark', keywords: ['나전칠기', '옻칠', 'nacre', 'inlay'] },
+  city: { name: { ko: '촛불시티', en: 'Candle City' }, scheme: 'dark', keywords: ['항구', '야경', 'harbor', 'skyline'] },
+  samguk: { name: { ko: '촛불지', en: 'Candle Realm' }, scheme: 'dark', keywords: ['성문', '지도', '삼국', 'pixel', 'fortress'] },
 } as const satisfies Readonly<Record<ThemePreset, {
   readonly name: BilingualCopy
   readonly scheme: 'dark' | 'light' | 'system'

@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 200" fill="none">
+  <defs>
+    <linearGradient id="sky" x2=".18" y2="1">
+      <stop stop-color="#ffcb18"/><stop offset=".6" stop-color="#ffe585"/><stop offset="1" stop-color="#fff4c5"/>
+    </linearGradient>
+    <linearGradient id="porcelain" x2=".24" y2="1">
+      <stop stop-color="#fffef9"/><stop offset=".71" stop-color="#fafae6"/>
+      <stop offset="1" stop-color="#b6ccc8"/>
+    </linearGradient>
+    <linearGradient id="car" x2=".8" y2=".14">
+      <stop stop-color="#7faaa9"/><stop offset=".38" stop-color="#d8ebe0"/><stop offset="1" stop-color="#73a4a4"/>
+    </linearGradient>
+    <linearGradient id="glass" x2=".7" y2="1">
+      <stop stop-color="#184554"/><stop offset=".47" stop-color="#157487"/><stop offset="1" stop-color="#0d2a40"/>
+    </linearGradient>
+    <linearGradient id="band" x2=".15" y2="1">
+      <stop stop-color="#ff5b39"/><stop offset=".55" stop-color="#e4192e"/><stop offset="1" stop-color="#ae1229"/>
+    </linearGradient>
+    <g id="stop">
+      <circle r="6.5" fill="#fffdf5" stroke="#151c20" stroke-width="2.8"/>
+    </g>
+    <g id="lamp">
+      <circle cy="1" r="7.2" fill="#9c2031"/>
+      <circle r="6.1" fill="#ffcf22" stroke="#151c20" stroke-width="2.4"/>
+      <circle cy="-.7" r="3.3" fill="#fffdf5"/>
+    </g>
+    <g id="tree">
+      <path d="M0-31Q-10-28-10-15C-10-1 10-2 10-14Q9-30 0-31Z" fill="#00835b" stroke="#153c39" stroke-width="2"/>
+      <path d="M-7-13q0-11 7-15 4 14-7 15" fill="#8bd76b"/>
+      <path d="M0 0v-17m0 6-4-3" stroke="#153c39" stroke-width="2" stroke-linecap="round"/>
+    </g>
+    <path id="loop" d="M31 127V79a60 60 0 0 1 120 0v40"/>
+  </defs>
+  <circle cx="91" cy="91" r="74" fill="url(#sky)"/>
+  <path d="M14 121V89h10V72h9V60h7v-7h7v53l76-41V43h6v-9h9v9h9v22h12v50z" fill="#72b7bc"/>
+  <path d="M36 62v12m5-12v12m88-26v13m5-13v13m5-13v13M22 99v14" stroke="#fefff4" stroke-width="2.1"/>
+  <g fill="#fffdf5">
+    <path d="M36 52q0-6 6-6c5-13 19-13 23-2q8 0 10 8zm57-20q2-5 8-5c2-8 17-8 18 0q4 0 8 5z"/>
+  </g>
+
+  <!-- A loop line runs behind the roof. The two tracks fan out below the cab. -->
+  <use href="#loop" stroke="#fffdf5" stroke-width="13"/>
+  <use href="#loop" stroke="#2039c3" stroke-width="9"/>
+  <path d="M118 154l32-10q18-6 18-24V73" stroke="#fffdf5" stroke-width="13"/>
+  <path d="M118 154l32-10q18-6 18-24V73" stroke="#00835b" stroke-width="8"/>
+  <use href="#stop" x="31" y="84"/><use href="#stop" x="53" y="33"/>
+  <use href="#stop" x="91" y="19"/><use href="#stop" x="130" y="33"/>
+  <use href="#stop" x="168" y="76"/><use href="#stop" x="168" y="118"/>
+  <path d="M21 137q33-22 125-30l-26 48-69 22H21z" fill="#16323c" opacity=".22"/>
+  <path d="M21 183q92-28 122-65" stroke="#fffdf5" stroke-width="14"/>
+  <path d="M21 183q92-28 122-65" stroke="#e4192e" stroke-width="10"/>
+  <path d="M21 183q92-28 122-65" stroke="#fffdf5" stroke-width="1.9" stroke-dasharray="7 7"/>
+  <path d="M85 183q52-13 79-42" stroke="#fffdf5" stroke-width="12"/>
+  <path d="M85 183q52-13 79-42" stroke="#2039c3" stroke-width="8"/>
+  <use href="#stop" x="85" y="183"/>
+  <circle cx="22" cy="183" r="10.5" fill="#fffdf5" stroke="#151c20" stroke-width="3.5"/>
+  <circle cx="22" cy="183" r="5" fill="#e4192e"/>
+
+  <g transform="rotate(-5 88 112)" stroke-linejoin="round" stroke="#151c20">
+    <path d="M40 67q-5-12 6-14l54-10h37q18 0 18 13l1 65-46 36z" fill="#b7cfca" stroke-width="3.2"/>
+    <path d="M84 47l8-6 35 1 9 5-39 4z" fill="#3a676d" stroke-width="2.7"/>
+    <path d="M92 45h27" stroke="#ebf9df" stroke-width="1.5" stroke-dasharray="3 2"/>
+    <path d="M58 55l-5-8 10-8 17 6-4 9M49 39h27" fill="none" stroke-width="2.7" stroke-linecap="round"/>
+    <path d="M30 137v21q4 8 11 7h54q19 0 24-9l35-29v-16z" fill="#151c20" stroke-width="3.2"/>
+    <path d="M108 71q2-9-13-17l51-9q10 3 10 16v62l-48 34z" fill="url(#car)" stroke-width="3"/>
+    <path d="M108 128l48-27v14l-48 32z" fill="#ae1229" stroke-width="1.6"/>
+    <path d="M112 70l41-12m-28 42 32-16" stroke="#fffdf5" stroke-width="2.3"/>
+    <path d="M117 73l17-6v64l-17 11zm25-9 9-3v58l-9 6z" stroke-width="1.8"/>
+    <path d="M120 79l4-2v23l-4 2zm7-2 4-2v22l-4 2zm9-7 4-1v25l-4 2zm8-1 5-2v22l-5 2z" fill="#194452" stroke-width="1.2"/>
+    <path d="M115 150l37-25" stroke-width="3"/>
+    <ellipse cx="120" cy="151" rx="6" ry="10" fill="#32444c" stroke-width="3"/>
+    <ellipse cx="143" cy="133" rx="4" ry="8" fill="#32444c" stroke-width="3"/>
+    <path d="M121 148v4m23-22v4" stroke="#abcbc7" stroke-width="2.9" stroke-linecap="round"/>
+
+    <path d="M21 142V77q0-24 24-24h45q23 0 23 24v65q0 16-17 16H38q-17 0-17-16z" fill="url(#porcelain)" stroke-width="3.6"/>
+    <path d="M26 113V77q0-19 19-19h42" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/>
+    <path d="M37 68h60m-56 3h51" stroke="#6da7ab" stroke-width="2"/>
+    <rect x="28" y="73" width="78" height="48" rx="9" fill="url(#glass)" stroke-width="3.5"/>
+    <path d="M31 105l22-29h8l-30 39zm39-1 22-28h7l-22 30zm18 3 15-20v6l-11 14z" fill="#d8fff4" opacity=".31" stroke="none"/>
+    <path d="M55 63h24" stroke="#151c20" stroke-width="11" stroke-linecap="round"/>
+    <path d="M56 63h23" stroke="#ffcf22" stroke-width="4" stroke-dasharray="4 2"/>
+
+    <!-- A candle driver behind the windscreen. -->
+    <path d="M68 93q-8-2-4-8l4-8q12 13 0 16z" fill="#ff812c" stroke-width="1.8"/>
+    <path d="M68 85q5 5 0 6-4-1 0-6" fill="#fff378" stroke="none"/>
+    <path d="M54 117V87l6 7h15l6-7v30z" fill="#fff2b9" stroke-width="2.8"/>
+    <path d="M61 100v5m13-5v5" stroke-width="3.5" stroke-linecap="round"/>
+    <path d="M64 108q4 4 7 0" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M32 118v-5h68v5z" fill="#151c20" stroke-width="1.4"/>
+    <path d="M36 116l10-12m40 12 11-12" stroke-width="2.4" stroke-linecap="round"/>
+
+    <path d="M21 124h92v16q-1 7-12 8H32q-9 0-11-8z" fill="url(#band)" stroke-width="2.2"/>
+    <path d="M25 128h84" stroke="#ffecc6" stroke-width="1.9"/>
+    <use href="#lamp" x="38" y="136"/><use href="#lamp" x="96" y="136"/>
+    <path d="M54 134h26m-26 5h26" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M32 155q0 6 9 6h51q10 0 10-6z" fill="#54747e" stroke-width="3"/>
+    <rect x="55" y="151" width="25" height="14" rx="4" fill="#25424e" stroke-width="3.2"/>
+    <path d="M61 156h13" stroke="#b0d1cc" stroke-width="2.4" stroke-linecap="round"/>
+  </g>
+  <use href="#tree" transform="translate(140 162) scale(.69)"/>
+  <use href="#tree" transform="translate(157 165) scale(.88)"/>
+  <path d="M125 167q20-6 47 0h-47Z" fill="#153c39"/>
+</svg>

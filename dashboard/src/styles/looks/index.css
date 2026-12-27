@@ -1,9 +1,16 @@
+@import './fonts.css';
 @import './gallery.css';
 @import './glass/theme.css';
 @import './cult/theme.css';
 @import './btop/theme.css';
 @import './machine/theme.css';
 @import './ink/theme.css';
+@import './news/theme.css';
+@import './metro/theme.css';
+@import './stitch/theme.css';
+@import './najeon/theme.css';
+@import './city/theme.css';
+@import './samguk/theme.css';
 @import './palettes.css';
 @import './surfaces.css';
 @import './motion.css';
@@ -38,4 +45,40 @@
   --look-panorama: url('./ink/panorama.svg?no-inline');
   --look-vignette: url('./ink/vignette.svg?no-inline');
   --look-arrival: dl-brush;
+}
+
+:root[data-dashboard-look="news"], [data-theme-option="news"] {
+  --look-panorama: url('./news/panorama.svg?no-inline');
+  --look-vignette: url('./news/vignette.svg?no-inline');
+  --look-arrival: dl-press;
+}
+
+:root[data-dashboard-look="metro"], [data-theme-option="metro"] {
+  --look-panorama: url('./metro/panorama.svg?no-inline');
+  --look-vignette: url('./metro/vignette.svg?no-inline');
+  --look-arrival: dl-line;
+}
+
+:root[data-dashboard-look="stitch"], [data-theme-option="stitch"] {
+  --look-panorama: url('./stitch/panorama.svg?no-inline');
+  --look-vignette: url('./stitch/vignette.svg?no-inline');
+  --look-arrival: dl-quilt;
+}
+
+:root[data-dashboard-look="najeon"], [data-theme-option="najeon"] {
+  --look-panorama: url('./najeon/panorama.svg?no-inline');
+  --look-vignette: url('./najeon/vignette.svg?no-inline');
+  --look-arrival: dl-lustre;
+}
+
+:root[data-dashboard-look="city"], [data-theme-option="city"] {
+  --look-panorama: url('./city/panorama.svg?no-inline');
+  --look-vignette: url('./city/vignette.svg?no-inline');
+  --look-arrival: dl-lights;
+}
+
+:root[data-dashboard-look="samguk"], [data-theme-option="samguk"] {
+  --look-panorama: url('./samguk/panorama.svg?no-inline');
+  --look-vignette: url('./samguk/vignette.svg?no-inline');
+  --look-arrival: dl-scroll;
 }

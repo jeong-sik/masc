@@ -30,6 +30,13 @@ val audience_for_post
     keeper's feed, so no attention judgment is spent on it, and a keeper
     reaches it by explicit address or by joining its thread. *)
 
+val direct_recipients
+  :  visibility:visibility
+  -> audience * string list
+  -> (Agent_id.t list, board_error) result
+(** Readers to show for confirmation. The preview and the write both
+    reject a partial list, even when one of the names does resolve. *)
+
 val audience_for_comment
   :  lookup:Recipient_lookup.t
   -> content:string

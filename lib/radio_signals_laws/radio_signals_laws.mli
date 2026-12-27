@@ -150,3 +150,25 @@ val using_line : ('a1 -> bool) -> 'a1 -> 'a1 -> 'a1
 
 val presenter_line :
   ('a1 -> bool) -> notice -> 'a1 option -> 'a1 -> 'a1 -> 'a1
+
+type history_step =
+| Stop_here
+| Look_earlier
+| Find_call
+
+val trace : bool -> bool -> bool -> bool -> bool -> history_step
+
+val waiting_since : int -> int -> int -> int
+
+val earlier_wait : int -> int -> state -> int option
+
+val absence : call -> bool
+
+type follow_up =
+| Ignore_call
+| Keep_call
+| Resume_call
+
+val reconcile : bool -> signal -> follow_up
+
+val reminder : int -> int -> int option -> bool

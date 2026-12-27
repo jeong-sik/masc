@@ -741,3 +741,88 @@ let presenter_line there what mic requests cue =
   (match mic with
    | Some own -> using_line there own shared
    | None -> shared)
+
+type history_step =
+| Stop_here
+| Look_earlier
+| Find_call
+
+(** val trace : bool -> bool -> bool -> bool -> bool -> history_step **)
+
+let trace same aired fill automatic colleague =
+  if (&&) same aired
+  then if fill
+       then Find_call
+       else if (||) automatic colleague then Look_earlier else Stop_here
+  else Stop_here
+
+(** val waiting_since : int -> int -> int -> int **)
+
+let waiting_since first sent claimed =
+  if (&&) ((<=) first claimed) ((<=) claimed sent) then claimed else sent
+
+(** val earlier_wait : int -> int -> state -> int option **)
+
+let earlier_wait newest older = function
+| Waiting -> None
+| Stopped why ->
+  (match why with
+   | Superseded -> Some (if (<=) older newest then older else newest)
+   | Primary_returned -> None
+   | Out_of_attempts -> None
+   | Closed -> None)
+| Delivered -> None
+
+(** val absence : call -> bool **)
+
+let absence c =
+  match c.cl_kind with
+  | Script_review -> false
+  | Script_changes -> false
+  | Script_queued -> false
+  | Break_due ->
+    (match c.cl_reason with
+     | Idle -> true
+     | Station_fill -> true
+     | Prepare_script -> false
+     | Pre_break -> false
+     | Pre_break_reminder -> false
+     | Panel_timeout -> false
+     | Panel_unavailable -> false
+     | Music_research -> false
+     | Day_plan -> false
+     | Reserve_needed -> false
+     | Another_reason -> false)
+  | Break_reminder -> false
+  | Shift_prepare -> false
+  | Shift_start -> false
+  | Shift_closing -> false
+  | Shift_invite -> false
+  | Standby_offer -> false
+  | Panel_ask -> false
+  | Panel_reply -> false
+  | Newsroom_brief -> false
+  | Listener_request -> false
+
+type follow_up =
+| Ignore_call
+| Keep_call
+| Resume_call
+
+(** val reconcile : bool -> signal -> follow_up **)
+
+let reconcile covered s =
+  if (&&) (absence s.sg_call) (negb covered)
+  then (match requested false (Some s) with
+        | Leaves -> Keep_call
+        | Adds -> Keep_call
+        | Restores _ -> Resume_call)
+  else Ignore_call
+
+(** val reminder : int -> int -> int option -> bool **)
+
+let reminder delay now = function
+| Some sent ->
+  (&&) ((<) 0 delay)
+    ((<=) delay ((fun a b -> if a <= b then 0 else a - b) now sent))
+| None -> false

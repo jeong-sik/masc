@@ -1,11 +1,12 @@
 # pyright: strict
-"""Exercise the Swift probe decision on actual two-parent checkouts."""
+"""Exercise the Swift probe selection and the native harness command."""
 
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
 
@@ -118,6 +119,65 @@ class SwiftScope(unittest.TestCase):
         shallow = self.repo.parent / "shallow"
         self.git("clone", "-q", "--depth=1", self.repo.as_uri(), str(shallow))
         self.assertEqual(self.decision(shallow, event), "web_only=false")
+
+
+class WaveExports(unittest.TestCase):
+    def run_step(self, *names: str, fail: str = "") -> tuple[int, list[str]]:
+        workflow = SCRIPT.parents[2] / ".github/workflows/alphatex-native.yml"
+        step = workflow.read_text().split("      - name: Native Swift harnesses\n", 1)[1]
+        command = textwrap.dedent(step.split("        run: |\n", 1)[1].split("\n      - ", 1)[0])
+        # Exercise the real loop on Linux. Even the failed compiler leaves a file.
+        tools = r"""
+xcrun() {
+  [[ $1 == swiftc ]] || return 1
+  while (( $# > 1 )) && [[ $1 != -o ]]; do shift; done
+  [[ $1 == -o ]] || return 1
+  echo build >> events
+  printf 'binary' > "$2" || return 1
+  [[ $FAIL != build ]]
+}
+node() {
+  local name="${1##*/}"
+  echo "$name" >> events
+  if [[ $name == test-unrelated.mjs ]]; then
+    [[ $# == 1 ]]
+    return
+  fi
+  [[ $# == 3 && $(cat "$2") == binary ]] || return 1
+  mkdir "$3" || return 1
+  [[ $FAIL != "$name" ]]
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            native = root / "tools/alphatex/native"
+            native.mkdir(parents=True)
+            for name in names:
+                (native / name).touch()
+            scratch = root / "temporary builds"
+            scratch.mkdir()
+            result = subprocess.run(
+                ["bash", "-c", tools + command], cwd=root, capture_output=True, text=True,
+                env={"PATH": os.environ["PATH"], "TMPDIR": str(scratch), "FAIL": fail, "LC_ALL": "C"},
+            )
+            self.assertEqual(list(scratch.iterdir()), [], result.stderr)
+            return result.returncode, (root / "events").read_text().splitlines()
+
+    def test_one_build_and_separate_output_directories(self) -> None:
+        first, second = "test-soundfont-wave-export.mjs", "test-wave-export.mjs"
+        self.assertEqual(self.run_step(first, second), (0, ["build", first, second]))
+        self.assertEqual(self.run_step(second), (0, ["build", second]))
+        self.assertEqual(self.run_step("test-unrelated.mjs"), (0, ["test-unrelated.mjs"]))
+
+    def test_partial_binary_is_never_used_and_other_probes_still_run(self) -> None:
+        result = self.run_step(
+            "test-soundfont-wave-export.mjs", "test-wave-export.mjs", "test-unrelated.mjs", fail="build",
+        )
+        self.assertEqual(result, (1, ["build", "test-unrelated.mjs"]))
+
+    def test_a_failed_export_does_not_hide_the_second_result(self) -> None:
+        first, second = "test-soundfont-wave-export.mjs", "test-wave-export.mjs"
+        self.assertEqual(self.run_step(first, second, fail=first), (1, ["build", first, second]))
 
 
 if __name__ == "__main__":

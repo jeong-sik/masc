@@ -23,7 +23,7 @@ function hasText_(value) {
 
 function newPosition_(account, syncToken) {
   return { account: account, destination: MASC_URL, syncToken: syncToken,
-    pageToken: null, batch: Utilities.getUuid() };
+    pageToken: null, batch: Utilities.getUuid(), received: [] };
 }
 
 function readPosition_(store, account) {
@@ -37,7 +37,7 @@ function readPosition_(store, account) {
   if (!position || position.account !== account || position.destination !== MASC_URL) {
     throw new Error('계정이나 수신 주소가 달라졌습니다. 별도 프로젝트에 연결하세요.');
   }
-  if (!hasText_(position.batch)
+  if (!hasText_(position.batch) || !Array.isArray(position.received) || !position.received.every(hasText_)
       || !(position.syncToken === null || hasText_(position.syncToken))
       || !(position.pageToken === null || hasText_(position.pageToken))) {
     throw new Error('저장한 캘린더 조회 위치를 확인할 수 없습니다.');
@@ -85,22 +85,46 @@ function json_(name, response) {
   }
 }
 
-function sendChange_(token, position, kind, detail) {
+// MASC Webhook_protocol.named_event_id의 전송 ID 규칙입니다. 이벤트 키는 비워 두세요.
+function receiptId_(deliveryId) {
+  const name = ['lane-webhook-named-v1', MASC_INSTALLATION, MASC_BINDING, deliveryId];
+  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,
+    JSON.stringify(name), Utilities.Charset.UTF_8);
+  return 'webhook:' + bytes.map(function (b) { return (b & 255).toString(16).padStart(2, '0'); }).join('');
+}
+
+function change_(position, kind, detail) {
   const body = { account: position.account, kind: kind, detail: detail };
   // 결과가 오지 않아 같은 페이지를 다시 보내도 같은 ID와 본문을 사용합니다.
   const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,
     JSON.stringify(body), Utilities.Charset.UTF_8);
   body.id = 'gcal:' + position.batch + ':' + Utilities.base64EncodeWebSafe(digest);
-  const response = request_('MASC', MASC_URL, {
-    method: 'post', contentType: 'application/json',
-    headers: { Authorization: 'Bearer ' + token }, payload: JSON.stringify(body),
-  });
+  return { body: body, receiptId: receiptId_(body.id) };
+}
+
+function sendChange_(token, change) {
+  const response = request_('MASC', MASC_URL, mascPost_(token, change.body));
   const status = response.getResponseCode();
   if (status !== 202) throw new Error('MASC가 변경을 받지 못했습니다 (HTTP ' + status + ')');
   const receipt = json_('MASC', response);
-  if (!receipt || !hasText_(receipt.event_id)
+  if (!receipt || receipt.event_id !== change.receiptId
       || (receipt.state !== 'retained' && receipt.state !== 'already_retained')) {
     throw new Error('MASC의 수신 기록을 확인할 수 없습니다.');
+  }
+}
+
+function deliverPage_(store, token, position, events) {
+  const changes = events.map(function (event) {
+    return change_(position, 'calendar_event_changed', eventDetail_(position.account, event));
+  });
+  // 같은 페이지의 순서가 달라져도 수신을 확인한 변경만 건너뜁니다.
+  const current = new Set(changes.map(function (change) { return change.receiptId; }));
+  position.received = position.received.filter(function (id) { return current.has(id); });
+  for (const change of changes) {
+    if (position.received.indexOf(change.receiptId) >= 0) continue;
+    sendChange_(token, change);
+    position.received.push(change.receiptId);
+    store.setProperty(CALENDAR_POSITION, JSON.stringify(position));
   }
 }
 
@@ -137,17 +161,14 @@ function syncCalendar_(install) {
       const page = fetchCalendar_(position);
       if (page === null) {
         // 이전 토큰으로 알 수 없는 변경을 기존 일정의 새 알림으로 대신하지 않습니다.
-        sendChange_(token, position, 'calendar_sync_reset', { calendar_id: account });
+        sendChange_(token, change_(position, 'calendar_sync_reset', { calendar_id: account }));
         position = newPosition_(account, null);
         store.setProperty(CALENDAR_POSITION, JSON.stringify(position));
         continue;
       }
-      if (position.syncToken) {
-        for (const event of page.items || []) {
-          sendChange_(token, position, 'calendar_event_changed', eventDetail_(account, event));
-        }
-      }
+      if (position.syncToken) deliverPage_(store, token, position, page.items || []);
       if (page.nextPageToken) {
+        position.received = [];
         position.pageToken = page.nextPageToken;
         store.setProperty(CALENDAR_POSITION, JSON.stringify(position));
       } else {

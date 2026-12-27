@@ -1,4 +1,5 @@
 import calendarProgram from './patchbay-google-calendar.gs?raw'
+import { appsScriptPostOptions } from './patchbay-apps-script'
 
 /** A new, private Apps Script project. Calendar is read through REST for its HTTP 410 response. */
 export const calendarManifest = JSON.stringify({
@@ -15,6 +16,11 @@ export const calendarManifest = JSON.stringify({
   ],
 }, null, 2)
 
-export function buildCalendarExample(endpoint: string): string {
-  return `const MASC_URL = ${JSON.stringify(endpoint)};\n\n${calendarProgram}`
+export function buildCalendarExample(endpoint: string, installationId: string, bindingId: string): string {
+  return [
+    `const MASC_URL = ${JSON.stringify(endpoint)};`,
+    `const MASC_INSTALLATION = ${JSON.stringify(installationId)};`,
+    `const MASC_BINDING = ${JSON.stringify(bindingId)};`,
+    '', appsScriptPostOptions, '', calendarProgram,
+  ].join('\n')
 }

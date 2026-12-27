@@ -445,10 +445,10 @@ function TestSignalReceipt(props: {
   `
 }
 
-function recipeCode(recipe: SenderRecipe, endpoint: string, token: string | undefined): string {
+function recipeCode(recipe: SenderRecipe, endpoint: string, token: string | undefined, target: WizardCompletion): string {
   switch (recipe) {
     case 'apps_script': return buildAppsScriptExample(endpoint, token)
-    case 'google_calendar': return buildCalendarExample(endpoint)
+    case 'google_calendar': return buildCalendarExample(endpoint, target.installationId, target.bindingId)
     case 'google_forms': return buildGoogleFormsExample(endpoint, token)
   }
 }
@@ -467,7 +467,7 @@ function senderExample(completion: WizardCompletion, endpoint: string, keys: Hel
   if (choice.example !== undefined && protocol === 'bearer_v1') {
     return {
       title: 'Apps Script에 붙여 넣을 코드', name: 'Apps Script 코드', copy: '코드 복사',
-      text: recipeCode(choice.example, endpoint, secret),
+      text: recipeCode(choice.example, endpoint, secret, completion),
     }
   }
   return {

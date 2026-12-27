@@ -35,6 +35,7 @@ Inductive reason :=
 | Music_research
 | Day_plan
 | Reserve_needed
+| Calendar_review
 | Another_reason.
 
 Record call := {
@@ -289,7 +290,7 @@ Definition settles (definitive : bool) (s : signal) : bool :=
          | Shift_prepare => true
          | Newsroom_brief =>
              match cl_reason (sg_call s) with
-             | Music_research | Day_plan | Reserve_needed => true
+             | Music_research | Day_plan | Reserve_needed | Calendar_review => true
              | _ => false
              end
          | _ => false
@@ -857,4 +858,31 @@ Theorem a_song_reopens_only_a_new_break :
     after_song = true /\ same_anchor = false.
 Proof.
   intros. unfold fresh_break. rewrite andb_true_iff, negb_true_iff. reflexivity.
+Qed.
+
+(** A later edition may have replaced the calendar while the earlier
+    delivery was returning. Only its definitive outcome is known. *)
+Theorem a_calendar_receipt_survives_replacement :
+  forall s definitive, sg_state s = Stopped Superseded ->
+    cl_kind (sg_call s) = Newsroom_brief ->
+    cl_reason (sg_call s) = Calendar_review ->
+    settles definitive s = definitive.
+Proof.
+  intros s definitive H K R. unfold settles.
+  rewrite H, K, R. apply andb_true_r.
+Qed.
+
+Theorem a_calendar_receipt_does_not_change_an_earlier_receipt :
+  forall s, sg_state s = Delivered -> settles true s = false.
+Proof. intros s H. unfold settles. rewrite H. reflexivity. Qed.
+
+Theorem a_newsroom_retry_requires_a_missing_notice :
+  forall s, cl_kind (sg_call s) = Newsroom_brief ->
+    (needed (Some s) = true <-> requested true (Some s) <> Leaves).
+Proof.
+  intros s H. unfold needed, requested.
+  destruct (sg_state s) as [|why|].
+  - intuition discriminate.
+  - unfold restorable. rewrite H. destruct why; intuition discriminate.
+  - intuition discriminate.
 Qed.

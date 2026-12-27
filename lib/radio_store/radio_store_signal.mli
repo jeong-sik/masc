@@ -17,6 +17,9 @@ type kept = {
   signal : Laws.signal;
 }
 
+val calendar_review : string
+(** The editorial calendar on the private newsroom line. *)
+
 val cue : string
 (** The output that every presenter hears. *)
 
@@ -72,6 +75,16 @@ val waiting : string
 
 val found : Radio_store_database.t -> string -> Addon_database.value list -> (kept list, string) result
 (** Those for which the condition holds. *)
+
+val last_delivery :
+  Radio_store_database.t -> binding:string -> coalesce:string -> require_receipt:bool -> (kept option, string) result
+(** Resolve the last timestamp, breaking ties by row id. With [require_receipt]
+    exclude synthetic callbacks and rows without a receipt. *)
+
+val last_receipt :
+  Radio_store_database.t -> coalesce:string -> binding:string -> (kept option, string) result
+(** The last actual acknowledgement on this line. An unsent request
+    closed by [call_back] is not a delivery. Resolve ties by row id. *)
 
 val rows_with :
   Radio_store_database.t -> string -> string -> Addon_database.value list -> ((kept * bool) list, string) result

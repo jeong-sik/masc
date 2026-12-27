@@ -5,6 +5,7 @@ val wire : string
 val editorial : string
 val review : string
 val unavailable : string
+val calendar : string
 
 type microphone = { host : string; starts : int; ends : int; items : string list option }
 type notice = Review of string list | Silence of string

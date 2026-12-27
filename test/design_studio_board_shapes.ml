@@ -38,15 +38,17 @@ let promise = closed (
     String.concat ", " [ verdict; what; say ])
 
 type draft = {
-  n : int; state : string; why : string option; frames : string list; faults : int; promises : string list }
+  n : int; state : string; why : string option; frames : string list; faults : int; promises : string list;
+  implementation : string option }
 
 let draft = closed (
     let+ n = need "n" from_one and+ _ = need "from" (or_null from_one) and+ _ = need "took" (Foundation.by_facet text)
     and+ _ = need "wears" (or_null text) and+ _ = need "note" any_text and+ _ = need "who" any_text
     and+ _ = need "at" number and+ state = need "state" (word "state")
+    and+ implementation = may "implementation" text
     and+ why = may "why" text and+ frames = need "shots" (many shot) and+ faults = need "faults" count
     and+ _ = need "report" (many any_text) and+ promises = need "promises" (many promise) in
-    { n; state; why; frames; faults; promises })
+    { n; state; why; frames; faults; promises; implementation })
 
 let answer = closed (
     let+ said = need "answer" (word "answer") and+ draft = may "draft" from_one

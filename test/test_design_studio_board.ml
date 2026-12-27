@@ -306,6 +306,35 @@ let a_keeper_is_let_in ~sw folder =
   texts "and is not let in any more" [] (turns false);
   is "and reads it no more" false (comes_in ())
 
+let implementation_belongs_to_one_draft ~sw folder =
+  let run = two_drafts ~sw folder in
+  let a = "https://example.org/schedule?view=day#today" and b = "https://example.org/schedule/week" in
+  let link url = "url", string url and was url = "previous", string url in
+  let put run kind fields = changes run Argument_shape.(closed nothing) kind (("draft", `Int 1) :: fields) in
+  let refused kind number fields =
+    let status, _, does_ = operates run (action kind (show (("draft", `Int number) :: fields))) in
+    check "refused" "failed_before_effect" status;
+    is "no side effects" true (does_ = Some Call.Reads_only) in
+  let locations run = List.map (fun (draft : Board.draft) -> draft.n, draft.implementation) (story run).drafts in
+  List.iter (fun bad -> refused "implementation" 1 [ link bad ])
+    [ "file:///screen"; "javascript:void(0)"; "https://a@example.org/path"; "https://";
+      "https://example.org/a\nb"; "https://example.org:99999/" ];
+  refused "implementation" 9 [ link a ];
+  is "not linked" true (locations run = [ 2, None; 1, None ]);
+  put run "implementation" [ link a ];
+  put run "implementation" [ link a ];
+  let restarted = start ~sw folder in
+  is "the other version is untouched" true (locations restarted = [ 2, None; 1, Some a ]);
+  let read = [ "of", string "slow-bread/1" ] in
+  has (does restarted "design_read" read).text a;
+  is "another Keeper still needs access" true (call ~keeper:"stranger" restarted "design_read" read).refused;
+  put restarted "implementation" [ was a; link b ];
+  refused "implementation" 1 [ link a ];
+  refused "unlink_implementation" 1 [ was a ];
+  is "a stale tab cannot replace or clear a newer address" true (locations run = [ 2, None; 1, Some b ]);
+  put run "unlink_implementation" [ was b ];
+  is "clearing cannot revive a previous link" true (locations (start ~sw folder) = [ 2, None; 1, None ])
+
 let a_refusal_is_an_answer ~sw folder =
   let run = two_drafts ~sw folder in
   let narrow = start ~sw ~max_reply_bytes:1_000 folder and text = ok (Bytes.put run.kit.kept page) in
@@ -353,4 +382,5 @@ let () =
       test "a new drawing cannot explain a note on an old vote" a_vote_keeps_its_own_picture;
       test "waits for nothing" words_wait_for_nothing;
       test "can write a lot" the_longest_words_have_room;
+      test "shares an implementation on one draft" implementation_belongs_to_one_draft;
       test "lets a Keeper in" a_keeper_is_let_in ] ]

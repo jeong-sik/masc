@@ -6,6 +6,7 @@ module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
 module Foundation = Design_studio_foundation
 module Kit = Design_studio_kit
+module Links = Design_studio_links
 module Pins = Design_studio_pins
 module Places = Design_studio_places
 module Protocol = Design_studio_protocol
@@ -87,11 +88,13 @@ let whole (kit : Kit.t) ~keeper (design : Designs.t) (draft : Drafts.t) =
   let long title what text =
     Reply.Long { title = Some title; text; from = 0; call = (fun from -> Tools.to_read address ~what ~from) } in
   let* words = Kit.words kit draft in
-  let* went_out, pins = Kit.records kit (fun db ->
+  let* went_out, pins, implementation = Kit.records kit (fun db ->
       let* releases = Releases.of_design db design.name in
+      let* links = Links.of_design db design.name in
       let of_it (release : Releases.t) = if release.draft = draft.n then Some (Releases.address release) else None in
       let+ pins = Pins.of_design db design.name in
-      List.filter_map of_it releases, List.filter (fun (pin : Pins.t) -> pin.place.draft = draft.n) pins) in
+      List.filter_map of_it releases, List.filter (fun (pin : Pins.t) -> pin.place.draft = draft.n) pins,
+      List.assoc_opt draft.n links) in
   let pins = Places.of_all kit design pins in
   let* wearing = Kit.wearing kit ~keeper (address :: went_out) in
   let* page = Kit.page kit words in
@@ -113,6 +116,8 @@ let whole (kit : Kit.t) ~keeper (design : Designs.t) (draft : Drafts.t) =
     Printf.sprintf "%s, in %s, at %s" (String.concat ", " (address :: Account.origin draft)) words.lang
       (String.concat ", " draft.frames)
     :: (if String.equal draft.note "" then [] else [ "Its note: " ^ Address.one_line draft.note ])
+    @ Option.to_list (Option.map (fun link -> "Implementation link supplied by the operator: " ^ Links.text link)
+                        implementation)
     @ named "It went out as" went_out
     @ named "Drafts that wear its foundation" (List.map Kit.address wearing)
     @ named "Its pictures" (List.map (fun (picture : Words.picture) -> picture.called) words.pictures) in

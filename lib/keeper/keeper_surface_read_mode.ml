@@ -8,6 +8,7 @@ type surface_read_mode =
   | Discord_roles
   | Discord_channels
   | Slack_thread
+  | Slack_templates
 
 let surface_read_mode_of_args args =
   let raw_mode =
@@ -33,11 +34,12 @@ let surface_read_mode_of_args args =
      | "roles" -> Ok Discord_roles
      | "channels" -> Ok Discord_channels
      | "thread" -> Ok Slack_thread
+     | "templates" -> Ok Slack_templates
      | other ->
        Error
          (Printf.sprintf
             "mode %S is invalid; expected local, channel, messages, members, member, \
-             emojis, roles, channels, or thread"
+             emojis, roles, channels, thread, or templates"
             other))
 ;;
 
@@ -51,4 +53,5 @@ let surface_read_mode_label = function
   | Discord_roles -> "roles"
   | Discord_channels -> "channels"
   | Slack_thread -> "thread"
+  | Slack_templates -> "templates"
 ;;

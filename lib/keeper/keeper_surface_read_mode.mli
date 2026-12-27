@@ -10,6 +10,7 @@ type surface_read_mode =
   | Discord_roles
   | Discord_channels
   | Slack_thread
+  | Slack_templates  (** The message templates of this build, not of Slack. *)
 
 val surface_read_mode_of_args : Yojson.Safe.t -> (surface_read_mode, string) result
 (** [Local_lane] when the call names no mode. *)

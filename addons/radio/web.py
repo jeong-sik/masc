@@ -52,6 +52,7 @@ from models import (
     video_id,
 )
 from receiver_version import PAGE_HEADER, ReceiverWatch, site_digest
+import live_voice
 import replay
 import song_notes
 from search import Gaps, TrackSearcher
@@ -376,6 +377,7 @@ def build_app(
 
     spotify_active = bool(local_only and spotify is not None)
     parsed_allowed = urlsplit(origin_norm)
+    local_live = local_only and parsed_allowed.hostname in ("127.0.0.1", "::1", "localhost")
     allowed_hosts: set[str] = set()
     if parsed_allowed.netloc:
         allowed_hosts.add(parsed_allowed.netloc.lower())
@@ -433,7 +435,7 @@ def build_app(
         if len(origins) != 1 or _normalize_origin(origins[0]) != origin_norm:
             raise web.HTTPForbidden(text=json.dumps({"error": "Origin not permitted"}), content_type="application/json")
 
-    async def read_json_body(request: web.Request) -> dict:
+    async def read_json_body(request: web.Request, *, limit: int = MAX_JSON_BODY) -> dict:
         if request.headers.get("Content-Encoding") is not None:
             exc = web.HTTPUnsupportedMediaType(
                 text=json.dumps({"error": "Content-Encoding is not supported"}),
@@ -442,7 +444,14 @@ def build_app(
             exc.force_close()
             raise exc
         try:
-            raw = await asyncio.wait_for(request.content.read(MAX_JSON_BODY + 1), timeout=5.0)
+            # read(n) may return after the first TCP fragment of a WebRTC offer.
+            raw = bytearray()
+            async with asyncio.timeout(5.0):
+                while len(raw) <= limit:
+                    chunk = await request.content.read(limit + 1 - len(raw))
+                    if not chunk:
+                        break
+                    raw.extend(chunk)
         except TimeoutError:
             exc = web.HTTPRequestTimeout(
                 text=json.dumps({"error": "Request body read timed out"}),
@@ -450,9 +459,9 @@ def build_app(
             )
             exc.force_close()
             raise exc
-        if len(raw) > MAX_JSON_BODY:
+        if len(raw) > limit:
             exc = web.HTTPRequestEntityTooLarge(
-                max_size=MAX_JSON_BODY,
+                max_size=limit,
                 actual_size=len(raw),
                 text=json.dumps({"error": "Request body too large"}),
                 content_type="application/json",
@@ -571,7 +580,43 @@ def build_app(
         resp.headers["Cache-Control"] = "no-cache"
         return resp
 
+    def direct_receiver(request: web.Request) -> bool:
+        return (local_live and request.remote in ("127.0.0.1", "::1")
+                and not any(name in request.headers for name in (
+                    "Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "CF-Connecting-IP",
+                )))
+
+    async def handle_live_session(request: web.Request) -> web.Response:
+        if not direct_receiver(request):
+            raise web.HTTPNotFound()
+        check_write_origin(request)
+        body = await read_json_body(request, limit=live_voice.MAX_OFFER_BYTES)
+        offer = live_voice.parse_offer(body)
+        settings = await asyncio.to_thread(live_voice.load_settings, config.data_dir)
+        if settings is live_voice.LiveFailure.DISABLED:
+            raise web.HTTPNotFound()
+        if isinstance(settings, live_voice.LiveFailure):
+            return web.json_response({"error": settings.value}, status=503)
+        resolve_channel_id(offer.channel, require_enabled=True)
+        answer = await live_voice.exchange(settings, offer)
+        if isinstance(answer, live_voice.LiveFailure):
+            return web.json_response({"error": answer.value}, status=502)
+        return web.json_response({
+            "session": {"id": answer.session_id},
+            "transport": {"type": "webrtc", "sdp": answer.sdp},
+        }, status=201)
+
+    async def handle_live_context(request: web.Request) -> web.Response:
+        if not direct_receiver(request):
+            raise web.HTTPNotFound()
+        if not isinstance(await asyncio.to_thread(live_voice.load_settings, config.data_dir), live_voice.Settings):
+            raise web.HTTPNotFound()
+        channel = resolve_channel_id(slug(request.query.get("ch", ""), "ch"), require_enabled=True)
+        return web.json_response(live_voice.station_context(air, store, channel))
+
     async def handle_station(request: web.Request) -> web.Response:
+        voice = (await asyncio.to_thread(live_voice.load_settings, config.data_dir)
+                 if direct_receiver(request) else live_voice.LiveFailure.DISABLED)
         now = float(air.clock())
         if receiver is not None:
             receiver.observe(request.headers, now, page=page)
@@ -642,6 +687,8 @@ def build_app(
                 "local_channel": air.local_channel if spotify_active else None,
                 "sse": True,
                 "voice_buffer": voice_buffer.available,
+                **({"live_voice": "ready"} if isinstance(voice, live_voice.Settings)
+                   else {"live_voice": "configuration"} if voice is live_voice.LiveFailure.CONFIG else {}),
                 "listener_report_seconds": st.listener_counts.period if st.listener_counts else None,
             },
             "selected_channel": selected.id,
@@ -1797,6 +1844,9 @@ def build_app(
     for route_path in STATIC_FILES:
         app.router.add_get(route_path, handle_static)
     app.router.add_get("/station", handle_station)
+    if local_live:
+        app.router.add_post("/live/session", handle_live_session)
+        app.router.add_get("/live/context", handle_live_context)
     app.router.add_get("/channels/{channel_id}/schedule", handle_channel_schedule)
     app.router.add_get("/on-air", handle_on_air)
     app.router.add_get("/on-air/apple-song", handle_on_air_apple_song)

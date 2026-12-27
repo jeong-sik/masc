@@ -230,11 +230,18 @@ let pending_grade_delivery state =
     ~encoded_bytes:(String.length (Yojson.Safe.to_string packet)) ~related_ids:(fun _ -> [])
     (items (get "rows" packet)) with
     | Ok size -> Int64.to_int size | Error detail -> Alcotest.fail detail in
-  let tight = start ~max_reply_bytes:(max retained (Worker.Reply.bytes original)) state in
-  let on_boundary = call tight "lane_observe" args in
-  Alcotest.(check bool) "exact fit keeps the original observation" true
-    (Mcp_protocol.Mcp_types.tool_result_to_yojson original =
-     Mcp_protocol.Mcp_types.tool_result_to_yojson on_boundary);
+  (* Only adding the blocked grade's delivery detail pushes this
+     observation over the limit. Keep that detail on the private page. *)
+  let boundary = max retained (Worker.Reply.bytes original) in
+  let tight = start ~max_reply_bytes:boundary state in
+  let brief = observe tight in
+  let history = Study_pages.materialize tight (Study_pages.revision brief) in
+  let waiting = grading history in
+  let details = get "delivery" waiting in
+  check_string "the diagnostic survived paging" "exceeds_frame" (str (get "state" details));
+  Alcotest.(check bool) "the original grade and its measured size" true
+    (get "request_id" waiting = get "request_id" grade
+     && get "max_reply_bytes" details = `Int boundary && get "required_bytes" details = `Int required);
   let limit = required - 1 in
   let smaller = start ~max_reply_bytes:limit state in
   let issue = grading (observe smaller) in

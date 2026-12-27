@@ -96,3 +96,49 @@ let answer_ask host ask response =
       "responder", `Assoc [ "surface", `String "dashboard"; "actor_id", `Null; "display_name", `Null ];
       "answered_at", `Float 1_800_000_000.;
       "answers", `List [ `Assoc [ "question_id", `String "q1"; "response", response ] ] ])
+
+module Study_pages = struct
+  module Call = Lane_addon_call_context
+
+  let check = Alcotest.(check bool)
+  let number = function `Int n -> n | _ -> Alcotest.fail "missing integer"
+  let field name row = get name (get "fields" row)
+  let measure name output = field name (one "totals" (rows output "quiz/measures"))
+  let revision packet = str (get "revision" (measure "study_pages" packet))
+
+  let read worker args =
+    let result = call worker Call.operator_tool (`Assoc args) in
+    check "fits in the actual frame" true (Worker.Reply.bytes result <= State.max_reply_bytes worker);
+    match result.is_error, result.structured_content with
+    | Some false, Some body ->
+        let effect, page = Call.inspect_operator_reply body in
+        check "no observation requested by page reads" true (effect = Some Call.Reads_only);
+        page
+    | _ -> Alcotest.fail "a private read would retire the worker"
+
+  let arguments ?ask revision offset =
+    ["kind", `String "study_page"; "revision", `String revision; "offset", `Int offset]
+    @ match ask with None -> [] | Some id -> ["ask_id", `String id]
+
+  let materialize ?ask worker rev =
+    let buffer = Buffer.create 1024 in
+    let rec consume total =
+      let offset = Buffer.length buffer in
+      let page = read worker (arguments ?ask rev offset) in
+      check_string "page" "study_page" (str (get "kind" page));
+      check_string "revision" rev (str (get "revision" page));
+      check "only the selected ask" true
+        (get "ask_id" page = Option.fold ~none:`Null ~some:(fun id -> `String id) ask);
+      check_int "offset" offset (number (get "offset" page));
+      let bytes = number (get "bytes" page) in
+      Option.iter (fun expected -> check_int "stable length" expected bytes) total;
+      let chunk = Base64.decode_exn (str (get "data_base64" page)) in
+      check "progress within the declared bytes" true
+        (String.length chunk > 0 && String.length chunk <= bytes - offset);
+      Buffer.add_string buffer chunk;
+      if Buffer.length buffer < bytes then consume (Some bytes) in
+    consume None;
+    let text = Buffer.contents buffer in
+    check "the joined rows are UTF-8" true (String.is_valid_utf_8 text);
+    `Assoc ["rows", Yojson.Safe.from_string text; "coverage", `List []]
+end

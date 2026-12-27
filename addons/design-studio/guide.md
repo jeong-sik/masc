@@ -16,7 +16,8 @@ have no look of their own, and Korean lines break between words. Scripts do not 
 is loaded. Pictures are SVG in the page, with its filters, or <img src="asset:loaf.webp"> for a file sent
 in `pictures`. What repeats can be a part: <day-row day="목요일"></day-row>, with {day} and <slot> in its
 markup. The tag itself goes: what its part is made of stands in its place, so a grid lays out the outer
-element of the part. A part takes only what it has a hole for: class="card {class}" lets a place add one.
+element of the part, and a <tr> is a row of its table. A part takes only what it has a hole for:
+class="card {class}" lets a place add one.
 
 THE FOUNDATION holds the decisions, one a line. The page uses them by name: title.size is
 var(--title-size). A page without one is drawn too, but cannot be mixed with others.
@@ -58,9 +59,9 @@ spill clipped covered outside margin columns overlap tight contrast cut tiny edg
 control field picture figure lone uneven seam. Up to four widths that you did not ask for are measured
 too, without a picture: the narrowest `screen`, and where your @media rules change. A line says at which
 widths it is so. `not looked at here` names what nothing measured: look at that yourself. e12 is the
-twelfth element that you wrote; design_edit and design_read take it as a place. After an edit read
-`also, not asked for` first: there an edit breaks what was right. When a promise breaks, change the page,
-not the promise.
+twelfth element that you wrote; design_edit and design_read take it as a place. day-row/e2 is the second
+one in the part day-row, for design_edit. After an edit read `also, not asked for` first: there an edit
+breaks what was right. When a promise breaks, change the page, not the promise.
 
 THEN
 - Look at the picture once: is the thing seen first the one you decided on?

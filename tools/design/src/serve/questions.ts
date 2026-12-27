@@ -1,7 +1,6 @@
 // Questions as they arrive, read into types that cannot be wrong. What does
 // not fit is told with its place, such as `draft.parts[2].text`.
 import { isAbsolute } from 'node:path'
-import { readSheetEdit } from '../edits.ts'
 import { FACETS, type Sort } from '../foundation.ts'
 import type {
   Ask, Beside, Carry, Differ, Draft, DrawDraft, EditSheet, FetchFonts, Foundation, Hello, Lift, Line, Look, Picture, Piece, Place, Question,
@@ -28,6 +27,7 @@ const distinct = <T extends { readonly name: string }>(all: Read<readonly T[]>):
   return twice ? wrong(at, `has "${twice.name}" twice`) : read
 }
 const maybe = <T>(read: Read<T>): Maybe<T> => ({ maybe: read })
+const has = (value: unknown, name: string): boolean => typeof value === 'object' && value !== null && name in value
 
 type Fields<T> = { readonly [K in keyof T]-?: object extends Pick<T, K> ? Maybe<Exclude<T[K], undefined>> : Read<T[K]> }
 /** Has these fields and no others: a field that nobody reads would be passed over in silence. */
@@ -57,7 +57,14 @@ const picture = record<Picture>({
 })
 const draft = record<Draft>({ lang, foundation: maybe(foundation), order: list(text), sheet: sha, parts: distinct(list(piece)), pictures: distinct(list(picture)) })
 
-const edit: Read<SheetEdit> = (value, at) => readSheetEdit(value, at, why => refuse('bad_question', why))
+const where = one('before', 'after', 'first', 'last')
+const swap = record<Extract<SheetEdit, { old: string }>>({ in: maybe(text), old: text, new: text })
+const put = record<Extract<SheetEdit, { put: string }>>({ put: text, where, of: text })
+const move = record<Extract<SheetEdit, { move: string }>>({ move: text, where, of: text })
+const remove = record<Extract<SheetEdit, { remove: string }>>({ remove: text })
+const edit: Read<SheetEdit> = (value, at) => (has(value, 'put') ? put : has(value, 'move') ? move : has(value, 'remove') ? remove : swap)(value, at)
+const edits = list(edit)
+export const readEdits = (value: unknown): readonly SheetEdit[] => edits(value, 'edits')
 const pair: Read<readonly [string, string]> = (value, at) => {
   const [before, after, ...more] = list(text)(value, at)
   return before !== undefined && after !== undefined && !more.length ? [before, after] : wrong(at, 'has to be two marks, before and after')
@@ -70,7 +77,7 @@ const questions: { readonly [A in Ask]: Read<Extract<Question, { readonly ask: A
   changes: record<ReadChanges>({ ask: one('changes'), text, known: list(record<ReadChanges['known'][number]>({ key: text, sort })) }),
   frames: record<ReadFrames>({ ask: one('frames'), frames: list(text, 1) }),
   element: record<ReadElement>({ ask: one('element'), sheet: sha, parts: distinct(list(piece)), mark: text }),
-  edit: record<EditSheet>({ ask: one('edit'), sheet: sha, parts: distinct(list(piece)), edits: list(edit) }),
+  edit: record<EditSheet>({ ask: one('edit'), sheet: sha, parts: distinct(list(piece)), edits }),
   fonts: record<FetchFonts>({ ask: one('fonts'), draft }),
   draw: record<DrawDraft>({ ask: one('draw'), draft, frames: list(text, 1), brief: text }),
   differ: record<Differ>({ ask: one('differ'), before: list(sha, 1), after: list(sha, 1), marks: maybe(list(pair)) }),

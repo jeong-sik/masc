@@ -2,11 +2,11 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { compose } from '../src/compose.ts'
 import { startBrowser } from '../src/eyes/browser.ts'
-import { allOf, draw, LOST, MEANT, TALLEST } from '../src/eyes/look.ts'
+import { allOf, draw, TALLEST } from '../src/eyes/look.ts'
 import { readPage } from '../src/eyes/page.ts'
 import { patches, tally } from '../src/eyes/palette.ts'
+import { LOST, MARK, MEANT } from '../src/expand.ts'
 import { ground } from '../src/ground.ts'
-import { MARK } from '../src/nodes.ts'
 import { toNumber } from '../src/share.ts'
 import { browser, drawing, start } from './program.ts'
 
@@ -63,7 +63,7 @@ test('what nobody changed is painted the same to the last point', { ...drawing, 
 test('a page with a photograph of several megabytes is read like any other', { ...drawing, timeout: 120_000 }, async t => {
   const eyes = await startBrowser(browser!), loaf = { name: 'loaf.jpg', type: 'image/jpeg', data: Buffer.alloc(8_000_000, 1) }
   t.after(() => eyes.close())
-  const page = await draw(eyes, compose({ html: '<img src="asset:loaf.jpg" alt="빵" width="40" height="40">', lang: 'ko', css: '', parts: [], assets: new Map([[loaf.name, loaf]]) }))
+  const page = await draw(eyes, compose({ html: '<img src="asset:loaf.jpg" alt="빵" width="40" height="40">', lang: 'ko', css: '', parts: [], assets: new Map([[loaf.name, loaf]]) }).drawn)
   const { worn } = await page.see(PHONE)
   await page.close()
   assert.ok(worn.looks['e1']!.attributes['src']!.length < 100)

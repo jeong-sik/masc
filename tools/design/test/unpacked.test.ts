@@ -39,10 +39,12 @@ const PARTS = [
 <article class="card"><h2>{day}요일</h2><small>{count=48}개</small><slot></slot><more-link to="{day}"><slot name="link" slot="words"></slot></more-link></article>` },
   { name: 'more-link', html: '<style>.more { padding-left: 24px; background: url(asset:loaf.svg) 0 / 20px no-repeat }</style><a class="more" href="#{to}" title="{note}"><slot name="words">예약하기</slot></a>' },
   // No page takes this one as an element, so sheet.html has its markup.
-  { name: 'hour-row', html: '<style>.hour { background: var(--veil) }</style><tr class="hour"><th>{day}</th><td><slot>쉽니다</slot></td><td><img src="asset:{picture=loaf.svg}" width="40" alt=""></td></tr>' },
+  { name: 'hour-row', html: '<style>:root { --row: 3em } .hour { height: var(--row); background: var(--veil) }</style><tr class="hour"><th>{day}</th><td><slot>쉽니다</slot></td><td><img src="asset:{picture=loaf.svg}" width="40" alt=""></td></tr>' },
 ]
-// The styles of the sheet win over those of a part.
-const SHEET = `<style>main { padding: var(--gap) } h1 { font-size: var(--title-size) } .card small { letter-spacing: 2px; color: var(--ink) }</style>
+// The styles of the sheet win over those of a part of the same weight, and only over those. What they say of elements
+// beside each other, and right inside of another, means those of the parts as well.
+const SHEET = `<style>* { margin: 0; padding: 0 } main { padding: var(--gap) } h1 { font-size: var(--title-size) } .card small { letter-spacing: 2px; color: var(--ink) }
+.card + .card { border-top: 6px solid var(--ink-soft) } main > :nth-child(3) { outline: 2px solid var(--ink) } .card > :last-child { letter-spacing: 1px }</style>
 <main><h1>느린빵</h1><img src="asset:loaf.svg" alt="">
 <day-card day="목" count="60"><p>밤새 부푼 빵</p><b slot="link">남은 빵 보기</b></day-card>
 <day-card day="금"><p>늦게 굽는 빵</p></day-card>

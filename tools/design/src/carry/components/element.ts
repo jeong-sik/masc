@@ -1,12 +1,19 @@
 // A custom element for each part, which a page takes as it is: no framework and
-// no build. It keeps its host node in place with `display: contents` and renders
-// into its children via `replaceChildren`, so VDOM frameworks (React, Vue, Svelte)
-// can reconcile and re-render it without losing the host element.
+// no build. It stays where it was put, and what stands inside it can come and go
+// by the calls that React makes. In sheet.html it gives way to what the part
+// draws, as in a drawing, so that the styles of the page (`ul > li`,
+// `:first-child`) mean the same there.
 import { HOLE, ONE_HOLE, slotOf } from '../../built.ts'
 import { ASSET, picture } from '../../compose.ts'
 import { ADDRESSES, RUNS } from '../../still.ts'
 import { isElement, nodesOf, partOf, written } from '../../tree.ts'
-import { ANY_PICTURE, type Component, type Components, elementOf, hasHole, partAt } from './part.ts'
+import { givenCode } from './given.ts'
+import { ANY_PICTURE, type Component, type Components, elementOf, hasHole, PAGE, partAt, scopeRootOf } from './part.ts'
+
+/** Stands on the script of an element that gives way. */
+export const GIVES_WAY = 'data-gives-way'
+/** Stands on an element that holds what its part draws. A copy of it holds that too, and has nothing left to draw. */
+const DRAWN = 'data-drawn'
 
 // A page can hold such a file inside itself. Its parser would end the script at these.
 const ENDS = /<(?=\/script|!--)/gi
@@ -23,108 +30,86 @@ const markupOf = (component: Component, pictures: ReadonlyMap<string, string>): 
   return inLiteral(written(tree)).replaceAll(FOLDER, '${pictures}')
 }
 
-const PUT = `
-  // Puts nodes where a slot stands. Where two texts meet they become one, as in a page that is read.
-  const put = (place, nodes) => {
-    const around = place.parentNode, start = place.previousSibling, end = place.nextSibling?.nextSibling
-    place.replaceWith(...nodes)
-    for (let node = start ?? around.firstChild; node && node !== end;) {
-      const next = node.nextSibling
-      if (node.nodeType !== Node.TEXT_NODE || next?.nodeType !== Node.TEXT_NODE) node = next
-      else { node.appendData(next.data); next.remove() }
-    }
-  }`
+const FINDS_HOLES = `
+      const nodes = document.createTreeWalker(drawn, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
+      while (nodes.nextNode()) for (const at of nodes.currentNode.attributes ?? [nodes.currentNode]) {
+        // A brace in a style is none of these.
+        if (at.nodeValue.search(${HOLE}) >= 0 && at.parentNode?.localName !== 'style') this.#holes.push({ at, holder: at.ownerElement, text: at.nodeValue })
+      }
+      this.#fill()`
 
 /** `anyPicture`: the name of a picture is filled in. `anyAddress`: an address is. */
 const fills = (anyPicture: boolean, anyAddress: boolean) => `
-      // {name} stands for the attribute of that name, and {name=words} has words for when there is none.
-      const say = text => text.replace(${HOLE}, (_, name, otherwise = '') => this.getAttribute(name) ?? otherwise)
-      const nodes = document.createTreeWalker(drawn, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
-      while (nodes.nextNode()) {
-        const node = nodes.currentNode
-        if (node instanceof Element) for (const attribute of [...node.attributes]) {
-          const said = say(attribute.value)${anyPicture ? `.replace(${ASSET}, (asset, name) => files.has(name) ? pictures + files.get(name) : asset)` : ''}, only = ${ONE_HOLE}.exec(attribute.value)?.[1]
-          // What only one name fills goes when there is no such attribute${anyAddress ? ', and so does an address that would run' : ''}. An empty one is there, as where a box is ticked.
-          if ((only && !this.hasAttribute(only))${anyAddress ? ` || (/^(${[...ADDRESSES].join('|')})$/.test(attribute.localName) && ${RUNS}.test(said.replace(/[\\t\\n\\r]/g, '')))` : ''}) node.removeAttribute(attribute.name)
-          else attribute.value = said
-        }
-        // A brace in a style is none of these.
-        else if (node.parentNode.localName !== 'style') node.data = say(node.data)
-      }`
 
-/** `inner` are the parts that a slot of this one stands in. */
-const slotted = (inner: readonly string[]) => `
-      // Capture initial light DOM slot inputs once (plus an unbuilt clone for repeated slots) so attribute rerenders never clone already-built custom elements or re-wrap rendered output.
-      const given = this[GIVEN] ??= [...this.childNodes].flatMap(node => {
-        // A slot here is one of a part around this one, and holds what was given there.
-        const to = node.slot ?? '', keep = one => ({ node: one, copy: one.cloneNode(true), to })
-        return node instanceof HTMLSlotElement ? [...node.childNodes].map(keep) : [keep(node)]
-      })
-      // Space alone, such as the end of a line between two tags, is nothing that is given.
-      const says = ({ node }) => node instanceof Element || (node instanceof Text && /[^ \\t\\n\\r\\f]/.test(node.data))
-      // Elements keep their identity in the first slot of their name; repeated slots and non-elements clone from the unbuilt snapshot so neither built DOM nor text merging corrupts rerenders.
-      const names = new Set()
-      const places = [...drawn.querySelectorAll('slot')].map(slot => {
-        const all = given.filter(({ to }) => to === slot.name), again = names.has(slot.name)
-        names.add(slot.name)
-        const inside = all.some(says) ? all.map(({ node, copy }) => (node instanceof Element && !again ? node : copy.cloneNode(true))) : []
-        for (const node of inside) if (node instanceof Element) node.removeAttribute('slot')
-        return { slot, content: inside.length ? inside : [...slot.childNodes] }
-      })
-      for (const { slot, content } of places) {${inner.length ? `
-        // One that stands in another part hands on what it was given, and says there where that goes.
-        if (slot.parentElement?.matches('${inner.join(',')}')) slot.replaceChildren(...content)
-        else put(slot, content)` : `
-        put(slot, content)`}
-      }`
+    attributeChangedCallback() { this.#fill() }
+
+    // {name} stands for the attribute of that name, and {name=words} has words for when there is none.
+    #fill() {
+      for (const { at, holder, text } of this.#holes) {
+        const said = text.replace(${HOLE}, (_, name, otherwise = '') => this.getAttribute(name) ?? otherwise)${anyPicture ? `.replace(${ASSET}, (asset, name) => files.has(name) ? pictures + files.get(name) : asset)` : ''}, only = ${ONE_HOLE}.exec(text)?.[1]
+        // What only one name fills goes when there is no such attribute${anyAddress ? ', and so does an address that would run' : ''}. An empty one is there, as where a box is ticked.
+        if (holder && (only && !this.hasAttribute(only)${anyAddress ? ` || /^(${[...ADDRESSES].join('|')})$/.test(at.localName) && ${RUNS}.test(said.replace(/[\\t\\n\\r]/g, ''))` : ''})) holder.removeAttribute(at.name)
+        else {
+          // A picture would be loaded again for the same address.
+          if (at.nodeValue !== said) at.nodeValue = said
+          if (holder && !at.ownerElement) holder.setAttributeNode(at)
+        }
+      }
+    }`
 
 /** `design` is what the part belongs to, such as "slow-bread 1.0.0", and `pictures` has the file of every asset. */
 export function elementFile(component: Component, components: Components, design: string, pictures: ReadonlyMap<string, string>): string {
-  const { name, about, css, tree, holes, slots, needs } = component, markup = markupOf(component, pictures), named = [...slots].filter(Boolean)
+  const { name, about, css, tree, holes, slots, needs } = component, markup = markupOf(component, pictures), named = [...slots].filter(Boolean), hasScope = css !== '' && scopeRootOf(component, components) !== undefined
   const nodes = [...nodesOf(tree)], filled = nodes.flatMap(n => (isElement(n) ? n.attrs.filter(a => hasHole(a.value)) : [])), anyPicture = filled.some(a => ANY_PICTURE.test(a.value))
   const inner = new Set(nodes.flatMap(n => (slotOf(n) !== undefined && 'parentNode' in n && n.parentNode && partAt(components, n.parentNode)?.name) || []))
-  const takers = [...components.values()].filter(c => c.element && c.slots.size).map(c => c.name), hasPictures = markup.includes('${pictures}') || anyPicture
-  const symbols = ['BUILT = Symbol.for(\'design.built\')', ...(holes.size ? ['DIRTY = Symbol.for(\'design.dirty\')'] : []), ...(slots.size ? ['GIVEN = Symbol.for(\'design.given\')'] : [])]
+  const takers = [...components.values()].filter(c => c.element && c.slots.size).map(c => c.name), hasPictures = markup.includes('${pictures}') || anyPicture, given = slots.size ? givenCode([...inner]) : undefined
   return `// ${onOneLine(`${elementOf(component, picture => { const file = pictures.get(picture); return file && `../pictures/${file}` })} is a part of ${design}.`)}${about.map(say => `
 // ${onOneLine(say)}`).join('')}${named.length ? `
 // ${onOneLine(`What stands inside it goes where the part has a place for it: ${named.map(s => `slot="${s}"`).join(', ')}${slots.has('') ? ', and the rest without a word' : ''}.`)}` : ''}
-// A page loads components/${name}.js with "defer"${css ? ` and links components/${name}.css` : ''}.${needs.size ? ` It needs ${[...needs].join(', ')} as well.` : ''}${hasPictures ? `
+// A page loads components/${name}.js with "defer"${css ? ` and links components/${name}.${hasScope ? 'scoped.' : ''}css` : ''}.${needs.size ? ` It needs ${[...needs].join(', ')} as well.` : ''}
+// With ${GIVES_WAY} on its script${components.has(PAGE) ? ', as in sheet.html,' : ''} what the part draws takes the place of the element${hasScope ? `, and components/${name}.css goes with it` : ''}.${hasPictures ? `
 // Its pictures are in ../pictures/ from here. Where another module imports it, they are looked for from the page.` : ''}
 {
-  const ${symbols.join(', ')}${hasPictures ? `
   // A module is not told which script it is.
-  const script = document.currentScript ?? document.querySelector('script[src$="/${name}.js"]')
+  const script = document.currentScript ?? document.querySelector('script[src$="/${name}.js"]'), givesWay = script?.hasAttribute('${GIVES_WAY}')${hasPictures ? `
   const pictures = new URL('../pictures/', script?.src || document.baseURI).href.replace(/['()&]/g, c => \`%\${c.charCodeAt(0).toString(16)}\`)` : ''}${anyPicture ? `
   const files = new Map(${JSON.stringify([...pictures])})` : ''}
   const template = document.createElement('template')
-  template.innerHTML = \`${markup}\`${slots.size ? `\n${PUT}` : ''}
+  template.innerHTML = \`${markup}\`
+  // The element itself has no box. Whatever a site says of its display wins over this.
+  const style = new CSSStyleSheet()
+  style.replaceSync(':where(${name}:not([hidden])) { display: contents }')
+  document.adoptedStyleSheets.push(style)${given?.helps ?? ''}
 
   customElements.define('${name}', class extends HTMLElement {${holes.size ? `
     static observedAttributes = ${JSON.stringify([...holes.keys()])}
-` : ''}
+    #holes = []` : ''}${given?.holds ?? ''}${holes.size || given ? '\n' : ''}
     connectedCallback() {
-      if (this[BUILT]${holes.size ? ' && !this[DIRTY]' : ''}) return
       // The parser hands an element over before it has read what stands inside it.
-      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { if (!this[BUILT]${holes.size ? ' || this[DIRTY]' : ''}) this.build() }, { once: true })
-      else this.build()
-    }${holes.size ? `
-
-    attributeChangedCallback(_name, was, is) {
-      if (was === is || !this[BUILT]) return
-      if (this.isConnected) this.build()
-      else this[DIRTY] = true
-    }` : ''}
-
-    build() {
-      if (!this.isConnected) return${takers.length ? `
-      // What is given to another part is built once that outer part has placed it.
-      for (let p = this.parentElement; p; p = p.parentElement) if (p.matches('${takers.join(',')}') && !p[BUILT]) return` : ''}
-      const drawn = template.content.cloneNode(true)${holes.size ? fills(anyPicture, filled.some(a => ADDRESSES.has(a.name))) : ''}${slots.size ? slotted([...inner]) : ''}
-      // Keep the host element in place so VDOM frameworks can reconcile it without losing the node.
-      if (!this.style.display) this.style.display = 'contents'
-      this[BUILT] = true${holes.size ? '\n      this[DIRTY] = false' : ''}
-      this.replaceChildren(...drawn.childNodes)
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => this.#draw(), { once: true })
+      else this.#draw()
     }
+
+    #draw() {
+      if (!this.isConnected || this.hasAttribute('${DRAWN}')) return${takers.length ? `
+      // What is given to another part is drawn when that part has put it in its place.
+      if (this.parentElement?.closest(':is(${takers.join(',')}):not([${DRAWN}])')) return` : ''}
+      this.setAttribute('${DRAWN}', '')
+      const drawn = template.content.cloneNode(true)${holes.size ? FINDS_HOLES : ''}${given?.finds ?? ''}
+      if (!givesWay) this.replaceChildren(drawn)
+      else {
+        // Nothing of the element is left. Where two texts meet they become one, as in a page that is read.
+        const { previousSibling: before, nextSibling: after } = this, around = new Set([drawn])${holes.size ? `
+        this.#holes = []` : ''}${given?.leaves ?? ''}
+        if (before instanceof Text) drawn.prepend(before)
+        if (after instanceof Text) drawn.append(after)
+        for (const one of around) for (const node of [...one.childNodes]) if (node instanceof Text && node.previousSibling instanceof Text) {
+          node.previousSibling.appendData(node.data)
+          node.remove()
+        }
+        this.replaceWith(drawn)
+      }
+    }${holes.size ? fills(anyPicture, filled.some(a => ADDRESSES.has(a.name))) : ''}${given?.methods ?? ''}
   })
 }
 `

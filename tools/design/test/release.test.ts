@@ -107,14 +107,11 @@ test('sheet.html stands on its files in the order of a drawing, and asks nobody 
   // What the page names is there, and what it does not is not.
   for (const [, file] of sheet.matchAll(/(?:href="|src="|url\()([^")]+)/g)) assert.ok(held.has(file!), file)
   assert.equal([...held.keys()].filter(name => name.startsWith('pictures/')).length, 3)
-  assert.match(text('components/day-row.css'), /@layer components/)
-  assert.match(text('components/day-row.css'), /@scope \(day-row, \[data-part="day-row"\]\)/)
   assert.match(text('components/day-row.css'), /url\(\.\.\/pictures\/a-Day\.svg\)/)
   // The attribute of a part is a word for it. A browser takes what follows a part for its content until an end tag comes.
   assert.match(sheet, /<day-row only="one"><\/day-row><loaf-pic file="a-day\.svg"><\/loaf-pic>/)
-  // A row of a table is written out, since no element can be one. Styled non-element parts carry data-part for @scope matching.
-  assert.match(sheet, /<tbody><tr data-part="day-cells"><td>two<\/td><\/tr><\/tbody>/)
-  assert.match(text('components/day-cells.css'), /@scope \(\[data-part="day-cells"\]\)/)
+  // A row of a table is written out, since no element can be one. What it is stands in its own file.
+  assert.match(sheet, /<tbody><tr><td>two<\/td><\/tr><\/tbody>/)
   assert.deepEqual(['components/day-cells.js', 'components/DayCells.tsx'].map(name => held.has(name)), [false, true])
   assert.deepEqual(lost.filter(l => l.in === 'sheet.html').map(l => l.what), ['script', 'onload of body', 'https://there.example/a.png', 'div in p'])
 })
@@ -138,7 +135,6 @@ test('the page is there for React, also beside a part of the same name, and what
   assert.match(text('components/Page.tsx'), /inner/)
   assert.match(text('components/Page_.tsx'), /<Page \/>/)
   assert.match(text('components/Page_.css'), /url\(\.\.\/pictures\/day\.svg\)/)
-  assert.doesNotMatch(text('components/Page_.css'), /@scope/)
   assert.deepEqual(lost.filter(l => l.in === 'components/Page').map(l => l.what), ['title of head', 'class of body', 'lang of html'])
 })
 
@@ -211,39 +207,22 @@ test('whoever does what the guide says loads files that are there, each after wh
     { name: 'b-c', html: '<style>.c { color: red }</style><i class="c">!</i>' }, { name: 'page', html: '<style>.a { color: red }</style><p class="a">1</p>' },
   ]
   const { held, text } = await carried({ parts, sheet: '<style>.b { color: red }</style><table><tbody><a-b></a-b></tbody></table><day-row>Thursday</day-row><page></page>' })
-  const asked = [...text('DESIGN.md').matchAll(/(?:href="|src="|import '\.\/|from '\.\/)slow-bread\/([^"']+)/g)].map(m => m[1]!), first = ['ground.css', 'foundation.css', 'components/day-row.css', 'components/b-c.css']
-  assert.deepEqual(asked, [...first, 'components/day-row.js', 'components/b-c.js', ...first, 'components/page.css', 'components/Page_.css', 'components/Page_'])
+  const asked = [...text('DESIGN.md').matchAll(/(?:href="|src="|import '\.\/|from '\.\/)slow-bread\/([^"']+)/g)].map(m => m[1]!), first = ['ground.css', 'foundation.css']
+  // In a site of its own the page has the styles of a drawing. A part that goes into another site has those that keep to it.
+  assert.deepEqual(asked, [
+    ...first, 'components/day-row.scoped.css', 'components/b-c.scoped.css', 'components/day-row.js', 'components/b-c.js',
+    ...first, 'components/day-row.css', 'components/b-c.css', 'components/page.css', 'components/Page_.css', 'components/Page_',
+  ])
   assert.deepEqual(asked.filter(file => !held.has(file) && !held.has(`${file}.tsx`)), [])
 })
 
-test('the guide documents scoped part styles while still naming global keyframes and unscoped page selectors', async () => {
-  const partCss = `/* It isn't .old */ .card, .a:not(.b) > h3 { content: 'x' } ul li, .day a[href$=".pdf"] { margin: 0.5em } @keyframes rise { 0.5% { top: 0 } }`
-  const pageCss = `.hero { color: red } section p { margin: 0 }`
-  const { text } = await carried({
-    sheet: `<style>${pageCss}</style><day-row></day-row>`,
-    parts: [{ name: 'day-row', html: `<style>${partCss}</style><p class="card"></p>` }],
-  })
-  const guide = text('DESIGN.md')
-  const start = guide.indexOf('## Components'), end = guide.indexOf('## Files')
-  assert.ok(start >= 0 && end > start, guide)
-  const componentsSection = guide.slice(start, end)
+test('the guide names what the styles of the parts can share with a site', async () => {
+  const css = `/* It isn't .old */ .card, .a:not(.b) > h3 { content: 'x' } ul li, .day a[href$=".pdf"] { margin: 0.5em } @keyframes rise { 0.5% { top: 0 } }`
+  const { text } = await carried({ sheet: '<day-row></day-row>', parts: [{ name: 'day-row', html: `<style>${css}</style><p class="card"></p>` }] })
   // Lines of code stand between fences of the same letter that names stand between.
-  const told = new Set([...componentsSection.replace(/^(`{3,}).*\n[^]*?\n\1$/gm, '').matchAll(/`([^`]+)`/g)].map(m => m[1]))
-  assert.ok(told.has('@layer components') && told.has('@scope'), componentsSection)
-  // Scoped part classes/elements do not leak globally; @keyframes and unscoped Page.css selectors do.
-  assert.deepEqual(['rise', 'hero', 'section p'].filter(name => !told.has(name)), [])
-  assert.deepEqual(['card', 'a', 'b', 'day', 'ul li', 'pdf', 'old', '5', 'h3'].filter(name => told.has(name)), [])
-  // Wrapper or mixed top-level parts fall back to @layer components without @scope and have their global classes reported.
-  const wrapped = await carried({
-    sheet: '<ui-wrap>hi</ui-wrap>',
-    parts: [
-      { name: 'ui-card', html: '<article><slot></slot></article>' },
-      { name: 'ui-wrap', html: '<style>.wrap-only { color: blue }</style><ui-card><slot></slot></ui-card>' },
-    ],
-  })
-  assert.match(wrapped.text('components/ui-wrap.css'), /@layer components \{\n  \.wrap-only \{ color: blue \}\n\}/)
-  assert.doesNotMatch(wrapped.text('components/ui-wrap.css'), /@scope/)
-  assert.match(wrapped.text('DESIGN.md'), /`wrap-only`/)
+  const told = new Set([...text('DESIGN.md').replace(/^(`{3,}).*\n[^]*?\n\1$/gm, '').matchAll(/`([^`]+)`/g)].map(m => m[1]))
+  assert.deepEqual(['card', 'a', 'b', 'day', 'rise', 'ul li'].filter(name => !told.has(name)), [])
+  assert.deepEqual(['pdf', 'old', '5', 'h3'].filter(name => told.has(name)), [])
 })
 
 test('verify.mjs ships in every release and detects hash drift, missing files, extra files, and token inconsistencies', async t => {

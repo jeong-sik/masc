@@ -14,8 +14,9 @@ import { asksIn, componentsOf, lossesOf, PAGE, scopeRootOf } from './components/
 import { reactFiles } from './components/react.ts'
 import { fontsOf } from './fonts.ts'
 import { GUIDE, guide } from './guide.ts'
+import { scopedCss } from './scope.ts'
 import { SHEET, sheetFile } from './sheet.ts'
-import { FOUNDATION_CSS, foundationCss, GROUND_CSS, groundCss, scopeCss } from './styles.ts'
+import { FOUNDATION_CSS, foundationCss, GROUND_CSS, groundCss } from './styles.ts'
 import { TAILWIND, tailwind } from './tailwind.ts'
 import { inPath, type Parcel } from './tar.ts'
 import { DARK_TOKENS, TOKENS, tokens } from './tokens.ts'
@@ -99,12 +100,11 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
   for (const component of components.values()) {
     const { name: part, css } = component
     if (component.element) files.set(`components/${part}.js`, elementFile(component, components, design, pictures))
+    if (!css) continue
     // Beside a part that is called page, the page has another name in React, and its styles go with it.
-    if (css) {
-      const rewritten = withPictures(css, from('../pictures/'))
-      const stylesheet = part === PAGE ? `${rewritten}\n` : scopeCss(rewritten, scopeRootOf(component, components))
-      files.set(`components/${part === PAGE ? react.called.get(part) ?? part : part}.css`, stylesheet)
-    }
+    const said = withPictures(css, from('../pictures/')), root = scopeRootOf(component, components)
+    files.set(`components/${part === PAGE ? react.called.get(part) ?? part : part}.css`, `${said}\n`)
+    if (root) files.set(`components/${part}.scoped.css`, scopedCss(said, root))
   }
   for (const { file, text } of react.files) files.set(`components/${file}`, text)
 

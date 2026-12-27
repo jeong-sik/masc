@@ -16,3 +16,13 @@ export function run(files: ReadonlyMap<string, string>, name: string, props: Rea
   }
   return load(`${name}.tsx`)[name]!(props)
 }
+
+/** React has names of its own for some attributes, and leaves one out that is undefined or false. */
+const AS_WRITTEN: Readonly<Record<string, string>> = { defaultChecked: 'checked', className: 'class' }
+/** What React makes of its elements, as markup. */
+export const markupOf = (one: unknown): string => {
+  if (Array.isArray(one)) return one.map(markupOf).join('')
+  if (typeof one === 'string') return one
+  const { tag, props, inside } = one as Drawn, attributes = Object.entries(props).filter(([, value]) => value !== undefined && value !== false)
+  return `<${tag}${attributes.map(([name, value]) => ` ${AS_WRITTEN[name] ?? name}="${value === true ? '' : value}"`).join('')}>${inside.map(markupOf).join('')}${tag === 'input' ? '' : `</${tag}>`}`
+}

@@ -1,5 +1,5 @@
 // What this program answers, a function for each question.
-import { fold, side } from '../board.ts'
+import { AT_TWICE, fold, side } from '../board.ts'
 import { carry } from '../carry/carry.ts'
 import { tar } from '../carry/tar.ts'
 import { differ } from '../difference/differ.ts'
@@ -7,6 +7,7 @@ import { MARK, TooMuch } from '../expand.ts'
 import type { Eyes } from './browser.ts'
 import type { Bytes } from './bytes.ts'
 import { Refusal } from '../expression.ts'
+import { few } from '../few.ts'
 import type { Fetcher } from '../fetch.ts'
 import { besides, type FontFolder, withCustomWhole } from '../fonts.ts'
 import { nameOf } from '../frames.ts'
@@ -14,7 +15,7 @@ import { lift } from '../lift/lift.ts'
 import { outline } from '../outline.ts'
 import type { Answers, Ask, Piece, Question, Shown } from '../protocol.ts'
 import { remember, type Remembered } from '../remember.ts'
-import { type Hand, openHand } from '../studio.ts'
+import { type Hand, type Job, openHand } from '../studio.ts'
 import { lackingIn, notesOn, pageless } from '../tell.ts'
 import { tellCases } from '../tell-cases.ts'
 import { tellMoments, tellStill } from '../tell-moments.ts'
@@ -55,6 +56,14 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
     before = done.catch(() => undefined)
     return done
   }
+  /** The first element that a selector finds stands for it, and has a mark to call it by from then on. */
+  const firstOf = async (hand: Hand, job: Job, frame: string, selector: string): Promise<{ readonly at: string; readonly told: readonly string[] }> => {
+    const found = await hand.find(job, frameOf(frame), selector)
+    if (!found) return refuse('no_place', `"${selector}" is neither the mark of an element, such as e12, nor a selector, such as .price`)
+    const { marks: [at, ...more], all } = found
+    if (at === undefined) return refuse('no_place', all ? `what "${selector}" finds is not drawn at ${frame}` : `"${selector}" finds nothing on the page`)
+    return { at, told: [more.length ? `"${selector}" finds ${few([at, ...more])}, and this is the first` : `"${selector}" is ${at}`] }
+  }
 
   return {
     read: async ({ text }) => readLines(text),
@@ -89,42 +98,44 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
     differ: async ({ before, after, marks }) => differ(await Promise.all(before.map(facts)), await Promise.all(after.map(facts)), marks),
     place: async question => placeAt(await facts(question.facts), question.x, question.y),
     inspect: async question => inspectAt(await facts(question.facts), question.x, question.y),
-    look: ({ draft, frame, at, scale, state, stress, moments, cases }) => inTurn(async hand => {
+    look: ({ draft, frame, at: place, scale, state, stress, moments, cases }) => inTurn(async hand => {
       if ([state, stress, moments, cases].filter(Boolean).length > 1) return refuse('bad_question', 'look at a state, at other content, at moments or at cases, one at a time')
-      const odd = [at, ...(cases ?? []).map(one => one.at)].find(mark => mark !== undefined && !MARKED.test(mark))
+      const odd = (cases ?? []).find(one => one.at !== undefined && !MARKED.test(one.at))?.at
       if (odd !== undefined) return refuse('no_place', `"${odd}" is not the mark of an element; write one such as e12`)
-      const job = await jobOf(draft, [], bytes)
+      const job = await jobOf(draft, [], bytes), { at, told } = place === undefined || MARKED.test(place) ? { at: place, told: [] } : await firstOf(hand, job, frame, place)
       if (state) {
         const came = await hand.during(job, frameOf(frame), { state, at, scale })
-        if (!('tried' in came)) return refuse('no_place', tellNothing(state, frame, at, came))
+        if (!('tried' in came)) return refuse('no_place', ...told, tellNothing(state, frame, at, came))
         const { picture, width, height } = came.picture
-        return { picture: await bytes.put(picture), width, height, say: tellStates(state, frame, came) }
+        return { picture: await bytes.put(picture), width, height, say: [...told, ...tellStates(state, frame, came)] }
       }
       if (stress) {
         const came = await hand.under(job, frameOf(frame), { stress, at, scale })
-        if (!('done' in came)) return refuse('no_place', tellUnchanged(stress, frame, at, came))
+        if (!('done' in came)) return refuse('no_place', ...told, tellUnchanged(stress, frame, at, came))
         const { picture, width, height } = came.picture
-        return { picture: await bytes.put(picture), width, height, say: tellStress(frame, at, came) }
+        return { picture: await bytes.put(picture), width, height, say: [...told, ...tellStress(frame, at, came)] }
       }
       if (moments) {
         const came = await hand.after(job, frameOf(frame), { moments, at, scale })
-        if (!('moves' in came)) return refuse('no_place', tellStill(frame, at, came))
+        if (!('moves' in came)) return refuse('no_place', ...told, tellStill(frame, at, came))
         const { picture, width, height } = came.picture
-        return { picture: await bytes.put(picture), width, height, say: tellMoments(frame, at, came) }
+        return { picture: await bytes.put(picture), width, height, say: [...told, ...tellMoments(frame, at, came)] }
       }
       if (cases) {
         const came = await hand.cases(job, frameOf(frame), { cases, at, scale })
         if (!came) return refuse('no_place', `there is no ${at} in the drawing at ${frame}`)
-        const say = tellCases(frame, at, came)
+        const say = [...told, ...tellCases(frame, at, came)]
         if (!came.picture) return refuse('no_place', ...say)
         const { picture, width, height } = came.picture
         return { picture: await bytes.put(picture), width, height, say }
       }
       const seen = await hand.look(job, frameOf(frame), at === undefined ? undefined : `[${MARK}="${at}"]`, scale)
       if (!seen) return refuse('no_place', `there is no ${at} in the drawing at ${frame}`)
-      const { picture, width, height, columns, scale: shrunk } = await fold(eyes, seen)
+      const { picture, width, height, columns, scale: shrunk } = await fold(eyes, seen), shown = shrunk * seen.scale
       const size = `${Math.round(seen.region.width)}x${Math.round(seen.region.height)}px`, cut = columns > 1 ? `, cut into ${columns} columns` : ''
-      return { picture: await bytes.put(picture), width, height, say: [`${at ?? 'the whole page'} at ${frame}, ${size}${cut}, shown at ${Math.round(shrunk * seen.scale * 100)}% of its size`] }
+      // Nearer to its own size than to twice that, it shows hardly more than the picture that came with the drawing.
+      const HALFWAY = 1.5, instead = scale === 2 && shown < HALFWAY ? [`a picture has no room for all of it at twice its size; name an element of up to ${AT_TWICE} with at, and that one is shown so`] : []
+      return { picture: await bytes.put(picture), width, height, say: [...told, `${at ?? 'the whole page'} at ${frame}, ${size}${cut}, shown at ${Math.round(shown * 100)}% of its size`, ...instead] }
     }),
     beside: ({ cells }) => inTurn(async () => {
       const pictures = await Promise.all(cells.map(async c => ({ ...c, picture: await bytes.find(c.picture, `the picture "${c.label}"`) })))

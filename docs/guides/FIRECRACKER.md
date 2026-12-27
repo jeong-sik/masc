@@ -1,0 +1,186 @@
+# Linux에서 Keeper를 Firecracker로 실행하기
+
+한 Keeper에 게스트 한 대를 할당한다. MASC와 Firecracker는 같은 Linux
+호스트에서 같은 일반 사용자로 실행한다. 기본 구성에는 네트워크 카드가 없다.
+명령과 파일은 [vsock](https://github.com/firecracker-microvm/firecracker/blob/main/docs/vsock.md)으로 오간다.
+이 구성에는 Docker 데몬, containerd, Kata, SSH 서버가 필요 없다.
+macOS 기본값은 `apple_container`다.
+
+## 호스트 준비
+
+- x86_64 또는 aarch64 Linux에서 KVM과 pidfd를 쓸 수 있어야 한다.
+  MASC 계정에는 `/dev/kvm` 읽기·쓰기 권한이 필요하다.
+  [Firecracker 설치 안내](https://github.com/firecracker-microvm/firecracker/blob/main/docs/getting-started.md)를 따라
+  호스트 아키텍처에 맞는 `firecracker`와 게스트 커널을 준비한다.
+- Python 3.11 이상, GNU coreutils, e2fsprogs(`mke2fs`)가 필요하다.
+  아래 명령은 MASC 소스 루트에서 실행한다. 서버 프로세스의 `PATH`에도
+  설치한 두 실행 파일과 `mke2fs`가 있어야 한다. 절대 경로로 지정한다.
+- 운영자가 신뢰하는 커널과 루트 파일시스템을 쓴다. 게스트 커널은
+  virtio block·vsock, ext4, devtmpfs 자동 마운트, tmpfs, procfs, sysfs,
+  devpts와 Landlock ABI 3 이상을 부팅 시점부터 지원해야 한다.
+  네트워크를 쓰면 virtio-net도 필요하다.
+- 전용 사용자 계정에서 실행한다. 이 구성이 `jailer`나 호스트 방화벽을
+  설치하지는 않는다. 신뢰 범위가 다른 사용자를 한 계정에서 함께 운영하기
+  전에 [운영 호스트 권고](https://github.com/firecracker-microvm/firecracker/blob/main/docs/prod-host-setup.md)를 검토한다.
+
+```bash
+mkdir -p "$HOME/.local/bin"
+python3 -m zipapp tools/firecracker -p '/usr/bin/env -S python3 -I' \
+  -o "$HOME/.local/bin/masc-firecracker"
+export PATH="$HOME/.local/bin:/usr/sbin:$PATH"
+masc-firecracker check
+```
+
+`{"ready": true}`는 호스트의 실행 조건을 확인했다는 뜻이다.
+게스트 부팅, shim, 네트워크 연결은 별도로 확인한다.
+저장소는 로그인 계정 홈 아래 `.local/share/masc/firecracker`다.
+`HOME`을 바꿔도 이동하지 않는다. 저장소는 소유자만 접근할 수 있어야 한다.
+홈부터 저장소까지 다른 계정이 쓸 수 있는 디렉터리나 심볼릭 링크가
+있으면 실행을 거절한다. 홈 경로가 길면 Unix 소켓 경로 제한도 확인한다.
+
+## 이미지 설치
+
+서버와 같은 소스에서 빌드한 Linux용 `masc-exec-shim`을
+[shim 설치 절차](../MICROVM-REMOTE-RUNBOOK.md#shim-받기)에 따라
+`<base>/.masc/microvm/shim/`에 둔다. 실행 파일과 호스트의 빌드 출처가
+다르면 게스트를 시작할 수 없다. 릴리스 바이너리는 함께 받은 SHA-256
+파일도 설치한다. 게스트의 CPU 아키텍처에 맞춰 설치한다.
+
+아래는 일반적인 `base` 이미지 예다. `kernel`과 `base`는 실제 절대 경로로
+바꾼다. 루트 파일시스템은 한 번만 만든다. 준비 단계에서만 rootless
+Podman을 사용한다. 이미 펼쳐 놓은 Linux 디렉터리가 있다면 두 Podman
+단계 대신 `sh scripts/firecracker/build-rootfs.sh --tree /path/to/root-tree "$rootfs"`를 실행한다.
+
+```bash
+base="$HOME/masc-workspace"
+kernel="$HOME/images/vmlinux"
+rootfs="$HOME/images/keeper-v1.ext4"
+ref=keeper-fc:v1
+podman build -t localhost/keeper-fc:v1 sandbox-images/base
+sh scripts/firecracker/build-rootfs.sh localhost/keeper-fc:v1 "$rootfs"
+masc-firecracker image import "$ref" --kernel "$kernel" --rootfs "$rootfs"
+masc-firecracker image inspect "$ref"
+masc sandbox-image promote --base-path "$base" --runtime firecracker base "$ref"
+```
+
+`build-rootfs.sh`는 새 루트에 `/sbin/masc-init`과 마운트 지점을 넣는다.
+사용자 이미지에는 `sh`, coreutils, `cmp`, `mount`, `ip`, `git`, `rg`와
+실제 명령에 필요한 프로그램을 넣는다. Podman의 환경 변수나 진입점은
+전달하지 않는다. `config/sandbox-images.toml`에 있는 이름에 맞춰
+실행 파일과 도구 디렉터리를 배치한다.
+
+커널과 루트 디스크는 한 태그로 복사한다. 같은 태그는 덮어쓸 수 없다.
+`masc-firecracker image list`로 태그를 확인한다.
+업데이트할 때는 새 태그를 가져와 `promote`한다. 되돌리려면 이전 태그를
+다시 지정한다. `masc setup`의 Firecracker 검사 전에 이 단계를 마친다.
+
+## Keeper 선언과 확인
+
+`<base>/.masc/config/keepers/linux-worker.toml`에 다음 내용을 넣는다.
+
+```toml
+[keeper]
+activation_mode = "manual"
+sandbox_profile = "microvm"
+microvm_backend = "firecracker"
+sandbox_image = "base"
+network_mode = "none"
+microvm_memory = "2g"
+microvm_cpus = 2
+instructions = "Inspect the assigned files and report the result."
+```
+
+대시보드의 Keeper 생성 화면이나 `masc keeper-create`에서도
+`--sandbox-profile microvm --microvm-backend firecracker --sandbox-image base --network-mode none`을
+선택할 수 있다. Linux에서는 백엔드를 명시한다.
+게스트를 쓸 첫 턴에 부팅한다. `Execute`로 `pwd`와 `id -u`를 실행한다.
+작업 경로는 `/masc-work/linux-worker`이고 UID는 MASC 계정의 UID다.
+`printf 'hello\n' > proof.txt`를 실행한 뒤 `Read`로 같은 파일을 읽는다.
+Keeper를 중지했다가 다시 시작한다. 이전 파일은 남고 `/tmp`는 비어 있어야 한다.
+정지한 게스트를 읽기 요청만으로 부팅하지 않는다.
+
+게스트는 세 디스크를 쓴다.
+
+| 장치 | 내용 | 수명 |
+|---|---|---|
+| `/dev/vda` | 읽기 전용 루트 | 이미지 태그 |
+| `/dev/vdb` | `/masc-work`에 붙이는 쓰기 가능한 ext4 | 작업 공간과 Keeper 이름 |
+| `/dev/vdc` | 읽기 전용 shim, 설정, 이번 부팅의 계정 자료 | 게스트 한 번의 부팅 |
+
+작업 디스크는 `<base>/.masc/config/runtime.toml`의
+`[sandbox] microvm_work_volume_size`만큼 주소 공간을 잡는 sparse 파일이다.
+새로 만들기 전에 정한다. 기존 크기나 소유권이 다르면 디스크를 보존하고
+기동을 거절한다. 파일이 커지면 실제 호스트 디스크도 그만큼 필요하다.
+서버가 바뀌면 기존 서버가 종료됐는지 확인한 뒤 같은 작업 디스크로 새로
+부팅한다. 일시 정지와 재기동은 작업 디스크를 보존한다.
+Keeper 해산 시에는 게스트를 제거한 뒤 소유권과 사용 여부를 확인해
+작업 디스크까지 지운다. 필요한 파일은 해산 전에 백업한다.
+
+## 네트워크를 쓰는 경우
+
+`none`에서는 루프백만 켠다. `policy`는 지원하지 않아 거절한다.
+`inherit`를 쓰려면 운영자가 [TAP과 라우팅](https://github.com/firecracker-microvm/firecracker/blob/main/docs/network-setup.md)을 먼저 준비한다.
+일반 사용자로 열 수 있는 전용 TAP 하나와 겹치지 않는 IPv4 주소가
+Keeper마다 필요하다. MASC가 호스트의 라우팅이나 방화벽을 바꾸지 않는다.
+워크스페이스 경로는 서버에 넘긴 절대 경로를 사용한다. 끝의 슬래시는 제외한다.
+
+```bash
+store="$HOME/.local/share/masc/firecracker"
+workspace=$(printf %s "$base" | md5sum | cut -d' ' -f1)
+mkdir -p "$store/networks/$workspace"
+```
+
+`$store/networks/$workspace/linux-worker.toml`에 실제 TAP 이름과
+주소를 적는다. 다음은 호스트 TAP 주소가 `172.20.10.1/30`인 예다.
+
+```toml
+tap = "fc-worker"
+address = "172.20.10.2/30"
+gateway = "172.20.10.1"
+```
+
+`runtime.toml`의 `[sandbox] microvm_dns`에 게스트에서 닿는 IPv4
+DNS 서버를 적고 Keeper의 `network_mode`를 `"inherit"`로 바꾼다.
+TAP, 게이트웨이, DNS가 잘못되면 해당 설정과 호스트 경로를 확인한다.
+주소를 공유하거나 실패한 연결을 호스트에서 대신 실행하지 않는다.
+
+## 상태 확인과 장애 진단
+
+```bash
+masc-firecracker list --workspace "$workspace"
+# 위 출력에서 해당 게스트의 id를 guest에 지정한다.
+masc-firecracker inspect --workspace "$workspace" "$guest"
+masc-firecracker logs --workspace "$workspace" --tail 30 "$guest"
+```
+
+- `list`는 런처가 확인한 게스트와 부팅 세대(`generation`)를 보여 준다.
+  `logs`에는 호스트 수명 주기만 남긴다. 콘솔이나 명령 본문은 저장하지 않는다.
+- API가 실행 중이어도 vsock 응답이 없으면 커널, `/sbin/masc-init`,
+  디스크 순서와 shim 출처를 확인한다. 게스트가 응답하지 않는 동안
+  같은 명령을 다른 경로로 다시 보내지 않는다.
+- API 소켓, 소유 프로세스, 볼륨 잠금이 일치하지 않으면 다른 게스트를
+  종료하지 않는다. 동시에 같은 작업 디스크를 연 서버가 있는지 확인한다.
+  디스크를 새로 포맷하거나 잠금 파일을 지우지 않는다.
+- 관리 중인 Keeper는 MASC에서 중지한다. 직접 중지해야 할 때는
+  작업을 먼저 멈추고 `masc-firecracker stop --workspace "$workspace" --generation "$generation" "$guest"`처럼
+  관찰한 세대를 지정한다. 중지한 기록과 디스크는 남는다.
+
+## 실제 부팅 시험
+
+GitHub의 수동 `Test` 워크플로에서 `suite`에
+`test_keeper_microvm_backend,test_keeper_sandbox_remote_agent_socket`을,
+`firecracker`에 `true`를 지정한다. 일회용 Linux x86_64 러너에서
+커널과 Firecracker의 SHA-256을 확인하고 새 루트 디스크로 부팅한다.
+`/dev/kvm`을 쓸 수 없으면 실패한다. 일반 PR에서는 실행하지 않는다.
+
+직접 확인할 때는 **일회용 Linux 계정**과 위에서 만든 커널·루트 디스크를 쓴다.
+동적 링크로 만든 shim이라면 게스트에도 같은 라이브러리가 필요하다.
+
+```bash
+opam exec -- dune build bin/main_eio.exe bin/masc_exec_shim.exe test/firecracker/firecracker_smoke.exe
+bash scripts/firecracker/smoke.sh "$kernel" "$rootfs"
+```
+
+시험은 임시 작업 공간의 Keeper에 명령과 바이너리 데이터를 보내고 종료 코드를
+확인한다. 두 번째 턴은 같은 게스트를 쓰고 재기동 뒤에는 작업 파일을 다시 읽는다.
+게스트와 작업 디스크는 정리한다. 가져온 시험 이미지 태그는 계정에 남는다.

@@ -94,22 +94,54 @@ export function gpTree(doc) {
     if (key === 'Rhythms') child(node, 'Rhythm').setAttribute('ref', ids[0])
     else field(node, key, ids.length ? ids.join(' ') : null)
   }
-  function shared(key, id) {
+  function countLinks(owner, key, counts) {
+    for (const id of links(owner, key)) {
+      if (id && id !== '-1') counts.set(id, (counts.get(id) ?? 0) + 1)
+    }
+  }
+  function shared(key, id, batch) {
+    if (batch) {
+      if (!batch.has(key)) {
+        const counts = new Map()
+        for (const owner of doc.getElementsByTagName(owners[key])) countLinks(owner, key, counts)
+        batch.set(key, counts)
+      }
+      return batch.get(key).get(id) > 1
+    }
     let count = 0
     for (const owner of doc.getElementsByTagName(owners[key]))
       for (const link of links(owner, key)) if (link === id && ++count > 1) return true
     return false
   }
-  function at(parent, key, index, edit = false) {
+  function at(parent, key, index, edit = false, batch) {
     if (!parent) return null
     const ids = links(parent, key), id = ids[index], node = row(key, id)
-    if (!node || !edit || !shared(key, id)) return node
+    if (!node || !edit || !shared(key, id, batch)) return node
     const copy = create(key, node)
     ids[index] = attr(copy, 'id')
     setLinks(parent, key, ids)
+    if (batch) {
+      // Redirecting one link removes a use of this row. The copied row
+      // itself adds a use of each child, including any already indexed.
+      const counts = batch.get(key)
+      counts.set(id, counts.get(id) - 1)
+      counts.set(ids[index], 1)
+      for (const [table, children] of batch) {
+        if (owners[table] === copy.localName) countLinks(copy, table, children)
+      }
+    }
     return copy
   }
-  return { doc, root, order, masters, row, create, at, setLinks }
+  return { doc, root, order, masters, row, create, at, setLinks, harmony: new WeakMap() }
+}
+
+// Resolve all destinations before giving the editor any mutable nodes.
+// Only at() can change links inside this pass. A range edit can later
+// replace master bars directly, so never keep counts on the document.
+export function editableHeads(tree, score, positions) {
+  const batch = new Map()
+  const indexed = { ...tree, at: (parent, key, i, edit) => tree.at(parent, key, i, edit, batch) }
+  return positions.map(pos => gpPlace(indexed, score, pos, 'note').head)
 }
 
 // alphaTab creates an empty voice for each -1 slot. Beat and note lists

@@ -151,5 +151,5 @@ export function writtenTools({ archive, position, select, report, fail, apply, r
     action('fillBars').disabled = !changes || blocked
     host.scrollTop = scroll
   }
-  return { command, draw }
+  return { command, draw, hasCopy: () => !!block }
 }

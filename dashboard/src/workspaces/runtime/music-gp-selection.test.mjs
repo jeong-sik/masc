@@ -5,7 +5,7 @@ import * as zip from 'fflate'
 import { showGpEditor } from '../../../../tools/alphatex/studio-web/gp-editor.mjs'
 import { playedSelection, selectedBars } from '../../../../tools/alphatex/studio-web/gp-selection.mjs'
 
-function editor() {
+function editor({ command, project } = {}) {
   const host = document.createElement('section')
   document.body.append(host)
   const modal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal')
@@ -17,6 +17,7 @@ function editor() {
   const plays = []
   const bridge = {
     notationEngine: engine, signal: new AbortController().signal,
+    command, encode: data => data,
     drawScore(paper, score) {
       current = score
       paper.replaceChildren()
@@ -25,7 +26,7 @@ function editor() {
     createPlayer() { return { stop() {}, close() {}, play(make, wish, start) { plays.push({ start, repeat: wish.repeat }) } } },
   }
   const bytes = String.raw`\track "Test" \instrument 25 :4 0.1 r r r | 0.1 r r r | 0.1 r r r`
-  const panel = showGpEditor(host, { bridge, zip, bytes, title: 'Three', position: {}, saved() {}, closed() {} })
+  const panel = showGpEditor(host, { bridge, zip, bytes, title: 'Three', position: {}, project, saved() {}, closed() {} })
   onTestFinished(() => {
     panel.destroy()
     host.remove()
@@ -86,6 +87,142 @@ it('checks and fills only the selected voice on the stored measures in one undo 
   expect(action('fillBars').disabled).toBe(true)
   pick('undo').click()
   expect(voice().beats).toHaveLength(3)
+})
+
+it('confirms pending frets before applying the assigned command and rejects collisions', () => {
+  const storageKey = 'masc.music.gp.shortcuts'
+  onTestFinished(() => window.localStorage.removeItem(storageKey))
+  const { host, key, current, pick, panel } = editor()
+  const note = () => current().tracks[0].staves[0].bars[0].voices[0].beats[0].notes[0]
+  const command = id => host.querySelector('[data-command=' + id + ']')
+  const find = value => {
+    command('search').value = value
+    command('search').dispatchEvent(new Event('input'))
+  }
+  const bind = value => {
+    command('binding').value = value
+    command('binding').dispatchEvent(new Event('change'))
+  }
+  key('?')
+  find('팜 뮤트')
+  expect(command('matches').firstElementChild.dataset.commandId).toBe('mark.PalmMuted')
+  bind('p')
+  find('let ring')
+  bind('p')
+  expect(command('binding').value).toBe('')
+  command('close').click()
+  expect(document.activeElement).toBe(pick('paper'))
+  key('5')
+  key('p')
+  expect(note()).toMatchObject({ fret: 5, isPalmMute: true, isLetRing: false })
+  key('z', { ctrlKey: true })
+  expect(note()).toMatchObject({ fret: 5, isPalmMute: false })
+  key('1')
+  key('z', { ctrlKey: true })
+  expect(note().fret).toBe(5)
+  pick('undo').click()
+  expect(panel.dirty()).toBe(false)
+  key('ArrowDown')
+  key('e', { ctrlKey: true })
+  find('palm mute')
+  expect(command('matches').firstElementChild.getAttribute('aria-disabled')).toBe('true')
+  command('matches').firstElementChild.click()
+  expect(command('search')).toBeTruthy()
+  expect(panel.dirty()).toBe(false)
+  bind('')
+  command('close').click()
+  key('ArrowUp')
+  key('p')
+  expect(panel.dirty()).toBe(false)
+})
+
+it('keeps the command dialog usable with unreadable preferences and ignores repeats and IME', () => {
+  const storageKey = 'masc.music.gp.shortcuts'
+  window.localStorage.setItem(storageKey, JSON.stringify([['save', 'r']]))
+  onTestFinished(() => window.localStorage.removeItem(storageKey))
+  const { host, pick, key, current } = editor()
+  key('?', { repeat: true })
+  key('?', { isComposing: true })
+  expect(host.querySelector('[data-command=search]')).toBeNull()
+  pick('commands').click()
+  const search = host.querySelector('[data-command=search]')
+  search.value = 'insert measure'
+  search.dispatchEvent(new Event('input'))
+  search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  expect(current().masterBars).toHaveLength(4)
+  expect(pick('bar').value).toBe('2')
+  expect(document.activeElement).toBe(pick('paper'))
+})
+
+it('keeps harmony attached to the written range, auditions without an edit and saves only explicit changes', async () => {
+  let resolveSave
+  const command = vi.fn(() => new Promise(resolve => { resolveSave = resolve }))
+  const { host, panel, key, plays, current, pick } = editor({ command })
+  const part = () => current().tracks[0].staves[0]
+  const field = id => host.querySelector('[data-compose=' + id + ']')
+  const taps = () => part().bars.map(bar => bar.voices[0].beats[0].notes.map(n => n.realValue))
+  host.querySelector('[data-panel=compose]').click()
+  expect(pick('compose').hidden).toBe(false)
+  const fret = host.querySelector('[data-string="2"][data-fret="6"]')
+  fret.click()
+  expect(plays).toHaveLength(1)
+  expect(panel.dirty()).toBe(false)
+  expect(command).not.toHaveBeenCalled()
+  key('ArrowRight', { shiftKey: true })
+  expect(pick('compose').hidden).toBe(false)
+  field('tonic').value = 'C'
+  field('scale').value = 'major'
+  field('chord').value = 'C'
+  field('apply').click()
+  expect(fret.dataset.tone).toBe('tension')
+  expect(taps()).toEqual([[64], [64], [64]])
+  field('genre').value = 'rock'
+  field('genre').dispatchEvent(new Event('change'))
+  const hear = host.querySelector('button[data-idea]')
+  hear.click()
+  expect(plays).toHaveLength(2)
+  const prior = current()
+  host.querySelector('[data-insert-idea]').click()
+  expect(pick('bar').value).toBe('3')
+  expect(taps()[2]).toContain(Number(hear.dataset.pitch))
+  expect(taps()[2]).toHaveLength(2)
+  expect(prior.tracks[0].staves[0].bars[2].voices[0].beats[0].notes).toHaveLength(1)
+  pick('undo').click()
+  expect(pick('bar').value).toBe('2')
+  expect(taps()[2]).toEqual([64])
+  pick('save').click()
+  expect(command).toHaveBeenCalledTimes(1)
+  const request = command.mock.calls[0][0]
+  expect(request.gpHarmony).toEqual([0, 1].map(index => ({ index, tonic: 'C', scale: 'major', chord: 'C' })))
+  expect(pick('compose').inert).toBe(true)
+  resolveSave({ id: 'studio-copy', kind: 'gp', title: 'Saved' })
+  await vi.waitFor(() => expect(panel.dirty()).toBe(false))
+  expect(pick('compose').inert).toBe(false)
+  pick('undo').click()
+  expect(panel.dirty()).toBe(true)
+  expect(field('reset').disabled).toBe(true)
+})
+
+it('switches from a TAB-only staff to two piano staves without carrying a blank view or a fret number', () => {
+  const { host, field, action, pick, current } = editor()
+  pick('profile').value = 'tab'
+  pick('profile').dispatchEvent(new Event('change'))
+  host.querySelector('[data-panel=track]').click()
+  field('newTrackKind').value = 'piano'
+  field('newTrackKind').dispatchEvent(new Event('change'))
+  action('addTrack').click()
+  expect(pick('staff').options).toHaveLength(2)
+  expect(pick('profile').value).toBe('score-tab')
+  expect(pick('profile').querySelector('[value=tab]').disabled).toBe(true)
+  host.querySelector('[data-panel=compose]').click()
+  const piano = host.querySelector('.ms-chromatic')
+  const target = piano.querySelector('[data-pitch="60"]')
+  host.querySelector('[data-compose=write]').click()
+  target.click()
+  const inserted = current().tracks[1].staves[0].bars[0].voices[0].beats[0].notes
+  expect(inserted.map(n => [n.isStringed, n.realValue])).toEqual([[false, 60]])
+  pick('undo').click()
+  expect(current().tracks[1].staves[0].bars[0].voices[0].beats[0].notes).toHaveLength(0)
 })
 
 it('resolves a played window without including a skipped first ending', () => {

@@ -1,0 +1,102 @@
+import { compositionPanel } from './composition-panel.mjs'
+import { compositionAudition, passageMidi } from './composition-audition.mjs'
+import { pitchName } from './piano-roll.mjs'
+import { writtenCoach } from './gp-coach.mjs'
+import { writtenMusic } from './gp-composition.mjs'
+import { writtenNote, writtenPassage, writtenTransition } from './gp-composition-audition.mjs'
+import { selectedBars } from './gp-selection.mjs'
+import { harmonySpans, mixedBars } from './gp-harmony.mjs'
+import { harmonyOf } from './gp-harmony-edit.mjs'
+
+export function compositionTools(host, { bridge, zip, archive, active, apply, setHarmony, pause, report, fail }) {
+  const heading = document.createElement('p')
+  heading.dataset.gp = 'harmonyInfo'
+  const holder = document.createElement('div')
+  const invited = document.createElement('div')
+  host.append(heading, holder, invited)
+  const connected = bridge.arrangements?.question && bridge.keeperAccess?.list
+  const coach = connected ? writtenCoach(invited, { ...bridge, active }) : null
+  const samples = compositionAudition(bridge, {
+    pause, failed: fail,
+    status(text, before) { report(text, false, before) },
+  })
+  const localId = crypto.randomUUID()
+  let current, music, state, pos, open = false
+
+  // Capture the revision now. A slow player can request its bytes later,
+  // when a different location or a different GP revision is on screen.
+  function listen(make, label) {
+    const source = current
+    const selection = pos
+    samples.listen(async () => {
+      if (!active() || !open || source !== archive.current || pos !== selection)
+        throw new Error('악보가 바뀌었습니다. 다시 재생하세요.')
+      return make()
+    }, label)
+  }
+  const panel = compositionPanel(holder, {
+    preview(note) {
+      listen(() => writtenNote(current, pos, note, state), pitchName(note.pitch) + ' 미리 듣는 중')
+    },
+    insert(note) {
+      try {
+        const plan = music.insert(pos, note)
+        apply(plan.change, plan.move)
+      } catch (error) { fail(error) }
+    },
+    setSection: choice => setHarmony(selectedBars(pos), choice),
+    transition(note) {
+      listen(() => writtenTransition(current, pos, music.insert(pos, note), { engine: bridge.notationEngine, zip }),
+        '앞 마디와 ' + pitchName(note.pitch) + ' 이어 듣는 중')
+    },
+    compareHere: () => listen(() => writtenPassage(archive, pos), 'A · 선택한 트랙의 첫 연주'),
+    compareThere(reference, { firstTick, lastTick, endTick, trackId }) {
+      listen(() => passageMidi(reference, reference, { startTick: firstTick, lastAttackTick: lastTick, endTick }, [trackId]),
+        'B · ' + reference.title + '의 비슷한 구간')
+    },
+    list: signal => bridge.command({ op: 'list' }, signal),
+    open: (id, signal) => bridge.command({ op: 'open', id }, signal),
+    ask: coach?.ask, stopSample: samples.stop,
+  })
+
+  function update({ position, project, busy, visible }) {
+    const changed = current !== archive.current
+    if (changed || pos !== position) samples.stop()
+    pos = position
+    coach?.update({ project, current: archive.current, pos, busy, dirty: archive.dirty })
+    if (!visible) {
+      if (open) { samples.stop(); panel.update(null) }
+      open = false
+      return
+    }
+    if (!open) panel.expand()
+    open = true
+    try {
+      if (changed) {
+        music = writtenMusic(archive.current)
+        current = archive.current
+      }
+      const choices = harmonyOf(current.tree)
+      const mixed = mixedBars(choices)
+      const span = selectedBars(pos)
+      const sections = harmonySpans(choices, music.bars)
+      const selection = music.state(pos, sections)
+      state = { ...selection, busy, song: { ...selection.song, id: project?.id ?? localId },
+        mixedSelection: mixed.some(bar => bar > span.first && bar <= span.last + 1) }
+      panel.update(state)
+      const percussion = current.score.tracks[pos.track].staves[pos.staff].isPercussion
+      heading.classList.toggle('is-error', mixed.length > 0)
+      heading.textContent = mixed.length ? mixed.join(', ') + '마디의 음계 설정이 다릅니다. 마디를 골라 지정하거나 해제하세요.'
+        : percussion ? '음계와 지판은 음높이가 있는 보표에서 열립니다.'
+          : '음계와 코드는 Studio 사본에 저장됩니다. 내려받은 GP에는 포함되지 않습니다.'
+    } catch (error) {
+      panel.update(null)
+      heading.classList.add('is-error')
+      heading.textContent = error.message
+    }
+  }
+  return {
+    update, stop: samples.stop,
+    destroy() { open = false; panel.destroy(); coach?.destroy(); samples.close() },
+  }
+}

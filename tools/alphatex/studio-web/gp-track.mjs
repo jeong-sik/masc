@@ -26,6 +26,11 @@ export function trackName(value) {
   return value.trim()
 }
 
+export function trackRgb(value) {
+  if (typeof value !== 'string' || !/^#[0-9a-f]{6}$/iu.test(value)) throw new Error('트랙 색을 선택하세요.')
+  return [1, 3, 5].map(i => Number.parseInt(value.slice(i, i + 2), 16))
+}
+
 function setStrip({ part, staff }, changes) {
   const info = staff.track.playbackInfo
   const rse = child(part, 'RSE')
@@ -126,9 +131,8 @@ export function setTrack(pos, changes) {
           field(part, 'ShortName', expected.shortName)
           break
         case 'color':
-          if (typeof value !== 'string' || !/^#[0-9a-f]{6}$/iu.test(value)) throw new Error('트랙 색을 선택하세요.')
+          field(part, 'Color', trackRgb(value).join(' '))
           expected.color = value.toLowerCase()
-          field(part, 'Color', [1, 3, 5].map(i => Number.parseInt(value.slice(i, i + 2), 16)).join(' '))
           break
         case 'state':
           if (typeof value !== 'string' || !Object.hasOwn(playbackStates, value)) throw new Error('트랙 재생 방식을 선택하세요.')

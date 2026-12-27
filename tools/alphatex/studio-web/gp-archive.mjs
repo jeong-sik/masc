@@ -1,4 +1,5 @@
 import { gpTree } from './gp-tree.mjs'
+import { assignHarmony, bindHarmony, harmonyOf } from './gp-harmony-edit.mjs'
 import { parseAlphaTex } from './score-formats.mjs'
 import { hasXmlOpening, sourceHeadings } from './musicxml-header.mjs'
 import { scorePerformance } from '../score-performance.mjs'
@@ -33,7 +34,7 @@ function unpack(bytes, zip, limit) {
 
 // Keep unfamiliar GPIF elements, fonts, audio, and stylesheet files. Passing
 // every edition through a fresh GP7 exporter would rebuild these from scratch.
-export function openGpArchive(source, { engine, zip }) {
+export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
   const archiveId = Symbol('GP')
   const limit = new engine.Settings().importer.maxDecodingBufferSize
   const read = bytes => engine.importer.ScoreLoader.loadScoreFromBytes(bytes, new engine.Settings())
@@ -49,14 +50,14 @@ export function openGpArchive(source, { engine, zip }) {
   const path = entries[0]
   const before = [], after = []
   let serial = 0, saved = 0
-  const initial = () => ({ archiveId, tree: xmlOf(files[path]), bytes: original, score: read(original), id: 0,
+  const initial = (id, choices) => ({ archiveId, tree: bindHarmony(xmlOf(files[path]), choices), bytes: original, score: read(original), id,
     views: trackViews(files) })
-  let state = initial()
+  let state = initial(0, harmony)
   if (input && (input.masterBars.length !== state.score.masterBars.length || input.tracks.length !== state.score.tracks.length))
     throw new Error('GP로 옮기는 동안 마디나 트랙 수가 달라졌습니다. 원본을 확인하세요.')
 
-  function candidate(xml, id, views) {
-    const tree = xmlOf(xml)
+  function candidate(xml, id, views, choices) {
+    const tree = bindHarmony(xmlOf(xml), choices)
     const bytes = zip.zipSync({ ...files, ...views, [path]: xml })
     const score = read(bytes)
     if (score.masterBars.length !== tree.masters.length || score.tracks.length !== tree.order.length)
@@ -64,12 +65,20 @@ export function openGpArchive(source, { engine, zip }) {
     return { archiveId, tree, bytes, score, id, views }
   }
   function checkpoint() {
-    return { id: state.id, compressed: zip.deflateSync(bytesOf(state.tree.doc)), views: state.views }
+    return { id: state.id, compressed: state.bytes === original ? null : zip.deflateSync(bytesOf(state.tree.doc)),
+      views: state.views, choices: harmonyOf(state.tree) }
+  }
+  function commit(next) {
+    before.push(checkpoint())
+    after.length = 0
+    serial = next.id
+    state = next
   }
   function restore(source, destination) {
     const entry = source.at(-1)
     if (!entry) return
-    const next = entry.id === 0 ? initial() : candidate(zip.inflateSync(entry.compressed), entry.id, entry.views)
+    const next = entry.compressed === null ? initial(entry.id, entry.choices)
+      : candidate(zip.inflateSync(entry.compressed), entry.id, entry.views, entry.choices)
     destination.push(checkpoint())
     source.pop()
     state = next
@@ -83,18 +92,22 @@ export function openGpArchive(source, { engine, zip }) {
     saved(id) { saved = id },
     undo() { restore(before, after) },
     redo() { restore(after, before) },
+    setHarmony(span, choice) {
+      // This changes the Studio sheet alone. Leave even the original GP ZIP
+      // bytes untouched when there is no change to a note or layout.
+      const tree = bindHarmony({ ...state.tree, harmony: new WeakMap() }, harmonyOf(state.tree))
+      assignHarmony(span, choice)(tree)
+      commit({ ...state, tree, id: serial + 1 })
+    },
     // An edit only sees a private copy. Don't consume an undo slot or replace
     // the redo chain until both the GP reader and the edit agree on the file.
     edit(change) {
-      const draft = gpTree(state.tree.doc.cloneNode(true))
+      const draft = bindHarmony(gpTree(state.tree.doc.cloneNode(true)), harmonyOf(state.tree))
       const views = trackViews(state.views)
       const check = change(draft, state.score, views, archiveId)
-      const next = candidate(bytesOf(draft.doc), serial + 1, views)
+      const next = candidate(bytesOf(draft.doc), serial + 1, views, harmonyOf(draft))
       check?.(next)
-      before.push(checkpoint())
-      after.length = 0
-      serial = next.id
-      state = next
+      commit(next)
     },
     performance({ listen = false, part } = {}) {
       const score = read(state.bytes)

@@ -54,6 +54,7 @@ export const beatMarks = [
   { key: 'UserTransposedPitchStemOrientation', label: '기둥', options: { Upward: '위로', Downward: '아래로' } },
 ]
 const all = new Map([...noteMarks, ...beatMarks].map(item => [item.key, item]))
+export const stringMark = key => ['HopoOrigin','PalmMuted','HarmonicType','SlideIn','SlideOut','ShowStringNumber'].includes(key)
 const target = (place, item) => noteMarks.includes(item) ? place.head : place.pulse
 
 export function readMark(place, item) {
@@ -76,8 +77,7 @@ export function setMark(pos, key, value) {
     const place = gpPlace(tree, score, pos, isNote ? 'note' : 'beat')
     const node = target(place, item)
     if (!node) throw new Error(isNote ? '음표를 먼저 고르세요.' : '박을 먼저 고르세요.')
-    if (value && ['HopoOrigin','PalmMuted','HarmonicType','SlideIn','SlideOut','ShowStringNumber'].includes(key)
-        && !property(node, 'String')) throw new Error('줄과 프렛이 있는 음표에서 지정하세요.')
+    if (value && stringMark(key) && !property(node, 'String')) throw new Error('줄과 프렛이 있는 음표에서 지정하세요.')
     if (item.slide) {
       const bits = (Number(textOf(property(node, 'Slide'), 'Flags')) & ~item.slide) | Number(value)
       setProperty(node, 'Slide', 'Flags', bits || null)

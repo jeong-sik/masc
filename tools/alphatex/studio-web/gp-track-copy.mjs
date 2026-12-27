@@ -1,6 +1,6 @@
-import { append, attr, children, field, gpPlace, one, refs, textOf } from './gp-tree.mjs'
+import { append, attr, children, field, gpPlace, one, textOf } from './gp-tree.mjs'
 import { anotherBar } from './gp-rhythm.mjs'
-import { appendTrackView } from './gp-track-views.mjs'
+import { applyTrackPlan, trackPlan } from './gp-track-order.mjs'
 import { midiConnections, trackName } from './gp-track.mjs'
 import { drumChannel } from './harmony.mjs'
 
@@ -39,67 +39,33 @@ function clearPerformance(part) {
   }
 }
 
-function sameNotes(source, copy) {
-  return source.voices.length === copy.voices.length && source.voices.every((voice, i) => {
-    const other = copy.voices[i]
-    return voice.beats.length === other.beats.length && voice.beats.every((beat, j) => {
-      const target = other.beats[j]
-      return beat.playbackDuration === target.playbackDuration && beat.notes.length === target.notes.length
-        && beat.notes.every((note, k) => note.realValue === target.notes[k].realValue)
-    })
-  })
+// A new instrument and a copy both need a new track identity and a route
+// that cannot change the sound of an existing part.
+export function createPart(tree, score, source, part, name, empty) {
+  const title = trackName(name)
+  const route = routeFor(score, source)
+  const copy = tree.create('Tracks', part)
+  field(copy, 'Name', title)
+  field(copy, 'ShortName', '')
+  const connections = midiConnections(copy)
+  if (!connections.length) connections.push(append(copy, 'MidiConnection'))
+  for (const connection of connections) {
+    field(connection, 'Port', route.port)
+    field(connection, 'PrimaryChannel', route.primaryChannel)
+    field(connection, 'SecondaryChannel', route.secondaryChannel)
+  }
+  if (empty) clearPerformance(copy)
+  return { id: attr(copy, 'id'), source, name: title, route, empty }
 }
 
-// Append without moving the existing track IDs, staff slots or automation
-// addresses. The new bars and voices own their links to copy-on-write beats.
 export function copyTrack(pos, { name, empty }) {
   return (tree, score, views) => {
+    const plan = trackPlan(tree, score)
     const { part, staff } = gpPlace(tree, score, pos)
-    const source = staff.track, title = trackName(name)
-    const count = score.tracks.length
-    const route = routeFor(score, source)
-    const slots = score.tracks.reduce((sum, item) => sum + item.staves.length, 0)
-    const first = score.tracks.slice(0, pos.track).reduce((sum, item) => sum + item.staves.length, 0)
-    if (typeof empty !== 'boolean' || tree.order.length !== count || new Set(tree.order).size !== count)
-      throw new Error('복제할 트랙을 확인하세요.')
-    appendTrackView(views, count, pos.track)
-    const copy = tree.create('Tracks', part)
-    field(copy, 'Name', title)
-    field(copy, 'ShortName', '')
-    const connections = midiConnections(copy)
-    if (!connections.length) connections.push(append(copy, 'MidiConnection'))
-    for (const connection of connections) {
-      field(connection, 'Port', route.port)
-      field(connection, 'PrimaryChannel', route.primaryChannel)
-      field(connection, 'SecondaryChannel', route.secondaryChannel)
-    }
-    if (empty) clearPerformance(copy)
-    tree.setLinks(one(tree.root, 'MasterTrack'), 'Tracks', [...tree.order, attr(copy, 'id')])
-    for (const master of tree.masters) {
-      const bars = refs(master, 'Bars')
-      if (bars.length !== slots || bars.includes('-1')) throw new Error('마디마다 모든 보표가 있어야 트랙을 추가할 수 있습니다.')
-      const added = bars.slice(first, first + source.staves.length).map(id => anotherBar(tree, id, empty))
-      tree.setLinks(master, 'Bars', [...bars, ...added])
-    }
-    return reopened => {
-      const track = reopened.score.tracks[count]
-      const sound = { ...route, program: source.playbackInfo.program, bank: source.playbackInfo.bank, volume: source.playbackInfo.volume,
-        balance: source.playbackInfo.balance, isMute: source.playbackInfo.isMute, isSolo: source.playbackInfo.isSolo }
-      if (reopened.score.tracks.length !== count + 1 || track.name !== title
-        || Object.entries(sound).some(([key, value]) => track.playbackInfo[key] !== value)
-        || track.isVisibleOnMultiTrack !== source.isVisibleOnMultiTrack
-        || track.staves.length !== source.staves.length)
-        throw new Error('다시 연 트랙의 설정이 달라져 추가를 취소했습니다.')
-      for (const [i, staff] of track.staves.entries()) {
-        const original = source.staves[i]
-        if (staff.bars.length !== tree.masters.length || staff.bars.length !== original.bars.length
-          || staff.isPercussion !== original.isPercussion || staff.capo !== original.capo
-          || staff.showStandardNotation !== original.showStandardNotation || staff.showTablature !== original.showTablature
-          || staff.showSlash !== original.showSlash || staff.showNumbered !== original.showNumbered
-          || staff.tuning.length !== original.tuning.length || staff.tuning.some((n, j) => n !== original.tuning[j])
-          || staff.bars.some((bar, j) => empty ? !bar.isEmpty : !sameNotes(original.bars[j], bar)))
-          throw new Error('다시 연 트랙의 보표나 음표가 달라져 추가를 취소했습니다.')
-      }
-    }
+    const original = plan[pos.track]
+    if (!original || typeof empty !== 'boolean') throw new Error('복제할 트랙을 확인하세요.')
+    const entry = createPart(tree, score, staff.track, part, name, empty)
+    plan.push({ ...entry, view: original.view, bars: ids => original.bars(ids).map(id => anotherBar(tree, id, empty)) })
+    return applyTrackPlan(tree, score, views, plan)
   }
 }

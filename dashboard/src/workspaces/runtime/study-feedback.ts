@@ -236,8 +236,9 @@ function Progress({ data, practice }: { data: StudyResults; practice: (topic: st
 type PracticeStart = { readonly item: string } | { readonly topic: string } | null
 type View = { readonly kind: 'round' | 'history' } | { readonly kind: 'recall'; readonly from: PracticeStart }
 
-export function StudyFeedback({ data, askId, onLeave }: {
+export function StudyFeedback({ data, askId, onLeave, onHistory, history = 'ready' }: {
   data: StudyResults; askId: string | null; onLeave: () => void
+  onHistory?: () => void; history?: 'ready' | 'loading' | 'failed'
 }) {
   const [view, setView] = useState<View>({ kind: askId === null ? 'history' : 'round' })
   const practice = (from: PracticeStart) => setView({ kind: 'recall', from })
@@ -257,6 +258,7 @@ export function StudyFeedback({ data, askId, onLeave }: {
     <button type="button" aria-pressed=${view.kind === id}
       onClick=${() => {
         if (view.kind === id) return
+        if (id === 'history') onHistory?.()
         if (id === 'recall') practice(null)
         else setView({ kind: id })
       }}>${label}</button>`
@@ -274,7 +276,9 @@ export function StudyFeedback({ data, askId, onLeave }: {
       ${topic !== null && deck.length < data.review.length && html`
         <button type="button" onClick=${() => practice(null)}>모든 주제 복습</button>`}
     </div>
-    ${view.kind === 'recall' ? html`<${Recall} key=${JSON.stringify(topic)} entries=${deck} startAt=${startAt} onLeave=${onLeave} />` : html`
+    ${view.kind === 'history' && history !== 'ready'
+      ? html`<p role="status">${history === 'failed' ? '전체 기록을 받지 못했습니다. 다시 읽어 주세요.' : '전체 풀이와 주제별 점수를 불러오는 중…'}</p>`
+      : view.kind === 'recall' ? html`<${Recall} key=${JSON.stringify(topic)} entries=${deck} startAt=${startAt} onLeave=${onLeave} />` : html`
       ${view.kind === 'history' && html`<${Progress} data=${data} practice=${(name: string) => practice({ topic: name })} />`}
       ${answers.length === 0 && html`<p role="status">${view.kind === 'round'
         ? '답을 기록했습니다. 이 회차의 풀이가 도착하면 여기에 표시합니다.'

@@ -69,7 +69,7 @@ function fixture({ permission, rejected, deferred } = {}) {
       } };
     },
   });
-  for (const module of ["live_tools", "live_audio"]) {
+  for (const module of ["live_tools", "live_peer", "live_audio"]) {
     vm.runInContext(readFileSync(join(__dirname, "../../radio/site", module + ".js"), "utf8"), env);
   }
   function start(mode) {

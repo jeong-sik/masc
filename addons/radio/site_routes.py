@@ -25,6 +25,7 @@ _SCRIPTS = (
     "replay.js",
     "notes.js",
     "live_tools.js",
+    "live_peer.js",
     "live_audio.js",
     "live_room.js",
     "request_receipts.js",

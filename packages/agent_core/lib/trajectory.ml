@@ -84,7 +84,6 @@ type parser_state =
   ; p_prompt : string
   ; p_started_at : float
   ; p_finished_at : float option
-  ; p_success : bool
   ; p_error_msg : string option
   ; p_pending_tools : tool_acc list InvocationMap.t
   ; p_steps : step list
@@ -96,7 +95,6 @@ let initial_state =
   ; p_prompt = ""
   ; p_started_at = 0.0
   ; p_finished_at = None
-  ; p_success = true
   ; p_error_msg = None
   ; p_pending_tools = InvocationMap.empty
   ; p_steps = []
@@ -235,12 +233,8 @@ let of_raw_trace_records (records : Raw_trace.record list) : trajectory =
                | Some _ | None -> record_unmatched_finish ()))
          | Native_tool_started | Native_tool_finished -> st
          | Run_finished ->
-           let p_success, p_error_msg =
-             match r.error with
-             | Some e -> false, Some e
-             | None -> st.p_success, st.p_error_msg
-           in
-           let st' = { st with p_finished_at = Some r.ts; p_success; p_error_msg } in
+           let p_error_msg = if Option.is_some r.error then r.error else st.p_error_msg in
+           let st' = { st with p_finished_at = Some r.ts; p_error_msg } in
            (match r.final_text with
             | Some text when text <> "" ->
               let already_has_final =
@@ -291,7 +285,7 @@ let of_raw_trace_records (records : Raw_trace.record list) : trajectory =
   ; steps = sorted_steps
   ; started_at = final_state.p_started_at
   ; finished_at = final_state.p_finished_at
-  ; success = final_state.p_success
+  ; success = Option.is_none final_state.p_error_msg
   ; error = final_state.p_error_msg
   }
 ;;

@@ -1667,6 +1667,9 @@ select:not([multiple]):is(:not([size]), [size=""], [size="0"], [size="1"]) {
   /* Allow a picker to keep a larger target set by its view. */
   :where(&) { min-block-size: var(--btn-h); }
 
+  /* WebKit can include the full option label in the parent's scroll width
+     even when the closed picker fits. Leave list boxes scrollable. */
+  overflow: hidden;
   text-overflow: ellipsis;
   padding-inline: var(--sp-3);
 

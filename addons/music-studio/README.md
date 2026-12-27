@@ -4,7 +4,7 @@ Music Studio is a native Lane Add-on for the workspace's music library. Its work
 
 See [악보에서 연주하고 구간별로 작곡하기](../../docs/guides/MUSIC-STUDIO-SCORE.md) for the Dashboard score editor, TAB, bar and track changes, scales, the fretboard, comparison and questions for an invited Keeper.
 
-See [GP 기보 편집, 악기 입력과 인쇄](../../docs/guides/MUSIC-STUDIO-GP.md) for written measures, voices, techniques, MusicXML and AlphaTex import, GP copies, practice with local backing, MIDI step input, the tuner and print settings. Install matching versions of the Dashboard and the Music add-on to use the GP editor.
+See [GP 기보 편집, 악기 입력과 인쇄](../../docs/guides/MUSIC-STUDIO-GP.md) for written measures, passage editing, voices, techniques, MusicXML and ASCII TAB exchange, GP copies, practice with local backing, MIDI step input, the tuner and print settings. The Dashboard renders the current MIDI mix or one part to WAV. Install matching versions of the Dashboard and the Music add-on to use the GP editor.
 
 ## Install in a workspace
 

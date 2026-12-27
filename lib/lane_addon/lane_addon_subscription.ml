@@ -281,7 +281,6 @@ let producer ~keeper_caller ~access bindings s =
   let* candidates = live (List.filter matches readable) in
   match candidates with
   | [value] ->
-      let* () = Lane_addon_retained_binding.authorize_retained_read ~keeper_caller ~bindings ~access value in
       let* instance = get "instance_id" text value in
       let* sequence = get "observation_seq" integer value in
       let* package = field "package" value in

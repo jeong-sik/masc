@@ -16,9 +16,6 @@ import type { WikiPageData, WikiSource } from './types'
 
 export interface CasConflictState {
   readonly serverPage: WikiPageData
-  readonly localBody: string
-  readonly localTitle: string
-  readonly localSummary: string
   readonly message: string
 }
 

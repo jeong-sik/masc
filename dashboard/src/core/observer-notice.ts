@@ -62,6 +62,14 @@ export type ServerRead =
   | 'artifact_checks'
   /** The memory the Keepers share: `Query.worldMemory`, and what changed in it over a time window. */
   | 'world_memory'
+  /** The tools and how often each was called, `Query.dashboardTools`. */
+  | 'tool_catalog'
+  /** The tool calls of a time window: `Query.toolSeries` and `Query.toolQuality`. */
+  | 'tool_calls'
+  /** The snapshot the server published last, `Query.skills`. It counts no use of a skill. */
+  | 'skill_catalog'
+  /** The MCP clients, `Query.mcpClients`. */
+  | 'mcp_clients'
 
 type ReadsByName = Readonly<Record<string, readonly ServerRead[]>>
 
@@ -79,9 +87,9 @@ export const TOPIC_READS: ReadsByName = {
   model_metrics: [],
   runtime_observables: [],
   scheduled_automation: ['schedules', 'lane_addon_impact'],
-  tools: [],
-  tool_metrics: [],
-  skills: [],
+  tools: ['tool_catalog', 'tool_calls'],
+  tool_metrics: ['tool_catalog', 'tool_calls'],
+  skills: ['skill_catalog'],
   async_requests: [],
   skill_usage: [],
   skill_activations: [],
@@ -92,7 +100,7 @@ export const TOPIC_READS: ReadsByName = {
   verification_requests: ['verification_requests', 'goals', 'tasks'],
   verification_rocq: [],
   activity: [],
-  ide_presence: [],
+  ide_presence: ['mcp_clients'],
   ide_events: [],
   tool_approval_waits: ['tool_approvals'],
   tool_approval_mode: ['tool_approval_modes'],
@@ -134,7 +142,7 @@ export const DATASET_READS: ReadsByName = {
   goals: ['goals'],
   runtime_config: [],
   keeper_oauth_attempts: [],
-  clients: [],
+  clients: ['mcp_clients'],
   account_emails: [],
   provider_usage: [],
   // A Keeper row reads no standing. The rest it shows moves with a `keeper_row` notice of its own.

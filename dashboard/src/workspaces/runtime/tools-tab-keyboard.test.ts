@@ -776,7 +776,7 @@ describe('ToolsTab keyboard & filter UX', () => {
       await within(container).findByRole('alert')
       edit('keep editing')
       published = true
-      frames.enqueue(new TextEncoder().encode('data: {"type":"skill_catalog_published"}\n\n'))
+      frames.enqueue(new TextEncoder().encode('data: {"type":"workspace_dataset_changed","dataset":"dashboard_observation","topic":"skills"}\n\n'))
       await waitFor(() => expect(skillButtons()[0]!.textContent).toContain('41B'))
       expect(reads).toEqual(['r1'])
       expect(editor().value).toBe('keep editing')

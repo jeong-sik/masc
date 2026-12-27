@@ -32,7 +32,10 @@ async function capture(name, fullPage = false) {
   receipt.screenshots[name] = createHash('sha256').update(bytes).digest('hex')
 }
 const query = `query A12Readback { patchbay {
-  templates { templateId card { order } patch { id enabled cables { id fromJack toJack } } }
+  templates { templateId card { order } patch {
+    id enabled cables { id fromJack toJack }
+    utilities { id kind fusionPreset modelSeat { order minAnswered } }
+  } }
   refusedTemplates { reason }
   patches { id enabled cables { id fromJack toJack } }
   refusedPatches { idOrFile reason }
@@ -43,6 +46,114 @@ async function checkDrawing(id, cables) {
   const ids = await page.locator('[data-cable-id]').evaluateAll(nodes => nodes.map(n => n.dataset.cableId))
   verify(id, () => assert.deepEqual([...ids].sort(), cables.map(cable => cable.id).sort()))
   return ids
+}
+
+async function measurePanels(readback, baseline) {
+  const evidence = { sourceSha, passed: false, layouts: [] }
+  const saved = stage
+  const templateId = 'fusion-trio'
+  const template = snapshot => snapshot.templates.find(item => item.templateId === templateId)
+  const measure = async (group, viewport, phase) => {
+    await page.evaluate(() => document.fonts.ready.then(() => undefined))
+    const item = await group.evaluate(root => {
+      const rect = root.getBoundingClientRect()
+      const controls = [...root.querySelectorAll('input, textarea, select, button')]
+        .filter(node => node.getClientRects().length > 0)
+      const clipped = []
+      for (const el of controls) {
+        const box = el.getBoundingClientRect()
+        if (box.left < 0 || box.right > innerWidth || box.left < rect.left || box.right > rect.right) {
+          clipped.push({ tag: el.tagName, left: box.left, right: box.right, width: box.width })
+        }
+      }
+      return {
+        viewport: innerWidth, left: rect.left, right: rect.right, width: rect.width,
+        rootOverflow: document.documentElement.scrollWidth - innerWidth,
+        groupOverflow: root.scrollWidth - root.clientWidth,
+        controls: controls.length, clipped,
+      }
+    })
+    evidence.layouts.push({ ...item, phase })
+    assert.equal(item.viewport, viewport)
+  }
+  try {
+    stage = 'read-panel-catalog'
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    const selected = template(baseline)
+    assert.ok(selected && selected.card === null && !selected.patch.enabled)
+    const utilities = selected.patch.utilities
+    const seats = utilities.filter(item => item.modelSeat !== null)
+    const panels = seats.filter(item => item.kind === 'FUSION_PANEL')
+    const finals = seats.filter(item => item.kind === 'FUSION_FINAL')
+    assert.equal(finals.length, 1)
+    assert.ok(panels.length > 0)
+    const final = finals[0]
+    evidence.panels = panels.length
+    evidence.seats = seats.length
+    evidence.minimum = final.modelSeat.minAnswered
+    stage = 'open-disabled-template'
+    await page.getByTestId('pb-preset-menu-btn').click()
+    await page.getByTestId('pb-template-' + templateId).click()
+    const editor = page.getByTestId('pb-model-seats')
+    await editor.locator('summary').click()
+    const row = id => editor.getByTestId('pb-model-seat-' + id)
+    const quorum = row(final.id).getByLabel('심의에 필요한 답')
+    await quorum.waitFor({ state: 'visible' })
+    stage = 'match-orders-and-quorum'
+    const rows = editor.locator('[data-testid^=pb-model-seat-]')
+    assert.equal(await rows.count(), seats.length)
+    for (const { id, modelSeat } of seats) {
+      assert.equal(await row(id).getByTestId('pb-judge-order').inputValue(), modelSeat.order ?? '')
+    }
+    assert.equal(await quorum.inputValue(), String(evidence.minimum))
+    assert.equal(await quorum.getAttribute('aria-invalid'), 'false')
+    stage = 'measure-panel-editor'
+    for (const [width, height] of [[1440, 900], [390, 844], [320, 784]]) {
+      await page.setViewportSize({ width, height })
+      await row(panels[0].id).getByTestId('pb-judge-order').evaluate(el => el.scrollIntoView({ block: 'center' }))
+      await measure(editor, width, 'initial')
+      await capture('panel-' + width)
+    }
+    stage = 'compare-connected-and-unwired-seats'
+    await editor.getByTestId('pb-add-panel-' + final.fusionPreset).click()
+    assert.equal(await rows.count(), seats.length + 1)
+    await quorum.selectOption(String(panels.length + 1))
+    assert.equal(await quorum.getAttribute('aria-invalid'), 'true')
+    const description = await quorum.getAttribute('aria-describedby')
+    assert.ok(description)
+    const warning = row(final.id).locator('[role="status"][id="' + description + '"]')
+    await warning.waitFor()
+    await warning.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    await measure(editor, 320, 'unwired')
+    await capture('panel-320-unwired')
+    evidence.warned = true
+    await quorum.selectOption(String(evidence.minimum))
+    assert.equal(await quorum.getAttribute('aria-invalid'), 'false')
+    assert.equal(await quorum.getAttribute('aria-describedby'), null)
+    assert.equal(await warning.count(), 0)
+    evidence.recovered = true
+    stage = 'stored-panel-unchanged'
+    const after = await readback()
+    assert.deepEqual(template(after), selected)
+    assert.deepEqual(after.patches, baseline.patches)
+    evidence.unchanged = true
+    stage = 'fit-controls'
+    for (const item of evidence.layouts) {
+      assert.ok(item.width > 0 && item.controls > 0)
+      assert.equal(item.rootOverflow, 0)
+      assert.equal(item.groupOverflow, 0)
+      assert.equal(item.clipped.length, 0)
+    }
+    evidence.passed = true
+    stage = saved
+  } catch (failure) {
+    evidence.failedAt = stage
+    await capture('panel-failure').catch(() => {})
+    throw failure
+  } finally {
+    writeFileSync(output + '/panels.json', JSON.stringify(evidence, null, 2))
+  }
 }
 try {
   const key = readFileSync(`${workspace}/.masc/auth/local-operator.key`, 'utf8').trim()
@@ -204,6 +315,7 @@ try {
       const returned = await trigger.evaluate((el) => el === document.activeElement)
       verify(check, () => assert.ok(returned))
     }
+    if (output.endsWith('/run-1')) await measurePanels(readback, reopened)
   } else {
     stage = 'refusal-readback'
     const result = await readback()

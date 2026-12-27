@@ -85,7 +85,9 @@
 # A radio station that scripts/install-radio.py published into the workspace
 # goes with masc as well, with the options, webhooks and cables it has. A
 # station that cannot follow, for one because the checkout is not merged, stays
-# as it is with a warning. Stations with another name are not looked for.
+# as it is with a warning. Stations with another name are not looked for. A
+# running server starts the new station at once, which pauses its programme for
+# about half a minute, so install between presenter turns.
 #
 # Usage: scripts/install-local-build.sh [--prefix DIR]
 #                                       [--from REF]
@@ -1113,10 +1115,9 @@ step_done "carried Add-on packages"
 # A running server starts the published station at once, so the station is
 # replaced now and starts again with the server's own restart.
 if [ -f "$workspace_root/.masc/config/lane-addons/radio.toml" ]; then
-  radio_upgrade=(python3 "$repo/scripts/install-radio.py" upgrade --base-path "$workspace_root"
-    --decide "$build_dir/masc_radio_decide.exe" --recording "$build_dir/masc_radio_recording.exe")
-  "${radio_upgrade[@]}" ||
-    echo "install-local-build: WARN the radio station of $workspace_root was not replaced by the one of this build; the lines above say why, and$(printf ' %q' "${radio_upgrade[@]}") tries again" >&2
+  python3 "$repo/scripts/install-radio.py" upgrade --base-path "$workspace_root" \
+    --decide "$build_dir/masc_radio_decide.exe" --recording "$build_dir/masc_radio_recording.exe" ||
+    echo "install-local-build: WARN the radio station of $workspace_root was not replaced by the one of this build; the lines above say why" >&2
 fi
 step_done "radio station"
 echo "install-local-build: finished the steps above in ${SECONDS}s"

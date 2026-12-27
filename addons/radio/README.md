@@ -2319,7 +2319,9 @@ and says why when the checkout is not merged into `origin/main`, when the
 installed radio has a commit that the checkout lacks, when an option would
 change, when a webhook would be gone, or when the station runs as a separate
 service. The MASC install then prints a
-warning and goes on. A running MASC starts the published station at once.
+warning and goes on. A running MASC starts the published station at once, which
+pauses the programme for about half a minute, so install between presenter turns.
+An upgrade removes no older package. The next publish by hand does.
 Everything below is for a first installation, for changed options and for a
 station with another name.
 

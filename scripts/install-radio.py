@@ -1465,15 +1465,17 @@ def install_radio(args, *, upgrade: bool = False) -> dict:
                         "Radio published, but branch staging could not be retired. "
                         f"Keep other installers stopped and rerun this publisher. {exc}"
                     ) from exc
-                gc_summary = _prune_after_promotion(
-                    workspace=workspace,
-                    installation=installation,
-                    releases=releases,
-                    declaration=decl_path,
-                    active_digest=digest,
-                    data_dir=data_dir,
-                    keep_releases=keep_releases,
-                )
+                # An upgrade does not know how many packages the operator keeps.
+                if not upgrade:
+                    gc_summary = _prune_after_promotion(
+                        workspace=workspace,
+                        installation=installation,
+                        releases=releases,
+                        declaration=decl_path,
+                        active_digest=digest,
+                        data_dir=data_dir,
+                        keep_releases=keep_releases,
+                    )
 
     result = {
         "installation": installation,
@@ -1509,6 +1511,8 @@ def upgrade_radio(args) -> str:
     text = _installed_text(declaration)
     if text is None:
         return "No radio is installed."
+    if tomllib.loads(text).get("enabled", True) is not True:
+        return "The installed radio is turned off, so it stays as it is."
     readable, manifest = _active_manifest_path(declaration)
     if (not readable or manifest is None
             or _release_name_for_path(manifest, workspace / "packages" / f".{installation}.published") is None):

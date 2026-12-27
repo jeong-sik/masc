@@ -109,7 +109,7 @@ MASC 쪽 Radio 컨트롤러가 10분 동안 1분마다 떴다가 죽었다.
 
 `upgrade --base-path <base> [--installation <id>] [--decide <p>] [--recording <p>]` 는 아래 순서로 움직인다.
 
-1. 선언이 없으면 「No radio is installed」로 끝난다. 선언의 `manifest_path` 가
+1. 선언이 없거나 `enabled = false` 면 아무것도 하지 않고 끝난다. 선언의 `manifest_path` 가
    `packages/.<id>.published/<digest>/` 안이 아니면 거절한다. 이 설치기가 게시한 방송국만 올린다.
 2. 되돌림을 막는다. 패키지의 `source.json` 에 적힌 commit 이 지금 HEAD 에 들어 있어야 한다.
    기록이 없거나 HEAD 에 없는 commit 이면 거절한다.
@@ -126,8 +126,11 @@ MASC 쪽 Radio 컨트롤러가 10분 동안 1분마다 떴다가 죽었다.
    `install-local-build.sh --from origin/main` 의 배포 worktree 는 HEAD 가 떨어져 있고,
    빌드하는 동안 main 이 더 나아갈 수 있기 때문이다. 게시 파일이 HEAD 의 내용과 같은지는 지금처럼 확인한다.
 
+옛 패키지는 지우지 않는다. 몇 개를 남길지(`--keep-releases`)는 manifest 에 없어서 알 수 없다.
+사람이 다음에 게시할 때 정리한다. 패키지 하나는 약 8.4MB 다(2026-12-27).
+
 거절하면 방송국은 그대로 돌고, 종료 코드 1 과 이유 한 줄을 낸다.
-`install-local-build.sh` 는 그 이유와 다시 부를 명령을 경고로 적고 설치를 계속한다.
+`install-local-build.sh` 는 그 이유를 경고로 적고 설치를 계속한다.
 설정 폴더와 이름은 기본값(`radio`)만 본다.
 
 ### 4.2 활성화와 활성 링크

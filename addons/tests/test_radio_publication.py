@@ -108,6 +108,12 @@ class PublishTests(unittest.TestCase):
         self.assertTrue([w for w in before["webhooks"] if w["id"].startswith("return-")])
         self.git("fetch", "-q", "origin")
         self.assertIn("already", self.upgrade(*programs))
+        # Three more packages are the most that a publish keeps by default.
+        spare = old.parents[1] / ("0" * 64)
+        for kept_name in ("0", "1", "2", "3"):
+            package = old.parents[1] / (kept_name * 64)
+            package.mkdir(mode=0o700)
+            os.utime(package, (int(kept_name), int(kept_name)))
 
         self.release("A newer worker")
         self.release("What main holds by the time the build is done")
@@ -117,6 +123,9 @@ class PublishTests(unittest.TestCase):
 
         after = tomllib.loads(self.declaration.read_text(encoding="utf-8"))
         new = Path(after.pop("manifest_path"))
+        # Nobody asked this install to remove a package, so none is.
+        self.assertTrue(old.is_file())
+        self.assertTrue(spare.is_dir())
         del before["manifest_path"]
         self.assertEqual(after, before)
         self.assertEqual(self.patch.read_text(encoding="utf-8"), kept)
@@ -143,6 +152,11 @@ class PublishTests(unittest.TestCase):
         self.git("switch", "-q", "main")
         self.release("A newer worker")
 
+        # A station that is turned off is no trouble to report on every install.
+        self.declaration.write_text("enabled = false\n" + live.decode(), encoding="utf-8")
+        self.assertIn("turned off", self.upgrade(*decide))
+        self.assertEqual(self.declaration.read_text(encoding="utf-8"), "enabled = false\n" + live.decode())
+
         # A webhook that this station does not offer would be gone after the upgrade.
         declared = live.decode() + '\n[[webhooks]]\nid = "mine"\n'
         self.declaration.write_text(declared, encoding="utf-8")
@@ -163,7 +177,8 @@ class PublishTests(unittest.TestCase):
         self.git("switch", "-q", "main")
         socket_dir = self.base / "link"
         socket_dir.mkdir(mode=0o700)
-        self.install(*decide, "--station-socket", str(socket_dir / "air.sock"))
+        apart = [*decide, "--station-socket", str(socket_dir / "air.sock")]
+        self.install(*apart, "--publish", self.install(*apart, "--dry-run")["publish_id"])
         linked = self.declaration.read_bytes()
         self.release("One more worker")
         self.assertIn("separate service", self.upgrade(*decide, refused=True))

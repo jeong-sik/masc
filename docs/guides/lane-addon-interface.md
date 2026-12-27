@@ -124,13 +124,19 @@ The three-field `ask` variant remains supported for existing workers.
 | Choose an audience and a goal or delegate the choices | Add an optional `brief` property to `ask` and publish one `fields.catalog` with schema `masc.lane.workshop.brief.v1`. The revision binds the choices to the lists that the person saw. |
 | Inspect automation | List `outlets` on the catalogue with each output's `port` and `label`. **연결과 설정 → 연결 확인** traces saved cables from this installation and run. The last signal is for a cable. Check the individual run for delivery. |
 | Read a reference | Set `library.reader` to `masc.lane.workshop.reference.v1`. Resolve an exact key on the worker's public index and return plain text over `workshop_reference_v1`. |
-| Pick an approach before production | In propose mode expose both options with a `plan_id` pointing to a single `approach` question with choices `recommended` and `alternative`. A decision applies only to its own card. |
+| Pick an approach before production | In propose mode expose both options with a `plan_id` pointing to a single `approach` question with choices `recommended` and `alternative`. A decision applies only to its own card. The question also works with submission off when `dry` is true and the service and upload are both disabled. |
 | Review a finished page | Associate its `ask_id` and preview revision with the run. Keep a publication question separate from the plan. Display the current checks and submission receipt independently of past findings. |
 | Compare readings and request a change | Give the run a journal pointer and explicitly allowed controls. `workshop_journal_v1` reads one revision. `workshop_followup_v1` checks the observed sequence again before doing work. |
+
+When a worker offers both the planning brief and the follow-up controls, the workshop reserves
+`plans`, `open`, `again`, `suggest_revision`, `stop`, `card`, `poll` and `workshop_followup_v1`.
+The generic action form omits these commands. Use another name for an unrelated action.
 
 The private reads use the authenticated operator endpoint and require an administrator in the same origin.
 They are loaded on demand. Keep the first reader's answers, handoff details and image bytes out of shared observation rows.
 Only a revision or resume requests new production. A fresh confirmation describes its model and submission scope.
+If the submission setting changes, the dashboard keeps the worker's other actions available, including stop.
+A newer observation invalidates the confirmation. The operator can reopen an unsent revision and review its text again.
 A missing reply is reconciled by looking up the original request ID. A new click must never submit the same uncertain
 operation automatically. Opening a question for a retained result does not select publication.
 

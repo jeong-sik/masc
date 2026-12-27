@@ -309,6 +309,7 @@ class CallsInOcaml(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name).resolve()
+        self.state = self.folder / "state"
         self.workspace = keys(self.folder / "masc")
 
     def signals(self, name: str, kind: SignalKind, *, output: str = "cue", now: float = DAWN - 50.0) -> Request:
@@ -354,10 +355,63 @@ class CallsInOcaml(unittest.TestCase):
         self.assertGreater(min(words.values()), 2, words)
 
     def done(self, requests: list[Request]) -> list[object]:
-        return [said.get("ok") for said in records.ask(self.folder / "state", requests)]
+        return [said.get("ok") for said in records.ask(self.state, requests)]
 
     def called(self, server: Masc, signal_id: object, now: float) -> Request:
         return ["make a call", str(self.workspace), server.server_port, signal_id, now, False]
+
+    def test_only_a_committed_reservation_publishes_its_new_time(self) -> None:
+        before, now, later = 1.0, 5.0, 60.0
+        with answering(Masc(["kept"])) as server:
+            for scenario in ("bad letter", "failed commit", "postpone"):
+                with self.subTest(scenario=scenario):
+                    [posted] = self.done([self.signals(scenario, SignalKind.SHIFT_START, now=before)])
+                    assert isinstance(posted, dict)
+                    signal_id = posted["id"]
+                    [report] = self.done([
+                        ["inspect reservation", str(self.state), str(self.workspace),
+                         server.server_port, signal_id, now, later, scenario],
+                    ])
+                    assert isinstance(report, dict)
+                    self.assertEqual(report["decisions"], 1)
+                    # A new process reads the same file after the driver exits.
+                    [saved] = self.done([["signal", signal_id]])
+                    assert isinstance(saved, dict)
+                    if scenario == "postpone":
+                        self.assertEqual(report["ended"], ["not now", False, None])
+                        self.assertEqual(report["published"], [later])
+                        self.assertEqual(saved["next"], later)
+                    else:
+                        self.assertIn("error", report)
+                        self.assertEqual(report["published"], [])
+                        self.assertEqual(saved["next"], before)
+                    self.assertIsNone(saved["receipt"])
+                    self.assertIsNone(saved["stopped"])
+            self.assertEqual(server.calls, [])
+
+    def test_reassignment_sends_once_even_if_publishing_the_reservation_fails(self) -> None:
+        output, group = "mic-ann", "active-shift"
+        before: Request = ["post", output, SignalKind.SHIFT_START.value, {"channel": "main", "host": "ann"},
+                           "first", group, False, {}, 1.0]
+        [posted] = self.done([before])
+        assert isinstance(posted, dict)
+        original = posted["id"]
+        with answering(Masc(["kept", "kept"])) as server:
+            [report] = self.done([["reassign", str(self.workspace), server.server_port, original, group]])
+            assert isinstance(report, dict)
+            self.assertEqual(len(server.calls), 1)
+            path, _, _, body = server.calls[0]
+            self.assertEqual(path.rsplit("/", 1)[-1], output)
+            replacement = json.loads(body)["delivery_id"]
+        self.assertNotEqual(replacement, original)
+        self.assertEqual(report["published"], [original, replacement])
+        self.assertEqual(report["warnings"], 1)
+        first, sent, pending = self.done([["signal", original], ["signal", replacement], ["how many wait"]])
+        assert isinstance(first, dict) and isinstance(sent, dict)
+        self.assertEqual(first["stopped"], "superseded")
+        self.assertIsNone(first["receipt"])
+        self.assertEqual(sent["receipt"], patchbay_signal.event_id(STATION, output, replacement))
+        self.assertEqual(pending, 0)
 
     def test_a_shift_that_begins_is_not_announced(self) -> None:
         with answering(Masc(["after 20"])) as server:
@@ -381,7 +435,7 @@ class CallsInOcaml(unittest.TestCase):
         # The station must cancel the first HTTP request to send the second.
         # The server holds its answer until both requests have left the station.
         with ThreadPoolExecutor(max_workers=1) as pool, answering(Masc(["after 20", "kept"])) as server:
-            sending = pool.submit(records.ask, self.folder / "state",
+            sending = pool.submit(records.ask, self.state,
                                   [["dispatch", str(self.workspace), server.server_port]])
             self.assertTrue(server.received.wait(PATIENCE))
             [second] = self.done([live])
@@ -413,7 +467,7 @@ class CallsInOcaml(unittest.TestCase):
         [first] = self.done([prepare])
         assert isinstance(first, dict)
         with answering(Masc(["kept", "kept"])) as server:
-            [result] = records.ask(self.folder / "state", [
+            [result] = records.ask(self.state, [
                 ["refuse interrupted receipt", str(self.workspace), server.server_port],
             ])
             self.assertEqual(json.loads(server.calls[0][3])["delivery_id"], first["id"])

@@ -5,6 +5,8 @@
   "use strict";
 
   const storeName = "pending";
+  const ordinaryHttp = location.protocol === "http:" && !window.isSecureContext;
+  const httpKeyBytes = 32;
 
   function open() {
     return new Promise((resolve, reject) => {
@@ -53,7 +55,12 @@
 
   async function signerForSubmission() {
     const existing = await access("signer");
-    if (existing) return existing;
+    if (existing !== undefined) return existing;
+    // At an ordinary HTTP origin the browser exposes random bytes but
+    // no SubtleCrypto. Keep that key with this origin's pending IDs.
+    if (ordinaryHttp) {
+      return getOrCreate("signer", () => crypto.getRandomValues(new Uint8Array(httpKeyBytes)));
+    }
     // Web Crypto is asynchronous, so generate outside the transaction and
     // use the key that actually won the first write, including in another tab.
     const candidate = await crypto.subtle.generateKey(
@@ -62,10 +69,20 @@
     return getOrCreate("signer", () => candidate);
   }
 
+  async function draftKey(signer, draft) {
+    const bytes = new TextEncoder().encode(draft);
+    if (!ordinaryHttp) return crypto.subtle.sign("HMAC", signer, bytes);
+    if (!(signer instanceof Uint8Array) || signer.length !== httpKeyBytes) {
+      throw new Error("Invalid request key");
+    }
+    const { sha256 } = await import("./sha256.mjs");
+    return sha256.hmac.arrayBuffer(signer, bytes);
+  }
+
   async function ticket(draft, create) {
     const signer = await (create ? signerForSubmission() : access("signer"));
     if (signer === undefined) return null;
-    const key = await crypto.subtle.sign("HMAC", signer, new TextEncoder().encode(draft));
+    const key = await draftKey(signer, draft);
     const id = await (create ? getOrCreate(key, newId) : access(key));
     if (id === undefined) return null;
     if (typeof id !== "string" || !/^[a-f0-9]{32}$/.test(id)) throw new Error("Invalid pending request");

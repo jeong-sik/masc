@@ -852,10 +852,15 @@ After reloading, enter the same name, channel, song or selection, and message
 to reuse a pending ID. Leave the name blank again for an anonymous request,
 even if the language has changed. Composed and decomposed Korean text match.
 A selection from the station catalogue keeps its track ID through a title
-change. The page does not save the draft text. It keeps a
-non-exportable Web Crypto key and keyed digests paired with pending IDs.
-If the page cannot save an ID it stops before sending. Allow site storage
-and use HTTPS or a loopback address. This applies to typed and voice drafts.
+change. The page stores keyed digests with pending IDs, without draft text.
+If it cannot read or store an ID it stops before sending. Allow site storage
+for typed and voice drafts.
+
+HTTPS and loopback receivers use a non-exportable Web Crypto key. An
+ordinary HTTP receiver can still take typed requests. It keeps random key
+bytes in site storage and loads the bundled js-sha256 modules on demand.
+Anyone with access to that storage can read those bytes. Use HTTPS to
+protect requests in transit. Voice calls remain local to the station Mac.
 
 The station returns the original receipt for a repeated ID. The form explains
 that it found an earlier request and leaves your entries in place. To request

@@ -2110,8 +2110,8 @@
         try {
           ticket = await window.RadioRequestReceipts.reserve(key);
         } catch {
-          outcome = requestText("Not sent. Allow site storage and use HTTPS or localhost.",
-            "신청 번호에 접근하지 못해 보내지 않았어요. 사이트 저장을 허용하고 HTTPS나 로컬 주소에서 다시 시도해 주세요.");
+          outcome = requestText("Not sent. Check site storage permissions and reload the receiver.",
+            "신청 번호를 확인하지 못해 보내지 않았어요. 사이트 저장 권한을 확인하고 새로고침해 주세요.");
           return;
         }
       }

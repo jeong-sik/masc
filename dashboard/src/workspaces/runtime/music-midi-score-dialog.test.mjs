@@ -15,7 +15,7 @@ function track(channel, pitch, tick) {
 const input = () => exportMidiSource(midiSourceFromTracks([track(0, 64, 17), track(1, 55, 0)], { ppq: 480 }))
 const attacks = async result => midiSourcePattern(importMidiSource(await result)).notes.map(n => [n.pitch, n.start])
 
-function fixture() {
+function fixture({ withProject = true } = {}) {
   const host = document.createElement('section')
   document.body.append(host)
   const modal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal')
@@ -32,7 +32,7 @@ function fixture() {
     command, createPlayer: () => ({ play, stop, close }),
     drawScore(paper, score, index) { paper.textContent = score.tracks[index].name; return new Map() },
   }
-  const dialog = openMidiScore(host, { bridge, current: () => song, edit, closed })
+  const dialog = openMidiScore(host, { bridge, current: withProject ? () => song : undefined, edit, closed })
   onTestFinished(() => {
     dialog.destroy()
     host.remove()
@@ -145,8 +145,18 @@ it.each(['read', 'parse'])('keeps the last input and track choices after a %s fa
   expect(ui('grid').value).toBe('8')
   expect(ui('download').disabled).toBe(true)
 
-  host.querySelector('[data-midi-choose="track-0-0"]').click()
+  expect(ui('paper').hidden).toBe(true)
+  expect(ui('recovery').hidden).toBe(false)
+  expect(ui('rebuild').hidden).toBe(false)
+  ui('reason').open = true
+  expect(ui('cause').textContent).not.toBe('')
+  ui('rebuild').focus()
+  ui('rebuild').click()
   frame()
+  expect(document.activeElement).toBe(ui('paper'))
+  expect(ui('recovery').hidden).toBe(true)
+  expect(ui('reason').open).toBe(false)
+  expect(ui('cause').textContent).toBe('')
   ui('edit').click()
   expect(edit).toHaveBeenCalledOnce()
   const copy = edit.mock.calls[0][0]
@@ -154,6 +164,21 @@ it.each(['read', 'parse'])('keeps the last input and track choices after a %s fa
   const score = engine.importer.ScoreLoader.loadScoreFromBytes(copy.bytes)
   expect(score.tracks).toHaveLength(1)
   expect(score.tracks[0].staves[0].bars[0].voices[0].beats[0].notes).toHaveLength(2)
+})
+
+it('offers no previous settings after the first read fails', async () => {
+  const { ui, upload, frame, take, change } = fixture({ withProject: false })
+  upload(async () => new ArrayBuffer(0))
+  await Promise.resolve()
+  expect(ui('recovery').hidden).toBe(false)
+  expect(ui('rebuild').hidden).toBe(true)
+  expect(ui('download').disabled).toBe(true)
+  upload(async () => take.buffer)
+  await Promise.resolve()
+  change('grid', 16)
+  frame()
+  expect(ui('recovery').hidden).toBe(true)
+  expect(ui('download').disabled).toBe(false)
 })
 
 it('keeps an independent pattern selectable until a replacement is readable', async () => {
@@ -175,6 +200,7 @@ it('keeps an independent pattern selectable until a replacement is readable', as
   expect(ui('pattern').value).toBe('0')
   expect(ui('grid').value).toBe('16')
   change('pattern', 1)
+  expect(ui('recovery').hidden).toBe(true)
   change('grid', 16)
   frame()
   ui('edit').click()
@@ -200,6 +226,7 @@ it('ignores a failed read after a newer input has been converted', async () => {
   first.reject(new Error('Older file unavailable'))
   await Promise.resolve()
   frame()
+  expect(ui('recovery').hidden).toBe(true)
   expect(ui('title').textContent).toBe('Local')
   expect(ui('status').getAttribute('role')).toBe('status')
   expect(ui('download').disabled).toBe(false)

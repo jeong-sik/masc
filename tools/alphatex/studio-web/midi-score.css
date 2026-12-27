@@ -46,7 +46,11 @@
 .ms-midi-preview .ms-score { flex:1; min-height:0; min-width:0; position:relative; overflow:auto; overscroll-behavior:contain }
 .ms-midi-preview summary { cursor:pointer }
 .ms-midi-preview [data-midi=focus][aria-pressed=true] { background:var(--brass-soft); color:var(--brass-1); border-color:var(--brass-border) }
-.ms-midi-preview details { padding:7px 12px; max-height:30%; overflow:auto; background:var(--bg-1) }
+.ms-midi-preview > details { padding:7px 12px; max-height:30%; overflow:auto; background:var(--bg-1) }
+.ms-midi-recovery { display:flex; flex:1; min-height:0; overflow:auto; text-align:center; padding:12px }
+.ms-midi-recovery > div { margin:auto; min-width:0; overflow-wrap:anywhere }
+.ms-midi-recovery button { margin-bottom:10px; white-space:normal }
+.ms-midi-recovery summary { color:var(--fg-2); padding:6px }
 .ms-midi-preview [data-midi=changed] {
   white-space:pre-wrap; font-variant-numeric:tabular-nums; line-height:1.6; padding-block:8px;
 }

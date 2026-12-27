@@ -40,6 +40,9 @@ type worker =
 
 let max_message = 65536
 
+let schema_of properties =
+  `Assoc [ "type", `String "object"; "additionalProperties", `Bool false; "properties", `Assoc properties ]
+
 let with_worker ?(tool_invocation = Lane_addon_types.Host_context) ?(tool_hooks = [ Lane_addon_types.Validate_input ])
     properties f =
   Eio_main.run @@ fun env ->
@@ -47,9 +50,6 @@ let with_worker ?(tool_invocation = Lane_addon_types.Host_context) ?(tool_hooks 
   let base_path = Unix.realpath (Filename.temp_dir "masc-stored-file-" "") in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let calls = Filename.concat base_path "calls" in
-  let schema =
-    `Assoc [ "type", `String "object"; "additionalProperties", `Bool false; "properties", `Assoc properties ]
-  in
   let contract =
     Protocol.contract ~host_requests:false ~action_tool:None ~tool_invocation ~exported_tools:[ tool_name ]
       ~tool_hooks ~max_reply_bytes:max_message
@@ -58,7 +58,7 @@ let with_worker ?(tool_invocation = Lane_addon_types.Host_context) ?(tool_hooks 
   let protocol = Protocol.create ~instance_id:"reads-a-page" ~contract () in
   let client =
     Agent_core.Mcp.connect ~sw ~mgr:(Eio.Stdenv.process_mgr env) ~command:"python3"
-      ~args:[ "-c"; server; calls; Yojson.Safe.to_string schema ] ~max_response_bytes:max_message ()
+      ~args:[ "-c"; server; calls; Yojson.Safe.to_string (schema_of properties) ] ~max_response_bytes:max_message ()
     |> Result.get_ok
   in
   Fun.protect ~finally:(fun () -> Eio.Cancel.protect (fun () -> Protocol.close protocol)) @@ fun () ->
@@ -101,16 +101,16 @@ let rejected = function
   | Error _ -> fail "the call failed for another reason"
   | Ok _ -> fail "the worker got the call"
 
-(* What the Keeper's approval gate makes of the call before it runs. *)
-let ask worker ~keeper arguments =
+(* The tools of the worker as a Keeper has them. *)
+let descriptors worker =
   let owner =
     Lane_addon_tool_export.create_owner ~installation_id:"pages" ~package_id:"pages" ~instance_id:"pages-1"
   in
-  let descriptors =
-    Protocol.exported_tools worker.protocol
-    |> List.map (fun tool ->
-      Keeper_lane_addon_descriptor.create (Lane_addon_tool_export.create ~owner ~tool))
-  in
+  List.map (fun tool -> Keeper_lane_addon_descriptor.create (Lane_addon_tool_export.create ~owner ~tool))
+    (Protocol.exported_tools worker.protocol)
+
+(* What the Keeper's approval gate makes of the call before it runs. *)
+let ask worker ~keeper arguments =
   let gate =
     Keeper_tool_approval_gate.create ~occurrence_for:(Fun.const None)
       ~origin:Keeper_tool_approval_gate.Non_slack ~redact_text:Fun.id
@@ -125,7 +125,7 @@ let ask worker ~keeper arguments =
         ~completion:Continue_after_success)
   in
   gate.Keeper_tool_approval_gate.pre_tool_use
-    ~identity_tool_index:(Keeper_identity_tool_index.of_tools ~descriptors [])
+    ~identity_tool_index:(Keeper_identity_tool_index.of_tools ~descriptors:(descriptors worker) [])
     (Agent_core.Hooks.PreToolUse { invocation; tool_name; input = arguments; usage = None })
 
 let question = function
@@ -140,6 +140,9 @@ let page = "<!doctype html><title>Orders</title>" ^ String.make 3000 'a'
 let test_the_whole_way () =
   with_worker [ "page", marked ~max_bytes:4096; "orders", marked ~max_bytes:4096; "why", plain ]
   @@ fun worker ->
+  check (list (testable Yojson.Safe.pp Yojson.Safe.equal)) "a model reads the tool without the marks"
+    [ schema_of [ "page", plain; "orders", plain; "why", plain ] ]
+    (List.map (fun (tool : Keeper_tool_descriptor.t) -> tool.input_schema) (descriptors worker));
   let stored = store worker page in
   let rows = "id,total\n1,20\n" in
   let orders = attach worker ~keeper ~filename:"orders.csv" rows in

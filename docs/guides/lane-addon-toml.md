@@ -519,6 +519,7 @@ Keeper가 이 도구를 부르면 서버가 파일을 읽어 `lane_call`의 `fil
 - 표시는 `properties` 바로 아래에 있는 `"type": "string"` 인자에만 단다.
 - `max_bytes`는 이 인자가 받을 가장 큰 파일이다. 1부터 33554432(32 MiB)까지 적는다.
 - `invocation = "host_context"`인 패키지에서만 쓴다.
+- Keeper의 모델은 이 표시를 보지 못한다. 무엇을 보내야 하는지는 `description`에 적는다.
 - 표시를 잘못 달았거나 서버가 모르는 `x-io.github.jeong-sik/masc.` 표시가 있으면 작업자를 시작하지 않는다.
 - 부른 Keeper가 읽을 수 있는 파일만 넘긴다. 다른 Keeper가 아직 올리지 않은 첨부와 Keeper가 아닌 쪽의 호출은 거절한다.
 - 파일이 없거나 `max_bytes`보다 크면 작업자를 부르지 않고 Keeper에게 까닭을 알린다. 승인을 묻기 전에 먼저 확인한다.

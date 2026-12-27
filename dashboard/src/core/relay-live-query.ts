@@ -17,9 +17,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useRelayEnvironment, type PreloadedQuery } from 'react-relay'
-import {
-  commitLocalUpdate, createOperationDescriptor, getRequest, type GraphQLTaggedNode, type OperationType, type RecordSourceProxy,
-} from 'relay-runtime'
+import { createOperationDescriptor, getRequest, type Environment, type GraphQLTaggedNode, type OperationType } from 'relay-runtime'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import type { Result } from '../lib/result'
 import { markViewSynced } from './observer'
@@ -38,8 +36,8 @@ export type RereadCause = 'notice' | 'press'
 type ReadPage = (count: number, options: FetchRelayQueryOptions) => Promise<Result<unknown, ApiError>>
 
 /** The server has no such answer for this reader, including on a later page. */
-export function answerWithdrawn(failure: ApiError | null): boolean {
-  return accessLost(failure) || failure?.kind === 'not_found'
+function answerWithdrawn(failure: ApiError): boolean {
+  return accessLost(failure) || failure.kind === 'not_found'
 }
 
 export interface LiveQuery<Q extends ListQuery> {
@@ -93,13 +91,13 @@ function observedStanding({ out, failure, drawnSince }: Standing): Observed<null
   return { kind: 'value', data: null, stale: out === 'again', updatedAt: drawnSince, refreshError: failure ?? undefined }
 }
 
-export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mostRows, refusal, invalidate, onDenied }: {
+export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mostRows, refusal, onMissing, onDenied }: {
   /** The longest list the server gives in one answer. */
   readonly mostRows: number
   /** The owning view drops every answer that requires the same permission. */
   readonly onDenied: () => void
-  /** Mark the record shared by all pages of this question stale for the next environment.check. */
-  readonly invalidate: (store: RecordSourceProxy, variables: Q['variables']) => void
+  /** Forget the view's cached answer and any preview of the missing question. */
+  readonly onMissing: (environment: Environment, variables: Q['variables']) => void
   readonly refusal?: FetchRelayQueryOptions<Q['response']>['refusal']
 }): LiveQuery<Q> {
   const environment = useRelayEnvironment()
@@ -134,8 +132,8 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
     show(null)
     setStanding({ out: null, failure, drawnSince: null })
     if (accessLost(failure)) onDenied()
-    else if (question !== null) commitLocalUpdate(environment, store => invalidate(store, question.variables))
-  }, [environment, invalidate, onDenied, show])
+    else if (question !== null) onMissing(environment, question.variables)
+  }, [environment, onDenied, onMissing, show])
 
   /** Reads the question asked last in place of the read that is out. */
   const read = useCallback(async (leastRows: number): Promise<void> => {

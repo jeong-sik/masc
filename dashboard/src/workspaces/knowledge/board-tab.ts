@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { RelayEnvironmentProvider } from 'react-relay'
-import type { Environment, RecordSourceProxy } from 'relay-runtime'
+import { commitLocalUpdate, type Environment } from 'relay-runtime'
 import type { BoardListQuery } from '../../__generated__/BoardListQuery.graphql'
 import type { BoardPostQuery } from '../../__generated__/BoardPostQuery.graphql'
 import { MasterDetail } from '../../components/primitives/master-detail'
@@ -18,24 +18,27 @@ import { BoardPostPane, boardPostQuery, boardPostQuestion, boardPostRefusal, typ
 import type { BoardPostInChain } from './board/board-post-chain'
 import type { WorkspaceViewProps } from './types'
 
-function invalidateFeed(store: RecordSourceProxy, question: BoardListQuery['variables']) {
-  store.get(boardFeedConnection(question))?.invalidateRecord()
-}
-
-function invalidateThread(store: RecordSourceProxy, { postId }: BoardPostQuery['variables']) {
-  store.getRoot().getLinkedRecord('boardPost', { id: postId })?.invalidateRecord()
+function forgetFeed(environment: Environment, question: BoardListQuery['variables']) {
+  commitLocalUpdate(environment, store => store.get(boardFeedConnection(question))?.invalidateRecord())
 }
 
 function BoardScreen({ entityId, route, onDenied }: WorkspaceViewProps & { readonly onDenied: () => void }) {
+  const [open, setOpen] = useState<OpenPost | null>(null)
+  const forgetThread = useCallback((environment: Environment, { postId }: BoardPostQuery['variables']) => {
+    commitLocalUpdate(environment, store => {
+      store.getRoot().getLinkedRecord('boardPost', { id: postId })?.invalidateRecord()
+    })
+    // A later retry can fail temporarily. The heading from the list is no longer a preview of this question.
+    setOpen(now => now?.postId === postId ? { ...now, head: null } : now)
+  }, [])
   const list = useLiveQuery<BoardListQuery>(boardListQuery, {
-    mostRows: BOARD_MOST_ROWS, invalidate: invalidateFeed, onDenied,
+    mostRows: BOARD_MOST_ROWS, onMissing: forgetFeed, onDenied,
   })
   const post = useLiveQuery<BoardPostQuery>(boardPostQuery, {
-    mostRows: BOARD_MOST_ROWS, refusal: boardPostRefusal, invalidate: invalidateThread, onDenied,
+    mostRows: BOARD_MOST_ROWS, refusal: boardPostRefusal, onMissing: forgetThread, onDenied,
   })
   const [filters, setFilters] = useState(OPENING_FILTERS)
   const asked = useRef(filters)
-  const [open, setOpen] = useState<OpenPost | null>(null)
   const openId = useRef<string | null>(null)
 
   const filter = (change: Partial<BoardFilters>) => {

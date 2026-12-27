@@ -12,7 +12,7 @@ import { MarkdownContent } from '../../../components/common/markdown-renderer'
 import { ShortId } from '../../../components/common/short-id'
 import { KeeperBadge } from '../../../components/keeper-badge'
 import { authSession, canManageWorkspaceContent, canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
-import { answerWithdrawn, type LiveQuery } from '../../../core/relay-live-query'
+import type { LiveQuery } from '../../../core/relay-live-query'
 import { html } from '../../../lib/html'
 import { useWriteComment, type WriteComment } from './board-comment-write'
 import { BoardComments } from './board-comments'
@@ -199,7 +199,7 @@ export function BoardPostPane(props: BoardPostProps & { readonly open: OpenPost 
         </div>
       `}
       ${queryRef && !waiting ? html`<${BoardPostAnswer} key=${open.postId} ...${props} queryRef=${queryRef} />` : html`
-        ${open.head && !answerWithdrawn(failure) && html`<${BoardPostHead} post=${open.head} />`}
+        ${open.head && html`<${BoardPostHead} post=${open.head} />`}
         ${waiting && html`<span className="dtable-absent">게시글 불러오는 중…</span>`}
       `}
     </div>

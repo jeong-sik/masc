@@ -32,18 +32,13 @@ type view =
       }
 
 val observe : base_path:string -> (view, string) result
-(** The ledger read behind {!read}, before it becomes JSON. *)
+(** Current file-backed Curator ledger with best-effort Keeper fact resolution.
+    Old proposal files are ignored. A missing ledger is explicit; a corrupt
+    ledger is an error. Resolved claims are observations, not verification. *)
 
 val for_reader : reads_keeper:(string -> bool) -> view -> view
 (** The view as one reader is shown it. A cache may hold the view of
     {!observe}, which is the same for everybody, and cut it per answer. *)
-
-val view_to_json : view -> Yojson.Safe.t
-
-val read : base_path:string -> (Yojson.Safe.t, string) result
-(** Current file-backed Curator ledger with best-effort Keeper fact resolution.
-    Old proposal files are ignored. A missing ledger is explicit; a corrupt
-    ledger is an error. Resolved claims are observations, not verification. *)
 
 val summary :
   reads_keeper:(string -> bool) -> base_path:string -> (Yojson.Safe.t, string) result
@@ -80,10 +75,10 @@ val resolve_snapshot :
     storage reads. It remains an observation of that read; callers must refresh
     before publishing after intervening model work. *)
 
-val detail_in_snapshot : resolved_snapshot -> id:string -> (Yojson.Safe.t, string) result
+val detail_in_snapshot : resolved_snapshot -> id:string -> Yojson.Safe.t
 (** Look up one claim or conflict in a previously resolved snapshot. *)
 
-val summary_in_snapshot : resolved_snapshot -> (Yojson.Safe.t, string) result
+val summary_in_snapshot : resolved_snapshot -> Yojson.Safe.t
 (** Project the candidate list from the same snapshot used for detail reads. *)
 
 val detail :

@@ -125,9 +125,9 @@ let test_curator_ledger_reads_its_own_generation_in_an_mvcc_workspace () =
      | Error error -> Alcotest.fail (Masc.World_memory_store.error_to_string error)
      | Ok _ -> ());
     let snapshot = View.resolve_snapshot ~reads_keeper:reads_all ~base_path |> require in
-    View.summary_in_snapshot snapshot |> require |> check_summary "resolved curator" current;
+    View.summary_in_snapshot snapshot |> check_summary "resolved curator" current;
     let id = List.hd (Ledger.claims current) |> fst in
-    let detail = View.detail_in_snapshot snapshot ~id |> require in
+    let detail = View.detail_in_snapshot snapshot ~id in
     Alcotest.(check string) "detail returns the same curator claim" "Curator claim"
       Yojson.Safe.Util.(detail |> member "text" |> to_string);
     View.summary ~reads_keeper:reads_all ~base_path |> require
@@ -195,7 +195,7 @@ let test_resolved_snapshot_serves_many_ids_without_rereading () = with_base (fun
      snapshot it judged, but a fresh publication check must observe corruption. *)
   Fs_compat.save_file (Filename.concat (Ledger.directory ~base_path) "ledger.json") "{broken";
   List.iter (fun (id,text) ->
-    let detail = View.detail_in_snapshot snapshot ~id |> require in
+    let detail = View.detail_in_snapshot snapshot ~id in
     Alcotest.(check string) "snapshot keeps the selected claim bound to its ID" text
       Yojson.Safe.Util.(detail |> member "text" |> to_string)) (Ledger.claims database);
   match View.resolve_snapshot ~reads_keeper:reads_all ~base_path with
@@ -294,8 +294,10 @@ let test_a_ledger_read_is_cut_for_its_reader () = with_base (fun base_path ->
   let inventory reads_keeper = View.inventory ~reads_keeper ~base_path () |> require in
   let answers reads_keeper =
     let search query = View.search ~reads_keeper ~base_path ~query ~limit:10 |> require in
-    let view = View.observe ~base_path |> require |> View.for_reader ~reads_keeper in
-    [ View.view_to_json view
+    let viewed = match View.observe ~base_path |> require |> View.for_reader ~reads_keeper with
+      | View.Ledger_missing -> Alcotest.fail "the saved ledger is missing"
+      | View.Ledger_available { ledger; _ } -> Ledger.to_json ledger in
+    [ viewed
     ; View.summary ~reads_keeper ~base_path |> require
     ; inventory reads_keeper ]
     @ List.map search ["pier"; "lamps"; "gate"]

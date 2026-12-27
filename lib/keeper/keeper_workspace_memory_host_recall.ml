@@ -56,9 +56,11 @@ type retrieval_phase =
 
 let read_curator_phase ~reads_keeper ~base_path () =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    let* snapshot = View.resolve_snapshot ~reads_keeper ~base_path in
-    let* summary = View.summary_in_snapshot snapshot in
-    Ok { summary; detail = View.detail_in_snapshot snapshot; world_fact = (fun ~id:_ ~use:_ -> None) })
+    let+ snapshot = View.resolve_snapshot ~reads_keeper ~base_path in
+    { summary = View.summary_in_snapshot snapshot
+    ; detail = (fun ~id -> Ok (View.detail_in_snapshot snapshot ~id))
+    ; world_fact = (fun ~id:_ ~use:_ -> None)
+    })
 ;;
 
 let world_recall_record (fact : World_memory_types.world_fact) =

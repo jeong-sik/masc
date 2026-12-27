@@ -556,11 +556,7 @@ let validate_batch
     ~(header : batch_header)
     ~(changes : change_entry list) =
   let count = List.length changes in
-  if String.equal (String.trim header.batch_id) "" then
-    Error (Invalid_batch "batch_id must be non-blank")
-  else if header.expected_changes < 0 then
-    Error (Invalid_batch "expected_changes must be non-negative")
-  else if count <> header.expected_changes then
+  if count <> header.expected_changes then
     Error
       (Invalid_batch
          (Printf.sprintf

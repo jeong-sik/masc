@@ -85,6 +85,28 @@ const begun = (heard: Heard, times = 1) => vi.waitFor(() => expect(heard.begins)
 const failed = (heard: Heard) => vi.waitFor(() => expect(heard.failures).toHaveLength(1), PATIENCE)
 
 describe('the player of a page', () => {
+  it('sets the master before startup and can bypass it while the sound thread is already running', async () => {
+    const { heard, player: one } = player()
+    const settings = { enabled: true, gain: -6, bass: 0, mid: 0, treble: 0, drive: 0, reverb: 0, compression: 0 }
+    const channels = [new Float32Array(64).fill(0.25), new Float32Array(64).fill(-0.125)]
+    one.setBacking({ clip: { sampleRate: 16, channels }, points: [{ tick: 0, seconds: 0 }] })
+    one.setMastering(settings)
+    settings.gain = -9
+    let peak = 0
+    speakers.hear = (output, level) => { peak = output[0]![0]! * level }
+    one.play(as(scale), plain, 0)
+    await begun(heard)
+    await speakers.pass(SECOND / 4)
+    expect(peak).toBeCloseTo(0.25 * 10 ** (-6 / 20), 5)
+    expect(() => one.setMastering({ ...settings, drive: -1 })).toThrow()
+    one.setMastering(null)
+    await speakers.pass(SECOND / 4)
+    expect(peak).toBeCloseTo(0.25, 5)
+    expect(heard.begins).toBe(1)
+    expect(heard.failures).toEqual([])
+    one.close()
+  })
+
   it('transfers a copy of local audio, scales it separately and follows the audible score position', async () => {
     const { heard, player: one } = player()
     const channels = [new Float32Array(64).fill(0.5), new Float32Array(64).fill(-0.5)]

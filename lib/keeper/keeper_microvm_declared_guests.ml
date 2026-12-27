@@ -154,6 +154,7 @@ let read ~base_path =
           match Loader.inspect_keeper_toml_content ~path content with
           | Error _ -> unknown_names ()
           | Ok (keeper_name, defaults) ->
+            let keeper_name = Keeper_id.Keeper_name.to_string keeper_name in
             let declared_names = Strings.add keeper_name declared_names in
             match declared_guest ~base_path keeper_name defaults with
             | Expected name ->

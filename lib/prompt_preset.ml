@@ -1038,7 +1038,7 @@ let autosave_has ~saved keeper path =
     Error
       ("its definition does not load, so the autosave lacks it: "
        ^ Keeper_types_profile_toml.keeper_toml_load_error_to_string error)
-  | Ok ((_ : string), defaults) ->
+  | Ok ((_ : Keeper_id.Keeper_name.t), defaults) ->
     if
       Option.equal
         String.equal

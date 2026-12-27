@@ -27,7 +27,7 @@ let declared_profile ~base_path producer (declaration : Profile.keeper_declarati
     match Profile.load_keeper_toml path with
     | Error reason -> E.Unresolved (message reason)
     | Ok (name, defaults) ->
-      if String.equal producer name then profile defaults
+      if String.equal producer (Keeper_id.Keeper_name.to_string name) then profile defaults
       else E.Unresolved "declaration changed producer"
 
 let origin (config : Workspace.config) producer =

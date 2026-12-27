@@ -30,16 +30,18 @@ val keeper_toml_load_error_to_string : keeper_toml_load_error -> string
 val read_keeper_toml_content : string -> (string, keeper_toml_load_error) result
 (** Capture the declaration bytes once, without parsing. *)
 val inspect_keeper_toml :
-  string -> (string * keeper_profile_defaults, keeper_toml_load_error) result
+  string ->
+  (Keeper_id.Keeper_name.t * keeper_profile_defaults, keeper_toml_load_error) result
 val inspect_keeper_toml_content :
   path:string ->
   string ->
-  (string * keeper_profile_defaults, keeper_toml_load_error) result
+  (Keeper_id.Keeper_name.t * keeper_profile_defaults, keeper_toml_load_error) result
 (** Inspect only the supplied bytes, without reopening [path]. Successful
     parses share the existing per-file cache only when both path and complete
     content match. Parse/validation errors are not cached. *)
 val load_keeper_toml :
-  string -> (string * keeper_profile_defaults, keeper_toml_load_error) result
+  string ->
+  (Keeper_id.Keeper_name.t * keeper_profile_defaults, keeper_toml_load_error) result
 
 type keeper_toml_discovery =
   | Loaded of

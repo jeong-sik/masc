@@ -201,6 +201,7 @@ let keeper_declaration_of_profile ~toml_path ~file_name keeper_name defaults =
 let declared_profile_of_content ~path bytes =
   Result.bind (inspect_keeper_toml_content ~path bytes) (fun (keeper_name, defaults) ->
     let file_name = keeper_toml_stem path in
+    let keeper_name = Keeper_id.Keeper_name.to_string keeper_name in
     if String.equal keeper_name file_name
     then Ok defaults
     else name_mismatch_error ~path ~file_name ~keeper_name)
@@ -252,7 +253,7 @@ let load_keeper_declaration_for_base_path
       keeper_declaration_of_profile
         ~toml_path:keeper_toml_path
         ~file_name:name
-        loaded_name
+        (Keeper_id.Keeper_name.to_string loaded_name)
         defaults
 
 let load_keeper_profile_defaults_result_for_base_path ~base_path name =
@@ -531,9 +532,9 @@ let keeper_toml_config_error_of_load_error
 let keeper_toml_config_error_of_path path =
   let file_name = keeper_toml_stem path in
   match inspect_keeper_toml path with
-  | Ok (loaded_name, _) when String.equal loaded_name file_name -> None
+  | Ok (loaded_name, _) when String.equal (loaded_name :> string) file_name -> None
   | Ok (loaded_name, _) ->
-    (match name_mismatch_error ~path ~file_name ~keeper_name:loaded_name with
+    (match name_mismatch_error ~path ~file_name ~keeper_name:(loaded_name :> string) with
      | Ok _ -> None
      | Error error ->
        Some (keeper_toml_config_error_of_load_error ~keeper_name:file_name error))

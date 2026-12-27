@@ -82,7 +82,8 @@ val unknown_deny_tools : string list -> string list
     non-empty, so a reader past the load may only assert on it. *)
 
 val load_keeper_toml :
-  string -> (string * keeper_profile_defaults, keeper_toml_load_error) result
+  string ->
+  (Keeper_id.Keeper_name.t * keeper_profile_defaults, keeper_toml_load_error) result
 
 type keeper_toml_discovery =
   Keeper_types_profile_toml.keeper_toml_discovery =

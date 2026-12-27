@@ -83,7 +83,7 @@ let load_profile_doc_content ~path content =
 let keeper_toml_stem path = Filename.remove_extension (Filename.basename path)
 
 let parse_keeper_toml_content ~(path : string) content
-    : (string * keeper_profile_defaults, keeper_toml_load_error) result =
+    : (Keeper_id.Keeper_name.t * keeper_profile_defaults, keeper_toml_load_error) result =
   match load_profile_doc_content ~path content with
   | Error _ as error -> error
   | Ok (doc, defaults) ->
@@ -92,16 +92,17 @@ let parse_keeper_toml_content ~(path : string) content
       | Some n when n <> "" -> n
       | _ -> keeper_toml_stem path
     in
-    if not (validate_name name) then
+    match Keeper_id.Keeper_name.of_string name with
+    | Error _ ->
       Error
         { keeper_path = path
         ; failing_path = path
         ; kind = Invalid_name
         ; detail = Keeper_config_text.invalid_name_error name
         }
-    else
+    | Ok keeper_name ->
       let id = Ids.Keeper_id.generate ~name ~path in
-      Ok (name,
+      Ok (keeper_name,
           { defaults with manifest_path = Some path
                         ; id = Some id })
 
@@ -119,7 +120,8 @@ let read_keeper_toml_content (path : string) =
 (* What the same path's last text parsed to: a reader that already holds the
    bytes does not parse them again. *)
 let parsed_texts_max = 1024
-let parsed_texts : (string, string * (string * keeper_profile_defaults)) Hashtbl.t =
+let parsed_texts
+    : (string, string * (Keeper_id.Keeper_name.t * keeper_profile_defaults)) Hashtbl.t =
   Hashtbl.create 64
 let parsed_texts_mu = Stdlib.Mutex.create ()
 
@@ -143,7 +145,8 @@ let inspect_keeper_toml_content ~(path : string) content =
          Hashtbl.replace parsed_texts path (content, parsed));
        Ok parsed)
 
-let parsed_files : (string * keeper_profile_defaults) File_version_cache.Strict.t =
+let parsed_files
+    : (Keeper_id.Keeper_name.t * keeper_profile_defaults) File_version_cache.Strict.t =
   File_version_cache.Strict.create ~max_entries:1024 ()
 
 let inspect_keeper_toml (path : string) =
@@ -302,18 +305,7 @@ let discover_keeper_toml_source (source : keeper_toml_source) : keeper_toml_disc
   | Named_source { path = _; keeper_name = file_name; contents } ->
     let invalid error = Invalid { keeper_name = file_name; error = logged error } in
     (match Result.bind contents (inspect_keeper_toml_content ~path) with
-     | Ok (declared, defaults) ->
-       (* The load checked [declared] with the same rule, so a refusal here
-          is that load's own [Invalid_name]. *)
-       (match Keeper_id.Keeper_name.of_string declared with
-        | Ok keeper_name -> Loaded { keeper_name; defaults }
-        | Error _ ->
-          invalid
-            { keeper_path = path
-            ; failing_path = path
-            ; kind = Invalid_name
-            ; detail = Keeper_config_text.invalid_name_error declared
-            })
+     | Ok (keeper_name, defaults) -> Loaded { keeper_name; defaults }
      | Error error -> invalid error)
 
 let discover_keeper_toml_path path =

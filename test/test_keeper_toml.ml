@@ -1006,7 +1006,7 @@ name = "test-keeper"
   (match KTP.load_keeper_toml tmp with
    | Error e -> fail (KTP.keeper_toml_load_error_to_string e)
    | Ok (name, defaults) ->
-     check string "name from toml" "test-keeper" name;
+     check string "name from toml" "test-keeper" (Keeper_id.Keeper_name.to_string name);
      check (option string) "instructions" None defaults.instructions;
      check (option string) "manifest" (Some tmp) defaults.manifest_path);
   Sys.remove tmp
@@ -1023,7 +1023,7 @@ let test_load_name_from_filename () =
   (match KTP.load_keeper_toml path with
    | Error e -> fail (KTP.keeper_toml_load_error_to_string e)
    | Ok (name, _) ->
-     check string "name from filename" "my-analyzer" name);
+     check string "name from filename" "my-analyzer" (Keeper_id.Keeper_name.to_string name));
   Sys.remove path
 
 let test_load_invalid_name () =
@@ -1976,7 +1976,8 @@ let test_captured_profile_cache_keeps_path_identity () =
   let content = declaration_with_instructions "Answer the question." in
   (match Masc.Keeper_types_profile_toml.inspect_keeper_toml_content ~path:first content with
    | Error _ -> fail "first captured declaration must load without a file"
-   | Ok (name, _) -> check string "first fallback name" "first-path" name);
+   | Ok (name, _) ->
+     check string "first fallback name" "first-path" (Keeper_id.Keeper_name.to_string name));
   match captured_discovery ~path:second (Ok content) with
   | KTP.Invalid _ | KTP.Not_a_keeper _ -> fail "second captured declaration must load without a file"
   | KTP.Loaded { keeper_name; defaults } ->
@@ -2190,7 +2191,8 @@ let test_person_keeper_declaration_loads () =
       ~path:"kp-person-declaration.toml"
       (accepted (person_declaration ()))
   in
-  check string "the loader takes the name from the file name" "kp-person-declaration" name;
+  check string "the loader takes the name from the file name" "kp-person-declaration"
+    (Keeper_id.Keeper_name.to_string name);
   check
     (option string)
     "the person's Keeper runs when the person writes to it"

@@ -101,7 +101,18 @@ let check_keeper_network_choices (schema : Wc.config_schema) =
   Alcotest.(check bool) "removing a backend evaluates the server's default" host_proxy
     (Result.is_ok (Store.build_patch_request ~dry_run:false cleared));
   let switch = edit backend "nerdctl_kata" with_proxy |> require in
+  let restored config =
+    config |> Store.set_target Wc.Target_runtime |> Store.set_target schema.target in
+  let reload draft = Store.apply_schema ~observed_at:(Masc_tui_core.Clock.Mono.of_ns 1L) schema draft in
+  let valid = restored with_proxy and invalid = restored switch in
+  Alcotest.(check bool) "a refreshed schema restores the valid policy draft" true
+    (Store.build_patch_request ~dry_run:false (reload valid) = Ok save);
   List.iter (fun dry_run ->
+      Alcotest.(check bool) "a restored policy cannot be sent while its schema is missing" true
+        (Result.is_error (Store.build_patch_request ~dry_run valid)
+         && Result.is_error (Store.build_patch_request ~dry_run invalid));
+      Alcotest.(check bool) "a refreshed schema still rejects the conflicting draft" true
+        (Result.is_error (Store.build_patch_request ~dry_run (reload invalid)));
       Alcotest.(check bool) "a runtime switch invalidates the earlier policy choice" true
         (Result.is_error (Store.build_patch_request ~dry_run switch)))
     [true; false];

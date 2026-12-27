@@ -1821,7 +1821,9 @@ let build_patch_request ~dry_run t =
                   |> Result.map (fun () -> file_revision s)
             | None -> (
                 match t.target with
-                | Wire_config.Target_keeper_create -> Ok None
+                | Wire_config.Target_keeper_create ->
+                    Keeper_network_choices.without_choices ~staged:(staged t)
+                    |> Result.map (fun () -> None)
                 | Wire_config.Target_runtime | Wire_config.Target_keeper _ ->
                     Error "Configuration schema is still loading for active target")
           in

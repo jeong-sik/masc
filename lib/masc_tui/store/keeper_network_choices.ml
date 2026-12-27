@@ -53,6 +53,16 @@ let editor_field ~staged schema (field : W.schema_field) =
   | W.Field_enum _ | W.Field_bool | W.Field_int _ | W.Field_float _ | W.Field_text
   | W.Field_string | W.Field_string_list | W.Field_secret | W.Field_structured -> field
 
+(* A restored creation draft can be sent before the new schema arrives.
+   Only an explicit policy choice needs the server's proxy transports. *)
+let without_choices ~staged =
+  match staged W.keeper_network_key with
+  | Some (W.Set_scalar { value; _ })
+    when Profile.network_mode_of_string value = Some Profile.Network_policy ->
+      Error "Load the Keeper schema before sending a policy network selection"
+  | Some (W.Set_scalar _ | W.Remove_key _ | W.Set_int _ | W.Set_float _
+         | W.Set_bool _ | W.Set_string_array _) | None -> Ok ()
+
 (* A switch of runtime can invalidate a mode chosen earlier. Leave unrelated
    edits alone and check the complete choice before both preview and save. *)
 let check_patch ~staged schema =
@@ -67,4 +77,4 @@ let check_patch ~staged schema =
          | Some mode when List.mem mode options && permitted ~staged schema policy_backends mode -> Ok ()
          | Some mode ->
              Error (Printf.sprintf "Choose a sandbox and runtime that support network_mode=%s" mode))
-    | Some _ | None -> Ok ()
+    | Some _ | None -> without_choices ~staged

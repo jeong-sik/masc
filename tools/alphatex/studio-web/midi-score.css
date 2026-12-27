@@ -11,7 +11,8 @@
 }
 .ms-midi-score :is(header,footer,.ms-midi-title,.ms-midi-scope) { padding:9px 12px; background:var(--bg-2) }
 .ms-midi-score :is(header,h3,footer,.ms-midi-scope,.ms-midi-title,fieldset) { min-width:0; margin:0 }
-.ms-midi-score :is(header h3,footer > div,.ms-midi-scope strong) { flex:1; overflow-wrap:anywhere }
+.ms-midi-score :is(header h3,.ms-midi-scope strong),
+.ms-midi-score footer > div { flex:1; overflow-wrap:anywhere }
 .ms-midi-score .ms-midi-title { background:var(--bg-1); overflow-wrap:anywhere; border-block:1px solid var(--line-1) }
 .ms-midi-score :is(.ms-midi-title strong,select,[data-midi=count]) { min-width:0; max-width:100% }
 .ms-midi-score :is(label,fieldset) { font-size:13px; color:var(--fg-1) }
@@ -66,7 +67,8 @@
   .ms-midi-score .ms-midi-preview > .ms-midi-scope { flex-wrap:nowrap; overflow:auto }
   .ms-midi-score .ms-midi-scope > button { flex:none }
   .ms-midi-score .ms-midi-scope > strong { text-overflow:ellipsis; overflow:hidden; white-space:nowrap }
-  .ms-midi-score footer > div { flex-basis:100%; max-height:5rem; overflow:auto }
+  .ms-midi-score footer > div { flex-basis:100% }
+  .ms-midi-score footer > button { flex:1 }
   .ms-midi-score header { flex-wrap:nowrap; overflow:auto }
   .ms-midi-score header h3 { flex-basis:5rem; font-size:13px }
   .ms-midi-score header button { flex:none }

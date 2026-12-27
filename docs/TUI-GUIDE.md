@@ -583,7 +583,8 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    sentence on top says whether every Keeper can be answered now. Below it:
    - **Orders**: the models to try, first to last. The dot tells whether a model
      can answer, and the one that answers now is marked. A resting model says when
-     it returns. Orders nobody uses are folded into one line.
+     it returns. Orders that no Keeper and no patch uses are folded into one line,
+     and `d` on it removes all of them.
    - **Shared model accounts**: each service with its accounts in the order they
      are called, their 5-hour and weekly use, when a resting account returns, and
      how long ago an account that needs you refused.

@@ -1319,11 +1319,7 @@ let test_missing_file_after_review () =
 let test_review_hides_an_image_of_this_server () =
   with_saved_media @@ fun ~base_path ~store:_ ~save ->
   let id = save Model_generated "chart.txt" "text/plain" "chart" in
-  let digest =
-    match Attachment_store.parse_id id with
-    | Ok digest -> digest
-    | Error reason -> fail reason
-  in
+  let digest = Agent_core_sha256.to_hex (sha256_of id) in
   let drafts = ref [] in
   let outcomes =
     run_adapter ~destination:{ base_path; keeper_name = "atlas" }

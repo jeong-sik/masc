@@ -5,7 +5,6 @@ import type { Decided } from './carry/decided.ts'
 import type { Keep } from './foundation.ts'
 import { factsOf } from './specimen/facts.ts'
 import { strata } from './specimen/strata.ts'
-import type { Values } from './values.ts'
 
 export interface Page {
   readonly html: string
@@ -23,8 +22,3 @@ export const pageFor = (written: Page, foundation: Decided | undefined, lang: st
 
 /** Whether a sheet of its colours can tell that this is kept. The others are about a page: how many sizes it has, how long its lines are, how much there is of a colour at least. */
 export const isJudged = ({ measure, low }: Keep): boolean => measure === 'contrast' || (measure === 'area' && low === -Infinity)
-
-/** Names that a specimen shows as a page would, as far as a line decides them. Which colour is the accent only a page tells. */
-const SHOWN = ['paper', 'title.face']
-/** Whether a habit is one of the foundation. The others are those of the specimen. */
-export const isDecided = ({ by }: { readonly by?: string }, values: Values): boolean => SHOWN.some(name => name === by && values.has(name))

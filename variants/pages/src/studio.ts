@@ -12,7 +12,6 @@ import type { FontStore, Lacking, Unfetched } from './fonts.ts'
 import type { Foundation, Keep } from './foundation.ts'
 import { fold, folded, type Sized } from './board.ts'
 import { ground } from './ground.ts'
-import { type Habit, habitsOf, type Shared, usualOf } from './habits.ts'
 import { house } from './house.ts'
 import { lettersOf } from './letters.ts'
 import { atMoments, type Still, type Strip, type Timed } from './moments.ts'
@@ -20,7 +19,7 @@ import { unnamed, unused } from './names.ts'
 import { hold } from './promises.ts'
 import type { Bound } from './protocol.ts'
 import { crowdedIn, leadRules, type Leads, sayCrowded } from './specimen/crowded.ts'
-import { isDecided, isJudged, type Page } from './specimen.ts'
+import { isJudged, type Page } from './specimen.ts'
 import { type Asked, inState, type Nothing, type Stage, type States } from './states.ts'
 import { type Stray, strays } from './stray.ts'
 import { type Other, type Stressed, type Unchanged, under } from './stress.ts'
@@ -69,10 +68,6 @@ export interface Made extends Omit<Composed, 'drawn' | 'leaving' | 'outside'> {
   readonly unused: readonly string[]
   /** The addresses that it would fetch from outside, whether they were left out of it or the browser asked for them. */
   readonly refused: readonly string[]
-  /** What it looks like in a few words that can be counted, read where it is widest. */
-  readonly habits: readonly Habit[]
-  /** Those of them that models draw unasked. */
-  readonly usual: Shared | undefined
 }
 
 const SYSTEM = /^(-apple-system|blinkmacsystemfont|system-ui|ui-\w+(-\w+)?|serif|sans-serif|monospace|cursive|fantasy|math|emoji)$/i
@@ -179,8 +174,6 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
         },
         async (drawing, { drawn: page, leaving, parts, misplaced, vain, stilled, outside, missing }, shown, { cuts, unfetched, lacking, leads }): Promise<Made> => {
           const all = [...shown.map(s => s.seen), ...glimpsed].sort((a, b) => a.frame.width - b.frame.width), values: Values = job.foundation?.values ?? new Map(), carried = new Set(cuts.map(c => c.family.toLowerCase())), names = written(job).toLowerCase()
-          const widest = shown.map(s => s.seen).toSorted((a, b) => b.frame.width - a.frame.width)[0], habits = (widest ? habitsOf(widest) : []).filter(habit => !specimen || isDecided(habit, values))
-          const chosen = new Set(job.foundation?.read.definitions.filter(d => d.because !== undefined).map(d => d.name))
           return {
             specimen, crowded: job.foundation ? sayCrowded(job.foundation, leads) : [],
             // A family draws the letters that it has, which can be the fewer ones on a page.
@@ -194,7 +187,6 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
             // What a part is given is only in the page, and a part that stands nowhere is not in it.
             unused: job.foundation && !specimen ? unused([page, ...job.parts.map(p => p.html)].join('\n'), job.foundation.read) : [],
             refused: [...new Set([...outside.map(asWritten), ...drawing.refused])],
-            habits, usual: widest && usualOf(habits, widest.frame, name => chosen.has(name)),
           }
         },
         // Where its widths turn is tested with the engine, and no author could mend it.

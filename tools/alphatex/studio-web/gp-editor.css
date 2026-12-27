@@ -36,7 +36,8 @@
   display:grid; width:100%; grid-template-columns:minmax(5rem,1fr) minmax(5rem,1.4fr);
   align-items:center; justify-content:space-between; gap:6px; color:var(--fg-2);
 }
-.ms-gp-main fieldset :is(input,select) { width:100% }
+.ms-gp-main fieldset :is(input,select,textarea) { width:100%; min-width:0 }
+.ms-gp-main textarea { font:inherit; color:var(--fg-1); background:var(--bg-0); resize:vertical }
 .ms-gp-main fieldset input[type=checkbox] { width:16px; min-height:16px; accent-color:var(--brass-1); justify-self:end }
 .ms-gp-flags { width:100%; gap:4px }
 .ms-gp-editor footer { justify-content:space-between; border-top:1px solid var(--line-2); font-size:12px; line-height:1.45; overflow:auto; max-height:20dvh }

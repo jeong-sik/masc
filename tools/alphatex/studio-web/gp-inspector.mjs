@@ -2,7 +2,8 @@ import { children, gpPlace, one, property, textOf } from './gp-tree.mjs'
 import { beatMarks, noteMarks, pitchCurve, readMark, setMark, setPitchCurve } from './gp-marks.mjs'
 import { durations, editBeat, editMeasure, freeVoice, rhythmicValue } from './gp-rhythm.mjs'
 import { editPitch, noteAt, setHarmonicFret, setTrill, tieForward } from './gp-pitches.mjs'
-import { feels, jumps, measureFields, setAutomation, setBeatText, setCredits, setMeasure, songFields, targets, tempoAt } from './gp-measures.mjs'
+import { creditValue, feels, jumps, measureFields, pedalAt, setAutomation, setBeatText, setCredits,
+  setMeasure, songFields, targets, tempoAt, tempoUnits } from './gp-measures.mjs'
 
 function element(parent, tag, text) {
   const node = document.createElement(tag)
@@ -187,20 +188,45 @@ function annotations({ host, tree, place, pos, apply }) {
   position.min = '0'
   position.max = '99.99'
   position.step = 'any'
-  const bpm = box(timing, 'tempo', 'BPM', tempoAt(tree, pos.bar))
+  const tempo = tempoAt(tree, pos.bar)
+  const bpm = box(timing, 'tempo', 'BPM', tempo.bpm)
   bpm.type = 'number'
-  position.onchange = () => { bpm.value = tempoAt(tree, pos.bar, number(position) / 100) }
-  const linear = box(timing, 'linear', '점차 변경', false)
-  button(timing, 'tempo', '빠르기 적용', () => apply(setAutomation(pos, 'Tempo', number(position) / 100, number(bpm), linear.checked)))
+  bpm.step = 'any'
+  const unit = box(timing, 'unit', '기준 음표', tempo.unit, tempoUnits)
+  const linear = box(timing, 'linear', '점차 변경', tempo.linear)
+  button(timing, 'tempo', '빠르기 적용', () =>
+    apply(setAutomation(pos, 'Tempo', number(position) / 100, number(bpm), linear.checked, unit.value)))
   button(timing, 'removeTempo', '해당 빠르기 지우기', () => apply(setAutomation(pos, 'Tempo', number(position) / 100, null)))
-  const pedal = box(timing, 'pedal', '서스테인', '', { down: '밟기', up: '떼기', '': '해제' })
+  const pedal = box(timing, 'pedal', '서스테인', pedalAt(place, pos.bar), { down: '밟기', up: '떼기', '': '해제' })
+  position.onchange = () => {
+    const ratio = number(position) / 100, current = tempoAt(tree, pos.bar, ratio)
+    bpm.value = current.bpm
+    if (!Array.from(unit.options).some(item => item.value === current.unit))
+      unit.add(new Option('기존 값 · ' + current.unit, current.unit))
+    unit.value = current.unit
+    linear.checked = current.linear
+    pedal.value = pedalAt(place, pos.bar, ratio)
+  }
   button(timing, 'pedal', '페달 적용', () => apply(setAutomation(pos, 'SustainPedal', number(position) / 100, pedal.value || null)))
 }
 function credits({ host, tree, apply }) {
   const area = group(host, '악보 정보')
-  const inputs = Object.entries(songFields).map(([key, title]) => [key, box(area, key, title, textOf(one(tree.root, 'Score'), key))])
-  button(area, 'credits', '곡 정보 적용', () =>
-    apply(setCredits(Object.fromEntries(inputs.map(([key, input]) => [key, input.value])))))
+  const score = one(tree.root, 'Score')
+  const inputs = Object.entries(songFields).map(([key, title]) => {
+    const value = creditValue(score, key)
+    const multiline = key === 'Notices' || key === 'Instructions' || /[\r\n]/.test(value)
+    const node = multiline ? element(element(area, 'label', title), 'textarea') : box(area, key, title, value)
+    if (multiline) {
+      node.dataset.gpField = key
+      node.rows = 3
+      node.value = value
+    }
+    return { key, node, initial: node.value }
+  })
+  button(area, 'credits', '곡 정보 적용', () => {
+    const changed = inputs.filter(({ node, initial }) => node.value !== initial)
+    if (changed.length) apply(setCredits(Object.fromEntries(changed.map(({ key, node }) => [key, node.value]))))
+  })
 }
 
 export const inspectorTabs = { effects: '주법', notes: '음표', measures: '마디', text: '가사 · 템포', song: '곡' }

@@ -17,16 +17,26 @@ export const jumps = {
 }
 const flag = (node, tag, on) => field(node, tag, on ? '' : null)
 
+export function creditValue(score, key) {
+  const value = textOf(score, key)
+  if (!value && (key === 'Words' || key === 'Music')) return textOf(score, 'WordsAndMusic')
+  return value
+}
+
 export function setCredits(values) {
   return tree => {
     const score = child(tree.root, 'Score')
+    const words = creditValue(score, 'Words'), music = creditValue(score, 'Music')
     for (const [key, value] of Object.entries(values)) {
       if (!Object.hasOwn(songFields, key) || typeof value !== 'string') throw new Error('곡 정보 항목을 확인하세요.')
       field(score, key, value)
     }
     if ('Words' in values || 'Music' in values) {
-      const words = textOf(score, 'Words')
-      field(score, 'WordsAndMusic', words === textOf(score, 'Music') ? words : '')
+      // A single joint credit supplies both fields until one is changed.
+      if (!('Words' in values)) field(score, 'Words', words)
+      if (!('Music' in values)) field(score, 'Music', music)
+      const author = textOf(score, 'Words')
+      field(score, 'WordsAndMusic', author === textOf(score, 'Music') ? author : '')
     }
   }
 }
@@ -114,10 +124,23 @@ function automation(parent, type, at, ratio) {
   return children(one(parent, 'Automations'), 'Automation').find(node => textOf(node, 'Type') === type
     && Number(textOf(node, 'Bar')) === at && Number(textOf(node, 'Position')) === ratio)
 }
-export const tempoAt = (tree, index, ratio = 0) =>
-  words(textOf(automation(one(tree.root, 'MasterTrack'), 'Tempo', index, ratio), 'Value'))[0] ?? ''
+export const tempoUnits = { 1: '8분음표', 2: '4분음표', 3: '점4분음표', 4: '2분음표', 5: '점2분음표' }
 
-export function setAutomation(pos, type, ratio, value, linear = false) {
+export function tempoAt(tree, index, ratio = 0) {
+  const node = automation(one(tree.root, 'MasterTrack'), 'Tempo', index, ratio)
+  const [bpm = '', unit] = words(textOf(node, 'Value'))
+  // GPIF's single-value encoding uses an eighth note. A new marking
+  // starts with a quarter note.
+  return { bpm, unit: unit ?? (node ? '1' : '2'), linear: textOf(node, 'Linear').toLowerCase() === 'true' }
+}
+
+export function pedalAt(place, index, ratio = 0) {
+  const current = automation(place.part, 'SustainPedal', index, ratio)
+  const [, state] = words(textOf(current, 'Value'))
+  return state === '1' ? 'down' : state === '3' ? 'up' : ''
+}
+
+export function setAutomation(pos, type, ratio, value, linear, unit) {
   return (tree, score) => {
     if (!['Tempo', 'SustainPedal'].includes(type) || !Number.isFinite(ratio) || ratio < 0 || ratio >= 1)
       throw new Error('마디 안의 위치를 확인하세요.')
@@ -129,13 +152,20 @@ export function setAutomation(pos, type, ratio, value, linear = false) {
       prior?.remove()
       return
     }
+    const original = tempoAt(tree, pos.bar, ratio)
     const node = prior ?? append(child(parent, 'Automations'), 'Automation')
     field(node, 'Type', type)
-    field(node, 'Linear', String(linear))
+    if (!prior || linear !== undefined) field(node, 'Linear', String(linear ?? false))
     field(node, 'Bar', pos.bar)
     field(node, 'Position', ratio)
-    field(node, 'Visible', 'true')
-    if (type === 'Tempo') field(node, 'Value', integer(value, 10, 999, 'BPM') + ' 2')
+    if (!prior) field(node, 'Visible', 'true')
+    if (type === 'Tempo') {
+      const reference = unit ?? original.unit
+      if (!Object.hasOwn(tempoUnits, reference) && reference !== original.unit)
+        throw new Error('빠르기의 기준 음표를 확인하세요.')
+      if (!Number.isFinite(value) || value < 10 || value > 999) throw new Error('BPM은 10부터 999까지 입력하세요.')
+      field(node, 'Value', value + ' ' + reference)
+    }
     else if (value === 'down' || value === 'up') field(node, 'Value', value === 'down' ? '0 1' : '0 3')
     else throw new Error('서스테인 페달 위치를 고르세요.')
   }

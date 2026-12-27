@@ -56,6 +56,11 @@
   justify-content: center;
 }
 
+/* On a narrow row the picture title can grow into the space beside the shortcut. */
+.ap-shell[data-mobile="true"] .kp-chat-picture:has(+ .kp-chat-jump) {
+  flex: 1 1 0;
+}
+
 .ap-shell[data-mobile="true"] .kp-chat-main[data-illustration] .kp-chat-list > .kp-chat-toolbar {
   background-color: var(--bg-1);
 }

@@ -153,7 +153,12 @@ export async function checkWorkshop({ page, size, capture, fixtures }) {
     await panel.getByRole('button', { name: '기획안 먼저 보기' }).click()
     const impact = page.getByTestId('addon-impact')
     const logs = page.getByTestId('addon-installation-logs')
-    assert(!await impact.isVisible() && !await logs.isVisible(), 'Installation details precede the question')
+    // The logs are themselves a disclosure. A closed outer disclosure
+    // hides both the logs summary and the installation impact.
+    const settings = page.locator('details.la-fold').filter({ has: impact }).filter({ has: logs })
+    await settings.locator(':scope > summary').waitFor()
+    assert(await settings.evaluate(fold => !fold.open && fold.querySelector('.la-body').getClientRects().length === 0),
+      'The question should appear with installation details collapsed')
     await capture(page, size + '-workshop-question')
     await panel.getByText(/독자·설명 목표/).click()
     await panel.getByLabel(/표현 예시로 시작/).selectOption('bird')
@@ -210,6 +215,8 @@ export async function checkWorkshop({ page, size, capture, fixtures }) {
     assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Workshop is wider than its pane')
     await capture(page, size + '-workshop-revision')
     await panel.getByRole('button', { name: /연결과 설정/ }).click()
+    await settings.locator(':scope > summary:focus').waitFor()
+    assert(await settings.evaluate(fold => fold.open))
     await impact.waitFor()
     await logs.waitFor()
     await queue.waitFor()

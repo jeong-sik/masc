@@ -24,10 +24,10 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: lift-design-md }
-          - { os: ubuntu-24.04, what: lift-css }
-          - { os: ubuntu-24.04, what: lift-page }
-          - { os: ubuntu-24.04, what: lift-picture }
+          - { os: ubuntu-24.04, what: struck }
+          - { os: ubuntu-24.04, what: bars }
+          - { os: ubuntu-24.04, what: since }
+          - { os: macos-26, what: since }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

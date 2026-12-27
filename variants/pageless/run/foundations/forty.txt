@@ -1,0 +1,52 @@
+foundation harbour-ledger "a fish market that opens at four in the morning: what came in, from which boat, and for how much it went"
+colour
+  slab         = oklch(0.93 0.02 200)                         because the floor is wet concrete under white lamps
+  tarp         = oklch(0.55 0.13 245) | dark: oklch(0.38 0.11 248)   because every boat covers its boxes with the same blue sheet
+  crate        = oklch(0.86 0.15 95)                          because the auction uses yellow boxes for what is sold
+  crate.wet    = mix(crate, tarp, 18%)
+  apron        = oklch(0.45 0.17 28)                          because the auctioneer wears red, so that people find them
+  ice          = oklch(0.985 0.008 220)
+  scale.blue   = oklch(0.67 0.08 235)
+  scale.silver = oklch(0.8 0.012 230)
+  gill         = oklch(0.6 0.2 18)                            because fresh gills are red, and that is what a buyer looks at first
+  lamp         = oklch(0.95 0.1 100)
+  night.sea    = oklch(0.22 0.04 250)                         because it is still dark when the boats come in
+  chalk        = over(night.sea, #ffffff, #000000)            because prices are written on the wall with chalk
+  rope         = oklch(0.74 0.09 70)
+  buoy         = oklch(0.7 0.19 45)
+  rust         = mix(buoy, night.sea, 35%)                    because salt gets into every hinge
+  foam         = mix(ice, scale.blue, 12%)
+type
+  shout.face   = "Do Hyeon", sans-serif                       because the names on the boxes are painted with a stencil
+  shout.lead   = 1.05
+  shout.track  = 0.01em
+  note.face    = "Noto Sans KR", sans-serif
+  note.lead    = 1.5
+  price.weight = 700
+scale
+  shout.size   = 56px..104px                                  because a bidder stands ten steps away
+  price.size   = 34px..52px                                   because the price is read before the fish
+  call.size    = 22px..26px
+  note.size    = 15px..17px
+space
+  step         = 6px
+  aisle        = step * (8..14)                               because a hand cart is as wide as fourteen of these
+  stack        = step * 2
+  shelf        = step * 4
+  quay         = step * (4..10)
+  tag.pad      = 9px
+shape
+  box.corner   = 3px                                          because a box that was thrown a thousand times has no sharp corner left
+  tag.corner   = 14px
+  strap        = 5px
+  hook.shadow  = shadow(0px, 3px, 8px, alpha(night.sea, 35%))
+motion
+  gavel        = 90ms                                         because it is over before anybody can add a word
+  tide         = 1200ms
+  heave        = curve(0.6, 0, 0.1, 1)                        because a full box starts slowly and then slides
+  settle       = curve(0.2, 1.4, 0.4, 1)
+keep contrast(night.sea, crate) >= 7                          because the price stands on the sold box
+keep contrast(chalk, night.sea) >= 12
+keep area(apron) <= 2%                                        because there is one auctioneer
+keep faces <= 2
+keep smallest >= 15px

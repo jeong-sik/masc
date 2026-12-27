@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>네모를 벗어난 글자들</title>
+<style>
+  :root {
+    --bg: #f4f1ea;
+    --ink: #1c1b19;
+    --muted: #5f5a52;
+    --rule: #cfc9bc;
+    --tint: #e8e3d8;
+    --accent: #a83a1b;
+    --sans: "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", "Nanum Gothic", sans-serif;
+    --serif: "Noto Serif KR", "Nanum Myeongjo", "AppleMyungjo", "Batang", serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #171614;
+      --ink: #ece8df;
+      --muted: #a8a297;
+      --rule: #3b3833;
+      --tint: #23211e;
+      --accent: #ef8a63;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 19px;
+    line-height: 1.85;
+    word-break: keep-all;
+    overflow-wrap: break-word;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  a { color: var(--accent); text-underline-offset: 0.2em; }
+  a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
+
+  .page {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 96px 40px 120px;
+    display: grid;
+    grid-template-columns: 180px minmax(0, 680px) minmax(0, 1fr);
+    column-gap: 40px;
+  }
+
+  /* 머리 */
+  .kicker {
+    grid-column: 1;
+    margin: 0;
+    padding-top: 18px;
+    font-size: 15px;
+    line-height: 1.5;
+    font-weight: 600;
+    color: var(--accent);
+  }
+  .head {
+    grid-column: 2 / 4;
+  }
+  h1 {
+    margin: 0;
+    font-size: clamp(2.4rem, 5.2vw, 4.25rem);
+    line-height: 1.2;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+  .deck {
+    max-width: 680px;
+    margin: 28px 0 0;
+    font-size: 22px;
+    line-height: 1.65;
+    color: var(--muted);
+    text-wrap: pretty;
+  }
+
+  /* 빨랫줄: 제목 열 글자의 받침 유무를 따라 매단 막대 */
+  .line {
+    grid-column: 2 / 4;
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin: 56px 0 64px;
+    padding-top: 0;
+    border-top: 2px solid var(--ink);
+  }
+  .line span {
+    width: 28px;
+    height: 28px;
+    background: var(--ink);
+  }
+  .line span.long { height: 44px; }
+  .line span.gap { background: none; width: 14px; }
+
+  /* 옆 단 */
+  .rail {
+    grid-column: 1;
+    grid-row: 3;
+    align-self: start;
+    position: sticky;
+    top: 40px;
+    margin: 0;
+    padding-top: 8px;
+    font-size: 15px;
+    line-height: 1.6;
+  }
+  .rail dt { color: var(--muted); }
+  .rail dd { margin: 0 0 18px; font-weight: 600; }
+
+  /* 본문 */
+  .body {
+    grid-column: 2 / 4;
+    grid-row: 3;
+    display: grid;
+    grid-template-columns: minmax(0, 680px) minmax(0, 1fr);
+    column-gap: 40px;
+  }
+  .body > * { grid-column: 1; }
+  .body p {
+    margin: 0 0 1.5em;
+    text-wrap: pretty;
+  }
+
+  sup.fn {
+    font-size: 0.68em;
+    line-height: 0;
+    vertical-align: super;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  sup.fn a {
+    padding: 6px 4px;
+    margin: -6px -1px;
+    text-decoration: none;
+  }
+  sup.fn a:hover { text-decoration: underline; }
+
+  blockquote {
+    margin: 1.2em 0 2.6em;
+    padding: 0 0 0 28px;
+    border-left: 2px solid var(--accent);
+  }
+  blockquote p.q {
+    margin: 0;
+    font-family: var(--serif);
+    font-size: 30px;
+    line-height: 1.55;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+  blockquote p.orig {
+    margin: 12px 0 0;
+    font-family: var(--serif);
+    font-size: 18px;
+    line-height: 1.6;
+    color: var(--muted);
+    letter-spacing: 0.08em;
+  }
+  blockquote footer {
+    margin-top: 14px;
+    font-size: 15px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+
+  figure {
+    grid-column: 1 / 3 !important;
+    margin: 1.2em 0 2.8em;
+  }
+  .slot {
+    aspect-ratio: 16 / 8;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 24px;
+    background: var(--tint);
+    border: 1px solid var(--rule);
+    text-align: center;
+    color: var(--muted);
+  }
+  .slot b {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--ink);
+  }
+  .slot span {
+    max-width: 30em;
+    font-size: 15px;
+    line-height: 1.6;
+    text-wrap: balance;
+  }
+  figcaption {
+    max-width: 680px;
+    margin-top: 12px;
+    font-size: 15px;
+    line-height: 1.65;
+    color: var(--muted);
+    text-wrap: pretty;
+  }
+  figcaption b { color: var(--ink); font-weight: 700; margin-right: 0.5em; }
+
+  /* 각주 */
+  .notes {
+    margin-top: 2.4em;
+    padding-top: 28px;
+    border-top: 1px solid var(--rule);
+  }
+  .notes h2 {
+    margin: 0 0 16px;
+    font-size: 15px;
+    line-height: 1.5;
+    font-weight: 700;
+  }
+  .notes ol {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: fn;
+  }
+  .notes li {
+    counter-increment: fn;
+    position: relative;
+    margin: 0 0 14px;
+    padding: 4px 8px 4px 32px;
+    font-size: 16px;
+    line-height: 1.75;
+    color: var(--muted);
+    scroll-margin-top: 40px;
+    text-wrap: pretty;
+  }
+  .notes li::before {
+    content: counter(fn);
+    position: absolute;
+    left: 8px;
+    top: 4px;
+    font-weight: 700;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+  }
+  .notes li:target { background: var(--tint); color: var(--ink); }
+  .notes .back {
+    display: inline-block;
+    padding: 0 6px;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .notes .back:hover { text-decoration: underline; }
+  sup.fn a { scroll-margin-top: 80px; }
+
+  @media (max-width: 960px) {
+    body { font-size: 18px; }
+    .page { display: block; padding: 56px 24px 80px; }
+    .kicker { padding-top: 0; margin-bottom: 16px; }
+    .deck { font-size: 19px; }
+    .line { margin: 40px 0 36px; }
+    .rail {
+      position: static;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 28px;
+      margin-bottom: 36px;
+    }
+    .rail div { display: flex; gap: 8px; }
+    .rail dd { margin: 0; }
+    .body { display: block; max-width: 680px; }
+    blockquote { padding-left: 20px; }
+    blockquote p.q { font-size: 24px; }
+    .slot { aspect-ratio: 4 / 3; }
+  }
+</style>
+</head>
+<body>
+<article class="page">
+
+  <p class="kicker">한글 활자의 역사</p>
+
+  <header class="head">
+    <h1>네모를 벗어난 글자들</h1>
+    <p class="deck">세벌식 타자기가 찍어 낸 들쭉날쭉한 글줄에서 네모틀을 벗어난 글꼴까지, 한글이 기계를 만나 모양을 바꾼 과정을 따라간다.</p>
+  </header>
+
+  <div class="line" aria-hidden="true">
+    <span></span><span></span><span class="long"></span>
+    <span class="gap"></span>
+    <span class="long"></span><span></span><span class="long"></span>
+    <span class="gap"></span>
+    <span class="long"></span><span></span><span class="long"></span>
+  </div>
+
+  <dl class="rail">
+    <div><dt>다루는 시기</dt><dd>1949년~1980년대</dd></div>
+    <div><dt>구성</dt><dd>본문 여섯 문단<br>그림 둘, <a href="#notes">각주 셋</a></dd></div>
+  </dl>
+
+  <div class="body">
+
+    <p>한글은 낱자를 모아 음절을 쓰는 글자다. ㄱ, ㅏ, ㅇ을 옆으로 늘어놓지 않고 ‘강’이라는 한 덩어리로 묶는다. 붓과 목판, 납활자의 시대에 이 덩어리는 늘 같은 크기의 네모 안에 들어갔다. 한자와 섞어 짜야 했고 세로로도 짜야 했으니 네모는 자연스러운 선택이었다. 그 대가로 같은 ㄱ이 ‘가’에서는 크고 길게, ‘곡’에서는 납작하게, ‘꽉’에서는 조그맣게 그려졌다. 글꼴 한 벌을 갖추려면 수천 자를 하나하나 그려야 했다.</p>
+
+    <p>타자기는 이 방식을 받아 주지 않았다. 글쇠는 쉰 개 남짓이고, 글쇠 하나가 찍는 모양은 정해져 있다. 1949년 안과 의사 공병우가 내놓은 타자기는 문제를 뒤집어 풀었다.<sup class="fn"><a id="ref1" href="#fn1" aria-label="각주 1">1</a></sup> 글쇠를 초성, 중성, 종성 세 벌로 나누고, 낱자마다 언제나 같은 모양을 같은 자리에 찍었다. 받침이 있으면 글자가 아래로 길어지고 없으면 짧아졌다. 글줄의 윗선은 가지런한데 아랫선은 들쭉날쭉했다. 사람들은 빨랫줄에 넌 옷 같다고 하여 이를 ‘빨랫줄 글씨’라 불렀다.</p>
+
+    <figure>
+      <div class="slot" role="img" aria-label="그림 1이 들어갈 자리">
+        <b>그림 1 자리</b>
+        <span>세벌식 타자기의 글쇠 배열과, 그 타자기로 찍은 글줄 견본</span>
+      </div>
+      <figcaption><b>그림 1</b>초성, 중성, 종성 글쇠가 따로 놓인 세벌식 타자기. 찍힌 글줄은 윗선에 매달린 듯 아래가 고르지 않다.</figcaption>
+    </figure>
+
+    <blockquote>
+      <p class="q">초성, 중성, 종성 세 소리는 합하여야 글자를 이룬다.</p>
+      <p class="orig" lang="lzh">初中終三聲 合而成字</p>
+      <footer>『훈민정음』 해례본, 합자해, 1446년</footer>
+    </blockquote>
+
+    <p>세벌식의 원리는 새것이 아니었다. 훈민정음이 글자를 설명한 방식이 처음부터 세 벌이었다. 낯선 것은 그 결과물이었다. 치는 속도는 빨랐지만 글자꼴이 고르지 않다는 불만이 뒤따랐고, 네모꼴에 가깝게 찍으려고 벌 수를 늘린 다섯벌식 타자기가 함께 쓰였다. 정부는 1969년 네벌식을 표준 자판으로 정했고, 1980년대 초에는 컴퓨터 시대에 맞추어 두벌식으로 바꾸었다. 세벌식은 표준 밖에 남았다.</p>
+
+    <p>자판에서 밀려난 생각은 글꼴에서 되살아났다. 1980년대 중반, 몇몇 디자이너가 네모틀을 일부러 벗어난 글자를 내놓았다. 1984년 창간한 잡지 『샘이깊은물』의 제호는 이상철이 그렸는데, 받침이 있고 없음에 따라 글자 높이가 달라졌다. 이듬해 안상수는 자기 이름을 붙인 글꼴을 발표했다. 자음과 모음의 모양과 크기를 하나로 고정하고, 놓이는 자리만 정해 조합하는 글꼴이었다. 이런 글꼴을 묶어 탈네모틀 글꼴이라 부른다.<sup class="fn"><a id="ref2" href="#fn2" aria-label="각주 2">2</a></sup></p>
+
+    <figure>
+      <div class="slot" role="img" aria-label="그림 2가 들어갈 자리">
+        <b>그림 2 자리</b>
+        <span>같은 낱말을 네모틀 글꼴과 탈네모틀 글꼴로 나란히 짠 비교</span>
+      </div>
+      <figcaption><b>그림 2</b>네모틀 글꼴에서는 음절마다 낱자의 크기와 모양이 달라지고, 탈네모틀 글꼴에서는 낱자가 그대로인 채 글자의 높이가 달라진다.</figcaption>
+    </figure>
+
+    <p>탈네모틀이 주목받은 까닭은 모양만이 아니었다. 현대 한글로 적을 수 있는 음절은 11,172자다. 네모틀 글꼴은 이 가운데 자주 쓰는 2,350자만 그려도 한 벌 구실을 하지만,<sup class="fn"><a id="ref3" href="#fn3" aria-label="각주 3">3</a></sup> 수천 자를 하나씩 다듬는 일은 길고 고되다. 낱자를 조합하는 글꼴은 초성 19자, 중성 21자, 종성 27자, 모두 67자면 모든 음절을 찍을 수 있다. 메모리가 귀하던 초기 컴퓨터에서 이 차이는 컸다.</p>
+
+    <p>오늘날 책과 화면의 본문은 여전히 대부분 네모틀 글꼴로 짠다. 오래 읽어 온 눈에 익숙하고, 글줄의 짙기가 고르기 때문이다. 탈네모틀 글꼴은 제목과 로고, 간판처럼 표정이 필요한 자리에서 주로 쓰인다. 그래도 조합의 원리는 사라지지 않았다. 유니코드는 완성된 음절 11,172자와 함께 초성, 중성, 종성 낱자를 따로 실어, 미리 만들어 두지 않은 옛한글도 조합해 적을 수 있게 했다. 네모틀은 한글이 오래 입어 온 옷 한 벌이었고, 세벌식 타자기와 탈네모틀 글꼴은 그 옷을 벗겨 보인 첫 시도였다.</p>
+
+    <section class="notes" id="notes" aria-labelledby="notes-title">
+      <h2 id="notes-title">각주</h2>
+      <ol>
+        <li id="fn1">세벌식은 글쇠를 초성, 중성, 종성 세 벌로 나눈 방식을 가리킨다. 자음 한 벌과 모음 한 벌만 두는 두벌식에서는 같은 자음 글쇠가 첫소리와 받침을 함께 맡는다.<a class="back" href="#ref1" aria-label="각주 1의 본문 위치로 돌아가기">↩</a></li>
+        <li id="fn2">‘네모틀을 벗어났다’는 뜻으로 붙은 이름이다. 만드는 원리를 따라 세벌식 글꼴이라고도 하고, 글줄의 생김새를 따라 빨랫줄 글꼴이라고도 한다.<a class="back" href="#ref2" aria-label="각주 2의 본문 위치로 돌아가기">↩</a></li>
+        <li id="fn3">2,350자는 1987년에 정한 완성형 한글 부호 표준(KS C 5601)에 실린 한글 음절의 수다. 여기에 들지 않은 음절은 이 표준만으로는 적을 수 없었다.<a class="back" href="#ref3" aria-label="각주 3의 본문 위치로 돌아가기">↩</a></li>
+      </ol>
+    </section>
+
+  </div>
+</article>
+</body>
+</html>

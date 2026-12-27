@@ -129,7 +129,7 @@ let render_id_of_drawn (drawn : Protocol.drawn) : string option =
          (List.map (fun (s : Protocol.shown) -> Printf.sprintf "%s:%s" s.frame s.picture) sorted))
 
 let current_render (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) : string option =
-  match Drawings.state kit.drawings { draft; brief = design.brief } with
+  match Drawings.state kit.drawings { Drawings.draft; brief = design.brief } with
   | Drawings.Drawn drawn -> render_id_of_drawn drawn
   | Being_drawn | Not_drawn _ | Never_drawn -> None
 
@@ -483,7 +483,9 @@ let build_amended_line ~(post_take : Foundation.line) name raw_value =
       | Foundation.Promise _ ->
         Error (Invalid_amend { name; why = "keep 약속 줄은 토큰 수정으로 바꿀 수 없습니다." })
       | Top | Under _ ->
-        let _old_val, post_take_dark, post_take_because = parse_definition_written post_take.text.written in
+        let _old_val, post_take_dark, post_take_because =
+          parse_definition_written post_take.text.Foundation.written
+        in
         let expr_part, new_because = split_reason trimmed in
         let* new_light, new_dark =
           Result.map_error (fun why -> Invalid_amend { name; why }) (split_light_dark expr_part)
@@ -550,25 +552,26 @@ let canonical_facets facets =
 let empty_foundation (design : Designs.t) : Foundation.t =
   { Foundation.name = design.name; about = None; lines = [] }
 
-let split_lines_and_promises ~base_lines ~post_take_lines (lines : Foundation.line list) =
-  let find_in collection key = Laws.line_of String.equal key collection in
+let split_lines_and_promises ~(base_lines : Foundation.line list) ~(post_take_lines : Foundation.line list)
+    (lines : Foundation.line list) : token_line list * promise_line list =
+  let find_in (collection : Foundation.line list) key = Laws.line_of String.equal key collection in
   let token_of facet (line : Foundation.line) =
-    let value, dark, because = parse_definition_written line.text.written in
+    let value, dark, because = parse_definition_written line.text.Foundation.written in
     let post_take = find_in post_take_lines line.key in
     let base = find_in base_lines line.key in
     let post_take_value, post_take_dark =
       match post_take with
-      | Some pt ->
-        let v, d, _ = parse_definition_written pt.text.written in
+      | Some (pt : Foundation.line) ->
+        let v, d, _ = parse_definition_written pt.text.Foundation.written in
         v, d
       | None -> value, dark
     in
     let origin =
       match post_take with
-      | Some pt when pt <> line -> Amended
-      | Some pt ->
+      | Some (pt : Foundation.line) when pt <> line -> Amended
+      | Some (pt : Foundation.line) ->
         (match base with
-         | Some b when b = pt -> Base_line
+         | Some (b : Foundation.line) when b = pt -> Base_line
          | Some _ | None -> Taken)
       | None -> Amended
     in
@@ -580,7 +583,7 @@ let split_lines_and_promises ~base_lines ~post_take_lines (lines : Foundation.li
         dark;
         because;
         deps = line.needs;
-        written = line.text.written;
+        written = line.text.Foundation.written;
         origin;
         post_take_value;
         post_take_dark;
@@ -591,8 +594,8 @@ let split_lines_and_promises ~base_lines ~post_take_lines (lines : Foundation.li
       (fun (line : Foundation.line) ->
          match line.sort with
          | Foundation.Promise facet ->
-           let _expr, because = split_reason line.text.written in
-           Either.Right { key = line.key; facet; text = line.text.written; because; deps = line.needs }
+           let _expr, because = split_reason line.text.Foundation.written in
+           Either.Right { key = line.key; facet; text = line.text.Foundation.written; because; deps = line.needs }
          | Top -> token_of None line
          | Under facet -> token_of (Some facet) line)
       lines
@@ -603,9 +606,9 @@ let split_lines_and_promises ~base_lines ~post_take_lines (lines : Foundation.li
 
 let read_foundation (kit : Kit.t) (pin : parent_pin) : (foundation_view, error) result =
   let* design, draft, words, actual_render = load_pinned kit ~role:Base pin in
-  let foundation = Option.value words.foundation ~default:(empty_foundation design) in
+  let foundation = Option.value words.Words.foundation ~default:(empty_foundation design) in
   let* order =
-    Result.map_error (fun flaw -> Flawed_foundation flaw) (Foundation.order words.foundation)
+    Result.map_error (fun flaw -> Flawed_foundation flaw) (Foundation.order words.Words.foundation)
   in
   let lines, promises =
     split_lines_and_promises ~base_lines:foundation.lines ~post_take_lines:foundation.lines foundation.lines
@@ -657,14 +660,14 @@ let compute_mix (kit : Kit.t) ({ base; donor; facets; amend; note = _ } : mix_re
       in
       Some (donor_design, donor_draft, donor_words, { donor_pin with render = verified_donor_render })
   in
-  let base_foundation = Option.value base_words.foundation ~default:(empty_foundation base_design) in
+  let base_foundation = Option.value base_words.Words.foundation ~default:(empty_foundation base_design) in
   let* crossed, stayed_names, took, verified_donor, pulled_deps =
     match donor_loaded with
     | None -> Ok (base_foundation, [], [], None, [])
     | Some (donor_design, donor_draft, donor_words, verified_donor) ->
       if facets = [] then Ok (base_foundation, [], [], Some verified_donor, [])
       else
-        (match donor_words.foundation with
+        (match donor_words.Words.foundation with
          | None ->
            Error (No_foundation { role = Donor; design = donor_design.name; draft = donor_draft.n })
          | Some donor_foundation ->
@@ -694,7 +697,7 @@ let compute_mix (kit : Kit.t) ({ base; donor; facets; amend; note = _ } : mix_re
   let lines, promises =
     split_lines_and_promises ~base_lines:base_foundation.lines ~post_take_lines:crossed.lines amended.lines
   in
-  let changed_names = Foundation.changed base_words.foundation (Some amended) in
+  let changed_names = Foundation.changed base_words.Words.foundation (Some amended) in
   let preview =
     {
       design = base_design.name;
@@ -747,8 +750,8 @@ let call_of_request (req : mix_request) words_sha : Drafts.call =
 let apply_mix (kit : Kit.t) (req : mix_request) : (applied, error) result =
   let* base_design, base_draft, base_words, preview = compute_mix kit req in
   let new_words = { base_words with Words.foundation = Some preview.foundation } in
-  if (Option.is_none base_words.foundation && preview.foundation.lines = []) || new_words = base_words then
-    Error No_changes
+  if (Option.is_none base_words.Words.foundation && preview.foundation.Foundation.lines = []) || new_words = base_words
+  then Error No_changes
   else
     let* words_sha = Result.map_error (fun why -> Storage why) (Words.put kit.kept new_words) in
     let call = call_of_request req words_sha in
@@ -784,7 +787,7 @@ let apply_mix (kit : Kit.t) (req : mix_request) : (applied, error) result =
         ~none:(Storage (Printf.sprintf "saved mixed draft %s/%d is missing" base_design.name n))
     in
     let state =
-      match Drawings.make kit.drawings { draft = saved; brief = base_design.brief } ~fetch:true ~until:kit.until with
+      match Drawings.make kit.drawings { Drawings.draft = saved; brief = base_design.brief } ~fetch:true ~until:kit.until with
       | Ok _ -> Drawn
       | Error Drawings.Goes_on -> Drawing
       | Error (Drawings.Records _ | Flawed _ | Unanswered _) -> Not_drawn

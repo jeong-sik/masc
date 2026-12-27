@@ -434,14 +434,17 @@ describe('DesignMix drawer interaction and stale-response rejection', () => {
     const render3 = `390:${'3'.repeat(64)}`
     let resolveSlowDonor2!: (response: Response) => void
     let previewCalls = 0
+    let heldSlowDonor2 = false
 
     mountDraft((_path, body) => {
       const action = actionOf(body)
       if (!action || action.kind !== 'mix_preview') return undefined
       previewCalls += 1
       const donorDraft = action.donor_draft as number
-      if (donorDraft === 2 && previewCalls === 2) {
+      const facets = (action.facets as readonly Facet[] | undefined) ?? []
+      if (donorDraft === 2 && facets.includes('type')) {
         // Hold the slow response for donor 2 when "글자" is toggled.
+        heldSlowDonor2 = true
         return new Promise<Response>(resolve => { resolveSlowDonor2 = resolve })
       }
       const isDonor3 = donorDraft === 3
@@ -450,7 +453,7 @@ describe('DesignMix drawer interaction and stale-response rejection', () => {
         design: 'slow-bread',
         base: { design: 'slow-bread', draft: 1, render: render1 },
         donor: { design: 'slow-bread', draft: donorDraft, render: isDonor3 ? render3 : render2 },
-        facets: (action.facets as readonly Facet[] | undefined) ?? [],
+        facets,
         lines: [line('title.face', 'type', font, { origin: isDonor3 ? 'taken' : 'base' })],
         promises: [],
         order: ['title.face'],
@@ -465,10 +468,14 @@ describe('DesignMix drawer interaction and stale-response rejection', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: '섞기' }))
     await screen.findByLabelText('title.face 값')
+    expect(previewCalls).toBe(1)
 
     // Toggle "글자" while donor 2 is selected -> request #2 stays in flight.
     fireEvent.click(screen.getByRole('button', { name: '글자' }))
-    await waitFor(() => expect(previewCalls).toBe(2))
+    await waitFor(() => {
+      expect(previewCalls).toBe(2)
+      expect(heldSlowDonor2).toBe(true)
+    })
 
     // Immediately switch donor from 2 to 3 BEFORE donor 2's response arrives.
     const donorSelect = screen.getByLabelText<HTMLSelectElement>('가져올 시안')

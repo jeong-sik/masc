@@ -32,6 +32,8 @@ export const MIX_ORIGIN_LABELS: Readonly<Record<MixTokenOrigin, string>> = {
 }
 
 const EMPTY_FACETS: readonly Facet[] = []
+const EMPTY_AMEND: readonly MixAmendEntry[] = []
+const EMPTY_INPUTS: Readonly<Record<string, string>> = {}
 
 const HEX_COLOUR = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i
 const OKLCH_COLOUR =
@@ -68,6 +70,7 @@ export function setAmendEntry(
 ): readonly MixAmendEntry[] {
   const index = current.findIndex(entry => entry.name === name)
   if (index < 0) return [...current, { name, value }]
+  if (current[index]?.value === value) return current
   return current.map((entry, at) => (at === index ? { name, value } : entry))
 }
 
@@ -76,7 +79,8 @@ export function clearAmendEntry(
   current: readonly MixAmendEntry[],
   name: string,
 ): readonly MixAmendEntry[] {
-  return current.filter(entry => entry.name !== name)
+  const next = current.filter(entry => entry.name !== name)
+  return next.length === current.length ? current : next
 }
 
 /** Keeps only overrides whose token exists in the retained token set (e.g. base tokens after dropping a facet or switching donor). */
@@ -84,7 +88,8 @@ export function pruneAmendEntries(
   current: readonly MixAmendEntry[],
   retainedNames: ReadonlySet<string>,
 ): readonly MixAmendEntry[] {
-  return current.filter(entry => retainedNames.has(entry.name))
+  const next = current.filter(entry => retainedNames.has(entry.name))
+  return next.length === current.length ? current : next
 }
 
 export interface MixSelection {
@@ -187,8 +192,8 @@ export function DesignMix({ board, design, draft, initialDonor, onCreated }: Des
     initialDonor !== null && donors.some(one => one.n === initialDonor) ? initialDonor : null,
   )
   const [facets, setFacets] = useState<readonly Facet[]>(EMPTY_FACETS)
-  const [amend, setAmend] = useState<readonly MixAmendEntry[]>([])
-  const [draftInputs, setDraftInputs] = useState<Readonly<Record<string, string>>>({})
+  const [amend, setAmend] = useState<readonly MixAmendEntry[]>(EMPTY_AMEND)
+  const [draftInputs, setDraftInputs] = useState<Readonly<Record<string, string>>>(EMPTY_INPUTS)
   const [baseTokenNames, setBaseTokenNames] = useState<ReadonlySet<string> | null>(null)
   const [view, setView] = useState<MixViewState>(() => (baseRender === null ? { kind: 'not_drawn' } : { kind: 'loading' }))
   const [previewError, setPreviewError] = useState<string | null>(null)
@@ -213,14 +218,20 @@ export function DesignMix({ board, design, draft, initialDonor, onCreated }: Des
     amend,
   })
 
-  // Reset overrides when base draft changes.
+  const baseIdentity = `${design.design}/${draft.n}`
+  const previousBase = useRef(baseIdentity)
+
+  // Reset overrides only when switching to a different base draft (never on initial mount).
   useEffect(() => {
-    setAmend([])
-    setDraftInputs({})
+    if (previousBase.current === baseIdentity) return
+    previousBase.current = baseIdentity
+    setFacets(EMPTY_FACETS)
+    setAmend(EMPTY_AMEND)
+    setDraftInputs(EMPTY_INPUTS)
     setBaseTokenNames(null)
     setPreviewError(null)
     setApplyError(null)
-  }, [design.design, draft.n])
+  }, [baseIdentity])
 
   useEffect(() => {
     generation.current += 1
@@ -237,7 +248,7 @@ export function DesignMix({ board, design, draft, initialDonor, onCreated }: Des
     let active = true
     const isCurrent = () => active && generation.current === reqGen && activeKey.current === key
 
-    setView(prev => (prev.kind === 'ready' ? prev : { kind: 'loading' }))
+    setView(prev => (prev.kind === 'ready' || prev.kind === 'loading' ? prev : { kind: 'loading' }))
 
     const applyFailure = (reason: string) => {
       setPreviewError(reason)
@@ -308,14 +319,18 @@ export function DesignMix({ board, design, draft, initialDonor, onCreated }: Des
   }, [board.line, design.design, draft.n, baseRender, donorNumber, donorRender, effectiveFacets, amend, key])
 
   const pruneOrphanedOverrides = () => {
-    setAmend(prev => (baseTokenNames !== null ? pruneAmendEntries(prev, baseTokenNames) : []))
+    setAmend(prev => {
+      if (prev.length === 0) return prev
+      return baseTokenNames !== null ? pruneAmendEntries(prev, baseTokenNames) : EMPTY_AMEND
+    })
     setDraftInputs(prev => {
-      if (baseTokenNames === null) return {}
+      if (Object.keys(prev).length === 0) return prev
+      if (baseTokenNames === null) return EMPTY_INPUTS
       const next: Record<string, string> = {}
       for (const [name, value] of Object.entries(prev)) {
         if (baseTokenNames.has(name)) next[name] = value
       }
-      return next
+      return Object.keys(next).length === 0 ? EMPTY_INPUTS : next
     })
   }
 
@@ -336,11 +351,12 @@ export function DesignMix({ board, design, draft, initialDonor, onCreated }: Des
     } else {
       const amendedNames = new Set(amend.map(entry => entry.name))
       setDraftInputs(prev => {
+        if (Object.keys(prev).length === 0) return prev
         const next: Record<string, string> = {}
         for (const [name, value] of Object.entries(prev)) {
           if (amendedNames.has(name)) next[name] = value
         }
-        return next
+        return Object.keys(next).length === 0 ? EMPTY_INPUTS : next
       })
     }
     setApplyError(null)

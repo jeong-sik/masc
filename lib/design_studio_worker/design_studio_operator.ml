@@ -68,7 +68,7 @@ let kinds = Argument_shape.(
            | None, None, None ->
              if facets <> [] then Error "facets require donor_draft and donor_render"
              else Ok { Mix.base; donor = None; facets; amend; note }
-           | donor_design, Some donor_draft, Some donor_render ->
+           | (Some _ | None) as donor_design, Some donor_draft, Some donor_render ->
              let donor =
                { Mix.design = Option.value donor_design ~default:design; draft = donor_draft; render = donor_render }
              in

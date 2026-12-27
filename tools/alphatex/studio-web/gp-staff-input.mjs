@@ -33,6 +33,12 @@ export function studioGp(engine, zip, score) {
   return zip.zipSync({ ...zip.unzipSync(bytes), [inputPath]: [encodedInput(rows), { level: 0 }] })
 }
 
+export function readStudioScore(engine, zip, bytes, settings) {
+  const score = engine.importer.ScoreLoader.loadScoreFromBytes(bytes, settings)
+  restorePitched(engine, score, staffInput(zip, bytes, score))
+  return score
+}
+
 // Read only our own entry. A valid table has at most one address per staff.
 export function staffInput(zip, bytes, score) {
   if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) return

@@ -36,8 +36,10 @@ export function ThemePicker(): ReactElement {
           <button className="btn-ghost dl-close" type="button" onClick=${close}
             aria-label=${resolveCopy({ ko: '닫기', en: 'Close' })}><${ShellIcon} name="x" /></button>
         </header>
-        <${ThemeChoices} selectedRef=${selected} onChoose=${close} />
-        <${PaletteFiles} />
+        <div className="dl-gallery-body">
+          <${ThemeChoices} selectedRef=${selected} onChoose=${close} />
+          <${PaletteFiles} />
+        </div>
       <//>
     `, document.body)}
   `

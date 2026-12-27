@@ -14,7 +14,7 @@ import { checkChooser, checkNarrowChooser } from './theme-chooser.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkCustomPalettes } from './theme-palette-check.mjs'
 import { boardArticleSelector, checkRoutes } from './theme-routes.mjs'
-import { checkExtension, inspect, checkButton } from './theme-inspection.mjs'
+import { checkExtension, inspect, checkButton, chooseWithMotion } from './theme-inspection.mjs'
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
 
@@ -164,7 +164,7 @@ async function scenario(origin, mobile) {
     for (const id of PICTURE_THEMES) {
       await filter.fill('dawn')
       await dawn.waitFor()
-      await choose(id)
+      const played = mobile ? await choose(id) : await chooseWithMotion(page, choose, id)
       assert.equal(await filter.inputValue(), 'dawn')
       assert.equal(await page.locator('.ln-spot-card').count(), 1)
       await filter.fill('')
@@ -178,6 +178,7 @@ async function scenario(origin, mobile) {
       backgrounds.add(result.background)
       if (mobile) assert(result.animations.every(anim => anim === 'none'))
       else {
+        assert.deepEqual(played, result.animations, id + ' panorama and vignette must finish')
         const [panorama, vignette] = result.animations
         assert.notEqual(panorama, 'none')
         assert.equal(vignette, panorama)

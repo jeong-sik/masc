@@ -423,6 +423,7 @@ export interface ArtifactDraftEditorProps {
   readonly initialDirtyBlocks?: DraftDirtyBlockMap
   readonly onDirtyBlocksChange?: (dirtyBlocks: DraftDirtyBlockMap, artifactId: string) => void
   readonly onDirtyChange?: (dirty: boolean) => void
+  readonly onRefreshPublishedList?: () => void
   readonly onPublished?: (newRevision: number) => void
   readonly onClose: () => void
   readonly onNavigate: (path: string) => void
@@ -470,6 +471,7 @@ export function ArtifactDraftEditor({
   initialDirtyBlocks,
   onDirtyBlocksChange,
   onDirtyChange,
+  onRefreshPublishedList,
   onPublished,
   onClose,
   onNavigate,
@@ -1235,6 +1237,9 @@ export function ArtifactDraftEditor({
         target: cur.target,
         draft_revision: cur.rev,
       })
+      // The catalog belongs to the session, even if the reader has already
+      // closed this editor. Only a live editor can sync or switch revisions.
+      if (res.ok && res.value.status === 'published') onRefreshPublishedList?.()
       if (!mountedRef.current) return
       if (!res.ok) {
         setPublishNotice({ kind: 'error', message: res.error.message })
@@ -1277,7 +1282,7 @@ export function ArtifactDraftEditor({
     } finally {
       if (mountedRef.current) setPublishing(false)
     }
-  }, [artifactId, applyDraftView, loadOrOpen, onPublished, syncFromServer])
+  }, [artifactId, applyDraftView, loadOrOpen, onPublished, onRefreshPublishedList, syncFromServer])
 
   const handleExport = useCallback(async (format: DraftExportFormat) => {
     const cur = draftRef.current

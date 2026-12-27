@@ -211,7 +211,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const [checksList, setChecksList] = useState<Result<ArtifactCheckList, string> | null>(null)
   const [togglingCheckId, setTogglingCheckId] = useState<string | null>(null)
 
-  const [loadedDoc, setDoc] = useState<ArtifactDocumentData | null>(null)
+  const [loadedDoc, setLoadedDoc] = useState<ArtifactDocumentData | null>(null)
   const doc = loadedDoc?.artifact.id === selectedId ? loadedDoc : null
   const [docError, setDocError] = useState<string | null>(null)
   const [htmlHydration, setHtmlHydration] = useState<HtmlHydrationState | null>(null)
@@ -303,7 +303,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const loadList = useCallback(async (reason: FetchReason) => {
     if (!canAccessMemberWorkspace(authSession.peek())) {
       setSelectedId(null)
-      setDoc(null)
+      setLoadedDoc(null)
       return
     }
     void loadChecks()
@@ -341,7 +341,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     const artifactId = asNonEmptyString(res.value.publishedArtifact?.artifactId)
     const title = asNonEmptyString(docRevision?.title)
     if (!docRevision || !artifactId || artifactId !== id || !title) {
-      setDoc(null)
+      setLoadedDoc(null)
       setDocError('산출물 메타데이터를 해석하지 못했습니다.')
       return
     }
@@ -384,7 +384,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     // read or the control's recheck can, even at the previous version.
     const answer = lastShareAnswer.current
     const intervening = answer?.id === id && before !== answer ? answer : null
-    setDoc((previous) => {
+    setLoadedDoc((previous) => {
       const held = previous?.artifact.id === id ? previous.share : intervening?.share ?? 'unknown'
       const share = intervening && held === 'unknown' ? held : latestShare(held, incoming)
       return { artifact, content, revisions, share }
@@ -410,7 +410,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const adoptShare = useCallback((artifactId: string, share: ArtifactShareState) => {
     if (shownRef.current.id !== artifactId) return
     lastShareAnswer.current = { id: artifactId, share }
-    setDoc((current) => current !== null && current.artifact.id === artifactId
+    setLoadedDoc((current) => current !== null && current.artifact.id === artifactId
       ? { ...current, share: latestShare(current.share, share) }
       : current)
   }, [])
@@ -421,7 +421,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   useLayoutEffect(() => {
     shownRef.current = { id: selectedId, revision: selectedRevision }
     lastShareAnswer.current = null
-    setDoc(null)
+    setLoadedDoc(null)
     setHtmlHydration(null)
     return () => { docAbortRef.current?.abort() }
   }, [selectedId, selectedRevision, epoch])
@@ -1026,17 +1026,22 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     })
   }, [])
 
+  const refreshPublishedList = useCallback(() => {
+    if (!isEpochCurrent(epoch)) return
+    if (mountedRef.current) void loadList('manual')
+    else resourceCache.invalidateKey(PUBLISHED_ARTIFACTS_LIST_KEY)
+  }, [epoch, loadList])
+
   const handleEditorPublished = useCallback((newRev: number) => {
     if (!activeEditorId || !mountedRef.current || !isEpochCurrent(epoch)
       || shownRef.current.id !== activeEditorId) return
     handleInitialDraftConsumed(activeEditorId)
     const published = String(newRev)
-    void loadList('manual')
     // Selecting another revision starts the cancellable document read above.
     // An already-current publication keeps the selection and needs a reread.
     if (shownRef.current.revision === published) rereadShown(activeEditorId)
     else setSelectedRevision(published)
-  }, [activeEditorId, epoch, handleInitialDraftConsumed, loadList, rereadShown])
+  }, [activeEditorId, epoch, handleInitialDraftConsumed, rereadShown])
 
   const handleEditorClose = useCallback(() => {
     if (!activeEditorId) return
@@ -1076,6 +1081,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
             onInitialDraftConsumed=${handleInitialDraftConsumed}
             initialDirtyBlocks=${unsavedEdits.get(activeArtifact.id)}
             onDirtyBlocksChange=${handleEditorDirtyBlocksChange}
+            onRefreshPublishedList=${refreshPublishedList}
             onPublished=${handleEditorPublished}
             onClose=${handleEditorClose}
             onNavigate=${props.onNavigate}

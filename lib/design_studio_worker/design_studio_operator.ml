@@ -4,10 +4,12 @@ module Carried = Design_studio_carried
 module Designs = Design_studio_designs
 module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
+module Elsewhere = Design_studio_elsewhere
 module Engine = Design_studio_engine
 module Exports = Design_studio_exports
 module Foundation = Design_studio_foundation
 module Kit = Design_studio_kit
+module Lift = Design_studio_lift
 module Mix = Design_studio_mix
 module Pins = Design_studio_pins
 module Places = Design_studio_places
@@ -42,6 +44,7 @@ type act =
   | Unpin of { design : string; id : int }
   | Reader of { design : string; keeper : string; enabled : bool }
   | Mix_apply of Mix.mix_request
+  | Import of Elsewhere.brought * (string * Yojson.Safe.t) list  (* With all that was sent. *)
 
 type asked =
   | Read of reading
@@ -64,7 +67,6 @@ let kinds = Argument_shape.(
         (fun (design, base_draft, base_render, donor_design, donor_draft, donor_render, facets, amend, note) ->
            let facets = Option.value facets ~default:[] in
            let amend = Option.value amend ~default:[] in
-           let note = Option.value note ~default:"" in
            let base = { Mix.design; draft = base_draft; render = base_render } in
            match donor_design, donor_draft, donor_render with
            | None, None, None ->
@@ -87,7 +89,7 @@ let kinds = Argument_shape.(
          and+ donor_render = may "donor_render" text
          and+ facets = may "facets" (many Foundation.facet)
          and+ amend = may "amend" (many amend_entry)
-         and+ note = may "note" (at_most 200) in
+         and+ note = Exports.note in
          design, base_draft, base_render, donor_design, donor_draft, donor_render, facets, amend, note) in [
       "board", reads (let+ from = from "offset" in Front { from });
       "design", reads (let+ design = design and+ from = from "offset" in Design { design; from });
@@ -110,13 +112,18 @@ let kinds = Argument_shape.(
       "unpin", does (let+ design = design and+ id = need "id" from_one in Unpin { design; id });
       "reader", does (let+ design = design and+ keeper = need "keeper" a_keeper and+ enabled = need "enabled" flag in
                       Reader { design; keeper; enabled });
-      "mix_apply", does (let+ req = mix_fields in Mix_apply req) ])
+      "mix_apply", does (let+ req = mix_fields in Mix_apply req);
+      "import", does (let+ brought, sent = as_sent (
+          let+ source = need "from" Lift.source and+ text = need "text" any_text and+ called = need "called" text
+          and+ brief = need "brief" text and+ frames = may "frames" (many ~least:1 text) in
+          { Elsewhere.source; text; called; brief; frames }) in Import (brought, sent)) ])
 
 let action = Argument_shape.(closed (need "action" (by_kind kinds)))
 
 let tool =
   Ports.tool Lane_addon_call_context.operator_tool
-    "Read designs, measured elements and remarks, leave words at a place of a picture, or let a Keeper in."
+    "Read designs, measured elements and remarks, leave words at a place of a picture, let a Keeper in, or begin a \
+     design with what was made elsewhere."
     (Argument_shape.schema action)
 
 (* -- What is answered. A person reads the refusals. -- *)
@@ -314,7 +321,7 @@ let unpin (kit : Kit.t) name id : (Yojson.Safe.t, refusal) result =
 
 let reader (kit : Kit.t) name keeper enabled : (Yojson.Safe.t, refusal) result =
   let* design = design_called kit name in
-  if String.equal keeper design.owner then refused Invalid "이 디자인을 만든 Keeper는 늘 들어올 수 있습니다."
+  if Option.equal String.equal (Some keeper) design.owner then refused Invalid "이 디자인을 만든 Keeper는 늘 들어올 수 있습니다."
   else
     let+ readers = was_written (Store.write kit.store (fun db ->
         let* () = Designs.let_in db ~design:name ~keeper ~now:(kit.now ()) enabled in
@@ -331,6 +338,25 @@ let mix_code = function
 let mix_result to_json = function
   | Ok value -> Ok (to_json value)
   | Error err -> Error { code = mix_code err; message = Mix.error_message err }
+
+(* -- What a person brings along. -- *)
+
+let import kit ((brought : Elsewhere.brought), sent) : (Yojson.Safe.t, refusal) result =
+  match Elsewhere.begin_a_design kit (brought, sent) with
+  | Ok Still_reading -> Ok (`Assoc [ "state", `String "reading" ])
+  | Ok (Begun { design; n }) -> Ok (`Assoc [ "state", `String "kept"; "design", `String design; "draft", `Int n ])
+  | Error Too_large ->
+    refused Invalid (Printf.sprintf "%dMB까지 읽을 수 있습니다. 글자로 박아 넣은 그림과 글꼴을 빼면 작아집니다."
+                       (Elsewhere.largest / (1024 * 1024)))
+  | Error (Unread trouble) ->
+    prerr_endline ("Design Studio could not read what was brought to the board: " ^ Engine.words_of trouble);
+    let code = match Kit.remedy trouble with
+      | Another_text _ -> Invalid
+      | Another_try | The_operator -> Unavailable in
+    refused code (Board.why_not_read brought.source trouble)
+  | Error (Unkept why) ->
+    prerr_endline ("Design Studio could not keep what was brought to the board: " ^ why);
+    was_written (Error why)
 
 (* -- One call. -- *)
 
@@ -352,6 +378,7 @@ let act kit = function
   | Unpin { design; id } -> unpin kit design id
   | Reader { design; keeper; enabled } -> reader kit design keeper enabled
   | Mix_apply req -> mix_result Mix.applied_to_json (Mix.apply_mix kit req)
+  | Import (brought, sent) -> import kit (brought, sent)
 
 let reply does status result =
   let does = Lane_addon_call_context.operator_effect does in

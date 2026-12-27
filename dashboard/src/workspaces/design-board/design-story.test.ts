@@ -86,6 +86,15 @@ it('says of a release who had chosen its draft when it went out, whatever was ch
   expect((await screen.findByRole('link', { name: '고른 시안 열기' })).getAttribute('href')).toBe(target)
 })
 
+it('shows the picture of a draft when it is done, which nobody says', async () => {
+  bread.drafts = [aDraft(1, [], { state: 'drawing', at: START })]
+  await openStory()
+  expect(screen.getByText('그리는 중입니다.')).toBeTruthy()
+
+  bread.drafts = [aDraft(1, shot(1), { at: START })]
+  await waitFor(() => expect(screen.queryByText('그리는 중입니다.')).toBeNull())
+})
+
 it('tells a person their own choice from that of another account', async () => {
   const mine = makeSignedInSession().accountId
   const another = '0123456789abcdef0123456789abcdef'

@@ -786,8 +786,6 @@ let preview_mix (kit : Kit.t) (req : mix_request) : (preview, error) result =
 
 (* -- Persisting a new immutable mixed draft and initiating drawing. -- *)
 
-let operator_who = "operator"
-
 let parent_pin_json ({ design; draft; render } : parent_pin) : Yojson.Safe.t =
   `Assoc [ "design", `String design; "draft", `Int draft; "render", `String render ]
 
@@ -809,7 +807,7 @@ let call_of_request (req : mix_request) words_sha : Drafts.call =
         "words", `String words_sha;
       ]
   in
-  { Drafts.who = operator_who; hash = Bytes.name (Yojson.Safe.to_string (Yojson.Safe.sort payload)) }
+  { Drafts.who = Drafts.the_operator; hash = Bytes.name (Yojson.Safe.to_string (Yojson.Safe.sort payload)) }
 
 let apply_mix (kit : Kit.t) (req : mix_request) : (applied, error) result =
   let* base_design, base_draft, base_words, preview = compute_mix kit req in

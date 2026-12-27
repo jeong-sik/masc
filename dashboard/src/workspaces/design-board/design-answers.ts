@@ -72,6 +72,8 @@ export interface Round {
   readonly question: string
   /** `null` when it was asked before a round had such a word. */
   readonly decides: Decides | null
+  /** Why the Keeper asks, in its own words. `null` when it did not say. */
+  readonly because: string | null
   /** The drafts as they lie before the person, in the order the lot gave them. */
   readonly order: readonly number[]
   /** The facets in which these drafts are not the same. */
@@ -108,7 +110,7 @@ export interface Pin extends Word {
 export interface Card {
   readonly design: string
   readonly brief: string
-  readonly owner: string
+  readonly owner: string | null
   readonly drafts: number
   readonly last: Draft
   /** The newest version that went out. */
@@ -140,8 +142,8 @@ export interface DesignPage {
   readonly brief: string
   readonly lang: string
   readonly frames: readonly string[]
-  /** The Keeper that made it. */
-  readonly owner: string
+  /** The Keeper that made it. `null` when a person began it at the board. */
+  readonly owner: string | null
   /** The Keepers that a person let in. */
   readonly readers: readonly string[]
   readonly drafts: readonly Draft[]
@@ -223,6 +225,11 @@ export interface MixApplied {
   readonly state: 'drawn' | 'drawing' | 'not_drawn' | 'never_drawn'
 }
 
+/** What became of something that a person brought. While it is being read, the same act again hears more. */
+export type Brought =
+  | { readonly state: 'reading' }
+  | { readonly state: 'kept'; readonly design: string; readonly draft: number }
+
 const Sha = Schema.String.pipe(Schema.pattern(/^[0-9a-f]{64}$/))
 const FromOne = Schema.Int.pipe(Schema.positive())
 const Seconds = Schema.Finite.pipe(Schema.nonNegative())
@@ -264,6 +271,7 @@ const RoundShape: WireSchema<Round> = Schema.Struct({
   ask: Schema.NonEmptyString,
   question: Schema.String,
   decides: Schema.NullOr(Schema.Struct({ what: Schema.Literal(...DECIDES), say: Schema.NonEmptyString })),
+  because: Schema.NullOr(Schema.NonEmptyString),
   order: Schema.NonEmptyArray(FromOne),
   differ: Schema.Array(FacetWord),
   shown: Schema.Record({ key: Schema.String, value: Schema.Array(ShotShape) }),
@@ -285,7 +293,7 @@ const PinShape: WireSchema<Pin> = Schema.Struct({
 })
 
 const CardShape: WireSchema<Card> = Schema.Struct({
-  design: Schema.NonEmptyString, brief: Schema.String, owner: Schema.String, drafts: FromOne, last: DraftShape,
+  design: Schema.NonEmptyString, brief: Schema.String, owner: Schema.NullOr(Schema.String), drafts: FromOne, last: DraftShape,
   release: Schema.NullOr(Schema.NonEmptyString), at: Seconds,
 })
 
@@ -307,7 +315,7 @@ const DesignShape: WireSchema<DesignPage> = Schema.Struct({
   brief: Schema.String,
   lang: Schema.String,
   frames: Schema.Array(Schema.NonEmptyString),
-  owner: Schema.String,
+  owner: Schema.NullOr(Schema.String),
   readers: Schema.Array(Schema.String),
   drafts: Schema.Array(DraftShape),
   rounds: Schema.Array(RoundShape),
@@ -407,6 +415,11 @@ const MixAppliedShape: WireSchema<MixApplied> = Schema.Struct({
   state: Schema.Literal('drawn', 'drawing', 'not_drawn', 'never_drawn'),
 })
 
+const BroughtShape: WireSchema<Brought> = Schema.Union(
+  Schema.Struct({ state: Schema.Literal('reading') }),
+  Schema.Struct({ state: Schema.Literal('kept'), design: Schema.NonEmptyString, draft: FromOne }),
+)
+
 /** What the worker answers when a reading or an act is confirmed. */
 export interface Results {
   readonly board: FrontPage
@@ -422,6 +435,7 @@ export interface Results {
   readonly pin: Pin
   readonly unpin: null
   readonly reader: Pick<DesignPage, 'readers'>
+  readonly import: Brought
 }
 
 export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results[K] } = {
@@ -438,4 +452,5 @@ export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results
   pin: Schema.decodeUnknownSync(PinShape),
   unpin: () => null,
   reader: Schema.decodeUnknownSync(Schema.Struct({ readers: Schema.Array(Schema.String) })),
+  import: Schema.decodeUnknownSync(BroughtShape),
 }

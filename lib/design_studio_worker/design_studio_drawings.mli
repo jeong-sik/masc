@@ -36,6 +36,10 @@ val make : t -> asked -> fetch:bool -> until:unit Eio.Promise.t Lazy.t -> (made,
     [until], and is kept when it is there. With [fetch], fonts that are missing
     are brought from outside first. A page that is too heavy is not drawn again. *)
 
+val begin_ : t -> asked -> unit
+(** Has it drawn, with fonts that are missing, and waits for nothing. {!state}
+    says what becomes of it. *)
+
 val pair :
   t -> engine:string -> before:asked -> after:asked -> made -> until:unit Eio.Promise.t Lazy.t ->
   (made * made, asked * trouble) result

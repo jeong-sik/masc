@@ -16,6 +16,7 @@ import { checkConversations } from './theme-conversations.mjs'
 import { checkDesignBoard } from './theme-design-board.mjs'
 import { checkDesignQuestion } from './theme-design-question.mjs'
 import { checkDesignNear } from './theme-design-near.mjs'
+import { checkDesignTry } from './theme-design-try.mjs'
 import { checkFlowOrders, withFlowReadings } from './theme-flow-orders.mjs'
 import { checkCustomPalettes } from './theme-palette-check.mjs'
 import { checkWorkshop } from './theme-workshop.mjs'
@@ -149,6 +150,7 @@ async function scenario(origin, mobile, journey) {
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
     if (journey === 'design-question') return await checkDesignQuestion({ page, origin, size, capture })
     if (journey.startsWith('design-near')) return await checkDesignNear({ page, origin, size, journey, capture })
+    if (journey === 'design-try') return await checkDesignTry({ page, origin, size, capture })
     const trigger = page.locator('.dl-trigger')
     const dialog = page.locator('[role=dialog].dl-gallery')
     const option = id => dialog.locator(`[data-theme-option="${id}"]`)
@@ -306,7 +308,7 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
-  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'choices', 'gallery']) {
+  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'design-try', 'choices', 'gallery']) {
     for (const mobile of journey === 'flows' ? [false] : [false, true]) {
       try {
         await scenario(origin, mobile, journey)

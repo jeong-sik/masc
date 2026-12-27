@@ -40,7 +40,32 @@
   color: var(--db-beam);
 }
 
-.db-start > .db-revision {
+/* The draft as large as it goes, beside what is to become of it. */
+.db-start:has(> .db-original) {
+  max-width: 72rem;
+}
+
+.db-original {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--sp-5);
+  align-items: start;
+}
+
+.db-original > .db-leaves {
+  justify-self: stretch;
+}
+
+.db-original .db-leaf {
+  min-height: 240px;
+  max-height: min(62svh, 40rem);
+}
+
+.db-original .db-leaf > span {
+  font-size: var(--fs-16);
+}
+
+.db-original > .db-revision {
   /* The table already scrolls. The draft footer's inner scroll area would
      cut off the focus ring of a full-width field here. */
   overflow: visible;
@@ -149,6 +174,17 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+@container db-room (width < 720px) {
+  .db-original {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .db-original .db-leaf {
+    min-height: 160px;
+    max-height: 38svh;
+  }
 }
 
 @container db-room (width < 520px) {

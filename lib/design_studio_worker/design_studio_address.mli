@@ -20,6 +20,11 @@ type t =
 val of_text : string -> (t, string) result
 
 val design_of_text : string -> (string, string) result
+
+val near : string -> string option
+(** The name for a design that is nearest to these words, as [slow-bread] is to
+    [Slow Bread]. [None]: they have nothing that a name can be made of. *)
+
 val version_of_text : string -> Design_records_laws.version option
 
 val on_the_page : element -> (string, string) result

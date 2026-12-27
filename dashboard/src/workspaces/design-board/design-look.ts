@@ -163,6 +163,7 @@ export function DesignZoom({ stand }: { stand: Stand }) {
 }
 
 export function DesignPinToggle({ stand }: { stand: Stand }) {
+  if (stand.tried !== null) return null
   const hidden = stand.pinsHidden
   const label = hidden ? '핀 보이기' : '핀 숨기기'
   return html`

@@ -13,6 +13,7 @@ import { DesignCases } from './design-cases'
 import { DesignDifference } from './design-difference'
 import { DesignAlone, DesignFrames, DesignHelpToggle, DesignPinToggle, DesignThumbs, DesignZoom } from './design-look'
 import { DesignMix } from './design-mix'
+import { Note } from './design-note'
 import { DesignWord } from './design-pinning'
 import { ReferenceEditor, referenceOf, type Reference, type ReferenceImage } from './design-reference'
 import { RevisionRequest } from './design-revision'
@@ -101,7 +102,7 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
         </a>`}
       </div>
       ${missing !== null && html`<p>${missing}</p>`}
-      ${draft.note !== '' && html`<p>${draft.note}</p>`}
+      ${draft.note !== '' && html`<${Note} key=${draft.n} text=${draft.note} />`}
       <p className="db-edition">
         ${displayed && `${displayed.width}px · `}${draft.who} · ${formatRelativeTime(draft.at)}
         ${image && html`<span>참고 원본 ${image.width} × ${image.height}px</span>`}

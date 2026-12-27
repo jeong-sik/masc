@@ -1,7 +1,11 @@
+import { signal } from '@preact/signals-react'
 import { designAskLink } from '../../routes/paths'
 import type { AskPlace, LaneAddonAskRow } from '../runtime/types'
 
 export const DESIGN_STUDIO = 'design-studio'
+
+/** The question that a board has open, by `addonAskKey`. The strip above the page offers the others meanwhile. */
+export const askOnBoard = signal<string | null>(null)
 
 /** The question list carries the live package, so the shell does not
  *  have to read every installation's rows to find the board. */

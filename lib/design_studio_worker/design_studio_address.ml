@@ -45,11 +45,13 @@ let is_part text = match words_of_a_name text with
   | Some (_ :: _ :: _) -> true
   | Some ([] | [ _ ]) | None -> false
 
-(* "Slow Bread" was meant to be slow-bread. *)
-let nearest_design text =
+let near text =
   let spaced = String.map (fun letter -> if is_in_a_word letter then letter else '-') (String.lowercase_ascii text) in
   let near = String.concat "-" (List.filter (fun word -> not (String.equal word "")) (String.split_on_char '-' spaced)) in
-  if is_design near then near else "slow-bread"
+  if is_design near then Some near else None
+
+(* "Slow Bread" was meant to be slow-bread. *)
+let nearest_design text = Option.value (near text) ~default:"slow-bread"
 
 let design_of_text text =
   if is_design text then Ok text

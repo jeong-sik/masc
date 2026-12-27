@@ -1,6 +1,6 @@
 /** What the board knows of the design studio, read again whenever the studio says that something changed. */
 
-import { signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
+import { effect, signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
 import type { Card, Draft, Pin, Release, Round } from './design-answers'
 import type { Line, Reply } from './design-line'
 
@@ -15,6 +15,11 @@ export type Known<T> =
 export const troubleIn = (known: Known<unknown>): string | undefined =>
   known.kind === 'failed' ? known.say : known.kind === 'known' ? known.trouble : undefined
 
+/** The studio does not say when a drawing is done. It is asked again this often while somebody looks on. */
+const DRAWING_MS = 2000
+
+const isDrawn = ({ state }: Draft) => state !== 'drawing'
+
 export interface Front {
   readonly waiting: readonly Round[]
   readonly cards: Readonly<Record<string, Card>>
@@ -24,7 +29,8 @@ export interface Front {
 export interface Design {
   readonly design: string
   readonly brief: string
-  readonly owner: string
+  /** `null` when a person began it at the board. */
+  readonly owner: string | null
   readonly readers: readonly string[]
   /** By number, newest first. */
   readonly drafts: readonly Draft[]
@@ -105,7 +111,7 @@ function watched<T>(known: Signal<Known<T>>, read: Read): Watched<T> {
 export interface DesignStore {
   readonly front: ReadonlySignal<Known<Front>>
   design(name: string): ReadonlySignal<Known<Design>>
-  /** Reads now, and again after every `refresh` until the returned function is called. */
+  /** Reads now, after every `refresh`, and while a picture is on its way, until the returned function is called. */
   watchFront(): () => void
   watchDesign(name: string): () => void
   refresh(): void
@@ -142,20 +148,26 @@ export function openStore(line: Line): DesignStore {
     return one
   }
 
-  function watch<T>(one: Watched<T>): () => void {
+  function watch<T>(one: Watched<T>, isDone: (value: T) => boolean): () => void {
     const had = one.known.peek()
     // While nobody watched, nothing was read again.
     if (one.watchers === 0 && had.kind === 'known') one.known.value = { ...had, whole: false }
     one.watchers += 1
     void one.read.now()
-    return () => { one.watchers -= 1 }
+    const stop = effect(() => {
+      const now = one.known.value
+      if (now.kind !== 'known' || !now.whole || now.trouble !== undefined || isDone(now.value)) return undefined
+      const timer = setTimeout(() => { void one.read.now() }, DRAWING_MS)
+      return () => clearTimeout(timer)
+    })
+    return () => { stop(); one.watchers -= 1 }
   }
 
   return {
     front,
     design: name => designOf(name).known,
-    watchFront: () => watch(frontRead),
-    watchDesign: name => watch(designOf(name)),
+    watchFront: () => watch(frontRead, ({ designs }) => designs.every(({ last }) => isDrawn(last))),
+    watchDesign: name => watch(designOf(name), ({ drafts }) => drafts.every(isDrawn)),
     refresh() {
       if (frontRead.watchers > 0) void frontRead.read.now()
       for (const one of designs.values()) if (one.watchers > 0) void one.read.now()

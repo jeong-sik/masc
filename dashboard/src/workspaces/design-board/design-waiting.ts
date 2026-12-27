@@ -7,9 +7,10 @@ import { designBoardPath, designQuestionLink, designStoryLink, entityPath, ROUTE
 import { navigate } from '../../routes/router'
 import type { Card, Round } from './design-answers'
 import type { Board } from './design-board'
+import { bringingOn, seen, useDrop } from './design-bring'
 import { faceOf, frameLike, framesOf, picturesIn, shotOf } from './design-frames'
 import { Leaf, useNear, useTable } from './design-leaf'
-import { DesignStart } from './design-start'
+import { DesignStart, startWithFiles } from './design-start'
 import { troubleIn } from './design-store'
 
 export type WaitingFilter = 'all' | 'waiting' | 'drawing'
@@ -20,9 +21,9 @@ const FILTER_TABS: readonly { readonly id: WaitingFilter; readonly label: string
   { id: 'drawing', label: '그리는 중' },
 ]
 
-function matchesQuery(needle: string, fields: readonly (string | undefined)[]): boolean {
+function matchesQuery(needle: string, fields: readonly (string | null | undefined)[]): boolean {
   if (needle === '') return true
-  return fields.some(field => field !== undefined && field.toLocaleLowerCase('ko').includes(needle))
+  return fields.some(field => field?.toLocaleLowerCase('ko').includes(needle))
 }
 
 /** Filters waiting rounds and design cards by text query (name, brief, owner) and status tab. */
@@ -97,7 +98,15 @@ export function DesignWaiting({ board }: { board: Board }) {
   const designs = known?.designs ?? []
   const cards = known?.cards ?? {}
   const { table, onScroll } = useTable(installationId)
-  const [starting, setStarting] = useState(false)
+  const bringing = bringingOn(board).value.kind
+  // Whoever comes back sees how far it is, or what came of it meanwhile.
+  const [starting, setStarting] = useState(bringing !== 'none')
+  useEffect(() => () => seen(board, 'kept'), [board])
+  const { over, area } = useDrop(bringing !== 'moving', files => {
+    setStarting(true)
+    startWithFiles(board, files)
+    table.current?.scrollTo({ top: 0 })
+  })
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<WaitingFilter>('all')
 
@@ -122,14 +131,17 @@ export function DesignWaiting({ board }: { board: Board }) {
       : '지금 그리는 중인 디자인이 없습니다.'
 
   return html`
-    <div ref=${table} className="db-table" onScroll=${onScroll}>
+    <div ref=${table} className="db-table" data-over=${over || undefined} onScroll=${onScroll} ...${area}>
       <header className="db-title">
         <a className="db-sign db-out" href=${`#${entityPath(ROUTE.lanesAddons, installationId)}`} aria-label="플러그인 보기" title="플러그인 보기">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
         </a>
         <h1>볼 것</h1>
         <button type="button" className="db-key db-start-toggle" aria-expanded=${starting}
-          onClick=${() => setStarting(!starting)}>
+          onClick=${() => {
+            if (starting) seen(board, 'stopped')
+            setStarting(!starting)
+          }}>
           ${starting ? '요청 접기' : '새 디자인 요청'}
         </button>
       </header>
@@ -174,6 +186,7 @@ export function DesignWaiting({ board }: { board: Board }) {
           ${filtered.designs.map(card => html`<${Kept} key=${card.design} board=${board} card=${card} />`)}
         </div>`}
       ${front.kind === 'known' && !front.whole && trouble === undefined && html`<p role="status">더 있는지 확인하고 있습니다.</p>`}
+      ${over && html`<p className="db-over">놓으면 새 디자인의 시안 1이 됩니다</p>`}
     </div>`
 }
 

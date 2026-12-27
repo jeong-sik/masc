@@ -174,12 +174,12 @@
    (run ocaml-crunch -m plain ../../addons/music-studio))))
 
 ; The design-studio package runs on the host as `masc-addon-worker
-; design-studio`. The host reads its manifest and the Skill for Keepers. The
-; worker carries its guide, so that stays out, as the README does. The engine
-; folder has the program that draws, which Node runs. dune does not make it:
-; scripts/build-design-studio.sh does, before the build. A build without it
-; carries a package that keeps drafts and does not draw them, and the worker
-; says so.
+; design-studio`. The host reads its manifest and the Skill for Keepers, which
+; has a script that they send to a page. The worker carries its guide, so that
+; stays out, as the README does. The engine folder has the program that draws,
+; which Node runs. dune does not make it: scripts/build-design-studio.sh does,
+; before the build. A build without it carries a package that keeps drafts and
+; does not draw them, and the worker says so.
 
 (rule
  (target embedded_design_studio.ml)
@@ -187,6 +187,7 @@
   (sandbox always)
   ../../addons/design-studio/lane.toml
   (glob_files_rec ../../addons/design-studio/skills/*.md)
+  (glob_files_rec ../../addons/design-studio/skills/*.js)
   (glob_files ../../addons/design-studio/engine/*))
  (action
   (with-stdout-to

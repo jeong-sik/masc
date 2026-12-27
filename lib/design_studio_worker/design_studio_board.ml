@@ -7,6 +7,7 @@ module Engine = Design_studio_engine
 module Foundation = Design_studio_foundation
 module Judge = Design_studio_judge
 module Kit = Design_studio_kit
+module Lift = Design_studio_lift
 module Pins = Design_studio_pins
 module Protocol = Design_studio_protocol
 module Question = Design_studio_question
@@ -65,6 +66,25 @@ let why_not = function
 
 let never_drawn = "Keeper가 이 시안을 다시 보면 그립니다."
 
+(* -- Why nothing was read of what a person brought. -- *)
+
+let has_to_have = function
+  | Lift.Page ->
+    "이 페이지에서 색이나 크기, 글꼴을 읽지 못했습니다. 스크립트가 그리는 페이지라면 브라우저에 다 뜬 뒤에 저장해서 가져오세요."
+  | Css | Tailwind -> "이 스타일에서 이름 붙은 값을 읽지 못했습니다. :root { --ink: #222 } 같은 줄이 있어야 합니다."
+  | Tokens ->
+    "이 파일에서 토큰을 읽지 못했습니다. { \"$type\": \"color\", \"$value\": \"#222222\" } 같은 값이 있어야 합니다."
+  | Design_md -> "이 글에서 색이나 크기, 글꼴의 값을 읽지 못했습니다. 이름과 값이 나란히 있는 목록이나 표가 있어야 합니다."
+
+(* The place of the fault stands in what the engine says, which is English. *)
+let why_not_read source = function
+  | Engine.Refused { why = Protocol.Unreadable; say } ->
+    String.concat "\n" (has_to_have source :: List.map String.capitalize_ascii say)
+  | Refused { why = No_browser; say = _ } ->
+    "이 컴퓨터에 켤 수 있는 Chrome이나 Chromium이 없습니다. 설치한 뒤에 다시 가져오세요."
+  | (Refused _ | Not_here _ | Starting | Not_yet | Took_too_long _ | Broke_off _ | Maker_changed | Another_build _)
+    as trouble -> of_the_engine trouble
+
 (* -- A draft. -- *)
 
 let promise ({ bound; verdict; meant = _ } : Judge.judged) : Yojson.Safe.t =
@@ -112,7 +132,8 @@ let answer ({ said; because; words; who; at } : Rounds.answer) : Yojson.Safe.t =
   `Assoc ([ "answer", `String (Rounds.said_text said); "because", texts (List.map Foundation.facet_text because);
             "words", `String words; "who", or_null (fun who -> `String who) who; "at", `Float at ] @ draft)
 
-let round ({ design; round; ask; question; decides; lot; differ; shown; who; at; state } : Rounds.t) : Yojson.Safe.t =
+let round ({ design; round; ask; question; decides; because; lot; differ; shown; who; at; state } : Rounds.t)
+  : Yojson.Safe.t =
   let answer, withdrawn = match state with
     | Rounds.Open -> `Null, `Null
     | Taken_back why | Ended (Withdrawn why) -> `Null, `String why
@@ -121,7 +142,8 @@ let round ({ design; round; ask; question; decides; lot; differ; shown; who; at;
   let above decides =
     `Assoc [ "what", `String (Decides.text decides); "say", `String (Question.above decides ~lot) ] in
   `Assoc [ "design", `String design; "round", `Int round; "ask", `String ask; "question", `String question;
-           "decides", or_null above decides; "order", `List (List.map (fun n -> `Int n) lot);
+           "decides", or_null above decides; "because", or_null (fun because -> `String because) because;
+           "order", `List (List.map (fun n -> `Int n) lot);
            "differ", texts (List.map Foundation.facet_text differ); "shown", Rounds.shown_json shown;
            "who", `String who; "at", `Float at; "answer", answer; "withdrawn", withdrawn ]
 
@@ -137,11 +159,13 @@ let release ({ draft; kind; chosen; tar; bytes; who; at; _ } as release : Releas
 
 (* -- All designs. -- *)
 
+let owner (design : Designs.t) = or_null (fun keeper -> `String keeper) design.owner
+
 type card = { design : Designs.t; last : Drafts.t; drafts : int; release : Releases.t option }  (* The newest. *)
 
 (* The whole brief stands at the design. *)
 let card kit { design; last; drafts; release } : Yojson.Safe.t =
-  `Assoc [ "design", `String design.name; "brief", `String (Reply.clipped design.brief); "owner", `String design.owner;
+  `Assoc [ "design", `String design.name; "brief", `String (Reply.clipped design.brief); "owner", owner design;
            "drafts", `Int drafts; "last", draft kit design last;
            "release", or_null (fun release -> `String (version release)) release; "at", `Float last.at ]
 
@@ -190,7 +214,7 @@ let design (kit : Kit.t) (design : Designs.t) ~from =
   let drafts, more_drafts = page drafts ~from and rounds, more_rounds = page rounds ~from in
   let pins, more_pins = page pins ~from and releases, more_releases = page releases ~from in
   `Assoc ([ "design", `String design.name; "brief", `String design.brief; "lang", `String design.lang;
-            "frames", texts design.frames; "owner", `String design.owner; "readers", texts readers;
+            "frames", texts design.frames; "owner", owner design; "readers", texts readers;
             "drafts", `List (List.map (draft kit design) drafts); "rounds", `List (List.map round rounds);
             "pins", `List (List.map pin pins); "releases", `List (List.map release releases) ]
           @ next ~from (more_drafts || more_rounds || more_pins || more_releases))

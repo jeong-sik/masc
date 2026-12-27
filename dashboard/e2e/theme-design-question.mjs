@@ -6,11 +6,15 @@ import { aDraft, aRound, designStudio, sha256 } from '../src/test-support/design
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { FACETS } from '../src/workspaces/design-board/design-answers.ts'
 
-// 200 characters are the most that `design_show` takes.
+// 200 characters are the most that `design_show` takes, of a question and of the reason for it.
 const LONGEST_QUESTION = '경기 안내를 동네 게시판에 붙이고 휴대폰으로도 보냅니다. 게시판은 지나가면서 멀리서 보고, '
   + '휴대폰은 버스에서 잠깐 봅니다. 처음 오는 사람도 언제 어디로 가면 되는지 바로 알아야 합니다. '
   + '매주 같은 모습으로 나가니 쉽게 질리지 않아야 하고, 경기가 끝난 뒤에는 같은 자리에 점수도 함께 적습니다. '
   + '둘 가운데 우리 동네 리그에 더 어울리는 것은 어느 쪽인가요?'
+const LONGEST_REASON = '고르신 모습으로 이번 시즌의 남은 안내 열두 장을 모두 그립니다. '
+  + '게시판에 붙일 종이와 휴대폰으로 보낼 그림이 같은 색과 글자를 씁니다. '
+  + '시즌 중간에 바꾸면 다른 모임의 안내로 보일 수 있어서 처음에 한 번만 여쭙습니다. '
+  + '둘 다 아니면 어디가 걸리는지 한마디만 적어 주세요. 그 말을 듣고 다시 그려 오겠습니다. 금요일 경기 전까지만 알려 주시면 넉넉합니다.'
 
 const games = [
   ['금 저녁 7시 반', '새벽 대 노을', '우리 체육관'],
@@ -30,11 +34,13 @@ const sheet = (build, look) => `<!doctype html><html lang="ko"><meta charset="ut
   .noon { color:#1d1d1b; background:#f4e04d } .noon li { border-radius:28px; background:white }
 </style><body class="${build} ${look}"><h1>이번 주 경기</h1><ul>${games}</ul></body></html>`
 
-/** Each sheet in two frames. They are drawn in a window of their own, since a phone shows a wide page smaller. */
+/** Each sheet in two frames, and where its title ends in each. They are drawn in a window of their own, since a phone
+ *  shows a wide page smaller. */
 async function drawn(browser, sheets) {
   const tab = await browser.newPage()
   const files = new Map()
   const drafts = []
+  const titles = new Map()
   for (const html of sheets) {
     const shots = []
     for (const [width, height] of [[390, 844], [1440, 900]]) {
@@ -43,12 +49,13 @@ async function drawn(browser, sheets) {
       const bytes = await tab.screenshot()
       const picture = await sha256(bytes)
       files.set(picture, { type: 'image/png', bytes })
+      titles.set(picture, await tab.locator('h1').evaluate(title => title.getBoundingClientRect().bottom))
       shots.push({ width, height, picture, glance: picture, frame: String(width) })
     }
     drafts.push(shots)
   }
   await tab.close()
-  return { files, drafts }
+  return { files, drafts, titles }
 }
 
 /** All of it is in the window, and nothing lies on it or cuts it off. This is asked before a click, since Playwright
@@ -89,7 +96,7 @@ async function pushToTheEnd(page, row) {
 
 export async function checkDesignQuestion({ page, origin, size, capture }) {
   const installation = 'studio', owner = 'dawn'
-  const { files, drafts: [list, next, noon] } = await drawn(page.context().browser(),
+  const { files, drafts: [list, next, noon], titles } = await drawn(page.context().browser(),
     [sheet('list', 'night'), sheet('next', 'night'), sheet('list', 'noon')])
   const asked = (design, [one, other], round) => ({
     design, owner, brief: '동네 리그 일정', frames: one.map(({ frame }) => frame),
@@ -103,7 +110,7 @@ export async function checkDesignQuestion({ page, origin, size, capture }) {
     }),
     // The fullest that a question gets: all the words that it may have, and every facet as a reason.
     asked('match-day', [list, noon], {
-      question: LONGEST_QUESTION, differ: FACETS,
+      question: LONGEST_QUESTION, because: LONGEST_REASON, differ: FACETS,
       decides: { what: 'look', say: '모습을 골라 주세요. 색과 글자, 모양을 보면 됩니다.' },
     }),
   ]
@@ -124,7 +131,7 @@ export async function checkDesignQuestion({ page, origin, size, capture }) {
   const named = name => board.getByRole('button', { name, exact: true })
   const press = target => size === 'phone' ? target.tap() : target.click()
   const ready = {}
-  for (const { design, rounds: [{ round, ask, question, order, decides: { what, say } }] } of designs) {
+  for (const { design, rounds: [{ round, ask, question, because, order, shown, decides: { what, say } }] } of designs) {
     const keep = step => capture(page, `${size}-design-question-${what}-${step}`)
     await page.goto(origin + '/dashboard/#' + designQuestionLink(installation, { design, round }))
     const heading = board.getByRole('heading', { name: question, exact: true })
@@ -132,11 +139,24 @@ export async function checkDesignQuestion({ page, origin, size, capture }) {
     for (const draft of order) {
       await board.locator(`figure[data-draft="${draft}"] img.db-page[src]`).evaluate(image => image.decode())
     }
+    await keep('asked')
     const line = board.getByText(say, { exact: true })
     const [first, second] = [await line.boundingBox(), await heading.boundingBox()]
     assert(first.y + first.height <= second.y, 'What to look for comes before the question')
     assert(await inSight(line), 'What to look for must be in the window')
-    await keep('asked')
+    if (because !== null) {
+      const reason = board.getByText(because, { exact: true })
+      assert(second.y + second.height <= (await reason.boundingBox()).y, 'Why the Keeper asks comes after the question')
+      assert(await inSight(reason), 'Why the Keeper asks must be in the window')
+    }
+    // Who sees nothing but words does not know that there are drafts below them.
+    const lies = await board.locator(`figure[data-draft="${order[0]}"] img.db-page[src]`).evaluate((image) => {
+      const { top, width } = image.getBoundingClientRect()
+      return { top, page: image.naturalWidth, scale: width / image.naturalWidth }
+    })
+    const title = titles.get(shown[order[0]].find(({ width }) => width === lies.page).picture)
+    const room = (await board.locator('.db-beam').boundingBox()).y - lies.top
+    assert(room >= title * lies.scale, 'The title of the first draft must be in the window')
 
     await press(named('다 별로입니다'))
     const hand = board.locator('.db-hand')
@@ -173,10 +193,14 @@ export async function checkDesignQuestion({ page, origin, size, capture }) {
       const screen = page.viewportSize()
       await page.setViewportSize(devices['iPhone 14'].viewport)
       assert(await inSight(handIn), 'A short window must keep the button that hands them in, too')
+      assert(await inSight(named('접기')), 'A short window must not cut off the last row of buttons')
       await keep('short')
+      await press(named('접기'))
+      assert(await inSight(named('확대 200%')), 'The buttons to look with must be back when the panel is folded')
+      await press(named('맡기러 가기'))
       await page.setViewportSize(screen)
     }
-    console.info(size, 'design question', what, { ready: ready[what],
+    console.info(size, 'design question', what, { room: Math.round(room), ready: ready[what],
       hand: await hand.evaluate(({ scrollHeight, clientHeight }) => ({ scrollHeight, clientHeight })) })
 
     await press(handIn)

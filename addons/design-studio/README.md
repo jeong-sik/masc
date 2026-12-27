@@ -47,7 +47,7 @@ warning, where Node.js 22.18 or pnpm is missing.
 | `design_draw` | Keeps a page as a new draft, draws it, and answers with what is broken and one picture. A foundation can come before there is a page: a specimen is drawn then, which shows in use what it decides. |
 | `design_edit` | Makes a new draft out of an old one: by exact edits of the page, by lines of its foundation, or with the colours, letters or sizes of another draft or of a release. It answers with what changed, what followed from that, what nobody asked for, and what stayed. |
 | `design_look` | Shows a draft, an element of it, or up to six drafts beside each other. It also shows what a drawing at rest does not: an element under the pointer, with the focus or in another state, the page with longer texts or empty lists, several of these beside each other, and how it stands at instants after it has opened. |
-| `design_show` | Puts up to five drafts before a person with one question and the one thing that they decide, or takes a question back. |
+| `design_show` | Puts up to five drafts before a person with one question, the one thing that they decide and, if the Keeper says so, why it asks. Or it takes a question back. |
 | `design_release` | Packs a draft as files under a version, and answers with the files, what is otherwise since the last version, and what did not come along. |
 | `design_import` | Begins with something that was made elsewhere, such as a screen that exists: reads a foundation off it, and keeps it as a draft. It answers with what it found, and with what did not come along. Of a picture it tells the colours to choose from, and makes no draft. |
 
@@ -119,11 +119,12 @@ with `"what":"losses"`). So does the original.
 `design_show` draws the order of the drafts by lot and hands masc a question,
 which waits with the other questions for the operator. Above it stands what the
 person decides, as the Keeper said: the look, the build, the parts, the words, or
-whether a draft is ready to go out. The person takes one of the drafts, says that
-they are alike or that none will do, or answers in words. Words alone choose no
-draft. Where the drafts differ in colours, letters or sizes, they can say that
-this was the reason. For whoever wants none of them the dashboard has a few
-sentences ready. A touch writes one into their words, where they can change it.
+whether a draft is ready to go out. Under it can stand why the Keeper asks, in its
+own words. The person takes one of the drafts, says that they are alike or that
+none will do, or answers in words. Words alone choose no draft. Where the drafts
+differ in colours, letters or sizes, they can say that this was the reason. For
+whoever wants none of them the dashboard has a few sentences ready. A touch
+writes one into their words, where they can change it.
 
 Nobody else can answer: there is no tool that writes down a choice for somebody.
 The first answer stays, with the account of whoever gave it and with the pictures
@@ -146,6 +147,11 @@ through `lane_operator`, which masc lets only the operator call. There the
 operator also lets Keepers in to a design, and leaves words at a place of a
 picture. `design_read` tells them to the Keepers of the design, each with the
 element that lies there, until the operator takes them away.
+
+The operator can begin a design there, too, with what `design_import` takes. No
+Keeper made it, so only those come in that the operator lets in. A screen of
+masc is taken as it stands before the operator, with the script that the skill
+has for a page that runs (`take-page.js`).
 
 ## What goes out
 

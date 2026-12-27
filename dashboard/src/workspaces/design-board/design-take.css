@@ -1,0 +1,55 @@
+/* A piece of the mat over any screen of masc, until that screen is taken. */
+
+.db-take {
+  position: fixed;
+  z-index: var(--z-toast);
+  bottom: calc(var(--sp-5) + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  width: max-content;
+  max-width: calc(100vw - 2 * var(--sp-3));
+  padding: var(--sp-4) var(--sp-5);
+  border-radius: 6px;
+  color: var(--db-on-mat);
+  background:
+    linear-gradient(var(--db-mat-line) 1px, transparent 1px) 0 0 / 20px 20px,
+    linear-gradient(90deg, var(--db-mat-line) 1px, transparent 1px) 0 0 / 20px 20px,
+    var(--db-mat);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.45);
+  font-family: var(--font-sans);
+  font-size: var(--fs-16);
+  line-height: 1.5;
+  text-align: center;
+  text-wrap: balance;
+  word-break: keep-all;
+  translate: -50%;
+}
+
+.db-take > p {
+  flex: 1 1 22rem;
+  margin: 0;
+}
+
+/* Until the next screen is drawn the shell keeps the one before, and dims it (shell.css). That one is not to be taken. */
+:root:has(.ap-main--stale) .db-take > .db-key:not(.db-soft) {
+  opacity: 0.5;
+  pointer-events: none;
+  transition: opacity 0.2s 0.2s linear;
+}
+
+:where(:root:has(.ap-shell[data-mobile="true"])) {
+  /* The bar of the phone's menu stays in reach below it. */
+  .db-take {
+    bottom: calc(var(--mobile-touch-target-min) + var(--sp-4) + env(safe-area-inset-bottom, 0px));
+    padding: var(--sp-3);
+  }
+
+  .db-take > button {
+    flex: 1;
+    padding-inline: var(--sp-3);
+  }
+}

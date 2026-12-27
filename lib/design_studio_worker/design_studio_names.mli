@@ -17,6 +17,10 @@ val claim : t -> string -> (claim, string) result
 (** Takes a name for a new design. When it is stopped before the design is
     written down, the same name can be taken again. *)
 
+val first_free : t -> string -> (string, string) result
+(** Takes this name for a new design, or the first of [house-2], [house-3] and
+    so on that nothing was given out under. *)
+
 val last : t -> string -> (last, string) result
 (** [Error] for a name that was never taken: nobody can tell then which numbers
     are free. *)

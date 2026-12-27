@@ -54,6 +54,15 @@ export interface Acts {
   /** Lets a Keeper read and change a design, or no longer. */
   readonly reader: { readonly design: string; readonly keeper: string; readonly enabled: boolean }
   readonly mix_apply: MixFields
+  /** Begins a design with something that is there already. */
+  readonly import: {
+    readonly from: 'page' | 'css' | 'tokens' | 'design.md'
+    readonly text: string
+    /** As its file is called. The design gets a free name near to it. */
+    readonly called: string
+    readonly brief: string
+    readonly frames?: readonly string[]
+  }
 }
 
 /** What was read, or what to tell the person about why it was not. */

@@ -1,6 +1,6 @@
 /** One brief, sent to a Keeper the person picks. Goals only help find a recipient. */
 import { signal, type Signal } from '@preact/signals-react'
-import { useEffect, useState, type ChangeEvent } from 'react'
+import { useState, type ChangeEvent } from 'react'
 import { readInlineData } from 'relay-runtime'
 import goalRow, { type PulseGoalRow_goal$key } from '../../__generated__/PulseGoalRow_goal.graphql'
 import goalList, { type PulseGoalsQuery } from '../../__generated__/PulseGoalsQuery.graphql'
@@ -8,14 +8,16 @@ import { INBOX_READ_TTL_MS } from '../../config/constants'
 import { noticeNamesFor } from '../../core/observer-notice'
 import { answerRoot, createStoreRead, useStoreRead } from '../../core/relay-store-read'
 import { html } from '../../lib/html'
-import { designDraftLink, entityPath, ROUTE } from '../../routes/paths'
-import { loadKeeperRosterSource } from '../keepers/keeper-roster-read'
+import type { Result } from '../../lib/result'
+import { entityPath, ROUTE } from '../../routes/paths'
 import type { Card } from './design-answers'
 import type { Board } from './design-board'
-import { ReferenceEditor, ReferencePicture, referenceOf, type Reference } from './design-reference'
+import { bring, bringingOn } from './design-bring'
+import { thingOf, type Thing } from './design-bring-files'
+import { ChangeDraft, type Original } from './design-change'
+import { ReferenceEditor, ReferencePicture, type Reference } from './design-reference'
 import { receipt, send, useRecipients, type RequestState, type Writing } from './design-request'
-import { RevisionRequest } from './design-revision'
-import { troubleIn } from './design-store'
+import { goAndTake } from './design-take'
 import './design-start.css'
 
 // Reuse the persisted Goal summary. Opening the board alone reads neither this nor the roster.
@@ -52,7 +54,6 @@ const kinds = [
 ] as const
 type Kind = typeof kinds[number]['kind']
 type NewKind = Exclude<Kind, 'change'>
-interface Original { readonly design: string; readonly draft: number | null }
 
 // Switching kinds must keep each recipient, text, reference and outstanding operation together.
 function opening() {
@@ -94,48 +95,25 @@ export function messageOf(
   ].filter(Boolean).join('\n')
 }
 
-interface StartProps { readonly board: Board; readonly designs: readonly Card[] }
-
-function ChangeDraft({ board, designs, choice }: StartProps & { choice: Signal<Original> }) {
-  const { design, draft } = choice.value
-  const card = designs.find(row => row.design === design)
-  const name = card?.design
-  useEffect(() => name === undefined ? undefined : board.store.watchDesign(name), [board.store, name])
-  const reading = name === undefined ? undefined : board.store.design(name).value
-  const error = reading && troubleIn(reading)
-  const loaded = reading?.kind === 'known' && !error ? reading.value : undefined
-  const selected = loaded?.drafts.find(row => row.n === draft)
-  return html`
-    <div className="db-start-choices">
-      <label>디자인
-        <select value=${name ?? ''} onChange=${({ currentTarget }: ChangeEvent<HTMLSelectElement>) => {
-          choice.value = { design: currentTarget.value, draft: null }
-        }}>
-          <option value="">디자인 선택</option>
-          ${designs.map(row => html`<option key=${row.design} value=${row.design}>${row.design} · ${row.brief}</option>`)}
-        </select>
-      </label>
-      <label>기준 시안
-        <select value=${selected?.n ?? ''} disabled=${!loaded}
-          onChange=${({ currentTarget }: ChangeEvent<HTMLSelectElement>) => {
-            const chosen = loaded?.drafts.find(row => String(row.n) === currentTarget.value)
-            choice.value = { design, draft: chosen?.n ?? null }
-          }}>
-          <option value="">시안 선택</option>
-          ${loaded?.drafts.map(row => html`<option key=${row.n} value=${row.n}>시안 ${row.n}${row.note && ' · ' + row.note}</option>`)}
-        </select>
-      </label>
-    </div>
-    ${!designs.length && html`<p>먼저 새 화면이나 기본 컴포넌트를 요청해 주세요.</p>`}
-    ${reading?.kind === 'unread' && html`<p role="status">시안을 읽고 있습니다.</p>`}
-    ${error && html`<p role="alert">${error} <button type="button" onClick=${board.refresh}>다시 읽기</button></p>`}
-    ${loaded && selected && html`
-      <a href=${'#' + designDraftLink(board.installationId, design, selected.n)}>시안 ${selected.n} 보기</a>
-      <${RevisionRequest} board=${board} design=${loaded} draft=${selected.n} reference=${referenceOf(board, design).value} />`}
-  `
+/** What the person brings begins a design. It is shown when they have not turned to another one meanwhile. */
+function startWith(board: Board, name: string, thing: Promise<Result<Thing, string>>) {
+  const { kind, change } = briefOn(board)
+  const nothing: Original = { design: '', draft: null }
+  kind.value = 'change'
+  change.value = nothing
+  void bring(board, name, thing, begun => {
+    if (change.peek() !== nothing) return false
+    change.value = begun
+    return true
+  })
 }
 
-export function DesignStart({ board, designs }: StartProps) {
+export function startWithFiles(board: Board, files: readonly File[]) {
+  if (files.length === 0 || bringingOn(board).peek().kind === 'moving') return
+  startWith(board, files.map(({ name }) => name).join(', '), thingOf(files))
+}
+
+export function DesignStart({ board, designs }: { board: Board; designs: readonly Card[] }) {
   const opened = briefOn(board)
   const kind = opened.kind.value
   return html`
@@ -146,14 +124,16 @@ export function DesignStart({ board, designs }: StartProps) {
             onClick=${() => { opened.kind.value = item.kind }}>${item.name}</button>`)}
       </div>
       ${kind === 'change'
-        ? html`<${ChangeDraft} board=${board} designs=${designs} choice=${opened.change} />`
-        : html`<${NewDesign} key=${kind} kind=${kind} request=${opened[kind]} owners=${designs.map(row => row.owner)} />`}
+        ? html`<${ChangeDraft} board=${board} designs=${designs} choice=${opened.change}
+            onFiles=${(files: readonly File[]) => startWithFiles(board, files)}
+            onScreen=${(path: string) => goAndTake(board, path, (name, taken) => startWith(board, name, taken))} />`
+        : html`<${NewDesign} key=${kind} kind=${kind} request=${opened[kind]} owners=${designs.flatMap(row => row.owner ?? [])} />`}
     </section>`
 }
 
 function NewDesign({ kind, request, owners }: { kind: NewKind; request: Signal<State>; owners: readonly string[] }) {
   const state = request.value
-  const { people, roster } = useRecipients()
+  const { people, nobody } = useRecipients()
   const { choices, loading, unavailable } = useGoalChoices()
   const [editingReference, setEditingReference] = useState(false)
   if (state.kind !== 'writing') return receipt(request, state, blank, people)
@@ -238,12 +218,7 @@ function NewDesign({ kind, request, owners }: { kind: NewKind; request: Signal<S
           <button type="button" onClick=${() => { void goalsRead.refresh('manual') }}>Goal 다시 읽기</button>
         </p>`}
       ${goal && html`<a href=${`#${entityPath(ROUTE.workGoals, goal.goalId)}`}>Goal 보기 · ${goal.title}</a>`}
-      ${roster.kind === 'loading' ? html`<p role="status">Keeper를 읽고 있습니다.</p>`
-        : roster.kind !== 'value' || people.length === 0
-          ? html`<p role="alert">${roster.kind === 'value' ? '대화할 수 있는 Keeper가 없습니다.' : 'Keeper 목록을 읽지 못했습니다.'}
-              <button type="button" onClick=${() => { void loadKeeperRosterSource('listing', 'manual') }}>Keeper 다시 읽기</button>
-            </p>`
-          : state.keeper && !keeper && html`<p role="alert">받는 Keeper를 다시 선택해 주세요.</p>`}
+      ${nobody ?? (state.keeper && !keeper && html`<p role="alert">받는 Keeper를 다시 선택해 주세요.</p>`)}
       ${state.error && html`<p role="alert">${state.error}</p>`}
       <div className="db-start-send">
         <p>${kind === 'parts' ? '색·글꼴·간격과 사용 예를 한 화면에 요청해요.' : '따로 정하지 않으면 시안 두 개를 요청해요.'}</p>

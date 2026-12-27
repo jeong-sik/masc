@@ -136,6 +136,14 @@ let made studio asked ~by ~fetch ~until =
 
 let make studio asked ~fetch ~until = made studio asked ~by:None ~fetch ~until
 
+let begin_ studio asked =
+  let at_once = Lazy.from_val (Eio.Promise.create_resolved ()) in
+  let ask () = make studio asked ~fetch:true ~until:at_once in
+  match ask () with
+  | Ok (_ : made) | Error (Records _ | Flawed _ | Goes_on) -> ()
+  (* So ended one that nobody waited for. The next to ask has it drawn again. *)
+  | Error (Unanswered _) -> ignore (ask () : (made, trouble) result)
+
 let same_maker (one : made) (other : made) = one.maker = other.maker
 
 (* The second drawing can be one of an engine or of a browser that is no longer

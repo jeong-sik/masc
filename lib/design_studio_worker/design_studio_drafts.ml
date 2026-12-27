@@ -27,6 +27,8 @@ type t = {
 
 type call = { who : string; hash : string }
 
+let the_operator = "operator"
+
 type fresh = {
   came_from : (int * change) option;
   took : (Foundation.facet * string) list;
@@ -86,6 +88,13 @@ let number db names ~design call =
 let made_before db names ~design call =
   let* _, numbered = number db names ~design call in
   Ok (match numbered with Laws.Already n -> Some n | Next _ -> None)
+
+let made_by db call =
+  Store.first db "SELECT design, n FROM drafts WHERE who = ? AND call = ?" [ Store.text call.who; Store.text call.hash ]
+    (fun row ->
+       let* design = Store.text_at row 0 in
+       let* n = Store.number_at row 1 in
+       Ok (design, n))
 
 (* The number is given out last, so that a row that cannot be written uses none. *)
 let keep db names ~design ~now call { came_from; took; wears; words; frames; note; read_off } =

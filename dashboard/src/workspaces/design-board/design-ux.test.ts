@@ -113,6 +113,12 @@ describe('design-board pure UX logic', () => {
 
     expect(revisionRecipients({ owner: 'bakery', readers: ['flour', 'bakery', 'oven', 'flour', ''] }))
       .toEqual(['bakery', 'flour', 'oven'])
+    // Whoever is asked is let in, and everybody at the board reads the name.
+    expect(revisionRecipients({ owner: null, readers: ['oven'] }, [
+      { name: 'flour', ownership: { kind: 'operator' } },
+      { name: 'mine', ownership: { kind: 'person', ownerAccountId: 'me' } },
+      { name: 'bakery', ownership: { kind: 'operator' } },
+    ])).toEqual(['oven', 'bakery', 'flour'])
   })
 
   it('guards stage hotkeys against editable inputs and classifies V, H, zoom, and help keys', () => {

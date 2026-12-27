@@ -11,6 +11,7 @@ it('reads everything that the worker can say', () => {
   expect({
     board: readers.board(board), design: readers.design(design), picture: readers.picture(picture),
     pin: readers.pin(pin), reader: readers.reader(reader), inspect: readers.inspect(inspect),
+    import: answers.import.map(brought => readers.import(brought)),
   }).toEqual(answers)
 })
 

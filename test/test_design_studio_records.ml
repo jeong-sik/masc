@@ -26,7 +26,7 @@ let start state =
 let write path text = Out_channel.with_open_bin path (fun out -> output_string out text)
 
 let design ?(owner = "bakery") name =
-  { Designs.name; brief = "하루 세 번 굽는 동네 빵집"; lang = "ko"; frames = [ "390"; "1440" ]; owner; at = 1. }
+  { Designs.name; brief = "하루 세 번 굽는 동네 빵집"; lang = "ko"; frames = [ "390"; "1440" ]; owner = Some owner; at = 1. }
 
 let made = function Designs.Made -> "made" | Used_before _ -> "used before"
 let make run design = made (ok (Store.write run.store (fun db -> Designs.make db run.names design)))
@@ -116,7 +116,9 @@ let only_those_who_may_come_in_do state =
        (ok (Store.read run.store (fun db -> Designs.open_to db ~keeper:"sign-painter"))));
   let_in false;
   check "no longer" "closed" (door "sign-painter" "slow-bread");
-  check "no such design" "nothing there" (door "bakery" "rye")
+  check "no such design" "nothing there" (door "bakery" "rye");
+  check "one that the operator began" "made" (make run { (design "house") with Designs.owner = None });
+  check "a Keeper of that name" "closed" (door "operator" "house")
 
 (* -- Bytes. -- *)
 

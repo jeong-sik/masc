@@ -33,8 +33,11 @@ let from_one = whole ~least:1 ~most:largest
 
 (* -- Drawing and editing. -- *)
 
-let longest_note = 200
-let note = let+ note = may "note" (told "Why this draft, for whoever reads the list" (at_most longest_note)) in
+(* The first drawing names three directions in it, a line each. *)
+let longest_note = 500
+let note =
+  let says = Printf.sprintf "Why this draft, for whoever reads the list, in at most %d characters" longest_note in
+  let+ note = may "note" (told says (at_most longest_note)) in
   Option.value note ~default:""
 
 let in_columns = "A long page is cut into columns, to be read from left to right"
@@ -229,17 +232,33 @@ let decides =
       "The one thing that the person decides. They read it in Korean above the question. Let the drafts differ in that \
        alone." :: List.map line Decides.all)) Decides.word
 
+(* Beside a question the person reads it above the drafts, and those have to stay in the window. *)
+let as_short_as_a_question = function
+  | None -> Ok None
+  | Some why -> Result.map Option.some (Argument_shape.read (at_most longest_question) "because" (`String why))
+
 let show = closed (
+    let decides_what = Printf.sprintf "decides (%s)" (String.concat ", " (List.map Decides.text Decides.all)) in
     let numbers = checked (fun numbers ->
         if List.compare_lengths (List.sort_uniq Int.compare numbers) numbers < 0 then Error "names a draft twice"
         else Ok numbers) (no_more_than most_shown (many ~least:1 from_one)) in
-    that (function
-        | design, (Some drafts, Some question, Some decides), (None, None) ->
-          Ok (Show (Ask { design; drafts; question; decides }))
-        | design, (None, None, None), (Some round, Some because) -> Ok (Show (Take_back { design; round; because }))
-        | _ ->
-          Error (Printf.sprintf "Give drafts, question and decides (%s) to ask, or withdraw and because to take a \
-                                 question back" (String.concat ", " (List.map Decides.text Decides.all))))
+    that (fun (design, asked, (round, because)) -> match asked, round, because with
+        | (Some drafts, Some question, Some decides), None, because ->
+          Result.map (fun because -> Show (Ask { design; drafts; question; decides; because }))
+            (as_short_as_a_question because)
+        | (None, None, None), Some round, Some because -> Ok (Show (Take_back { design; round; because }))
+        | (None, None, None), Some _, None -> Error "Add because: why nobody needs to answer that question any more"
+        | _, Some _, _ ->
+          Error "Leave out withdraw to ask, since a new question takes the place of the open one; or leave out drafts, \
+                 question and decides to take one back"
+        | (None, None, None), None, _ ->
+          Error (Printf.sprintf "Give drafts, question and %s to ask, or withdraw and because to take a question back"
+                   decides_what)
+        | (drafts, question, decides), None, _ ->
+          let missing = List.filter_map (fun (name, is_there) -> if is_there then None else Some name) [
+              "drafts", Option.is_some drafts; "question", Option.is_some question;
+              decides_what, Option.is_some decides ] in
+          Error (Printf.sprintf "Add %s to ask" (String.concat " and " missing)))
       (let+ design = need "design" of_a_design
        and+ drafts = may "drafts" (told "The numbers of up to five drafts. The person sees them in an order drawn by \
                                          lot" numbers)
@@ -247,8 +266,11 @@ let show = closed (
                                          (at_most longest_question))
        and+ decides = may "decides" decides
        and+ round = may "withdraw" (told "The number of the round that nobody needs to answer any more" from_one)
-       and+ because = may "because" (told "Why, for the person. If you heard the answer somewhere else: what you \
-                                           heard" text) in
+       and+ because = may "because" (told (Printf.sprintf "Why, for the person. With a question: why you ask, or \
+                                                           what comes of the answer, in at most %d characters. With \
+                                                           withdraw: why nobody needs to answer, or what you heard if \
+                                                           the answer came from somewhere else" longest_question)
+                                       text) in
        design, (drafts, question, decides), (round, because)))
 
 (* -- Releasing. -- *)
@@ -304,9 +326,9 @@ let all = [
             cases show one draft or element as the drawing at rest does not. " ^ in_columns ^ "." };
   { name = show_name; keeps = true; takes = show;
     says = "Put up to five drafts of a design before a person, with one question.\n\
-            decides is the one thing that the person decides, such as the look or the build. The answer comes to you \
-            as that person's message: do not wait for it, and do not ask again. A new question takes the place of the \
-            open one. Or take a question back, with withdraw and because." };
+            decides is the one thing that the person decides, such as the look or the build, and because can say why \
+            you ask. The answer comes to you as that person's message: do not wait for it, and do not ask again. A new \
+            question takes the place of the open one. Or take a question back, with withdraw and because." };
   { name = release_name; keeps = true; takes = release;
     says = "Give a draft out as files for whoever builds with it, under a version.\n\
             The page, its styles, tokens, components, pictures and fonts, in one tar that needs nothing of the studio. \

@@ -58,7 +58,7 @@ let of_design (kit : Kit.t) (design : Designs.t) ~from =
     let about = Kit.address draft :: Account.origin draft @ note in
     Ok (Printf.sprintf "  %s: %s" (String.concat ", " about) (Account.state kit design draft)) in
   let+ lines = listed drafts ~from ~line ~call:(fun next -> Tools.to_read design.name ~from:next) in
-  let title = Printf.sprintf "%s, a design of %s, in %s, at %s%s" design.name design.owner design.lang
+  let title = Printf.sprintf "%s, a design of %s, in %s, at %s%s" design.name (Designs.whose design) design.lang
       (String.concat ", " design.frames)
       (match readers with [] -> "" | _ :: _ -> ", open to " ^ Reply.some readers) in
   Reply.only (
@@ -98,7 +98,8 @@ let choices kit ~from =
 let from_outside kit (design : Designs.t) =
   let* releases = Kit.records kit (fun db -> Releases.of_design db design.name) in
   let+ answer = answers kit design ~from:0 in
-  let door = Printf.sprintf "%s is a design of %s. You were not let in to its drafts." design.name design.owner in
+  let door = Printf.sprintf "%s is a design of %s. You were not let in to its drafts." design.name
+      (Designs.whose design) in
   { answer with Reply.parts = Reply.Lines (door :: Went_out.of_a_design design releases) :: answer.parts }
 
 (* -- The call. -- *)

@@ -1,5 +1,6 @@
 (** The designs, and who comes into them: the Keeper that made one, and those
-    that the operator let in ({!Studio_arrangement_laws.enters}). *)
+    that the operator let in ({!Studio_arrangement_laws.enters}). Into one that
+    the operator began, only those come. *)
 
 module Names = Design_studio_names
 module Store = Design_studio_store
@@ -9,9 +10,12 @@ type t = {
   brief : string;
   lang : string;
   frames : string list;
-  owner : string;
+  owner : string option;  (** The Keeper that made it. [None]: the operator did, at the board. *)
   at : float;
 }
+
+val whose : t -> string
+(** Of whom a Keeper hears that it is: the name of the owner, or [the operator]. *)
 
 type made =
   | Made

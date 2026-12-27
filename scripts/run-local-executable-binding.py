@@ -274,6 +274,8 @@ DASHBOARD_BUILD_INPUT_PATHSPECS = (
     # The music player: its rules, and the arithmetic that cargo builds.
     "tools/music-rules",
     "tools/sound",
+    # The design board takes a screen of the dashboard with the script of the Keepers.
+    "addons/design-studio/skills/design-studio/scripts/take-page.js",
 )
 
 

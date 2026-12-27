@@ -72,14 +72,14 @@ let round = closed (that (function
     | _, _, Some _, Some _ -> Error "it was answered and withdrawn")
     (let+ _ = need "design" text and+ n = need "round" from_one and+ _ = need "ask" text
      and+ _ = need "question" any_text and+ _ = need "decides" (or_null above)
-     and+ order = need "order" (many ~least:1 from_one)
+     and+ _ = need "because" (or_null text) and+ order = need "order" (many ~least:1 from_one)
      and+ _ = need "differ" (many Foundation.facet) and+ _ = need "shown" (by_name (many shot))
      and+ _ = need "who" any_text and+ _ = need "at" number and+ answer = need "answer" (or_null answer)
      and+ withdrawn = need "withdrawn" (or_null any_text) in
      n, order, answer, withdrawn))
 
 let card = closed (
-    let+ design = need "design" text and+ _ = need "brief" any_text and+ _ = need "owner" any_text
+    let+ design = need "design" text and+ _ = need "brief" any_text and+ _ = need "owner" (or_null text)
     and+ drafts = need "drafts" from_one and+ last = need "last" draft and+ release = need "release" (or_null text)
     and+ _ = need "at" number in
     Printf.sprintf "%s: %d drafts, the last one is %d. Out: %s" design drafts last.n (Option.value release ~default:""))
@@ -116,10 +116,18 @@ type story = {
 
 let story = closed (
     let+ _ = need "design" text and+ _ = need "brief" any_text and+ _ = need "lang" any_text
-    and+ _ = need "frames" (many text) and+ _ = need "owner" any_text and+ let_in = readers
+    and+ _ = need "frames" (many text) and+ _ = need "owner" (or_null text) and+ let_in = readers
     and+ drafts = need "drafts" (many draft) and+ rounds = need "rounds" (many round)
     and+ pins = need "pins" (many pin) and+ releases = need "releases" (many release) and+ next = next in
     { drafts; rounds; pins; releases; let_in; next })
+
+(* What became of something that a person brought: the address of its draft. *)
+let begun = closed (that (function
+    | "reading", None, None -> Ok None
+    | "kept", Some design, Some n -> Ok (Some (Printf.sprintf "%s/%d" design n))
+    | _, _, _ -> Error "a design with its draft goes with kept, and with nothing else")
+    (let+ state = need "state" (word "state") and+ design = may "design" text and+ draft = may "draft" from_one in
+     state, design, draft))
 
 type piece = { sha : string; media : string; bytes : int; from : int; base64 : string; next : int option }
 

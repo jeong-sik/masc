@@ -38,7 +38,14 @@ export function useRecipients() {
   const { roster } = readKeeperRosterSources()
   const session = authSession.value
   const people = roster.kind === 'value' ? roster.data.rows.filter(k => canAccessKeeperChat(k.ownership, session)) : []
-  return { roster, people }
+  /** Instead of somebody to choose. */
+  const nobody = roster.kind === 'loading' ? html`<p role="status">Keeper를 읽고 있습니다.</p>`
+    : people.length > 0 ? null
+    : html`
+      <p role="alert">${roster.kind === 'value' ? '대화할 수 있는 Keeper가 없습니다.' : 'Keeper 목록을 읽지 못했습니다.'}
+        <button type="button" onClick=${() => { void loadKeeperRosterSource('listing', 'manual') }}>Keeper 다시 읽기</button>
+      </p>`
+  return { roster, people, nobody }
 }
 
 async function deliver<T extends Writing>(request: Signal<RequestState<T>>, original: T, letter: Letter, epoch: number) {
@@ -55,12 +62,22 @@ async function deliver<T extends Writing>(request: Signal<RequestState<T>>, orig
   }
 }
 
+/** `before` is done first, and says why it was not. The letter stays here then. */
 export async function send<T extends Writing>(
   request: Signal<RequestState<T>>, original: T, keeper: string, message: string, file?: File,
+  before?: () => Promise<string | undefined>,
 ) {
   if (request.peek() !== original) return
   const epoch = currentSessionEpoch()
   request.value = { kind: 'sending', keeper }
+  if (before) {
+    const trouble = await before()
+    if (!isEpochCurrent(epoch)) return
+    if (trouble !== undefined) {
+      request.value = { ...original, error: trouble }
+      return
+    }
+  }
   const attachments: AttachmentRef[] = []
   if (file) {
     const uploaded = await uploadAttachment(file, { mimeType: resolveAttachmentMimeType(file) })

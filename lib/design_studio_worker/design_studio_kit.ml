@@ -63,7 +63,7 @@ let records kit act = down (Store.read kit.store act)
 
 let not_let_in (design : Designs.t) =
   Reply.Wrong (Printf.sprintf "%s is a design of %s, and you were not let in. A design of your own needs another name."
-                 design.name design.owner)
+                 design.name (Designs.whose design))
 
 let known kit ~keeper name =
   let* door = records kit (fun db -> Designs.door db ~keeper name) in
@@ -129,7 +129,7 @@ let to_give_out kit ~keeper { Tools.design; which } =
       | None ->
         Error (Reply.Wrong (Printf.sprintf "Nobody chose %s. %s is a design of %s, and you were not let in, so you can \
                                             give out only what a person chose: %s says what that is."
-                              (Address.draft design.name n) design.name design.owner
+                              (Address.draft design.name n) design.name (Designs.whose design)
                               (Tools.to_read design.name ~what:Tools.Answers))) in
   Result.map (fun draft -> design, draft) (made_of kit design which)
 

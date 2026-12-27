@@ -32,7 +32,22 @@ function Others({ inside, busy, onLetIn }: { inside: readonly string[]; busy: bo
   }
 }
 
-export function DesignReaders({ board: { line, store }, design: { design, owner, readers } }: { board: Board; design: Design }) {
+/** Lets a Keeper in, or no longer. Says why it did not come to that. */
+export async function moveReader(
+  { line, store }: Board, design: string, keeper: string, enabled: boolean,
+): Promise<string | undefined> {
+  const became = await line.act('reader', { design, keeper, enabled })
+  if (became.kind === 'done') {
+    store.amend(design, had => ({ ...had, readers: became.value.readers }))
+    return undefined
+  }
+  // After a lost answer the design itself says whether it was done.
+  if (became.kind === 'lost') await store.readDesign(design)
+  const now = store.design(design).peek()
+  return now.kind === 'known' && now.value.readers.includes(keeper) === enabled ? undefined : became.say
+}
+
+export function DesignReaders({ board, design: { design, owner, readers } }: { board: Board; design: Design }) {
   /** Somebody is about to let a Keeper in. */
   const [asked, setAsked] = useState(false)
   /** The Keeper that is on its way in or out. Until it is there no other one can be moved. */
@@ -47,15 +62,7 @@ export function DesignReaders({ board: { line, store }, design: { design, owner,
     door.current?.focus()
     setMoving(keeper)
     setTrouble('')
-    const became = await line.act('reader', { design, keeper, enabled })
-    if (became.kind === 'done') {
-      store.amend(design, had => ({ ...had, readers: became.value.readers }))
-    } else {
-      // After a lost answer the design itself says whether it was done.
-      if (became.kind === 'lost') await store.readDesign(design)
-      const now = store.design(design).peek()
-      if (now.kind !== 'known' || now.value.readers.includes(keeper) !== enabled) setTrouble(became.say)
-    }
+    setTrouble(await moveReader(board, design, keeper, enabled) ?? '')
     setMoving(null)
   }
 
@@ -64,7 +71,7 @@ export function DesignReaders({ board: { line, store }, design: { design, owner,
     <section className="db-readers" aria-label="이 디자인을 고칠 수 있는 Keeper">
       <p className="db-quiet">고칠 수 있는 Keeper</p>
       <ul className="db-names" aria-live="polite">
-        <li>${owner} <small>만든 Keeper</small></li>
+        ${owner !== null && html`<li>${owner} <small>만든 Keeper</small></li>`}
         ${inside.map(keeper => html`
           <li key=${keeper} data-way=${keeper === moving ? 'sending' : undefined}>
             ${keeper}
@@ -77,6 +84,6 @@ export function DesignReaders({ board: { line, store }, design: { design, owner,
         ref=${door} type="button" className="db-let-in" aria-expanded=${asked} onClick=${() => setAsked(!asked)}
       >${asked ? '접기' : 'Keeper 들이기'}</button>
       ${trouble !== '' && html`<p role="alert">${trouble}</p>`}
-      ${asked && html`<${Others} inside=${[owner, ...inside]} busy=${busy} onLetIn=${(keeper: string) => { void move(keeper, true) }} />`}
+      ${asked && html`<${Others} inside=${owner === null ? inside : [owner, ...inside]} busy=${busy} onLetIn=${(keeper: string) => { void move(keeper, true) }} />`}
     </section>`
 }

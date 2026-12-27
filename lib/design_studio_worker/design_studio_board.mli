@@ -6,7 +6,9 @@
     trouble with the records. *)
 
 module Designs = Design_studio_designs
+module Engine = Design_studio_engine
 module Kit = Design_studio_kit
+module Lift = Design_studio_lift
 module Pins = Design_studio_pins
 
 val front : Kit.t -> from:int -> (Yojson.Safe.t, string) result
@@ -18,3 +20,6 @@ val design : Kit.t -> Designs.t -> from:int -> (Yojson.Safe.t, string) result
     pictures and what went out, the newest first. [from] counts in all four. *)
 
 val pin : Pins.t -> Yojson.Safe.t
+
+val why_not_read : Lift.source -> Engine.trouble -> string
+(** Why nothing was read of what a person brought, for that person. *)

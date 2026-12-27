@@ -9,11 +9,17 @@ type t = {
   brief : string;
   lang : string;
   frames : string list;
-  owner : string;
+  owner : string option;
   at : float;
 }
 
 type made = Made | Used_before of Names.last
+
+let whose { owner; _ } = Option.value owner ~default:"the operator"
+
+(* In the table it is an empty text: no Keeper has that name. *)
+let owner_text = Option.value ~default:""
+let owner_of_text = function "" -> None | keeper -> Some keeper
 
 let make db names { name; brief; lang; frames; owner; at } =
   let* claim = Names.claim names name in
@@ -21,7 +27,8 @@ let make db names { name; brief; lang; frames; owner; at } =
   | Names.Used last -> Ok (Used_before last)
   | Ours ->
     let+ () = Store.add db "INSERT INTO designs(name, brief, lang, frames, owner, at) VALUES (?, ?, ?, ?, ?, ?)"
-        [ Store.text name; Store.text brief; Store.text lang; Store.texts frames; Store.text owner; Store.real at ] in
+        [ Store.text name; Store.text brief; Store.text lang; Store.texts frames; Store.text (owner_text owner);
+          Store.real at ] in
     Made
 
 let columns = "name, brief, lang, frames, owner, at"
@@ -33,7 +40,7 @@ let of_row row =
   let* frames = Store.texts_at row 3 in
   let* owner = Store.text_at row 4 in
   let* at = Store.real_at row 5 in
-  Ok { name; brief; lang; frames; owner; at }
+  Ok { name; brief; lang; frames; owner = owner_of_text owner; at }
 
 let let_in db ~design ~keeper ~now enabled =
   Store.add db "INSERT INTO readers(design, keeper, enabled, at) VALUES (?, ?, ?, ?)"
@@ -52,7 +59,8 @@ type door =
 
 let comes_in db ~keeper design =
   let* readers = readers db design.name in
-  let listed = if List.exists (String.equal keeper) (design.owner :: readers) then Laws.Shared else Laws.Not_shared in
+  let all = Option.to_list design.owner @ readers in
+  let listed = if List.exists (String.equal keeper) all then Laws.Shared else Laws.Not_shared in
   Ok (match Laws.enters Laws.A_keeper listed with
       | Laws.Comes_in -> true
       | Stays_out | Nobody_can_tell -> false)

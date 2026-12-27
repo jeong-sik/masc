@@ -128,6 +128,19 @@ let structured (result : Mcp_protocol.Mcp_types.tool_result) = match result.is_e
   | Some false, Some answer -> Some answer
   | (Some _ | None), (Some _ | None) -> None
 
+let action kind more : Yojson.Safe.t = `Assoc [ "action", `Assoc (("kind", string kind) :: more) ]
+
+(* How it ended and what it says, and what it does to the lanes. *)
+let operates run arguments = match structured (State.answer run.worker Operator.tool.name (Some arguments)) with
+  | None -> Alcotest.fail "the host ends this worker"
+  | Some answer ->
+    let does_, answer = Lane_addon_call_context.inspect_operator_reply answer in
+    text_of (get "status" answer), get "result" answer, does_
+
+let confirms does_ run shape kind more = match operates run (action kind more) with
+  | "confirmed", result, Some found when found = does_ -> ok (Argument_shape.read shape kind result)
+  | ending, result, (Some _ | None) -> Alcotest.failf "%s: %s %s" kind ending (Yojson.Safe.to_string result)
+
 let drafts run = ok (Store.read run.kit.store (fun db -> Drafts.of_design db "slow-bread"))
 let kept run = List.map (fun (draft : Drafts.t) -> draft.n) (drafts run)
 let asks run ask = List.exists (fun asked -> String.equal asked.ask ask) run.played.heard

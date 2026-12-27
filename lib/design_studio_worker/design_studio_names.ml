@@ -54,6 +54,15 @@ let claim names design =
       | { draft = 0; version = None } -> Ours
       | { draft = _; version = _ } -> Used last)
 
+let first_free names wished =
+  let rec from count =
+    let name = if count = 1 then wished else Printf.sprintf "%s-%d" wished count in
+    let* claim = claim names name in
+    match claim with
+    | Ours -> Ok name
+    | Used (_ : last) -> from (count + 1) in
+  from 1
+
 let give_out names design last =
   let path = path names design in
   told (Disk.replace ~fsync:Unix.fsync ~temporary:(path ^ ".new") path (to_text last))

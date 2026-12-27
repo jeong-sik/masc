@@ -48,8 +48,9 @@ let came_of (round : Rounds.t) = match round.state with
 
 let lines (asked : Rounds.t) =
   let decides = Option.fold asked.decides ~none:"" ~some:(fun decides -> ", decides " ^ Decides.text decides) in
+  let because = Option.map (fun because -> "It was asked because: " ^ Address.one_line because) asked.because in
   Printf.sprintf "Round %d, asked by %s%s: %s" asked.round asked.who decides (Address.one_line asked.question)
-  :: inside (as_they_lie asked :: came_of asked)
+  :: inside (Option.to_list because @ (as_they_lie asked :: came_of asked))
 
 let round asked = String.concat "\n" (lines asked)
 

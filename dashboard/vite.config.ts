@@ -9,6 +9,7 @@ import { keeperChunk } from './dev/keeper-chunks'
 import { dashboardRelayPlugin } from './dev/relay-plugin'
 import { persistedDocumentsPlugin } from './dev/persisted-documents-plugin'
 import { remoteMcpPlugin } from './dev/remote-mcp'
+import { scriptFunctionPlugin } from './dev/script-function-plugin'
 import { serviceWorkerPlugin } from './dev/service-worker-plugin'
 import { soundProgramPlugin } from './dev/sound-program-plugin'
 import { visualizer } from 'rollup-plugin-visualizer'
@@ -222,6 +223,7 @@ export default defineConfig(({ command }) => {
       sourceContextPlugin(),
       dashboardRelayPlugin(),
       remoteMcpPlugin(),
+      scriptFunctionPlugin(),
       tailwindcss(),
       ...reportPlugins,
       dashboardModulePreloadContractPlugin(),

@@ -33,6 +33,9 @@ val took_json : (Foundation.facet * string) list -> Yojson.Safe.t
 (** The same Keeper with the same arguments. *)
 type call = { who : string; hash : string }
 
+val the_operator : string
+(** [who] when a person makes a draft at the board. *)
+
 type fresh = {
   came_from : (int * change) option;
   took : (Foundation.facet * string) list;
@@ -45,6 +48,9 @@ type fresh = {
 
 val made_before : Store.db -> Names.t -> design:string -> call -> (int option, string) result
 (** The draft that this call made when it came the first time. *)
+
+val made_by : Store.db -> call -> ((string * int) option, string) result
+(** The same for a call that does not say which design it is for. *)
 
 val keep : Store.db -> Names.t -> design:string -> now:float -> call -> fresh -> (Laws.numbered, string) result
 (** [Next] is the number of the draft that is kept now, and [Already] of one

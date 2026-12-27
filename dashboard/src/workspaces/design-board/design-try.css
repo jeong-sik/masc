@@ -1,0 +1,79 @@
+/* The pages of the drafts in the place of their pictures, and the key that opens them. */
+
+.db-tried {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+/* The picture lies as the page will, until that is there. */
+.db-tried-picture {
+  position: absolute;
+  left: 0;
+  width: 100%;
+}
+
+/* The ground of a browser window, in the colours that the page asks for. */
+.db-tried > iframe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  border: 0;
+  background: Canvas;
+  transform-origin: 0 0;
+}
+
+.db-tried > iframe:not([data-open]) {
+  visibility: hidden;
+}
+
+/* Why there is a picture and no page: a slip of paper at its top. */
+.db-try-why {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+  align-items: center;
+  padding: var(--sp-2) var(--sp-4);
+  color: #191c1b;
+  background: #fffdf6;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.4);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+}
+
+/* A round key of ivory, across from the cushion. While the pages are open there is light behind it. */
+.db-try {
+  position: sticky;
+  bottom: 10px;
+  flex: none;
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 10px 10px;
+  border-radius: 50%;
+  color: #191c1b;
+  background: radial-gradient(circle at 36% 28%, #ffffff, #f6efe0 46%, #d9cab0);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.24), inset 0 -4px 7px rgb(120 92 48 / 0.36), 0 3px 9px rgb(0 0 0 / 0.5);
+  font-size: var(--fs-14);
+  font-weight: 700;
+  line-height: 1.15;
+  text-align: center;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+
+.db-try[data-lit] {
+  background: radial-gradient(circle at 50% 42%, #fff6cf, #ffd24a 58%, #e9ab17);
+}
+
+.db-try:not(:disabled):active {
+  transform: scale(0.94);
+}
+
+.db-try:disabled {
+  opacity: 0.42;
+  cursor: default;
+}

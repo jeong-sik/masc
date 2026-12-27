@@ -19,7 +19,9 @@ BEFORE THE PAGE
 
 THE PAGE is ordinary HTML: markup and one <style>. It lies on a plain ground without margins, headings
 have no look of their own, and Korean lines break between words. Scripts do not run and nothing outside
-is loaded. Pictures are SVG in the page, with its filters, or <img src="asset:loaf.webp"> for a file sent
+is loaded. What opens does so without a script, and people can try it on the board: a menu with popover
+and popovertarget, a dialog with <dialog>, commandfor and command="show-modal" or command="close".
+Pictures are SVG in the page, with its filters, or <img src="asset:loaf.webp"> for a file sent
 in `pictures`. What repeats can be a part: <day-row day="목요일"></day-row>, with {day} and <slot> in its
 markup. The tag itself goes: what its part is made of stands in its place, so a grid lays out the outer
 element of the part, and a <tr> is a row of its table. A part takes only what it has a hole for:

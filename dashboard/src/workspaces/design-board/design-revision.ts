@@ -3,9 +3,12 @@
 import { signal, type Signal } from '@preact/signals-react'
 import type { ChangeEvent } from 'react'
 import { html } from '../../lib/html'
+import { isPersonKeeper } from '../keepers/keeper-access'
+import type { KeeperRosterItem } from '../keepers/types'
 import { conversation, receipt, send, useRecipients, type RequestState, type Writing } from './design-request'
 import type { Pin } from './design-answers'
 import type { Board } from './design-board'
+import { moveReader } from './design-readers'
 import type { Reference } from './design-reference'
 import type { Design } from './design-store'
 
@@ -47,17 +50,16 @@ export function pinLabel(pin: Pick<Pin, 'frame' | 'mark' | 'on' | 'say'>): strin
   return context === '' ? `${pin.frame} · ${pin.say}` : `${pin.frame} · ${context} · ${pin.say}`
 }
 
-/** Deduped candidate Keepers for a revision request, keeping the owner first as default. */
-export function revisionRecipients({ owner, readers }: Pick<Design, 'owner' | 'readers'>): readonly string[] {
-  const seen = new Set<string>()
-  const list: string[] = []
-  for (const name of [owner, ...readers]) {
-    if (name !== '' && !seen.has(name)) {
-      seen.add(name)
-      list.push(name)
-    }
-  }
-  return list
+/** Who can be asked for a change, the Keeper that made the design first. A design that a person began has no such Keeper:
+ *  everybody can be asked there, and comes in with the letter. Not a personal one, whose name is for its owner. */
+export function revisionRecipients(
+  { owner, readers }: Pick<Design, 'owner' | 'readers'>,
+  people: readonly Pick<KeeperRosterItem, 'name' | 'ownership'>[] = [],
+): readonly string[] {
+  const everybody = people.flatMap(({ name, ownership }) => (isPersonKeeper(ownership) ? [] : [name]))
+    .sort((one, other) => one.localeCompare(other, 'ko'))
+  const names = owner === null ? [...readers, ...everybody] : [owner, ...readers]
+  return [...new Set(names.filter(name => name !== ''))]
 }
 
 export function messageOf(design: string, draft: number, pins: readonly Pin[], words: string, include: Reference | null): string {
@@ -78,28 +80,33 @@ export function messageOf(design: string, draft: number, pins: readonly Pin[], w
 export function RevisionRequest({ board, design, draft, reference }: {
   board: Board; design: Design; draft: number; reference: Reference | null
 }) {
-  const { owner } = design
-  const candidates = revisionRecipients(design)
+  const { owner, readers } = design
   const request = requestOf(board, design.design, draft)
   const state = request.value
-  const { roster, people } = useRecipients()
+  const { roster, people, nobody } = useRecipients()
+  const candidates = revisionRecipients(design, people)
   const body = () => {
     if (state.kind !== 'writing') return receipt(request, state, blank, people)
-    const recipient = state.recipient ?? owner
-    const removed = !candidates.includes(recipient)
-    const available = !removed && people.some(one => one.name === recipient)
+    // Nobody yet, in a design that a person has just begun.
+    const recipient = state.recipient ?? owner ?? readers[0]
+    // Who can be asked there is known once the list of Keepers is.
+    const removed = (owner !== null || roster.kind === 'value') && recipient !== undefined && !candidates.includes(recipient)
+    const keeper = removed ? undefined : people.find(one => one.name === recipient)?.name
+    const comesIn = keeper === undefined || keeper === owner || readers.includes(keeper) ? undefined
+      : () => moveReader(board, design.design, keeper, true)
     const words = board.pins.of(design.design).filter(one => one.draft === draft)
     const pins = words.flatMap(({ way }) => way.kind === 'kept' ? [way.pin] : [])
     const selected = pins.filter(pin => !state.omitted.includes(pin.id))
     const include = reference === state.include ? reference : null
-    const ready = available && (selected.length > 0 || state.text.trim() !== '')
+    const ready = keeper !== undefined && (selected.length > 0 || state.text.trim() !== '')
+    const isChosen = recipient !== undefined && !removed
     return html`
-      <strong>시안 ${draft} · ${removed ? '수정 요청' : `${recipient}에게 수정 요청`}</strong>
-      <p>원본을 유지하고 새 시안을 요청합니다.</p>
-      ${(removed || candidates.length > 1) && html`
+      <strong>시안 ${draft} · ${isChosen ? `${recipient}에게 수정 요청` : '수정 요청'}</strong>
+      <p>원본을 유지하고 새 시안을 요청합니다.${comesIn && ' 받는 Keeper는 이 디자인을 보고 고칠 수 있게 됩니다.'}</p>
+      ${(!isChosen || candidates.length > 1) && html`
         <label className="db-revision-recipient">
           <span>받는 Keeper</span>
-          <select aria-label="받는 Keeper" value=${removed ? '' : recipient}
+          <select aria-label="받는 Keeper" value=${isChosen ? recipient : ''}
             onChange=${({ currentTarget }: ChangeEvent<HTMLSelectElement>) => {
               request.value = {
                 ...blank,
@@ -109,7 +116,7 @@ export function RevisionRequest({ board, design, draft, reference }: {
                 recipient: currentTarget.value,
               }
             }}>
-            ${removed && html`<option value="" disabled>Keeper 선택</option>`}
+            ${!isChosen && html`<option value="" disabled>Keeper 선택</option>`}
             ${candidates.map(name => html`
               <option key=${name} value=${name}>
                 ${name === owner ? `${name} (만든 Keeper)` : name}
@@ -138,17 +145,18 @@ export function RevisionRequest({ board, design, draft, reference }: {
           <span>참고 자료 함께 보내기 · ${[reference.image?.file.name, reference.link?.href].filter(Boolean).join(' · ')}</span>
         </label>`}
       ${state.error && html`<p role="alert">${state.error}</p>`}
-      ${removed && html`<p role="alert">선택한 Keeper가 공유 목록에서 빠졌습니다. 받는 Keeper를 다시 선택해 주세요.</p>`}
-      ${!removed && !available && (roster.kind === 'loading'
+      ${removed && html`<p role="alert">선택한 Keeper가 ${owner === null ? 'Keeper' : '공유'} 목록에서 빠졌습니다. 받는 Keeper를 다시 선택해 주세요.</p>`}
+      ${recipient === undefined && (nobody ?? (candidates.length === 0 && html`<p role="alert">들일 수 있는 Keeper가 없습니다.</p>`))}
+      ${isChosen && keeper === undefined && (roster.kind === 'loading'
         ? html`<p role="status">받을 Keeper를 확인하고 있습니다.</p>`
         : html`<p role="alert">${recipient}와 대화할 수 있는지 확인하지 못했습니다.</p>`)}
       <div className="db-reference-row">
         <button type="button" className="db-key" disabled=${!ready} onClick=${() => {
           if (!ready) return
           const message = messageOf(design.design, draft, selected, state.text, include)
-          void send(request, state, recipient, message, include?.image?.file)
+          void send(request, state, keeper, message, include?.image?.file, comesIn)
         }}>수정 요청 보내기</button>
-        ${available && conversation(recipient)}
+        ${keeper !== undefined && conversation(keeper)}
       </div>`
   }
   return html`<div className="db-hand db-revision" role="group" aria-label="시안 수정 요청">${body()}</div>`

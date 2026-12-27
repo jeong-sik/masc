@@ -6,7 +6,7 @@ import { html } from '../../lib/html'
 import { designBoardPath, designDraftLink, keeperPath } from '../../routes/paths'
 import { resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { aDraft, designStudio } from '../../test-support/design-worker'
+import { aDraft, designStudio, type KeptDesign } from '../../test-support/design-worker'
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { chatFrame, chatResponse, runStarted } from '../../test-support/keeper-run-frames'
 import { isKeepersRosterGqlUrl, makeKeepersRosterGqlEnvelope } from '../../test-support/keepers-graphql'
@@ -221,6 +221,55 @@ it('opens the existing revision on an explicit version and sends only its select
   for (const included of ['poster/1', edit, pin.say]) expect(messages[0]?.message).toContain(included)
   expect(messages[0]?.message).not.toContain('다른 시안 메모')
   expect(studio.answers).toEqual([])
+})
+
+it('lets whoever is asked into a design that a person began, and sends nothing until they are in', async () => {
+  const bringsIn = () => studio.calls.filter(call => call.kind === 'reader')
+  let refusing = true
+  let readersThen: unknown
+  const house: KeptDesign = {
+    design: 'house', owner: null, frames: ['390'], brief: 'house.html', drafts: [aDraft(1, [], { who: 'operator' })], rounds: [],
+  }
+  studio = designStudio({ installation, designs: [house], between: async (_, body) =>
+    refusing && JSON.stringify(body).includes('"kind":"reader"')
+      ? Response.json({ status: 'failed_before_effect', result: { code: 'unavailable', message: '저장하지 못했습니다.' } })
+      : undefined })
+  const accept = answer
+  answer = body => {
+    readersThen = bringsIn()
+    return accept(body)
+  }
+  await start()
+  await press('기존 시안 변경')
+  choose(screen.getByRole<HTMLSelectElement>('combobox', { name: '디자인' }), 'house')
+  await screen.findByRole('option', { name: '시안 1' })
+  choose(screen.getByRole<HTMLSelectElement>('combobox', { name: '기준 시안' }), '1')
+  const edit = '제목을 더 크게'
+  fireEvent.input(screen.getByLabelText('수정할 내용'), { target: { value: edit } })
+  const sending = () => screen.getByRole<HTMLButtonElement>('button', { name: '수정 요청 보내기' })
+  expect(sending().disabled).toBe(true)
+  expect(Array.from(keeper().options, option => option.value)).toEqual(['', 'artist', 'court'])
+
+  choose(keeper(), 'court')
+  fireEvent.click(sending())
+  await screen.findByText(/저장하지 못했습니다/)
+  expect(messages).toEqual([])
+  expect(screen.getByLabelText<HTMLTextAreaElement>('수정할 내용').value).toBe(edit)
+
+  refusing = false
+  fireEvent.click(sending())
+  await screen.findByText(/서버가 접수했습니다/)
+  expect(readersThen).toEqual([{ kind: 'reader', design: 'house', keeper: 'court', enabled: true }])
+  expect(messages).toHaveLength(1)
+  expect(messages[0]).toMatchObject({ name: 'court', message: expect.stringContaining(edit) })
+
+  await press('새 요청 쓰기')
+  expect(keeper().value).toBe('court')
+  fireEvent.input(screen.getByLabelText('수정할 내용'), { target: { value: '색도 바꿔 주세요' } })
+  fireEvent.click(sending())
+  await screen.findByText(/서버가 접수했습니다/)
+  expect(messages).toHaveLength(2)
+  expect(bringsIn()).toHaveLength(1)
 })
 
 it('offers accessible Goal assignees first, keeps other designers available and asks for a new choice', async () => {

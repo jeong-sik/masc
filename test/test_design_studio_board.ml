@@ -15,19 +15,6 @@ let is what expected found = Alcotest.(check bool) what expected found
 
 (* -- What the operator calls. -- *)
 
-let action kind more : Yojson.Safe.t = `Assoc [ "action", `Assoc (("kind", string kind) :: more) ]
-
-(* How it ended and what it says, and what it does to the lanes. *)
-let operates run arguments = match structured (State.answer run.worker Operator.tool.name (Some arguments)) with
-  | None -> Alcotest.fail "the host ends this worker"
-  | Some answer ->
-    let does_, answer = Call.inspect_operator_reply answer in
-    text_of (get "status" answer), get "result" answer, does_
-
-let confirms does_ run shape kind more = match operates run (action kind more) with
-  | "confirmed", result, Some found when found = does_ -> ok (Argument_shape.read shape kind result)
-  | ending, result, (Some _ | None) -> Alcotest.failf "%s: %s %s" kind ending (Yojson.Safe.to_string result)
-
 let reads run shape = confirms Call.Reads_only run shape
 let changes run shape kind more = confirms Call.May_change run shape kind (show more)
 let story ?(more = []) run = reads run Board.story "design" (show more)
@@ -47,6 +34,7 @@ let the_example_fits () =
     | Error why -> Alcotest.fail why in
   fits Board.front "board"; fits Board.story "design"; fits Board.piece "picture"; fits Board.pin "pin";
   fits Argument_shape.(closed Board.readers) "reader";
+  fits Argument_shape.(many Board.begun) "import";
   fits Protocol.inspection "inspect"
 
 let questions_and_what_became_of_them ~sw folder =
@@ -73,24 +61,41 @@ let questions_and_what_became_of_them ~sw folder =
       "3 acct-mina alike 글자만 달라요"; "2 withdrawn: 전화로 들었습니다";
       "1 acct-mina this 제목은 작게요" ] (story run).rounds
 
-(* The board has it from the disk, and the host in the question that it puts into the Inbox. *)
+(* The question that waits, as the board has it from the disk, and what the host puts beside it in the Inbox. *)
+let waiting ~sw folder =
+  let run = start ~sw folder in
+  let _, board, _ = operates run (action "board" []) in
+  let round = List.hd (list_of (get "waiting" board)) in
+  let listing = Option.get (structured (State.answer run.worker Ports.host_requests (Some (`Assoc [])))) in
+  let asked = List.find (fun asked -> get "request_id" asked = get "ask" round) (list_of (get "requests" listing)) in
+  round, text_of (get "context" asked)
+
 let a_line_above_the_question ~sw folder =
   let run = two_drafts ~sw folder in
   let line decides drafts =
     let word = Decides.text decides in
     ignore (does run "design_show" (ask ~decides:word drafts) : told);
-    let again = start ~sw folder in
-    let _, board, _ = operates again (action "board" []) in
-    let round = List.hd (list_of (get "waiting" board)) in
+    let round, beside = waiting ~sw folder in
     let what, line = ok (Argument_shape.read Board.above word (get "decides" round)) in
     check "the round keeps its word" word what;
-    let listing = Option.get (structured (State.answer again.worker Ports.host_requests (Some (`Assoc [])))) in
-    let asked = List.find (fun asked -> get "request_id" asked = get "ask" round) (list_of (get "requests" listing)) in
-    has (text_of (get "context" asked)) line;
+    has beside line;
     line in
   let lines = List.concat_map (fun decides -> List.map (line decides) [ [ 1 ]; [ 1; 2 ] ]) Decides.all in
   is "every word has a line of its own, for one draft and for several" true
     (List.compare_lengths (List.sort_uniq String.compare lines) lines = 0)
+
+let why_it_is_asked ~sw folder =
+  let run = two_drafts ~sw folder and why = "고르신 배치로 나머지 화면도 그립니다" in
+  let asks_again = ("because", string why) :: ask [ 1; 2 ] in
+  ignore (does run "design_show" asks_again : told); ignore (does run "design_show" asks_again : told);
+  let round, beside = waiting ~sw folder in
+  is "one question has it" true (get "round" round = `Int 1 && get "because" round = string why);
+  has beside why;
+  let answers = [ "of", string "slow-bread"; "what", string "answers" ] in
+  has (does ~keeper:"sign-painter" run "design_read" answers).text why;
+  ignore (does run "design_show" (ask [ 1; 2 ]) : told);
+  let round, _ = waiting ~sw folder in
+  is "and the next one, which gives none, has not" true (get "round" round = `Int 2 && get "because" round = `Null)
 
 let a_draft_and_its_drawing ~sw folder =
   let run = start ~sw folder in
@@ -417,6 +422,7 @@ let () =
       Alcotest.test_case "the example" `Quick the_example_fits;
       test "questions and what became of them" questions_and_what_became_of_them;
       test "a line above the question" a_line_above_the_question;
+      test "why it is asked" why_it_is_asked;
       test "a draft and its drawing" a_draft_and_its_drawing;
       test "a long story in pages" a_long_story_comes_in_pages;
       test "a picture in pieces" a_picture_comes_in_pieces;

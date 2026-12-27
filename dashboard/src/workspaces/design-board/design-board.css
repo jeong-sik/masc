@@ -1,7 +1,7 @@
 /* The room of the design board. The pictures bring their own colours, so the room has few: a cutting mat, a beam to lean
-   on, ink, and emerald for what is chosen. */
+   on, ink, and emerald for what is chosen. A piece of the mat can lie over another screen (design-take.css). */
 
-.db-room {
+:is(.db-room, .db-take) {
   --db-mat: #0e4b41;
   --db-mat-line: rgb(255 255 255 / 0.1);
   --db-mat-fine: rgb(255 255 255 / 0.05);
@@ -21,7 +21,9 @@
   --db-metal: #191c1b;
   --db-tied: #0b7a5c;
   --db-tied-edge: #075440;
+}
 
+.db-room {
   container: db-room / inline-size;
   position: relative;
   display: flex;
@@ -41,7 +43,7 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-:root[data-theme="light"] .db-room {
+:root[data-theme="light"] :is(.db-room, .db-take) {
   --db-mat: #8ecbbb;
   --db-mat-line: rgb(255 255 255 / 0.42);
   --db-mat-fine: rgb(255 255 255 / 0.2);
@@ -71,7 +73,7 @@
 }
 
 /* Light on dark or dark on light, over any picture. */
-.db-room :focus-visible {
+:is(.db-room, .db-take) :focus-visible {
   outline: 3px solid var(--db-focus);
   outline-offset: 2px;
   box-shadow: 0 0 0 2px var(--db-focus-gap);

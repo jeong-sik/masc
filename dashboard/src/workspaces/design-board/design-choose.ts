@@ -1,9 +1,12 @@
 /** One question: the drafts, and what the person answers. Nothing is decided before 「맡기기」. */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { html } from '../../lib/html'
 import { designBoardPath, designDraftLink, designQuestionLink, designStoryLink } from '../../routes/paths'
+import { isMobileViewport } from '../../shell/shell-state'
+import { addonAskKey } from '../runtime/addon-asks-read'
 import type { Facet, Round } from './design-answers'
+import { askOnBoard } from './design-ask'
 import type { Board } from './design-board'
 import { nameOf } from './design-frames'
 import { DesignHand, DesignSaid, saidIn, type Said } from './design-hand'
@@ -40,7 +43,17 @@ function Question({ board, round }: { board: Board; round: Round }) {
   )
   const pointing = pinning.pointed !== null
   const [hand, setHand] = useState<'folded' | 'open' | 'writes'>(() => (saysSomething(marks) ? 'open' : 'folded'))
+  const answering = open && !pointing && hand !== 'folded'
+  // On a telephone the buttons to look with take a line of their own. They rest there while the panel for an answer is
+  // open, as they do in design-draft.ts while a change is asked for. Two fingers still bring a draft nearer.
+  const resting = answering && isMobileViewport.value
 
+  // The strip above the page leaves this question out. It does so before the first paint, or the drafts would jump.
+  useLayoutEffect(() => {
+    const here = addonAskKey({ declaration_id: installationId, ask_id: round.ask })
+    askOnBoard.value = here
+    return () => { if (askOnBoard.peek() === here) askOnBoard.value = null }
+  }, [installationId, round.ask])
   // An answer is shown with the draft that it chose, whoever gave it.
   useEffect(() => { if (!open && chosen !== null) stand.bring(chosen) }, [open, chosen])
   // What is marked on a closed question can become nothing any more. It goes when the person does.
@@ -78,11 +91,12 @@ function Question({ board, round }: { board: Board; round: Round }) {
     <${DesignStage} shelf=${shelf} sheets=${sheets} tall=${tall} stand=${stand} pinning=${pinning} foot=${foot}>
       ${round.decides !== null && html`<p className="db-decides">${round.decides.say}</p>`}
       <h1 data-long=${round.question.length > FULL_SIZE_LETTERS || undefined}>${round.question}</h1>
+      ${round.because !== null && html`<p className="db-because">${round.because}</p>`}
       <p>${card?.brief} <a href=${`#${designStoryLink(installationId, round.design)}`}>${round.design} 내력</a></p>
     <//>
     <footer className="db-beam">
       <${DesignWord} pinning=${pinning} />
-      ${!pointing && open && hand !== 'folded' && html`
+      ${answering && html`
         <${DesignHand}
           round=${round} marks=${marks} handIn=${handIn} locked=${locked} writes=${hand === 'writes'}
           onMark=${(change: { because?: readonly Facet[]; words?: string }) => mark(marksScope, round, change)}
@@ -105,10 +119,11 @@ function Question({ board, round }: { board: Board; round: Round }) {
           tied=${which?.kind === 'alike' || which?.kind === 'none' ? which.kind : undefined}
         />`}
         <${DesignFrames} frames=${frames} frame=${frame} onFrame=${setFrame} />
-        <${DesignAlone} stand=${stand} />
-        <${DesignZoom} stand=${stand} />
-        <${DesignPinToggle} stand=${stand} />
-        <${DesignHelpToggle} stand=${stand} />
+        ${!resting && html`
+          <${DesignAlone} stand=${stand} />
+          <${DesignZoom} stand=${stand} />
+          <${DesignPinToggle} stand=${stand} />
+          <${DesignHelpToggle} stand=${stand} />`}
         ${open && html`
           <div className="db-others" role="group" aria-label="다른 답">
             ${!single && all('alike')}

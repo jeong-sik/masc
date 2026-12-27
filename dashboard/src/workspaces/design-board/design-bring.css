@@ -1,0 +1,194 @@
+/* Where a screen that exists comes in: the beam is open here, and the mat shows. */
+
+.db-bring {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: var(--sp-3);
+  min-height: 280px;
+  padding: var(--sp-5) var(--sp-4);
+  border-radius: 6px;
+  color: var(--db-on-mat);
+  background:
+    linear-gradient(var(--db-mat-line) 1px, transparent 1px) 0 0 / 20px 20px,
+    linear-gradient(90deg, var(--db-mat-line) 1px, transparent 1px) 0 0 / 20px 20px,
+    var(--db-mat);
+  box-shadow: inset 0 3px 10px var(--db-drop);
+  text-align: center;
+  text-wrap: balance;
+}
+
+.db-bring > strong {
+  font-size: calc(var(--fs-20) * 1.2);
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.db-bring > p {
+  max-width: 40rem;
+  color: var(--db-on-mat-quiet);
+  font-size: var(--fs-14);
+}
+
+/* What the engine says of a file stands on lines of its own. */
+.db-bring > [role] {
+  color: inherit;
+  font-size: var(--fs-16);
+  font-weight: 600;
+  white-space: pre-line;
+}
+
+.db-bring-keys {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sp-3);
+}
+
+/* A key like the one beside it, with the arrow of a list. */
+.db-start .db-screens {
+  width: auto;
+  max-width: 100%;
+  min-height: 48px;
+  border: 0;
+  font-weight: 600;
+  text-align-last: center;
+}
+
+/* Nothing can be dragged with a finger. */
+.db-bring-drop {
+  display: none;
+}
+
+@media (any-pointer: fine) {
+  .db-bring-drop {
+    display: block;
+  }
+
+  .db-bring-pick {
+    display: none;
+  }
+}
+
+/* ── The sheets, one for each kind of file ── */
+
+.db-bring-sheets {
+  display: flex;
+  margin-bottom: var(--sp-2);
+  filter: drop-shadow(0 5px 6px var(--db-drop));
+}
+
+.db-bring-sheets > i {
+  display: grid;
+  width: 64px;
+  height: 84px;
+  margin-inline: -4px;
+  padding-bottom: 9px;
+  place-items: end center;
+  color: #191c1b;
+  background: linear-gradient(var(--db-cover), var(--db-cover)) 50% 6px / calc(100% - 12px) 46px no-repeat, #ffffff;
+  font-size: var(--fs-13);
+  font-style: normal;
+  font-weight: 700;
+  line-height: 1;
+  rotate: var(--db-lean);
+  transition: translate var(--t-med) var(--ease-out);
+}
+
+.db-bring-sheets > :nth-child(1) {
+  --db-cover: #12916d;
+  --db-lean: -9deg;
+  translate: 0 5px;
+}
+
+.db-bring-sheets > :nth-child(2) {
+  --db-cover: #f0a51e;
+  --db-lean: -3deg;
+}
+
+.db-bring-sheets > :nth-child(3) {
+  --db-cover: #7a3ec8;
+  --db-lean: 3deg;
+}
+
+.db-bring-sheets > :nth-child(4) {
+  --db-cover: #d9531e;
+  --db-lean: 9deg;
+  translate: 0 5px;
+}
+
+/* ── A file above the board ── */
+
+.db-table[data-over] .db-bring {
+  background-color: color-mix(in srgb, var(--db-mat) 78%, #ffffff);
+}
+
+.db-table[data-over] .db-bring-sheets > i {
+  translate: 0 -8px;
+}
+
+/* At the foot of what the person sees of the board, wherever they are on it. */
+.db-table > .db-over {
+  position: sticky;
+  z-index: 2;
+  bottom: 0;
+  width: fit-content;
+  margin: var(--sp-5) auto 0;
+  padding: var(--sp-4) var(--sp-5);
+  border-radius: 6px;
+  color: #ffffff;
+  background: var(--db-tied);
+  box-shadow: 0 6px 18px var(--db-drop);
+  font-size: var(--fs-20);
+  font-weight: 700;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* ── On its way ── */
+
+.db-bring[data-moving] > strong {
+  overflow-wrap: anywhere;
+}
+
+.db-bring[data-moving]::after {
+  content: "";
+  width: min(100%, 24rem);
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, currentColor 14px, transparent 14px) 0 0 / 24px 100%;
+  animation: db-cuts 700ms linear infinite;
+}
+
+@keyframes db-cuts {
+  to { background-position-x: 24px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .db-bring[data-moving]::after {
+    animation: none;
+  }
+}
+
+/* ── Beside a draft that is chosen ── */
+
+.db-bring[data-small] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-height: 0;
+  padding: 0;
+  color: var(--db-ink);
+  background: none;
+  box-shadow: none;
+  text-align: start;
+}
+
+.db-bring[data-small] > p {
+  color: var(--db-quiet);
+}
+
+.db-bring[data-small] > [role] {
+  flex-basis: 100%;
+  color: inherit;
+}

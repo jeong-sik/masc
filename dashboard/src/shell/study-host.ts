@@ -6,7 +6,7 @@ import { createPreloadableLazy } from '../lib/lazy-component'
 import { StudyGuide } from '../workspaces/runtime/study-guide'
 import { ShellPart } from './shell-part'
 import { inboxItemPath, ROUTE } from '../routes/paths'
-import { boardOfAsk } from '../workspaces/design-board/design-ask'
+import { askOnBoard, boardOfAsk } from '../workspaces/design-board/design-ask'
 import { closeStudy, deferQuestion, deferredAsks, lastStudy, openFeedback, openQuestion, progressOf, studyButton, studyWindow } from '../workspaces/runtime/study-session'
 import '../workspaces/runtime/study.css'
 
@@ -25,7 +25,9 @@ export function StudyHost() {
   }, [epoch, operator])
   if (!operator) return null
   const read = addonAsks.value
-  const open = read.kind === 'value' ? read.data.asks : []
+  const onBoard = askOnBoard.value
+  // Whoever has a question open on the design board needs no other way to it.
+  const open = read.kind === 'value' ? read.data.asks.filter((row) => addonAskKey(row) !== onBoard) : []
   const waiting = open.filter((row) => !deferredAsks.value.has(addonAskKey(row)))
   const ask = waiting.find((row) => row.study) ?? waiting[0]
   const board = ask && boardOfAsk(ask)

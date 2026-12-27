@@ -24,10 +24,11 @@ const words = `<nav>동네 빵집</nav><header><h1><b>I</b> 바쁜빵</h1></head
   <section>매일 아침 7시에 굽습니다.</section><section>화요일은 쉽니다.</section>
   <aside>월 7시<br>수 7시<br>목 7시<br>금 7시<br>토 8시<br>일 8시<br><input value="이름"></aside><footer>예약하기</footer>`
 const ran = what => `parent.document.documentElement.dataset.ran = '${what}'`
-const outside = 'https://outside.invalid'
-const wrong = `<div hidden><script>${ran('a script')}</script><img src="data:," onerror="${ran('a handler')}">
+export const outside = 'https://outside.invalid'
+/** What the engine takes out of every page. If some of it ever got through, it would have to do nothing here. */
+export const wrong = `<div hidden><script>${ran('a script')}</script><img src="data:," onerror="${ran('a handler')}">
   <img src="${outside}/picture.png"><iframe src="${outside}/frame"></iframe></div>`
-const sealed = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
+export const sealed = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
   <meta http-equiv="refresh" content="0;url=${outside}/refresh">`
 const pageWith = (head, body) => `<!doctype html>
 <html lang="ko"><head>${head}<meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>${looks}</style></head><body>${body}</body></html>`

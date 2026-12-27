@@ -1,9 +1,18 @@
 import assert from 'node:assert/strict'
-import { designBoardPath, designDraftLink, keeperPath } from '../src/routes/paths.ts'
+import { designBoardPath, designDraftLink, designStoryLink, keeperPath, ROUTE } from '../src/routes/paths.ts'
 import { aDraft, designStudio, sha256 } from '../src/test-support/design-worker.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { chatFrame, chatResponse, runStarted } from '../src/test-support/keeper-run-frames.ts'
 import { inspectAt, placeAt } from '../../tools/design/src/serve/place.ts'
+
+// As long as a note of three directions gets.
+const NOTE = '세 방향을 두고 첫째를 그렸습니다. 첫째는 시각표입니다. 시작하는 시각을 맨 위에 가장 크게 두고, 대진과 장소를 그 아래 한 줄씩 놓습니다. '
+  + '모습은 체육관 벽에 붙는 경기 시간표에서 왔습니다. 둘째는 대진표입니다. 두 모임의 이름을 양쪽에 크게 세우고, 시각은 그 사이에 작은 글로 적습니다. '
+  + '모습은 결승전 포스터에서 왔습니다. 셋째는 약도입니다. 체육관으로 오는 길을 먼저 그리고, 시각과 대진은 길이 끝나는 곳에 적습니다. '
+  + '모습은 동네 가게 문에 붙은 찾아오는 길에서 왔습니다. 처음 오는 사람이 가장 먼저 찾는 것이 시각이라서 첫째부터 그렸습니다. '
+  + '중계할 주소는 아직 정해지지 않아서 방송의 이름만 적었습니다. 경기장 사진은 받지 못해 넣지 않았습니다. 받으면 시각 옆의 빈 자리에 놓겠습니다. '
+  + '점수를 적을 자리는 경기가 끝난 뒤에 장소와 바꿉니다. 둘째와 셋째는 아직 그리지 않았습니다. '
+  + '이 시안이 마음에 걸리면 그 가운데 하나에서 다시 시작하겠습니다.'
 
 // Produce real PNG files locally in the same browser. No project data leaves the fixture.
 async function card(page, colour, title) {
@@ -43,9 +52,11 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   const files = new Map(cards.map(({ shot, bytes }) => [shot.picture, { type: 'image/png', bytes }]))
   const studio = designStudio({ installation, files, designs: [{
     design, owner, brief: '동네 리그 일정', rounds: [], frames: [cards[0].shot.frame],
-    drafts: cards.map(({ shot }, index) => aDraft(index + 1, [shot], { who: owner })).reverse(),
+    drafts: cards.map(({ shot }, index) => aDraft(index + 1, [shot], { who: owner, note: index === 0 ? NOTE : '' })).reverse(),
   }] })
   const messages = []
+  /** The studio takes its time over what it is given to read. */
+  let slow = false
   const goalId = 'weekend-league'
   await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
     const request = route.request()
@@ -71,6 +82,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
       assert.equal(result.path.at(-1)?.mark, placeAt(card.facts, action.x, action.y).mark)
       return route.fulfill({ json: { status: 'confirmed', result } })
     }
+    if (action.kind === 'import' && slow) return route.fulfill({ json: { status: 'confirmed', result: { state: 'reading' } } })
     const result = await studio.fetch(request.url(), { body: request.postData() })
     await route.fulfill({ status: result.status, json: await result.json() })
   })
@@ -89,6 +101,15 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await board.getByLabel('비교할 버전').selectOption('2')
   await decoded(board.locator('figure[data-draft="2"]'))
   await capture(page, size + '-design-versions')
+  assert(await primary.evaluate(pane => {
+    const picture = pane.querySelector('img.db-page').getBoundingClientRect()
+    const stage = pane.closest('.db-stage').getBoundingClientRect()
+    return picture.top >= stage.top && picture.bottom <= stage.bottom + 1
+  }), 'A long note must leave all of the picture in the window')
+  await press('더 보기')
+  await board.getByText(NOTE).waitFor()
+  await capture(page, size + '-design-note')
+  await press('접기')
   await press('화면 가져오기')
   const url = 'https://example.org/schedule'
   await board.getByLabel('원본 링크').fill(url)
@@ -169,6 +190,9 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   assert.equal(studio.answers.length, 0)
   console.info(size, 'design comparison, import and revision passed')
 
+  await page.goto(origin + '/dashboard/#' + designStoryLink(installation, design))
+  await board.locator('.db-leaf img').first().evaluate(image => image.decode())
+  await capture(page, size + '-design-story')
   await page.goto(origin + '/dashboard/#' + designBoardPath(installation))
   await board.locator('.db-leaf img').first().evaluate(image => image.decode())
   assert.equal(await board.getByRole('textbox').count(), 0)
@@ -229,6 +253,62 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await press('새 화면')
   assert.equal(messages.length, 3)
   console.info(size, 'independent briefs for a new screen, a revision and components passed')
+
+  // The screen that somebody uses today, as a file.
+  await press('기존 시안 변경')
+  await board.getByRole('combobox', { name: '디자인' }).selectOption('')
+  await capture(page, size + '-design-bring')
+  slow = true
+  const today = { name: 'league.html', mimeType: 'text/html' }
+  const markup = '<!doctype html><style>h1 { color: #155445 }</style><h1>토요일 경기</h1>'
+  if (size === 'phone') {
+    await board.locator('.db-bring input[type=file]').setInputFiles({ ...today, buffer: Buffer.from(markup) })
+  } else {
+    const drag = (type) => board.getByRole('heading', { name: '볼 것' }).evaluate((heading, { type, today, markup }) => {
+      const dataTransfer = new DataTransfer()
+      dataTransfer.items.add(new File([markup], today.name, { type: today.mimeType }))
+      heading.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }))
+    }, { type, today, markup })
+    await drag('dragover')
+    await board.locator('.db-over').waitFor()
+    await capture(page, size + '-design-bring-over')
+    await drag('drop')
+  }
+  await board.getByText(/시안으로 옮기고 있습니다/).waitFor()
+  await capture(page, size + '-design-bring-moving')
+  slow = false
+  await board.getByRole('link', { name: '시안 1 보기' }).waitFor()
+  studio.designs[0].drafts = [aDraft(1, [cards[1].shot], { who: 'operator' })]
+  await board.locator('.db-original .db-leaf img').evaluate(image => image.decode())
+  await board.getByRole('combobox', { name: '받는 Keeper' }).selectOption(owner)
+  await board.getByLabel('수정할 내용').fill('날짜를 맨 위로 올려 주세요.')
+  assert(await start.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1))
+  await capture(page, size + '-design-brought')
+  await press('수정 요청 보내기')
+  await board.getByText(/서버가 접수했습니다/).waitFor()
+  assert.deepEqual(studio.calls.filter(action => action.kind === 'reader').map(action => [action.design, action.keeper]), [['league', owner]])
+  assert.equal(messages.length, 4)
+  assert.equal(messages[3].name, owner)
+  assert(messages[3].message.includes('league/1'))
+  console.info(size, 'a design that begins with a file passed')
+
+  // A screen of the dashboard, as it stands before the person.
+  await board.getByRole('combobox', { name: 'masc 화면' }).selectOption(ROUTE.workSchedules)
+  await page.locator('.ap-main:not([aria-busy]) .wk-schedule-row').first().waitFor()
+  await capture(page, size + '-design-take')
+  await page.getByRole('button', { name: '이 화면 가져오기' }).click()
+  await board.getByRole('link', { name: '시안 1 보기' }).waitFor()
+  assert.equal(await page.locator('.db-take').count(), 0)
+  const taken = studio.calls.filter(action => action.kind === 'import').at(-1)
+  assert.deepEqual([taken.from, taken.frames], ['page', [String(page.viewportSize().width)]])
+  assert(taken.text.includes('wk-schedule-row') && !taken.text.includes('이 화면 가져오기') && !/<script/i.test(taken.text))
+  // Beside the picture before: it should look the same, without the bar.
+  const again = await page.context().newPage()
+  await again.setContent(taken.text)
+  await capture(again, size + '-design-taken')
+  await again.close()
+  await press('새 화면')
+  console.info(size, 'a design that begins with a screen of the dashboard passed')
   const chat = board.getByRole('link', { name: '대화 보기' })
   assert.equal(await chat.getAttribute('href'), '#' + keeperPath(owner, 'chat'))
   studio.stop('gone')

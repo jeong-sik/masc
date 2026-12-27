@@ -1,13 +1,14 @@
 import type { Answer, Card, Draft, Facet, Piece, Pin, Release, Round, Shot } from '../workspaces/design-board/design-answers'
+import type { Acts } from '../workspaces/design-board/design-line'
 import { laneAddonsRelayData } from './lane-addons-graphql'
 
 /** A design as the stand-in keeps it. Drafts are newest first, as the worker lists them. */
 export interface KeptDesign {
   readonly design: string
   readonly brief: string
-  readonly owner: string
+  readonly owner: string | null
   readonly frames: readonly string[]
-  readonly drafts: readonly Draft[]
+  drafts: readonly Draft[]
   rounds: readonly Round[]
   pins?: readonly Pin[]
   releases?: readonly Release[]
@@ -28,8 +29,8 @@ export const aDraft = (n: number, shots: readonly Shot[], more: Partial<Draft> =
 
 export const aRound = (design: string, round: number, shown: Round['shown'], order: readonly number[], more: Partial<Round> = {}): Round => ({
   design, round, ask: `${design}:${round}`, question: '어느 쪽이 가게 앞 같으세요?',
-  decides: { what: 'look', say: '모습을 골라 주세요. 색과 글자, 모양을 보면 됩니다.' }, order, differ: ['colour', 'type'], shown,
-  who: 'bakery', at: 1_798_000_000, answer: null, withdrawn: null, ...more,
+  decides: { what: 'look', say: '모습을 골라 주세요. 색과 글자, 모양을 보면 됩니다.' }, because: null,
+  order, differ: ['colour', 'type'], shown, who: 'bakery', at: 1_798_000_000, answer: null, withdrawn: null, ...more,
 })
 
 class Refused extends Error {}
@@ -89,7 +90,7 @@ export type Between = (path: string, body: Record<string, unknown>) => Promise<R
  * the contract between the board and the worker. `calls` lists what the worker was asked and `answers` what the host was
  * told, oldest first.
  */
-export function designStudio({ designs, files = new Map(), installation = 'design-studio', piece = 48 * 1024, between = () => undefined }: {
+export function designStudio({ designs: given, files = new Map(), installation = 'design-studio', piece = 48 * 1024, between = () => undefined }: {
   readonly designs: readonly KeptDesign[]
   readonly files?: ReadonlyMap<string, KeptFile>
   readonly installation?: string
@@ -97,6 +98,7 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
   readonly piece?: number
   between?: Between
 }) {
+  const designs = [...given]
   const calls: Readonly<Record<string, unknown>>[] = []
   const answers: { readonly ask_id: string; readonly answers: readonly Submission[] }[] = []
   /** What the host kept and the worker has not read yet. */
@@ -176,6 +178,15 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
         one.readers = enabled ? [...others, keeper] : others
         return { readers: one.readers }
       }
+      // Its picture is on its way until the test puts it there.
+      case 'import': {
+        const { called: name, brief, frames = ['390', '1440'] } = action as unknown as Acts['import']
+        let design = name
+        for (let next = 2; designs.some(one => one.design === design); next += 1) design = `${name}-${next}`
+        const draft = aDraft(1, [], { who: 'operator', state: 'drawing' })
+        designs.unshift({ design, brief, owner: null, frames, drafts: [draft], rounds: [] })
+        return { state: 'kept', design, draft: draft.n }
+      }
       case 'picture': return pieceOf(action.sha, action.from, '그런 그림이 없습니다.')
       case 'page': {
         const draft = designOf(action.design).drafts.find(({ n }) => n === action.draft)
@@ -217,6 +228,8 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
   }
 
   return {
+    /** What the worker keeps, the newest first. */
+    designs,
     calls,
     answers,
     hear,

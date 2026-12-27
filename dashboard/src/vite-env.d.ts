@@ -15,6 +15,12 @@ declare module '*config/remote-mcp.toml' {
   export default config
 }
 
+declare module '*/take-page.js?function' {
+  /** Gives the page of this window as one file that runs nothing, as it stands when it is called. */
+  const takePage: (give: (file: Blob) => void) => Promise<unknown>
+  export default takePage
+}
+
 declare module 'virtual:masc-sound' {
   const program: import('../dev/sound-program-plugin').SoundProgram
   export default program

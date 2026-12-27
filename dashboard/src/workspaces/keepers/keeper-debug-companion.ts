@@ -26,7 +26,7 @@ import type { ApiError } from '../../core/transport'
 import { KeeperConfigComparison } from './keeper-config-comparison'
 import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { TargetLockedAction } from '../../components/primitives/target-locked-action'
+import { KeeperCheckpointActions } from './checkpoint-actions'
 import {
   canAccessKeeperChat,
   canAccessKeeperPrivateContent,
@@ -269,7 +269,6 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   const [contextStatus, setContextStatus] = useState<string | null>(null)
   const [contextError, setContextError] = useState<string | null>(null)
   const [contextUnread, setContextUnread] = useState<Unread>('loading')
-  const [pendingDanger, setPendingDanger] = useState<'clear' | 'reset' | null>(null)
 
   // Memory quick state
   const [memFacts, setMemFacts] = useState<KeeperMemoryFactsGraphData | null>(null)
@@ -327,7 +326,6 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     setCompaction(null)
     setContextStatus(null)
     setContextError(null)
-    setPendingDanger(null)
     setMemFacts(null)
     setMemJournal(null)
     setMemError(null)
@@ -569,7 +567,6 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
       setLastPrompt(null)
       setProviderInput(null)
       setCheckpoints(null)
-      setPendingDanger(null)
       setMemFacts(null)
       setMemJournal(null)
       setMemError(null)
@@ -1068,48 +1065,16 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                     ${checkpoints !== null && checkpoints.unreadable_history > 0 ? ` · 이전 체크포인트 ${checkpoints.unreadable_history}개는 읽지 못했습니다` : ''}
                   </div>
                   ${contextStatus && html`<div className="kp-pill" data-tone="info">${contextStatus}</div>`}
-                  <div className="kp-lifecycle-bar">
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      onClick=${() => setPendingDanger((cur) => (cur === 'clear' ? null : 'clear'))}
-                    >
-                      Clear Context…
-                    </button>
-                    <button
-                      type="button"
-                      className="kp-btn-danger"
-                      onClick=${() => setPendingDanger((cur) => (cur === 'reset' ? null : 'reset'))}
-                    >
-                      Reset Keeper…
-                    </button>
-                  </div>
-                  ${pendingDanger !== null && html`
-                    <${TargetLockedAction}
-                      target=${{
-                        workspaceId: activeWorkspaceId.value,
-                        keeper: keeperName,
-                        requestId: `${pendingDanger}:${keeperName}`,
-                        revision: checkpoints?.current?.snapshot_id ?? checkpoints?.trace_id ?? 'none',
-                      }}
-                    >
-                      <button
-                        type="button"
-                        className="kp-btn-danger"
-                        onClick=${async () => {
-                          const action = pendingDanger
-                          setPendingDanger(null)
-                          if (action === 'clear') await handleClearHistory()
-                          else await handleResetKeeper()
-                        }}
-                      >
-                        ${pendingDanger === 'clear' ? 'Clear Context 실행 확인' : 'Reset Keeper 실행 확인'}
-                      </button>
-                      <button type="button" className="btn-ghost" onClick=${() => setPendingDanger(null)}>
-                        취소
-                      </button>
-                    <//>
-                  `}
+                  <${KeeperCheckpointActions}
+                    key=${JSON.stringify([epoch, activeWorkspaceId.value, keeperName, ownershipKey])}
+                    keeper=${keeperName} ownership=${ownership} inventory=${checkpoints}
+                    workspace=${activeWorkspaceId.value} epoch=${epoch}
+                    clear=${handleClearHistory} reset=${handleResetKeeper}
+                    refresh=${(applied: boolean) => {
+                      void loadContext()
+                      if (applied) props.onMutated?.()
+                    }}
+                  />
                 `}
           </div>
         `}

@@ -1,3 +1,26 @@
+/* The checkpoint card can be narrower than a backup path. */
+.kp-cleanup {
+  display: grid;
+  min-width: 0;
+  gap: var(--sp-2);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+.kp-cleanup dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--sp-1) var(--sp-2);
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.kp-cleanup dt { color: var(--fg-2); }
+.kp-cleanup dd { margin: 0; text-align: right; }
+.kp-cleanup code { white-space: pre-wrap; user-select: all; }
+.kp-cleanup label { display: grid; gap: var(--sp-1); }
+.kp-cleanup input { width: 100%; min-width: 0; box-sizing: border-box; }
+
 /* Right Debug Companion Pane (380px) */
 .kp-companion {
   display: flex;

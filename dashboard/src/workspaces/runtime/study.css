@@ -110,6 +110,15 @@
 .study-timetable { background-image: var(--look-panel, none); }
 .study-timetable > summary { font-family: var(--look-heading, inherit); }
 .study-timetable .wk-when { grid-template-columns: minmax(0, 1fr); }
+.study-proposal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+.study-proposal b { font-weight: 600; color: var(--fg-1); }
+.study-scheduled-plan { color: var(--fg-1); font-size: var(--fs-14); font-weight: 600; }
 .study-advanced { color: var(--fg-2); font-size: var(--fs-12); }
 .study-advanced > summary { cursor: pointer; padding-block: var(--sp-1); }
 .study-advanced > summary:focus-visible { outline: 2px solid var(--focus); }
@@ -122,6 +131,8 @@
 }
 
 @container lane-details (max-width: 24rem) {
+  .study-entry { flex-direction: column; }
+  .study-entry > :last-child:not(:first-child) { align-self: flex-end; }
   .study-timetable .wk-when > .ap-seg {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

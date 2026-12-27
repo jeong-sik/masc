@@ -328,15 +328,17 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, on
       return `최근 ${availableRows.length} / 전체 ${projection.totalCount}건 표시 중`
     }
     if (!study) return '이 설치에 연결된 활성·최근 Lane action 예약'
-    return form ? '다른 예약을 열려면 먼저 저장하거나 닫으세요.' : '위에서 고른 방식으로 예약합니다. 복습도 따로 예약할 수 있습니다.'
+    return form ? '다른 예약을 열려면 먼저 저장하거나 닫으세요.' : null
   }
+  const hint = scheduleHint()
+  const proposing = study && canAdmin && !form
   const summaryCount = !study && projection?.state === 'available' ? ` (${availableRows.length})` : ''
   const studySummary = () => {
     if (failure || projection?.state === 'unavailable') return '예약 조회 실패'
     if (refreshing) return '예약 확인 중…'
-    if (planned.length) return `출제 예약 ${planned.length}개${attention ? ' · 실행 계정 확인' : ''}`
+    if (planned.length) return `예약 ${planned.length}개${attention ? ' · 실행 계정 확인' : ''}`
     if (attention) return '실행 계정 확인'
-    return projection?.state === 'available' && projection.truncated ? '전체 예약 확인' : '출제 시간과 문제 수 설정'
+    return projection?.state === 'available' && projection.truncated ? '전체 예약 확인' : '출제 시간 설정'
   }
 
   const scheduleIdField = form?.kind === 'create' && html`
@@ -375,15 +377,17 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, on
       </summary>
       ${open && html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', marginTop: 'var(--sp-2)' }}>
-          ${studySchedule && proposal && canAdmin && !form && html`
-            <div className="study-line">
-              ${proposal.ok ? describePlan(studySchedule.plan) : proposal.error}
+          <div role=${proposing ? 'group' : undefined} aria-label=${proposing ? '새 예약' : undefined}
+            style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+            <div>
+              ${proposing && studySchedule && proposal && html`
+                <div className="study-proposal">
+                  <b>새 예약</b>
+                  <span>${proposal.ok ? describePlan(studySchedule.plan) : proposal.error}</span>
+                </div>
+              `}
+              ${hint && html`<span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>${hint}</span>`}
             </div>
-          `}
-          <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-            <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
-              ${scheduleHint()}
-            </span>
             <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
               ${canAdmin && html`
                 <button
@@ -546,11 +550,12 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, on
               ${projection.reason}
             </div>
           `}
-          ${projection?.state === 'available' && availableRows.length === 0 && html`
+          ${projection?.state === 'available' && availableRows.length === 0 && (!study || !form) && html`
             <div className="dtable-absent" data-testid="addon-schedules-empty">${study ? '아직 출제 예약이 없습니다. 예약을 저장해야 정해진 시간에 문제가 옵니다.' : '이 모듈에 등록된 예약이 없습니다.'}</div>
           `}
           ${projection?.state === 'available' && availableRows.length > 0 && html`
-            <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
+            <div role=${study ? 'group' : undefined} aria-label=${study ? '저장된 예약' : undefined}
+              style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
               ${availableRows.map((row) => {
                 const [statusLabel, statusTone] = scheduleStatus(row.status)
                 const due = row.nextDueAt ?? row.dueAt
@@ -566,11 +571,13 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, on
                 return html`
                   <div
                     key=${scheduleKey(row)}
+                    className=${saved ? 'study-entry' : undefined}
                     data-testid="addon-schedule-row"
                     data-schedule-id=${row.scheduleId}
                     style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 'var(--sp-2)', padding: 'var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)', fontSize: 'var(--fs-12)' }}
                   >
                     <div style=${{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+                      ${saved && html`<strong className="study-scheduled-plan">${actionSummary}</strong>`}
                       <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)', alignItems: 'center' }}>
                         <span
                           data-testid="addon-schedule-status"
@@ -611,7 +618,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, on
                           취소 사유: ${row.cancellation.reason}
                         </div>
                       `}
-                      ${actionSummary !== null && html`
+                      ${!saved && actionSummary !== null && html`
                         <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', overflowWrap: 'anywhere' }}>
                           ${actionSummary}
                         </div>

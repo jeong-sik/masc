@@ -198,10 +198,15 @@ describe('AddonSchedulesCard', () => {
 
     const chosen = { ...studySchedule, plan: { ...starterPlan, questions: '8', mode: 'quick' } as const }
     const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} studySchedule=${chosen} />`)
-    fireEvent.click(await view.findByLabelText('sched-1 수정'))
+    const saved = within(await view.findByRole('group', { name: '저장된 예약' }))
+    const proposal = within(view.getByRole('group', { name: '새 예약' }))
+    expect(proposal.getByRole('button', { name: '출제 예약하기' })).toBeTruthy()
+    fireEvent.click(saved.getByLabelText('sched-1 수정'))
     expect(calls).toEqual([])
     expect(view.queryByTestId('addon-schedule-action-input')).toBeNull()
     const editing = within(view.getByRole('group', { name: '예약할 문제' }))
+    expect(editing.getByRole('button', { name: '섞어 풀기', pressed: true })).toBeTruthy()
+    expect(editing.getByLabelText<HTMLInputElement>('문제 수').value).toBe('3')
     fireEvent.input(editing.getByLabelText('처음 읽을 기간 (시간)'), { target: { value: '12' } })
     fireEvent.click(view.getByTestId('addon-schedule-new-btn'))
     fireEvent.click(view.getByLabelText('sched-1 취소'))
@@ -216,7 +221,9 @@ describe('AddonSchedulesCard', () => {
     } }])
 
     fireEvent.click(view.getByTestId('addon-schedule-new-btn'))
-    fireEvent.click(view.getByRole('button', { name: '한 가지 고르기' }))
+    const fresh = within(view.getByRole('group', { name: '예약할 문제' }))
+    expect(fresh.getByRole('button', { name: '한 가지 고르기', pressed: true })).toBeTruthy()
+    expect(fresh.getByLabelText<HTMLInputElement>('문제 수').value).toBe('8')
     fireEvent.input(view.getByLabelText('문제 수'), { target: { value: '4' } })
     fireEvent.input(view.getByLabelText('처음 읽을 기간 (시간)'), { target: { value: '72' } })
     await act(async () => fireEvent.click(view.getByTestId('addon-schedule-submit-btn')))

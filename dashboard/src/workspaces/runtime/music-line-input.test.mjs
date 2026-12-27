@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+// This meter uses negative dBFS. happy-dom clamps every reading to [0, 1].
 import { afterEach, expect, it, vi } from 'vitest'
 import { lineInput } from '../../../../tools/alphatex/studio-web/line-input.mjs'
 

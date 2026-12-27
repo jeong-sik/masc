@@ -70,6 +70,19 @@ it('restores the previous program when the second pass starts partway through a 
     changes.findLast(([tick]) => tick <= bar.tick)?.[1])).toEqual([30, 30])
 })
 
+it('restores a held tempo when a repeat skips back to a bar with no tempo point', () => {
+  const a = editor()
+  a.edit(setMeasure({ ...at, bar: 1 }, { start: true }))
+  a.edit(setMeasure({ ...at, bar: 2 }, { times: 2 }))
+  a.edit(setAutomation(at, 'Tempo', 0, 120, false, '2'))
+  a.edit(setAutomation({ ...at, bar: 2 }, 'Tempo', 0.5, 140, false, '2'))
+  const result = reopen(a).performance()
+  const changes = events(result.bytes).map(tempoEvent).filter(Boolean)
+  const bpm = tick => Math.round(changes.findLast(e => e.tick <= tick).value)
+  expect(result.bars.map(b => bpm(b.tick))).toEqual([120, 120, 120, 120, 120])
+  expect(result.bars.filter(b => b.index === 2).map(b => bpm(b.end - 1))).toEqual([140, 140])
+})
+
 it('honors progressive tempo without changing the time signature or copying stale values into the next pass', () => {
   const a = editor()
   a.edit(setAutomation(at, 'Tempo', 0, 80, true, '2'))
@@ -84,11 +97,25 @@ it('honors progressive tempo without changing the time signature or copying stal
   expect(performedSteps(down, bars, played, 64).map(p => p.value)).toEqual([120, 80, 40, 0, 120, 80, 40])
 })
 
+it.each([['pan', 0, 0, 0], ['pan', 1, 0.25, 96], ['pan', 2, 0.5, 127],
+  ['volume', 0, 0.75, 104], ['volume', 1, 0.125, 1], ['volume', 2, 0, 64]])(
+  'opens a GP copy with just one %s point in bar %i at %f', (kind, bar, position, value) => {
+    const a = editor()
+    const point = { kind, bar, position, value, track: 0, linear: false }
+    a.edit(editMix(null, point))
+    const copy = reopen(a)
+    expect(copy.current.mix).toEqual([point])
+    const result = copy.performance()
+    const tick = result.bars[bar].tick + position * 3840
+    expect(cc(events(result.bytes), kind === 'volume' ? 7 : 10)).toContainEqual([tick, value])
+  })
+
 it('copies, moves and removes mixer points with their tracks and measures', () => {
   const a = editor()
   a.edit(editMix(null, pan))
   a.edit(copyTrack(at, { name: 'Second', empty: false }))
   expect(a.current.mix.map(p => p.track)).toEqual([0, 1])
+  expect(reopen(a).current.mix).toEqual([pan, { ...pan, track: 1 }])
   a.edit(editMix({ ...pan, track: 1 }, { ...pan, track: 1, value: 7 }))
   a.edit(moveTrack(at, 1))
   expect(a.current.mix.map(p => p.value)).toEqual([7, 96])
@@ -107,6 +134,24 @@ it('copies, moves and removes mixer points with their tracks and measures', () =
   a.edit(editMix(pan, null))
   expect(zip.unzipSync(a.current.bytes)[mixPath]).toBeUndefined()
   expect(reopen(a).current.mix).toEqual([])
+})
+
+it('refuses an edit that would exceed the archive reader total after adding mix data', () => {
+  const original = editor()
+  original.edit(editMix(null, volume))
+  const source = original.current.bytes
+  const size = Object.values(zip.unzipSync(source)).reduce((n, entry) => n + entry.byteLength, 0)
+  class Settings extends engine.Settings {
+    constructor() {
+      super()
+      this.importer.maxDecodingBufferSize = size
+    }
+  }
+  const small = openGpArchive(source, { engine: { importer: engine.importer, Settings }, zip })
+  const before = small.current
+  expect(() => small.edit(editMix(null, pan))).toThrow(/크기/)
+  expect(small.current).toBe(before)
+  expect(small.canUndo).toBe(false)
 })
 
 it('leaves the revision and redo intact on invalid or coincident points', () => {

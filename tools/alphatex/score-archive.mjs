@@ -19,7 +19,7 @@ export async function withScoreFiles(bytes, select) {
       const chunks = []
       for await (const chunk of await zip.openReadStreamPromise(entry)) {
         remaining -= chunk.length
-        if (remaining < 0) throw new Error('압축을 푼 MusicXML이 읽기 한도를 넘습니다.')
+        if (remaining < 0) throw new Error('압축을 푼 악보가 읽기 한도를 넘습니다.')
         chunks.push(chunk)
       }
       const data = Buffer.concat(chunks)

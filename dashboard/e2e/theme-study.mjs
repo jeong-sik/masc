@@ -4,7 +4,7 @@ import { askAgain, checkGuidePrompt } from './theme-study-guide.mjs'
 import { checkLandscape, checkStudyPlaces } from './theme-study-places.mjs'
 import assert from 'node:assert/strict'
 import { THEME_PRESETS, isPictureTheme } from '../src/lib/appearance-names.ts'
-import { checkButton, setContrast, waitForColours } from './theme-inspection.mjs'
+import { checkButton, resizeDashboard, setContrast, waitForColours } from './theme-inspection.mjs'
 import { useGalleryPalette } from './theme-palette-check.mjs'
 import { withStudyAccount } from './theme-study-setup.mjs'
 
@@ -156,7 +156,7 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     await bar.locator('.study-guide[data-pose=invite][data-picture=cult]').waitFor()
     assert(await filter.evaluate(el => document.activeElement === el), 'An arriving question took focus')
     const viewport = page.viewportSize()
-    if (mobile) await page.setViewportSize(smallPhone)
+    if (mobile) await resizeDashboard(page, smallPhone)
     const intro = bar.getByRole('status')
     const preview = intro.locator('span')
     await fits(bar)
@@ -174,7 +174,7 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     if (mobile) await fits(preview)
     await reachable(start)
     await capture(page, size + '-study-invite')
-    if (mobile) await page.setViewportSize(viewport)
+    if (mobile) await resizeDashboard(page, viewport)
     // Fill the first answer on the default theme and resume it from every other preset.
     const presets = ['dark', ...THEME_PRESETS.filter(id => id !== 'dark')]
     for (const theme of [...presets, 'palette']) {
@@ -247,7 +247,7 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     }
     await setContrast(page, 'more')
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
-    if (mobile) await page.setViewportSize(smallPhone)
+    if (mobile) await resizeDashboard(page, smallPhone)
     await fits(panel)
     await panel.locator('.study-guide').waitFor({ state: 'detached' })
     await checkLandscape(panel, null, images)

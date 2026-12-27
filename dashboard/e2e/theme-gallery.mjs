@@ -24,7 +24,7 @@ import { checkWorkshopChoices } from './theme-workshop-choices.mjs'
 import { boardArticleSelector, checkRoutes } from './theme-routes.mjs'
 import { checkStudy } from './theme-study.mjs'
 import { checkPatchPlan } from './theme-patch-plan.mjs'
-import { checkExtension, inspect, checkButton, setContrast } from './theme-inspection.mjs'
+import { checkExtension, inspect, checkButton, resizeDashboard, setContrast } from './theme-inspection.mjs'
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
 
@@ -84,7 +84,7 @@ async function checkLanesPicture(page, choose) {
 }
 
 async function checkNarrowBar(page) {
-  await page.setViewportSize({ width: 320, height: 568 })
+  await resizeDashboard(page, { width: 320, height: 568 })
   await page.route(url => url.pathname === '/health/ready', route =>
     route.fulfill({ json: { ready: true, phase: 'degraded' } }))
   await page.route(url => url.pathname === '/graphql', route => {

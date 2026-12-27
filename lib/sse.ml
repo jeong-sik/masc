@@ -923,14 +923,11 @@ type publication_input = {
 let publication_input_matches_target target (input : publication_input) =
   instance_matches_target target ~observer_instance_id:input.input_observer_instance_id
 
-let publication_inputs : publication_input list Atomic.t = Atomic.make []
+let publication_inputs : publication_input Subscriber_list.t = Subscriber_list.create ()
 
 let subscribe_publication_inputs ?observer_instance_id callback =
-  let subscription =
-    { input_observer_instance_id = observer_instance_id; input_callback = callback } in
-  Lockfree_atomic.update publication_inputs (fun current -> subscription :: current);
-  fun () -> Lockfree_atomic.update publication_inputs
-    (List.filter (fun current -> current != subscription))
+  Subscriber_list.add publication_inputs
+    { input_observer_instance_id = observer_instance_id; input_callback = callback }
 ;;
 
 let notify_publication_inputs ~target event =
@@ -938,16 +935,9 @@ let notify_publication_inputs ~target event =
   | Presence_only -> ()
   | All | Observers | Instance_observers _ ->
     let visibility = event_visibility event.ext_payload in
-    List.iter (fun subscription ->
-      if publication_input_matches_target target subscription
-         && visibility_permitted None visibility then
-        match subscription.input_callback event with
-        | () -> ()
-        | exception exn ->
-          (match Log.Server.warn "runtime publication input failed: %s"
-             (Printexc.exn_slot_name exn) with
-           | () -> ()
-           | exception _ -> ())) (Atomic.get publication_inputs)
+    Subscriber_list.notify publication_inputs ~name:"SSE publications" (fun input ->
+      if publication_input_matches_target target input && visibility_permitted None visibility
+      then input.input_callback event)
 ;;
 
 let notify_external_subscribers ~target event =

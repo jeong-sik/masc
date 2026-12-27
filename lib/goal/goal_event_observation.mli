@@ -5,4 +5,3 @@ val subscribe : (base_path:string -> unit) -> (unit -> unit)
 val attempted : base_path:string -> unit
 (** Include uncertain/cancelled writes without inventing a durable receipt.
     No filesystem work; subscriber failures cannot replace the writer result. *)
-val failed_notifications : unit -> int

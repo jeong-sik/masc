@@ -6,7 +6,6 @@
  (wrapped false)
  (modules log console_sink)
  (libraries
-  masc.lockfree_atomic
   unix
   threads.posix
   yojson

@@ -31,32 +31,14 @@ let class_json = function
   | None -> `Null
   | Some cls -> `String (System_error_class.to_short_tag cls)
 
-type listener = { callback : canonical_masc_root:string -> unit }
-let listeners : listener list Atomic.t = Atomic.make []
-let notification_failures = Atomic.make 0
-let failed_notifications () = Atomic.get notification_failures
+let subscribers : (canonical_masc_root:string -> unit) Subscriber_list.t =
+  Subscriber_list.create ()
 
-let rec update_listeners change =
-  let before = Atomic.get listeners in
-  if not (Atomic.compare_and_set listeners before (change before)) then
-    update_listeners change
-;;
-
-let subscribe_changed callback =
-  let listener = {callback} in
-  update_listeners (fun before -> listener :: before);
-  fun () -> update_listeners (List.filter (fun existing -> existing != listener))
-;;
+let subscribe_changed callback = Subscriber_list.add subscribers callback
 
 let notify_changed ~canonical_masc_root =
-  List.iter (fun listener ->
-    match listener.callback ~canonical_masc_root with
-    | () -> ()
-    | exception _ ->
-        (* cancel-guard-ok: commit observations must not replace the writer's outcome,
-           including cancellation delivered by a listener. No I/O here. *)
-        ignore (Atomic.fetch_and_add notification_failures 1))
-    (Atomic.get listeners)
+  Subscriber_list.notify subscribers ~name:"telemetry coverage gap writes" (fun callback ->
+    callback ~canonical_masc_root)
 ;;
 
 let record ~masc_root ~source ~producer ~durable_store ~dashboard_surface

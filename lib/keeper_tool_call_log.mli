@@ -15,9 +15,6 @@ val subscribe_written : (written -> unit) -> (unit -> unit)
     happens during [init], not in the commit callback. Callbacks must not
     block or yield; listener exceptions do not replace the append outcome. *)
 
-val failed_write_notifications : unit -> int
-(** Process-local count of exceptions from these observation callbacks. *)
-
 type turn_ctx_cell = Keeper_tool_call_log_context.cell
 (** Per-run turn-context carrier. Created once per
     [run_turn] invocation and threaded to every context reader of the

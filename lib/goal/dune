@@ -24,6 +24,7 @@
   masc_core
   masc.masc_random_id
   masc_log
+  masc.subscriber_list
   masc_backend
   masc_workspace
   ; Goal_unavailable_envelope spells the error code through

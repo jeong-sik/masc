@@ -53,13 +53,17 @@ let test_a_raising_subscriber_does_not_stop_the_write () =
         Keeper_wake_flag.subscribe (fun ~base_path:_ ~keeper:_ -> failwith "boom")
       in
       Fun.protect ~finally:remove_raising (fun () ->
-          let before = Keeper_wake_flag.failed_notifications () in
+          let last_logged = (Log.Ring.bounds ()).total - 1 in
           let flag = flag () in
           Keeper_wake_flag.set flag true;
           check bool "the write holds" true (Keeper_wake_flag.get flag);
           check told "the subscriber told after the raise" [ owner ] (heard ());
-          check int "the raise is counted" (before + 1)
-            (Keeper_wake_flag.failed_notifications ())))
+          check bool "the log says what was raised, and for which Keeper" true
+            (List.exists
+               (fun (entry : Log.Ring.entry) ->
+                 entry.keeper_name = Some "piano"
+                 && String_util.contains_substring entry.message "boom")
+               (Log.Ring.recent ~since_seq:last_logged ()))))
 
 let () =
   run "keeper_wake_flag"

@@ -66,7 +66,7 @@
   nickname)
  (libraries
   masc.patchbay_task_input
-  masc.lockfree_atomic
+  masc.subscriber_list
   masc_types
   masc_string_util
   masc_core

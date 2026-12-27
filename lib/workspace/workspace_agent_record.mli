@@ -25,8 +25,6 @@ val subscribe_signal_changed : (signal_change -> unit) -> (unit -> unit)
     not yield or do I/O. Listener exceptions cannot change the write outcome.
     This leaves the Clients roster's last-seen-only exclusion unchanged. *)
 
-val signal_observer_failures : unit -> int
-
 val write :
   Workspace_utils_backend_setup.config ->
   string ->

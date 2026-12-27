@@ -16,9 +16,6 @@ val subscribe_changed : (canonical_masc_root:string -> unit) -> (unit -> unit)
     append attempt. Notification itself performs no I/O and names only the root. The callback must not block or yield; release is
     idempotent. Listener exceptions cannot reclassify the durable append. *)
 
-val failed_notifications : unit -> int
-(** Number of after-append listener exceptions in this process. *)
-
 val record :
   masc_root:string ->
   source:string ->

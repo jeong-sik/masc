@@ -10,8 +10,8 @@ type change =
   | Process of Sse_event.Types.dashboard_observation_topic
 
 val subscribe : (change -> unit) -> (unit -> unit)
-(** Callbacks run synchronously outside the registry mutex and must not block
-    or yield. The returned removal is idempotent and removes only this
+(** Callbacks run synchronously on the writer's fiber and must not block or
+    yield. The returned removal is idempotent and removes only this
     subscription. A server subscriber records/coalesces the metadata and
     performs SSE fanout in its own switch-owned worker. *)
 

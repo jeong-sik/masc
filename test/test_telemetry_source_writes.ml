@@ -37,7 +37,7 @@ let test_original_writers_notify_their_store () = fixture (fun config ->
 
 let test_goal_callback_cancellation_preserves_result () = fixture (fun config ->
   let before = goal_events config in
-  let returned = ref false and failed = Goal_event_observation.failed_notifications () in
+  let returned = ref false in
   let reason = Failure "source observer cancels its writer owner" in
   (match Eio.Cancel.sub (fun cancellation ->
     let remove = Goal_event_observation.subscribe (fun ~base_path:_ ->
@@ -52,7 +52,6 @@ let test_goal_callback_cancellation_preserves_result () = fixture (fun config ->
   | exception Eio.Cancel.Cancelled actual when actual == reason -> ()
   | exception exn -> raise exn);
   check bool "the ledger returned its original successful result" true !returned;
-  check int "failed observer is recorded" (failed + 1) (Goal_event_observation.failed_notifications ());
   check int "cancellation neither lost nor replayed the actual event" (before + 1) (goal_events config))
 
 let () = run "telemetry authoritative source writes"

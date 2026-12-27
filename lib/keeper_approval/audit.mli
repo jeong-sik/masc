@@ -46,8 +46,6 @@ val subscribe_written : (written -> unit) -> (unit -> unit)
     settlement failure. The root is resolved before the append. The callback
     itself must not block or yield and cannot change the audit receipt. *)
 
-val failed_write_notifications : unit -> int
-
 type write_stage =
   | Store_create
   | Presence_read

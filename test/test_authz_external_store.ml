@@ -345,7 +345,7 @@ let all_changes =
 let check_reads_back label state entry =
   let line = S.to_line entry in
   match S.of_line state line with
-  | Ok read ->
+  | Ok (read, _) ->
     Alcotest.(check string) label line (S.to_line read);
     Alcotest.(check bool) (label ^ ": the same entry") true (read = entry)
   | Error error -> Alcotest.failf "%s: %s" label (S.line_error_to_string error)

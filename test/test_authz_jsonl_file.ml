@@ -34,16 +34,15 @@ module Counter = struct
   let of_line count line =
     match int_of_string_opt line with
     | None -> Error (Not_a_number line)
-    | Some number when number = count + 1 -> Ok number
+    | Some number when number = count + 1 -> Ok (number, number)
     | Some number -> Error (Not_the_next { expected = count + 1; actual = number })
   ;;
 
   let to_line = string_of_int
   let equal_record = Int.equal
-  let advance _count number = number
 
-  let check_next count number =
-    if number = count + 1 then Ok () else Error (Skips { expected = count + 1; actual = number })
+  let next count number =
+    if number = count + 1 then Ok number else Error (Skips { expected = count + 1; actual = number })
   ;;
 
   let describe_state count = Printf.sprintf "%d lines so far" count
@@ -79,11 +78,16 @@ module Lossy = struct
   let description = "lossy counter"
   let thread_label = "lossy-counter"
   let genesis = 0, false
-  let of_line (count, _) line = Result.map (fun number -> number, false) (Counter.of_line count line)
+  let of_line (count, _) line =
+    Result.map (fun (number, count) -> (number, false), (count, false)) (Counter.of_line count line)
+  ;;
+
   let to_line (number, _) = string_of_int number
   let equal_record (a, x) (b, y) = Int.equal a b && Bool.equal x y
-  let advance _state record = record
-  let check_next (count, _) (number, _) = Counter.check_next count number
+  let next (count, _) (number, flag) =
+    Result.map (fun count -> count, flag) (Counter.next count number)
+  ;;
+
   let describe_state (count, _) = Counter.describe_state count
   let line_error_to_string = Counter.line_error_to_string
   let reject_to_string = Counter.reject_to_string

@@ -29,15 +29,19 @@ module Chain_format = struct
   let description = "authorization log"
   let thread_label = "authz-log"
   let genesis = Authz_record.genesis
-  let of_line head line = Authz_record.of_line ~head line
+  let of_line head line =
+    Result.map
+      (fun record -> record, Authz_record.head_after record)
+      (Authz_record.of_line ~head line)
+  ;;
+
   let to_line = Authz_record.to_line
   (* A record is plain data: ints, strings, variants and a body that holds no
      float. [=] compares every member, one that is added later too. A member
      that is not plain data needs a typed comparison here. *)
   let equal_record (left : Authz_record.t) right = left = right
-  let advance _head record = Authz_record.head_after record
 
-  let check_next head (record : Authz_record.t) =
+  let next head (record : Authz_record.t) =
     let expected = Authz_record.next_seq head in
     if record.Authz_record.seq <> expected
     then Error (Wrong_seq { expected; actual = record.Authz_record.seq })
@@ -47,7 +51,7 @@ module Chain_format = struct
            record.Authz_record.previous_hash
            (Authz_record.head_hash head))
     then Error Wrong_previous_hash
-    else Ok ()
+    else Ok (Authz_record.head_after record)
   ;;
 
   let describe_state head =

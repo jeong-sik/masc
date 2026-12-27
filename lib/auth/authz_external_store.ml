@@ -121,7 +121,8 @@ let entry_equal a b =
 module State = struct
   type t =
     { entries : int
-    ; pending : intent option
+    ; pending : (intent * Authz_mode_state.t) option
+          (** With the mode once the intent is committed. *)
     ; last_committed : Hash.t option
     ; answered : int  (** How many [Committed] the file holds. *)
     ; aborted : intent list  (** Newest first. *)
@@ -138,7 +139,7 @@ module State = struct
     }
   ;;
 
-  let pending state = state.pending
+  let pending state = Option.map fst state.pending
   let last_committed state = state.last_committed
   let answered state = state.answered
   let aborted state = List.rev state.aborted
@@ -181,57 +182,34 @@ let mode_after mode (change : Change.t) =
      | Authz_mode_state.Multi_account _ | Authz_mode_state.Off _ -> Ok mode)
 ;;
 
-let check_change (state : State.t) change =
-  Result.map (fun (_ : Authz_mode_state.t) -> ()) (mode_after state.State.mode change)
-;;
-
-(* The rules of the file. [Intent_pending] needs the file to be at rest and a
-   change that fits the file, and an answer needs the intent it answers. *)
-let check (state : State.t) entry =
+(* What the file adds up to once the entry is in it, or the rule that the entry
+   breaks. [Intent_pending] needs the file to be at rest and a change that fits
+   the file, and an answer needs the intent it answers. *)
+let apply (state : State.t) entry =
+  let state = { state with State.entries = state.State.entries + 1 } in
   match entry, state.State.pending with
   | Intent_pending _, Some _ -> Error Intent_while_pending
-  | Intent_pending intent, None -> check_change state intent.change
+  | Intent_pending intent, None ->
+    let+ mode = mode_after state.State.mode intent.change in
+    { state with State.pending = Some (intent, mode) }
   | Committed _, None -> Error Committed_without_intent
-  | Committed { record_hash }, Some pending ->
+  | Committed { record_hash }, Some (pending, mode) ->
     if Hash.equal record_hash pending.intended_next_record_digest
-    then Ok ()
+    then
+      Ok
+        { state with
+          State.pending = None
+        ; last_committed = Some record_hash
+        ; answered = state.State.answered + 1
+        ; mode
+        }
     else Error Committed_other_digest
   | Aborted_intent _, None -> Error Aborted_without_intent
-  | Aborted_intent intent, Some pending ->
-    if intent_equal intent pending then Ok () else Error Aborted_other_intent
+  | Aborted_intent intent, Some (pending, _) ->
+    if intent_equal intent pending
+    then Ok { state with State.pending = None; aborted = intent :: state.State.aborted }
+    else Error Aborted_other_intent
 ;;
-
-(* What the file adds up to once the entry is in it. The entry has passed
-   [check]. *)
-let advance (state : State.t) entry : State.t =
-  let state = { state with State.entries = state.State.entries + 1 } in
-  match entry with
-  | Intent_pending intent -> { state with State.pending = Some intent }
-  | Committed { record_hash } ->
-    let mode =
-      match state.State.pending with
-      | None -> state.State.mode
-      | Some pending ->
-        (* [check] took the pending intent against this mode, and the mode
-           changes only here, once the intent is answered. *)
-        (match mode_after state.State.mode pending.change with
-         | Ok mode -> mode
-         | Error violation ->
-           invalid_arg
-             ("Authz_external_store.advance: the committed intent breaks a rule: "
-              ^ violation_to_string violation))
-    in
-    { state with
-      State.pending = None
-    ; last_committed = Some record_hash
-    ; answered = state.State.answered + 1
-    ; mode
-    }
-  | Aborted_intent intent ->
-    { state with State.pending = None; aborted = intent :: state.State.aborted }
-;;
-
-let apply state entry = Result.map (fun () -> advance state entry) (check state entry)
 
 let describe_state (state : State.t) =
   Printf.sprintf
@@ -239,7 +217,7 @@ let describe_state (state : State.t) =
     state.State.entries
     (match state.State.pending with
      | None -> "no intent pending"
-     | Some intent -> "pending: " ^ Change.to_string intent.change)
+     | Some (intent, _) -> "pending: " ^ Change.to_string intent.change)
 ;;
 
 (* ---- the text of a line ---- *)
@@ -441,8 +419,8 @@ let of_line state line =
     | exception Yojson.Json_error _ -> Error Not_json
   in
   let* entry = entry_of_json json in
-  let* () = Result.map_error (fun violation -> Breaks_a_rule violation) (check state entry) in
-  if String.equal (to_line entry) line then Ok entry else Error Non_canonical
+  let* state = Result.map_error (fun violation -> Breaks_a_rule violation) (apply state entry) in
+  if String.equal (to_line entry) line then Ok (entry, state) else Error Non_canonical
 ;;
 
 (* ---- the file ---- *)
@@ -459,8 +437,7 @@ module Store_format = struct
   let of_line = of_line
   let to_line = to_line
   let equal_record = entry_equal
-  let advance = advance
-  let check_next = check
+  let next = apply
   let describe_state = describe_state
   let line_error_to_string = line_error_to_string
   let reject_to_string = violation_to_string

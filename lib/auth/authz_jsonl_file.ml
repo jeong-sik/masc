@@ -36,11 +36,10 @@ module type Line_format = sig
   val description : string
   val thread_label : string
   val genesis : state
-  val of_line : state -> string -> (record, line_error) result
+  val of_line : state -> string -> (record * state, line_error) result
   val to_line : record -> string
   val equal_record : record -> record -> bool
-  val advance : state -> record -> state
-  val check_next : state -> record -> (unit, reject) result
+  val next : state -> record -> (state, reject) result
   val describe_state : state -> string
   val line_error_to_string : line_error -> string
   val reject_to_string : reject -> string
@@ -245,10 +244,10 @@ module Make (F : Line_format) = struct
           let line = String.sub bytes offset (stop - offset) in
           (match F.of_line head line with
            | Error error -> Error (Line_rejected { path; line_number; error })
-           | Ok record ->
+           | Ok (record, head) ->
              (match step state record with
               | Error reason -> Error (Fold_refused { path; line_number; reason })
-              | Ok state -> go (line_number + 1) (stop + 1) (F.advance head record) state)))
+              | Ok state -> go (line_number + 1) (stop + 1) head state)))
     in
     go 1 0 F.genesis init
   ;;
@@ -362,14 +361,14 @@ module Make (F : Line_format) = struct
     let rec go index head lines = function
       | [] -> Ok (List.rev lines, head)
       | record :: rest ->
-        (match F.check_next head record with
+        (match F.next head record with
          | Error reject -> Error (Rejected { index; reject })
-         | Ok () ->
+         | Ok next ->
            let line = F.to_line record in
            (match F.of_line head line with
             | Error error -> Error (Would_not_read_back { index; error })
-            | Ok read_back when F.equal_record record read_back ->
-              go (index + 1) (F.advance head record) (line :: lines) rest
+            | Ok (read_back, _) when F.equal_record record read_back ->
+              go (index + 1) next (line :: lines) rest
             | Ok _ -> Error (Read_back_changed { index })))
     in
     go 0 head [] records

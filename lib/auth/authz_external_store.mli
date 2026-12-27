@@ -166,13 +166,13 @@ val line_error_to_string : line_error -> string
 (** The entry as one line, without the trailing newline. *)
 val to_line : entry -> string
 
-(** Reads a line that is expected after the lines that [State.t] adds up. The
-    line must be the exact bytes {!to_line} writes for the entry it names. The
+(** Reads a line that is expected after the lines that [State.t] adds up, and
+    gives with the entry what the lines add up to after it. The line must be the exact bytes {!to_line} writes for the entry it names. The
     first check that fails is the result: the line is JSON, its [kind] is one
     of the three (an unknown kind is [Unknown_kind] whatever follows it), its
     members are those of the kind, its hashes and change read, the entry
     follows the rules, and the text is the one {!to_line} writes. *)
-val of_line : State.t -> string -> (entry, line_error) result
+val of_line : State.t -> string -> (entry * State.t, line_error) result
 
 type t
 

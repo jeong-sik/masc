@@ -68,8 +68,8 @@ type recovered =
   ; tail : tail
   }
 
-(** What one kind of file holds. [of_line] and [advance] run on a system thread
-    when the file is opened, and the others run on the fiber that opens or
+(** What one kind of file holds. [of_line] runs on a system thread when the
+    file is opened, and the others run on the fiber that opens or
     appends. So each function is pure: no Eio, no file or network access, no
     dependence on the domain that runs it, and a refusal is an [Error], not an
     exception. *)
@@ -97,9 +97,10 @@ module type Line_format = sig
   val genesis : state
 
   (** Reads one line, without its newline, that is expected after the given
-      state. The line must be exactly the bytes {!to_line} writes for the record
+      state, and gives the state after it with the record: the one {!next}
+      gives. The line must be exactly the bytes {!to_line} writes for the record
       it decodes to. *)
-  val of_line : state -> string -> (record, line_error) result
+  val of_line : state -> string -> (record * state, line_error) result
 
   (** One line, without the newline. *)
   val to_line : record -> string
@@ -108,15 +109,13 @@ module type Line_format = sig
       with {!of_line} and refuses the record when the result is not equal to it,
       so a format that loses a member in {!to_line} or {!of_line} writes
       nothing. The comparison covers every member that the caller reads and that
-      {!check_next} and {!advance} use. *)
+      {!next} uses. *)
   val equal_record : record -> record -> bool
 
-  (** The state once the record has been appended. *)
-  val advance : state -> record -> state
-
-  (** Checks whether the record may follow the given state. [append] asks
-      before it writes a byte, so a record that fails here is never written. *)
-  val check_next : state -> record -> (unit, reject) result
+  (** The state once the record has been appended, or why the record may not
+      follow the given state. [append] asks before it writes a byte, so a record
+      that fails here is never written. *)
+  val next : state -> record -> (state, reject) result
 
   (** A few words about the state, for the warning logged when the tail is
       cut. *)
@@ -250,7 +249,7 @@ module Make (F : Line_format) : sig
   val append_error_to_string : append_error -> string
 
   (** Writes the records, in order, with one write call and one sync, and
-      returns the state after the last one. Each record must pass [F.check_next]
+      returns the state after the last one. Each record must pass [F.next]
       against the state the records before it leave, the first against the state
       of the zone. A list with a record that fails is refused before any byte is
       written. Each line is read back with [F.of_line] before it is written and

@@ -85,7 +85,8 @@ let skill_editor_error_status = function
   | Snapshot_not_registered | Snapshot_uninitialized | Reference_not_current
   | Source_not_ready _ | Source_file_missing ->
     `Not_found
-  | Invalid_workspace | Source_read_failed | Write_failed _ | Quarantine_failed _ ->
+  | Invalid_workspace | Source_read_failed | Previous_body_not_saved
+  | Replacement_failed _ | Write_failed _ | Quarantine_failed _ ->
     `Internal_server_error
   | Source_too_large _ -> `Payload_too_large
   | Source_path_rejected _ | Confirmation_required | Invalid_package_id _
@@ -112,11 +113,13 @@ let respond_skill_editor_error ?audit ~request reqd error =
     reqd
 ;;
 
-let audit_skill_write state agent_name ~reference ~source_text ~status ~outcome =
+let audit_skill_write ?previous state agent_name ~reference ~source_text ~status ~outcome =
   Server_skill_write_audit.record
     (Mcp_server.workspace_config state)
     ~agent_id:agent_name
     ~subject:(Server_skill_write_audit.Published reference)
+    ?previous_revision:
+      (Option.map (fun (body : Workspace_skill_update.previous_body) -> body.content_revision) previous)
     ~source_text
     ~status
     ~outcome
@@ -430,23 +433,24 @@ let add_routes router =
                 with
                 | Error error ->
                   let audit =
-                    audit_skill_write state agent_name ~reference ~source_text
+                    audit_skill_write ?previous:(Server_skill_editor.error_previous error)
+                      state agent_name ~reference ~source_text
                       ~status:(Server_skill_editor.error_code error)
                       ~outcome:(Audit_log.Failure (Server_skill_editor.error_to_string error))
                   in
                   respond_skill_editor_error ~audit ~request:req reqd error
                 | Ok outcome ->
-                  let status, audit_outcome =
+                  let status, audit_outcome, previous =
                     match outcome with
                     | Server_skill_editor.Unchanged _ ->
-                      "unchanged", Audit_log.Success
-                    | Saved_and_published _ ->
-                      "saved_and_published", Audit_log.Success
-                    | Saved_but_unpublished { reason; _ } ->
-                      "saved_but_unpublished", Audit_log.Failure reason
+                      "unchanged", Audit_log.Success, None
+                    | Saved_and_published { previous; _ } ->
+                      "saved_and_published", Audit_log.Success, Some previous
+                    | Saved_but_unpublished { reason; previous; _ } ->
+                      "saved_but_unpublished", Audit_log.Failure reason, Some previous
                   in
                   let audit =
-                    audit_skill_write state agent_name ~reference ~source_text
+                    audit_skill_write ?previous state agent_name ~reference ~source_text
                       ~status
                       ~outcome:audit_outcome
                   in

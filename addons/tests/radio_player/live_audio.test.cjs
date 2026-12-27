@@ -5,7 +5,7 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture({ permission, rejected, deferred } = {}) {
+function fixture({ permission, rejected, deferred, rendering } = {}) {
   const peers = [], posts = [], routes = [], updates = [], lines = [], ends = [], statuses = [];
   const timers = new Set();
   const window = {};
@@ -19,8 +19,17 @@ function fixture({ permission, rejected, deferred } = {}) {
   const mic = new MediaStream([track("mic")]);
   class AudioContext {
     destination = "monitor";
-    async resume() {}
-    async close() { closed = true; }
+    state = "suspended";
+    async resume() {
+      if (rendering) await rendering;
+      this.state = "running";
+      closed = false;
+    }
+    async suspend() {
+      if (rendering) await rendering;
+      this.state = "suspended";
+    }
+    async close() { this.state = "closed"; closed = true; }
     createMediaStreamDestination() { return { stream: new MediaStream([track("out")]) }; }
     createMediaStreamSource(stream) {
       return {
@@ -83,6 +92,19 @@ function fixture({ permission, rejected, deferred } = {}) {
   return { peers, posts, mic, routes, updates, lines, statuses, ends, start, timers,
     get micCalls() { return micCalls; }, get audioClosed() { return closed; } };
 }
+
+test("closing the call during audio startup releases the late render without opening the mic", async () => {
+  let begin;
+  const rendering = new Promise(resolve => { begin = resolve; });
+  const f = fixture({ rendering });
+  f.start("listener").stop();
+  begin();
+  await settle();
+  assert.equal(f.audioClosed, true);
+  assert.equal(f.micCalls, 0);
+  assert.equal(f.ends.length, 1);
+  assert.equal(f.posts.length, 0);
+});
 
 test("a listener mutes their own track, stops capture immediately and drains final usage", async () => {
   const f = fixture();

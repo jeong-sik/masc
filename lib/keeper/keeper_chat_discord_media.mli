@@ -19,6 +19,11 @@ type write =
   | Unread of Discord_rest_client.error
 
 val create : ?destination:destination -> ?base_url:string -> unit -> t
+
+val restart : t -> Keeper_chat_review.restart -> t
+(** A fresh delivery to the same destination. Only a new run forgets the
+    references hidden from the reviewer. *)
+
 val image : t -> url:string -> caption:string option -> unit
 val attachment : t -> attachment_id:string -> caption:string option -> unit
 val generated : t -> media_type:string -> media_ref:string -> unit

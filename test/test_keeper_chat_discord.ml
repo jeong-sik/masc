@@ -3263,6 +3263,37 @@ let test_review_link_and_image () =
   | _ -> fail "expected the link and image to be reviewed in one draft"
 ;;
 
+let test_retry_keeps_review_references () =
+  let module E = Masc.Keeper_chat_events in
+  let digest = String.make 64 'a' in
+  let input = E.Attachment_emitted
+    { attachment_id = Attachment_store.id_prefix ^ digest; role = Attachment_user
+    ; tool_call_id = None; caption = None }
+  in
+  let attempt index =
+    E.Agent_core_runtime_attempt_started { runtime_id = None; attempt_index = Some index }
+  in
+  let media_ref = "https://files.example.org/earlier-figure.png" in
+  let generated = E.Agent_core_media_delta
+    { index = 0; media_type = "image/png"; media_ref
+    ; source_type = Agent_core.Types.Base64_kind
+    ; response = { response_generation = 1; response_scope = 0 } }
+  in
+  let _, reviews, sent, _ =
+    run_reviewed (fun ~draft:_ -> Error "held")
+      [ reply_started; input; attempt 1; generated; reviewed_link "old note"; attempt 2
+      ; reply_details ("Revised report " ^ digest ^ " and " ^ media_ref); run_finished ]
+  in
+  check (list string) "a refusal sends just the notice" [not_sent] sent;
+  match reviews with
+  | [draft, []] ->
+    check bool "the current words remain" true (contains draft "Revised report");
+    check bool "input stays private from before the first attempt" false (contains draft digest);
+    check bool "an earlier output stays private" false (contains draft "earlier-figure");
+    check bool "the old payload is gone" false (contains draft "old note")
+  | _ -> fail "expected one review of the new answer before any request"
+;;
+
 let test_review_masks_confidential_text () =
   let module E = Masc.Keeper_chat_events in
   let id = Attachment_store.id_prefix ^ String.make 64 'd' in
@@ -3387,6 +3418,8 @@ let () =
         ; test_case "one review of files before sending to the same installation" `Quick test_review_freezes_the_selected_files
         ; test_case "show public destinations" `Quick test_review_link_and_image
         ; test_case "omit private values" `Quick test_review_masks_confidential_text
+        ; test_case "a retry keeps private references and drops the old delivery" `Quick
+            test_retry_keeps_review_references
         ] )
     ; ( "streaming-redaction"
       , [ test_case "holds back trailing token" `Quick

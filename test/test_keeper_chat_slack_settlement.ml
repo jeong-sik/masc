@@ -515,6 +515,43 @@ let test_guest_fallback_requires_a_block_refusal () =
     [ R.Other "no message receipt"; R.Delivery_withdrawn; R.refusal_of_code "internal_error"
     ; R.refusal_of_code "cannot_reply_to_message"; R.Http_status { code = 503; body = "" } ]
 
+let test_retry_keeps_review_references () =
+  let module E = Masc.Keeper_chat_events in
+  let input = String.make 64 'a' and made = String.make 64 'b' in
+  let previous = String.make 64 'c' in
+  let file role digest =
+    E.Attachment_emitted
+      { attachment_id = Attachment_store.id_prefix ^ digest; role
+      ; tool_call_id = None; caption = None }
+  in
+  let attempt index =
+    E.Agent_core_runtime_attempt_started { runtime_id = None; attempt_index = Some index }
+  in
+  let reviewed = ref [] in
+  let outcomes =
+    run_guest_text
+      ~before:
+        [ E.Run_started { run_id = "earlier"; thread_id = "thread" }
+        ; file Attachment_user previous
+        ; E.Run_started { run_id = "run-answer"; thread_id = "thread" }
+        ; file Attachment_user input; attempt 1
+        ; file Attachment_assistant made; attempt 2 ]
+      ~review:(fun draft -> reviewed := draft :: !reviewed; Error "held")
+      ~send_plain:(fun ~content:_ -> fail "a withheld answer was sent")
+      ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "a withheld block was sent")
+      ("Revised report " ^ input ^ " and " ^ made ^ " compared with " ^ previous)
+  in
+  check bool "one refusal" true (outcomes = [ Error (Masc.Keeper_chat_slack_post.Other "held") ]);
+  match !reviewed with
+  | [draft] ->
+    check bool "the current words remain" true (contains draft.text "Revised report");
+    check bool "a different run does not set this draft's mask" true (contains draft.text previous);
+    check bool "input stays private from before the first attempt" false (contains draft.text input);
+    check bool "an earlier output stays private" false (contains draft.text made);
+    check bool "no old files or failed loads carried over" true
+      (draft.files = [] && draft.unavailable_files = 0)
+  | _ -> fail "expected one review of the new answer"
+
 let test_guest_long_answer_is_reviewed_before_any_page () =
   let long = String.concat "" (List.init (Slack_limits.markdown_text_chars + 1) (fun _ -> "주")) in
   let source = long ^ long ^ long ^ long in
@@ -989,6 +1026,8 @@ let suites =
             test_guest_fallback_requires_a_block_refusal
       ; test_case "a long answer is reviewed before any page" `Quick
             test_guest_long_answer_is_reviewed_before_any_page
+      ; test_case "a retry keeps private references and drops the old delivery" `Quick
+            test_retry_keeps_review_references
       ; test_case "a reply to release leaves whole" `Quick
             test_a_reply_to_release_leaves_whole
       ; test_case "review typed descriptions and keep transport details for Slack" `Quick

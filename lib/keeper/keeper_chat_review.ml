@@ -157,6 +157,13 @@ let map_block f = function
     Image { destination = map_destination f destination; caption = Option.map f caption }
   | Audio { message_text } -> Audio { message_text = f message_text }
 
+type restart = New_run | New_attempt
+
+let retained_refs restart refs =
+  match restart with
+  | New_run -> []
+  | New_attempt -> refs
+
 let hide_refs refs =
   let expanded =
     List.concat_map (fun value ->

@@ -16,10 +16,59 @@ let redaction_for ~base_dir ~keeper_name =
     ~base_path:base_dir
     ~keeper_name
 
-(* The numbers in a program or an archive leave two NUL bytes side by side. A dump of an
-   environment ends each entry with one, and a log can hold any other control
-   character. *)
-let is_text bytes = not (String_util.contains_substring bytes "\000\000")
+let is_text_char = function
+  | '\t' | '\n' | '\r' | '\007' | '\b' | '\012' | '\014' | '\015' | '\027' -> true
+  | c -> Char.code c >= 0x20 && not (Char.equal c '\127')
+;;
+
+let is_env_name_start = function
+  | 'a' .. 'z' | 'A' .. 'Z' | '_' -> true
+  | _ -> false
+;;
+
+let is_env_name_char = function
+  | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true
+  | _ -> false
+;;
+
+(* A dump of an environment ([env -0], [/proc/pid/environ]) holds [NAME=VALUE]
+   entries separated (and usually terminated) by single NUL bytes, with no
+   non-terminal control characters. *)
+let is_nul_env_dump bytes =
+  let len = String.length bytes in
+  let rec scan_value i =
+    if i >= len then true
+    else if Char.equal bytes.[i] '\000' then
+      let next = i + 1 in
+      next = len || scan_entry next
+    else if is_text_char bytes.[i] then scan_value (i + 1)
+    else false
+  and scan_name i =
+    if i >= len then false
+    else if Char.equal bytes.[i] '=' then scan_value (i + 1)
+    else if is_env_name_char bytes.[i] then scan_name (i + 1)
+    else false
+  and scan_entry i =
+    i < len && is_env_name_start bytes.[i] && scan_name (i + 1)
+  in
+  scan_entry 0
+;;
+
+(* A NUL byte marks a binary except in a NUL-separated environment dump. Without
+   NUL bytes, a log may carry occasional non-terminal control characters (such
+   as 0x01 field separators), while a binary carries them at a high rate. *)
+let is_text bytes =
+  let len = String.length bytes in
+  let rec scan i controls =
+    if i >= len then controls <= len / 10
+    else
+      let c = bytes.[i] in
+      if Char.equal c '\000' then is_nul_env_dump bytes
+      else if is_text_char c then scan (i + 1) controls
+      else scan (i + 1) (controls + 1)
+  in
+  scan 0 0
+;;
 
 (* A mask inside an archive or a program breaks it. The store names some formats by
    their signature. What it does not name it may not keep as [Text], but people read a

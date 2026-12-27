@@ -880,42 +880,356 @@ let word_at reading i = (Lazy.force reading.words).(i)
 let quote_sign = Re.(compile (alt [ str "\\\n"; set "\"'\\" ]))
 let without_quote_signs text = Re.replace_string quote_sign ~by:"" text
 
-(* The names that a text gives a meaning of its own: [Bearer() { "$@"; }], [function Bearer {] and
-   [alias Cookie:='']. In [() => x], [f();], [a = f()] and [new Token()] of another language there
-   is none. An [alias] counts as one itself: a variable can hold the names that it sets. *)
-let own_names =
-  let open Re in
-  let blank = set " \t" in
-  let functions =
-    compile
-      (seq
-         [ group (opt (alt [ str "new "; str "= " ]))
-         ; group (rep1 (compl [ set " \t\r\n;|&(){}<>=,$" ]))
-         ; rep blank
-         ; char '('
-         ; rep blank
-         ; char ')'
-         ; rep blank
-         ; group (opt (set "=:,;)."))
-         ])
+(* A text in quotes can hold others, as in [bash -c "ssh h 'run'"], and each is read again. A
+   deeper one than this is not looked for, so that the time stays in line with the length. *)
+let deepest_text = 8
+
+let add_quoted_part out text nested { first; opener; past } =
+  let rec loop i =
+    if i < past
+    then (
+      let next = if i + 1 < past then Some text.[i + 1] else None in
+      let escape shown =
+        Option.iter (Buffer.add_char out) shown;
+        loop (i + 2)
+      in
+      match opener, text.[i], next with
+      | (Quote Double | Here { expands = true }), '\\', Some '\n' -> escape None
+      | Quote Double, '\\', Some '"'
+      | (Quote Double | Here { expands = true }), '\\', Some ('\\' | '$' | '`')
+      | Quote Escaping, '\\', Some ('"' | '\\' | '\'') -> escape next
+      | Quote Escaping, '\\', Some 'n' -> escape (Some '\n')
+      | Quote Escaping, '\\', Some 't' -> escape (Some '\t')
+      | Quote Double, '$', Some '(' ->
+        let stop = min past (Option.value (Hashtbl.find_opt nested i) ~default:(i + 1)) in
+        let stop = max (i + 1) stop in
+        Buffer.add_substring out text i (stop - i);
+        loop stop
+      | (Quote (Double | Single | Escaping) | Here { expands = true | false }), c, (Some _ | None)
+        ->
+        Buffer.add_char out c;
+        loop (i + 1))
   in
-  let name = group (rep1 (compl [ set " \t\r\n;|&(){}=" ])) in
-  let behind_function = compile (seq [ bow; str "function"; rep1 blank; name ]) in
-  let alias = compile (seq [ bow; str "alias"; eow ]) in
-  let before_equals = compile (seq [ name; char '=' ]) in
-  let is_a_function found =
-    String.equal (Re.Group.get found 1) "" && String.equal (Re.Group.get found 3) ""
+  loop first
+;;
+
+type shell_word =
+  { value : string
+  ; quoted : bool
+  ; starts_with_assign : bool
+  }
+
+type shell_token =
+  | Word of shell_word
+  | LParen
+  | RParen
+  | Newline
+  | Sep
+  | Redir
+
+let is_env_var_start = function
+  | 'a' .. 'z' | 'A' .. 'Z' | '_' -> true
+  | _ -> false
+;;
+
+let is_env_var_char = function
+  | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true
+  | _ -> false
+;;
+
+let is_valid_var_name s =
+  let len = String.length s in
+  len > 0
+  && is_env_var_start s.[0]
+  &&
+  let rec loop i = i >= len || (is_env_var_char s.[i] && loop (i + 1)) in
+  loop 1
+;;
+
+let is_valid_fn_name s =
+  String.length s > 0
+  && not
+       (String.exists
+          (function
+            | ' ' | '\t' | '\r' | '\n' | ';' | '|' | '&' | '(' | ')' | '{' | '}' | '<' | '>' | '='
+            | ',' | '$' -> true
+            | _ -> false)
+          s)
+;;
+
+let tokenize_shell text marks =
+  let len = String.length text in
+  let is_digit = function
+    | '0' .. '9' -> true
+    | _ -> false
   in
-  fun text ->
-    let text = without_quote_signs text in
-    let words = Secret_patterns.with_ascii_words text in
-    let names re = List.map (fun found -> Re.Group.get found 1) (all re words) in
-    let functions =
-      List.filter is_a_function (all functions text)
-      |> List.map (fun found -> Re.Group.get found 2)
+  let is_redir_start i = starts_at text i "<" || starts_at text i ">" in
+  let redir_past i =
+    if starts_at text i "<<-" || starts_at text i "<<<" || starts_at text i "&>>" then i + 3
+    else if List.exists (starts_at text i) [ "<<"; ">>"; "<>"; "<&"; ">&"; ">|"; "&>" ] then i + 2
+    else i + 1
+  in
+  let read_word start =
+    let out = Buffer.create 16 in
+    let quoted = ref false in
+    let has_unquoted_equals = ref false in
+    let starts_with_assign = ref false in
+    let rec loop j =
+      if j >= len then j
+      else (
+        match marks.quoted.(j) with
+        | Some { opener = Here _; _ } -> j
+        | Some ({ opener = Quote _; past; _ } as part) ->
+          quoted := true;
+          add_quoted_part out text marks.nested part;
+          loop (max (j + 1) past)
+        | None ->
+          (match text.[j] with
+           | c when is_space c || is_line_end c || is_shell_sign c -> j
+           | '\\' ->
+             if j + 1 >= len then len
+             else if Char.equal text.[j + 1] '\n' then loop (j + 2)
+             else (
+               quoted := true;
+               Buffer.add_char out text.[j + 1];
+               loop (j + 2))
+           | '"' | '\'' ->
+             quoted := true;
+             loop (j + 1)
+           | '$' when starts_at text j "$'" || starts_at text j "$\"" ->
+             quoted := true;
+             loop (j + 2)
+           | '=' ->
+             if (not !has_unquoted_equals) && not !quoted
+             then starts_with_assign := is_valid_var_name (Buffer.contents out);
+             has_unquoted_equals := true;
+             Buffer.add_char out '=';
+             loop (j + 1)
+           | c ->
+             Buffer.add_char out c;
+             loop (j + 1)))
     in
-    let aliases = if execp alias words then "alias" :: names before_equals else [] in
-    Names.of_list (List.concat [ functions; names behind_function; aliases ])
+    let past = loop start in
+    ( { value = Buffer.contents out; quoted = !quoted; starts_with_assign = !starts_with_assign }
+    , past )
+  in
+  let rec scan i ~tick_stop acc =
+    if i >= len then List.rev acc
+    else (
+      match marks.quoted.(i) with
+      | Some { opener = Here _; past; _ } -> scan (max (i + 1) past) ~tick_stop (Newline :: acc)
+      | Some { opener = Quote _; _ } ->
+        let word, past = read_word i in
+        scan (max (i + 1) past) ~tick_stop (Word word :: acc)
+      | None ->
+        (match text.[i] with
+         | c when is_space c -> scan (i + 1) ~tick_stop acc
+         | '\\' when starts_at text i "\\\n" -> scan (i + 2) ~tick_stop acc
+         | c when is_line_end c -> scan (i + 1) ~tick_stop (Newline :: acc)
+         | '#' when not (starts_at text (i - 1) "`" || starts_at text (i - 1) ")") ->
+           let stop = Option.value tick_stop ~default:len in
+           scan (comment_past text (i + 1) ~stop) ~tick_stop acc
+         | '`' ->
+           let tick_stop =
+             match tick_stop with
+             | Some stop when i = stop -> None
+             | Some _ | None -> Hashtbl.find_opt marks.tick_ends (i + 1)
+           in
+           scan (i + 1) ~tick_stop (Sep :: acc)
+         | '&' when starts_at text i "&>" -> scan (redir_past i) ~tick_stop (Redir :: acc)
+         | ';' | '&' | '|' -> scan (i + 1) ~tick_stop (Sep :: acc)
+         | '(' -> scan (i + 1) ~tick_stop (LParen :: acc)
+         | ')' -> scan (i + 1) ~tick_stop (RParen :: acc)
+         | '<' | '>' -> scan (redir_past i) ~tick_stop (Redir :: acc)
+         | c when is_digit c ->
+           let past_digits = skip_while text is_digit i in
+           if past_digits < len
+              && Option.is_none marks.quoted.(past_digits)
+              && is_redir_start past_digits
+           then scan (redir_past past_digits) ~tick_stop (Redir :: acc)
+           else (
+             let word, past = read_word i in
+             scan (max (i + 1) past) ~tick_stop (Word word :: acc))
+         | _ ->
+           let word, past = read_word i in
+           scan (max (i + 1) past) ~tick_stop (Word word :: acc)))
+  in
+  scan 0 ~tick_stop:None []
+;;
+
+type cmd_pos =
+  | Cmd_start
+  | After_prefix
+  | In_alias
+  | In_args of
+      { prev : string
+      ; words : string list
+      }
+
+let opens_shell_command = function
+  | "if" | "then" | "else" | "elif" | "do" | "while" | "until" | "{" | "!" | "time" | "coproc" ->
+    true
+  | _ -> false
+;;
+
+let is_command_prefix = function
+  | "builtin" | "command" | "eval" | "nocorrect" | "noglob" -> true
+  | _ -> false
+;;
+
+let fn_parens_tail = function
+  | LParen :: rest ->
+    (match rest with
+     | RParen :: tail -> Some tail
+     | LParen :: _ | Word _ :: _ | Newline :: _ | Sep :: _ | Redir :: _ | [] -> None)
+  | RParen :: _ | Word _ :: _ | Newline :: _ | Sep :: _ | Redir :: _ | [] -> None
+;;
+
+let starts_fn_body_after_parens = function
+  | LParen :: _ | Newline :: _ -> true
+  | Word { value; _ } :: _ ->
+    String.length value > 0
+    && (match value.[0] with
+        | '=' | ':' | ',' | ';' | ')' | '.' -> false
+        | _ -> true)
+  | RParen :: _ | Sep :: _ | Redir :: _ | [] -> false
+;;
+
+let starts_fn_body_after_keyword = function
+  | LParen :: rest ->
+    (match rest with
+     | RParen :: tail -> starts_fn_body_after_parens tail
+     | LParen :: _ | Word _ :: _ | Newline :: _ | Sep :: _ | Redir :: _ | [] -> true)
+  | Newline :: _ -> true
+  | Word { value; quoted; _ } :: _ ->
+    (not quoted)
+    && List.exists
+         (String.equal value)
+         [ "{"; "[["; "if"; "for"; "while"; "until"; "case"; "select"; "repeat"; "foreach" ]
+  | RParen :: _ | Sep :: _ | Redir :: _ | [] -> false
+;;
+
+let starts_compound_body = function
+  | LParen :: _ -> true
+  | Word { value; quoted; _ } :: _ -> (not quoted) && String.equal value "{"
+  | Newline :: _ | RParen :: _ | Sep :: _ | Redir :: _ | [] -> false
+;;
+
+let collect_tokens tokens names =
+  let add name = if is_valid_fn_name name then names := Names.add name !names in
+  let rec loop pos ~after_redir ~paren_depth = function
+    | [] -> ()
+    | Redir :: rest -> loop pos ~after_redir:true ~paren_depth rest
+    | Word _ :: rest when after_redir -> loop pos ~after_redir:false ~paren_depth rest
+    | (Newline | Sep) :: rest -> loop Cmd_start ~after_redir:false ~paren_depth rest
+    | LParen :: rest -> loop Cmd_start ~after_redir:false ~paren_depth:(paren_depth + 1) rest
+    | RParen :: rest ->
+      if paren_depth > 0
+      then
+        loop
+          (In_args { prev = ")"; words = [] })
+          ~after_redir:false
+          ~paren_depth:(paren_depth - 1)
+          rest
+      else loop Cmd_start ~after_redir:false ~paren_depth:0 rest
+    | Word w :: rest ->
+      (match fn_parens_tail rest with
+       | Some tail ->
+         (match pos with
+          | Cmd_start when is_valid_fn_name w.value && starts_fn_body_after_parens tail ->
+            add w.value;
+            loop Cmd_start ~after_redir:false ~paren_depth tail
+          | In_args { prev; words }
+            when (not (String.equal prev "new" || String.equal prev "="))
+                 && is_valid_fn_name w.value
+                 && starts_compound_body tail ->
+            List.iter add (w.value :: words);
+            loop Cmd_start ~after_redir:false ~paren_depth tail
+          | Cmd_start | After_prefix | In_alias | In_args _ ->
+            loop (In_args { prev = ")"; words = [] }) ~after_redir:false ~paren_depth tail)
+       | None ->
+         (match pos with
+          | Cmd_start ->
+            if (not w.quoted) && String.equal w.value "function"
+            then (
+              match rest with
+              | Word name :: after
+                when is_valid_fn_name name.value && starts_fn_body_after_keyword after ->
+                add name.value;
+                let after = Option.value (fn_parens_tail after) ~default:after in
+                loop Cmd_start ~after_redir:false ~paren_depth after
+              | Word _ :: _ | LParen :: _ | RParen :: _ | Newline :: _ | Sep :: _ | Redir :: _ | []
+                ->
+                loop
+                  (In_args { prev = w.value; words = [ w.value ] })
+                  ~after_redir:false
+                  ~paren_depth
+                  rest)
+            else if (not w.quoted) && opens_shell_command w.value
+            then loop Cmd_start ~after_redir:false ~paren_depth rest
+            else if String.equal w.value "alias"
+            then loop In_alias ~after_redir:false ~paren_depth rest
+            else if w.starts_with_assign || is_command_prefix w.value
+            then loop After_prefix ~after_redir:false ~paren_depth rest
+            else
+              loop
+                (In_args { prev = w.value; words = [ w.value ] })
+                ~after_redir:false
+                ~paren_depth
+                rest
+          | After_prefix ->
+            if String.equal w.value "alias"
+            then loop In_alias ~after_redir:false ~paren_depth rest
+            else if w.starts_with_assign || is_command_prefix w.value
+            then loop After_prefix ~after_redir:false ~paren_depth rest
+            else
+              loop
+                (In_args { prev = w.value; words = [ w.value ] })
+                ~after_redir:false
+                ~paren_depth
+                rest
+          | In_alias ->
+            (match String.index_opt w.value '=' with
+             | Some eq when eq > 0 ->
+               names := Names.add "alias" !names;
+               names := Names.add (String.sub w.value 0 eq) !names
+             | Some _ | None ->
+               if not (String.starts_with ~prefix:"-" w.value)
+               then names := Names.add "alias" !names);
+            loop In_alias ~after_redir:false ~paren_depth rest
+          | In_args { words; _ } ->
+            let words = if is_valid_fn_name w.value then w.value :: words else words in
+            loop (In_args { prev = w.value; words }) ~after_redir:false ~paren_depth rest))
+  in
+  loop Cmd_start ~after_redir:false ~paren_depth:0 tokens
+;;
+
+(* The names that unquoted shell code gives a meaning of its own: [Bearer() { "$@"; }],
+   [function Bearer {] and [alias Cookie:='']. Quoted data such as [-m 'Bearer() { :; }'],
+   comments and heredoc bodies are skipped so they never mask or expose later tokens. In
+   [() => x], [f();], [a = f()] and [new Token()] of another language there is none. An [alias]
+   counts as one itself when given a non-option argument: a variable can hold the names that it
+   sets. *)
+let own_names =
+  let rec collect text marks ~depth names =
+    collect_tokens (tokenize_shell text marks) names;
+    if depth > 0
+    then
+      Hashtbl.iter
+        (fun opened_at stop ->
+           let inner_start = opened_at + 2 in
+           let inner_len = stop - 1 - inner_start in
+           if inner_len > 0
+           then (
+             let sub = String.sub text inner_start inner_len in
+             let sub_marks = read_marks sub ~guesses:true in
+             collect sub sub_marks ~depth:(depth - 1) names))
+        marks.nested
+  in
+  fun text marks ->
+    let names = ref Names.empty in
+    collect text marks ~depth:deepest_text names;
+    !names
 ;;
 
 (* Where the last command starts, when a quote in it opens a text that has no end, as the one of
@@ -948,15 +1262,28 @@ let ends_a_value ~sign c =
   Char.equal c sign || (not (is_word_char c)) || is_more_than_a_value c
 ;;
 
-let rec read text ~guesses ~own_names =
+let rec read text ~guesses ~parent_own_names =
   let marks = read_marks text ~guesses in
   let is_quoted i = Option.is_some marks.quoted.(i) in
   let words = lazy (read_words text ~is_quoted) in
+  let guess =
+    if guesses || marks.read_to = String.length text then None
+    else Some (lazy (read text ~guesses:true ~parent_own_names))
+  in
+  let own_names =
+    match guess with
+    | Some g -> lazy (Lazy.force (Lazy.force g).own_names)
+    | None ->
+      lazy
+        (let local = own_names text marks in
+         let parent = Lazy.force parent_own_names in
+         if Names.is_empty local then parent
+         else if Names.is_empty parent then local
+         else Names.union parent local)
+  in
   { text
   ; marks
-  ; guess =
-      (if guesses || marks.read_to = String.length text then None
-       else Some (lazy (read text ~guesses:true ~own_names)))
+  ; guess
   ; words
   ; own_names
   ; inside = Hashtbl.create 1
@@ -969,10 +1296,10 @@ let rec read text ~guesses ~own_names =
   }
 ;;
 
-let read_quotes text = read text ~guesses:false ~own_names:(lazy (own_names text))
+let read_quotes text = read text ~guesses:false ~parent_own_names:(Lazy.from_val Names.empty)
 
 (* A text in quotes in the text of a reading. *)
-let read_inside { own_names; _ } text = read text ~guesses:false ~own_names
+let read_inside { own_names; _ } text = read text ~guesses:false ~parent_own_names:own_names
 let defines_no_name { own_names; _ } = Names.is_empty (Lazy.force own_names)
 
 (* The quoted text as a shell gives it to the command, and the place in it of each character.
@@ -1116,10 +1443,6 @@ let mapped_value reading ~cut ~around from =
 (* Whether the quoted text is the first part of its word. A shell that reads the word again
    sees the parts as one text: [bash -c "sudo "-p" password: run"]. *)
 let is_glued reading i = (word_at reading i).has_quote_sign
-
-(* A text in quotes can hold others, as in [bash -c "ssh h 'run'"], and each is read again. A
-   deeper one than this is not looked for, so that the time stays in line with the length. *)
-let deepest_text = 8
 
 (* The innermost quoted text around [i], and where [i] and [start], which is not
    in front of it, are in it; none if the text is only a part of its word. A shell
@@ -1684,6 +2007,15 @@ let place_in_a_word reading ~name ~value ~past =
     Text (if starts_at text host "@" then min past host else past))
 ;;
 
+(* Whether the text gives the word there a meaning of its own, so that what is behind it can
+   run. *)
+let is_own { text; own_names; _ } ~first ~past =
+  let word = without_quote_signs (String.sub text first (past - first)) in
+  Names.mem (String.trim word) (Lazy.force own_names)
+;;
+
+let is_own_scheme reading i = is_own reading ~first:i ~past:(skip_while reading.text is_name_char i)
+
 (* The place of a value behind a name that is in a command. *)
 let place_in_a_command reading ~name ~value =
   let text = reading.text in
@@ -1703,7 +2035,12 @@ let place_in_a_command reading ~name ~value =
          && (is_glued || is_no_program reading ~name ~value)
       then Some (Text (fst (part_past reading value)))
       else if starts
-      then Some (Next_word { can_run = not (is_said reading name) })
+      then (
+        let can_run = not (is_said reading name) in
+        (* [function Token { "$@"; }; flock Authorization: Token run] *)
+        if can_run && is_own_scheme reading (skip_quote_signs reading.text value)
+        then None
+        else Some (Next_word { can_run }))
       else None)
 ;;
 
@@ -1712,23 +2049,25 @@ let value_place reading ~name ~value =
     let is_guess = is_guess || not (knows reading name) in
     let reading = known_or_guessed reading name in
     let text = reading.text in
-    match quoted_at reading name with
-    | Some _ when depth = 0 -> None
-    | Some part ->
-      (match pair_past reading part ~name ~value with
-       | Some past -> Some (Text past)
-       | None -> read_inner reading (text_around reading part) ~name ~value ~is_guess ~depth)
-    | None when value >= String.length text -> None
-    | None when starts_a_line text name ~is_argument || is_a_setting reading ~name ~value ->
-      Some (Text (line_past reading value))
-    (* [printf 'a\nCookie: b']. For a shell that runs the text, the [\n] is a letter. *)
-    | None when Prose_text_mask.is_behind_a_line_end text name ->
-      Some (if is_no_program reading ~name ~value then Text (line_past reading value) else Glued)
-    | None ->
-      (match Hashtbl.find_opt reading.marks.tick_ends name with
-       (* In [`Cookie: a`] a shell runs [Cookie:]. *)
-       | Some tick -> Some (Text (min tick (line_past reading value)))
-       | None -> place_in_a_command reading ~name ~value)
+    if is_own reading ~first:name ~past:value then None
+    else (
+      match quoted_at reading name with
+      | Some _ when depth = 0 -> None
+      | Some part ->
+        (match pair_past reading part ~name ~value with
+         | Some past -> Some (Text past)
+         | None -> read_inner reading (text_around reading part) ~name ~value ~is_guess ~depth)
+      | None when value >= String.length text -> None
+      | None when starts_a_line text name ~is_argument || is_a_setting reading ~name ~value ->
+        Some (Text (line_past reading value))
+      (* [printf 'a\nCookie: b']. For a shell that runs the text, the [\n] is a letter. *)
+      | None when Prose_text_mask.is_behind_a_line_end text name ->
+        Some (if is_no_program reading ~name ~value then Text (line_past reading value) else Glued)
+      | None ->
+        (match Hashtbl.find_opt reading.marks.tick_ends name with
+         (* In [`Cookie: a`] a shell runs [Cookie:]. *)
+         | Some tick -> Some (Text (min tick (line_past reading value)))
+         | None -> place_in_a_command reading ~name ~value))
   and read_inner reading joined ~name ~value ~is_guess ~depth =
     let inner = Lazy.force joined.inner in
     let around = place_around joined in
@@ -1767,25 +2106,8 @@ let value_place reading ~name ~value =
 
 (* {1 The places of all headers} *)
 
-(* Whether the text gives the word there a meaning of its own, so that what is behind it can
-   run. *)
-let is_own { text; own_names; _ } ~first ~past =
-  let word = without_quote_signs (String.sub text first (past - first)) in
-  Names.mem (String.trim word) (Lazy.force own_names)
-;;
-
-let is_own_scheme reading i = is_own reading ~first:i ~past:(skip_while reading.text is_name_char i)
-
 let value_places reading =
-  List.map (fun (name, value) ->
-    if is_own reading ~first:name ~past:value
-    then None
-    else (
-      match value_place reading ~name ~value with
-      (* [function Token { "$@"; }; flock Authorization: Token run] *)
-      | Some (Next_word { can_run = true })
-        when is_own_scheme reading (skip_quote_signs reading.text value) -> None
-      | (Some (Text _ | Next_word _ | Glued | Prose _) | None) as place -> place))
+  List.map (fun (name, value) -> value_place reading ~name ~value)
 ;;
 
 type token_place =
@@ -1796,28 +2118,29 @@ let token_place reading i =
   let rec read reading i ~is_guess ~depth =
     let is_guess = is_guess || not (knows reading i) in
     let reading = known_or_guessed reading i in
-    match quoted_at reading i with
-    | Some _ when depth = 0 -> None
-    | Some part ->
-      let joined = text_around reading part in
-      let sign = i - 1 in
-      let letters = back_while reading.text (String.contains Prose_text_mask.sign_letters) sign in
-      (* [f"Bearer x"] *)
-      let i =
-        if part.first = i && past_sign_letters reading.text letters = sign then letters else i
-      in
-      read (Lazy.force joined.inner) (place_inside joined i) ~is_guess ~depth:(depth - 1)
-    | None when i >= String.length reading.text || not (follows_a_text reading i) -> None
-    | None ->
-      let past = fst (before_unquoted_spaces reading i) in
-      let given = Some (if is_guess then Can_run else Given) in
-      if past = 0 || Char.equal reading.text.[past - 1] '\n' then given
-      else if starts_a_command reading i then None
-      else if (not (is_space reading.text.[i - 1])) || is_said reading i then given
-      else Some Can_run
+    if i >= String.length reading.text || is_own_scheme reading i then None
+    else (
+      match quoted_at reading i with
+      | Some _ when depth = 0 -> None
+      | Some part ->
+        let joined = text_around reading part in
+        let sign = i - 1 in
+        let letters = back_while reading.text (String.contains Prose_text_mask.sign_letters) sign in
+        (* [f"Bearer x"] *)
+        let i =
+          if part.first = i && past_sign_letters reading.text letters = sign then letters else i
+        in
+        read (Lazy.force joined.inner) (place_inside joined i) ~is_guess ~depth:(depth - 1)
+      | None when not (follows_a_text reading i) -> None
+      | None ->
+        let past = fst (before_unquoted_spaces reading i) in
+        let given = Some (if is_guess then Can_run else Given) in
+        if past = 0 || Char.equal reading.text.[past - 1] '\n' then given
+        else if starts_a_command reading i then None
+        else if (not (is_space reading.text.[i - 1])) || is_said reading i then given
+        else Some Can_run)
   in
-  if is_own_scheme reading i then None
-  else read reading i ~is_guess:false ~depth:deepest_text
+  read reading i ~is_guess:false ~depth:deepest_text
 ;;
 
 (* {1 The mask of a command} *)

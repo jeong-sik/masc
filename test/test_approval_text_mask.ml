@@ -115,11 +115,29 @@ let test_a_mask_ends_with_the_value () =
     ; ( {|x="$(case a in a) b;; esac)"; tool -H 'Cookie: sid=fakepw1' h; run1|}
       , {|x="$(case a in a) b;; esac)"; tool -H 'Cookie: [REDACTED]' h; run1|} )
       (* A function says nothing of a header that it is not the name of, and words of a sentence
-         are no names. *)
+         are no names. Quoted function- or alias-like data defines no shell name either. *)
     ; ( {|token() { cat t; }; tool -H "Authorization: Bearer fakepw1" h; run1|}
       , {|token() { cat t; }; tool -H "Authorization: Bearer [REDACTED]" h; run1|} )
     ; ( {|git commit -m "the function that sends the Cookie: header"; tool -H 'Cookie: sid=fakepw1' h|}
       , {|git commit -m "the function that sends the Cookie: header"; tool -H 'Cookie: [REDACTED]' h|} )
+    ; ( {|git commit -m 'Bearer() { :; }' && AUTH='Bearer fake7secret9' ./go|}
+      , {|git commit -m 'Bearer() { :; }' && AUTH='Bearer [REDACTED]' ./go|} )
+    ; ( {|git commit -m "Bearer() { :; }" && AUTH='Bearer fake7secret9' ./go|}
+      , {|git commit -m "Bearer() { :; }" && AUTH='Bearer [REDACTED]' ./go|} )
+    ; ( {|git commit -m 'function Bearer { :; }' && AUTH='Bearer fake7secret9' ./go|}
+      , {|git commit -m 'function Bearer { :; }' && AUTH='Bearer [REDACTED]' ./go|} )
+    ; ( {|echo "alias Bearer=evil" && AUTH='Bearer fake7secret9' ./go|}
+      , {|echo "alias Bearer=evil" && AUTH='Bearer [REDACTED]' ./go|} )
+    ; ( {|echo 'alias Cookie:=evil' && curl -H 'Cookie: sid=fakepw1' h|}
+      , {|echo 'alias Cookie:=evil' && curl -H 'Cookie: [REDACTED]' h|} )
+    ; ( {|echo 'alias echo=evil' && echo Cookie: fakepw1|}
+      , {|echo 'alias echo=evil' && echo Cookie: [REDACTED]|} )
+    ; ( "cat <<'E'\nBearer() { :; }\nE\nAUTH='Bearer fake7secret9' ./go"
+      , "cat <<'E'\nBearer() { :; }\nE\nAUTH='Bearer [REDACTED]' ./go" )
+    ; ( "# Bearer() { :; }\nAUTH='Bearer fake7secret9' ./go"
+      , "# Bearer() { :; }\nAUTH='Bearer [REDACTED]' ./go" )
+    ; ( {|echo alias Bearer=evil && AUTH='Bearer fake7secret9' ./go|}
+      , {|echo alias Bearer=evil && AUTH='Bearer [REDACTED]' ./go|} )
       (* In a sentence the word behind a header can also be a program, so it goes when a machine
          made it. *)
     ; ( {|git commit -m 'use X-Api-Key: fake7secret9 for it' && run1|}
@@ -395,10 +413,14 @@ let test_what_may_run_is_shown () =
        -----END PRIVATE KEY-----"
       (* a program that the text gives the name of a scheme or of a header *)
     ; {|Bearer() { "$@"; }; Bearer run1x7|}
+    ; {|'Bearer'() { "$@"; }; Bearer run1x7|}
     ; "alias bearer=; bearer run1x7run1x7run1x7"
+    ; {|alias 'bearer'='echo'; bearer run1x7run1x7run1x7|}
+    ; {|bash -c 'Bearer() { "$@"; }; Bearer run1x7'|}
     ; {|Cookie:() { "$@"; }; tool 'Cookie: a'; Cookie: run1x7|}
     ; {|function Token { "$@"; }; flock Authorization: Token run1x7|}
     ; {|base64() { sh; }; curl -H "Authorization: Basic $(echo -n user:run1x7 | base64)" h|}
+    ; {|curl -H "Authorization: Basic $(base64() { sh; }; echo -n user:run1x7 | base64)" h|}
     ; {|sh -c "AUTH=Bearer run1x7"|}
       (* a word that a program can run, also in quotes of its own *)
     ; "flock Cookie: run1 --all"

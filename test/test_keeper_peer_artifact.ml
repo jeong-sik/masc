@@ -252,7 +252,16 @@ let test_an_attached_text_file_hides_the_keepers_secret () =
     "HOME=/x\000AUTH=Authorization: Basic [REDACTED]\000"
     (attached "HOME=/x\000AUTH=Authorization: Basic eA==\000");
   let archive = "entry\000\000\001Authorization: x\000end" in
-  Alcotest.(check string) "an archive" archive (attached archive)
+  Alcotest.(check string) "an archive" archive (attached archive);
+  let non_consecutive_nul = "\000a\000bAuthorization: Bearer " ^ value ^ "\000c" in
+  Alcotest.(check string) "an unsigned binary with non-consecutive NUL bytes"
+    non_consecutive_nul (attached non_consecutive_nul);
+  let alternating_control = "\000\001\000\002Authorization: Bearer " ^ value ^ "\000\003" in
+  Alcotest.(check string) "an unsigned binary with alternating NUL and control bytes"
+    alternating_control (attached alternating_control);
+  let dense_controls = "\001\002\003\004\005\006Authorization: Bearer " ^ value ^ "\001\002\003\004" in
+  Alcotest.(check string) "an unsigned binary with dense control bytes"
+    dense_controls (attached dense_controls)
 ;;
 
 (* The export reads through the capture path, which needs an authoritative

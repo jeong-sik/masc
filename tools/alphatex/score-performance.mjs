@@ -5,7 +5,7 @@
 // share a channel here only while one bend is right for all of them, and a
 // score that needs more channels goes on to the next port.
 import { meterBytes, midiSourceFromTracks, tempoBytes } from './midi-source.mjs'
-import { controllers, cueOffset, mixLanes, performedSteps, stepped, stripAt, tempoPoints, writtenBars } from './score-mix.mjs'
+import { controllers, cueOffset, mixLanes, performedSteps, stripAt, tempoPoints, tempoSteps, writtenBars } from './score-mix.mjs'
 
 export const ticksPerQuarter = 960
 // A brush longer than its beat gives notes that end before they start, and
@@ -297,7 +297,7 @@ function automate(played, score, mix) {
   if (!mix.length && !remapTempo) return
   const bars = writtenBars(score)
   if (remapTempo) {
-    const changes = performedSteps(stepped(tempos, bars), bars, played.bars, score.tempo)
+    const changes = performedSteps(tempoSteps(tempos, bars), bars, played.bars, score.tempo)
     played.conductor = played.conductor.filter(event => event.type !== 0x51)
     if (!changes.length || changes[0].tick !== 0) changes.unshift({ tick: 0, value: score.tempo })
     for (const event of changes) played.conductor.push(meta(event.tick, 0x51, tempoBytes(event.value)))

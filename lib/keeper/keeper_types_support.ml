@@ -17,11 +17,6 @@ let keeper_dir_ (config : Workspace.config) =
 
 let session_base_dir_ (config : Workspace.config) = Keeper_fs.session_base_dir config
 
-(** Date-split metrics store: [.masc/keepers/<name>/metrics/YYYY-MM/DD.jsonl].
-    Cached per keeper name so all callers share the same Eio.Mutex. *)
-let metrics_store_cache : (string, Keeper_metrics_storage.t) Hashtbl.t = Hashtbl.create 8
-let metrics_store_mu = Eio.Mutex.create ()
-
 (* Where one of a keeper's date-split stores lives: a path, with no look at
    the file system. A store's append makes its directories, and a read of a
    store that is not there reads no row.
@@ -33,21 +28,14 @@ let metrics_store_mu = Eio.Mutex.create ()
 let keeper_store_location config name store =
   Dated_jsonl.Store.keeper (Workspace.dated_store_root config) ~keeper:name store
 
+let keeper_store config name store =
+  Dated_jsonl.open_store (keeper_store_location config name store)
+
+(* Date-split metrics store: [.masc/keepers/<name>/metrics/YYYY-MM/DD.jsonl]. *)
 let keeper_metrics_storage config name =
-  let location = keeper_store_location config name Dated_jsonl.Store.Keeper.Metrics in
-  let dir = Dated_jsonl.Store.dir location in
-  let lookup () =
-    match Hashtbl.find_opt metrics_store_cache dir with
-    | Some store -> store
-    | None ->
-      let store =
-        Keeper_metrics_storage.create ~location
-          ~max_bytes:(Env_config_keeper.KeeperMetrics.store_max_bytes ())
-      in
-      Hashtbl.replace metrics_store_cache dir store;
-      store
-  in
-  Eio_guard.with_mutex metrics_store_mu lookup
+  Keeper_metrics_storage.create
+    ~location:(keeper_store_location config name Dated_jsonl.Store.Keeper.Metrics)
+    ~max_bytes:(Env_config_keeper.KeeperMetrics.store_max_bytes ())
 
 let keeper_metrics_store config name : Dated_jsonl.t =
   Keeper_metrics_storage.read_store (keeper_metrics_storage config name)
@@ -75,89 +63,24 @@ let append_keeper_metrics (config : Workspace.config) name json =
 let keeper_metrics_dir config name =
   Dated_jsonl.base_dir (keeper_metrics_store config name)
 
-let execution_receipt_store_cache : (string, Dated_jsonl.t) Hashtbl.t =
-  Hashtbl.create 8
-
-let execution_receipt_store_mu = Eio.Mutex.create ()
-
 let execution_receipt_schema = "keeper.execution_receipt.v1"
 let execution_receipts_dirname = Dated_jsonl.Store.Keeper.(dirname Execution_receipts)
 
-let keeper_execution_receipt_store config name : Dated_jsonl.t =
-  let location =
-    keeper_store_location config name Dated_jsonl.Store.Keeper.Execution_receipts
-  in
-  let dir = Dated_jsonl.Store.dir location in
-  let lookup () =
-    match Hashtbl.find_opt execution_receipt_store_cache dir with
-    | Some store -> store
-    | None ->
-      let store = Dated_jsonl.open_store location in
-      Hashtbl.replace execution_receipt_store_cache dir store;
-      store
-  in
-  Eio_guard.with_mutex execution_receipt_store_mu lookup
+let keeper_execution_receipt_store config name =
+  keeper_store config name Dated_jsonl.Store.Keeper.Execution_receipts
 
 (* TurnRecord JSONL store next to the receipt store. *)
-let turn_record_store_cache : (string, Dated_jsonl.t) Hashtbl.t = Hashtbl.create 8
-let turn_record_store_mu = Eio.Mutex.create ()
-
-let keeper_turn_record_store config name : Dated_jsonl.t =
-  let location = keeper_store_location config name Dated_jsonl.Store.Keeper.Turn_records in
-  let dir = Dated_jsonl.Store.dir location in
-  let lookup () =
-    match Hashtbl.find_opt turn_record_store_cache dir with
-    | Some store -> store
-    | None ->
-      let store = Dated_jsonl.open_store location in
-      Hashtbl.replace turn_record_store_cache dir store;
-      store
-  in
-  Eio_guard.with_mutex turn_record_store_mu lookup
-
-let provider_input_store_cache : (string, Dated_jsonl.t) Hashtbl.t =
-  Hashtbl.create 8
-
-let provider_input_store_mu = Eio.Mutex.create ()
-
-let provider_input_store config name kind : Dated_jsonl.t =
-  let location = keeper_store_location config name kind in
-  let dir = Dated_jsonl.Store.dir location in
-  let lookup () =
-    match Hashtbl.find_opt provider_input_store_cache dir with
-    | Some store -> store
-    | None ->
-      let store = Dated_jsonl.open_store location in
-      Hashtbl.replace provider_input_store_cache dir store;
-      store
-  in
-  Eio_guard.with_mutex provider_input_store_mu lookup
+let keeper_turn_record_store config name =
+  keeper_store config name Dated_jsonl.Store.Keeper.Turn_records
 
 let keeper_provider_input_store config name =
-  provider_input_store config name Dated_jsonl.Store.Keeper.Provider_inputs
+  keeper_store config name Dated_jsonl.Store.Keeper.Provider_inputs
 
 let keeper_provider_input_message_rows_store config name =
-  provider_input_store config name Dated_jsonl.Store.Keeper.Provider_input_message_rows
+  keeper_store config name Dated_jsonl.Store.Keeper.Provider_input_message_rows
 
-let prompt_capture_store_cache : (string, Dated_jsonl.t) Hashtbl.t =
-  Hashtbl.create 8
-
-let prompt_capture_store_mu = Eio.Mutex.create ()
-
-let keeper_prompt_capture_store config name : Dated_jsonl.t =
-  let location =
-    keeper_store_location config name Dated_jsonl.Store.Keeper.Prompt_captures
-  in
-  let dir = Dated_jsonl.Store.dir location in
-  let lookup () =
-    match Hashtbl.find_opt prompt_capture_store_cache dir with
-    | Some store -> store
-    | None ->
-      let store = Dated_jsonl.open_store location in
-      Hashtbl.replace prompt_capture_store_cache dir store;
-      store
-  in
-  Eio_guard.with_mutex prompt_capture_store_mu lookup
+let keeper_prompt_capture_store config name =
+  keeper_store config name Dated_jsonl.Store.Keeper.Prompt_captures
 
 let keeper_runtime_dir config name =
   let dir = Filename.concat (keeper_dir_ config) name in

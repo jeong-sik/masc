@@ -105,31 +105,16 @@ let update_tool_usage stats_by_tool ~tool_name ~success ~timestamp =
   } in
   Hashtbl.replace stats_by_tool tool_name updated
 
-(** Date-split store: [.masc/telemetry/YYYY-MM/DD.jsonl].
-    Cached per base_dir so all callers share the same Eio.Mutex.
-    See audit_log.ml get_audit_store for the invariant rationale. *)
-let telemetry_store_cache : (string, Dated_jsonl.t) Hashtbl.t = Hashtbl.create 4
-let telemetry_store_cache_mu = Eio.Mutex.create ()
-
 let telemetry_max_bytes () =
   let value = Env_config_runtime_services.Telemetry.max_bytes () in
   if value > 0 then Some value else None
 
-let get_telemetry_store config : Dated_jsonl.t =
-  let location =
-    Dated_jsonl.Store.at
-      (Workspace_utils.dated_store_root config)
-      Dated_jsonl.Store.Root.Telemetry
-  in
-  let base = Dated_jsonl.Store.dir location in
-  Eio_guard.with_mutex telemetry_store_cache_mu (fun () ->
-    match Hashtbl.find_opt telemetry_store_cache base with
-    | Some store -> store
-    | None ->
-      let max_bytes = telemetry_max_bytes () in
-      let store = Dated_jsonl.open_store ?max_bytes location in
-      Hashtbl.replace telemetry_store_cache base store;
-      store)
+(** Date-split store: [.masc/telemetry/YYYY-MM/DD.jsonl]. *)
+let get_telemetry_store config =
+  Dated_jsonl.open_store ?max_bytes:(telemetry_max_bytes ())
+    (Dated_jsonl.Store.at
+       (Workspace_utils.dated_store_root config)
+       Dated_jsonl.Store.Root.Telemetry)
 
 let telemetry_eio_surface = "telemetry_eio"
 

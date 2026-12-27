@@ -10,13 +10,12 @@ include module type of Keeper_config
     creating it if missing. *)
 val session_base_dir_ : Workspace.config -> string
 
-(** Date-split metrics store: [.masc/keepers/<name>/metrics/YYYY-MM/DD.jsonl].
-    Cached per keeper name so all callers share the same Eio.Mutex. *)
+(** Date-split metrics store: [.masc/keepers/<name>/metrics/YYYY-MM/DD.jsonl]. *)
 val keeper_metrics_store : Workspace.config -> string -> Dated_jsonl.t
 
 val append_keeper_metrics : Workspace.config -> string -> Yojson.Safe.t -> unit
-(** Canonical turn/heartbeat metric writer. Uses the same cached store as
-    [keeper_metrics_store], with [metrics.store_max_bytes] captured at open.
+(** Canonical turn/heartbeat metric writer. Appends to
+    [keeper_metrics_store], whose size limit is [metrics.store_max_bytes].
     After the row is written it announces
     [Workspace_dataset_event.Keeper_metrics] for that keeper to the
     workspace's observers, and calls the observer of

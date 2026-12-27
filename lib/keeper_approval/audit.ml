@@ -37,10 +37,7 @@ let record_failure ~keeper_name ~site ?(id = "-") ?(event_type = "-") exn =
     Stored at [<base_path>/.masc/audit-approvals/YYYY-MM/DD.jsonl].
     Dashboard and workspace-scoped keeper runs pass [base_path] explicitly so approval
     history stays with the workspace that made the decision. *)
-let audit_stores_mu = Stdlib.Mutex.create ()
-
 let audit_io_mutex = Cross_context_mutex.create ()
-let audit_stores : (string, Dated_jsonl.t) Hashtbl.t = Hashtbl.create 4
 
 let recent_resolved_history_limit = 20
 (* Resolved-history bounds. The wall-clock window is what an operator reasons
@@ -350,25 +347,12 @@ let get_audit_store_with_root ~base_path () =
     Error (sanitized_write_failure_detail exn)
   in
   try
-    let canonical_masc_root = Fs_compat.realpath_lenient
-        (Filename.dirname (Dated_jsonl.Store.dir (audit_location ~base_path))) in
-    match
-      Stdlib.Mutex.protect audit_stores_mu (fun () ->
-        try
-          (Atomic.get store_create_probe) ~base_path;
-          Ok
-            (match Hashtbl.find_opt audit_stores base_path with
-               | Some store -> store
-               | None ->
-               let store = Dated_jsonl.open_store (audit_location ~base_path) in
-               Hashtbl.replace audit_stores base_path store;
-               store)
-        with
-        | Eio.Cancel.Cancelled _ as exn -> raise exn
-        | exn -> Error exn)
-    with
-    | Ok store -> Ok (store, canonical_masc_root)
-    | Error exn -> report_failure exn
+    let location = audit_location ~base_path in
+    let canonical_masc_root =
+      Fs_compat.realpath_lenient (Filename.dirname (Dated_jsonl.Store.dir location))
+    in
+    (Atomic.get store_create_probe) ~base_path;
+    Ok (Dated_jsonl.open_store location, canonical_masc_root)
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn -> report_failure exn
@@ -1437,7 +1421,6 @@ let list_recent_resolved
 
 module For_testing = struct
   let reset_store () =
-    Stdlib.Mutex.protect audit_stores_mu (fun () -> Hashtbl.clear audit_stores);
     Atomic.set store_create_probe (fun ~base_path:_ -> ());
     Atomic.set append_jsonl append_jsonl_durable
   ;;

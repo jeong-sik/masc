@@ -400,7 +400,9 @@ let test_keeper_gateway_spend_filters_by_reads_keeper () =
         (row_at ~ts:now ~agent:"alpha" ~turn:1 ~billing_source:"go-plus" ~allowance_usd:0.25);
       Dated_jsonl.append_at store ~ts:yesterday
         (row_at ~ts:yesterday ~agent:"beta" ~turn:1 ~billing_source:"go" ~allowance_usd:0.5));
-  let query = "{ keeperGatewaySpend(days: 2) { daysWithRows rows { keeperName } } }" in
+  (* Use 3 days so both [now] (30s ago) and [yesterday] stay inside the UTC
+     window even right after UTC midnight. *)
+  let query = "{ keeperGatewaySpend(days: 3) { daysWithRows rows { keeperName } } }" in
   let run ~caller ~reads_keeper =
     let answered = exec_ok ~config ~caller ~reads_keeper query in
     Alcotest.(check bool) "no errors" true (answered |> member "errors" = `Null);

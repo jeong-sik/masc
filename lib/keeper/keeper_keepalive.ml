@@ -1256,7 +1256,8 @@ let rec start_keepalive
           ~ctx
           ~reg
           ~keeper_name:live_meta.name
-          ~backend:live_meta.microvm_backend
+          ~backend:(Keeper_meta_contract.microvm_backend_for_profile
+              ~sandbox_profile:live_meta.sandbox_profile live_meta.microvm_backend)
           ~network_mode:live_meta.network_mode
           ~stop:board_stop;
         Eio_guard.protect

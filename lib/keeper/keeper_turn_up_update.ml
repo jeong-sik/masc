@@ -172,7 +172,9 @@ let deferral_blocker ~base_path (updated : keeper_meta) =
      | Keeper_types_profile_sandbox.Network_none
      | Keeper_types_profile_sandbox.Network_inherit -> None
      | Keeper_types_profile_sandbox.Network_policy ->
-       (match updated.microvm_backend, Atomic.get entry.egress_proxy with
+       let backend = Keeper_meta_contract.microvm_backend_for_profile
+           ~sandbox_profile:updated.sandbox_profile updated.microvm_backend in
+       (match backend, Atomic.get entry.egress_proxy with
         | Some backend, Some endpoint when Keeper_egress_lane.matches backend endpoint -> None
         | (Some _ | None), (Some _ | None) -> Some Policy_lane_without_egress_proxy))
 ;;
@@ -622,8 +624,7 @@ let update_keeper_with ~apply_profile ?(preserve_prompt_defaults = false)
       Keeper_manifest_patch.apply p.patch.sandbox_image
         (declared_or_live p.profile_defaults p.profile_defaults.sandbox_image old.sandbox_image);
     network_mode;
-    microvm_backend =
-      Keeper_meta_contract.microvm_backend_for_profile ~sandbox_profile p.profile_defaults;
+    microvm_backend = p.profile_defaults.microvm_backend;
     microvm_memory = p.profile_defaults.microvm_memory;
     microvm_cpus = p.profile_defaults.microvm_cpus;
     activation_mode;

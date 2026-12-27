@@ -205,9 +205,9 @@ val microvm_backend_of_profile_defaults :
 
 val microvm_backend_for_profile :
   sandbox_profile:Keeper_types_profile.sandbox_profile ->
-  Keeper_types_profile.keeper_profile_defaults -> Keeper_microvm_backend.t option
-(** Apply the host default only to a microVM. Use this before the first
-    keepalive launch as well as when applying a saved profile. *)
+  Keeper_microvm_backend.t option -> Keeper_microvm_backend.t option
+(** Select a runtime for dispatch and the keepalive proxy. A host default
+    must not turn into an explicit backend in a new Keeper's TOML. *)
 
 val missing_required_sandbox_profile_error :
   keeper_name:string ->

@@ -57,10 +57,35 @@ type update_outcome =
       ; diagnostics : string list
       }
 
+type history_root = Workspace_root | Source_root
+
 type previous_body =
   { content_revision : string
+  ; root : history_root
   ; path : string
   }
+
+let previous_body root revision =
+  let directory =
+    match root with
+    | Workspace_root -> Filename.concat Common.masc_dirname "skill-history"
+    | Source_root -> ".masc-skill-history"
+  in
+  let content_revision = Skill_reference.content_revision_to_string revision in
+  { content_revision; root; path = Filename.concat directory (content_revision ^ ".md") }
+;;
+
+let history_root_to_string = function
+  | Workspace_root -> "workspace"
+  | Source_root -> "source"
+;;
+
+let previous_fields previous =
+  [ "previous_content_revision", `String previous.content_revision
+  ; "previous_body_root", `String (history_root_to_string previous.root)
+  ; "previous_body_path", `String previous.path
+  ]
+;;
 
 type outcome =
   { update : update_outcome

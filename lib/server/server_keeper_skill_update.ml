@@ -140,34 +140,6 @@ let current_document ~base_path (reference : Skill_reference.t) = function
   | Recovery_required _ -> None
 ;;
 
-let history_directory = "skill-history"
-
-(* Content addressed: the revision is the digest of these bytes, so saving the
-   same text twice is the same file. *)
-let keep_previous_body (config : Workspace.config) ~revision source_text =
-  let masc_dir = Workspace.masc_dir config in
-  let directory = Filename.concat masc_dir history_directory in
-  let file = revision ^ ".md" in
-  match
-    Fs_compat.mkdir_p directory;
-    Keeper_fs.save_bytes_durable_atomic
-      ~ownership_root:masc_dir
-      (Filename.concat directory file)
-      source_text
-  with
-  | Ok () ->
-    Ok
-      { Update.content_revision = revision
-      ; path =
-          Filename.concat
-            (Filename.basename masc_dir)
-            (Filename.concat history_directory file)
-      }
-  | Error error -> Error (Keeper_fs.durable_write_error_to_string error)
-  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-  | exception exn -> Error (Printexc.to_string exn)
-;;
-
 (* The Board line an operator finds the overwritten text from. Keepers read the
    Board, so it does not name the new revision: a Keeper gets that one with its
    text. A receipt failure never fails the update it reports on. *)
@@ -179,8 +151,9 @@ let post_board_receipt ~actor (reference : Skill_reference.t) ~status
   let content =
     Printf.sprintf
       "[skill update receipt] %s — source=%s editor=%s status=%s \
-       previous_revision=%s previous_body=%s"
-      package source actor status previous.content_revision previous.path
+       previous_revision=%s previous_body_root=%s previous_body=%s"
+      package source actor status previous.content_revision
+      (Update.history_root_to_string previous.root) previous.path
   in
   match
     Board_dispatch.create_post
@@ -195,6 +168,7 @@ let post_board_receipt ~actor (reference : Skill_reference.t) ~status
            ; "editor", `String actor
            ; "status", `String status
            ; "previous_revision", `String previous.content_revision
+           ; "previous_body_root", `String (Update.history_root_to_string previous.root)
            ; "previous_body", `String previous.path
            ])
       ~visibility:Board.Internal
@@ -365,11 +339,14 @@ let update ~refresh (config : Workspace.config) (request : Update.request) =
     if String.equal loaded.source_text request.source_text
     then save ~refresh config request None
     else (
-      let revision =
-        Skill_reference.content_revision_to_string
-          request.reference.Skill_reference.content_revision
-      in
-      match keep_previous_body config ~revision loaded.source_text with
+      match
+        Server_skill_history.keep
+          ~base_path:config.base_path
+          ~source_root:config.base_path
+          ~anchor:Skill_source_config.Base_path
+          ~revision:request.reference.content_revision
+          loaded.source_text
+      with
       | Ok previous -> save ~refresh config request (Some previous)
       | Error reason ->
         Error

@@ -1,6 +1,5 @@
-import { append, field, gpTree, one, refs } from './gp-tree.mjs'
+import { append, attr, children, field, gpTree, one, refs } from './gp-tree.mjs'
 import { transfer } from './gp-transfer.mjs'
-import { alignVoices } from './gp-rhythm.mjs'
 import { copyBarSettings } from './gp-harmony-edit.mjs'
 import { relocateEvents } from './gp-continuity.mjs'
 import { arrangeEvents, copyEvents } from './gp-range-events.mjs'
@@ -10,6 +9,37 @@ import { pasteCopies } from './gp-paste-options.mjs'
 import { checkInstruments, checkWritten, insertion, instruments, rememberBars, selection } from './gp-range-structure.mjs'
 
 const clips = new WeakMap()
+
+// The GP reader chains each voice to the same numbered slot in the
+// following measure, including through empty measures. Change the width
+// of the staff once, preserving holes and every occupied slot.
+export function alignVoices(tree, staffSlot) {
+  const rows = tree.masters.map(master => {
+    const bar = tree.at(master, 'Bars', staffSlot)
+    return { master, slots: refs(bar, 'Voices') }
+  })
+  const width = rows.reduce((n, row) => Math.max(n, row.slots.findLastIndex(id => id !== '-1') + 1), 1)
+  for (const { master, slots } of rows) {
+    if (slots.length === width) continue
+    const measure = tree.at(master, 'Bars', staffSlot, true)
+    if (!measure) throw new Error('이 보표의 마디를 찾을 수 없습니다.')
+    while (slots.length < width) slots.push('-1')
+    tree.setLinks(measure, 'Voices', slots.slice(0, width))
+  }
+}
+
+// A bar reference has a single staff. A voice also belongs to one bar.
+// Clone both when duplicating a measure, while beats still use copy-on-write.
+export function anotherBar(tree, id, blank) {
+  if (id === '-1') return id
+  const bar = tree.create('Bars', tree.row('Bars', id))
+  if (blank) {
+    for (const tag of ['SimileMark', 'XProperties']) one(bar, tag)?.remove()
+    tree.setLinks(bar, 'Voices', Array(Math.max(1, refs(bar, 'Voices').length)).fill('-1'))
+  } else tree.setLinks(bar, 'Voices', refs(bar, 'Voices').map(voiceId =>
+    voiceId === '-1' ? voiceId : attr(tree.create('Voices', tree.row('Voices', voiceId)), 'id')))
+  return attr(bar, 'id')
+}
 
 export function copyWritten({ archiveId, tree, score }, first, last, { cut = false } = {}) {
   if (typeof archiveId !== 'symbol') throw new Error('복사할 악보를 다시 여세요.')
@@ -44,9 +74,13 @@ function arrange(tree, score, pieces, deleting) {
   } else arrangeEvents(tree, spans, score.tempo)
   const plan = [], masters = []
   for (const [piece, { start, end, clip }] of spans.entries()) {
-    const rows = clip ? clip.tree.masters.map(master => tree.doc.importNode(master, true))
-      : tree.masters.slice(start, end)
-    if (clip) {
+    let rows
+    if (!clip) rows = tree.masters.slice(start, end)
+    else if (clip.measure) {
+      rows = [clip.measure]
+      copyBarSettings(tree, tree.masters[start], tree, clip.measure)
+    } else {
+      rows = clip.tree.masters.map(master => tree.doc.importNode(master, true))
       rows.forEach((master, i) => copyBarSettings(clip.tree, clip.tree.masters[i], tree, master))
       transfer(clip.tree, tree, rows)
     }
@@ -97,6 +131,40 @@ export function deleteWritten(first, last) {
     selection(tree, score, first, last, 'delete')
     return arrange(tree, score, [span(0, first), span(last + 1, tree.masters.length)],
       { first, length: last - first + 1 })
+  }
+}
+
+// A single-bar duplicate shares its GPIF beats until either occurrence
+// changes. Use the same timeline as a passage paste for tempo, instruments,
+// mixer envelopes and holds. A sync point belongs to the original recording.
+export function editMeasure(index, op) {
+  if (op === 'remove') return deleteWritten(index, index)
+  return (tree, score) => {
+    const current = tree.masters[index], before = index + 1
+    if (!current) throw new Error('편집할 마디를 선택하세요.')
+    if (op !== 'insert' && op !== 'duplicate') throw new Error('마디 편집 방법을 선택하세요.')
+    if (op === 'duplicate') selection(tree, score, index, index, op)
+    insertion(tree, score, before)
+    const measure = current.cloneNode(true)
+    for (const key of ['Repeat', 'AlternateEndings', 'Directions', 'Section', 'DoubleBar']) one(measure, key)?.remove()
+    tree.setLinks(measure, 'Bars', refs(current, 'Bars').map(id => anotherBar(tree, id, op === 'insert')))
+    const length = tree.masters.length
+    if (op === 'insert') {
+      one(measure, 'Fermatas')?.remove()
+      current.after(measure)
+      relocateEvents(tree, before, 1)
+      const plan = rememberBars(score, 0, length)
+      plan.splice(before, 0, { added: true })
+      return checkWritten(children(one(tree.root, 'MasterBars'), 'MasterBar'), plan)
+    }
+    const [original] = rememberBars(score, index, before)
+    const clip = {
+      measure, tempo: score.tempo, events: copyEvents(tree, index, before, tree.doc, false),
+      mix: copyMixSpan(tree, score, index, before),
+      written: [{ ...original, start: false, count: 0, endings: 0, implicit: false, opening: null,
+        labels: { ...original.labels, section: [] } }],
+    }
+    return arrange(tree, score, [span(0, before), span(index, before, clip), span(before, length)])
   }
 }
 

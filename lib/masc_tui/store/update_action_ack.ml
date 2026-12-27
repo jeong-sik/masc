@@ -240,7 +240,7 @@ let task_create ~now ~modal_submission_id =
   numbered_mcp ~now ~modal_submission_id ~kind:Nav.Task_create_form
     ~label:(Say.make ~ko:"작업 생성 완료" ~en:"Task created")
 
-let goal_measure ~now ~modal_submission_id ~target =
+let goal_measure ~now ~modal_submission_id ~(target : Nav.goal_measure_target) =
   numbered_mcp ~now ~modal_submission_id ~kind:(Nav.Goal_measure_form target)
     ~label:(Say.make ~ko:("측정값을 기록했습니다 · " ^ target.goal_id)
               ~en:("Measurement recorded · " ^ target.goal_id))

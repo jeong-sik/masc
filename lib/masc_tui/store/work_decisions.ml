@@ -122,7 +122,7 @@ let goal_measure_target (m : Model.t) : (Nav.goal_measure_target, Say.t) result 
         Error (Say.make ~ko:"목표의 성공 기준을 다시 읽어 주세요."
                  ~en:"Reload the goal criterion before recording a value.")
     | Some { id; criterion_revision = Some criterion_revision; _ }, Some workspace ->
-        Ok { goal_id = id; criterion_revision;
+        Ok { Nav.goal_id = id; criterion_revision;
              workspace_base_path = workspace.base_path; workspace_masc_root = workspace.masc_root }
 
 let request_goal_complete_guarded ~now (m : Model.t) (g : Wire_goals.goal) =

@@ -196,7 +196,7 @@ let save_goal (form : Form.t) ~id =
          expected_workspace = Model.expected_workspace_of form.m;
        })
 
-let record_goal_measurement (form : Form.t) target =
+let record_goal_measurement (form : Form.t) (target : Nav.goal_measure_target) =
   let say = Say.resolve form.m.lang in
   let* current = Work_decisions.goal_measure_target form.m |> Result.map_error say in
   let* () =

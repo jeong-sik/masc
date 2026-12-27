@@ -1,4 +1,4 @@
-import { sourceSecondsAtTick } from '../arrangement.mjs'
+import { sourceSecondsAtTick } from '../midi-source-playback.mjs'
 import { midiSourcePattern } from '../midi-source.mjs'
 import { scorePerformance } from '../score-performance.mjs'
 import { beatIn } from './gp-beat-selection.mjs'

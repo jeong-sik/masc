@@ -44,9 +44,6 @@ module Hardening : sig
   val read_only_rootfs_args : string list
   (** The docker flags that mount the container root read-only. *)
 
-  val tmpfs_mount : unit -> string
-  (** Derived: ["/tmp:rw,nosuid,nodev,noexec,size=<tmpfs_size>"]. *)
-
   val seccomp_profile_env : string
   val seccomp_profile_toml_key : string
 

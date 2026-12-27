@@ -46,9 +46,6 @@ module Hardening = struct
 
   let read_only_rootfs_args = [ "--read-only" ]
 
-  let tmpfs_mount () =
-    Printf.sprintf "/tmp:rw,nosuid,nodev,noexec,size=%s" (tmpfs_size ())
-
   let seccomp_profile_env = "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE"
   let seccomp_profile_toml_key = "sandbox.seccomp_profile"
 

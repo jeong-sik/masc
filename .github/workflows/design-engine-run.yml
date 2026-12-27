@@ -24,8 +24,9 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: live }
-          - { os: ubuntu-24.04, what: lift-again }
+          - { os: ubuntu-24.04, what: heard }
+          - { os: macos-26, what: heard }
+          - { os: ubuntu-24.04, what: planted-count }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

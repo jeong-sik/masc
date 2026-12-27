@@ -192,6 +192,9 @@ importers:
       '@coderline/alphatab':
         specifier: 1.8.4
         version: 1.8.4
+      '@cp949/wasm-media-encoders':
+        specifier: 1.2.0
+        version: 1.2.0
       '@leeoniya/ufuzzy':
         specifier: ^1.0.19
         version: 1.0.19
@@ -370,6 +373,10 @@ packages:
   '@coderline/alphatab@1.8.4':
     resolution: {integrity: sha512-VN5rfTZZWgA63Ny1aDKCp02k3Qm9CHhg4Q9AnK0kHm7G+fNDNZo36TeToPDFoJ6VpB9+AHcCrHwHFUP1tKqdsw==}
     engines: {node: '>=6.0.0'}
+
+  '@cp949/wasm-media-encoders@1.2.0':
+    resolution: {integrity: sha512-4SDlqoOd5hFX5ymlW9JPNDzUqTKQ+MUVgw5SenK7ICrKsX8ncIHlImYbVWXThulbcbVMJfj9Bm3ysT9Fm7UrIg==}
+    engines: {node: '>=22.18.0'}
 
   '@csstools/color-helpers@6.0.2':
     resolution: {integrity: sha512-LMGQLS9EuADloEFkcTBR3BwV/CGHV7zyDxVRtVDTwdI2Ca4it0CCVTT9wCkxSgokjE5Ho41hEPgb8OEUwoXr6Q==}
@@ -2039,6 +2046,8 @@ snapshots:
       css-tree: 3.2.1
 
   '@coderline/alphatab@1.8.4': {}
+
+  '@cp949/wasm-media-encoders@1.2.0': {}
 
   '@csstools/color-helpers@6.0.2': {}
 

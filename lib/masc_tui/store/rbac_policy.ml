@@ -582,6 +582,7 @@ let route_access_of_keymap_action : Keymap.action -> Rbac.route_access =
   | Keymap.Toggle_expand
   | Keymap.Refresh
   | Keymap.Copy_selected
+  | Keymap.Copy_board_post_number
   | Keymap.Open_external
   | Keymap.Toggle_zoom
   | Keymap.Cycle_memory_view
@@ -1046,6 +1047,7 @@ let route_access_of_keymap_action_in_model (m : Model.t) (act : Keymap.action) :
   | Keymap.Toggle_expand
   | Keymap.Refresh
   | Keymap.Copy_selected
+  | Keymap.Copy_board_post_number
   | Keymap.Open_external
   | Keymap.Toggle_zoom
   | Keymap.Cycle_memory_view

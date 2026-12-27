@@ -94,23 +94,21 @@ val sweep_stale_durable_locks : base_path:string -> stale_lock_sweep_report
     whose target, companion lease record, or declared Keeper still exists. *)
 
 type stale_current_task_sweep_report =
-  { removed_legacy_root : bool
-  ; removed_stale_pointers : int
+  { removed_stale_pointers : int
   ; kept_active_pointers : int
   ; skipped_backlog_unavailable : bool
   ; failed : int
   }
 
 val sweep_stale_current_tasks : base_path:string -> stale_current_task_sweep_report
-(** Remove the retired [<base_path>/.masc/current_task] regular file if owned
-    by the effective UID, and remove
+(** Remove
     [<base_path>/.masc/current_tasks/<64-hex>] regular pointer files owned by
     the effective UID whose trimmed task ID is empty or not active
     ([Todo | Claimed | InProgress | AwaitingVerification]) in the primary
     [<base_path>/.masc/tasks/backlog.json]. Captures candidate pointer
     identities before reading the backlog so pointers created afterward are
-    never unlinked, serializes each unlink (including the legacy root file)
-    under {!Task.Planning_eio.with_pointer_lock}, and re-verifies regular-file
+    never unlinked, serializes each unlink under
+    {!Task.Planning_eio.with_pointer_lock}, and re-verifies regular-file
     identity ([dev], [ino], [size], [mtime], [ctime]), content, and backlog
     state immediately before unlinking. Fails closed without unlinking on
     identity changes, non-regular or unowned entries, or when the primary

@@ -1,11 +1,13 @@
 // How a length goes from a narrow screen to a wide one. A page can let it step
 // at one width or at several, and let it grow between two. A foundation lets it
 // grow in a straight line, and between the same two widths for all of its lines.
+import { turnsIn } from '../between.ts'
 import type { Browser } from '../eyes/browser.ts'
 import type { Span } from '../expression.ts'
 import { deep, parted, type Term } from '../syntax.ts'
 import { USUAL_SCREEN } from '../values.ts'
 import { askedAt } from './ask.ts'
+import { PRIVATE, type Statement } from './places.ts'
 
 /** What a length was on a screen of this width. */
 export interface Stop { readonly width: number; readonly px: number }
@@ -32,8 +34,10 @@ export const screenText = ({ narrow, wide }: Span): string => `${narrow}px..${wi
 
 /** Between the phone and the desk. */
 export const TABLET = 768
-/** The widths to look at beside the two ends. */
-export const widthsBetween = (narrow: number, wide: number): number[] => [TABLET].filter(width => width > narrow && width < wide)
+/** The widths to look at beside the two ends: a tablet, and both sides of each width at which the style sheets change. */
+export function widthsBetween(said: readonly Statement[], narrow: number, wide: number): number[] {
+  return [...new Set([TABLET, ...turnsIn(rulesOf(said)).flatMap(turn => [turn, turn + 1])])].filter(width => width > narrow && width < wide).sort((a, b) => a - b)
+}
 
 /** The three parts of every clamp() among the terms of a text, each as a text by itself. Words name the function, too, with nothing in it. */
 export const clampsIn = (text: string, terms: readonly Term[]): string[][] =>
@@ -65,5 +69,14 @@ export async function endsOf(browser: Browser, clamps: readonly (readonly string
   const endAt = (width: number, outwards: (n: number) => number) => (isEnd(Math.round(width)) ? Math.round(width) : outwards(width * 100) / 100)
   return { ...USUAL_SCREEN, narrow: endAt(from, Math.floor), wide: endAt(to, Math.ceil) }
 }
+/** The two widths that style sheets are read between: those of their lengths, or the usual ones. */
+export async function screenOf(browser: Browser, said: readonly Statement[]): Promise<Span> {
+  const ends = await endsOf(browser, said.flatMap(({ region: { text }, declaration: { property, terms } }) => (property.startsWith(PRIVATE) ? [] : clampsIn(text, terms))))
+  if (!ends) return USUAL_SCREEN
+  // A length that steps becomes one that grows. It is what it was on the usual two only where it has come to its ends there, with its step in between.
+  const { narrow, wide } = USUAL_SCREEN, isWithin = ends.narrow >= narrow && ends.wide <= wide
+  return turnsIn(rulesOf(said)).filter(turn => turn >= Math.min(narrow, ends.narrow) && turn < Math.max(wide, ends.wide)).every(turn => isWithin && turn >= ends.narrow && turn < ends.wide) ? ends : USUAL_SCREEN
+}
+const rulesOf = (said: readonly Statement[]) => new Set(said.flatMap(s => s.declaration.within))
 /** A part of a function as a text by itself. */
 const summed = (text: string, part: readonly Term[]): string => { const [first] = part, last = part.at(-1); return first && last ? `calc(${text.slice(first.from, last.to)})` : '' }

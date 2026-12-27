@@ -171,8 +171,11 @@ export async function emulate(page: Pick<Page, 'call'>, frame: Frame, wasPhone =
   await page.call('Emulation.setEmulatedMedia', media)
 }
 
+/** Tells a page something before it is laid out for any frame. */
+type Begins = (page: Page) => Promise<unknown>
+
 /** Opens a page and lays this out in it. What it asks for beside itself goes into `refused`. */
-async function load(browser: Browser, html: string, refused: string[]): Promise<Page> {
+async function load(browser: Browser, html: string, refused: string[], begins: Begins | undefined): Promise<Page> {
   const page: Page = await browser.open()
   try {
     await page.call('Page.enable')
@@ -201,13 +204,15 @@ async function load(browser: Browser, html: string, refused: string[]): Promise<
     if (errorText) throw new Error(`the page was not laid out: ${String(errorText)}`)
     while (!loads.includes(loaderId)) await page.once('Page.lifecycleEvent')
     await page.run(drawAll, false)
+    await begins?.(page)
     return page
   } catch (problem) { await page.close().catch(() => undefined); throw problem }
 }
 
-export async function draw(browser: Browser, html: string): Promise<Drawing> {
+/** One drawing can take more than one page, so what a page has to know goes into `begins`. */
+export async function draw(browser: Browser, html: string, begins?: Begins): Promise<Drawing> {
   const refused: string[] = []
-  let page = await load(browser, html, refused), phone = false, faces = ''
+  let page = await load(browser, html, refused, begins), phone = false, faces = ''
   const shoot = async (clip: Region, scale: number, format: Record<string, unknown>) => {
     const left = await page.run(holdLeft, FAR)
     // Told to look beyond its window, Chromium hands the page its settings anew before it draws. Up to version 158 the mouse of
@@ -231,7 +236,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
     // WORKAROUND: up to Chromium 158 a page does not get its mouse back on a machine that has none (crbug.com/581922008). A new page has one.
     if (wasPhone && !phone && !(await page.run(() => matchMedia('(pointer: fine)').matches))) {
       const old = page
-      page = await load(browser, html, refused)
+      page = await load(browser, html, refused, begins)
       await old.close()
       if (faces) await wear()
       await emulate(page, frame)

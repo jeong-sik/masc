@@ -52,9 +52,9 @@ function apart(one: Colour, other: Colour): number {
 }
 /** Less than a step of 8 bits is wide, and more than the digits of a browser leave out. */
 const EXACT = 2e-4, ALIKE = 1e-3
-const solid = (colour: Colour): Colour => ({ ...colour, a: 1 })
+export const solid = (colour: Colour): Colour => ({ ...colour, a: 1 })
 /** As a person writes a share. */
-const share = (part: number): string => `${Number((part * 100).toFixed(2))}%`
+export const share = (part: number): string => `${Number((part * 100).toFixed(2))}%`
 
 function paintText(colour: Colour): string {
   const hex = toHex(solid(colour)), exact = fromHex(hex)
@@ -102,6 +102,9 @@ function faceOf(terms: readonly Term[]): Value | undefined {
   })
   return families.some(f => !f || TAKEN_ON.test(f)) ? undefined : { kind: 'face', families }
 }
+/** Any words could be the names of families. These surely are. */
+const areFamilies = (terms: readonly Term[]) => terms.some(t => t.kind === 'string' || (t.kind === 'word' && GENERIC.has(t.text.toLowerCase())))
+
 type Points = readonly [number, number, number, number]
 /** The curves that CSS Easing 1 has names for. */
 const CURVES: Readonly<Record<string, Points>> = { linear: [0, 0, 1, 1], ease: [0.25, 0.1, 0.25, 1], 'ease-in': [0.42, 0, 1, 1], 'ease-out': [0, 0, 0.58, 1], 'ease-in-out': [0.42, 0, 0.58, 1] }
@@ -160,6 +163,26 @@ export function valueOf(sort: Sort, text: string, comes: Comes): Value | undefin
   }
 }
 
+/** The sorts that a value can be of by its look alone, where nothing says what it is for. */
+export function sortsOf(text: string, comes: Comes): Sort[] {
+  const terms = termsOf(text), [first] = terms, { colour, time } = comes(text), parts = terms.map(t => comes(text.slice(t.from, t.to)))
+  if (colour) return ['colour']
+  if (time) return ['time']
+  if (first?.kind === 'number' && first.unit === 'deg') return ['angle']
+  if (areFamilies(terms)) return ['face']
+  return parts.some(c => c.colour) && parts.filter(c => c.length).length > 1 ? ['shadow'] : ['curve', 'space']
+}
+
+/** In ms, as long as a fast screen shows one picture. Whoever switches movement off writes a time such as 0.01ms, so that its end is still told. */
+const PICTURE = 1000 / 120
+/** Whether somebody decided a value that is written out. Nothing, what nobody can see, a share of what is around it and a nudge back are no decisions. */
+export function isDecision(sort: Sort, value: Value): boolean {
+  if (value.kind === 'colour') return value.colour.a > 0
+  if (value.kind !== 'number') return true
+  const { unit, wide } = value
+  return unit !== '%' && !(sort === 'size' && unit === 'em') && (sort === 'track' ? wide !== 0 : wide > (sort === 'time' ? PICTURE : 0))
+}
+
 const CLOSE = 0.005
 /** Whether two values look the same. */
 export function same(a: Value, b: Value): boolean {
@@ -178,7 +201,7 @@ export function joined(narrow: Value, wide: Value): Value | undefined {
 }
 
 /** A shadow whose colour is written so. */
-const cast = ({ x, y, blur }: Extract<Value, { readonly kind: 'shadow' }>, colour: string): string => `shadow(${[x, y, blur].map(textOf).join(', ')}, ${colour})`
+export const cast = ({ x, y, blur }: Extract<Value, { readonly kind: 'shadow' }>, colour: string): string => `shadow(${[x, y, blur].map(textOf).join(', ')}, ${colour})`
 
 /** A value as a foundation writes it. */
 export function textOf(value: Value): string {

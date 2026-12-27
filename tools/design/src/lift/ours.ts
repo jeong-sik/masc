@@ -7,6 +7,9 @@ import type { Value } from '../expression.ts'
 import { type Branch, isBranch, isList, type Json, type Tokens, under, wordsUnder } from './dtcg.ts'
 import { OWN, same } from './value.ts'
 
+/** What went out for people and for Tailwind says less than the lines that it was made of. */
+export const MADE_HERE = 'Design Studio wrote this file itself. The foundation.txt beside it has the lines as they were written, with every reason and promise, so take that text for the foundation. Where it is gone, import the DESIGN.md or the foundation.css that came with it'
+
 /** What is said of the promises where a file of ours has none in it. */
 export const UNKEPT = 'This file does not say them. Where the foundation had lines that begin with keep, they stand in foundation.txt and DESIGN.md beside it.'
 

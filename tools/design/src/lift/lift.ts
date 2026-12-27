@@ -4,11 +4,13 @@ import type { Browser } from '../eyes/browser.ts'
 import { refuse } from '../expression.ts'
 import type { Answers, Lift } from '../protocol.ts'
 import { answerOf, type Lifted } from './account.ts'
+import { fromCss } from './css.ts'
 import { fromDesignMd } from './design-md.ts'
+import { fromTailwind, holdsTheme } from './tailwind.ts'
 import { fromTokens } from './tokens.ts'
 
 /** What is read so far. A question can name others, too. */
-const READ = ['tokens', 'design.md'] as const
+const READ = ['css', 'tokens', 'tailwind', 'design.md'] as const
 export type From = (typeof READ)[number]
 export const isRead = (from: Lift['from']): from is From => READ.some(one => one === from)
 
@@ -17,13 +19,16 @@ function textOf(bytes: Uint8Array): string {
   catch { return refuse('this is no text in UTF-8, so nothing was read; save it in UTF-8 and import it again') }
 }
 
-function readAs(from: From, text: string, name: string, browser: Browser): Promise<Lifted> {
+function readAs(from: From, text: string, name: string, lang: string, browser: Browser): Promise<Lifted> {
   switch (from) {
+    // A style sheet for Tailwind is CSS to whoever has it, and has its values in a theme.
+    case 'css': return (holdsTheme(text) ? fromTailwind : fromCss)(text, name, lang, browser)
     case 'tokens': return fromTokens(text, name, browser)
+    case 'tailwind': return fromTailwind(text, name, lang, browser)
     case 'design.md': return fromDesignMd(text, name, browser)
   }
 }
 
-export async function lift(from: From, bytes: Uint8Array, name: string, browser: Browser): Promise<Answers['lift']> {
-  return answerOf(await readAs(from, textOf(bytes), name, browser))
+export async function lift(from: From, bytes: Uint8Array, name: string, lang: string, browser: Browser): Promise<Answers['lift']> {
+  return answerOf(await readAs(from, textOf(bytes), name, lang, browser))
 }

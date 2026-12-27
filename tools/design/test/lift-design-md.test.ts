@@ -18,7 +18,7 @@ after(() => eyes?.close())
 
 /** What a file comes to: its values and why they are so, and what was told of. */
 async function read(source: string) {
-  const { foundation = '', lost } = await lift('design.md', Buffer.from(source), 'clay', eyes), { read: { definitions, about }, values } = decided(foundation)
+  const { foundation = '', lost } = await lift('design.md', Buffer.from(source), 'clay', 'en', eyes), { read: { definitions, about }, values } = decided(foundation)
   const reasons = new Map(definitions.map(d => [d.name, d.because]))
   const is = (name: string) => { const value = values.get(name); return value && `${textOf(value.light)}${value.dark ? ` | dark: ${textOf(value.dark)}` : ''}` }
   return { foundation, about, is, because: (name: string) => reasons.get(name), told: lost.map(l => `${l.what}. ${l.say}`).join('\n') }

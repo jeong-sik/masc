@@ -3,7 +3,7 @@
 //   node tools/design/cli.ts draw page.html --foundation f.txt --frames 390,1440 --out drawn
 //   node tools/design/cli.ts draw f.txt                a foundation that has no page yet, in use; f.txt stands for a page wherever one is drawn
 //   node tools/design/cli.ts carry page.html slow-bread@1.0.0 --foundation f.txt --out releases
-//   node tools/design/cli.ts lift tokens.json slow-bread --out lifted   a foundation read off a .json of tokens or a DESIGN.md
+//   node tools/design/cli.ts lift site.css slow-bread --out lifted   a foundation read off a .css, a .json of tokens or a DESIGN.md
 //   node tools/design/cli.ts values f.txt
 //   node tools/design/cli.ts cross f.txt --colour g.txt --type h.txt --name both
 //   node tools/design/cli.ts read page.html e12        the twelfth element, as it is written
@@ -157,11 +157,11 @@ async function draw(sheet: string, release?: Pick<Release, 'name' | 'version'>):
 const linesOf = (lost: readonly Loss[]): string => lost.map(({ in: where, what, outcome, say: why }) => `${outcome} in ${where}: ${what}. ${why}\n`).join('')
 
 /** What a file is read as, by its ending. */
-const READ_AS: Readonly<Record<string, From>> = { '.json': 'tokens', '.md': 'design.md' }
+const READ_AS: Readonly<Record<string, From>> = { '.css': 'css', '.json': 'tokens', '.md': 'design.md' }
 
 async function read(path: string, name: string): Promise<void> {
   const from = READ_AS[extname(path).toLowerCase()] ?? stop(`${path} has none of these endings: ${Object.keys(READ_AS).join(' ')}`), bytes = await readFile(path), browser = await started()
-  const made = await lift(from, bytes, name, browser).catch((problem: unknown) => { if (problem instanceof Refusal) return problem; throw problem }).finally(() => browser.close())
+  const made = await lift(from, bytes, name, values.lang, browser).catch((problem: unknown) => { if (problem instanceof Refusal) return problem; throw problem }).finally(() => browser.close())
   if (made instanceof Refusal) return stop(`${path}: ${made.message}`)
   const { foundation, say: account, lost } = made, files = { txt: foundation, 'lost.txt': linesOf(lost) }
   await mkdir(values.out, { recursive: true })
@@ -240,7 +240,7 @@ async function look(sheet: string): Promise<void> {
 }
 
 const [verb, file, more] = positionals
-if (!file) stop('usage: cli.ts draw page.html | draw foundation.txt | carry page.html name@1.0.0 | lift tokens.json name | look page.html --state focus | look page.html --stress long | look page.html --moments 0,200,400 | look page.html --cases cases | differ page.html edits | values foundation.txt | cross foundation.txt --colour other.txt | read page.html e12 | edit page.html edits')
+if (!file) stop('usage: cli.ts draw page.html | draw foundation.txt | carry page.html name@1.0.0 | lift site.css name | look page.html --state focus | look page.html --stress long | look page.html --moments 0,200,400 | look page.html --cases cases | differ page.html edits | values foundation.txt | cross foundation.txt --colour other.txt | read page.html e12 | edit page.html edits')
 else switch (verb) {
   case 'draw': await draw(file); break
   case 'carry': {

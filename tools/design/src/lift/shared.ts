@@ -10,6 +10,7 @@ const ALL = [
   ['edge', 'space'], ['gap.tight', 'space'], ['gap', 'space'], ['gap.wide', 'space'], ['gap.section', 'space'], ['measure', 'measure'],
   ['radius', 'radius'], ['radius.control', 'radius'], ['rule.width', 'line'], ['quick', 'time'], ['slow', 'time'], ['ease', 'curve'],
 ] as const
+export type Role = (typeof ALL)[number][0]
 
 /** By a name as CSS has it. `at` is its place among them. */
 const KNOWN = new Map(ALL.map(([role, sort], at) => [dashed(role), { role, sort, at }] as const))

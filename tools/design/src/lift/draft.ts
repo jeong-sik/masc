@@ -11,7 +11,7 @@ import type { Course } from './course.ts'
 import { tellAll, type Told } from './told.ts'
 import { same, textOf } from './value.ts'
 
-interface Said { readonly light: string; readonly dark: string | undefined }
+export interface Said { readonly light: string; readonly dark: string | undefined }
 export interface Line extends Course {
   readonly name: string
   readonly facet: Facet
@@ -42,9 +42,10 @@ export function draft({ name, about, screen }: Head, lines: readonly Line[]): Dr
     const left = lines.filter(l => !refused.has(l)), wrong = new Map<Line, string>(), definitions: Definition[] = []
     if (left.some(ranges)) {
       const { made } = readRow(`${SCREEN} = ${screen}`, 0, undefined)
-      if (made && isDefinition(made)) definitions.push(made)
+      if (made && isDefinition(made)) definitions.push({ ...made, because: left.find(l => l.name === SCREEN)?.because })
     }
     left.forEach((line, i) => {
+      if (line.name === SCREEN) return
       const { light, dark } = (plainly.has(line) ? undefined : line.made) ?? { light: textOf(line.light), dark: line.dark && textOf(line.dark) }
       const { made, wrong: why } = readRow(`${line.name} = ${light}${dark === undefined ? '' : ` | dark: ${dark}`}`, i + 1, line.facet)
       if (made && isDefinition(made)) definitions.push({ ...made, because: line.because }); else wrong.set(line, why ?? 'it is no value')

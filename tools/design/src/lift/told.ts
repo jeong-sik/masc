@@ -1,10 +1,15 @@
 // What did not come along from where a foundation was read, in sentences.
+import { cssName } from '../css.ts'
 import type { Span, Value } from '../expression.ts'
 import type { Outcome } from '../loss.ts'
 import { deep, termsOf } from '../syntax.ts'
 import type { Comes } from './ask.ts'
-import type { Stays } from './choices.ts'
+import type { Choice, Stays } from './choices.ts'
+import type { Decision } from './decisions.ts'
 import type { Sort } from './decides.ts'
+import type { Line } from './draft.ts'
+import { wasMade } from './lines.ts'
+import { pictured, type Readings } from './readings.ts'
 import { GENERIC, isVivid, textOf } from './value.ts'
 import { grown, stepsOf, type Stop, TABLET } from './widths.ts'
 
@@ -60,3 +65,17 @@ export function grew(lines: readonly Went[], screen: Span): Told[] {
   const off = each.flatMap(({ name, light, went }) => { const was = went.find(stop => stop.width === TABLET)?.px, is = grown(light, screen, TABLET); return was !== undefined && Math.abs(was - is) >= SEEN ? [`${name} is ${px(is)} and was ${px(was)}`] : [] })
   return [...steps.values(), ...tellAll(off, 'approximated', `Here a length grows in a straight line from ${screen.narrow}px to ${screen.wide}px.`, `on a screen ${TABLET}px wide`)]
 }
+
+/** The custom properties that have another name in the foundation, each with that name. */
+export const calledAnew = (decisions: readonly Decision[]): string[] => decisions.flatMap(({ name, choices: [{ own }] }) => (own === undefined || own === cssName(name) ? [] : [`${own} is ${name}`]))
+
+/** What the lines say in other words than the style sheets did. */
+export function reworded(decisions: readonly Decision[], lines: readonly Line[], plainly: ReadonlySet<Line>, readings: Readings): Told[] {
+  const itself = new Set(lines.filter(l => !l.made || plainly.has(l)).map(l => l.name)), alone = decisions.filter(d => itself.has(d.name))
+  const from = ({ own, places }: Choice) => pictured(readings).flatMap(({ rooted, comes }) => (own === undefined ? places.map(p => p.text) : rooted[own] === undefined ? [] : [rooted[own]]).map(text => [text, comes] as const))
+  return [...anew(alone.map(({ name, choices }) => ({ name, from: choices.flatMap(from) }))), ...tellAll(alone.filter(wasMade).map(d => d.name), 'frozen', ALONE)]
+}
+
+export const noted = (notes: readonly string[]): Told[] =>
+  tellAll(notes, 'dropped', 'They stood beside values that are lines of the foundation now. One that tells why can be written there after the word because.', 'comments')
+export const askedFor = (addresses: readonly string[]): Told[] => tellAll(addresses, 'dropped', 'It asks for them from elsewhere, and nothing was fetched. What they style or show was not read.')

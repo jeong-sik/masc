@@ -137,8 +137,8 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
       const { files, lost } = await carry({ name, version, story, lang, foundation, sheet: specimen ? undefined : html, parts, assets, page: drawn, drawings }, withCustomWhole(fonts, customFonts)).catch(heavy), packed = tar(files)
       return { tar: await bytes.put(packed), bytes: packed.length, files: files.map(f => ({ name: f.name, bytes: f.data.length })), lost }
     },
-    lift: async ({ from, bytes: name, name: called }) => (isRead(from)
-      ? inTurn(async () => lift(from, await bytes.find(name, 'what is to be read'), called, eyes).catch(unread))
+    lift: async ({ from, bytes: name, name: called, lang }) => (isRead(from)
+      ? inTurn(async () => lift(from, await bytes.find(name, 'what is to be read'), called, lang, eyes).catch(unread))
       : refuse('bad_question', `this program does not read "${from}" yet`)),
   }
 }

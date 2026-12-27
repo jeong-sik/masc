@@ -2,6 +2,7 @@
 // function and space of colours, and it is the one that draws.
 import type { Browser } from '../eyes/browser.ts'
 import { termsOf } from '../syntax.ts'
+import type { Statement } from './places.ts'
 
 /** The kinds of value that a text is tried as, each with one that nobody writes. */
 const KINDS = {
@@ -10,24 +11,33 @@ const KINDS = {
 } as const
 /** What a text comes to as each kind of value that it is: a length in px, a time in seconds, a colour in OKLab, and once more as the browser keeps it. */
 export type Come = Readonly<Partial<Record<keyof typeof KINDS, string>>>
-const kinds = Object.keys(KINDS)
+export const kinds = Object.keys(KINDS)
 /** By the text of any term, what the browser says of it. */
 export type Comes = (text: string) => Come
 
 /** A text and each part of it. One that stands alone is a text of its own, too, where there is a space beside it. */
 export const withParts = (text: string): string[] => [...new Set([text, ...termsOf(text).map(t => text.slice(t.from, t.to))])]
-function comesFrom(texts: readonly string[], come: readonly Come[]): Comes {
+export function comesFrom(texts: readonly string[], come: readonly Come[]): Comes {
   const known = new Map(texts.map((text, i) => [text, come[i]] as const))
   return text => { const is = known.get(text); if (!is) throw new Error(`the browser was not asked about ${text}`); return is }
 }
 
+/** Which of these declarations the browser takes. It passes over the others, as if they were not there. */
+export async function taken(browser: Browser, said: readonly Statement[]): Promise<boolean[]> {
+  const page = await browser.open()
+  try {
+    return await page.run((all: readonly (readonly [string, string])[]) => all.map(([property, value]) => CSS.supports(property, value)),
+      said.map(({ region, declaration: { property, value } }) => [property, region.text.slice(value.from, value.to)] as const))
+  } finally { await page.close() }
+}
+
 /** The custom properties that `ask` tries a text with. */
-const tries: readonly PropertyDefinition[] = Object.entries(KINDS).map(([kind, [syntax, initialValue]]) => ({ name: `--come-${kind}`, syntax, initialValue, inherits: false }))
+export const tries: readonly PropertyDefinition[] = Object.entries(KINDS).map(([kind, [syntax, initialValue]]) => ({ name: `--come-${kind}`, syntax, initialValue, inherits: false }))
 /** Tells the browser of custom properties, once for a page. Runs inside it. */
-function register(all: readonly PropertyDefinition[]): void { for (const one of all) CSS.registerProperty(one) }
+export function register(all: readonly PropertyDefinition[]): void { for (const one of all) CSS.registerProperty(one) }
 
 /** What each of these texts comes to in the page as it is laid out now. Runs inside the page, and leaves it as it was. */
-function ask(texts: readonly string[], kinds: readonly string[]): Come[] {
+export function ask(texts: readonly string[], kinds: readonly string[]): Come[] {
   const host = document.createElement('div'), e = document.createElement('i')
   // The styles of the page do not reach in here.
   host.style.setProperty('display', 'none', 'important')

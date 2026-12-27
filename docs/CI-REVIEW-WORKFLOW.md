@@ -236,8 +236,24 @@ run URL. Stack size and time of day do not trigger a full run. Release
 candidates still need every stage of `release-candidate.yml` at the candidate SHA.
 After a restack, two runs can check the same PR merge ref and merge commit.
 At the top of the stack, the first attempts of these `synchronize` runs queue
-only their `changes` jobs together. Either run can select its tests first.
+their `changes` jobs together. Either run can select its tests first.
 Each run keeps its own required checks.
+
+For same-repository stacks targeting main, `type-check` jobs for one
+merge ref, commit and diff base also run in sequence. The second job installs
+its own dependencies. It compares the checkout, diff base, runner image,
+architecture, system packages, opam packages and compiler configuration
+with those of the job that finished first. GitHub reports the digest of
+the single uncompressed input file. The job reads only artifact metadata.
+
+Both the earlier job and its actual `dune build @check` step must have
+succeeded. The second job links that run in its summary and can omit only
+the repeated compilation. It still runs any selected radio program tests.
+An incomplete lookup, a missing or different input file, a retry, or a
+third run means compiling again. A reused check cannot supply another
+result. A failed build or a runner with different system packages can
+therefore lengthen the time to the final verdict. Manual runs, ordinary
+PRs and release branches compile independently.
 
 Once one `changes` job succeeds, the other can use an OCaml suite, dashboard
 job or full Alphatex stack job queued, running or successful for the same

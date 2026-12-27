@@ -13,6 +13,11 @@ import unittest
 WORKFLOW = Path(__file__).resolve().parents[3] / ".github/workflows/pr-type-check.yml"
 
 
+def step_command(name: str) -> str:
+    block = WORKFLOW.read_text().split(f"      - name: {name}\n", 1)[1]
+    return textwrap.dedent(block.split("        run: |\n", 1)[1].split("\n\n", 1)[0])
+
+
 class CleanupTests(unittest.TestCase):
     preview = "Check for unfinished runs on a lower layer"
     write = "Stop the runs of this pull request's older heads"
@@ -23,8 +28,7 @@ class CleanupTests(unittest.TestCase):
 
     def execute(self, step: str, *runs: Mapping[str, object], more: int = 0,
                 failure: bool = False) -> tuple[str, str]:
-        block = WORKFLOW.read_text().split(f"      - name: {step}\n", 1)[1]
-        command = textwrap.dedent(block.split("        run: |\n", 1)[1].split("\n\n", 1)[0])
+        command = step_command(step)
         # No token or network. Capture the actual cancellation requests.
         client = """
 gh() {
@@ -79,11 +83,53 @@ gh() {
 
 
 class TypeCheckTargetTests(unittest.TestCase):
+    def identify(self, **changes: str) -> tuple[int, bytes | None]:
+        runner = """
+git() { echo "$CHECKOUT"; }
+dpkg-query() { echo "$SYSTEM"; }
+opam() {
+  case "$1" in
+    list) echo "$PACKAGES"; return "$OPAM_STATUS";;
+    *) echo "$*";;
+  esac
+}
+sha256sum() { python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest(), " -")'; }
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {
+                "PATH": os.environ["PATH"], "RUNNER_TEMP": tmp, "GITHUB_REPOSITORY": "owner/repo",
+                "GITHUB_REF": "refs/pull/11/merge", "CHECKOUT": "merge", "GITHUB_SHA": "merge",
+                "HEAD_SHA": "head", "SINCE": "base", "ImageOS": "ubuntu24", "ImageVersion": "v1",
+                "RUNNER_ARCH": "X64", "DUNE_JOBS": "4", "PACKAGES": "dune.1", "SYSTEM": "gcc 14",
+                "OPAM_STATUS": "0", **changes,
+            }
+            result = subprocess.run(["bash", "-c", runner + step_command("Identify the stack type-check inputs")],
+                                    env=env, capture_output=True, text=True)
+            path = Path(tmp, "stack-dune-inputs.sha256")
+            return result.returncode, path.read_bytes() if path.exists() else None
+
+    def test_only_identical_build_inputs_can_match(self) -> None:
+        status, expected = self.identify()
+        self.assertEqual(status, 0)
+        self.assertTrue(expected)
+        self.assertEqual(self.identify(), (0, expected))
+        for key in ("GITHUB_REF", "SINCE", "HEAD_SHA", "ImageVersion", "ImageOS", "RUNNER_ARCH",
+                    "DUNE_JOBS", "PACKAGES", "SYSTEM"):
+            with self.subTest(key=key):
+                code, actual = self.identify(**{key: "other"})
+                self.assertEqual(code, 0)
+                self.assertIsNotNone(actual)
+                self.assertNotEqual(actual, expected)
+        self.assertNotEqual(self.identify(CHECKOUT="other", GITHUB_SHA="other")[1], expected)
+
+    def test_partial_dependencies_and_wrong_checkouts_cannot_publish_inputs(self) -> None:
+        for change in ({"OPAM_STATUS": "5"}, {"ImageVersion": ""}, {"CHECKOUT": "old-main"}):
+            code, actual = self.identify(**change)
+            self.assertNotEqual(code, 0)
+            self.assertIsNone(actual)
+
     def test_a_restored_main_checkout_cannot_supply_a_release_only_check(self) -> None:
-        step = WORKFLOW.read_text().split(
-            "      - name: Type-check the tree (dune build @check)\n        run: |\n", 1
-        )[1]
-        command = textwrap.dedent(step.split("\n      - ", 1)[0]).rstrip()
+        command = step_command("Type-check the tree (dune build @check)")
         # Model a release merge that lacks an API available in cached main.
         # The compiler stand-in fails on release and passes on main, so
         # checking the wrong checkout would otherwise give a false green.

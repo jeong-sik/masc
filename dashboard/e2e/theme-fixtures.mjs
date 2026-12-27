@@ -5,6 +5,7 @@ import { once } from 'node:events'
 import { previewFetch } from '../fixtures/browser-schedules/requests.ts'
 import { observerHeaders } from '../fixtures/observer/headers.ts'
 import boardList from '../src/__generated__/BoardListQuery.graphql.ts'
+import boardPost from '../src/__generated__/BoardPostQuery.graphql.ts'
 import boardFeed from '../src/__generated__/FeedBoardPostsQuery.graphql.ts'
 import inboxGoals from '../src/__generated__/InboxGoalsQuery.graphql.ts'
 import { fakeBoard, fakePost } from '../src/test-support/board-graphql.ts'
@@ -54,7 +55,7 @@ export const boardSearch = {
   match: fakePost('today', { title: searchTerm + '의 관측', body: '새벽에 본 하늘' }),
   other: fakePost('yesterday', { title: '어제의 기록', body: '저녁 산책' }),
 }
-const boardReads = new Map([boardList, boardFeed].map(({ params }) => [params.name, params.text]))
+const boardReads = new Map([boardList, boardPost, boardFeed].map(({ params }) => [params.name, params.text]))
 
 async function query(url, init) {
   const data = fields => Response.json({ data: fields })

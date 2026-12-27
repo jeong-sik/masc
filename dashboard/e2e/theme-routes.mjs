@@ -240,6 +240,20 @@ async function checkView(page, choose, view, result, captureTheme, screenshot) {
   }
   delete result.current
   assert.equal(colours.size, PICTURE_THEMES.length, 'Content colours must change with each theme')
+  if (path === ROUTE.knowledgeBoard) {
+    // The first row supplies the heading immediately. Opening the row must
+    // also show the article, which only the detail query supplies.
+    await main.locator('button.kn-board-row').click(wait)
+    const article = main.locator('.kn-detail-pad > article').filter({ hasText: boardSearch.match.body })
+    await article.waitFor(wait)
+    result.board.detail = await article.evaluate(el => ({
+      width: el.getBoundingClientRect().width,
+      overflow: el.scrollWidth - el.clientWidth,
+    }))
+    assert.ok(result.board.detail.width > 0)
+    assert.equal(result.board.detail.overflow, 0)
+    await screenshot('-detail')
+  }
   const failures = await main.locator(
     '.ap-error[role=alert]:visible, .ap-inline-alert--err:visible, .kn-notice--err:visible, .wk-notice--err:visible, ' +
     '[data-testid=addon-subscriptions-unread]:visible, [data-testid=connector-load-error-panel]:visible',
@@ -278,7 +292,7 @@ export async function checkRoutes({ page, choose, size, directory, capture, erro
     const captureTheme = PICTURE_THEMES[index % PICTURE_THEMES.length]
     const finish = recordFailedReads(page, result)
     try {
-      await checkView(page, choose, view, result, captureTheme, () => capture(page, join(folder, id)))
+      await checkView(page, choose, view, result, captureTheme, (suffix = '') => capture(page, join(folder, id + suffix)))
     } catch (error) {
       result.error = String(error)
       const failure = [size, path, id, result.current, result.error].join(' ')

@@ -11,8 +11,8 @@ let with_base f =
   let base = Unix.realpath (Filename.temp_dir "stdio-binding-" "") in
   Fun.protect ~finally:(fun () -> Unix.rmdir base) (fun () -> f base)
 
-let guest ?(connect = 1) ?(sessions = 1) base =
-  Remote.of_agent_socket ~base_path:base ~keeper_name ~remote_root:"/work"
+let guest ?(connect = 1) ?(sessions = 1) ?(make = Remote.of_agent_socket) base =
+  make ~base_path:base ~keeper_name ~remote_root:"/work"
     ~gh_config_dir:"/control/gh" ~injected_env:[] ~env_allowlist:["VALUE"]
     ~connect_timeout_sec:connect ~max_concurrent_sessions:sessions
     ~container_name:"reader-guest" ~shim_path:"/bin/masc-exec-shim"
@@ -59,6 +59,10 @@ let test_prepared_recipe_survives_storage_and_input_mutation () =
     (Request.matches_binding (prepare ~env (guest base)) captured);
   check bool "endpoint admission policy belongs to the recipe" false
     (Request.matches_binding (prepare ~env:[|"VALUE=original"|] (guest ~sessions:2 base)) captured);
+  check bool "the same socket with another protocol cannot reuse a binding" false
+    (Request.matches_binding
+       (prepare ~env:[|"VALUE=original"|] (guest ~make:Remote.of_firecracker_socket base))
+       captured);
   check bool "another Keeper cannot borrow the recipe" true
     (Request.validate_binding restored ~base_path:base ~keeper_name:"other"
        ~expected_argv:argv = Error Request.Owner_mismatch);

@@ -511,7 +511,7 @@ let test_mismatched_peer_receipts_are_not_authoritative () =
 
 (* Scripted guest peer: exercises the real host/MCP ownership path without
    claiming that this local listener enforced a VM sandbox. *)
-let test_guest_mcp_uses_socket_without_process_runtime () =
+let test_guest_mcp_uses_socket_without_process_runtime connection () =
   let module Relay = Exec_ssh_protocol.Relay in
   with_fixture @@ fun fixture ->
   Process_eio.reset_for_testing ();
@@ -521,7 +521,10 @@ let test_guest_mcp_uses_socket_without_process_runtime () =
   Eio_context.with_test_env ~net ~clock ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw @@ fun () ->
   let socket = Filename.concat fixture.dir "guest.sock" in
   let expected = Keeper_guest_socket.{uid=502;gid=20} in
-  let endpoint = Remote.of_agent_socket ~base_path:fixture.dir ~keeper_name:"guest-stdio"
+  let make = match connection with
+    | Keeper_guest_socket.Published_socket -> Remote.of_agent_socket
+    | Keeper_guest_socket.Firecracker_vsock -> Remote.of_firecracker_socket in
+  let endpoint = make ~base_path:fixture.dir ~keeper_name:"guest-stdio"
       ~remote_root:fixture.root ~gh_config_dir:fixture.root ~injected_env:[] ~env_allowlist:[]
       ~connect_timeout_sec:1 ~max_concurrent_sessions:1 ~container_name:"scripted-guest"
       ~shim_path:!shim ~host_socket:socket ~expected in
@@ -531,6 +534,13 @@ let test_guest_mcp_uses_socket_without_process_runtime () =
   let admitted = ref false and half_closed = ref false and probes = ref 0 and calls = ref 0 in
   let listening = Eio.Net.listen ~sw ~backlog:4 net (`Unix socket) in
   let answer peer =
+    (match connection with
+     | Keeper_guest_socket.Published_socket -> ()
+     | Keeper_guest_socket.Firecracker_vsock ->
+       let command = Printf.sprintf "CONNECT %d\n" Relay.vsock_port in
+       check string "each connection negotiates the guest port" command
+         (read_exact peer (String.length command));
+       Eio.Flow.copy_string "OK 1073741825\n" peer);
     let send chunk = Eio.Flow.copy_string (Relay.encode chunk) peer in
     send (Relay.Hello {relay_version=Relay.version;
       source_identity=Source_identity.current;root_read_only=true;
@@ -644,7 +654,10 @@ let () =
         test_case "typed dispatch decline sends no request" `Quick test_dispatch_decline_sends_no_request;
         test_case "dispatch hook cannot redirect carrier cwd" `Quick test_dispatch_hook_cannot_redirect_carrier_cwd;
         test_case "actual shim MCP preserves two full results" `Quick test_actual_shim_mcp_retains_full_results;
-        test_case "guest MCP uses socket without process runtime" `Quick test_guest_mcp_uses_socket_without_process_runtime;
+        test_case "guest MCP uses socket without process runtime" `Quick
+          (test_guest_mcp_uses_socket_without_process_runtime Keeper_guest_socket.Published_socket);
+        test_case "Firecracker MCP negotiates the probe and interactive session" `Quick
+          (test_guest_mcp_uses_socket_without_process_runtime Keeper_guest_socket.Firecracker_vsock);
         test_case "raw stdout exceeds capture bounds without rewrite" `Quick test_binary_output_is_neither_capped_nor_rewritten;
         test_case "endpoint lease lasts through session cleanup" `Quick test_lease_lasts_through_carrier_cleanup;
         test_case "primary exception survives receipt callback failure" `Quick test_primary_exception_survives_receipt_failure;

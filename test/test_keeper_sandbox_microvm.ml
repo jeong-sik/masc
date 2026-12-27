@@ -5220,7 +5220,9 @@ let test_running_guest_is_a_remote_endpoint () =
   | Error message -> Alcotest.fail message
   | Ok endpoint ->
     (match Masc.Keeper_sandbox_remote.carrier endpoint with
-     | Masc.Keeper_sandbox_remote.Guest_agent { host_socket = reached; expected } ->
+     | Masc.Keeper_sandbox_remote.Guest_agent { host_socket = reached; expected; connection } ->
+       Alcotest.(check bool) "Apple uses its published socket" true
+         (connection = Masc.Keeper_guest_socket.Published_socket);
        Alcotest.(check string) "reaches the socket the guest publishes" host_socket reached;
        (* [create_minimal] runs as 0:0, so this is the runtime's own pair
           the agent's hello must report rather than a value the endpoint

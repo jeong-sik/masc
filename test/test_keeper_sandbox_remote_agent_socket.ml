@@ -150,7 +150,7 @@ let rec serve ~net ~agent_socket mode index client =
     serve ~net ~agent_socket (if index = 0 then Relay_all else mode) index client
 
 (* Each connection is closed when its handler returns. *)
-let proxy ~sw ~net ~agent_socket ~mode socket =
+let proxy ~sw ~net ~connection ~agent_socket ~mode socket =
   let listening = Eio.Net.listen ~sw ~backlog:8 net (`Unix socket) in
   let accepted = ref 0 in
   Eio.Fiber.fork_daemon ~sw (fun () ->
@@ -158,15 +158,25 @@ let proxy ~sw ~net ~agent_socket ~mode socket =
       Eio.Net.accept_fork ~sw listening ~on_error:ignore (fun client _ ->
         let index = !accepted in
         incr accepted;
+        (match connection with
+         | Keeper_guest_socket.Published_socket -> ()
+         | Keeper_guest_socket.Firecracker_vsock ->
+           let request = Printf.sprintf "CONNECT %d\n" Relay.vsock_port in
+           check string "vsock request" request (read_exact client (String.length request));
+           Eio.Flow.copy_string "OK 1073741824\n" client);
         serve ~net ~agent_socket mode index client);
       loop ()
     in
     loop ());
   fun () -> !accepted
 
-let endpoint ?(connect_timeout_sec = connect_timeout_sec) ?(expected = expected) ~host_socket () =
+let endpoint ?(connection = Keeper_guest_socket.Published_socket)
+    ?(connect_timeout_sec = connect_timeout_sec) ?(expected = expected) ~host_socket () =
   let { root; _ } = the_agent () in
-  Remote.of_agent_socket ~base_path:root ~keeper_name:keeper ~remote_root:root
+  let make = match connection with
+    | Keeper_guest_socket.Published_socket -> Remote.of_agent_socket
+    | Keeper_guest_socket.Firecracker_vsock -> Remote.of_firecracker_socket in
+  make ~base_path:root ~keeper_name:keeper ~remote_root:root
     ~gh_config_dir:(Filename.concat (Filename.concat root keeper) ".config/gh")
     ~injected_env:[] ~env_allowlist:[] ~connect_timeout_sec ~max_concurrent_sessions:2
     ~container_name:guest_name ~shim_path:"/opt/masc-exec-shim/masc-exec-shim" ~host_socket
@@ -188,16 +198,17 @@ type session =
   ; connections : unit -> int  (* connections the proxy accepted *)
   }
 
-let with_proxy ?(mode = Relay_all) ?connect_timeout_sec f =
+let with_proxy ?(connection = Keeper_guest_socket.Published_socket)
+    ?(mode = Relay_all) ?connect_timeout_sec f =
   let { socket = agent_socket; _ } = the_agent () in
   with_temp_dir
   @@ fun dir ->
   let host_socket = Filename.concat dir "proxy.sock" in
   with_eio
   @@ fun ~sw ~net ~clock ->
-  let connections = proxy ~sw ~net ~agent_socket ~mode host_socket in
+  let connections = proxy ~sw ~net ~connection ~agent_socket ~mode host_socket in
   f
-    { endpoint = endpoint ?connect_timeout_sec ~host_socket ()
+    { endpoint = endpoint ~connection ?connect_timeout_sec ~host_socket ()
     ; now = (fun () -> Eio.Time.now clock)
     ; sleep = Eio.Time.sleep clock
     ; connections
@@ -246,9 +257,9 @@ let describe = function
 let need_effect_box () =
   if not (Exec_shim.effect_box_supported ()) then skip ()
 
-let test_a_request_runs_through_the_agent () =
+let test_a_request_runs_through_the_agent connection () =
   need_effect_box ();
-  with_proxy
+  with_proxy ~connection
   @@ fun session ->
   let streamed_stdout = Buffer.create 16
   and streamed_stderr = Buffer.create 16 in
@@ -402,7 +413,8 @@ let test_a_probe_outside_eio_reaches_no_agent () =
 let test_an_agent_socket_guest_is_carried_by_its_agent () =
   let endpoint = endpoint ~host_socket:"/nonexistent/guest.sock" () in
   (match Remote.carrier endpoint with
-   | Remote.Guest_agent { host_socket; expected = owner } ->
+   | Remote.Guest_agent { host_socket; expected = owner; connection } ->
+     check bool "agent speaks first" true (connection = Keeper_guest_socket.Published_socket);
      check string "the host socket" "/nonexistent/guest.sock" host_socket;
      check (pair int int) "the owner its hello must report"
        (expected.Keeper_guest_socket.uid, expected.Keeper_guest_socket.gid)
@@ -415,9 +427,10 @@ let test_an_agent_socket_guest_is_carried_by_its_agent () =
 (* A route names the agent's socket and owner, so a captured read authority
    does not outlive a change of either. *)
 let test_a_route_names_the_agent_socket_and_owner () =
-  let route ?expected host_socket =
+  let route ?connection ?expected host_socket =
     Yojson.Safe.to_string
-      (Keeper_sandbox_remote_lane.microvm_endpoint_route (endpoint ?expected ~host_socket ()))
+      (Keeper_sandbox_remote_lane.microvm_endpoint_route
+         (endpoint ?connection ?expected ~host_socket ()))
   in
   let other_owner =
     { Keeper_guest_socket.uid = expected.Keeper_guest_socket.uid + 1
@@ -426,6 +439,9 @@ let test_a_route_names_the_agent_socket_and_owner () =
   in
   check bool "another socket is another route" false
     (String.equal (route "/guest-a.sock") (route "/guest-b.sock"));
+  check bool "a different socket protocol is another route" false
+    (String.equal (route "/guest-a.sock")
+       (route ~connection:Keeper_guest_socket.Firecracker_vsock "/guest-a.sock"));
   check bool "another owner is another route" false
     (String.equal (route "/guest-a.sock") (route ~expected:other_owner "/guest-a.sock"))
 
@@ -452,6 +468,34 @@ let test_an_agent_that_answers_is_adopted () =
     match ask_agent (host_socket_of session) with
     | Agent.Agent_answered -> ()
     | other -> fail (describe_check other))
+
+let test_firecracker_checks_and_retires_the_boot () =
+  let connection = Keeper_guest_socket.Firecracker_vsock in
+  let { root; _ } = the_agent () in
+  with_proxy ~connection @@ fun session ->
+  let host_socket = host_socket_of session in
+  (match Agent.check_firecracker_agent ~host_socket ~expected
+      ~connect_budget_sec:(float_of_int connect_timeout_sec) ~budget_sec:timeout_sec with
+   | Agent.Agent_answered -> ()
+   | other -> fail (describe_check other));
+  (match Remote.For_testing.run_probe session.endpoint with
+   | Ok major ->
+     check int "probe over negotiated vsock" Exec_ssh_protocol.protocol_version
+       (Exec_ssh_protocol.int_of_major major)
+   | Error detail -> fail detail);
+  let probe_state () = (Remote.report (endpoint ~connection ~host_socket ())).probe in
+  Remote.forget_firecracker_guest ~base_path:root ~container_name:"different-guest";
+  (match probe_state () with
+   | Remote.Probe_answered _ -> ()
+   | Remote.Probe_not_asked | Remote.Probe_failed _ ->
+     fail "another guest's teardown lost the current probe");
+  Remote.forget_firecracker_guest ~base_path:root ~container_name:guest_name;
+  check bool "later handles start without the retired probe" true
+    (probe_state () = Remote.Probe_not_asked);
+  match (Remote.report session.endpoint).probe with
+  | Remote.Probe_answered _ -> ()
+  | Remote.Probe_not_asked | Remote.Probe_failed _ ->
+    fail "teardown erased an in-flight handle's guest observation"
 
 (* The real agent runs as this test's ids, which the Keeper's are not. *)
 let test_an_agent_whose_hello_is_refused_is_replaced () =
@@ -507,7 +551,9 @@ let () =
   run ~argv:[| Sys.argv.(0) |] "keeper sandbox remote agent socket"
     [ ( "agent socket"
       , [ test_case "a request runs through the agent" `Quick
-            test_a_request_runs_through_the_agent
+            (test_a_request_runs_through_the_agent Keeper_guest_socket.Published_socket)
+        ; test_case "a Firecracker request reaches the shim over vsock" `Quick
+            (test_a_request_runs_through_the_agent Keeper_guest_socket.Firecracker_vsock)
         ; test_case "a probe reads the shim through the agent" `Quick
             test_a_probe_reads_the_shim_through_the_agent
         ; test_case "the payload budget is the shim's" `Quick
@@ -534,6 +580,8 @@ let () =
     ; ( "attach check"
       , [ test_case "an agent that answers is adopted" `Quick
             test_an_agent_that_answers_is_adopted
+        ; test_case "Firecracker checks the shim and retires its boot" `Quick
+            test_firecracker_checks_and_retires_the_boot
         ; test_case "an agent whose hello is refused is replaced" `Quick
             test_an_agent_whose_hello_is_refused_is_replaced
         ; test_case "a socket with no agent is replaced" `Quick

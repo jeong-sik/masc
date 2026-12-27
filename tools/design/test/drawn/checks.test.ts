@@ -34,6 +34,9 @@ const heading = (style: string, words: string) => `<h1 style="font-size:26px;${s
 const capitals = (tag: string, style: string, words: string) => `<${tag} style="display:block;text-box:trim-both cap alphabetic;${style}">${words}</${tag}>`
 const letterStack = capitals('header', `position:relative;z-index:1;margin:0 -20px;padding:12px 20px 4px;background:${DARK};color:${PALE};font:700 40px/1 sans-serif`, 'Slow Bread') +
   [-9, -3, -3].map(top => capitals('b', `margin-top:${top}px;font:700 140px/1 sans-serif`, 'H')).join('')
+/** Words close to the upper and lower side of a box, and such at the left and right side of one, on a band that does not hold them. */
+const onBand = (band: string, fill: string) => `<div style="position:relative;padding:20px"><i style="position:absolute;inset:0;background:${band}"></i>
+  ${['1px 12px', '12px 0'].map(room => capitals('b', `position:relative;width:max-content;margin-bottom:20px;padding:${room};background:${fill}`, 'FRESH BREAD')).join('')}</div>`
 // The same line at eight places between two pixels.
 const sparks = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75].map(y => `<svg style="position:absolute;left:20px;top:${20 + y * 41}px" width="200" height="40">
   <path d="M0 9L200 31" fill="none" stroke="#777" stroke-width="1.5"/></svg>`).join('')
@@ -94,6 +97,8 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['a pale line of a chart behind its number', [],
     `<div style="position:relative;height:60px;background:linear-gradient(${PALE} 19px, #eadfce 19px 20px, transparent 20px)"><b style="position:absolute;left:40px;top:8px">4.4</b></div>`],
   ['words on the upper and the lower line of their box', ['touch.line'], capitals('p', `width:max-content;padding:1px 12px;border:1px solid ${DARK}`, 'FRESH BREAD')],
+  ['words at the sides of boxes that nobody sees, on a band in the same colour', [], onBand('#f1b92b', '#f1b92b')],
+  ['words at the sides of boxes in the colour of the page, on a band of another one', ['touch', 'touch.line'], onBand('#f1b92b', PALE)],
   ['a line under a word that is as long as the word, and a box that leaves 3px above and below its words', [],
     `<p>${capitals('a', `display:inline-block;padding-bottom:1px;border-bottom:1px solid ${DARK}`, 'FRESH BREAD')}</p>${capitals('p', `width:max-content;padding:3px 12px;border:1px solid ${DARK}`, 'FRESH BREAD')}`],
   ['a line that ends in an ellipsis beside a price', [],

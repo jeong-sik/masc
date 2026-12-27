@@ -35,6 +35,12 @@ test('a specimen is held to the promises that its colours can keep, and not to t
   assert.deepEqual(kiln.read.promises.filter(isJudged).map(p => p.measure), ['contrast', 'area'])
 })
 
+test('colophon entries on one line share one row height across mixed scripts', () => {
+  const { html } = pageFor(BLANK, kiln, 'en')
+  assert.match(html, /\.facet p \{ display: flex; flex-wrap: wrap; gap: 0 1\.4em \}/)
+  assert.doesNotMatch(html, /\.entry \{ display: inline-block/)
+})
+
 test('each text in a lead that is told gets the room that its own letters take, and one that has it keeps the lead', () => {
   const week = decided(`foundation week
 type

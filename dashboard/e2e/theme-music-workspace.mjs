@@ -1,6 +1,52 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { importer } from '@coderline/alphatab'
+import { palettes } from './theme-music-canvases.mjs'
+
+async function checkColors(app) {
+  const samples = await app.evaluate(async ({ host, blackHead }, colors) => {
+    const root = document.documentElement
+    const before = root.dataset.localPalette
+    const keys = Object.keys(colors[0]).filter(key => key !== 'id').map(key => '--palette-' + key)
+    const saved = keys.map(key => [key, root.style.getPropertyValue(key), root.style.getPropertyPriority(key)])
+    function sample() {
+      const paper = host.querySelector('[data-gp=paper]')
+      const head = [...paper.querySelectorAll('g.at > text')].find(el => el.textContent === blackHead)
+      const button = host.querySelector('[data-gp=palette]')
+      return {
+        ink: getComputedStyle(head).fill,
+        panel: getComputedStyle(button).backgroundColor,
+        selected: [...host.querySelectorAll('[data-overview=cell][aria-selected=true]')]
+          .map(el => [el.dataset.track, el.dataset.bar]),
+        tick: host.querySelector('[data-gp=transport]').dataset.tick,
+        visible: [button, paper, host.querySelector('[data-gp=overview]')].every(el => el.clientHeight > 0),
+      }
+    }
+    const initial = sample(), changed = []
+    try {
+      for (const { id, ...values } of colors) {
+        if (id !== root.dataset.localPalette) root.dataset.localPalette = id
+        for (const [key, value] of Object.entries(values)) root.style.setProperty('--palette-' + key, value)
+        await new Promise(requestAnimationFrame)
+        changed.push(sample())
+      }
+    } finally {
+      if (before === undefined) delete root.dataset.localPalette
+      else root.dataset.localPalette = before
+      for (const [key, value, priority] of saved) root.style.setProperty(key, value, priority)
+    }
+    await new Promise(requestAnimationFrame)
+    return { initial, changed, restored: sample() }
+  }, palettes)
+  assert.deepEqual(samples.restored, samples.initial)
+  assert.equal(samples.initial.visible, true)
+  assert.equal(samples.initial.tick, '4050')
+  assert.deepEqual(samples.initial.selected.filter(([track]) => track === '0'), [['0', '0'], ['0', '1']])
+  assert.equal(new Set(samples.changed.map(s => s.ink)).size, palettes.length)
+  assert.equal(new Set(samples.changed.map(s => s.panel)).size, palettes.length)
+  for (const { ink, panel, ...other } of samples.changed)
+    assert.deepEqual({ ...other, ink, panel }, { ...samples.initial, ink, panel })
+}
 
 export async function checkWorkspace(page, app, dialog, pick, action, control, download, directory, size) {
   const palette = key => pick('palette').locator('[data-palette="' + key + '"]')
@@ -15,6 +61,7 @@ export async function checkWorkspace(page, app, dialog, pick, action, control, d
   await show('Palette', true)
   await show('Overview', true)
   await show('Inspector', true)
+  await pick('profile').selectOption('score-tab')
   await cell(0, 0).click()
   assert.equal(await cell(0, 0).getAttribute('data-filled'), 'true')
   await palette('durationEighth').click()
@@ -79,6 +126,7 @@ export async function checkWorkspace(page, app, dialog, pick, action, control, d
   await transport('pause').click()
   assert.deepEqual(await app.evaluate(({ transport: { tick, countIn, loop } }) => ({ tick, countIn, loop })),
     { tick: 4050, countIn: false, loop: { startTick: 0, endTick: 7680 } })
+  await checkColors(app)
   await pick('commands').scrollIntoViewIfNeeded()
   await palette('durationQuarter').scrollIntoViewIfNeeded()
   await dialog.screenshot({ path: join(directory, size + '-gp-workspace.png') })

@@ -93,6 +93,11 @@ it('says how many places need a person, and nothing of it when none does', () =>
   // The login, the card of the Keepers without a model, the job and the model that does not fit.
   expect(headlineOf({ services: [makeService('codex', [login])], keepers, orders, jobs: [makeJob('stuck', [luna])] })).toContain('조치할 곳 4')
   expect(headlineOf({ orders: [makeOrder('main', [luna])] })).not.toContain('조치할 곳')
+  // A patch whose order is gone gets no answer. One that names an order there is does.
+  const judging = (name: string, order: string) => ({ id: name, name, orders: [order], followsDefault: false })
+  const patched = headlineOf({ orders: [makeOrder('main', [luna])], patches: [judging('fine', 'main'), judging('lost', 'gone')] })
+  expect(patched).toContain('조치할 곳 1')
+  expect(patched).toContain('「lost」')
 })
 
 it('names a program that is not on the computer, and neither promises an answer nor asks for a login', () => {

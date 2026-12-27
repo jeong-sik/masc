@@ -281,6 +281,13 @@ let test_an_order_a_patch_calls_is_used () =
     { settings with patches = [ calls_trial; patch "panel" ~follows_default:true ] }
   in
   let names order = List.map (fun (p : patch) -> p.name) (Models_rows.patches settings order) in
+  Alcotest.(check (pair (list string) (list string))) "one whose order is gone is astray"
+    ([], [ "judge" ])
+    ( Models_rows.patches_astray settings,
+      Models_rows.patches_astray
+        { settings with
+          orders = List.filter (fun (o : order) -> o.name <> "trial") settings.orders
+        } );
   Alcotest.(check (list (list string))) "a patch that names no order calls the default one"
     [ [ "panel" ]; [ "judge" ]; [] ]
     (List.map names [ "main"; "trial"; "old-main" ])

@@ -55,6 +55,15 @@ let patches_naming (settings : Wire_models.t) name =
     (fun (patch : patch) -> if names_order name patch then Some patch.name else None)
     settings.patches
 
+let patches_astray (settings : Wire_models.t) =
+  let is_there name =
+    List.exists (fun (o : order) -> String.equal o.name name) settings.orders
+  in
+  List.filter_map
+    (fun (patch : patch) ->
+      if List.for_all is_there patch.orders then None else Some patch.name)
+    settings.patches
+
 let without_order (settings : Wire_models.t) =
   List.filter (fun (k : keeper) -> Option.is_none k.order) settings.keepers
 

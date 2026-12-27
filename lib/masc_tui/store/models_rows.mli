@@ -71,6 +71,10 @@ val patches_naming : Wire_models.t -> string -> string list
 (** The names of those that have this order written in them. No change of the order
     reaches them. *)
 
+val patches_astray : Wire_models.t -> string list
+(** The names of those with an order written in them that is not there. Nobody answers what
+    they ask of it. *)
+
 val walkers : Wire_models.t -> string -> keeper list
 (** The Keepers that walk an order. *)
 

@@ -256,3 +256,29 @@ it('rolls back a dangling beat reference detected on reread and never duplicates
   editor.undo()
   expect(beat(editor).chord).toBeNull()
 })
+
+it('preserves diagram metadata on a display-only edit without changing another reference', () => {
+  const original = guitar(':2 0.1 r')
+  original.edit(setChord(at, f))
+  const shared = beat(original).chordId
+  original.edit(linkChord(second, shared))
+  original.edit(tree => {
+    const diagram = one(items(staffNode(tree))[0], 'Diagram')
+    append(diagram, 'PrivateProperty', 'keep')
+    append(append(diagram, 'Chord'), 'KeyNote').setAttribute('step', 'F')
+  })
+  const editor = reopen(original)
+  const { get } = panel(editor)
+  get('showFingering').click()
+  get('save').click()
+  const next = reopen(editor)
+  expect(beat(next).chord.showFingering).toBe(false)
+  expect(beat(next, 1).chord.showFingering).toBe(true)
+  expect(beat(next, 1).chordId).toBe(shared)
+  expect(beat(next).chordId).not.toBe(shared)
+  for (const item of items(staffNode(next.current.tree))) {
+    const diagram = one(item, 'Diagram')
+    expect(attr(one(one(diagram, 'Chord'), 'KeyNote'), 'step')).toBe('F')
+    expect(one(diagram, 'PrivateProperty').textContent).toBe('keep')
+  }
+})

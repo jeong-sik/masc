@@ -83,6 +83,19 @@ class Provision(unittest.TestCase):
             validate_plan(self.request, self.store)
         self.assertFalse((self.store / "volumes").exists())
 
+    def test_preflight_refuses_a_foreign_volume_without_changing_it(self) -> None:
+        plan = validate_plan(self.request, self.store)
+        self.assertFalse(provision.check_work_drive(plan, self.store))
+        parent = self.store / "volumes" / self.base
+        parent.parent.mkdir(mode=0o700)
+        parent.mkdir(mode=0o700)
+        disk = parent / "alice.ext4"
+        disk.symlink_to(self.config)
+        with self.assertRaises(ValueError):
+            provision.check_work_drive(plan, self.store)
+        self.assertTrue(disk.is_symlink())
+        self.assertEqual(self.config.read_bytes(), b"remote_root=/masc-work\n")
+
     def test_only_explicit_tap_reaches_the_vmm(self) -> None:
         request = {**self.request, "dns": "192.0.2.1",
                    "labels": {**self.labels, "masc.mcp.network": "inherit"}}
@@ -92,8 +105,10 @@ class Provision(unittest.TestCase):
         directory.mkdir(parents=True)
         (directory / "alice.toml").write_text(
             'tap="tap-k1"\naddress="192.0.2.2/30"\ngateway="192.0.2.1"\n')
-        with patch.object(provision, "_format", self.make_disk):
+        with (patch.object(provision, "_format", self.make_disk),
+              patch("boot_plan._check_tap") as check):
             boot = self._boot("online", request)
+            check.assert_called_once_with("tap-k1")
         self.assertEqual(boot["network-interfaces"], [{"iface_id": "eth0", "host_dev_name": "tap-k1"}])
 
     def test_immutable_inputs_decide_guest_reuse(self) -> None:

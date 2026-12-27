@@ -117,7 +117,17 @@ def _network(store: Path, labels: Mapping[str, str], dns: object) -> Tap | None:
     gateway = IPv4Address(text(cfg, "gateway"))
     if gateway not in address.network or gateway == address.ip:
         raise ValueError("TAP gateway must be a separate address on the guest network")
+    _check_tap(name)
     return Tap(name, address, gateway)
+
+
+def _check_tap(name: str) -> None:
+    # Linux if_tun.h. Firecracker can create TAPs if run with elevated
+    # capabilities. Only accept an interface the operator has already made.
+    iff_tap = 0x0002
+    flags = Path("/sys/class/net") / name / "tun_flags"
+    if not (int(flags.read_text().strip(), 0) & iff_tap):
+        raise ValueError("configured network interface is not a TAP")
 
 
 @dataclass(frozen=True, slots=True)

@@ -26,8 +26,7 @@ def check_dependencies() -> None:
     _mkfs()
 
 
-def _private_dir(path: Path) -> None:
-    path.mkdir(mode=0o700, exist_ok=True)
+def _check_private_dir(path: Path) -> None:
     info = path.lstat()
     if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
             or stat.S_IMODE(info.st_mode) != 0o700):
@@ -59,16 +58,33 @@ def _format(target: Path, *, size: int, source: Path) -> None:
         os.fsync(disk.fileno())
 
 
-def _work_drive(plan: BootPlan, store: Path) -> Path:
-    volumes = store / "volumes"
-    parent = volumes / plan.workspace
-    _private_dir(volumes)
-    _private_dir(parent)
-    disk = parent / (plan.keeper + ".ext4")
-    size = volume_bytes(plan.work_size)
+def _work_path(plan: BootPlan, store: Path) -> Path:
+    return store / "volumes" / plan.workspace / (plan.keeper + ".ext4")
+
+
+def check_work_drive(plan: BootPlan, store: Path) -> bool:
+    disk = _work_path(plan, store)
     try:
+        _check_private_dir(disk.parent.parent)
+        _check_private_dir(disk.parent)
         info = disk.lstat()
     except FileNotFoundError:
+        return False
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_mode & 0o077 or info.st_nlink != 1):
+        raise ValueError("work volume must be a private, unshared regular file")
+    if info.st_size != volume_bytes(plan.work_size):
+        raise ValueError("work volume size differs from the requested capacity; disk preserved")
+    return True
+
+
+def _work_drive(plan: BootPlan, store: Path) -> Path:
+    disk = _work_path(plan, store)
+    if not check_work_drive(plan, store):
+        parent = disk.parent
+        for path in (parent.parent, parent):
+            path.mkdir(mode=0o700, exist_ok=True)
+            _check_private_dir(path)
         with TemporaryDirectory(dir=parent) as tmp:
             source = Path(tmp) / "tree"
             source.mkdir()
@@ -76,7 +92,7 @@ def _work_drive(plan: BootPlan, store: Path) -> Path:
             _write(source / _OWNER_FILE, (plan.volume_owner + "\n").encode())
             (source / plan.keeper).mkdir(mode=0o700)
             new = Path(tmp) / "new.ext4"
-            _format(new, size=size, source=source)
+            _format(new, size=volume_bytes(plan.work_size), source=source)
             # Atomic publication without ever replacing another disk.
             os.link(new, disk)
         directory = os.open(parent, os.O_DIRECTORY | os.O_RDONLY)
@@ -84,12 +100,8 @@ def _work_drive(plan: BootPlan, store: Path) -> Path:
             os.fsync(directory)
         finally:
             os.close(directory)
-        info = disk.lstat()
-    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
-            or info.st_mode & 0o077 or info.st_nlink != 1):
-        raise ValueError("work volume must be a private, unshared regular file")
-    if info.st_size != size:
-        raise ValueError("work volume size differs from the requested capacity; disk preserved")
+        if not check_work_drive(plan, store):
+            raise ValueError("work volume disappeared during creation")
     return disk
 
 

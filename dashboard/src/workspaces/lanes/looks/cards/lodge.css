@@ -1,0 +1,7 @@
+.lk-card, .lk-words {
+  background-image: linear-gradient(110deg, color-mix(in oklab, var(--lk-accent) 7%, transparent), transparent 47%);
+  border: 1px solid color-mix(in oklab, var(--lk-accent) 70%, var(--lk-ground));
+  border-radius: var(--r-1);
+  box-shadow: inset 0 0 0 3px var(--lk-ground), inset 0 0 0 4px color-mix(in oklab, var(--lk-accent) 30%, transparent), var(--shadow-3);
+}
+.lk-head { font-family: look-lodge-title, serif; }

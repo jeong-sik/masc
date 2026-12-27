@@ -502,11 +502,8 @@ let test_minimax_native_catalog_replay_for_model model_id =
           | ToolReference _ | Image _ | Document _ | Audio _ -> None) first.content) in
        let expected_visible = match content with
          | `String raw ->
-           let split = Inline_reasoning_split.create () in
-           let head = Inline_reasoning_split.feed_segments split raw in
-           let pieces = head @ Inline_reasoning_split.flush_segments split in
            String.concat "\n" (List.filter_map (function Inline_reasoning_split.Text text -> Some text
-             | Inline_reasoning_split.Reasoning _ -> None) pieces)
+             | Inline_reasoning_split.Reasoning _ -> None) (Inline_reasoning_split.segments raw))
          | _ -> "" in
        check_string (label ^ " visible text excludes reasoning") expected_visible visible;
        let changed_config = {config with Provider_config.model_id="different-model"} in

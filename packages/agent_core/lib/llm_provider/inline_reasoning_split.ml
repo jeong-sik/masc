@@ -3,23 +3,20 @@
 let open_tag = "<think>"
 let close_tag = "</think>"
 
-type mode =
+type segment =
+  | Text of string
+  | Reasoning of string
+
+type channel =
   | Outside
   | Inside
 
-type state =
-  { mutable mode : mode
-  ; mutable pending : string
+type t =
+  { channel : channel
+  ; held : string
   }
 
-type snapshot = mode * string
-
-let snapshot state = state.mode, state.pending
-let restore state (mode, pending) =
-  state.mode <- mode;
-  state.pending <- pending
-
-let create () = { mode = Outside; pending = "" }
+let start = { channel = Outside; held = "" }
 
 let rec matches input start tag length =
   length = 0 ||
@@ -46,44 +43,53 @@ let rec held_suffix_len input tag k =
   else held_suffix_len input tag (k - 1)
 ;;
 
-let drop s n = String.sub s n (String.length s - n)
-
-type segment = Text of string | Reasoning of string
-
-let segment mode bytes =
-  match mode with Outside -> Text bytes | Inside -> Reasoning bytes
-
-let emit mode input start stop acc =
-  if start = stop then acc
-  else
-    let bytes =
-      if start = 0 && stop = String.length input then input
-      else String.sub input start (stop - start) in
-    segment mode bytes :: acc
+let segment channel bytes =
+  match channel with
+  | Outside -> Text bytes
+  | Inside -> Reasoning bytes
 ;;
 
-let rec scan state input start acc =
-  let target = match state.mode with Outside -> open_tag | Inside -> close_tag in
-  match find input start target with
+let add channel input start stop found =
+  if start = stop
+  then found
+  else (
+    let bytes =
+      if start = 0 && stop = String.length input
+      then input
+      else String.sub input start (stop - start)
+    in
+    segment channel bytes :: found)
+;;
+
+let rec scan channel input start found =
+  let tag, next =
+    match channel with
+    | Outside -> open_tag, Inside
+    | Inside -> close_tag, Outside
+  in
+  match find input start tag with
   | Some i ->
-    let acc = emit state.mode input start i acc in
-    state.mode <- (match state.mode with Outside -> Inside | Inside -> Outside);
-    scan state input (i + String.length target) acc
+    scan next input (i + String.length tag) (add channel input start i found)
   | None ->
     let finish = String.length input in
-    let possible = min (finish - start) (String.length target - 1) in
-    let stop = finish - held_suffix_len input target possible in
-    state.pending <- drop input stop;
-    List.rev (emit state.mode input start stop acc)
+    let possible = min (finish - start) (String.length tag - 1) in
+    let held = held_suffix_len input tag possible in
+    let stop = finish - held in
+    ( { channel; held = String.sub input stop held }
+    , List.rev (add channel input start stop found) )
 ;;
 
-let feed_segments state chunk =
-  let input = if state.pending = "" then chunk else state.pending ^ chunk in
-  scan state input 0 []
+let feed t piece =
+  let input = if t.held = "" then piece else t.held ^ piece in
+  scan t.channel input 0 []
 ;;
 
-let flush_segments state =
-  let rest = state.pending in
-  state.pending <- "";
-  if rest = "" then [] else [segment state.mode rest]
+let flush t =
+  let segments = if t.held = "" then [] else [ segment t.channel t.held ] in
+  { t with held = "" }, segments
+;;
+
+let segments text =
+  let t, found = feed start text in
+  found @ snd (flush t)
 ;;

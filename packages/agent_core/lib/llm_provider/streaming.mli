@@ -63,9 +63,10 @@ val sse_event_is_deliverable_progress_signal : sse_event -> bool
     functions below turn the chunk into stream events with a request-local
     {!openai_stream_state}. *)
 
-(** Request-local mutable normalization state, owned by one sequential stream
-    decoder. Its representation is private so callers cannot bypass tool
-    identity and block-routing invariants or share its tables directly. *)
+(** Where one stream stands, owned by the sequential decoder that reads it. Its
+    representation is private, so callers cannot bypass the rules for tool
+    identities and block numbers. A chunk that is refused leaves it as it was:
+    the only event is the refusal. *)
 type openai_stream_state
 
 val create_openai_stream_state
@@ -89,8 +90,8 @@ val create_openai_stream_state
     If output has already been published without a complete pair, no later
     prelude is emitted: a late start would conflict with the existing content
     or reset consumer metadata. Later metadata does not create another response;
-    each HTTP request owns its own normalization state. Tool-bearing chunks
-    commit the prelude and content together, or roll back both on failure. *)
+    each HTTP request owns its own normalization state. A chunk that is refused
+    publishes neither its prelude nor its content. *)
 val openai_chunk_to_events
   :  openai_stream_state
   -> Openai_wire.openai_chunk

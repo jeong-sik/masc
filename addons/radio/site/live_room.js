@@ -52,7 +52,9 @@
       part("stop").hidden = !busy;
       part("stop").disabled = false;
       part("mute").hidden = true;
-      if (!dialog.open || document.hidden) return;
+      // Hiding the tab ends a call, too. Retain the focus in the open
+      // dialog without activating the window or resuming playback.
+      if (!dialog.open) return;
       if (busy && focused === part("start")) part("stop").focus();
       if (!busy && [part("stop"), part("mute"), part("call-state")].includes(focused)) part("start").focus();
     }
@@ -97,7 +99,7 @@
         closing: t("Checking final usage…", "마지막 사용량 확인 중"),
       };
       status(state, label[state]);
-      if (state === "closing" && dialog.open && !document.hidden &&
+      if (state === "closing" && dialog.open &&
           [part("stop"), part("mute")].includes(document.activeElement)) {
         part("call-state").focus();
       }

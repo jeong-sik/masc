@@ -50,7 +50,10 @@ function receiver(availability = "ready", receipt) {
         calls.push(options);
         options.onStatus("connected");
         return {
-          stop() { options.onEnd({ problem: null, incomplete: false }); },
+          stop() {
+            options.onStatus("closing");
+            options.onEnd({ problem: null, incomplete: false });
+          },
           mute(value) { options.muted = value; },
         };
       },
@@ -247,7 +250,7 @@ test("a channel change drops a voice draft even when already in the request form
 });
 
 test("a private rehearsal needs an opening and ends when hidden, with no request", async () => {
-  const { get, events, env, calls, requests } = receiver();
+  const { get, events, env, calls, requests, isTuned } = receiver();
   await settle();
   get("live-open").click();
   get("live-studio").click();
@@ -264,6 +267,7 @@ test("a private rehearsal needs an opening and ends when hidden, with no request
   assert.equal(get("live-room").dataset.call, "idle");
   assert.equal(env.document.activeElement, opening);
   assert.equal(calls.length, 0);
+  get("live-start").focus();
   get("live-start").click();
   assert.equal(calls[0].mode, "studio");
   assert.equal(calls[0].opening, "How did that feel?");
@@ -272,6 +276,10 @@ test("a private rehearsal needs an opening and ends when hidden, with no request
   env.document.hidden = true;
   events.visibilitychange.forEach(f => f());
   assert.equal(get("live-stop").hidden, true);
+  env.document.hidden = false;
+  events.visibilitychange.forEach(f => f());
+  assert.equal(env.document.activeElement, get("live-start"));
+  assert.equal(isTuned(), false);
   assert.deepEqual(requests, []);
 });
 

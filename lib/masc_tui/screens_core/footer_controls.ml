@@ -27,7 +27,9 @@ let addon_notice (model : Model.t) ~compact =
     | Some ask ->
         let tag, tone =
           match ask.study with
-          | Some _ -> say "퀴즈" "Quiz", Theme.Status_ai
+          | Some Masc_tui_protocol.Wire_lane_addons.Study_disabled ->
+              say "꺼진 퀴즈" "Quiz off", Theme.Status_attention
+          | Some (Serving _ | Waiting_for_worker) -> say "퀴즈" "Quiz", Theme.Status_ai
           | None -> say "질문" "Ask", Theme.Status_attention
         in
         let key = if available then shortcut ^ " " else "" in

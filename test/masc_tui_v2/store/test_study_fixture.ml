@@ -59,17 +59,17 @@ let ask : Wire_lane_addons.lane_addon_ask_row =
                     { choice_id = "b"; label = "two"; description = None }] }];
     resolution = Wire_approvals.Ask_open }
 
-let with_ask m =
-  fst (receive m (Msg.Reply_lane_addon_asks (Ok [ask])))
+let with_ask ?(row = ask) m =
+  fst (receive m (Msg.Reply_lane_addon_asks (Ok [row])))
 
-let opened m =
-  let model, commands = key (with_ask m) (Keymap.Input.Function 7) in
+let opened ?row m =
+  let model, commands = key (with_ask ?row m) (Keymap.Input.Function 7) in
   Alcotest.(check bool) "opening does not answer or read the keys" true
     (not (posted commands) && study_reads commands = []);
   model
 
-let submitted () =
-  let model = opened (session Nav.Knowledge) in
+let submitted ?row () =
+  let model = opened ?row (session Nav.Knowledge) in
   let picked, _ = key model (Keymap.Input.Char "b") in
   let next, commands = key picked Keymap.Input.Enter in
   Alcotest.(check bool) "answer goes to the declaration, with its chosen id" true

@@ -197,7 +197,8 @@ let test_uncertain_answer () =
     (Study_window.recovery dismissed = Unavailable && study_reads (effects @ pressed) = [])
 
 let test_answers_and_review () =
-  let model = submitted () in
+  let disabled = { ask with study = Some Wire_lane_addons.Study_disabled } in
+  let model = submitted ~row:disabled () in
   let refreshed, _ = receive model (Msg.Reply_lane_addon_asks (Ok [])) in
   let resolving, reads = receipt refreshed in
   let lookup = request reads in

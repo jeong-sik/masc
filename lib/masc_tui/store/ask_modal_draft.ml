@@ -193,6 +193,15 @@ let ask_modal_for_lane_addon ~lang (row : Wire_lane_addons.lane_addon_ask_row) :
     if String.equal (String.trim row.title) "" then row.declaration_id
     else row.title
   in
+  let append context note =
+    let message = Say.resolve lang note in
+    Some (match context with None -> message | Some text -> text ^ "\n\n" ^ message) in
+  let context = match row.study with
+    | Some Wire_lane_addons.Study_disabled ->
+        append row.context (Say.make
+          ~ko:"꺼 둔 퀴즈에도 답을 저장할 수 있어요. 풀이를 받으려면 Add-on에서 다시 켜세요."
+          ~en:"You can save an answer while this quiz is off. Enable it in Add-ons to get your results.")
+    | Some (Serving _ | Waiting_for_worker) | None -> row.context in
   let ask : Wire_approvals.ask_row =
     {
       ask_id = row.ask_id;
@@ -200,13 +209,8 @@ let ask_modal_for_lane_addon ~lang (row : Wire_lane_addons.lane_addon_ask_row) :
       asked_at = row.asked_at;
       context =
         (match row.asked_for with
-        | None -> row.context
-        | Some asked_for ->
-            let goes_to = Say.resolve lang (lane_addon_answer_goes_to asked_for) in
-            Some
-              (match row.context with
-              | None -> goes_to
-              | Some context -> context ^ "\n\n" ^ goes_to));
+        | None -> context
+        | Some asked_for -> append context (lane_addon_answer_goes_to asked_for));
       questions = row.questions;
       resolution = row.resolution;
       (* An Add-on's question is an Admin's to answer

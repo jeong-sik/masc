@@ -112,8 +112,8 @@ let contents lang (session : Study_session.t) (position : Study_session.position
   | Loading ->
       let message = match session.request.query with
         | Resolve _ ->
-            say lang "답을 기록했어요. 이 풀이를 제공할 애드온을 기다립니다."
-                "Answer recorded. Waiting for this round’s Add-on."
+            say lang "답을 기록했어요. 풀이를 기다립니다. 꺼 둔 퀴즈라면 Add-on에서 다시 켜세요."
+                "Answer recorded. Waiting for results. If the quiz is off, enable it in Add-ons."
         | Latest | Snapshot _ -> say lang "풀이 기록을 읽고 있어요." "Loading your answers…"
       in
       [Caption, message]

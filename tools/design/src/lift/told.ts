@@ -32,6 +32,24 @@ const SORTS: Readonly<Record<Sort, string>> = {
 const MANY = 12
 export const listed = (all: readonly string[], most = MANY): string => (all.length > most ? `${all.slice(0, most).join(', ')} and ${all.length - most} more` : all.join(', '))
 
+const BEGINNINGS = 10
+/** How these names begin, the most first. The largest part is taken apart further for as long as the list stays short. */
+export function beginnings(names: readonly string[]): string[] {
+  if (!names.length) return []
+  const startOf = (name: string, words: number) => name.split(/(?<=[.-])/).slice(0, words).join('')
+  let parts: readonly { readonly words: number; readonly names: readonly string[] }[] = [{ words: 0, names }]
+  for (;;) {
+    const largest = parts.reduce((most, part) => (part.names.length > most.names.length ? part : most)), words = largest.words + 1
+    if (largest.names.length < 2) break
+    const apart = [...Map.groupBy(largest.names, name => startOf(name, words)).values()].map(alike => ({ words, names: alike })), [first = ''] = largest.names
+    // Dashes alone say nothing of a name, so what begins with those is taken apart in any case.
+    if (/[^.-]/.test(startOf(first, largest.words)) && apart.length > 1 && parts.length - 1 + apart.length > BEGINNINGS) break
+    parts = parts.flatMap(part => (part === largest ? apart : [part]))
+  }
+  const shown = parts.toSorted((a, b) => b.names.length - a.names.length).slice(0, BEGINNINGS), others = names.length - shown.reduce((sum, part) => sum + part.names.length, 0)
+  return [...shown.map(({ words, names: [first = '', ...more] }) => (more.length ? `${startOf(first, words)}* ${more.length + 1}` : first)), ...(others ? [`and ${others} others`] : [])]
+}
+
 /** The values that are in no line, by their kind and by why. `rest` says where they are. */
 export function leftOut(stay: readonly Stays[], outcome: Outcome, rest: string, others = 'values'): Told[] {
   const kindOf = ({ what, sort }: Stays) => (what.startsWith('--') ? 'custom properties' : sort ? SORTS[sort] : others)

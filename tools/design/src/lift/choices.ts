@@ -17,6 +17,8 @@ export interface Choice extends Gone {
   readonly by: readonly Statement[]
   readonly places: readonly Place[]
   readonly worn: readonly Worn[]
+  /** A custom property that no rule uses. */
+  readonly idle: boolean
 }
 /** What stays in the sheet as it is, and why. */
 export interface Stays { readonly what: string; readonly sort: Sort | undefined; readonly why: string }
@@ -24,6 +26,6 @@ export interface Chosen { readonly made: readonly Choice[]; readonly stay: reado
 
 export function choices(said: readonly Statement[], readings: Readings, known: Known): Chosen {
   const stay: Stays[] = [], worn = wearing(said, readings)
-  const written = [...writtenOut(said, readings, stay)].map(([place, gone]): Choice => ({ ...gone, sort: place.sort, own: undefined, by: [], places: [place], worn: worn.get(place) ?? [] }))
+  const written = [...writtenOut(said, readings, stay)].map(([place, gone]): Choice => ({ ...gone, sort: place.sort, own: undefined, by: [], places: [place], worn: worn.get(place) ?? [], idle: false }))
   return { made: [...written, ...keptIn(said, readings, worn, known, stay)], stay }
 }

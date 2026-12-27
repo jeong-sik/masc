@@ -23,7 +23,7 @@ export const FACET: Readonly<Record<Sort, Facet>> = {
 /** Black and white stand for themselves. A shadow is black for another reason than the words. */
 const isEnd = (hex: string) => hex === '#000000' || hex === '#ffffff'
 /** The names of colours that let nothing through, by what a screen shows of them. Where two names have the same colour, nothing tells which of them is meant. */
-function solids(decisions: readonly Decision[]): ReadonlyMap<string, string> {
+export function solids(decisions: readonly Decision[]): ReadonlyMap<string, string> {
   const all = decisions.flatMap(({ name, light }) => (light.kind === 'colour' && light.colour.a === 1 && !isEnd(toHex(light.colour)) ? [[toHex(light.colour), name] as const] : []))
   return new Map([...Map.groupBy(all, ([hex]) => hex).values()].filter(some => some.length === 1).flat())
 }

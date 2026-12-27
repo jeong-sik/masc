@@ -6,7 +6,7 @@ import { type Definition, splitReason } from '../foundation.ts'
 import type { Span } from '../syntax.ts'
 
 /** What stands after a declaration on its line, when that is nothing but a comment. */
-const REST = /^[ \t]*(\/\*(?:[^*\n]|\*(?!\/))*\*\/)?[ \t]*\r?(?=\n|$)/
+export const REST = /^[ \t]*(\/\*(?:[^*\n]|\*(?!\/))*\*\/)?[ \t]*\r?(?=\n|$)/
 
 export interface Beside {
   /** All of it, with the marks that make it a comment. */

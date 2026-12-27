@@ -15,7 +15,7 @@ import { isOwn, laid, marksOf, readingOf, readingsOf, screensFor, type Sheets, s
 import { heldBy } from './kept.ts'
 import { linesOf } from './lines.ts'
 import { UNKEPT } from './ours.ts'
-import { PRIVATE, type Statement } from './places.ts'
+import { PRIVATE, ruleOf, type Statement } from './places.ts'
 import { everyOne, type Readings } from './readings.ts'
 import { dress, selectorOf, type Themes, themesOf } from './themes.ts'
 import { askedFor, calledAnew, grew, leftOut, listed, noted, reworded, tell, tellAll } from './told.ts'
@@ -64,12 +64,11 @@ export async function fromCss(source: string, name: string, lang: string, browse
 }
 
 const properOf = ({ choices: [{ own = '' }] }: Decision) => own
-const scopeOf = ({ declaration: { selectors, within } }: Statement) => [...within, ...selectors].join(' ')
 const isPrivate = (property = ''): boolean => property.startsWith(PRIVATE)
 
 /** The foundation that these custom properties make, and what is not in it. */
 export function carried(name: string, sheets: Sheets, themes: Themes, readings: Readings, asked: readonly string[], kind = CSS): Lifted {
-  const { said, own, screen } = sheets, { sortOf, nameOf, without } = kind.naming(said, readings), { made, stay } = choices(said, readings, { isWhole: () => true, sortOf })
+  const { said, own, screen } = sheets, { sortOf, nameOf, without } = kind.naming(said, readings), { made, stay } = choices(said, readings, { isWhole: () => true, sortOf, isUsed: () => true })
   // Nothing wears them here, so what they are for is only told by the names that their author gave them.
   const mine = new Map(made.flatMap(c => (c.own === undefined ? [] : [[c.own, c] as const])))
   const apart = new Map([...mine].flatMap(([property, c]) => { const why = without(c, mine); return why ? [[property, why] as const] : [] }))
@@ -79,7 +78,7 @@ export function carried(name: string, sheets: Sheets, themes: Themes, readings: 
   // One with a comma has a value of its own for this case.
   const properties = propertiesOf(sheets), here = new Set(properties.map(s => s.declaration.property)), missing = [...new Set(properties.flatMap(s => [...deep(s.declaration.terms)].flatMap(t => { const of = refersTo(t); return of !== undefined && t.kind === 'call' && t.inside.length === 1 && !here.has(of) ? [of] : [] })))]
   if (!held.length) return refuse(missing.length ? `nothing in it can be a line of a foundation. ${listed(missing)}: ${kind.missing}` : kind.nothing)
-  const lineOf = new Map(read.definitions.map(d => [d.name, d])), taken = new Map(held.map(d => [properOf(d), lineOf.get(d.name)])), seen = new Set(everyOne(readings).flatMap(r => Object.keys(r.held).flatMap(p => { const by = heldBy(said, r, p); return by ? [scopeOf(by)] : [] })))
+  const lineOf = new Map(read.definitions.map(d => [d.name, d])), taken = new Map(held.map(d => [properOf(d), lineOf.get(d.name)])), seen = new Set(everyOne(readings).flatMap(r => Object.keys(r.held).flatMap(p => { const by = heldBy(said, r, p); return by ? [ruleOf(by)] : [] })))
   const notes = properties.flatMap(({ region, declaration }) => { const line = taken.get(declaration.property), note = line && unsaid(beside(region.text, declaration), line); return note ? [`${declaration.property} ${note}`] : [] })
   return {
     from: kind.from, read, sheet: undefined,
@@ -92,7 +91,7 @@ export function carried(name: string, sheets: Sheets, themes: Themes, readings: 
         ...stay.filter(s => isOwn(s.what) && !isPrivate(s.what)), ...[...apart].map(([what, { why }]) => ({ what, sort: undefined, why })), ...[...refused].map(([line, why]) => ({ what: cssName(line.name), sort: undefined, why })),
       ], 'dropped', 'They are not in the foundation'),
       ...tellAll(missing, 'dropped', kind.missing),
-      ...tellAll(properties.map(scopeOf).filter(scope => !seen.has(scope)), 'dropped', 'Custom properties have other values there. A foundation has one for the light and one for the dark.'),
+      ...tellAll(properties.map(ruleOf).filter(rule => !seen.has(rule)), 'dropped', 'Custom properties have other values there. A foundation has one for the light and one for the dark.'),
       ...tellAll([...here].filter(p => p.includes('\\')), 'dropped', 'Names with a backslash in them are not read.'),
       ...tellAll([...own].filter(isPrivate), 'dropped', 'By their names they are for the style sheet alone.'),
       ...tellAll(properties.length < said.length ? ['rules'] : [], 'dropped', 'A foundation holds values, and not what wears them. Import a page that uses this style sheet to get that too.'),

@@ -41,7 +41,7 @@ const isCurrent = (term: Term) => term.kind === 'word' && term.text.toLowerCase(
 export const isPaint = (term: Term): boolean => term.kind === 'hash' || (term.kind === 'word' && !isCurrent(term)) ||
   (term.kind === 'call' && COLOURS.has(term.name) && ![...deep(term.inside)].some(t => refersTo(t) !== undefined || isCurrent(t)))
 /** What could be the colours of a value, also inside its gradients. Inside a mixture a colour only says where another one is moved to. */
-function* paints(terms: readonly Term[]): Generator<Term> {
+export function* paints(terms: readonly Term[]): Generator<Term> {
   for (const term of terms) {
     if (isPaint(term) || refersTo(term)) yield term
     else if (term.kind === 'block' || (term.kind === 'call' && !COLOURS.has(term.name))) yield* paints(term.inside)

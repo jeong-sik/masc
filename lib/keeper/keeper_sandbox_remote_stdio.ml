@@ -25,9 +25,10 @@ let await_ready clock ~within_sec input =
       Ok (Eio_process_capture.read_first_line input ~expected:Remote.ready_line))
   with
   | Ok Eio_process_capture.Expected_line -> ()
-  | Ok (Eio_process_capture.Other_line line) -> not_ready (Process_eio.Other_first_line line)
-  | Ok Eio_process_capture.No_line -> not_ready (Process_eio.Ended_before_ready None)
-  | Error `Timeout -> not_ready Process_eio.Ready_line_late
+  | Ok (Eio_process_capture.Other_line line) ->
+    not_ready (Keeper_ssh_connection.Other_first_line line)
+  | Ok Eio_process_capture.No_line -> not_ready (Keeper_ssh_connection.Ended_before_ready None)
+  | Error `Timeout -> not_ready Keeper_ssh_connection.Ready_line_late
 ;;
 
 let with_stdio prepared ~on_dispatch ~on_receipt ~on_stderr_chunk

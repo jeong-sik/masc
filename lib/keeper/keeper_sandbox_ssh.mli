@@ -96,6 +96,13 @@ val endpoint_credential_files :
     reason other than not being there: then where a file is, and who reads
     it, is not known. Nothing is removed here. *)
 
+val end_connections_with_key : string -> unit
+(** End the SSH connections that were opened with this private key, those of
+    declarations edited since included, and the commands on them. The path is
+    one that {!Credential_dedicated} names. Unlink the file first: a request
+    that comes in between then finds no key to open another connection with.
+    See {!Keeper_sandbox_remote.end_ssh_connections}. *)
+
 type call_endpoint_error =
   | Endpoint_unavailable of string
       (** runtime.toml or the Keeper's own manifest could not be read, or a
@@ -191,9 +198,8 @@ val create :
   unit ->
   (Keeper_sandbox_remote.t, string) result
 (** Validate the destination and build the endpoint value the runner and
-    preflight take. Every SSH invocation authenticates a fresh connection,
-    without a ControlMaster socket. Relative identity
-    and known-hosts paths resolve against [base_path]. *)
+    preflight take. Values built from one declaration share its connection.
+    Relative identity and known-hosts paths resolve against [base_path]. *)
 
 val admitted_secret_name : endpoint:Exec_ssh_endpoint.t -> string -> bool
 (** Whether a Keeper's secret env reaches [endpoint] under [name]: the

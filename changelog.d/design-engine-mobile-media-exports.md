@@ -7,4 +7,4 @@
 
 - Design Studio measures and draws a page on a phone (a width under 700px without a height) with a finger: `pointer: coarse`, `hover: none` and five touch points. Every other frame keeps the mouse.
 - Design Studio looks at both ends of a range such as `@media (400px <= width < 700px)`, where it looked at one of them before.
-- Design Studio release exports now scope part CSS in `@layer components` and `@scope` (hoisting global at-rules such as `@keyframes`), and custom elements render non-destructively into their host with `display: contents` and `observedAttributes` so VDOM frameworks can reconcile them without losing host nodes.
+- Design Studio releases have a second style sheet for each part whose outermost elements are plain ones, `components/<part>.scoped.css`, which holds inside that part alone (`@scope`) for a site that takes the part without the page. `sheet.html` and the React page load the styles as they were written. The custom element of a part stays where it is put, so React can change its attributes and what stands inside it, and gives way to what the part draws in `sheet.html`.

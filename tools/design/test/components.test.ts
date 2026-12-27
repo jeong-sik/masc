@@ -20,12 +20,18 @@ const made = (parts: Record<string, string>, { pictures = new Map(), sheet = '' 
 }
 
 const wordsIn = (one: unknown): string => (typeof one === 'string' ? one : (one as Drawn).inside.map(wordsIn).join(''))
+/** Runs the file of an element as a page does, and gives the markup that it keeps. A module is not told which script it is. */
+function markupIn(code: string, from = 'https://a.site/day-row.js', isModule = false): string | undefined {
+  const template: { innerHTML?: string } = {}, script = { src: from, hasAttribute: () => false }
+  const page = { createElement: () => template, currentScript: isModule ? null : script, querySelector: (selector: string) => (from.endsWith(/\$="([^"]+)"/.exec(selector)?.[1] ?? '?') ? script : null), baseURI: 'https://a.site/menu/today.html', adoptedStyleSheets: [] }
+  new Function('document', 'customElements', 'HTMLElement', 'CSSStyleSheet', code)(page, { define: () => undefined }, class {}, class { replaceSync() {} })
+  return template.innerHTML
+}
 
 test('no word of a part ends the code that it is written into', () => {
   const html = `<p class="a {tone=${inMarkup(HOSTILE.replaceAll('}', ''))}}" title="${inMarkup(HOSTILE)}" style="--x: '${inMarkup(HOSTILE.replaceAll("'", ''))}'">${inMarkup(HOSTILE)}</p>`
-  const { elements, react } = made({ 'day-row': `<!-- ${HOSTILE.replaceAll('-->', '')}\n${HOSTILE.replaceAll('-->', '')} -->${html}` }), page: { innerHTML?: string } = {}
-  new Function('document', 'customElements', 'HTMLElement', elements.get('day-row')!)({ createElement: () => page }, { define: () => undefined }, class {})
-  assert.equal(page.innerHTML, written(partOf(html)))
+  const { elements, react } = made({ 'day-row': `<!-- ${HOSTILE.replaceAll('-->', '')}\n${HOSTILE.replaceAll('-->', '')} -->${html}` })
+  assert.equal(markupIn(elements.get('day-row')!), written(partOf(html)))
   const { props, inside } = run(react, 'DayRow', {})
   assert.deepEqual([props['title'], props['className'], inside.join('')], [HOSTILE, `a ${HOSTILE.replaceAll('}', '')}`, HOSTILE])
   assert.deepEqual(props['style'], { '--x': `'${HOSTILE.replaceAll("'", '')}'` })
@@ -178,37 +184,13 @@ test('a picture is found by the name that a component is given', () => {
 })
 
 test('an element finds its pictures beside its own file, where that is a module too', () => {
-  const code = made({ 'loaf-pic': '<img src="asset:loaf.svg" alt="">' }, { pictures: new Map([['loaf.svg', 'loaf.svg']]) }).elements.get('loaf-pic')!, script = { src: 'https://a.site/design/components/loaf-pic.js' }
-  for (const currentScript of [script, null]) {
-    const page: { innerHTML?: string } = {}, querySelector = (selector: string) => (script.src.endsWith(/\$="([^"]+)"/.exec(selector)?.[1] ?? '?') ? script : null)
-    new Function('document', 'customElements', 'HTMLElement', code)({ createElement: () => page, currentScript, querySelector, baseURI: 'https://a.site/menu/today.html' }, { define: () => undefined }, class {})
-    assert.match(page.innerHTML!, /src="https:\/\/a\.site\/design\/pictures\/loaf\.svg"/)
-  }
+  const code = made({ 'loaf-pic': '<img src="asset:loaf.svg" alt="">' }, { pictures: new Map([['loaf.svg', 'loaf.svg']]) }).elements.get('loaf-pic')!
+  for (const isModule of [false, true]) assert.match(markupIn(code, 'https://a.site/design/components/loaf-pic.js', isModule)!, /src="https:\/\/a\.site\/design\/pictures\/loaf\.svg"/)
 })
 
 test('a part that a search in the page would open is told, since React only knows it hidden', () => {
   const { lost } = made({ 'day-more': '<div hidden="{how}">more</div>', 'day-list': '<day-more how="until-found"></day-more><day-more how="yes"></day-more><p hidden></p>' })
   assert.deepEqual(lost.map(l => [l.in, l.outcome]), [['components/DayList.tsx', 'approximated']])
-})
-
-test('custom elements render non-destructively into their host with observed attributes, and styled React roots carry data-part', () => {
-  const { elements, react } = made({
-    'day-card': '<style>.card { color: var(--ink) }</style><article class="card"><h2>{title}</h2><slot></slot></article>',
-    'plain-tag': '<span>{label}</span>',
-  })
-  const cardJs = elements.get('day-card')!
-  assert.match(cardJs, /this\.replaceChildren\(\.\.\.drawn\.childNodes\)/)
-  assert.match(cardJs, /this\.style\.display = 'contents'/)
-  assert.match(cardJs, /static observedAttributes = \["title"\]/)
-  assert.match(cardJs, /attributeChangedCallback\(_name, was, is\)/)
-  assert.match(cardJs, /copy: one\.cloneNode\(true\)/)
-  assert.match(cardJs, /copy\.cloneNode\(true\)/)
-  assert.doesNotMatch(cardJs, /put\(this,/)
-  assert.doesNotMatch(cardJs, /this\.replaceWith\(/)
-  // A part without slots omits the slot-replacement helper entirely.
-  assert.doesNotMatch(elements.get('plain-tag')!, /\bconst put =/)
-  assert.equal(run(react, 'DayCard', { title: 'Thu' }).props['data-part'], 'day-card')
-  assert.equal(run(react, 'PlainTag', { label: 'rye' }).props['data-part'], undefined)
 })
 
 test('scopeRootOf scopes only when every top-level branch is a plain element without conflicting data-part', () => {
@@ -219,6 +201,7 @@ test('scopeRootOf scopes only when every top-level branch is a plain element wit
     { name: 'ui-mixed', html: '<style>.m { color: purple }</style><h2 class="m">Hi</h2><slot></slot>' },
     { name: 'ui-author', html: '<style>.a { color: orange }</style><div data-part="custom" class="a">Hi</div>' },
     { name: 'ui-row', html: '<style>.r { color: brown }</style><tr class="r"><td>1</td></tr>' },
+    { name: 'ui-plain', html: '<span>Hi</span>' },
   ], '')
   assert.equal(scopeRootOf(components.get('ui-card')!, components), 'ui-card, [data-part="ui-card"]')
   assert.equal(scopeRootOf(components.get('ui-row')!, components), '[data-part="ui-row"]')
@@ -228,5 +211,7 @@ test('scopeRootOf scopes only when every top-level branch is a plain element wit
   const react = new Map(reactFiles(components, 'try 1.0.0', new Map()).files.map(f => [f.file, f.text]))
   assert.equal(run(react, 'UiCard', {}).props['data-part'], 'ui-card')
   assert.equal(run(react, 'UiAuthor', {}).props['data-part'], 'custom')
+  // One without styles has no need to say it.
+  assert.equal(run(react, 'UiPlain', {}).props['data-part'], undefined)
   assert.doesNotMatch(react.get('UiMixed.tsx')!, /data-part=/)
 })

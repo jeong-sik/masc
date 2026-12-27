@@ -13,7 +13,7 @@ import { compose } from '../src/compose.ts'
 import type { Part } from '../src/expand.ts'
 import { startBrowser } from '../src/eyes/browser.ts'
 import { browser, drawing } from './program.ts'
-import { type Drawn, run } from './reacted.ts'
+import { markupOf, run } from './reacted.ts'
 import { visit } from './visit.ts'
 
 const PARTS = [
@@ -21,7 +21,7 @@ const PARTS = [
   { name: 'ui-card', html: `<article id="{id}" data-x="\`\${id}\` \\ {{id}} { id }"><h3><slot name="head">No <b>head</b> &amp; {title=Untitled}</slot></h3><slot></slot>
   <ui-button title="{title}" tone="{tone}"><svg slot="icon" viewBox="0 0 8 8"><style>.s{fill:red}</style><path class="s" d="M1 1" stroke-width="{w=2}"/></svg>{action=Go}</ui-button><textarea>
 {title}</textarea></article>` },
-  { name: 'ui-twice', html: '<p data-tag="{tag=first}"><slot></slot> and <slot></slot><slot name="note"><i>none</i></slot></p>' },
+  { name: 'ui-twice', html: '<p title="{title}"><slot></slot> and <slot></slot><slot name="note"><i>none</i></slot></p>' },
   { name: 'ui-outer', html: '<ui-card title="{title}"><slot name="top" slot="head"></slot><slot></slot></ui-card>' },
   { name: 'ui-link', html: '<a href="{to}"><img src="asset:{file}" alt="">{to}</a>' },
   { name: 'ui-row', html: '<tr><td>{label}</td><td><slot></slot></td></tr>' },
@@ -42,75 +42,151 @@ async function disk(t: TestContext, components: Components) {
   const scripts = new Map([...components.values()].filter(c => c.element).map(c => [c.name, elementFile(c, components, 'try', new Map([['loaf.svg', 'loaf.svg']]))]))
   await mkdir(join(folder, 'components'))
   for (const [name, code] of scripts) await writeFile(join(folder, 'components', `${name}.js`), code)
-  /** What stands in the page, to the last text. Custom element hosts stay connected with `display: contents`; we also unwrap a clone to verify exact DOM parity with `compose()`. */
+  /** What stands in the page, to the last text. A picture lies elsewhere in each, and has the same name. */
   const held = async (page: string) => {
     await writeFile(file, page)
-    const opened = await visit(eyes, file, '390'), tags = [...scripts.keys()], found = await opened.run((hostTags: string[]) => {
+    const opened = await visit(eyes, file, '390'), found = await opened.run(() => {
       for (const image of document.images) image.setAttribute('src', image.getAttribute('src')!.replace(/^.*[/:]/, ''))
-      const hosts = hostTags.length ? [...document.body.querySelectorAll<HTMLElement>(hostTags.join(','))] : []
-      const allContents = hosts.every(host => host.style.display === 'contents')
-      const clone = document.body.cloneNode(true) as HTMLElement
-      if (hostTags.length) for (const host of [...clone.querySelectorAll(hostTags.join(','))].reverse()) host.replaceWith(...host.childNodes)
-      clone.normalize()
-      const texts = document.createTreeWalker(clone, NodeFilter.SHOW_TEXT), all: string[] = []
+      const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), all: string[] = []
       // A text without a letter draws nothing, and no page that is read has one.
       while (texts.nextNode()) if (texts.currentNode.nodeValue) all.push(texts.currentNode.nodeValue)
-      return { markup: clone.innerHTML, all, hostCount: hosts.length, allContents }
-    }, tags)
+      return { markup: document.body.innerHTML, all }
+    })
     return { opened, found }
   }
   return { scripts, held }
+}
+/** The markup in an element as a drawing has it: what the parts draw there stands in the place of their own elements, there are no comments, and nothing says which slot it went to. */
+function bare(root: Element, parts: string): string {
+  const copy = root.cloneNode(true) as Element, comments = document.createTreeWalker(copy, NodeFilter.SHOW_COMMENT), all: Node[] = []
+  while (comments.nextNode()) all.push(comments.currentNode)
+  for (const one of all) one.parentNode?.removeChild(one)
+  for (const one of [...copy.querySelectorAll(parts)].reverse()) one.replaceWith(...one.childNodes)
+  for (const one of copy.querySelectorAll('[slot]')) one.removeAttribute('slot')
+  copy.normalize()
+  return copy.innerHTML
 }
 const drawnOf = (sheet: string, parts: readonly Part[]) => compose({ html: sheet, lang: 'en', css: '', parts, assets: new Map() }).leaving('')
 /** The page that takes the parts as elements, with the files of these. */
 const sheetOf = (sheet: string, parts: readonly Part[], components: Components, names: readonly string[]) =>
   sheetFile({ sheet, lang: 'en', parts, components, styles: [], scripts: names.map(name => `components/${name}.js`), address: () => undefined }).page
 
-test('an element of a release draws what its part draws and keeps its host node VDOM-safe', { ...drawing, timeout: 300_000 }, async t => {
+test('an element of a release draws what its part draws', { ...drawing, timeout: 300_000 }, async t => {
   const { components } = componentsOf(PARTS, SHEET), { scripts, held } = await disk(t, components), sheet = (names: readonly string[]) => sheetOf(SHEET, PARTS, components, names)
   const drawn = await held(drawnOf(SHEET, PARTS)), names = [...scripts.keys()], one = await held(sheet(names))
-  const parity = ({ markup, all }: { readonly markup: string; readonly all: readonly string[] }) => ({ markup, all })
-  assert.ok(one.found.hostCount > 0 && one.found.allContents, 'custom element hosts stay connected with display: contents')
-  assert.deepEqual(parity(one.found), parity(drawn.found))
+  assert.deepEqual(one.found, drawn.found)
   // An element can be there before those that it stands in, or that stand in it.
-  const rev = await held(sheet(names.toReversed()))
-  assert.ok(rev.found.hostCount > 0 && rev.found.allContents)
-  assert.deepEqual(parity(rev.found), parity(drawn.found))
+  assert.deepEqual((await held(sheet(names.toReversed()))).found, drawn.found)
   // A page can hold the files inside itself, without the rule of this one. There they run before it has been read to its end.
-  const whole = sheet(names).replace(/<meta http-equiv=[^>]*>/, '').replace(/<script src="components\/([\w-]+)\.js" defer=""><\/script>/g, (_, name: string) => `<script>${scripts.get(name)}</script>`)
-  const inline = await held(whole)
-  assert.ok(inline.found.hostCount > 0 && inline.found.allContents)
-  assert.deepEqual(parity(inline.found), parity(drawn.found))
-  // One that comes to the page later stays connected in its parent, reacts to attribute updates, keeps slotted listeners, and does not double-render on move.
+  const whole = sheet(names).replace(/<meta http-equiv=[^>]*>/, '').replace(/ src="components\/([\w-]+)\.js"([^>]*)>/g, (_, name: string, others: string) => `${others}>${scripts.get(name)}`)
+  assert.deepEqual((await held(whole)).found, drawn.found)
+  // One that comes to the page later is drawn as well, and what a script gave it stays what it was.
   assert.deepEqual(await one.opened.run(() => {
     const late = document.createElement('ui-button'), inside = document.createElement('b'), place = document.body.appendChild(document.createElement('div'))
-    const other = document.body.appendChild(document.createElement('div'))
     let pressed = 0
     inside.onclick = () => { pressed++ }
     late.setAttribute('title', 'late'); late.append(inside); place.append(late); inside.click()
-    const stayedBefore = place.querySelector('ui-button') === late
-    const display = late.style.display
-    late.setAttribute('title', 'later'); inside.click()
-    const stayedAfter = place.querySelector('ui-button') === late
-    const updatedTitle = place.querySelector('button')?.title
-    other.append(late)
-    // Re-rendering a multi-slot host whose slot holds another custom element must not double-wrap the cloned slot copy.
-    const twice = document.createElement('ui-twice'), inner = document.createElement('ui-button')
-    inner.textContent = 'Hi'
-    twice.setAttribute('tag', 'v1'); twice.append(inner); other.append(twice)
-    twice.setAttribute('tag', 'v2')
-    const twiceButtons = [...twice.querySelectorAll('button')].map(b => b.textContent)
-    return [stayedBefore, stayedAfter, display, updatedTitle, pressed, late.querySelectorAll('button').length, twice.querySelector('p')?.getAttribute('data-tag'), twiceButtons]
-  }), [true, true, 'contents', 'later', 2, 1, 'v2', ['Hi', 'Hi']])
+    return [place.querySelector('button')?.title, place.querySelector('ui-button'), pressed]
+  }), ['late', null, 1])
 })
 
-/** What React makes of its elements. It has names of its own for some attributes, and leaves one out that is undefined or false. */
-const AS_WRITTEN: Readonly<Record<string, string>> = { defaultChecked: 'checked', className: 'class' }
-const markupOf = (one: unknown): string => {
-  if (typeof one === 'string') return one
-  const { tag, props, inside } = one as Drawn, attributes = Object.entries(props).filter(([name, value]) => name !== 'data-part' && value !== undefined && value !== false)
-  return `<${tag}${attributes.map(([name, value]) => ` ${AS_WRITTEN[name] ?? name}="${value === true ? '' : value}"`).join('')}>${inside.map(markupOf).join('')}${tag === 'input' ? '' : `</${tag}>`}`
+/** Where a framework draws, it takes the script of an element without the word that has it give way. */
+const staying = (page: string) => page.replaceAll(' data-gives-way=""', '')
+
+function standing(parts: string) { return { markup: bare(document.body, parts), boxes: [...new Set([...document.querySelectorAll(parts)].map(e => getComputedStyle(e).display))] } }
+standing.uses = [bare]
+
+test('an element that stays where it is holds what its part draws, and has no box of its own', { ...drawing, timeout: 60_000 }, async t => {
+  const { components } = componentsOf(PARTS, SHEET), { scripts, held } = await disk(t, components), names = [...scripts.keys()], drawn = await held(drawnOf(SHEET, PARTS))
+  for (const order of [names, names.toReversed()]) {
+    const { opened } = await held(staying(sheetOf(SHEET, PARTS, components, order)))
+    assert.deepEqual(await opened.run(standing, names.join(',')), { markup: drawn.found.markup, boxes: ['contents'] })
+  }
+})
+
+/**
+ * Changes an element of a part step by step, with the calls that React makes, and a plain element likewise. After every
+ * step it has to show what one shows that is written with the same words and attributes. Gives the first that does not.
+ */
+async function changed(part: string, parts: string, chances: readonly number[]): Promise<string | undefined> {
+  const WORDS = ['rye', 'oats and', ' ', ''], SLOTS = ['', '', 'icon', 'head', 'top', 'note', 'nowhere'], ATTRIBUTES = ['title', 'tone']
+  const place = document.body.appendChild(document.createElement('div')), one = document.createElement(part), plain = document.createElement('div'), given = new Map<Node, Node>(), steps: string[] = []
+  let used = 0, isWorded = false
+  const any = <T>(all: readonly T[]): T => all[Math.floor(chances[used++ % chances.length]! * all.length)]!
+  const made = (): Node => {
+    const node = any([true, false, false]) ? document.createTextNode(any(WORDS)) : Object.assign(document.createElement(any(['b', 'ui-button', 'ui-twice'])), { textContent: any(WORDS), slot: any(SLOTS) })
+    if (node instanceof Element && !node.slot) node.removeAttribute('slot')
+    return node
+  }
+  const insert = (node: Node, twin: Node) => {
+    const before = any([null, ...[...plain.childNodes].filter(n => n !== twin)])
+    plain.insertBefore(twin, before)
+    if (before) one.insertBefore(node, given.get(before)!); else one.appendChild(node)
+    given.set(twin, node)
+  }
+  const say = (node: Node, words: string) => { if (node instanceof Text) node.nodeValue = words; else node.textContent = words }
+  const add = () => { const twin = made(); insert(twin.cloneNode(true), twin) }
+  /** Changes one of those that stand there, if any does. */
+  const withOne = (change: (twin: Node, node: Node) => void) => { if (plain.childNodes.length) { const twin = any([...plain.childNodes]); change(twin, given.get(twin)!) } }
+  const STEPS: Readonly<Record<string, () => void>> = {
+    add,
+    take: () => withOne((twin, node) => { plain.removeChild(twin); one.removeChild(node) }),
+    move: () => withOne((twin, node) => insert(node, twin)),
+    say: () => withOne((twin, node) => { const words = any(WORDS); say(twin, words); say(node, words) }),
+    send: () => withOne((twin, node) => { const slot = any(SLOTS); for (const n of [twin, node]) if (n instanceof Element) { if (slot) n.setAttribute('slot', slot); else n.removeAttribute('slot') } }),
+    name: () => { const attribute = any(ATTRIBUTES), words = any([undefined, ...WORDS]); for (const e of [plain, one]) if (words === undefined) e.removeAttribute(attribute); else e.setAttribute(attribute, words) },
+    // React sets words that stand alone as a whole, and clears them before anything else comes.
+    words: () => { const words = any(WORDS); for (const e of [plain, one]) e.textContent = words; isWorded = true },
+  }
+  const looks = async () => {
+    // What changes inside of a given element is heard a moment later.
+    await new Promise(done => { setTimeout(done) })
+    const fresh = document.createElement(part)
+    for (const { name, value } of plain.attributes) fresh.setAttribute(name, value)
+    fresh.append(...[...plain.childNodes].map(n => n.cloneNode(true)))
+    place.append(fresh)
+    const [found, wanted] = [bare(one, parts), bare(fresh, parts)]
+    fresh.remove()
+    return found === wanted ? undefined : `${part}, ${steps.join(', ')}: ${found} and not ${wanted}`
+  }
+  // The first of them are there before it comes to the page.
+  for (let n = any([0, 1, 2, 3]); n > 0; n--) add()
+  place.append(one)
+  while (used < chances.length) {
+    const wrong = await looks(), [step, take] = any(Object.entries(STEPS))
+    if (wrong) return wrong
+    if (isWorded) for (const e of [plain, one]) e.textContent = ''
+    isWorded = false
+    steps.push(step)
+    take()
+  }
+  return await looks()
 }
+changed.uses = [bare]
+
+test('what a framework puts into an element, changes there and takes away again shows as if it had been written so', { ...drawing, timeout: 300_000 }, async t => {
+  const { components } = componentsOf(PARTS, ''), { scripts, held } = await disk(t, components), names = [...scripts.keys()], { opened } = await held(staying(sheetOf('', PARTS, components, names)))
+  // mulberry32, so that every run takes the same steps.
+  let seed = 1
+  const chance = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32 }
+  for (const part of ['ui-button', 'ui-card', 'ui-twice', 'ui-outer']) for (let round = 0; round < 10; round++) assert.equal(await opened.run(changed, part, names.join(','), Array.from({ length: 100 }, chance)), undefined)
+  // What stays is the same element as before, so whoever writes into a field goes on writing, and it hides as any other does.
+  assert.deepEqual(await opened.run(() => {
+    const card = document.createElement('ui-outer'), field = document.createElement('input'), more = document.createElement('p'), shown = () => getComputedStyle(card).display
+    card.appendChild(field)
+    document.body.append(card)
+    field.focus()
+    field.value = 'half a word'
+    card.insertBefore(more, field)
+    card.setAttribute('title', 'Friday')
+    card.removeChild(more)
+    const found = [card.contains(field), document.activeElement === field, field.value, card.querySelector('textarea')?.textContent?.trim()], boxes = [shown()]
+    card.style.display = 'none'; boxes.push(shown())
+    card.style.display = ''; boxes.push(shown())
+    card.hidden = true; boxes.push(shown())
+    return [...found, ...boxes]
+  }), [true, true, 'half a word', 'Friday', 'contents', 'none', 'contents', 'none'])
+})
 
 test('what is given empty is there, and what is not given, or is space alone, is not: in a drawing, as elements and in React', { ...drawing, timeout: 60_000 }, async t => {
   const parts = [
@@ -138,7 +214,7 @@ test('a word stands right beside a part, and apart from it only where somebody w
   const sheet = `<p>${parts.map(({ name }) => `<${name}>느린빵</${name}>은`).join('')}</p>`, wanted = '<p><b class="t">느린빵</b>은<b class="t">느린빵</b>은(느린빵)은 <b class="t">느린빵</b> 은<b class="t"> 느린빵</b>은</p>'
   const { components } = componentsOf(parts, sheet), { scripts, held } = await disk(t, components), react = new Map(reactFiles(components, 'try', new Map()).files.map(f => [f.file, f.text]))
   const [drawn, elements] = [await held(drawnOf(sheet, parts)), await held(sheetOf(sheet, parts, components, [...scripts.keys()]))]
-  // No comment is drawn, and all the white space in one place is one space.
-  const seen = [drawn.found.markup, elements.found.markup, markupOf(run(react, PAGE, {}))].map(markup => markup.replace(/<!--.*?-->/g, '').replace(/\s+/g, ' ').trim())
+  // No comment is drawn, and all the white space in one place is one space. An element of React also says which part it is of.
+  const seen = [drawn.found.markup, elements.found.markup, markupOf(run(react, PAGE, {}))].map(markup => markup.replace(/<!--.*?-->| data-part="[^"]*"/g, '').replace(/\s+/g, ' ').trim())
   assert.deepEqual(seen, [wanted, wanted, wanted])
 })

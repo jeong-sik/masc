@@ -108,7 +108,7 @@ let set_policy ~base_path ~port =
 
 type upstream = Public_only | Loopback_fixture
 
-let with_proxy ~base_path ~net ~clock ~slot upstream use =
+let with_proxy ~base_path ~keeper_name ~net ~clock ~slot upstream use =
   let _, rules = Egress.open_rules ~base_path ~keeper_name ~on_unreadable:failwith
     |> require "open the Keeper allowlist" in
   let serve = match upstream with
@@ -163,7 +163,7 @@ let admitted guest events ~port =
 
 (* Retained turns and readers do not call launcher ensure. The listener
    can remain registered while the guest link is broken or misdirected. *)
-let check_route_loss ~net ~guest ~path ~resume ~attach =
+let check_route_loss ~net ~guest ~path ~resume ~attach ~peer ~port =
   let link = Printf.sprintf "%s_%d" (host_socket guest) Exec_ssh_protocol.Relay.policy_port in
   expect "guest route does not name its listener" (Unix.readlink link = path);
   let refused () =
@@ -181,11 +181,13 @@ let check_route_loss ~net ~guest ~path ~resume ~attach =
   in
   detach link (fun () ->
     refused ();
-    Egress.with_listener ~net ~transport:Guest_vsock ~slot:(Atomic.make None)
-    @@ fun other _ ->
-    match other.address with
-    | Vsock destination -> Unix.symlink destination.path link; refused ()
-    | Tcp _ -> failwith "expected another policy socket");
+    peer @@ fun destination events ->
+    Unix.symlink destination link;
+    refused ();
+    (* Commands already attached before a route change still have the
+       guest's credential. The other Keeper must reject it before admission. *)
+    denied guest events ~host:loopback ~port Tunnel 407;
+    report "another Keeper's proxy rejected the running guest's credential with 407");
   detach path (fun () ->
     Eio.Switch.run @@ fun sw ->
     ignore (Eio.Net.listen ~sw ~backlog:1 net (`Unix path));
@@ -217,14 +219,16 @@ let policy ~net ~clock ~(config : Workspace.config) ~(meta : Keeper_meta_contrac
   with_echo ~net ~host:loopback ~before_reply @@ fun port ->
   let update = set_policy ~base_path ~port in
   update ~allow:true;
-  let proxy upstream use = with_proxy ~base_path ~net ~clock ~slot upstream use in
+  let proxy upstream use = with_proxy ~base_path ~keeper_name ~net ~clock ~slot upstream use in
+  let peer = with_proxy ~base_path ~keeper_name:"firecracker-peer" ~net ~clock
+      ~slot:(Atomic.make None) Public_only in
   let attach () = Turn.microvm_attached_endpoint ~timeout_sec ~config ~meta () in
   let turn = Turn.create ~config ~meta ~image ~network_mode:meta.network_mode () in
   let resume () = Turn.microvm_remote_endpoint ~timeout_sec turn in
   let previous, path = proxy Public_only @@ fun path events ->
     let guest = require "production policy" (resume ()) in
     check_closed_network guest;
-    check_route_loss ~net ~guest ~path ~resume ~attach;
+    check_route_loss ~net ~guest ~path ~resume ~attach ~peer ~port;
     denied guest events ~host:loopback ~port Tunnel 403;
     ignore (command guest ["sh"; "-ec"; "printf policy > network-proof"]);
     report "policy guest has only loopback, production proxy refuses an allowlisted private address";

@@ -576,6 +576,16 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
       </div>
 
       ${diveOpen && html`
+      ${internals && (internals.librarian_molt.available_acts.length > 0 || acts.refusal !== null) && html`
+        <section className="kp-card" aria-label=${resolveCopy(memoryJob.name)}>
+          <div className="kp-card-head">
+            <h3>${resolveCopy(memoryJob.name)}</h3>
+            ${canManageWorkspaceContent(authSession.value) && html`<a href=${`#${MEMORY_JOB_PATH}`}>${say('모든 Keeper 보기 →', 'See every Keeper →')}</a>`}
+          </div>
+          <${MemoryActPanel} acts=${acts} />
+          <${MemoryActButtons} acts=${acts} target=${{ keeper: keeperName, acts: internals.librarian_molt.available_acts, file: { kind: 'not_read' } }} />
+        </section>
+      `}
       ${categoryGraphLayout && html`
         <${MemoryGraphView}
           primaryLayout=${categoryGraphLayout}
@@ -857,19 +867,6 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
       <!-- Personal facts of each Discord account, read only when opened -->
       <${KeeperPersonalMemory} key=${postcardId ?? ''} keeperName=${keeperName} postcardSelection=${postcardSelection}
         ownership=${props.ownership} initialPostcardId=${personalLink} onRetracted=${loadAll} />
-
-      ${internals && html`
-        <section className="kp-card" aria-label=${resolveCopy(memoryJob.name)}>
-          <div className="kp-card-head">
-            <h3>${resolveCopy(memoryJob.name)}</h3>
-            ${canManageWorkspaceContent(authSession.value) && html`<a href=${`#${MEMORY_JOB_PATH}`}>${say('모든 Keeper 보기 →', 'See every Keeper →')}</a>`}
-          </div>
-          <${MemoryActPanel} acts=${acts} />
-          ${internals.librarian_molt.available_acts.length > 0
-            ? html`<${MemoryActButtons} acts=${acts} target=${{ keeper: keeperName, acts: internals.librarian_molt.available_acts, file: { kind: 'not_read' } }} />`
-            : html`<p className="kp-roster-sub">${say('지금 사람이 할 일이 없습니다.', 'Nothing for a person to do now.')}</p>`}
-        </section>
-      `}
 
       <!-- Retraction Cleanup (memory/retractions) -->
       <details

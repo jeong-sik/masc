@@ -1046,7 +1046,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
         `}
       `}
       ${!showsMemoryJob && failingJobs > 0 && html`
-        <p className="kn-notice kn-notice--err">
+        <p className="kn-notice kn-notice--warn">
           <a href=${`#${MEMORY_JOB_PATH}`}>기억 정리에 오류가 난 Keeper ${failingJobs}명 보기 →</a>
         </p>
       `}

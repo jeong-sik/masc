@@ -20,6 +20,14 @@ checks the change or explanation that addresses each outstanding concern.
 Every pull request runs `pr-type-check.yml`, and main requires its `changes`,
 `type-check` and `rocq-proofs` checks. A push to a same-repository pull request
 stops the unfinished runs of its older heads; two runs of one head both finish.
+For a lower stack layer, `changes` first lists PR runs on the branch with
+read-only access. If the listing includes this run, fits on one page and
+only this head is active, there is nothing to stop. Otherwise a separate
+macOS job repeats the lookup before cancelling older runs. The job with
+write access never reads code or run identifiers supplied by the PR. On
+ordinary PRs and stack tops, cleanup starts immediately so a slow selection
+cannot delay it.
+
 `changes` classifies the changed paths,
 checks the changelog fragments the pull request changes, rejects merge commits
 and unpinned committed secrets, and when `radio_web` is true runs the radio

@@ -319,7 +319,9 @@ let check_gate_scope ~base_path ~(fx : Masc_test_rbac_fixture.t) ~send ~target ~
   let submit keeper_name =
     let input = `Assoc
         [ "provider_id", `String "atlassian"
+        ; "provider_authority_sha256", `String (String.make 64 'a')
         ; "remote_name", `String "addCommentToJiraIssue"
+        ; "input_schema", `Assoc []
         ; "arguments", `Assoc [ "provider_id", `String "unrelated"; "private", `String keeper_name
             ; "command", `String "deploy --password Hunter2; ./evil.sh" ]
         ] in

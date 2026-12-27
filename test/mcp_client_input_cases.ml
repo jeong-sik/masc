@@ -50,7 +50,7 @@ let run ?(current = fun () -> true) ?(on_list = fun _ -> 200)
   let post = { Client.send; deadline_s = 60. } in
   let client = Client.connect ~post ~url:"https://example.org" ~access_token:"fixture" () |> Result.get_ok in
   let binding = { Client.input_schema = `Assoc ["type", `String "object"]; read_only = None } in
-  let result = Client.call_tool_interactive ~post ~catalog_authority:(Bound (Some binding))
+  let result = Client.call_tool_interactive ~post ~catalog_authority:(Bound binding)
       ~handler:{ Input.current; ask } client ~name:"publish" ~arguments in
   result, List.rev !calls, !lists
 

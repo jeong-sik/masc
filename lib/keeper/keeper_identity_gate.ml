@@ -31,10 +31,10 @@ type replay_call = {
   input : Yojson.Safe.t;
   provider_id : string;
   account : Keeper_oauth_account.t;
-  provider_authority_sha256 : string option;
+  provider_authority_sha256 : string;
   remote_name : string;
   arguments : Yojson.Safe.t;
-  input_schema : Yojson.Safe.t option;
+  input_schema : Yojson.Safe.t;
   read_only : bool option;
 }
 
@@ -78,13 +78,11 @@ let replay_of_gate_input input =
   match input with
   | `Assoc fields ->
     let* provider_id = required_string "provider_id" fields in
+    let* fingerprint = required "provider_authority_sha256" fields in
     let* provider_authority_sha256 =
-      match field "provider_authority_sha256" fields with
-      | [] -> Ok None
-      | [ `String value ]
-        when String_util.is_lowercase_sha256_hex value -> Ok (Some value)
-      | [ _ ] -> Error "approved identity_call provider_authority_sha256 is invalid"
-      | _ -> Error "approved identity_call repeats provider_authority_sha256"
+      match fingerprint with
+      | `String value when String_util.is_lowercase_sha256_hex value -> Ok value
+      | _ -> Error "approved identity_call provider_authority_sha256 is invalid"
     in
     let* account =
       match field "account" fields with
@@ -102,12 +100,7 @@ let replay_of_gate_input input =
     in
     let* remote_name = required_string "remote_name" fields in
     let* arguments = required "arguments" fields in
-    let* input_schema =
-      match field "input_schema" fields with
-      | [] -> Ok None
-      | [ value ] -> Ok (Some value)
-      | _ -> Error "approved identity_call repeats input_schema"
-    in
+    let* input_schema = required "input_schema" fields in
     let* read_only =
       match field "read_only" fields with
       | [] | [ `Null ] -> Ok None
@@ -128,13 +121,11 @@ let replay_of_gate_input input =
 let validate_replay_provider ~(provider : Provider.t) (call : replay_call) =
   if not (String.equal provider.id call.provider_id) then
     Error "the approved provider ID no longer matches; a new approval is required"
-  else
-    match call.input_schema, call.provider_authority_sha256 with
-    | None, _ -> Error "the approval has no tool schema; a new approval is required"
-    | _, None -> Error "the approval has no provider declaration binding; a new approval is required"
-    | Some _, Some fingerprint ->
-      if String.equal fingerprint (Keeper_identity_tools.provider_authority_sha256 provider) then Ok ()
-      else Error "the provider declaration changed; a new approval is required"
+  else if
+    String.equal call.provider_authority_sha256
+      (Keeper_identity_tools.provider_authority_sha256 provider)
+  then Ok ()
+  else Error "the provider declaration changed; a new approval is required"
 ;;
 
 (* What an identity_call approval is about, in one line: the provider surface
@@ -230,9 +221,7 @@ let send_call
       ~account
       ~remote_name
       ~arguments
-      ~catalog_authority:
-        (Mcp_client.Bound
-           (Option.map (fun input_schema -> { Mcp_client.input_schema; read_only }) input_schema))
+      ~catalog_authority:(Mcp_client.Bound { Mcp_client.input_schema; read_only })
       ()
 ;;
 
@@ -391,7 +380,7 @@ let agent_tool
       ~account
       ~remote_name:offered.Keeper_identity_tools.remote_name
       ~arguments
-      ~input_schema:(Some offered.Keeper_identity_tools.remote_input_schema)
+      ~input_schema:offered.Keeper_identity_tools.remote_input_schema
       ~read_only:offered.Keeper_identity_tools.read_only
       ()
   in
@@ -442,10 +431,10 @@ let agent_tool
                     ~read_only:offered.Keeper_identity_tools.read_only
         ; provider_id
         ; account
-        ; provider_authority_sha256 = Some (Keeper_identity_tools.provider_authority_sha256 provider)
+        ; provider_authority_sha256 = Keeper_identity_tools.provider_authority_sha256 provider
         ; remote_name
         ; arguments
-        ; input_schema = Some offered.Keeper_identity_tools.remote_input_schema
+        ; input_schema = offered.Keeper_identity_tools.remote_input_schema
         ; read_only = offered.Keeper_identity_tools.read_only
         }
       in

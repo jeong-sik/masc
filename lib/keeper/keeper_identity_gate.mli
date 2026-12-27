@@ -44,24 +44,24 @@ type replay_call = private {
   account : Keeper_oauth_account.t;
       (** The account the approved call reaches: the input's ["account"],
           or the default account when it has none. *)
-  provider_authority_sha256 : string option;
+  provider_authority_sha256 : string;
   remote_name : string;
   arguments : Yojson.Safe.t;
-  input_schema : Yojson.Safe.t option;
+  input_schema : Yojson.Safe.t;
   read_only : bool option;
 }
 
 val replay_of_gate_input : Yojson.Safe.t -> (replay_call, string) result
 (** Unknown fields, duplicate fields and blank ids are rejected, and so is an
-    ["account"] that is malformed or names the default account. A recorded
-    approval without a schema or provider fingerprint remains readable but
-    cannot authorize a call. The fingerprint contains no credential value and
-    does not prove that the account behind a credential has stayed the same. *)
+    ["account"] that is malformed or names the default account. Only
+    ["account"] and ["read_only"] may be left out. The fingerprint contains no
+    credential value and does not prove that the account behind a credential
+    has stayed the same. *)
 
 val validate_replay_provider :
   provider:Keeper_oauth_provider.t -> replay_call -> (unit, string) result
-(** Reject a missing or changed provider declaration, or a missing catalog
-    binding, before consuming a grant or contacting the provider. *)
+(** Reject a provider declaration that changed after the approval, before
+    consuming a grant or contacting the provider. *)
 
 val call_summary : replay_call -> string option
 (** The one line an identity_call approval is about: the provider surface it

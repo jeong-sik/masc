@@ -1010,10 +1010,9 @@ let schema_listing_transport listed =
    and the one an approval record carries for a replay. *)
 let approved_as (offered : Identity_tools.offered_tool) =
   Mcp_client.Bound
-    (Some
-       { Mcp_client.input_schema = offered.Identity_tools.remote_input_schema
-       ; read_only = offered.Identity_tools.read_only
-       })
+    { Mcp_client.input_schema = offered.Identity_tools.remote_input_schema
+    ; read_only = offered.Identity_tools.read_only
+    }
 
 let call_approved_as ~post ~base_path ~approval (offered : Identity_tools.offered_tool) =
   Identity_tools.run_call ~account:Keeper_oauth_account.default ~transports:(transports_of_post post)
@@ -1244,7 +1243,7 @@ let test_an_absent_tool_never_in_catalog_does_not_rediscover () =
   in
   let approval =
     Mcp_client.Bound
-      (Some { Mcp_client.input_schema = string_properties [ "key" ]; read_only = Some true })
+      { Mcp_client.input_schema = string_properties [ "key" ]; read_only = Some true }
   in
   (match
      Identity_tools.run_call ~account:Keeper_oauth_account.default ~transports:(transports_of_post post)

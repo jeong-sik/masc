@@ -177,10 +177,9 @@ type catalog_binding =
 
 type catalog_authority =
   | Unbound
-  | Bound of catalog_binding option
+  | Bound of catalog_binding
       (** The schema and read-only hint bound to the caller's offer or
-          approval. [None] means an older approval did not record them;
-          bound calls then fail before sending in either protocol era. *)
+          approval. *)
 
 val default_client_name : string
 (** Default [clientInfo.name] used when a caller does not pass [?client_name]. *)

@@ -1230,6 +1230,7 @@ let test_identity_summary_is_the_provider_surface () =
   let input =
     `Assoc
       [ "provider_id", `String "github"; "remote_name", `String "issue_write"
+      ; "provider_authority_sha256", `String (String.make 64 'a')
       ; "arguments", `Assoc [ "command", `String "rm -rf /"; "title", `String "a title" ]
       ; "input_schema", `Assoc [ "type", `String "object" ]; "read_only", `Bool false ]
   in

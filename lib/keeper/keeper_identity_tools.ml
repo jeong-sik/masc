@@ -1942,7 +1942,7 @@ let run_call ~transports ~(config : Workspace.config) ~keeper_name ~(provider : 
   | Ok () ->
     let* input =
       match input_clock, catalog_authority with
-      | Some clock, Mcp_client.Bound (Some _) ->
+      | Some clock, Mcp_client.Bound _ ->
         let fingerprint = provider_authority_sha256 provider in
         let declared () =
           match Keeper_oauth_declarations.find provider.id with
@@ -1952,7 +1952,7 @@ let run_call ~transports ~(config : Workspace.config) ~keeper_name ~(provider : 
                  ~tool:remote_name ~arguments ~declared with
          | Some host -> Ok (Some host)
          | None -> Error (Precondition "the Keeper owner or service origin is no longer available"))
-      | None, _ | Some _, (Unbound | Bound None) -> Ok None
+      | None, _ | Some _, Unbound -> Ok None
     in
     with_session ~errors:call_session_errors ~transports ~config ~keeper_name ~provider ~account
       ~request:(fun ~attachment ~presented ~client ~post ->

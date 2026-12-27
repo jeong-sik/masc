@@ -948,7 +948,7 @@ let test_the_gate_input_inverts () =
       check str "remote tool" "addCommentToJiraIssue" call.Gate.remote_name;
       check Alcotest.bool "arguments verbatim" true (call.Gate.arguments = arguments);
       check Alcotest.bool "approved schema preserved" true
-        (call.Gate.input_schema = Some (`Assoc [ "type", `String "object" ]));
+        (call.Gate.input_schema = `Assoc [ "type", `String "object" ]);
       check (Alcotest.option Alcotest.bool) "approved hint preserved" (Some false) call.Gate.read_only;
       check Alcotest.bool "and the stored input verbatim" true
         (call.Gate.input = input);
@@ -979,55 +979,31 @@ let test_replay_requires_same_provider_authority () =
     ; "changed credential source", changed "label = \"Atlassian\""
         "credential_source = \"github_cli\"\ncredential_source_host = \"github.com\"\nlabel = \"Atlassian\""
     ; "changed refresh token location", changed "/home/keeper/.atlassian/refresh_token" "/home/keeper/.other/refresh_token"
-    ];
-  let remove key = match input with
-    | `Assoc fields -> `Assoc (List.remove_assoc key fields)
-    | _ -> assert false in
-  List.iter (fun key ->
-    let old = match Gate.replay_of_gate_input (remove key) with
-      | Ok call -> call | Error error -> Alcotest.fail error in
-    check Alcotest.bool ("old approval missing " ^ key ^ " requires a new approval") true
-      (Result.is_error (Gate.validate_replay_provider ~provider:original old)))
-    [ "provider_authority_sha256"; "input_schema" ];
-  (match input with
-   | `Assoc fields ->
-     let bad = `Assoc (("provider_authority_sha256", `String "short") ::
-                       List.remove_assoc "provider_authority_sha256" fields) in
-     check Alcotest.bool "malformed fingerprint rejected" true
-       (Result.is_error (Gate.replay_of_gate_input bad))
-   | _ -> assert false)
+    ]
 
 let test_the_decoder_is_strict () =
-  List.iter
-    (fun input ->
-      match Gate.replay_of_gate_input input with
-      | Error _ -> ()
-      | Ok _ -> Alcotest.fail "an invalid approval decoded into a call")
-    [ (* missing fields *)
-      `Assoc [ ("provider_id", `String "atlassian") ];
-      (* a repeated field *)
-      `Assoc
-        [ ("provider_id", `String "atlassian");
-          ("remote_name", `String "a");
-          ("remote_name", `String "b");
-          ("arguments", `Assoc [])
-        ];
-      (* an unknown field *)
-      `Assoc
-        [ ("provider_id", `String "atlassian");
-          ("remote_name", `String "a");
-          ("arguments", `Assoc []);
-          ("widened", `Bool true)
-        ];
-      (* a blank identity *)
-      `Assoc
-        [ ("provider_id", `String "  ");
-          ("remote_name", `String "a");
-          ("arguments", `Assoc [])
-        ];
-      (* not an object *)
-      `String "not an approval"
-    ]
+  let approved =
+    match
+      Gate.gate_input ~account:Keeper_oauth_account.default ~provider:(provider ())
+        ~remote_name:"getJiraIssue" ~arguments:(`Assoc [])
+        ~input_schema:(`Assoc [ "type", `String "object" ]) ~read_only:None
+    with
+    | `Assoc fields -> fields
+    | _ -> assert false
+  in
+  let without key = List.remove_assoc key approved in
+  let refused what input =
+    check Alcotest.bool what true (Result.is_error (Gate.replay_of_gate_input input))
+  in
+  List.iter (fun key -> refused ("no " ^ key) (`Assoc (without key)))
+    [ "provider_id"; "provider_authority_sha256"; "remote_name"; "arguments"; "input_schema" ];
+  List.iter (fun (what, key, value) -> refused what (`Assoc ((key, value) :: without key)))
+    [ "an unknown field", "widened", `Bool true
+    ; "a blank identity", "provider_id", `String "  "
+    ; "a malformed fingerprint", "provider_authority_sha256", `String "short"
+    ];
+  refused "a repeated field" (`Assoc (("remote_name", `String "b") :: approved));
+  refused "not an object" (`String "not an approval")
 
 let mcp_media_content ~text =
   `List

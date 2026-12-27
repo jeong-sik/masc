@@ -143,7 +143,7 @@ type authorization = Bearer of string | By_transport | Anonymous
 type era = Legacy | Modern
 
 type catalog_binding = { input_schema : Yojson.Safe.t; read_only : bool option }
-type catalog_authority = Unbound | Bound of catalog_binding option
+type catalog_authority = Unbound | Bound of catalog_binding
 
 module Schema = Mcp_client_schema
 
@@ -830,11 +830,6 @@ let call_tool_internal ~post ~deadline ~catalog_authority ~claim_send ~request_s
           | Some (tool, _) -> Ok ([], tool.output)
           | None -> Error Tool_not_in_catalog))
     | (Legacy | Modern), (Unbound | Bound _) ->
-      let* () =
-        match catalog_authority with
-        | Unbound | Bound (Some _) -> Ok ()
-        | Bound None -> Error (malformed "the approval does not bind a tool schema")
-      in
       let* catalog =
         match refresh_catalog, Atomic.get generation with
         | false, Some catalog -> Ok catalog
@@ -846,11 +841,10 @@ let call_tool_internal ~post ~deadline ~catalog_authority ~claim_send ~request_s
          let* () =
            match catalog_authority with
            | Unbound -> Ok ()
-           | Bound (Some expected)
+           | Bound expected
              when Schema.matches prepared expected.input_schema
                   && expected.read_only = tool.read_only -> Ok ()
-           | Bound (Some _) -> Error Tool_schema_changed
-           | Bound None -> Error (malformed "the approval does not bind a tool schema")
+           | Bound _ -> Error Tool_schema_changed
          in
          let* headers =
            Result.map_error (fun detail -> malformed detail) (Schema.headers prepared arguments)
@@ -948,11 +942,11 @@ let next_step ~forms ~deadline ~client ~name ~arguments ~catalog_authority = fun
   | Error (Input_required { input_requests; request_state } as error)
     when forms || Option.is_none input_requests ->
     (match client.era, catalog_authority with
-     | Modern, Bound (Some _) ->
+     | Modern, Bound _ ->
        Ok (Tool_continuation
              { client; name; arguments; catalog_authority; request_state; input_requests
              ; consumed = Atomic.make false; deadline })
-     | Modern, (Unbound | Bound None) -> Error (malformed "the original tool schema was not observed")
+     | Modern, Unbound -> Error (malformed "the original tool schema was not observed")
      | Legacy, (Unbound | Bound _) -> Error error)
   | Error (Transport _ | Unsent _ | Unsendable _ | Unauthorized _ | Http _ | Rpc _ | Input_required _
           | Tool_schema_changed | Tool_not_in_catalog | Before_tool_call _ | Malformed _ as error) -> Error error
@@ -966,7 +960,7 @@ let start ~forms ~post ~catalog_authority client ~name ~arguments =
   let result = call_tool_internal ~post ~deadline ~catalog_authority ~forms ~claim_send:(fun () -> true)
       ~request_state:None ~refresh_catalog:false ~observe_tool client ~name ~arguments in
   let authority = match !offered with
-    | Some binding -> Bound (Some binding)
+    | Some binding -> Bound binding
     | None -> catalog_authority
   in
   next_step ~forms ~deadline ~client ~name ~arguments ~catalog_authority:authority result

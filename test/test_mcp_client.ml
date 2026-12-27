@@ -972,13 +972,8 @@ let test_modern_schema_headers_and_invalid_tools () =
        (List.map (fun (tool : Mcp_client.tool) -> tool.name) tools)
    | Error error -> Alcotest.failf "list: %s" (Mcp_client.error_to_string error));
   let before_drift = List.length !sent in
-  (match Mcp_client.call_tool ~post ~catalog_authority:(Mcp_client.Bound None)
-           client ~name:"valid" ~arguments:(`Assoc []) with
-   | Error (Mcp_client.Before_tool_call (Mcp_client.Malformed _)) -> ()
-   | Error error -> Alcotest.failf "wrong missing binding error: %s" (Mcp_client.error_to_string error)
-   | Ok _ -> Alcotest.fail "missing approval binding was accepted");
   (match Mcp_client.call_tool ~post
-           ~catalog_authority:(Mcp_client.Bound (Some { input_schema = `Assoc []; read_only = None }))
+           ~catalog_authority:(Mcp_client.Bound { input_schema = `Assoc []; read_only = None })
            client ~name:"valid" ~arguments:(`Assoc []) with
    | Error (Mcp_client.Before_tool_call Mcp_client.Tool_schema_changed) -> ()
    | Error error -> Alcotest.failf "wrong drift error: %s" (Mcp_client.error_to_string error)
@@ -987,14 +982,14 @@ let test_modern_schema_headers_and_invalid_tools () =
   let reordered_schema = Yojson.Safe.from_string
       {|{"properties":{"text":{"x-mcp-header":"Text","type":"string"},"flag":{"type":"boolean","x-mcp-header":"Flag"},"count":{"minimum":1.0,"x-mcp-header":"Count","type":"integer"}},"type":"object"}|} in
   (match Mcp_client.call_tool ~post ~catalog_authority:
-           (Mcp_client.Bound (Some { Mcp_client.input_schema = reordered_schema; read_only = Some true }))
+           (Mcp_client.Bound { Mcp_client.input_schema = reordered_schema; read_only = Some true })
            client ~name:"valid" ~arguments:(`Assoc []) with
    | Error (Mcp_client.Before_tool_call Mcp_client.Tool_schema_changed) -> ()
    | Error error -> Alcotest.failf "wrong annotation drift error: %s" (Mcp_client.error_to_string error)
    | Ok _ -> Alcotest.fail "changed read-only hint was accepted");
   check Alcotest.int "annotation mismatch sends no tool request" before_drift (List.length !sent);
   (match Mcp_client.call_tool ~post ~catalog_authority:
-           (Mcp_client.Bound (Some { Mcp_client.input_schema = reordered_schema; read_only = None })) client ~name:"valid"
+           (Mcp_client.Bound { Mcp_client.input_schema = reordered_schema; read_only = None }) client ~name:"valid"
            ~arguments:(`Assoc [ "count", `Int 42; "flag", `Bool false; "text", `String "line\nvalue" ]) with
    | Ok _ -> ()
    | Error error -> Alcotest.failf "call: %s" (Mcp_client.error_to_string error));
@@ -1317,7 +1312,7 @@ let test_invalid_legacy_root_is_unavailable () =
     | "tools/call" ->
       response (Printf.sprintf {|{"jsonrpc":"2.0","id":%d,"result":{"content":[]}}|} (request_id body))
     | _ -> Alcotest.fail "unexpected method");
-  let catalog_authority = Mcp_client.Bound (Some {input_schema=`Null; read_only=None}) in
+  let catalog_authority = Mcp_client.Bound {input_schema=`Null; read_only=None} in
   (match Mcp_client.call_tool ~post ~catalog_authority client ~name:"bad" ~arguments:(`Assoc []) with
    | Error (Mcp_client.Before_tool_call Mcp_client.Tool_not_in_catalog) -> ()
    | Error error -> Alcotest.fail (Mcp_client.error_to_string error)
@@ -1339,7 +1334,7 @@ let test_schema_identity () =
     | _ -> Alcotest.fail "unexpected method");
   let invoke raw =
     let input_schema = Yojson.Safe.from_string raw in
-    let catalog_authority = Mcp_client.Bound (Some {input_schema;read_only=None}) in
+    let catalog_authority = Mcp_client.Bound {input_schema;read_only=None} in
     Mcp_client.call_tool ~post ~catalog_authority client ~name:"numbers" ~arguments:(`Assoc [])
   in
   check Alcotest.bool "object order and equivalent safe integers" true
@@ -1364,12 +1359,7 @@ let test_legacy_bound_call_checks_the_live_catalog () =
     | "tools/call" -> response
         {|{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"ok"}]}}|}
     | _ -> response "{}");
-  (match Mcp_client.call_tool ~post ~catalog_authority:(Mcp_client.Bound None)
-           client ~name:"remote" ~arguments:(`Assoc []) with
-   | Error (Mcp_client.Before_tool_call (Mcp_client.Malformed _)) -> ()
-   | Error error -> Alcotest.failf "wrong missing-binding error: %s" (Mcp_client.error_to_string error)
-   | Ok _ -> Alcotest.fail "legacy call accepted an approval without a schema");
-  let changed = Mcp_client.Bound (Some { Mcp_client.input_schema = `Assoc []; read_only = Some true }) in
+  let changed = Mcp_client.Bound { Mcp_client.input_schema = `Assoc []; read_only = Some true } in
   (match Mcp_client.call_tool ~post ~catalog_authority:changed client ~name:"remote" ~arguments:(`Assoc []) with
    | Error (Mcp_client.Before_tool_call Mcp_client.Tool_schema_changed) -> ()
    | Error error -> Alcotest.failf "wrong changed-schema error: %s" (Mcp_client.error_to_string error)
@@ -1379,7 +1369,7 @@ let test_legacy_bound_call_checks_the_live_catalog () =
     (List.map method_of (sent_bodies sent));
   let schema = Yojson.Safe.from_string
       {|{"properties":{"key":{"type":"string"}},"type":"object"}|} in
-  let binding = Mcp_client.Bound (Some { Mcp_client.input_schema = schema; read_only = Some true }) in
+  let binding = Mcp_client.Bound { Mcp_client.input_schema = schema; read_only = Some true } in
   (match Mcp_client.call_tool ~post ~catalog_authority:binding client ~name:"remote" ~arguments:(`Assoc []) with
    | Ok _ -> ()
    | Error error -> Alcotest.failf "matching legacy authority failed: %s" (Mcp_client.error_to_string error));

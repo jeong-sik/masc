@@ -611,14 +611,20 @@ def build_app(
     async def handle_live_context(request: web.Request) -> web.Response:
         if not direct_receiver(request):
             raise web.HTTPNotFound()
-        if not isinstance(await asyncio.to_thread(live_voice.load_settings, config.data_dir), live_voice.Settings):
-            raise web.HTTPNotFound()
+        # Looking up an aired song is also available before configuring calls.
         channel = resolve_channel_id(slug(request.query.get("ch", ""), "ch"), require_enabled=True)
         return web.json_response(live_voice.station_context(air, store, channel))
 
     async def handle_station(request: web.Request) -> web.Response:
-        voice = (await asyncio.to_thread(live_voice.load_settings, config.data_dir)
-                 if direct_receiver(request) else live_voice.LiveFailure.DISABLED)
+        local_features: dict[str, str] = {}
+        if direct_receiver(request):
+            voice = await asyncio.to_thread(live_voice.load_settings, config.data_dir)
+            if isinstance(voice, live_voice.Settings):
+                local_features["live_voice"] = "ready"
+            elif voice is live_voice.LiveFailure.DISABLED:
+                local_features["live_voice"] = "preview"
+            elif voice is live_voice.LiveFailure.CONFIG:
+                local_features["live_voice"] = "configuration"
         now = float(air.clock())
         if receiver is not None:
             receiver.observe(request.headers, now, page=page)
@@ -689,8 +695,7 @@ def build_app(
                 "local_channel": air.local_channel if spotify_active else None,
                 "sse": True,
                 "voice_buffer": voice_buffer.available,
-                **({"live_voice": "ready"} if isinstance(voice, live_voice.Settings)
-                   else {"live_voice": "configuration"} if voice is live_voice.LiveFailure.CONFIG else {}),
+                **local_features,
                 "listener_report_seconds": st.listener_counts.period if st.listener_counts else None,
             },
             "selected_channel": selected.id,

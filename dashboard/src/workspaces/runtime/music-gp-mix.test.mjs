@@ -53,7 +53,7 @@ it('reopens changes at their written positions and applies them on each visit, i
   const music = writtenMusic(current)
   for (const [beat, level, program] of [[0, 32, 25], [1, 48, 25], [2, 64, 42]]) {
     const pos = { ...at, beat }, state = music.state(pos)
-    const heard = events(await writtenNote(current, pos, { pitch: 60, tick: state.tick }, state))
+    const heard = events(await writtenNote(current, pos, { pitch: 60, tick: state.tick }, state, saved))
     expect(cc(heard, 7)).toContainEqual([0, level])
     expect(programs(heard)).toContainEqual([0, program])
   }

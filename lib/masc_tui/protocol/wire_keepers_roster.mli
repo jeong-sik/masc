@@ -161,7 +161,7 @@ type named_roster_row =
 val classify_company_single : group:string option -> string -> string option
 (** Deployment-neutral group resolver: honors trimmed explicit [group]
     metadata from [keeper.group] TOML, returning [None] when absent or blank so
-    {!Keeper_companies.group_by_company} can fall back to shared dash-prefix families or
+    {!Keeper_companies.group_by_company} groups ungrouped Keepers under
     ["Other"]. *)
 
 val keeper_health_of_string : string -> keeper_health option

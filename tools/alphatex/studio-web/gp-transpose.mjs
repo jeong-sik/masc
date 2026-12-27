@@ -7,7 +7,7 @@ import { noteLinks, planPitches, problem } from './gp-transpose-fingering.mjs'
 // AlphaTab SimileMark. A one-bar mark depends on the preceding bar.
 // Both halves of a two-bar repeat also have to stay on the same side.
 const repeated = { 1: [-1], 2: [-2, 1], 3: [-2, -1] }
-function checkRange(staff, pos) {
+export function transpositionRange(staff, pos) {
   integer(pos.bar, 0, staff.bars.length - 1, '마디')
   if (pos.anchor !== undefined) integer(pos.anchor, 0, staff.bars.length - 1, '선택 시작 마디')
   const { first, last } = selectedBars(pos)
@@ -70,7 +70,7 @@ function plan(tree, score, pos, step, settings, placement) {
   if (staff.isPercussion) throw new Error('타악기 보표에서는 이조나 조율을 바꿀 수 없습니다.')
   const current = writtenInstrument(tree, score, pos)
   const instrument = settings ? changedInstrument(current, settings) : current
-  const span = settings ? { first: 0, last: staff.bars.length - 1 } : checkRange(staff, pos)
+  const span = settings ? { first: 0, last: staff.bars.length - 1 } : transpositionRange(staff, pos)
   const rows = planPitches(staff, span, instrument, step, settings?.keep, placement)
   const moved = ({ source, string, fret }) => source.isStringed
     && (source.string !== staff.tuning.length + 1 - string || source.fret !== fret)
@@ -93,6 +93,7 @@ function plan(tree, score, pos, step, settings, placement) {
 }
 
 export function planTransposition(tree, score, pos, semitones) {
+  if (typeof semitones === 'function') return plan(tree, score, pos, semitones)
   integer(semitones, -127, 127, '반음 수')
   if (!semitones) throw new Error('0이 아닌 반음 수를 입력하세요.')
   return plan(tree, score, pos, semitones)

@@ -15,6 +15,8 @@ import tempfile
 import time
 import unittest
 
+from linux_task_files import process_state
+
 PAYLOAD = Path(__file__).resolve().parents[1] / "config/scripts/keeper-build-cleanup.py"
 
 
@@ -132,9 +134,7 @@ class CleanupTransport(unittest.TestCase):
         pids = (self.repo / "cleanup-pids").read_text().split()
         self.assertEqual(len(pids), 2)
         for pid in pids:
-            stat = Path(f"/proc/{pid}/stat")
-            if stat.exists():
-                self.assertEqual(stat.read_text().rsplit(")", 1)[1].split()[0], "Z")
+            self.assertIn(process_state(int(pid)), (None, "Z"))
 
     def test_payload_cleans_and_returns_exit_receipt(self) -> None:
         stdout, trailer = self.finish(self.start(10))

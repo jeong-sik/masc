@@ -14,6 +14,27 @@
 .ms-gp-editor header h3 { font-size:15px; min-width:0; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; flex:1 0 6rem }
 .ms-gp-editor header small { color:var(--warn-fg); font-size:12px }
 .ms-gp-actions { display:contents }
+.music-studio .ms-gp-command {
+  width:min(36rem,94vw); height:min(34rem,85dvh); color:var(--fg-1);
+  background:var(--bg-1); border:1px solid var(--line-2); border-radius:10px;
+  margin:auto; padding:12px; box-shadow:var(--shadow-2); font-size:13px;
+}
+.ms-gp-command[open] { display:grid; grid-template-rows:auto auto minmax(0,1fr) auto; gap:10px }
+.ms-gp-command::backdrop { background:color-mix(in srgb,var(--bg-0) 65%,transparent) }
+.ms-gp-command :is(header,footer,[role=option]) { display:flex; align-items:center; gap:8px; justify-content:space-between }
+.ms-gp-command input[type=search] { width:100%; font:inherit; padding:8px }
+.ms-gp-command [role=listbox] { overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable }
+.ms-gp-command [role=option] { padding:8px; border:1px solid transparent; border-radius:5px; cursor:pointer }
+.ms-gp-command [aria-disabled=true] { color:var(--fg-2); cursor:default }
+.ms-gp-command [aria-selected=true] { background:var(--brass-soft); border-color:var(--brass-border) }
+.ms-gp-command [role=option]:hover { border-color:var(--focus) }
+.ms-gp-command small,.ms-gp-command output { font-size:12px; color:var(--fg-2) }
+.ms-gp-command footer { flex-wrap:wrap; border-top:1px solid var(--line-1); padding-top:8px }
+.ms-gp-command footer output { width:100% }
+.ms-gp-command label { display:flex; align-items:center; gap:6px }
+@media (forced-colors:active) {
+  .ms-gp-command [aria-selected=true] { border-color:Highlight; outline:1px solid Highlight; outline-offset:-2px }
+}
 .ms-gp-location { border-block:1px solid var(--line-1); background:var(--bg-1) }
 .ms-gp-location [data-gp=track] { max-width:min(18rem,100%) }
 .ms-gp-location input[type=number] { width:5rem; font-variant-numeric:tabular-nums }

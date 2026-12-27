@@ -36,7 +36,7 @@ export function writtenCommands({ current, pos, ui, select, apply, selection }) 
     add('view.' + option.value, option.textContent + ' 보기', 'view ' + option.value, () => {
       ui.profile.value = option.value
       ui.profile.onchange()
-    }, option.disabled ? '보표에 줄 정보 없음' : '')
+    }, option.disabled ? '트랙에서 꺼진 표기' : '')
   }
   const rhythm = rhythmicValue(here.rhythm)
   for (const [duration, label] of Object.entries(durations))

@@ -52,7 +52,7 @@ function layout(host) {
   return { dialog, ui }
 }
 
-export function commandPalette(host, { commands, focus, fail }) {
+export function commandPalette(host, { commands, focus, commit, fail }) {
   let opened, bindings, issue
   try { bindings = readBindings() }
   catch (error) {
@@ -65,7 +65,6 @@ export function commandPalette(host, { commands, focus, fail }) {
     const { dialog } = opened
     opened = null
     dialog.onclose = null
-    if (dialog.open) dialog.close()
     dialog.remove()
   }
 
@@ -74,7 +73,11 @@ export function commandPalette(host, { commands, focus, fail }) {
     catch (error) { fail(error) }
   }
   function open() {
-    if (opened) return
+    if (opened || !commit()) return
+    try { show() }
+    catch (error) { destroy(); fail(error) }
+  }
+  function show() {
     const items = commands()
     const { dialog, ui } = layout(host)
     opened = { dialog, ui }
@@ -177,8 +180,9 @@ export function commandPalette(host, { commands, focus, fail }) {
       }
     }
     ui.search.oninput = () => filter()
-    try { dialog.showModal(); filter(); ui.search.focus() }
-    catch (error) { destroy(); throw error }
+    dialog.showModal()
+    filter()
+    ui.search.focus()
   }
   function handle(event) {
     const key = keyName(event)
@@ -192,13 +196,14 @@ export function commandPalette(host, { commands, focus, fail }) {
     const chord = (event.shiftKey ? 'shift+' : '') + key
     const pair = [...bindings].find(([, value]) => value === chord)
     if (!pair) return false
-    const item = commands().find(cmd => cmd.id === pair[0])
-    if (!item) return false
     event.preventDefault()
-    if (!event.repeat) {
-      if (item.reason) fail(new Error(item.reason))
+    if (event.repeat || !commit()) return true
+    try {
+      const item = commands().find(cmd => cmd.id === pair[0])
+      if (!item) fail(new Error('이 악보에서 사용할 수 없는 단축키입니다.'))
+      else if (item.reason) fail(new Error(item.reason))
       else run(item)
-    }
+    } catch (error) { fail(error) }
     return true
   }
   return { open, handle, destroy }

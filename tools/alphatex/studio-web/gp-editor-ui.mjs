@@ -10,6 +10,7 @@ export function shell(host) {
       <div class="ms-gp-actions">
       <button data-gp="undo" title="실행 취소" aria-label="실행 취소">↶</button>
       <button data-gp="redo" title="다시 실행" aria-label="다시 실행">↷</button>
+      <button data-gp="commands" title="악보 명령 검색과 단축키 설정 (?)" aria-haspopup="dialog" aria-keyshortcuts="Control+E Meta+E">명령</button>
       <button data-gp="play">처음부터 재생</button><button data-gp="repeat">마디 반복</button>
       <button data-gp="print" aria-haspopup="dialog">기보 인쇄</button>
       <select data-gp="format" aria-label="내려받을 파일 형식">
@@ -60,8 +61,10 @@ export function locate(ui, score, request) {
   const track = bounded(request.track, score.tracks), part = score.tracks[track]
   const staff = bounded(request.staff, part.staves), stave = part.staves[staff]
   const tab = ui.profile.querySelector('option[value=tab]')
-  tab.disabled = !stave.isStringed || stave.isPercussion
-  if (tab.disabled && ui.profile.value === 'tab') ui.profile.value = 'score'
+  const standard = ui.profile.querySelector('option[value=score]')
+  tab.disabled = !part.staves.some(s => s.showTablature && s.isStringed && !s.isPercussion)
+  standard.disabled = !part.staves.some(s => s.showStandardNotation)
+  if (ui.profile.selectedOptions[0]?.disabled) ui.profile.value = 'score-tab'
   const bar = bounded(request.bar, stave.bars), measure = stave.bars[bar]
   const voice = bounded(request.voice, measure.voices)
   const beats = measure.voices[voice]?.beats ?? []

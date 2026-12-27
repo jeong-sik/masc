@@ -11,6 +11,8 @@ import { noteAt } from './gp-pitches.mjs'
 import { plainly } from './note-midi.mjs'
 import { shell, locate } from './gp-editor-ui.mjs'
 import { writtenEntry } from './gp-entry.mjs'
+import { writtenCommands } from './gp-command-list.mjs'
+import { commandPalette } from './gp-command-palette.mjs'
 
 export function showGpEditor(host, { bridge, zip, bytes, title, profile, position, sourceOnly, saved, closed }) {
   const engine = bridge.notationEngine
@@ -41,6 +43,11 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       ui.entry.textContent = string ? string + '번 줄 · ' +
         (digits ? digits + '…' : fret === null ? '빈 줄' : fret + '프렛') : ''
     },
+  })
+  const focusPaper = () => ui.paper.focus({ preventScroll: true })
+  const palette = commandPalette(host, {
+    commands: () => writtenCommands({ current: archive.current, pos, ui, select, apply, selection }),
+    focus: focusPaper, commit: entry.commit, fail,
   })
   const rememberCursor = () => positions.set(archive.current.id, { ...pos, inputString: entry.state().string })
   const spanLabel = () => {
@@ -87,7 +94,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     ui.dirty.textContent = archive.dirty ? '편집 중' : ''
     ui.undo.disabled = !archive.canUndo || pending
     ui.redo.disabled = !archive.canRedo || pending
-    ui.save.disabled = ui.download.disabled = ui.print.disabled = ui.close.disabled = pending
+    ui.save.disabled = ui.download.disabled = ui.print.disabled = ui.close.disabled = ui.commands.disabled = pending
     ui.tools.inert = pending
   }
   function inspect() {
@@ -125,6 +132,10 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   }
   function history(step) {
     if (pending) return
+    if (step === 'undo' && entry.state().digits) {
+      entry.cancel(false)
+      return
+    }
     try {
       stop()
       rememberCursor()
@@ -187,6 +198,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     disposed = true
     dialog.onclose = null
     entry.cancel()
+    palette.destroy()
     waveExport?.destroy()
     printing?.destroy()
     surface.destroy()
@@ -213,8 +225,9 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     }
   }
   ui.profile.value = ['score', 'tab'].includes(profile) ? profile : 'score-tab'
-  ui.entry.onclick = () => ui.paper.focus({ preventScroll: true })
-  const confirming = new Set([ui.save, ui.play, ui.repeat, ui.print, ui.download])
+  ui.entry.onclick = focusPaper
+  ui.commands.onclick = palette.open
+  const confirming = new Set([ui.save, ui.play, ui.repeat, ui.print, ui.download, ui.commands])
   ui.paper.onblur = event => {
     if (!confirming.has(event.relatedTarget)) entry.cancel(false)
   }
@@ -252,7 +265,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     event.stopPropagation()
     if (pending || event.isComposing) return
     const key = event.key.toLowerCase()
-    if (event.target === ui.paper && entry.handle(event)) return
+    if (event.target === ui.paper && (entry.handle(event) || palette.handle(event))) return
     if (key === 'p' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault()
       ui.print.click()
@@ -296,7 +309,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   try {
     dialog.showModal()
     select(writtenPosition(archive.current.score, position), true)
-    ui.paper.focus({ preventScroll: true })
+    focusPaper()
     ui.caution.textContent = [archive.converted && '기존 형식을 GP로 옮겼습니다. 원본의 세부 표기를 확인하세요.',
       sourceOnly && '원본 기보만 편집합니다. Studio에서 추가한 파트와 믹스는 기존 프로젝트에 남습니다.'].filter(Boolean).join(' ')
     report('마디나 음표를 선택하세요. TAB에서 ↑↓로 줄을 고르고 숫자로 프렛을 입력합니다.')

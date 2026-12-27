@@ -2,6 +2,7 @@ import { readScaleRows, scalePath, scaleRows } from './gp-scale-data.mjs'
 import { refreshTimers } from './gp-notation-timer.mjs'
 import { measureKeys } from './gp-backing-time.mjs'
 import { gpTree } from './gp-tree.mjs'
+import { trackViews } from './gp-track-views.mjs'
 import { assignHarmony, bindHarmony, harmonyOf } from './gp-harmony-edit.mjs'
 import { bindMix, mixOf } from './gp-mix-edit.mjs'
 import { mixPath, readMix } from '../score-mix.mjs'
@@ -17,13 +18,7 @@ const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
 const xmlOf = (bytes, parts) => gpTree(new DOMParser().parseFromString(decoder.decode(bytes), 'application/xml'), parts)
 const bytesOf = doc => encoder.encode(new XMLSerializer().serializeToString(doc))
-const viewFiles = ['Content/PartConfiguration', 'Content/LayoutConfiguration']
 const hasExpression = ({ notes, drums, tracks }) => notes.length || drums.length || tracks.length
-function trackViews(files) {
-  const views = {}
-  for (const key of viewFiles) if (Object.hasOwn(files, key)) views[key] = files[key].slice()
-  return Object.seal(views)
-}
 
 function unpack(bytes, zip, limit) {
   const paths = new Set()
@@ -78,7 +73,7 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
   }
   function initial(id, choices, parts, keys) {
     const tree = bindHarmony(xmlOf(files[path], parts), choices)
-    return { ...snapshot(original, tree, id, trackViews(files), files), measureKeys: keys ?? measureKeys(tree)() }
+    return { ...snapshot(original, tree, id, trackViews(files, path), files), measureKeys: keys ?? measureKeys(tree)() }
   }
   let state = initial(0, harmony)
   if (input && (input.masterBars.length !== state.score.masterBars.length || input.tracks.length !== state.score.tracks.length))
@@ -87,7 +82,8 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
   function candidate(xml, detail, previous) {
     const { id, views, choices, mix, diagrams, expression } = detail
     const tree = bindHarmony(xmlOf(xml, detail.parts ?? previous.tree.parts), choices)
-    const packed = { ...files, ...views, [path]: xml }
+    const packed = { ...files, [path]: xml }
+    for (const [key, bytes] of Object.entries(views ?? {})) if (bytes) packed[key] = bytes
     const extra = {}
     // alphaTab inflates every entry, even ones it doesn't use. Its decoder
     // requires both branches of a distance tree. Tiny JSON records can
@@ -152,7 +148,7 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
       for (const [id, sound] of state.tree.noteSound) draft.noteSound.set(id, sound)
       for (const [id, kit] of state.tree.drumMix) draft.drumMix.set(id, kit)
       for (const [id, style] of state.tree.interpretation) draft.interpretation.set(id, style)
-      const views = trackViews(state.views)
+      const views = trackViews(state.views, path)
       const keys = measureKeys(draft, state.measureKeys)
       const check = change(draft, state.score, views, archiveId, engine)
       const next = candidate(bytesOf(draft.doc), { id: serial + 1, views, measureKeys: keys(),

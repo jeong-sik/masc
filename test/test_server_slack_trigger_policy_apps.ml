@@ -1360,6 +1360,16 @@ let test_a_call_of_the_owner_follows_its_cable () =
   check (list string) "the record says why" [ "owner_mentioned gate_shut" ]
     (owner_call_passages base);
   wire_owner_calls base "C123";
+  (* An open cable is not sufficient. A post on a displaced socket must
+     leave the wake available to the current socket for the same event. *)
+  let displaced (app : Server_slack_gateway_app.gateway_app) =
+    match ambient_admit ~app env sw base ~team_id:app.team_id (call_of_the_owner root) with
+    | Ok (Gw.Intentionally_ignored _) -> ()
+    | Ok Gw.Durable_accepted -> fail "an old socket woke the owner"
+    | Error (Gw.Retryable_refusal detail) -> fail detail
+  in
+  displaced { luna_app with bot_token = "displaced-test" };
+  displaced { luna_app with team_id = "T0OTHER" };
   ignored "a post that calls nobody" (ambient (call_of_the_owner ~mentioned_user_ids:[] root));
   ignored "a post that calls someone else"
     (ambient (call_of_the_owner ~mentioned_user_ids:[ "UOTHER" ] root));

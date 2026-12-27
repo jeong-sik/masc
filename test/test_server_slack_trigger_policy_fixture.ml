@@ -124,9 +124,9 @@ let with_luna_app f =
   remember_test_channels ~base_dir:base;
   f env sw base
 
-let ambient_admit env sw base =
+let ambient_admit ?(app = luna_app) env sw base =
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
-  fun ?team_id event -> Server_slack_event_intake.submit_ambient_event ~app:luna_app ?team_id ingress
+  fun ?team_id event -> Server_slack_event_intake.submit_ambient_event ~app ?team_id ingress
     ~dispatch_for_delivery:(fun _delivery -> fun ~channel:_ ~channel_user_id:_ ~channel_user_name:_
       ~channel_workspace_id:_ ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content:_ ->
       fail "original ambient work must not become a triggered operation")

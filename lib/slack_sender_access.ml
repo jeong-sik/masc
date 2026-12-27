@@ -530,7 +530,7 @@ let registered_owner environment ~keeper ~(bot : Slack_app.bot_identity) =
   | Runtime_account_access.No_keeper_access | Test_operator_access -> Ok None
   | Multi_account_zone zone ->
     Authz_zone.read zone
-    |> Result.map (fun trusted ->
+    |> Result.map (fun (trusted : Authz_zone.trusted) ->
       let open Option.Syntax in
       let* engine = Result.to_option (Authz_types.Engine_name.of_string keeper) in
       let* ((binding, owner) as registered) =

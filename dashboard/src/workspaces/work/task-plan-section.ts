@@ -134,6 +134,7 @@ export function TaskPlanSection({ taskId }: { readonly taskId: string }) {
     }
   }
 
+  const previous = read.kind === 'found' ? read.row.previousRevision : null
   return html`
     <details className="ap-disclosure" aria-label="작업 계획" onToggle=${toggle}>
       <summary className="ap-disclosure-trigger">작업 계획</summary>
@@ -148,8 +149,8 @@ export function TaskPlanSection({ taskId }: { readonly taskId: string }) {
             : html`<pre className="wk-body-pre wk-task-plan">${read.row.plan}</pre>`}
         `}
         <div className="wk-row-wrap">
-          ${read.kind === 'found' && read.row.previousRevision !== null && html`
-            <button className="btn-ghost" type="button" onClick=${() => load(read.row.previousRevision)}>이전 판</button>
+          ${typeof previous === 'string' && html`
+            <button className="btn-ghost" type="button" onClick=${() => load(previous)}>이전 판</button>
           `}
           ${read.kind === 'failed' && html`
             <button className="btn-ghost" type="button" onClick=${() => load(read.requested)}>다시 시도</button>

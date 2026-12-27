@@ -443,4 +443,11 @@ let () =
                   case "recover a fill interrupted by a bulletin" test_interrupted_fill;
                   case "one new call after a song covers a fill" test_reopened_song_gap ];
       "standby", [ case "honour outstanding offers after restart" test_standby_after_restart ];
-      "listener requests", [ case "reply authority and persistence" test_listener_reply ] ]
+      "listener requests", [ case "reply authority and persistence" test_listener_reply ];
+      "assignments", [
+        station "older listener request after dismissal" Radio_assignment_cases.listener;
+        station "a replacement show at the same hour" Radio_assignment_cases.booking;
+        station "a substitute is needed elsewhere" (Radio_assignment_cases.substitute ~expired:false);
+        station "timeout takes precedence over withdrawal" (Radio_assignment_cases.substitute ~expired:true);
+        station "a guest declines before the question airs" Radio_assignment_cases.early_decline;
+      ] ]

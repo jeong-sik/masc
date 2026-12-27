@@ -64,7 +64,8 @@ Module Evidence.
             destruct (IH (small - bytes x) (large - bytes x) ltac:(lia)) as [prefix Same].
             exists prefix. now rewrite Same, app_assoc.
           * rewrite app_nil_r. apply IH. lia.
-        + cbn [filter]. rewrite app_nil_r. eexists. reflexivity.
+        + exists (shown large (filter ordinary (x :: xs))).
+          symmetry. apply app_nil_r.
     Qed.
 
     Definition restored room xs :=
@@ -79,14 +80,14 @@ Module Evidence.
     Proof.
       assert (Same : restored room xs = shown room (filter ordinary xs)).
       { destruct (shared_suffix xs room room (Nat.le_refl room)) as [older Suffix].
-        unfold restored. rewrite Suffix, app_length.
+        unfold restored. rewrite Suffix, length_app.
         replace (length older + length (filter ordinary (shown room xs))
                    - length (filter ordinary (shown room xs))) with (length older) by lia.
         rewrite firstn_app, Nat.sub_diag, firstn_all.
         cbn [firstn]. now rewrite app_nil_r. }
       rewrite Same. split; [reflexivity|].
       unfold shown, omitted.
-      now rewrite rev_length, <- app_length, E.what_is_not_shown_is_counted.
+      now rewrite length_rev, <- length_app, E.what_is_not_shown_is_counted.
     Qed.
   End History.
 End Evidence.

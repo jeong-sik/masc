@@ -354,7 +354,7 @@ let create ~occurrence_for ~origin ~registry ~late_approvals ~publish ~redact_te
         in
         release_approved source ~recheck ~close ~stop
     in
-    let tool_approval (request : Agent_core.Hooks.tool_approval_request) =
+    let decide (request : Agent_core.Hooks.tool_approval_request) =
       match current ~tool_name:request.tool_name with
       | Error decision -> decision
       | Ok () ->
@@ -377,7 +377,20 @@ let create ~occurrence_for ~origin ~registry ~late_approvals ~publish ~redact_te
               ask ~slack_owner_registration:registration
                 ~reviewer_check:(check_owner ~registration ~authorize) request None
     in
-    tool_approval
+    (* Record the final decision once, after any release checks. An exception
+       or a cancelled wait has no returned decision. Never copy request data
+       or the reviewer's explanation into the shared counts. *)
+    fun (request : Agent_core.Hooks.tool_approval_request) ->
+      let outcome = decide request in
+      let record reason_code =
+        Keeper_keepalive_signal.record_tool_skipped
+          ~base_path ~keeper_name:(Some keeper_name) ~tool_name:request.tool_name ~reason_code
+      in
+      (match outcome with
+       | Agent_core.Hooks.Approved -> ()
+       | Agent_core.Hooks.Denied -> record "denied"
+       | Agent_core.Hooks.Timed_out -> record "timed_out");
+      outcome
   in
   let for_session turn ~identity_tool_index = callback (Some turn) ~index:identity_tool_index in
   let identity_tool_index = Keeper_identity_tool_index.empty in

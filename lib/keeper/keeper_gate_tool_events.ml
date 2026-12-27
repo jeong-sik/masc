@@ -21,6 +21,7 @@
 (** Single recorded rejection event. *)
 type rejection_event = {
   ts : float;
+  base_path : string;
   keeper_name : string option;
   tool_name : string;
   reason_code : string;
@@ -61,10 +62,10 @@ let append_rejection_event event =
     ring.head <- (ring.head + 1) mod max_ring_size;
     if ring.count < max_ring_size then ring.count <- ring.count + 1)
 
-let record_tool_skipped_with_append ~append ~keeper_name ~tool_name ~reason_code =
+let record_tool_skipped_with_append ~append ~base_path ~keeper_name ~tool_name ~reason_code =
   (* NDT-OK: observation boundary. The ring stamps when the skip was seen; no
      branch reads [ts] back, only the window filter in the projection does. *)
-  let event = { ts = Unix.gettimeofday (); keeper_name; tool_name; reason_code } in
+  let event = { ts = Unix.gettimeofday (); base_path; keeper_name; tool_name; reason_code } in
   try
     append event
   with
@@ -72,9 +73,10 @@ let record_tool_skipped_with_append ~append ~keeper_name ~tool_name ~reason_code
   | exn -> record_tool_skipped_failure exn
 
 (** Keep attribution on the same path for known and unknown Keepers. *)
-let record_tool_skipped ~keeper_name ~tool_name ~reason_code =
+let record_tool_skipped ~base_path ~keeper_name ~tool_name ~reason_code =
   record_tool_skipped_with_append
     ~append:append_rejection_event
+    ~base_path
     ~keeper_name
     ~tool_name
     ~reason_code
@@ -99,8 +101,8 @@ let snapshot_ring () =
     in
     collect 0 [])
 
-let inject_for_testing ~tool_name ~reason_code ~ts =
-  let event = { ts; keeper_name = None; tool_name; reason_code } in
+let inject_for_testing ~base_path ~tool_name ~reason_code ~ts =
+  let event = { ts; base_path; keeper_name = None; tool_name; reason_code } in
   append_rejection_event event
 
 let max_ring_size_for_testing = max_ring_size
@@ -108,9 +110,10 @@ let max_ring_size_for_testing = max_ring_size
 let ring_size_for_testing () =
   Stdlib.Mutex.protect ring_mu (fun () -> ring.count)
 
-let record_tool_skipped_with_append_for_testing ~append ~tool_name ~reason_code =
+let record_tool_skipped_with_append_for_testing ~append ~base_path ~tool_name ~reason_code =
   record_tool_skipped_with_append
     ~append:(fun _event -> append ())
+    ~base_path
     ~keeper_name:None
     ~tool_name
     ~reason_code
@@ -121,6 +124,7 @@ let record_tool_skipped_with_append_for_testing ~append ~tool_name ~reason_code 
 let tool_rejection_counts
     ?(reads_keeper = Fun.const true)
     ?(include_unattributed = true)
+    ~base_path
     ~now_ts
     ~window_minutes
     () :
@@ -138,7 +142,7 @@ let tool_rejection_counts
   let counts =
     List.fold_left
       (fun acc ev ->
-        if ev.ts >= since && visible_event ev
+        if ev.ts >= since && String.equal base_path ev.base_path && visible_event ev
         then
           let key = (ev.tool_name, ev.reason_code) in
           let prior = Option.value (SMap.find_opt key acc) ~default:0 in
@@ -200,13 +204,14 @@ type t = {
 let of_pending_result
     ?(reads_keeper = Fun.const true)
     ?(include_unattributed = true)
+    ~base_path
     ~now_ts
     ~window_minutes
     pending_result =
   { generated_at = now_ts
   ; window_minutes
   ; tool_rejections =
-      tool_rejection_counts ~reads_keeper ~include_unattributed
+      tool_rejection_counts ~base_path ~reads_keeper ~include_unattributed
         ~now_ts ~window_minutes ()
       |> List.filteri (fun i _ -> i < tool_rejections_top_n)
   ; approval_queue =
@@ -230,6 +235,7 @@ let read
   (* NDT-OK: GraphQL observation boundary; captured once for the pure projection. *)
   let now_ts = Unix.gettimeofday () in
   of_pending_result
+    ~base_path
     ~reads_keeper
     ~include_unattributed
     ~now_ts

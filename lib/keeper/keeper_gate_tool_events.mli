@@ -51,6 +51,7 @@ val reset_for_testing : unit -> unit
     start from a clean state regardless of test order. *)
 
 val inject_for_testing :
+  base_path:string ->
   tool_name:string ->
   reason_code:string ->
   ts:float ->
@@ -67,6 +68,7 @@ val ring_size_for_testing : unit -> int
 (** Current bounded ring size. *)
 
 val record_tool_skipped_with_append_for_testing :
+  base_path:string ->
   append:(unit -> unit) ->
   tool_name:string ->
   reason_code:string ->
@@ -78,6 +80,7 @@ val record_tool_skipped_with_append_for_testing :
 val of_pending_result_for_testing :
   ?reads_keeper:(string -> bool) ->
   ?include_unattributed:bool ->
+  base_path:string ->
   now_ts:float ->
   window_minutes:int ->
   ( Keeper_approval_queue_rules_types.pending_approval list
@@ -90,6 +93,7 @@ val of_pending_result_for_testing :
 val tool_rejection_counts :
   ?reads_keeper:(string -> bool) ->
   ?include_unattributed:bool ->
+  base_path:string ->
   now_ts:float ->
   window_minutes:int ->
   unit ->

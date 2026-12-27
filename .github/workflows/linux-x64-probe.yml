@@ -43,7 +43,7 @@ permissions:
 jobs:
   dashboard-looks:
     if: inputs.target == 'dashboard-looks'
-    name: Exercise dashboard themes in Chromium
+    name: Open the local radio dialog and close two silent WebRTC peers
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -53,13 +53,14 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-      - name: Build the dashboard and install Chromium
+      - name: Install the locked browser and receiver test dependencies
         working-directory: dashboard
         run: |
           corepack enable && corepack prepare pnpm@12.26.0 --activate
-          pnpm install --frozen-lockfile
-          pnpm build
+          pnpm install --frozen-lockfile --ignore-scripts
           pnpm exec playwright install --with-deps chromium
+          python3 -m venv "$RUNNER_TEMP/receiver"
+          "$RUNNER_TEMP/receiver/bin/python" -m pip install --quiet --no-deps --only-binary=:all: --require-hashes -r ../addons/tests/radio_ci_requirements.txt
       - name: Provide Korean fonts for the screenshots
         working-directory: ${{ runner.temp }}
         run: |
@@ -68,9 +69,8 @@ jobs:
           mkdir -p "$HOME/.local/share/fonts"
           cp noto/usr/share/fonts/opentype/noto/NotoSansCJK-{Regular,Bold}.ttc "$HOME/.local/share/fonts/"
           fc-cache "$HOME/.local/share/fonts"
-      - name: Switch themes on desktop and phone with local fixtures
-        working-directory: dashboard
-        run: pnpm exec tsx e2e/theme-gallery.mjs --built
+      - name: Check private rehearsal and transfer a draft to the real receiver
+        run: '"$RUNNER_TEMP/receiver/bin/python" addons/tests/radio_live_proof.py'
       - name: Upload the views reached before success or failure
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -1,0 +1,227 @@
+// Private WebRTC endpoints inside this browser. The receiver and request database
+// are real. The service, model, microphone and outside network are not used.
+import assert from 'node:assert/strict'
+import { mkdir } from 'node:fs/promises'
+import { chromium } from 'playwright'
+
+const [enabled, disabled] = process.argv.slice(2)
+const shots = 'artifacts/dashboard/looks'
+await mkdir(shots, { recursive: true })
+const browser = await chromium.launch({ args: ['--mute-audio'] })
+const failures = []
+
+function endpoints() {
+  const peers = {}
+  const contexts = []
+  function silence() {
+    const context = new AudioContext()
+    const destination = context.createMediaStreamDestination()
+    contexts.push({ context, destination })
+    return destination.stream
+  }
+  const probe = window.probe = { peers, callers: [], microphones: [], sent: [], closed: [], trackEnds: [] }
+  const NativePeer = window.RTCPeerConnection
+  // Retain a reference to each actual caller, so a UI change alone cannot prove hangup.
+  window.RTCPeerConnection = class extends NativePeer {
+    constructor(...args) { super(...args); probe.callers.push(this) }
+  }
+  // The input is a silent track. Observe mute and termination on the actual track.
+  Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => {
+    const stream = silence()
+    probe.microphones.push(stream.getAudioTracks()[0])
+    return stream
+  } })
+  probe.answer = async ({ role, sdp }) => {
+    const pc = new NativePeer({ iceServers: [] })
+    peers[role] = { pc }
+    pc.ontrack = ({ track }) => {
+      peers[role].inbound = track
+      track.onended = () => probe.trackEnds.push(role)
+    }
+    pc.ondatachannel = ({ channel }) => {
+      const send = event => channel.send(JSON.stringify(event))
+      peers[role].channel = channel
+      peers[role].send = send
+      channel.onclose = () => probe.closed.push(role)
+      channel.onmessage = ({ data }) => {
+        const msg = JSON.parse(data)
+        probe.sent.push({ role, msg })
+        if (msg.type === 'session.close') send({ type: 'session.closed', usage: { seconds: 3 } })
+      }
+      const start = () => {
+        send({ type: 'session.started' })
+        send({ type: 'session.output_transcript.delta', delta: role === 'panel' ? '두 번째 목소리입니다.' : '함께 들어 봅시다.' })
+      }
+      if (channel.readyState === 'open') start()
+      else channel.onopen = start
+    }
+    await pc.setRemoteDescription({ type: 'offer', sdp })
+    const stream = silence()
+    pc.addTrack(stream.getAudioTracks()[0], stream)
+    await pc.setLocalDescription(await pc.createAnswer())
+    if (pc.iceGatheringState !== 'complete') await new Promise(resolve => {
+      pc.onicegatheringstatechange = () => {
+        if (pc.iceGatheringState === 'complete') resolve()
+      }
+    })
+    return { session: { id: 'local-' + role }, transport: { type: 'webrtc', sdp: pc.localDescription.sdp } }
+  }
+  probe.requestDraft = () => {
+    const send = event => peers.listener.send({ type: 'response.event', delegation_id: 'ask', event })
+    const response = { id: 'local', usage: { total_tokens: 12 } }
+    send({ type: 'response.created', response })
+    send({ type: 'response.output_item.done', item: {
+      type: 'function_call', call_id: 'draft', name: 'radio_request_draft',
+      arguments: JSON.stringify({ query: '연습 신청', note: '직접 보냅니다' }),
+    } })
+    send({ type: 'response.completed', response })
+  }
+  probe.cleanup = async () => {
+    for (const { pc } of Object.values(peers)) pc.close()
+    for (const { context, destination } of contexts) {
+      for (const track of destination.stream.getTracks()) track.stop()
+      await context.close()
+    }
+  }
+}
+
+async function measure(page, width, phase, target) {
+  await page.evaluate(() => document.fonts.ready)
+  await page.locator('#live-' + target).scrollIntoViewIfNeeded()
+  const layout = await page.evaluate(target => {
+    const room = document.querySelector('#live-room')
+    const control = document.querySelector('#live-' + target)
+    const box = el => {
+      const { left, top, width, height } = el.getBoundingClientRect()
+      return { left, top, width, height }
+    }
+    const button = box(control)
+    const hit = document.elementFromPoint(button.left + button.width / 2, button.top + button.height / 2)
+    return {
+      doc: document.documentElement.scrollWidth - innerWidth,
+      room: box(room), overflow: room.scrollWidth - room.clientWidth,
+      down: room.scrollHeight - room.clientHeight,
+      target, button, hit: control.contains(hit), state: room.dataset.call,
+      clipped: [...room.querySelectorAll('button,textarea')].filter(el =>
+        el.getClientRects().length && el.scrollWidth > el.clientWidth).map(el => el.id),
+      focus: document.activeElement.id,
+    }
+  }, target)
+  console.log('Dialog', width, phase, JSON.stringify(layout))
+  await page.screenshot({ path: shots + '/' + width + '-' + phase + '.png', animations: 'disabled' })
+  if (layout.doc || layout.overflow || layout.clipped.length || !layout.hit) failures.push([width, phase, layout])
+}
+
+async function exercise(width, height, mobile) {
+  const viewport = { width, height }
+  const context = await browser.newContext({ viewport, screen: viewport, isMobile: mobile, hasTouch: mobile,
+    timezoneId: 'Asia/Seoul', locale: 'ko-KR', reducedMotion: 'reduce', serviceWorkers: 'block' })
+  const page = await context.newPage()
+  const sessions = []
+  const posts = []
+  const pageErrors = []
+  page.setDefaultTimeout(15000)
+  page.on('pageerror', err => pageErrors.push(err.message))
+  await context.addInitScript(endpoints)
+  await context.route('**/*', async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (![enabled, disabled].includes(url.origin)) return route.abort()
+    if (url.pathname === '/discover') return route.fulfill({ json: { items: [] } })
+    if (url.pathname === '/live/session') {
+      const offer = request.postDataJSON()
+      sessions.push([url.origin === enabled, offer.channel, offer.role])
+      return route.fulfill({ json: await page.evaluate(offer => window.probe.answer(offer), offer) })
+    }
+    if (url.pathname === '/request') posts.push(request.postDataJSON())
+    return route.continue()
+  })
+  const live = name => page.locator('#live-' + name)
+  const enter = async origin => {
+    const info = page.waitForResponse(r => new URL(r.url()).pathname === '/station' && r.status() === 200)
+    await page.goto(origin + '/?ch=cinema', { waitUntil: 'domcontentloaded' })
+    const { capabilities } = await (await info).json()
+    await page.locator('#request-form[lang=ko] #request-submit:enabled').waitFor()
+    return capabilities.live_voice
+  }
+  try {
+    assert.equal(await enter(disabled), undefined)
+    assert(await live('open').isHidden())
+    assert.equal(await enter(enabled), 'ready')
+    await live('open').click()
+    await measure(page, width, 'listener', 'start')
+    await live('studio').click()
+    await live('start').click()
+    assert(await live('opening').evaluate(el => el === document.activeElement))
+    assert.deepEqual(sessions, [])
+    await live('opening').fill('오늘은 어떤 이야기를 할까요?')
+    await measure(page, width, 'opening', 'start')
+    await live('start').click()
+    await page.locator('#live-room[data-call=connected]').waitFor()
+    await page.waitForFunction(() => window.probe.sent.some(x => x.msg.type === 'session.commentary.append'))
+    const rehearsal = await page.evaluate(() => ({
+      microphones: probe.microphones.length,
+      roles: Object.keys(probe.peers).sort(),
+      tracks: Object.values(probe.peers).map(p => p.inbound.readyState),
+      opening: probe.sent.filter(x => x.msg.type === 'session.commentary.append').map(x => [x.role, x.msg.content]),
+    }))
+    assert.deepEqual(rehearsal, { microphones: 0, roles: ['host', 'panel'], tracks: ['live', 'live'],
+      opening: [['host', '오늘은 어떤 이야기를 할까요?']] })
+    assert.equal(posts.length, 0)
+    await measure(page, width, 'rehearsal', 'stop')
+    await page.evaluate(() => probe.peers.panel.send({ type: 'session.closed', usage: { seconds: 2 } }))
+    await page.waitForFunction(() => probe.callers.length === 2 && probe.callers.every(pc => pc.signalingState === 'closed'))
+    assert.deepEqual(await page.evaluate(() => probe.sent.filter(x => x.msg.type === 'session.close').map(x => x.role)), ['host'])
+    await measure(page, width, 'ended', 'start')
+    await page.keyboard.press('Escape')
+    assert(await live('room').isHidden())
+    if (!await live('open').evaluate(el => el === document.activeElement)) {
+      failures.push([width, 'Escape focus', await page.evaluate(() => document.activeElement.id)])
+    }
+    await live('open').click()
+    await live('start').click()
+    await page.locator('#live-room[data-call=connected]').waitFor()
+    await live('mute').click()
+    assert.equal(await page.evaluate(() => window.probe.microphones[0].enabled), false)
+    await live('mute').click()
+    assert.equal(await page.evaluate(() => window.probe.microphones[0].enabled), true)
+    await page.evaluate(() => probe.requestDraft())
+    await live('apply').waitFor()
+    await measure(page, width, 'draft', 'apply')
+    assert.equal(posts.length, 0)
+    await live('apply').click()
+    await page.waitForFunction(() => probe.callers.length === 3 && probe.callers.every(pc => pc.signalingState === 'closed'))
+    assert.equal(await page.evaluate(() => probe.microphones[0].readyState), 'ended')
+    assert(await live('room').isHidden())
+    assert(await page.locator('#req-query').evaluate(el => el === document.activeElement))
+    assert.equal(await page.locator('#req-query').inputValue(), '연습 신청')
+    assert.equal(await page.locator('#req-note').inputValue(), '직접 보냅니다')
+    assert.equal(posts.length, 0)
+    await page.locator('#req-listener').fill('청취자 ' + width)
+    const accepted = page.waitForResponse(enabled + '/request')
+    await page.locator('#request-submit').click()
+    assert.equal((await accepted).status(), 201)
+    await page.waitForFunction(() => !document.querySelector('#req-query').value)
+    assert.equal(posts.length, 1)
+    assert.deepEqual(sessions.map(x => x[2]).sort(), ['host', 'listener', 'panel'])
+    assert(sessions.every(([local, channel]) => local && channel === 'cinema'))
+    assert.deepEqual(pageErrors, [])
+    console.log('Calls', width, JSON.stringify({ rehearsal, sessions, posts: posts.length }))
+  } catch (error) {
+    console.error('Calls failed', width, error, sessions, pageErrors,
+      await page.evaluate(() => [document.activeElement?.id, document.querySelector('#live-room')?.dataset.call,
+        window.probe?.closed, Object.entries(window.probe?.peers || {}).map(([role, p]) => [role, p.pc.connectionState])]))
+    failures.push([width, String(error)])
+    await page.screenshot({ path: shots + '/' + width + '-failure.png' })
+  } finally {
+    await page.evaluate(() => window.probe?.cleanup())
+    await context.close()
+  }
+}
+
+try {
+  for (const viewport of [[1280, 900, false], [390, 844, true], [320, 568, true]]) await exercise(...viewport)
+  assert.deepEqual(failures, [])
+} finally {
+  await browser.close()
+}

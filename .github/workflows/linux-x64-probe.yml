@@ -47,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-15, ubuntu-24.04]
+        os: [ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -60,10 +60,9 @@ jobs:
           CANDIDATE: ${{ inputs.candidate_sha }}
         run: |
           set -euo pipefail
-          git rev-parse HEAD^
-          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
-          git diff --exit-code HEAD^ HEAD -- addons lib dashboard/package.json dashboard/pnpm-lock.yaml pyrightconfig.json
-          git diff --name-only HEAD^ HEAD
+          test "$(git rev-parse HEAD^^)" = "$CANDIDATE"
+          git diff --exit-code "$CANDIDATE" HEAD -- . ':!.github/workflows/linux-x64-probe.yml' ':!dashboard/e2e/receiver-rtc.mjs'
+          git diff --name-only "$CANDIDATE" HEAD
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
@@ -130,6 +129,9 @@ jobs:
             export LD_LIBRARY_PATH="$PWD/root/usr/lib/x86_64-linux-gnu:$PWD/root/usr/lib/x86_64-linux-gnu/pulseaudio"
             mods="$(dirname "$(find "$PWD/root" -name module-null-sink.so | head -1)")"
             test -f "$mods/module-native-protocol-unix.so"
+            test -f "$mods/libprotocol-native.so"
+            export LD_LIBRARY_PATH="$mods:$LD_LIBRARY_PATH"
+            ldd "$mods/module-native-protocol-unix.so" | rg 'libprotocol-native'
             modules=(-p "$mods")
           fi
           # Use the socket of this test process, including for the browser step.

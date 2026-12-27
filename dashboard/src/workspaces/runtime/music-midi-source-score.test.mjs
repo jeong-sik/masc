@@ -59,7 +59,7 @@ it('uses the current unsaved MIDI notes in the original audition and the transcr
   expect(score.tracks[1].channel).toBe(9)
   expect(song.tracks[0].notes[0].pitch).toBe(64)
   expect(Array.from(exportMidiSource(song.midi))).toEqual(Array.from(bytes))
-  await expect(Promise.resolve().then(() => playInput(next, plan, 'missing'))).rejects.toThrow(/트랙/)
+  expect(() => playInput(next, plan, 'missing')).toThrow(/트랙/)
 })
 
 it('retains individual settings while moving the whole group and ungrouping a disabled destination', () => {

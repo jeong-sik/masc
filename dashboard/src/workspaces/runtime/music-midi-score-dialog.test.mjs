@@ -55,7 +55,11 @@ function fixture() {
 }
 
 it('disables stale copies immediately and compares the selected input lane with the rounded GP', async () => {
-  const { ui, change, frame, play, stop, close, command, edit, song, take } = fixture()
+  const { host, ui, change, frame, play, stop, close, command, edit, song, take } = fixture()
+  expect(song.tracks.map(t => t.index)).toEqual([1, 0])
+  const lanes = host.querySelectorAll('[data-midi-choose]')
+  expect([...lanes].map(el => el.dataset.midiChoose)).toEqual(['track-0-0', 'track-1-1'])
+  expect(lanes[0].getAttribute('aria-pressed')).toBe('true')
   frame()
   expect(ui('status').getAttribute('role')).toBe('alert')
   expect(ui('edit').disabled).toBe(true)

@@ -7,7 +7,7 @@ import { scorePerformance } from '../../tools/alphatex/score-performance.mjs'
 
 function take() {
   const part = (channel, key, start) => [
-    { kind: 'channel', tick: 0, bytes: [0xc0 + channel, 25] },
+    { kind: 'channel', tick: start, bytes: [0xc0 + channel, 25] },
     { kind: 'channel', tick: start, bytes: [0x90 + channel, key, 80] },
     { kind: 'channel', tick: start + 480, bytes: [0x80 + channel, key, 0] },
     { kind: 'meta', type: 0x2f, tick: 1920, data: [] },
@@ -32,6 +32,7 @@ export async function checkMidiScore(page, app, directory) {
   // 17 ticks at 480 PPQ cannot be represented by the score's available
   // note values. A stale preview must not remain usable on failure.
   await stage.locator('[data-midi=status][role=alert]').waitFor()
+  assert.equal(await stage.locator('[data-midi-choose][aria-pressed=true]').getAttribute('data-midi-choose'), 'track-0-0')
   assert(await ui('download').isDisabled())
   await ui('grid').selectOption('16')
   await ui('paper').locator('svg').first().waitFor()

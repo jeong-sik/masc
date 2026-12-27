@@ -472,6 +472,14 @@ let test_harness_submission_preview () =
   let shown = read masked |> to_string in
   Alcotest.(check bool) "masked before preview" false
     (String_util.contains_substring shown "private_fixture");
+  let named = judge ~retain:true "vrf-named"
+      [ {|note:{"service":{"dbPassword":"exampleonly","input_tokens":17},"result":"ready"}|} ] in
+  let details = read named |> to_string |> Yojson.Safe.from_string in
+  let service = member "service" details in
+  Alcotest.(check int) "a token count is still a number" 17 (member "input_tokens" service |> to_int);
+  Alcotest.(check string) "ordinary result survives masking" "ready" (member "result" details |> to_string);
+  Alcotest.(check string) "a nested credential is masked in the preview"
+    "[REDACTED]" (member "dbPassword" service |> to_string);
   let long = String.concat "" (List.init 200 (fun _ -> "날")) in
   let clipped = judge ~retain:true "vrf-long" [ "note:" ^ long ^ "짜" ] in
   Alcotest.(check string) "the cut is in characters" long (read clipped |> to_string);

@@ -543,6 +543,26 @@ let test_format_few_shot_block_nonempty () =
   | None, _ -> fail "the first example is missing from the block"
   | _, None -> fail "the second example is missing from the block"
 
+let test_no_secret_in_unshared_title () =
+  let block = Cal.format_few_shot_block
+    [ { Cal.task_title = "Inspect snapshot DB_PASSWORD=titlefixture"
+      ; notes_excerpt = None; correct_verdict = Cal.Verdict_approve } ] in
+  check bool "the reviewer can identify the task" true
+    (Option.is_some (index_of ~sub:"Inspect snapshot" block));
+  check bool "unshared examples still protect their titles" true
+    (Option.is_none (index_of ~sub:"titlefixture" block))
+
+let test_no_secret_in_recorded_excerpt () =
+  let text = "Missing field\nDB_PASSWORD=notefixture" in
+  let note = Masc.Harness_note.of_string text |> Result.get_ok in
+  let block = Cal.format_few_shot_block
+    [ { Cal.task_title = "Inspect snapshot"
+      ; notes_excerpt = Some note; correct_verdict = Cal.Verdict_approve } ] in
+  check bool "ordinary text reaches the reviewer" true
+    (Option.is_some (index_of ~sub:"Missing field" block));
+  check bool "the recorded value does not reach the reviewer" true
+    (Option.is_none (index_of ~sub:"notefixture" block))
+
 let test_share_applies_to_one_human_judgment () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -639,6 +659,8 @@ let () =
       test_case "empty" `Quick test_select_examples_empty;
       test_case "format empty" `Quick test_format_few_shot_block_empty;
       test_case "format nonempty" `Quick test_format_few_shot_block_nonempty;
+      test_case "title without a shared note" `Quick test_no_secret_in_unshared_title;
+      test_case "credentials in a recorded quotation" `Quick test_no_secret_in_recorded_excerpt;
       test_case "one human judgment shares one note" `Quick test_share_applies_to_one_human_judgment;
     ];
               ]

@@ -1102,7 +1102,8 @@ let test_a_shared_note_reaches_only_the_next_eligible_reviews () =
       Fun.protect ~finally:(fun () -> Atomic.set AR.run_llm_reviewer_fn previous) (fun () ->
         Atomic.set AR.run_llm_reviewer_fn answer;
         let claim_text = "Report 731 has no closing date." in
-        ignore (review "task-001" claim_text);
+        let sample = "exampleonly" in
+        ignore (review "task-001" (claim_text ^ "\nDB_PASSWORD=" ^ sample));
         let first = match (window ()).verdicts with
           | [ row ] -> row
           | _ -> fail "one initial verdict expected"
@@ -1138,7 +1139,7 @@ let test_a_shared_note_reaches_only_the_next_eligible_reviews () =
             (contains prompt (Yojson.Safe.to_string (`String preview)));
           List.iter (fun text ->
             check bool "private material kept out of the review" false (contains prompt text))
-            [ "private evaluator rationale"; "private operator"; key ]
+            [ "private evaluator rationale"; "private operator"; key; sample ]
         in
         check_review true (review "task-002" "A second independent report.");
         check bool "record without sharing" true (Result.is_ok (correction []));

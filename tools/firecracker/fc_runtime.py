@@ -21,6 +21,9 @@ _VSOCK = "v"
 
 
 def _verify_route(plan: BootPlan, run: Path) -> None:
+    tap = plan.tap
+    if tap is not None:
+        tap.verify()
     if isinstance(plan.network, fc_policy.Policy) and not plan.network.connected_to(run / _VSOCK):
         raise Refusal("Firecracker policy listener changed or is no longer available")
 
@@ -141,8 +144,8 @@ def ensure(store: Path, plan: BootPlan, command: tuple[str, ...],
         with vm.pinned(new.owner) as caller:
             if caller is None:
                 raise Refusal("the requesting MASC server exited during guest preparation")
-        # The listener can disappear while formatting the boot disk. Validate
-        # it again before retiring the current guest and publishing this link.
+        # A listener or TAP can change while formatting the boot disk.
+        # Recheck before retiring the current guest.
         _verify_route(plan, staging)
         if old is not None:
             with _observe(store, old) as fd:

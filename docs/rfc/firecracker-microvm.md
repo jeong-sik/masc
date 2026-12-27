@@ -39,6 +39,16 @@ Firecracker에는 컨테이너 exec나 디렉터리 마운트가 없다.
    [인스턴스 API](https://github.com/firecracker-microvm/firecracker/blob/main/src/firecracker/swagger/firecracker.yaml)에서
    상태와 신원을 확인할 수 없으면 기동과 제거를 멈춘다.
 
+## 전용 TAP을 확인하는 시점
+
+[Firecracker의 TAP 열기](https://github.com/firecracker-microvm/firecracker/blob/v1.19.0/src/vmm/src/devices/virtio/net/tap.rs)는
+단일 큐를 요청한다. [Linux의 TUN/TAP 드라이버](https://github.com/torvalds/linux/blob/v6.18/drivers/net/tun.c)는
+큐 설정이나 지정한 사용자·그룹이 맞지 않으면 연결을 거절한다.
+이 실패를 게스트 교체 전에 알 수 있도록 런처가 장치의 상태와 권한을 읽는다.
+디스크를 준비하는 사이 같은 이름으로 다른 장치를 만들었을 수도 있다.
+기존 게스트를 내리기 직전에 인터페이스 번호와 연결 조건을 다시 확인한다.
+호스트 장치를 만들거나 설정을 바꾸는 일은 운영자에게 맡긴다.
+
 ## 허용 목록을 쓰는 게스트
 
 `policy`에서 게스트에 TAP을 주면 프록시를 거치지 않고도 패킷을 보낼 수 있다.

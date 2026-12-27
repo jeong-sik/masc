@@ -170,8 +170,12 @@ allow = ["github.com", "api.github.com"]
 ### 전용 TAP으로 연결할 때
 
 `inherit`를 쓰려면 운영자가 [TAP과 라우팅](https://github.com/firecracker-microvm/firecracker/blob/main/docs/network-setup.md)을 먼저 준비한다.
-일반 사용자로 열 수 있는 전용 TAP 하나와 겹치지 않는 IPv4 주소가
-Keeper마다 필요하다. MASC가 호스트의 라우팅이나 방화벽을 바꾸지 않는다.
+Keeper마다 겹치지 않는 IPv4 주소와 단일 큐 전용 TAP 하나가 필요하다.
+먼저 TAP을 활성화한다. MASC 계정이 `/dev/net/tun`을 읽고 쓸 수 있어야 한다.
+TAP에 사용자나 그룹을 지정했다면 해당 계정이 두 조건을 모두 만족해야 한다.
+MASC가 호스트의 라우팅이나 방화벽을 바꾸지 않는다.
+`ip tuntap show`와 `ip link show dev fc-worker`로 권한과 상태를 확인한다.
+`UP`은 관리자가 켠 상태다. 게스트가 붙기 전에는 `NO-CARRIER`도 보일 수 있다.
 
 ```bash
 mkdir -p "$store/networks/$workspace"

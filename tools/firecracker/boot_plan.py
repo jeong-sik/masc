@@ -119,6 +119,11 @@ class Tap:
     name: str
     address: IPv4Interface
     gateway: IPv4Address
+    ifindex: int
+
+    def verify(self) -> None:
+        if _check_tap(self.name) != self.ifindex:
+            raise Refusal("the dedicated TAP was replaced while preparing the guest")
 
 
 Network: TypeAlias = Tap | fc_policy.Policy | None
@@ -169,17 +174,39 @@ def _network(store: Path, labels: Mapping[str, str], request: Mapping[str, objec
         if (not _usable_unicast(ip) or (network.prefixlen < 31
                 and ip in (network.network_address, network.broadcast_address))):
             raise Refusal("TAP address and gateway must be usable IPv4 host addresses")
-    _check_tap(name)
-    return Tap(name, address, gateway)
+    return Tap(name, address, gateway, _check_tap(name))
 
 
-def _check_tap(name: str) -> None:
-    # Linux if_tun.h. Firecracker can create TAPs if run with elevated
-    # capabilities. Only accept an interface the operator has already made.
-    iff_tap = 0x0002
-    flags = Path("/sys/class/net") / name / "tun_flags"
-    if not (int(flags.read_text().strip(), 0) & iff_tap):
-        raise Refusal("configured network interface is not a TAP")
+_TUN_DEVICE = Path("/dev/net/tun")
+_NET_CLASS = Path("/sys/class/net")
+# Linux UAPI if_tun.h and if.h. Administrative UP survives a detached
+# single-queue TAP, whereas carrier is absent until the VMM attaches.
+_IFF_TAP = 0x0002
+_IFF_MULTI_QUEUE = 0x0100
+_IFF_UP = 0x0001
+
+
+def _check_tap(name: str) -> int:
+    if not _TUN_DEVICE.is_char_device() or not os.access(_TUN_DEVICE, os.R_OK | os.W_OK):
+        raise Refusal("Firecracker needs read/write access to /dev/net/tun")
+    device = _NET_CLASS / name
+    try:
+        index = int((device / "ifindex").read_text())
+        tun = int((device / "tun_flags").read_text(), 0)
+        flags = int((device / "flags").read_text(), 0)
+        owner = int((device / "owner").read_text())
+        group = int((device / "group").read_text())
+    except (OSError, ValueError) as exc:
+        raise Refusal("cannot inspect the configured TAP in this network namespace") from exc
+    # Firecracker opens a TAP without IFF_MULTI_QUEUE. Linux tun_set_iff
+    # checks the queue mode and both assigned credentials before attaching.
+    if not (tun & _IFF_TAP) or tun & _IFF_MULTI_QUEUE:
+        raise Refusal("Firecracker needs a dedicated single-queue TAP")
+    if not (flags & _IFF_UP):
+        raise Refusal("bring the dedicated TAP up before starting this guest")
+    if owner not in (-1, os.geteuid()) or group not in (-1, os.getegid(), *os.getgroups()):
+        raise Refusal("the TAP owner or group excludes this MASC account")
+    return index
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,6 +253,8 @@ class BootPlan:
         )
         if isinstance(self.network, fc_policy.Policy):
             facts = (*facts, str(self.network.socket), self.network.listener)
+        elif isinstance(self.network, Tap):
+            facts = (*facts, self.network.ifindex)
         return sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
 
 

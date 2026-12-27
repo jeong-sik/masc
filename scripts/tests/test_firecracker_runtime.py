@@ -22,7 +22,7 @@ _TAG = "registry:5000/masc/base:fixture"
 _WORKSPACE = "a" * 32
 _GUEST = "masc-keeper-vm-alice-none-aaaaaaaa"
 
-# Replace the three external inputs only. The zipapp still parses and plans
+# Supply the host devices, image store and VMM. The zipapp still parses and plans
 # the guest, publishes disks, locks, forks, calls GET / and uses pidfds.
 _RUN = """
 import runpy, sys
@@ -38,6 +38,8 @@ def format_drive(target, *, size, source, fs_id=None):
         raise OSError("failed input in " + store)
     if fs_id is None and (Path(store) / "drop-route").exists():
         (target.parent / "v_1022").unlink()
+    if fs_id is None and (Path(store) / "swap-tap").exists():
+        (Path(store) / "net/tap0/ifindex").write_text("20")
     with target.open("xb") as drive:
         drive.write((source / ".masc-volume-owner").read_bytes())
         if fs_id is not None:
@@ -48,6 +50,8 @@ def format_drive(target, *, size, source, fs_id=None):
         drive.truncate(size)
 
 with (patch("fc_store.open_store", return_value=Path(store)),
+      patch("boot_plan._TUN_DEVICE", Path("/dev/null")),
+      patch("boot_plan._NET_CLASS", Path(store) / "net"),
       patch("provision._format", side_effect=format_drive),
       patch("fc_process.check_host", return_value=(sys.executable, "-I", fixture, "--fake-vmm"))):
     runpy.run_path(archive, run_name="__main__")
@@ -258,6 +262,45 @@ class FirecrackerGuests(_Fixture):
             self.assertFalse(os.path.lexists(str(online["vsock"]) + "_1022"))
             self.assertFalse(os.path.lexists(str(closed["vsock"]) + "_1022"))
             self.assertTrue(live.is_socket())
+
+    def test_unavailable_or_replaced_tap_preserves_the_running_guest(self) -> None:
+        current = self.ensure(self.request())
+        disk = self.disk.stat()
+        request = {**self.request(network="inherit"), "dns": "192.0.2.1"}
+        config = self.store / "networks" / _WORKSPACE / "alice.toml"
+        config.parent.mkdir(parents=True)
+        config.write_text('tap="tap0"\naddress="192.0.2.2/30"\ngateway="192.0.2.1"\n')
+        interface = self.store / "net" / "tap0"
+        interface.mkdir(parents=True)
+        # Administratively up, no carrier until the VMM attaches.
+        ready = {"ifindex": "19", "tun_flags": "0x1002", "flags": "0x1",
+                 "owner": str(os.geteuid()), "group": str(os.getegid())}
+        for key, value in ready.items():
+            (interface / key).write_text(value)
+
+        def refused() -> None:
+            self.run_cli("ensure", request=request, status=2)
+            self.assertEqual(current["generation"], self.ensure(self.request())["generation"])
+            self.assertTrue(os.path.samestat(disk, self.disk.stat()))
+
+        foreign_group = max(os.getegid(), *os.getgroups(), 0) + 1
+        for key, invalid in (("flags", "0"), ("tun_flags", "0x1"), ("tun_flags", "0x102"),
+                             ("owner", "0"), ("group", str(foreign_group))):
+            with self.subTest(field=key, value=invalid):
+                (interface / key).write_text(invalid)
+                refused()
+                (interface / key).write_text(ready[key])
+        swap = self.store / "swap-tap"
+        swap.touch()
+        refused()
+        swap.unlink()
+        self.assertFalse(list(self.store.rglob("preparing")))
+        connected = self.ensure(request)
+        self.assertNotEqual(current["generation"], connected["generation"])
+        self.assertEqual(connected["generation"], self.ensure(request)["generation"])
+        (interface / "ifindex").write_text("21")
+        self.assertNotEqual(connected["generation"], self.ensure(request)["generation"])
+        self.assertTrue(os.path.samestat(disk, self.disk.stat()))
 
     def test_concurrent_start_and_scoped_replacement(self) -> None:
         with ThreadPoolExecutor(max_workers=2) as pool:

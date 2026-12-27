@@ -62,7 +62,7 @@ let query db documents text =
          | Done -> Ok (List.rev hits)
          (* FTS5 reads the expression at the first step and answers a wrong
             one with ERROR. *)
-         | Failed Sqlite3.Rc.ERROR ->
+         | Failed rc when rc = Sqlite3.Rc.ERROR ->
            Error (Invalid_query (operation ^ ": " ^ Sqlite3.errmsg db))
          | Failed rc -> Error (Sql.failure db ~operation rc)
          | Row ->

@@ -7,6 +7,13 @@ export const pitch = ['realValue', 'string', 'fret', 'percussionArticulation', '
   'slideInType', 'slideOutType', 'isHammerPullOrigin', 'isTieOrigin', 'isTieDestination',
   'isDead', 'isStaccato', 'isLetRing', 'isPalmMute']
 
+// alphaTab uses NaN for an absent string, fret or drum articulation.
+// Compare each field by value so two missing fields agree, but a change
+// between a drum, pitched note and fretted note remains visible.
+export function sameNote(head, source, fields = pitch, edit) {
+  return fields.every(key => Object.is(head[key], edit?.key === key ? edit.enabled : source[key]))
+}
+
 // GP creates an empty placeholder beat for a vacant voice. It is not a
 // written rest and may disappear when the last occupied slot moves left.
 const written = voice => !voice || voice.isEmpty ? [] : voice.beats
@@ -23,8 +30,7 @@ export function checkVoice(before, after, mapping, mark, where, retimed = false)
         words.length !== reopened.length || words.some((word, j) => word !== reopened[j])) changed()
     for (const [j, note] of beat.notes.entries()) {
       const head = next.notes[j]
-      const edit = mark?.notes.has(note)
-      if (pitch.some(key => head[key] !== (edit && mark.key === key ? mark.enabled : note[key]))) changed()
+      if (!sameNote(head, note, pitch, mark?.notes.has(note) ? mark : undefined)) changed()
       mapping.set(note, head)
     }
   }

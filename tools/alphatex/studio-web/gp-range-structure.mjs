@@ -20,13 +20,15 @@ function repeatLinks(score, selected) {
 function linkedNotes(score, first, last) {
   const beats = writtenBeats(score, first, last)
   keepTies(beats)
-  for (const beat of beats) for (const note of beat.notes) {
-    const pairs = [note.hammerPullOrigin, note.hammerPullDestination, note.slideOrigin, note.slideTarget,
-      note.slurOrigin, note.slurDestination]
-    for (const other of pairs) {
-      if (!other) continue
-      const index = other.beat.voice.bar.index
-      if (index < first || index > last)
+  const inside = new Set(beats)
+  for (const beat of beats) {
+    if ((beat.isLegatoOrigin || beat.graceType) && !inside.has(beat.nextBeat)
+        || (beat.isLegatoDestination || beat.previousBeat?.graceType) && !inside.has(beat.previousBeat))
+      throw new Error('레가토나 꾸밈음으로 이어진 두 박을 함께 선택하세요.')
+    for (const note of beat.notes) {
+      const pairs = [note.hammerPullOrigin, note.hammerPullDestination, note.slideOrigin, note.slideTarget,
+        note.slurOrigin, note.slurDestination]
+      if (pairs.some(other => other && !inside.has(other.beat)))
         throw new Error('해머온·풀오프, 슬라이드, 이음줄로 이어진 두 음을 함께 선택하세요.')
     }
   }
@@ -49,11 +51,13 @@ export function selection(tree, score, first, last, action) {
   integer(first, 0, end, '첫 마디')
   integer(last, first, end, '마지막 마디')
   if (action === 'delete' && first === 0 && last === end) throw new Error('최소 한 마디를 남겨 주세요.')
-  if (action !== 'delete' && first === 0 && one(one(tree.root, 'MasterTrack'), 'Anacrusis'))
+  if (action !== 'delete' && action !== 'duplicate' && first === 0 && one(one(tree.root, 'MasterTrack'), 'Anacrusis'))
     throw new Error('못갖춘마디는 곡의 맨 앞에만 둘 수 있습니다.')
   const selected = index => index >= first && index <= last
   linkedNotes(score, first, last)
-  repeatLinks(score, selected)
+  // Duplicating a single measure copies the music in place, without its
+  // section, repeat signs, endings or jump targets.
+  if (action !== 'duplicate') repeatLinks(score, selected)
   simileLinks(tree, (mark, source) => selected(mark) !== selected(source) && (action !== 'copy' || selected(mark)))
   const targets = tree.masters.some((m, i) => selected(i) && one(one(m, 'Directions'), 'Target'))
   if (targets && action === 'copy') throw new Error('같은 이동 목적지가 두 곳에 생깁니다. 목적지 기호를 빼고 복사하세요.')
@@ -65,7 +69,7 @@ export function insertion(tree, score, before) {
   integer(before, 0, tree.masters.length, '삽입 위치')
   if (before === 0 && one(one(tree.root, 'MasterTrack'), 'Anacrusis'))
     throw new Error('못갖춘마디 앞에 다른 마디를 넣을 수 없습니다.')
-  if (before === 0 || before === tree.masters.length) return
+  if (before === 0) return
   linkedNotes(score, 0, before - 1)
   simileLinks(tree, (a, b) => (a < before) !== (b < before))
 }
@@ -98,6 +102,7 @@ function voiceNotes(voice, index) {
   if (voice.isEmpty) return []
   return [[index, voice.beats.map(beat => [
     beat.duration, beat.dots, beat.tupletNumerator, beat.tupletDenominator, beat.graceType,
+    beat.isLegatoOrigin, beat.isLegatoDestination,
     beat.notes.map(n => [
       n.string, n.fret, n.realValue, n.percussionArticulation, n.isTieOrigin, n.isTieDestination,
       n.isHammerPullOrigin, n.slideInType, n.slideOutType, n.isSlurOrigin, n.isSlurDestination,
@@ -107,7 +112,6 @@ function voiceNotes(voice, index) {
 
 function notation(score, bar) {
   return [bar.timeSignatureNumerator, bar.timeSignatureDenominator, bar.isFreeTime, bar.tripletFeel,
-    bar.repeatCount, bar.alternateEndings,
     score.tracks.map(track => track.staves.map(staff => {
       const measure = staff.bars[bar.index]
       if (!measure) throw new Error('각 보표에 같은 수의 마디가 있어야 구간을 편집할 수 있습니다.')
@@ -134,6 +138,7 @@ function labels(score, bar) {
 export function rememberBars(score, start, end) {
   return score.masterBars.slice(start, end).map(bar => ({
     index: bar.index, notes: notation(score, bar), start: bar.isRepeatStart,
+    count: bar.repeatCount, endings: bar.alternateEndings,
     labels: labels(score, bar),
     implicit: bar.repeatGroup.opening === bar && bar.repeatGroup.isClosed && !bar.isRepeatStart,
     opening: bar.isRepeatEnd || bar.alternateEndings ? bar.repeatGroup.opening.index : null,
@@ -154,6 +159,9 @@ export function checkWritten(masters, plan) {
       track.staves.some(staff => staff.bars.length !== plan.length)))
       throw new Error('다시 연 파일에서 보표마다 마디 수가 다릅니다.')
     for (const [i, entry] of plan.entries()) {
+      // Fret entry can fill a newly inserted bar in this same transaction.
+      // Its own pitch check covers that bar. Verify all surviving measures.
+      if (entry.added) continue
       const actual = score.masterBars[i]
       if (!equal(entry.notes, notation(score, actual)))
         throw new Error((i + 1) + '마디의 기보가 달라져 편집을 취소했습니다.')
@@ -164,6 +172,7 @@ export function checkWritten(masters, plan) {
       }
       const anchor = plan[actual.repeatGroup.opening.index]
       if (actual.isRepeatStart !== (entry.start || entry.implicit && i > 0)
+        || actual.repeatCount !== entry.count || actual.alternateEndings !== entry.endings
         || entry.opening !== null && (anchor.index !== entry.opening || anchor.copy !== entry.copy))
         throw new Error('도돌이표와 반복 괄호의 연결이 바뀌어 편집을 취소했습니다.')
     }

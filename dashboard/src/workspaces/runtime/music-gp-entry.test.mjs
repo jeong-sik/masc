@@ -9,7 +9,7 @@ import { writtenCapacity } from '../../../../tools/alphatex/studio-web/gp-capaci
 import { writtenEntry } from '../../../../tools/alphatex/studio-web/gp-entry.mjs'
 import { putFret } from '../../../../tools/alphatex/studio-web/gp-entry-edit.mjs'
 import { editBeat, editMeasure } from '../../../../tools/alphatex/studio-web/gp-rhythm.mjs'
-import { tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
+import { editPitch, tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
 import { gpPlace, one, setProperty } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
 
 const at = { track: 0, staff: 0, bar: 0, voice: 0, beat: 0, note: 0 }
@@ -158,6 +158,7 @@ it('uses the guitar capo and last fret, rejecting invalid changes without consum
   key('1')
   key('9')
   expect(errors).toHaveLength(1)
+  expect(() => archive.edit(editPitch(at, 'add', { string: 1, fret: 19 }))).toThrow(/프렛/)
   expect(archive.current).toBe(original)
   expect(archive.canRedo).toBe(true)
   expect(entry.state().digits).toBe('')

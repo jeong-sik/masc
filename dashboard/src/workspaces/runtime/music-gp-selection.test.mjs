@@ -88,6 +88,71 @@ it('checks and fills only the selected voice on the stored measures in one undo 
   expect(voice().beats).toHaveLength(3)
 })
 
+it('confirms pending frets before applying the assigned command and rejects collisions', () => {
+  const storageKey = 'masc.music.gp.shortcuts'
+  onTestFinished(() => window.localStorage.removeItem(storageKey))
+  const { host, key, current, pick, panel } = editor()
+  const note = () => current().tracks[0].staves[0].bars[0].voices[0].beats[0].notes[0]
+  const command = id => host.querySelector('[data-command=' + id + ']')
+  const find = value => {
+    command('search').value = value
+    command('search').dispatchEvent(new Event('input'))
+  }
+  const bind = value => {
+    command('binding').value = value
+    command('binding').dispatchEvent(new Event('change'))
+  }
+  key('?')
+  find('팜 뮤트')
+  expect(command('matches').firstElementChild.dataset.commandId).toBe('mark.PalmMuted')
+  bind('p')
+  find('let ring')
+  bind('p')
+  expect(command('binding').value).toBe('')
+  command('close').click()
+  expect(document.activeElement).toBe(pick('paper'))
+  key('5')
+  key('p')
+  expect(note()).toMatchObject({ fret: 5, isPalmMute: true, isLetRing: false })
+  key('z', { ctrlKey: true })
+  expect(note()).toMatchObject({ fret: 5, isPalmMute: false })
+  key('1')
+  key('z', { ctrlKey: true })
+  expect(note().fret).toBe(5)
+  pick('undo').click()
+  expect(panel.dirty()).toBe(false)
+  key('ArrowDown')
+  key('e', { ctrlKey: true })
+  find('palm mute')
+  expect(command('matches').firstElementChild.getAttribute('aria-disabled')).toBe('true')
+  command('matches').firstElementChild.click()
+  expect(command('search')).toBeTruthy()
+  expect(panel.dirty()).toBe(false)
+  bind('')
+  command('close').click()
+  key('ArrowUp')
+  key('p')
+  expect(panel.dirty()).toBe(false)
+})
+
+it('keeps the command dialog usable with unreadable preferences and ignores repeats and IME', () => {
+  const storageKey = 'masc.music.gp.shortcuts'
+  window.localStorage.setItem(storageKey, JSON.stringify([['save', 'r']]))
+  onTestFinished(() => window.localStorage.removeItem(storageKey))
+  const { host, pick, key, current } = editor()
+  key('?', { repeat: true })
+  key('?', { isComposing: true })
+  expect(host.querySelector('[data-command=search]')).toBeNull()
+  pick('commands').click()
+  const search = host.querySelector('[data-command=search]')
+  search.value = 'insert measure'
+  search.dispatchEvent(new Event('input'))
+  search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  expect(current().masterBars).toHaveLength(4)
+  expect(pick('bar').value).toBe('2')
+  expect(document.activeElement).toBe(pick('paper'))
+})
+
 it('resolves a played window without including a skipped first ending', () => {
   const bars = [0, 1, 0, 2].map((index, i) => ({ index, tick: 100 * i, end: 100 * (i + 1) }))
   expect(playedSelection(selectedBars({ bar: 1 }), bars)).toEqual({ startTick: 100, endTick: 200 })

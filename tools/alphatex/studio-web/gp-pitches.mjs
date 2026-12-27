@@ -1,4 +1,5 @@
 import { attr, child, field, gpPlace, integer, property, refs, setProperty, textOf } from './gp-tree.mjs'
+import { writtenInstrument } from './gp-transpose-instrument.mjs'
 
 const spelling = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B']
 const offsets = { '8va': -12, '8vb': 12, '15ma': -24, '15mb': 24 }
@@ -40,7 +41,8 @@ export function editPitch(pos, action, input) {
       const transposition = staff.transpositionPitch
       if (staff.isStringed) {
         const string = integer(input.string, 1, staff.tuning.length, '줄 번호')
-        const fret = integer(input.fret, 0, 127, '프렛')
+        const instrument = writtenInstrument(tree, score, pos)
+        const fret = integer(input.fret, 0, instrument.frets - instrument.capo, '카포 기준 프렛')
         const fromBass = staff.tuning.length - string
         if (notes.some(index => (adding || index !== notes[pos.note])
           && Number(textOf(property(tree.row('Notes', ids[index]), 'String'), 'String')) === fromBass))

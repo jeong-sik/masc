@@ -6,6 +6,7 @@ import { areRanked, everyStep, type ModelAccount, type ModelService, type ModelS
 import { useModels } from './models-view'
 import { useNoteSpot } from './save-note'
 import { ServiceCard } from './service-card'
+import { isAccountFound, sought } from './sought'
 import { isUncalled } from './standing-words'
 import { counted, say } from './words'
 
@@ -42,8 +43,13 @@ export function Accounts({ linked }: {
   const ranked = shown.services.filter(areRanked)
   const folded = shown.services.filter((service) =>
     isLeftAlone(shown, service) && service.accounts.every(({ name }) => foldedAtFirst.has(name)) && !speaks(service))
+  const looks = sought.value
+  const isFound = (service: ModelService) =>
+    looks === null || speaks(service) || service.accounts.some(({ name }) => isAccountFound(looks, shown, name))
+  const listed = shown.services.filter((service) => !folded.includes(service))
+  const alsoListed = folded.filter((service) => all || (looks !== null && isFound(service)))
   return html`
-    <section className="mdl-services" aria-labelledby="mdl-accounts-title">
+    <section className="mdl-services" hidden=${looks !== null && !shown.services.some(isFound)} aria-labelledby="mdl-accounts-title">
       <header className="mdl-section-head">
         <h2 id="mdl-accounts-title" tabIndex=${-1}>${say('함께 쓰는 모델 계정', 'Shared model accounts')}</h2>
         ${ranked.length > 0 && html`<p className="mdl-hint">${ranked.some(({ start }) => start === 'BY_KEEPER')
@@ -51,10 +57,9 @@ export function Accounts({ linked }: {
           : say('위에 있는 계정부터 쓰고, 안 되면 다음 계정을 씁니다.', 'The one on top is used first. When it cannot answer, the next one is.')}</p>`}
       </header>
       <div className="mdl-service-list" ref=${list}>
-        ${[...shown.services.filter((service) => !folded.includes(service)), ...(all ? folded : [])]
-          .map((service) => html`<${ServiceCard} key=${service.name} service=${service} linked=${linked} />`)}
+        ${[...listed, ...alsoListed].map((service) => html`<${ServiceCard} key=${service.name} service=${service} isHidden=${!isFound(service)} linked=${linked} />`)}
       </div>
-      ${folded.length > 0 && html`
+      ${folded.length > 0 && looks === null && html`
         <button type="button" className="mdl-fold" aria-expanded=${all ? 'true' : 'false'} onClick=${() => setAll(!all)}>
           ${all ? say('쓰지 않는 제공자 접기', 'Hide the services nothing uses') : say(`쓰지 않는 제공자 ${folded.length}개 보기`, `Show ${counted(folded.length, 'service')} nothing uses`)}
         </button>

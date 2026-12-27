@@ -39,6 +39,7 @@ export interface AccountRowProps {
   /** `null` for an account that answers only a step that names it. */
   readonly place: AccountPlace | null
   /** Whether a link on another screen led to it. */
+  readonly isHidden: boolean
   readonly isLinked?: boolean
 }
 
@@ -164,7 +165,7 @@ export function AccountRow(props: AccountRowProps) {
   }
   return html`
     <li
-      className=${isNumbered ? 'mdl-account mdl-account--numbered' : 'mdl-account'} data-testid="models-account" data-account=${account.name} data-linked=${props.isLinked ? 'true' : undefined}
+      className=${isNumbered ? 'mdl-account mdl-account--numbered' : 'mdl-account'} data-testid="models-account" hidden=${props.isHidden} data-account=${account.name} data-linked=${props.isLinked ? 'true' : undefined}
       data-held=${isHeld ? 'true' : undefined} data-drop=${takes && drop ? drop : undefined} data-off=${account.enabled ? undefined : 'true'}
       ...${moving}
     >

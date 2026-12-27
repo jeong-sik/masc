@@ -7,6 +7,7 @@ import { openConnect } from './connect/opening'
 import { countUndone } from './job-gap'
 import { callAt, haltOf, inShownOrder, isAwaited, isInUse, ownSteps, walksAnOrder, type ModelAccount, type ModelService, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
+import { showEverything } from './sought'
 import { askedOf, hasNoProgram, notHereWords, outlookOf, renewalOf, type Renewal } from './standing-words'
 import { allCanAnswer, troublesOf } from './troubles'
 import { accountName, counted, say } from './words'
@@ -21,12 +22,14 @@ function countMisfits(settings: ModelSettings): number {
 }
 
 function showMisfit() {
+  showEverything()
   const step = document.querySelector<HTMLElement>('.mdl-step[data-misfit]:not([data-off] *)')
   step?.scrollIntoView({ block: 'center' })
   step?.focus({ preventScroll: true })
 }
 
 function showFirst(selector: string) {
+  showEverything()
   const row = document.querySelector<HTMLElement>(selector)
   row?.scrollIntoView({ block: 'center' })
   row?.querySelector('button')?.focus({ preventScroll: true })

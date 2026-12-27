@@ -9,6 +9,7 @@ import { haltOf, isStuck, walksAnOrder, type ModelKeeper } from './model-types'
 import { modelsLine } from './models-read'
 import { useModels } from './models-view'
 import { OrderToggles } from './order-toggles'
+import { hasWords, sought } from './sought'
 import { useInSight } from './use-in-sight'
 import { assignKeepers } from './who-uses-edits'
 import { say } from './words'
@@ -22,9 +23,9 @@ export function useMoveKeeper(): (name: string, order: string, focus: boolean) =
   return (keeper, order, focus) => { if (change(assignKeepers([keeper], order))) landed.value = { keeper, focus } }
 }
 
-/** The one that just landed, then those nobody answers, then the rest: the first ones are what a person looks for. */
-function inShownOrder(keepers: readonly ModelKeeper[], first: string | undefined, unanswered: ReadonlySet<string>): readonly ModelKeeper[] {
-  const rank = ({ name }: ModelKeeper) => (name === first ? 0 : unanswered.has(name) ? 1 : 2)
+/** The one that just landed, then those that are looked for, then those nobody answers: the first ones are what a person comes for. */
+function inShownOrder(keepers: readonly ModelKeeper[], first: string | undefined, found: ReadonlySet<string>, unanswered: ReadonlySet<string>): readonly ModelKeeper[] {
+  const rank = ({ name }: ModelKeeper) => (name === first ? 0 : found.has(name) ? 1 : unanswered.has(name) ? 2 : 3)
   return [...keepers].sort((a, b) => rank(a) - rank(b))
 }
 
@@ -87,8 +88,11 @@ export function OrderKeepers({ keepers, jobs, onNewOrder }: {
   if (keepers.length + jobs === 0) return null
   // Read off what the server said: a Keeper on its way to this order has no next turn yet, and is not stuck for that.
   const unanswered = new Set(stored.keepers.filter((keeper) => (isHalted ? walksAnOrder(keeper) : isStuck(keeper))).map(({ name }) => name))
-  const sorted = inShownOrder(keepers, arrived?.keeper, unanswered)
-  const listed = all ? sorted : sorted.slice(0, NAMES_SHOWN)
+  const looks = sought.value
+  const found = new Set(looks === null ? [] : keepers.filter(({ name }) => hasWords(looks, [name])).map(({ name }) => name))
+  const sorted = inShownOrder(keepers, arrived?.keeper, found, unanswered)
+  const short = Math.max(NAMES_SHOWN, found.size)
+  const listed = all ? sorted : sorted.slice(0, short)
   const opened = sorted.find((keeper) => keeper.name === open)
   const held = dragged.value
   return html`
@@ -108,6 +112,7 @@ export function OrderKeepers({ keepers, jobs, onNewOrder }: {
           className="mdl-keeper"
           data-testid="models-keeper"
           data-stuck=${unanswered.has(keeper.name) ? 'true' : undefined}
+          data-found=${found.has(keeper.name) ? 'true' : undefined}
           data-held=${held?.kind === 'keeper' && held.name === keeper.name ? 'true' : undefined}
           aria-expanded=${keeper.name === open ? 'true' : 'false'}
           title=${mayChange
@@ -117,9 +122,9 @@ export function OrderKeepers({ keepers, jobs, onNewOrder }: {
           ...${mayChange && dragProps({ kind: 'keeper', name: keeper.name }, keeper.name, canChange)}
         >${unanswered.has(keeper.name) && html`<span className="mdl-dot" data-tone="bad" aria-hidden="true" />`}${keeper.name}${unanswered.has(keeper.name) && html`<span className="sr-only">${say(' 지금 응답할 수 없음', ' cannot answer now')}</span>`}</button>
       `)}
-      ${sorted.length > NAMES_SHOWN && html`
+      ${sorted.length > short && html`
         <button type="button" className="mdl-more" aria-expanded=${all ? 'true' : 'false'} onClick=${() => setAll(!all)}>
-          ${all ? say('접기', 'Show fewer') : say(`외 ${sorted.length - NAMES_SHOWN}명`, `${sorted.length - NAMES_SHOWN} more`)}
+          ${all ? say('접기', 'Show fewer') : say(`외 ${sorted.length - short}명`, `${sorted.length - short} more`)}
         </button>
       `}
     </div>

@@ -31,7 +31,7 @@ it('writes selected clefs independently of the MIDI sound and keeps pitches edit
     { ...part('Drums', 'auto', [note(36, 0, 960)]), channel: 9 },
   )
   const before = structuredClone(input)
-  const { score, bytes } = writeGpScore(engine, input)
+  const { score, bytes } = writeGpScore({ engine, zip }, input)
   const archive = open(bytes)
   expect(archive.current.bytes).toBe(bytes)
   const { G2, F4, Neutral } = engine.model.Clef
@@ -67,7 +67,7 @@ it('keeps a chosen string and capo across voices, a bar tie and a change of mete
     id: 'Lead', instrument: { capo: 2, frets: 24, tuning: tunings['Drop D'], clef: 'treble8' },
     positions: [{ id: 'held', string: 2 }],
   }] }
-  const archive = open(writeGpScore(engine, input).bytes)
+  const archive = open(writeGpScore({ engine, zip }, input).bytes)
   const staff = staffOf(archive.current.score)
   expect(staff.capo).toBe(2)
   expect(staff.tuning).toEqual(tunings['Drop D'])
@@ -85,7 +85,7 @@ it('groups a chord, reuses a free voice and refuses a fifth simultaneous line wi
     note(60, 0, 1920), note(64, 0, 1920), note(67, 0, 960), note(70, 0, 480), note(72, 0, 240),
     note(74, 240, 240),
   ]))
-  const archive = open(writeGpScore(engine, input).bytes)
+  const archive = open(writeGpScore({ engine, zip }, input).bytes)
   const { voices } = staffOf(archive.current.score).bars[0]
   expect(voices).toHaveLength(4)
   expect(voices[0].beats[0].notes.map(n => n.realValue)).toEqual([60, 64])
@@ -93,19 +93,19 @@ it('groups a chord, reuses a free voice and refuses a fifth simultaneous line wi
   expect(played(archive)).toHaveLength(6)
   input.tracks[0].notes.push(note(76, 0, 120))
   const before = structuredClone(input)
-  expect(() => writeGpScore(engine, input)).toThrow(expect.objectContaining({
+  expect(() => writeGpScore({ engine, zip }, input)).toThrow(expect.objectContaining({
     cause: { kind: 'voices', track: 'Keys', tick: 0 },
   }))
   expect(input).toEqual(before)
   input.tracks[0].transcription.voices = false
-  const combined = open(writeGpScore(engine, input).bytes)
+  const combined = open(writeGpScore({ engine, zip }, input).bytes)
   expect(staffOf(combined.current.score).bars[0].voices).toHaveLength(1)
   expect(played(combined)).toHaveLength(7)
 })
 
 it('retains unison attacks and their independent ties when separating keyboard voices', () => {
   const input = song(part('Keys', 'treble', [note(60, 3360, 960), note(60, 3360, 960), note(60, 3840, 960)]))
-  const archive = open(writeGpScore(engine, input).bytes)
+  const archive = open(writeGpScore({ engine, zip }, input).bytes)
   expect(staffOf(archive.current.score).bars[1].voices).toHaveLength(3)
   const attacks = played(archive)
   expect(attacks.map(n => [n.start, n.duration])).toEqual([[3360, 960], [3360, 960], [3840, 960]])

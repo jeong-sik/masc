@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as engine from '@coderline/alphatab'
+import * as zip from 'fflate'
 import { exportMidiSource, importMidiSource, midiSourceFromTracks, midiSourcePattern } from '../../../../tools/alphatex/midi-source.mjs'
 import { openMidiScore } from '../../../../tools/alphatex/studio-web/midi-score.mjs'
 import { midiScoreFile } from '../../../../tools/alphatex/studio-web/midi-score-source.mjs'
@@ -33,7 +34,7 @@ function fixture({ withProject = true } = {}) {
     drawScore(paper, score, index) { paper.textContent = score.tracks[index].name; return new Map() },
   }
   const current = vi.fn(() => song)
-  const dialog = openMidiScore(host, { bridge, current: withProject ? current : undefined, edit, closed })
+  const dialog = openMidiScore(host, { bridge, zip, current: withProject ? current : undefined, edit, closed })
   onTestFinished(() => {
     dialog.destroy()
     host.remove()

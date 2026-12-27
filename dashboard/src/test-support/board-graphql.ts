@@ -151,10 +151,12 @@ export function fakeBoard(posts: readonly FakePost[]) {
   }
   const predecessorsOf = (post: FakePost): readonly FakePost[] =>
     board.posts.filter((one) => one.closed?.successorId === post.postId).flatMap((one) => [one, ...predecessorsOf(one)])
+  const revision = (post: FakePost) => JSON.stringify([post.author, post.title, post.body, post.closed])
   const postNode = (post: FakePost): Fields => ({
     ...common(post),
     __typename: 'BoardPost',
     id: nodeId('BoardPost', post.postId),
+    authorRevision: revision(post),
     visibility: 'INTERNAL',
     origin: post.turnRef === null ? null : { turnRef: post.turnRef },
     updatedAt: seconds(post.createdAtIso),
@@ -187,6 +189,11 @@ export function fakeBoard(posts: readonly FakePost[]) {
       : found === undefined ? { __typename: 'BoardWriteFailed', detail: 'no such entry' }
         : change(found)
   type Input = { readonly input: Fields }
+  const changeClosure = (input: Fields, closed: FakePost['closed']) => write(postById(input.postId), (post) => {
+    if (input.expectedAuthorRevision !== revision(post)) return { __typename: 'BoardWriteFailed', detail: 'post changed' }
+    post.closed = closed
+    return { __typename: 'BoardEntryWritten', entry: postNode(post) }
+  })
   const root = {
     boardPosts: (asked: Fields) => ({
       ...connection(
@@ -247,6 +254,12 @@ export function fakeBoard(posts: readonly FakePost[]) {
       row.reactions = reactions.filter((one) => one.count > 0)
       return { __typename: 'BoardEntryWritten', entry: node() }
     }),
+    closeBoardPost: ({ input }: Input) => changeClosure(input, {
+      closedBy: 'acct-admin-1',
+      summary: String(input.summary),
+      successorId: typeof input.successorPostId === 'string' ? input.successorPostId : null,
+    }),
+    reopenBoardPost: ({ input }: Input) => changeClosure(input, null),
     setBoardPostPinned: ({ input }: Input) => write(postById(input.postId), (post) => {
       post.pinned = input.pinned === true
       return { __typename: 'BoardEntryWritten', entry: postNode(post) }

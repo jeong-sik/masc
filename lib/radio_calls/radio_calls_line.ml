@@ -78,21 +78,61 @@ let give_up db (kept : Signal.kept) ~at =
   let* () = Signals.failed db kept.id (Signals.Refused expired) ~at in
   Ok Too_late
 
-type start = Goes | Ends of ended
+type check =
+  Database.writing -> Signal.kept -> at:float -> (Laws.instruction, string) result
 
-let start db (kept : Signal.kept) ~until ~now =
+type start =
+  | Goes of Signal.kept * Letter.t * float option
+  | Ends of ended
+
+let unchanged (seen : Signal.kept) (known : Signal.kept) =
+  String.equal seen.binding known.binding && Option.equal String.equal seen.back known.back &&
+  Float.equal seen.created_at known.created_at &&
+  seen.signal.sg_call.cl_kind = known.signal.sg_call.cl_kind &&
+  seen.signal.sg_attempts = known.signal.sg_attempts && Kinds.may_send seen.signal known.signal
+
+let reserve db t (known : Signal.kept) =
+  let* letter = Letter.write ~installation:t.installation known in
+  let+ claimed = Signals.claim db known in
+  if claimed then Goes (known, letter, useless_from known) else Ends Not_now
+
+let recheck db t (known : Signal.kept) ~action ~at =
+  (* The assignment check may have expired an invitation or postponed the
+     call. Read it back before claiming the immutable wire and payload. *)
+  let read = Database.reading db in
+  let* fresh = Signal.find read known.id in
+  match fresh with
+  | None -> Ok (Ends Not_now)
+  | Some latest ->
+    let* on_air = Radio_store.Mode.on_air read in
+    let call = latest.signal.sg_call in
+    let live = not (Kinds.live_only call.cl_kind) || on_air in
+    let current = unchanged known latest && known.payload = latest.payload &&
+      live && latest.next_attempt_at <= at in
+    let story = call.cl_kind = Kinds.Break_due && call.cl_story in
+    match Laws.release_call action current story latest.signal.sg_unsent with
+    | Leave -> Ok (Ends Not_now)
+    | Original -> reserve db t latest
+    | Without_story -> reserve db t (Signal.without_story latest)
+
+let start db t (seen : Signal.kept) ~check ~now =
   Database.transaction db (fun db ->
-    let* on_air = Radio_store.Mode.on_air (Database.reading db) in
-    let* known = Signal.find (Database.reading db) kept.id in
-    let waits = Option.fold known ~none:false ~some:(fun (known : Signal.kept) -> Kinds.waits known.signal) in
-    if (not waits) || (Kinds.live_only kept.signal.sg_call.cl_kind && not on_air) then Ok (Ends Not_now)
-    else
-      match until with
-      | Some instant when instant <= now -> Result.map (fun ended -> Ends ended) (give_up db kept ~at:now)
-      | Some _ | None ->
-        let* claimed = Signals.claim db kept in
-        Ok (if claimed then Goes else Ends Not_now))
-
+    let read = Database.reading db in
+    let* known = Signal.find read seen.id in
+    let* on_air = Radio_store.Mode.on_air read in
+    let at = now () in
+    match known with
+    | Some kept when unchanged seen kept && (on_air || not (Kinds.live_only kept.signal.sg_call.cl_kind)) ->
+      (match useless_from kept with
+       | Some instant when instant <= at -> Result.map (fun ended -> Ends ended) (give_up db kept ~at)
+       | Some _ | None ->
+         match check with
+         | None -> reserve db t kept
+         | Some _ when kept.next_attempt_at > at -> Ok (Ends Not_now)
+         | Some check ->
+           let* action = check db kept ~at in
+           recheck db t kept ~action ~at)
+    | Some _ | None -> Ok (Ends Not_now))
 let record db (kept : Signal.kept) ~event ~reconnected ~at outcome =
   Database.transaction db (fun db ->
     let failed failure = Result.map (fun () -> false) (Signals.failed db kept.id failure ~at) in
@@ -107,21 +147,19 @@ let record db (kept : Signal.kept) ~event ~reconnected ~at outcome =
 let within clock ~until ~now act =
   match until with
   | None -> Some (act ())
+  | Some instant when instant <= now -> None
   | Some instant ->
     match Eio.Time.with_timeout clock (instant -. now) (fun () -> Ok (act ())) with
     | Ok answer -> Some answer
     | Error `Timeout -> None
 
-let deliver clock db t ~now ~connections (kept : Signal.kept) =
-  let* letter = Letter.write ~installation:t.installation kept in
-  let until = useless_from kept in
-  let began = now () in
-  let* start = start db kept ~until ~now:began in
+let deliver clock db t ~now ~connections ?check (kept : Signal.kept) =
+  let* start = start db t kept ~check ~now in
   match start with
   | Ends ended -> Ok ended
-  | Goes ->
+  | Goes (kept, letter, until) ->
     let before = connections () in
-    match within clock ~until ~now:began (fun () -> post clock t kept letter) with
+    match within clock ~until ~now:(now ()) (fun () -> post clock t kept letter) with
     | None -> Database.transaction db (fun db -> give_up db kept ~at:(now ()))
     | Some (answer, trouble) ->
       let outcome = Laws.learned answer in

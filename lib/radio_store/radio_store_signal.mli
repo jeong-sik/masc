@@ -48,6 +48,13 @@ val text_in : payload -> string -> string option
 val says : payload -> string -> bool
 (** Whether the payload has the word with [true]. *)
 
+val song_tools : requests:bool -> story:bool -> string * Yojson.Safe.t
+(** Operations offered while the presenter is listening to a song. *)
+
+val without_story : kept -> kept
+(** Reform the song cue for an ordinary introduction. The dispatcher
+    needs proof that nobody could have received this signal yet. *)
+
 val written : payload -> (string, string) result
 
 val call : binding:string -> Laws.kind -> payload -> Laws.call

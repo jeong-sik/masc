@@ -94,6 +94,18 @@ let call ~binding kind payload =
       (kind = Laws.Panel_ask && says payload "prepare") || (kind = Laws.Panel_reply && says payload "prepared");
     cl_shared = String.equal binding cue }
 
+let song_tools ~requests ~story =
+  let inbox = if requests then [ `String "radio_requests" ] else [] in
+  let search = if story then [] else [ `String "radio_search" ] in
+  "tools", `List ([ `String "radio_status" ] @ inbox @ search @ [ `String "radio_speak" ])
+
+let without_story (kept : kept) =
+  let requests = says kept.payload "check_requests" in
+  let keep (field, _) = not (String.equal field "prepare_story" || String.equal field "tools") in
+  let payload = List.filter keep kept.payload @ [ song_tools ~requests ~story:false ] in
+  let sg_call = call ~binding:kept.binding kept.signal.sg_call.cl_kind payload in
+  { kept with payload; signal = { kept.signal with sg_call } }
+
 let written payload =
   Result.map_error Json.describe
     (Json.dumps ~sort_keys:false ~separators:Json.Spaced ~allow_nan:false (`Assoc payload))

@@ -12,6 +12,32 @@ export async function resizeDashboard(page, viewport) {
   }, viewport)
 }
 
+export async function checkLanesControls(page, { singleRow }) {
+  const toolbar = page.locator('.ln-hero')
+  await toolbar.getByTestId('lanes-open-practice').waitFor()
+  const layout = await toolbar.evaluate(async bar => {
+    await document.fonts.ready
+    const bounds = bar.getBoundingClientRect()
+    const minimum = parseFloat(getComputedStyle(bar).getPropertyValue('--mobile-touch-target-min'))
+    const controls = [...bar.querySelectorAll('a,button')]
+    const boxes = controls.map(el => el.getBoundingClientRect())
+    const reachable = boxes.every((rect, index) =>
+      rect.width >= minimum && rect.height >= minimum && rect.left >= 0 && rect.right <= innerWidth
+      && controls[index].contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)))
+    const overlap = boxes.some((a, i) => boxes.slice(i + 1).some(b =>
+      a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom))
+    return {
+      choice: document.documentElement.dataset.themePreset, viewport: innerWidth, height: bounds.height,
+      count: boxes.length, reachable, overlap, overflow: bar.scrollWidth - bar.clientWidth,
+      oneRow: Math.max(...boxes.map(r => r.top)) < Math.min(...boxes.map(r => r.bottom)),
+    }
+  })
+  console.info('Lanes controls', JSON.stringify(layout))
+  assert.equal(layout.count, 4, 'Patchbay, list, practice and refresh')
+  assert(layout.reachable && !layout.overlap && layout.overflow <= 0, JSON.stringify(layout))
+  if (singleRow) assert(layout.oneRow, 'The view switch and actions have room to share a row')
+}
+
 // A fresh media query can match even when the already mounted document
 // received no change event. Check both before measuring the themed UI.
 export async function setContrast(page, contrast) {

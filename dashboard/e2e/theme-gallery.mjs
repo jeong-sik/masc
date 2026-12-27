@@ -24,7 +24,7 @@ import { checkWorkshopChoices } from './theme-workshop-choices.mjs'
 import { boardArticleSelector, checkRoutes } from './theme-routes.mjs'
 import { checkStudy } from './theme-study.mjs'
 import { checkPatchPlan } from './theme-patch-plan.mjs'
-import { checkExtension, inspect, checkButton, resizeDashboard, setContrast } from './theme-inspection.mjs'
+import { checkExtension, inspect, checkButton, checkLanesControls, resizeDashboard, setContrast } from './theme-inspection.mjs'
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
 
@@ -100,6 +100,8 @@ async function checkNarrowBar(page) {
   await page.reload()
   await page.getByTestId('server-boot-pill').waitFor()
   await page.getByTestId('topbar-disk-pressure-pill').waitFor()
+  await page.getByTestId('lanes-spotlight-card-dawn').waitFor()
+  await checkLanesControls(page, { singleRow: false })
   await capture(page, 'phone-alerts')
   for (const selector of ['.ap-switcher-trigger', '.dl-trigger', '[data-testid=cmdk-trigger]', '[data-disk-level]', '[data-boot]']) {
     const reachable = await page.locator('.ap-topbar ' + selector).evaluate(el => {
@@ -201,7 +203,7 @@ async function scenario(origin, mobile, journey, route) {
       return
     }
     if (journey === 'saved') {
-      const saved = await checkSavedThemes(page, choose, dawn, name =>
+      const saved = await checkSavedThemes(page, choose, dawn, mobile, name =>
         capture(page, size + '-saved-' + name))
       await writeFile(join(directory, size + '-saved.json'), JSON.stringify(saved, null, 2))
       console.info(label, saved.length, 'choices survived reload without a URL override')

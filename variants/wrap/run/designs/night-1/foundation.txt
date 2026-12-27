@@ -1,0 +1,42 @@
+foundation six-in-the-morning "one minute before the morning meeting: what the night of 14 December did, and one thing to decide"
+screen = 360px..1440px
+colour
+  paper       = oklch(0.945 0.026 222)                because what follows 06:00 is the morning
+  paper.alt   = oklch(0.25 0.105 268)                 because the settlement runs from 01:00, at night
+  ink         = paper.alt                             because at 06:00 paper and ink change places
+  ink.soft    = mix(ink, paper, 26%)
+  night.ink   = over(paper.alt, paper, ink)
+  night.soft  = mix(night.ink, paper.alt, 28%)
+  rule        = mix(ink, paper, 72%)
+  accent      = oklch(0.64 0.215 34)                  because what was late lies on the night and on the morning
+  accent.ink  = over(accent, ink, paper)
+type
+  title.face   = "Gothic A1", sans-serif
+  text.face    = "Gothic A1", sans-serif
+  title.weight = 800
+  head.weight  = 700
+  text.weight  = 500
+  title.lead   = 1.24
+  text.lead    = 1.6
+  title.track  = -0.02em
+scale
+  text.size    = 16px..17px
+  title.size   = text.size * (1.94..3.1)
+  head.size    = text.size * (1.4..1.7)
+  note.size    = 13px..14px
+space
+  edge         = 24px..48px
+  gap.tight    = 6px..8px
+  gap          = 12px..16px
+  gap.wide     = 24px..32px
+  gap.section  = 48px..64px
+  measure      = 30em
+  dot          = 4px                                  because the 2,311 tries are drawn one by one
+  minute       = dot * 0.516                          because 97 rows of 24 dots fill 01:12 to 04:20
+shape
+  rule.width   = 1px
+keep contrast(night.soft, paper.alt) >= 4.5           because it is read on a telephone
+keep contrast(accent, paper) >= 3                     because the late messages lie on the morning
+keep contrast(accent, paper.alt) >= 3                 because the tries lie on the night
+keep smallest >= 13px
+keep sizes <= 5

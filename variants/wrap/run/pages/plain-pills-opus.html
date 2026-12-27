@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>오늘 먹을 약</title>
+<style>
+  :root {
+    --desk: #cfdcec;
+    --paper: #ffffff;
+    --paper-rest: #f1f5fa;
+    --ink: #14264a;
+    --ink-soft: #40527a;
+    --print: #1a48a0;
+    --print-deep: #123577;
+    --pill: #ffc145;
+    --pill-edge: #a86a00;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    background: var(--desk);
+    color: var(--ink);
+    font-family: "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+    font-size: 22px;
+    line-height: 1.4;
+    word-break: keep-all;
+  }
+  main {
+    position: relative;
+    width: 100%;
+    max-width: 390px;
+    min-height: 100vh;
+    margin: 0 auto;
+    padding: 36px 16px 32px;
+  }
+  .state {
+    position: fixed;
+    top: 0; left: 0;
+    width: 1px; height: 1px;
+    opacity: 0;
+  }
+
+  h1 {
+    padding: 0 8px;
+    font-size: 38px;
+    font-weight: 800;
+    line-height: 1.25;
+    letter-spacing: -0.02em;
+  }
+
+  /* 약국에서 주는, 이어 붙은 약봉지 */
+  .strip { list-style: none; padding: 0; margin-top: 24px; }
+  .packet { position: relative; background: var(--paper-rest); padding: 20px 24px; }
+  .packet:first-child { border-radius: 10px 10px 0 0; }
+  .packet:last-child { border-radius: 0 0 10px 10px; }
+  .packet + .packet { border-top: 3px dashed #8fa5c6; }
+  .packet + .packet::before,
+  .packet + .packet::after {
+    content: "";
+    position: absolute;
+    top: -12px;
+    width: 20px; height: 20px;
+    border-radius: 50%;
+    background: var(--desk);
+  }
+  .packet + .packet::before { left: -10px; }
+  .packet + .packet::after { right: -10px; }
+
+  .side {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 104px;
+  }
+  .side h2 { font-size: 28px; font-weight: 800; line-height: 1.25; white-space: nowrap; }
+  .side p { font-size: 22px; color: var(--ink-soft); font-weight: 600; }
+  .taken-mark { display: flex; align-items: center; gap: 8px; }
+  .taken-mark svg { width: 26px; height: 26px; flex: none; }
+  .side .taken-mark { color: var(--print); font-weight: 700; }
+
+  .pills { display: flex; gap: 8px; flex: none; }
+  .pill {
+    position: relative;
+    display: block;
+    width: 34px; height: 34px;
+    border-radius: 50%;
+    background: var(--pill);
+    border: 2px solid var(--pill-edge);
+  }
+  .pill::after {
+    content: "";
+    position: absolute;
+    top: 50%; left: 18%; right: 18%;
+    height: 2px;
+    margin-top: -1px;
+    background: var(--pill-edge);
+  }
+  .pill.empty { background: transparent; border: 2px dashed #7288ad; }
+  .pill.empty::after { display: none; }
+
+  .now { background: var(--paper); padding: 26px 20px 22px; }
+  .dose {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 8px 0 4px;
+  }
+  .dose h2 {
+    font-size: 54px;
+    font-weight: 800;
+    line-height: 1.15;
+    letter-spacing: -0.03em;
+    color: var(--print);
+    white-space: nowrap;
+  }
+  .now .pill { width: 80px; height: 80px; border-width: 3px; }
+  .now .pill::after { height: 3px; }
+
+  .press, .done {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 92px;
+    margin-top: 24px;
+    border-radius: 14px;
+    font-size: 34px;
+    font-weight: 800;
+  }
+  .press {
+    background: var(--print);
+    color: #fff;
+    box-shadow: 0 6px 0 var(--print-deep);
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .press:hover { background: #1c4fb0; }
+  .press:active { transform: translateY(5px); box-shadow: 0 1px 0 var(--print-deep); }
+  .done { background: #e2ebf9; color: var(--print); gap: 12px; }
+  .done svg { width: 38px; height: 38px; }
+  .note {
+    margin-top: 22px;
+    text-align: center;
+    font-size: 22px;
+    font-weight: 600;
+  }
+  .undo {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 60px;
+    margin-top: 14px;
+    border: 2px solid var(--ink-soft);
+    border-radius: 14px;
+    font-size: 22px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .undo:hover { background: var(--paper-rest); }
+
+  /* 누르기 전과 누른 뒤 */
+  .after { display: none; }
+  .state:checked ~ * .before { display: none; }
+  .state:checked ~ * span.after { display: inline; }
+  .state:checked ~ * p.after { display: block; }
+  .state:checked ~ * .done.after,
+  .state:checked ~ * .undo.after { display: flex; }
+  .state:checked ~ .strip .now .pill { background: transparent; border: 3px dashed #7288ad; }
+  .state:checked ~ .strip .now .pill::after { display: none; }
+  .state:focus-visible ~ .strip .press,
+  .state:focus-visible ~ .strip .undo { outline: 4px solid #d06a00; outline-offset: 4px; }
+
+  @media (max-width: 350px) {
+    h1 { font-size: 33px; }
+    .dose h2 { font-size: 44px; }
+    .packet { padding-left: 16px; padding-right: 16px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <input class="state" type="checkbox" id="lunch" aria-label="점심 약 1알 먹었어요">
+
+  <h1>
+    <span class="before">점심 약<br>드실 차례예요</span>
+    <span class="after">점심 약<br>잘 드셨어요</span>
+  </h1>
+
+  <ol class="strip">
+    <li class="packet side">
+      <div>
+        <h2>아침 2알</h2>
+        <p class="taken-mark">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13l5 5L20 6"/></svg>
+          먹었어요
+        </p>
+      </div>
+      <div class="pills" aria-hidden="true"><span class="pill empty"></span><span class="pill empty"></span></div>
+    </li>
+
+    <li class="packet now">
+      <div class="dose">
+        <h2>점심 1알</h2>
+        <div class="pills" aria-hidden="true"><span class="pill"></span></div>
+      </div>
+
+      <label class="press before" for="lunch">먹었어요</label>
+      <p class="note before">누르면 자녀에게 알림이 가요</p>
+
+      <p class="done after">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13l5 5L20 6"/></svg>
+        먹었어요
+      </p>
+      <p class="note after">자녀에게 알림을 보냈어요</p>
+      <label class="undo after" for="lunch">잘못 눌렀어요</label>
+    </li>
+
+    <li class="packet side">
+      <div>
+        <h2>저녁 3알</h2>
+        <p>저녁에 드세요</p>
+      </div>
+      <div class="pills" aria-hidden="true"><span class="pill"></span><span class="pill"></span><span class="pill"></span></div>
+    </li>
+  </ol>
+</main>
+</body>
+</html>

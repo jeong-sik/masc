@@ -85,8 +85,8 @@ on:
 permissions:
   contents: read
 
-# No workflow-level concurrency group. Only `changes` queues duplicate
-# stack selections, without replacing a pending run.
+# No workflow-level concurrency group. The selection and type-check jobs
+# queue duplicate stack events separately, without replacing a pending run.
 #
 # A cancelled run leaves `changes` and `type-check` check runs with a
 # cancelled conclusion on its head, and when one head has several check
@@ -190,6 +190,16 @@ jobs:
       # Look up other jobs for optional tests and lower-layer cleanup.
       actions: read
     outputs:
+      # This is a concurrency key, never a reason to pass or skip a check.
+      stack_compile: >-
+        ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize'
+            && github.event.pull_request.head.repo.full_name == github.repository
+            && !startsWith(github.head_ref, 'release/')
+            && github.event.pull_request.stack.number
+            && github.event.pull_request.stack.position > 0
+            && github.event.pull_request.stack.position == github.event.pull_request.stack.size
+            && github.event.pull_request.stack.base.ref == 'main' && steps.filter.outputs.suite_since != ''
+            && format('stack-compile-{0}-{1}', github.ref, github.sha) || '' }}
       layer_idle: ${{ steps.layer_runs.outcome == 'success' && steps.layer_runs.outputs.idle == 'true' }}
       src: ${{ steps.filter.outputs.src }}
       dashboard_since: ${{ steps.filter.outputs.dashboard_since }}
@@ -561,6 +571,16 @@ jobs:
 
   type-check:
     needs: [changes]
+    # Both required jobs run. Only a duplicate of the very same stack
+    # checkout waits, without occupying a runner while the first compiles.
+    concurrency:
+      group: >-
+        ${{ github.run_attempt == '1' && needs.changes.outputs.stack_compile
+            || format('compile-single-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
+    permissions:
+      contents: read
+      actions: read
     # Skipped here rather than at the workflow level so the check context
     # always exists; a skipped conclusion satisfies a required status check —
     # which is exactly why `changes` must be required alongside this job
@@ -617,7 +637,58 @@ jobs:
         with:
           install-flags: --with-test
 
+      # A second job still installs its own dependencies. A new runner
+      # image, different packages, lookup errors or a failed build all
+      # require the actual compiler. Never share a queued type-check.
+      - name: Identify the stack type-check inputs
+        id: compile_inputs
+        if: github.run_attempt == '1' && needs.changes.outputs.stack_compile != ''
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SINCE: ${{ needs.changes.outputs.suite_since }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          inventory="$RUNNER_TEMP/stack-dune-inventory"
+          {
+            printf '%s\n' "$GITHUB_REPOSITORY" "$GITHUB_REF" "$GITHUB_SHA" "$HEAD_SHA" "$SINCE" \
+              "${ImageOS:?}" "${ImageVersion:?}" "${RUNNER_ARCH:?}" "$DUNE_JOBS"
+            dpkg-query -W
+            opam --version
+            opam list --installed --short --columns=package,source-hash,vc-ref --color=never
+            opam exec -- ocamlc -config
+            opam exec -- dune --version
+          } > "$inventory"
+          sha256sum < "$inventory" > "$RUNNER_TEMP/stack-dune-inputs.sha256"
+
+      - name: Check for a completed stack compilation
+        id: compiled
+        if: steps.compile_inputs.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SINCE: ${{ needs.changes.outputs.suite_since }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          peer="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pr-type-check.yml/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=100" \
+            | python3 -I scripts/ci/pr_first_run.py --merge "$GITHUB_SHA" --run-number "$GITHUB_RUN_NUMBER" \
+              --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --since "$SINCE" --head "$HEAD_SHA" \
+              --compiled "$RUNNER_TEMP/stack-dune-inputs.sha256")"
+          if [[ "$peer" =~ ^[1-9][0-9]*$ ]]; then
+            printf 'Verified the completed `dune build @check` for `%s` and these dependencies in %s/%s/actions/runs/%s.\n' \
+              "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$peer" >> "$GITHUB_STEP_SUMMARY"
+            echo "verified=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Type-check the tree (dune build @check)
+        id: compile
+        if: steps.compiled.outcome != 'success' || steps.compiled.outputs.verified != 'true'
         run: |
           checked_commit=$(git rev-parse HEAD)
           if [ "$checked_commit" != "$GITHUB_SHA" ]; then
@@ -626,6 +697,16 @@ jobs:
           fi
           echo "Type-checking $checked_commit"
           opam exec -- dune build --root . @check
+
+      - name: Publish the stack type-check inputs
+        if: steps.compile_inputs.outcome == 'success' && steps.compile.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/stack-dune-inputs.sha256
+          archive: false
+          retention-days: 1
+          if-no-files-found: error
 
       # The radio add-on asks masc-radio-recording which recording is the same
       # song, and nothing else judges it. masc-addon-worker reads the station's

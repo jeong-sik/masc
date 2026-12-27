@@ -1,11 +1,13 @@
-"""Which run of a PR merge commit does each optional check."""
+"""Which run of a PR merge commit does the work for each check."""
 
 from contextlib import redirect_stdout
+import hashlib
 from io import StringIO
 import json
 from pathlib import Path
 import runpy
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -194,6 +196,81 @@ class FirstRunTests(unittest.TestCase):
     def test_a_skipping_second_run_does_not_stand_in_for_a_cancelled_first(self):
         runs = [run(9), run(8, "completed", "success"), run(7, "completed", "cancelled")]
         self.assertEqual(answer(runs, 9), "")
+
+
+class CompiledRunTests(unittest.TestCase):
+    head = "d" * 40
+    data = b"inputs for this compiler and switch\n"
+    file = "stack-dune-inputs.sha256"
+    digest = "sha256:" + hashlib.sha256(data).hexdigest()
+    owner = {"head_repository": {"full_name": REPO}, "event": "pull_request",
+             "path": ".github/workflows/pr-type-check.yml", "head_sha": head}
+    compiler = job(name="Type-check the tree (dune build @check)")
+    publish = job(name="Publish the stack type-check inputs")
+    built = {**job(name="type-check"), "steps": [compiler, publish]}
+    upload = {"name": file, "expired": False, "digest": digest}
+
+    def source(self, *, peer: int = 7, extra_runs: int = 0, extra_jobs: int = 0,
+               extra_artifacts: int = 0, attributes: dict[str, object] | None = None,
+               jobs: list[dict[str, object]] | None = None,
+               artifacts: list[dict[str, object]] | None = None) -> str:
+        runs = [{**run(8), **self.owner}, {**run(peer), **self.owner, **(attributes or {})}]
+        records = [selected(), job(), self.built] if jobs is None else jobs
+        files = [self.upload] if artifacts is None else artifacts
+        page = json.dumps({"total_count": len(runs) + extra_runs, "workflow_runs": runs})
+
+        def api(command: list[str], *, text: bool) -> str:
+            prefix = f"repos/{REPO}/actions/runs/{100 + peer}/"
+            self.assertEqual(command[:2], ["gh", "api"])
+            self.assertTrue(text)
+            if command[2] == prefix + "jobs?filter=latest&per_page=100":
+                return json.dumps({"total_count": len(records) + extra_jobs, "jobs": records})
+            self.assertEqual(command[2], prefix + "artifacts?per_page=100")
+            return json.dumps({"total_count": len(files) + extra_artifacts, "artifacts": files})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, self.file)
+            path.write_bytes(self.data)
+            args = [str(SCRIPT), "--merge", MERGE, "--run-number", "8", "--repo", REPO,
+                    "--ref", REF, "--since", SINCE, "--head", self.head, "--compiled", str(path)]
+            output = StringIO()
+            with (patch.object(sys, "argv", args), patch.object(sys, "stdin", StringIO(page)),
+                  patch("subprocess.check_output", side_effect=api), redirect_stdout(output)):
+                runpy.run_path(str(SCRIPT), run_name="__main__")
+            return output.getvalue().strip()
+
+    def test_either_dispatch_can_compile_first(self) -> None:
+        self.assertEqual(self.source(), "107")
+        self.assertEqual(self.source(peer=9), "109")
+        self.assertEqual(self.source(attributes=run(7, "completed", "success")), "107")
+        marker = job(name=f"targeted-ocaml {SINCE}", conclusion="skipped")
+        self.assertEqual(self.source(jobs=[selected("skipped"), marker, self.built]), "107")
+
+    def test_wrong_source_and_incomplete_pages_require_compiling(self) -> None:
+        for attributes in ({"head_sha": OTHER_MERGE}, {"head_repository": {"full_name": "fork/repo"}},
+                           {"event": "workflow_dispatch"}, {"path": "other.yml"}, {"id": 108},
+                           run(7, attempt=2), run(7, merge=OTHER_MERGE), run(7, ref="refs/pull/9/merge"),
+                           run(7, "completed", "cancelled"), run(7, "completed", "failure")):
+            with self.subTest(attributes=attributes):
+                self.assertEqual(self.source(attributes=attributes), "")
+        self.assertEqual(self.source(extra_runs=1), "")
+        self.assertEqual(self.source(extra_jobs=1), "")
+        self.assertEqual(self.source(extra_artifacts=1), "")
+        self.assertEqual(self.source(jobs=[selected(), job(since=OTHER_MERGE), self.built]), "")
+
+    def test_pending_failed_and_reused_jobs_cannot_supply_a_compilation(self) -> None:
+        for change in ({"status": "in_progress"}, {"conclusion": "failure"}, {"run_attempt": 2},
+                       {"steps": [self.compiler]}, {"steps": [self.compiler, self.compiler, self.publish]},
+                       {"steps": [{**self.compiler, "conclusion": "skipped"}, self.publish]},
+                       {"steps": [self.compiler, {**self.publish, "conclusion": "skipped"}]}):
+            with self.subTest(change=change):
+                self.assertEqual(self.source(jobs=[selected(), job(), {**self.built, **change}]), "")
+
+    def test_a_filename_alone_cannot_supply_the_compilation(self) -> None:
+        for files in ([], [self.upload, self.upload], [{**self.upload, "digest": "sha256:other"}],
+                      [{**self.upload, "expired": True}], [{**self.upload, "name": "other.sha256"}]):
+            with self.subTest(files=files):
+                self.assertEqual(self.source(artifacts=files), "")
 
 
 if __name__ == "__main__":

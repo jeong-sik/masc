@@ -49,7 +49,7 @@ let test_a_changed_cost_24h_announces_the_shell () =
         Refresh.For_testing.with_reader reader (fun () ->
           Eio.Switch.run (fun sw ->
             on_topic_notices ~sw `Shell (fun () -> Eio.Stream.add shell_notices !read_cost);
-            Refresh.install ~state ~sw ~clock:(Eio.Stdenv.clock env);
+            Refresh.install ~config ~sw ~clock:(Eio.Stdenv.clock env);
             check (option (float 0.001)) "the first cost announces the Shell" (Some 12.5)
               (Eio.Stream.take shell_notices);
             next_cost := Some 18.75;
@@ -95,7 +95,7 @@ let test_cost_24h_retries_a_transient_failure () =
         Refresh.For_testing.with_reader reader (fun () ->
           Eio.Switch.run (fun sw ->
             on_topic_notices ~sw `Shell (fun () -> Eio.Stream.add shell_notices !read_cost);
-            Refresh.install ~state ~sw ~clock:(Eio.Stdenv.clock env);
+            Refresh.install ~config ~sw ~clock:(Eio.Stdenv.clock env);
             check (option (float 0.001)) "only the scan that succeeds announces the Shell"
               (Some 9.25) (Eio.Stream.take shell_notices);
             check int "cost_24h ran across failure and retry" 2 !cost_reads)))))
@@ -151,7 +151,7 @@ let test_model_metrics_notify_on_24h_expiry_without_writes () =
         Refresh.For_testing.with_reader reader (fun () ->
           Eio.Switch.run (fun sw ->
             on_topic_notices ~sw `Model_metrics (fun () -> Eio.Stream.add notices !last_sample);
-            Refresh.install ~state ~sw ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t);
+            Refresh.install ~config ~sw ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t);
             check_read "the first read" initial_at (Some expiry);
             Eio.Fiber.yield ();
             Eio_mock.Clock.set_time clock expiry;

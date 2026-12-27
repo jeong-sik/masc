@@ -43,11 +43,10 @@ let handle_get ~reauthorize state ~keeper request reqd =
   | Error _, _ -> error `Bad_request "invalid_keeper_name"
   | Ok _, Error code -> error `Bad_request code
   | Ok name, Ok (view,before) ->
-    let module Scope = Server_observer_scope in
-    match Scope.capture_or_admit_stream ~state request with
-    | Error refusal -> Scope.refuse_stream refusal reqd
-    | Ok owner ->
-      let config = Scope.stream_config owner in
+    match Server_observer_instance.admit_if_named request with
+    | Error refusal -> Server_observer_instance.refuse refusal reqd
+    | Ok () ->
+      let config = Mcp_server.workspace_config state in
       match Server_auth.validate_read_workspace_precondition ~config request with
       | Error refusal ->
         let body,status = Server_auth.read_workspace_precondition_error_response refusal in
@@ -57,11 +56,9 @@ let handle_get ~reauthorize state ~keeper request reqd =
         Keeper_fork_observation.read ~config ~name ~view ~before ~limit:32) in
       match reauthorize () with
       | Error refusal -> Auth.respond_keeper_access_refusal reqd refusal
-      | Ok _ when not (Scope.stream_is_current owner) ->
-        Scope.refuse_stream Instance_changed reqd
       | Ok _ ->
         match result with
-        | Ok body -> respond ~headers:[Sse_wire.instance_header,Scope.stream_instance owner] `OK body
+        | Ok body -> respond ~headers:[Sse_wire.instance_header,Server_observer_instance.id] `OK body
         | Error Identity_changed -> error `Conflict "fork_keeper_changed"
         | Error Journal_unavailable -> error `Service_unavailable "fork_journal_unavailable"
 ;;

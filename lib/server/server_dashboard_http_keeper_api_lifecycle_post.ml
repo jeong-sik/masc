@@ -174,8 +174,7 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
   | Error reason -> respond_error reqd reason
   | Ok keeper ->
     let name = Keeper_id.Keeper_name.to_string keeper in
-    let workspace_scope = Mcp_server.workspace_scope state in
-    let config = workspace_scope.config in
+    let config = Mcp_server.workspace_config state in
     let persist_keeper_pause () =
       match Keeper_owner_registry.get ~base_path:config.base_path ~keeper_name:name with
       | Ok owner

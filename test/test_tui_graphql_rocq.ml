@@ -77,7 +77,8 @@ let test_publication () =
   let id = "rocq-publication:" ^ Random_id.uuid_v7 () in
   Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id ~callback ();
   Eio.Switch.on_release sw (fun () -> Masc.Sse.unsubscribe_external id);
-  Server_dashboard_observation_broadcast.install ~state ~sw ~mono_clock;
+  Server_dashboard_observation_broadcast.install
+    ~config:(Masc.Mcp_server.workspace_config state) ~sw ~mono_clock;
   (match refresh (fun () -> Server_rocq_source_events.start ~sw ~mono_clock) with
    | R.Not_run [_] -> () | _ -> fail "publication has not happened");
   write "artifacts/rocq/next" report;

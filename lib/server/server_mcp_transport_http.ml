@@ -656,24 +656,13 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
   | Ok (Some _), Ok _, Ok _ when Result.is_error (deps.get_runtime_result ()) ->
       respond_not_ready ~deps request reqd
   | Ok machine, Ok browser, Ok play ->
-  let observer_scope =
+  let observer_config =
     match sse_kind with
-    | `Observer ->
-      Option.map (fun state -> state, Mcp_server.workspace_scope state)
-        (deps.get_server_state ())
+    | `Observer -> Option.map Mcp_server.workspace_config (deps.get_server_state ())
     | `Agent_stream -> None
   in
-  let scope_is_current () =
-    match sse_kind, observer_scope with
-    | `Observer, Some (state, scope) ->
-      Option.exists (fun current -> current == state) (deps.get_server_state ())
-      && Mcp_server.Workspace_scope_epoch.equal scope.epoch
-           (Mcp_server.workspace_scope state).epoch
-    | `Observer, None -> false
-    | `Agent_stream, _ -> true
-  in
-  let base_path = match observer_scope with
-    | Some (_, scope) -> scope.config.base_path
+  let base_path = match observer_config with
+    | Some config -> config.base_path
     | None -> deps.get_base_path ()
   in
   let auth_result = caller in
@@ -718,41 +707,29 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
                    error)
           | Ok last_event_id ->
       let admission =
-        match sse_kind, observer_scope with
+        match sse_kind, observer_config with
         | `Observer, None -> Error `Not_ready
-        | `Observer, Some (_, scope) ->
-          (match Server_auth.validate_read_workspace_precondition
-                   ~config:scope.config request with
+        | `Observer, Some config ->
+          (match Server_auth.validate_read_workspace_precondition ~config request with
            | Ok Server_auth.Workspace_read_unbound -> Ok []
            | Ok Server_auth.Workspace_read_matched ->
              Ok [Workspace.read_precondition_admission_header]
            | Error error -> Error (`Workspace error))
         | `Agent_stream, _ -> Ok []
       in
-      let refuse_workspace error =
-        let json, status = Server_auth.read_workspace_precondition_error_response error in
-        Http_server_eio.Response.json_value ~status ~request
-          ~extra_headers:(deps.cors_headers origin) json reqd
-      in
       (match admission with
        | Error `Not_ready -> respond_not_ready ~deps request reqd
-       | Error (`Workspace error) -> refuse_workspace error
-       | Ok _ when not (scope_is_current ()) ->
-         refuse_workspace Workspace.Workspace_precondition_failed
+       | Error (`Workspace error) ->
+         let json, status = Server_auth.read_workspace_precondition_error_response error in
+         Http_server_eio.Response.json_value ~status ~request
+           ~extra_headers:(deps.cors_headers origin) json reqd
        | Ok admission_headers ->
       let observer_handshake, last_event_id =
         match sse_kind with
         | `Observer ->
-            (* Replay is retained by process and base path. A same-path
-               workspace replacement must still reset the previous cursor. *)
-            let instance_id =
-              match observer_scope with
-              | Some (_, scope) -> Server_observer_scope.instance_id scope
-              | None -> Build_identity.runtime_instance_id
-            in
             let handshake, cursor =
               Sse_wire.negotiate_observer
-                ~instance_id
+                ~instance_id:Server_observer_instance.id
                 ~current_event_id:(Sse.current_id ())
                 ~headers:(Httpun.Headers.to_list request.headers) ~last_event_id
             in
@@ -904,12 +881,6 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
                   unauthenticated or mismatched caller disconnect a live
                   victim session. *)
                respond_sse_register_error ~deps ~origin ~protocol_version reqd msg
-           | Ok (client, previous) when not (scope_is_current ()) ->
-              Atomic.set previous_cleanup previous;
-              Sse.unregister_if_current session_id client.id;
-              stop_sse_session_before ~client_id:client.id session_id;
-              cleanup_previous ();
-              refuse_workspace Workspace.Workspace_precondition_failed
            | Ok (client, previous) when sse_kind = `Observer && not (deps.is_ready ()) ->
               Atomic.set previous_cleanup previous;
               Sse.unregister_if_current session_id client.id;
@@ -945,19 +916,19 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
               let observer_headers =
                 match observer_handshake with
                 | None -> []
-                | Some handshake -> Server_observer_scope.replay_headers handshake replay
+                | Some handshake -> Server_observer_instance.replay_headers handshake replay
               in
-              (* This receipt is emitted only after the exact requested scope
-                 matched, the scope was still current, and readiness was
-                 rechecked. Build fields are embedded process facts. *)
+              (* This receipt is emitted only after the exact requested
+                 workspace matched and readiness was rechecked. Build fields
+                 are embedded process facts. *)
               let identity_headers =
                 match attested_runtime with
                 | None | Some (Error _) -> []
                 | Some (Ok runtime) ->
-                    (match sse_kind, observer_handshake, admission_headers, observer_scope with
-                     | `Observer, Some _, [receipt], Some (_, scope)
+                    (match sse_kind, observer_handshake, admission_headers, observer_config with
+                     | `Observer, Some _, [receipt], Some config
                        when receipt = Workspace.read_precondition_admission_header
-                            && String.equal runtime.base_path scope.config.base_path ->
+                            && String.equal runtime.base_path config.base_path ->
                          Sse_wire.observer_identity_headers
                            { version = Build_version.current
                            ; binary_commit = Build_identity.embedded_commit }
@@ -982,10 +953,7 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
                   (admission_headers @ observer_headers @ identity_headers @ stream_headers)
               in
               let response = Httpun.Response.create ~headers `OK in
-              if not (scope_is_current ()) then begin
-                Sse.unregister_if_current session_id client_id;
-                refuse_workspace Workspace.Workspace_precondition_failed
-              end else if sse_kind = `Observer && not (deps.is_ready ()) then begin
+              if sse_kind = `Observer && not (deps.is_ready ()) then begin
                 Sse.unregister_if_current session_id client_id;
                 respond_not_ready ~deps request reqd
               end else (
@@ -1022,10 +990,6 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
           if Option.is_some last_event_id then
             Transport_metrics.inc_sse_reconnect ();
           if Atomic.get disconnected then stop_sse_conn_if_current info;
-          let send_if_current data : Server_sse_response.outcome =
-            if scope_is_current () then send_raw info data
-            else (stop_sse_conn_if_current info; Closed)
-          in
           let replayed =
             match replay with
             | Some { Sse.deliveries; continuity = _ } -> deliveries
@@ -1034,21 +998,13 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
               let sw = runtime.sw in
               let clock = runtime.clock in
               Option.iter (fun machine ->
-                Option.iter (fun (_, (scope : Mcp_server.workspace_scope)) ->
+                Option.iter (fun config ->
                   Server_machine_spectator.start ~sw ~clock ~stop_promise:info.stop_promise
-                    ~machine ~config:scope.config) observer_scope) machine;
+                    ~machine ~config) observer_config) machine;
               Option.iter (fun browser ->
-                Option.iter (fun (_, (scope : Mcp_server.workspace_scope)) ->
+                Option.iter (fun config ->
                   Server_browser_spectator.start ~sw ~clock ~stop_promise:info.stop_promise
-                    ~scope:browser ~config:scope.config) observer_scope) browser;
-              Option.iter (fun (_, scope) ->
-                Eio.Fiber.fork_daemon ~sw (fun () ->
-                  (match Eio.Fiber.first
-                    (fun () -> Eio.Promise.await (Mcp_server.workspace_scope_replaced scope); `Replaced)
-                    (fun () -> Eio.Promise.await info.stop_promise; `Stopped) with
-                   | `Replaced -> stop_sse_conn_if_current info
-                   | `Stopped -> ());
-                  `Stop_daemon)) observer_scope;
+                    ~scope:browser ~config) observer_config) browser;
               (* The drain sends the prime and the replay too, under the
                  supervisor, so a stop cancels one that waits for the socket. *)
               run_sse_pumps ~sw info
@@ -1056,7 +1012,7 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
                   match
                     drain_sse info ~prime:(sse_prime_event ()) ~replay:replayed
                       ~frame_of:(fun delivery -> delivery.Sse.frame)
-                      ~send:send_if_current event_stream
+                      ~send:(send_raw info) event_stream
                   with
                   | Client_gone | Stalled ->
                     Log.Server.debug "SSE drain send failed for session %s" info.session_id

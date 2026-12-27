@@ -1,5 +1,5 @@
 module H = Http_server_eio
-module Scope = Server_observer_scope
+module Instance = Server_observer_instance
 module Response = Server_sse_response
 module Reader = Server_keeper_event_readers
 module Identity = Keeper_identity_tools
@@ -12,10 +12,8 @@ let reply request reqd status json =
 let invalid request reqd =
   reply request reqd `Bad_request (Server_refusal.json "invalid connector change selection")
 
-let with_operator ~owner ~admission ~keeper ~provider_id request reqd handle =
-  let config = Scope.stream_config owner in
-  let authorized () =
-    Scope.stream_is_current owner && Reader.manages_operator admission ~keeper in
+let with_operator ~config ~admission ~keeper ~provider_id request reqd handle =
+  let authorized () = Reader.manages_operator admission ~keeper in
   let forbidden () = reply request reqd `Forbidden (Server_refusal.json "operator access required") in
   let missing () = reply request reqd `Not_found (Server_refusal.json "connection not available") in
   if not (Keeper_config.validate_name keeper) then invalid request reqd
@@ -27,21 +25,22 @@ let with_operator ~owner ~admission ~keeper ~provider_id request reqd handle =
       | Error _ -> missing ()
       | Ok provider when not (String.equal provider.id provider_id) -> missing ()
       | Ok provider ->
-        if authorized () then handle ~config ~provider ~authorized else forbidden ()
+        if authorized () then handle ~provider ~authorized else forbidden ()
 
 (* This picker is separate from the general account roster. Only a
    deliberate operator selection reads the host login. No discovery or
    renewal takes place here. *)
 let accounts state _actor (request : Httpun.Request.t) reqd =
-  match Reader.current (), Scope.capture_or_admit_stream ~state request with
+  let config = Mcp_server.workspace_config state in
+  match Reader.current (), Instance.admit_if_named request with
   | None, _ -> Server_auth_gate_wrappers.respond_request_authority_missing reqd
-  | Some _, Error error -> Scope.refuse_stream error reqd
-  | Some admission, Ok owner ->
+  | Some _, Error refusal -> Instance.refuse refusal reqd
+  | Some admission, Ok () ->
     match Uri.query (Uri.of_string request.target) with
     | [ "keeper", [keeper]; "provider", [provider_id] ]
     | [ "provider", [provider_id]; "keeper", [keeper] ] ->
-      with_operator ~owner ~admission ~keeper ~provider_id request reqd
-        (fun ~config ~provider ~authorized ->
+      with_operator ~config ~admission ~keeper ~provider_id request reqd
+        (fun ~provider ~authorized ->
           let row account =
             let fields =
               match Identity.catalog_watch_selection ~config ~keeper_name:keeper
@@ -59,14 +58,13 @@ let accounts state _actor (request : Httpun.Request.t) reqd =
             let rows = List.map row accounts in
             if not (authorized ()) then reply request reqd `Conflict (Server_refusal.json "selection changed")
             else reply request reqd `OK (`Assoc [
-              "instance", `String (Scope.stream_instance owner);
+              "instance", `String Instance.id;
               "keeper", `String keeper; "provider", `String provider_id;
               "limits", Wire.limits; "accounts", `List rows ]))
     | _ -> invalid request reqd
 
-let serve ~sw ~clock ~owner ~provider ~authorized (selected : Wire.request) reqd =
-  let config = Scope.stream_config owner in
-  let headers = Scope.private_response_headers ~instance:(Scope.stream_instance owner) in
+let serve ~sw ~clock ~config ~provider ~authorized (selected : Wire.request) reqd =
+  let headers = Instance.private_response_headers () in
   let response = Response.respond ~sw ~clock ~flush_headers_immediately:true
       ~stalled_after_s:Headers.sse_stalled_after_s reqd (Httpun.Response.create ~headers `OK) in
   let heartbeat () = not (Response.is_closed response) in
@@ -95,8 +93,7 @@ let serve ~sw ~clock ~owner ~provider ~authorized (selected : Wire.request) reqd
         ~max_frame_bytes:(H.Request.max_body_bytes ()) ~resources:selected.resources ~on_event in
     ignore (send "end" (`Assoc ["reason", `String (Wire.ending ending)]))
   in
-  Response.serve ~sw response (fun () ->
-    Eio.Fiber.first (fun () -> Scope.await_stream_replaced owner) observe)
+  Response.serve ~sw response observe
 
 let identifiers_allowed ~(config : Workspace.config) (selected : Wire.request) =
   match selected.resources with
@@ -106,21 +103,21 @@ let identifiers_allowed ~(config : Workspace.config) (selected : Wire.request) =
     List.for_all (fun uri -> String.equal uri (Keeper_secret_redaction.redact_text policy uri)) resources
 
 let start ~sw ~clock state _actor request reqd =
-  match Reader.current (), Scope.admit_stream ~state request with
+  let config = Mcp_server.workspace_config state in
+  match Reader.current (), Instance.admit request with
   | None, _ -> Server_auth_gate_wrappers.respond_request_authority_missing reqd
-  | Some _, Error error -> Scope.refuse_stream error reqd
-  | Some admission, Ok owner ->
-    let config = Scope.stream_config owner in
+  | Some _, Error refusal -> Instance.refuse refusal reqd
+  | Some admission, Ok () ->
     let start fields =
       match Wire.parse fields with
       | Error _ -> invalid request reqd
       | Ok selected ->
-        with_operator ~owner ~admission ~keeper:selected.keeper ~provider_id:selected.provider request reqd
-          (fun ~config ~provider ~authorized ->
+        with_operator ~config ~admission ~keeper:selected.keeper ~provider_id:selected.provider request reqd
+          (fun ~provider ~authorized ->
             if not (identifiers_allowed ~config selected) then invalid request reqd
             else if not (authorized ()) then
               reply request reqd `Conflict (Server_refusal.json "selection changed")
-            else serve ~sw ~clock ~owner ~provider ~authorized selected reqd)
+            else serve ~sw ~clock ~config ~provider ~authorized selected reqd)
     in
     H.Request.read_body_async reqd (fun body ->
       match Server_json_object_body.fields body with

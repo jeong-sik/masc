@@ -237,9 +237,8 @@ let keeper_list_max_limit = 200
     Only a detailed roster without [name] accepts [offset]. Follow
     [next_offset] while [roster_revision] and the observer stay the same. *)
 let handle_gate_keepers ~read_candle state request reqd =
-  let scope = Mcp_server.workspace_scope state in
-  let config = scope.config in
-  let instance = Server_observer_scope.instance_id scope in
+  let config = Mcp_server.workspace_config state in
+  let instance = Server_observer_instance.id in
   let expected_fields =
     Uri.query (Uri.of_string request.Httpun.Request.target)
     |> List.concat_map (fun (key, values) ->

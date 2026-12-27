@@ -147,48 +147,44 @@ let queue_of ~base_path keeper =
    ([Server_cost_24h_refresh]), it gets a long timeout. *)
 let cold_read_timeout_s = 120.0
 
-let install ~state ~sw ~clock =
-  Server_observation_refresh.install_scoped ~state ~sw
-    ~install:(fun ~scope ~sw ~is_current ->
-      let base_path = scope.Mcp_server.config.base_path in
-      let masc_root = Workspace.masc_dir scope.Mcp_server.config in
-      let changes = Eio.Stream.create 1 in
-      let mutex = Stdlib.Mutex.create () in
-      let signal () =
-        Stdlib.Mutex.protect mutex (fun () ->
-            if Eio.Stream.is_empty changes then Eio.Stream.add changes ())
-      in
-      Input.subscribe ~sw ~base_path
-        ~observer_instance_id:(Server_observer_scope.instance_id scope)
-        (fun input -> if can_wake input then signal ());
-      let watch = create () in
-      let interval_s = Server_observation_retry.initial_delay_s in
-      let refresh =
-        {
-          (Proactive_refresh.default_config ~label:"patchbay cable lines"
-             ~interval_s)
-          with
-          timeout_s = cold_read_timeout_s;
-          change_read_spacing_s = interval_s;
-        }
-      in
-      Proactive_refresh.start_on_change ~sw ~clock ~changes ~config:refresh
-        ~compute:(fun () ->
-          let now = Eio.Time.now clock in
-          Pool_work.submit
-            (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-                 match read ~masc_root ~now ~queue:(queue_of ~base_path) with
-                 | Ok reading -> reading
-                 | Error detail ->
-                     (* The worker retries a computation that raises, with
-                        its backoff, and changes no baseline. *)
-                     failwith ("patchbay passage record not read: " ^ detail))))
-        ~on_result:(fun reading ->
-          match
-            offer watch reading ~announce:(fun () ->
-                if is_current () then
-                  Workspace_dataset_event.try_announce
-                    Workspace_dataset_event.Patchbay
-                else Ok ())
-          with
-          | Last_announced.Announced | Unchanged | Not_sent (_ : exn) -> ()))
+let install ~(config : Workspace.config) ~sw ~clock =
+  let base_path = config.base_path in
+  let masc_root = Workspace.masc_dir config in
+  let changes = Eio.Stream.create 1 in
+  let mutex = Stdlib.Mutex.create () in
+  let signal () =
+    Stdlib.Mutex.protect mutex (fun () ->
+        if Eio.Stream.is_empty changes then Eio.Stream.add changes ())
+  in
+  Input.subscribe ~sw ~base_path
+    ~observer_instance_id:Server_observer_instance.id
+    (fun input -> if can_wake input then signal ());
+  let watch = create () in
+  let interval_s = Server_observation_retry.initial_delay_s in
+  let refresh =
+    {
+      (Proactive_refresh.default_config ~label:"patchbay cable lines"
+         ~interval_s)
+      with
+      timeout_s = cold_read_timeout_s;
+      change_read_spacing_s = interval_s;
+    }
+  in
+  Proactive_refresh.start_on_change ~sw ~clock ~changes ~config:refresh
+    ~compute:(fun () ->
+      let now = Eio.Time.now clock in
+      Pool_work.submit
+        (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+             match read ~masc_root ~now ~queue:(queue_of ~base_path) with
+             | Ok reading -> reading
+             | Error detail ->
+                 (* The worker retries a computation that raises, with
+                    its backoff, and changes no baseline. *)
+                 failwith ("patchbay passage record not read: " ^ detail))))
+    ~on_result:(fun reading ->
+      match
+        offer watch reading ~announce:(fun () ->
+            Workspace_dataset_event.try_announce
+              Workspace_dataset_event.Patchbay)
+      with
+      | Last_announced.Announced | Unchanged | Not_sent (_ : exn) -> ())

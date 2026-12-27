@@ -906,9 +906,9 @@ let handle_request
                           failed_tool_call_error ~tool_name:name Mcp_error_code.Method_not_found reason
                       | Some (access, principal, reserved, export), _ ->
                           let wire_result = ref None in
-                          let execute ~sw:_ ~clock:_ ~workspace_scope ?profile:_ ?mcp_session_id
-                              ?invocation_ref:_ ~bearer ?on_caller_resolved _state ~name ~arguments =
-                            let config = workspace_scope.Mcp_server.config in
+                          let execute ~sw:_ ~clock:_ ?profile:_ ?mcp_session_id
+                              ?invocation_ref:_ ~bearer ?on_caller_resolved state ~name ~arguments =
+                            let config = Mcp_server.workspace_config state in
                             let identity = Client_registry_eio.get_or_create_identity ?mcp_session_id arguments in
                             let caller = Mcp_server_eio_caller_identity.resolve ~config ~tool_name:name ~arguments
                               ~identity ~cached_resolved_agent:(Option.bind mcp_session_id Client_registry_eio.get_resolved_name)

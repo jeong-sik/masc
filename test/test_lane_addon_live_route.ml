@@ -913,7 +913,7 @@ let test_the_machine_stream_is_passive () =
       Masc_test_deps.init_eio_clock env;
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       Eio.Time.with_timeout_exn clock 30. (fun () ->
-        Eio.Switch.run (fun sw ->
+        Masc_test_deps.with_server_switch (fun sw ->
           let net = Eio.Stdenv.net env in
           Eio_context.with_test_env ~sw ~net ~clock ~mono_clock:(Eio.Stdenv.mono_clock env)
             (fun () ->
@@ -947,8 +947,8 @@ enabled = true
               check int "presence parameters are refused" 400
                 (get operator (target ^ "&client_id=observer"));
               let owner_header = Sse_wire.instance_header in
-              check int "a retired observer instance is refused" 409
-                (get ~headers:[owner_header, "other-workspace"] operator target);
+              check int "another run's instance is refused" 409
+                (get ~headers:[owner_header, "an-earlier-run"] operator target);
               check int "an ambiguous observer instance is refused" 400
                 (get ~headers:[owner_header, "first"; owner_header, "second"]
                    operator target);
@@ -1001,7 +1001,7 @@ enabled = true
                     fail "the retired viewer did not complete its SSE stream" in
               Server_auth.publish_server_state state;
               Fun.protect ~finally:Server_auth.clear_server_state (fun () ->
-                Eio.Switch.run (fun client_sw ->
+                Masc_test_deps.with_server_switch (fun client_sw ->
                   Masc_http_client.with_scoped_pool ~sw:client_sw ~env (fun () ->
                     let player_next, player_finished, player_instance = subscribe ~client_sw player in
                     let absent = expect_event player_next "machine_frame" in
@@ -1013,9 +1013,9 @@ enabled = true
                         Server_machine_spectator.For_testing.with_step
                           (fun ~config:_ ~machine:_ -> incr automatic_steps; Ok ())
                           (fun () ->
-                            let operator_next, operator_finished, operator_instance =
+                            let operator_next, _operator_finished, operator_instance =
                               subscribe ~expected_instance:player_instance ~client_sw operator in
-                            check string "both viewers bind to the same workspace" player_instance operator_instance;
+                            check string "both viewers read the same server run" player_instance operator_instance;
                             let before = count () in
                             let rec await_frame next =
                               match next () with
@@ -1070,15 +1070,7 @@ enabled = true
                             check int "an explicit step still starts no spectator ticker" 0 !automatic_steps;
                             detach ();
                             check string "detaching removes the last live frame" "no_machine"
-                              (string_member "state" (await_frame operator_next));
-                            (match Masc.Mcp_server.set_workspace_config state config with
-                             | Ok () -> ()
-                             | Error error ->
-                                 fail (Masc.Mcp_server.workspace_switch_error_to_string error));
-                            ignore (expect_event operator_next "unavailable" : Yojson.Safe.t);
-                            expect_eof operator_finished;
-                            check int "the retired stream cannot resume in the replacement workspace" 409
-                              (get ~headers:[owner_header, operator_instance] operator target)))))))))))))
+                              (string_member "state" (await_frame operator_next))))))))))))))
 
 (* GET /api/v1/lane-addons/live/sound.wav (RFC "The DOS and MSX viewers play
    the sound each move made", check 9), read with a Player bearer: the

@@ -157,7 +157,6 @@ let with_operator_workspace f =
     Mcp_server_eio.execute_tool_eio
       ~sw
       ~clock:(Eio.Stdenv.clock env)
-      ~workspace_scope:(Mcp_server.workspace_scope state)
       ~bearer
       state
       ~name:tool_name

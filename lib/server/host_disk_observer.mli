@@ -1,9 +1,9 @@
-(** Measures each workspace's filesystem space and announces a change.
+(** Measures the space of the workspace's filesystem and announces a change.
 
     Free space changes with every write on the host, by this server or any
-    other process, and the system sends no notice of it. One fiber per
-    workspace therefore takes a {!Keeper_disk_pressure.reading} of its
-    [.masc] directory each time the previous measurement goes stale, every
+    other process, and the system sends no notice of it. One fiber therefore
+    takes a {!Keeper_disk_pressure.reading} of the workspace's [.masc]
+    directory each time the previous measurement goes stale, every
     {!Keeper_disk_pressure.snapshot_ttl_sec} seconds.
     When the reading differs from the previous one, the fiber reports a
     [host_disk] Dashboard observation for that workspace. Readers follow that
@@ -13,11 +13,10 @@
     ({!Keeper_disk_pressure.measure}). *)
 
 val install :
-  state:Mcp_server.server_state -> sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> unit
-(** Start the fiber for the current workspace and for each replacement. A
-    replaced workspace's fiber is cancelled with its scope. A fiber that fails
-    is logged and ends without stopping the server or its other maintenance,
-    as every maintenance fiber does. *)
+  config:Workspace.config -> sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> unit
+(** Start the fiber. When it fails, the failure is logged and the fiber ends
+    without stopping the server or its other maintenance, as every maintenance
+    fiber does. *)
 
 val watch :
   clock:_ Eio.Time.clock ->

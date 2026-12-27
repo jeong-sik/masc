@@ -427,7 +427,7 @@ let host_maintenance_loops ~multi_account =
 
 let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server_state) =
   let config = Mcp_server.workspace_config state in
-  Server_cost_24h_refresh.install ~state ~sw ~clock;
+  Server_cost_24h_refresh.install ~config ~sw ~clock;
   (* A3-2b (docs/design/multi-account-host-maintenance.md section 3): the two
      workspace/process scoped loops start on every host shape. The Keeper build
      maintenance stays single-account, because it reclaims per-Keeper build
@@ -476,14 +476,8 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
     | None ->
       let start () =
         let panel = Server_keeper_fork_radio.panel ~sw ~config in
-        (* The root stays fixed for this engine. Reinstalling the same
-           workspace still rotates its observer generation. Capture the
-           generation at invalidation, never when draining queued events. *)
-        let instance () =
-          let current = Mcp_server.workspace_scope state in
-          if String.equal current.config.base_path base_path
-          then Some (Server_observer_scope.instance_id current) else None in
-        match Keeper_fork_service.start ~sw ~base_path ~instance ~panel ~channel:fork_channel with
+        match Keeper_fork_service.start ~sw ~base_path ~instance:Server_observer_instance.id
+                ~panel ~channel:fork_channel with
         | Ok _ -> ()
         | Error why -> failed why in
       let directory = Common.masc_dir_from_base_path ~base_path in
@@ -606,14 +600,14 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
     ~base_path:(Mcp_server.workspace_config state).base_path;
   (* Free space has no change notification, so one fiber per workspace
      measures it and tells the readers when what they show would change. *)
-  Host_disk_observer.install ~state ~sw ~clock;
+  Host_disk_observer.install ~config ~sw ~clock;
   (* A group member's lamp moves with its registry entry and event queue,
      which routing does not announce, so one worker per workspace watches
      the inputs that report them. *)
-  Patchbay_lamp_watch.install ~state ~sw ~clock;
+  Patchbay_lamp_watch.install ~config ~sw ~clock;
   (* A turn that takes a cable's row commits only the Keeper's queue, so one
      worker per workspace tells the patchbay when such a row is gone. *)
-  Patchbay_cable_line_watch.install ~state ~sw ~clock;
+  Patchbay_cable_line_watch.install ~config ~sw ~clock;
   (* Open pull requests of the registered GitHub repositories, read
      with the server's declared token file and held in memory only. *)
   Server_repository_pulls.start

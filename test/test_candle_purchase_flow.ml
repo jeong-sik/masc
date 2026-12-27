@@ -637,7 +637,6 @@ let test_keeper_dispatch_and_mcp_use_trusted_self () =
       Mcp_server_eio.execute_tool_eio
         ~sw
         ~clock:(Eio.Stdenv.clock env)
-        ~workspace_scope:(Mcp_server.workspace_scope state)
         ~bearer
         state
         ~name:"keeper_candle_balance"

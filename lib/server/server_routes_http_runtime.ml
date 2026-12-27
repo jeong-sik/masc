@@ -244,9 +244,7 @@ let make_health_json ?(listener = default_listener) ~request_authority request =
             ; "reason", `String "server_state_not_ready"
             ]
         | Some state ->
-          let workspace_scope = Mcp_server.workspace_scope state in
-          workspace_scope
-          |> Mcp_server.workspace_scope_publication_recovery_snapshot
+          Mcp_server.publication_recovery_snapshot state
           |> Mcp_server.publication_recovery_snapshot_to_health_yojson)
   in
   let keeper_owner_json =

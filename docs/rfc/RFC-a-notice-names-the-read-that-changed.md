@@ -244,7 +244,7 @@ related: ["tui-rereads-what-the-notice-names", "health-wire-words-are-one-closed
   - 서버 틈: 서버는 replay 에 빈칸이 있으면 `observer_resync_required` 프레임을 `reason: replay_gap` 으로 보낸다(`server_account_dashboard_bridge.ml:233-241`, `:376-382`). cursor 에 instance 가 없으면 `unscoped_cursor` 로 보낸다(`:364-375`). 대시보드는 이 프레임을 `extractObserverTopics` 결과의 문자열로 찾는다(`observer.ts:365-373`).
   - 전송 손실: HTTP 상태(`observer.ts:489`), handshake 오류(`:503`), EOF(`:644`), 끊김(`:663`)이다.
 - 틈 뒤에는 늘 「뒤처졌을 수 있다」 handshake 가 함께 온다.
-  - 서버 틈 프레임과 handshake 의 `resumed-after-gap` 은 같은 replay 결과에서 나온다(`lib/server/server_observer_scope.ml:33-39`, `lib/sse_wire/sse_wire.ml:304-309`, `:317-319`). 그래서 서버 틈 프레임은 늘 그 handshake 바로 뒤에 온다.
+  - 서버 틈 프레임과 handshake 의 `resumed-after-gap` 은 같은 replay 결과에서 나온다(`lib/server/server_observer_instance.ml:20-29`, `lib/sse_wire/sse_wire.ml:304-309`, `:317-319`). 그래서 서버 틈 프레임은 늘 그 handshake 바로 뒤에 온다.
   - `unscoped_cursor` 의 handshake(`reset-unscoped-cursor`)는 대시보드 파서가 받지 않는다(`dashboard/src/lib/observer-protocol.ts:33-58`). 대시보드는 그것을 handshake 오류로 보고 다시 연결한다(`observer.ts:498-505`).
   - 전송 손실 뒤의 다시 연결은 틈이 기록됐으므로 「뒤처졌을 수 있다」가 된다(`observer.ts:512-514`).
 - 화면 여섯 곳이 `reason === 'observer_resync_required'` 로 서버 틈만 고른다(`dashboard/src/workspaces/work/work-read.ts:29`, `work/inbox-tab.ts:848`, `work/task-sources.ts:444`, `work/goals-tab-reads.ts:502`, `knowledge/memory-tab.ts:748`, `keepers/keeper-memory-tab.ts:252`). 문자열 분류기다.
@@ -360,7 +360,7 @@ TUI: `dashboard_observation` 프레임의 모르는 topic 을 다른 디코드 �
 
    - 전송 손실. 다음 연결의 handshake 가 읽는다. 지금은 손실 때 한 번, 다시 연결 때 한 번 읽는다(§2.5).
    - 서버 틈 프레임. 서버는 이 프레임을 연결의 첫 프레임으로만 보낸다(§2.5).
-     - `replay_gap` 은 `resumed-after-gap` handshake 와 같은 replay 결과에서 나온다(`server_observer_scope.ml:33-39`). 그 handshake 가 이미 읽었다.
+     - `replay_gap` 은 `resumed-after-gap` handshake 와 같은 replay 결과에서 나온다(`server_observer_instance.ml:20-29`). 그 handshake 가 이미 읽었다.
      - `unscoped_cursor` 의 handshake 는 대시보드가 받지 않고 다시 연결한다. 다음 handshake 가 읽는다.
      - 그래서 틈의 이유를 가르는 갈래가 없다. 연결마다 handshake 를 기억하지도 않는다.
 
@@ -762,7 +762,7 @@ TUI:
 ① 이 그리는 값(케이블마다 줄 수와 가장 오래된 시각)을 견주지 않는 이유:
 
 - 감시는 24시간 비용 일꾼의 꼴이라, 입력은 신호만 남기고 계산은 나중에 돈다.
-  - 신호 칸이 하나라 여러 입력이 한 번의 계산으로 합쳐진다(`server_observation_refresh.ml:139-146`).
+  - 신호 칸이 하나라 여러 입력이 한 번의 계산으로 합쳐진다(`patchbay_cable_line_watch.ml:153-158`).
   - 입력이 부른 계산 사이에는 간격이 있다(`proactive_refresh.mli:37-44`). 따로 정하지 않은 일꾼은 1초다(`Server_observation_retry.initial_delay_s`).
   - 계산은 입력이 온 때가 아니라 계산하는 때의 상태를 읽는다.
 - 그래서 둘째 줄부터 이런 순서가 생긴다.

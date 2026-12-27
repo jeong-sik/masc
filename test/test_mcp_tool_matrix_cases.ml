@@ -289,7 +289,6 @@ let execute_tool fixture ~name ~arguments =
   Mcp_eio.execute_tool_eio
     ~sw:fixture.sw
     ~clock:fixture.clock
-    ~workspace_scope:(Mcp_server.workspace_scope fixture.state)
     ~bearer:matrix_principal
     ~mcp_session_id:fixture.sid fixture.state ~name ~arguments
 

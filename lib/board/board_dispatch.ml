@@ -1469,44 +1469,52 @@ let reader_karma_cache_mu = Stdlib.Mutex.create ()
 let reader_karma_cache : (string, cached_reader_karma) Hashtbl.t = Hashtbl.create 16
 let reader_karma_cache_max = 32
 
-let get_all_karma ~reader () =
-  let store = backend () in
-  if Board_access.is_operator reader then Board.get_all_karma store
-  else
-    let index = Board.get_karma_by_post store in
-    let compute () =
-      Board.with_lock store (fun () ->
-        index |> List.filter_map (fun (author, posts) ->
-          let score = List.fold_left (fun total (post_id, delta) ->
-            if post_visible_in_store ~reader store post_id then total + delta else total) 0 posts in
-          if score = 0 then None else Some (author, score))
-        |> List.sort (fun (a, x) (b, y) -> let c = Int.compare y x in if c = 0 then String.compare a b else c))
+let reader_karma_locked store ~reader =
+  let totals, index = Board.karma_rollup_locked store in
+  let compute () =
+    index |> List.filter_map (fun (author, posts) ->
+      let score = List.fold_left (fun total (post_id, delta) ->
+        if post_visible_in_store ~reader store post_id then total + delta else total) 0 posts in
+      if score = 0 then None else Some (author, score))
+    |> List.sort (fun (a, x) (b, y) -> let c = Int.compare y x in if c = 0 then String.compare a b else c)
+  in
+  match reader with
+  | Board_access.Operator -> totals
+  | Board_access.Named _ ->
+    (* Named carries an arbitrary [addressed_by] closure; never memoize by key. *)
+    compute ()
+  | Board_access.Anonymous | Board_access.Workspace_member _ ->
+    let key = Board_access.cache_key reader in
+    let hit =
+      Stdlib.Mutex.protect reader_karma_cache_mu (fun () ->
+        match Hashtbl.find_opt reader_karma_cache key with
+        | Some cached when cached.rk_store == store && cached.rk_index == index ->
+          Some cached.rk_totals
+        | Some _ | None -> None)
     in
-    match reader with
-    | Board_access.Operator -> Board.get_all_karma store
-    | Board_access.Named _ ->
-      (* Named carries an arbitrary [addressed_by] closure; never memoize by key. *)
-      compute ()
-    | Board_access.Anonymous | Board_access.Workspace_member _ ->
-      let key = Board_access.cache_key reader in
-      let hit =
-        Stdlib.Mutex.protect reader_karma_cache_mu (fun () ->
-          match Hashtbl.find_opt reader_karma_cache key with
-          | Some cached when cached.rk_store == store && cached.rk_index == index ->
-            Some cached.rk_totals
-          | Some _ | None -> None)
-      in
-      match hit with
-      | Some totals -> totals
-      | None ->
-        let totals = compute () in
-        Stdlib.Mutex.protect reader_karma_cache_mu (fun () ->
-          if Hashtbl.length reader_karma_cache >= reader_karma_cache_max
-             && not (Hashtbl.mem reader_karma_cache key)
-          then Hashtbl.clear reader_karma_cache;
-          Hashtbl.replace reader_karma_cache key
-            { rk_store = store; rk_index = index; rk_totals = totals });
-        totals
+    match hit with
+    | Some totals -> totals
+    | None ->
+      let totals = compute () in
+      Stdlib.Mutex.protect reader_karma_cache_mu (fun () ->
+        if Hashtbl.length reader_karma_cache >= reader_karma_cache_max
+           && not (Hashtbl.mem reader_karma_cache key)
+        then Hashtbl.clear reader_karma_cache;
+        Hashtbl.replace reader_karma_cache key
+          { rk_store = store; rk_index = index; rk_totals = totals });
+      totals
+
+let read_karma ~reader () =
+  let store = backend () in
+  Board.with_lock store (fun () ->
+    let contributes = function
+      | Posts | Comments | Votes -> true
+      | Reactions -> false
+    in
+    let unread = List.filter contributes (unreadable_sources store) in
+    reader_karma_locked store ~reader, unread)
+
+let get_all_karma ~reader () = fst (read_karma ~reader ())
 
 let started () =
   match Atomic.get backend_state with

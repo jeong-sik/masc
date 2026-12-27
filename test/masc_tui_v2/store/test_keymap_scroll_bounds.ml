@@ -1482,6 +1482,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         {
           id = Printf.sprintf "c-%02d" i;
           parent_id = None;
+          author_karma = Observed.unreported;
           audience_label = None;
           author = "alpha";
           body;

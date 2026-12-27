@@ -981,6 +981,7 @@ let test_board_closes_during_reply () =
   in
   let parent : Wire_board.board_comment =
     { id = "parent"; parent_id = None; audience_label = None; author = "beta";
+      author_karma = Observed.unreported;
       body = "Ready?"; score = 0; created_at_unix = 101.; attachments = [] }
   in
   let initial = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:40 () in
@@ -1258,6 +1259,7 @@ let test_uncached_knowledge_jumps () =
     {
       Wire_board.id = "c-far";
       parent_id = None;
+      author_karma = Observed.unreported;
       audience_label = None;
       author = "beta";
       body = String.concat "\n\n" (List.init 50 (Printf.sprintf "Paragraph %d"));

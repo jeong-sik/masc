@@ -121,6 +121,7 @@ type board_comment = {
   id : string;
   parent_id : string option;
   author : string;
+  author_karma : int Observed.t;
   body : string;
   audience_label : string option;
   created_at_unix : float;

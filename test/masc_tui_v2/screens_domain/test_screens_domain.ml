@@ -327,6 +327,7 @@ let make_rich_model ~lang ~cols ~rows =
         parent_id = None;
         audience_label = None;
         author = "code-reviewer";
+        author_karma = Observed.known ~observed_at:now_mono 2;
         body = "#54340 on-head review posted cleanly.";
         created_at_unix = now_unix -. 540.0;
         score = 2;
@@ -2693,6 +2694,7 @@ let test_wave2_tools_artifacts_board_renders () =
       parent_id = None;
       audience_label = None;
       author = "alpha";
+      author_karma = Observed.unreported;
       body = "Top level comment";
       created_at_unix = 1795252000.0;
       score = 2;
@@ -2704,7 +2706,8 @@ let test_wave2_tools_artifacts_board_renders () =
       id = "c-2";
       parent_id = Some "c-1";
       audience_label = None;
-      author = "beta";
+      author = "하늘관측담당자";
+      author_karma = Observed.known ~observed_at:now_mono 12;
       body = "Nested reply comment";
       created_at_unix = 1795252010.0;
       score = 1;
@@ -2734,17 +2737,33 @@ let test_wave2_tools_artifacts_board_renders () =
           ~cache ~rect gr)
   in
   assert_grid_invariants ~label:"Wave2/BoardZoomThreaded" g_th;
-  let selected_reply =
+  let reading =
     k_armed
     |> Knowledge_board_store.toggle_thread_view
     |> Knowledge_board_store.step_thread_comment ~post_id:p_root.id ~delta:1
+  in
+  List.iter
+    (fun cols ->
+      let model =
+        { m_base with
+          nav = { m_base.nav with workspace = Nav.Knowledge; zoomed = true };
+          knowledge = reading }
+      in
+      let grid =
+        render_into ~cols ~rows:40 (fun ~cache ~rect gr ->
+            Screen_knowledge.render ~model ~cache ~rect gr)
+      in
+      assert_grid_invariants ~label:"Board/reading a nested comment" grid)
+    [ 40; 140 ];
+  let selected_reply =
+    reading
     |> Knowledge_board_store.selected_thread_comment ~post_id:p_root.id
     |> Option.map (fun (row : Knowledge_state.threaded_comment) ->
-           (row.comment.id, row.comment.parent_id))
+           (row.comment.id, row.comment.parent_id, Observed.to_option row.comment.author_karma))
   in
-  Alcotest.(check (option (pair string (option string))))
-    "Selecting the nested comment preserves its reply parent"
-    (Some (c2.id, Some c1.id)) selected_reply
+  Alcotest.(check (option (triple string (option string) (option int))))
+    "Selecting the nested comment preserves its parent and author credits"
+    (Some (c2.id, Some c1.id, Some 12)) selected_reply
 
 let test_layer3_repos_prs_git_drift () =
   let m_base = make_rich_model ~lang:Say.Lang_en ~cols:140 ~rows:40 in
@@ -3681,6 +3700,7 @@ let test_a_file_that_cannot_be_given_is_told () =
       id = "c-1";
       parent_id = None;
       author = "beta";
+      author_karma = Observed.unreported;
       body = "See the log";
       audience_label = None;
       created_at_unix = now_unix;

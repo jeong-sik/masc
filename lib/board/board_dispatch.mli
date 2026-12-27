@@ -593,6 +593,12 @@ val get_karma_ledger : reader:Board_access.reader ->
 
 val get_all_karma : reader:Board_access.reader -> unit -> (string * int) list
 
+val read_karma :
+  reader:Board_access.reader -> unit -> (string * int) list * page_source list
+(** Credits visible to this reader and sources that could not be read in
+    full, both from the same observation. Only an empty source list means
+    the credits are complete. *)
+
 (** {1 Aggregates} *)
 
 val list_hearths : reader:Board_access.reader -> unit -> (string * int) list

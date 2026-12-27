@@ -13,8 +13,7 @@ type source =
           installation the document is read from. [parse] refuses a
           [browser_document] source without it. *)
 val parse : Yojson.Safe.t -> (source list, string) result
-(** Typed source bindings shared by acquisition and read-only presentation. *)
-val validate : Yojson.Safe.t -> (unit, string) result
+(** The sources of a binding, each with its own [source_id]. *)
 type kind = Snapshot_file_kind | Msx_capture_kind | Dos_capture_kind
   | Lane_output_kind | Browser_document_kind
 val kind_of_string : string -> kind option

@@ -105,17 +105,18 @@ let parse_source = function
            Ok (Browser_document {id;installation_id;selection;tab_id;target_id;environment;request_id})
        | None -> Error "unknown observation source kind")
   | _ -> Error "source requires an object"
+let source_id = function Snapshot_file {id;_} | Msx_capture {id} | Dos_capture {id}
+  | Lane_output {id;_} | Browser_document {id;_} -> id
 let parse = function
   | `Assoc fields ->
       (match List.assoc_opt "sources" fields with
        | Some (`List values) ->
-           let rec loop acc = function [] -> Ok (List.rev acc)
-             | value :: rest -> let* source = parse_source value in loop (source :: acc) rest in
-           loop [] values
+           let* sources = Masc_result_list.map parse_source values in
+           let ids = List.map source_id sources in
+           if List.length ids <> List.length (List.sort_uniq String.compare ids)
+           then Error "source_id must be unique within a binding" else Ok sources
        | _ -> Error "binding.sources requires an array of observation sources")
   | _ -> Error "binding requires an object"
-let source_id = function Snapshot_file {id;_} | Msx_capture {id} | Dos_capture {id}
-  | Lane_output {id;_} | Browser_document {id;_} -> id
 let machine_of_kind = function
   | Msx_capture_kind -> Some Machine_lane.Msx
   | Dos_capture_kind -> Some Machine_lane.Dos
@@ -204,11 +205,6 @@ let dependencies binding =
   let* sources = parse binding in
   Ok (List.filter_map (function Lane_output {installation_id;_} -> Some installation_id
     | Snapshot_file _ | Msx_capture _ | Dos_capture _ | Browser_document _ -> None) sources |> List.sort_uniq String.compare)
-let validate binding =
-  let* sources = parse binding in
-  let ids = List.map source_id sources in
-  if List.length ids <> List.length (List.sort_uniq String.compare ids)
-  then Error "source_id must be unique within a binding" else Ok ()
 let evidence_json (e : Lane_addon_types.evidence) =
   `Assoc ["uri", `String e.uri; "sha256", (match e.sha256 with Some s -> `String s | None -> `Null)]
 let envelope ~id ~incarnation ~cursor ~complete ~detail observations =
@@ -521,7 +517,6 @@ let lane_output ~store ~max_bytes ~resolve_lane_output ~id ~installation_id ~out
 
 let acquire ~access ~store ~(package : Lane_addon_types.package) ~resolve_machine_output ~resolve_lane_output
     ~read_browser_document ~binding =
-  let* () = validate binding in
   let* sources = parse binding in
   let capture ~max_bytes source =
     let result = match source with

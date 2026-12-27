@@ -299,7 +299,8 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
             if Agent_core_sha256.equal (Lane_addon_types.execution_package_revision package) expected
             then Ok ()
             else Error (Lane_addon_operation.Request_rejected "Package changed since preview. Refresh the catalog and preview it again.") in
-      let* () = Lane_addon_operation.request_result (Lane_addon_sources.validate binding) in
+      let* (_ : Lane_addon_sources.source list) =
+        Lane_addon_operation.request_result (Lane_addon_sources.parse binding) in
       let* () = Lane_addon_operation.request_result (match package.binding_schema with
         | None -> Ok ()
         | Some schema -> Lane_addon_instance.offload (fun () ->

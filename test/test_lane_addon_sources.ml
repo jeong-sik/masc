@@ -641,6 +641,11 @@ let test_dos_capture_retains_the_machines_history () = with_store (fun dir store
       (member "incarnation" (capture ()) = member "incarnation" observed);
     check string "the old evidence stays" expected (require (Store.read_jsonl store (reference observed)))))
 
+let test_a_source_id_names_one_source () =
+  let parsed ids = Sources.parse (binding (List.map (fun id -> file_source id "/source.json") ids)) in
+  check int "two ids are two sources" 2 (List.length (require (parsed ["first"; "second"])));
+  check bool "two sources under one id are refused" true (Result.is_error (parsed ["same"; "same"]))
+
 let test_source_activity_does_not_infer_ownership () =
   let interest sources = Sources.refresh_interest (binding sources) |> require in
   let msx = interest [`Assoc ["source_id",`String "screen";"kind",`String "msx_capture"]] in
@@ -717,6 +722,7 @@ let () = run "Lane source provenance" ["acquisition", [
   test_case "a machine capture requires a declared sound" `Quick test_machine_capture_requires_a_declared_sound;
   test_case "completed input identity preserves output, mapping and failure" `Quick
     test_completed_port_refresh_identity_preserves_status_and_output;
+  test_case "a source id names one source" `Quick test_a_source_id_names_one_source;
   test_case "activity follows declared typed sources" `Quick test_source_activity_does_not_infer_ownership;
   test_case "native input ledger is captured and retained with frame identity" `Quick test_native_input_history_is_frozen_with_capture;
   test_case "DOS capture retains the machine's history" `Quick test_dos_capture_retains_the_machines_history;

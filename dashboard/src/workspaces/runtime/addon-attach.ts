@@ -2,7 +2,7 @@
  * Lanes → Add-ons → package preview → Attach.
  *
  * The server reads an Attach binding in this order: it must be an object, it
- * must carry a `sources` array (`Lane_addon_sources.validate`), and then it
+ * must carry a `sources` array (`Lane_addon_sources.parse`), and then it
  * must match the package's `[interface] binding_schema` when the package
  * gives one. The input starts from the binding with no observation sources,
  * the schema is shown beside it, and the server stays the one that judges the

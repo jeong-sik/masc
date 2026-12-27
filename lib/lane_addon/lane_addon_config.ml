@@ -310,7 +310,7 @@ let bind_package ~source_path ~source_revision ~id fields
     | Some (Otoml.TomlString _ | (Otoml.TomlInteger _ | (Otoml.TomlFloat _ | (Otoml.TomlBoolean _ | (Otoml.TomlOffsetDateTime _ | (Otoml.TomlLocalDateTime _ | (Otoml.TomlLocalDate _ | (Otoml.TomlLocalTime _ | (Otoml.TomlArray _ | Otoml.TomlTableArray _)))))))))
     | None -> Error "binding requires a table" in
   let binding = resolve_snapshot_paths ~directory binding in
-  let* () = Lane_addon_sources.validate binding in
+  let* (_ : Lane_addon_sources.source list) = Lane_addon_sources.parse binding in
   (* Grant shape is checked here so a wrong grant is refused when it is
      saved, not when a replacement worker is attached. Ownership is not known
      here; attach checks it (RFC operator-quiz §4.5). *)

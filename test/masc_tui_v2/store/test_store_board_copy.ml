@@ -49,6 +49,10 @@ let test_post_number () =
                                                        sidebar_focused = true } });
   let typing = copy [] number (type_char "/" m) in
   Alcotest.(check string) "the filter accepts punctuation" "#" typing.knowledge.filter_query;
+  let wiki = m |> type_char "]" |> type_char "/" in
+  let filtered = String.fold_left (fun m c -> type_char (String.make 1 c) m) wiki second.id in
+  let back = filtered |> press (key Keymap.Input.Enter) |> fst |> type_char "[" in
+  ignore (copy [second.id] number back);
   let other = board_post "external" in
   let waiting, _ = Nav_jump.jump_to_knowledge_thread m other.id in
   ignore (copy [] number waiting);
@@ -88,8 +92,18 @@ let test_copy_draft () =
   in
   let with_successor = fst (Update.step ~now:t2 closing (Msg.Paste_text second.id)) in
   ignore (copy [second.id] copy_field with_successor);
-  let unrelated = open_form (Nav.Github_token_form "local") |> type_char "x" in
-  ignore (copy [] copy_field unrelated)
+  let admin = { m with auth_session = Rbac.admin_session } in
+  let private_form, _ = Nav_forms.open_inline_modal admin (Nav.Github_token_form "local") in
+  let unrelated = type_char "x" private_form in
+  (match unrelated.inline_modal with
+   | Some modal ->
+       (match List.nth_opt modal.fields modal.active_field with
+        | Some field when field.secret && String.equal field.value "x" -> ()
+        | None | Some _ -> Alcotest.fail "expected active masked input")
+   | None -> Alcotest.fail "expected an editable account form");
+  ignore (copy [] copy_field unrelated);
+  let hostname = fst (press (key Keymap.Input.Tab) unrelated) in
+  ignore (copy [] copy_field hostname)
 
 let suites =
   [ "board_copy",

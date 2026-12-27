@@ -1,0 +1,10 @@
+.lk-card,
+.lk-words {
+  border: 2px solid currentColor;
+  border-radius: 1px;
+  box-shadow: 5px 5px 0 var(--lk-ink);
+}
+
+.lk-card h2 {
+  font-family: look-news-display, serif;
+}

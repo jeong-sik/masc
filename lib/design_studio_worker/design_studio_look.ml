@@ -10,7 +10,7 @@ open Result.Syntax
 
 let wrong why = Error (Reply.Wrong why)
 
-(* A draft, or an element of it, at a frame. *)
+(* A draft, a page or an element of it, at a frame. The frame names the page. *)
 type shot = { seen : Kit.seen; place : Address.place option; frame : string }
 
 (* An address has the mark of an element in it, and no selector. *)
@@ -20,21 +20,41 @@ let called { seen = { address; _ }; place; frame } =
     | Some (Found _) | None -> address in
   Printf.sprintf "%s at %s" what frame
 
+(* A page is drawn at the sizes that name it. A size without a name is for every
+   page that no size names. *)
+let frame_of_page kit page written =
+  let* frames = Kit.ask kit (Protocol.frames written) in
+  let of_it size = page ^ " " ^ size in
+  let named by = List.filter (fun ({ called; size } : Protocol.frame) -> String.equal called (by size)) frames in
+  match named of_it @ named Fun.id with
+  | { size; called = _ } :: _ -> Ok (of_it size)
+  | [] ->
+    wrong (Printf.sprintf "No picture at %s is of the page %s. Give a frame, such as %s." (String.concat ", " written)
+             page (of_it "390"))
+
+(* The mark of an element names its page. What a selector finds can be on any. *)
+let page_of = function
+  | Some (Address.Marked mark) -> Address.page_of_mark mark
+  | Some (Found _) | None -> None
+
 let shot kit ~keeper ~frame ~at address =
-  let of_draft at place =
+  let of_draft at ~page place =
     let* seen = Kit.seen kit ~keeper at in
-    let+ frame = match frame, seen.draft.frames with
-      | Some frame, known -> Kit.frame kit ~known frame
-      | None, first :: _ -> Ok first
-      | None, [] -> Error (Reply.only_the_operator (seen.address ^ " has no frame.")) in
+    let+ frame = match page, frame, seen.draft.frames with
+      | Some page, Some frame, _ -> frame_of_page kit page [ frame ]
+      | Some page, None, (_ :: _ as frames) -> frame_of_page kit page frames
+      | None, Some frame, known -> Kit.frame kit ~known frame
+      | None, None, first :: _ -> Ok first
+      | (Some _ | None), None, [] -> Error (Reply.only_the_operator (seen.address ^ " has no frame.")) in
     { seen; place; frame } in
   match address, at with
-  | Address.Draft (design, which), place -> of_draft { design; which } place
+  | Address.Draft (design, which), place -> of_draft { design; which } ~page:(page_of place) place
+  | Page (design, which, page), place -> of_draft { design; which } ~page:(Some page) place
   | Element (design, which, element), None ->
     let* mark = Result.map_error (fun why -> Reply.Wrong (why ^ ".")) (Address.on_the_page element) in
-    of_draft { design; which } (Some (Address.Marked mark))
+    of_draft { design; which } ~page:(Address.page_of_mark mark) (Some (Address.Marked mark))
   | Element (_, _, element), Some _ ->
-    wrong (Printf.sprintf "at goes with a whole draft, and this address names %s." (Address.mark element))
+    wrong (Printf.sprintf "at goes with a draft or a page of it, and this address names %s." (Address.mark element))
   | Design name, _ -> wrong (Printf.sprintf "Say which draft of %s to look at. %s lists them." name (Tools.to_read name))
 
 (* What was drawn, and the same at a size that a model reads. *)
@@ -60,15 +80,28 @@ let of_its_drawing shot (drawn : Protocol.drawn) (shown : Protocol.shown) =
   { picture = { bytes = shown.picture; across = shown.width; down = shown.height; says = size :: lacks };
     glance = shown.glance }
 
-let take (kit : Kit.t) ({ seen = { design; draft; address = _ }; place; frame } as shot) ~scale how =
-  let is_here (shown : Protocol.shown) = String.equal shown.frame frame in
-  match place, scale, how with
-  | None, 1, Protocol.At_rest when List.mem frame draft.frames ->
-    let* made = Drawings.make kit.drawings { draft; brief = design.brief } ~fetch:false ~until:kit.until in
-    (match List.find_opt is_here made.drawn.shown with
-     | Some shown -> Ok (of_its_drawing shot made.drawn shown)
-     | None -> drawn_anew kit shot ~scale how)
-  | (None | Some _), _, (At_rest | Changed _ | At_moments _ | In_cases _) -> drawn_anew kit shot ~scale how
+(* A whole draft is drawn when somebody looks at it. One page of it is in that
+   drawing, and as long as there is none the page is drawn alone. *)
+let in_its_drawing (kit : Kit.t) ({ seen = { design; draft; address = _ }; frame; place = _ } as shot) =
+  let asked = { Drawings.draft; brief = design.brief } in
+  let+ drawn =
+    if List.mem frame draft.frames then
+      let+ made = Drawings.make kit.drawings asked ~fetch:false ~until:kit.until in
+      Some made.drawn
+    else match Drawings.state kit.drawings asked with
+      | Drawings.Drawn drawn -> Ok (Some drawn)
+      | Being_drawn | Not_drawn _ | Never_drawn -> Ok None in
+  Option.bind drawn (fun (drawn : Protocol.drawn) ->
+      let is_here (shown : Protocol.shown) = String.equal shown.frame frame in
+      Option.map (of_its_drawing shot drawn) (List.find_opt is_here drawn.shown))
+
+let take kit shot ~scale how =
+  let* there = match shot.place, scale, how with
+    | None, 1, Protocol.At_rest -> in_its_drawing kit shot
+    | (None | Some _), _, (At_rest | Changed _ | At_moments _ | In_cases _) -> Ok None in
+  match there with
+  | Some taken -> Ok taken
+  | None -> drawn_anew kit shot ~scale how
 
 (* A line for each of them, since several can be missing. *)
 let missed called trouble ~says_how =

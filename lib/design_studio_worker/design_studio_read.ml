@@ -149,9 +149,18 @@ let answer kit ~guide ~keeper { Tools.subject; piece; from } = match subject, pi
   | Some (Draft (design, which)), Some (Found { what; find }) ->
     let* seen = Kit.seen kit ~keeper { design; which } in
     Read_draft.text kit seen ~find what ~from
+  | Some (Page (design, which, page)), None ->
+    let* seen = Kit.seen kit ~keeper { design; which } in
+    if from = 0 then Read_draft.page kit seen page else wrong name_the_text
+  | Some (Page (design, which, page)), Some (Text what) ->
+    let* seen = Kit.seen kit ~keeper { design; which } in
+    Read_draft.text_of_page kit seen page what ~from
+  | Some (Page (design, which, page)), Some (Found { what; find }) ->
+    let* seen = Kit.seen kit ~keeper { design; which } in
+    Read_draft.text_of_page kit seen page ~find what ~from
   | Some (Element (design, which, element)), None ->
     let* seen = Kit.seen kit ~keeper { design; which } in
     Read_draft.element kit seen element ~from
   | Some (Element _), Some (Text _) -> wrong "An element has one text. Leave what out."
-  | (None | Some (Design _ | Draft (_, Number _) | Element _)), Some (File _) ->
+  | (None | Some (Design _ | Draft (_, Number _) | Page _ | Element _)), Some (File _) ->
     wrong "A file is one of a release, such as slow-bread@1.0.0."

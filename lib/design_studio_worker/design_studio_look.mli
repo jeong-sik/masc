@@ -1,5 +1,5 @@
-(** What Keepers see: a draft or an element of one, or several beside each
-    other. Nothing is kept or changed, and a font that is missing is not
+(** What Keepers see: a draft, a page or an element of one, or several beside
+    each other. Nothing is kept or changed, and a font that is missing is not
     fetched. *)
 
 module Kit = Design_studio_kit

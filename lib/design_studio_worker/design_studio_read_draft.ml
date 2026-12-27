@@ -32,12 +32,12 @@ let markup_of kit =
       let+ text = kept kit markup ("The part " ^ part) in
       part, text)
 
-let outline_of (kit : Kit.t) (drawn : Protocol.drawn) =
+let outline_of (kit : Kit.t) =
   Masc_result_list.map (fun (shown : Protocol.shown) ->
       let+ text = Result.map_error (fun why ->
           Reply.Down (Printf.sprintf "The outline at %s %s. Send the same call again." shown.frame why))
           (Drawings.file kit.drawings shown.outline) in
-      shown.frame, text) drawn.shown
+      shown.frame, text)
 
 (* Several texts are read as one, each under its name. *)
 let apart = "\n\n"
@@ -49,6 +49,15 @@ let rec name_at at = function
   | ((name, _) as text) :: after ->
     let size = String.length (under_its_name text ^ apart) in
     if at < size then Some name else name_at (at - size) after
+
+let at_a_frame frame = "at " ^ frame
+
+(* One text from this byte on, or the places where it says these words. *)
+let reading address ?find what ~from =
+  let call from = Tools.to_read address ~what ?find ~from in
+  fun ?(under = Fun.const None) title text -> match find with
+    | None -> Reply.one_text title text ~from ~call
+    | Some find -> Ok (Found.answer title text ~find ~from ~under ~call)
 
 let not_drawn address trouble =
   let why, more = Account.not_drawn address trouble in
@@ -67,10 +76,7 @@ let losses lost = String.concat "\n" (Loss.whole lost)
 
 let text kit ({ design; draft; address } as seen : Kit.seen) ?find what ~from =
   let* words = Kit.words kit draft in
-  let call from = Tools.to_read address ~what ?find ~from in
-  let titled ?(under = Fun.const None) title text = match find with
-    | None -> Reply.one_text title text ~from ~call
-    | Some find -> Ok (Found.answer title text ~find ~from ~under ~call) in
+  let titled = reading address ?find what ~from in
   let show ?under title = titled ?under (title ^ " of " ^ address) in
   let show_all title ~under texts =
     show title (together texts) ~under:(fun at -> Option.map under (name_at at texts)) in
@@ -95,8 +101,8 @@ let text kit ({ design; draft; address } as seen : Kit.seen) ?find what ~from =
      | parts -> Result.bind (markup_of kit parts) (show_all "The parts" ~under:(fun part -> "in " ^ part)))
   | Report -> drawn (fun account (_ : Protocol.drawn) -> show "The report" (Account.whole account))
   | Outline ->
-    drawn (fun _ drawn ->
-        Result.bind (outline_of kit drawn) (show_all "The outline" ~under:(fun frame -> "at " ^ frame)))
+    drawn (fun _ (drawn : Protocol.drawn) ->
+        Result.bind (outline_of kit drawn.shown) (show_all "The outline" ~under:at_a_frame))
   | Losses ->
     let* import = Kit.records kit (fun db -> Imports.of_draft db ~design:draft.design draft.n) in
     (match import with
@@ -110,6 +116,16 @@ let text kit ({ design; draft; address } as seen : Kit.seen) ?find what ~from =
   | Answers -> wrong ("People are asked about a design: " ^ Tools.to_read design.name ~what)
   | Pins -> wrong ("The pins are read with the design: " ^ Tools.to_read design.name ~what)
   | Releases -> wrong ("The releases are read with the design: " ^ Tools.to_read design.name ~what)
+
+(* Or what to say in its place. Nothing is drawn for this. *)
+let its_drawing (kit : Kit.t) ({ design; draft; address } : Kit.seen) =
+  match Drawings.state kit.drawings { draft; brief = design.brief } with
+  | Drawings.Drawn drawn -> Ok drawn
+  | Being_drawn -> Error [ "It is being drawn." ]
+  | Never_drawn -> Error [ "It is not drawn yet: " ^ Tools.to_look [ address ] ]
+  | Not_drawn trouble ->
+    let why, more = Account.not_drawn address trouble in
+    Error (("It is not drawn: " ^ why ^ ".") :: more)
 
 (* What is there already. The texts are cut where the answer ends, and each says
    how to read on. *)
@@ -128,16 +144,12 @@ let whole (kit : Kit.t) ~keeper (design : Designs.t) (draft : Drafts.t) =
   let* wearing = Kit.wearing kit ~keeper (address :: went_out) in
   let* page = Kit.page kit words in
   let+ parts = markup_of kit words.parts in
-  let report = match Drawings.state kit.drawings { draft; brief = design.brief } with
-    | Drawn drawn ->
+  let report = match its_drawing kit { design; draft; address } with
+    | Error lines -> Reply.Lines lines
+    | Ok drawn ->
       let everything = Tools.to_read address ~what:Tools.Report in
-      Reply.Long { title = Some (Printf.sprintf "What was measured, all of it with %s:" everything);
-                   text = String.concat "\n" (Report.of_drawing Report.Short drawn); from = 0; call = Fun.const everything }
-    | Being_drawn -> Lines [ "It is being drawn." ]
-    | Never_drawn -> Lines [ "It is not drawn yet: " ^ Tools.to_look [ address ] ]
-    | Not_drawn trouble ->
-      let why, more = Account.not_drawn address trouble in
-      Lines (("It is not drawn: " ^ why ^ ".") :: more) in
+      Long { title = Some (Printf.sprintf "What was measured, all of it with %s:" everything);
+             text = String.concat "\n" (Report.of_drawing Report.Short drawn); from = 0; call = Fun.const everything } in
   let named title = function
     | [] -> []
     | names -> [ Printf.sprintf "%s: %s" title (Reply.some names) ] in
@@ -168,21 +180,76 @@ let whole (kit : Kit.t) ~keeper (design : Designs.t) (draft : Drafts.t) =
        | None | Some { lost = []; _ } -> Lines []
        | Some { lost; _ } -> long "What did not come along:" Tools.Losses (losses lost)) ])
 
+(* -- One page of several. -- *)
+
+(* The engine says which pages there are, when this is none of them. *)
+let markup_of_page kit (words : Words.t) name =
+  Result.map fst (Kit.ask kit (Protocol.element ~sheet:words.sheet ~parts:words.parts name))
+
+let title_of_page name address = Printf.sprintf "The page %s of %s" name address
+
+let outline_of_page kit name (drawn : Protocol.drawn) =
+  match List.filter (fun (shown : Protocol.shown) -> Option.equal String.equal shown.page (Some name)) drawn.shown with
+  | [] -> Ok None
+  | pictures -> Result.map Option.some (outline_of kit pictures)
+
+(* The engine draws so many pages at one time, and tells which ones it left out. *)
+let left_out address = "It was not drawn with the others, so it has no outline. To see it: " ^ Tools.to_look [ address ]
+
+let page kit ({ draft; address; _ } as seen : Kit.seen) name =
+  let its_own = Address.page address name in
+  let long title what text =
+    Reply.Long { title = Some title; text; from = 0; call = (fun from -> Tools.to_read its_own ~what ~from) } in
+  let* words = Kit.words kit draft in
+  let* markup = markup_of_page kit words name in
+  let+ outline = match its_drawing kit seen with
+    | Error lines -> Ok (Reply.Lines lines)
+    | Ok drawn ->
+      let+ outline = outline_of_page kit name drawn in
+      Option.fold outline ~none:(Reply.Lines [ left_out its_own ])
+        ~some:(fun texts -> long "Its outline:" Tools.Outline (together texts)) in
+  Reply.only [ long (title_of_page name address ^ ":") Tools.Page markup; outline ]
+
+(* What the pages have in common is read with the draft. *)
+let text_of_page (kit : Kit.t) ({ design; draft; address } as seen : Kit.seen) name ?find what ~from =
+  let its_own = Address.page address name in
+  let show = reading its_own ?find what ~from in
+  let* words = Kit.words kit draft in
+  let* markup = markup_of_page kit words name in
+  match what with
+  | Tools.Page -> show (title_of_page name address) markup
+  | Outline ->
+    (match Drawings.make kit.drawings { draft; brief = design.brief } ~fetch:false ~until:kit.until with
+     | Error trouble -> not_drawn address trouble
+     | Ok { drawn; maker = _ } ->
+       let* outline = outline_of_page kit name drawn in
+       Option.fold outline ~none:(only [ left_out its_own ]) ~some:(fun texts ->
+           show ("The outline of " ^ its_own) (together texts)
+             ~under:(fun at -> Option.map at_a_frame (name_at at texts))))
+  | Foundation_text | Parts | Report | Losses | Brief | Answers | Pins | Releases -> text kit seen ?find what ~from
+
 (* -- An element. -- *)
+
+(* What stands on every page looks the same on most of them. *)
+let rec once_each = function
+  | [] -> []
+  | (line, frame) :: more ->
+    let same, others = List.partition (fun (another, _) -> String.equal line another) more in
+    Printf.sprintf "at %s: %s" (Reply.some (frame :: List.map snd same)) (Reply.clipped line) :: once_each others
 
 (* Its line in the outline of each frame, when there is a drawing. One of
    several that look alike has no line of its own. *)
 let lies (kit : Kit.t) (design : Designs.t) draft mark =
-  let begins line = match String.split_on_char ' ' (String.trim line) with
+  let begins line = match String.split_on_char ' ' line with
     | first :: _ -> String.equal first mark
     | [] -> false in
   let at (shown : Protocol.shown) = match Drawings.file kit.drawings shown.outline with
     | Error (_ : string) -> []
     | Ok outline ->
-      List.map (fun line -> Printf.sprintf "at %s: %s" shown.frame (Reply.clipped (String.trim line)))
-        (List.filter begins (String.split_on_char '\n' outline)) in
+      List.map (fun line -> line, shown.frame)
+        (List.filter begins (List.map String.trim (String.split_on_char '\n' outline))) in
   match Drawings.state kit.drawings { draft; brief = design.brief } with
-  | Drawings.Drawn drawn -> List.concat_map at drawn.shown
+  | Drawings.Drawn drawn -> once_each (List.concat_map at drawn.shown)
   | Being_drawn | Not_drawn _ | Never_drawn -> []
 
 (* The engine reads the text of a part where a page asks for the part. This page

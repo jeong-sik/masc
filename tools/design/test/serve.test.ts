@@ -33,6 +33,10 @@ test('an element is read where it was written, in the page or in the part that d
   assert.deepEqual(await told({ ask: 'element', sheet, parts, mark: 'e3' }), { text: '<day-card day="목">60개</day-card>' })
   assert.deepEqual(await told({ ask: 'element', sheet, parts, mark: 'e3/e2' }), { text: '<h2>{day}</h2>', in: 'day-card' })
   for (const mark of ['e9', 'e3/e9', 'e2/e1', '']) { const none = await ask({ ask: 'element', sheet, parts, mark }); assert.ok('no' in none && none.no.why === 'no_place', mark) }
+  const menu = '<main data-page="menu"><p>차림</p></main>', several = { ask: 'element', sheet: await kept.put(`<header>빵</header><main data-page="home"></main>${menu}`), parts } as const
+  assert.deepEqual([await told({ ...several, mark: 'menu' }), await told({ ...several, mark: 'menu:e2' })], [{ text: menu }, { text: '<p>차림</p>' }])
+  // Whoever asks for a page that is not there hears which ones are.
+  for (const mark of ['pay', 'pay:e2']) { const none = await ask({ ...several, mark }); assert.ok('no' in none && /home and menu/.test(none.no.say.join()), mark) }
 })
 
 test('pages are told by the files that they leave as', async t => {

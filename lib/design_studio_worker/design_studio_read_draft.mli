@@ -15,5 +15,14 @@ val whole : Kit.t -> keeper:string -> Designs.t -> Drafts.t -> (Reply.answer, Re
 val text : Kit.t -> Kit.seen -> ?find:string -> Tools.what -> from:int -> (Reply.answer, Reply.refusal) result
 (** One of its texts, from this byte on, or the places where it says these words. *)
 
+val page : Kit.t -> Kit.seen -> string -> (Reply.answer, Reply.refusal) result
+(** One page of several: its markup, and how it lies in its pictures. *)
+
+val text_of_page :
+  Kit.t -> Kit.seen -> string -> ?find:string -> Tools.what -> from:int -> (Reply.answer, Reply.refusal) result
+(** Its markup or its outline, from this byte on, or the places where it says
+    these words. Every other text belongs to the draft or the design, and is read
+    as such. *)
+
 val element : Kit.t -> Kit.seen -> Address.element -> from:int -> (Reply.answer, Reply.refusal) result
 (** Its markup, and where it lies. *)

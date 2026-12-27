@@ -9,6 +9,12 @@ module Kit = Design_studio_kit
 module Protocol = Design_studio_protocol
 module Reply = Design_studio_reply
 
+val origin : Drafts.t -> string list
+(** Who made it, and out of what. *)
+
+val state : Kit.t -> Designs.t -> Drafts.t -> string
+(** How its promises stand, or why there is no drawing. *)
+
 type t
 
 val of_draft : Kit.t -> Designs.t -> Drafts.t -> fetch:bool -> t

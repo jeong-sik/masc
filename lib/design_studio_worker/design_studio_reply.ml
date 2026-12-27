@@ -76,9 +76,14 @@ let fill parts =
   let written, (_ : int) = List.fold_left put ([], most - bytes (List.concat_map least parts)) parts in
   cut_at most (String.concat "\n" (List.concat (List.rev written)))
 
-let start_of { text; from; _ } =
-  if from <= String.length text then Ok (String_util.utf8_char_boundary text from)
-  else Error (Printf.sprintf "it has %d bytes, and %d is behind its end" (String.length text) from)
+let one_text title text ~from ~call =
+  let whole = String.length text in
+  if from > whole then
+    Error (Wrong (Printf.sprintf "%s: it has %d bytes, and %d is behind its end." title whole from))
+  else
+    let from = String_util.utf8_char_boundary text from in
+    let title = if from = 0 then title ^ ":" else Printf.sprintf "%s, from byte %d:" title from in
+    Ok { parts = [ Long { title = Some title; text; from; call } ]; pictures = [] }
 
 (* -- The result of the call. -- *)
 

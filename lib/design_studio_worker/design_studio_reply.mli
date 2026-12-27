@@ -46,8 +46,8 @@ val for_the_operator : string
 val call : string -> (string * Yojson.Safe.t) list -> string
 (** A call of a tool, as a Keeper writes it. *)
 
-val start_of : long -> (int, string) result
-(** The byte that it can begin at: letters stay whole. *)
+val one_text : string -> string -> from:int -> call:(int -> string) -> (answer, refusal) result
+(** A text under its title, from this byte on. Letters stay whole. *)
 
 val result :
   ?id:Mcp_protocol.Jsonrpc.id -> max_reply_bytes:int -> (answer, refusal) result -> S.tool_result

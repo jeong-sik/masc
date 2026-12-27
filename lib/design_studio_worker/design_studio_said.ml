@@ -67,3 +67,11 @@ let pin ({ design; place = { draft; frame; x; y }; say; there; id = _; at = _ } 
   Printf.sprintf "%s, at %s (%d, %d): %s" (String.concat ", " on) frame x y (Address.one_line say)
 
 let pins all = String.concat "\n" (List.map pin all)
+
+let where_words_lie = "in px from the left and the top of the page"
+
+let left_there whose all ~call = match all with
+  | [] -> []
+  | _ :: _ ->
+    let title = Printf.sprintf "What people said at places of %s, %s:" whose where_words_lie in
+    [ Reply.Long { title = Some title; text = pins all; from = 0; call } ]

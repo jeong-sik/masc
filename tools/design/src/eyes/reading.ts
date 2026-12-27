@@ -1,11 +1,12 @@
 // What can keep somebody from reading the words of a drawing.
 import { fromHex, luminance, toRgb } from '../colour.ts'
 import { inParts } from '../share.ts'
+import type { Area } from './boxes.ts'
 import type { Broken } from './breaks.ts'
 import { boundOf, type Check, HIDDEN, HUNDREDTHS, MILLIONTHS, type Notes, type Sight, THOUSANDTHS } from './checks.ts'
 import type { Lettered, Read } from './ink.ts'
 import type { Facts, Line, Writing } from './page.ts'
-import { alike, thingOver, thingUnder } from './whose.ts'
+import { alike, holdersOf, thingOver, thingUnder } from './whose.ts'
 
 const known = new Map<string, number>()
 const lightOf = (hex: string) => {
@@ -23,6 +24,7 @@ export const ratio = (one: string, other: string): number => {
 const LARGE = 24, LARGE_BOLD = 18.66, BOLD = 700
 const isLarge = ({ size, weight }: Writing): boolean => size >= LARGE || (size >= LARGE_BOLD && weight >= BOLD)
 const TOUCHES_BOX = 2.5
+const STANDS_ON = 1.5   // In px. Of 60 pages by people the closest that look right leave 1.6.
 const TENTH = 0.1       // Lengths come in tenths of a pixel.
 const FAINTEST = 0.05
 /** Whether its letters have an ink of their own to read. */
@@ -32,22 +34,42 @@ const HANGUL = /[\u3130-\u318f\uac00-\ud7a3]/
 const EMOJI = /^(?:\p{Emoji_Presentation}|\p{Emoji}\ufe0f|\p{Emoji_Modifier}|[\u200d\u20e3\ufe0f\s])+$/u
 
 type Boxed = Facts['boxes'][number]
-const beside = (a: { y: number; h: number }, b: { y: number; h: number }) => Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > Math.min(a.h, b.h) * 0.6
+type Span = readonly [from: number, to: number]
+const across = ({ x, w }: Area): Span => [x, x + w], down = ({ y, h }: Area): Span => [y, y + h]
+/** Whether two things that differ in one direction are at the same height in the other. */
+const beside = (a: Span, b: Span) => Math.min(a[1], b[1]) - Math.max(a[0], b[0]) > Math.min(a[1] - a[0], b[1] - b[0]) * 0.6
+/** The sides of a box, in the order in which it has their lines. */
+const TOP = 0, RIGHT = 1, BOTTOM = 2, LEFT = 3
+type Side = typeof TOP | typeof RIGHT | typeof BOTTOM | typeof LEFT
 
-/** The box whose side the text touches, where that side can be seen. */
-function touched(l: Line, boxes: readonly Boxed[]): Boxed | undefined {
-  const sides = [l.ink.x, l.ink.x + l.ink.w]
-  return boxes.find(b => {
-    if (b.inline || b.w < l.h || !beside(l, b)) return false
-    const [, right, , left] = b.border
-    return ([[b.x, left], [b.x + b.w, right]] as const).some(([x, line]) => {
-      if (!sides.some(s => Math.abs(s - x) <= TOUCHES_BOX)) return false
-      if (line > 0) return true
-      if (b.fill === null || (b.on !== null && alike(b.fill, b.on))) return false
-      // Cells of one colour, side by side, show no side between them.
-      return !boxes.some(o => o !== b && o.fill === b.fill && beside(o, b) && (Math.abs(o.x - x) < 1.5 || Math.abs(o.x + o.w - x) < 1.5) && (o.x < x - 2 !== b.x < x - 2))
-    })
-  })
+/** Whether a side can be seen, by its line or by where the fill of the box ends. */
+function showsSide(b: Boxed, side: Side, boxes: readonly Boxed[]): boolean {
+  if (b.border[side] > 0) return true
+  if (b.fill === null || (b.on !== null && alike(b.fill, b.on))) return false
+  const level = side === LEFT || side === RIGHT, along = level ? across : down, other = level ? down : across, [start, end] = along(b), at = side === LEFT || side === TOP ? start : end
+  // Cells of one colour, next to each other, show no side between them.
+  return !boxes.some(o => o !== b && o.fill === b.fill && beside(other(o), other(b)) && along(o).some(place => Math.abs(place - at) < 1.5) && (along(o)[0] < at - 2 !== start < at - 2))
+}
+
+/** The box whose left or right side the text touches, where that side can be seen. */
+const touched = (l: Line, boxes: readonly Boxed[]): Boxed | undefined => boxes.find(b => {
+  const [left, right] = across(b), touches = (x: number) => across(l.ink).some(end => Math.abs(end - x) <= TOUCHES_BOX)
+  return !b.inline && b.w >= l.h && beside(down(l), down(b)) && ((touches(left) && showsSide(b, LEFT, boxes)) || (touches(right) && showsSide(b, RIGHT, boxes)))
+})
+
+/** The box around a text with its upper or lower side on the letters, and how. One as wide as its words underlines them. */
+function stoodOn(l: Lettered, { facts: { boxes }, nodes }: Sight): { readonly box: Boxed; readonly how: string } | undefined {
+  const [left, right] = across(l.ink), [top, foot] = down(l.ink), over = boundOf('outside') * l.size
+  for (const box of boxes) {
+    const { border } = box, [start, end] = across(box), [upper, lower] = down(box)
+    if (box.inline || left - start - border[LEFT] <= TOUCHES_BOX || end - border[RIGHT] - right <= TOUCHES_BOX) continue
+    for (const [side, name, gap] of [[TOP, 'upper', top - upper - border[TOP]], [BOTTOM, 'lower', lower - border[BOTTOM] - foot]] as const) {
+      // Words that go on past the box are told as that.
+      if (gap > STANDS_ON || gap + border[side] < -over || !showsSide(box, side, boxes) || !holdersOf(l.by, nodes).has(box.at)) continue
+      return { box, how: `stands ${cutTo(Math.abs(gap), 1)}px ${gap < 0 ? 'over' : 'from'} the ${name} side` }
+    }
+  }
+  return undefined
 }
 
 /** A pale figure behind the words is part of the ground, not something to read. */
@@ -124,7 +146,8 @@ export function measureWords(sight: Sight, note: Notes): void {
 
   // Words in the same colours are told once, by the ones that take the most room. WCAG leaves out what cannot be used.
   // Letters at the edge of what lies over a word would be read against that thing.
-  const read = [...seen.filter(l => !isCovered(l) && (l.hidden ?? 0) <= boundOf('covered.word')), ...fields.filter(t => t.shown && !t.behind && isInked(t))].filter(l => !l.idle && !EMOJI.test(l.text))
+  const clear = seen.filter(l => !isCovered(l) && (l.hidden ?? 0) <= boundOf('covered.word'))
+  const read = [...clear, ...fields.filter(t => t.shown && !t.behind && isInked(t))].filter(l => !l.idle && !EMOJI.test(l.text))
   const room = (l: Writing) => l.size * l.size * l.chars, reads = (l: Read) => ratio(l.shows, l.under)
   // Over a gradient or a picture each line has a ground of its own, so the worst one speaks for its element.
   const texts = [...Map.groupBy(read, l => l.by).values()].map(all => ({ all, l: most(all, one => -reads(one)) }))
@@ -161,12 +184,17 @@ export function measureWords(sight: Sight, note: Notes): void {
     const { l, gap } = most(here, one => -one.gap)
     note('edge', inParts(gap, HUNDREDTHS), `"${l.text}" is ${gap < 1 ? 'at' : `${cutTo(gap, 1)}px from`} the edge of the screen at ${at(l)}`, l.by, at(l))
   }
-  const touching = words.filter(l => l.within === 1 && !l.rolls).flatMap(l => { const box = touched(l, facts.boxes); return box ? [{ l, box }] : [] })
-  for (const here of Map.groupBy(touching, ({ l, box }) => JSON.stringify([box.at, note.meantAt('touch', l.by)])).values()) {
-    const { l, box } = here[0]!, others = here.length > 1 ? `, and ${here.length - 1} more there` : ''
-    note('touch', [here.length, words.length], `${at(l)} "${l.text}" touches the side of ${box.at}${others}`, l.by, at(l))
+  /** Each box that is too close to words, by the first of these. */
+  const close = (check: Check, all: readonly Lettered[], of: (l: Lettered) => { readonly box: Boxed; readonly how: string } | undefined) => {
+    const found = all.filter(l => l.chars > 1 && l.within === 1 && !l.rolls).flatMap(l => { const is = of(l); return is ? [{ l, ...is }] : [] })
+    for (const here of Map.groupBy(found, ({ l, box }) => JSON.stringify([box.at, note.meantAt(check, l.by)])).values()) {
+      const { l, box, how } = here[0]!, others = here.length > 1 ? `, and ${here.length - 1} more there` : ''
+      note(check, [here.length, words.length], `${at(l)} "${l.text}" ${how} of ${box.at}${others}`, l.by, at(l))
+    }
+    if (words.length) note(check, [0, 1], '', undefined)
   }
-  if (words.length) note('touch', [0, 1], '', undefined)
+  close('touch', words, l => { const box = touched(l, facts.boxes); return box && { box, how: 'touches the side' } })
+  close('touch.line', clear, l => stoodOn(l, sight))
 
   for (const here of Map.groupBy(blocks.filter(b => b.loose !== null), b => note.meantAt('loose', b.at)).values()) {
     const worst = most(here, b => b.loose!), others = here.length > 1 ? `, the widest of ${here.length} such texts` : ''

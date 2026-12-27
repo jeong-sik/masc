@@ -228,7 +228,7 @@ export const PLANTS: readonly Plant[] = [
       const line = `<i style="position:absolute;left:-8px;right:-8px;bottom:.5lh;border-top:1px solid ${pair(page, one.mark).ink}"></i>`
       return { html: put(dress(page.html, one.mark, 'position:relative'), 'last', one.mark, line) }
     } },
-  { kind: 'words on the upper and the lower line of their box', checks: [], unseen: 'words on the upper or lower line of their box',
+  { kind: 'words on the upper and the lower line of their box', checks: ['touch.line'], unseen: 'words on the upper or lower line of their box',
     plant: added(({ ink }, page) => `<div ${PLANTED} style="width:200px;padding:0 12px;border:1px solid ${ink};font-size:20px;line-height:.9">${words(page, 9)}</div>`) },
   { kind: 'an empty place as high as a screen', checks: ['room'], unseen: 'large empty places', plant: styled(() => 'margin-bottom:900px') },
   { kind: 'bars whose lengths contradict their numbers', checks: [], unseen: 'numbers that contradict each other or their chart',

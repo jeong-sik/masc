@@ -516,15 +516,31 @@ Keeper가 이 도구를 부르면 서버가 파일을 읽어 `lane_call`의 `fil
 }
 ```
 
-- 표시는 `properties` 바로 아래에 있는 `"type": "string"` 인자에만 단다.
-- `max_bytes`는 이 인자가 받을 가장 큰 파일이다. 1부터 33554432(32 MiB)까지 적는다.
+한 번에 여러 파일을 받으려면 목록에 든 항목에 표시를 단다.
+
+```json
+"pictures": {
+  "type": "array",
+  "items": {
+    "type": "object",
+    "properties": {
+      "name": {"type": "string"},
+      "artifact": {"type": "string", "x-io.github.jeong-sik/masc.stored-file": {"max_bytes": 33554432}}
+    },
+    "additionalProperties": false
+  }
+}
+```
+
+- 표시는 `"type": "string"`인 자리에만 단다. `properties`와 `items` 안이면 몇 겹이든 된다. `oneOf` 안에는 달지 못한다.
+- `max_bytes`는 이 표시로 한 번에 받을 수 있는 크기다. 목록이면 그 안의 파일을 모두 합친 크기다. 1부터 33554432(32 MiB)까지 적는다.
 - `invocation = "host_context"`인 패키지에서만 쓴다.
 - Keeper의 모델은 이 표시를 보지 못한다. 무엇을 보내야 하는지는 `description`에 적는다.
 - 표시를 잘못 달았거나 서버가 모르는 `x-io.github.jeong-sik/masc.` 표시가 있으면 작업자를 시작하지 않는다.
 - 인자는 객체로 적는다. `"page": "string"`처럼 한 낱말로 적으면 표시를 달 자리가 없고, 작업자도 시작하지 않는다.
 - 부른 Keeper가 읽을 수 있는 파일만 넘긴다. 다른 Keeper가 아직 올리지 않은 첨부와 Keeper가 아닌 쪽의 호출은 거절한다.
-- 두 인자에 같은 파일을 적으면 `files`에는 한 번만 들어간다.
-- 파일이 없거나 `max_bytes`보다 크면 작업자를 부르지 않고 Keeper에게 까닭을 알린다. 승인을 묻기 전에 먼저 확인한다. 승인을 기다리는 동안 파일이 지워지면 승인한 뒤에 거절한다.
+- 한 호출에 같은 파일을 두 번 적으면 `files`에는 한 번만 들어가고, 크기도 한 번만 센다.
+- 파일이 없거나 `max_bytes`를 넘으면 작업자를 부르지 않고 Keeper에게 까닭을 알린다. 목록이면 `pictures/1/artifact`처럼 어느 항목인지 적는다. 승인을 묻기 전에 먼저 확인한다. 승인을 기다리는 동안 파일이 지워지면 승인한 뒤에 거절한다.
 - 승인을 묻는 화면에는 첨부의 이름과 크기가 보인다. 도구 결과와 내려받은 파일에는 이름이 없어서 sha256 앞 12자와 크기가 보인다.
 - `mime_type`은 서버가 파일 내용을 보고 적는다. 알아보지 못한 파일은 `application/octet-stream`이다. HTML도 그렇다.
 - 이 표시를 읽는 서버를 먼저 설치한다. 이전 서버는 `validate_input`을 고른 패키지를 거절하고, 고르지 않은 패키지에는 파일을 넘기지 않는다.

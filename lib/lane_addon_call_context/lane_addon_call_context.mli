@@ -16,8 +16,9 @@ type admission =
 
 val stored_file_marker : string
 val stored_file_mark : max_bytes:int -> string * Yojson.Safe.t
-(** What a package adds to a string property of an exported tool whose value
-    names a stored file. [max_bytes] is the largest file the argument takes. *)
+(** What a package adds to a string in the schema of an exported tool whose value
+    names a stored file. [max_bytes] bounds all files together that one call
+    names there: a list can name several. *)
 
 type file = { mime_type : string; bytes : string }
 (** A stored file that the host read for the Keeper that calls. *)

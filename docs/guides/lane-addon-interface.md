@@ -239,7 +239,8 @@ An exported tool can take a file that masc keeps: a long tool result, a finished
 download or an attachment. The package marks that argument in the tool's
 `inputSchema` with `x-io.github.jeong-sik/masc.stored-file`. The Keeper sends the
 sha256 or the attachment id, and the worker gets the bytes in the `files` of
-`lane_call`. The mark, its limit and what is refused are in the
+`lane_call`. In the items of a list the mark takes several files with one call.
+The mark, its limit and what is refused are in the
 [installation guide](lane-addon-toml.md#인자로-저장된-파일-받기).
 
 ### Operator study sessions

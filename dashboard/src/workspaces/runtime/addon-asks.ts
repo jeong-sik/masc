@@ -42,9 +42,11 @@ export function AddonAskCard({ ask, canAnswer, ownScreen, onRecorded, preview, a
         </div>
       `}
       ${preview}
-      ${pending && !preview && html`
-        <p role="status">작업실에 보낸 요청이 있어 이 질문에 답할 수 없습니다. <a
-          href=${`#${entityPath(ROUTE.lanesAddons, ask.declaration_id)}`} onClick=${closeStudy}>작업실에서 확인</a></p>`}
+      ${pending && html`
+        <p role="status">작업실에 보낸 요청이 있어 이 질문에 답할 수 없습니다.
+          ${!preview && html`<a href=${`#${entityPath(ROUTE.lanesAddons, ask.declaration_id)}`}
+            onClick=${closeStudy}>작업실에서 확인</a>`}
+        </p>`}
       <${AskQuestionEditor}
         questions=${ask.questions}
         draft=${draft}

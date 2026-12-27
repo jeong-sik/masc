@@ -468,6 +468,14 @@ describe('an operator in another workspace tab', () => {
     expect(() => decodeLaneAddonAsksResponse({ asks: [{ ...quiz, study }] })).toThrow()
   })
 
+  it('rejects a package worker without a package or alongside a study address', () => {
+    const row = { ...quiz, answer_instance_id: 'worker' }
+    for (const invalid of [row, { ...row, study: undefined },
+      { ...row, study: undefined, addon_id: 'lab', answer_instance_id: ' ' }]) {
+      expect(() => decodeLaneAddonAsksResponse({ asks: [invalid] })).toThrow()
+    }
+  })
+
   it.each(['confirmed', 'lost'])('keeps the quiz open when its worker stops before submission and the reply is %s', async (reply) => {
     open = [{ ...quiz, questions: [quiz.questions[1]] }]
     const receipt = { declaration_id: quiz.declaration_id, ask_id: quiz.ask_id, resolution: { state: 'answered' } }

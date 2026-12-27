@@ -12,7 +12,8 @@ import { AddonsTab } from './addons-tab'
 import { StudyHost } from '../../shell/study-host'
 import { currentQuestion, sendRound, studyWindow } from './study-session'
 import { addonAsks, readLaneAddonAsks } from './addon-asks-read'
-import { DecisionPreview, workshopDecisions } from './addon-workshop'
+import { AddonAskCard } from './addon-asks'
+import { DecisionPreview } from './addon-workshop'
 import { workshopOffer, workshopRuns } from './addon-workshop-model'
 import { instance, progress, run, schema } from './addon-workshop.test-fixture'
 
@@ -271,8 +272,28 @@ it('shares a draft and one submission with the dialog even when the account chan
   expect(answered).toHaveLength(1)
 })
 
+const guide = { ...ask('guide', '검토할 글', [question('act')]), addon_id: instance.addon_id }
+
+function openRevision() {
+  const waiting = { ...run, fields: { ...run.fields, publication: null,
+    workshop: { ...progress, kind: 'waiting', ask_id: 'round-1', delivery: { ...progress.delivery, upload: 'pending' } } } }
+  const [decision] = workshopRuns(instance.instance_id, [waiting])
+  if (!decision) throw new Error('Expected a workshop run')
+  const target = {
+    epoch: sessionEpoch.peek(), enabled: true, offer: workshopOffer(schema), refresh: vi.fn(),
+    instance: { ...instance, configuration: { id: 'guide', revision: 'rev' } },
+  }
+  const panel = html`<${DecisionPreview} target=${target} run=${decision} />`
+  const preview = render(panel)
+  fireEvent.click(preview.getByRole('button', { name: '수정 요청' }))
+  const revision = within(preview.getByRole('region', { name: '수정 요청' }))
+  fireEvent.input(revision.getByRole('textbox'), { target: { value: '그림을 크게' } })
+  const revise = revision.getByRole<HTMLButtonElement>('button', { name: /비용·제출 범위/ })
+  return { preview, revise, panel }
+}
+
 async function prepareWorkshopDecision() {
-  asks = [ask('guide', '검토할 글', [question('act')]), ask('other', '다른 글', [question('act')])]
+  asks = [{ ...guide, answer_instance_id: instance.instance_id }, ask('other', '다른 글', [question('act')])]
   const view = openTab()
   const [first, other] = await view.findAllByTestId('lane-addon-ask')
   if (!first || !other) throw new Error('Expected both installations')
@@ -280,20 +301,9 @@ async function prepareWorkshopDecision() {
   fireEvent.input(card.getByRole('textbox'), { target: { value: '검토한 초안' } })
   const observed = addonAsks.peek()
   if (observed.kind !== 'value') throw new Error('Expected open questions')
-  const waiting = { ...run, fields: { ...run.fields, publication: null,
-    workshop: { ...progress, kind: 'waiting', ask_id: 'round-1', delivery: { ...progress.delivery, upload: 'pending' } } } }
-  const decisions = workshopDecisions('guide', observed.data.asks, workshopRuns('studio', [waiting]))
-  const decision = decisions.get('round-1')
-  if (!decision) throw new Error('Expected a matching workshop run')
-  const target = { epoch: sessionEpoch.peek(), instance, offer: workshopOffer(schema), enabled: true, decisions, refresh: vi.fn() }
-  const preview = render(html`<${DecisionPreview} target=${target} run=${decision.run} />`)
-  fireEvent.click(preview.getByRole('button', { name: '수정 요청' }))
-  const revision = within(preview.getByRole('region', { name: '수정 요청' }))
-  fireEvent.input(revision.getByRole('textbox'), { target: { value: '그림을 크게' } })
-  const revise = revision.getByRole<HTMLButtonElement>('button', { name: /비용·제출 범위/ })
   const pending = observed.data.asks.find(row => row.declaration_id === 'guide' && row.ask_id === 'round-1')
   if (!pending) throw new Error('Missing the publication decision')
-  return { card, other, preview, revise, pending }
+  return { card, other, view, ...openRevision(), pending }
 }
 
 it('does not revise a workshop while an answer for the same decision is in flight', async () => {
@@ -349,12 +359,82 @@ it.each(['queued', 'running', 'outcome_unknown', 'confirmed', 'failed_before_eff
     } else {
       expect(dialog.queryByRole('button', action)).toBeNull()
       await sendRound(pending)
-      fireEvent.click(dialog.getByRole('link', link))
+      const destination = dialog.getByRole('link', link)
+      destination.addEventListener('click', event => event.preventDefault(), { once: true })
+      fireEvent.click(destination)
       expect(studyWindow.peek()).toBeNull()
       expect(answered).toEqual([])
     }
   },
 )
+
+it.each(['queued', 'confirmed'])('waits for the replacement to publish before unlocking a %s decision', async state => {
+  const { card, other, preview, revise, pending, panel, view } = await prepareWorkshopDecision()
+  const fetch = globalThis.fetch
+  globalThis.fetch = async (input, init) => {
+    if (String(input) !== '/api/v1/lane-addons/actions' || init?.method !== 'POST') return fetch(input, init)
+    const request = JSON.parse(String(init.body))
+    return json({ ...request, incarnation: instance.incarnation, state, result: { run: run.subject_id } })
+  }
+  await act(async () => { fireEvent.click(revise) })
+  preview.unmount()
+  const embedded = render(html`<${AddonAskCard} ask=${pending} canAnswer=${true} preview=${panel} />`)
+  const embeddedCard = within(embedded.container)
+  expect(embeddedCard.getByText(/작업실에 보낸 요청이 있어/)).toBeTruthy()
+  expect(embeddedCard.queryByRole('link', { name: '작업실에서 확인' })).toBeNull()
+  embedded.unmount()
+
+  // No workshop is mounted. Keep the dialog open through a failed read and a restart.
+  const host = render(html`<${StudyHost} />`)
+  fireEvent.click(await host.findByRole('button', { name: '이어 답하기' }))
+  const dialog = within(await host.findByRole('dialog'))
+  const action = { name: '질문 응답 제출' }
+  const refresh = async (answerWorker: string | undefined) => {
+    asks = [{ ...guide, answer_instance_id: answerWorker }, asks[1]]
+    await act(async () => { await readLaneAddonAsks('manual') })
+  }
+  await refresh(instance.instance_id)
+  expect(within(other).getByRole('button', action)).toBeDefined()
+  expect(card.queryByRole('button', action)).toBeNull()
+  await act(async () => {
+    await readLaneAddonAsks('manual', { fetchImpl: async () => json({ message: 'offline' }, 503) })
+  })
+  await refresh(undefined)
+  expect(dialog.queryByRole('button', action)).toBeNull()
+  await sendRound(pending)
+  expect(answered).toEqual([])
+  await refresh('replacement')
+  const [restored] = within(view.container).getAllByTestId('lane-addon-ask')
+  if (!restored) throw new Error('Expected the installation card after the restart')
+  for (const scope of [within(restored), dialog]) {
+    expect(scope.getByRole<HTMLTextAreaElement>('textbox').value).toBe('검토한 초안')
+    expect(scope.getByRole<HTMLButtonElement>('button', action).disabled).toBe(false)
+  }
+  await act(async () => { fireEvent.click(dialog.getByRole('button', action)) })
+  expect(answered).toMatchObject([{ declaration_id: 'guide', ask_id: 'round-1' }])
+})
+
+it('locks a revision from its run when the ask list is unavailable and ignores an older read', async () => {
+  authSession.value = makeSignedInSession({ role: 'admin' })
+  const { preview, revise } = openRevision()
+  let finish!: () => void
+  const earlier = readLaneAddonAsks('manual', { fetchImpl: () => new Promise<Response>(resolve => {
+    finish = () => resolve(json({ asks: [{ ...guide, answer_instance_id: 'earlier' }] }))
+  }) })
+  await waitFor(() => expect(finish).toBeDefined())
+  await act(async () => { fireEvent.click(revise) })
+  preview.unmount()
+  finish()
+  await earlier
+  const host = render(html`<${StudyHost} />`)
+  fireEvent.click(await host.findByRole('button', { name: '답하기' }))
+  const dialog = within(await host.findByRole('dialog'))
+  expect(dialog.getByRole('link', { name: '작업실에서 확인' })).toBeTruthy()
+  asks = [{ ...guide, answer_instance_id: instance.instance_id }]
+  await act(async () => { await readLaneAddonAsks('manual') })
+  expect(dialog.queryByRole('button', { name: '질문 응답 제출' })).toBeNull()
+  expect(dialog.getByRole<HTMLTextAreaElement>('textbox').disabled).toBe(true)
+})
 
 it('forgets what one session put down when another takes over', async () => {
   asks = [ask('table', 'The gate', [question('act')])]

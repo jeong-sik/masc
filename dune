@@ -64,13 +64,13 @@
 (env
  (dev
   (flags
-   (:standard -w +4+27+32+69 -warn-error +a)))
+   (:standard -w +4+27+32..39+60+69 -warn-error +a-33..39-60)))
  (release
   (flags
-   (:standard -w +4+27+32+69 -warn-error +a)))
+   (:standard -w +4+27+32..39+60+69 -warn-error +a-33..39-60)))
  (ci
   (flags
-   (:standard -w +4+27+32+69 -warn-error +a))
+   (:standard -w +4+27+32..39+60+69 -warn-error +a-33..39-60))
   (link_flags
    (:standard -ccopt -s))))
 

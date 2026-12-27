@@ -66,9 +66,6 @@
   capability_write_staging
   capability_write_cleanup
   capability_write_publication)
- ; Warning 4 (fragile pattern match), 33 (unused open) and 37 (unused constructor) on.
- (flags
-  (:standard -w +4 -w +33 -w +37))
  (libraries fd_read_exact eio eio.unix eio_main unix yojson uuidm  masc.agent_core.digest optint cstruct
   masc_string_util)
  (foreign_stubs
@@ -94,7 +91,6 @@
  (name directory_entries)
  (package masc)
  (modules directory_entries)
- (flags (:standard -w +4+33+37))
  (libraries fs_compat_internal unix eio eio.unix))
 
 (library
@@ -137,9 +133,6 @@
   fs_compat_private_jsonl_guard
   fs_compat_private_jsonl_write
   fs_compat_owned_private_jsonl)
- ; Warning 4 (fragile pattern match) on.
- (flags
-  (:standard -w +4))
  (libraries
   fs_compat_internal
   fd_read_exact
@@ -157,8 +150,6 @@
  (modules
   publication_recovery_for_testing
   capability_write_for_testing)
- (flags
-  (:standard -w +4))
  (libraries
   fs_compat
   fs_compat_internal

@@ -20,6 +20,4 @@
  (name masc_string_util)
  (public_name masc.string_util)
  (wrapped false)
- (modules string_util url_userinfo utf8_boundary string_assoc http_field)
- (flags
-  (:standard -w +4 -w +33)))
+ (modules string_util url_userinfo utf8_boundary string_assoc http_field))

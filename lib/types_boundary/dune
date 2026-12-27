@@ -4,6 +4,4 @@
  (name masc_types_boundary)
  (public_name masc.types_boundary)
  (wrapped false)
- (modules boundary_redaction)
- (flags
-  (:standard -w +4 -w +33 -w +37)))
+ (modules boundary_redaction))

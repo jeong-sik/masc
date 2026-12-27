@@ -5,9 +5,6 @@
  (public_name masc.masc_log)
  (wrapped false)
  (modules log console_sink)
- ; Warning 4 (fragile pattern match), 33 (unused open) and 37 (unused constructor) on.
- (flags
-  (:standard -w +4 -w +33 -w +37))
  (libraries
   masc.lockfree_atomic
   unix

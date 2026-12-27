@@ -79,8 +79,6 @@
   board_votes
   board_votes_json
   recipient_lookup)
- (flags
-  (:standard -w +37))
  (libraries
   yojson
   uutf

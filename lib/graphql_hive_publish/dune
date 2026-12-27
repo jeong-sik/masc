@@ -8,7 +8,5 @@
  (name graphql_hive_publish)
  (public_name masc.graphql_hive_publish)
  (wrapped false)
- (flags
-  (:standard -w +4))
  (libraries digestif eio unix yojson masc.agent_core.http_retry_after masc.http_client masc.fs_compat masc.string_util
   masc.graphql_hive_settings))

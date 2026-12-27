@@ -8,8 +8,6 @@
  (name graphql_hive_report)
  (public_name masc.graphql_hive_report)
  (wrapped false)
- (flags
-  (:standard -w +4))
  (libraries
   eio
   masc.agent_core.http_retry_after

@@ -68,7 +68,7 @@
   imessage_chat_db)
  ; Warning 4 (fragile pattern match), 33 (unused open) and 37 (unused constructor) on.
  (flags
-  (:standard -open Masc_sqlite3 -w +4 -w +33 -w +37))
+  (:standard -open Masc_sqlite3))
  (libraries
   masc.build_version
   yojson

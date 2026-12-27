@@ -7,9 +7,7 @@
 (library
  (name keeper_approval_lifecycle)
  (public_name masc.keeper_approval_lifecycle)
- (modules keeper_approval_lifecycle)
- (flags
-  (:standard -w +4 -w +33)))
+ (modules keeper_approval_lifecycle))
 
 (library
  (name masc_keeper_contract)
@@ -23,8 +21,6 @@
   keeper_invariant
   keeper_path_rejection
   keeper_log_rotation)
- (flags
-  (:standard -w +4 -w +33))
  (libraries
   (re_export masc.keeper_approval_lifecycle)
   masc.keeper_registry

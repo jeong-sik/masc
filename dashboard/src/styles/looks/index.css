@@ -12,6 +12,8 @@
 @import './city/theme.css';
 @import './samguk/theme.css';
 @import './lodge/theme.css';
+@import './quiet/theme.css';
+@import './dusk/theme.css';
 @import './palettes.css';
 @import './surfaces.css';
 @import './motion.css';
@@ -88,4 +90,16 @@
   --look-panorama: url('../../assets/illustrations/lodge.svg?no-inline');
   --look-vignette: url('./lodge/vignette.svg?no-inline');
   --look-arrival: dl-curtain;
+}
+
+:root[data-dashboard-look="quiet"], [data-theme-option="quiet"], [data-illustration="quiet"] {
+  --look-panorama: url('./quiet/panorama.svg?no-inline');
+  --look-vignette: url('./quiet/vignette.svg?no-inline');
+  --look-arrival: dl-mist;
+}
+
+:root[data-dashboard-look="dusk"], [data-theme-option="dusk"], [data-illustration="dusk"] {
+  --look-panorama: url('./dusk/panorama.svg?no-inline');
+  --look-vignette: url('./dusk/vignette.svg?no-inline');
+  --look-arrival: dl-afterglow;
 }

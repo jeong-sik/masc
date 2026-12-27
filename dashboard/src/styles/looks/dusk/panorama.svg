@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 320" width="960" height="320">
+  <defs>
+    <clipPath id="lake"><path d="M0 183h960v137H0z"/></clipPath>
+    <radialGradient id="sky">
+      <stop stop-color="#ffdfac"/>
+      <stop offset=".19" stop-color="#e09792"/>
+      <stop offset=".48" stop-color="#6963ab"/>
+      <stop offset=".74" stop-color="#303e74"/>
+      <stop offset="1" stop-color="#101829"/>
+    </radialGradient>
+    <radialGradient id="water">
+      <stop stop-color="#db9e9e"/>
+      <stop offset=".34" stop-color="#7367a7"/>
+      <stop offset=".8" stop-color="#223454"/>
+      <stop offset="1" stop-color="#101829"/>
+    </radialGradient>
+    <linearGradient id="edge">
+      <stop stop-color="#ffe8b4" stop-opacity="0"/>
+      <stop offset=".56" stop-color="#fff7de"/>
+      <stop offset="1" stop-color="#ffe8b4" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="reflection" x2="0" y2="1">
+      <stop stop-color="#ffdeb2"/>
+      <stop offset="1" stop-color="#dfaea9" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <path fill="#101829" d="M0 0h960v320H0z"/>
+  <ellipse cx="522" cy="183" rx="506" ry="186" fill="url(#sky)"/>
+  <path fill="#101829" d="M0 183h960v137H0z"/>
+  <ellipse cx="522" cy="183" rx="498" ry="125" fill="url(#water)" clip-path="url(#lake)"/>
+  <path fill="#192641" d="m0 153 123 8 82 14 193 8H0Zm960 4-155 6-32 9-123 11h310Z"/>
+  <path fill="url(#edge)" d="M135 181h732v3H135z"/>
+  <path d="M492 193h60m-45 6h54m-66 8h37m-21 8h26m-35 12h49m-36 14h12m-19 14h36" stroke="url(#reflection)" stroke-linecap="round" stroke-width="2"/>
+  <path d="M508 79a23 23 0 0 0 30 29 24 24 0 1 1-30-29" fill="#ffeacc"/>
+</svg>

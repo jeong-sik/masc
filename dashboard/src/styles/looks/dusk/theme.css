@@ -1,0 +1,37 @@
+/* The warm edge of the horizon stays in the controls. Text remains cool. */
+:root[data-dashboard-look="dusk"] {
+  --bg-0: oklch(0.211 0.036 263);
+  --bg-1: oklch(0.248 0.041 267);
+  --bg-2: oklch(0.285 0.047 266);
+  --bg-3: oklch(0.318 0.052 264);
+  --bg-4: oklch(0.353 0.058 265);
+  --line-1: oklch(0.398 0.045 269);
+  --line-2: oklch(0.483 0.055 267);
+  --line-3: oklch(0.601 0.055 271);
+  --fg-1: oklch(0.951 0.014 264);
+  --fg-2: oklch(0.877 0.025 266);
+  --fg-3: oklch(0.806 0.034 266);
+  --fg-4: oklch(0.746 0.041 269);
+  --cta-bg: oklch(0.865 0.096 66);
+  --cta-bg-hover: oklch(0.922 0.064 73);
+  --cta-fg: oklch(0.221 0.052 269);
+  --field-border: var(--line-2);
+  --input-edge-border: var(--line-3);
+  --button-ghost-border: var(--line-1);
+  --card-border: var(--line-1);
+  --card-radius: var(--r-3);
+  --button-radius: var(--r-3);
+  --look-heading: var(--font-sans);
+  --look-paper: radial-gradient(ellipse at 56% 0%, oklch(0.43 0.105 278 / 0.21), transparent 62%);
+  --look-panel: linear-gradient(145deg, oklch(0.72 0.089 266 / 0.052), transparent 57%);
+  --look-active: linear-gradient(104deg, oklch(0.432 0.076 284 / 0.64), var(--bg-2));
+  --look-rule: linear-gradient(90deg, var(--line-1), var(--brass-1) 53%, var(--line-1));
+  --look-shadow: inset 0 1px 0 oklch(0.91 0.055 265 / 0.06);
+}
+
+:root[data-dashboard-look="dusk"][data-accent="brass"] {
+  --brass-1: var(--cta-bg);
+  --brass-2: oklch(0.796 0.111 54);
+  --brass-3: oklch(0.726 0.089 39);
+  --focus: var(--cta-bg-hover);
+}

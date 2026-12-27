@@ -1,26 +1,12 @@
 import type { BilingualCopy } from './copy'
-import { PICTURE_NAMES, type PictureId } from './picture-names'
+import { PICTURE_IDS, PICTURE_NAMES, type PictureId } from './picture-names'
 import type { DensityPref } from './user-prefs'
 
 export const COLOR_THEMES = ['system', 'dark', 'midnight', 'ash', 'light', 'paper-sepia'] as const
-export const PICTURE_THEMES = [
-  'glass', 'cult', 'btop', 'machine', 'ink',
-  'news', 'metro', 'stitch', 'najeon', 'city', 'samguk',
-  'lodge',
-] as const satisfies readonly PictureId[]
-export const THEME_PRESETS = [...COLOR_THEMES, ...PICTURE_THEMES] as const
-export type ColorTheme = typeof COLOR_THEMES[number]
-export type PictureTheme = typeof PICTURE_THEMES[number]
-export type ThemePreset = typeof THEME_PRESETS[number]
 
-/** The dashboard can list themes without loading artwork or any workspace. */
-export const THEMES = {
-  system: { name: { ko: '시스템 설정대로', en: 'System' }, scheme: 'system', keywords: ['auto', 'os', '자동'] },
-  dark: { name: { ko: '어둡게', en: 'Dark' }, scheme: 'dark', keywords: ['slate', '다크', '기본', 'default'] },
-  midnight: { name: { ko: '검정', en: 'Midnight' }, scheme: 'dark', keywords: ['oled', 'black', '미드나잇'] },
-  ash: { name: { ko: '회색', en: 'Ash' }, scheme: 'dark', keywords: ['gray', 'grey', '애쉬'] },
-  light: { name: { ko: '밝게', en: 'Light' }, scheme: 'light', keywords: ['white', '라이트', '흰색'] },
-  'paper-sepia': { name: { ko: '종이색', en: 'Sepia' }, scheme: 'light', keywords: ['paper', 'sepia', '세피아'] },
+/** The picker follows the shared picture order but only offers dashboard
+ * presets. It doesn't load any workflow or chat modules. */
+const pictures = {
   glass: { name: PICTURE_NAMES.glass, scheme: 'dark', keywords: ['색유리', '스테인드글라스'] },
   cult: { name: PICTURE_NAMES.cult, scheme: 'dark', keywords: ['제단', 'altar', 'candle'] },
   btop: { name: PICTURE_NAMES.btop, scheme: 'dark', keywords: ['모니터', 'crt'] },
@@ -33,15 +19,40 @@ export const THEMES = {
   city: { name: PICTURE_NAMES.city, scheme: 'dark', keywords: ['항구', '야경', 'harbor', 'skyline'] },
   samguk: { name: PICTURE_NAMES.samguk, scheme: 'dark', keywords: ['성문', '지도', '삼국', 'pixel', 'fortress'] },
   lodge: { name: PICTURE_NAMES.lodge, scheme: 'dark', keywords: ['심야', '오컬트', '라디오', '숲', 'occult', 'radio', 'lodge'] },
+  quiet: { name: PICTURE_NAMES.quiet, scheme: 'light', keywords: ['안개', '아침', '미니멀', '앰비언트', 'minimal', 'ambient'] },
+  dusk: { name: PICTURE_NAMES.dusk, scheme: 'dark', keywords: ['수면', '노을', '미니멀', '앰비언트', 'minimal', 'ambient'] },
+} as const satisfies {
+  readonly [Id in PictureId]?: {
+    readonly name: typeof PICTURE_NAMES[Id]
+    readonly scheme: 'dark' | 'light'
+    readonly keywords: readonly string[]
+  }
+}
+
+export type ColorTheme = typeof COLOR_THEMES[number]
+export type PictureTheme = keyof typeof pictures
+export type ThemePreset = ColorTheme | PictureTheme
+
+export function isPictureTheme(theme: ColorTheme | PictureId): theme is PictureTheme {
+  return Object.hasOwn(pictures, theme)
+}
+
+export const PICTURE_THEMES: readonly PictureTheme[] = PICTURE_IDS.filter(isPictureTheme)
+export const THEME_PRESETS = [...COLOR_THEMES, ...PICTURE_THEMES] as const
+
+export const THEMES = {
+  system: { name: { ko: '시스템 설정대로', en: 'System' }, scheme: 'system', keywords: ['auto', 'os', '자동'] },
+  dark: { name: { ko: '어둡게', en: 'Dark' }, scheme: 'dark', keywords: ['slate', '다크', '기본', 'default'] },
+  midnight: { name: { ko: '검정', en: 'Midnight' }, scheme: 'dark', keywords: ['oled', 'black', '미드나잇'] },
+  ash: { name: { ko: '회색', en: 'Ash' }, scheme: 'dark', keywords: ['gray', 'grey', '애쉬'] },
+  light: { name: { ko: '밝게', en: 'Light' }, scheme: 'light', keywords: ['white', '라이트', '흰색'] },
+  'paper-sepia': { name: { ko: '종이색', en: 'Sepia' }, scheme: 'light', keywords: ['paper', 'sepia', '세피아'] },
+  ...pictures,
 } as const satisfies Readonly<Record<ThemePreset, {
   readonly name: BilingualCopy
   readonly scheme: 'dark' | 'light' | 'system'
   readonly keywords: readonly string[]
 }>>
-
-export function isPictureTheme(theme: ThemePreset): theme is PictureTheme {
-  return PICTURE_THEMES.some(id => id === theme)
-}
 
 export const DENSITY_NAME: Readonly<Record<DensityPref, string>> = {
   compact: '좁게',

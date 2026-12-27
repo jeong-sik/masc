@@ -165,3 +165,13 @@
   from { clip-path: inset(0 50%); }
   to { clip-path: inset(0); }
 }
+
+/* Only the light changes. End at the opacity of the individual surface. */
+@keyframes dl-mist {
+  from { opacity: 0; }
+}
+
+@keyframes dl-afterglow {
+  from { filter: saturate(0.42) brightness(0.76); }
+  to { filter: saturate(1) brightness(1); }
+}

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 240" width="300" height="240">
+  <defs>
+    <radialGradient id="sky">
+      <stop stop-color="#ffcf9d"/>
+      <stop offset=".22" stop-color="#ca8a91"/>
+      <stop offset=".57" stop-color="#7165b8" stop-opacity=".75"/>
+      <stop offset="1" stop-color="#344881" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glint" x2="0" y2="1">
+      <stop stop-color="#ffddb9"/>
+      <stop offset="1" stop-color="#c299d8" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="149" cy="136" rx="145" ry="79" fill="url(#sky)"/>
+  <path fill="#ffe5c0" d="M144 46a14 14 0 0 0 18 18 15 15 0 1 1-18-18"/>
+  <path stroke="#19243b" stroke-width="3" d="M0 138h300"/>
+  <path stroke="url(#glint)" stroke-linecap="round" stroke-width="2" d="M92 134h112m-64 10h21m-37 5h34m-16 6h27m-38 7h17m-3 9h13m-27 12h37m-22 16h9"/>
+</svg>

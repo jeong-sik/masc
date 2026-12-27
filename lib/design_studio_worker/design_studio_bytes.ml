@@ -28,12 +28,18 @@ let put kept bytes =
 let file kept wanted = Filename.concat (beside kept wanted) wanted
 let has kept wanted = Sys.file_exists (file kept wanted)
 
-let get kept wanted =
+let using kept wanted read =
   match told (Disk.using (file kept wanted) [ Unix.O_RDONLY ] 0
-                ~missing:(fun () -> Ok None) (fun found -> Ok (Some (all found)))) with
-  | Ok (Some bytes) when String.equal (name bytes) wanted -> Ok bytes
-  | Ok (Some _) -> Error "is not what was said"
+                ~missing:(fun () -> Ok None) (fun found -> Ok (Some (read found)))) with
+  | Ok (Some bytes) -> Ok bytes
   | Ok None -> Error "is gone"
   | Error why ->
     prerr_endline ("Design Studio cannot read bytes: " ^ why);
     Error "cannot be read"
+
+let get kept wanted =
+  let* bytes = using kept wanted all in
+  if String.equal (name bytes) wanted then Ok bytes else Error "is not what was said"
+
+let part kept wanted ~from ~most =
+  using kept wanted (fun found -> Disk.read_at found from most, (Unix.fstat found).Unix.st_size)

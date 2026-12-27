@@ -20,11 +20,11 @@ let tar files =
       filled bytes ((size + block - 1) / block * block) ] in
   String.concat "" (List.map file files) ^ String.make (2 * block) '\000'
 
-let packed ?(story = []) design files =
+let packed ?(story = []) ?(version = "1.0.0") design files =
   let lost = `Assoc [
       "in", string "tokens.json"; "what", string "ink"; "outcome", string "frozen"; "say", string "it stands alone" ] in
   let about = `Assoc [
-      "name", string design; "version", string "1.0.0"; "story", `List (List.map string story);
+      "name", string design; "version", string version; "story", `List (List.map string story);
       "files", `Assoc []; "lost", `List [ lost ] ] in
   tar (List.map (fun (path, bytes) -> design ^ "/" ^ path, bytes)
          (files @ [ "release.json", Yojson.Safe.to_string about ]))
@@ -75,6 +75,13 @@ let knows ~kept ~drawn { ask; question; _ } =
     let picture = string (ok (Bytes.put drawn "a picture")) in
     Answers (`Assoc ([ "picture", picture; "width", `Int 390; "height", `Int 865 ]
                      @ if ask = "look" then [ "say", `List [ string "the whole page" ] ] else []))
+  | "carry" ->
+    let named key = text_of (field key) in
+    let files = [ "page.html", ok (Bytes.get drawn (named "page")) ] in
+    let story = List.map text_of (list_of (field "story")) in
+    let tar = packed (named "name") files ~version:(named "version") ~story in
+    Answers (`Assoc [ "tar", string (ok (Bytes.put drawn tar)); "bytes", `Int (String.length tar);
+                      "files", `List []; "lost", `List [] ])
   | _ -> Refuses "bad_question"
 
 (* -- One run of the worker. -- *)

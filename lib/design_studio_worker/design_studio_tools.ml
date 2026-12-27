@@ -38,12 +38,15 @@ type show =
   | Ask of { design : string; drafts : int list; question : string }
   | Take_back of { design : string; round : int; because : string }
 
+type release = { draft : at_draft; note : string }
+
 type asked =
   | Draw of draw * (string * Yojson.Safe.t) list
   | Edit of edit * (string * Yojson.Safe.t) list
   | Read of read
   | Look of look
   | Show of show
+  | Release of release
 
 (* -- Calls that an answer names. -- *)
 
@@ -52,6 +55,7 @@ let edit_name = "design_edit"
 let read_name = "design_read"
 let look_name = "design_look"
 let show_name = "design_show"
+let release_name = "design_release"
 
 let what_text = function
   | Brief -> "brief"

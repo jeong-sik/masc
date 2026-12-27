@@ -45,10 +45,11 @@ warning, where Node.js 22.18 or pnpm is missing.
 | `design_edit` | Makes a new draft out of an old one: by exact edits of the page, by lines of its foundation, or with the colours, letters or sizes of another draft or of a release. It answers with what changed, what followed from that, what nobody asked for, and what stayed. |
 | `design_look` | Shows a draft, an element of it, or up to six drafts beside each other. |
 | `design_show` | Puts up to five drafts before a person with one question, or takes a question back. |
+| `design_release` | Packs a draft as files under a version, and answers with the files, what is otherwise since the last version, and what did not come along. |
 
 Only the Keeper that made a design can read or change it, and those that the
-operator lets in. What people were asked and what they answered is open to every
-Keeper.
+operator lets in. What people were asked, what they answered and what was
+released is open to every Keeper.
 
 The same call from the same Keeper makes one draft, however often it comes, so
 a call whose answer was lost can be sent again. A refused call has kept nothing.
@@ -65,9 +66,10 @@ A page is drawn without scripts and without a network, in a Chromium that keeps
 its sandbox and gets none of masc's environment variables. One drawing may take
 60 seconds of processor time, 300 seconds by the clock and 3,000 MB.
 
-The only things that go out are names of fonts: `design_draw`, `design_edit` and
-`design_show` fetch the fonts of a page from Google Fonts when they are not here
-yet. Reading and looking never fetch anything.
+The only things that leave the machine are names of fonts: `design_draw`,
+`design_edit`, `design_show` and `design_release` fetch the fonts of a page from
+Google Fonts when they are not here yet. Reading and looking never fetch
+anything.
 
 masc hands one call at a time to an installation, so a call waits ten seconds at
 most for the program that draws. A drawing that takes longer goes on after the
@@ -101,15 +103,37 @@ to a design, and leaves words at a place of a picture. `design_read` tells them
 to the Keepers of the design, each with the element that lies there, until the
 operator takes them away.
 
+## What goes out
+
+A release, such as `slow-bread@1.0.0`, is one tar that needs nothing of the
+studio. It holds the page as it was drawn and as it was written, its
+foundation, the same as CSS, as a Tailwind theme and as design tokens, its parts
+as components for any page and for React, its pictures, its fonts with their
+licences, and the drawings. `DESIGN.md` in it says how to build with it.
+`release.json` lists every file with its SHA-256 and says what a format had no
+place for.
+
+A draft that a person chose can be released by every Keeper, also by one that
+may not read it. A draft that nobody chose can go out, too, by a Keeper that may
+enter its design. The release says so, and still does when somebody chooses the
+draft later. A draft that was drawn without one of its fonts does not go out.
+
+A release never changes. The same draft stays the same release, however many
+others went out since. Only when somebody chooses it later does it become another
+one. The first number of a version goes up when a name or a part is gone, or when
+the promises are not the same ones any more, the second when a name or a part is
+new, and the third for everything else. A version whose release could not be
+saved stays empty. The same call goes out under the next one.
+
 ## Where it is kept
 
 Everything lies in the state folder of the installation.
 
 | Name | What it holds |
 | --- | --- |
-| `design-1.sqlite3` | Designs and drafts, what came of drawing them, and what people were asked and said. |
-| `kept` | The texts and pictures of the drafts, and the drawings that a person was shown, each under its SHA-256. |
-| `names` | The last number that was given out for each design. Keep it: with it a number never means two drafts. |
+| `design-1.sqlite3` | Designs, drafts and releases, what came of drawing them, and what people were asked and said. |
+| `kept` | The texts and pictures of the drafts, the drawings that a person was shown, and the releases, each under its SHA-256. |
+| `names` | The last number and the last version that were given out for each design. Keep it: with it neither ever means two things. |
 | `drawn`, `fonts` | Pictures of the drafts, and fonts that were fetched. Both can be deleted while masc is stopped. They are made and fetched again. |
 
 Three lanes have a row for each of the newest hundred of their kind, and an

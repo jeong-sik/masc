@@ -110,3 +110,7 @@ type picture = {
 val look : draft -> frame:string -> at:string option -> scale:int -> picture question
 val beside : (string * picture) list -> picture question
 (** Each under its label. *)
+
+val carry : draft -> drawn -> name:string -> version:string -> story:string list -> string question
+(** Packs a draft and its drawing into the files of a release, with the story in
+    it, a line each. The answer names one tar, which lies where drawings lie. *)

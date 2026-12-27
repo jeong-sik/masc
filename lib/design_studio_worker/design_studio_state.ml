@@ -4,6 +4,7 @@ module Lanes = Design_studio_lanes
 module Look = Design_studio_look
 module Make = Design_studio_make
 module Operator = Design_studio_operator
+module Pack = Design_studio_pack
 module Ports = Design_studio_ports
 module Question = Design_studio_question
 module Read = Design_studio_read
@@ -23,6 +24,7 @@ let for_a_keeper kit ~guide ~keeper = function
   | Read asked -> Read.answer kit ~guide ~keeper asked
   | Look asked -> Look.answer kit ~keeper asked
   | Show asked -> Show.answer kit ~keeper asked
+  | Release asked -> Pack.answer kit ~keeper asked
 
 let wrong why = Error (Reply.Wrong why)
 

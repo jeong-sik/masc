@@ -1,5 +1,6 @@
 (** What went out, as a Keeper reads it. All of it is open to every Keeper. *)
 
+module Carried = Design_studio_carried
 module Designs = Design_studio_designs
 module Kit = Design_studio_kit
 module Releases = Design_studio_releases
@@ -18,6 +19,12 @@ val of_design : Kit.t -> Designs.t -> from:int -> (Reply.answer, Reply.refusal) 
 
 val of_release : Kit.t -> Releases.t -> (Reply.answer, Reply.refusal) result
 (** Its story, what did not come along, and what its files are. *)
+
+val carried : Kit.t -> Releases.t -> (string * Carried.t, Reply.refusal) result
+(** Its tar, and what is in it. *)
+
+val handed_over : Releases.t -> string * Carried.t -> string list -> Reply.answer
+(** The same as {!of_release} under these lines, with the tar beside it. *)
 
 val file : Kit.t -> Releases.t -> string -> from:int -> (Reply.answer, Reply.refusal) result
 (** One of its files, or the tar with all of them. A text is shown. Anything

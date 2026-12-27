@@ -25,6 +25,7 @@ type t = private {
   drawings : Drawings.t;
   looks : (Protocol.picture, Engine.trouble) result Jobs.t;
       (** Pictures of a part of a page, or of several beside each other. *)
+  tars : (string, Engine.trouble) result Jobs.t;  (** The files of releases. *)
   places : Pins.there option Jobs.t;  (** What lies at the place of a pin, by the pin's number. *)
   folder : string option;  (** Where the files of a caller are. *)
   now : unit -> float;
@@ -56,6 +57,10 @@ val release : t -> Designs.t -> Design_records_laws.version -> (Releases.t, Repl
 val draft : t -> keeper:string -> Tools.at_draft -> (Designs.t * Drafts.t, Reply.refusal) result
 (** To go on from it: only a Keeper that comes into the design does that. *)
 
+val to_give_out : t -> keeper:string -> Tools.at_draft -> (Designs.t * Drafts.t, Reply.refusal) result
+(** A draft that a person chose is there for every Keeper to give out. To read
+    it and to go on from it takes the same as before. *)
+
 (** A draft for somebody who looks at it or wears it. What went out is open to
     every Keeper. [address] is the one that the call has: the draft that a
     release was made of may be closed to the caller. *)
@@ -82,7 +87,14 @@ type remedy =
 
 val remedy : Engine.trouble -> remedy
 
+val refusal : Engine.trouble -> Reply.refusal
+
 val ask : t -> 'a Protocol.question -> ('a, Reply.refusal) result
+
+val ask_for_long :
+  t -> ('a, Engine.trouble) result Jobs.t -> 'a Protocol.question -> ('a, Engine.trouble) result option
+(** [None]: it takes longer than this call. The work goes on, and whoever asks
+    the same later hears what came of it. *)
 
 val frames : t -> known:string list -> string list -> (string list, Reply.refusal) result
 (** As a drawing names them. Those that are known are named so already. *)

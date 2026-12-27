@@ -2,13 +2,19 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { importer } from '@coderline/alphatab'
 import { importMidiSource, midiSourcePattern } from '../../tools/alphatex/midi-source.mjs'
-import { playImportedScore } from '../../tools/alphatex/studio-import.mjs'
 
 const heard = midi => midiSourcePattern(midi).notes
   .map(({ start, duration, velocity, pitch, channel, port }) => [start, duration, velocity, pitch, channel, port])
   .sort(([a], [b]) => a - b)
 
-export async function checkPerformance(page, dialog, pick, action, field, download, directory, size) {
+export async function checkPerformance(page, base, dialog, pick, action, field, download, directory, size) {
+  const reopen = async gp => importMidiSource(new Uint8Array(await page.evaluate(async ({ base, encoded }) => {
+    const engine = await import(base + 'alphaTab.mjs')
+    const zip = await import(base + 'fflate.mjs')
+    const { openGpArchive } = await import(base + 'studio-web/gp-archive.mjs')
+    const source = Uint8Array.from(atob(encoded), c => c.charCodeAt(0))
+    return [...openGpArchive(source, { engine, zip }).performance().bytes]
+  }, { base, encoded: gp.toString('base64') })))
   const tab = name => dialog.locator('[data-panel="' + name + '"]')
   const get = async format => {
     await pick('format').selectOption(format)
@@ -39,8 +45,7 @@ export async function checkPerformance(page, dialog, pick, action, field, downlo
   const written = importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(gp))
   const beat = written.tracks[0].staves[0].bars[0].voices[0].beats[0]
   assert.deepEqual([beat.displayStart, beat.displayDuration], [0, 960])
-  const back = await playImportedScore('Saved.gp', gp)
-  assert.deepEqual(heard(back.midi), midi)
+  assert.deepEqual(heard(await reopen(gp)), midi)
   for (let i = 0; i < 2; i++) await pick('undo').click()
   assert.deepEqual(heard(importMidiSource(await get('mid'))), plain)
   await tab('track').click()
@@ -68,8 +73,8 @@ export async function checkPerformance(page, dialog, pick, action, field, downlo
   const pans = drums.map(hit => kit.events.findLast(e => e.kind === 'channel' && e.port === hit.port &&
     e.tick <= hit.start && e.bytes[0] === 0xb9 && e.bytes[1] === 10).bytes[2])
   assert.equal(pans[1] - pans[0], 48)
-  const copy = await playImportedScore('Kit.gp', await get('gp'))
-  assert.deepEqual(heard(copy.midi), heard(importMidiSource(await get('mid'))))
+  const copy = await reopen(await get('gp'))
+  assert.deepEqual(heard(copy), heard(importMidiSource(await get('mid'))))
   for (let i = 0; i < 5; i++) await pick('undo').click()
   assert.equal(await pick('undo').isDisabled(), true)
   assert.equal(await pick('track').locator('option').count(), 1)

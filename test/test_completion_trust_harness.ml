@@ -661,6 +661,38 @@ let test_rejection_delivery_then_changed_submission_completes () =
      | Some task -> fail ("expected Done after second verdict, got " ^
                           Masc_domain.task_status_to_string task.task_status)
      | None -> fail "approved task disappeared");
+    let module Cal = Masc.Eval_calibration in
+    let module Submission = Masc.Harness_submission in
+    let verdicts =
+      match Cal.read_evaluator_window ~base_path:config.base_path () with
+      | Ok { verdicts; unreadable_rows = 0; _ } -> verdicts
+      | Ok _ | Error _ -> fail "the recorded verdicts did not read"
+    in
+    let read (verdict : Cal.verdict_record) verification_id =
+      (match verdict.review_source with
+       | Some source -> check string "original verification" verification_id source.verification_id
+       | None -> fail "no retained review reference");
+      match Submission.read ~config verdict with
+      | Ok (Some text) -> (text :> string)
+      | Ok None | Error _ -> fail "no submission note"
+    in
+    (match verdicts with
+     | [ before; after ] ->
+         check string "first submission after a second verdict"
+           "first completion review\nInitial completion claim" (read before first_id);
+         check string "corrected submission"
+           "corrected completion evidence after rejection\nCorrected the rejected evidence"
+           (read after second_id);
+         List.iter
+           (fun mismatched ->
+              match Submission.read ~config mismatched with
+              | Error Submission.Original_mismatch -> ()
+              | Error _ | Ok _ -> fail "wrong source did not fail the identity check")
+           [ { before with review_source = after.review_source }
+           ; { before with task_id = "task-002" }
+           ; { before with agent_name = "another-worker" }
+           ; { before with task_title = "another title" } ]
+     | _ -> fail "expected the two original verdicts");
     (* reviewer_calls records the response this harness handed back, so the
        second entry carries the approval text set above, not an empty one. *)
     check bool "both controlled verdicts actually ran" true

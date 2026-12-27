@@ -390,6 +390,90 @@ let test_harness_corrections () =
   Alcotest.(check int) "the same query sees the restored directory" 2
     (List.length (recent (read ())))
 
+let test_harness_submission_preview () =
+  with_workspace @@ fun ~base_path ~config ->
+  let module Review = Masc.Task.Anti_rationalization in
+  let module Original = Masc.Verifier_review_original in
+  let module Owner = Masc.Verifier_review_owner in
+  let module Cal = Masc.Eval_calibration in
+  let store = Masc.Lane_addon_store.of_config config in
+  let judge ~retain verification_id evidence_refs =
+    let req : Review.review_request =
+      { task_title = "Review the date"; task_description = "private description"
+      ; task_id = "task-preview"; agent_name = "writer"
+      ; completion_notes = "private envelope " ^ verification_id
+      ; evidence_refs; evidence_images = [] }
+    in
+    let question : Review.verdict_question =
+      { completion_contract = None; required_evidence = []; evidence_posture = Review.Note_only
+      ; few_shot_block = ""; confirmation = None }
+    in
+    let lookup : Original.lookup =
+      { granted_root = Review.Producer_tree [ "docs" ]; granted_tools = [ "lookup_read" ]
+      ; question_digest = String.make 64 'a'; authority_digest = String.make 64 'b' }
+    in
+    let attempt = 2 in
+    let original =
+      match Original.prepare ~generator_runtime:None ~verification_id ~attempt ~question ~lookup req with
+      | Ok original -> original
+      | Error detail -> Alcotest.fail detail
+    in
+    if retain then (
+      match Owner.retain ~store ~verification_id ~attempt ~installation_id:"masc.verifier"
+              ~package_id:"masc.verifier.review" original with
+      | Ok () -> ()
+      | Error _ -> Alcotest.fail "could not retain the submitted evidence");
+    let result : Review.review_result =
+      { verdict = Some (Review.Approve "private model rationale")
+      ; evaluator_runtime = "judge"; generator_runtime = None; evaluator_execution = None
+      ; gate = Review.Structured_tool; fallback_reason = None
+      ; retryable_runtimes = []; model_absent_runtimes = [] }
+    in
+    Cal.record_review_verdict ~base_path ~original ~result;
+    Cal.notes_hash ~task_title:req.task_title ~notes:req.completion_notes
+  in
+  let open Yojson.Safe.Util in
+  let preview ?caller (key : Cal.notes_hash) =
+    exec_ok ~config ?caller ~allow_mutations:false
+      ~variables_json:(`Assoc [ "key", `String (key :> string) ])
+      {|query Preview($key: String!) {
+        harnessCorrections { submittedNote(notesHash: $key) }
+      }|}
+  in
+  let read key =
+    let response = preview key in
+    Alcotest.(check bool) "successful preview" true (member "errors" response = `Null);
+    response |> member "data" |> member "harnessCorrections" |> member "submittedNote"
+  in
+  let original =
+    judge ~retain:true "vrf-public"
+      [ "artifact:private/file"; "note:첫째 줄"; "task:other"; "check:other"
+      ; "note:둘째 줄"; "unresolved text" ]
+  in
+  let only_file = judge ~retain:true "vrf-file" [ "artifact:private/other" ] in
+  let missing = judge ~retain:false "vrf-gone" [ "note:unavailable" ] in
+  Alcotest.(check string) "only the selected submitted notes survive"
+    "첫째 줄\n둘째 줄" (read original |> to_string);
+  Alcotest.(check bool) "no note for a file" true (read only_file = `Null);
+  let refused label response =
+    Alcotest.(check bool) label true (response |> member "errors" |> to_list <> []);
+    let body = Yojson.Safe.to_string response in
+    List.iter (fun text ->
+        Alcotest.(check bool) "no leaked contents or path" false
+          (String_util.contains_substring body text))
+      [ base_path; "첫째 줄"; "private envelope"; "private/file"; "private description" ]
+  in
+  refused "no cached note for a member"
+    (preview ~caller:(make_worker_caller ~narrowing:Auth.Unnarrowed ()) original);
+  refused "a missing original is different from no note" (preview missing);
+  let masked = judge ~retain:true "vrf-mask" [ "note:Cookie: example=private_fixture" ] in
+  let shown = read masked |> to_string in
+  Alcotest.(check bool) "masked before preview" false
+    (String_util.contains_substring shown "private_fixture");
+  let long = String.concat "" (List.init 200 (fun _ -> "날")) in
+  let clipped = judge ~retain:true "vrf-long" [ "note:" ^ long ^ "짜" ] in
+  Alcotest.(check string) "the cut is in characters" long (read clipped |> to_string)
+
 let test_harness_health_validation_and_cache () =
   with_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
@@ -1479,6 +1563,8 @@ let suites =
             `Quick test_harness_health_validation_and_cache
       ; test_case "administrators see the latest correction per submission"
             `Quick test_harness_corrections
+      ; test_case "only an administrator can preview a selected submission"
+            `Quick test_harness_submission_preview
       ; test_case "bounded 64-entry cache deterministically evicts oldest entry"
             `Quick test_harness_health_cache_bounded_eviction
       ] )

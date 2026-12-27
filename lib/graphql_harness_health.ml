@@ -472,6 +472,28 @@ let harness_verdict_row_typ =
    decisions on the administrator read and expose neither the labeler nor
    their free-form reason. *)
 let corrections_field =
+  (* Opening the list does not load any review bodies. A preview names
+     one of the same verdicts that produced this administrator response. *)
+  let submitted_note =
+    Schema.io_field "submittedNote" ~typ:Schema.string
+      ~args:Arg.[ arg "notesHash" ~typ:(non_null string) ]
+      ~resolve:(fun _ (config, rows, _) notes_hash ->
+        let same ((verdict : Eval_calibration.verdict_record), _) =
+          String.equal (verdict.notes_hash :> string) notes_hash
+        in
+        match List.find_opt same rows with
+        | None -> Error (Gql_field_error.Failed "This submission is not in the recent verdicts")
+        | Some (verdict, _) ->
+            Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+              match Harness_submission.read ~config verdict with
+              | Ok note -> Ok (note : Harness_submission.t option :> string option)
+              | Error Harness_submission.Original_missing ->
+                  Error (Gql_field_error.Failed "The original review is missing")
+              | Error (Harness_submission.Original_unreadable | Harness_submission.Note_unreadable) ->
+                  Error (Gql_field_error.Failed "The submitted note could not be read")
+              | Error Harness_submission.Original_mismatch ->
+                  Error (Gql_field_error.Failed "The original review does not match this submission")))
+  in
   let label_typ =
     Schema.obj "HarnessHumanLabel"
       ~fields:
@@ -490,7 +512,7 @@ let corrections_field =
     Schema.obj "HarnessCorrection"
       ~fields:
         [ Schema.field "verdict" ~typ:(Schema.non_null harness_verdict_row_typ)
-            ~args:Arg.[] ~resolve:(fun _ (row, _) -> row)
+            ~args:Arg.[] ~resolve:(fun _ (row, _) -> verdict_row row)
         ; Schema.field "latestReadableLabel" ~typ:label_typ
             ~args:Arg.[] ~resolve:(fun _ (_, label) -> label)
         ]
@@ -499,9 +521,10 @@ let corrections_field =
     Schema.obj "HarnessCorrections"
       ~fields:
         [ Schema.field "recent" ~typ:(Schema.non_null (Schema.list (Schema.non_null correction_typ)))
-            ~args:Arg.[] ~resolve:(fun _ (rows, _) -> rows)
+            ~args:Arg.[] ~resolve:(fun _ (_, rows, _) -> rows)
         ; Schema.field "unreadableRecordCount" ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[] ~resolve:(fun _ (_, count) -> count)
+            ~args:Arg.[] ~resolve:(fun _ (_, _, count) -> count)
+        ; submitted_note
         ]
   in
   let field = "harnessCorrections" in
@@ -510,19 +533,15 @@ let corrections_field =
       let open Result.Syntax in
       let* live = Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field in
       Graphql_request_context.taint_response_cache live;
-      let base_path = live.Graphql_request_context.workspace_config.base_path in
+      let config = live.Graphql_request_context.workspace_config in
       Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        match Eval_calibration.read_evaluator_window ~base_path () with
+        match Eval_calibration.read_evaluator_window ~base_path:config.base_path () with
         | Error error ->
           Log.Server.warn "harnessCorrections: %s" (Dated_jsonl.read_error_to_string error);
           Error (Gql_field_error.Failed "Check the verdict directory, date file names and read permissions")
         | Ok window ->
-          let recent =
-            Eval_calibration.latest_judgments window
-            |> recent_first fst
-            |> List.map (fun (machine, label) -> verdict_row machine, label)
-          in
-          Ok (recent, window.unreadable_rows)))
+          let recent = Eval_calibration.latest_judgments window |> recent_first fst in
+          Ok (config, recent, window.unreadable_rows)))
 
 let harness_health_snapshot_typ =
   Schema.obj "HarnessHealthSnapshot"

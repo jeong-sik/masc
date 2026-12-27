@@ -4,12 +4,14 @@ import { useEffect, useState, type ChangeEvent } from 'react'
 import './design-draft.css'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
-import { designStoryLink } from '../../routes/paths'
-import type { Draft, DraftPromise } from './design-answers'
+import { designDraftLink, designStoryLink } from '../../routes/paths'
+import { navigate } from '../../routes/router'
+import type { Draft, DraftPromise, MixApplied } from './design-answers'
 import type { Board } from './design-board'
 import { whyNoPicture } from './design-frames'
 import { DesignDifference } from './design-difference'
 import { DesignAlone, DesignFrames, DesignHelpToggle, DesignPinToggle, DesignThumbs, DesignZoom } from './design-look'
+import { DesignMix } from './design-mix'
 import { DesignWord } from './design-pinning'
 import { ReferenceEditor, referenceOf, type Reference, type ReferenceImage } from './design-reference'
 import { RevisionRequest } from './design-revision'
@@ -64,7 +66,7 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
   const { sheets, frames, frame, setFrame, tall, stand, pinning } = useSheets(
     board, lot, drafts.length - 1, n => ({ name: `시안 ${n}`, number: n }), image, initialFrame,
   )
-  const [open, setOpen] = useState<'findings' | 'reference' | 'revision' | null>(null)
+  const [open, setOpen] = useState<'findings' | 'reference' | 'revision' | 'mix' | null>(null)
   const displayed = draft.shots.find(shot => shot.frame === frame)
   const previous = before?.shots.find(shot => shot.frame === frame)
   const missing = whyNoPicture(draft)
@@ -111,6 +113,18 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
           onUse=${(value: Reference | null) => { setOpen(null); onUse(value, frame) }} />`}
       ${pinning.pointed === null && open === 'revision' && html`
         <${RevisionRequest} board=${board} design=${design} draft=${draft.n} reference=${reference} />`}
+      ${missing === null && pinning.pointed === null && open === 'mix' && html`
+        <${DesignMix}
+          board=${board}
+          design=${design}
+          draft=${draft}
+          initialDonor=${before?.n ?? null}
+          onCreated=${(created: MixApplied) => {
+            setOpen(null)
+            void board.store.readDesign(design.design)
+            navigate(designDraftLink(installationId, design.design, created.draft, { compare: draft.n, frame }))
+          }}
+        />`}
       ${missing === null && pinning.pointed === null && open === 'findings' && html`
         <${Findings} draft=${draft} />
         ${before && previous?.render && displayed?.render && html`
@@ -123,7 +137,7 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
         </a>
         ${sheets.length > 1 && html`<${DesignThumbs} shelf=${shelf} sheets=${sheets} stand=${stand} chosen=${null} />`}
         <${DesignFrames} frames=${frames} frame=${frame} onFrame=${setFrame} />
-        ${open !== 'revision' && html`
+        ${open !== 'revision' && open !== 'mix' && html`
           <${DesignAlone} stand=${stand} />
           <${DesignZoom} stand=${stand} />
           <${DesignPinToggle} stand=${stand} />
@@ -134,6 +148,11 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
               <button type="button" className="db-key db-soft" aria-expanded=${open === 'findings'}
                 onClick=${() => setOpen(open === 'findings' ? null : 'findings')}>
                 ${open === 'findings' ? '접기' : '자세히'}
+              </button>`}
+            ${missing === null && html`
+              <button type="button" className="db-key db-soft" aria-expanded=${open === 'mix'}
+                onClick=${() => setOpen(open === 'mix' ? null : 'mix')}>
+                ${open === 'mix' ? '섞기 접기' : '섞기'}
               </button>`}
             <button type="button" className="db-key" aria-expanded=${open === 'revision'}
               onClick=${() => {

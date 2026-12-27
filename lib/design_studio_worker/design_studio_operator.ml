@@ -6,7 +6,9 @@ module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
 module Engine = Design_studio_engine
 module Exports = Design_studio_exports
+module Foundation = Design_studio_foundation
 module Kit = Design_studio_kit
+module Mix = Design_studio_mix
 module Pins = Design_studio_pins
 module Places = Design_studio_places
 module Ports = Design_studio_ports
@@ -29,13 +31,15 @@ type reading =
   | Design of { design : string; from : int }
   | Picture of { sha : string; from : int }
   | Inspect of { design : string; place : Pins.place; picture : string }
-
   | Compare of { design : string; frame : string; before : comparison_side; after : comparison_side }
+  | Foundation of Mix.parent_pin
+  | Mix_preview of Mix.mix_request
 
 type act =
   | Pin of { design : string; place : Pins.place; picture : string option; say : string }
   | Unpin of { design : string; id : int }
   | Reader of { design : string; keeper : string; enabled : bool }
+  | Mix_apply of Mix.mix_request
 
 type asked =
   | Read of reading
@@ -51,7 +55,38 @@ let kinds = Argument_shape.(
     let place = let+ draft = need "draft" from_one and+ frame = need "frame" text and+ x = need "x" count
       and+ y = need "y" count in
       { Pins.draft; frame; x; y } in
-    let side = closed (let+ draft = need "draft" from_one and+ render = need "render" Words.sha in { draft; render }) in [
+    let side = closed (let+ draft = need "draft" from_one and+ render = need "render" Words.sha in { draft; render }) in
+    let amend_entry = closed (let+ name = need "name" text and+ value = need "value" text in name, value) in
+    let mix_fields =
+      that
+        (fun (design, base_draft, base_render, donor_design, donor_draft, donor_render, facets, amend, note) ->
+           let facets = Option.value facets ~default:[] in
+           let amend = Option.value amend ~default:[] in
+           let note = Option.value note ~default:"" in
+           let base = { Mix.design; draft = base_draft; render = base_render } in
+           match donor_design, donor_draft, donor_render with
+           | None, None, None ->
+             if facets <> [] then Error "facets require donor_draft and donor_render"
+             else Ok { Mix.base; donor = None; facets; amend; note }
+           | donor_design, Some donor_draft, Some donor_render ->
+             let donor =
+               { Mix.design = Option.value donor_design ~default:design; draft = donor_draft; render = donor_render }
+             in
+             Ok { Mix.base; donor = Some donor; facets; amend; note }
+           | Some _, None, None
+           | (Some _ | None), Some _, None
+           | (Some _ | None), None, Some _ ->
+             Error "donor_draft and donor_render must be sent together")
+        (let+ design = design
+         and+ base_draft = need "base_draft" from_one
+         and+ base_render = need "base_render" text
+         and+ donor_design = may "donor_design" Exports.of_a_design
+         and+ donor_draft = may "donor_draft" from_one
+         and+ donor_render = may "donor_render" text
+         and+ facets = may "facets" (many Foundation.facet)
+         and+ amend = may "amend" (many amend_entry)
+         and+ note = may "note" (at_most 200) in
+         design, base_draft, base_render, donor_design, donor_draft, donor_render, facets, amend, note) in [
       "board", reads (let+ from = from "offset" in Front { from });
       "design", reads (let+ design = design and+ from = from "offset" in Design { design; from });
       "picture", reads (let+ sha = need "sha" Words.sha and+ from = from "from" in Picture { sha; from });
@@ -60,11 +95,15 @@ let kinds = Argument_shape.(
       "compare", reads (let+ design = design and+ frame = need "frame" text
                         and+ before = need "before" side and+ after = need "after" side in
                         Compare { design; frame; before; after });
+      "foundation", reads (let+ design = design and+ draft = need "draft" from_one and+ render = need "render" text in
+                           Foundation { Mix.design; draft; render });
+      "mix_preview", reads (let+ req = mix_fields in Mix_preview req);
       "pin", does (let+ design = design and+ place = place and+ picture = may "picture" Words.sha
                    and+ say = need "say" text in Pin { design; place; picture; say });
       "unpin", does (let+ design = design and+ id = need "id" from_one in Unpin { design; id });
       "reader", does (let+ design = design and+ keeper = need "keeper" a_keeper and+ enabled = need "enabled" flag in
-                      Reader { design; keeper; enabled }) ])
+                      Reader { design; keeper; enabled });
+      "mix_apply", does (let+ req = mix_fields in Mix_apply req) ])
 
 let action = Argument_shape.(closed (need "action" (by_kind kinds)))
 
@@ -243,6 +282,17 @@ let reader (kit : Kit.t) name keeper enabled : (Yojson.Safe.t, refusal) result =
         Designs.readers db name)) in
     `Assoc [ "readers", `List (List.map (fun keeper -> `String keeper) readers) ]
 
+(* -- Mixing foundations. -- *)
+
+let mix_code = function
+  | Mix.Missing_design _ | Missing_draft _ | Parent_not_drawn _ | Render_mismatch _ | No_foundation _ -> Missing
+  | Missing_donor_for_facets | Unknown_token _ | Invalid_amend _ | Flawed_foundation _ | No_changes -> Invalid
+  | Storage _ -> Unavailable
+
+let mix_result to_json = function
+  | Ok value -> Ok (to_json value)
+  | Error err -> Error { code = mix_code err; message = Mix.error_message err }
+
 (* -- One call. -- *)
 
 let read kit = function
@@ -253,11 +303,14 @@ let read kit = function
   | Picture { sha; from } -> piece kit sha ~from
   | Inspect { design; place; picture } -> inspect kit design place picture
   | Compare { design; frame; before; after } -> compare_drawings kit design frame before after
+  | Foundation pin -> mix_result Mix.foundation_view_to_json (Mix.read_foundation kit pin)
+  | Mix_preview req -> mix_result Mix.preview_to_json (Mix.preview_mix kit req)
 
 let act kit = function
   | Pin { design; place; picture; say } -> pin kit design place picture say
   | Unpin { design; id } -> unpin kit design id
   | Reader { design; keeper; enabled } -> reader kit design keeper enabled
+  | Mix_apply req -> mix_result Mix.applied_to_json (Mix.apply_mix kit req)
 
 let reply does status result =
   let does = Lane_addon_call_context.operator_effect does in

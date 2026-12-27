@@ -36,7 +36,7 @@ none of the drafts. So the first draft shows the thing as it is, and the others 
 | `design_import` says that the file is too large | Write `room = 0` for `room = 400000` in the script. Grey fields then stand for the pictures |
 | A part is missing or grey, and it matters | `about` says why: another origin, a frame, a shadow root, too large. What stood beside a shadow root may have moved, since what it drew is gone. A list that was scrolled begins at its top again. Draw such parts after the screenshot |
 | `about` counts names with their value of now in place | Those lines keep the colours of the theme that you took. Look at the import in the other theme too, and mend what stands out |
-| Letters look different | Font files stay behind. Name the family in the foundation, or the nearest one that you have |
+| Letters look different | Font files stay behind. Give its file: `design_draw` with `from` that draft and `fonts`; see `references/hangul.md`. If there is none, name the family in the foundation, or the nearest one that you have |
 | At the other width it looks wrong | A script lays it out for one width. Take it at each width, as a design of its own |
 
 ## Then

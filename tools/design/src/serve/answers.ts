@@ -2,6 +2,7 @@
 import { fold, side } from '../board.ts'
 import { carry } from '../carry/carry.ts'
 import { tar } from '../carry/tar.ts'
+import { alike } from '../alike/alike.ts'
 import { differ } from '../difference/differ.ts'
 import { MARK, TooMuch } from '../expand.ts'
 import type { Eyes } from './browser.ts'
@@ -87,6 +88,7 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
       return { page: await bytes.put(made.page), frames: await Promise.all(made.shown.map(keep)), bounds: made.bounds, lacking: lackingIn(made), notes: [...pageless(made), ...notesOn(made)], whole: !made.unfetched.length }
     }),
     differ: async ({ before, after, marks }) => differ(await Promise.all(before.map(facts)), await Promise.all(after.map(facts)), marks),
+    alike: async ({ one, other }) => alike(await facts(one), await facts(other)),
     place: async question => placeAt(await facts(question.facts), question.x, question.y),
     inspect: async question => inspectAt(await facts(question.facts), question.x, question.y),
     look: ({ draft, frame, at, scale, state, stress, moments, cases }) => inTurn(async hand => {

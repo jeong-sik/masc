@@ -132,6 +132,20 @@ export interface Differ {
   readonly marks?: readonly (readonly [string, string])[]
 }
 
+/** How much two drawings have in common, whether or not one of them was made from the other. */
+export interface Alike {
+  readonly ask: 'alike'
+  /** The facts of a frame that both were drawn at. */
+  readonly one: Sha
+  readonly other: Sha
+}
+/**
+ * The colours that both decide for paper, ink and accent, the faces and the
+ * sizes of their letters, the corners, lines and shadows of their boxes, and
+ * their words.
+ */
+export type Aspect = 'colour' | 'type' | 'scale' | 'shape' | 'content'
+
 /** What lies at a place of a drawing that somebody pointed at. */
 export interface Place { readonly ask: 'place'; readonly facts: Sha; readonly x: number; readonly y: number }
 /** The same point as a pin, without leaving one. */
@@ -198,7 +212,7 @@ export interface Lift {
   readonly lang: string
 }
 
-export type Question = Hello | ReadFoundation | ReadChanges | ReadFrames | ReadElement | EditSheet | FetchFonts | DrawDraft | Differ | Place | Inspect | Look | Beside | Carry | Lift
+export type Question = Hello | ReadFoundation | ReadChanges | ReadFrames | ReadElement | EditSheet | FetchFonts | DrawDraft | Differ | Alike | Place | Inspect | Look | Beside | Carry | Lift
 export type Ask = Question['ask']
 
 // -- Answers. --
@@ -317,6 +331,18 @@ export interface Answers {
   readonly fonts: { readonly missing: readonly { readonly family: string; readonly why: string }[] }
   readonly draw: Drawn
   readonly differ: { readonly changes: readonly Changed[]; /** What is the same to the pixel, a line each. */ readonly same: readonly string[] }
+  readonly alike: {
+    /** How much of each is the same in both, and from how much on all of it is. What one of the two has nothing of is left out. */
+    readonly aspects: readonly { readonly aspect: Aspect; readonly share: Share; readonly from: Share }[]
+    /**
+     * How much of what stands on their first two screens has its like at the
+     * same place in the other. From `from` on both are built the same, and from
+     * `near` on one stands on the skeleton of the other. `say` is by what: the
+     * largest that is at one place, for the two in their order. Left out for a
+     * specimen, and where one of the two is a single thing, such as a picture.
+     */
+    readonly build?: { readonly share: Share; readonly from: Share; readonly near: Share; readonly say: string }
+  }
   /** Nothing is there on an empty ground. */
   readonly place: { readonly mark?: string; readonly say: string }
   /** From the outermost measured box to the element under the pointer, empty off the page content. */

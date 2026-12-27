@@ -31,7 +31,8 @@ function colourOf(text: string): Colour | undefined {
 }
 
 // Distances below which two values look the same: in OKLab, in px, and in ms.
-const SAME_COLOUR = 0.02, SAME_NUMBER = 0.01
+export const SAME_COLOUR = 0.02
+const SAME_NUMBER = 0.01
 // A paper with a tint of its own lies up to here from the white that is written out in its place. On 64 pages
 // that models drew, 346 written colours looked like no name of their page. 176 of them had one nearer than
 // this, and by eye few of the others were meant to be the name that was the nearest.

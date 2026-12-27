@@ -4,7 +4,7 @@ import { isAbsolute } from 'node:path'
 import { NAME, VERSION } from '../carry/carry.ts'
 import { FACETS, type Sort } from '../foundation.ts'
 import type {
-  Ask, Beside, Carry, Case, CustomFont, Differ, Draft, DrawDraft, EditSheet, FetchFonts, Foundation, Hello, Lift, Line, Look, Picture, Piece, Place, Question,
+  Alike, Ask, Beside, Carry, Case, CustomFont, Differ, Draft, DrawDraft, EditSheet, FetchFonts, Foundation, Hello, Lift, Line, Look, Picture, Piece, Place, Question,
   Inspect, ReadChanges, ReadElement, ReadFoundation, ReadFrames, SheetEdit, State, Stress,
 } from '../protocol.ts'
 import { isSha } from '../store.ts'
@@ -134,6 +134,7 @@ const questions: { readonly [A in Ask]: Read<Extract<Question, { readonly ask: A
   fonts: record<FetchFonts>({ ask: one('fonts'), draft }),
   draw: record<DrawDraft>({ ask: one('draw'), draft, frames: list(text, 1), brief: text }),
   differ: record<Differ>({ ask: one('differ'), before: list(sha, 1), after: list(sha, 1), marks: maybe(list(pair)) }),
+  alike: record<Alike>({ ask: one('alike'), one: sha, other: sha }),
   place: record<Place>({ ask: one('place'), facts: sha, x: whole(0), y: whole(0) }),
   inspect: record<Inspect>({ ask: one('inspect'), facts: sha, x: whole(0), y: whole(0) }),
   look: record<Look>({

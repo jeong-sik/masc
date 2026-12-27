@@ -19,7 +19,7 @@ export interface Edges {
 }
 
 const SHOWN = /^(background-color|background-image|border|box-shadow|outline)/
-const PICTURES = new Set(['svg', 'img', 'picture', 'video', 'canvas'])
+export const PICTURES: ReadonlySet<string> = new Set(['svg', 'img', 'picture', 'video', 'canvas'])
 /** A browser draws these itself, and no style tells of it. */
 const TICKS = /^(checkbox|radio|range)$/i, BARS = new Set(['progress', 'meter'])
 /** Somebody sees where it begins and ends. */

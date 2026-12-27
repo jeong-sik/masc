@@ -1073,21 +1073,14 @@ let validate_accepted_source_terminal
       else Error "source-terminal ACK receipt does not match source payload")
 ;;
 
-let validate_transition = function
-  | Cancel_accepted cancellation -> validate_accepted_cancellation cancellation
-  | Transfer_accepted transfer -> validate_accepted_transfer transfer
-  | Ack_source_terminal source_terminal ->
-    validate_accepted_source_terminal source_terminal
-;;
-
 let transition_kind_of = function
   | Cancel_accepted _ -> Keeper_event_queue_transition_laws.TK_Cancel
   | Transfer_accepted _ -> Keeper_event_queue_transition_laws.TK_Transfer
   | Ack_source_terminal _ -> Keeper_event_queue_transition_laws.TK_Ack_terminal
 ;;
 
-(* Pure receipt-vs-stimuli invariant shared by the live pending-transition
-   path and the persist decode boundary. *)
+(* Pure receipt-vs-stimuli invariant shared by the persist decode boundary
+   and the replay of a committed entry. *)
 let validate_transition_for_stimuli transition stimuli =
   let source_matches =
     match stimuli with
@@ -1133,6 +1126,8 @@ let receipt_for_pending_transition ~applied_at ~transition =
   }
 ;;
 
+(* The caller has judged [transition], and [source] is the one pending row
+   that equals the source it names. *)
 let apply_pending_transition ~applied_at ~transition ~source ~pending state =
   if not (Float.is_finite applied_at)
   then Error "event queue transition application time must be finite"
@@ -1143,8 +1138,6 @@ let apply_pending_transition ~applied_at ~transition ~source ~pending state =
          "event queue transition outbox capacity reached (%d)"
          max_transition_outbox_entries)
   else
-    let* () = validate_transition transition in
-    let* () = validate_transition_for_stimuli transition [ source ] in
     let receipt = receipt_for_pending_transition ~applied_at ~transition in
     let state = with_pending pending state in
     let last_non_immediate_served =

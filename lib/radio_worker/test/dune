@@ -1,4 +1,4 @@
 (test
  (name test_radio_configure)
- (libraries alcotest otoml unix yojson masc.fs_compat masc.radio_search masc.radio_sounds
+ (libraries alcotest otoml unix yojson masc.fs_compat masc.radio_newsroom masc.radio_search masc.radio_sounds
   masc.radio_station masc.radio_store masc.radio_worker))

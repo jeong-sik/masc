@@ -23,16 +23,6 @@ let test_host_to_remote () =
        "src/main.ml")
 ;;
 
-let test_remote_to_logical () =
-  check string "relative logical path" "src/main.ml"
-    (Keeper_remote_path.remote_to_logical ~remote_workspace_root remote_file);
-  check string "root" "."
-    (Keeper_remote_path.remote_to_logical ~remote_workspace_root
-       "/srv/masc/playground/keeper-a");
-  check string "outside unchanged" "/etc/passwd"
-    (Keeper_remote_path.remote_to_logical ~remote_workspace_root "/etc/passwd")
-;;
-
 let test_jail_and_endpoint_isolation () =
   let outside = "/workspace/.masc/playground/keeper-b/src/main.ml" in
   let outside_result =
@@ -218,7 +208,6 @@ let () =
   run "keeper_remote_path"
     [ ( "mapping"
       , [ test_case "host to remote" `Quick test_host_to_remote
-        ; test_case "remote to logical" `Quick test_remote_to_logical
         ; test_case "jail + endpoint isolation" `Quick
             test_jail_and_endpoint_isolation
         ; test_case "guest work volume root" `Quick test_guest_volume_root

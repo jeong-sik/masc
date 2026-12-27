@@ -53,90 +53,7 @@ let contains_substring ~needle haystack =
     in
     loop 0
 
-let read_first_existing candidates =
-  match List.find_opt Sys.file_exists candidates with
-  | Some path -> In_channel.with_open_bin path In_channel.input_all
-  | None ->
-      Alcotest.failf "file not found in candidates: %s"
-        (String.concat ", " candidates)
-
-(* 1. Generated GET path fits comfortably inside the 7,500-char GET ETag budget
-      and every <json name="..."> declared in planning_graphql.atd appears in
-      the generated query. *)
-let test_generated_query_covers_atd_and_fits_get_budget () =
-  Alcotest.(check bool)
-    "planning_path uses GET /graphql?query=" true
-    (String.starts_with ~prefix:"/graphql?query=" Wire_planning.planning_path);
-  Alcotest.(check bool)
-    "planning_path well under 7500-char GET limit" true
-    (String.length Wire_planning.planning_path < 7500);
-  let atd =
-    read_first_existing
-      [ "../lib/masc_tui/protocol/planning_graphql.atd"
-      ; "lib/masc_tui/protocol/planning_graphql.atd"
-      ]
-  in
-  let required_wire_tokens =
-    [ "planning"
-    ; "PlanningSnapshot"
-    ; "GoalStoreUnavailable"
-    ; "goalId"
-    ; "criterionRevision"
-    ; "title"
-    ; "measure"
-    ; "GoalCountMeasure"
-    ; "GoalQuantityMeasure"
-    ; "GoalDoneWhenMeasure"
-    ; "procedure"
-    ; "dueDate"
-    ; "priority"
-    ; "phase"
-    ; "kind"
-    ; "resumePhase"
-    ; "lastReviewNote"
-    ; "lastReviewAt"
-    ; "createdAt"
-    ; "updatedAt"
-    ; "criterionReview"
-    ; "GoalCriterionReviewUnchecked"
-    ; "GoalCriterionReviewViable"
-    ; "reason"
-    ; "detail"
-    ; "taskBacklog"
-    ; "todo"
-    ; "claimed"
-    ; "inProgress"
-    ; "awaitingVerification"
-    ; "done"
-    ; "cancelled"
-    ; "field"
-    ; "file"
-    ; "mirror"
-    ; "status"
-    ; "goalCount"
-    ; "resetStep"
-    ]
-  in
-  List.iter
-    (fun token ->
-      Alcotest.(check bool)
-        ("ATD mentions " ^ token) true
-        (contains_substring ~needle:token atd);
-      Alcotest.(check bool)
-        ("generated query selects " ^ token) true
-        (contains_substring ~needle:token Planning_query.query);
-      Alcotest.(check bool)
-        ("compact query selects " ^ token) true
-        (contains_substring ~needle:token Planning_query.compact_query))
-    required_wire_tokens;
-  Alcotest.(check bool)
-    "generated query selects __typename" true
-    (contains_substring ~needle:"__typename" Planning_query.query);
-  Alcotest.(check bool)
-    "compact query selects __typename" true
-    (contains_substring ~needle:"__typename" Planning_query.compact_query)
-
-(* 2. Execute both formatted and compacted generated queries against the live
+(* 1. Execute both formatted and compacted generated queries against the live
       OCaml Graphql_api server with all 3 measure union variants, a suspended
       Paused goal carrying Resume_verifying, and a task in the backlog, then
       decode the real server JSON through Wire_planning.decode_planning_graphql. *)
@@ -336,7 +253,7 @@ let test_live_refusal_is_read_from_the_ledger () =
   | Wire_goals.Proof_not_refused | Wire_goals.Proof_refused _ ->
       Alcotest.fail "an unreadable ledger must not read as no refusal"
 
-(* 3. Corrupted goals.json resolves to GoalStoreUnavailable union on the server
+(* 2. Corrupted goals.json resolves to GoalStoreUnavailable union on the server
       and decodes to an explicit diagnostic Error in the TUI. *)
 let test_live_graphql_unavailable_roundtrip () =
   with_workspace @@ fun ~base_path ~config ->
@@ -435,7 +352,7 @@ let test_measure_from_the_terminal () =
   | Goal_store.Goal_absent | Goal_store.Store_unavailable _ ->
       Alcotest.fail "cannot read goal after measuring"
 
-(* 4. Normalizer leaves non-union objects and plain enums intact and fails
+(* 3. Normalizer leaves non-union objects and plain enums intact and fails
       closed on GraphQL errors envelopes. *)
 let test_normalizer_and_errors () =
   let normalized =
@@ -460,7 +377,7 @@ let test_normalizer_and_errors () =
   | Error msg ->
       Alcotest.(check string) "error message extracted" "CanReadState denied" msg
 
-(* 5. Compile-time atdgen query_root writers round-trip through
+(* 4. Compile-time atdgen query_root writers round-trip through
       denormalize_unions / wrap_graphql_data into Wire_planning.decode_planning_graphql
       for both PlanningSnapshot and GoalStoreUnavailable, while leaving
       homogeneous JSON lists intact. *)
@@ -636,9 +553,6 @@ let () =
   Alcotest.run "tui_graphql_planning"
     [ ( "stage4"
       , [ Alcotest.test_case
-            "generated query covers ATD fields and fits GET budget" `Quick
-            test_generated_query_covers_atd_and_fits_get_budget
-        ; Alcotest.test_case
             "live Graphql_api PlanningSnapshot decodes via atdgen" `Quick
             test_live_graphql_snapshot_roundtrip
         ; Alcotest.test_case

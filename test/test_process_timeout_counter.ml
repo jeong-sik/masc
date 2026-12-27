@@ -141,15 +141,6 @@ let test_stage_isolation () =
     (counter_for ~program ~timeout_sec ~origin:Timeout_origin.Command ())
 ;;
 
-let test_stage_label_vocabulary () =
-  (* Pin the wire-format label strings so a future rename surfaces here
-     and not as a silent dashboard regression. *)
-  Alcotest.(check string) "spawn label" "spawn"
-    (Timeout_origin.to_label Timeout_origin.Spawn);
-  Alcotest.(check string) "command label" "command"
-    (Timeout_origin.to_label Timeout_origin.Command)
-;;
-
 (* Pin the boundary semantics + label vocabulary so a future refactor
    that drifts [of_seconds] thresholds or [to_label] strings surfaces
    as a test failure here, not as a silent dashboard regression. *)
@@ -196,12 +187,6 @@ let () =
       , [ Alcotest.test_case "programs isolated" `Quick test_program_isolation
         ; Alcotest.test_case "timeout_sec isolated" `Quick test_timeout_sec_isolation
         ; Alcotest.test_case "stages isolated" `Quick test_stage_isolation
-        ] )
-    ; ( "stage_labels"
-      , [ Alcotest.test_case
-            "stage label vocabulary stable"
-            `Quick
-            test_stage_label_vocabulary
         ] )
     ; ( "bucket_matrix"
       , [ Alcotest.test_case

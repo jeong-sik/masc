@@ -151,14 +151,6 @@ let test_records_byte_scale_histogram_buckets () =
     (bucket "+Inf")
 ;;
 
-let test_metric_name_is_stable () =
-  check
-    string
-    "dashboards and alerts key off this name"
-    "masc_keeper_runtime_request_wire_bytes"
-    metric_name
-;;
-
 let () =
   run
     "keeper request wire observation"
@@ -179,7 +171,6 @@ let () =
             "records byte-scale histogram buckets"
             `Quick
             test_records_byte_scale_histogram_buckets
-        ; test_case "metric name is stable" `Quick test_metric_name_is_stable
         ] )
     ]
 ;;

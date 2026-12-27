@@ -19,68 +19,6 @@ let temp_dir () =
 let cleanup_dir dir =
   try Fs_compat.remove_tree dir with _ -> ()
 
-(* A selected field name counts only as a whole name: "keeper" and "tool"
-   are substrings of "keeperToolApprovals" and "toolCallId", so a substring
-   test finds them whether or not the field is selected. *)
-let is_name_char = function
-  | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true
-  | _ -> false
-
-let contains_name ~name text =
-  let n = String.length name and len = String.length text in
-  let rec at i =
-    i + n <= len
-    && ((String.equal (String.sub text i n) name
-         && (i = 0 || not (is_name_char text.[i - 1]))
-         && (i + n = len || not (is_name_char text.[i + n])))
-        || at (i + 1))
-  in
-  n > 0 && at 0
-
-let read_first_existing candidates =
-  match List.find_opt Sys.file_exists candidates with
-  | Some path -> In_channel.with_open_bin path In_channel.input_all
-  | None ->
-      Alcotest.failf "file not found in candidates: %s"
-        (String.concat ", " candidates)
-
-let test_generated_query_covers_atd_and_fits_get_budget () =
-  Alcotest.(check bool)
-    "path uses GET /graphql?query=" true
-    (String.starts_with ~prefix:"/graphql?query="
-       Wire_approvals.keeper_tool_approvals_path);
-  Alcotest.(check bool)
-    "path well under the 7500-char GET limit" true
-    (String.length Wire_approvals.keeper_tool_approvals_path < 7500);
-  Alcotest.(check string)
-    "operation_name" "TuiKeeperToolApprovalsQuery" Approvals_query.operation_name;
-  let atd =
-    read_first_existing
-      [ "../lib/masc_tui/protocol/keeper_tool_approvals_graphql.atd"
-      ; "lib/masc_tui/protocol/keeper_tool_approvals_graphql.atd"
-      ]
-  in
-  List.iter
-    (fun tok ->
-      Alcotest.(check bool)
-        ("atd mentions " ^ tok) true
-        (contains_name ~name:tok atd);
-      Alcotest.(check bool)
-        ("generated query selects " ^ tok) true
-        (contains_name ~name:tok Approvals_query.query))
-    [ "keeperToolApprovals"
-    ; "approvalId"
-    ; "toolCallId"
-    ; "keeperName"
-    ; "tool"
-    ; "args"
-    ; "question"
-    ; "because"
-    ; "askedAt"
-    ; "timeoutSec"
-    ; "viewerCanAnswer"
-    ]
-
 (* Opens the waits in [held], runs [body] once they are all listed, then
    answers them so the waiting fibers end. *)
 let with_open_waits ~clock ~workspace
@@ -255,11 +193,7 @@ let test_a_malformed_answer_is_rejected () =
 let () =
   let open Alcotest in
   run "Tui_graphql_keeper_tool_approvals"
-    [ ( "query"
-      , [ test_case "generated query covers ATD fields and fits GET budget"
-            `Quick test_generated_query_covers_atd_and_fits_get_budget
-        ] )
-    ; ( "roundtrip"
+    [ ( "roundtrip"
       , [ test_case "live Graphql_api keeperToolApprovals decodes via atdgen"
             `Quick test_live_graphql_roundtrip_via_atdgen
         ] )

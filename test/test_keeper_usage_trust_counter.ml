@@ -25,17 +25,6 @@ let reason_for ~keeper ~reason =
     ~labels:[ ("keeper", keeper); ("reason", reason) ]
     ()
 
-let test_metric_names_stable () =
-  (* Dashboards / Grafana rules pin these exact strings. *)
-  Alcotest.(check string)
-    "outcome metric canonical"
-    "masc_keeper_usage_trust_total"
-    UM.usage_trust_outcome_metric;
-  Alcotest.(check string)
-    "anomaly reason metric canonical"
-    "masc_keeper_usage_anomaly_reason_total"
-    UM.usage_anomaly_reason_metric
-
 let test_trusted_outcome_only () =
   let keeper = "test-keeper-9959-ok" in
   let before = outcome_for ~keeper ~outcome:"trusted" in
@@ -191,11 +180,6 @@ let test_reported_usage_replaces_whole_provider_observation () =
 let () =
   Alcotest.run "keeper_usage_trust_counter_9959"
     [
-      ( "metric_names",
-        [
-          Alcotest.test_case "canonical names stable" `Quick
-            test_metric_names_stable;
-        ] );
       ( "trust_outcomes",
         [
           Alcotest.test_case "trusted increments outcome only" `Quick

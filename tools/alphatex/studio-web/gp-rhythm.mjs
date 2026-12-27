@@ -1,4 +1,5 @@
 import { keepTies, relocateEvents, writtenBeats } from './gp-continuity.mjs'
+import { copyHarmony } from './gp-harmony-edit.mjs'
 import { attr, child, field, gpPlace, integer, one, refs, textOf } from './gp-tree.mjs'
 
 export const durations = { Whole: '온음표', Half: '2분', Quarter: '4분', Eighth: '8분',
@@ -136,6 +137,7 @@ export function editMeasure(index, op) {
       if (op === 'insert') one(copy, 'Fermatas')?.remove()
       tree.setLinks(copy, 'Bars', refs(copy, 'Bars').map(id => anotherBar(tree, id, op === 'insert')))
       current.after(copy)
+      if (op === 'duplicate') copyHarmony(tree, current, tree, copy)
       relocateEvents(tree, index + 1, 1)
     } else throw new Error('마디 편집 방법을 선택하세요.')
     return ({ score }) => {

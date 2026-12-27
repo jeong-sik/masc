@@ -1,5 +1,6 @@
 import { append, attr, field, gpTree, one, refs } from './gp-tree.mjs'
 import { alignVoices } from './gp-rhythm.mjs'
+import { copyHarmony } from './gp-harmony-edit.mjs'
 import { relocateEvents } from './gp-continuity.mjs'
 import { arrangeEvents, copyEvents } from './gp-range-events.mjs'
 import { checkInstruments, checkWritten, insertion, instruments, rememberBars, selection } from './gp-range-structure.mjs'
@@ -44,6 +45,7 @@ export function copyWritten({ archiveId, tree, score }, first, last, { cut = fal
   const bars = append(doc.documentElement, 'MasterBars')
   for (const master of tree.masters.slice(first, end)) bars.appendChild(doc.importNode(master, true))
   const snapshot = gpTree(doc)
+  snapshot.masters.forEach((master, i) => copyHarmony(tree, tree.masters[first + i], snapshot, master))
   transfer(tree, snapshot, snapshot.masters)
   const block = Object.freeze({ first, last, length: end - first })
   clips.set(block, {
@@ -67,7 +69,10 @@ function arrange(tree, score, pieces, deleting) {
   for (const { start, end, clip } of spans) {
     const rows = clip ? clip.tree.masters.map(master => tree.doc.importNode(master, true))
       : tree.masters.slice(start, end)
-    if (clip) transfer(clip.tree, tree, rows)
+    if (clip) {
+      rows.forEach((master, i) => copyHarmony(clip.tree, clip.tree.masters[i], tree, master))
+      transfer(clip.tree, tree, rows)
+    }
     const entries = clip ? clip.written : rememberBars(score, start, end)
     if (entries.length !== end - start || entries.length !== rows.length)
       throw new Error('원본과 읽어 들인 악보의 마디 수가 달라 편집을 취소했습니다.')

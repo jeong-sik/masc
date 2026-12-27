@@ -66,14 +66,14 @@ export function Body({ linkedJob, linkedAccount }: {
           ${mayChange && html`<${SettingsLink} page="answers" className="mdl-link" />`}
         </div>
       </div>
-      ${shown.orders.length > 0 && html`<${Seek} />`}
-      ${mayChange && html`
-        <div className="mdl-head-acts" onKeyDown=${preventRepeatedEnter}>
+      <div className="mdl-head-acts" onKeyDown=${preventRepeatedEnter}>
+        ${shown.orders.length > 0 && html`<${Seek} />`}
+        ${mayChange && html`
           <${Ways} />
           ${everyStep(stored).length > 0 && html`<button type="button" className="btn-ghost" onClick=${() => setReplaces(true)}>${say('모든 곳에서 모델 바꾸기', 'Replace a model everywhere')}</button>`}
           <button type="button" className="btn-ghost" data-focus-home onClick=${() => openConnect()}>${say('모델 계정 연결', 'Connect a model account')}</button>
-        </div>
-      `}
+        `}
+      </div>
     <//>
     <${Blocked} />
     ${!mayChange && html`<p className="mdl-hint">${say('보기만 할 수 있습니다. 바꾸려면 관리자에게 부탁하세요.', 'You can look but not change anything. Ask an administrator to change it.')}</p>`}

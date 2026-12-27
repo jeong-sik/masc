@@ -270,8 +270,9 @@ const tasks = {
     await page.keyboard.press('/')
     await type(words)
     const status = await read(page.locator('.mdl > [role=status]'))
+    const folds = await read(page.locator('.mdl-orders > .mdl-fold'))
     const marked = await page.locator('.mdl [data-found]').count()
-    return { page_px: before, then_px: await tall(), status, marked, in_sight: await read(page.getByTestId('models-order').filter({ visible: true }).locator('h3')) }
+    return { page_px: before, then_px: await tall(), status, folds, marked, in_sight: await read(page.getByTestId('models-order').filter({ visible: true }).locator('h3')) }
   },
   'drag-keeper': async ({ keeper: name, to }) => {
     await menu()

@@ -35,7 +35,7 @@
 .mdl-leads .mdl-link { color: var(--fg-2); text-decoration: none; }
 .mdl-leads .mdl-link:hover { color: var(--fg-1); text-decoration: underline; }
 .mdl-jump-accounts { display: none; }
-.mdl-head-acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.mdl-head-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .mdl-seek { flex: 0 1 240px; }
 /* What was looked for, in a card that has more than that. */
 :is(.mdl-step, .mdl-keeper)[data-found="true"]:not(:focus-visible) { outline: 1px solid var(--info-border); outline-offset: 1px; }
@@ -312,7 +312,7 @@ button.mdl-step[data-tone="now"]:hover { background: color-mix(in oklab, var(--i
   .mdl-jump-accounts { display: inline; }
 }
 @container models (max-width: 560px) {
-  .mdl-head-says, .mdl-seek { flex-basis: 100%; }
+  .mdl-head-says, .mdl-head-acts, .mdl-seek { flex-basis: 100%; }
   .mdl-card { padding: var(--sp-3); }
   .mdl-section-head > .pm-wrap { margin-inline-start: calc(-1 * var(--sp-2)); }
   .mdl-chain { display: grid; grid-template-columns: minmax(0, 1fr) auto; }

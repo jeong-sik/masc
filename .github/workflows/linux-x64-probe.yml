@@ -54,7 +54,8 @@ jobs:
     if: inputs.target == 'dashboard-looks'
     name: Exercise dashboard themes in ${{ inputs.dashboard_browser }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Keep the full set of animated desktop routes on Playwright WebKit.
+    timeout-minutes: ${{ inputs.dashboard_browser == 'webkit' && 60 || 30 }}
     env:
       DASHBOARD_BROWSER: ${{ inputs.dashboard_browser }}
     steps:
@@ -87,10 +88,10 @@ jobs:
         working-directory: dashboard
         run: |
           gallery=(pnpm exec tsx e2e/theme-gallery.mjs --built --browser "$DASHBOARD_BROWSER")
-          if [ "$DASHBOARD_BROWSER" = chromium ]; then
-            "${gallery[@]}"
-          else
+          if [ "$DASHBOARD_BROWSER" = firefox ]; then
             LIBGL_ALWAYS_SOFTWARE=1 xvfb-run --auto-servernum "${gallery[@]}" --headed
+          else
+            "${gallery[@]}"
           fi
       - name: Upload the views reached before success or failure
         if: ${{ !cancelled() }}

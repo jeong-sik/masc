@@ -1,7 +1,11 @@
 import { append, attr, field, gpTree, integer, one, refs } from './gp-tree.mjs'
-import { alignVoices } from './gp-rhythm.mjs'
+import { alignVoices, rest, writeRhythm } from './gp-rhythm.mjs'
+import { ordinaryRests } from './gp-capacity.mjs'
+import { writtenDuration } from './gp-beat-check.mjs'
+import { quarterLength } from './musicxml-note.mjs'
+import { ticksPerQuarter } from '../score-performance.mjs'
 import { rowTransfer } from './gp-transfer.mjs'
-import { checkVoices } from './gp-voice-assist-check.mjs'
+import { checkVoices, rhythm as rhythmFields } from './gp-voice-assist-check.mjs'
 import { spans, writtenRow } from './gp-beat-clip-links.mjs'
 import { copyModel, partOf, pitchPlan, writePositions } from './gp-beat-clip-pitch.mjs'
 
@@ -49,6 +53,7 @@ function silent(tree, rhythm, beat, model) {
   tree.setLinks(pulse, 'Rhythms', [rhythm])
   const expected = new model.Beat()
   expected.dynamics = model.DynamicValue.MF
+  expected.meterRest = beat.isFullBarRest ? quarterLength(beat) : beat.meterRest
   // Cuts keep the original onset. Pasted rests follow the destination.
   for (const key of ['duration', 'dots', 'tupletNumerator', 'tupletDenominator', 'playbackStart', 'playbackDuration'])
     expected[key] = beat[key]
@@ -97,7 +102,52 @@ function repeatBeats(tree, clip, plan, rests, times, rows, model) {
   return items
 }
 
-function apply(tree, score, { rows, voice, retimed }, items) {
+// A lone whole rest inherits its measure. Once we add another beat it
+// would last four quarters, even in 5/8. Spell its original length out
+// and keep the existing text and markings on the first resulting rest.
+function metered(tree, ids, written, bar, model) {
+  const links = [], beats = []
+  let index = 0
+  for (const id of ids) {
+    if (id === '-1') { links.push(id); continue }
+    const beat = written[index++]
+    const meter = beat.meterRest ?? (beat.voice && beat.isFullBarRest ? quarterLength(beat) : undefined)
+    if (!meter || written.length === 1 && beat.playbackDuration === bar.masterBar.calculateDuration()) {
+      links.push(id)
+      beats.push(beat)
+      continue
+    }
+    const values = ordinaryRests(meter.map(BigInt))
+    if (!values?.length) throw new Error('온쉼표를 마디 길이만큼 나눌 수 없습니다.')
+    // A single whole figure would be read as the new meter again.
+    if (written.length === 1 && values.length === 1 && values[0].duration === 'Whole') {
+      const half = { ...values[0], duration: 'Half' }
+      values.splice(0, 1, half, half)
+    }
+    for (const [i, value] of values.entries()) {
+      const figure = { duration: writtenDuration(value.duration), dots: value.dots }
+      const [n, d] = quarterLength(figure)
+      const part = new model.Beat()
+      part.dynamics = model.DynamicValue.MF
+      if (i) links.push(rest(tree, value))
+      else {
+        const pulse = tree.create('Beats', tree.row('Beats', id))
+        const rhythm = tree.create('Rhythms', tree.at(pulse, 'Rhythms', 0))
+        writeRhythm(rhythm, value)
+        tree.setLinks(pulse, 'Rhythms', [attr(rhythm, 'id')])
+        links.push(attr(pulse, 'id'))
+      }
+      const original = i ? part : beat
+      const retained = Object.fromEntries(rhythmFields.map(key => [key, original[key]]))
+      beats.push({ ...retained, ...figure, notes: [], lyrics: original.lyrics, playbackStart: original.playbackStart,
+        tupletNumerator: part.tupletNumerator, tupletDenominator: part.tupletDenominator,
+        playbackDuration: ticksPerQuarter * n / d })
+    }
+  }
+  return { links, beats }
+}
+
+function apply(tree, score, { rows, voice, retimed }, items, model) {
   const counts = new Map(), changes = new Map()
   // Detach all shared bars and voices before replacing any of their links.
   const edits = rows.map(row => {
@@ -116,15 +166,17 @@ function apply(tree, score, { rows, voice, retimed }, items) {
     }
     const count = selected.length
     const added = count ? items.slice(offset, offset + count) : items
+    let links = ids
     if (count) {
       for (const [i, item] of added.entries()) ids[slots[first + i]] = item.id
-      tree.setLinks(target, 'Beats', ids)
     } else {
       const at = slots[first] ?? ids.length
-      tree.setLinks(target, 'Beats', ids.slice(0, at).concat(added.map(item => item.id), ids.slice(at)))
+      links = ids.slice(0, at).concat(added.map(item => item.id), ids.slice(at))
     }
     const voices = bar.voices.slice()
-    voices[voice] = { beats: written.slice(0, first).concat(added.map(item => item.beat), written.slice(first + count)) }
+    const result = metered(tree, links, written.slice(0, first).concat(added.map(item => item.beat), written.slice(first + count)), bar, model)
+    tree.setLinks(target, 'Beats', result.links)
+    voices[voice] = { beats: result.beats }
     changes.set(bar, { voices, retimed })
     offset += added.length
   }
@@ -139,7 +191,7 @@ export function cutBeats(start, end) {
       const { rhythm } = writtenRow(tree, item)
       return silent(tree, attr(rhythm, 'id'), item.beat, engine.model)
     })
-    return apply(tree, score, range, rests)
+    return apply(tree, score, range, rests, engine.model)
   }
 }
 
@@ -157,6 +209,6 @@ export function pasteBeats(block, pos, { mode = 'insert', times = 1 } = {}) {
     const rests = mode === 'rhythm' || clip.part.drums !== range.staff.isPercussion
     const plan = rests ? null : pitchPlan(clip, partOf(tree, score, pos, range.staff), pos, range.selected)
     const items = repeatBeats(tree, clip, plan, rests, times, range.rows, engine.model)
-    return apply(tree, score, range, items)
+    return apply(tree, score, range, items, engine.model)
   }
 }

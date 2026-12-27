@@ -171,18 +171,46 @@ it('rejects split connections, forged clips and out-of-range edits without consu
   expect(archive.canRedo).toBe(true)
 })
 
-it('refuses a dangling diagram, a different full-rest duration or a pitch outside the guitar', () => {
+it('spells out a full rest when inserting notes or pasting the rest between different meters', () => {
+  const source = guitar('\\ts 5 8 :1 r')
+  const other = guitar(':4 0.1')
+  source.edit(setBeatText(at(), 'look', ''))
+  const clip = copyBeats(source.current, at(), at())
+  const original = source.current.id
+  source.edit(pasteBeats(copyBeats(other.current, at(), at()), at()))
+  const copy = reopen(source)
+  expect(beats(copy).map(quarterLength)).toEqual([[1, 1], [2, 1], [1, 2]])
+  expect(beats(copy).map(b => b.text || '')).toEqual(['', 'look', ''])
+  expect(played(copy, 0)).toEqual([64])
+  source.undo()
+  expect(source.current.id).toBe(original)
+  expect(beats(source)[0].isFullBarRest).toBe(true)
+  other.edit(pasteBeats(clip, at()))
+  const pasted = beats(reopen(other))
+  expect(pasted.map(quarterLength)).toEqual([[2, 1], [1, 2], [1, 1]])
+  expect(pasted[0].text).toBe('look')
+  expect(pasted[2].playbackStart).toBe(pasted[0].playbackDuration + pasted[1].playbackDuration)
+})
+
+it('preserves a lone rest when the receiving meter would reinterpret its duration', () => {
+  const full = guitar(':1 r'), short = guitar('\\ts 3 4 :1 r')
+  const shortClip = copyBeats(short.current, at(), at())
+  short.edit(pasteBeats(copyBeats(full.current, at(), at()), at(), replace))
+  expect(beats(reopen(short)).map(quarterLength)).toEqual([[2, 1], [2, 1]])
+  full.edit(pasteBeats(shortClip, at(), replace))
+  expect(beats(reopen(full)).map(quarterLength)).toEqual([[3, 1]])
+})
+
+it('refuses a dangling diagram or a pitch outside the guitar', () => {
   const archive = guitar(':4 0.1')
   archive.edit((tree, score) => { field(gpPlace(tree, score, at(), 'beat').pulse, 'Chord', 'local') })
   expect(() => copyBeats(archive.current, at(), at())).toThrow(/코드/)
-  const short = guitar('\\ts 3 4 :1 r')
   const low = guitar(':4 r')
   low.edit(addTrack({ kind: 'keyboard' }, deps))
   const pos = at(0, 0, 1)
   low.edit(editBeat(pos, 'insert', { duration: 'Half' }))
   low.edit(editPitch(pos, 'add', { midi: 24 }))
   const before = low.current
-  expect(() => low.edit(pasteBeats(copyBeats(short.current, at(), at()), at()))).toThrow()
   expect(() => low.edit(pasteBeats(copyBeats(low.current, pos, pos), at(), replace))).toThrow(/운지/)
   expect(low.current).toBe(before)
 })

@@ -133,7 +133,7 @@ let draw_band grid ~rect ~theme ~(model : Model.t) (k : Wire_keepers_roster.keep
   let age =
     Option.map
       (fun at ->
-        Ops_common.format_age ~now_unix:model.freshness.last_wall_unix at ~lang:model.lang)
+        Format_val.format_ago ~now_unix:model.freshness.last_wall_unix at ~lang:model.lang)
       k.last_turn_at_unix
   in
   let joined = String.concat Typography.sep_dot in

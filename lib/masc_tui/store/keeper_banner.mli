@@ -29,9 +29,9 @@ val keeper_diagnostic_banner : name:string -> Model.t -> keeper_banner_row list
     ["direct_message"]) are suppressed so healthy keepers render zero banner
     rows. *)
 
-val keeper_diagnostic_banner_height : name:string -> avail_h:int -> Model.t -> int
-(** How many rows of {!keeper_diagnostic_banner} are shown in [avail_h] rows.
-    None in fewer than 6. *)
+val shown_banner : name:string -> avail_h:int -> Model.t -> keeper_banner_row list
+(** {!keeper_diagnostic_banner}, at most two rows, or none when fewer than 6 rows
+    are free. *)
 
 (** What of the Keeper stands at the top of its card. *)
 type hero =
@@ -44,7 +44,8 @@ type hero =
 type panes = {
   hero : hero;
   hero_rect : Rect.t;
-  banner : Rect.t;
+  banner : keeper_banner_row list;  (** One row of [banner_rect] each. *)
+  banner_rect : Rect.t;
   content : Rect.t;  (** What the tab draws in. *)
 }
 

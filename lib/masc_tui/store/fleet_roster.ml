@@ -119,21 +119,33 @@ let runtime_say = function
   | Wire_keepers_roster.Runtime_not_loaded ->
       Say.make ~ko:"쓸 모델 설정 없음" ~en:"no usable model settings"
 
-let path_rest_for ~(keeper : Wire_keepers_roster.keeper_summary) t =
-  let runnable =
-    (not keeper.paused)
-    && keeper.keepalive_running
-    &&
+type standing =
+  | Stopped
+  | Failing
+  | Running
+
+let standing (keeper : Wire_keepers_roster.keeper_summary) =
+  if keeper.paused then Stopped
+  else
     match keeper.health with
-    | Wire_keepers_roster.Keeper_paused | Wire_keepers_roster.Keeper_offline -> false
+    | Wire_keepers_roster.Keeper_paused | Wire_keepers_roster.Keeper_offline -> Stopped
+    | Wire_keepers_roster.Keeper_failing
+    | Wire_keepers_roster.Keeper_degraded
+    | Wire_keepers_roster.Keeper_recovering ->
+        Failing
     | Wire_keepers_roster.Keeper_healthy
     | Wire_keepers_roster.Keeper_working
     | Wire_keepers_roster.Keeper_idle
-    | Wire_keepers_roster.Keeper_degraded
-    | Wire_keepers_roster.Keeper_recovering
-    | Wire_keepers_roster.Keeper_failing
     | Wire_keepers_roster.Keeper_booting ->
-        true
+        Running
+
+let path_rest_for ~(keeper : Wire_keepers_roster.keeper_summary) t =
+  let runnable =
+    keeper.keepalive_running
+    &&
+    match standing keeper with
+    | Stopped -> false
+    | Failing | Running -> true
   in
   if not runnable then None
   else

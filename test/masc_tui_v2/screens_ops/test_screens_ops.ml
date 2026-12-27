@@ -3586,8 +3586,8 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
   let render_dive_chat (m : Model.t) =
     let geom = Chat_transcript.chat_viewport_geometry ~model:m in
     let banner_h =
-      Keeper_banner.keeper_diagnostic_banner_height ~name:keeper
-        ~avail_h:(geom.body_h + 4) m
+      List.length
+        (Keeper_banner.shown_banner ~name:keeper ~avail_h:(geom.body_h + 4) m)
     in
     let rect_h = geom.body_h + 3 + banner_h in
     let bp = Ops_common.layout_bp m in

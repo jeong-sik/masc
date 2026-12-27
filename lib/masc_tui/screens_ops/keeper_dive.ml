@@ -4,7 +4,8 @@ open Masc_tui_ui
 open Masc_tui_store
 
 (* Why the Keeper is failing, a row for each reason. The first one is bold. *)
-let draw_banner grid ~(theme : Theme.t) ~model ~name (rect : Rect.t) =
+let draw_banner grid ~(theme : Theme.t) (panes : Keeper_banner.panes) =
+  let rect = panes.banner_rect in
   let bg = Color.of_rgb theme.surface_2 in
   let draw_row index (row : Keeper_banner.keeper_banner_row) =
     let line = Rect.make ~x:rect.x ~y:(rect.y + index) ~w:rect.w ~h:1 in
@@ -16,10 +17,7 @@ let draw_banner grid ~(theme : Theme.t) ~model ~name (rect : Rect.t) =
          ~style
          (Glyph.to_utf8 row.glyph ^ " " ^ row.text))
   in
-  if not (Rect.is_empty rect) then
-    Keeper_banner.keeper_diagnostic_banner ~name model
-    |> List.take rect.h
-    |> List.iteri draw_row
+  if not (Rect.is_empty rect) then List.iteri draw_row panes.banner
 
 let draw_hero grid ~theme ~model (panes : Keeper_banner.panes) keeper =
   match panes.hero with
@@ -63,7 +61,7 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
           inner
       in
       Option.iter (draw_hero grid ~theme ~model panes) keeper;
-      draw_banner grid ~theme ~model ~name panes.banner;
+      draw_banner grid ~theme panes;
       if not (Rect.is_empty panes.content) then
         draw_tab ~theme ~focused:spec.focused ~activity keeper panes.content
     end

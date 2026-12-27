@@ -7,24 +7,11 @@ type keeper_banner_row = {
   text : string;
 }
 
-let format_signed_due ~lang ~now_unix ts =
-  if (not (Float.is_finite ts)) || ts <= 0.0 then
-    Glyph.to_utf8 Glyph.Missing_absent
-  else
-    let delta = ts -. now_unix in
-    if delta >= 0.0 then
-      let dur = Format_val.format_duration_s delta in
-      Say.resolve lang (Say.make ~ko:(dur ^ " 뒤") ~en:("in " ^ dur))
-    else
-      let dur = Format_val.format_duration_s (-.delta) in
-      Say.resolve lang (Say.make ~ko:(dur ^ " 늦음") ~en:(dur ^ " late"))
-
-let format_elapsed_age ~lang ~now_unix ts =
-  if (not (Float.is_finite ts)) || ts <= 0.0 then
-    Glyph.to_utf8 Glyph.Missing_absent
-  else
-    let dur = Format_val.format_duration_s (Float.max 0.0 (now_unix -. ts)) in
-    Say.resolve lang (Say.make ~ko:(dur ^ " 전") ~en:(dur ^ " ago"))
+let standing ~name (m : Model.t) =
+  match Fleet_state.find_keeper ~name m.Model.fleet with
+  | Some keeper -> Fleet_roster.standing keeper
+  (* Not in the roster yet: nothing says that it stopped or fails. *)
+  | None -> Fleet_roster.Running
 
 (* The diagnostics of a keeper the roster says is failing. The server sends
    [failing_since] and [turn_failure_streak] only while a Running keeper has
@@ -32,22 +19,9 @@ let format_elapsed_age ~lang ~now_unix ts =
    health decides as the banner's "최근 실패" does, so a reading left over
    from a keeper that is paused or healthy again names nothing. *)
 let failing_keeper_diagnostics ~name (m : Model.t) =
-  match Fleet_state.find_keeper ~name m.Model.fleet with
-  | None -> None
-  | Some k -> (
-      match (k.paused, k.health) with
-      | ( false,
-          ( Wire_keepers_roster.Keeper_failing | Wire_keepers_roster.Keeper_degraded
-          | Wire_keepers_roster.Keeper_recovering ) ) ->
-          Fleet_roster.diagnostics_for ~keeper:name m.Model.fleet
-      | ( true,
-          ( Wire_keepers_roster.Keeper_failing | Wire_keepers_roster.Keeper_degraded
-          | Wire_keepers_roster.Keeper_recovering ) )
-      | ( (true | false),
-          ( Wire_keepers_roster.Keeper_healthy | Wire_keepers_roster.Keeper_working
-          | Wire_keepers_roster.Keeper_idle | Wire_keepers_roster.Keeper_paused
-          | Wire_keepers_roster.Keeper_offline | Wire_keepers_roster.Keeper_booting ) ) ->
-          None)
+  match standing ~name m with
+  | Fleet_roster.Failing -> Fleet_roster.diagnostics_for ~keeper:name m.Model.fleet
+  | Fleet_roster.Stopped | Fleet_roster.Running -> None
 
 let keeper_failing_since ~name (m : Model.t) =
   Option.bind (failing_keeper_diagnostics ~name m)
@@ -58,296 +32,251 @@ let keeper_turn_failure_streak ~name (m : Model.t) =
   Option.bind (failing_keeper_diagnostics ~name m)
     (fun (d : Wire_keeper_diagnostics.keeper_diagnostics) -> d.turn_failure_streak)
 
-let keeper_diagnostic_banner ~name (m : Model.t) : keeper_banner_row list =
-  let lang = m.Model.lang in
-  let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
-  let now_unix = m.Model.freshness.Model.last_wall_unix in
-  let keeper_opt = Fleet_state.find_keeper ~name m.Model.fleet in
-  let is_runnable, is_unhealthy =
-    match keeper_opt with
-    | None -> (true, false)
-    | Some k ->
-        let runnable =
-          (not k.paused)
-          &&
-          match k.health with
-          | Wire_keepers_roster.Keeper_paused | Wire_keepers_roster.Keeper_offline -> false
-          | Wire_keepers_roster.Keeper_healthy
-          | Wire_keepers_roster.Keeper_working
-          | Wire_keepers_roster.Keeper_idle
-          | Wire_keepers_roster.Keeper_degraded
-          | Wire_keepers_roster.Keeper_recovering
-          | Wire_keepers_roster.Keeper_failing
-          | Wire_keepers_roster.Keeper_booting ->
-              true
-        in
-        let unhealthy =
-          runnable
-          &&
-          match k.health with
-          | Wire_keepers_roster.Keeper_failing
-          | Wire_keepers_roster.Keeper_degraded
-          | Wire_keepers_roster.Keeper_recovering ->
-              true
-          | Wire_keepers_roster.Keeper_healthy
-          | Wire_keepers_roster.Keeper_working
-          | Wire_keepers_roster.Keeper_idle
-          | Wire_keepers_roster.Keeper_paused
-          | Wire_keepers_roster.Keeper_offline
-          | Wire_keepers_roster.Keeper_booting ->
-              false
-        in
-        (runnable, unhealthy)
+(* What the parts of a row are written with. *)
+type words = {
+  lang : Say.lang;
+  now_unix : float;
+}
+
+let say words ~ko ~en = Say.resolve words.lang (Say.make ~ko ~en)
+let ago words ts = Format_val.format_ago ~now_unix:words.now_unix ts ~lang:words.lang
+let due words ts = Format_val.format_due ~now_unix:words.now_unix ts ~lang:words.lang
+
+let row ~tone ~glyph parts =
+  match List.filter_map Fun.id parts with
+  | [] -> None
+  | parts -> Some { tone; glyph; text = String.concat " · " parts }
+
+(* {1 What is wrong} *)
+
+let streak_part words (streak : Wire_keeper_diagnostics.turn_failure_streak) =
+  let turns =
+    say words
+      ~ko:(Printf.sprintf "연속 실패 %d회" streak.count)
+      ~en:(Printf.sprintf "failed turns in a row: %d" streak.count)
   in
-  let diag = Fleet_roster.diagnostics_for ~keeper:name m.Model.fleet in
-  let path_rest =
-    Option.bind keeper_opt (fun k -> Fleet_roster.path_rest_for ~keeper:k m.Model.fleet)
-  in
-  let waiting_inv =
-    Runtime_tools_store.keeper_waiting_inventory_for ~keeper:name m.Model.runtime
-  in
-  let line1_opt =
-    match diag with
-    | Some d when is_runnable -> (
-        let blocker_parts =
-          List.filter_map Fun.id
-            [
-              (* How long and how many times come first: the line is cut at
-                 the pane's width, and the blocker summary after them can
-                 carry a whole provider error message. *)
-              Option.map
-                (fun (streak : Wire_keeper_diagnostics.turn_failure_streak) ->
-                  let turns =
-                    say
-                      ~ko:(Printf.sprintf "연속 실패 %d회" streak.count)
-                      ~en:(Printf.sprintf "failed turns in a row: %d" streak.count)
-                  in
-                  match streak.since_unix with
-                  | Some _ -> turns
-                  (* A streak restored when the keeper was registered again:
-                     the times beside it are not how long it has been
-                     failing. *)
-                  | None ->
-                      turns ^ say ~ko:" (시작 시각 모름)" ~en:" (start not known)")
-                (keeper_turn_failure_streak ~name m);
-              Option.map
-                (fun ts ->
-                  say ~ko:"실패 시작 " ~en:"failing since "
-                  ^ format_elapsed_age ~lang ~now_unix ts)
-                (keeper_failing_since ~name m);
-              Option.map
-                (fun s ->
-                  let sig_part =
-                    match d.runtime_blocker_signature with
-                    | Some sg -> " [" ^ sg ^ "]"
-                    | None -> ""
-                  in
-                  say ~ko:"차단: " ~en:"Blocker: " ^ s ^ sig_part)
-                d.runtime_blocker_summary;
-              (if is_unhealthy then
-                 Option.map
-                   (fun c ->
-                     let ago =
-                       match d.last_failure_at_unix with
-                       | Some ts ->
-                           " (" ^ format_elapsed_age ~lang ~now_unix ts ^ ")"
-                       | None -> ""
-                     in
-                     say ~ko:"최근 실패: " ~en:"Last fault: " ^ c ^ ago)
-                   d.last_failure_cause
-               else None);
-              (if is_unhealthy then
-                 match d.lane_failures with
-                 | [] -> None
-                 | first :: _ as xs ->
-                     Some
-                       (Printf.sprintf "%s %d (%s: %s)"
-                          (say ~ko:"실행 실패" ~en:"Walk failures")
-                          (List.length xs) first.runtime_id first.summary)
-               else None);
-            ]
-        in
-        match blocker_parts with
-        | _ :: _ ->
-            Some
-              {
-                tone = Theme.Status_critical;
-                glyph = Glyph.Live_failing;
-                text = String.concat " · " blocker_parts;
-              }
-        | [] -> None)
+  match streak.since_unix with
+  | Some _ -> turns
+  (* A streak restored when the keeper was registered again: the times beside
+     it are not how long it has been failing. *)
+  | None -> turns ^ say words ~ko:" (시작 시각 모름)" ~en:" (start not known)"
+
+let blocker_part words (d : Wire_keeper_diagnostics.keeper_diagnostics) =
+  Option.map
+    (fun summary ->
+      let signature =
+        match d.runtime_blocker_signature with
+        | Some signature -> " [" ^ signature ^ "]"
+        | None -> ""
+      in
+      say words ~ko:"차단: " ~en:"Blocker: " ^ summary ^ signature)
+    d.runtime_blocker_summary
+
+let last_failure_part words (d : Wire_keeper_diagnostics.keeper_diagnostics) =
+  Option.map
+    (fun cause ->
+      let at =
+        match d.last_failure_at_unix with
+        | Some ts -> " (" ^ ago words ts ^ ")"
+        | None -> ""
+      in
+      say words ~ko:"최근 실패: " ~en:"Last fault: " ^ cause ^ at)
+    d.last_failure_cause
+
+let walk_failures_part words = function
+  | [] -> None
+  | (first : Wire_keeper_diagnostics.lane_walk_failure) :: _ as failures ->
+      Some
+        (Printf.sprintf "%s %d (%s: %s)"
+           (say words ~ko:"실행 실패" ~en:"Walk failures")
+           (List.length failures) first.runtime_id first.summary)
+
+(* How long and how many times come first: the row is cut at the pane's width,
+   and the blocker after them can carry a whole provider error message. *)
+let failing_parts words (d : Wire_keeper_diagnostics.keeper_diagnostics) =
+  [
+    Option.map (streak_part words) d.turn_failure_streak;
+    Option.map
+      (fun ts -> say words ~ko:"실패 시작 " ~en:"failing since " ^ ago words ts)
+      d.failing_since_unix;
+    blocker_part words d;
+    last_failure_part words d;
+    walk_failures_part words d.lane_failures;
+  ]
+
+let trouble_row words standing (d : Wire_keeper_diagnostics.keeper_diagnostics) =
+  row ~tone:Theme.Status_critical ~glyph:Glyph.Live_failing
+    (match standing with
+    | Fleet_roster.Failing -> failing_parts words d
+    | Fleet_roster.Running -> [ blocker_part words d ]
     (* The server names a refusal only for a keeper that is down. *)
-    | Some d ->
-        Option.map
-          (fun reason ->
-            {
-              tone = Theme.Status_critical;
-              glyph = Glyph.Live_failing;
-              text = say ~ko:"시작 안 함: " ~en:"Not started: " ^ reason;
-            })
-          d.boot_refusal
-    | None -> None
+    | Fleet_roster.Stopped ->
+        [
+          Option.map
+            (fun reason -> say words ~ko:"시작 안 함: " ~en:"Not started: " ^ reason)
+            d.boot_refusal;
+        ])
+
+(* {1 What it waits for} *)
+
+let approvals_part words ~name (attention : Attention.t) =
+  let of_keeper (entry : Attention.entry) =
+    Option.equal String.equal entry.keeper (Some name)
   in
-  let line2_opt =
-    let rest_part =
-      match path_rest with
-      | Some r ->
-          let eta =
-            match r.release_at_unix with
-            | Some ts -> " (" ^ format_signed_due ~lang ~now_unix ts ^ ")"
+  match List.filter of_keeper attention.items with
+  | [] -> None
+  | first :: _ as entries ->
+      Some
+        (Printf.sprintf "%s %d (%s)"
+           (say words ~ko:"운영자 승인 대기" ~en:"HITL pending")
+           (List.length entries)
+           (Masc_tui_term.Grapheme.truncate_to_width ~max_width:24 first.title))
+
+(* Only a complete, current list can say that work was sent back. *)
+let current_verifications (work : Work_store.t) =
+  match work.verifications with
+  | Observed.Value
+      {
+        freshness = Observed.Fresh;
+        data = { requests; coverage = { backlog_issue = None; _ } };
+        _;
+      } ->
+      requests
+  | Observed.Value { freshness = Observed.Fresh | Observed.Stale; _ }
+  | Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _ ->
+      []
+
+(* A rejected request counts for whoever has the Task now and for whoever
+   submitted it, until the Task closes. *)
+let was_sent_back ~name ~tasks (request : Wire_verification.verification_request) =
+  Wire_verification.verification_outcome request = Verification_rejected
+  &&
+  let submitted = String.equal request.submitted_by name in
+  let task =
+    List.find_opt
+      (fun (task : Wire_tasks.task) -> String.equal task.id request.task_id)
+      tasks
+  in
+  match Option.map (fun (task : Wire_tasks.task) -> task.status) task with
+  | Some (Wire_tasks.Done _ | Wire_tasks.Cancelled _) -> false
+  | Some
+      ( Wire_tasks.Claimed { assignee; _ }
+      | Wire_tasks.InProgress { assignee; _ }
+      | Wire_tasks.AwaitingVerification { assignee; _ } ) ->
+      submitted || String.equal assignee name
+  | Some Wire_tasks.Todo | None -> submitted
+
+let awaits_verdict ~name (task : Wire_tasks.task) =
+  match task.status with
+  | Wire_tasks.AwaitingVerification { assignee; _ } -> String.equal assignee name
+  | Wire_tasks.Todo | Wire_tasks.Claimed _ | Wire_tasks.InProgress _
+  | Wire_tasks.Done _ | Wire_tasks.Cancelled _ ->
+      false
+
+let verifications_part words ~name (work : Work_store.t) =
+  let tasks = Work_store.tasks work in
+  let count matches items = List.length (List.filter matches items) in
+  let rejected = count (was_sent_back ~name ~tasks) (current_verifications work) in
+  let awaiting = count (awaits_verdict ~name) tasks in
+  match (rejected, awaiting) with
+  | 0, 0 -> None
+  | rejected, 0 ->
+      Some
+        (say words
+           ~ko:(Printf.sprintf "검증 반려 %d" rejected)
+           ~en:(Printf.sprintf "%d verify rejected" rejected))
+  | 0, awaiting ->
+      Some
+        (say words
+           ~ko:(Printf.sprintf "검증 대기 %d" awaiting)
+           ~en:(Printf.sprintf "%d awaiting verify" awaiting))
+  | rejected, awaiting ->
+      Some
+        (say words
+           ~ko:(Printf.sprintf "검증 반려 %d · 대기 %d" rejected awaiting)
+           ~en:(Printf.sprintf "%d verify rejected · %d awaiting" rejected awaiting))
+
+let path_rest_part words (rest : Wire_keeper_diagnostics.runtime_path_rest) =
+  let until =
+    match rest.release_at_unix with
+    | Some ts -> " (" ^ due words ts ^ ")"
+    | None -> ""
+  in
+  Printf.sprintf "%s %s%s" (say words ~ko:"경로 휴식:" ~en:"Path rest:") rest.runtime_id
+    until
+
+let queue_part words (inventory : Wire_keeper_waiting.keeper_waiting_inventory) =
+  if inventory.row_count <= 0 then None
+  else
+    let first =
+      match inventory.rows with
+      | [] -> ""
+      | first :: _ ->
+          let at =
+            match first.due_at with
+            | Some ts -> " " ^ due words ts
             | None -> ""
           in
-          Some
-            (Printf.sprintf "%s %s%s"
-               (say ~ko:"경로 휴식:" ~en:"Path rest:")
-               r.runtime_id eta)
-      | None -> None
+          Printf.sprintf " (%s: %s%s)" first.waiting_on first.what at
     in
-    let disp_part =
-      match diag with
-      | Some d when is_runnable -> (
-          let actionable_disp =
-            match d.operator_disposition with
-            | Some (Wire_keeper_diagnostics.Disp_pass | Wire_keeper_diagnostics.Disp_skipped | Wire_keeper_diagnostics.Disp_user_cancelled)
-            | None ->
-                None
-            | Some (Wire_keeper_diagnostics.Disp_actionable disp) ->
-                let reason =
-                  match d.operator_disposition_reason with
-                  | Some r -> ": " ^ r
-                  | None -> ""
-                in
-                Some (disp ^ reason)
-          in
-          match actionable_disp with
-          | Some _ as a -> a
-          | None -> (
-              match d.next_action with
-              | Some (Wire_keeper_diagnostics.Action_none | Wire_keeper_diagnostics.Action_direct_message)
-              | None ->
-                  None
-              | Some (Wire_keeper_diagnostics.Action_other act) -> Some act))
-      | Some _ | None -> None
-    in
-    let wait_part =
-      match waiting_inv with
-      | Some inv when inv.row_count > 0 ->
-          let head =
-            match inv.rows with
-            | r :: _ ->
-                let due =
-                  match r.due_at with
-                  | Some ts -> " " ^ format_signed_due ~lang ~now_unix ts
-                  | None -> ""
-                in
-                Printf.sprintf " (%s: %s%s)" r.waiting_on r.what due
-            | [] -> ""
-          in
-          Some
-            (Printf.sprintf "%s %d%s" (say ~ko:"대기열" ~en:"Waiting")
-               inv.row_count head)
-      | Some _ | None -> None
-    in
-    let hitl_part =
-      let keeper_attn =
-        List.filter
-          (fun (e : Attention.entry) ->
-            Option.equal String.equal e.keeper (Some name))
-          m.Model.attention.items
+    Some
+      (Printf.sprintf "%s %d%s" (say words ~ko:"대기열" ~en:"Waiting")
+         inventory.row_count first)
+
+(* What the server says a person should do. Its values for "nothing" say
+   nothing here. *)
+let disposition_part (d : Wire_keeper_diagnostics.keeper_diagnostics) =
+  match d.operator_disposition with
+  | Some (Wire_keeper_diagnostics.Disp_actionable disposition) ->
+      let reason =
+        match d.operator_disposition_reason with
+        | Some reason -> ": " ^ reason
+        | None -> ""
       in
-      match keeper_attn with
-      | [] -> None
-      | first :: _ as xs ->
-          let short_title =
-            Masc_tui_term.Grapheme.truncate_to_width ~max_width:24 first.title
-          in
-          Some
-            (Printf.sprintf "%s %d (%s)"
-               (say ~ko:"운영자 승인 대기" ~en:"HITL pending")
-               (List.length xs) short_title)
-    in
-    let verif_part =
-      let active_tasks =
-        List.filter
-          (fun (tk : Wire_tasks.task) ->
-            match tk.status with
-            | Wire_tasks.Claimed { assignee; _ }
-            | Wire_tasks.InProgress { assignee; _ }
-            | Wire_tasks.AwaitingVerification { assignee; _ } ->
-                String.equal assignee name
-            | Wire_tasks.Todo | Wire_tasks.Done _ | Wire_tasks.Cancelled _ -> false)
-          (Work_store.tasks m.Model.work)
-      in
-      let awaiting_n =
-        List.fold_left
-          (fun acc (tk : Wire_tasks.task) ->
-            match tk.status with
-            | Wire_tasks.AwaitingVerification _ -> acc + 1
-            | Wire_tasks.Todo | Wire_tasks.Claimed _ | Wire_tasks.InProgress _
-            | Wire_tasks.Done _ | Wire_tasks.Cancelled _ ->
-                acc)
-          0 active_tasks
-      in
-      let closed_task_ids =
-        List.filter_map
-          (fun (tk : Wire_tasks.task) ->
-            match tk.status with
-            | Wire_tasks.Done _ | Wire_tasks.Cancelled _ -> Some tk.id
-            | Wire_tasks.Todo | Wire_tasks.Claimed _ | Wire_tasks.InProgress _
-            | Wire_tasks.AwaitingVerification _ ->
-                None)
-          (Work_store.tasks m.Model.work)
-      in
-      let active_task_ids =
-        List.map (fun (tk : Wire_tasks.task) -> tk.id) active_tasks
-      in
-      let rejected_n =
-        List.fold_left
-          (fun acc (v : Wire_verification.verification_request) ->
-            let relevant =
-              (not (List.exists (String.equal v.task_id) closed_task_ids))
-              && (List.exists (String.equal v.task_id) active_task_ids
-                  || String.equal v.submitted_by name)
-            in
-            if relevant && Wire_verification.verification_outcome v = Verification_rejected
-            then acc + 1 else acc)
-          0 (match m.Model.work.verifications with
-             | Observed.Value { freshness = Observed.Fresh; data = { requests; coverage = { backlog_issue = None; _ } }; _ } ->
-                 requests
-             | Observed.Value { freshness = Observed.Fresh | Observed.Stale; _ } | Observed.Loading _ | Observed.Absent
-             | Observed.Unreported | Observed.Failed _ -> [])
-      in
-      match (rejected_n, awaiting_n) with
-      | r, a when r > 0 && a > 0 ->
-          Some
-            (say
-               ~ko:(Printf.sprintf "검증 반려 %d · 대기 %d" r a)
-               ~en:(Printf.sprintf "%d verify rejected · %d awaiting" r a))
-      | r, _ when r > 0 ->
-          Some
-            (say ~ko:(Printf.sprintf "검증 반려 %d" r)
-               ~en:(Printf.sprintf "%d verify rejected" r))
-      | _, a when a > 0 ->
-          Some
-            (say ~ko:(Printf.sprintf "검증 대기 %d" a)
-               ~en:(Printf.sprintf "%d awaiting verify" a))
-      | _ -> None
-    in
-    let parts =
-      List.filter_map Fun.id
-        [ hitl_part; verif_part; rest_part; wait_part; disp_part ]
-    in
-    match parts with
-    | [] -> None
-    | _ :: _ ->
-        Some
-          {
-            tone = Theme.Status_attention;
-            glyph = Glyph.Live_paused;
-            text = String.concat " · " parts;
-          }
+      Some (disposition ^ reason)
+  | Some
+      ( Wire_keeper_diagnostics.Disp_pass | Wire_keeper_diagnostics.Disp_skipped
+      | Wire_keeper_diagnostics.Disp_user_cancelled )
+  | None -> (
+      match d.next_action with
+      | Some (Wire_keeper_diagnostics.Action_other action) -> Some action
+      | Some
+          ( Wire_keeper_diagnostics.Action_none
+          | Wire_keeper_diagnostics.Action_direct_message )
+      | None ->
+          None)
+
+let waiting_row words standing diagnostics ~name (m : Model.t) =
+  let path_rest =
+    Option.bind (Fleet_state.find_keeper ~name m.Model.fleet) (fun keeper ->
+        Fleet_roster.path_rest_for ~keeper m.Model.fleet)
   in
-  List.filter_map Fun.id [ line1_opt; line2_opt ]
+  let disposition =
+    match standing with
+    | Fleet_roster.Stopped -> None
+    | Fleet_roster.Failing | Fleet_roster.Running ->
+        Option.bind diagnostics disposition_part
+  in
+  row ~tone:Theme.Status_attention ~glyph:Glyph.Live_paused
+    [
+      approvals_part words ~name m.Model.attention;
+      verifications_part words ~name m.Model.work;
+      Option.map (path_rest_part words) path_rest;
+      Option.bind
+        (Runtime_tools_store.keeper_waiting_inventory_for ~keeper:name m.Model.runtime)
+        (queue_part words);
+      disposition;
+    ]
+
+let keeper_diagnostic_banner ~name (m : Model.t) =
+  let words = { lang = m.Model.lang; now_unix = m.Model.freshness.Model.last_wall_unix } in
+  let standing = standing ~name m in
+  let diagnostics = Fleet_roster.diagnostics_for ~keeper:name m.Model.fleet in
+  List.filter_map Fun.id
+    [
+      Option.bind diagnostics (trouble_row words standing);
+      waiting_row words standing diagnostics ~name m;
+    ]
 
 type hero = No_hero | One_line | Full
 
@@ -366,27 +295,24 @@ let hero_of ~embedded ~tab ~has_keeper ~inner_h =
 
 let hero_rows = function No_hero -> 0 | One_line -> 1 | Full -> 5
 
-let keeper_diagnostic_banner_height ~name ~avail_h (m : Model.t) =
-  if avail_h < 6 then 0
-  else
-    match keeper_diagnostic_banner ~name m with
-    | [] -> 0
-    | rows -> Int.min (List.length rows) (Int.max 1 (avail_h - 4))
+let shown_banner ~name ~avail_h (m : Model.t) =
+  if avail_h < 6 then [] else keeper_diagnostic_banner ~name m
 
 type panes = {
   hero : hero;
   hero_rect : Rect.t;
-  banner : Rect.t;
+  banner : keeper_banner_row list;
+  banner_rect : Rect.t;
   content : Rect.t;
 }
 
 let panes ?name ~embedded ~tab ~has_keeper (m : Model.t) (inner : Rect.t) =
   let hero = hero_of ~embedded ~tab ~has_keeper ~inner_h:inner.h in
   let hero_rect, below = Rect.split_v inner ~top_h:(hero_rows hero) in
-  let banner_rows =
+  let banner =
     match name with
-    | None -> 0
-    | Some name -> keeper_diagnostic_banner_height ~name ~avail_h:below.h m
+    | None -> []
+    | Some name -> shown_banner ~name ~avail_h:below.h m
   in
-  let banner, content = Rect.split_v below ~top_h:banner_rows in
-  { hero; hero_rect; banner; content }
+  let banner_rect, content = Rect.split_v below ~top_h:(List.length banner) in
+  { hero; hero_rect; banner; banner_rect; content }

@@ -175,13 +175,12 @@ let settle ~now ~appraise ~policy ~base_path events (waiting : Candle_payout.wai
          yielding or injected clock cannot leave a pre-clock policy authoritative. *)
       let* at = Candle_stamp.at ~now |> Result.map_error (fun detail -> A.Transport_unavailable detail) in
       let* current_policy = policy_in_force (Candle_status.for_appraisal ~base_path) in
-      (* Balance and policy include all Goals. Revalidate the actual proposal
-         against this CAS attempt's Goal rows, never the pre-model read. *)
+      (* Balance and policy include all Goals. The due date is judged against
+         this CAS attempt's Goal rows, never the pre-model read. The ledger
+         judges the rest of the settlement when it appends it. *)
       let events = Candle_ledger.events view in
       let* prepared = Candle_status.prepare ~at ~half_life:current_policy.half_life events
         |> Result.map_error (preparation_error ~at ~events) in
-      let* () = Candle_payout.validate_settlement waiting goal_rows body
-        |> Result.map_error (fun detail -> A.Invalid_response detail) in
       let* () = validate_due_date waiting goal_rows body
         |> Result.map_error (fun detail -> A.Invalid_response detail) in
       let credit = match body with

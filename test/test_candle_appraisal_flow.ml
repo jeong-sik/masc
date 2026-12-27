@@ -514,10 +514,9 @@ let test_arithmetic_alone_cannot_authorize_an_outsider () =
   let forged = Candle_payment.make ~distribution:{Candle_math.share_rounding=Candle_math.Largest_remainder;tie_break=Candle_math.Name_ascending;deduction_rounding=Candle_math.Floor} ~identity ~grade:(Option.get (Candle_grade.of_string "medium")) ~total_milli:3001
       ~grade_trace:(trace "grade") ~relations ~weights_trace:(trace "weights")
       ~weight_max:10 ~deduction_rate:10 ~deduction_floor:200 ~overdue_hours:30 ~weights:["outsider",1] |> ok in
-  let result = Candle_ledger.update ~base_path:config.base_path (fun view ->
-    Result.map (fun () -> [{E.at=confirmed_at;body=E.Paid forged}], ())
-      (Candle_payout.validate_settlement waiting (Candle_ledger.events view) (E.Paid forged))) in
-  (match result with Error (Candle_ledger.Refused _) -> () | _ -> fail "outsider was admitted by valid arithmetic");
+  let result = Candle_ledger.update ~base_path:config.base_path (fun _ ->
+    Ok ([{E.at=confirmed_at;body=E.Paid forged}], ())) in
+  (match result with Error (Candle_ledger.Event_unwritable _) -> () | _ -> fail "outsider was admitted by valid arithmetic");
   check int "no forged Paid row reaches the ledger" 0 (List.length (paid config waiting.goal_id))
 
 let test_settlement_requires_complete_snapshot_candidates () =
@@ -532,14 +531,14 @@ let test_settlement_requires_complete_snapshot_candidates () =
       ~weight_max:10 ~deduction_rate:10 ~deduction_floor:200 ~overdue_hours:30 ~weights |> ok in
   let full=payment ["task-a";"task-b";"external"] ["keeper-a",1;"keeper-b",1] in
   check bool "complete eligible Snapshot proof can settle" true
-    (Result.is_ok (Candle_payout.validate_settlement waiting original (E.Paid full)));
+    (Result.is_ok (Candle_payout.validate_record original (E.Paid full)));
   List.iter (fun keepers ->
     let modified = List.map (fun (event : E.t) -> match event.body with
       | E.Candidates_fenced c -> {event with body=E.Candidates_fenced {c with candidate_keepers=keepers}}
       | _ -> event) original in
     let forged = payment ["task-a";"task-b";"external"] (List.map (fun keeper -> keeper, 1) keepers) in
     check bool "changing only durable Keeper set cannot redirect payout" true
-      (Result.is_error (Candle_payout.validate_settlement waiting modified (E.Paid forged))))
+      (Result.is_error (Candle_payout.validate_record modified (E.Paid forged))))
     [["keeper-a";"keeper-b";"external-operator"];["keeper-a"]];
   let mixed_eligibility = List.map (fun (event : E.t) -> match event.body with
     | E.Candidates_fenced c -> {event with body=E.Candidates_fenced {c with
@@ -555,7 +554,7 @@ let test_settlement_requires_complete_snapshot_candidates () =
     ~grade_trace:(trace "grade") ~relations:only_ineligible_related ~weights_trace:(trace "weights")
     ~weight_max:10 ~deduction_rate:10 ~deduction_floor:200 ~overdue_hours:30 ~weights:["keeper-a",1] |> ok in
   check bool "another eligible task cannot grant an ineligible task its Keeper" true
-    (Result.is_error (Candle_payout.validate_settlement waiting mixed_eligibility (E.Paid ineligible_payment)));
+    (Result.is_error (Candle_payout.validate_record mixed_eligibility (E.Paid ineligible_payment)));
   List.iter (fun (omit_observation,omit_candidate) ->
     let modified=List.map (fun (event : E.t) -> match event.body with
       | E.Candidates_fenced c -> {event with body=E.Candidates_fenced {c with
@@ -565,13 +564,13 @@ let test_settlement_requires_complete_snapshot_candidates () =
       | _ -> event) original in
     let forged=if omit_candidate then payment ["task-a";"external"] ["keeper-a",1] else full in
     check bool "omitted eligible worker cannot redirect another worker's payout" true
-      (Result.is_error (Candle_payout.validate_settlement waiting modified (E.Paid forged))))
+      (Result.is_error (Candle_payout.validate_record modified (E.Paid forged))))
     [false,true;true,false;true,true];
   let missing_ineligible=List.map (fun (event : E.t) -> match event.body with
     | E.Candidates_fenced c -> {event with body=E.Candidates_fenced {c with tasks=List.remove_assoc "pending" c.tasks}}
     | _ -> event) original in
   check bool "Snapshot coverage also requires ineligible task observations" true
-    (Result.is_error (Candle_payout.validate_settlement waiting missing_ineligible (E.Paid full)))
+    (Result.is_error (Candle_payout.validate_record missing_ineligible (E.Paid full)))
 
 let test_legacy_boundary_candidates_do_not_dispatch_an_appraiser () =
   with_workspace @@ fun config ->

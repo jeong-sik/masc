@@ -412,7 +412,7 @@ let test_no_linked_task_means_no_candidates () =
   Alcotest.(check (list string)) "keepers" [] decided.candidate_keepers
 ;;
 
-let test_validate_settlement_rejects_partial_keeper_suppression_for_same_assignee () =
+let test_settlement_rejects_partial_keeper_suppression_for_same_assignee () =
   let snap : E.t =
     { at = at "2026-09-28T06:32:01Z"
     ; body =
@@ -495,26 +495,23 @@ let test_validate_settlement_rejects_partial_keeper_suppression_for_same_assigne
             ~overdue_hours:0
             ~weights))
   in
-  let waiting = waiting_for () in
   Alcotest.(check bool)
     "consistent per-task keeper classification settles both related keepers"
     true
     (Result.is_ok
-       (Candle_payout.validate_settlement
-          waiting
+       (Candle_payout.validate_record
           [ snap; owed (); candidates () ]
           (payment [ "keeper-a", 5; "keeper-b", 5 ])));
   Alcotest.(check bool)
     "suppressing an admitted keeper to None on one of its tasks is rejected even when candidate_keepers still matches"
     true
     (Result.is_error
-       (Candle_payout.validate_settlement
-          waiting
+       (Candle_payout.validate_record
           [ snap; owed (); candidates ~task1_keeper:None () ]
           (payment [ "keeper-b", 5 ])))
 ;;
 
-let test_validate_settlement_requires_matching_failed_due_date () =
+let test_settlement_requires_matching_failed_due_date () =
   let snap ?due_date () : E.t =
     { at = at "2026-09-28T06:32:01Z"
     ; body =
@@ -555,29 +552,25 @@ let test_validate_settlement_requires_matching_failed_due_date () =
       ; reason = E.Unreadable_due_date due_date
       }
   in
-  let waiting = waiting_for () in
   Alcotest.(check bool)
     "matching unreadable due_date is accepted"
     true
     (Result.is_ok
-       (Candle_payout.validate_settlement
-          waiting
+       (Candle_payout.validate_record
           [ snap ~due_date:"not-a-date" (); owed (); cand ]
           (failed "not-a-date")));
   Alcotest.(check bool)
     "mismatched due_date is rejected"
     true
     (Result.is_error
-       (Candle_payout.validate_settlement
-          waiting
+       (Candle_payout.validate_record
           [ snap ~due_date:"2026-09-27" (); owed (); cand ]
           (failed "not-a-date")));
   Alcotest.(check bool)
     "missing Snapshot due_date cannot settle as Payout_failed"
     true
     (Result.is_error
-       (Candle_payout.validate_settlement
-          waiting
+       (Candle_payout.validate_record
           [ snap ?due_date:None (); owed (); cand ]
           (failed "not-a-date")))
 ;;
@@ -723,11 +716,11 @@ let () =
         ; Alcotest.test_case "no linked task means no candidates" `Quick
             test_no_linked_task_means_no_candidates
         ] )
-    ; ( "validate_settlement"
+    ; ( "settlement"
       , [ Alcotest.test_case "rejects partial keeper suppression for same assignee" `Quick
-            test_validate_settlement_rejects_partial_keeper_suppression_for_same_assignee
+            test_settlement_rejects_partial_keeper_suppression_for_same_assignee
         ; Alcotest.test_case "requires matching failed due date" `Quick
-            test_validate_settlement_requires_matching_failed_due_date
+            test_settlement_requires_matching_failed_due_date
         ] )
     ; ( "owed_pass"
       , [ Alcotest.test_case "a confirmed pass with a snapshot is owed" `Quick

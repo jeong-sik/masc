@@ -156,13 +156,6 @@ val validate_durable_candidates : waiting -> Candle_event.t list -> (unit, strin
     (exact linked-task coverage, eligible subset equality, and per-task Keeper
     eligibility consistency) before spending model calls in appraisal. *)
 
-val validate_settlement : waiting -> Candle_event.t list -> Candle_event.body -> (unit, string) result
-(** Cross-record admission: exact confirmed run, Snapshot-linked completed Task
-    eligibility within the confirmed window, durable candidate Task coverage,
-    unique relation decisions and exactly the eligible related Keeper recipients.
-    Payment arithmetic alone cannot prove recipient eligibility. Call before the
-    atomic append. *)
-
 val validate_record : Candle_event.t list -> Candle_event.body -> (unit, string) result
 (** Admit a new obligation, settlement, candidate-window observation or release
     against preceding rows in file order, under today's rules. A Goal can owe a
@@ -173,7 +166,10 @@ val validate_record : Candle_event.t list -> Candle_event.body -> (unit, string)
     window. A release closes an open hold and admits fresh observations and
     settlements again. A settlement names the run of the open payout
     ([Candle_payout_laws.closes]). It otherwise requires a matching Snapshot and
-    durable Candidates whose list equals today's eligible subset. *)
+    durable Candidates whose list equals today's eligible subset, one relation
+    decision for each candidate Task, and exactly the eligible related Keepers
+    as recipients. Payment arithmetic alone cannot prove recipient
+    eligibility. *)
 
 val validate_replay : Candle_event.t list -> Candle_event.body -> (unit, string) result
 (** Read a stored row back against preceding rows in file order. It checks

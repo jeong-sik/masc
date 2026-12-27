@@ -490,9 +490,6 @@ let validate_settlement_under ~rules (waiting : waiting) events body =
     | Candle_event.Candidate_window_held _ | Candle_event.Candidate_window_released _ ->
       Error "settlement does not name the confirmed verifier run")
 
-let validate_settlement waiting events body =
-  validate_settlement_under ~rules:Current_rules waiting events body
-
 let validate_hold (waiting : waiting) events ~passed_at ~confirmed_at tasks task_keepers =
   let open Result.Syntax in
   let* () =

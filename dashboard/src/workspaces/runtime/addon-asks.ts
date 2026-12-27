@@ -3,7 +3,8 @@ import type { ReactNode } from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { html } from '../../lib/html'
 import { answersOf, type AskAnswerDraft } from '../work/ask-answer'
-import { currentQuestion, progressOf, putAnswer, sendRound } from './study-session'
+import { entityPath, ROUTE } from '../../routes/paths'
+import { closeStudy, currentQuestion, progressOf, putAnswer, sendRound } from './study-session'
 import { addonAskKey } from './addon-asks-read'
 import { decisionPending } from './addon-workshop-followup'
 import { AskQuestionEditor } from '../work/ask-question-editor'
@@ -20,7 +21,8 @@ export function AddonAskCard({ ask, canAnswer, ownScreen, onRecorded, preview, a
 }) {
   const { draft, sending, error } = progressOf(ask)
   const key = addonAskKey(ask)
-  const available = canAnswer && !decisionPending(key)
+  const pending = decisionPending(key)
+  const available = canAnswer && !pending
   const answered = answersOf(ask.questions, draft)
   const onAnswer = (id: string, change: Partial<AskAnswerDraft>) => putAnswer(ask, id, change)
   return html`
@@ -40,6 +42,9 @@ export function AddonAskCard({ ask, canAnswer, ownScreen, onRecorded, preview, a
         </div>
       `}
       ${preview}
+      ${pending && !preview && html`
+        <p role="status">작업실에 보낸 요청이 있어 이 질문에 답할 수 없습니다. <a
+          href=${`#${entityPath(ROUTE.lanesAddons, ask.declaration_id)}`} onClick=${closeStudy}>작업실에서 확인</a></p>`}
       <${AskQuestionEditor}
         questions=${ask.questions}
         draft=${draft}

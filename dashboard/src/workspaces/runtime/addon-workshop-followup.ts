@@ -6,6 +6,7 @@ import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS } from '../../config/co
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
 import { randomUuid } from '../../lib/uuid'
+import { answerInFlight } from './study-session'
 import { followKind, sameAction, type Controls, type Operation } from './addon-workshop-contract'
 import { costNote, type WorkshopOffer } from './addon-workshop-model'
 import { currentAdmin } from './addon-operator'
@@ -178,6 +179,7 @@ function Actions({ target, run, askKey, subject, controls, sameScope, journal, s
   const refresh = useRef(target.refresh)
   useEffect(() => { refresh.current = target.refresh })
   const base = resolveWorkspaceUrl(actions)
+  const answering = () => askKey !== undefined && answerInFlight(askKey)
   const allowed = () => enabled && isEpochCurrent(epoch) && canWriteWorkspaceContent(authSession.peek())
     && resolveWorkspaceUrl(actions) === base
   function set(request: Request, state: State) {
@@ -198,7 +200,7 @@ function Actions({ target, run, askKey, subject, controls, sameScope, journal, s
     return !current || (op === 'stop' && current.request.action.expected_seq < controls.sequence)
   }
   async function invoke(op: Operation) {
-    if (op !== choice || !available(op)
+    if (op !== choice || answering() || !available(op)
       || (op === 'revise' && !note.trim()) || note.length > controls.noteLimit) return
     const request: Request = {
       instance_id: instance.instance_id, expected_incarnation: instance.incarnation, request_id: 'follow-' + randomUuid(),
@@ -318,6 +320,7 @@ function Actions({ target, run, askKey, subject, controls, sameScope, journal, s
         <span id=${noteId + '-subject'} title=${subject}>${subject}</span>
         ${withNote && html`<small id=${noteId} data-over=${tooLong || undefined}>${note.length} / ${controls.noteLimit}자</small>`}
       </div>
+      ${answering() && html`<p role="status">이 질문의 답을 저장하고 있습니다. 저장 여부를 확인한 뒤 다시 선택하세요.</p>`}
       ${!charged && html`<p>${impact[op]}</p>`}
       ${withNote && html`<textarea rows=${3} value=${note} required=${op === 'revise'}
         aria-label=${prompt} placeholder=${prompt} aria-describedby=${noteId + '-subject ' + noteId} aria-invalid=${tooLong}
@@ -338,7 +341,7 @@ function Actions({ target, run, askKey, subject, controls, sameScope, journal, s
       <div className="lw-row">
         <button type="button" className="btn-ghost" onClick=${() => { focus.current = op; edit(op, null) }}>취소</button>
         <button type="button" className="btn-primary" aria-describedby=${charged ? noteId + '-terms' : undefined}
-          disabled=${!enabled || (op === 'revise' && !note.trim()) || tooLong}
+          disabled=${!enabled || answering() || (op === 'revise' && !note.trim()) || tooLong}
           onClick=${() => void invoke(op)}>${charged
             ? (submits ? '비용·제출 동의하고 ' : '비용 동의하고 ') + labels[op]
             : op === 'stop' ? '중단 확인' : op === 'show_plans' ? '기획안 열기' : '공개 질문 열기'}</button>

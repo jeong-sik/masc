@@ -72,6 +72,12 @@ export function deferQuestion(ask: LaneAddonAskRow) {
   deferredAsks.value = new Set(deferredAsks.peek()).add(addonAskKey(ask))
 }
 
+/** A workshop can change the decision while its answer is being recorded.
+ *  Both views address the same submission by installation and question. */
+export function answerInFlight(askKey: string): boolean {
+  return progress.value.get(askKey)?.sending === true
+}
+
 export function progressOf(ask: LaneAddonAskRow): Progress {
   return progress.value.get(addonAskKey(ask)) ?? start
 }

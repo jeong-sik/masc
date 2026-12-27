@@ -271,7 +271,7 @@ it('shares a draft and one submission with the dialog even when the account chan
   expect(answered).toHaveLength(1)
 })
 
-it.each(['confirmed', 'failed_before_effect'])('shares a pending revision with the dialog for just that installation (%s)', async state => {
+async function prepareWorkshopDecision() {
   asks = [ask('guide', '검토할 글', [question('act')]), ask('other', '다른 글', [question('act')])]
   const view = openTab()
   const [first, other] = await view.findAllByTestId('lane-addon-ask')
@@ -286,6 +286,34 @@ it.each(['confirmed', 'failed_before_effect'])('shares a pending revision with t
   const decision = decisions.get('round-1')
   if (!decision) throw new Error('Expected a matching workshop run')
   const target = { epoch: sessionEpoch.peek(), instance, offer: workshopOffer(schema), enabled: true, decisions, refresh: vi.fn() }
+  const preview = render(html`<${DecisionPreview} target=${target} run=${decision.run} />`)
+  fireEvent.click(preview.getByRole('button', { name: '수정 요청' }))
+  const revision = within(preview.getByRole('region', { name: '수정 요청' }))
+  fireEvent.input(revision.getByRole('textbox'), { target: { value: '그림을 크게' } })
+  const revise = revision.getByRole<HTMLButtonElement>('button', { name: /비용·제출 범위/ })
+  return { card, other, preview, revise }
+}
+
+it('does not revise a workshop while an answer for the same decision is in flight', async () => {
+  const { card, revise } = await prepareWorkshopDecision()
+  let refuse!: () => void
+  record = () => new Promise(resolve => { refuse = () => resolve(json({ error: 'store busy' }, 503)) })
+  const revisions = () => vi.mocked(globalThis.fetch).mock.calls.filter(([url, init]) =>
+    String(url) === '/api/v1/lane-addons/actions' && init?.method === 'POST')
+  fireEvent.click(card.getByRole('button', { name: '질문 응답 제출' }))
+  expect(answered).toHaveLength(1)
+  expect(revise.disabled).toBe(true)
+  fireEvent.click(revise)
+  expect(revisions()).toHaveLength(0)
+  await act(async () => { refuse() })
+  await waitFor(() => expect(revise.disabled).toBe(false))
+  await act(async () => { fireEvent.click(revise) })
+  expect(revisions()).toHaveLength(1)
+  expect(answered).toHaveLength(1)
+})
+
+it.each(['confirmed', 'failed_before_effect'])('shares a pending revision with the dialog for just that installation (%s)', async state => {
+  const { card, other, preview, revise } = await prepareWorkshopDecision()
   const fetch = globalThis.fetch
   let finish!: () => void
   globalThis.fetch = async (input, init) => {
@@ -295,11 +323,7 @@ it.each(['confirmed', 'failed_before_effect'])('shares a pending revision with t
       finish = () => resolve(json({ ...request, incarnation: instance.incarnation, state, result: { run: run.subject_id } }))
     })
   }
-  const preview = render(html`<${DecisionPreview} target=${target} run=${decision.run} />`)
-  fireEvent.click(preview.getByRole('button', { name: '수정 요청' }))
-  const revision = within(preview.getByRole('region', { name: '수정 요청' }))
-  fireEvent.input(revision.getByRole('textbox'), { target: { value: '그림을 크게' } })
-  fireEvent.click(revision.getByRole('button', { name: /비용·제출 범위/ }))
+  fireEvent.click(revise)
   const action = { name: '질문 응답 제출' }
   expect(card.queryByRole('button', action)).toBeNull()
   expect(within(other).getByRole('button', action)).toBeDefined()
@@ -308,13 +332,18 @@ it.each(['confirmed', 'failed_before_effect'])('shares a pending revision with t
   fireEvent.click(await host.findByRole('button', { name: '이어 답하기' }))
   const dialog = within(await host.findByRole('dialog'))
   expect(dialog.queryByRole('button', action)).toBeNull()
+  const link = { name: '작업실에서 확인' }
+  expect(dialog.getByRole('link', link).getAttribute('href')).toBe('#/lanes/addons/guide')
   await act(async () => { finish() })
   expect(dialog.getByRole<HTMLTextAreaElement>('textbox').value).toBe('검토한 초안')
   if (state === 'failed_before_effect') {
+    expect(dialog.queryByRole('link', link)).toBeNull()
     fireEvent.click(await dialog.findByRole('button', action))
     await waitFor(() => expect(answered).toMatchObject([{ declaration_id: 'guide', ask_id: 'round-1' }]))
   } else {
     expect(dialog.queryByRole('button', action)).toBeNull()
+    fireEvent.click(dialog.getByRole('link', link))
+    expect(studyWindow.peek()).toBeNull()
     expect(answered).toEqual([])
   }
 })

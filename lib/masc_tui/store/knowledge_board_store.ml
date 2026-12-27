@@ -235,9 +235,14 @@ type author_read =
 (* Only the thread query returns the caller's author revision. Never combine
    a title from the list with a revision from a different read. *)
 let author_read (t : Knowledge_state.t) =
+  let settled = function
+    | Observed.Idle -> true
+    | Observed.Reading _ | Observed.Read_failed _ -> false
+  in
   match board_detail_post t, t.active_thread with
-  | Some selected, Observed.Value { data = (post, _); reading = Observed.Idle; _ }
-    when String.equal selected.id post.id && not (Observed.is_stale t.active_thread) ->
+  | Some selected, Observed.Value { data = (post, _); reading; _ }
+    when settled reading && String.equal selected.id post.id
+         && not (Observed.is_stale t.active_thread) ->
       (match Option.bind post.extras (fun extras -> extras.author_version) with
        | None -> Reader_post
        | Some version ->
@@ -310,6 +315,27 @@ let index_of_chain_root root_id (posts : Wire_board.board_post list) =
   in
   find 0 posts
 
+let reset_thread_view t =
+  {
+    t with
+    Knowledge_state.thread_view = Knowledge_state.Thread_post;
+    thread_selected_comment = None;
+    thread_comment_scroll = 0;
+  }
+
+(* A filter or a new feed can move the selection without a direction key.
+   Do not turn a formerly visible row into a jump outside the feed. *)
+let follow_highlight (t : Knowledge_state.t) =
+  match t.active_thread_target with
+  | None -> t
+  | Some post_id ->
+      match selected_post t with
+      | Some p when String.equal p.id post_id -> t
+      | Some _ | None ->
+          reset_thread_view
+            { t with active_thread_target = None; active_thread = Observed.unreported;
+                     detail_scroll_offset = 0; armed_vote = None }
+
 let toggle_signal_only t =
   {
     t with
@@ -319,6 +345,7 @@ let toggle_signal_only t =
     selected_index = 0;
     scroll_offset = 0;
   }
+  |> follow_highlight
 
 let set_board_sort board_sort_by t =
   {
@@ -329,6 +356,7 @@ let set_board_sort board_sort_by t =
     Knowledge_state.selected_index = 0;
     Knowledge_state.scroll_offset = 0;
   }
+  |> follow_highlight
 
 let cycle_board_sort t =
   set_board_sort (Wire_board.next_board_sort t.Knowledge_state.board_sort_by) t
@@ -342,6 +370,7 @@ let set_board_hearth board_hearth t =
     Knowledge_state.selected_index = 0;
     Knowledge_state.scroll_offset = 0;
   }
+  |> follow_highlight
 
 let cycle_board_hearth t =
   let names =
@@ -455,14 +484,6 @@ let thread_comment_id ~post_id t =
       Option.map (fun tc -> tc.Knowledge_state.comment.id)
         (List.nth_opt (thread_comments ~post_id t) 0)
 
-let reset_thread_view t =
-  {
-    t with
-    Knowledge_state.thread_view = Knowledge_state.Thread_post;
-    thread_selected_comment = None;
-    thread_comment_scroll = 0;
-  }
-
 let toggle_thread_view t =
   let thread_view =
     match t.Knowledge_state.thread_view with
@@ -559,12 +580,7 @@ let toggle_succession_chain ~root_id t =
   in
   let next = { next with Knowledge_state.selected_index; scroll_offset } in
   match prev_post with
-  | Some p when Option.is_none (index_of_post_id p.id display) ->
-      (* Space moved the reader to the lead. A late reply for the folded
-         member must not replace the thread the reader has just selected. *)
-      reset_thread_view
-        { next with active_thread_target = None; active_thread = Observed.unreported;
-                    detail_scroll_offset = 0; armed_vote = None }
+  | Some p when Option.is_none (index_of_post_id p.id display) -> follow_highlight next
   | None | Some _ -> next
 
 let board_filter (t : Knowledge_state.t) =
@@ -578,20 +594,16 @@ let apply_board ~observed_at feed t =
   (* Keep the row the reader was on. An uncached jump target comes first, so a
      feed that now lists it selects its row and the detail keeps showing it;
      the list selection is the fallback. *)
-  let prev_ids =
-    if Nav.equal_knowledge_tab t.Knowledge_state.active_tab Nav.Knowledge_board then
-      List.filter_map Fun.id
-        [
-          uncached_thread_target t;
-          Option.map (fun (p : Wire_board.board_post) -> p.id) (selected_post t);
-        ]
-    else []
-  in
   let next =
     { t with Knowledge_state.board = Observed.settle (Observed.answer ~observed_at feed) t.Knowledge_state.board }
   in
   if not (Nav.equal_knowledge_tab next.Knowledge_state.active_tab Nav.Knowledge_board) then next
   else
+    let jump = uncached_thread_target t in
+    let prev_ids =
+      List.filter_map Fun.id
+        [ jump; Option.map (fun (p : Wire_board.board_post) -> p.id) (selected_post t) ]
+    in
     let posts = filtered_posts next in
     let groups = group_succession_chains posts in
     (* Keep an open thread visible if the new feed folds it behind a later
@@ -633,7 +645,10 @@ let apply_board ~observed_at feed t =
     let scroll_offset =
       Store_scroll.adjust_grouped_scroll ~scroll:next.Knowledge_state.scroll_offset ~header_row vis_row
     in
-    { next with Knowledge_state.selected_index; scroll_offset }
+    let next = { next with Knowledge_state.selected_index; scroll_offset } in
+    match jump with
+    | Some _ -> next
+    | None -> follow_highlight next
 
 let apply_board_hearths ~observed_at hearths t =
   {

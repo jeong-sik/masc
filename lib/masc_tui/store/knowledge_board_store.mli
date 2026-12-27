@@ -16,6 +16,9 @@ val order_comments_threaded :
     promoting orphans and breaking cycles safely. *)
 
 val reset_thread_view : Knowledge_state.t -> Knowledge_state.t
+val follow_highlight : Knowledge_state.t -> Knowledge_state.t
+(** End a thread that a change to the list selection left behind. *)
+
 val toggle_thread_view : Knowledge_state.t -> Knowledge_state.t
 val restore_thread_comment : post_id:string -> previous:Knowledge_state.t -> Knowledge_state.t -> Knowledge_state.t
 (** Keep the same comment and scroll position when a thread refresh returns it,

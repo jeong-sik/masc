@@ -74,26 +74,38 @@ jobs:
             echo "#43719 music stack; this step runs them as soon as they are on the ref."
             exit 0
           fi
-          run_harness() (
-            if [[ "$1" == tools/alphatex/native/test-wave-export.mjs \
-               || "$1" == tools/alphatex/native/test-soundfont-wave-export.mjs ]]; then
-              wave_export_root="$(mktemp -d)" || return
-              trap 'rm -rf -- "$wave_export_root"' EXIT
-              native=tools/alphatex/native
-              xcrun swiftc -parse-as-library -D MIDI_LIBRARY -O \
-                "$native/WaveArrangement.swift" "$native/WaveLoopClock.swift" \
-                "$native/SourceAudioClock.swift" "$native/CaptureAudioClock.swift" \
-                "$native/PulseAudioClock.swift" "$native/PulseLoopClock.swift" \
-                "$native/MidiTransport.swift" "$native/UmpTransport.swift" \
-                "$native/UmpOutput.swift" "$native/UmpRegions.swift" \
-                "$native/HybridMidiTransport.swift" "$native/UmpLoopTransport.swift" \
-                "$native/UmpState.swift" -o "$wave_export_root/music-arrangement" \
-                -framework AVFoundation -framework CoreAudio -framework CoreMIDI || return
-              node "$1" "$wave_export_root/music-arrangement" "$wave_export_root/results"
-            else
-              node "$1"
-            fi
-          )
+          build_wave_exporter() {
+            local native=tools/alphatex/native
+            xcrun swiftc -parse-as-library -D MIDI_LIBRARY -O \
+              "$native/WaveArrangement.swift" "$native/WaveLoopClock.swift" \
+              "$native/SourceAudioClock.swift" "$native/CaptureAudioClock.swift" \
+              "$native/PulseAudioClock.swift" "$native/PulseLoopClock.swift" \
+              "$native/MidiTransport.swift" "$native/UmpTransport.swift" \
+              "$native/UmpOutput.swift" "$native/UmpRegions.swift" \
+              "$native/HybridMidiTransport.swift" "$native/UmpLoopTransport.swift" \
+              "$native/UmpState.swift" -o "$1" \
+              -framework AVFoundation -framework CoreAudio -framework CoreMIDI
+          }
+          wave_root=
+          wave_binary=
+          run_harness() {
+            case "${1##*/}" in
+              test-wave-export.mjs|test-soundfont-wave-export.mjs)
+                # Share one build in this job. Each Node process creates its own results.
+                if [[ -z "$wave_root" ]]; then
+                  wave_root="$(mktemp -d)" || return
+                  trap 'rm -rf -- "$wave_root"' EXIT
+                  echo "Building the shared Wave exporter"
+                  time build_wave_exporter "$wave_root/music-arrangement" || return 1
+                  wave_binary="$wave_root/music-arrangement"
+                fi
+                # A failed compiler can leave a partial file behind.
+                [[ -n "$wave_binary" ]] || return 1
+                node "$1" "$wave_binary" "$wave_root/${1##*/}.results"
+                ;;
+              *) node "$1" ;;
+            esac
+          }
           status=0
           for harness in "${harnesses[@]}"; do
             name="$(basename "$harness")"

@@ -121,12 +121,8 @@ let process ?(sw=None) config ~goal_id =
       let on_tool_result ~input result =
         tools := Verification_run_registry.observe_tool_result ~input
           ~finished_at:(Time_compat.now ()) result :: !tools in
-      let admissible (r : AR.review_result) =
-        match r.verdict with
-        | Some verdict -> Option.is_none (AR.goal_verdict_fault verdict)
-        | None -> false in
       let on_verdict result =
-        match admissible result, !unknown with
+        match R.admissible result, !unknown with
         | false, Some detail -> (match retain_unknown detail with
             | Ok () -> () | Error error -> raise (Retention_failed error))
         | false, None | true, (None | Some _) ->
@@ -143,7 +139,7 @@ let process ?(sw=None) config ~goal_id =
            ~log_warn:(fun message -> Log.Misc.warn "[goal-criterion-review] goal_id=%s %s" goal_id message)
            ~lookup ~provider_rest:Verification_retry.provider_rest
            ~base_path:config.Workspace_utils.base_path () in
-         (match !judged, admissible result, !unknown with
+         (match !judged, R.admissible result, !unknown with
           | None, false, None | None, true, (None | Some _) -> on_verdict result
           | Some _, _, _ | None, false, Some _ -> ());
          match !judged with

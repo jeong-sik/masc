@@ -33,6 +33,8 @@ type error =
   | Conflict of string
 val error_to_string : error -> string
 val authority : Masc_domain.completion_authority
+val admissible : Task.Anti_rationalization.review_result -> bool
+(** The result holds a verdict on a Goal: it states its reason and names no flaws. *)
 val filename : string
 (** ["goal_criterion_reviews.json"], directly under [.masc]. *)
 val path : Workspace_utils.config -> string

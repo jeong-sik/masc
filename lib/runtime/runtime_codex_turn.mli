@@ -234,11 +234,6 @@ val dynamic_tool_bytes : dynamic_tool list -> int
     each name, description, and serialized input schema; the protocol wrapper
     keys are excluded because they are fixed per tool. *)
 
-val prompt_char_count : string -> (int, string) result
-(** Count Unicode scalar values in the exact submitted prompt, matching Codex's
-    input character unit. Reject malformed UTF-8; do not normalize text or count
-    JSON escaping. The caller supplies the final prompt including any suffix. *)
-
 val fold_turn_usage : turn_usage option -> frame_usage -> turn_usage
 
 val emit_stream_event : ('a -> unit) option -> 'a -> unit

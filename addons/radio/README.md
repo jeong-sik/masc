@@ -3257,9 +3257,28 @@ Use the public worker port and the same origin as the station. Keep the
 Spotify local mirror and MASC operator port private.
 
 Radio's installer includes the receiver in the station package. It does
-not start a service, change the tunnel or register another Lane. Set
-`PACKAGE` to the parent directory of `manifest_path` in the publish
-receipt and `PYTHON` to the Python executable used by the worker.
+not start a service, change the tunnel or register another Lane. Use the
+worker's Python executable for `PYTHON`. For a supervised installation,
+keep a link to the release the supervisor starts. Set `RELEASE` to the
+absolute parent directory of `manifest_path` in the publish receipt.
+For the installation named `radio`, create this link once:
+
+```sh
+PACKAGE="$(dirname "$(dirname "$RELEASE")")/.radio.receiver"
+"$PYTHON" -B - "$RELEASE" "$PACKAGE" <<'PY'
+from pathlib import Path
+import sys
+
+release, link = map(Path, sys.argv[1:])
+link.symlink_to(release, target_is_directory=True)
+PY
+```
+
+Use the path through `packages/.radio.receiver` in the supervisor's
+command. The installer keeps a release referenced by a link directly in
+`packages/` when it removes older releases. If the link already exists,
+check where it points before using it. For another installation, give
+the link its own name in the same directory.
 The receiver uses `ffprobe` to verify clip durations. If your
 service supervisor omits the media tools from `PATH`, add `--ffmpeg` with
 the path to the FFmpeg executable installed alongside `ffprobe`. Set this
@@ -3292,12 +3311,14 @@ removes a page file, needs the receiver's code replaced as well. Add
 `--packages <base>/.masc/packages/.<installation>.published` to the receiver
 command and it does that itself. The station names the package it runs from
 on each schedule answer. When that package holds other receiver code, the
-receiver starts it once with `--check` and, if it loads, becomes it: the
-process and its port stay, new connections wait for a moment, and event
-streams reconnect. It keeps running as it is when the package is not in that
-directory or does not load, and the receiver log says so. Your service
-supervisor still starts the release its own command names, and that one
-moves on to the published package within a minute.
+receiver starts it once with `--check`. After it loads, the receiver waits
+for the station to name that same package again. A rollback discards the
+pending switch. While the station is unreachable the current receiver
+keeps serving. During a switch the process and port stay, new connections
+wait briefly and event streams reconnect. A missing package or failed check
+is logged once. Publish another release or restart to retry. If the new
+code loads but repeatedly exits on startup, roll the station back to a
+working release. The supervisor still starts the release held by its link.
 
 Test on a separate loopback port first. Check for `X-Radio-Receiver: site`
 on `/` and `/player.js` and `X-Radio-Receiver: origin` on `/on-air` during

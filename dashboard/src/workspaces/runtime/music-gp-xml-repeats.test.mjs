@@ -5,7 +5,7 @@ import * as zip from 'fflate'
 import { importMidiSource, midiSourcePattern } from '../../../../tools/alphatex/midi-source.mjs'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { setAutomation, setMeasure } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
-import { field, gpPlace } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
+import { gpPlace, refs } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
 import { compareWrittenScore, exportMusicXml } from '../../../../tools/alphatex/studio-web/musicxml-export.mjs'
 import { drumKey } from '../../../../tools/alphatex/studio-web/musicxml-note.mjs'
 
@@ -118,9 +118,14 @@ it('resolves mixed patterns from the played bars even when the marked GP bars co
     pattern.forEach((mark, i) => { staves(score)[0].bars[i].simileMark = mark })
   })
   editor.edit((tree, score) => {
-    field(gpPlace(tree, score, at(0), 'bar').measure, 'Voices', '-1 -1 -1 -1')
+    const { measure } = gpPlace(tree, score, at(0), 'bar')
+    // Adjacent bars share the same voice slots. Empty this bar without
+    // creating extra voices that the next bar cannot continue.
+    tree.setLinks(measure, 'Voices', refs(measure, 'Voices').map(() => '-1'))
   })
-  expect(staves(editor.current.score)[0].bars[0].isEmpty).toBe(true)
+  const original = staves(editor.current.score)[0].bars
+  expect(original[0].isEmpty).toBe(true)
+  expect(original[0].voices).toHaveLength(original[1].voices.length)
   const { signs, plain, saved } = exportBoth(editor, false)
   expect(signs).toEqual([
     ['P1', 3, 1, 'start', '2', '2'],

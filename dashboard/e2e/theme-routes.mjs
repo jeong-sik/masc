@@ -332,6 +332,23 @@ async function checkHarness(page, main, screenshot) {
   await dialog.waitFor({ ...wait, state: 'hidden' })
 }
 
+// Choose the connection in an empty workspace. No token or external account is needed.
+async function checkCalendarChoice(page, main, screenshot) {
+  await main.getByTestId('pb-stage-trigger-wizard').click(wait)
+  const drawer = page.getByTestId('patchbay-webhooks-drawer')
+  await drawer.getByTestId('pb-wiz-search').fill('캘린더', wait)
+  const choice = drawer.getByTestId('pb-wiz-choice-wh-google-calendar')
+  await choice.scrollIntoViewIfNeeded(wait)
+  await screenshot('-calendar')
+  await choice.click(wait)
+  const form = drawer.getByTestId('pb-trigger-wizard-step2')
+  await form.getByTestId('pb-wiz-advanced-toggle').click(wait)
+  assert.equal(await form.getByLabel('연결 ID (binding id)').inputValue(wait), 'google-calendar')
+  assert.equal(await form.getByLabel('Patchbay 포트 이름').inputValue(wait), 'calendar_event')
+  await drawer.getByTestId('pb-webhooks-drawer-close').click(wait)
+  await drawer.waitFor({ ...wait, state: 'hidden' })
+}
+
 async function checkView(page, choose, view, result, captureTheme, screenshot) {
   const { workspace, path, selector } = view
   assert(selector, 'A manifest entry needs a content selector for ' + path)
@@ -383,6 +400,7 @@ async function checkView(page, choose, view, result, captureTheme, screenshot) {
     await checkHarness(page, main, screenshot)
     assert.equal(await target.inputValue(wait), 'todo')
   }
+  if (view.id === 'patchbay') await checkCalendarChoice(page, main, screenshot)
   if (board) {
     await board.checkDestination(() => screenshot('-draft'))
     await board.openDetail()

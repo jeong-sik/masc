@@ -354,3 +354,42 @@ Proof.
   - cbn [List.length]. apply (proj1 (Nat.succ_le_mono _ _)). apply IH.
 Qed.
 End Dispatch.
+
+(** A controller is usable after the tools have reached it. Its first
+    live batch revisits failed calls. A rehearsal can still serve the
+    ordinary outbox, without spending the return to live service. *)
+Inductive dispatch := No_controller | Reconsider | Select_calls.
+
+Definition before_batch (connected pending live : bool) : dispatch :=
+  if connected then
+    if pending && live then Reconsider else Select_calls
+  else No_controller.
+
+Definition after_batch (pending committed same : bool) : bool :=
+  if committed && same then false else pending.
+
+Theorem reconsider_only_on_a_live_return :
+  forall connected pending live,
+    before_batch connected pending live = Reconsider <->
+    connected = true /\ pending = true /\ live = true.
+Proof.
+  intros [] [] []; cbn; intuition discriminate.
+Qed.
+
+Theorem rehearsal_keeps_the_wakeup :
+  before_batch true true false = Select_calls /\
+  before_batch true (after_batch true false true) true = Reconsider.
+Proof. split; reflexivity. Qed.
+
+Theorem a_failed_commit_keeps_the_wakeup :
+  forall same, after_batch true false same = true.
+Proof. reflexivity. Qed.
+
+Theorem a_new_controller_keeps_its_own_wakeup :
+  forall committed, after_batch true committed false = true.
+Proof. intros []; reflexivity. Qed.
+
+Theorem a_committed_return_is_not_replayed :
+  forall live,
+    before_batch true (after_batch true true true) live = Select_calls.
+Proof. reflexivity. Qed.

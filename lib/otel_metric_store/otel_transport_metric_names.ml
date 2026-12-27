@@ -39,6 +39,10 @@ let metric_workspace_broadcast_duration = "masc_workspace_broadcast_duration_sec
 let metric_file_lock_retries = Otel_metric_store_core.declare_counter "masc_file_lock_retries_total"
 let metric_file_lock_acquire_seconds = "masc_file_lock_acquire_seconds"
 
+let metric_connector_first_text_preview =
+  Otel_metric_store_core.declare_histogram "masc_connector_first_text_preview_seconds"
+;;
+
 let metric_discord_gateway_events =
   Otel_metric_store_core.declare_counter "masc_discord_gateway_events_total"
 ;;

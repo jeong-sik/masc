@@ -4,6 +4,7 @@ open Keeper_chat_slack_stream
 module Api = Slack_chat_stream
 module Calls = Keeper_chat_slack_calls
 module Deck = Keeper_chat_slack_deck
+module First_preview = Keeper_chat_reply_draft.First_preview
 module Post = Keeper_chat_slack_post
 module Questions = Keeper_chat_slack_questions
 module Receipt = Keeper_chat_slack_receipt
@@ -13,6 +14,7 @@ type t =
   { transport : stream_transport option
   ; calls : Calls.t
   ; receipt : Receipt.t
+  ; first_preview : First_preview.t
   ; questions : Questions.t
   ; mentionable : string list
   ; extra_mentionable : unit -> string list
@@ -33,6 +35,7 @@ let create ?transport ~calls ~receipt ~questions ~mentionable ~extra_mentionable
   { transport
   ; calls
   ; receipt
+  ; first_preview = First_preview.create `Slack
   ; questions
   ; mentionable
   ; extra_mentionable
@@ -152,6 +155,7 @@ let discard t =
 ;;
 
 let start_run t =
+  First_preview.run_started t.first_preview;
   Result.iter_error
     (fun error ->
        Log.Keeper.warn "keeper_chat_slack: stale stream cleanup failed: %s"
@@ -350,6 +354,7 @@ let start_with_text t (transport : stream_transport) ~response ~wire ~cards ~pha
   match transport.start_stream ~chunks with
   | Ok ts ->
     Calls.preview_sent t.calls;
+    First_preview.acknowledged t.first_preview;
     let text_state = Streaming_text { response; wire } in
     ignore (opened t ~ts ~cards ~plan_phase ~text_state : open_stream)
   | Error error ->
@@ -369,6 +374,7 @@ let append_text t (transport : stream_transport) message ~chunks ~plan_phase ~re
   match transport.append_stream ~ts:message.ts ~chunks with
   | Ok () ->
     Calls.preview_sent t.calls;
+    First_preview.acknowledged t.first_preview;
     t.stream
     <- Open { message with plan_phase; text_state = Streaming_text { response; wire } }
   | Error Api.Stopped_by_user -> t.stream <- stopped_by_person message

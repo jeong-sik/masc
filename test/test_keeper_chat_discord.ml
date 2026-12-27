@@ -287,6 +287,7 @@ let reply_details ?terminal_stream_scope ?(turn_outcome = Masc.Keeper_turn_outco
     }
 
 let test_streamed_response_owner_survives_retry () =
+  let samples = Masc_test_deps.first_text_previews Gate_connector_announce.discord in
   let edits = ref [] in
   let response generation scope =
     Masc.Keeper_chat_events.Observed_response
@@ -312,6 +313,7 @@ let test_streamed_response_owner_survives_retry () =
       ~edit_message:(fun ~message_id:_ ~content -> edits := content :: !edits; Ok ())
       ~send_message:(fun ~content:_ -> fail "the streamed message must be edited") in
   check_single_ok "response ownership terminal result" outcomes;
+  check int "a new response and retry stay in the same run" 1 (samples ());
   check (list string) "the first response opens the draft" ["old "] (List.rev !posts);
   check (list string) "retired response bytes do not return after retry"
     ["newer "; "응답을 준비하고 있습니다."; "fresh"] (List.rev !edits)
@@ -2407,6 +2409,7 @@ let advancing_clock () =
   fun () -> time := !time +. 10.; !time
 
 let test_refused_preview_stops_until_settlement () =
+  let samples = Masc_test_deps.first_text_previews Gate_connector_announce.discord in
   let open Connector_laws in
   let events first =
     [ first; said 1 "is "; said 1 "still "; said 1 "pending. "
@@ -2430,15 +2433,18 @@ let test_refused_preview_stops_until_settlement () =
       ["Answer "; retry; "Answer is still pending."] (List.rev !attempts)
   in
   lost_then_refused (said 1 "Answer ") Possibly_visible "Answer is ";
-  lost_then_refused (said 0 "Answer ") Nothing_visible "is "
+  lost_then_refused (said 0 "Answer ") Nothing_visible "is ";
+  check int "refused and unanswered writes do not confirm any preview" 0 (samples ())
 
 let test_rate_limit_preserves_preview_retry () =
+  let samples = Masc_test_deps.first_text_previews Gate_connector_announce.discord in
   let outcomes, posts, edits =
     run_reply_with_unanswered_posts ~now:(advancing_clock ())
       ~post_results:[lost_post; limited_for 3.; Ok "recovered"]
       [ reply_started; reply_text "a "; reply_text "b "; reply_text "c "; reply_finished ]
   in
   check_single_ok "rate limited retry recovers" outcomes;
+  check int "only the recovered preview counts" 1 (samples ());
   check_one_reply_nonce "retry after the pause still uses the original nonce"
     ["a "; "a b "; "a b c "] posts;
   check (list (pair string string)) "recovered draft and terminal edit"
@@ -3101,6 +3107,7 @@ let reviewed_link title =
 ;;
 
 let test_one_review_before_the_whole_reply () =
+  let samples = Masc_test_deps.first_text_previews Gate_connector_announce.discord in
   let module E = Masc.Keeper_chat_events in
   let restarted = E.Agent_core_runtime_attempt_started { runtime_id = Some "next"; attempt_index = Some 2 } in
   let answer = "Final report" in
@@ -3111,6 +3118,7 @@ let test_one_review_before_the_whole_reply () =
       ; reviewed_link "Chart"; reply_details answer; run_finished ]
   in
   check_single_ok "released once" results;
+  check int "an answer withheld for review did not stream" 0 (samples ());
   check (list string) "only the answer and selected media" [answer; "Chart"] sent;
   check (list (pair bool bool)) "one confirmed answer" [true, true] seen;
   match reviews with

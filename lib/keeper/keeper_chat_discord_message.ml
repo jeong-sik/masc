@@ -35,6 +35,7 @@ type t =
 type writer =
   { calls : Calls.t
   ; receipt : Receipt.t
+  ; first_preview : Keeper_chat_reply_draft.First_preview.t
   }
 
 let not_requested nonce = { nonce; standing = Not_requested }
@@ -69,6 +70,7 @@ let drawn ~retire ~trail draft =
 
 let shown w ~id ~content ~response =
   Calls.preview_sent w.calls;
+  if Option.is_some response then Keeper_chat_reply_draft.First_preview.acknowledged w.first_preview;
   Created { id; confirmed = Some content; held_response = response }
 ;;
 

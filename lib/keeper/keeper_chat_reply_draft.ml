@@ -160,6 +160,37 @@ let delivery ~reviewed t =
     ; media = Connector_laws.Omit_media
     }
 
+(* NDT-OK: measures elapsed time at the connector, independently of wall time. *)
+let monotonic () = Mtime.Span.to_float_ns (Mtime_clock.elapsed ()) /. 1e9
+
+module First_preview = struct
+  type t =
+    { connector : string
+    ; mutable started : float option
+    }
+
+  let create surface =
+    let connector =
+      match surface with
+      | `Slack -> Gate_connector_announce.slack
+      | `Discord -> Gate_connector_announce.discord
+    in
+    { connector; started = None }
+  ;;
+
+  let run_started t = t.started <- Some (monotonic ())
+
+  let acknowledged t =
+    match t.started with
+    | None -> ()
+    | Some start ->
+      t.started <- None;
+      Otel_metric_store.observe_histogram
+        Otel_metric_store.metric_connector_first_text_preview
+        ~labels:[ "connector", t.connector ] (monotonic () -. start)
+  ;;
+end
+
 module Pacing = struct
   type t =
     { now : unit -> float
@@ -169,9 +200,6 @@ module Pacing = struct
     }
 
   type decision = Send | Merge | Wait of float
-
-  (* NDT-OK: only measures elapsed time between writes to an external API. *)
-  let monotonic () = Mtime.Span.to_float_ns (Mtime_clock.elapsed ()) /. 1e9
 
   let create ?(now = monotonic) () =
     { now

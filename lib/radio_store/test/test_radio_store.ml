@@ -407,6 +407,7 @@ let () =
                 case "a refused file" test_a_refused_file_stays_as_it_was;
                 case "a failed change" test_nothing_of_a_failed_change_is_kept;
                 case "a transaction that is over" test_a_transaction_that_is_over ];
+      "request receipts", [ case "a receipt survives a restart and a closed inbox" test_listener_receipt ];
       "stage", [ case "reopen after recording a stop" (test_stop_recovery Stop_recorded);
                  case "reopen after ending the cues" (test_stop_recovery Cues_ended);
                  case "reopen after acknowledgement" (test_stop_recovery Stop_acknowledged) ];
@@ -418,5 +419,4 @@ let () =
                   case "recover a fill interrupted by a bulletin" test_interrupted_fill;
                   case "one new call after a song covers a fill" test_reopened_song_gap ];
       "standby", [ case "honour outstanding offers after restart" test_standby_after_restart ];
-      "listener requests", [ case "reply authority and persistence" test_listener_reply;
-                             case "a receipt survives a restart and a closed inbox" test_listener_receipt ] ]
+      "listener requests", [ case "reply authority and persistence" test_listener_reply ] ]

@@ -21,7 +21,11 @@ export async function setContrast(page, contrast) {
     const values = [query.matches]
     const observe = event => values.push(event.matches)
     query.addEventListener('change', observe)
-    return { query, values, observe }
+    const read = () => ({
+      light: matchMedia('(prefers-color-scheme: light)').matches,
+      fresh: matchMedia(query.media).matches, mounted: query.matches, events: values,
+    })
+    return { query, read, observe }
   })
   try {
     // The Firefox protocol sets the colour scheme first when both values
@@ -36,18 +40,18 @@ export async function setContrast(page, contrast) {
       assert.equal(await probe.evaluate(({ query }) => matchMedia(query.media).matches), high)
     }
     await page.emulateMedia(options)
-    const change = await page.waitForFunction(({ probe: { query, values }, targetLight }) => {
-      const light = matchMedia('(prefers-color-scheme: light)').matches
-      if (values.length < 2 || light !== targetLight) return false
-      return {
-        light, fresh: matchMedia(query.media).matches, mounted: query.matches, events: values,
-      }
-    }, { probe, targetLight })
+    const change = await page.waitForFunction(({ probe, targetLight, high }) => {
+      const state = probe.read()
+      return state.light === targetLight && state.mounted === high && state.events.length > 1 && state
+    }, { probe, targetLight, high })
     const result = await change.jsonValue()
     await change.dispose()
     assert.deepEqual(result, { light: targetLight, fresh: high, mounted: high, events: [!high, high] },
       'Changing native contrast to ' + contrast + ': ' + JSON.stringify(result))
     console.info('System display', options, result)
+  } catch (error) {
+    if (!page.isClosed()) console.error('Contrast transition failed', contrast, await probe.evaluate(p => p.read()))
+    throw error
   } finally {
     await probe.evaluate(({ query, observe }) => query.removeEventListener('change', observe))
     await probe.dispose()

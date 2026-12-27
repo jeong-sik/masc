@@ -12,6 +12,14 @@ type answer =
       (** A final explanation or question can qualify a partial proposal. *)
   | Replied of string
 
+type exchange = { request : string; answer : string }
+
+(** A private turn works on a checked suggestion but reports changes to the
+    editor's original draft. No server-side conversation is stored. *)
+type edit
+
+val start : Patchbay_toml.patch_doc -> edit
+
 type catalog = {
   index : Yojson.Safe.t;
   schedules : (string * string option) list;
@@ -19,9 +27,16 @@ type catalog = {
   at : Patchbay_first_class.module_addr -> Patchbay_offered_in_jacks.jacks option;
 }
 
+(** Check the offered ports, identity and deliverability of a previous
+    suggestion before starting another turn. Only its cables may carry over. *)
+val resume :
+  read:(unit -> (catalog, string) result) ->
+  check:(Patchbay_toml.patch_doc -> (Patchbay_toml.patch_doc, string) result) ->
+  history:exchange list -> preview:Patchbay_signal.cable list option ->
+  Patchbay_toml.patch_doc -> (edit, string) result
+
 (** Both tools and the final handoff go through [read] again. [check] is
-    the non-publishing check against the selected revision. Every proposal
-    describes a change to the input draft, never to an earlier suggestion.
+    the non-publishing check against the selected revision.
     A failed turn returns no proposal, including one accepted before failure. *)
 val ask :
   read:(unit -> (catalog, string) result) ->
@@ -29,5 +44,5 @@ val ask :
   turn:(prompt:string -> tools:Runtime_official_client_tool.dynamic_tool list ->
         (string, string) result) ->
   plan:string ->
-  Patchbay_toml.patch_doc ->
+  edit ->
   (answer, string) result

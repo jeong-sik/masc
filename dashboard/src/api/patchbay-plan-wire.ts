@@ -12,12 +12,22 @@ export interface PlanRuntime {
   readonly model: string
   readonly availability: 'available' | 'unsupported' | 'unavailable'
 }
+
+export interface PlanExchange {
+  readonly request: string
+  readonly answer: string
+}
+
 export interface PlanRequest {
   readonly runtimeId: string
   readonly plan: string
   readonly patchId: string
   readonly draftToml: string
   readonly expectedRevision: string | null
+  readonly followUp?: {
+    readonly history: readonly PlanExchange[]
+    readonly proposalToml: string | null
+  }
 }
 export type PlanAnswer =
   | { readonly kind: 'reply'; readonly message: string }
@@ -92,5 +102,9 @@ export const patchPlanner: PatchPlanner = {
     patch_id: request.patchId,
     draft_toml: request.draftToml,
     expected_revision: request.expectedRevision,
+    ...(request.followUp && { follow_up: {
+      history: request.followUp.history,
+      proposal_toml: request.followUp.proposalToml,
+    } }),
   }, { headers: headers(account), signal, decode: readPlanAnswer }),
 }

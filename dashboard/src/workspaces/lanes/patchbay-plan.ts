@@ -1,4 +1,5 @@
 import type { GoalItem } from '../work/types'
+import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { cableSignature, renderPatchToml, type PatchbayCable, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import type { PlanAnswer } from '../../api/patchbay-plan-wire'
@@ -56,9 +57,9 @@ export async function readCheckedPlan(
   base: PatchbayPatch,
   proposal: Proposal,
   signal: AbortSignal,
-): Promise<Result<CheckedPlan, string>> {
+): Promise<Result<CheckedPlan, string | ApiError>> {
   const result = await view(base.id, proposal.toml, signal)
-  if (!result.ok) return err(result.error.message)
+  if (!result.ok) return err(result.error)
   if (result.value.kind === 'validation_failure') return err(result.value.reason)
   return reviewedConnections(base, result.value.patch, proposal)
 }

@@ -18,6 +18,7 @@ import { checkCustomPalettes } from './theme-palette-check.mjs'
 import { checkWorkshop } from './theme-workshop.mjs'
 import { boardArticleSelector, checkRoutes } from './theme-routes.mjs'
 import { checkStudy } from './theme-study.mjs'
+import { checkPatchPlan } from './theme-patch-plan.mjs'
 import { checkExtension, inspect, checkButton } from './theme-inspection.mjs'
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
@@ -162,6 +163,7 @@ async function scenario(origin, mobile, journey) {
     const filter = page.getByTestId('lanes-filter-input')
     const dawn = page.getByTestId('lanes-spotlight-card-dawn')
     await dawn.waitFor()
+    if (journey === 'patch-plan') return await checkPatchPlan({ page, origin, mobile, capture })
     if (journey === 'flows') return await checkFlowOrders(page, capture)
     if (journey === 'conversation') {
       await checkConversations({ page, mobile, size, visit, choose, capture })
@@ -295,7 +297,7 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
-  for (const journey of ['study', 'conversation', 'flows', 'gallery']) {
+  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'gallery']) {
     for (const mobile of journey === 'flows' ? [false] : [false, true]) {
       try {
         await scenario(origin, mobile, journey)

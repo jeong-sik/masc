@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { h } from '../../lib/html'
-import { ok } from '../../lib/result'
+import { err, ok } from '../../lib/result'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { inJack, outJack } from '../../lib/patchbay-address'
 import { createEmptyPatch, renderPatchToml, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
@@ -298,39 +298,200 @@ describe('planning a patch', () => {
       ...props, view: async () => ok({ kind: 'viewed' as const, patch: gated }),
     }))
     await begin(view)
-    const apply = await view.findByRole('button', { name: '초안에 반영' })
+    await view.findByRole('button', { name: '초안에 반영' })
     expect(within(view.getByRole('dialog')).getByRole('note')).toBeTruthy()
-    const sent = view.getByText(saved.revision!).closest('details')!
-    expect(sent.open).toBe(false)
-    fireEvent.click(sent.querySelector('summary')!)
-    expect(sent.contains(view.getByText(runtime.id))).toBe(true)
+    expect(view.queryByText(saved.revision!)).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: /대화 기록/ }))
+    const history = within(view.getByRole('region', { name: '대화 기록' }))
+    expect(history.getByText(saved.revision!)).toBeTruthy()
+    expect(history.getByText(runtime.id)).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: '검토로 돌아가기' }))
     expect(props.apply).not.toHaveBeenCalled()
-    fireEvent.click(apply)
+    fireEvent.click(view.getByRole('button', { name: '초안에 반영' }))
     expect(props.apply).toHaveBeenCalledWith(expect.objectContaining({ cables: gated.cables }))
   })
 
-  it('a question is plain text, leaves the document alone and permits a corrected request', async () => {
-    const props = inputs(async () => ok({ kind: 'reply', message: '어느 팀인가요?' }))
+  it('keeps the question in view and answers on the original version without sending other context', async () => {
+    const question = '어느 팀인가요?'
+    const props = inputs(async (_, request) => request.followUp ? ok(proposal) : ok({ kind: 'reply', message: question }))
     const view = render(h(PatchPlanAction, props))
     await begin(view)
-    await view.findByText('어느 팀인가요?')
+    await view.findByText(question)
     expect(props.view).not.toHaveBeenCalled()
     expect(props.apply).not.toHaveBeenCalled()
     expect(view.queryByRole('button', { name: '초안에 반영' })).toBeNull()
-    fireEvent.change(view.getByLabelText('작업 계획서'), { target: { value: '검수팀입니다.' } })
-    expect(view.queryByText('어느 팀인가요?')).toBeNull()
+    fireEvent.change(view.getByLabelText('답변 또는 수정 요청'), { target: { value: '검수팀입니다.' } })
+    expect(view.getByText(question)).toBeTruthy()
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: '이어서 요청' })) })
+    expect(props.planner.ask).toHaveBeenLastCalledWith(signed.accountId, {
+      runtimeId: runtime.id, patchId: saved.id, plan: '검수팀입니다.', draftToml: renderPatchToml(saved),
+      expectedRevision: saved.revision,
+      followUp: { history: [{ request: '제출할 때 리뷰 담당자에게 전달', answer: question }], proposalToml: null },
+    }, expect.anything())
+    fireEvent.click(await view.findByRole('button', { name: '초안에 반영' }))
+    expect(props.apply).toHaveBeenCalledWith(expect.objectContaining({ cables: [cable] }))
   })
 
-  it('keeps a question alongside a partial proposal and on returning to edit the plan', async () => {
+  it('continues a checked proposal through a clarification, then applies only the cumulative edit', async () => {
+    const nextCable = { ...cable, id: 'done', fromJack: outJack('domain:tasks', 'task_done') }
+    const both = { ...candidate, cables: [cable, nextCable] }
+    const updated = { ...proposal, added: [cable.id, nextCable.id], note: null, toml: renderPatchToml(both) }
+    const question = '완료되면 어느 분에게 알릴까요?'
+    const props = inputs(async (_, request) => {
+      if (!request.followUp) return ok(proposal)
+      if (request.plan === '완료할 때도 알려줘') return ok({ kind: 'reply', message: question })
+      return ok(updated)
+    })
+    const viewDraft = async (_: string, toml: string) =>
+      ok({ kind: 'viewed' as const, patch: toml === updated.toml ? both : candidate })
+    const savePatch = vi.fn(async () => ok({ kind: 'saved' as const, patch: { ...both, revision: 'second' } }))
+    const transport: PatchbayTransport = {
+      ...defaultPatchbayTransport, planner: props.planner, viewDraft, savePatch, loadSnapshot: async () => ok(snapshot),
+    }
+    const view = render(h(PatchbayRack, { isAdmin: false, canWrite: true, transport, initialSnapshot: snapshot }))
+    await begin(view)
+    expect(view.getByText(proposal.note!)).toBeTruthy()
+    const ask = async (value: string) => {
+      fireEvent.change(view.getByLabelText('답변 또는 수정 요청'), { target: { value } })
+      await act(async () => { fireEvent.click(view.getByRole('button', { name: '이어서 요청' })) })
+    }
+    await ask('완료할 때도 알려줘')
+    expect(view.queryByRole('button', { name: '초안에 반영' })).toBeNull()
+    await ask('같은 사람에게')
+    expect(props.planner.ask).toHaveBeenLastCalledWith(signed.accountId, {
+      runtimeId: runtime.id, patchId: saved.id, plan: '같은 사람에게',
+      draftToml: renderPatchToml(saved), expectedRevision: saved.revision,
+      followUp: { history: [
+        { request: '제출할 때 리뷰 담당자에게 전달', answer: proposal.explanation + '\n\n' + proposal.note },
+        { request: '완료할 때도 알려줘', answer: question },
+      ], proposalToml: proposal.toml },
+    }, expect.anything())
+    expect(view.queryByTestId('patchbay-unsaved-tag')).toBeNull()
+    fireEvent.click(await view.findByRole('button', { name: '초안에 반영' }))
+    expect(view.getByTestId('patchbay-unsaved-tag')).toBeTruthy()
+    expect(savePatch).not.toHaveBeenCalled()
+    fireEvent.click(view.getByTestId('patchbay-save-btn'))
+    await waitFor(() => expect(savePatch).toHaveBeenCalledWith(saved.id, updated.toml, false, saved.revision))
+  })
+
+  it('restarts from an earlier suggestion without another call or a hidden later question', async () => {
+    const props = inputs(async (_, request) => request.followUp
+      ? ok({ kind: 'reply', message: '나중 질문' }) : ok(proposal))
+    const view = render(h(PatchPlanAction, props))
+    await begin(view)
+    fireEvent.change(view.getByLabelText('답변 또는 수정 요청'), { target: { value: '추가 요청' } })
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: '이어서 요청' })) })
+    fireEvent.click(view.getByRole('button', { name: /대화 기록/ }))
+    expect(view.getByText(saved.revision!)).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: '이 제안부터 이어가기' }))
+    expect(view.queryByText('나중 질문')).toBeNull()
+    expect(props.planner.ask).toHaveBeenCalledTimes(2)
+    expect(view.getByText(proposal.note!)).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: '초안에 반영' }))
+    expect(props.apply).toHaveBeenCalledWith(expect.objectContaining({ cables: [cable] }))
+  })
+
+  it('retains the last checked wiring and the unsent correction when a revision fails validation', async () => {
+    const cannotApply = { ...proposal, added: ['not-proposed'] }
+    const props = inputs(async (_, request) => ok(request.followUp ? cannotApply : proposal))
+    const view = render(h(PatchPlanAction, props))
+    await begin(view)
+    const input = view.getByLabelText('답변 또는 수정 요청')
+    const apply = view.getByRole('button', { name: '초안에 반영' })
+    fireEvent.change(input, { target: { value: '전달 시점을 바꿔줘' } })
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: '이어서 요청' })) })
+    expect(view.getByRole('alert')).toBeTruthy()
+    expect(input).toHaveProperty('value', '전달 시점을 바꿔줘')
+    expect(apply).toHaveProperty('disabled', true)
+    expect(view.getByText(proposal.note!)).toBeTruthy()
+    expect(props.apply).not.toHaveBeenCalled()
+    fireEvent.change(input, { target: { value: '' } })
+    fireEvent.click(apply)
+    expect(props.apply).toHaveBeenCalledWith(expect.objectContaining({ cables: [cable] }))
+  })
+
+  it.each(['close', 'restart'])('carries only the writer’s words across %s and requires a new runtime choice', async mode => {
     const props = inputs()
     const view = render(h(PatchPlanAction, props))
     await begin(view)
-    await view.findByRole('button', { name: '초안에 반영' })
-    expect(view.getByText(proposal.note!)).toBeTruthy()
-    fireEvent.click(view.getByRole('button', { name: '계획 수정' }))
-    expect(view.getByText(proposal.note!)).toBeTruthy()
-    expect(view.getByDisplayValue('제출할 때 리뷰 담당자에게 전달')).toBeTruthy()
+    fireEvent.change(view.getByLabelText('답변 또는 수정 요청'), { target: { value: '두 번째 요청' } })
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: '이어서 요청' })) })
+    if (mode === 'close') {
+      fireEvent.change(view.getByLabelText('답변 또는 수정 요청'), { target: { value: '보내지 않은 글' } })
+      fireEvent.click(view.getByRole('button', { name: '닫기' }))
+      fireEvent.click(view.getByRole('button', { name: 'AI 계획 이어쓰기' }))
+    } else {
+      fireEvent.click(view.getByRole('button', { name: /대화 기록/ }))
+      fireEvent.click(view.getByRole('button', { name: '내 글만 다시 편집' }))
+    }
+    const selector = await view.findByLabelText('내 런타임')
+    expect(selector).toHaveProperty('value', '')
+    const expected = '제출할 때 리뷰 담당자에게 전달\n\n두 번째 요청' + (mode === 'close' ? '\n\n보내지 않은 글' : '')
+    expect(view.getByLabelText('작업 계획서')).toHaveProperty('value', expected)
+    expect(view.queryByText(proposal.note!)).toBeNull()
+    fireEvent.change(selector, { target: { value: runtime.id } })
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: '연결 제안받기' })) })
+    expect(props.planner.ask).toHaveBeenLastCalledWith(signed.accountId, {
+      runtimeId: runtime.id, patchId: saved.id, plan: expected,
+      draftToml: renderPatchToml(saved), expectedRevision: saved.revision,
+    }, expect.anything())
+  })
+
+  it('keeps history separate from apply and retains an unfinished correction across a round trip', async () => {
+    const props = inputs()
+    const view = render(h(PatchPlanAction, props))
+    await begin(view)
+    const type = (value: string) => fireEvent.change(view.getByLabelText('답변 또는 수정 요청'), { target: { value } })
+    type('반려 조건도 확인해 줘')
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: '이어서 요청' })) })
+    type('보내기 전')
+    fireEvent.click(view.getByRole('button', { name: /대화 기록/ }))
+    expect(view.queryByRole('button', { name: '초안에 반영' })).toBeNull()
+    expect(view.getByRole('button', { name: '이 제안부터 이어가기' })).toHaveProperty('disabled', true)
+    fireEvent.click(view.getByRole('button', { name: '검토로 돌아가기' }))
+    expect(view.getByLabelText('답변 또는 수정 요청')).toHaveProperty('value', '보내기 전')
+    expect(props.planner.ask).toHaveBeenCalledTimes(2)
     expect(props.apply).not.toHaveBeenCalled()
+  })
+
+  it.each(['authorization', 'revision', 'projection'] as const)(
+    'discards a suggestion on a reported change of %s before the rack refreshes', async cause => {
+      const failure = err({
+        kind: cause === 'revision' ? 'conflict_cas' as const : 'forbidden' as const,
+        status: cause === 'revision' ? 409 : 403, code: null, retryable: false, message: '권한 또는 버전 변경',
+      })
+      const props = inputs(async (_, request) => request.followUp && cause !== 'projection' ? failure : ok(proposal))
+      const view = render(h(PatchPlanAction, props))
+      await begin(view)
+      if (cause === 'projection') view.rerender(h(PatchPlanAction, { ...props, view: async () => failure }))
+      fireEvent.change(view.getByLabelText('답변 또는 수정 요청'), { target: { value: '반려할 때도 알려 줘' } })
+      await act(async () => { fireEvent.click(view.getByRole('button', { name: '이어서 요청' })) })
+      expect(view.queryByRole('button', { name: '초안에 반영' })).toBeNull()
+      expect(view.queryByRole('button', { name: /대화 기록/ })).toBeNull()
+      expect(view.getByLabelText('작업 계획서')).toHaveProperty('value', '제출할 때 리뷰 담당자에게 전달\n\n반려할 때도 알려 줘')
+      const selector = await view.findByLabelText('내 런타임')
+      expect(selector).toHaveProperty('value', '')
+      if (cause === 'revision') fireEvent.change(selector, { target: { value: runtime.id } })
+      expect(view.getByRole('button', { name: '연결 제안받기' })).toHaveProperty('disabled', true)
+      expect(props.apply).not.toHaveBeenCalled()
+    },
+  )
+
+  it('allows a different id after a create conflict without sending the old conversation', async () => {
+    const props = { ...inputs(async () => err({
+      kind: 'conflict_cas' as const, status: 409, code: null, message: '이미 있는 패치', retryable: false,
+    })), draft: null, stored: null }
+    const view = render(h(PatchPlanAction, props))
+    await begin(view)
+    fireEvent.change(await view.findByLabelText('내 런타임'), { target: { value: runtime.id } })
+    const submit = view.getByRole('button', { name: '연결 제안받기' })
+    expect(submit).toHaveProperty('disabled', true)
+    fireEvent.change(view.getByLabelText('새 패치 ID'), { target: { value: 'fresh' } })
+    await act(async () => { fireEvent.click(submit) })
+    expect(props.planner.ask).toHaveBeenLastCalledWith(signed.accountId, {
+      patchId: 'fresh', expectedRevision: null, runtimeId: runtime.id,
+      plan: '제출할 때 리뷰 담당자에게 전달', draftToml: renderPatchToml(createEmptyPatch('fresh')),
+    }, expect.anything())
   })
 
   it('withholds approval after another editor saves the file', async () => {

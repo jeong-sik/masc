@@ -1,5 +1,7 @@
 import { playbackStates, programRestriction, setTrack, stripSteps, trackFields } from './gp-track.mjs'
 import { copyTrack } from './gp-track-copy.mjs'
+import { addTrack, trackKinds, trackNotations } from './gp-track-add.mjs'
+import { moveTrack, removeTrack } from './gp-track-order.mjs'
 import { instrumentOptions } from './instruments.mjs'
 
 function add(parent, tag, text) {
@@ -38,7 +40,99 @@ function button(parent, id, title, run) {
   return node
 }
 
-export function trackTools({ host, place, score, pos, apply }) {
+function programPicker(parent, key, selected) {
+  const program = control(parent, key, 'MIDI 악기', 'select')
+  program.append(...instrumentOptions(false))
+  for (const option of program.options) option.textContent = option.value + ' · ' + option.textContent
+  program.value = String(selected)
+  return program
+}
+
+const firstVoice = track => ({ track, staff: 0, voice: 0, beat: 0, note: 0 })
+
+function instrumentTools({ host, score, apply, engine, zip }, color, pending) {
+  const area = group(host, '다른 악기로 트랙 추가')
+  const kind = control(area, 'newTrackKind', '악기', 'select')
+  for (const [key, preset] of Object.entries(trackKinds))
+    kind.add(new Option(preset.title + (preset.clefs.length > 1 ? ' · 두 보표' : ''), key))
+  const name = control(area, 'newTrackName', '이름', 'text', '')
+  const tint = control(area, 'newTrackColor', '트랙 색', 'color', color)
+  const strings = control(area, 'newTrackStrings', '줄 수', 'select')
+  const notation = control(area, 'newTrackNotation', '표기', 'select')
+  const program = programPicker(area, 'newTrackProgram', trackKinds[kind.value].program)
+  let prior
+  function choose() {
+    const preset = trackKinds[kind.value]
+    if (!name.value.trim() || name.value === prior) name.value = preset.title
+    prior = preset.title
+    strings.parentElement.hidden = !preset.strings
+    strings.replaceChildren(...(preset.strings ?? []).map(n => new Option(n + '현', String(n))))
+    program.parentElement.hidden = !!preset.drums
+    program.value = String(preset.program)
+    notation.replaceChildren(...preset.notations.map(key => new Option(trackNotations[key], key)))
+  }
+  kind.onchange = choose
+  choose()
+  const create = button(area, 'addTrack', '새 트랙 추가', () => {
+    if (pending()) return
+    const options = {
+      kind: kind.value, name: name.value, color: tint.value, notation: notation.value,
+      strings: strings.parentElement.hidden ? undefined : Number(strings.value),
+      program: program.value ? Number(program.value) : NaN,
+    }
+    apply(addTrack(options, { engine, zip }), firstVoice(score.tracks.length))
+  })
+  create.className = 'ms-primary'
+  if (!engine || !zip) add(area, 'small', '새 악기를 추가하려면 GP 기보 엔진이 필요합니다.')
+  return changed => { create.disabled = changed || !engine || !zip }
+}
+
+function arrangementTools({ host, score, pos, apply }, pending) {
+  const area = group(host, '트랙 순서와 삭제')
+  const count = score.tracks.length
+  const target = control(area, 'moveTrackTo', '옮길 자리', 'select')
+  for (const [i, track] of score.tracks.entries()) {
+    const option = new Option((i + 1) + ' · ' + track.name, String(i + 1))
+    option.disabled = i === pos.track
+    target.add(option)
+  }
+  target.value = String(pos.track + 1 < count ? pos.track + 2 : Math.max(1, pos.track))
+  const move = button(area, 'moveTrack', '트랙 이동', () => {
+    if (pending()) return
+    const destination = Number(target.value) - 1
+    apply(moveTrack(pos, destination), { track: destination })
+  })
+  const remove = button(area, 'removeTrack', '트랙 삭제', () => {
+    if (pending()) return
+    askRemoval(true)
+    cancel.focus()
+  })
+  const prompt = add(area, 'p', '‘' + score.tracks[pos.track].name + '’의 모든 마디와 연주 설정을 삭제할까요?')
+  prompt.setAttribute('role', 'alert')
+  const cancel = button(area, 'cancelRemoveTrack', '취소', () => {
+    askRemoval(false)
+    remove.focus()
+  })
+  const commit = button(area, 'confirmRemoveTrack', '이 트랙 삭제', () => {
+    if (commit.hidden || pending()) return
+    apply(removeTrack(pos), firstVoice(Math.min(pos.track, count - 2)))
+  })
+  function askRemoval(asking) {
+    remove.hidden = asking
+    prompt.hidden = cancel.hidden = commit.hidden = !asking
+    target.disabled = move.disabled = asking || count < 2
+  }
+  askRemoval(false)
+  if (count < 2) add(area, 'small', '마지막 트랙은 남겨 둡니다.')
+  return changed => {
+    if (changed) askRemoval(false)
+    remove.disabled = changed || count < 2
+    target.disabled = move.disabled = changed || remove.hidden || count < 2
+  }
+}
+
+export function trackTools(context) {
+  const { host, place, score, pos, apply } = context
   const current = trackFields(place)
   const form = add(host, 'form')
   form.noValidate = true
@@ -59,10 +153,7 @@ export function trackTools({ host, place, score, pos, apply }) {
   const restriction = programRestriction(place)
   if (restriction) add(mix, 'small', restriction)
   else {
-    const program = control(mix, 'trackProgram', 'MIDI 악기', 'select')
-    program.append(...instrumentOptions(false))
-    for (const option of program.options) option.textContent = option.value + ' · ' + option.textContent
-    program.value = String(current.program)
+    const program = programPicker(mix, 'trackProgram', current.program)
     controls.program = program
     add(mix, 'small', '첫 음색을 쓰는 구간의 MIDI 악기를 바꿉니다. RSE 음색은 유지합니다.')
   }
@@ -82,6 +173,9 @@ export function trackTools({ host, place, score, pos, apply }) {
     if (Object.keys(patch).length) apply(setTrack(pos, patch))
   }
 
+  const hint = add(mix, 'small', '트랙 구성을 바꾸려면 변경한 설정을 먼저 적용하세요.')
+  const order = arrangementTools(context, pending)
+  const create = instrumentTools(context, current.color, pending)
   const area = group(host, '같은 악기로 트랙 추가')
   add(area, 'small', '연주 설정도 함께 복사합니다. 빈 트랙에는 음표와 가사를 넣지 않습니다.')
   const copyName = control(area, 'copyName', '새 이름', 'text', current.name + ' 사본')
@@ -93,13 +187,14 @@ export function trackTools({ host, place, score, pos, apply }) {
   }
   const duplicate = button(area, 'duplicateTrack', '트랙 복제', () => append(false))
   const empty = button(area, 'emptyTrack', '빈 트랙 추가', () => append(true))
-  const hint = add(area, 'small', '변경한 트랙 설정을 먼저 적용하세요.')
-  hint.hidden = true
   function pending() {
     const changed = Object.keys(changes()).length > 0
     duplicate.disabled = empty.disabled = changed
+    order(changed)
+    create(changed)
     hint.hidden = !changed
     return changed
   }
   form.oninput = form.onchange = pending
+  pending()
 }

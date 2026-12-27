@@ -41,13 +41,23 @@ function releaseRows(tree, barIds) {
 const same = (a, b, keys) => keys.every(key => a[key] === b[key])
 const sameList = (a, b, matches) => a.length === b.length && a.every((item, i) => matches(item, b[i]))
 const sound = ['port', 'primaryChannel', 'secondaryChannel', 'program', 'bank', 'volume', 'balance', 'isMute', 'isSolo']
-const pitch = ['realValue', 'string', 'fret', 'percussionArticulation', 'isTieOrigin', 'isTieDestination']
-const rhythm = ['duration', 'dots', 'tupletNumerator', 'tupletDenominator', 'playbackDuration', 'isEmpty', 'graceType']
+const pitch = ['realValue', 'string', 'fret', 'percussionArticulation', 'isTieOrigin', 'isTieDestination',
+  'isHammerPullOrigin', 'slideInType', 'slideOutType', 'vibrato', 'harmonicType', 'isPalmMute', 'isLetRing',
+  'isStaccato', 'isDead', 'accentuated']
+const rhythm = ['duration', 'dots', 'tupletNumerator', 'tupletDenominator', 'playbackDuration', 'isEmpty',
+  'graceType', 'dynamics', 'text', 'chordId', 'pickStroke', 'brushType', 'slap', 'pop', 'tap']
+
+function sameBeat(beat, other) {
+  return same(beat, other, rhythm)
+    && sameList(beat.lyrics ?? [], other.lyrics ?? [], (a, b) => a === b)
+    && sameList(beat.automations, other.automations, (a, b) => same(a, b, ['type', 'value', 'ratioPosition', 'isLinear']))
+    && sameList(beat.notes, other.notes, (a, b) => same(a, b, pitch))
+}
 
 function sameBar(source, actual) {
   return same(source, actual, ['clef', 'clefOttava', 'keySignature', 'keySignatureType', 'simileMark'])
-    && sameList(source.voices, actual.voices, (a, b) => sameList(a.beats, b.beats, (beat, other) =>
-      same(beat, other, rhythm) && sameList(beat.notes, other.notes, (n, m) => same(n, m, pitch))))
+    && sameList(source.sustainPedals, actual.sustainPedals, (a, b) => same(a, b, ['pedalType', 'ratioPosition']))
+    && sameList(source.voices, actual.voices, (a, b) => sameList(a.beats, b.beats, sameBeat))
 }
 
 function checkTrack(entry, actual, count) {

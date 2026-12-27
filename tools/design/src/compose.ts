@@ -89,10 +89,13 @@ export const ASSET = /asset:([\w-][\w./-]*)/g
 /** The names of the assets that a text asks for. */
 export const assetsIn = (source: string): string[] => [...new Set([...source.matchAll(ASSET)].map(m => m[1]!))]
 
+/** A text with the address of every picture that it asks for. One that has none stays as it is written. */
+export const withPictures = (source: string, address: (name: string) => string | undefined): string => source.replace(ASSET, (whole, name: string) => address(name) ?? whole)
+
 /** Puts an address where a picture is asked for. Gives the names of those that have none. */
 export function picture(root: Tree.ParentNode, address: (name: string) => string | undefined): string[] {
   const missing = new Set<string>()
-  const filled = (source: string) => source.replace(ASSET, (whole, name: string) => { const at = address(name); if (at === undefined) missing.add(name); return at ?? whole })
+  const filled = (source: string) => withPictures(source, name => { const at = address(name); if (at === undefined) missing.add(name); return at })
   for (const node of nodesOf(root)) {
     if (isElement(node)) node.attrs = node.attrs.map(a => (a.name.startsWith(OURS) ? a : { ...a, value: filled(a.value) }))
     if (isStyles(node)) node.value = filled(node.value)

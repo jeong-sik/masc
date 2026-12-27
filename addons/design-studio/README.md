@@ -122,7 +122,8 @@ A release never changes. The same draft stays the same release, however many
 others went out since. Only when somebody chooses it later does it become another
 one. The first number of a version goes up when a name or a part is gone, or when
 the promises are not the same ones any more, the second when a name or a part is
-new, and the third for everything else.
+new, and the third for everything else. A version whose release could not be
+saved stays empty. The same call goes out under the next one.
 
 ## Where it is kept
 

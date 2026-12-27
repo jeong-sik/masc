@@ -441,10 +441,12 @@ if (takes('design_look', FAR)) await part('Other looks at a draft', async () => 
     'far': FAR, 'far-wide': { of, frame: '1440', far: true },
     ...Object.fromEntries(['hover', 'focus', 'pressed', 'open', 'checked', 'disabled', 'wrong'].map(state => [`state-${state}`, { of: ticket, state }])),
     ...Object.fromEntries(['long', 'short', 'empty', 'many', 'large'].map(stress => [`stress-${stress}`, { of, stress }])),
-    'stress-of-an-element': { of, at: 'e4', stress: 'long' }, 'moments': { of, moments: [0, 150, 600] },
+    'stress-of-an-element': { of, at: 'e4', stress: 'long' }, 'moments': { of: ticket, moments: [0, 150, 600] },
     'cases': { of: ticket, cases: [{ state: 'wrong' }, { state: 'disabled' }, { stress: 'long' }, { stress: 'large' }] },
   }
   for (const [name, args] of Object.entries(looks)) { const { text, pictures } = await patiently(name, HARU, 'design_look', args); check(`${name}: shows one picture`, pictures.length === 1, text.slice(0, 400)) }
+  const still = await patiently('moments-of-a-still-page', HARU, 'design_look', { of, moments: [0, 150] })
+  check('a page on which nothing moves says so', !still.refused && still.pictures.length === 0 && still.text.includes('nothing moves'), still.text.slice(0, 400))
   const wrong: Record<string, object> = {
     'two-at-a-time': { of, state: 'hover', stress: 'long' }, 'moments-of-two': { of: [at(1), at(right)], moments: [0] }, 'far-with-an-element': { of, at: 'e4', far: true },
     'a-case-of-nothing': { of, cases: [{ at: 'e4' }] }, 'thirteen-moments': { of, moments: Array.from({ length: 13 }, (_, i) => i * 100) },
@@ -485,12 +487,16 @@ if (offers('design_import')) await part('What was made elsewhere', async () => {
   writeFileSync(join(shared, 'old.css'), file('old.css'))
   await imported('import-file', 'old-file', { from: 'css', file: 'old.css' })
   // What went out of here comes back.
-  const ours: Record<string, string> = { css: 'foundation.css', tokens: 'tokens.json', tailwind: 'tailwind.css', 'design.md': 'DESIGN.md' }
-  for (const [from, path] of Object.entries(ours)) {
-    const text = wentOut?.get(path)?.toString()
-    if (text === undefined) check(`import-our-${from}: ${path} went out`, false)
-    else await imported(`import-our-${from}`, `our-${from.replace('.', '-')}`, { from, text })
+  const ours = (path: string): string => { const text = wentOut?.get(path)?.toString(); check(`${path} went out`, text !== undefined); return text ?? '' }
+  await imported('import-our-css', 'our-css', { from: 'css', text: ours('foundation.css') })
+  await imported('import-our-tokens', 'our-tokens', { from: 'tokens', text: ours('tokens.json') })
+  // Two of them have no values of their own, and what is refused says where those stand.
+  for (const [from, path, where] of [['tailwind', 'tailwind.css', /another file|foundation\.txt/], ['design.md', 'DESIGN.md', /foundation\.txt/]] as const) {
+    const told = await refused(`import-our-${from}`, HARU, 'design_import', { design: 'our-lines', brief, from, text: ours(path) })
+    check(`import-our-${from}: it says which file has them`, where.test(told.text), told.text)
   }
+  // The lines are taken as they were written.
+  await keeps('our-lines', HARU, 'design_draw', { design: 'our-lines', brief, foundation: ours('foundation.txt') }, 'our-lines')
 
   const picture = { design: 'old-stamp', from: 'picture', file: 'stamp.png' }
   await patiently('import-picture', HARU, 'design_import', picture)

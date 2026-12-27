@@ -10901,7 +10901,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
     })
-    expect(container.querySelectorAll('[data-testid="pb-preset-deck"] img.lh-cover-img')).toHaveLength(14)
+    expect(container.querySelectorAll('[data-testid="pb-preset-deck"] img.lh-cover-img')).toHaveLength(PATCHBAY_PRESETS.length)
     expect(container.querySelector('[data-testid="pb-preset-cat-starter"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="pb-preset-cat-tools_addons"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="pb-preset-cat-operations"]')).not.toBeNull()

@@ -73,6 +73,20 @@ let a_version_is_given_once ~sw folder =
   ignore (does later "design_draw" without_ink : told);
   check "names that are gone" "2.0.0 major, draft 5, chosen by nobody" (goes_out later 5)
 
+(* The version of the second draft was given out, and then the release could not
+   be kept. *)
+let the_same_call_after_that_goes_out ~sw folder =
+  let run = two_drafts ~sw folder in
+  check "the first one" "1.0.0 first, draft 1, chosen by nobody" (goes_out run 1);
+  gives_out run ~draft:2 { Laws.major = 1; minor = 0; patch = 1 };
+  let told = does run "design_release" [ "draft", string "slow-bread/2" ] in
+  texts "it gives the files" [ "file:///slow-bread-1.0.2.tar" ] (List.map fst told.files);
+  texts "which were packed as this version" [ "1.0.2" ]
+    (List.filter_map (fun { ask; question; _ } ->
+         if String.equal ask "carry" then Some (text_of (get "version" question)) else None) run.played.heard);
+  texts "and the one between stays empty"
+    [ "1.0.2 patch, draft 2, chosen by nobody"; "1.0.0 first, draft 1, chosen by nobody" ] (all run)
+
 let nobody_knows_the_last_one ~sw folder =
   let run = two_drafts ~sw folder in
   gives_out run ~draft:2 { Laws.major = 1; minor = 1; patch = 0 };
@@ -135,6 +149,7 @@ let () =
   Alcotest.run "design_studio_releases" [
     "a version", [
       test "is given once" a_version_is_given_once;
+      test "stays empty when its release was not kept" the_same_call_after_that_goes_out;
       test "goes up when nobody knows the last one" nobody_knows_the_last_one;
       test "is another one when somebody chooses later" somebody_chooses_it_later;
       test "is not kept when it is no longer right" a_plan_can_be_too_late;

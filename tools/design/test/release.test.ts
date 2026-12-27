@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { carry, type Release } from '../src/carry/carry.ts'
+import { placeOf, put } from '../src/carry/folder.ts'
 import { facesIn } from '../src/carry/fonts.ts'
 import { type Parcel, tar } from '../src/carry/tar.ts'
 import { type Asset, face } from '../src/compose.ts'
@@ -38,6 +39,24 @@ test('the same files make the same tar in any order, and come out of it as they 
 test('no file of a tar lands outside its folder or on another file', () => {
   for (const name of ['../a', 'a/../b', '/a', 'a//b', 'a/', '.', 'a\\b', 'a\nb', 'a\0b', '빵', '', `a/${'b'.repeat(101)}`]) assert.throws(() => tar([parcel(name)]), /path/, JSON.stringify(name))
   assert.throws(() => tar([parcel('a/Day.webp'), parcel('a/day.webp')]), /path/)
+})
+
+test('a release comes to a disk whole or not at all, and leaves every other one as it is', async t => {
+  const out = await mkdtemp(join(tmpdir(), 'design-put-')), first = { name: 'loaf', version: '1.0.0' }, lies = async () => (await readdir(out, { recursive: true })).filter(name => /\.(html|tar)$/.test(name)).sort()
+  t.after(() => rm(out, { recursive: true, force: true }))
+  // The second file wants a folder where the first one lies.
+  await assert.rejects(put(out, first, [parcel('loaf/page'), parcel('loaf/page/more')]))
+  assert.deepEqual(await readdir(out), [], 'what stopped halfway leaves something')
+  const files = [parcel('loaf/page.html'), parcel('loaf/parts/day.html')]
+  await put(out, first, files)
+  // The next version has no part any more.
+  await put(out, { name: 'loaf', version: '1.0.1' }, [parcel('loaf/page.html')])
+  const both = ['loaf-1.0.0/loaf-1.0.0.tar', 'loaf-1.0.0/loaf/page.html', 'loaf-1.0.0/loaf/parts/day.html', 'loaf-1.0.1/loaf-1.0.1.tar', 'loaf-1.0.1/loaf/page.html']
+  assert.deepEqual(await lies(), both)
+  // Here everything is written, and the move is what fails.
+  await assert.rejects(put(out, first, [parcel('loaf/other.html')]))
+  assert.deepEqual([await lies(), (await readdir(out)).length], [both, 2])
+  assert.ok((await readFile(join(placeOf(out, first), 'loaf-1.0.0.tar'))).equals(tar(files)))
 })
 
 const HOSTILE = '# */ </style></script> ${x} `y` ``z`` <b> [a](javascript:x) *b* _c_ \\ "q" | 10시~6시, 1~2개 &lt;'
@@ -93,6 +112,18 @@ test('sheet.html stands on its files in the order of a drawing, and asks nobody 
   assert.match(sheet, /<tbody><tr><td>two<\/td><\/tr><\/tbody>/)
   assert.deepEqual(['components/day-cells.js', 'components/DayCells.tsx'].map(name => held.has(name)), [false, true])
   assert.deepEqual(lost.filter(l => l.in === 'sheet.html').map(l => l.what), ['script', 'onload of body', 'https://there.example/a.png', 'div in p'])
+})
+
+test('every picture that a part can show comes along, and the guide writes the way to it', async () => {
+  const { held, lost, text } = await carried({
+    sheet: '<day-loaf photo="asset:day.svg" file="roll.svg"></day-loaf>', assets: new Map(['day.svg', 'roll.svg', 'loaf.svg', 'bun.svg', 'unused.svg'].map(name => picture(name))),
+    // The page has only the first, and gives it all that it takes. The second hands words of its own on to that one.
+    parts: [{ name: 'day-loaf', html: '<p><img src="{photo}" alt=""><img src="asset:{file=loaf.svg}" alt=""></p>' }, { name: 'day-pair', html: '<day-loaf photo="{first=asset:day.svg}" file="{second=bun.svg}"></day-loaf><img src="asset:{third=gone.svg}" alt="">' }],
+  })
+  assert.deepEqual([...held.keys()].filter(name => name.startsWith('pictures/')).sort(), ['bun', 'day', 'loaf', 'roll'].map(name => `pictures/${name}.svg`))
+  assert.deepEqual(lost.filter(l => l.in === 'pictures/').map(l => l.what), ['gone.svg'])
+  // Both what stands in the page and what a part has when nothing is given to it.
+  for (const line of ['<day-loaf photo="slow-bread/pictures/day.svg" file="roll.svg"></day-loaf>', '<day-pair first="slow-bread/pictures/day.svg" second="bun.svg" third="gone.svg">']) assert.ok(text('DESIGN.md').includes(line), line)
 })
 
 test('the page is there for React, also beside a part of the same name, and what a component cannot say is told', async () => {

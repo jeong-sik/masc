@@ -1,6 +1,7 @@
 <style>
   main { max-inline-size: 26rem; margin: auto; padding: 2rem 1.25rem; font: 1rem/1.6 sans-serif; color: #1c2433; background: #f4f1e6 }
-  h1 { font-size: 2.25rem; line-height: 1.15 }
+  h1 { font-size: 2.25rem; line-height: 1.15; animation: come 600ms ease-out }
+  @keyframes come { from { opacity: 0; translate: 0 1rem } }
   label { display: block; margin-block: 1rem }
   input:not([type=checkbox]), select { display: block; box-sizing: border-box; inline-size: 100%; min-block-size: 2.75rem; border: 1px solid #5b6472; font: inherit }
   input:user-invalid { border: 2px solid #b3261e }

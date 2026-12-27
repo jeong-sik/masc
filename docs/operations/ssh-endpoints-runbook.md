@@ -743,8 +743,9 @@ every such folder, so upgrading the server upgrades these machines.
 - Replace the file by hand only while no Keeper works on the machine. For a
   moment after the rename the container finds no file under that name, and a
   command that starts then fails: 0.4 to 0.5 s on Apple's virtiofs and under
-  0.1 s on Docker Desktop (measured 2026-12-28). The server replaces it before
-  it sends its first command.
+  0.1 s on Docker Desktop (measured 2026-12-28). A readiness check that falls
+  into that moment refuses the machine for `ssh_preflight_ttl_sec`, 60 s by
+  default. The server replaces the file before it sends its first command.
 - The shim the server gives is `<base>/.masc/microvm/shim/masc-exec-shim`. The
   installer replaces it together with the server. `install-local-build.sh` does
   so only where a shim already exists: on a host that has SSH machines and no
@@ -763,6 +764,9 @@ when:
   refuses its config fails every command with `remote_ssh_shim_config_error`;
 - the folder's shim is built for another CPU;
 - the server cannot read that shim, or cannot write into the folder.
+
+It says nothing where it has no shim for that machine and the folder's was
+built from this server's source: there is nothing to replace.
 
 Repair the cause and restart the server. The server reads the config in the
 folder: a machine that copied it to `/etc` when it started needs another start

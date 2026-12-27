@@ -41,17 +41,18 @@ let elf_machine_offset = 18
 let elf_machine_amd64 = 62
 let elf_machine_arm64 = 183
 
-let built_for program =
+let elf_machine program =
   if String.starts_with ~prefix:elf_magic program
      && String.length program >= elf_machine_offset + 2
-  then (
-    let machine = String.get_uint16_le program elf_machine_offset in
-    if machine = elf_machine_amd64
-    then "linux amd64"
-    else if machine = elf_machine_arm64
-    then "linux arm64"
-    else Printf.sprintf "ELF machine %d" machine)
-  else "something that is not an ELF program"
+  then Some (String.get_uint16_le program elf_machine_offset)
+  else None
+;;
+
+let built_for = function
+  | None -> "something that is not an ELF program"
+  | Some machine when machine = elf_machine_amd64 -> "linux amd64"
+  | Some machine when machine = elf_machine_arm64 -> "linux arm64"
+  | Some machine -> Printf.sprintf "ELF machine %d" machine
 ;;
 
 let read path =
@@ -100,9 +101,9 @@ let write path bytes =
 ;;
 
 (* The folder's shim is compared with the file this server would put there. A
-   copy made by hand can name this server's source and still be cut short, or
-   closed to the accounts that run it. The source alone decides only where the
-   server has no file for that machine. *)
+   copy made by hand can name this server's source and still be cut short,
+   closed to the accounts that run it, or built for this host. The source alone
+   decides only where the server has no file for that machine. *)
 let place_over ~own dir ~path ~mode =
   let* installed = read path |> Result.map_error (fun detail -> Shim_unread detail) in
   let same_source = is_own (Source_identity.scan installed) in
@@ -110,22 +111,25 @@ let place_over ~own dir ~path ~mode =
   | Error _ when same_source -> Ok Already_own
   | Error kept -> Error kept
   | Ok own ->
-    let folder = built_for installed and server = built_for own in
-    if not (String.equal folder server)
-    then if same_source then Ok Already_own else Error (Not_the_same_cpu { folder; server })
-    else if String.equal installed own
-            && mode land runs_for_every_account = runs_for_every_account
-    then Ok Already_own
-    else
-      let* config =
-        read (Filename.concat dir Shim.shim_config_name)
-        |> Result.map_error (fun detail -> Config_unread detail)
-      in
-      let* (_ : Exec_shim_config.t) =
-        Exec_shim_config.parse config |> Result.map_error (fun detail -> Config_refused detail)
-      in
-      let* () = write path own in
-      Ok Placed
+    (match elf_machine installed, elf_machine own with
+     | Some folder, Some server when Int.equal folder server ->
+       if String.equal installed own
+          && mode land runs_for_every_account = runs_for_every_account
+       then Ok Already_own
+       else
+         let* config =
+           read (Filename.concat dir Shim.shim_config_name)
+           |> Result.map_error (fun detail -> Config_unread detail)
+         in
+         let* (_ : Exec_shim_config.t) =
+           Exec_shim_config.parse config
+           |> Result.map_error (fun detail -> Config_refused detail)
+         in
+         let* () = write path own in
+         Ok Placed
+     | Some _, (Some _ | None) when same_source -> Ok Already_own
+     | folder, server ->
+       Error (Not_the_same_cpu { folder = built_for folder; server = built_for server }))
 ;;
 
 (* [None] for a name under [.masc/ssh] that is no machine's folder. *)
@@ -191,8 +195,8 @@ let place ~base_path =
     Eio_guard.run_in_systhread ~label:"ssh-machine-shims" (fun () -> place_in_all ~base_path)
   with
   | Error detail ->
-    Log.Keeper.warn "ssh machine shims not placed: %s. Every machine keeps the shim it has"
-      detail
+    Log.Keeper.warn
+      "ssh machine shim not placed in any folder: %s. Every machine keeps the shim it has" detail
   | Ok placed ->
     Lockfree_atomic.update last (fun known ->
       (base_path, placed) :: List.remove_assoc base_path known);

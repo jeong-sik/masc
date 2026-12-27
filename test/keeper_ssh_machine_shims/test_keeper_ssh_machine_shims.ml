@@ -104,21 +104,27 @@ let test_a_broken_copy_of_the_servers_shim_is_replaced () =
   let without_its_end = String.sub own_shim 0 (String.length own_shim - 1) in
   let cut_short = shim_of (add_machine base "cut-short" ~shim:without_its_end) in
   let for_its_owner = shim_of (add_machine base "for-its-owner" ~shim:own_shim) in
+  let refused =
+    shim_of (add_machine base "refused" ~shim:without_its_end ~config:(Some "new_key=1\n"))
+  in
   Unix.chmod cut_short 0o755;
   Unix.chmod for_its_owner 0o700;
-  check_outcomes "each is given a whole one" base
-    [ "cut-short", "placed"; "for-its-owner", "placed" ];
+  check_outcomes "each is given a whole one that can run there" base
+    [ "cut-short", "placed"; "for-its-owner", "placed"; "refused", "kept: config refused" ];
+  check string "the one whose config refuses it is left" without_its_end (read refused);
   check string "with all of its bytes" own_shim (read cut_short);
   check int "and for every account" 0o755 (Unix.stat for_its_owner).Unix.st_perm
 ;;
 
 (* Each of these would leave the machine without a shim that runs. The machine
    beside them is given its shim all the same. One for another CPU that was
-   built from this server's source needs nothing. *)
+   built from this server's source needs nothing, and one that was built for the
+   host that builds it is not a Linux program at all. *)
 let test_a_shim_that_could_not_run_there_is_not_placed () =
   with_base @@ fun base ->
   install base Shim.shim_binary_name own_shim;
   let script = "#!/bin/sh\nexit 0\n" in
+  let for_the_host = "\xcf\xfa\xed\xfe" ^ Source_identity.declaration this_source ^ "\000" in
   let machines =
     [ "a-new-key", add_machine base "a-new-key" ~config:(Some "remote_root=/work\nnew_key=1\n")
     , other_shim, "kept: config refused"
@@ -127,6 +133,8 @@ let test_a_shim_that_could_not_run_there_is_not_placed () =
     ; "amd64-own", add_machine base "amd64-own" ~shim:(program ~cpu:amd64 this_source)
     , program ~cpu:amd64 this_source, "already its own"
     ; "box", add_machine base "box", own_shim, "placed"
+    ; "for-the-host", add_machine base "for-the-host" ~shim:for_the_host
+    , for_the_host, "kept: another CPU"
     ; "no-config", add_machine base "no-config" ~config:None, other_shim, "kept: config unread"
     ; "script", add_machine base "script" ~shim:script, script, "kept: another CPU"
     ]

@@ -26,3 +26,12 @@ Print Assumptions a_named_reply_is_required.
 Print Assumptions no_dropped_piece_survives.
 Print Assumptions an_open_question_can_continue.
 Print Assumptions an_answered_question_can_continue.
+Print Assumptions a_withdrawal_conceals_the_speaker_and_answer.
+Print Assumptions a_reported_answer_finished_in_the_same_show.
+Print Assumptions the_cut_precedes_a_late_decision.
+Print Assumptions only_a_refusal_or_expiry_is_a_miss.
+Print Assumptions a_question_needs_its_recording.
+Print Assumptions a_carried_turn_needs_a_new_event.
+Print Assumptions no_earlier_start_is_a_reply.
+Print Assumptions in_slot_replies_have_the_recorded_start_number.
+Print Assumptions no_reply_at_or_after_the_cut.

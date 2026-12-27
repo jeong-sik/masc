@@ -58,6 +58,10 @@ val require_authority :
     station operator. Check both the other programmes and actual relief work
     still waiting or playing in the current occurrence. *)
 
+val booking_key : Radio_store_shifts.kept -> (string, string) result
+(** Key of a scheduled booking. A commitment can close without the
+    microphone opening. Never attribute other programmes by time alone. *)
+
 val key : t -> (string option, string) result
 (** The name of this programme for whatever is made for it. Another presenter or
     another booking is another programme. None between two programmes and on a

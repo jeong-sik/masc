@@ -1,7 +1,7 @@
 (** The tool [radio_shifts]: who presents which programme of a day, and how a
     presenter books a shift, invites another one, answers, or lets it go.
-    [Radio_shifts_laws] decides what may be done. The reports of past shifts are
-    not here. *)
+    The worker also serves closed shift reports and the presenter's private
+    review. The current roster governs access to both. *)
 
 type trouble = Radio_store_command.trouble =
   | Refused of { code : string; reason : string }  (** Nothing was changed. *)
@@ -15,9 +15,10 @@ val request : Yojson.Safe.t -> (request, trouble) result
       one [channel] and with one [host] if they are given;
     - [book]: the [slot_index] of a programme of the [channel] on that [date],
       for a [host], and a [note];
-    - [accept], [decline] and [release]: a [shift_id] and a [note].
-    Use zero-padded [YYYY-MM-DD]. Report pagination fields [limit] and [offset]
-    and the reflection fields belong to the separate review actions. *)
+    - [accept], [decline] and [release] take a [shift_id] and a [note].
+    - [report] takes [shift_id], optional [channel], [offset] and [limit].
+    - [reflect] takes [shift_id], optional [channel], [reflection_revision]
+      and [self_review]. Use zero-padded [YYYY-MM-DD] for calendar dates. *)
 
 val reads_only : request -> bool
 
@@ -33,6 +34,7 @@ val answer :
 val invoke :
   Radio_store_database.t -> load:(unit -> (Radio_station.Config.t, string) result) ->
   by:string option -> mic:(string -> string) -> returns:(string -> string option) ->
-  now:(unit -> float) -> request -> (Yojson.Safe.t, trouble) result
+  now:(unit -> float) -> fits:(Yojson.Safe.t -> bool) -> mark_effect:(unit -> unit) ->
+  request -> (Yojson.Safe.t, trouble) result
 (** The worker entry point. Establish membership in the live roster before
     reading or changing any shift, inside the same transaction. *)

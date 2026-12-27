@@ -917,3 +917,139 @@ Proof.
   unfold continues, latest_intact. cbv zeta.
   rewrite A, B, S, Q, N, R. unfold survives. rewrite D, E. reflexivity.
 Qed.
+
+(** A completed programme is read at its closing time. The later answer
+    can have been withdrawn. Its text and the guest's name go together. *)
+Inductive outcome :=
+| Closed_turn (how : state)
+| At_cut
+| Unlinked
+| Playing_answer
+| Interrupted_answer
+| Not_aired.
+
+Definition shows_name (s : state) : bool :=
+  match s with Withdrawn => false | _ => true end.
+
+Definition spoken_reply (spoken : option status) :=
+  match spoken with
+  | Some Finished => Closed_turn Answered
+  | Some Playing => Playing_answer
+  | Some Skipped => Interrupted_answer
+  | _ => Not_aired
+  end.
+
+Definition reported (s : state) (by_cut related : bool)
+    (spoken : option status) : outcome :=
+  if shows_name s then
+    if negb by_cut && match spoken with Some _ => false | None => true end
+    then At_cut
+    else if related then
+      if answered s then spoken_reply spoken else Closed_turn s
+    else Unlinked
+  else Closed_turn Withdrawn.
+
+Definition missed_turn (result : outcome) : bool :=
+  match result with Closed_turn Declined | Closed_turn Expired => true | _ => false end.
+
+Definition shows_answer (result : outcome) : bool :=
+  match result with Closed_turn Answered => true | _ => false end.
+
+Theorem a_withdrawal_conceals_the_speaker_and_answer :
+  forall by_cut related spoken,
+    let result := reported Withdrawn by_cut related spoken in
+    shows_name Withdrawn = false /\ shows_answer result = false.
+Proof. intros. split; reflexivity. Qed.
+
+Theorem a_reported_answer_finished_in_the_same_show :
+  forall s by_cut related spoken,
+    shows_answer (reported s by_cut related spoken) = true <->
+    s = Answered /\ related = true /\ spoken = Some Finished.
+Proof.
+  intros s by_cut related [how|].
+  - destruct s, related, how, by_cut; cbn; intuition discriminate.
+  - destruct s, related, by_cut; cbn; intuition discriminate.
+Qed.
+
+Theorem the_cut_precedes_a_late_decision :
+  forall s related, s <> Withdrawn -> reported s false related None = At_cut.
+Proof. destruct s; intros; try reflexivity; contradiction. Qed.
+
+Theorem only_a_refusal_or_expiry_is_a_miss :
+  forall s by_cut related spoken, missed_turn (reported s by_cut related spoken) = true ->
+    related = true /\ (s = Declined \/ s = Expired).
+Proof.
+  intros s by_cut related [how|].
+  - destruct s, related, by_cut, how; cbn; intuition discriminate.
+  - destruct s, related, by_cut; cbn; intuition discriminate.
+Qed.
+
+Definition on_record (p : piece) :=
+  pc_recorded p &&
+  match pc_words p with Some _ => true | None => false end &&
+  match pc_status p with
+  | Playing | Finished | Skipped => began p
+  | Queued | Failed | Cancelled => false
+  end.
+
+Theorem a_question_needs_its_recording :
+  forall p, on_record p = true -> pc_recorded p = true /\ began p = true.
+Proof.
+  intros p H. unfold on_record in H.
+  apply andb_true_iff in H as [R S]. apply andb_true_iff in R as [R _].
+  split; [exact R|]. destruct (pc_status p); try discriminate; exact S.
+Qed.
+
+Definition mention (asked replied returned decision : bool) : bool :=
+  asked || replied || returned || decision.
+
+Theorem a_carried_turn_needs_a_new_event :
+  forall replied returned decision, mention false replied returned decision = true <->
+    replied = true \/ returned = true \/ decision = true.
+Proof. intros. unfold mention. cbn. rewrite !orb_true_iff. tauto. Qed.
+
+(** A reply whose clock was put back is still later if its playout
+    number follows the question. Equal numbers require the timestamps. *)
+Definition follows_question (q r : piece) (asked heard_at : nat) :=
+  (pc_order q <? pc_order r) ||
+  ((pc_order q =? pc_order r) && (asked <=? heard_at)).
+
+Theorem no_earlier_start_is_a_reply :
+  forall q r asked heard_at, pc_order r < pc_order q ->
+    follows_question q r asked heard_at = false.
+Proof.
+  intros. unfold follows_question.
+  rewrite orb_false_iff, andb_false_iff, Nat.ltb_ge, Nat.eqb_neq. lia.
+Qed.
+
+Definition in_assignment (range : option (nat * nat))
+    (first at_time seq : nat) :=
+  match range with
+  | Some (lower, upper) => (seq <=? upper) && ((at_time <? first) || (lower <? seq))
+  | None => true
+  end.
+
+Theorem in_slot_replies_have_the_recorded_start_number :
+  forall lower upper first at_time seq,
+    first <= at_time ->
+    (in_assignment (Some (lower, upper)) first at_time seq = true <->
+     lower < seq /\ seq <= upper).
+Proof.
+  intros. unfold in_assignment. rewrite andb_true_iff, orb_true_iff.
+  rewrite Nat.leb_le, !Nat.ltb_lt. lia.
+Qed.
+
+Definition response_within (key : string) (first past : nat)
+    (range : option (nat * nat)) (q r : piece) (asked at_time : nat) :=
+  on_record r && named (pc_programme r) key &&
+  (at_time <? past) && follows_question q r asked at_time &&
+  in_assignment range first at_time (pc_order r).
+
+Theorem no_reply_at_or_after_the_cut :
+  forall key first past range q r asked at_time, past <= at_time ->
+    response_within key first past range q r asked at_time = false.
+Proof.
+  intros. unfold response_within.
+  assert (Hcut : (at_time <? past) = false) by (apply Nat.ltb_ge; assumption).
+  rewrite Hcut, andb_false_r. reflexivity.
+Qed.

@@ -275,7 +275,63 @@ let test_transfer ~base_path ~root ~path =
     (Sys.file_exists (Filename.concat root "keeper-exchange"))
 ;;
 
-let test_concurrent ~base_path ~root:_ ~path =
+(* Pause the first recovery record between exclusive creation and writing
+   its contents. A second writer must not inspect that empty record. *)
+let overlap_publications ~fs ~registry first second =
+  let stat = Unix.stat registry in
+  let lock_path = Filename.concat Filename.dir_sep
+      (Printf.sprintf "keeper-exchange-recovery:%d:%d" stat.st_dev stat.st_ino) in
+  let started, signal = Eio.Promise.create () in
+  let resume, release = Eio.Promise.create () in
+  let writing name =
+    if not (Eio.Promise.is_resolved started)
+       && Option.is_some (Uuidm.of_string (Filename.basename name))
+    then (
+      Eio.Promise.resolve signal ();
+      Eio.Promise.await resume)
+  in
+  Fun.protect ~finally:(fun () -> Fs_compat.set_fs fs) @@ fun () ->
+  Fs_compat.set_fs (Backend_store_fixture.observe_fs ~writing fs);
+  Eio.Switch.run @@ fun sw ->
+  let left = Eio.Fiber.fork_promise ~sw first in
+  let right =
+    Fun.protect ~finally:(fun () -> Eio.Promise.resolve release ()) @@ fun () ->
+    Eio.Fiber.first
+      (fun () -> Eio.Promise.await started)
+      (fun () ->
+        ignore (transferred (Eio.Promise.await_exn left));
+        Alcotest.fail "first writer never opened a recovery record");
+    let right = Eio.Fiber.fork_promise ~sw second in
+    while not (Eio.Promise.is_resolved right)
+          && File_lock_eio.For_testing.holders_and_waiters ~lock_path < 2 do
+      Eio.Fiber.yield ()
+    done;
+    right
+  in
+  ignore (transferred (Eio.Promise.await_exn left));
+  ignore (transferred (Eio.Promise.await_exn right))
+;;
+
+let check_recovery ~fs path =
+  Eio.Switch.run @@ fun sw ->
+  Eio.Path.with_open_dir Eio.Path.(fs / path) @@ fun registry_root ->
+  let registry = match Recovery.open_registry ~sw ~fs ~registry_root with
+    | Ok registry -> registry
+    | Error _ -> Alcotest.fail "could not reopen storage recovery"
+  in
+  let check recovery =
+    List.iter (fun area ->
+      match Recovery.record_names recovery ~area with
+      | Ok names -> Alcotest.(check (list string)) "no recovery residue" [] names
+      | Error _ -> Alcotest.fail "could not inspect the exchange records")
+      Recovery.[Active; Owned; Forensic]
+  in
+  match Recovery.with_lane ~registry ~owner:"exchange" check with
+  | Ok (Lane_released ()) -> ()
+  | Ok (Lane_release_failed _) | Error _ -> Alcotest.fail "could not settle storage recovery"
+;;
+
+let test_concurrent fs ~base_path ~root ~path =
   let a = grant "alpha" Read_write and b = grant "beta" Read_write in
   ok (Storage.set ~base_path ~name:"team" ~path ~grants:[a; b]);
   let writer g = share ~base_path ~directory:[] g in
@@ -288,7 +344,12 @@ let test_concurrent ~base_path ~root:_ ~path =
   in
   Unix.mkdir (Filename.concat path "nested") 0o700;
   let nested = share ~base_path ~directory:["nested"] b in
-  both (put first "track" "top") (put nested "track" "nested");
+  let registry = Filename.concat root Storage.registry_dirname in
+  overlap_publications ~fs ~registry (put first "track" "top") (put nested "track" "nested");
+  let receive which = transferred (Exchange.receive which ~name:"track" ~max_bytes:64) in
+  Alcotest.(check string) "top-level payload" "top" (receive first);
+  Alcotest.(check string) "nested payload" "nested" (receive nested);
+  check_recovery ~fs registry;
   both (put first "left" "first") (put second "right" "second");
   both (put first "same" "same") (put second "same" "same");
   let name = "competing" in
@@ -1010,7 +1071,7 @@ let () =
     ; "transfer",
       [ Alcotest.test_case "invalid selectors fail before transfer" `Quick test_storage_requests
       ; Alcotest.test_case "two Keepers share bytes and preserve conflicts" `Quick (with_workspace fs test_transfer)
-      ; Alcotest.test_case "simultaneous publications" `Quick (with_workspace fs test_concurrent)
+      ; Alcotest.test_case "simultaneous publications" `Quick (with_workspace fs (test_concurrent fs))
       ; Alcotest.test_case "unpublished payloads remain private" `Quick (with_workspace fs test_hidden_stage)
       ; Alcotest.test_case "a synced directory moves during publication" `Quick (with_workspace fs test_moving_parent)
       ; Alcotest.test_case "failure after creation" `Quick (with_workspace fs test_failed_sync)

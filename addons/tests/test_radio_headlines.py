@@ -157,3 +157,43 @@ class HeadlinesTests(NewsDeskCase):
         self.assertTrue((await self.call(args=self.request))["isError"])
         self.feeds.unlink()
         self.assertFalse((await self.page())["sections"])
+
+    async def test_headlines_accepts_optional_limit_and_validates_bounds(self):
+        self.feeds.write_text(json.dumps({"version": 1, "channels": {
+            "main": ["khan-world", "donga-world", "yonhap-entertainment"]}}))
+        newest_url = "https://www.yna.co.kr/view/AKR20261213012300001"
+        t_newest = formatdate(self.clock() - 10, usegmt=True)
+        t_mid = formatdate(self.clock() - 30, usegmt=True)
+
+        async def articles(key):
+            if key == "khan-world":
+                return feed(entry(KHAN + CAMPAIGN, PUBLISHED, dc=True, title="Oldest"))
+            if key == "donga-world":
+                return feed(entry(DONGA, t_mid, title="Middle"))
+            return feed(entry(newest_url, t_newest, title="Newest"))
+
+        await refresh_news(self.air, self.root, articles)
+        full = await self.page("host-a")
+        self.assertEqual(sum(len(rows) for rows in full["sections"].values()), 3)
+
+        top_one = await self.page("host-a", limit=1)
+        self.assertEqual(list(top_one["sections"]), ["entertainment"])
+        self.assertEqual([row["source"]["url"] for row in top_one["sections"]["entertainment"]], [newest_url])
+        self.assertNotEqual(top_one["edition"], full["edition"])
+
+        top_two = await self.page("host-a", limit=2)
+        self.assertEqual(sum(len(rows) for rows in top_two["sections"].values()), 2)
+        self.assertEqual(
+            [row["source"]["url"] for rows in top_two["sections"].values() for row in rows],
+            [newest_url, DONGA],
+        )
+
+        # Limit >= available count returns the same full edition.
+        all_capped = await self.page("host-a", limit=100)
+        self.assertEqual(all_capped["sections"], full["sections"])
+        self.assertEqual(all_capped["edition"], full["edition"])
+
+        # Out-of-range or non-integer limits are refused cleanly.
+        for bad in (0, -1, 101, "2", True):
+            reply = await self.call("host-a", args={**self.request, "limit": bad})
+            self.assertTrue(reply["isError"], f"expected error for limit={bad!r}")

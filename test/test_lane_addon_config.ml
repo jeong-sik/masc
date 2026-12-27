@@ -2038,6 +2038,36 @@ export = ["status","send"]
     [{|read_tools = ["other"]|};{|read_tools = ["status","status"]|};
      {|read_tools = "status"|};"read_tools = [42]"])
 
+let tool_callers_policy_is_declared_and_revisioned () = with_directory (fun _ packages _ ->
+  let path = Filename.concat packages "lane.toml" in
+  let load line =
+    write path (package () ^ Printf.sprintf {|
+[world.tools]
+export = ["status"]
+%s
+|} line);
+    Lane_addon_manifest.load ~path in
+  let loaded line = match load line with
+    | Ok package -> package
+    | Error error -> fail (Lane_addon_manifest.error_to_string error) in
+  let omitted = loaded "" and any_caller = loaded {|callers = "any"|}
+  and keeper_only = loaded {|callers = "keeper"|} in
+  check bool "default callers policy is Any_caller" true
+    (omitted.tool_callers = Lane_addon_types.Any_caller);
+  check bool "explicit any matches omitted revision" true
+    (Lane_addon_types.same_execution_package omitted any_caller);
+  check bool "omitted callers is absent from serialized package" true
+    (Yojson.Safe.Util.member "tool_callers" (Lane_addon_types.package_to_json omitted) = `Null);
+  check bool "keeper callers parses to Keeper_only" true
+    (keeper_only.tool_callers = Lane_addon_types.Keeper_only);
+  check bool "keeper callers changes execution revision" false
+    (Lane_addon_types.same_execution_package omitted keeper_only);
+  check bool "keeper callers serializes explicitly" true
+    (Yojson.Safe.Util.member "tool_callers" (Lane_addon_types.package_to_json keeper_only)
+     = `String "keeper");
+  List.iter (fun line -> check bool line true (Result.is_error (load line)))
+    [{|callers = "operator"|};{|callers = true|};{|callers = ["keeper"]|};"callers = 42"])
+
 (* Both versions are valid at every instant. During replacement a reader
    may detect a change or read either whole version. Check stable reads at
    both ends independently, without making an assertion about scheduling. *)
@@ -2509,6 +2539,7 @@ let () = run "Lane Add-on declarative composition"
      test_case "a schema belongs to the observed package" `Quick manifest_and_schema_move_together;
      test_case "replacement checks require compatible declared tools" `Quick replacement_check_requires_declared_tools;
      test_case "a named read is an exported tool" `Quick read_tools_are_exported_tools;
+     test_case "tool callers policy is declared and revisioned" `Quick tool_callers_policy_is_declared_and_revisioned;
      test_case "webhook declaration requires the plugin's actual named Patchbay jack" `Quick webhook_connections_name_real_jacks;
      test_case "webhook package installs through normal declaration and catalog" `Quick shipped_webhook_package_and_catalog;
      test_case "a manifest stands for its carried package" `Quick a_manifest_stands_for_its_carried_package;

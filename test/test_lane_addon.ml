@@ -531,7 +531,7 @@ let test_tools_are_coming_until_the_first_pass_ends () = with_fixture (fun env s
    its text is the same whatever the failure. *)
 let test_a_failure_is_named_but_not_explained () =
   let unready cause : Lane_addon_unready.t = {installation="work";instance_id="work-1";package_id="msx";
-    declared_tools=["masc_msx_step"];service=Types.Mcp_tools;
+    declared_tools=["masc_msx_step"];tool_callers=Types.Any_caller;service=Types.Mcp_tools;
     reason=Lane_addon_unready.Failed {Lifecycle.cause;first=None}} in
   let exited = unready (Lifecycle.Worker_failed "worker exited with status 3")
   and unconfirmed = unready (Lifecycle.Cleanup_unconfirmed "socket directory is not private") in
@@ -2279,6 +2279,82 @@ sources = []
   check_effect "a file the operator did not mark names none" Outside_text_laws.Writes_outside declared_read;
   declare ~enabled:false ~marked:false; settle 0)
 
+let test_keeper_only_tool_exports_stay_off_non_keeper_mcp () = with_fixture (fun env sw config dir state ->
+  let clock = Eio.Stdenv.clock env in
+  ignore (Workspace.init config ~agent_name:(Some "fixture-operator"));
+  let keeper_name = "radio-host" in
+  let meta = unwrap (Masc_test_deps.meta_of_json_fixture
+    (`Assoc ["name",`String keeper_name;"trace_id",`String "trace-radio-host"])) in
+  let meta_path = Keeper_types_profile.keeper_meta_path config keeper_name in
+  Fs_compat.mkdir_p (Filename.dirname meta_path);
+  Fs_compat.save_file meta_path (Yojson.Safe.to_string (Keeper_meta_json.meta_to_json meta));
+  let attach_keeper_only mode tool_name =
+    let path = manifest dir mode in
+    let original = In_channel.with_open_bin path In_channel.input_all in
+    write path (original ^ Printf.sprintf {|
+[world.tools]
+invocation = "host_context"
+callers = "keeper"
+export = [%S]
+|} tool_name);
+    unwrap (dispatch config Lane_addon_operation.Attach ["manifest_path",`String path;
+      "run_id",`String "world";"binding",`Assoc ["sources",`List []]]) |> text "instance_id" in
+  let live_tool = "fixture_keeper_only" in
+  let live_id = attach_keeper_only "good" live_tool in
+  await clock (fun () -> int "observation_seq" (instance config live_id) > 0);
+  let server = Mcp_server_eio.For_testing.create_state ~base_path:config.base_path () in
+  let request ~sender method_ params =
+    let fields = match params with `Assoc fields -> fields | _ -> assert false in
+    let metadata = `Assoc [
+      "io.modelcontextprotocol/protocolVersion", `String "2026-07-28";
+      "io.modelcontextprotocol/clientCapabilities", `Assoc [];
+      "io.modelcontextprotocol/clientInfo", `Assoc [
+        "name", `String "lane-addon-fixture"; "version", `String "1"]] in
+    Mcp_server_eio.handle_request ~profile:Mcp_server_eio.Full ~clock ~sw ~sender server
+      (Mcp_request_body.Json (`Assoc ["jsonrpc",`String "2.0"; "id",`Int 1;
+        "method",`String method_; "params",`Assoc (("_meta",metadata)::fields)])) in
+  let listed ~sender names =
+    request ~sender "tools/list" (`Assoc ["names", `List (List.map (fun n -> `String n) names)])
+    |> member "result" |> member "tools" |> Yojson.Safe.Util.to_list |> List.map (text "name") in
+  let external_agent = Masc_test_deps.gate_principal ~role:Masc_domain.Worker "external-agent" in
+  let keeper_bearer = Masc_test_deps.gate_principal ~role:Masc_domain.Worker keeper_name in
+  (* Non-Keeper MCP callers (both Worker and Admin -> Authenticated_agent) neither see nor invoke the tool. *)
+  List.iter (fun (label, sender) ->
+    check (list string) (label ^ " hides keeper-only export in tools/list") []
+      (listed ~sender [live_tool]);
+    let before = List.length !(state.principals) in
+    let denied = request ~sender "tools/call" (`Assoc ["name",`String live_tool;"arguments",`Assoc []]) in
+    check bool (label ^ " refuses keeper-only tool call") true (member "error" denied <> `Null);
+    check Alcotest.int (label ^ " never reaches the worker") before (List.length !(state.principals)))
+    ["external agent", external_agent; "operator over MCP", Masc_test_deps.operator_principal];
+  (* A verified Keeper discovers and invokes the tool with its Keeper principal. *)
+  check (list string) "Keeper discovers keeper-only export in tools/list" [live_tool]
+    (listed ~sender:keeper_bearer [live_tool]);
+  let ok_reply = request ~sender:keeper_bearer "tools/call"
+    (`Assoc ["name",`String live_tool;"arguments",`Assoc []]) in
+  check bool "Keeper invokes keeper-only export" true
+    (member "error" ok_reply = `Null && member "isError" (member "result" ok_reply) <> `Bool true);
+  check bool "worker receives Keeper principal" true
+    (List.hd !(state.principals) = Lane_addon_call_context.Keeper keeper_name);
+  (* An unready keeper-only installation is also kept off non-Keeper callers. *)
+  let unready_tool = "fixture_keeper_unready" in
+  let failed_id = attach_keeper_only "start-error" unready_tool in
+  await_phase clock config failed_id "failed";
+  let ext_unready_msg = request ~sender:external_agent "tools/call"
+    (`Assoc ["name",`String unready_tool;"arguments",`Assoc []])
+    |> member "error" |> text "message" in
+  let keeper_unready_msg = request ~sender:keeper_bearer "tools/call"
+    (`Assoc ["name",`String unready_tool;"arguments",`Assoc []])
+    |> member "error" |> text "message" in
+  check bool "non-Keeper does not learn unready keeper-only installation id" false
+    (String_util.contains_substring ext_unready_msg failed_id);
+  check bool "Keeper learns unready keeper-only installation id" true
+    (String_util.contains_substring keeper_unready_msg failed_id);
+  detach config failed_id;
+  await_unlisted clock config failed_id;
+  detach config live_id;
+  await_phase clock config live_id "detached")
+
 let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw config dir state ->
   let clock = Eio.Stdenv.clock env in
   let access = Lane_addon_sources.Operator_configuration in
@@ -3211,6 +3287,8 @@ let () = run "Lane Add-on runtime" ["optional extension", [
     `Quick (test_replacement_rechecks_a_frozen_turn hinted_read);
   test_case "only the operator's package names a read" `Quick
     test_only_the_operators_package_names_a_read;
+  test_case "keeper-only tool exports stay off non-Keeper MCP callers" `Quick
+    test_keeper_only_tool_exports_stay_off_non_keeper_mcp;
   test_case "HTTP caller marker stays out of export arguments" `Quick
     test_http_caller_marker_stays_out_of_export_arguments;
   test_case "unreadable retained bindings are isolated" `Quick test_unreadable_retained_bindings_are_isolated;

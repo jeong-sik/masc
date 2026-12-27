@@ -448,9 +448,9 @@ TOOL_SPECS = {
         "channel before using prepare with excerpt. Omission removes the previous excerpt. "
         "For a solo presenter, prepare can set story_after_songs for a private story cue after that many "
         "consecutive introductions with actual song starts. Omit to keep, 0 to disable. No playout is booked. "
-        "Use headlines with channel for current untrusted press leads by section and publisher, "
-        "or leads with channel and pending or approved status for stories in deadline order, "
-        "then read_source with item_id for the publisher's untrusted summary. "
+        "Use headlines with channel (and optional limit) for current untrusted press leads by section and publisher, "
+        "or leads with channel, optional status (pending or approved), offset, limit and edition for stories in "
+        "deadline order, then read_source with item_id for the publisher's untrusted summary. "
         "The assigned news editor can resolve a checked lead with status=approved, "
         "verified_source=true and an optional recommend_from / recommend_until window in Unix seconds. "
         "Wire leads require checking the source, verified_source=true and original spoken_text.",
@@ -482,7 +482,12 @@ TOOL_SPECS = {
             "air_now": BOOL,
             "delivery": DELIVERY,
             "consent": BOOL,
-            "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+            "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100,
+                "description": "Maximum rows returned by list, calendar, leads, or headlines.",
+            },
         }, ("action",)),
     ),
     "radio_requests": (

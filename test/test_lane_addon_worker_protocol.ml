@@ -418,7 +418,7 @@ let overlapping_webhooks () =
       let package : T.package =
         { id="studio";revision="1";title="Studio";ui_category=None;contributions=[T.Observe]
         ; command=["unused"];directory="/nonexistent";skills_directory=None;action_tool=None
-        ; state_storage=T.Ephemeral;tool_invocation=T.Host_context;tool_hooks=[T.Validate_input]
+        ; state_storage=T.Ephemeral;tool_invocation=T.Host_context;tool_callers=T.Any_caller;tool_hooks=[T.Validate_input]
         ; replacement_check=Some {read_tool="read";scope_field="channel";
                                    revision_field="revision";checked_tools=[tool.name]}
         ; worker_service=T.Mcp_tools;exported_tools=["read";tool.name];read_tools=[];outputs=[]

@@ -10,6 +10,8 @@ val create_owner : installation_id:string -> package_id:string -> instance_id:st
 val naming_reads : owner -> operator_owned:bool -> read_tools:string list -> owner
 (** The same owner with the [read_tools] of its package file. [operator_owned]
     is {!Lane_addon_operator_authority.operator_owned} of the running entry. *)
+val with_tool_callers : owner -> Lane_addon_types.tool_callers -> owner
+(** The same owner with the [world.tools.callers] policy of its package file. *)
 val installation_id : owner -> string
 val package_id : owner -> string
 val equal_owner : owner -> owner -> bool
@@ -40,6 +42,10 @@ val effect_kind : t -> Outside_text_laws.effect_kind
 (** {!Outside_text_laws.addon_effect}: [Within] for a tool that the package of
     an operator's installation names in [read_tools], else [Writes_outside].
     The worker's MCP hints and its [lane_tool_effects] answer are not read. *)
+val tool_callers : t -> Lane_addon_types.tool_callers
+(** The [world.tools.callers] policy declared by the owning package. *)
+val permits_principal : Lane_addon_call_context.principal -> Lane_addon_types.tool_callers -> bool
+(** Whether [principal] may discover and invoke tools under [tool_callers]. *)
 
 type conflict_reason = Reserved_host_name | Multiple_installations
 type conflict = { name : string; instances : string list; reason : conflict_reason }

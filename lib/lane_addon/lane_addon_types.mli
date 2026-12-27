@@ -75,6 +75,15 @@ type refresh_policy = Every_hint | Source_changes
 type model_access = Model_disabled | Host_sampling
 type state_storage = Ephemeral | Persistent
 type tool_invocation = Direct | Host_context
+type tool_callers =
+  | Any_caller
+      (** Any caller admitted by host permissions may discover and invoke the
+          package's exported MCP tools (the default when [world.tools.callers]
+          is omitted or ["any"]). *)
+  | Keeper_only
+      (** Only a verified Keeper principal may discover and invoke the
+          package's exported MCP tools on the MCP surface
+          ([world.tools.callers = "keeper"]). *)
 type replacement_check = {
   read_tool : string;
   scope_field : string;
@@ -130,6 +139,7 @@ type package = {
   action_tool : string option;
   state_storage : state_storage;
   tool_invocation : tool_invocation;
+  tool_callers : tool_callers;
   replacement_check : replacement_check option;
   exported_tools : string list;
   (** Worker MCP tools explicitly published for this installation. Schemas come

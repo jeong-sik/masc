@@ -367,13 +367,17 @@ let addon_exports_for_request ~profile ~(bearer : Request_principal.t) state =
                 ~narrowing:bearer.caller.narrowing
                 ~tool_name:permission_tool) in
       let exports = List.filter (fun (export : Lane_addon_exports.tool_export) ->
-        permits export.tool.name) reading.exports in
+        Lane_addon_tool_export.permits_principal principal (Lane_addon_tool_export.tool_callers export)
+        && permits export.tool.name) reading.exports in
       (* An installation that cannot serve keeps only the tools this caller
          could have called, so its reason never names a tool it may not see. *)
       let unready = List.filter_map (fun (unready : Lane_addon_unready.t) ->
-        match List.filter permits unready.declared_tools with
-        | [] -> None
-        | declared_tools -> Some { unready with declared_tools }) reading.unready in
+        if not (Lane_addon_tool_export.permits_principal principal unready.tool_callers)
+        then None
+        else
+          match List.filter permits unready.declared_tools with
+          | [] -> None
+          | declared_tools -> Some { unready with declared_tools }) reading.unready in
       let conflicts = List.filter (fun (conflict : Lane_addon_tool_export.conflict) ->
         permits conflict.name) reading.conflicts in
       access, principal, reserved,

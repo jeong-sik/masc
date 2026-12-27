@@ -26,7 +26,7 @@ let authority_scheme request_authority =
 let canonical_loopback_location ~request_authority (request : Httpun.Request.t) =
   let host = Server_request_authority.host request_authority in
   let port = Server_request_authority.port_or_default request_authority in
-  let canonical_host = Transport_read_model.normalize_advertised_host host in
+  let canonical_host = Host_address.normalize_advertised_host host in
   if String.equal canonical_host host then
     None
   else

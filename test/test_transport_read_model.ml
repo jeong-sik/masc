@@ -17,6 +17,34 @@ let with_env name value_opt f =
       | None -> Unix.putenv name "");
       f ())
 
+let admitted_request ?explicit_base_url ~bind_host headers =
+  let request =
+    Httpun.Request.create ~headers:(Httpun.Headers.of_list headers) `GET "/"
+  in
+  let trust_policy =
+    match
+      Server_request_authority.make_trust_policy
+        ~bind_host
+        ~bind_port:8935 ~https_port:None
+        ~explicit_base_url:
+          (Option.map
+             (fun url -> Result.get_ok (Public_base_url.parse url))
+             explicit_base_url)
+    with
+    | Ok policy -> policy
+    | Error error ->
+      fail (Server_request_authority.trust_policy_error_to_string error)
+  in
+  match
+    Server_request_authority.classify_http1_request ~trust_policy request
+  with
+  | Server_request_authority.Single authority -> request, authority
+  | ( Server_request_authority.Missing
+    | Server_request_authority.Multiple
+    | Server_request_authority.Malformed
+    | Server_request_authority.Untrusted ) ->
+    fail "expected valid authority"
+
 let test_transport_status_reports_observer_and_mcp () =
   let json = TRM.transport_status_json ~base_url:"http://127.0.0.1:8935" in
   check string "observer URL"
@@ -26,33 +54,11 @@ let test_transport_status_reports_observer_and_mcp () =
     Yojson.Safe.Util.(json |> member "enabled_protocols" |> to_list |> List.map to_string)
 
 let test_advertised_base_url_uses_typed_trusted_scheme () =
-  let headers =
-    Httpun.Headers.of_list
+  let request, request_authority =
+    admitted_request
+      ~explicit_base_url:"https://masc.example.com"
+      ~bind_host:"0.0.0.0"
       [ "host", "masc.example.com"; "x-forwarded-proto", "http" ]
-  in
-  let request = Httpun.Request.create ~headers `GET "/" in
-  let request_authority =
-    let trust_policy =
-      match
-        Server_request_authority.make_trust_policy
-          ~bind_host:"0.0.0.0"
-          ~bind_port:8935 ~https_port:None
-          ~explicit_base_url:
-            (Some (Result.get_ok (Public_base_url.parse "https://masc.example.com")))
-      with
-      | Ok policy -> policy
-      | Error error ->
-        fail (Server_request_authority.trust_policy_error_to_string error)
-    in
-    match
-      Server_request_authority.classify_http1_request ~trust_policy request
-    with
-    | Server_request_authority.Single authority -> authority
-    | ( Server_request_authority.Missing
-      | Server_request_authority.Multiple
-      | Server_request_authority.Malformed
-      | Server_request_authority.Untrusted ) ->
-      fail "expected valid authority"
   in
   with_env "MASC_HTTP_PORT" (Some "9000") (fun () ->
       check string "trusted HTTPS base" "https://masc.example.com"
@@ -85,25 +91,24 @@ let test_explicit_base_url_opt_normalizes_only_explicit_value () =
          (Some "https://example.com")
          (configured_text ()))
 
-let test_transport_status_derives_the_mcp_url_from_the_folded_base () =
-  let json = TRM.transport_status_json ~base_url:"http://0.0.0.0:8935/" in
-  let mcp =
-    Yojson.Safe.Util.(json |> member "http" |> member "mcp_url" |> to_string)
-  in
+let advertised_mcp_url (request, request_authority) =
+  Server_routes_http_runtime.transport_json ~request_authority request
+  |> Yojson.Safe.Util.(fun json -> json |> member "http" |> member "mcp_url" |> to_string)
+
+let test_transport_status_names_an_address_a_client_can_dial () =
   check string "the advertised MCP URL is one a client can dial"
-    "http://127.0.0.1:8935/mcp" mcp
+    "http://127.0.0.1:8935/mcp"
+    (advertised_mcp_url
+       (admitted_request ~bind_host:"127.0.0.1" [ "host", "localhost:8935" ]))
 
-let test_normalize_advertised_host_canonicalizes_localhost () =
-  check string "localhost normalizes to loopback" "127.0.0.1"
-    (TRM.normalize_advertised_host "localhost")
-
-let test_normalize_advertised_host_canonicalizes_ipv6_loopback () =
-  check string "::1 normalizes to IPv4 loopback" "127.0.0.1"
-    (TRM.normalize_advertised_host "::1")
-
-let test_normalize_advertised_host_preserves_noncanonical_127_alias () =
-  check string "127.0.1.1 stays explicit" "127.0.1.1"
-    (TRM.normalize_advertised_host "127.0.1.1")
+let test_transport_status_keeps_a_name_that_begins_with_an_address () =
+  check string "the whole name is the host"
+    "https://10.1.2.3.example.com/mcp"
+    (advertised_mcp_url
+       (admitted_request
+          ~explicit_base_url:"https://10.1.2.3.example.com"
+          ~bind_host:"127.0.0.1"
+          [ "host", "10.1.2.3.example.com" ]))
 
 let () =
   run "Transport_read_model"
@@ -114,6 +119,10 @@ let () =
              test_transport_status_reports_observer_and_mcp;
            test_case "typed trusted base URL" `Quick
              test_advertised_base_url_uses_typed_trusted_scheme;
+           test_case "a request to localhost is told of 127.0.0.1" `Quick
+             test_transport_status_names_an_address_a_client_can_dial;
+           test_case "a public name that begins with an address" `Quick
+             test_transport_status_keeps_a_name_that_begins_with_an_address;
          ] );
       ( "env",
         [
@@ -121,13 +130,5 @@ let () =
             test_explicit_base_url_opt_never_derives_from_bind_env;
           test_case "explicit base URL normalizes explicit value" `Quick
             test_explicit_base_url_opt_normalizes_only_explicit_value;
-          test_case "mcp url comes from the folded base" `Quick
-            test_transport_status_derives_the_mcp_url_from_the_folded_base;
-          test_case "normalize localhost" `Quick
-            test_normalize_advertised_host_canonicalizes_localhost;
-          test_case "normalize ipv6 loopback" `Quick
-            test_normalize_advertised_host_canonicalizes_ipv6_loopback;
-          test_case "preserve noncanonical 127 alias" `Quick
-            test_normalize_advertised_host_preserves_noncanonical_127_alias;
         ] );
     ]

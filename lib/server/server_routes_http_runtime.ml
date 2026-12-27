@@ -27,7 +27,7 @@ let authority_of_host_port host port =
 
 let advertised_base_url ~request_authority _request =
   let host =
-    Transport_read_model.normalize_advertised_host
+    Host_address.normalize_advertised_host
       (Server_request_authority.host request_authority)
   in
   Printf.sprintf

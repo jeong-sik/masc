@@ -13,7 +13,7 @@ let canonical_loopback_location = Server_canonical_host.canonical_loopback_locat
 let canonical_root_dashboard_location ~request_authority =
   let host = Server_request_authority.host request_authority in
   let port = Server_request_authority.port_or_default request_authority in
-  let canonical_host = Transport_read_model.normalize_advertised_host host in
+  let canonical_host = Host_address.normalize_advertised_host host in
   if String.equal canonical_host host then
     None
   else

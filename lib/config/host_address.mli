@@ -92,9 +92,4 @@ val trim_trailing_slashes : string -> string
 val normalize_loopback_base_url : string -> string
 (** Strip trailing slashes from [base_url] and put its host through
     {!normalize_advertised_host}. Returns the input untouched when the host
-    needs no rewrite, so a URL that is already dialable is not re-serialized.
-
-    Note that {!Transport_read_model} has a function of the same name that
-    always rebuilds through [Uri]. That one pairs the URL with a separate
-    [host] field and the two have to agree (#29806); this one hands back a
-    single URL and has no second value to keep in step. *)
+    needs no rewrite, so a URL that is already dialable is not re-serialized. *)

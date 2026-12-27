@@ -1,27 +1,6 @@
-let trim_trailing_slashes = Host_address.trim_trailing_slashes
-let normalize_advertised_host = Host_address.normalize_advertised_host
-
-(* Rebuild through [Uri] even when the host is unchanged. [Uri.of_string]
-   reads the leading dotted quad of "127.0.0.1.example.com" as an IPv4 literal
-   and pushes the rest into the path, so returning the original text here left
-   [host] naming 127.0.0.1 while every URL built from [base_url] still went to
-   example.com. Serializing what was parsed makes the two agree: the caller
-   gets a URL whose authority is the host the check ran on (#29806). *)
-let normalize_loopback_base_url base_url =
-  let trimmed = trim_trailing_slashes base_url in
-  let uri = Uri.of_string trimmed in
-  match Uri.host uri with
-  | Some host ->
-    Uri.with_host uri (Some (normalize_advertised_host host))
-    |> Uri.to_string
-    |> trim_trailing_slashes
-  | None -> trimmed
-;;
-
 let protocol_json protocol = `String (Transport.protocol_to_string protocol)
 
 let transport_status_json ~base_url =
-  let base_url = normalize_loopback_base_url base_url in
   let streamable_auth_policy_present = true in
   `Assoc
     [ ( "http"

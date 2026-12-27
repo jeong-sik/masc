@@ -626,7 +626,7 @@ An unmatched v3 `consume` still appears as an uncertain attempt, even without
 its question. Check the operation before acknowledging it. Other unsupported
 schemas, including v2, are counted and logged without exposing their contents.
 
-Each `remember_late` must answer the open
+Each v4 `remember_late` must answer the open v4
 `note_timed_out` for its workspace, Keeper, tool call ID and approval ID.
 The tool, scope and input fingerprint must also match. Slack answers
 require a recorded reviewer. A `consume` without a closing row remains
@@ -647,8 +647,7 @@ answer. Check the original operation before requesting a retry. Preserve
 the journal and its backup. Never retag a row or supply a guessed duration.
 
 Only the journal survives restart. The coordinates needed to accept a
-Slack button click belong to the original process. An older
-server might have recorded a click dated before timeout. If the answer
+Slack button click belong to the original process. If a v4 answer
 falls outside the question's interval, recovery logs
 `discarded answer outside question lifetime`. Open the journal that
 produced the warning at the one-based `late_approval_journal_line` in
@@ -657,8 +656,10 @@ identifies the Keeper, call and question. Keep those IDs in the private
 journal. The question stays closed and no older answer for that retry
 takes its place. Other questions and uncertain attempts survive.
 
-If a v3 answer has no matching open question, recovery reports
-`journal_corrupt` and suspends late answers. Inspect `keeper_hitl_gate`
+If a v4 answer has no matching open v4 question, recovery reports
+`journal_corrupt` and suspends late answers. Recovery skips a v3 answer
+even if it is the only row. It cannot close a v4 question or grant a retry.
+Inspect `keeper_hitl_gate`
 in `/health?full=1`. Incomplete counts cannot rule out uncertain attempts.
 
 1. If storage is unavailable, restore access to the original journal.
@@ -674,13 +675,14 @@ in `/health?full=1`. Incomplete counts cannot rule out uncertain attempts.
    A successful response contains `"ok":true`. A 503 means the journal
    still cannot be used. Keep the backup for reconciliation.
 
-One kind of v2 row needs a look first: a `consume` with no `deliver` or
-`ack_uncertain` after it. The answer was used, and whether the call then ran is
-unknown. The old server counts these as `keeper_hitl_gate.late_uncertain` in
-`/health?full=1`. The new one does not. With the server stopped, list them:
+For upgrades from 0.89, check any v2 `consume` with no `deliver` or
+`ack_uncertain` after it. The answer was used and the outcome is unknown.
+Only the older server that wrote v2 includes those attempts in
+`keeper_hitl_gate.late_uncertain`. With the server stopped, list the v2 attempts.
 
 ```sh
-jq -rs '(map(select(.op == "deliver" or .op == "ack_uncertain") | .consume_id)) as $closed
+jq -rs 'map(select(.schema == "masc.late_approval.v2"))
+  | (map(select(.op == "deliver" or .op == "ack_uncertain") | .consume_id)) as $closed
   | .[] | select(.op == "consume")
   | select(.consume_id as $id | $closed | index($id) | not)
   | [(.at | floor | todate), .base_path, .keeper, .tool] | @tsv' \
@@ -689,8 +691,8 @@ jq -rs '(map(select(.op == "deliver" or .op == "ack_uncertain") | .consume_id)) 
 
 Check in the tool's own records whether each listed call ran. Keep a
 restricted backup. Only move the file aside during this upgrade if it
-contains **only v2** rows. Leave a mixed file in place so its v3 history
-remains available. Answers held only in v2 are asked for again.
+contains **only v2** rows. Leave a mixed file in place to preserve execution
+receipts and current approvals. Answers held only in v2 are asked for again.
 
 ### Artifact drafts
 

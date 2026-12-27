@@ -346,8 +346,8 @@ let test_restored_slack_answers_must_close_their_question () =
   in
   exercise "a receipt with the permission tag cannot authorize a retry"
     [ note; answer; with_schema "masc.late_approval.v4" (Yojson.Safe.Util.to_assoc consume) ];
-  (* Reproduce the three states a workspace can bring to the upgrade:
-     an open wait, an answer, and an execution without a delivery. *)
+  (* Retired permissions cannot stand in for either half of a current
+     decision, even if every field other than the format matches. *)
   let prior_question = with_schema "masc.late_approval.v3" without_window
   and prior_answer = with_schema "masc.late_approval.v3" fields in
   List.iter (fun permissions ->
@@ -363,7 +363,17 @@ let test_restored_slack_answers_must_close_their_question () =
          ~reviewer ~actor:"operator" Registry.Approve ());
     check bool "no retry without the recorded lifetime" true (take restored = None);
     check string "the original rows remain" original (read ()))
-    [ [prior_question]; [prior_question; prior_answer] ];
+    [ [prior_question]; [prior_answer]; [prior_question; prior_answer] ];
+  exercise "an earlier question cannot establish the lifetime of a current answer"
+    [ prior_question; answer ];
+  write [note; prior_answer];
+  let current = make () in
+  check bool "an earlier answer grants no retry" true (take current = None);
+  check remember_outcome "the current question is still open" (Late.Remembered { tool_name })
+    (Late.remember_late current ~base_path ~keeper_name:keeper ~tool_call_id ~approval_id
+       ~reviewer ~actor:"operator" Registry.Approve ());
+  check bool "only the new answer survives restart and grants one retry" true
+    (take (make ()) = Some (Registry.Approve, Some reviewer) && take (make ()) = None);
   write [prior_question; prior_answer; consume];
   let restored = make () in
   let consume_id = Yojson.Safe.Util.(consume |> member "consume_id" |> to_string) in

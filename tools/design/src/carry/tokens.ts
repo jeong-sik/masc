@@ -92,7 +92,8 @@ export function tokens(decided: Decided): { readonly light: string; readonly dar
     const { narrow, wide } = screenOf(values)
     // A key has no full stop in it. Whoever reads this file back finds the names here.
     const names = read.definitions.map(d => d.name).filter(name => name.includes('.'))
-    const head = { $schema: SCHEMA, $description: `${read.name}${read.about ? `: ${read.about}` : ''}`, $extensions: { [OURS]: { screens: { narrowest: narrow, widest: wide }, names } } }
+    const promises = read.promises.map(({ text, because }) => `${text}${because ? ` because ${because}` : ''}`)
+    const head = { $schema: SCHEMA, $description: `${read.name}${read.about ? `: ${read.about}` : ''}`, $extensions: { [OURS]: { screens: { narrowest: narrow, widest: wide }, names, promises } } }
     const groups = FACETS.flatMap(facet => { const some = read.definitions.filter(d => d.facet === facet); return some.length ? [`  "${facet}": {\n${some.map(d => `    ${JSON.stringify(key(d.name))}: ${JSON.stringify(token(d, dark))}`).join(',\n')}\n  }`] : [] })
     return `{\n${[...Object.entries(head).map(([name, value]) => `  ${JSON.stringify(name)}: ${JSON.stringify(value)}`), ...groups].join(',\n')}\n}\n`
   }
@@ -101,6 +102,6 @@ export function tokens(decided: Decided): { readonly light: string; readonly dar
   return { light: file(false), dark: night ? file(true) : undefined, lost: [
     ...read.definitions.flatMap(d => { const lost = d.facet && lossOf(d.value, valueOf(decided, d.name, false)); return lost ? [{ in: TOKENS, what: d.name, ...lost }] : [] }),
     ...(night ? [{ in: TOKENS, what: 'dark', outcome: 'approximated' as const, say: `The format has one value for a token. ${TOKENS} has those for a light screen, and ${DARK_TOKENS} all of them as they are on a dark one.` }] : []),
-    ...(read.promises.length ? [{ in: TOKENS, what: 'keep', outcome: 'dropped' as const, say: 'The format has no promises. They are in foundation.txt and DESIGN.md.' }] : []),
+    ...(read.promises.length ? [{ in: TOKENS, what: 'keep', outcome: 'dropped' as const, say: 'The format has no promises. They stand as words under $extensions, and in foundation.txt and DESIGN.md.' }] : []),
   ] }
 }

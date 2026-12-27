@@ -325,7 +325,14 @@ export interface Answers {
   readonly beside: { readonly picture: Sha; readonly width: number; readonly height: number }
   readonly carry: { readonly tar: Sha; readonly bytes: number; readonly files: readonly { readonly name: string; readonly bytes: number }[]; readonly lost: readonly Loss[] }
   /** A page gives a sheet too, whose own values have given way to the names of the foundation. */
-  readonly lift: { readonly foundation: string; readonly sheet?: string; readonly lost: readonly Loss[] }
+  readonly lift: {
+    readonly foundation: string
+    readonly sheet?: string
+    /** What was found and what was not, in whole lines of 8,000 bytes together at most. A foundation that is longer is told here by its shared names and how the others begin. */
+    readonly say: readonly string[]
+    /** All that did not come along as it was, with every name. */
+    readonly lost: readonly Loss[]
+  }
 }
 
 /** Why a question has no answer. A word outside this list means that the two sides are of different builds. */

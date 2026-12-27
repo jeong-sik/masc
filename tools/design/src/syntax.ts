@@ -173,3 +173,19 @@ export function declarations(source: string, of: 'sheet' | 'attribute'): Declara
   }
   return found
 }
+
+/** The parts of a value between marks such as a comma. */
+export function parted(terms: readonly Term[], mark: string): Term[][] {
+  const parts: [Term[], ...Term[][]] = [[]]
+  for (const term of terms) { if (term.kind === 'mark' && term.text === mark) parts.push([]); else (parts.at(-1) ?? parts[0]).push(term) }
+  return parts
+}
+
+/** Every term, each before those inside it. */
+export function* deep(terms: readonly Term[]): Generator<Term> {
+  const left = terms.toReversed()
+  for (let term = left.pop(); term; term = left.pop()) {
+    yield term
+    if (term.kind === 'call' || term.kind === 'block') for (let i = term.inside.length; i--;) left.push(term.inside[i]!)
+  }
+}

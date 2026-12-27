@@ -46,7 +46,10 @@
    when a folder is not there. *)
 type named =
   | Destinations of string list
-  | Outside_vocabulary  (* the box keeps judging this text *)
+  | Outside_vocabulary of string list
+  (* A word of the stage is not on the line, or this table does not know it,
+     and the box keeps judging that one. These are the words that do name a
+     path. *)
 
 (* The folder that a name on the line is read from. A [cd] and a [git -C] move
    it; where [cd ~], [cd -] and a pattern lead does not stand on the line. *)
@@ -189,12 +192,13 @@ let git_attached_globals_non_path =
   [ "--config-env="; "--namespace="; "--exec-path="; "--super-prefix=" ]
 ;;
 
-let git_worktree_path ~is_add (args : Masc_exec.Shell_ir.arg list) : named =
+(* [None] when a word the path depends on is not on the line. *)
+let git_worktree_path ~is_add (args : Masc_exec.Shell_ir.arg list) : string list option =
   let rec scan ~after_double_dash = function
-    | [] -> Destinations []
+    | [] -> Some []
     | arg :: tail ->
       (match classify_arg arg with
-       | `Glob_or_dynamic -> Outside_vocabulary
+       | `Glob_or_dynamic -> None
        | `Lit "--" when not after_double_dash -> scan ~after_double_dash:true tail
        | `Lit s when (not after_double_dash) && looks_like_option s ->
          if is_add
@@ -203,14 +207,14 @@ let git_worktree_path ~is_add (args : Masc_exec.Shell_ir.arg list) : named =
                 || String.equal s "--reason")
          then (
            match tail with
-           | [] -> Outside_vocabulary
+           | [] -> None
            | _branch_or_reason :: rest -> scan ~after_double_dash rest)
          else scan ~after_double_dash tail
        | `Lit target ->
          (* [git worktree add <path> <commit-ish>] and [git worktree remove <path>]
             each name one filesystem path; any trailing positional argument on
             [add] is a commit-ish ref, not a destination. *)
-         Destinations [ target ])
+         Some [ target ])
   in
   scan ~after_double_dash:false args
 ;;
@@ -239,22 +243,24 @@ let git_destinations { folder; entered; others } =
   List.rev entered @ List.filter_map (read_from folder) (List.rev others)
 ;;
 
-let git_stage_destinations (args : Masc_exec.Shell_ir.arg list) : named =
+(* [None] when a word is not on the line or is an option this table does not
+   know. *)
+let git_stage_destinations (args : Masc_exec.Shell_ir.arg list) : string list option =
   let rec scan_globals paths = function
-    | [] -> Destinations (git_destinations paths)
+    | [] -> Some (git_destinations paths)
     | hd :: tl ->
       (match classify_arg hd with
-       | `Glob_or_dynamic -> Outside_vocabulary
+       | `Glob_or_dynamic -> None
        | `Lit "--" -> inspect_subcommand paths tl
        | `Lit (("-C" | "--git-dir" | "--work-tree") as flag) ->
          (match tl with
-          | [] -> Destinations (git_destinations paths)
+          | [] -> Some (git_destinations paths)
           | next :: rest ->
             (match classify_arg next with
-             | `Glob_or_dynamic -> Outside_vocabulary
+             | `Glob_or_dynamic -> None
              | `Lit target ->
                if looks_like_option target
-               then Outside_vocabulary
+               then None
                else scan_globals (add_git_path flag target paths) rest))
        | `Lit flag when String.starts_with ~prefix:"-C" flag ->
          let target = String.sub flag 2 (String.length flag - 2) in
@@ -267,13 +273,13 @@ let git_stage_destinations (args : Masc_exec.Shell_ir.arg list) : named =
           with
           | Some target ->
             if String.equal target ""
-            then Outside_vocabulary
+            then None
             else scan_globals (add_git_path flag target paths) tl
           | None ->
             if List.mem flag git_value_globals_non_path
             then (
               match tl with
-              | [] -> Destinations (git_destinations paths)
+              | [] -> Some (git_destinations paths)
               | _val :: rest -> scan_globals paths rest)
             else if
               List.exists
@@ -282,161 +288,25 @@ let git_stage_destinations (args : Masc_exec.Shell_ir.arg list) : named =
               || List.mem flag git_standalone_globals
             then scan_globals paths tl
             else if looks_like_option flag
-            then Outside_vocabulary
+            then None
             else inspect_subcommand paths (hd :: tl)))
   and inspect_subcommand paths = function
     | sub1 :: sub2 :: rest ->
       (match classify_arg sub1, classify_arg sub2 with
        | `Lit "worktree", `Lit (("add" | "remove") as verb) ->
-         (match git_worktree_path ~is_add:(String.equal verb "add") rest with
-          | Destinations names ->
-            Destinations
-              (git_destinations { paths with others = List.rev_append names paths.others })
-          | Outside_vocabulary -> Outside_vocabulary)
-       | `Lit "worktree", `Glob_or_dynamic -> Outside_vocabulary
+         git_worktree_path ~is_add:(String.equal verb "add") rest
+         |> Option.map (fun names ->
+           git_destinations { paths with others = List.rev_append names paths.others })
+       | `Lit "worktree", `Glob_or_dynamic -> None
        | (`Lit _ | `Glob_or_dynamic), (`Lit _ | `Glob_or_dynamic) ->
-         Destinations (git_destinations paths))
-    | [] | [ _ ] -> Destinations (git_destinations paths)
+         Some (git_destinations paths))
+    | [] | [ _ ] -> Some (git_destinations paths)
   in
   scan_globals no_git_paths args
 ;;
 
-let file_cmd_destinations ~is_mkdir ~allow_short_t
-    (args : Masc_exec.Shell_ir.arg list)
-  : named
-  =
-  let rec collect ~after_double_dash acc = function
-    | [] -> Destinations (List.rev acc)
-    | arg :: tail ->
-      (match classify_arg arg with
-       | `Glob_or_dynamic -> Outside_vocabulary
-       | `Lit "--" when not after_double_dash -> collect ~after_double_dash:true acc tail
-       | `Lit s when (not after_double_dash) && looks_like_option s ->
-         (match
-            match value_after_eq ~prefix:"--target-directory=" s with
-            | Some _ as hit -> hit
-            | None -> value_after_eq ~prefix:"--output=" s
-          with
-          | Some target ->
-            if String.equal target ""
-            then Outside_vocabulary
-            else collect ~after_double_dash (target :: acc) tail
-          | None ->
-            if String.equal s "--target-directory"
-               || String.equal s "--output"
-               || (allow_short_t && String.equal s "-t")
-            then (
-              match tail with
-              | [] -> Outside_vocabulary
-              | next :: rest ->
-                (match classify_arg next with
-                 | `Glob_or_dynamic -> Outside_vocabulary
-                 | `Lit target ->
-                   collect ~after_double_dash (target :: acc) rest))
-            else if allow_short_t && String.starts_with ~prefix:"-t" s && String.length s > 2
-            then (
-              let target = String.sub s 2 (String.length s - 2) in
-              collect ~after_double_dash (target :: acc) tail)
-            else if is_mkdir && (String.equal s "-m" || String.equal s "--mode")
-            then (
-              match tail with
-              | [] -> Outside_vocabulary
-              | next :: rest ->
-                (match classify_arg next with
-                 | `Glob_or_dynamic -> Outside_vocabulary
-                 | `Lit _mode -> collect ~after_double_dash acc rest))
-            else collect ~after_double_dash acc tail)
-       | `Lit s -> collect ~after_double_dash (s :: acc) tail)
-  in
-  collect ~after_double_dash:false [] args
-;;
-
-let stage_extra_destinations (stage : Masc_exec.Shell_ir.simple) : string list =
-  let cwd_dest =
-    match stage.cwd with
-    | None -> []
-    | Some scope -> [ Masc_exec.Path_scope.raw scope ]
-  in
-  let redirect_dests =
-    List.filter_map
-      (function
-        | Masc_exec.Redirect_scope.File { target; _ } ->
-          let scope = Masc_exec.Redirect_scope.target_as_written target in
-          let raw = Masc_exec.Path_scope.raw scope in
-          if Masc_exec.Path_scope.is_discard_sink scope || String.equal raw "/dev/null"
-          then None
-          else Some raw
-        | Masc_exec.Redirect_scope.Fd_to_fd _ | Masc_exec.Redirect_scope.Literal _ -> None)
-      stage.redirects
-  in
-  cwd_dest @ redirect_dests
-;;
-
-(* One stage's argv destinations under the closed table.  Non-literal
-   operands and glob operands leave the destination set incomplete —
-   refused for judging, never partially named. *)
-let argv_stage_destinations (stage : Masc_exec.Shell_ir.simple) : named =
-  if is_cd_stage stage then
-    match cd_operands stage.args with
-    | Ok [ arg ] ->
-      (match cd_target arg with
-       | Some target -> Destinations [ target ]
-       | None -> Outside_vocabulary)
-    | Ok ([] | _ :: _ :: _) | Error () -> Outside_vocabulary
-  else (
-    match bin_base stage.bin with
-    | "git" -> git_stage_destinations stage.args
-    | "mkdir" -> file_cmd_destinations ~is_mkdir:true ~allow_short_t:false stage.args
-    | "rm" -> file_cmd_destinations ~is_mkdir:false ~allow_short_t:false stage.args
-    | "cp" | "mv" -> file_cmd_destinations ~is_mkdir:false ~allow_short_t:true stage.args
-    | _ -> Destinations [])
-;;
-
-let literal_file_cmd_destinations ~is_mkdir ~allow_short_t
-    (args : Masc_exec.Shell_ir.arg list)
-  : string list
-  =
-  let rec collect ~after_double_dash acc = function
-    | [] -> List.rev acc
-    | arg :: tail ->
-      (match classify_arg arg with
-       | `Glob_or_dynamic -> collect ~after_double_dash acc tail
-       | `Lit "--" when not after_double_dash -> collect ~after_double_dash:true acc tail
-       | `Lit s when (not after_double_dash) && looks_like_option s ->
-         (match
-            match value_after_eq ~prefix:"--target-directory=" s with
-            | Some _ as hit -> hit
-            | None -> value_after_eq ~prefix:"--output=" s
-          with
-          | Some target when not (String.equal target "") ->
-            collect ~after_double_dash (target :: acc) tail
-          | Some _ -> collect ~after_double_dash acc tail
-          | None ->
-            if String.equal s "--target-directory"
-               || String.equal s "--output"
-               || (allow_short_t && String.equal s "-t")
-            then (
-              match tail with
-              | [] -> List.rev acc
-              | next :: rest ->
-                (match classify_arg next with
-                 | `Lit target when not (looks_like_option target) ->
-                   collect ~after_double_dash (target :: acc) rest
-                 | `Lit _ | `Glob_or_dynamic -> collect ~after_double_dash acc rest))
-            else if allow_short_t && String.starts_with ~prefix:"-t" s && String.length s > 2
-            then
-              collect ~after_double_dash (String.sub s 2 (String.length s - 2) :: acc) tail
-            else if is_mkdir && (String.equal s "-m" || String.equal s "--mode")
-            then (
-              match tail with
-              | [] -> List.rev acc
-              | _ :: rest -> collect ~after_double_dash acc rest)
-            else collect ~after_double_dash acc tail)
-       | `Lit s -> collect ~after_double_dash (s :: acc) tail)
-  in
-  collect ~after_double_dash:false [] args
-;;
-
+(* What git's options name when [git_stage_destinations] has no answer for the
+   whole line. *)
 let literal_git_destinations (args : Masc_exec.Shell_ir.arg list) : string list =
   let rec scan paths = function
     | [] -> git_destinations paths
@@ -475,21 +345,98 @@ let literal_git_destinations (args : Masc_exec.Shell_ir.arg list) : string list 
   scan no_git_paths args
 ;;
 
-let literal_stage_destinations (stage : Masc_exec.Shell_ir.simple) : string list =
+(* The operands of a file command. One that is not on the line is left out. *)
+let file_cmd_destinations ~is_mkdir ~allow_short_t
+    (args : Masc_exec.Shell_ir.arg list)
+  : named
+  =
+  let rec collect ~complete ~after_double_dash acc = function
+    | [] ->
+      if complete then Destinations (List.rev acc) else Outside_vocabulary (List.rev acc)
+    | arg :: tail ->
+      let next_after = collect ~complete ~after_double_dash in
+      let next_after_unnamed = collect ~complete:false ~after_double_dash in
+      (match classify_arg arg with
+       | `Glob_or_dynamic -> next_after_unnamed acc tail
+       | `Lit "--" when not after_double_dash ->
+         collect ~complete ~after_double_dash:true acc tail
+       | `Lit s when (not after_double_dash) && looks_like_option s ->
+         (match
+            match value_after_eq ~prefix:"--target-directory=" s with
+            | Some _ as hit -> hit
+            | None -> value_after_eq ~prefix:"--output=" s
+          with
+          | Some "" -> next_after_unnamed acc tail
+          | Some target -> next_after (target :: acc) tail
+          | None ->
+            if String.equal s "--target-directory"
+               || String.equal s "--output"
+               || (allow_short_t && String.equal s "-t")
+            then (
+              match tail with
+              | [] -> next_after_unnamed acc []
+              | next :: rest ->
+                (match classify_arg next with
+                 | `Glob_or_dynamic -> next_after_unnamed acc rest
+                 | `Lit target -> next_after (target :: acc) rest))
+            else if allow_short_t && String.starts_with ~prefix:"-t" s && String.length s > 2
+            then next_after (String.sub s 2 (String.length s - 2) :: acc) tail
+            else if is_mkdir && (String.equal s "-m" || String.equal s "--mode")
+            then (
+              match tail with
+              | [] -> next_after_unnamed acc []
+              | next :: rest ->
+                (match classify_arg next with
+                 | `Glob_or_dynamic -> next_after_unnamed acc rest
+                 | `Lit _mode -> next_after acc rest))
+            else next_after acc tail)
+       | `Lit s -> next_after (s :: acc) tail)
+  in
+  collect ~complete:true ~after_double_dash:false [] args
+;;
+
+let stage_extra_destinations (stage : Masc_exec.Shell_ir.simple) : string list =
+  let cwd_dest =
+    match stage.cwd with
+    | None -> []
+    | Some scope -> [ Masc_exec.Path_scope.raw scope ]
+  in
+  let redirect_dests =
+    List.filter_map
+      (function
+        | Masc_exec.Redirect_scope.File { target; _ } ->
+          let scope = Masc_exec.Redirect_scope.target_as_written target in
+          let raw = Masc_exec.Path_scope.raw scope in
+          if Masc_exec.Path_scope.is_discard_sink scope || String.equal raw "/dev/null"
+          then None
+          else Some raw
+        | Masc_exec.Redirect_scope.Fd_to_fd _ | Masc_exec.Redirect_scope.Literal _ -> None)
+      stage.redirects
+  in
+  cwd_dest @ redirect_dests
+;;
+
+(* One stage's argv destinations under the closed table. *)
+let argv_stage_destinations (stage : Masc_exec.Shell_ir.simple) : named =
   if is_cd_stage stage
   then (
     match cd_operands stage.args with
-    | Ok args -> List.filter_map cd_target args
-    | Error () -> [])
+    | Ok [ arg ] ->
+      (match cd_target arg with
+       | Some target -> Destinations [ target ]
+       | None -> Outside_vocabulary [])
+    | Ok (([] | _ :: _ :: _) as args) -> Outside_vocabulary (List.filter_map cd_target args)
+    | Error () -> Outside_vocabulary [])
   else (
     match bin_base stage.bin with
-    | "git" -> literal_git_destinations stage.args
-    | "mkdir" -> literal_file_cmd_destinations ~is_mkdir:true ~allow_short_t:false stage.args
-    | "rm" | "chmod" | "touch" | "truncate" ->
-      literal_file_cmd_destinations ~is_mkdir:false ~allow_short_t:false stage.args
-    | "cp" | "mv" | "ln" ->
-      literal_file_cmd_destinations ~is_mkdir:false ~allow_short_t:true stage.args
-    | _ -> [])
+    | "git" ->
+      (match git_stage_destinations stage.args with
+       | Some names -> Destinations names
+       | None -> Outside_vocabulary (literal_git_destinations stage.args))
+    | "mkdir" -> file_cmd_destinations ~is_mkdir:true ~allow_short_t:false stage.args
+    | "rm" -> file_cmd_destinations ~is_mkdir:false ~allow_short_t:false stage.args
+    | "cp" | "mv" -> file_cmd_destinations ~is_mkdir:false ~allow_short_t:true stage.args
+    | _ -> Destinations [])
 ;;
 
 (* ------------------------------------------------------------------ *)
@@ -646,13 +593,10 @@ let judge_operands
                  }
                in
                let named = argv_stage_destinations stage in
-               let destinations =
-                 match named with
-                 | Destinations ds -> ds
-                 (* The words that do name a path are still judged. The box
-                    ran the rest unjudged before this module existed. *)
-                 | Outside_vocabulary -> literal_stage_destinations stage
-               in
+               (* The words that do name a path are judged beside one that does
+                  not. The box ran the rest unjudged before this module
+                  existed. *)
+               let (Destinations destinations | Outside_vocabulary destinations) = named in
                (match
                   judge_destinations ~judge
                     (List.concat_map (read_from_place !stage_cwd) destinations)
@@ -664,7 +608,7 @@ let judge_operands
                      effective_cwd
                      := (match named with
                          | Destinations [ name ] -> enter_from_place !stage_cwd name
-                         | Destinations ([] | _ :: _ :: _) | Outside_vocabulary ->
+                         | Destinations ([] | _ :: _ :: _) | Outside_vocabulary _ ->
                            at Not_on_the_line));
                   Ok ()))))
     | Masc_exec.Shell_ir.Pipeline stages ->

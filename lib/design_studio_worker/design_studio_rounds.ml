@@ -1,3 +1,4 @@
+module Decides = Design_studio_decides
 module Foundation = Design_studio_foundation
 module Protocol = Design_studio_protocol
 module Store = Design_studio_store
@@ -39,6 +40,7 @@ type t = {
   round : int;
   ask : string;
   question : string;
+  decides : Decides.t option;
   lot : int list;
   differ : Foundation.facet list;
   shown : (int * shot list) list;
@@ -50,6 +52,7 @@ type t = {
 type fresh = {
   design : string;
   question : string;
+  decides : Decides.t;
   lot : int list;
   differ : Foundation.facet list;
   shown : (int * shot list) list;
@@ -106,7 +109,7 @@ let said_of_text text draft = match draft with
 
 let columns =
   "design, round, ask, question, lot, differ, shown, rounds.who, rounds.at, why, \
-   answer, draft, because, words, picks.who, picks.at, request"
+   answer, draft, because, words, picks.who, picks.at, request, decides"
 
 let ending row =
   let* kind = Store.text_or_null_at row 10 in
@@ -135,21 +138,25 @@ let of_row row =
   let* who = Store.text_at row 7 in
   let* at = Store.real_at row 8 in
   let* taken_back = Store.text_or_null_at row 9 in
+  let* decides = Store.text_or_null_at row 17 in
+  let* decides = match decides with
+    | None -> Ok None
+    | Some word -> Result.map Option.some (Decides.of_text word) in
   let+ ending = ending row in
   (* An answer that somebody gave before the host closed the question counts. *)
   let state = match ending, taken_back with
     | Some ending, (Some _ | None) -> Ended ending
     | None, Some why -> Taken_back why
     | None, None -> Open in
-  { design; round; ask; question; lot; differ; shown; who; at; state }
+  { design; round; ask; question; decides; lot; differ; shown; who; at; state }
 
 let request_of_row row = Store.json_at Argument_shape.anything row 16
 
 (* -- Reading them. -- *)
 
 let select more =
-  Printf.sprintf "SELECT %s FROM rounds LEFT JOIN taken_back USING (design, round) \
-                  LEFT JOIN picks USING (design, round) %s" columns more
+  Printf.sprintf "SELECT %s FROM rounds LEFT JOIN round_decides USING (design, round) \
+                  LEFT JOIN taken_back USING (design, round) LEFT JOIN picks USING (design, round) %s" columns more
 
 let find db ~design round =
   Store.first db (select "WHERE design = ? AND round = ?") [ Store.text design; Store.number round ] of_row
@@ -157,9 +164,10 @@ let find db ~design round =
 let open_of db design =
   Store.first db (select "WHERE design = ? AND why IS NULL AND answer IS NULL") [ Store.text design ] of_row
 
-let asks_the_same (round : t) ~question ~drafts =
+let asks_the_same (round : t) ~question ~decides ~drafts =
   let sorted = List.sort Int.compare in
-  String.equal round.question question && List.equal Int.equal (sorted round.lot) (sorted drafts)
+  String.equal round.question question && round.decides = Some decides
+  && List.equal Int.equal (sorted round.lot) (sorted drafts)
 
 let waiting db =
   Store.rows db (select "WHERE answer IS NULL ORDER BY rounds.seq") [] (fun row ->
@@ -194,11 +202,11 @@ let say_that_it_is_taken_back db ~design ~round ~why ~who ~now =
 (* The person reads it. *)
 let another_question = "새 물음으로 바꿨습니다."
 
-let put store ~now ~request { design; question; lot; differ; shown; who } =
+let put store ~now ~request { design; question; decides; lot; differ; shown; who } =
   Store.write store (fun db ->
       let* before = open_of db design in
       match before with
-      | Some round when asks_the_same round ~question ~drafts:lot -> Ok (Already round)
+      | Some round when asks_the_same round ~question ~decides ~drafts:lot -> Ok (Already round)
       | Some _ | None ->
         let* () = match before with
           | None -> Ok ()
@@ -207,13 +215,16 @@ let put store ~now ~request { design; question; lot; differ; shown; who } =
         let round = 1 + Option.value last ~default:0 in
         (* The host remembers its questions for longer than this folder may last. *)
         let ask = Printf.sprintf "%s:%d:%.0f" design round now in
-        let round = { design; round; ask; question; lot; differ; shown; who; at = now; state = Open } in
-        let+ () = Store.add db
+        let round = { design; round; ask; question; decides = Some decides; lot; differ; shown; who; at = now;
+                      state = Open } in
+        let* () = Store.add db
             "INSERT INTO rounds(design, round, ask, request, question, lot, differ, shown, who, at) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             [ Store.text design; Store.number round.round; Store.text ask; Store.json (request round);
               Store.text question; Store.json (lot_json lot); facets differ; Store.json (shown_json shown);
               Store.text who; Store.real now ] in
+        let+ () = Store.add db "INSERT INTO round_decides(design, round, decides) VALUES (?, ?, ?)"
+            [ Store.text design; Store.number round.round; Store.text (Decides.text decides) ] in
         Asked { round; instead_of = before })
 
 let take_back store ~design ~round ~why ~who ~now =

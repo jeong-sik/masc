@@ -15,7 +15,7 @@ spoil what is there.
 | A foundation before there is a page | `design_draw` without `page`; see `references/foundation.md` |
 | Every change after that | `design_edit`; it answers with the measured difference |
 | See one closer, or several beside each other | `design_look` |
-| Put drafts before a person | `design_show`; the answer comes as that person's message |
+| Put drafts before a person | `design_show`, with what they decide; the answer comes as that person's message |
 
 ## Starting from a screen or an earlier drawing
 
@@ -58,7 +58,7 @@ told to be distinctive 13 had. What leads away from it is a fact about this subj
 
 If the brief is too thin for step 1, ask whoever wrote it for one or two facts instead of inventing them.
 Ask before the first drawing, also where two drafts were ordered, when you cannot tell where the thing will
-be used or what the person wants to decide now: its look, its arrangement, or which parts there are. Drafts
+be used or what the person wants to decide now: its look, its build, or which parts there are. Drafts
 made without knowing differ in everything at once, and whoever turns them down cannot say why.
 
 ## 2. The skeleton before the colours
@@ -123,10 +123,13 @@ was measured and what you saw.
 
 ## 5. Let a person choose
 
-- Show two to four drafts that differ in what comes first and in how they are built. One page in three
-  colours is one choice. Where one thing is to be decided, let only that one differ: people choose between two
-  looks on the same page, with the same parts in the same places.
-- Draw each from its own direction and to the same finish. People take what looks finished.
+- One round decides one thing: the look, the build, the parts, the words, or whether a draft is ready to go out.
+  Choose the word before the second draft and give it as `decides`; the person reads it above the question. Then
+  change the first draft in that alone: two looks on the same page, with the same parts in the same places, or
+  two builds that wear one foundation.
+- Show two to four, or one to ask whether it is ready. Builds differ in what comes first, and one page in three
+  colours is one choice. Draw each from its own direction and to the same finish. People take what looks
+  finished.
 - Ask one question in their language, about what the page is for:
   「처음 온 손님이 무엇부터 보면 좋을까요?」. Name no favourite.
 - End the turn after `design_show`. The person answers when they are ready.

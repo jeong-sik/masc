@@ -1,4 +1,5 @@
 module Address = Design_studio_address
+module Decides = Design_studio_decides
 module Designs = Design_studio_designs
 module Foundation = Design_studio_foundation
 module Json = Json_decode_fields
@@ -18,8 +19,8 @@ let none = "none"
 
 let facet_label = function
   | Foundation.Colour -> "색"
-  | Type -> "글자"
-  | Scale -> "크기"
+  | Type -> "글자체"
+  | Scale -> "글자 크기"
   | Space -> "여백"
   | Shape -> "모양"
   | Motion -> "움직임"
@@ -34,6 +35,19 @@ let question ?hint id ~header ~mode ~choices prompt : Yojson.Safe.t =
            "choices", `List choices; "free_text", `Assoc (("kind", `String "allowed") :: Option.to_list hint) ]
 
 let label place = Printf.sprintf "%d번" (place + 1)
+
+(* One draft alone leaves nothing to choose between. *)
+let above decides ~lot =
+  let several, alone, look_at = match decides with
+    | Decides.Look -> "모습을 골라 주세요.", "모습이 괜찮은지 봐 주세요.", " 색과 글자, 모양을 보면 됩니다."
+    | Build ->
+      "배치를 골라 주세요.", "배치가 괜찮은지 봐 주세요.", " 무엇이 먼저 보이고 어떻게 놓였는지 보면 됩니다."
+    | Parts -> "들어갈 것을 골라 주세요.", "빠진 것이 없는지 봐 주세요.", " 무엇이 들어 있는지 보면 됩니다."
+    | Words -> "말을 골라 주세요.", "말이 괜찮은지 봐 주세요.", " 무엇이라고 적혀 있는지 보면 됩니다."
+    | Ready -> "이대로 내보낼 것을 골라 주세요.", "이대로 내보내도 되는지 봐 주세요.", "" in
+  (match lot with
+   | [ _ ] -> alone
+   | [] | _ :: _ :: _ -> several) ^ look_at
 
 let questions (round : Rounds.t) =
   let draft n label = choice (Address.draft round.design n) label in
@@ -52,8 +66,9 @@ let questions (round : Rounds.t) =
         ~hint:"제목은 조금 더 작게요" ]
 
 let request (design : Designs.t) (round : Rounds.t) : Yojson.Safe.t =
-  let context = Printf.sprintf "**%s** · %s\n\n그림은 디자인 화면에서 봅니다." design.name
-      (Reply.clipped (Address.one_line design.brief)) in
+  let above = Option.fold round.decides ~none:"" ~some:(fun decides -> "\n\n" ^ above decides ~lot:round.lot) in
+  let context = Printf.sprintf "**%s** · %s\n\n그림은 디자인 화면에서 봅니다.%s" design.name
+      (Reply.clipped (Address.one_line design.brief)) above in
   `Assoc [ "kind", `String "ask"; "request_id", `String round.ask; "keeper", `String round.who;
            "context", `String context; "questions", `List (questions round) ]
 

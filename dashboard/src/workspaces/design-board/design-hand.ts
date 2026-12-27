@@ -11,8 +11,23 @@ import type { HandIn } from './design-hand-in'
 import { sayingOf, saysSomething, type Marks, type Which } from './design-marks'
 
 export const FACET_NAMES: Readonly<Record<Facet, string>> = {
-  colour: '색', type: '글자', scale: '크기', space: '여백', shape: '모양', motion: '움직임',
+  colour: '색', type: '글자체', scale: '글자 크기', space: '여백', shape: '모양', motion: '움직임',
 }
+
+const amongSeveral = ({ order }: Round) => order.length > 1
+const aboutTheLook = ({ decides }: Round) => decides?.what === 'look'
+
+/**
+ * What a no often means: the few words on the button, the sentence that a touch writes, and when it is offered. The long
+ * one is second, where the edge of a phone cuts it off and so shows that there are more.
+ */
+const READY: readonly { readonly says: string; readonly writes: string; readonly when?: (round: Round) => boolean }[] = [
+  { says: '우리 것과 안 맞습니다', writes: '우리 것과 안 맞습니다. 지금 쓰는 것부터 봐 주세요.' },
+  { says: '무엇을 고르는지 모르겠습니다', writes: '무엇을 고르는지 모르겠습니다. 한 가지만 다르게 보여 주세요.', when: amongSeveral },
+  { says: '어디서 본 듯합니다', writes: '어디서 본 듯합니다. 새로 그려 주세요.' },
+  { says: '더 과감하게', writes: '더 과감하게 해 주세요.', when: aboutTheLook },
+  { says: '더 차분하게', writes: '더 차분하게 해 주세요.', when: aboutTheLook },
+]
 
 /** What became of the last try, when there is still something to do about it. */
 function sayOf(handIn: HandIn): string | null {
@@ -24,6 +39,25 @@ function sayOf(handIn: HandIn): string | null {
     case 'unsure': return '답이 갔는지 확인하지 못했습니다. 다시 맡겨도 한 번만 적힙니다.'
     case 'refused': return handIn.say
   }
+}
+
+/** Each is a line of the person's own words from then on. A second touch takes the line out, as long as it is unchanged. */
+function ReadySentences({ round, words, locked, onWords }: {
+  round: Round; words: string; locked: boolean; onWords: (words: string) => void
+}) {
+  const lines = words.split('\n')
+  const turn = (sentence: string) => {
+    if (lines.includes(sentence)) onWords(lines.filter(line => line !== sentence).join('\n'))
+    else onWords(words.trim() === '' ? sentence : `${words.trimEnd()}\n${sentence}`)
+  }
+  return html`
+    <div className="db-ready-lines" role="group" aria-label="자주 하는 말">
+      ${READY.filter(({ when }) => when?.(round) ?? true).map(({ says, writes }) => html`
+        <button
+          key=${says} type="button" className="db-key db-soft" aria-pressed=${lines.includes(writes)} disabled=${locked}
+          onClick=${() => turn(writes)}
+        >${says}</button>`)}
+    </div>`
 }
 
 /** The facets in which the drafts differ are straps: a pressed one is pulled tight and buckled. */
@@ -46,8 +80,13 @@ export function DesignHand({ round, marks, handIn, locked, writes, recipient, on
   const turn = (facet: Facet) => onMark({
     because: marks.because.includes(facet) ? marks.because.filter(one => one !== facet) : [...marks.because, facet],
   })
+  const none = marks.which?.kind === 'none'
   return html`
     <div className="db-hand">
+      ${none && html`
+        <${ReadySentences}
+          round=${round} words=${marks.words} locked=${locked} onWords=${(written: string) => onMark({ words: written })}
+        />`}
       ${round.differ.length > 0 && round.order.length > 1 && html`
         <div className="db-why" role="group" aria-label="무엇 때문인가요?">
           <p aria-hidden="true">무엇 때문인가요?</p>
@@ -61,8 +100,8 @@ export function DesignHand({ round, marks, handIn, locked, writes, recipient, on
         </div>`}
       <div className="db-say">
         <textarea
-          ref=${words} className="db-words" rows="1" aria-label="하고 싶은 말" placeholder="하고 싶은 말"
-          value=${marks.words} disabled=${locked}
+          ref=${words} className="db-words" rows="1" aria-label="하고 싶은 말"
+          placeholder=${none ? '빠진 것이 있으면 적어 주세요' : '하고 싶은 말'} value=${marks.words} disabled=${locked}
           onInput=${(event: { currentTarget: HTMLTextAreaElement }) => onMark({ words: event.currentTarget.value })}
         ></textarea>
         <button

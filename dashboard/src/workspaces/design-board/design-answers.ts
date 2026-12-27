@@ -53,12 +53,22 @@ export type Answer = {
   | { readonly answer: 'alike' | 'none' | 'words' }
 )
 
+const DECIDES = ['look', 'build', 'parts', 'words', 'ready'] as const
+
+/** What the person decides in a round, and the line that says so above the question. */
+export interface Decides {
+  readonly what: (typeof DECIDES)[number]
+  readonly say: string
+}
+
 export interface Round {
   readonly design: string
   readonly round: number
   /** The host's question that waits for the answer. */
   readonly ask: string
   readonly question: string
+  /** `null` when it was asked before a round had such a word. */
+  readonly decides: Decides | null
   /** The drafts as they lie before the person, in the order the lot gave them. */
   readonly order: readonly number[]
   /** The facets in which these drafts are not the same. */
@@ -249,6 +259,7 @@ const RoundShape: WireSchema<Round> = Schema.Struct({
   round: FromOne,
   ask: Schema.NonEmptyString,
   question: Schema.String,
+  decides: Schema.NullOr(Schema.Struct({ what: Schema.Literal(...DECIDES), say: Schema.NonEmptyString })),
   order: Schema.NonEmptyArray(FromOne),
   differ: Schema.Array(FacetWord),
   shown: Schema.Record({ key: Schema.String, value: Schema.Array(ShotShape) }),

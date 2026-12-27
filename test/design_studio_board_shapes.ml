@@ -54,6 +54,10 @@ let answer = closed (
     and+ who = need "who" any_text and+ _ = need "at" number in
     draft, String.concat " " [ who; said; words ])
 
+let above = closed (
+    let+ what = need "what" (word "what") and+ say = need "say" text in
+    what, say)
+
 let round = closed (that (function
     | _, order, Some (Some draft, _), _ when not (List.mem draft order) ->
       Error "the answer names a draft that was not shown"
@@ -62,7 +66,8 @@ let round = closed (that (function
     | n, _, None, None -> Ok (Printf.sprintf "%d open" n)
     | _, _, Some _, Some _ -> Error "it was answered and withdrawn")
     (let+ _ = need "design" text and+ n = need "round" from_one and+ _ = need "ask" text
-     and+ _ = need "question" any_text and+ order = need "order" (many ~least:1 from_one)
+     and+ _ = need "question" any_text and+ _ = need "decides" (or_null above)
+     and+ order = need "order" (many ~least:1 from_one)
      and+ _ = need "differ" (many Foundation.facet) and+ _ = need "shown" (by_name (many shot))
      and+ _ = need "who" any_text and+ _ = need "at" number and+ answer = need "answer" (or_null answer)
      and+ withdrawn = need "withdrawn" (or_null any_text) in

@@ -1,6 +1,7 @@
 (** What Keepers may ask. {!Design_studio_exports} reads it from their arguments. *)
 
 module Address = Design_studio_address
+module Decides = Design_studio_decides
 module Foundation = Design_studio_foundation
 module Protocol = Design_studio_protocol
 
@@ -61,7 +62,7 @@ type look = {
 }
 
 type show =
-  | Ask of { design : string; drafts : int list; question : string }
+  | Ask of { design : string; drafts : int list; question : string; decides : Decides.t }
   | Take_back of { design : string; round : int; because : string }
 
 type release = { draft : at_draft; note : string }

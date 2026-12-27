@@ -303,8 +303,8 @@ describe('DesignMix drawer interaction and stale-response rejection', () => {
     const donorSelect = screen.getByLabelText<HTMLSelectElement>('가져올 시안')
     expect(donorSelect.value).toBe('2')
 
-    // Toggle "글자" facet pill -> fetches mix_preview with facets: ['type'].
-    fireEvent.click(screen.getByRole('button', { name: '글자' }))
+    // Toggle "글자체" facet pill -> fetches mix_preview with facets: ['type'].
+    fireEvent.click(screen.getByRole('button', { name: '글자체' }))
     await waitFor(() => {
       expect(screen.getByLabelText<HTMLInputElement>('title.face 값').value).toBe('"Gowun Batang", serif')
     })
@@ -411,16 +411,16 @@ describe('DesignMix drawer interaction and stale-response rejection', () => {
       expect(screen.getByRole<HTMLButtonElement>('button', { name: '새 시안으로 만들기' }).disabled).toBe(false)
     })
 
-    // Take "글자" facet (introduces donor-only token donor.font), amend donor.font, then toggle "글자" OFF.
-    fireEvent.click(screen.getByRole('button', { name: '글자' }))
+    // Take "글자체" facet (introduces donor-only token donor.font), amend donor.font, then toggle "글자체" OFF.
+    fireEvent.click(screen.getByRole('button', { name: '글자체' }))
     const donorFontInput = await screen.findByLabelText<HTMLInputElement>('donor.font 값')
     fireEvent.change(donorFontInput, { target: { value: '"MaruBuri"' } })
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'donor.font 되돌리기' })).toBeTruthy()
     })
 
-    // Dropping "글자" prunes donor.font override while keeping base paper override, with zero Unknown_token error.
-    fireEvent.click(screen.getByRole('button', { name: '글자' }))
+    // Dropping "글자체" prunes donor.font override while keeping base paper override, with zero Unknown_token error.
+    fireEvent.click(screen.getByRole('button', { name: '글자체' }))
     await waitFor(() => {
       expect(screen.queryByLabelText('donor.font 값')).toBeNull()
       expect(screen.getByLabelText<HTMLInputElement>('paper 값').value).toBe('#f5efe2')
@@ -443,7 +443,7 @@ describe('DesignMix drawer interaction and stale-response rejection', () => {
       const donorDraft = action.donor_draft as number
       const facets = (action.facets as readonly Facet[] | undefined) ?? []
       if (donorDraft === 2 && facets.includes('type')) {
-        // Hold the slow response for donor 2 when "글자" is toggled.
+        // Hold the slow response for donor 2 when "글자체" is toggled.
         heldSlowDonor2 = true
         return new Promise<Response>(resolve => { resolveSlowDonor2 = resolve })
       }
@@ -470,8 +470,8 @@ describe('DesignMix drawer interaction and stale-response rejection', () => {
     await screen.findByLabelText('title.face 값')
     expect(previewCalls).toBe(1)
 
-    // Toggle "글자" while donor 2 is selected -> request #2 stays in flight.
-    fireEvent.click(screen.getByRole('button', { name: '글자' }))
+    // Toggle "글자체" while donor 2 is selected -> request #2 stays in flight.
+    fireEvent.click(screen.getByRole('button', { name: '글자체' }))
     await waitFor(() => {
       expect(previewCalls).toBe(2)
       expect(heldSlowDonor2).toBe(true)

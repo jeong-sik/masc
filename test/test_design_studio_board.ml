@@ -73,6 +73,25 @@ let questions_and_what_became_of_them ~sw folder =
       "3 이름 없는 사람 alike 글자만 달라요"; "2 withdrawn: 전화로 들었습니다";
       "1 이름 없는 사람 this 제목은 작게요" ] (story run).rounds
 
+(* The board has it from the disk, and the host in the question that it puts into the Inbox. *)
+let a_line_above_the_question ~sw folder =
+  let run = two_drafts ~sw folder in
+  let line decides drafts =
+    let word = Decides.text decides in
+    ignore (does run "design_show" (ask ~decides:word drafts) : told);
+    let again = start ~sw folder in
+    let _, board, _ = operates again (action "board" []) in
+    let round = List.hd (list_of (get "waiting" board)) in
+    let what, line = ok (Argument_shape.read Board.above word (get "decides" round)) in
+    check "the round keeps its word" word what;
+    let listing = Option.get (structured (State.answer again.worker Ports.host_requests (Some (`Assoc [])))) in
+    let asked = List.find (fun asked -> get "request_id" asked = get "ask" round) (list_of (get "requests" listing)) in
+    has (text_of (get "context" asked)) line;
+    line in
+  let lines = List.concat_map (fun decides -> List.map (line decides) [ [ 1 ]; [ 1; 2 ] ]) Decides.all in
+  is "every word has a line of its own, for one draft and for several" true
+    (List.compare_lengths (List.sort_uniq String.compare lines) lines = 0)
+
 let a_draft_and_its_drawing ~sw folder =
   let run = start ~sw folder in
   holding "draw" run;
@@ -340,6 +359,7 @@ let () =
     "the board reads", [
       Alcotest.test_case "the example" `Quick the_example_fits;
       test "questions and what became of them" questions_and_what_became_of_them;
+      test "a line above the question" a_line_above_the_question;
       test "a draft and its drawing" a_draft_and_its_drawing;
       test "a long story in pages" a_long_story_comes_in_pages;
       test "a picture in pieces" a_picture_comes_in_pieces;

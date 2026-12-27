@@ -196,6 +196,27 @@ let save_goal (form : Form.t) ~id =
          expected_workspace = Model.expected_workspace_of form.m;
        })
 
+let record_goal_measurement (form : Form.t) target =
+  let say = Say.resolve form.m.lang in
+  let* current = Work_decisions.goal_measure_target form.m |> Result.map_error say in
+  let* () =
+    Form.require
+      (Nav.equal_inline_action_kind (Nav.Goal_measure_form current) (Nav.Goal_measure_form target))
+      (say (Say.make
+        ~ko:"목표, 성공 기준 또는 작업 공간이 바뀌었습니다. 내용을 확인한 뒤 다시 여세요."
+        ~en:"The goal, criterion or workspace changed. Check it and reopen the form."))
+  in
+  let expected_workspace : Wire_common.expected_workspace =
+    { base_path = target.workspace_base_path; masc_root = target.workspace_masc_root }
+  in
+  let* request =
+    Wire_goal_record.make ~goal_id:target.goal_id ~criterion_revision:target.criterion_revision
+      ~observed_value:(Form.text form "goal_observed_value")
+      ~evidence:(Form.text form "goal_evidence") ~expected_workspace
+  in
+  Form.post_numbered form (fun modal_submission_id ->
+    Cmd.Post_goal_measure { modal_submission_id; request })
+
 let drop_goal form ~goal_id =
   let* expected_workspace =
     Form.expected_workspace form ~before:"dropping a goal"

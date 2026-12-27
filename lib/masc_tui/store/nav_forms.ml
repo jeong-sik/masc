@@ -97,6 +97,7 @@ let open_inline_modal (m : Model.t) kind =
     | Nav.Harness_overrule _
     | Nav.Task_cancel _
     | Nav.Goal_drop _
+    | Nav.Goal_measure_form _
     | Nav.Schedule_form
     | Nav.Connector_form
     | Nav.Repo_add_form

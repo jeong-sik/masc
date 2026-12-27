@@ -24,6 +24,7 @@ let submit (form : Form.t) =
   | Nav.Task_cancel task_id -> Work.cancel_task form ~task_id
   | Nav.Task_link_goal { task_id } -> Work.link_task_to_goal form ~task_id
   | Nav.Goal_upsert_form id -> Work.save_goal form ~id
+  | Nav.Goal_measure_form target -> Work.record_goal_measurement form target
   | Nav.Goal_drop goal_id -> Work.drop_goal form ~goal_id
   | Nav.Goal_confirm { goal_id } -> Work.confirm_goal form ~goal_id
   | Nav.Schedule_form -> Work.create_schedule form

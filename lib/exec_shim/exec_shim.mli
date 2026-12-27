@@ -251,11 +251,12 @@ val jail_error_code : string
 val config_error_code : string
 (** [= Error.code Error.Config_error] ([= "remote_ssh_shim_config_error"]). *)
 
-(** [Ok ()] iff [cwd] — after [realpath] normalization of both paths —
-    equals [root] or is a descendant of it (component-boundary aware).
+(** [Ok] with the resolved [cwd] iff [cwd] — after [realpath] normalization of
+    both paths — equals [root] or is a descendant of it (component-boundary
+    aware).
     [Error] carries {!Error.Jail_violation} when [cwd] escapes the jail OR
     cannot be resolved (nonexistent path, realpath failure). *)
-val check_cwd_jail : root:string -> cwd:string -> (unit, Error.t) result
+val check_cwd_jail : root:string -> cwd:string -> (string, Error.t) result
 
 val check_request_root_jail
   :  config_root:string
@@ -348,9 +349,9 @@ type config =
 val jail_for_request
   :  config:config
   -> request:Exec_ssh_protocol.request
-  -> (unit, Error.t) result
+  -> (string, Error.t) result
 (** The jail one request runs in: its own root must sit inside the host's, and
-    its cwd inside its own.
+    its cwd inside its own. [Ok] is the resolved cwd, where the payload starts.
 
     Exposed so the composition is testable, not only the two halves. Those
     halves passed their tests while the dispatcher still judged every cwd

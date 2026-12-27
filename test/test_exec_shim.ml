@@ -1597,20 +1597,22 @@ let test_payload_env_reads_the_configured_file () =
 let test_jail_allows_root_itself () =
   with_tmp_tree (fun root ->
       match Exec_shim.check_cwd_jail ~root ~cwd:root with
-      | Ok () -> ()
+      | Ok _ -> ()
       | Error e -> fail (Exec_shim.Error.to_string e))
 
 let test_jail_allows_descendant () =
   with_tmp_tree (fun root ->
       let cwd = Filename.concat root "sub" in
       match Exec_shim.check_cwd_jail ~root ~cwd with
-      | Ok () -> ()
+      | Ok resolved ->
+        check string "the payload starts in the folder that was checked"
+          (Unix.realpath cwd) resolved
       | Error e -> fail (Exec_shim.Error.to_string e))
 
 let test_jail_rejects_escape () =
   with_tmp_tree (fun root ->
       match Exec_shim.check_cwd_jail ~root ~cwd:(Filename.dirname root) with
-      | Ok () -> fail "parent of remote_root must be rejected"
+      | Ok _ -> fail "parent of remote_root must be rejected"
       | Error e ->
         check error_kind "named jail violation"
           Exec_shim.Error.Jail_violation e.Exec_shim.Error.kind)
@@ -1638,7 +1640,7 @@ let test_sibling_endpoint_root_is_not_an_escape () =
       (* And a cwd is judged against the root that call asked for, not the
          other endpoint's. *)
       match Exec_shim.check_cwd_jail ~root:b ~cwd:b with
-      | Ok () -> ()
+      | Ok _ -> ()
       | Error e -> fail ("cwd in its own root rejected: " ^ Exec_shim.Error.to_string e))
 
 (* A request must not be able to widen its own jail: the config stays the
@@ -1683,7 +1685,7 @@ let test_dispatch_uses_the_request_root_not_the_host_root () =
       let config = config_for root in
       let request = request_for ~remote_root:mine ~cwd:mine in
       match Exec_shim.jail_for_request ~config ~request with
-      | Ok () -> ()
+      | Ok _ -> ()
       | Error e ->
         fail ("a second endpoint's own root read as an escape: "
               ^ Exec_shim.Error.to_string e))
@@ -1699,7 +1701,7 @@ let test_dispatch_rejects_a_cwd_outside_the_request_root () =
          this: one endpoint must not reach into another's directory. *)
       let request = request_for ~remote_root:mine ~cwd:theirs in
       match Exec_shim.jail_for_request ~config ~request with
-      | Ok () -> fail "one endpoint reached into another endpoint's root"
+      | Ok _ -> fail "one endpoint reached into another endpoint's root"
       | Error e ->
         check error_kind "named jail violation"
           Exec_shim.Error.Jail_violation e.Exec_shim.Error.kind)
@@ -1710,7 +1712,7 @@ let test_dispatch_rejects_a_request_root_outside_the_host_root () =
       let config = config_for root in
       let request = request_for ~remote_root:outside ~cwd:outside in
       match Exec_shim.jail_for_request ~config ~request with
-      | Ok () -> fail "a request widened its own jail past the host's root"
+      | Ok _ -> fail "a request widened its own jail past the host's root"
       | Error e ->
         check error_kind "named jail violation"
           Exec_shim.Error.Jail_violation e.Exec_shim.Error.kind)
@@ -1719,7 +1721,7 @@ let test_jail_rejects_dotdot_escape () =
   with_tmp_tree (fun root ->
       let cwd = Filename.concat root "sub/../.." in
       match Exec_shim.check_cwd_jail ~root ~cwd with
-      | Ok () -> fail ".. escape must be rejected after normalization"
+      | Ok _ -> fail ".. escape must be rejected after normalization"
       | Error e ->
         check error_kind "named jail violation"
           Exec_shim.Error.Jail_violation e.Exec_shim.Error.kind)
@@ -1728,7 +1730,7 @@ let test_jail_rejects_missing_cwd () =
   with_tmp_tree (fun root ->
       let cwd = Filename.concat root "does-not-exist" in
       match Exec_shim.check_cwd_jail ~root ~cwd with
-      | Ok () -> fail "nonexistent cwd must be rejected"
+      | Ok _ -> fail "nonexistent cwd must be rejected"
       | Error e ->
         check error_kind "named jail violation"
           Exec_shim.Error.Jail_violation e.Exec_shim.Error.kind)

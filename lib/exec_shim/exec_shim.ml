@@ -322,14 +322,14 @@ let resolve_within ~root ~path =
     let rroot = Unix.realpath root in
     let rpath = Unix.realpath path in
     if rpath = rroot || String.starts_with ~prefix:(rroot ^ "/") rpath
-    then Ok ()
+    then Ok rpath
     else Error (`Escapes (rpath, rroot))
   with
   | Unix.Unix_error (e, _, _) -> Error (`Unresolvable (Unix.error_message e))
 
 let check_cwd_jail ~root ~cwd =
   match resolve_within ~root ~path:cwd with
-  | Ok () -> Ok ()
+  | Ok resolved -> Ok resolved
   | Error (`Escapes (rcwd, rroot)) ->
     Error
       (Error.make Error.Jail_violation
@@ -346,7 +346,7 @@ let check_cwd_jail ~root ~cwd =
    request from choosing its own jail, which would be no jail at all. *)
 let check_request_root_jail ~config_root ~request_root =
   match resolve_within ~root:config_root ~path:request_root with
-  | Ok () -> Ok ()
+  | Ok _ -> Ok ()
   | Error (`Escapes (rrequest, rconfig)) ->
     Error
       (Error.make Error.Jail_violation
@@ -1977,11 +1977,10 @@ let run () =
      | Ok config ->
        (match jail_for_request ~config ~request:req with
         | Error e -> shim_fail_error e
-        | Ok () ->
+        | Ok cwd ->
           (match req.Exec_ssh_protocol.argv with
            | [] -> shim_fail_error (Error.make Error.Shim_error "empty argv")
            | argv ->
-             let cwd = Unix.realpath req.Exec_ssh_protocol.cwd in
              let env =
                match
                  payload_env ~config ~base_env:(env_of_process ())

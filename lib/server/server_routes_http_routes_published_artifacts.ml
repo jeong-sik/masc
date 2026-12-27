@@ -255,8 +255,16 @@ let set_share ~config ~body =
     | Error error -> response_of_pair (share_error_response error)
     | Ok (receipt, current) ->
       let status = match receipt.Share.outcome with Share.Applied _ -> `OK | Share.Conflict _ -> `Conflict in
+      (* Replaying an operation can return an old receipt after a revocation.
+         Only the current observation determines the link. *)
+      let current_share_url =
+        match Published_artifact.configured_share_url ~shared:current.Share.shared id with
+        | None -> `Null
+        | Some url -> `String url
+      in
       { status; json = `Assoc ["id", `String id;
-          "receipt", Share.receipt_to_json receipt; "current", Share.snapshot_to_json current] }
+          "receipt", Share.receipt_to_json receipt; "current", Share.snapshot_to_json current;
+          "current_share_url", current_share_url] }
 
 let respond_operation ?cors request reqd response =
   respond_no_store_json_value ?cors ~status:response.status request reqd response.json

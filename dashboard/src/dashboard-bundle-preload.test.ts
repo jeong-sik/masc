@@ -29,7 +29,7 @@ function groupImports(ids: Iterable<string>, info: (id: string) => Rollup.Module
   }
   for (const root of all) {
     const meta = info(root)
-    if (!meta || !meta.isIncluded || !(meta.isEntry || meta.dynamicImporters.length > 0)) continue
+    if (!meta || !(meta.isEntry || meta.dynamicImporters.length > 0 || root.endsWith('/dashboard/src/main.ts'))) continue
     const pending = [root]
     while (pending.length > 0) {
       const id = pending.pop()
@@ -39,18 +39,29 @@ function groupImports(ids: Iterable<string>, info: (id: string) => Rollup.Module
       entries.add(root)
       consumers.set(id, entries)
       const module = info(id)
-      if (module?.isIncluded) pending.push(...module.importedIds)
+      if (module) pending.push(...module.importedIds)
     }
   }
   const groups = new Map<string, string>()
   const names = new Map<string, string>()
+  if (target === 7 || target === 8) {
+    for (const id of files) {
+      if (id.endsWith('/dashboard/src/main.ts')) groups.set(id, 'app-core')
+      if (id.endsWith('/workspaces/keepers/index.ts')) groups.set(id, 'keepers-screen')
+      else if (target === 8 && registry.has(id)) {
+        groups.set(id, 'screen-' + id.split('/src/workspaces/')[1]?.split('/')[0])
+      }
+    }
+    return groups
+  }
   for (const [id, roots] of consumers) {
-    if (!files.has(id) || roots.size < 2) continue
     const owners = [...roots]
-    if (owners.some(root => info(root)?.isEntry)) {
-      groups.set(id, 'app-shared')
+    if (owners.some(root => info(root)?.isEntry || root.endsWith('/dashboard/src/main.ts'))) {
+      if (files.has(id)) groups.set(id, 'app-core')
+      else if (id.startsWith('\0') && !id.includes('/node_modules/')) groups.set(id, 'runtime-support')
       continue
     }
+    if (!files.has(id) || roots.size < 2) continue
     const family = (root: string) => root.split('/src/workspaces/')[1]?.split('/')[0] ?? 'other'
     const main = owners.filter(root => registry.has(root))
     const keys = new Set(owners.map(root => {
@@ -61,7 +72,7 @@ function groupImports(ids: Iterable<string>, info: (id: string) => Rollup.Module
       if (target === 4 && main.length > 0) return 'lazy'
       return root
     }))
-    if (target === 5) {
+    if (target === 5 || (target === 6 && main.length > 0)) {
       keys.clear()
       keys.add('shared')
     }
@@ -140,7 +151,7 @@ describe('dashboard production bundle preloads', () => {
     }
   })
 
-  it.each([0, 1, 2, 3, 4, 5])('loads the shipped modules with grouping %i', async (target) => {
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])('loads the shipped modules with grouping %i', async (target) => {
     const outDir = mkdtempSync(join(tmpdir(), 'masc-dashboard-preload-'))
     outDirs.push(outDir)
 
@@ -154,7 +165,6 @@ describe('dashboard production bundle preloads', () => {
       plugins: [{
         name: 'casebook-measure-workspace-imports',
         outputOptions(output) {
-          if (target === 0) return
           const select = output.manualChunks
           if (typeof select !== 'function') throw new Error('no manual chunks')
           let groups: Map<string, string> | undefined
@@ -309,11 +319,11 @@ describe('dashboard production bundle preloads', () => {
       const shell = staticChunkClosure(chunks, entryChunk)
       const runtime = shell.find(c => c.name === 'vendor')
       if (!runtime) throw new Error('missing runtime')
-      expect(staticChunkClosure(chunks, runtime).flatMap(c => c.imports)).not.toContain(runtime.fileName)
       process.stdout.write('CASEBOOK_BOOT ' + JSON.stringify({
-        target, errors: errors.slice(0, 5),
-        imports: shell.map(c => [c.name, c.imports.map(f => chunks.find(s => s.fileName === f)?.name)]),
+        target, errors: errors.slice(0, 2),
+        imports: shell.slice(0, 6).map(c => [c.name, c.imports.slice(0, 10).map(f => chunks.find(s => s.fileName === f)?.name)]),
       }) + '\n')
+      expect(staticChunkClosure(chunks, runtime).flatMap(c => c.imports)).not.toContain(runtime.fileName)
       expect(errors).toEqual([])
     } finally {
       await context.close()

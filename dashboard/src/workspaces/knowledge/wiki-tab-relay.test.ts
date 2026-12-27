@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { html } from '../../lib/html'
-import { act, render } from '@testing-library/react'
+import { act, fireEvent, render, within } from '@testing-library/react'
 import { RelayEnvironmentProvider } from 'react-relay'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
@@ -830,7 +830,41 @@ describe('WikiTab Relay index', () => {
       .toBe('Recreated draft must survive')
   })
 
-  it('retries a create conflict as an update with the returned CAS revision and SHA', async () => {
+  it('focuses missing Wiki fields on save and opens the editor when the preview hides the empty body', async () => {
+    const attempted: unknown[] = []
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const call = parseGraphql(input, init)
+      if (call?.op === 'WikiTabIndexQuery') return jsonResponse({ data: { wikiIndex: indexPayload([], false) } })
+      if (call?.op === 'WikiTabSaveMutation') {
+        attempted.push(call.variables.input)
+        return jsonResponse({ data: { saveWikiPage: { __typename: 'SaveWikiPageUnavailable', message: 'unexpected save' } } })
+      }
+      return jsonResponse({ data: {} })
+    }
+    await mount()
+    const form = within(container)
+    fireEvent.click(form.getByRole('button', { name: /새 페이지/ }))
+    const save = form.getByRole('button', { name: '저장' })
+    const slug = form.getByLabelText('Slug')
+    const title = form.getByLabelText('제목')
+    fireEvent.click(save)
+    expect(document.activeElement).toBe(slug)
+    fireEvent.input(slug, { target: { value: 'east-log' } })
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true })
+    expect(document.activeElement).toBe(title)
+    fireEvent.input(title, { target: { value: 'East' } })
+    fireEvent.input(form.getByLabelText('페이지 요약'), { target: { value: 'Inspection' } })
+    fireEvent.click(form.getByTestId('wiki-editor-mode-preview'))
+    expect(form.queryByLabelText('Markdown 본문 편집기')).toBeNull()
+    fireEvent.click(save)
+    const body = form.getByLabelText('Markdown 본문 편집기')
+    expect(document.activeElement).toBe(body)
+    expect(body.getAttribute('aria-invalid')).toBe('true')
+    await settle()
+    expect(attempted).toHaveLength(0)
+  })
+
+  it('keeps a draft without a summary and retries a create conflict with the returned revision and SHA', async () => {
     const saveInputs: Fixture[] = []
     let detailCalls = 0
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -890,7 +924,7 @@ describe('WikiTab Relay index', () => {
       slug.dispatchEvent(new Event('input', { bubbles: true }))
       title.value = 'Created locally'
       title.dispatchEvent(new Event('input', { bubbles: true }))
-      summary.value = 'Local summary'
+      summary.value = '   '
       summary.dispatchEvent(new Event('input', { bubbles: true }))
       body.value = 'Local body'
       body.dispatchEvent(new Event('input', { bubbles: true }))
@@ -898,10 +932,25 @@ describe('WikiTab Relay index', () => {
     await settle()
     const save = [...container.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent?.trim() === '저장')!
+    fireEvent.keyDown(body, { key: 'Enter', ctrlKey: true })
+    await settle()
+    expect(saveInputs).toHaveLength(0)
+    expect(document.activeElement).toBe(summary)
+    expect(summary.getAttribute('aria-invalid')).toBe('true')
+    const problem = within(container).getByRole('alert')
+    expect(problem.textContent).toContain('요약')
+    expect(summary.getAttribute('aria-describedby')).toBe(problem.id)
+    expect(body.value).toBe('Local body')
+    fireEvent.input(summary, { target: { value: ' Local summary ' } })
+    expect(summary.hasAttribute('aria-invalid')).toBe(false)
+    expect(within(container).queryByRole('alert')).toBeNull()
     act(() => save.click())
     await settle()
     expect(container.querySelector('.kn-conflict-box')).not.toBeNull()
-    expect(saveInputs[0]).toMatchObject({ expectedSha256: null, expectedRevision: null })
+    expect(saveInputs).toMatchObject([{
+      slug: 'page-001', title: 'Created locally', summary: 'Local summary', body: 'Local body',
+      expectedSha256: null, expectedRevision: null,
+    }])
 
     const retry = [...container.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent?.includes('Rebase & Retry'))!

@@ -54,7 +54,9 @@ it('keeps a rejected verse visible immediately and consumes it only after a succ
   const { input, field, action, pending } = editor(a, 0, () => !refuse)
   input('lyricStart', 2)
   input('lyricText', '라')
+  field('lyricText').focus()
   action('applyLyrics').click()
+  expect(document.activeElement).toBe(field('lyricText'))
   expect(pending()).toBe(true)
   expect(a.canUndo).toBe(false)
   expect(field('lyricText').value).toBe('라')
@@ -62,6 +64,7 @@ it('keeps a rejected verse visible immediately and consumes it only after a succ
   expect(action('applyLyrics').disabled).toBe(false)
   refuse = false
   action('applyLyrics').click()
+  expect(document.activeElement).toBe(field('lyricText'))
   expect(pending()).toBe(false)
   expect(word(open(a.current.bytes), 1, 0, 0)).toBe('라')
 })

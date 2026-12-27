@@ -241,16 +241,16 @@ function credits({ host, tree, apply }) {
 
 export const inspectorTabs = { effects: '주법', notes: '음표', measures: '마디', notation: '기보', chord: '코드',
   scale: '음계도', text: '가사 · 템포', track: '트랙', transpose: '이조 · 조율', song: '곡' }
-export function gpInspector(host, page, { tree, score, archiveId, id }, pos, apply, { engine, zip, stringCursor } = {}) {
+export function gpInspector(host, page, { tree, score, archiveId, id: revision }, pos, apply, { engine, zip, stringCursor } = {}) {
   const place = gpPlace(tree, score, pos)
   const render = { effects, notes: rhythmTools, measures: measureTools, text: annotations,
     notation: notationTools, chord: chordTools, scale: scaleTools, track: trackTools, transpose: transposeTools, song: credits }
   const previous = host.scrollTop
   const focused = host.ownerDocument.activeElement
-  const id = host.contains(focused) && (focused.dataset.gpAction ?? focused.dataset.gpField)
+  const focusKey = host.contains(focused) && (focused.dataset.gpAction ?? focused.dataset.gpField)
   host.replaceChildren()
-  render[page]({ host, tree, score, revision: id, diagramSession: diagramSession(host, tree, archiveId),
+  render[page]({ host, tree, score, revision, diagramSession: diagramSession(host, tree, archiveId),
     place, pos, apply, engine, zip, stringCursor })
-  if (id) host.querySelector('[data-gp-action="' + id + '"], [data-gp-field="' + id + '"]')?.focus({ preventScroll: true })
+  if (focusKey) host.querySelector('[data-gp-action="' + focusKey + '"], [data-gp-field="' + focusKey + '"]')?.focus({ preventScroll: true })
   host.scrollTop = previous
 }

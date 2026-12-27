@@ -208,6 +208,21 @@ let read_back = function
   | Graphql_node_ref.Failed _ ->
       None
 
+let create_sub_board (auth : Graphql_board.authorized) ~slug ~name ~description
+    ~access ~members =
+  if String.equal (String.trim name) "" then
+    Error (Board.Validation_error "A sub-board needs a name")
+  else
+    match access, members with
+    | Board.Members_only, [] ->
+        Error (Board.Validation_error "Name at least one member who can write")
+    | (Board.Open | Board.Owner_only), _ :: _ ->
+        Error (Board.Validation_error "Only a members-only board takes a member list")
+    | Board.Members_only, _ :: _ | (Board.Open | Board.Owner_only), [] ->
+        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+            Board_dispatch.create_sub_board ~reader:auth.reader ~owner:auth.actor
+              ~slug ~name ~description ~access ~members ())
+
 let make_fields ~authorize (board : _ Graphql_board.bundle) =
   let failed_typ =
     Schema.obj "BoardWriteFailed"
@@ -300,6 +315,29 @@ let make_fields ~authorize (board : _ Graphql_board.bundle) =
     Schema.add_type creation_result_typ post_unconfirmed_typ
   in
   let creation_as_failed = Schema.add_type creation_result_typ failed_typ in
+  let sub_board_result :
+      (_, [ `CreateBoardSubBoardResult ]) Schema.abstract_typ =
+    Schema.union "CreateBoardSubBoardResult"
+  in
+  let sub_board_created = Schema.add_type sub_board_result board.sub_board_typ in
+  let sub_board_unconfirmed =
+    Schema.add_type sub_board_result
+      (Schema.obj "BoardSubBoardCreationUnconfirmed"
+         ~fields:
+           [ Schema.field "detail" ~typ:(Schema.non_null Schema.string)
+               ~args:Arg.[] ~resolve:(fun _ (detail : string) -> detail) ])
+  in
+  let sub_board_failed = Schema.add_type sub_board_result failed_typ in
+  let access_arg =
+    Arg.enum "BoardSubBoardAccess"
+      ~values:
+        (List.map
+           (fun access ->
+             Schema.enum_value
+               (String.uppercase_ascii (Board.sub_board_access_to_string access))
+               ~value:access)
+           Board_types.all_of_sub_board_access)
+  in
   let edited_typ =
     Schema.obj "BoardPostEdited"
       ~fields:
@@ -384,6 +422,27 @@ let make_fields ~authorize (board : _ Graphql_board.bundle) =
                creation_as_created (Graphql_board.row_of_post auth post)
            | Unconfirmed detail -> creation_as_unconfirmed detail
            | Not_created detail -> creation_as_failed detail))
+  ; mutation "createBoardSubBoard" ~typ:sub_board_result
+      ~input:
+        (Arg.obj "CreateBoardSubBoardInput"
+           ~coerce:(fun access description members name slug ->
+             (access, Option.value ~default:"" description, members, name, slug))
+           ~fields:
+             Arg.
+               [ arg "access" ~typ:(non_null access_arg)
+               ; arg "description" ~typ:string
+               ; arg "members" ~typ:(non_null (list (non_null string)))
+               ; arg "name" ~typ:(non_null string)
+               ; arg "slug" ~typ:(non_null string)
+               ])
+      (fun auth (access, description, members, name, slug) ->
+        Ok
+          (match create_sub_board auth ~slug ~name ~description ~access ~members with
+           | Ok created -> sub_board_created created
+           (* An I/O error can follow an append. Only a new read can settle it. *)
+           | Error (Board.Io_error _ as error) ->
+               sub_board_unconfirmed (detail_of_error error)
+           | Error error -> sub_board_failed (detail_of_error error)))
   ; mutation "editBoardPost" ~typ:edit_result_typ
       ~input:
         (Arg.obj "EditBoardPostInput"

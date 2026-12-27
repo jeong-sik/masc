@@ -1,5 +1,5 @@
-(** The writes of the Board: posting, editing, commenting, voting, reacting, closing,
-    reopening, pinning and deleting.
+(** The writes of the Board include creating sub-boards, posting, editing,
+    commenting, voting, reacting, closing, reopening, pinning and deleting.
 
     Each answers with the object it changed, so a client that keeps objects by
     [id] shows the change without reading the Board again. What the Board

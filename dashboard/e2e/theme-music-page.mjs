@@ -9,6 +9,7 @@ import { laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
 import { scorePerformance } from '../../tools/alphatex/score-performance.mjs'
 import { describePerformance } from '../../tools/alphatex/studio-performance.mjs'
 import { inspectAsciiTab } from '../../tools/alphatex/studio-web/ascii-tab.mjs'
+import { checkMeasureRepeats } from './theme-music-measure-repeats.mjs'
 
 const installation = 'studio-preview'
 const lane = { instance_id: 'music-worker', incarnation: 'fixture' }
@@ -148,6 +149,9 @@ export async function checkStudioPage(parent, { prefix, url, serveScore, directo
     assert.equal(imports.length, 1)
     assert.deepEqual(errors, [])
     console.info('Music page, confirmed text TAB, shipped SoundFont, WASM worker and WAV', { bytes: audio.length, peak })
+    await checkMeasureRepeats(page, app, el, gp, directory)
+    assert.deepEqual(imports.map(item => item.name), ['Single.gp', 'Repeats.gp'])
+    assert.deepEqual(errors, [])
   } catch (error) {
     console.error('Music page errors', errors, (await page.locator('.rt-music-studio').innerText({ timeout: 2000 }).catch(() => '')).slice(-400))
     await page.screenshot({ path: join(directory, 'desktop-music-failure.png') })

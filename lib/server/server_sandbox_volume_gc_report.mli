@@ -3,8 +3,9 @@
     that, the server judges this workspace's Keeper volumes without
     [execute] ({!Keeper_volume_gc_periodic.observe}) and keeps the last pass
     in process memory for the dashboard tools envelope. Each pass writes one
-    server log line. Nothing here deletes a volume: deleting stays the
-    operator's two presses of [V] in the TUI. *)
+    server log line, and one for each thing it could not read about the volumes
+    Keepers left. Nothing here deletes a volume: deleting stays the
+    operator's two presses of [V] in the TUI, and [masc_sandbox_old_volumes]. *)
 
 (** Six hours. A pass checks the host and Apple Container, lists the
     volumes once, reads the container inventory once per Keeper with a

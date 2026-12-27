@@ -42,3 +42,31 @@ val run :
   -> timeout_sec:float
   -> request:Keeper_volume_gc.request
   -> (Keeper_volume_gc.report, string) result
+
+(** {!Keeper_microvm_volume_asking.choose_again}: the id of the question which work
+    volume this Keeper is to use from now on. *)
+val choose_volume_again :
+  ready
+  -> base_path:string
+  -> timeout_sec:float
+  -> keeper_name:string
+  -> created_at:string
+  -> (string, string) result
+
+(** {!Keeper_microvm_old_volume_removal.left_volumes}. *)
+val left_volumes :
+  ready
+  -> base_path:string
+  -> timeout_sec:float
+  -> (Keeper_microvm_old_volume_removal.left_volumes, string) result
+
+(** {!Keeper_microvm_old_volume_removal}, answered as
+    {!Keeper_microvm_old_volume_answer} writes it. No Keeper of this server
+    starts while volumes are read or deleted. *)
+val old_volumes :
+  ready
+  -> base_path:string
+  -> image:string
+  -> timeout_sec:float
+  -> Keeper_microvm_old_volume_answer.request
+  -> (Yojson.Safe.t, string) result

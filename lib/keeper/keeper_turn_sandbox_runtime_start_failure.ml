@@ -187,7 +187,7 @@ let observed_apple_volume_names ~base_path ~keeper_name mounts =
     let named name =
       List.mem name names
       || (numbered
-          && Keeper_sandbox_microvm.is_numbered_work_volume_name ~base_path ~keeper_name name)
+          && Keeper_sandbox_microvm.is_recorded_only_work_volume_name ~base_path ~keeper_name name)
     in
     List.find_map
       (function

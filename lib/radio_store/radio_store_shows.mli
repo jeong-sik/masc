@@ -7,6 +7,10 @@ type t = private {
   programme : Radio_station.Config.programme Radio_schedule_laws.show;
 }
 
+val of_place :
+  Radio_station.Config.t -> Radio_store_presenters.t -> current:bool -> start:int -> (t option, string) result
+(** Use the presenter already resolved for the same occurrence. *)
+
 val at :
   Radio_store_database.t -> Radio_station.Config.t -> Radio_station.Config.channel ->
   current:bool -> start:int -> (t option, string) result

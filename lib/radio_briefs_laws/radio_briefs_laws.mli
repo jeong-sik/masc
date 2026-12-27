@@ -128,3 +128,7 @@ type research_status =
 | In_progress
 
 val progress : bool -> bool -> research -> research_status
+
+val may_read_brief : bool -> bool -> bool -> bool -> bool -> bool
+
+val include_guest : bool -> bool -> bool -> bool

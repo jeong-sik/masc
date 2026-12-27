@@ -185,16 +185,21 @@ let assigned_music db station ch ~outputs ~at ~reader =
   | Some desk ->
     let+ progress = Commissions.progress db desk ~active:(String.equal reader desk.editor) in
     let assignment state =
-      Some (`Assoc [ "state", `String state; suggested_call "brief" desk.slot.channel desk.slot.start ]) in
+      let key = desk.slot.channel, desk.slot.start in
+      Some (key, `Assoc [ "state", `String state; suggested_call "brief" desk.slot.channel desk.slot.start ]) in
     match progress with
     | Unassigned -> None
     | Assigned -> assignment "assigned"
     | In_progress -> assignment "working"
 
-type work = { plans : Yojson.Safe.t list; research : Yojson.Safe.t list }
+type work = {
+  plans : Yojson.Safe.t list;
+  research : Yojson.Safe.t list;
+  next_assignment : Yojson.Safe.t option;
+}
 
-let work db (station : Config.t) ~actor ~outputs ~current ~at ~heartbeat ~include_plans =
-  let empty = { plans = []; research = [] } in
+let work db (station : Config.t) ~actor ~outputs ~current ~at ~heartbeat ~include_plans ~next =
+  let empty = { plans = []; research = []; next_assignment = None } in
   let* live = Mode.on_air db in
   if not (Laws.planning live current) then Ok empty
   else
@@ -211,11 +216,13 @@ let work db (station : Config.t) ~actor ~outputs ~current ~at ~heartbeat ~includ
         let+ assignment = assigned_music db station ch ~outputs ~at ~reader in
         plan, assignment in
       let+ work = Masc_result_list.map for_me station.channels in
-      { plans = List.filter_map fst work; research = List.filter_map snd work }
+      let research = List.filter_map snd work in
+      let next_assignment = Option.bind next (fun key -> List.assoc_opt key research) in
+      { plans = List.filter_map fst work; research = List.map snd research; next_assignment }
 
-let mine db station ~actor ~outputs ~current ~at ~heartbeat =
-  work db station ~actor ~outputs ~current ~at ~heartbeat ~include_plans:true
+let mine ?next db station ~actor ~outputs ~current ~at ~heartbeat =
+  work db station ~actor ~outputs ~current ~at ~heartbeat ~include_plans:true ~next
 
 let assignments db station ~actor ~outputs ~current ~at =
-  let+ work = work db station ~actor ~outputs ~current ~at ~heartbeat:None ~include_plans:false in
+  let+ work = work db station ~actor ~outputs ~current ~at ~heartbeat:None ~include_plans:false ~next:None in
   work.research

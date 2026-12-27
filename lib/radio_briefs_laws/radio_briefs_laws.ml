@@ -339,3 +339,13 @@ let progress active asked evidence =
         | Ready -> Unassigned
         | Called_off -> Unassigned)
   else Unassigned
+
+(** val may_read_brief : bool -> bool -> bool -> bool -> bool -> bool **)
+
+let may_read_brief operator newsroom host guest busy =
+  (||) ((||) ((||) operator newsroom) host) ((&&) guest (negb busy))
+
+(** val include_guest : bool -> bool -> bool -> bool **)
+
+let include_guest excluded busy repeated =
+  negb ((||) ((||) excluded busy) repeated)

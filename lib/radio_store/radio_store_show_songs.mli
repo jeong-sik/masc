@@ -14,6 +14,10 @@ type ready =
 (** The reserve desk's reviewed and playable songs for this channel
     without a presenter's introduction. Rotation still applies on air. *)
 
+val for_show :
+  Radio_store_database.t -> Radio_store_briefs.slot -> (Yojson.Safe.t list, string) result
+(** The team's ordered list without consulting the automation pool. *)
+
 val for_editor :
   Radio_store_database.t -> Radio_station.Config.t -> Radio_store_briefs.slot ->
   ready:ready -> now:float -> (Yojson.Safe.t list, string) result

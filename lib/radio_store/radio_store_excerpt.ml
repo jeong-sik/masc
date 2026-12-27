@@ -171,16 +171,17 @@ let still_allowed (rights : rights) excerpt =
 
 (* -- In the records. -- *)
 
-let to_json excerpt =
-  `Assoc
-    [ "video_id", `String excerpt.video; "transcript_url", `String excerpt.transcript_url;
-      "corroboration_url", `String excerpt.corroboration_url; "published_on", `String excerpt.published_on;
-      "before", `String excerpt.before; "passage", `String excerpt.passage; "after", `String excerpt.after;
-      "start_ms", `Int excerpt.start_ms; "end_ms", `Int excerpt.end_ms; "duration_ms", `Int excerpt.duration_ms;
-      "publisher",
-      `Assoc
-        [ "channel_url", `String excerpt.publisher.channel_url; "credit", `String excerpt.publisher.credit ];
-      "listener_playback", `Bool excerpt.for_listeners ]
+let fields excerpt : Radio_store_fields.fields =
+  [ "video_id", `String excerpt.video; "transcript_url", `String excerpt.transcript_url;
+    "corroboration_url", `String excerpt.corroboration_url; "published_on", `String excerpt.published_on;
+    "before", `String excerpt.before; "passage", `String excerpt.passage; "after", `String excerpt.after;
+    "start_ms", `Int excerpt.start_ms; "end_ms", `Int excerpt.end_ms; "duration_ms", `Int excerpt.duration_ms;
+    "publisher",
+    `Assoc
+      [ "channel_url", `String excerpt.publisher.channel_url; "credit", `String excerpt.publisher.credit ];
+    "listener_playback", `Bool excerpt.for_listeners ]
+
+let to_json excerpt = `Assoc (fields excerpt)
 
 let of_fields fields =
   let publisher fields =

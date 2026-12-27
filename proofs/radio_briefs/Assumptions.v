@@ -35,3 +35,7 @@ Print Assumptions no_research_from_an_earlier_assignment.
 Print Assumptions working_means_a_current_research_note.
 Print Assumptions a_commission_ends_with_its_research.
 Print Assumptions no_plan_after_removal.
+Print Assumptions a_guest_reads_only_when_available.
+Print Assumptions a_brief_stays_with_the_team.
+Print Assumptions the_host_keeps_their_brief_even_if_listed_as_a_guest.
+Print Assumptions the_panel_has_only_free_distinct_guests.

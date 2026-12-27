@@ -795,3 +795,35 @@ Proof.
   intros. unfold consult. destruct (operator || (assigned && false));
     rewrite ?andb_false_r; discriminate.
 Qed.
+
+(** Reading a show's working copy is not a grant to edit it. A
+    presenter covering a different channel cannot use a guest seat
+    here to see the notes. A newsroom role is independent of a seat. *)
+Definition may_read_brief (operator newsroom host guest busy : bool) :=
+  operator || newsroom || host || (guest && negb busy).
+
+Theorem a_guest_reads_only_when_available :
+  forall guest busy, may_read_brief false false false guest busy = true <->
+    guest = true /\ busy = false.
+Proof. intros [] []; cbn; intuition discriminate. Qed.
+
+Theorem a_brief_stays_with_the_team :
+  forall operator newsroom host guest busy,
+    may_read_brief operator newsroom host guest busy = true ->
+    operator = true \/ newsroom = true \/ host = true \/ guest = true.
+Proof.
+  intros. unfold may_read_brief. rewrite !orb_true_iff, andb_true_iff. tauto.
+Qed.
+
+Theorem the_host_keeps_their_brief_even_if_listed_as_a_guest :
+  forall operator newsroom guest busy,
+    may_read_brief operator newsroom true guest busy = true.
+Proof. intros. unfold may_read_brief. rewrite orb_true_r. reflexivity. Qed.
+
+Definition include_guest (excluded busy repeated : bool) :=
+  negb (excluded || busy || repeated).
+
+Theorem the_panel_has_only_free_distinct_guests :
+  forall excluded busy repeated, include_guest excluded busy repeated = true <->
+    excluded = false /\ busy = false /\ repeated = false.
+Proof. intros [] [] []; cbn; intuition discriminate. Qed.

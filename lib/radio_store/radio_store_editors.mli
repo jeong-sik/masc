@@ -34,10 +34,15 @@ val day_plan :
     channel's editor or as the authenticated operator ([None]). [start]
     pins the call to the day offered. This read needs no connected desk. *)
 
-type work = { plans : Yojson.Safe.t list; research : Yojson.Safe.t list }
+type work = {
+  plans : Yojson.Safe.t list;
+  research : Yojson.Safe.t list;
+  next_assignment : Yojson.Safe.t option;
+      (** The member of [research] for the requested channel and start, if any. *)
+}
 
 val mine :
-  Radio_store_database.t -> Radio_station.Config.t -> actor:string option -> outputs:string list ->
+  ?next:(string * int) -> Radio_store_database.t -> Radio_station.Config.t -> actor:string option -> outputs:string list ->
   current:bool -> at:float -> heartbeat:float option -> (work, string) result
 (** For a live editor on a private line, across all channels. Includes
     only missing editions and current, unsettled research. Read inside

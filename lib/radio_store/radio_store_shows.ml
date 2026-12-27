@@ -14,8 +14,8 @@ open Result.Syntax
 
 type t = { slot : Briefs.slot; host : string; programme : Config.programme Radio_schedule_laws.show }
 
-let at db station channel ~current ~start =
-  let* place = Presenters.now db station channel ~at:(float_of_int start) in
+let of_place station (place : Presenters.t) ~current ~start =
+  let channel = place.channel in
   let hours = place.on_air in
   let hosted = Radio_shifts_laws.hosted (Presenters.place place) in
   match hours.show, place.presenter with
@@ -26,6 +26,10 @@ let at db station channel ~current ~start =
     let+ slot = Briefs.slot station ~channel:channel.id occurrence ~host ~booking in
     Some { slot; host; programme }
   | (Some _ | None), _ -> Ok None
+
+let at db station channel ~current ~start =
+  let* place = Presenters.now db station channel ~at:(float_of_int start) in
+  of_place station place ~current ~start
 
 let editor_line (station : Config.t) ~outputs = function
   | None -> Ok None

@@ -39,6 +39,11 @@ val versions : Radio_store_database.t -> slot -> (Radio_briefs_laws.version list
 
 val notes : Radio_store_database.t -> slot -> (notes, string) result
 
+val preparation :
+  slot -> rights:Radio_store_excerpt.rights option -> notes -> (Yojson.Safe.t option, string) result
+(** The current notes of the selected occurrence. A passage requires
+    its publisher and playback rights to be valid at the time of reading. *)
+
 val excerpt_id : slot -> note -> Radio_store_excerpt.t -> (string, string) result
 (** A script names the excerpt that it introduces by this. *)
 

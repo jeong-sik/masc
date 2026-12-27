@@ -15,3 +15,11 @@ Print Assumptions what_gave_up_is_not_asked_again.
 Print Assumptions the_microphone_comes_first.
 Print Assumptions news_never_uses_the_requests_fallback.
 Print Assumptions a_request_without_a_microphone.
+Print Assumptions an_interrupted_wait_only_crosses_a_bulletin_cut.
+Print Assumptions only_a_covering_clip_can_have_the_call.
+Print Assumptions only_a_colleagues_bulletin_carries_its_start.
+Print Assumptions the_wait_cannot_start_after_the_call.
+Print Assumptions only_a_superseded_call_extends_the_same_wait.
+Print Assumptions a_later_song_cue_settles_the_absence.
+Print Assumptions only_a_suspended_absence_is_resumed.
+Print Assumptions a_reminder_waits_for_the_receipt.

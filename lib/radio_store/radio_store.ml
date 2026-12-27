@@ -29,6 +29,7 @@ module History = Radio_store_history
 module Wire = Radio_store_wire
 module Copy = Radio_store_copy
 module Script = Radio_store_script
+module Absence = Radio_store_absence
 module Expiry = Radio_store_expiry
 module Reserve = Radio_store_reserve
 module Audience = Radio_store_audience

@@ -37,7 +37,7 @@ async function measureGoal() {
     check = stage
   }
   goalStage('new')
-  await page.goto(origin + '/dashboard/work/goals', { waitUntil: 'domcontentloaded' })
+  await page.goto(origin + '/dashboard/#/work/goals', { waitUntil: 'domcontentloaded' })
   page.setDefaultTimeout(15000)
   const title = '진열대 30곳의 수량을 확인한다'
   const note = '실사표에서 확인을 마친 진열대가 12곳입니다.'
@@ -53,6 +53,15 @@ async function measureGoal() {
     return
   }
   const saves = []
+  receipt.goalStatuses = []
+  page.on('response', response => {
+    const request = response.request()
+    if (request.method() !== 'POST' || new URL(response.url()).pathname !== '/mcp') return
+    const name = request.postDataJSON()?.params?.name
+    if (name === 'masc_goal_measure' || name === 'masc_goal_upsert') {
+      receipt.goalStatuses.push({ name, status: response.status() })
+    }
+  })
   page.on('request', request => {
     if (request.method() !== 'POST' || new URL(request.url()).pathname !== '/mcp') return
     const params = request.postDataJSON()?.params
@@ -117,6 +126,7 @@ async function measureGoal() {
   }
   await task.evaluate(el => el.scrollIntoView({ block: 'center' }))
   await capture('goal-partial')
+  receipt.checks.push('goal-partial-paste-keeps-prefix')
   goalStage('full-paste')
   await copy('task:shelf-17')
   await task.press('Control+a')
@@ -124,6 +134,7 @@ async function measureGoal() {
   if (await literal.isChecked()) {
     throw new Error('Full replacement inherited the previous reference choice')
   }
+  receipt.checks.push('goal-full-paste-replaces-reference')
   goalStage('write-zero')
   await save.click()
   await waitForValue('0')
@@ -138,6 +149,7 @@ async function measureGoal() {
   await evidence.getByRole('button', { name: 'Task shelf-17 →', exact: true }).waitFor()
   await latest.evaluate(el => el.scrollIntoView({ block: 'center' }))
   await capture('goal-zero')
+  receipt.checks.push('goal-task-evidence-and-zero-after-reload')
   goalStage('note')
   await openEntry()
   await value.fill('12')

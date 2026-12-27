@@ -5,6 +5,7 @@ import { selectedBars } from './gp-selection.mjs'
 import { selectedStaff } from './gp-transpose-instrument.mjs'
 import { attr, editableHeads, gpPlace, integer } from './gp-tree.mjs'
 import { checkVoices } from './gp-voice-assist-check.mjs'
+import { expressionRows } from './gp-expression.mjs'
 
 const fields = Object.keys(defaultNoteSound)
 const same = (a, b) => fields.every(key => a[key] === b?.[key])
@@ -86,11 +87,14 @@ function writeSounds(score, rows, patch) {
       if (isNeutralSound(value)) draft.noteSound.delete(id)
       else draft.noteSound.set(id, value)
     }
-    const expected = new Map(draft.noteSound)
+    // A removed bar can leave disconnected GPIF rows. Check each written
+    // occurrence, including the ones still sharing a row after this edit.
+    const expected = expressionRows(draft).notes
     return next => {
       checkVoices(score, {})(next)
-      const actual = next.tree.noteSound
-      if (expected.size !== actual.size || Array.from(expected).some(([id, value]) => !same(value, actual.get(id))))
+      const actual = next.expression.notes
+      if (expected.length !== actual.length ||
+          expected.some((row, index) => Object.keys(row).some(key => actual[index][key] !== row[key])))
         throw new Error('다시 연 악보에서 음표의 발음이 달라져 편집을 취소했습니다.')
     }
   }

@@ -121,6 +121,29 @@ it('changes only the requested chord field on a shared beat and resets the whole
   expect(sound(a, other)).toEqual(sound(copy, other))
 })
 
+it.each(['measure', 'beat'])('edits a surviving attack after removing a shared %s', kind => {
+  const a = guitar(':4 0.1 r r')
+  const apply = patch => a.edit(performanceSelection({ ...a.current, pos: at, engine }, 'note').change(patch))
+  apply({ duration: 75, offset: 24 })
+  if (kind === 'measure') {
+    a.edit(editMeasure(0, 'duplicate'))
+    a.edit(editMeasure(0, 'remove'))
+  } else {
+    a.edit(editBeat(at, 'duplicate'))
+    a.edit(editBeat({ ...at, beat: 1 }, 'rhythm', { duration: 'Half' }))
+    a.edit(editBeat(at, 'remove'))
+  }
+  const written = kind === 'measure' ? 960 : 1920
+  apply({ duration: 50 })
+  expect(played(reopen(a))[0]).toMatchObject({ start: 24, duration: written / 2 })
+  apply({ duration: 100, offset: 0, db: 0 })
+  expect(played(reopen(a))[0]).toMatchObject({ start: 0, duration: written })
+  a.undo()
+  expect(played(reopen(a))[0]).toMatchObject({ start: 24, duration: written / 2 })
+  a.redo()
+  expect(sound(reopen(a), at)).toBeUndefined()
+})
+
 it('uses both ends of a backward beat selection in one voice, then all voices in selected bars only', () => {
   const a = guitar(String.raw`\voice :2 0.1 0.1 | :2 0.1 0.1 | :1 0.1
     \voice :1 0.2 | :1 0.2 | :1 0.2 \track "B" \instrument 25 :1 0.2 | :1 0.2 | :1 0.2`)

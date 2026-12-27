@@ -379,7 +379,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
     && turn.hasCardContent
 
   const picture = pictureChoice(props.picture?.requested)
-  const landmark = useChatLandmark(chatLandmark(picture.selected, {
+  const landmark = useChatLandmark(picture.selected, id => chatLandmark(id, {
     items: shown.items, prefs, canReadPrivate,
     activeTurn: !turn.isObserved || !turn.isWorking ? null : isTurnCardShown ? 'live-card' : 'progress',
     failedCard: isTurnCardShown && Boolean(turn.failure),
@@ -403,7 +403,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const toolbar = html`
     <${KeeperChatToolbar}
       picture=${props.picture}
-      jump=${landmark.jump}
+      shortcuts=${landmark.shortcuts}
       prefs=${prefs}
       updatePrefs=${updatePrefs}
       onToggleBroadcasts=${toggleBroadcasts}

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ApiError } from '../../core/transport'
 import type { AssistantStreamHost } from './chat-assistant-stream'
-import { dedupeHistoryToolRows, firstShownIndex, mergeLatestHistoryPage, type ChatBlockPrefs } from './chat-blocks'
+import { firstShownIndex, mergeHistoryPage, type ChatBlockPrefs } from './chat-blocks'
 import type { ChatOperations } from './chat-operations'
 import { dropRecordedSubmissions } from './chat-pending-submissions'
 import type { ChatReadRun } from './chat-reads'
 import { recoverCutReplyFromJournal } from './chat-reply-journal'
-import { keepWordsSoFar, lostReplies, withWords } from './chat-unanswered'
+import { lostReplies, withWords } from './chat-unanswered'
 import type { ChatMessages } from './keeper-chat-messages'
 import type { ChatScope } from './keeper-chat-scope'
 import type { TranscriptScroll } from './keeper-chat-scroll'
@@ -128,7 +128,7 @@ export function useChatHistory(keeperName: string, host: {
     write(keeperName, (entries) => {
       const rows = entries.filter((entry) => entry.hasLastWords)
       putAside.current = [...rows, ...before.filter(({ id }) => rows.every((row) => row.id !== id))]
-      return mergeLatestHistoryPage(entries, [])
+      return mergeHistoryPage(entries, [])
     })
     markLoading()
   }, [keeperName, reset, releasePlace, write, markLoading])
@@ -217,13 +217,11 @@ export function useChatHistory(keeperName: string, host: {
     // An empty page of a conversation that is not empty holds no rows to
     // merge; merging it would drop the rows already loaded.
     if (messages.length > 0 || isEmptyConversation) {
-      rows = writeRead((entries) => mergeLatestHistoryPage(
-        entries,
-        messages,
-        operations.streaming(),
-        ended.size > 0 ? ended : undefined,
-        putAside.current,
-      ))
+      rows = writeRead((entries) => mergeHistoryPage(entries, messages, {
+        streaming: operations.streaming(),
+        reconciledObserverOpIds: ended,
+        putAside: putAside.current,
+      }))
     }
     if (isEmptyConversation) {
       clearCursor()
@@ -258,11 +256,10 @@ export function useChatHistory(keeperName: string, host: {
     setOmitted((previous) => previous.keeperName === keeperName
       ? { ...previous, earlier: previous.earlier + page.omittedBroadcasts }
       : { keeperName, head: 0, earlier: page.omittedBroadcasts })
-    writeRead((entries) => {
-      const known = new Set(entries.map((entry) => entry.id))
-      const older = keepWordsSoFar(page.messages.filter((entry) => !known.has(entry.id)), putAside.current)
-      return dedupeHistoryToolRows([...older, ...entries])
-    })
+    dropRecordedSubmissions(keeperName, page.messages)
+    writeRead((entries) => mergeHistoryPage(entries, page.messages, {
+      side: 'earlier', streaming: operations.streaming(), putAside: putAside.current,
+    }))
     setHasMore(page.hasMore)
     setCursor(page.nextCursor)
   }

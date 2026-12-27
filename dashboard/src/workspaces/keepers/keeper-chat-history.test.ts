@@ -133,7 +133,7 @@ describe('rows that came while the chat was open', () => {
       messages: stored.slice(start, end), has_more: start > 0, next_cursor: start > 0 ? String(start) : null,
     })
   }
-  let readBefore: (query: URLSearchParams) => Response
+  let readBefore: (query: URLSearchParams) => Response | Promise<Response>
 
   beforeEach(() => {
     stored = []
@@ -167,6 +167,14 @@ describe('rows that came while the chat was open', () => {
     fireEvent.input(box, { target: { value: text } })
     fireEvent.keyDown(box, { key: 'Enter' })
   }
+  const finishTurn = async () => {
+    storeEnd()
+    await act(async () => {
+      run!.enqueue(chatFrame({ type: 'TEXT_MESSAGE_CONTENT', delta: REPLY }))
+      run!.enqueue(chatFrame(runFinished()))
+      run!.close()
+    })
+  }
   /** The live stream had a gap, so the chat reads its newest rows once more. */
   const readAgain = async () => {
     const before = newestReads
@@ -196,18 +204,38 @@ describe('rows that came while the chat was open', () => {
     storeQuestion()
     if (isRead) await readAgain()
 
-    storeEnd()
-    await act(async () => {
-      run!.enqueue(chatFrame({ type: 'TEXT_MESSAGE_CONTENT', delta: REPLY }))
-      run!.enqueue(chatFrame(runFinished()))
-      run!.close()
-    })
+    await finishTurn()
     const tools = await screen.findByText('도구 활동', { exact: false })
     expect(words()).toEqual([...lines(Math.max(1, before - 39), before), QUESTION, REPLY])
     expect(tools.textContent).toBe(`도구 활동 · ${TOOL_CALLS}건`)
 
     await readToTheStart()
     expect(words()).toEqual([...lines(1, before), QUESTION, REPLY])
+  })
+
+  it('keeps one question before a long answer while its page is unreadable and after it returns', async () => {
+    storeLines(1, 1)
+    open()
+    await screen.findByText('Line 1')
+    send(QUESTION)
+    await waitFor(() => expect(run).toBeDefined())
+    storeQuestion()
+    readBefore = () => Response.json({ error: 'Conversation history I/O error' }, { status: 500 })
+    await finishTurn()
+    await waitFor(() => expect(words()).toEqual([QUESTION, REPLY]))
+
+    // A reconnect retires the first request for the earlier page. Its late answer cannot add rows.
+    let answerLate: (() => void) | undefined
+    readBefore = () => new Promise<Response>((resolve) => { answerLate = () => resolve(page(OLDER_ANSWER)) })
+    fireEvent.click(earlierButton()!)
+    await waitFor(() => expect(answerLate).toBeDefined())
+    readBefore = pageOf
+    await readAgain()
+    await waitFor(() => expect(earlierButton()?.disabled).toBe(false))
+    await readToTheStart()
+    await act(async () => { answerLate!() })
+    expect(words()).toEqual(['Line 1', QUESTION, REPLY])
+    expect(screen.getByText('도구 활동', { exact: false }).textContent).toBe(`도구 활동 · ${TOOL_CALLS}건`)
   })
 
   it('are all shown when they are more than the chat draws at first', async () => {

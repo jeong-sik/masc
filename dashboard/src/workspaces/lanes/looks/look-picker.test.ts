@@ -11,7 +11,7 @@ vi.mock('../../../lib/user-prefs', async (real) => ({
   ...await real<object>(), FIRST_LANES_PICTURE: 'four',
 }))
 vi.mock('../../../flow-views/catalogue', () => ({
-  LOOKS: Object.fromEntries(NAMES.map((name) => [name, { name, ground: 'black', ink: 'white', accent: 'gold', load: vi.fn() }])),
+  LOOKS: Object.fromEntries(NAMES.map((name) => [name, { name, order: { label: name }, ground: 'black', ink: 'white', accent: 'gold', load: vi.fn() }])),
 }))
 const { LookPicker } = await import('./look-picker')
 const { viewportWidth } = await import('../../../shell/shell-state')

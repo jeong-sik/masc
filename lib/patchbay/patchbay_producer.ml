@@ -528,6 +528,107 @@ let check_endings : Keeper_check_ending.t list =
     Not_judged "witness-reason";
   ]
 
+(* An add-on has a distinct port per output or action. Both the generic
+   producer witness and a concrete example use this classification. *)
+let on_port ~output ~action ~other : FC.out_port -> _ = function
+  | FC.Out_addon_output id -> output id
+  | FC.Out_addon_action_completed id -> action id
+  | ( FC.Out_all | FC.Out_turn_closed | FC.Out_approval_requested
+    | FC.Out_approval_approved | FC.Out_approval_rejected
+    | FC.Out_task_submitted | FC.Out_task_created | FC.Out_task_claimed
+    | FC.Out_task_started | FC.Out_task_done | FC.Out_task_cancelled
+    | FC.Out_verdict_approved | FC.Out_verdict_rejected
+    | FC.Out_verdict_stopped | FC.Out_group_all_idle
+    | FC.Out_goal_phase_changed | FC.Out_goal_executing
+    | FC.Out_goal_verifying | FC.Out_goal_awaiting_confirmation
+    | FC.Out_goal_completed | FC.Out_goal_blocked | FC.Out_goal_paused
+    | FC.Out_goal_dropped | FC.Out_goal_criterion_reviewed
+    | FC.Out_fusion_settled | FC.Out_fusion_degraded
+    | FC.Out_board_post_published | FC.Out_board_comment_published
+    | FC.Out_board_upvoted | FC.Out_schedule_tick | FC.Out_tool_called
+    | FC.Out_tool_succeeded | FC.Out_tool_failed | FC.Out_utility_fire
+    | FC.Out_switch_branch _ | FC.Out_walk_answered | FC.Out_walk_blocked
+    | FC.Out_walk_failed | FC.Out_check_passed | FC.Out_check_failed
+    | FC.Out_check_stopped | FC.Out_check_invalid | FC.Out_connector_message
+    | FC.Out_owner_mention
+    | FC.Out_connector_answer _ | FC.Out_tool_input _ ) as port -> other port
+
+type example =
+  | Fixed of t
+  | For_task of (actor:string option -> goal:string option -> t)
+  | For_goal of (goal_id:string -> t)
+  | For_check of (keeper_name:string -> t)
+  | For_schedule of (keeper_name:string -> t)
+
+(* Choose by the same facts and ports as [produces], never by parsing a
+   printable address. Multi-event outputs need a concrete event instead. *)
+let example (jack : FC.out_jack) =
+  let event_id = "patchbay-example" in
+  let revision_digest = event_id and task_id = event_id in
+  let goals id = Goals_linked (Option.to_list id) in
+  let fits item =
+    let event = match item with
+      | Fixed event -> event
+      | For_task make -> make ~actor:None ~goal:None
+      | For_goal make -> make ~goal_id:event_id
+      | For_check make | For_schedule make -> make ~keeper_name:event_id
+    in
+    S.out_port_matches_fact jack.port (envelope event).fact
+  in
+  let single item = if fits item then Some item else None in
+  let one build values =
+    match List.filter fits (List.map build values) with
+    | [sample] -> Some sample
+    | [] | _ :: _ :: _ -> None
+  in
+  let port = FC.equal_out_port jack.port in
+  if port FC.Out_all || port FC.Out_goal_phase_changed then None
+  else match jack.owner with
+  | FC.Mod_tasks ->
+      one (fun move -> For_task (fun ~actor ~goal ->
+          Task_moved {event_id; task_id; move; goals = goals goal; revision_digest; actor})) task_moves
+  | Mod_verifier ->
+      (* A stopped rejection also rings the ordinary rejection port.
+         Use a rejection with no flaw history for that ordinary example. *)
+      let examples = if port FC.Out_verdict_stopped then verdicts
+        else List.filter (fun (_, progress) -> Option.is_none progress) verdicts
+      in
+      one (fun (verdict, flaw_progress) -> For_task (fun ~actor ~goal ->
+          Verdict_given {event_id; task_id; verification_id = event_id; verdict;
+                         flaw_progress; goals = goals goal; producer = None; actor})) examples
+  | Mod_goal scope ->
+      one (fun move ->
+          let make ~goal_id = Goal_recorded {event_id; goal_id; move; revision_digest; actor = None} in
+          match scope with
+          | FC.All_goals -> For_goal make
+          | Specific_goal goal_id -> Fixed (make ~goal_id)) goal_moves
+  | Mod_keeper keeper_name ->
+      single (Fixed (Keeper_turn_closed {event_id; keeper_name}))
+  | Mod_group group when port FC.Out_group_all_idle ->
+      Some (Fixed (Group_all_idle {event_id; group_id = group}))
+  | Mod_group group ->
+      one (fun ending -> For_check (fun ~keeper_name ->
+          Check_finished {
+            finish = {run_id = event_id; group; check = group; keeper_name; task_id; ending; revision_digest};
+            goals = Goals_linked [] })) check_endings
+  | Mod_schedule schedule_id ->
+      single (For_schedule (fun ~keeper_name ->
+        Schedule_due {schedule_id; occurrence_id = event_id; keeper_name; message = ""}))
+  | Mod_tool tool_name ->
+      one (fun outcome -> Fixed (Tool_settled {event_id; tool_name; outcome; actor = None})) tool_outcomes
+  | Mod_board scope ->
+      let board = match scope with FC.All_boards -> None | Sub_board board -> Some board in
+      one (fun move -> Fixed (Board_moved {event_id; board; post_id = event_id; move; actor = None})) board_moves
+  | Mod_addon {run_id; installation_id} ->
+      let output_ref = pointer FC.Addon_output_ref ~id:event_id ~revision_digest in
+      on_port jack.port ~other:(fun _ -> None)
+        ~output:(fun output_id ->
+          Some (Fixed (Addon_output_committed {event_id; run_id; installation_id; output_id; output_ref})))
+        ~action:(fun action_id ->
+          Some (Fixed (Addon_action_completed
+            {event_id; run_id; installation_id; action_id; subject_key = event_id; output_ref})))
+  | Mod_fusion _ | Mod_utility _ | Mod_walk _ -> None
+
 (* What a module is, whatever its name. *)
 type kind =
   | Keeper
@@ -742,31 +843,11 @@ let heard : (kind * S.trigger_fact) list =
 
 (* An add-on's port names an output or an action of its own, and the events
    above name [witness]. *)
-let at_witness : FC.out_port -> FC.out_port = function
-  | FC.Out_addon_output (_ : string) -> FC.Out_addon_output witness
-  | FC.Out_addon_action_completed (_ : string) ->
-      FC.Out_addon_action_completed witness
-  | ( FC.Out_all | FC.Out_turn_closed | FC.Out_approval_requested
-    | FC.Out_approval_approved | FC.Out_approval_rejected
-    | FC.Out_task_submitted | FC.Out_task_created | FC.Out_task_claimed
-    | FC.Out_task_started | FC.Out_task_done | FC.Out_task_cancelled
-    | FC.Out_verdict_approved | FC.Out_verdict_rejected
-    | FC.Out_verdict_stopped | FC.Out_group_all_idle
-    | FC.Out_goal_phase_changed | FC.Out_goal_executing
-    | FC.Out_goal_verifying | FC.Out_goal_awaiting_confirmation
-    | FC.Out_goal_completed | FC.Out_goal_blocked | FC.Out_goal_paused
-    | FC.Out_goal_dropped | FC.Out_goal_criterion_reviewed
-    | FC.Out_fusion_settled | FC.Out_fusion_degraded
-    | FC.Out_board_post_published | FC.Out_board_comment_published
-    | FC.Out_board_upvoted | FC.Out_schedule_tick | FC.Out_tool_called
-    | FC.Out_tool_succeeded | FC.Out_tool_failed | FC.Out_utility_fire
-    | FC.Out_switch_branch _ | FC.Out_walk_answered | FC.Out_walk_blocked
-    | FC.Out_walk_failed | FC.Out_check_passed | FC.Out_check_failed
-    | FC.Out_check_stopped | FC.Out_check_invalid | FC.Out_connector_message
-    | FC.Out_owner_mention
-    | FC.Out_connector_answer _ | FC.Out_tool_input _ ) as
-    port ->
-      port
+let at_witness =
+  on_port
+    ~output:(fun _ -> FC.Out_addon_output witness)
+    ~action:(fun _ -> FC.Out_addon_action_completed witness)
+    ~other:Fun.id
 
 let produces ?walks ({ owner; port } as jack : FC.out_jack) =
   Result.is_ok (FC.validate_out_jack ?walks jack)

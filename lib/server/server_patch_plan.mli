@@ -31,6 +31,9 @@ type catalog = {
   at : Patchbay_first_class.module_addr -> Patchbay_offered_in_jacks.jacks option;
 }
 
+val require_source : catalog -> Patchbay_first_class.out_jack -> (unit, string) result
+(** The same visible and actively produced output for proposing and previewing. *)
+
 (** Check the offered ports, identity and deliverability of a previous
     suggestion before starting another turn. Only its cables may carry over. *)
 val resume :

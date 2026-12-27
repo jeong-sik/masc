@@ -649,6 +649,43 @@ to = "keeper:%s.in.inbox"
       true (not doc.enabled && String.equal doc.name "Work" && String.equal doc.description "not model input"
             && U.member "added" answer = `List [`String "cable-2"] && U.member "removed" answer = `List []
             && List.map (fun (c : Patchbay_signal.cable) -> c.id) doc.cables = ["cable-2"]);
+    let queue () =
+      get_ok (Keeper_event_queue_persistence.durable_state_exists_result
+        ~base_path:t.base ~keeper_name:keeper),
+      get_ok (Masc.Keeper_registry_event_queue.durable_state_result
+        ~base_path:t.base keeper)
+    in
+    let before = queue () in
+    let run ?(actor=`Null) ?(source="domain:tasks.out.task_done") text =
+      review ~extra:["sample", `Assoc [
+        "from", `String source; "actor", actor; "goal_id", `Null]] text in
+    let effects (answer : reply) =
+      if answer.status <> 200 then Alcotest.fail answer.body;
+      let sample = U.member "sample" (Yojson.Safe.from_string answer.body) in
+      U.member "effects" sample |> U.to_list |> List.map (fun decision ->
+        U.member "kind" decision |> U.to_string,
+        U.member "cables" decision |> U.to_list |> List.map U.to_string)
+    in
+    let routed = Alcotest.(check (list (pair string (list string)))) in
+    let exclude = only_second ^ "exclude_actor = true\n" in
+    routed "the selected edge alone would wake its recipient" ["wake", ["cable-2"]]
+      (effects (run exclude));
+    routed "a different event passes no cable" []
+      (effects (run ~source:"domain:tasks.out.task_submitted" exclude));
+    routed "the actor does not hear their own move" []
+      (effects (run ~actor:(`String keeper) exclude));
+    routed "a Task without a Goal pointer stops at the filter" []
+      (effects (run (only_second ^ "when = \"has_ref:goal\"\n")));
+    routed "a personal PAT cannot read pending approvals" ["gate_unread", ["cable-2"]]
+      (effects (run (only_second ^ "gate = \"approval_clear\"\n")));
+    status "cannot infer a Keeper which is not offered" 400 (run ~actor:(`String "unknown") exclude).status;
+    status "unsupported example leaves the draft alone" 400
+      (run ~source:"domain:tasks.out.all" exclude).status;
+    Alcotest.(check bool) "no queued or consumed rows" true
+      (not (fst before) && before = queue ());
+    let passages = get_ok (Masc.Patchbay_passage_store.read
+        ~masc_root:(Common.masc_dir_from_base_path ~base_path:t.base) ~now:(Unix.gettimeofday ())) in
+    Alcotest.(check bool) "even a would-be wake has no passage" true (passages.oldest_at = None);
     let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:t.base in
     Alcotest.(check bool) "review does not publish" false
       (Sys.file_exists (P.patch_file_path ~config_root ~id:patch_id));

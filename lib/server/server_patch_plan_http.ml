@@ -1,6 +1,7 @@
 module R = Login_routes
 module T = Patchbay_toml
 module Plan = Server_patch_plan
+module Sample = Server_patch_plan_sample
 module Runtime = Server_patch_plan_runtime
 module Store = Patchbay_patch_store
 module Offered = Patchbay_offered_jacks
@@ -178,19 +179,20 @@ let with_draft ~base_path ~current ~patch_id ~expected_revision ~draft_toml deci
     let checked_fields (draft : T.patch_doc) changes =
       (* Even a disabled edit may not be safe to switch on. The selection
          may have left out the removal that made activation possible. *)
-      let* blocked =
-        if draft.enabled then Ok `Null
+      let* activation =
+        if draft.enabled then Ok (`Allowed draft)
         else match checked caller (submit {draft with enabled = true}) with
-          | Ok _ -> Ok `Null
-          | Error (status, why) when status = R.Bad_request_400 -> Ok (`String why)
+          | Ok candidate -> Ok (`Allowed candidate)
+          | Error (status, why) when status = R.Bad_request_400 -> Ok (`Blocked why)
           | Error failure -> Error failure
       in
-      Ok (["toml", `String (submit draft); "activation_blocked", blocked] @ change_ids changes)
+      let blocked = match activation with `Allowed _ -> `Null | `Blocked why -> `String why in
+      Ok (activation, ["toml", `String (submit draft); "activation_blocked", blocked] @ change_ids changes)
     in
     match answer with
     | `Turn (Plan.Replied message) -> Ok ["kind", `String "reply"; "message", `String message]
     | `Turn (Plan.Proposed {proposal = {draft; changes; since_previous; explanation; evidence}; note}) ->
-        let* fields = checked_fields draft changes in
+        let* _, fields = checked_fields draft changes in
         let since_previous = match since_previous with
           | None -> `Null
           | Some step -> `Assoc (change_ids step)
@@ -198,10 +200,20 @@ let with_draft ~base_path ~current ~patch_id ~expected_revision ~draft_toml deci
         Ok (["kind", `String "proposed"; "explanation", `String explanation;
              "note", (match note with None -> `Null | Some note -> `String note);
              "evidence", Server_patch_plan_sources.to_json evidence;
+             "examples", Sample.choices draft changes;
              "since_previous", since_previous] @ fields)
-    | `Selection (draft, changes) ->
-        let* fields = checked_fields draft changes in
-        Ok (("kind", `String "checked") :: fields)
+    | `Selection (draft, changes, sample) ->
+        let* activation, fields = checked_fields draft changes in
+        let* result = match activation, sample with
+          | `Blocked _, _ | `Allowed _, None -> Ok `Null
+          | `Allowed candidate, Some input ->
+              let* catalog = read () |> Result.map_error (fun e -> R.Bad_request_400, e) in
+              let preview = Sample.preview ~config ~caller ~catalog ~draft:candidate input in
+              let* caller = recheck () in
+              let* _ = checked caller (submit candidate) in
+              preview |> Result.map_error (fun e -> R.Bad_request_400, e)
+        in
+        Ok (["kind", `String "checked"; "sample", result] @ fields)
   in
   match answer with Ok fields -> R.json R.Ok_200 fields | Error (status, reason) -> error status reason
 
@@ -248,11 +260,17 @@ let run ~env ~base_path ~current ~body =
 let review ~base_path ~current ~body =
   with_account ~current ~body (fun ~authorized:_ ~current ~patch_id ~expected_revision ~draft_toml ->
     function
-    | ["selection_toml", `String text] ->
+    | (["selection_toml", `String text]
+      | ["sample", _; "selection_toml", `String text]) as fields ->
         with_draft ~base_path ~current ~patch_id ~expected_revision ~draft_toml
           (fun ~base ~parse ~read ~check ->
+            let* sample = match List.assoc_opt "sample" fields with
+              | None -> Ok None
+              | Some value -> Sample.read value |> Result.map Option.some
+                              |> Result.map_error (fun message -> R.Bad_request_400, message)
+            in
             let* (selection : T.patch_doc), _ = parse text in
             let* draft, changes = Plan.review_selection ~read ~check base selection.cables
               |> Result.map_error (fun message -> R.Bad_request_400, message) in
-            Ok (`Selection (draft, changes)))
+            Ok (`Selection (draft, changes, sample)))
     | _ -> error R.Bad_request_400 "Provide only the connections to review.")

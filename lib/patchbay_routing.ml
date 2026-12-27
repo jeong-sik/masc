@@ -348,7 +348,7 @@ let execute_effects ~config ~now ?happened_at ?outcome ~rejection ~exits
    condition asks about is read once, the first time one asks: most patches
    hold no condition. A record that does not read leaves the condition
    unread. It is not taken for shut, and not for open. *)
-let gate_reader ~(config : Workspace.config) ~groups =
+let read_gate ~can_read_approvals ~(config : Workspace.config) ~groups =
   let module Cable = Patchbay_loop_laws.Cable in
   let module Roles = Patchbay_loop_laws.Roles in
   let once read =
@@ -419,6 +419,7 @@ let gate_reader ~(config : Workspace.config) ~groups =
              unread ~what:(Printf.sprintf "the members of group %s are not known"
                (Patchbay_first_class.slug_to_string group_id)) detail
          | (Gate_opens | Gate_shuts) as result -> result)
+    | Patchbay_signal.Gate_approval_clear when not can_read_approvals -> Patchbay_engine.Gate_unread
     | Patchbay_signal.Gate_approval_clear -> (
         match approvals_clear () with
         | Ok clear -> reading clear
@@ -437,6 +438,8 @@ let gate_reader ~(config : Workspace.config) ~groups =
     | Patchbay_signal.Gate_not condition -> Cable.invert (read ~assuming condition)
   in
   read
+
+let gate_reader = read_gate ~can_read_approvals:true
 
 (* ------------------------------------------------------------------------- *)
 (* Public routing entrypoints                                                *)
@@ -727,6 +730,61 @@ type via =
       cable_ids : string list;
     }
 
+(* A decision has no handles to the executor, an outbox or a passage
+   recorder. A rehearsal uses the same roster and admission rules as a pass. *)
+let decide_step ~(config : Workspace.config) ~config_root ~reading
+    ~(step : Patchbay_engine.step) ~enabled_patches ~subject_owner
+    ~reader ~prior_delivery ?goal_links envelope =
+  let owner_of = Runtime_account_access.engine_keeper_admission_of reading in
+  let receiver keeper_name = Patchbay_keeper_delivery.receiver_of (owner_of keeper_name) in
+  let members, unread =
+    Patchbay_group_rosters.read_group_members ~owner_of ~base_path:config.base_path ~config_root
+  in
+  let rosters = Patchbay_group_rosters.rosters_of ~base_path:config.base_path members in
+  let owner_of_subject =
+    match subject_owner with
+    | Owner_at_event owner ->
+        (* One routing step asks only for the routed envelope's subject. *)
+        fun ~subject_key:_ -> owner
+    | Owner_in_backlog ->
+        Patchbay_group_rosters.make_owner_of_subject
+          ~task_owners:
+            (if Patchbay_group_rosters.routes_by_owner enabled_patches then
+               Patchbay_group_rosters.preload_task_owners ~config
+             else StringMap.empty)
+  in
+  let members_unread = Patchbay_group_rosters.members_unread_of unread in
+  let group_scan = Patchbay_group_rosters.group_scan unread in
+  let unread_members = List.map fst unread.Patchbay_group_rosters.declarations in
+  let effects =
+    step ~patches:enabled_patches ~rosters
+      ~owner_of_subject
+      ~eval_gate:(reader ~config
+        ~groups:(Lazy.from_val (rosters, members_unread, group_scan, unread_members)))
+      ~receiver
+      ~owner_standing:(Patchbay_group_rosters.owner_standing_in reading)
+      ~unread_members
+      ~unread_aliases:unread.Patchbay_group_rosters.aliases
+      ~source_unread:(Patchbay_group_rosters.source_unread ~owner_of unread)
+      ~group_scan
+      ~keeper_absent:(Patchbay_keeper_delivery.keeper_absent ~config)
+      ~prior_delivery
+      ?goal_links envelope
+  in
+  effects, receiver, members_unread
+
+let preview_draft ~(config : Workspace.config) ~reading ~caller ~patch event =
+  let can_read_approvals = Result.is_ok (Auth_gate.holds caller Masc_domain.CanAdmin) in
+  let effects, _, _ =
+    decide_step ~config ~config_root:(config_root_of config) ~reading
+      ~step:Patchbay_engine.step_trigger ~enabled_patches:[patch]
+      ~subject_owner:(Owner_at_event None)
+      ~reader:(read_gate ~can_read_approvals)
+      ~prior_delivery:(fun _ -> Patchbay_engine.Receipt_absent)
+      ~goal_links:(Patchbay_producer.goal_links event) (Patchbay_producer.envelope event)
+  in
+  effects
+
 let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
     ?outcome ?rejection ?(via = Every_cable) ~subject_owner
     (envelope : Patchbay_signal.trigger_envelope) : pass =
@@ -758,43 +816,11 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
          owner and the reason the passage record gives come from the same
          records. *)
       let reading = Runtime_account_access.read_once () in
-      let owner_of = Runtime_account_access.engine_keeper_admission_of reading in
-      let receiver keeper_name = Patchbay_keeper_delivery.receiver_of (owner_of keeper_name) in
-      let members, unread =
-        Patchbay_group_rosters.read_group_members ~owner_of ~base_path:config.base_path ~config_root
-      in
-      let rosters = Patchbay_group_rosters.rosters_of ~base_path:config.base_path members in
-      let owner_of_subject =
-        match subject_owner with
-        | Owner_at_event owner ->
-            (* One routing step asks only for the routed envelope's subject. *)
-            fun ~subject_key:_ -> owner
-        | Owner_in_backlog ->
-            Patchbay_group_rosters.make_owner_of_subject
-              ~task_owners:
-                (if Patchbay_group_rosters.routes_by_owner enabled_patches then
-                   Patchbay_group_rosters.preload_task_owners ~config
-                 else StringMap.empty)
-      in
-      let members_unread = Patchbay_group_rosters.members_unread_of unread in
-      let group_scan = Patchbay_group_rosters.group_scan unread in
-      let unread_members = List.map fst unread.Patchbay_group_rosters.declarations in
-      let effects =
-        step ~patches:enabled_patches ~rosters
-          ~owner_of_subject
-          ~eval_gate:(gate_reader ~config
-            ~groups:(Lazy.from_val (rosters, members_unread, group_scan, unread_members)))
-          ~receiver
-          ~owner_standing:(Patchbay_group_rosters.owner_standing_in reading)
-          ~unread_members
-          ~unread_aliases:unread.Patchbay_group_rosters.aliases
-          ~source_unread:(Patchbay_group_rosters.source_unread ~owner_of unread)
-          ~group_scan
-          ~keeper_absent:(Patchbay_keeper_delivery.keeper_absent ~config)
-          ~prior_delivery:
-            (prior_delivery ~config
-               ~not_before:(Option.value happened_at ~default:now)
-               envelope)
+      let effects, receiver, members_unread =
+        decide_step ~config ~config_root ~reading ~step ~enabled_patches ~subject_owner
+          ~reader:gate_reader
+          ~prior_delivery:(prior_delivery ~config
+            ~not_before:(Option.value happened_at ~default:now) envelope)
           ?goal_links envelope
       in
       let run effects =

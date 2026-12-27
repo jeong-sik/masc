@@ -671,8 +671,15 @@
   background: var(--bg-0);
   font-family: var(--font-mono);
   font-size: var(--fs-12);
-  max-height: 260px;
+  /* The editor sits below the comparison. Replacing a long result with
+     progress or a shorter edit must not shift the line being typed. */
+  block-size: min(260px, 30dvh);
   overflow: auto;
+}
+
+.kn-diff-box pre {
+  margin: 0;
+  font: inherit;
   white-space: pre-wrap;
 }
 

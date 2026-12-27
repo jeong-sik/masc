@@ -1,0 +1,160 @@
+// @vitest-environment jsdom
+import { expect, it, onTestFinished, vi } from 'vitest'
+import * as engine from '@coderline/alphatab'
+import * as zip from 'fflate'
+import { showGpEditor } from '../../../../tools/alphatex/studio-web/gp-editor.mjs'
+
+const parts = '\\track "One" \\instrument 25 :4 0.1 r r r | 0.2 r r r ' +
+  '\\track "Two" \\instrument 25 :4 0.1 r r r | 0.2 r r r'
+
+// Provide deterministic note bounds to the real editor. music-gp-screen
+// separately exercises the engine's SVG bounds on mixed staves.
+function editor() {
+  const host = document.createElement('section')
+  document.body.append(host)
+  const modal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal')
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
+    configurable: true, value() { this.setAttribute('open', '') },
+  })
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const closed = vi.fn()
+  let current
+  const drawScore = vi.fn((paper, score, _part, _profile, visit, _origin, { tracks }) => {
+    current = score
+    paper.replaceChildren(document.createElementNS('http://www.w3.org/2000/svg', 'svg'))
+    const boxes = new Map()
+    for (const index of tracks) for (const bar of score.tracks[index].staves[0].bars) {
+      const x = 10 + 120 * bar.index, y = 10 + index * 120
+      boxes.set(bar.index, { x, y: 0, w: 120, h: tracks.length * 120 })
+      const row = { bar, visualBounds: { x, y, w: 120, h: 45 }, masterBarBounds: { bars: [] } }
+      for (const beat of bar.voices[0].beats) {
+        const left = x + beat.index * 30
+        const head = { x: left + 5, y: y + 15, w: 10, h: 10 }
+        visit({ beat, barBounds: row, onNotesX: left + 10, visualBounds: head,
+          realBounds: { x: left, y: y - 10, w: 30, h: 85 },
+          notes: beat.notes.map(note => ({ note, noteHeadBounds: head })) })
+      }
+    }
+    return boxes
+  })
+  const bridge = { notationEngine: engine, signal: new AbortController().signal, drawScore }
+  const panel = showGpEditor(host, { bridge, zip, bytes: parts, title: 'Two', position: {}, saved() {}, closed })
+  onTestFinished(() => {
+    panel.destroy()
+    host.remove()
+    vi.unstubAllGlobals()
+    if (modal) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', modal)
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
+  })
+  const pick = id => host.querySelector('[data-gp=' + id + ']')
+  const paper = pick('paper')
+  Object.defineProperties(paper, { clientWidth: { value: 180 }, clientHeight: { value: 60 } })
+  const key = (key, modifiers = {}) => !paper.dispatchEvent(new KeyboardEvent('keydown', {
+    key, bubbles: true, cancelable: true, ...modifiers,
+  }))
+  const pointer = (type, x, y) => paper['onpointer' + type]({
+    clientX: x, clientY: y, pointerId: 1, button: 0, isPrimary: true, preventDefault() {},
+  })
+  function click(x, y) {
+    pointer('down', x, y)
+    pointer('up', x, y)
+  }
+  const fret = () => current.tracks[0].staves[0].bars[0].voices[0].beats[0].notes[0].fret
+  const view = id => host.querySelector('[data-view="' + id + '"]')
+  const tab = id => host.querySelector('[data-panel="' + id + '"]').click()
+  return { host, pick, paper, panel, key, click, pointer, closed, drawScore, fret, view, tab }
+}
+
+it('clears all ranges and the fret timer on a blank click, blocks edits, then accepts a new note target', () => {
+  const { host, pick, paper, panel, key, click, fret } = editor()
+  pick('showPalette').click()
+  key('5')
+  expect(pick('entry').classList.contains('is-entering')).toBe(true)
+  click(20, 50)
+  expect(paper.dataset.selected).toBe('false')
+  expect(pick('entry').hidden).toBe(true)
+  expect(pick('repeat').disabled).toBe(true)
+  expect(pick('note').selectedIndex).toBe(-1)
+  expect(pick('beat').selectedIndex).toBe(-1)
+  expect(paper.querySelector('.ms-gp-selected-note').hidden).toBe(true)
+  expect(paper.querySelector('.ms-gp-selected-bar').hidden).toBe(true)
+  const palm = host.querySelector('[data-palette=PalmMuted]')
+  palm.click()
+  for (const name of ['Delete', 'Backspace', 'r', 'Insert', '3']) key(name)
+  for (const name of ['x', 'd', 'v']) expect(key(name, { ctrlKey: true })).toBe(true)
+  key('?')
+  const insert = host.querySelector('[data-command-id=insertBar]')
+  expect(insert.getAttribute('aria-disabled')).toBe('true')
+  insert.click()
+  host.querySelector('[data-command=close]').click()
+  expect(panel.dirty()).toBe(false)
+  expect(fret()).toBe(0)
+  click(20, 30)
+  expect(paper.dataset.selected).toBe('true')
+  expect(pick('repeat').disabled).toBe(false)
+  expect(pick('note').value).toBe('0')
+  key('7')
+  key('Enter')
+  expect(fret()).toBe(7)
+  pick('undo').click()
+  expect(fret()).toBe(0)
+  expect(panel.dirty()).toBe(false)
+})
+
+it('cancels input, a dragging preview and the selection before Escape can dismiss the score', () => {
+  const { host, paper, key, pointer, pick, panel, closed } = editor()
+  key('8')
+  expect(key('Escape')).toBe(true)
+  expect(paper.dataset.selected).toBe('true')
+  pointer('down', 20, 30)
+  pointer('move', 140, 30)
+  expect(paper.querySelector('.ms-gp-range-bar').hidden).toBe(false)
+  expect(key('Escape')).toBe(true)
+  pointer('up', 140, 30)
+  expect(paper.querySelector('.ms-gp-range-bar').hidden).toBe(true)
+  expect(pick('bar').value).toBe('1')
+  key('a', { ctrlKey: true })
+  expect(pick('span').getAttribute('aria-pressed')).toBe('true')
+  expect(key('Escape')).toBe(true)
+  expect(paper.dataset.selected).toBe('false')
+  expect(paper.querySelector('.ms-gp-range-bar').hidden).toBe(true)
+  expect(pick('span').getAttribute('aria-pressed')).toBe('false')
+  expect(closed).not.toHaveBeenCalled()
+  expect(key('Enter')).toBe(true)
+  expect(paper.dataset.selected).toBe('true')
+  expect(pick('span').getAttribute('aria-pressed')).toBe('false')
+  expect(panel.dirty()).toBe(false)
+  const dialog = host.querySelector('.ms-gp-editor')
+  key('Escape')
+  expect(key('Escape')).toBe(false)
+  dialog.dispatchEvent(new Event('cancel', { cancelable: true }))
+  expect(closed).toHaveBeenCalledOnce()
+})
+
+it('keeps an ensemble and its dropdown mounted on lower-track clicks and a cross-row drag', () => {
+  const { paper, pick, click, pointer, drawScore, tab, view } = editor()
+  tab('view')
+  view('all').click()
+  const svg = paper.querySelector('svg'), option = pick('track').options[0]
+  drawScore.mockClear()
+  paper.scrollTop = 120
+  click(20, 30)
+  expect(pick('track').value).toBe('1')
+  expect(paper.scrollTop).toBe(120)
+  expect(paper.querySelector('.ms-gp-selected-note').style.top).toBe('145px')
+  expect(pick('track').options[0] === option).toBe(true)
+  pointer('down', 140, 30)
+  paper.scrollTop = 0
+  pointer('move', 20, 30)
+  pointer('up', 20, 30)
+  expect(pick('track').value).toBe('1')
+  expect(pick('bar').value).toBe('1')
+  expect(pick('span').getAttribute('aria-pressed')).toBe('true')
+  expect(paper.scrollTop).toBe(0)
+  expect(drawScore).not.toHaveBeenCalled()
+  expect(paper.querySelector('svg') === svg).toBe(true)
+  tab('view')
+  view('active').click()
+  expect(drawScore).toHaveBeenCalledOnce()
+  expect(drawScore.mock.lastCall[6].tracks).toEqual([1])
+})

@@ -90,15 +90,18 @@ export function shell(host) {
 
 const bounded = (i, items) => Number.isInteger(i) ? Math.max(0, Math.min(i, items.length - 1)) : 0
 function options(select, values, selected) {
-  const rows = values.map((name, i) => {
-    const option = document.createElement('option')
-    option.value = String(i)
-    option.textContent = name
-    return option
-  })
-  select.replaceChildren(...rows)
+  // Moving between beats usually changes only the selected value. Keep
+  // the track and staff controls mounted, including their scroll positions.
+  const rows = select.options
+  if (rows.length !== values.length || values.some((name, i) => rows[i].textContent !== name))
+    select.replaceChildren(...values.map((name, i) => {
+      const option = document.createElement('option')
+      option.value = String(i)
+      option.textContent = name
+      return option
+    }))
   select.value = String(selected)
-  select.disabled = !rows.length
+  select.disabled = !values.length
 }
 
 export function locate(ui, score, request, visible = index => [index]) {

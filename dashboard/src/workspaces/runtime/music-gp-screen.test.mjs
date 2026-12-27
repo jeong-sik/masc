@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { expect, it } from 'vitest'
+import { expect, it, onTestFinished } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
@@ -59,7 +59,10 @@ it('finds the original piano note and a TAB string on a mixed score at two zoom 
 
 it('keeps TAB when changing focus to a piano in an ensemble and follows IDs when reordering', () => {
   const archive = open(), snapshot = archive.current
-  const { ui, dialog } = shell(document.createElement('div'))
+  const host = document.createElement('div')
+  document.body.append(host)
+  onTestFinished(() => host.remove())
+  const { ui, dialog } = shell(host)
   const order = snapshot.tree.order
   let pos = { track: 0, bar: 1, staff: 0, voice: 0, beat: 1, note: 0, anchor: 0 }
   const screen = scoreScreen(ui, dialog, {

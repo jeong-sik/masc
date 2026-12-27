@@ -787,7 +787,7 @@ let test_messages_come_in_sequence_then_name_order () =
       (fun name ->
          Out_channel.with_open_bin (Filename.concat msgs_dir name) (fun ch ->
            output_string ch "{}"))
-      [ "000000099_alpha_broadcast.json.tmp-atomic"
+      [ Masc_test_deps.write_stage "000000099_alpha_broadcast.json" |> Filename.basename
       ; "invalid name with spaces_broadcast.json"
       ; "not_a_message.json"
       ];

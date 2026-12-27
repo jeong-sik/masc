@@ -1,12 +1,11 @@
 module Key = Backend_file_key
 
 type path = Eio.Fs.dir_ty Eio.Path.t
-type lookup = Visible | Legacy_sidecar | Reserved | Absent | Not_a_file
+type lookup = Visible | Reserved | Absent | Not_a_file
 
 let visibility : Key.role -> lookup = function
   | Payload | Lease -> Visible
-  | Sidecar -> Legacy_sidecar
-  | Staging | Fence -> Reserved
+  | Sidecar | Staging | Fence -> Reserved
 
 let observe_parent root path =
   match Eio.Path.native root, Eio.Path.native path with
@@ -42,7 +41,7 @@ let linked ~root path =
         | target ->
             match visibility (Key.classify_native ~root target) with
             | Visible -> Visible
-            | Reserved | Legacy_sidecar -> Reserved
+            | Reserved -> Reserved
             | Absent -> Absent
             | Not_a_file -> Not_a_file)
   | _ -> Reserved

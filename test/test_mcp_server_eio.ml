@@ -4981,9 +4981,9 @@ let test_posted_message_resources () =
     |> Yojson.Safe.Util.to_list |> List.hd
   in
   let request_id = Yojson.Safe.Util.(latest |> member "request_id" |> to_string) in
-  let staging = Printf.sprintf "%09d_alpha_%s_broadcast.json.tmp-atomic" last request_id in
+  let staged = Printf.sprintf "%09d_alpha_%s_broadcast.json" last request_id in
   Fs_compat.save_file
-    (Filename.concat (Masc.Workspace.messages_dir config) staging)
+    (Masc_test_deps.write_stage (Filename.concat (Masc.Workspace.messages_dir config) staged))
     (Yojson.Safe.to_string latest);
   Alcotest.(check (list int)) "a staged replacement cannot displace the preceding message"
     [ last; second ] (json ~limit:2 "");

@@ -945,7 +945,7 @@ let pending_request config (request : schedule_request) =
 ;;
 
 let seed_pending_rejection ?clock ?after_decision config (request : schedule_request) rejection =
-  let staging = pending_primary_path config ^ ".tmp-atomic" in
+  let staging = Masc_test_deps.write_stage (pending_primary_path config) in
   let calls = ref 0 in
   let consumer =
     { accepts = (fun _ -> Ok ())
@@ -1036,7 +1036,7 @@ let test_new_pending_returns_before_a_later_candidate_exception () =
   let later = create_ok ~schedule_id:"later-candidate" config in
   let first = create_ok ~schedule_id:"first-candidate" config in
   let later_entered = ref false in
-  let staging = pending_primary_path config ^ ".tmp-atomic" in
+  let staging = Masc_test_deps.write_stage (pending_primary_path config) in
   let consumer =
     { accepts = (fun (request : schedule_request) ->
         if String.equal request.schedule_id later.schedule_id then (later_entered := true; raise Exit);

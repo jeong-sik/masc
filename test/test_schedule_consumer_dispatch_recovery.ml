@@ -938,7 +938,7 @@ let pause_recovery_keeper config keeper_name =
 
 let seed_unsettled_running config ~keeper_name ~now (request : Schedule_domain.schedule_request) =
   let primary = Filename.concat (Workspace.masc_dir config) "schedules.json" in
-  let staging = primary ^ ".tmp-atomic" in
+  let staging = Masc_test_deps.write_stage primary in
   let snapshot = Filename.concat
       (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path:config.Workspace.base_path)
          keeper_name) Keeper_event_queue_persistence.snapshot_filename in
@@ -1073,7 +1073,7 @@ let check_maintenance_retains_failed_settlement ~clock_failure =
   let keeper_name = "schedule-keeper" in
   pause_recovery_keeper config keeper_name;
   let request = create_keeper_wake_schedule config in
-  let staging = Filename.concat (Workspace.masc_dir config) "schedules.json.tmp-atomic" in
+  let staging = Masc_test_deps.write_stage (Filename.concat (Workspace.masc_dir config) "schedules.json") in
   let wakes () = Schedule_store.wakes_for_schedule_instance
       (Schedule_store.read_state config)
       ~schedule_instance_id:request.schedule_instance_id ~schedule_id:request.schedule_id in

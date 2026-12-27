@@ -378,7 +378,7 @@ let test_cancel_ledger_write_failure_retains_withdrawal () =
   ignore (f1_seed config "schedule-keeper" schedule_id "before-write" : Keeper_event_queue.stimulus);
   let primary = Filename.concat (Workspace_utils.masc_dir config) "schedules.json" in
   let before = Workspace_core.read_text config primary in
-  let staging = primary ^ ".tmp-atomic" in
+  let staging = Masc_test_deps.write_stage primary in
   Unix.mkdir staging 0o755;
   Fun.protect ~finally:(fun () -> Unix.rmdir staging) (fun () ->
     check bool "ledger publication failure returns failure" false

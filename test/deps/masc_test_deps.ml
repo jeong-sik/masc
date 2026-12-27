@@ -513,6 +513,13 @@ let keeper_capability_surface
     ~skill_inventory:(Masc.Keeper_skill_inventory.of_snapshot snapshot)
 ;;
 
+(** The file that the backend first writes a new version of [path] into. A
+    directory of that name makes every write of [path] fail. *)
+let write_stage path =
+  Filename.concat (Filename.dirname path)
+    (Backend_file_key.staging_leaf (Filename.basename path) ~slot:0)
+;;
+
 (** Test fixture parser for current-schema [keeper_meta] JSON. Focused fixtures
     may specify only the fields relevant to a test; every omitted persisted
     field is completed from one deterministic current-schema object before the

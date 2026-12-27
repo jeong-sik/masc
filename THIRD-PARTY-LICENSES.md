@@ -14,6 +14,21 @@ copyright metadata in the bundled fonts on 2026-09-08, with trailing whitespace
 normalized. Font subset filenames
 and CSS weights do not change their license.
 
+## Radio listener receipts
+
+The radio package carries the browser sources of
+[js-sha256 1.1.0](https://github.com/emn178/js-sha256/tree/0f3bc529d45a5b9580462506f4bdd5d3eb84942e)
+under the MIT license. Each file includes the upstream license and copyright
+notice. The receiver loads these modules from its own origin for ordinary HTTP.
+
+| Upstream file | Receiver file | Upstream SHA-256 |
+| --- | --- | --- |
+| `src/core.mjs` | `addons/radio/site/sha256.mjs` | `73aa46b6f06b1f853bd82bcb86fe96988691400efacdfae7d9a36f2e86fe7007` |
+| `src/shared.mjs` | `addons/radio/site/sha256_shared.mjs` | `36256ae7eba2517e1271789bb978ec19b3e47ec8b3bec1a8b7398122957a1b4d` |
+
+The files match the published sources apart from the notice headers and the
+relative import of `sha256_shared.mjs` in `sha256.mjs`.
+
 ## Statically linked OCaml libraries
 
 The server, TUI and companion executables of a release link the OCaml runtime,

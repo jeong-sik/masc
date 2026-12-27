@@ -28,6 +28,8 @@ _SCRIPTS = (
     "live_audio.js",
     "live_room.js",
     "request_receipts.js",
+    "sha256.mjs",
+    "sha256_shared.mjs",
     "player.js",
     "report.js",
     "app.js",

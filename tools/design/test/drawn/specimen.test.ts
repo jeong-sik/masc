@@ -8,6 +8,7 @@ import { test } from 'node:test'
 import { startBrowser } from '../../src/eyes/browser.ts'
 import { readFrame } from '../../src/frames.ts'
 import { pageFor } from '../../src/specimen.ts'
+import { elements } from '../../src/nodes.ts'
 import { openHand } from '../../src/studio.ts'
 import { lackingIn } from '../../src/tell.ts'
 import { verdictOf } from '../../src/verdict.ts'
@@ -37,11 +38,27 @@ test('a specimen breaks no rule of the house and no promise of its foundation, a
     const clock = foundations.find(one => one.read.name === 'week-clock')
     assert.ok(clock)
     cases.push({ one: clock, lang: 'ko' })
+    // Probe only. Compare the original and candidate rules using the same
+    // font files, Chromium and generated markup, before running every case.
+    const page = pageFor({ html: '' }, clock, 'en')
+    const original = page.html.replace(
+      '.facet p { display: flex; flex-wrap: wrap; column-gap: 1.4em; text-wrap: wrap }',
+      '.facet p { text-wrap: wrap } .entry { display: inline-block; vertical-align: top; margin-inline-end: 1.4em }')
+    assert.notEqual(page.html, original)
+    const marks = elements(original)
+    for (const mark of ['e112', 'e125', 'e162', 'e180']) {
+      const node = marks.find(n => n.mark === mark)
+      const parent = node && marks.find(n => n.mark === node.holder)
+      if (node) console.log('Week clock marker', mark, node.holder, parent && original.slice(parent.from, parent.from + 42), original.slice(node.from, node.from + 102))
+    }
+    const prior = await hand.make({ ...page, html: original, lang: 'en', foundation: clock, parts: [], assets: new Map(), frames: [readFrame('1440')!] })
+    console.log('Week clock original', prior.bounds.flatMap(b => { const v = verdictOf(b, b.readings.filter(r => r.meant === undefined)); return v.kind === 'broken' ? v.by.map(r => r.say) : [] }))
     for (const { one, lang } of cases) {
       const isDark = one.values.values().some(v => v.dark), frames = FRAMES.filter(f => isDark || !f.dark)
       const made = await hand.make({ ...pageFor({ html: '' }, one, lang), lang, foundation: one, parts: [], assets: new Map(), frames })
       const broken = made.bounds.flatMap(b => { const verdict = verdictOf(b, b.readings.filter(r => r.meant === undefined)); return verdict.kind === 'broken' ? verdict.by.map(r => r.say) : [] })
       found.push(...[...lackingIn(made), ...broken].map(say => `${one.read.name} (${lang}): ${say}`))
+      if (one === clock) console.log('Week clock candidate', lang, made.bounds.length, broken)
       if (one === crowded) told.push(...made.crowded)
     }
     assert.deepEqual(found, [])

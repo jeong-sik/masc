@@ -11,17 +11,6 @@
     measurement. The entry point
     decides it from the credential the call came with: its role, its
     principal, and whether a Keeper meta file names its owner. *)
-type writing_turn = {
-  keeper : string;
-  turn : Ids.Turn_ref.t;
-  prior_roots : Patchbay_causes.causal_root list;
-}
-type measurement_work = {
-  origin : writing_turn;
-  revision : string;
-  changed_content : bool;
-}
-
 type caller =
   | Person of string
       (** A credential of a human principal that no Keeper owns: the
@@ -96,14 +85,9 @@ type t =
       ; evidence : string
       ; by : caller
       ; recorded_at : string
-      ; work : measurement_work option
       }
       (** One observation as the measurement store recorded it. The store
           keeps only the latest per Goal; the ledger keeps every one. *)
-
-val measurement_work_of_payload : Yojson.Safe.t -> (measurement_work option, string) result
-(** Decode and verify the evidence bound by the primary Goal commit. An older
-    measurement has no recorded originating turn. *)
 
 val measurement_content_revision :
   goal_id:string -> criterion_revision:string -> observed_value:string -> evidence:string -> string
@@ -197,7 +181,6 @@ type ledger_row = {
   recorded_at : float;
       (** The row's [ts] in Unix seconds: when the Goal store committed it. *)
   recorded : recorded;
-  measurement_work : measurement_work option;
 }
 
 val is_text_value : string -> bool
@@ -215,7 +198,9 @@ type measurement_commit = {
   evidence : string;
   by : caller;
   recorded_at : string;
-  work : measurement_work option;
+  turn_work : Yojson.Safe.t option;
+      (** Only rows recorded by a build of 2026-12-12 to 14 have it. Nothing
+          reads it. *)
   previous_bound : int option;
 }
 
@@ -227,9 +212,9 @@ type commit_evidence =
   | Measurement_write of measurement_commit
 
 val commit_evidence : Goal_document.pending_event -> (commit_evidence, string) result
-(** Decode the committed payload for both snapshot delivery and recovery.
-    [work = None] names no Keeper turn. A [previous_bound] certifies the
-    intervening revisions, with [None] making no such claim. *)
+(** Decode the committed payload for snapshot delivery. A [previous_bound]
+    says that no revision between it and this row recorded a measurement;
+    [None] makes no such claim. *)
 
 val ledger_row_of_line : string -> (ledger_row, string) result
 (** One complete line, without its line break. [Error] says why the line is

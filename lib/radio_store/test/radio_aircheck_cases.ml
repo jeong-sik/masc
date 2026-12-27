@@ -161,6 +161,32 @@ let corrupt db =
   Alcotest.(check int) "no attempted write" 0 !effects;
   Alcotest.(check int) "no revision after recovery" 0 (field Field.as_whole "reflection_revision" (view ()))
 
+let later_programmes db report =
+  (* Start 1 covers the first half-second. Starts 2 through 36 fill
+     [102,137). Start 37 was recorded only after the shift ended. *)
+  change db "UPDATE segments SET started_at=99.5, ends_at=100.5 WHERE id=?" [ Db.text (id 1) ];
+  let gap () =
+    let clock = require "missing report clock" (List.assoc_opt "clock" (report ())) in
+    field Field.as_real "unlogged_seconds" clock in
+  let before = gap () in
+  Alcotest.(check (float 0.)) "sound across the start counts toward coverage" 64.5 before;
+  let later = id 90 in
+  change db
+    "INSERT INTO shifts(id,channel,slot_start,slot_end,host,status,created_at,updated_at) \
+     VALUES (?,'main',90,150,'rin','on_air',90,90)" [ Db.text later ];
+  let observe programme now =
+    write db (fun writer -> Shifts.observe writer later ~programme ~now) in
+  observe "before-the-slot" 99.75;
+  let at_start = gap () in
+  observe "during-the-slot" 103.5;
+  let starts = ok (Database.rows db
+    "SELECT after_start_seq FROM shift_airtime WHERE shift_id=? ORDER BY seq" [ Db.text later ]
+    (fun row -> Db.number_at row 0)) in
+  Alcotest.(check (list int)) "both observations follow the completed shift"
+    [ final_start + 1; final_start + 1 ] starts;
+  Alcotest.(check (pair (float 0.) (float 0.))) "a later clock correction cannot cut either sound"
+    (before, before) (at_start, gap ())
+
 let retry reopen =
   let effects = ref 0 in
   let invoke db ~by ~roster ~fits action fields =
@@ -208,4 +234,5 @@ let retry reopen =
     let shared = List.remove_assoc "my_aircheck" (page db owner) in
     List.iter (fun reader ->
       Alcotest.(check bool) "other readers get only the shared report" true
-        (Yojson.Safe.equal (`Assoc shared) (`Assoc (page db reader)))) [ None; editor ])
+        (Yojson.Safe.equal (`Assoc shared) (`Assoc (page db reader)))) [ None; editor ];
+    later_programmes db (fun () -> page db owner))

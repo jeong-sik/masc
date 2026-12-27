@@ -159,25 +159,71 @@ let rec has_xml_text = function
   | Element { attributes; children; _ } ->
     List.for_all (fun (_, value) -> is_xml_text value) attributes && List.for_all has_xml_text children
 
+(* WORKAROUND: Markup 1.0.3 compares each attribute of an element with all those
+   before it, and looks a namespace up through every element around it. 32,000
+   attributes took 14.8 s, and nothing can stop the parser meanwhile. The three
+   podcast feeds looked at on 28 December 2026 have 6 attributes and 4 levels at
+   most. Root fix: Markup looks both up in a map. *)
+let most_attributes = 100
+let deepest_element = 100
+
+(* Before the parser runs. An attribute has one [=] outside its quotes and no [<]
+   in them: the parser reports any other, and [parse_xml] ends at the first
+   report. Comments, CDATA and declarations have no attributes. *)
+let has_crowded_element source =
+  let length = String.length source in
+  let rec text at =
+    match String.index_from_opt source at '<' with
+    | None -> false
+    | Some start -> opened (start + 1)
+  and opened at =
+    if at < length && (source.[at] = '!' || source.[at] = '?') then text at else tag 0 at
+  and tag attributes at =
+    if attributes > most_attributes then true
+    else if at >= length then false
+    else
+      match source.[at] with
+      | '<' -> opened (at + 1)
+      | '>' -> text (at + 1)
+      | '=' -> tag (attributes + 1) (at + 1)
+      | ('"' | '\'') as quote -> value quote attributes (at + 1)
+      | _ -> tag attributes (at + 1)
+  and value quote attributes at =
+    if at >= length then false
+    else if source.[at] = '<' then opened (at + 1)
+    else if source.[at] = quote then tag attributes (at + 1)
+    else value quote attributes (at + 1)
+  in
+  text 0
+
 (* WORKAROUND: Markup 1.0.3 writes any character number of an XML document as
    bytes, without a report. A number outside Unicode raises [Assert_failure], and a
    surrogate or a control character ends up in the text. So the exception and the
    text are looked at here. Root fix: Markup reports numbers that are not XML
    characters. *)
 let parse_xml source =
-  let first_error = ref None in
-  let report location error =
-    if Option.is_none !first_error then
-      first_error := Some (Markup.Error.to_string ~location error)
+  let exception Refused of string in
+  let report location error = raise (Refused (Markup.Error.to_string ~location error)) in
+  let depth = ref 0 in
+  let not_too_deep signal =
+    (match signal with
+     | `Start_element _ ->
+       incr depth;
+       if !depth > deepest_element then
+         raise (Refused (Printf.sprintf "elements stand more than %d deep" deepest_element))
+     | `End_element -> decr depth
+     | `Text _ | `Doctype _ | `Xml _ | `PI _ | `Comment _ -> ());
+    signal
   in
   let bad_number = "a character number is not an XML character" in
-  match source |> Markup.string |> Markup.parse_xml ~report ~encoding:Markup.Encoding.utf_8
-    |> Markup.signals |> trees ~element:node_of_element with
-  | exception Assert_failure _ -> Error bad_number
-  | document ->
-    match !first_error with
-    | Some detail -> Error detail
-    | None -> if List.for_all has_xml_text document then Ok document else Error bad_number
+  if has_crowded_element source then
+    Error (Printf.sprintf "an element has more than %d attributes" most_attributes)
+  else
+    match source |> Markup.string |> Markup.parse_xml ~report ~encoding:Markup.Encoding.utf_8
+      |> Markup.signals |> Markup.map not_too_deep |> trees ~element:node_of_element with
+    | exception Assert_failure _ -> Error bad_number
+    | exception Refused why -> Error why
+    | document -> if List.for_all has_xml_text document then Ok document else Error bad_number
 
 let text_content node =
   let text = Buffer.create 256 in

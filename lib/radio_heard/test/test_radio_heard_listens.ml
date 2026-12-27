@@ -102,6 +102,14 @@ let test_the_program_that_transcribes folder =
     let not_sent what heard = Alcotest.(check bool) what true (Result.map_error fst heard = Error Exit.Not_sent) in
     not_sent "without masc" (transcribe env folder "no-such-masc");
     not_sent "without a place for the recording" (transcribe env (Filename.concat folder "gone") "masc");
+    let no_interpreter = script folder "echo" in
+    Out_channel.with_open_bin no_interpreter (fun out -> output_string out "#!/no/such/shell\n");
+    not_sent "with a masc whose interpreter is gone" (transcribe env folder no_interpreter);
+    let locked = script folder "echo" in
+    Unix.chmod locked 0o600;
+    not_sent "with a masc that nobody may run" (transcribe env folder locked);
+    Alcotest.(check bool) "nor an ffmpeg" true
+      (Result.is_error (Sound.cut env ~folder ~ffmpeg:locked ~minutes:1 "sound"));
     Alcotest.(check (array string)) "no recording is left" [| "masc" |] (Sys.readdir folder))
 
 (* -- Answering. -- *)

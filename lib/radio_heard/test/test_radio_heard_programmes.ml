@@ -34,7 +34,8 @@ let test_a_podcast () =
   | [] | _ :: _ -> Alcotest.fail "one programme was expected"
 
 let test_who_is_chosen () =
-  let settings = read (programme [] ^ programme [ "id", {|"evening-news"|} ]) in
+  let evening = [ "id", {|"evening-news"|}; "url", {|"https://example.org/evening.xml"|} ] in
+  let settings = read (programme [] ^ programme evening) in
   let is_chosen expected id = Alcotest.(check bool) id expected (Programmes.chosen settings id) in
   is_chosen true "morning-news";
   is_chosen true "evening-news";
@@ -56,7 +57,8 @@ let test_refusals () =
   refused "a name that OpenAI refuses" (programme [ "names", {|["<b>"]|} ]);
   refused "an hour" (programme [ "minutes", "60" ]);
   refused "no publisher" (programme [ "publisher", {|""|} ]);
-  refused "the same id twice" (programme [] ^ programme [ "title", {|"Another"|} ])
+  refused "the same id twice" (programme [] ^ programme [ "url", {|"https://example.org/another.xml"|} ]);
+  refused "the same feed twice" (programme [] ^ programme [ "id", {|"evening-news"|} ])
 
 let () =
   let case name act = Alcotest.test_case name `Quick act in

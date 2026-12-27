@@ -1,0 +1,5 @@
+; How masc voice-transcribe ends: whether a recording may have been sent.
+
+(test
+ (name test_voice_transcription_ending)
+ (libraries alcotest yojson masc masc.voice_runtime_overlay masc_cli_transcription))

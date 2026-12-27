@@ -304,14 +304,16 @@ let tidy t ~now ~chosen =
         | Some { Laws.k_text = Some _; _ } | Some { Laws.k_passage = Some _; _ } | None -> Ok ())
       records)
 
-(* [chosen] is not ours and may raise anything. What it raised is what went
-   wrong, also when the file cannot be closed after it. *)
-let or_close close act = match act () with
+(* [chosen] is not ours and may raise anything. What [act] says or raises is
+   what went wrong, also when the file cannot be closed after it. *)
+let or_close close act =
+  let close () = try close () with Unix.Unix_error _ | Sqlite3.Error _ -> () in
+  match act () with
   | Ok _ as opened -> opened
   | Error _ as refused -> close (); refused
   | exception exn ->
     let trace = Printexc.get_raw_backtrace () in
-    (try close () with Unix.Unix_error _ | Sqlite3.Error _ -> ());
+    close ();
     Printexc.raise_with_backtrace exn trace
 
 let open_ ~state ~now ~chosen =

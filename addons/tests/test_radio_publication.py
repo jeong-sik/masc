@@ -170,6 +170,27 @@ class PublishTests(unittest.TestCase):
         self.assertIn("would change: add cue. Publish", self.upgrade(refused=True))
         self.assertEqual(self.declaration.read_text(encoding="utf-8"), edited)
 
+    def test_an_upgrade_names_reordered_or_duplicate_webhooks_and_keeps_the_installation(self):
+        self.install()
+        patch = self.patch.read_bytes()
+        original = self.declaration.read_text(encoding="utf-8")
+        header, cue, requests, rest = original.split("[[webhooks]]", 3)
+        self.release("A newer worker with the same bindings")
+        for blocks, explanation in (
+            ((requests, cue), "reorder cue, requests"),
+            ((cue, cue, requests), "duplicate webhook id: cue"),
+        ):
+            with self.subTest(explanation=explanation):
+                edited = "[[webhooks]]".join((header, *blocks, rest))
+                self.declaration.write_text(edited, encoding="utf-8")
+                refusal = self.upgrade(refused=True)
+                self.assertEqual(self.declaration.read_text(encoding="utf-8"), edited)
+                self.assertEqual(self.patch.read_bytes(), patch)
+                self.assertIn(explanation, refusal)
+        self.declaration.write_text(original, encoding="utf-8")
+        self.assertIn("Published", self.upgrade())
+        self.assertEqual(self.patch.read_bytes(), patch)
+
     def test_an_upgrade_names_the_webhooks_of_a_new_guest_until_a_publish_by_hand(self):
         data = self.base / "station"
         data.mkdir(mode=0o700)

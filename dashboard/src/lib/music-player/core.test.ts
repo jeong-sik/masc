@@ -110,6 +110,31 @@ describe('a song in the audio thread', () => {
     expect(room.struck()).toEqual([])
   })
 
+  it.each([true, false])('restores a beat only on the audible replacement after hiding the pulse (queued: %s)', queued => {
+    const room = new Room()
+    const visible = { visualMetronome: true }
+    const first = songIn(TICKS, [], visible)
+    room.play(first)
+    const start = begun(room)
+    room.core.tell({ kind: 'change', song: songIn(TICKS, []) })
+    if (!queued) room.turn()
+    room.core.tell({ kind: 'change', song: songIn(TICKS, [], visible) })
+    const replacement = songIn(TICKS, [], { ...visible, clickVolume: 20 })
+    room.core.tell({ kind: 'change', song: replacement })
+    room.settle()
+    expect(room.core.where()?.song).toBe(replacement.id)
+    const takeover = room.ear.frame - QUANTUM
+    expect(takeover).toBeGreaterThan(start + QUANTUM)
+    room.core.tell({ kind: 'change', song: songIn(TICKS, [], visible) })
+    room.settle()
+    const beat = { counting: false, beat: 1, beats: 4 }
+    expect(room.pulses).toEqual([
+      { song: first.id, at: start, value: beat },
+      { song: replacement.id, at: takeover, value: beat },
+    ])
+    expect(room.struck()).toEqual([])
+  })
+
   it('strikes and lets go of each key at its frame, and says when it is over', () => {
     const room = new Room()
     room.play(songIn(100, [...note(0, 20, 60), ...note(33, 10, 62), ...note(33, 40, 64)]))

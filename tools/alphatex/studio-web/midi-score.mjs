@@ -51,6 +51,10 @@ export function openMidiScore(host, { bridge, current, edit, closed }) {
     ui.stop.disabled = ui.edit.disabled = ui.download.disabled = ui.converted.disabled = ui.original.disabled = true
     ui.target.textContent = ui.changed.textContent = ''
     ui.differences.hidden = true
+    ui.recovery.hidden = true
+    ui.reason.open = false
+    ui.cause.textContent = ''
+    ui.paper.hidden = false
     ui.paper.replaceChildren()
     ui.paper.scrollTop = ui.paper.scrollLeft = 0
     showScoreOnly(false)
@@ -66,6 +70,18 @@ export function openMidiScore(host, { bridge, current, edit, closed }) {
   function failure(error) {
     invalidate()
     status(error.message, true)
+  }
+  function inputFailure(error, message) {
+    invalidate()
+    ui.paper.hidden = true
+    ui.recovery.hidden = false
+    ui.rebuild.hidden = !controls?.target()
+    ui.cause.textContent = error.message
+    status(message + (source ? ' 기존 트랙과 설정은 그대로입니다.' : ''), true)
+  }
+  ui.rebuild.onclick = () => {
+    convert()
+    ui.paper.focus({ preventScroll: true })
   }
   function showFirstMeasure() {
     const { paper } = ui
@@ -157,7 +173,7 @@ export function openMidiScore(host, { bridge, current, edit, closed }) {
         selected = value
       } catch (error) {
         ui.pattern.value = selected
-        failure(error)
+        inputFailure(error, '선택한 패턴을 열지 못했습니다.')
       }
     }
     ui.pattern.onchange = choosePattern
@@ -172,15 +188,15 @@ export function openMidiScore(host, { bridge, current, edit, closed }) {
     try {
       buffer = await input.arrayBuffer()
     } catch (error) {
-      if (active() && stamp === revision) failure(error)
+      if (active() && stamp === revision) inputFailure(error, '기기에서 파일을 읽지 못했습니다.')
       return
     }
     if (!active() || stamp !== revision) return
     try { replaceInput(midiScoreFile(new Uint8Array(buffer), input.name)) }
-    catch (error) { failure(error) }
+    catch (error) { inputFailure(error, '선택한 MIDI 파일을 열지 못했습니다.') }
   }
   function project() {
-    try { replaceInput() } catch (error) { failure(error) }
+    try { replaceInput() } catch (error) { inputFailure(error, '작업 중인 곡을 열지 못했습니다.') }
   }
 
   ui.project.hidden = !current

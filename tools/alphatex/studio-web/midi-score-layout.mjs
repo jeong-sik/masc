@@ -71,6 +71,12 @@ export function midiScoreLayout(host) {
           </select>
         </div>
         <div class="ms-score" data-midi="paper" tabindex="0" aria-label="선택 트랙의 GP 악보"></div>
+        <div class="ms-midi-recovery" data-midi="recovery" hidden>
+          <div>
+            <button type="button" class="ms-primary" data-midi="rebuild">이전 설정으로 악보 다시 만들기</button>
+            <details data-midi="reason"><summary>읽기 오류 자세히 보기</summary><p data-midi="cause"></p></details>
+          </div>
+        </div>
         <details data-midi="differences" hidden>
           <summary data-midi="summary"></summary>
           <div data-midi="changed"></div>

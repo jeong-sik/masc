@@ -35,6 +35,9 @@ let page reviews : Fields.fields =
     `Assoc (citation line @ [ "seconds", `Float line.seconds ] @ details) in
   [ "untrusted_content", `Bool true; "lines", `List (List.map describe reviews) ]
 
+let complete ~finished ~seconds ~started ~ended ~through =
+  Laws.complete finished (seconds > 0.) (ended >= started +. seconds) (ended <= through)
+
 (* [Piece.read] reports elapsed time after playout. For a cut take we
    also need the original duration, which is still on the segment. *)
 let candidate span row =
@@ -54,7 +57,7 @@ let candidate span row =
     | Some text, Some ended when
         Laws.inside span.floor span.ceiling seq &&
         Laws.own_voice panel fill newsroom recorded spoken &&
-        Laws.complete finished (seconds > 0.) (ended >= started +. seconds) (ended <= span.through) ->
+        complete ~finished ~seconds ~started ~ended ~through:span.through ->
       Some { id; text; ended; seconds; seq }
     | (Some _ | None), _ -> None in
   Ok (seq, line)

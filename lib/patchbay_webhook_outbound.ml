@@ -168,7 +168,6 @@ let send ~config ~transport ~url ~(admitted : Binding.connection) ~delivery_id
       refusal External_activity.Dns_failed "destination DNS resolution failed"
   | Error ((Missing_host | Local_host_name | No_address | Refused_address _ | Non_ip_address) as rejection) ->
       refusal External_activity.Dns_failed (Outbound_address.host_refusal_to_string rejection)
-  | Ok [] -> refusal External_activity.Dns_failed "destination has no admitted addresses"
   | Ok resolved_addresses ->
       (* DNS and queue admission both yield. Use the current credential only
          after verifying that this exact destination and principal still own

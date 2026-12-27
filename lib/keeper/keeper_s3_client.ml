@@ -95,7 +95,6 @@ type put_receipt =
 type dispatch_error =
   | Clock_invalid
   | Host_refused of Outbound_address.host_refusal
-  | Empty_addresses
   | Transport_failure of Http.failure
 
 let dispatch ~max_body_bytes build_request =
@@ -106,7 +105,6 @@ let dispatch ~max_body_bytes build_request =
       let req = build_request ~now in
       match transport.resolve (Uri.of_string req.S3_sigv4.url) with
       | Error refusal -> Error (Host_refused refusal)
-      | Ok [] -> Error Empty_addresses
       | Ok resolved_addresses ->
           (match transport.send ~resolved_addresses ~max_body_bytes req with
            | Ok response -> Ok response
@@ -115,7 +113,6 @@ let dispatch ~max_body_bytes build_request =
 
 let probe_error_of_dispatch = function
   | Clock_invalid -> Connection_failed "system clock unavailable"
-  | Empty_addresses -> Connection_failed "destination resolved to no admitted addresses"
   | Host_refused (Outbound_address.Resolver_failed detail) ->
       Connection_failed ("DNS resolution failed: " ^ detail)
   | Host_refused
@@ -264,7 +261,6 @@ let get_object ~config ~credentials ~directory ~name ~max_bytes () =
     | Error
         (Clock_invalid
         | Host_refused _
-        | Empty_addresses
         | Transport_failure
             (Http.Pool_unavailable
             | Http.Request_failed
@@ -307,7 +303,7 @@ let put_object_exclusive ~config ~credentials ~directory ~name ~content () =
       Ok (make_receipt ~name ~content)
   | Error (Transport_failure (Http.Request_failed (Http.Pool.Timed_out _ | Idle_timed_out _ | Exchange_failed _))) ->
       Error Publication_uncertain
-  | Error (Clock_invalid | Host_refused _ | Empty_addresses
+  | Error (Clock_invalid | Host_refused _
           | Transport_failure (Http.Pool_unavailable
             | Http.Request_failed (Http.Pool.Connect_failed _ | Connect_held_back _
                                   | Body_limit_exceeded _ | Invalid_request _))) ->

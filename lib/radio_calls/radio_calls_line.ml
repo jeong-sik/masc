@@ -40,10 +40,10 @@ let receipt ~event body =
      | (Some _ | None), (Some _ | None) -> Laws.T_none)
   | Ok (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) | Error _ -> Laws.T_none
 
-let ask clock t ~output ~tried ~key ({ body; event } : Letter.t) =
+let ask t ~output ~key ({ body; event } : Letter.t) =
   let signature = Digestif.SHA256.(to_hex (hmac_string ~key body)) in
   match
-    Masc_http_client.request ~clock ~timeout_sec:(patience ~tried) ~max_body_bytes:most ~method_:`POST
+    Masc_http_client.request ~max_body_bytes:most ~method_:`POST
       ~url:(Printf.sprintf "http://127.0.0.1:%d/api/v1/lane-webhooks/%s/%s" t.port t.installation output)
       ~headers:[ "Content-Type", "application/json"; "X-MASC-Signature", "sha256=" ^ signature ] ~body ()
   with
@@ -55,11 +55,11 @@ let ask clock t ~output ~tried ~key ({ body; event } : Letter.t) =
       | Masc_http_client.Maybe_sent -> Laws.A_nothing in
     answer, Masc_http_client.failure_to_string failure
 
-let post clock t (kept : Signal.kept) letter =
+let post t (kept : Signal.kept) letter =
   let output = Signal.line kept in
   match key t ~output with
   | Error reason -> Laws.A_no_line, reason
-  | Ok key -> ask clock t ~output ~tried:(kept.signal.sg_attempts > 0) ~key letter
+  | Ok key -> ask t ~output ~key letter
 
 (* -- What becomes of the signal. -- *)
 
@@ -143,36 +143,41 @@ let record db (kept : Signal.kept) ~event ~reconnected ~at outcome =
       let never_left = if free then Some kept.signal.sg_attempts else None in
       failed (Signals.Lost { reconnected; never_left }))
 
-type transmission = Preempted | Deadline | Answer of Laws.answer * string
+type transmission = Preempted | Deadline | Timed_out | Answer of Laws.answer * string
 
-(* Both fibers may return before cancellation takes effect. If the
-   transport produced a response, preserve it whichever fiber won. *)
+(* The transport can return while a watcher is waking. Prefer the
+   answer in either order. With no answer a committed preemption
+   already owns the outcome, so there is no timeout to charge. *)
 let combine first last =
   match first, last with
-  | (Preempted | Deadline), Answer _ -> last
-  | Answer _, (Preempted | Deadline | Answer _)
-  | (Preempted | Deadline), (Preempted | Deadline) -> first
+  | Answer _, (Preempted | Deadline | Timed_out | Answer _) -> first
+  | (Preempted | Deadline | Timed_out), Answer _ -> last
+  | Preempted, (Preempted | Deadline | Timed_out)
+  | (Deadline | Timed_out), Preempted -> Preempted
+  | (Deadline | Timed_out), (Deadline | Timed_out) -> first
 
-(* Only network I/O races the signal that a live call needs this
-   line. Once the response is known, neither a receipt nor an error
-   from its transaction can be replaced by a preemption result. *)
+(* A nested race checks its parent's cancellation before returning
+   its own winner. Arm the one request window here, including the
+   HTTP timeout, instead of nesting it in the client. Install the
+   watchers before starting any work on the line. *)
 let transmit clock t (kept : Signal.kept) letter ~until ~now ~stop =
+  let window = patience ~tried:(kept.signal.sg_attempts > 0) in
+  let left = Option.map (fun instant -> instant -. now ()) until in
+  let delay, on_expiry = match left with
+    | Some remaining when remaining <= window -> remaining, Deadline
+    | None | Some _ -> window, Timed_out in
+  let timer () = Eio.Time.sleep clock delay; on_expiry in
   let send () =
-    let answer, trouble = post clock t kept letter in
+    Eio.Fiber.check ();
+    let answer, trouble = post t kept letter in
     Answer (answer, trouble) in
-  let within_slot () =
-    match until with
-    | None -> send ()
-    | Some instant ->
-      let left = instant -. now () in
-      if left <= 0. then Deadline
-      else Eio.Fiber.first ~combine send (fun () -> Eio.Time.sleep clock left; Deadline) in
-  match stop with
-  | None -> within_slot ()
-  | Some stop ->
-    let stopped () = Eio.Promise.await stop; Preempted in
-    if Eio.Promise.is_resolved stop then Preempted
-    else Eio.Fiber.first ~combine within_slot stopped
+  if delay <= 0. then Deadline
+  else match stop with
+    | Some stop when Eio.Promise.is_resolved stop -> Preempted
+    | Some stop ->
+      let stopped () = Eio.Promise.await stop; Preempted in
+      Eio.Fiber.any ~combine [ timer; stopped; send ]
+    | None -> Eio.Fiber.any ~combine [ timer; send ]
 
 let deliver clock db t ~now ~connections ?check ?stop (kept : Signal.kept) =
   let* start = start db t kept ~check ~now in
@@ -181,10 +186,7 @@ let deliver clock db t ~now ~connections ?check ?stop (kept : Signal.kept) =
   | Goes (kept, letter, until) ->
     let before = connections () in
     let stop = if Kinds.preparation kept.signal.sg_call then stop else None in
-    match transmit clock t kept letter ~until ~now ~stop with
-    | Preempted -> Ok Not_now
-    | Deadline -> Database.transaction db (fun db -> give_up db kept)
-    | Answer (answer, trouble) ->
+    let finish answer trouble =
       let outcome = Laws.learned answer in
       let reconnected = connections () <> before in
       (* Preemption can win the lock after the HTTP response arrives.
@@ -193,4 +195,9 @@ let deliver clock db t ~now ~connections ?check ?stop (kept : Signal.kept) =
       let* counts = Eio.Cancel.protect (fun () ->
         record db kept ~event:letter.event ~reconnected ~at:(now ()) outcome)
         |> Result.map_error (fun why -> "could not record the radio call outcome: " ^ why) in
-      Ok (Called { outcome; counts; trouble = (if outcome = Laws.O_arrived then None else Some trouble) })
+      Ok (Called { outcome; counts; trouble = (if outcome = Laws.O_arrived then None else Some trouble) }) in
+    match transmit clock t kept letter ~until ~now ~stop with
+    | Preempted -> Ok Not_now
+    | Deadline -> Database.transaction db (fun db -> give_up db kept)
+    | Timed_out -> finish Laws.A_nothing "MASC did not answer the radio call before its timeout"
+    | Answer (answer, trouble) -> finish answer trouble

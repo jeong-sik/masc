@@ -96,6 +96,9 @@ it('edits through the GP inspector, auditions the solo track and saves an indepe
     expect(result.current.score.tracks.map(t => t.playbackInfo.program)).toEqual([27, 33, 28])
     expect(new Set(heard(result).notes.map(n => n.track))).toEqual(new Set([0, 1, 2]))
     expect(new Set(heard(result, true).notes.map(n => n.track))).toEqual(new Set([0, 2]))
+    const bass = midi(result.performance({ listen: true, part: 1 }).bytes)
+    expect(new Set(bass.notes.map(note => note.track))).toEqual(new Set([1]))
+    expect(() => result.performance({ part: 3 })).toThrow()
     expect(editor.dirty()).toBe(false)
     expect(bytes).toEqual(before)
   } finally {

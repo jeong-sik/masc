@@ -93,10 +93,11 @@ export function openGpArchive(source, { engine, zip }) {
       serial = next.id
       state = next
     },
-    performance({ listen = false } = {}) {
+    performance({ listen = false, part } = {}) {
       const score = read(state.bytes)
       let tracks
-      if (listen) {
+      if (part !== undefined) tracks = [part]
+      else if (listen) {
         const solo = score.tracks.some(t => t.playbackInfo.isSolo)
         tracks = score.tracks.flatMap(({ playbackInfo: info }, index) =>
           !info.isMute && (!solo || info.isSolo) ? [index] : [])

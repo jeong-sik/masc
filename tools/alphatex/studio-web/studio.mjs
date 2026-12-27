@@ -18,6 +18,7 @@ import { backingTrack } from './backing-track.mjs'
 import { instrumentInput } from './instrument-input.mjs'
 import { mountScorePrint } from './score-print.mjs'
 import { downloadBlob } from './score-download.mjs'
+import { openWaveExport } from './wave-export.mjs'
 import { showGpEditor } from './gp-editor.mjs'
 import { drawWrittenScore } from './gp-preview.mjs'
 import { compositionAudition, transitionMidi, passageMidi } from './composition-audition.mjs'
@@ -86,6 +87,7 @@ export function mountStudio(host, bridge) {
       <details class="ms-popover ms-files" data-el="fileMenu"><summary aria-label="프로젝트 파일 작업" title="파일 작업">···</summary><div>
         <button data-el="copy">다른 이름으로 저장</button><button data-el="reload">저장본 다시 열기</button>
         <button data-el="export">MIDI 내보내기</button><button data-el="exportGp" hidden>GP 악보 내보내기</button>
+        <button data-el="exportWave" aria-haspopup="dialog" hidden>WAV 내보내기</button>
         <button data-el="original">원본 다운로드</button></div></details>
     </header>
     <p class="ms-message" data-el="message" role="status"></p>
@@ -198,7 +200,7 @@ export function mountStudio(host, bridge) {
     future = [],
     score,
     view = 'roll'
-  let inspecting = false, waveEditor, cubaseView, gpEditor
+  let inspecting = false, waveEditor, cubaseView, gpEditor, waveExport
   const span = () => Number(ui.zoom.value)
   let first = 0,
     high = 78,
@@ -529,10 +531,10 @@ export function mountStudio(host, bridge) {
       .filter((t) => !mute.has(t.id) && (!alone.size || alone.has(t.id)))
       .map((t) => t.id)
   }
-  async function prepareMidi() {
+  async function prepareMidi(tracks = audibleTrackIds()) {
     validatePartRoutes(draft.parts, draft.tracks)
     const midi = applySourceEdits(song.kind, song.midi, sourceEdits())
-    return performanceMidi(timing, midi, draft.parts, audibleTrackIds(), trackSounds(draft.tracks), maxTick)
+    return performanceMidi(timing, midi, draft.parts, tracks, trackSounds(draft.tracks), maxTick)
   }
   const songMidi = () => (made ??= prepareMidi())
   // The song that plays goes on as the edited one, without a break.
@@ -1286,6 +1288,7 @@ export function mountStudio(host, bridge) {
     ui.original.hidden = !audio && !song.source
     ui.exportGp.hidden = song.id.startsWith('native-') || !['phrase', 'midi', 'dawproject'].includes(song.kind)
     ui.gpEditor.hidden = !bridge.notationEngine || (ui.exportGp.hidden && !score)
+    ui.exportWave.hidden = audio || !bridge.renderWave
     ui.cprShow.hidden = song.kind !== 'cubase' || !song.source
     write(ui.export, audio ? 'WAV 내보내기' : 'MIDI 내보내기')
     if (audio) {
@@ -1549,7 +1552,7 @@ export function mountStudio(host, bridge) {
     render()
     const id = ++owner
     const commands = [ui.create, ui.createGuitar, ui.startGuitar, ui.import, ui.startImport, ui.cprImport, ui.library,
-      ui.reload, ui.export, ui.exportGp, ui.gpEditor, ui.addTrack]
+      ui.reload, ui.export, ui.exportGp, ui.exportWave, ui.gpEditor, ui.addTrack]
     for (const el of commands) el.disabled = true
     try {
       message('')
@@ -1935,6 +1938,24 @@ export function mountStudio(host, bridge) {
       if (active()) download(f, audio ? 'audio/wav' : 'audio/midi')
     }),
   )
+  listen(ui.exportWave, () => {
+    if (waveExport || busy || !song || song.kind === 'audio') return
+    stop(false)
+    notePlayer.stop()
+    const ranges = []
+    function add(label, { startTick, endTick }) {
+      ranges.push({ label, ticks: () => ({ startTick, endTick }) })
+    }
+    if (range) add('선택 ' + range.firstBar + '–' + range.lastBar + '마디', range)
+    if (loop) add('반복 A–B', loop)
+    waveExport = openWaveExport(host.firstElementChild, {
+      bridge, title: song.title, tracks: all(), ranges,
+      async performance(id) {
+        return { bytes: await (id === undefined ? songMidi() : prepareMidi([id])) }
+      },
+      closed() { waveExport = null; if (active()) ui.fileMenu.querySelector('summary').focus() },
+    })
+  })
   listen(ui.exportGp, () => operation(async () => {
     const file = await bridge.command({ op: 'export', format: 'gp', ...body() })
     if (active()) {
@@ -2169,6 +2190,7 @@ export function mountStudio(host, bridge) {
     selectAccess?.(undefined)
     proposals?.close()
     inputs.destroy()
+    waveExport?.destroy()
     gpEditor?.destroy()
     printing.destroy()
     notation.destroy()

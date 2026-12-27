@@ -1,6 +1,7 @@
 import { openGpArchive } from './gp-archive.mjs'
 import { openGpPrint } from './gp-print.mjs'
 import { downloadBlob } from './score-download.mjs'
+import { openWaveExport } from './wave-export.mjs'
 import { exportMusicXml } from './musicxml-export.mjs'
 import { gpInspector, inspectorTabs } from './gp-inspector.mjs'
 import { previewSurface, writtenPosition } from './gp-preview.mjs'
@@ -89,7 +90,13 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   const engine = bridge.notationEngine
   const archive = openGpArchive(bytes, { engine, zip })
   const { ui, dialog } = shell(host)
-  let pos, page = 'effects', player, printing, playing = null, pending = false, disposed = false
+  let pos, page = 'effects', player, printing, waveExport, playing = null, pending = false, disposed = false
+  if (bridge.renderWave) {
+    const item = document.createElement('option')
+    item.value = 'wav'
+    item.textContent = 'WAV 오디오'
+    ui.format.append(item)
+  }
   const active = () => !disposed && !bridge.signal.aborted
   const report = (text, error = false) => {
     if (!active()) return
@@ -109,6 +116,11 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     stop()
     report(error.message, true)
   }
+  function writtenRange({ bars }) {
+    const here = bars.find(row => row.index === pos.bar)
+    if (!here) throw new Error('연주 순서에 없는 마디입니다. 이동 기호를 확인하세요.')
+    return { startTick: here.tick, endTick: here.end }
+  }
   function playback(repeat) {
     if (pending) return
     const toggling = playing && playing.repeat === repeat
@@ -116,9 +128,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     if (toggling) return
     try {
       const performance = archive.performance({ listen: true })
-      const here = performance.bars.find(row => row.index === pos.bar)
-      if (repeat && !here) throw new Error('연주 순서에 없는 마디입니다. 이동 기호를 확인하세요.')
-      const range = repeat ? { startTick: here.tick, endTick: here.end } : null
+      const range = repeat ? writtenRange(performance) : null
       player ??= bridge.createPlayer({
         began() {}, loading() {}, ended: stop, failed: fail,
         place(tick) {
@@ -189,10 +199,21 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     finally { pending = false; if (active()) refresh() }
   }
   function download() {
+    if (waveExport || pending) return
     try {
       const extension = ui.format.value, current = archive.current
       let file
       switch (extension) {
+        case 'wav':
+          stop()
+          waveExport = openWaveExport(host, {
+            bridge, title: name(),
+            tracks: current.score.tracks.map(({ name }, id) => ({ name, id })),
+            ranges: [{ label: (pos.bar + 1) + '마디 · 첫 연주', ticks: writtenRange }],
+            performance: part => archive.performance({ listen: true, part }),
+            closed() { waveExport = null; if (active()) ui.download.focus() },
+          })
+          return
         case 'gp': file = current.bytes; break
         case 'mid': file = archive.performance().bytes; break
         case 'atex': file = new engine.exporter.AlphaTexExporter().export(current.score, new engine.Settings()); break
@@ -207,6 +228,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     if (disposed) return
     disposed = true
     dialog.onclose = null
+    waveExport?.destroy()
     printing?.destroy()
     surface.destroy()
     player?.close()

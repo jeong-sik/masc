@@ -65,6 +65,8 @@ export function editPitch(pos, action, input) {
     if (adding) tree.setLinks(pulse, 'Notes', [...ids, attr(target, 'id')])
     return reopened => {
       const note = noteAt(reopened.score, { ...pos, note: adding ? notes.length : pos.note })
+      if (note?.isTieOrigin || note?.isTieDestination)
+        throw new Error('이 음표가 기존 붙임줄에 이어집니다. 먼저 붙임줄을 풀어 주세요.')
       if (!note || (staff.isPercussion ? note.percussionArticulation !== input.articulation
         : note.realValueWithoutHarmonic !== midi)) throw new Error('저장 후 음높이가 바뀌어 편집을 중단했습니다.')
     }
@@ -77,11 +79,14 @@ export function tieForward(pos) {
   return (tree, score) => {
     const current = noteAt(score, pos)
     if (!current) throw new Error('붙임줄을 시작할 음표를 선택하세요.')
-    const next = current.beat.nextBeat
-    const other = next?.notes.findIndex(note => note.realValue === current.realValue && note.string === current.string)
+    const on = !current.isTieOrigin
+    const next = on ? current.beat.nextBeat : current.tieDestination?.beat
+    const other = next?.notes.findIndex(note => on
+      ? note.realValue === current.realValue && note.string === current.string
+      : note === current.tieDestination)
     if (other === undefined || other < 0) throw new Error('바로 다음 박에 같은 높이와 줄의 음표가 필요합니다.')
     const nextPos = { ...pos, bar: next.voice.bar.index, voice: next.voice.index, beat: next.index, note: other }
-    const on = !current.isTieOrigin
+    if (on && next.notes[other].isTieDestination) throw new Error('다음 음표에 연결된 붙임줄을 먼저 풀어 주세요.')
     for (const [address, side] of [[pos, 'origin'], [nextPos, 'destination']]) {
       const { head } = gpPlace(tree, score, address, 'note')
       const tie = child(head, 'Tie')

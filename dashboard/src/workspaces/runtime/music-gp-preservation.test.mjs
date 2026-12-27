@@ -4,7 +4,7 @@ import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { gpInspector } from '../../../../tools/alphatex/studio-web/gp-inspector.mjs'
-import { child, children, field, one, textOf } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
+import { child, children, field, gpPlace, one, textOf } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
 import { setAutomation, tempoAt } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
 import { editBeat, editMeasure } from '../../../../tools/alphatex/studio-web/gp-rhythm.mjs'
 import { editPitch, noteAt, tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
@@ -90,6 +90,47 @@ it('cannot borrow the fret of an earlier attack by deleting one end of a tie', (
   expect(noteAt(reopen(editor).current.score, { ...end, bar: 1 })).toMatchObject({ fret: 3, isTieDestination: true })
 })
 
+it('inserts after a complete tie but never between its two attacks', () => {
+  const editor = start()
+  const origin = { ...at, beat: 1 }, end = { ...at, beat: 2 }
+  for (const pos of [origin, end]) editor.edit(editPitch(pos, 'move', { string: 1, fret: 3 }))
+  editor.edit(tieForward(origin))
+  const before = editor.current
+  expect(() => editor.edit(editBeat(origin, 'insert', { duration: 'Quarter' }))).toThrow(/붙임줄/)
+  expect(editor.current).toBe(before)
+  editor.edit(editBeat(end, 'insert', { duration: 'Quarter' }))
+  editor.edit(editPitch({ ...at, beat: 3 }, 'add', { string: 1, fret: 0 }))
+  const score = reopen(editor).current.score
+  expect(noteAt(score, end)).toMatchObject({ fret: 3, isTieDestination: true })
+  expect(noteAt(score, { ...at, beat: 3 })).toMatchObject({ fret: 0, isTieOrigin: false })
+})
+
+it('does not let a new attack steal a tie across a rest in an imported GP', () => {
+  const editor = start()
+  const origin = { ...at, beat: 1 }, end = { ...at, beat: 3 }
+  editor.edit(editBeat({ ...at, beat: 2 }, 'rest'))
+  for (const pos of [origin, end]) editor.edit(editPitch(pos, 'move', { string: 1, fret: 3 }))
+  editor.edit((tree, score) => {
+    for (const [pos, side] of [[origin, 'origin'], [end, 'destination']]) {
+      const { head } = gpPlace(tree, score, pos, 'note')
+      const tie = child(head, 'Tie')
+      tie.setAttribute('origin', String(side === 'origin'))
+      tie.setAttribute('destination', String(side === 'destination'))
+    }
+  })
+  const imported = reopen(editor), middle = { ...at, beat: 2 }
+  const before = imported.current
+  expect(noteAt(before.score, end).tieOrigin).toBe(noteAt(before.score, origin))
+  expect(() => imported.edit(editBeat(middle, 'insert', { duration: 'Quarter' }))).toThrow(/붙임줄/)
+  expect(() => imported.edit(editPitch(middle, 'add', { string: 1, fret: 0 }))).toThrow(/붙임줄/)
+  expect(imported.current).toBe(before)
+  imported.edit(editPitch(middle, 'add', { string: 2, fret: 0 }))
+  expect(noteAt(imported.current.score, end).tieOrigin).toBe(noteAt(imported.current.score, origin))
+  imported.edit(tieForward(origin))
+  imported.edit(editPitch(middle, 'add', { string: 1, fret: 0 }))
+  expect(noteAt(reopen(imported).current.score, end)).toMatchObject({ fret: 3, isTieDestination: false })
+})
+
 it('keeps tied measures together and keeps all voice slots through a blank measure', () => {
   const editor = start()
   editor.edit(tieForward({ ...at, beat: 3 }))
@@ -97,6 +138,8 @@ it('keeps tied measures together and keeps all voice slots through a blank measu
   for (const i of [0, 1]) for (const op of ['remove', 'duplicate'])
     expect(() => editor.edit(editMeasure(i, op))).toThrow(/붙임줄/)
   expect(() => editor.edit(editBeat(at, 'dropVoice'))).toThrow(/붙임줄/)
+  expect(() => editor.edit(editMeasure(0, 'insert'))).toThrow(/붙임줄/)
+  expect(() => editor.edit(editBeat({ ...at, beat: 3 }, 'insert', { duration: 'Half' }))).toThrow(/붙임줄/)
   editor.edit(editMeasure(1, 'insert'))
   const bars = reopen(editor).current.score.tracks[0].staves[0].bars
   expect(bars.map(b => b.voices.length)).toEqual([2, 2, 2, 2])

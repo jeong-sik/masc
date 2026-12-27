@@ -61,12 +61,19 @@ function alignVoices(tree, staffSlot) {
 
 export function editBeat(pos, op, value) {
   return (tree, score) => {
-    const { measure, line, pulse, rhythm, voices, beats, staffSlot, bar } = gpPlace(tree, score, pos,
+    const { measure, line, pulse, rhythm, voices, beats, staffSlot, staff, bar } = gpPlace(tree, score, pos,
       op === 'rhythm' ? 'rhythm' : op === 'rest' ? 'beat' : 'voice')
     if (!measure) throw new Error('보표의 마디가 없습니다.')
     const voiceBeats = bar.voices[pos.voice]?.beats ?? []
     if (op === 'dropVoice') keepTies(voiceBeats)
     if (['rest', 'duplicate', 'remove'].includes(op) && voiceBeats[pos.beat]) keepTies([voiceBeats[pos.beat]])
+    // The reader can resolve a tie across intervening rests. Check the
+    // complete prefix of this voice, including earlier measures. A tie
+    // ending on the selected beat is wholly on the left and remains valid.
+    if (op === 'insert' || op === 'duplicate') {
+      const prefix = staff.bars.slice(0, pos.bar).flatMap(b => b.voices[pos.voice]?.beats ?? [])
+      keepTies(prefix.concat(voiceBeats.slice(0, voiceBeats[pos.beat] ? pos.beat + 1 : voiceBeats.length)))
+    }
     if (op === 'voice' || !line && op === 'insert') {
       if (voices.length >= 4) throw new Error('한 마디에는 성부를 네 개까지 넣을 수 있습니다.')
       const parts = refs(measure, 'Voices')
@@ -123,6 +130,7 @@ export function editMeasure(index, op) {
       relocateEvents(tree, index, -1)
       if (index === 0) one(one(tree.root, 'MasterTrack'), 'Anacrusis')?.remove()
     } else if (op === 'insert' || op === 'duplicate') {
+      keepTies(writtenBeats(score, 0, index))
       const copy = current.cloneNode(true)
       for (const key of ['Repeat', 'AlternateEndings', 'Directions', 'Section', 'DoubleBar']) one(copy, key)?.remove()
       if (op === 'insert') one(copy, 'Fermatas')?.remove()

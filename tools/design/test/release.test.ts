@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { carry, type Release } from '../src/carry/carry.ts'
+import { inTheWay, put } from '../src/carry/folder.ts'
 import { facesIn } from '../src/carry/fonts.ts'
 import { type Parcel, tar } from '../src/carry/tar.ts'
 import { type Asset, face } from '../src/compose.ts'
@@ -38,6 +39,23 @@ test('the same files make the same tar in any order, and come out of it as they 
 test('no file of a tar lands outside its folder or on another file', () => {
   for (const name of ['../a', 'a/../b', '/a', 'a//b', 'a/', '.', 'a\\b', 'a\nb', 'a\0b', '빵', '', `a/${'b'.repeat(101)}`]) assert.throws(() => tar([parcel(name)]), /path/, JSON.stringify(name))
   assert.throws(() => tar([parcel('a/Day.webp'), parcel('a/day.webp')]), /path/)
+})
+
+test('a release comes to a disk whole, and nowhere near another one', async t => {
+  const out = await mkdtemp(join(tmpdir(), 'design-put-')), first = { name: 'loaf', version: '1.0.0' }
+  t.after(() => rm(out, { recursive: true, force: true }))
+  // The second file wants a folder where the first one lies.
+  await assert.rejects(put(out, first, [parcel('loaf/page'), parcel('loaf/page/more')]))
+  assert.deepEqual(await readdir(out), [], 'what stopped halfway leaves something')
+  const files = [parcel('loaf/page.html'), parcel('loaf/parts/day.html')]
+  await put(out, first, files)
+  assert.deepEqual((await readdir(out, { recursive: true })).sort(), ['loaf', 'loaf-1.0.0.tar', 'loaf/page.html', 'loaf/parts', 'loaf/parts/day.html'])
+  assert.ok((await readFile(join(out, 'loaf-1.0.0.tar'))).equals(tar(files)))
+  // The next version has no part any more, and in the same folder the old one would stay.
+  assert.equal(inTheWay(out, { name: 'loaf', version: '1.0.1' }), join(out, 'loaf'))
+  await rm(join(out, 'loaf'), { recursive: true })
+  assert.equal(inTheWay(out, first), join(out, 'loaf-1.0.0.tar'))
+  assert.equal(inTheWay(out, { name: 'loaf', version: '1.0.1' }), undefined)
 })
 
 const HOSTILE = '# */ </style></script> ${x} `y` ``z`` <b> [a](javascript:x) *b* _c_ \\ "q" | 10시~6시, 1~2개 &lt;'

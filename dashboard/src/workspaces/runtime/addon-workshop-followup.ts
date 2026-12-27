@@ -16,7 +16,7 @@ import {
 } from './addon-workshop-receipts'
 import { requestKey, type QuestionTarget } from './addon-workshop-request'
 
-const labels = { show_plans: '기획안 다시 열기', revise: '수정 요청', resume: '이어서 제작', reopen: '공개 여부 다시 선택', stop: '작업 중단' }
+const actionLabels = { show_plans: '기획안 다시 열기', revise: '수정 요청', resume: '이어서 제작', reopen: '공개 여부 다시 선택', stop: '작업 중단' }
 const impact = {
   show_plans: '이미 작성한 기획안의 선택 창을 다시 엽니다. 아직 제작하지 않습니다.',
   revise: '새 판을 만들고 이전 판의 공개 질문은 닫습니다.',
@@ -116,6 +116,7 @@ export function WorkshopFollowUp(props: Props) {
 }
 
 function Actions({ target, run, askKey, subject, controls, sameScope, journal, suggested }: Props & { controls: Controls }) {
+  const labels = controls.canCompare ? { ...actionLabels, reopen: '다른 방향·공개 여부 선택' } : actionLabels
   const ticket = ticketForRun(receipts.value, target, run, controls.sequence)
   const originalSequence = ticket?.request.action.expected_seq
   const previous = originalSequence !== undefined && originalSequence < controls.sequence
@@ -301,7 +302,8 @@ function Actions({ target, run, askKey, subject, controls, sameScope, journal, s
         ${withNote && html`<small id=${noteId} data-over=${tooLong || undefined}>${note.length} / ${controls.noteLimit}자</small>`}
       </div>
       ${answering() && html`<p role="status">이 질문의 답을 저장하고 있습니다. 저장 여부를 확인한 뒤 다시 선택하세요.</p>`}
-      ${!charged && html`<p>${impact[op]}</p>`}
+      ${!charged && html`<p>${op === 'reopen' && controls.canCompare
+        ? '원안의 선택지만 다시 열어요. 다른 기획을 요청하거나 공개하기 전에 직접 고를 수 있어요.' : impact[op]}</p>`}
       ${withNote && html`<textarea rows=${3} value=${note} required=${op === 'revise'}
         aria-label=${prompt} placeholder=${prompt} aria-describedby=${noteId + '-subject ' + noteId} aria-invalid=${tooLong}
         onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => {
@@ -324,7 +326,7 @@ function Actions({ target, run, askKey, subject, controls, sameScope, journal, s
           disabled=${!enabled || answering() || (op === 'revise' && !note.trim()) || tooLong}
           onClick=${() => void invoke(op)}>${charged
             ? (submits ? '비용·제출 동의하고 ' : '비용 동의하고 ') + labels[op]
-            : op === 'stop' ? '중단 확인' : op === 'show_plans' ? '기획안 열기' : '공개 질문 열기'}</button>
+            : op === 'stop' ? '중단 확인' : op === 'show_plans' ? '기획안 열기' : controls.canCompare ? '선택지 열기' : '공개 질문 열기'}</button>
       </div>
     </section>`
   }

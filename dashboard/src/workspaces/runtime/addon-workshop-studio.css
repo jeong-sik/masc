@@ -1,3 +1,58 @@
+/* Decision cards can also be used inside narrow split panes. Keep the
+   actions side by side when there is room, with no extra nested frames. */
+.lw-answer {
+  min-width: 0;
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+.lw-answer .wk-ask-choices {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--sp-2);
+}
+.lw-answer .wk-ask-choice-card {
+  position: relative;
+  border: 0;
+  background: var(--bg-1);
+  border-radius: var(--radius-sm);
+  padding: var(--sp-3);
+}
+.lw-answer .wk-ask-choice-card[data-selected="true"] {
+  background: var(--bg-3);
+  box-shadow: inset 3px 0 var(--info-fg);
+}
+.lw-answer .wk-ask-choice-card > .wk-chip {
+  position: static;
+  height: auto;
+  min-height: var(--btn-h);
+  white-space: normal;
+  text-align: left;
+  justify-content: flex-start;
+  border: 0;
+  padding-inline: 0;
+  background: transparent;
+  font-size: var(--fs-14);
+  font-weight: 650;
+}
+.lw-answer .wk-ask-choice-card > .wk-chip[aria-pressed="true"] { color: var(--info-fg); }
+.lw-answer .wk-ask-choice-card > .wk-chip[aria-pressed="true"]::before { content: '✓ '; }
+.lw-answer .wk-ask-choice-card > .wk-chip::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.lw-answer .wk-ask-choice-card a { position: relative; }
+.lw-answer .wk-ask-choice-card .wk-prose { color: var(--fg-2); font-size: var(--fs-13); line-height: 1.55; }
+.lw-answer .wk-ask-choice-card .wk-prose p { margin: 0; }
+.lw-answer .btn-primary { height: auto; min-height: var(--btn-h); white-space: normal; max-width: 100%; }
+.lw-baseline { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-2); color: var(--fg-2); }
+.lw-original-move, .lw-move { font-size: var(--fs-13); }
+.lw-move { color: var(--info-fg); font-weight: 600; }
+@container (min-width: 32rem) {
+  .lw-answer .wk-ask-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lw-answer .wk-ask-choice-card:nth-child(3) { grid-column: 1 / -1; }
+}
+@container (min-width: 48rem) {
+  .lw-answer[data-reply="directions"] .wk-ask-choices { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .lw-answer[data-reply="directions"] .wk-ask-choice-card:nth-child(3) { grid-column: auto; }
+}
+
 /* Both the workshop and its decision card can be narrower than the browser. */
 .lw-brief, .lw-action, .lw-report, .lw-reader {
   display: grid;

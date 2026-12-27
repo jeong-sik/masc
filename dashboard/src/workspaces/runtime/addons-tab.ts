@@ -1601,13 +1601,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
         `
         const decision = decisions?.get(ask.ask_id)
         const preview = decision && selectedInstance && offer && html`
-          <${DecisionPreview} key=${JSON.stringify([epoch, selectedInstance.incarnation, decision.run.id])} run=${decision.run}
+          <${DecisionPreview} key=${JSON.stringify([epoch, selectedInstance.incarnation, decision.run.id])} run=${decision.run} original=${decision.original}
             target=${{ epoch, instance: selectedInstance, offer, catalog: workshopCatalog, library: libraryOf(selectedInstance.instance_id, rows),
               enabled: canUseAddons && workshopUnavailable === null && observedWorkshop(selectedInstance.instance_id, payload?.coverage),
               refresh: () => void loadAddons('manual') }} />`
         return html`
           <${AddonAskCard}
-            key=${key} anchor=${decision?.anchor} preview=${preview}
+            key=${key} anchor=${decision?.anchor} preview=${preview} reply=${decision?.reply}
             ask=${ask}
             canAnswer=${canAdminAddons}
             ownScreen=${boardOfAsk(ask)}

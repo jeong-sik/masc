@@ -1,0 +1,11 @@
+<style>
+  .field { display: grid; gap: var(--gap-tight); font-size: var(--note-size); color: var(--ink-soft) }
+  .field input { font-size: var(--text-size); color: var(--ink); min-width: 0; padding: .6em .75em; background: var(--paper); border: 1px solid var(--rule); border-radius: var(--radius-control) }
+  .field input::placeholder { color: var(--ink-soft); opacity: 1 }
+  .field input:hover { border-color: var(--ink) }
+  .field input:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px }
+  .field input:disabled { background: var(--paper-alt); border-style: dashed }
+  .field .why { display: none; color: var(--wrong) }
+  .field:has([aria-invalid="true"], :user-invalid) { & input { border-color: var(--wrong) } & .why { display: block } }
+</style>
+<label class="field">{label}<input name="{name}" type="{type=text}" value="{value}" placeholder="{hint}"><span class="why">{why}</span></label>

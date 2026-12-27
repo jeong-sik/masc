@@ -24,9 +24,8 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: font-lines }
-          - { os: macos-26, what: font-lines }
-          - { os: ubuntu-24.04, what: own-size }
+          - { os: ubuntu-24.04, what: kit }
+          - { os: ubuntu-24.04, what: planted-count }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

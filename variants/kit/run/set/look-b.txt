@@ -1,0 +1,24 @@
+foundation night-desk "read at a desk with one lamp"
+  screen = 360px..1440px
+  colour
+    paper       = #ffffff
+    ink         = #111111
+    paper.alt   = #e9edf5
+    ink.soft    = #4b5160
+    rule        = #111111
+    accent      = #1f3fd1
+    accent.deep = #142c9c
+    accent.ink  = #ffffff
+    wrong       = #c2185b
+  type
+    text.face   = "Noto Serif CJK KR", "AppleMyungjo", serif
+    text.lead   = 1.4
+  scale
+    text.size   = 18px
+    note.size   = 14px
+  space
+    gap.tight   = 4px
+    gap         = 14px
+  shape
+    radius.control = 0px
+  keep contrast(ink, paper) >= 7

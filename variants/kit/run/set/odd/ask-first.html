@@ -1,0 +1,6 @@
+<style>
+  .ask { width: 300px; padding: 20px; color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: var(--radius-control); &::backdrop { background: rgb(0 0 0 / .4) } }
+  .ask p { padding-bottom: var(--gap) }
+  .ask-go { text-decoration: underline }
+</style>
+<button class="ask-go" type="button" commandfor="{id}" command="show-modal">{words}</button><dialog class="ask" id="{id}" aria-labelledby="{id}-says"><p id="{id}-says"><slot></slot></p><form method="dialog"><button>그대로 둘게요</button></form></dialog>

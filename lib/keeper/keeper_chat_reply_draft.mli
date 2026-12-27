@@ -94,6 +94,17 @@ val delivery : reviewed:bool -> t -> delivery
     the files that the run produced, and a restart retires them. Only nonblank
     text can own a response. *)
 
+(** A run can retry, replace a stream or change provider responses many
+    times. Only its first acknowledged text preview contributes a sample.
+    A pacing attempt, a card, a terminal answer or an uncertain write
+    cannot confirm a preview. The timer belongs to one adapter. *)
+module First_preview : sig
+  type t
+  val create : [ `Slack | `Discord ] -> t
+  val run_started : t -> unit
+  val acknowledged : t -> unit
+end
+
 (** One stream's write budget. Clock readings and provider instructions
     enter at the edge. A local batching interval can only skip previews. *)
 module Pacing : sig

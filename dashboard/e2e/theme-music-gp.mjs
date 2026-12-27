@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { importer } from '@coderline/alphatab'
+import { resizeDashboard } from './theme-inspection.mjs'
 
 // Exercise real archive editing, renderer bounds and playback expansion with
 // an in-memory project. No library, hardware access or Keeper is involved.
@@ -35,6 +36,7 @@ function openGp(modules) {
   host.style.cssText = 'position:fixed;inset:0;z-index:var(--z-overlay);overflow:auto'
   document.body.append(host)
   const results = { imports: 0 }
+  const drawnWidths = new WeakMap()
   const close = mountStudio(host, {
     project: song.id, signal: new AbortController().signal, notationEngine: engine,
     loadScoreArchive: async () => zip, scoreFontUrl: base + 'Bravura.woff2',
@@ -71,7 +73,8 @@ function openGp(modules) {
         settings.display.resources[role] = new engine.model.Color(...ctx.getImageData(0, 0, 1, 1).data)
       }
       const renderer = new engine.rendering.ScoreRenderer(settings)
-      renderer.width = Math.max(target.clientWidth, 360)
+      const width = target.clientWidth
+      renderer.width = Math.max(width, 360)
       target.replaceChildren()
       const boxes = new Map()
       const draw = event => {
@@ -93,6 +96,7 @@ function openGp(modules) {
           boxes.set(bar.index, bounds.visualBounds)
           if (visit) for (const staff of bounds.bars) for (const beat of staff.beats) visit(beat)
         }
+        drawnWidths.set(target, width)
         return boxes
       } finally { renderer.destroy() }
     },
@@ -110,7 +114,7 @@ function openGp(modules) {
       return { id: 'copy', title: 'Copy' }
     },
   })
-  return { host, close, results, blackHead: String.fromCodePoint(engine.model.MusicFontSymbol.NoteheadBlack) }
+  return { host, close, results, drawnWidths, blackHead: String.fromCodePoint(engine.model.MusicFontSymbol.NoteheadBlack) }
 }
 
 async function download(page, button, extension) {
@@ -290,6 +294,25 @@ async function checkWriting(page, studio, dialog, pick, action, control, directo
   console.info(size, 'GP fret entry, custom command, transpose, piano, track move and deletion passed')
 }
 
+async function checkSheetResize(page, app, selector) {
+  const original = page.viewportSize()
+  const widths = []
+  // Exercise both surfaces through their real layout. The scrollbar can
+  // change the usable width again when the renderer replaces its SVG.
+  for (const viewport of [null, { ...original, width: original.width < 800 ? 1280 : 800 }, original]) {
+    if (viewport) await resizeDashboard(page, viewport)
+    const frame = await page.waitForFunction(({ app, selector, previous }) => {
+      const sheet = app.host.querySelector(selector)
+      const width = sheet.clientWidth
+      return width && width !== previous && app.drawnWidths.get(sheet) === width
+        && sheet.querySelector('svg') && width
+    }, { app, selector, previous: widths.at(-1) })
+    try { widths.push(await frame.jsonValue()) }
+    finally { await frame.dispose() }
+  }
+  console.info('GP sheet widths', selector, widths)
+}
+
 export async function checkGpEditor(page, url, directory, size) {
   const modules = await page.evaluateHandle(gpModules, url)
   let app
@@ -305,10 +328,12 @@ export async function checkGpEditor(page, url, directory, size) {
       if (message) throw new Error('Opening Study.gp: ' + message)
       return false
     }, modules)
+    await checkSheetResize(page, app, '[data-el=score]')
     await studio.locator('[data-el=gpEditor]').click()
     const dialog = studio.locator('.ms-gp-editor[open]')
     await dialog.locator('[data-gp=paper] svg').first().waitFor()
     await dialog.locator('.ms-gp-selected-note').waitFor()
+    await checkSheetResize(page, app, '[data-gp=paper]')
     for (const key of ['save', 'close']) {
       const button = await pick(key).boundingBox()
       assert(button.x >= 0 && button.x + button.width <= page.viewportSize().width)

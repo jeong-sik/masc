@@ -25,6 +25,7 @@ on:
           - chromium
           - firefox
           - webkit
+          - webkit-macos
 
       candidate_sha:
         description: Candidate source SHA (required for exec shim and Ego/installable runtime; optional for macOS runtime)
@@ -53,11 +54,11 @@ jobs:
   dashboard-looks:
     if: inputs.target == 'dashboard-looks'
     name: Exercise dashboard themes in ${{ inputs.dashboard_browser }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.dashboard_browser == 'webkit-macos' && 'macos-26' || 'ubuntu-24.04' }}
     # Keep the full set of animated desktop routes on Playwright WebKit.
-    timeout-minutes: ${{ inputs.dashboard_browser == 'webkit' && 60 || 30 }}
+    timeout-minutes: ${{ startsWith(inputs.dashboard_browser, 'webkit') && 60 || 30 }}
     env:
-      DASHBOARD_BROWSER: ${{ inputs.dashboard_browser }}
+      DASHBOARD_BROWSER: ${{ inputs.dashboard_browser == 'webkit-macos' && 'webkit' || inputs.dashboard_browser }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,8 +76,13 @@ jobs:
           corepack enable && corepack prepare pnpm@12.26.0 --activate
           pnpm install --frozen-lockfile
           pnpm build
-          pnpm exec playwright install --with-deps "$DASHBOARD_BROWSER"
+          if [ "$RUNNER_OS" = Linux ]; then
+            pnpm exec playwright install --with-deps "$DASHBOARD_BROWSER"
+          else
+            pnpm exec playwright install "$DASHBOARD_BROWSER"
+          fi
       - name: Provide Korean fonts for the screenshots
+        if: runner.os == 'Linux'
         working-directory: ${{ runner.temp }}
         run: |
           apt-get download fonts-noto-cjk

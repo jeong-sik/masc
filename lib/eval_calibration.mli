@@ -56,9 +56,8 @@ type stored_record =
   | Verdict of verdict_record
   | Label of label_record
 
-(** The newest rows of the store, oldest first. [unreadable_rows] counts the
-    rows of the window {!stored_record_of_json} refused; they are in neither
-    list. *)
+(** The newest rows of the store, oldest first. [unreadable_rows] counts
+    malformed JSON and rows the record decoder refused. *)
 type window = {
   verdicts : verdict_record list;
   labels : label_record list;
@@ -69,6 +68,10 @@ type divergence_scan = {
   divergences : divergence list;
   unreadable_rows : int;  (** As in {!window}. *)
 }
+
+type examples_unavailable =
+  | Read_failed of Dated_jsonl.read_error
+  | Incomplete_history of int
 
 type correct_verdict =
   | Verdict_approve
@@ -134,21 +137,31 @@ val stored_record_of_json : Yojson.Safe.t -> (stored_record, string) result
     a verdict, label or record type outside the current vocabulary is an
     [Error] naming the key. A key no writer writes is not looked at. *)
 
-val read_window :
-  ?since:string -> ?until:string -> base_path:string -> max_rows:int -> unit -> window
-(** Decode at most the newest [max_rows] rows, within the ["YYYY-MM-DD"] date
-    filters when given. Every reader of the store goes through this. *)
+type history
+
+val read_history :
+  ?since:string -> ?until:string -> base_path:string -> max_rows:int -> unit ->
+  (history, Dated_jsonl.read_error) result
+(** Read the newest [max_rows] physical rows within the inclusive UTC dates
+    supplied. A missing store has no entries. A failed read has no answer. *)
+
+val window : ?max_rows:int -> history -> window
+(** Select the newest [max_rows] rows before separating verdicts and labels.
+    Omit the limit for all rows from the same read. *)
 
 (** {1 Analysis} *)
 
 val find_divergences :
-  ?since:string -> ?until:string -> base_path:string -> unit -> divergence_scan
+  ?since:string -> ?until:string -> base_path:string -> unit ->
+  (divergence_scan, Dated_jsonl.read_error) result
 (** Find cases where evaluator and human verdicts disagree.
     Date filters use ["YYYY-MM-DD"] format. *)
 
-val select_examples : base_path:string -> max_examples:int -> calibration_example list
+val select_examples : base_path:string -> max_examples:int ->
+  (calibration_example list, examples_unavailable) result
 (** Select few-shot calibration examples from recent divergences.
-    Prioritizes false positives (evaluator approve + human reject). *)
+    Prioritizes false positives (evaluator approve + human reject). An incomplete
+    read cannot establish which human verdict is current. *)
 
 val format_few_shot_block : calibration_example list -> string
 (** Format examples into a text block for prompt injection.

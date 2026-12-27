@@ -1214,13 +1214,21 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                judge as a few-shot example, false positives first. Filled
                here, where the ledger and the snapshot are read, so the
                question picker stays a pure mapping. *)
+            let few_shot_block =
+              match Eval_calibration.select_examples
+                      ~base_path:runtime.config.base_path ~max_examples:judge_few_shot_examples with
+              | Ok examples -> Eval_calibration.format_few_shot_block examples
+              | Error (Eval_calibration.Read_failed error) ->
+                Log.Misc.warn "review without calibration examples: %s"
+                  (Dated_jsonl.read_error_to_string error);
+                ""
+              | Error (Eval_calibration.Incomplete_history count) ->
+                Log.Misc.warn "review without calibration examples: %d unreadable verdict or label rows" count;
+                ""
+            in
             let question =
               { prepared.question with
-                Task.Anti_rationalization.few_shot_block =
-                  Eval_calibration.format_few_shot_block
-                    (Eval_calibration.select_examples
-                       ~base_path:runtime.config.base_path
-                       ~max_examples:judge_few_shot_examples)
+                Task.Anti_rationalization.few_shot_block = few_shot_block
               ; evidence_posture =
                   evidence_posture_of_snapshot prepared.evidence_access
                 (* The Task is the one awaiting this verification. Only a

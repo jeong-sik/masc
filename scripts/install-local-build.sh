@@ -246,6 +246,7 @@ fi
 primary_asset=""
 primary_exe=""
 preflight_helper_exe=""
+preflight_gate=""
 core_dune_targets=()
 core_dune_companion_assets=()
 core_dune_companion_exes=()
@@ -287,7 +288,7 @@ except (OSError, json.JSONDecodeError) as exc:
     print(f"install-local-build: cannot read {path}: {exc}", file=sys.stderr)
     sys.exit(1)
 if not isinstance(data, dict) or data.get("schema") != "masc.release-companions.v1":
-    print(f"install-local-build: unsupported schema in {path}: {data.get('schema')!r}", file=sys.stderr)
+    print(f"install-local-build: unsupported schema in {path}", file=sys.stderr)
     sys.exit(1)
 entries = data.get("executables")
 if not isinstance(entries, list) or not entries:
@@ -329,8 +330,8 @@ for entry in entries:
     seen_assets.add(asset)
     seen_targets.add(target)
     if kind == "primary":
-        if builder != "dune":
-            print(f"install-local-build: primary executable must use dune in {path}", file=sys.stderr)
+        if builder != "dune" or asset != "masc":
+            print(f"install-local-build: primary executable must be masc built by dune in {path}", file=sys.stderr)
             sys.exit(1)
         primaries += 1
     print(f"{kind}\t{builder}\t{asset}\t{target}")
@@ -373,11 +374,14 @@ PY
       script)
         script_companion_assets+=("$asset")
         script_companion_targets+=("$target")
+        if [ "$asset" = "masc-check-runtime-deployment-preflight" ]; then
+          preflight_gate="$repo/$target"
+        fi
         ;;
     esac
   done <<< "$parsed"
-  if [ -z "$primary_exe" ] || [ -z "$preflight_helper_exe" ]; then
-    echo "install-local-build: $manifest is missing primary or deployment preflight helper entry; nothing installed" >&2
+  if [ -z "$primary_exe" ] || [ -z "$preflight_helper_exe" ] || [ -z "$preflight_gate" ]; then
+    echo "install-local-build: $manifest is missing the primary, deployment preflight helper or gate; nothing installed" >&2
     exit 2
   fi
   for expected in "${browser_addon_asset_names[@]}"; do
@@ -594,8 +598,16 @@ for exe in ${core_dune_companion_exes[@]+"${core_dune_companion_exes[@]}"}; do
   if [ "$exe" = "$preflight_helper_exe" ]; then
     continue
   fi
-  if [ ! -x "$build_dir/$exe" ]; then
+  if [ ! -f "$build_dir/$exe" ] || [ ! -x "$build_dir/$exe" ]; then
     echo "install-local-build: missing executable $build_dir/$exe; nothing installed" >&2
+    exit 1
+  fi
+done
+# A new workspace skips the runtime check but installs every script.
+# Refuse an incomplete checkout before replacing the server or any worker.
+for target in "${script_companion_targets[@]}"; do
+  if [ ! -f "$repo/$target" ] || [ ! -r "$repo/$target" ]; then
+    echo "install-local-build: missing or unreadable script $repo/$target; nothing installed" >&2
     exit 1
   fi
 done
@@ -604,7 +616,7 @@ if [ "$skip_build" = true ]; then
 else
   build_hint="Build it into $build_dir."
 fi
-if [ ! -x "$preflight_helper" ]; then
+if [ ! -f "$preflight_helper" ] || [ ! -x "$preflight_helper" ]; then
   echo "install-local-build: runtime.toml not checked: $preflight_helper is missing; nothing installed. $build_hint" >&2
   exit 2
 else
@@ -717,7 +729,7 @@ PY
       if [ "$workspace_kind" = directory ]; then
         echo "install-local-build: checking runtime.toml of $workspace_root (workspace from $workspace_source)"
         MASC_DEPLOYMENT_PREFLIGHT_HELPER="$preflight_helper" \
-          "$repo/scripts/check-runtime-deployment-preflight.sh" \
+          "$preflight_gate" \
           --base-path "$workspace_root" \
           --runtime-config-only
       else
@@ -829,14 +841,14 @@ PY
 }
 
 # Stops the install when the guest exec shim $1, which declares $2, must be
-# rebuilt to declare $3, the source of $build_dir/main_eio.exe, and $repo is
+# rebuilt to declare $3, the source of the server binary, and $repo is
 # not that source: a shim built from it would be refused too. Runs in the
 # subshell that calls it.
 require_guest_shim_buildable() {
   local shim=$1 installed_source=$2 required_source=$3
   local from_command skip_value arg from_hint remove_hint checkout_source
   # The new shim declares the identity of $repo as it is when build-shim.sh
-  # starts, so a checkout that no longer is the source of main_eio.exe can only
+  # starts, so a checkout that no longer is the source of the server can only
   # build a shim this server refuses. That happens when another session pulls
   # the shared checkout during the Dune build, or when --build-dir holds
   # another checkout's build. Stop here, before Docker prepares an image and
@@ -859,11 +871,11 @@ require_guest_shim_buildable() {
   from_hint=$(printf 'git -C %q fetch origin main &&' "$repo"; printf ' %q' "${from_command[@]}")
   remove_hint="A workspace that runs no microVM Keeper needs no shim: remove $shim and install again."
   if ! checkout_source=$(dashboard_checkout_source_identity "$repo"); then
-    echo "install-local-build: guest exec shim $shim declares $installed_source, and a shim built from $repo cannot declare $required_source, the source of $build_dir/main_eio.exe, because $repo declares no source identity; nothing installed. $remove_hint" >&2
+    echo "install-local-build: guest exec shim $shim declares $installed_source, and a shim built from $repo cannot declare $required_source, the source of $build_dir/$primary_exe, because $repo declares no source identity; nothing installed. $remove_hint" >&2
     exit 1
   fi
   if [ "$checkout_source" != "$required_source" ]; then
-    echo "install-local-build: guest exec shim $shim declares $installed_source and must be rebuilt to declare $required_source, the source of $build_dir/main_eio.exe, but $repo is now $checkout_source, so a shim built from it would be refused too; nothing installed. The checkout changed after main_eio.exe was built, or that build comes from another checkout. $remove_hint Otherwise install from the deploy worktree, which only --from moves: $from_hint" >&2
+    echo "install-local-build: guest exec shim $shim declares $installed_source and must be rebuilt to declare $required_source, the source of $build_dir/$primary_exe, but $repo is now $checkout_source, so a shim built from it would be refused too; nothing installed. The checkout changed after $primary_exe was built, or that build comes from another checkout. $remove_hint Otherwise install from the deploy worktree, which only --from moves: $from_hint" >&2
     exit 1
   fi
 }
@@ -886,7 +898,7 @@ checkout_guest_shim() (
   # says where the bytes came from, and whether this build's server runs them
   # is the identity they declare, read below.
   if ! required_source=$(source_identity_of "$1"); then
-    echo "install-local-build: $build_dir/main_eio.exe does not declare exactly one source identity (found: $required_source), so its server refuses every guest exec shim, $shim too; nothing installed" >&2
+    echo "install-local-build: $build_dir/$primary_exe does not declare exactly one source identity (found: $required_source), so its server refuses every guest exec shim, $shim too; nothing installed" >&2
     exit 1
   fi
   if installed_source=$(source_identity_of "$shim") && [ "$installed_source" = "$required_source" ]; then
@@ -998,7 +1010,7 @@ checkout_guest_shim() (
   # into place, not from the build directory, which build-shim.sh leaves
   # writable by everyone.
   if ! built_source=$(source_identity_of "$staged") || [ "$built_source" != "$required_source" ]; then
-    refuse "The shim built from $repo declares $built_source instead: the checkout changed after $build_dir/main_eio.exe was built, or that build comes from another checkout. Install again with --from origin/main, which builds in the deploy worktree that only --from moves"
+    refuse "The shim built from $repo declares $built_source instead: the checkout changed after $build_dir/$primary_exe was built, or that build comes from another checkout. Install again with --from origin/main, which builds in the deploy worktree that only --from moves"
   fi
   # One copy of the shim being replaced, so installs do not pile up copies.
   # Files that other hands left here are not this step's to remove.
@@ -1106,7 +1118,7 @@ require_guest_shim_buildable_early() (
   fi
   require_guest_shim_buildable "$shim" "$installed_source" "$required_source"
 )
-require_guest_shim_buildable_early "$build_dir/main_eio.exe"
+require_guest_shim_buildable_early "$build_dir/$primary_exe"
 # A build we own can prepare its Dashboard in the same checkout, including
 # modified local checkouts and the detached --from worktree. Reuse a matching
 # prefix bundle under the same lock that protects its publication. When
@@ -1117,7 +1129,7 @@ require_guest_shim_buildable_early "$build_dir/main_eio.exe"
 dashboard_bundle="$repo/assets/dashboard"
 if [ "$skip_build" = false ] && [ "$build_dir_given" = false ] &&
    [ -f "$repo/dashboard/package.json" ] &&
-   server_source=$(source_identity_of "$build_dir/main_eio.exe" 2>/dev/null) &&
+   server_source=$(source_identity_of "$build_dir/$primary_exe" 2>/dev/null) &&
    [ "$(dashboard_bundle_source_identity "$prefix/assets/dashboard")" != "$server_source" ]; then
   if ! checkout_source=$(dashboard_checkout_source_identity "$repo"); then
     echo "install-local-build: WARN could not determine checkout source identity; the Dashboard is built from the checkout" >&2

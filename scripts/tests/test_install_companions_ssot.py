@@ -1,21 +1,14 @@
 #!/usr/bin/env python3
-"""Parity and dynamic SSOT tests for release companion lists in install scripts.
+"""Exercise local companion selection and replacement in an isolated checkout.
 
-Verifies that:
-- scripts/install.sh's standalone uninstall list and install_release_companion
-  calls stay in lockstep with scripts/release-companions.json, and its source
-  uninstall list covers install-local-build.sh's machine workers.
-- scripts/install-local-build.sh derives primary and companion build targets
-  and installation copies directly from scripts/release-companions.json, picks
-  up newly added manifest companions without script edits, and fails closed
-  when the manifest is missing or malformed.
+test_release_companion_consistency.py covers the default Dune targets and
+the release install and uninstall lists.
 """
 from __future__ import annotations
 
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import tempfile
@@ -28,17 +21,6 @@ LOCAL_INSTALL_SH = REPO / "scripts/install-local-build.sh"
 DASHBOARD_LIB = REPO / "scripts/lib/install-dashboard-beside-binary.sh"
 PREFLIGHT_SCRIPT = REPO / "scripts/check-runtime-deployment-preflight.sh"
 BROWSER_ADDON_ASSETS = frozenset({"masc-native-addon-launcher", "masc-browser-addon-worker"})
-
-
-def _load_manifest(path: Path = MANIFEST) -> tuple[list[dict], list[str], set[str], list[str]]:
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if data.get("schema") != "masc.release-companions.v1":
-        raise AssertionError(f"{path}: unexpected schema {data.get('schema')!r}")
-    entries = data["executables"]
-    names = [entry["asset_name"] for entry in entries]
-    companions = {entry["asset_name"] for entry in entries if entry["kind"] == "companion"}
-    dune_targets = [entry["build_target"] for entry in entries if entry["builder"] == "dune"]
-    return entries, names, companions, dune_targets
 
 
 def _executable(path: Path, body: str = "echo ok") -> Path:
@@ -67,13 +49,40 @@ def _preflight_helper(build: Path) -> Path:
     return path
 
 
-def _fixture_checkout(root: Path, manifest_data: dict) -> tuple[Path, Path]:
+def _fixture_checkout(root: Path) -> tuple[Path, Path]:
     checkout = root / "checkout"
     scripts = checkout / "scripts"
     (scripts / "lib").mkdir(parents=True)
     shutil.copy2(LOCAL_INSTALL_SH, scripts / "install-local-build.sh")
     shutil.copy2(DASHBOARD_LIB, scripts / "lib/install-dashboard-beside-binary.sh")
-    shutil.copy2(PREFLIGHT_SCRIPT, scripts / "check-runtime-deployment-preflight.sh")
+    # Use different source names for the server and the gate.
+    shutil.copy2(PREFLIGHT_SCRIPT, scripts / "fixture-gate.sh")
+    manifest_data = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    for entry in manifest_data["executables"]:
+        if entry["kind"] == "primary":
+            entry["build_target"] = "bin/fixture_server.exe"
+        elif entry["asset_name"] == "masc-check-runtime-deployment-preflight":
+            entry["build_target"] = "scripts/fixture-gate.sh"
+    manifest_data["executables"].extend([
+        {
+            "asset_name": "masc-extra-tool",
+            "build_target": "bin/masc_extra_tool.exe",
+            "kind": "companion",
+            "builder": "dune",
+            "macos_notice": True,
+            "glibc_checked": True,
+            "otool_checked": True,
+        },
+        {
+            "asset_name": "masc-extra-script",
+            "build_target": "scripts/extra-script.sh",
+            "kind": "companion",
+            "builder": "script",
+            "macos_notice": False,
+            "glibc_checked": False,
+            "otool_checked": False,
+        },
+    ])
     (scripts / "release-companions.json").write_text(
         json.dumps(manifest_data, indent=2) + "\n", encoding="utf-8"
     )
@@ -89,147 +98,88 @@ def _fixture_checkout(root: Path, manifest_data: dict) -> tuple[Path, Path]:
 
 
 class InstallScriptsCompanionsSsotTests(unittest.TestCase):
-    maxDiff = None
+    def test_optional_workers_follow_the_requested_build(self) -> None:
+        entries = json.loads(MANIFEST.read_text(encoding="utf-8"))["executables"]
+        dune = tuple(entry for entry in entries if entry["builder"] == "dune")
 
-    def test_install_sh_matches_release_companions_manifest_and_machine_workers(self):
-        _, manifest_names, manifest_companions, _ = _load_manifest()
-        install_text = INSTALL_SH.read_text(encoding="utf-8")
+        def targets(option: str) -> list[str]:
+            output = subprocess.check_output(
+                ["bash", str(LOCAL_INSTALL_SH), "--print-build-targets", option], text=True
+            )
+            return [line.removeprefix("./") for line in output.splitlines()]
 
-        uninstall_match = re.search(
-            r"^uninstall_masc\(\) \{.*?^  for name in ([^;]+); do", install_text, re.S | re.M
+        self.assertEqual(
+            targets("--no-browser-addon"),
+            [entry["build_target"] for entry in dune if entry["asset_name"] not in BROWSER_ADDON_ASSETS],
         )
-        self.assertIsNotNone(uninstall_match, "missing release uninstall loop in scripts/install.sh")
-        assert uninstall_match is not None
-        uninstall_names = uninstall_match.group(1).split()
-        self.assertEqual(len(uninstall_names), len(set(uninstall_names)))
-        self.assertEqual(sorted(uninstall_names), sorted(manifest_names))
-
-        assets = dict(re.findall(r'^([A-Z_]+)="([a-z0-9-]+)-\$PLATFORM_SUFFIX"$', install_text, re.M))
-        destinations = dict(re.findall(r'^([A-Z_]+)="\$PREFIX/([a-z0-9-]+)"$', install_text, re.M))
-        installed_companions: list[str] = []
-        for asset_var, dest_var in re.findall(
-            r'^install_release_companion "\$([A-Z_]+)" "\$([A-Z_]+)"$', install_text, re.M
-        ):
-            self.assertIn(asset_var, assets, f"undefined asset var {asset_var}")
-            self.assertIn(dest_var, destinations, f"undefined dest var {dest_var}")
-            self.assertEqual(assets[asset_var], destinations[dest_var])
-            installed_companions.append(destinations[dest_var])
-        self.assertEqual(len(installed_companions), len(set(installed_companions)))
-        self.assertEqual(set(installed_companions), manifest_companions)
-
-        # Ensure install.sh's source-checkout uninstall list covers every machine worker
-        # declared by install-local-build.sh.
-        local_text = LOCAL_INSTALL_SH.read_text(encoding="utf-8")
-        mw_match = re.search(r"^machine_worker_programs=\(([^)]+)\)", local_text, re.M)
-        self.assertIsNotNone(mw_match)
-        assert mw_match is not None
-        machine_worker_assets = {name.replace("_", "-") for name in mw_match.group(1).split()}
-        source_loops = re.findall(r"^  for name in ([^;]+); do", install_text, re.M)
-        self.assertGreaterEqual(len(source_loops), 2)
-        source_uninstall = set(source_loops[1].split())
-        self.assertTrue(
-            machine_worker_assets.issubset(source_uninstall),
-            f"install.sh source uninstall {sorted(source_uninstall)} misses {sorted(machine_worker_assets)}",
-        )
-
-    def test_install_local_build_print_build_targets_matches_manifest(self):
-        entries, _, _, dune_targets = _load_manifest()
-        env = dict(os.environ)
-
-        default = subprocess.run(
-            ["bash", str(LOCAL_INSTALL_SH), "--print-build-targets"],
-            env=env, capture_output=True, text=True, check=True,
-        )
-        default_targets = [line.removeprefix("./") for line in default.stdout.splitlines()]
-        self.assertEqual(len(default_targets), len(set(default_targets)))
-        self.assertEqual(set(default_targets), set(dune_targets))
-
-        no_browser = subprocess.run(
-            ["bash", str(LOCAL_INSTALL_SH), "--print-build-targets", "--no-browser-addon"],
-            env=env, capture_output=True, text=True, check=True,
-        )
-        no_browser_targets = [line.removeprefix("./") for line in no_browser.stdout.splitlines()]
-        expected_no_browser = [
-            entry["build_target"]
-            for entry in entries
-            if entry["builder"] == "dune" and entry["asset_name"] not in BROWSER_ADDON_ASSETS
-        ]
-        self.assertEqual(no_browser_targets, expected_no_browser)
-
-    def test_install_local_build_dynamically_honors_manifest_additions(self):
-        base_manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-        mutated = json.loads(json.dumps(base_manifest))
-        mutated["executables"].extend([
-            {
-                "asset_name": "masc-extra-tool",
-                "build_target": "bin/masc_extra_tool.exe",
-                "kind": "companion",
-                "builder": "dune",
-                "macos_notice": True,
-                "glibc_checked": True,
-                "otool_checked": True,
-            },
-            {
-                "asset_name": "masc-extra-script",
-                "build_target": "scripts/extra-script.sh",
-                "kind": "companion",
-                "builder": "script",
-                "macos_notice": False,
-                "glibc_checked": False,
-                "otool_checked": False,
-            },
-        ])
+        workers = set(targets("--machine-workers")) - {entry["build_target"] for entry in dune}
+        self.assertTrue(workers)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
-            checkout, build = _fixture_checkout(root, mutated)
-            _executable(checkout / "scripts/extra-script.sh", "echo extra-script")
+            prefix = root / "bin"
+            prefix.mkdir()
+            for target in workers:
+                (prefix / Path(target).stem.replace("_", "-")).write_bytes(b"worker")
+            subprocess.run(
+                ["bash", str(INSTALL_SH), "--uninstall", "--prefix", str(prefix)],
+                env={"HOME": str(root), "PATH": os.environ["PATH"]}, cwd=root,
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(list(prefix.iterdir()), [])
+
+    def test_install_local_build_dynamically_honors_manifest_additions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            checkout, build = _fixture_checkout(root)
             script = checkout / "scripts/install-local-build.sh"
+            extra = checkout / "scripts/extra-script.sh"
+            tool = build / "masc_extra_tool.exe"
+            base = root / "workspace"
+            prefix = root / "bin"
 
-            targets_out = subprocess.check_output(
-                ["bash", str(script), "--print-build-targets"], text=True
-            ).splitlines()
-            self.assertIn("./bin/masc_extra_tool.exe", targets_out)
+            def install() -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    ["bash", str(script), "--skip-build", "--build-dir", str(build),
+                     "--prefix", str(prefix), "--base-path", str(base)],
+                    cwd=root, capture_output=True, text=True,
+                    env={"HOME": str(root), "PATH": os.environ["PATH"], "MASC_DUNE_LOCK_HELD": "1"},
+                )
 
-            # Missing the newly declared Dune companion must fail closed before installing anything.
-            (build / "masc_extra_tool.exe").unlink()
-            missing_prefix = root / "prefix-missing"
-            base = root / "new-workspace"
-            failed = subprocess.run(
-                [
-                    "bash", str(script), "--skip-build", "--build-dir", str(build),
-                    "--prefix", str(missing_prefix), "--base-path", str(base),
-                ],
-                env=dict(os.environ, MASC_DUNE_LOCK_HELD="1"),
-                capture_output=True, text=True,
-            )
+            targets = subprocess.check_output(["bash", str(script), "--print-build-targets"], text=True)
+            self.assertIn("./bin/masc_extra_tool.exe", targets.splitlines())
+            _executable(extra, "echo extra-script")
+            saved_tool = tool.rename(root / tool.name)
+            failed = install()
             self.assertNotEqual(failed.returncode, 0)
-            self.assertIn("masc_extra_tool.exe", failed.stderr)
-            self.assertFalse(missing_prefix.exists())
+            self.assertIn(tool.name, failed.stderr)
+            self.assertFalse(prefix.exists())
+            saved_tool.rename(tool)
 
-            # Restoring the companion installs both new manifest entries automatically.
-            _executable(build / "masc_extra_tool.exe", "echo extra-tool")
-            prefix = root / "prefix-ok"
-            ok = subprocess.run(
-                [
-                    "bash", str(script), "--skip-build", "--build-dir", str(build),
-                    "--prefix", str(prefix), "--base-path", str(base),
-                ],
-                env=dict(os.environ, MASC_DUNE_LOCK_HELD="1"),
-                capture_output=True, text=True,
-            )
-            self.assertEqual(ok.returncode, 0, ok.stderr)
-            self.assertEqual(
-                (prefix / "masc-extra-tool").read_bytes(),
-                (build / "masc_extra_tool.exe").read_bytes(),
-            )
-            self.assertEqual(
-                (prefix / "masc-extra-script").read_bytes(),
-                (checkout / "scripts/extra-script.sh").read_bytes(),
-            )
-            self.assertIn("masc-extra-tool", ok.stdout)
-            self.assertIn("masc-extra-script", ok.stdout)
+            # A new workspace needs no runtime check. It still needs all scripts.
+            prefix.mkdir()
+            old = {"masc": b"old server", "masc-addon-worker": b"old worker"}
+            for name, content in old.items():
+                (prefix / name).write_bytes(content)
+            saved_script = extra.rename(root / extra.name)
+            failed = install()
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn(extra.name, failed.stderr)
+            self.assertEqual({file.name: file.read_bytes() for file in prefix.iterdir()}, old)
 
-    def test_install_local_build_fails_closed_on_missing_or_invalid_manifest(self):
+            saved_script.rename(extra)
+            base.mkdir()
+            result = install()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for asset, source in (
+                ("masc", build / "fixture_server.exe"),
+                ("masc-addon-worker", build / "masc_addon_worker.exe"),
+                ("masc-check-runtime-deployment-preflight", checkout / "scripts/fixture-gate.sh"),
+                ("masc-extra-tool", tool),
+                ("masc-extra-script", extra),
+            ):
+                self.assertEqual((prefix / asset).read_bytes(), source.read_bytes(), asset)
+
+    def test_install_local_build_fails_closed_on_missing_or_invalid_manifest(self) -> None:
         for case in ("missing", "bad_json", "bad_schema"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp).resolve()

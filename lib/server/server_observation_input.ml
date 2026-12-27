@@ -184,11 +184,11 @@ let of_event (event : Sse.external_event) =
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 ;;
 
-let subscribe ~sw ~base_path ?observer_instance_id notify =
+let subscribe ~sw ~base_path notify =
   let canonical_masc_root =
     Fs_compat.realpath_lenient (Common.masc_dir_from_base_path ~base_path) in
   let unsubscribe = Sse.subscribe_publication_inputs
-      ?observer_instance_id (fun event -> Option.iter notify (of_event event)) in
+      (fun event -> Option.iter notify (of_event event)) in
   let unsubscribe_gaps = Telemetry_coverage_gap.subscribe_changed
       (fun ~canonical_masc_root:written ->
         if String.equal canonical_masc_root written then notify Telemetry_gap) in

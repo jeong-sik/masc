@@ -157,7 +157,7 @@ let logged_by ~path publish =
   in
   (match publish () with
    | Skill_catalog_snapshot_service.Published _ -> ()
-   | Unchanged _ | Workspace_retired -> fail "fixture config was not published");
+   | Unchanged _ -> fail "fixture config was not published");
   Log.Ring.recent ~since_seq ~order:`Oldest_first ~module_filter:"Server" ()
   |> List.filter (fun (entry : Log.Ring.entry) ->
     String_util.contains_substring entry.message ("(file: " ^ path ^ ")"))

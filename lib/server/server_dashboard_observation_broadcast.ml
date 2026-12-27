@@ -144,7 +144,6 @@ let install ~(config : Workspace.config) ~sw ~mono_clock =
     unsubscribe_accounts ();
     unsubscribe_personal_keepers ());
   Input.subscribe ~sw ~base_path
-    ~observer_instance_id:Server_observer_instance.id
     (fun input ->
       List.iter (fun payload -> enqueue (Commit.Workspace { base_path; payload }))
         (observations input))

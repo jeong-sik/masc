@@ -45,11 +45,7 @@ let config sources =
   ^ sources
 ;;
 
-let snapshot = function
-  | Service.Published snapshot
-  | Unchanged snapshot -> snapshot
-  | Workspace_retired -> fail "workspace retired during snapshot fixture"
-;;
+let snapshot = Service.published_snapshot
 
 let workspace base_path =
   match Service.workspace_of_base_path ~base_path with
@@ -157,7 +153,7 @@ let test_unchanged_and_workspace_isolation () =
      refresh first text
    with
    | Service.Unchanged _ -> ()
-   | Published _ | Workspace_retired -> fail "identical refresh was republished");
+   | Published _ -> fail "identical refresh was republished");
   check bool
     "first workspace current"
     true
@@ -192,7 +188,7 @@ let test_available_list_change_is_published () =
          (Skill_source_config.available_list_to_string config.available_list)
      | Config_rejected _ | Config_unreadable _ ->
        fail "available-list change was rejected")
-  | Unchanged _ | Workspace_retired -> fail "available-list change was not republished"
+  | Unchanged _ -> fail "available-list change was not republished"
 ;;
 
 let test_rejected_config_replaces_previous_snapshot () =
@@ -261,7 +257,7 @@ let test_refresh_is_serialized_and_latest_call_wins () =
   | None -> fail "serialized refresh did not publish"
 ;;
 
-let test_workspace_alias_and_retirement () =
+let test_workspace_alias_shares_its_snapshot () =
   with_workspace @@ fun base_path ->
   (match Service.find_workspace_of_base_path ~base_path with
    | Ok None -> ()
@@ -278,19 +274,10 @@ let test_workspace_alias_and_retirement () =
   check bool
     "canonical alias shares current snapshot"
     true
-    (Option.is_some (Service.current ~workspace:masc_alias));
-  Service.retire ~workspace:direct;
-  check bool
-    "retired slot removed"
-    true
-    (Option.is_none (Service.current ~workspace:masc_alias));
-  (match Service.find_workspace_of_base_path ~base_path with
-   | Ok None -> ()
-   | Ok (Some _) -> fail "retired workspace remained registered"
-   | Error _ -> fail "valid retired workspace lookup failed")
+    (Option.is_some (Service.current ~workspace:masc_alias))
 ;;
 
-let test_current_and_retire_do_not_wait_for_refresh_io () =
+let test_current_does_not_wait_for_refresh_io () =
   with_workspace @@ fun base_path ->
   let workspace = workspace base_path in
   ignore
@@ -327,19 +314,11 @@ let test_current_and_retire_do_not_wait_for_refresh_io () =
     "current remains readable during config I/O"
     true
     (Option.is_some (Service.current ~workspace));
-  Service.retire ~workspace;
   Mutex.lock mutex;
   release_reader := true;
   Condition.broadcast condition;
   Mutex.unlock mutex;
-  (match Domain.join refreshing with
-   | Service.Workspace_retired -> ()
-   | Published _ | Unchanged _ ->
-     fail "refresh published after workspace retirement");
-  check bool
-    "retired workspace has no current snapshot"
-    true
-    (Option.is_none (Service.current ~workspace))
+  ignore (Domain.join refreshing : Service.publication)
 ;;
 
 (* The server announces the new catalog from here, so no publication path needs
@@ -361,7 +340,7 @@ let test_publication_observer_sees_each_publication () =
        Service.install_publication_observer (fun () -> failwith "observer failed");
        match refresh base_path valid with
        | Service.Published _ -> ()
-       | Unchanged _ | Workspace_retired ->
+       | Unchanged _ ->
          fail "a failing observer changed the publication")
 ;;
 
@@ -441,10 +420,10 @@ let () =
             test_rejected_config_replaces_previous_snapshot
         ; test_case "serialized latest refresh wins" `Quick
             test_refresh_is_serialized_and_latest_call_wins
-        ; test_case "workspace alias and retirement" `Quick
-            test_workspace_alias_and_retirement
-        ; test_case "current and retire stay independent from refresh I/O" `Quick
-            test_current_and_retire_do_not_wait_for_refresh_io
+        ; test_case "workspace alias shares its snapshot" `Quick
+            test_workspace_alias_shares_its_snapshot
+        ; test_case "current stays independent from refresh I/O" `Quick
+            test_current_does_not_wait_for_refresh_io
         ; test_case "publication observer sees each publication" `Quick
             test_publication_observer_sees_each_publication
         ; test_case "a refresh runs on the pool" `Quick

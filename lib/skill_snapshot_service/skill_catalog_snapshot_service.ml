@@ -1,7 +1,6 @@
 type publication =
   | Published of Skill_catalog_snapshot.t
   | Unchanged of Skill_catalog_snapshot.t
-  | Workspace_retired
 
 type config_observation =
   { path : string
@@ -13,6 +12,10 @@ type published =
   ; config_path : string
   }
 
+let published_snapshot = function
+  | Published snapshot | Unchanged snapshot -> snapshot
+;;
+
 type additional_source = {
   source : Skill_source_config.source;
   ownership_root : string;
@@ -21,10 +24,6 @@ type additional_source_diagnostic = {
   source_id : Skill_source_config.source_id;
   message : string;
 }
-
-type slot_state =
-  | Active of published option
-  | Retired
 
 (* What the last refresh read. The configuration is kept parsed: its text is
    the whole runtime.toml, and every change of package sources is composed
@@ -37,7 +36,7 @@ type config_input =
 
 type slot =
   { refresh_lock : Cross_context_mutex.t
-  ; state : slot_state Atomic.t
+  ; published : published option Atomic.t
   ; mutable additional_sources : additional_source list
   ; mutable config_input : config_input option
   ; additional_diagnostics : additional_source_diagnostic list Atomic.t
@@ -64,7 +63,7 @@ let workspace_of_base_path ~base_path =
         | None ->
           let slot =
             { refresh_lock = Cross_context_mutex.create ()
-            ; state = Atomic.make (Active None)
+            ; published = Atomic.make None
             ; additional_sources = []
             ; config_input = None
             ; additional_diagnostics = Atomic.make []
@@ -87,23 +86,10 @@ let find_workspace_of_base_path ~base_path =
 ;;
 
 let workspace_base_path workspace = workspace.base_path
-let current_published ~workspace =
-  match Atomic.get workspace.slot.state with
-  | Active published -> published
-  | Retired -> None
-;;
+let current_published ~workspace = Atomic.get workspace.slot.published
 
 let current ~workspace =
   Option.map (fun published -> published.snapshot) (current_published ~workspace)
-;;
-
-let retire ~workspace =
-  Cross_context_mutex.with_lock slots_lock (fun () ->
-    match Hashtbl.find_opt slots workspace.base_path with
-    | Some slot when slot == workspace.slot ->
-      Atomic.set workspace.slot.state Retired;
-      Hashtbl.remove slots workspace.base_path
-    | Some _ | None -> ())
 ;;
 
 let run_blocking ~label operation =
@@ -394,21 +380,20 @@ let notify_publication_observer ~config_path =
 ;;
 
 let rec publish workspace ~config_path candidate =
-  let observed = Atomic.get workspace.slot.state in
+  let observed = Atomic.get workspace.slot.published in
   match observed with
-  | Retired -> Workspace_retired
-  | Active (Some current)
+  | Some current
     when Skill_catalog_snapshot.equal_snapshot_revision
            (Skill_catalog_snapshot.snapshot_revision current.snapshot)
            (Skill_catalog_snapshot.snapshot_revision candidate)
          && String.equal current.config_path config_path ->
     Unchanged current.snapshot
-  | Active replaced ->
+  | replaced ->
     if
       Atomic.compare_and_set
-        workspace.slot.state
+        workspace.slot.published
         observed
-        (Active (Some { snapshot = candidate; config_path }))
+        (Some { snapshot = candidate; config_path })
     then begin
       log_publication
         ~config_path
@@ -436,24 +421,21 @@ let in_refresh_job ~name workspace f =
 
 let refresh_reading ~workspace ~user_home ~read_config =
   in_refresh_job ~name:__FUNCTION__ workspace (fun () ->
-    match Atomic.get workspace.slot.state with
-    | Retired -> Ok Workspace_retired
-    | Active _ ->
-      let open Result.Syntax in
-      let+ observation = read_config () in
-      let input =
-        { user_home
-        ; observation
-        ; config = Skill_source_config.parse_text observation.source_text
-        }
-      in
-      let candidate, diagnostics = build_snapshot ~base_path:workspace.base_path
-          ~additional_sources:workspace.slot.additional_sources input in
-      (* Both scans have completed. Cancellation before this point publishes
-         no partial catalog. *)
-      workspace.slot.config_input <- Some input;
-      Atomic.set workspace.slot.additional_diagnostics diagnostics;
-      publish workspace ~config_path:observation.path candidate)
+    let open Result.Syntax in
+    let+ observation = read_config () in
+    let input =
+      { user_home
+      ; observation
+      ; config = Skill_source_config.parse_text observation.source_text
+      }
+    in
+    let candidate, diagnostics = build_snapshot ~base_path:workspace.base_path
+        ~additional_sources:workspace.slot.additional_sources input in
+    (* Both scans have completed. Cancellation before this point publishes
+       no partial catalog. *)
+    workspace.slot.config_input <- Some input;
+    Atomic.set workspace.slot.additional_diagnostics diagnostics;
+    publish workspace ~config_path:observation.path candidate)
 ;;
 
 type no_read_error = |
@@ -473,17 +455,14 @@ let has_additional_sources ~workspace =
 
 let update_additional_sources ~workspace ~sources =
   in_refresh_job ~name:__FUNCTION__ workspace (fun () ->
-    match Atomic.get workspace.slot.state with
-    | Retired -> Ok Workspace_retired
-    | Active _ ->
-        match workspace.slot.config_input with
-        | None ->
-            workspace.slot.additional_sources <- sources;
-            Error "workspace Skill configuration has not been published"
-        | Some input ->
-            let candidate, diagnostics = build_snapshot ~base_path:workspace.base_path
-                ~additional_sources:sources input in
-            workspace.slot.additional_sources <- sources;
-            Atomic.set workspace.slot.additional_diagnostics diagnostics;
-            Ok (publish workspace ~config_path:input.observation.path candidate))
+    match workspace.slot.config_input with
+    | None ->
+      workspace.slot.additional_sources <- sources;
+      Error "workspace Skill configuration has not been published"
+    | Some input ->
+      let candidate, diagnostics = build_snapshot ~base_path:workspace.base_path
+          ~additional_sources:sources input in
+      workspace.slot.additional_sources <- sources;
+      Atomic.set workspace.slot.additional_diagnostics diagnostics;
+      Ok (publish workspace ~config_path:input.observation.path candidate))
 ;;

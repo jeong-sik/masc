@@ -954,7 +954,7 @@ let test_turn () =
         let told =
           List.filter_map
             of_her_keeper
-            (Sse.replay_after_for_account_observer ~observer_instance_id:"turn-test"
+            (Sse.replay_after_for_account_observer
                ~may_read:(fun _ -> true) before_first_turn)
               .Sse.deliveries
         in
@@ -989,7 +989,6 @@ let test_turn () =
           List.filter_map
             of_her_keeper
             (Sse.replay_after_for_session ~may_read
-               ~observer_instance_id:"turn-test"
                ~session_id:"turn-test-hub-session"
                ~kind:Sse.Observer
                before_first_turn)

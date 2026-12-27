@@ -248,24 +248,23 @@ let test_nonexternal_boundary_and_release () =
       check int "switch release unsubscribes only its own listeners" 2 (List.length !current)))
 ;;
 
-let test_internal_scope_and_presence_bypass () =
+let test_presence_bypass_and_removal () =
   Eio_main.run (fun _env ->
-    let seen = ref 0 and old = ref 0 in
+    let seen = ref 0 and other = ref 0 in
     let remove_current = Sse.subscribe_publication_inputs
-        ~observer_instance_id:"current" (fun _ -> incr seen) in
-    let remove_old = Sse.subscribe_publication_inputs
-        ~observer_instance_id:"old" (fun _ -> incr old) in
-    Fun.protect ~finally:(fun () -> remove_current (); remove_old ()) (fun () ->
-      Sse.broadcast_to ~about:Sse.About.Workspace (Sse.Instance_observers "current") (`Assoc ["type", `String "change"]);
-      check int "current workspace instance receives its publication" 1 !seen;
-      check int "old instance receives none" 0 !old;
+        (fun _ -> incr seen) in
+    let remove_other = Sse.subscribe_publication_inputs
+        (fun _ -> incr other) in
+    Fun.protect ~finally:(fun () -> remove_current (); remove_other ()) (fun () ->
+      Sse.broadcast_to ~about:Sse.About.Workspace Sse.Observers (`Assoc ["type", `String "change"]);
+      check int "an observer publication reaches the input" 1 !seen;
       Sse.broadcast_presence ~about:Sse.About.Workspace (`Assoc ["type", `String "change"]);
       check int "presence never calls observation inputs" 1 !seen;
       remove_current (); remove_current ();
       Sse.broadcast_to_sse_observers ~about:Sse.About.Workspace Goals.(
         `Assoc ["type", `String changed_event]);
       check int "idempotent removal cannot retain the callback" 1 !seen;
-      check int "removing one listener preserves another" 1 !old))
+      check int "removing one listener preserves another" 2 !other))
 ;;
 
 let test_listener_failure_cannot_replace_publication () =
@@ -345,7 +344,7 @@ let () =
               ; test_case "notification envelopes are exact" `Quick test_notification_envelopes_are_exact ]
     ; "execution sources", [ test_case "actual heartbeat scope and release" `Quick test_agent_heartbeat_reaches_only_its_workspace ]
     ; "publication", [ test_case "non-external source and release" `Quick test_nonexternal_boundary_and_release
-                     ; test_case "instance and presence boundaries" `Quick test_internal_scope_and_presence_bypass
+                     ; test_case "instance and presence boundaries" `Quick test_presence_bypass_and_removal
                      ; test_case "listener failure keeps receipt" `Quick test_listener_failure_cannot_replace_publication
                      ; test_case "actual caller cancellation remains" `Quick test_listener_preserves_the_callers_actual_cancellation
                      ; test_case "source to worker excludes feedback" `Quick test_source_to_change_worker_without_output_feedback

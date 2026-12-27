@@ -74,28 +74,6 @@ let test_broadcast_subscriber_lifecycle () =
         [first; second] (List.rev !live))
 ;;
 
-let test_scoped_observer_external_delivery () =
-  Eio_main.run (fun _env ->
-    let module Sse = Masc.Sse in
-    let old = ref 0 and current = ref 0 and unbound = ref 0 in
-    let names = ["scope-old"; "scope-current"; "scope-unbound"] in
-    Fun.protect
-      ~finally:(fun () -> List.iter Sse.unsubscribe_external names)
-      (fun () ->
-        Sse.subscribe_external ~may_read:(fun _ -> true) ~observer_instance_id:"old"
-          ~id:"scope-old" ~callback:(fun _ -> incr old) ();
-        Sse.subscribe_external ~may_read:(fun _ -> true) ~observer_instance_id:"current"
-          ~id:"scope-current" ~callback:(fun _ -> incr current) ();
-        Sse.subscribe_external ~may_read:(fun _ -> true)
-          ~id:"scope-unbound" ~callback:(fun _ -> incr unbound) ();
-        Sse.broadcast_to ~about:Sse.About.Workspace (Sse.Instance_observers "old") (`Assoc ["type", `String "change"]);
-        Alcotest.(check (list int)) "only the matching instance receives it"
-          [1; 0; 0] [!old; !current; !unbound];
-        Sse.broadcast_to ~about:Sse.About.Workspace Sse.Observers (`Assoc ["type", `String "broad"]);
-        Alcotest.(check (list int)) "workspace-wide broadcasts reach every subscriber"
-          [2; 1; 1] [!old; !current; !unbound]))
-;;
-
 let test_waiting_inventory_changed_wire_contract () =
   let received_events = ref [] in
   Eio_main.run (fun _env ->
@@ -415,8 +393,6 @@ let () =
     ("broadcast", [
       Alcotest.test_case "delivery ends on disconnect or unsubscribe" `Quick
         test_broadcast_subscriber_lifecycle;
-      Alcotest.test_case "observer instances isolate external deliveries" `Quick
-        test_scoped_observer_external_delivery;
       Alcotest.test_case "waiting inventory invalidation wire contract" `Quick
         test_waiting_inventory_changed_wire_contract;
       Alcotest.test_case "error does not crash broadcast" `Quick

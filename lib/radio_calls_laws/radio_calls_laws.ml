@@ -252,3 +252,20 @@ let batch line =
          else item :: (batch0 rest ((line item) :: busy) remaining))
          free)
   in batch0
+
+type dispatch =
+| No_controller
+| Reconsider
+| Select_calls
+
+(** val before_batch : bool -> bool -> bool -> dispatch **)
+
+let before_batch connected pending live =
+  if connected
+  then if (&&) pending live then Reconsider else Select_calls
+  else No_controller
+
+(** val after_batch : bool -> bool -> bool -> bool **)
+
+let after_batch pending committed same =
+  if (&&) committed same then false else pending

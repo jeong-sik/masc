@@ -15,3 +15,8 @@ Print Assumptions a_batch_leaves_busy_lines_alone.
 Print Assumptions one_call_per_destination.
 Print Assumptions the_first_waiting_call_has_priority.
 Print Assumptions the_batch_fits_the_available_lines.
+Print Assumptions reconsider_only_on_a_live_return.
+Print Assumptions rehearsal_keeps_the_wakeup.
+Print Assumptions a_failed_commit_keeps_the_wakeup.
+Print Assumptions a_new_controller_keeps_its_own_wakeup.
+Print Assumptions a_committed_return_is_not_replayed.

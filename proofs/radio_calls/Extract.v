@@ -9,4 +9,5 @@ Extract Inductive nat => int [ "0" "Stdlib.Int.succ" ]
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
-Extraction "radio_calls_laws.ml" said learned unsent_yet release_call batch.
+Extraction "radio_calls_laws.ml" said learned unsent_yet release_call batch
+  before_batch after_batch.

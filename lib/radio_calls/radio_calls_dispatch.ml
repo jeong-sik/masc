@@ -2,6 +2,7 @@ module Database = Radio_store.Database
 module Kinds = Radio_signals_laws
 module Laws = Radio_calls_laws
 module Line = Radio_calls_line
+module Return = Radio_calls_return
 module Signal = Radio_store.Signal
 module Signals = Radio_store.Signals
 
@@ -9,6 +10,7 @@ open Result.Syntax
 
 type t = {
   running : bool Atomic.t;
+  returns : Return.t;
   wake : (unit Eio.Promise.t * unit Eio.Promise.u) Atomic.t;
 }
 
@@ -35,11 +37,18 @@ let page = 20
 let interval = 0.15
 
 let create () =
-  { running = Atomic.make false; wake = Atomic.make (Eio.Promise.create ()) }
+  { running = Atomic.make false; returns = Return.create ();
+    wake = Atomic.make (Eio.Promise.create ()) }
 
 let wake t =
   let _, resolve = Atomic.exchange t.wake (Eio.Promise.create ()) in
   Eio.Promise.resolve resolve ()
+
+let controller_ready t ~generation =
+  if Return.notify t.returns generation then wake t
+
+let allowed t station db =
+  Return.may_send t.returns db ~generation:station.generation ~connected:station.connected
 
 let guard work =
   match work () with
@@ -47,26 +56,30 @@ let guard work =
   | exception ((Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as exn) -> raise exn
   | exception exn -> Error (Printexc.to_string exn)
 
-let check (station : Line.inspect controls) ~warn db item ~at =
+let check t (station : Line.inspect controls) ~warn db item ~at =
   let leave = Ok { Line.action = Laws.Keep_waiting; publish = Fun.id } in
-  if not (station.connected ()) then leave
+  let read = Database.reading db in
+  let* ready = allowed t station read in
+  if not ready then leave
   else
-    let* due = Signals.eligible (Database.reading db) item.Signal.id ~early:(station.early ()) ~now:at in
+    let* due = Signals.eligible read item.Signal.id ~early:(station.early ()) ~now:at in
     if not due then leave
     else
-      let+ review = station.check db item ~at in
+      let* review = station.check db item ~at in
+      let+ ready = allowed t station read in
       (* Failure to announce a change must not consume an already
          committed attempt without sending it. *)
       let publish () =
         match guard (fun () -> review.publish (); Ok ()) with
         | Ok () -> ()
         | Error _ -> warn "could not publish the committed radio call decision" in
-      { review with publish }
+      let action = if ready then review.action else Laws.Keep_waiting in
+      { Line.action; publish }
 
 (* One person can be both the next presenter and the current guest.
    Give a live, still valid request the line. Never cancel a preparation
    just because a stale or unroutable request is waiting behind it. *)
-let preempt db station ~now ~active flight =
+let preempt t db station ~now ~active flight =
   Database.transaction db (fun writer ->
     let read = Database.reading writer and at = now () in
     let* found = Signal.find read flight.item.id in
@@ -81,13 +94,14 @@ let preempt db station ~now ~active flight =
         | (call : Signal.kept) :: rest ->
           let* due = Signals.eligible read call.id ~early:(station.early ()) ~now:at in
           let* ready = if due then station.urgent read call ~at else Ok false in
-          if not (active ()) then Ok false
+          let* current = allowed t station read in
+          if not current || not (active ()) then Ok false
           else if ready then Signals.interrupt writer flight.item Preempted
           else first rest in
       first urgent
     | Some _ | None -> Ok false)
 
-let yield_to_calls db station ~now busy =
+let yield_to_calls t db station ~now busy =
   let rec next = function
     | [] -> Ok ()
     | (line, flight) :: rest ->
@@ -99,7 +113,7 @@ let yield_to_calls db station ~now busy =
       let preparing = Kinds.preparation flight.item.signal.sg_call in
       let* stop =
         if not preparing || not (active ()) then Ok false
-        else preempt db station ~now ~active flight in
+        else preempt t db station ~now ~active flight in
       if stop then Eio.Promise.resolve flight.cancel ();
       next rest in
   next (Hashtbl.to_seq busy |> List.of_seq)
@@ -109,7 +123,7 @@ let send t ~sw ~clock ~now db line station busy ~warn item =
   let stop, cancel = Eio.Promise.create () in
   let flight = { item; stop; cancel } in
   let run () =
-    Line.inspected clock db line ~now ~connections:station.generation ~check:(check station ~warn) ~stop item in
+    Line.inspected clock db line ~now ~connections:station.generation ~check:(check t station ~warn) ~stop item in
   Hashtbl.add busy destination flight;
   Eio.Fiber.fork ~sw (fun () ->
     (* The line stays occupied through transport cancellation and cleanup. *)
@@ -125,8 +139,8 @@ let send t ~sw ~clock ~now db line station busy ~warn item =
       Option.iter warn result.trouble;
       wake t)
 
-let pump t ~sw ~clock ~now db line station busy ~warn =
-  let* () = yield_to_calls db station ~now busy in
+let dispatch t ~sw ~clock ~now db line station busy ~warn =
+  let* () = yield_to_calls t db station ~now busy in
   let occupied = Hashtbl.to_seq_keys busy |> List.of_seq in
   let free = capacity - List.length occupied in
   if free <= 0 || not (station.connected ()) then Ok ()
@@ -136,6 +150,11 @@ let pump t ~sw ~clock ~now db line station busy ~warn =
     let selected = Laws.batch Signal.line due occupied free in
     List.iter (send t ~sw ~clock ~now db line station busy ~warn) selected;
     Ok ()
+
+let pump t ~sw ~clock ~now db line station busy ~warn =
+  let* ready = Return.reconsider t.returns db ~generation:station.generation ~connected:station.connected ~now in
+  if ready then dispatch t ~sw ~clock ~now db line station busy ~warn
+  else Ok ()
 
 let run_reviewed env t db line station ~warn =
   let clock = Eio.Stdenv.clock env and mono = Eio.Stdenv.mono_clock env in

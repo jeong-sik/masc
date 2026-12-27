@@ -11,8 +11,8 @@ import type { Worn } from './eyes/worn.ts'
 import type { Value } from './expression.ts'
 import { SCREEN } from './foundation.ts'
 import { lengthOf, nameOf } from './frames.ts'
+import type { Shown } from './made.ts'
 import { at } from './outline.ts'
-import type { Shown } from './studio.ts'
 import { screenOf, type Settled, type Values } from './values.ts'
 
 /** What a name of the foundation comes to in this frame, the names that it is made of, and how it was written. */

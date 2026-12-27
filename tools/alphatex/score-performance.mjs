@@ -290,10 +290,13 @@ function returnToSound(played, score, kinds) {
 
 function automate(played, score, mix) {
   const tempos = tempoPoints(score)
-  const ramps = tempos.some(p => p.linear)
-  if (!mix.length && !ramps) return
+  // A jump may return to a bar with no tempo event of its own. Restore
+  // the written tempo for stepped changes as well as gradual changes.
+  const remapTempo = tempos.some(p => p.linear) || tempos.length > 0 &&
+    played.bars.some((bar, i, bars) => i && bar.index !== bars[i - 1].index + 1)
+  if (!mix.length && !remapTempo) return
   const bars = writtenBars(score)
-  if (ramps) {
+  if (remapTempo) {
     const changes = performedSteps(stepped(tempos, bars), bars, played.bars, score.tempo)
     played.conductor = played.conductor.filter(event => event.type !== 0x51)
     if (!changes.length || changes[0].tick !== 0) changes.unshift({ tick: 0, value: score.tempo })

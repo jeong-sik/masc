@@ -32,15 +32,10 @@ name: PR type-check (dune build @check)
 #
 # 2026-11-27: the `dashboard` job (operator request in the #55067 session).
 # `type-check` skips a pull request that changes only `dashboard/`, so such a
-# pull request had no automated check. When the pull request changes a file
-# under `dashboard/` or `schema.graphql`, this job validates Relay compiler
-# artifacts against `schema.graphql`, runs the dashboard type-check,
-# unreached-module check and lint (`oxlint src`), and runs the tests that
-# import a changed dashboard file (`vitest related`), not the whole suite: the
-# 733 test files run serially and the constitution asks per-PR checks to stay
-# short. A native stack is checked at its top, like `type-check`. The job is
-# not required yet; requiring it, and making auto-merge wait for it, is the
-# second stage the 2026-11-10 decision describes for `type-check`.
+# pull request had no automated check. Changes to `dashboard/`, its shared
+# action or `schema.graphql` run Relay validation, static checks, lint and
+# the tests that import a changed dashboard file (`vitest related`).
+# A native stack is checked at its top, like `type-check`.
 #
 # 2026-12-18: the `rocq-proofs` job (operator request in the Rocq 9.3.1
 # migration session). It ran in rocq-proofs.yml behind a workflow-level
@@ -719,8 +714,6 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-    env:
-      SINCE: ${{ needs.changes.outputs.dashboard_since }}
     steps:
       # The steps below run dependency code (esbuild's postinstall, then tsc
       # and vitest), and none needs the job token: the fetch reads a public
@@ -728,75 +721,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      # A plain two-commit diff needs only these two commits. `vitest
-      # --changed` diffs from their merge base instead, which a shallow
-      # checkout cannot find for the top of a stack.
-      - name: Fetch the commit the dashboard changes are measured from
-        run: git fetch -q --depth=1 origin "$SINCE"
-
-      - name: Set up Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/check-dashboard
         with:
-          node-version: '24'
-
-      - name: Install dashboard dependencies
-        working-directory: dashboard
-        run: |
-          set -euo pipefail
-          corepack enable && corepack prepare pnpm@12.26.0 --activate
-          pnpm install --frozen-lockfile
-
-      - name: Validate Relay compiler artifacts against schema.graphql
-        working-directory: dashboard
-        run: pnpm relay:check
-
-      - name: Type-check the dashboard
-        working-directory: dashboard
-        run: pnpm typecheck
-
-      # tsc and vitest still compile and pass a module no entry imports.
-      - name: Check that every dashboard module is reachable from an entry
-        working-directory: dashboard
-        run: pnpm check:unreached
-
-      - name: Check that dashboard text under 11px takes an --fs token
-        working-directory: dashboard
-        run: pnpm check:text-sizes
-
-      - name: Check that dashboard phone rules read the shell's data-mobile mark
-        working-directory: dashboard
-        run: pnpm check:phone-media
-
-      # 2026-12-16: lint runs here at the operator's request: not eslint, but
-      # Biome or a newer tool. oxlint has most of the rules built in; the rules
-      # of this repository are JS plugins in dashboard/lint/. The rules are in
-      # dashboard/oxlint.config.ts; the type-aware ones need oxlint-tsgolint,
-      # which the install step brings in. With GITHUB_ACTIONS set, oxlint picks
-      # its github format, which drops each rule's help line and names files
-      # from dashboard/, so the step asks for the default format.
-      - name: Lint the dashboard
-        working-directory: dashboard
-        run: pnpm lint --format default
-
-      # A changed test file runs itself. A changed package.json or vitest
-      # config runs every test (vitest's forceRerunTriggers). A deleted file
-      # names nothing to run, so only added, copied, modified and renamed
-      # files are passed.
-      - name: Run the tests a changed dashboard file reaches
-        working-directory: dashboard
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Read into a file first: a failed diff inside <(...) would leave an
-          # empty list and pass, and set -e stops on it here instead.
-          list="$RUNNER_TEMP/dashboard-changed"
-          git diff -z --name-only --relative --diff-filter=ACMR "$SINCE" HEAD -- . > "$list"
-          mapfile -d '' -t changed < "$list"
-          printf 'changed under dashboard/ since %s: %d files\n' "${SINCE:0:12}" "${#changed[@]}"
-          if [ "${#changed[@]}" -eq 0 ]; then
-            echo "no added or modified files under dashboard/; relay:check, type-check, check:unreached, and lint above cover this change"
-            exit 0
-          fi
-          pnpm exec vitest related --run --config vitest.config.ts \
-            --no-file-parallelism --maxWorkers=1 --passWithNoTests "${changed[@]}"
+          since: ${{ needs.changes.outputs.dashboard_since }}

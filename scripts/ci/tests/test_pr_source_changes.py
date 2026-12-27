@@ -415,6 +415,14 @@ class PullRequestChecks(unittest.TestCase):
         self.assertEqual(self.selected_suites(), [])
         self.assertIs(plan["binary_free"], False)
 
+    def test_the_dashboard_action_runs_its_checks_without_selecting_proofs(self) -> None:
+        base = self.run_git("rev-parse", "HEAD")
+        change = self.commit(".github/actions/check-dashboard/action.yml", "name: Check dashboard\n")
+        plan = self.decision(change)
+        self.assertEqual(plan["dashboard_since"], base)
+        self.assertIs(plan["rocq"], False)
+        self.assertIs(plan["graphql_schema"], False)
+
     def test_an_empty_diff_needs_no_selection(self) -> None:
         self.run_git("commit", "--allow-empty", "-q", "-m", "unchanged")
         plan = self.decision(self.run_git("rev-parse", "HEAD"))

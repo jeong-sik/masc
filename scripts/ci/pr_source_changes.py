@@ -53,9 +53,8 @@ NOT_BUILD_INPUTS = ("changelog.d/", "dashboard/", "docs/", "proofs/")
 # main-minimal-build.yml leaves the file out for the same reason. A rule that
 # starts reading the file has to take it off this list.
 NOT_BUILD_INPUT_FILES = ("CHANGELOG.md",)
-# The dashboard check type-checks and tests what sits under this directory,
-# and validates Relay queries against the root GraphQL schema.
-DASHBOARD = "dashboard/"
+# A change to the shared action should exercise it on the PR checkout too.
+DASHBOARD_INPUTS = ("dashboard/", ".github/actions/check-dashboard/")
 GRAPHQL_SCHEMA = "schema.graphql"
 # The package files that pin the Hive CLI the schema check runs.
 HIVE_CLI = "scripts/ci/hive-cli/"
@@ -131,7 +130,7 @@ def needs_type_check(paths: Iterable[str]) -> bool:
 
 
 def needs_dashboard_check(paths: Iterable[str]) -> bool:
-    return any(path.startswith(DASHBOARD) or path == GRAPHQL_SCHEMA for path in paths)
+    return any(path.startswith(DASHBOARD_INPUTS) or path == GRAPHQL_SCHEMA for path in paths)
 
 
 def is_rocq_input(path: str) -> bool:

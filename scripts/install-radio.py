@@ -1517,14 +1517,30 @@ def _options(command: list[str]) -> list[str]:
     return command[min(command.index(first) for first in ("--station-socket", "--base-path") if first in command):]
 
 
-def _webhook_changes(installed: list[dict], offered: list[dict]) -> dict[str, list[str]]:
-    """The names of the webhooks that a publish would add, remove or change."""
-    old = {str(webhook.get("id")): webhook for webhook in installed}
-    new = {str(webhook["id"]): webhook for webhook in offered}
+def _webhooks_by_id(webhooks: list[dict[str, object]]) -> dict[str, dict[str, object]]:
+    indexed: dict[str, dict[str, object]] = {}
+    for webhook in webhooks:
+        name = webhook.get("id")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("The station has a webhook without an id.")
+        if name in indexed:
+            raise ValueError(f"The station has a duplicate webhook id: {name}.")
+        indexed[name] = webhook
+    return indexed
+
+
+def _webhook_changes(installed: list[dict[str, object]], offered: list[dict[str, object]]) -> dict[str, list[str]]:
+    """Explain the ordered comparison made again by _publish_pair before writing."""
+    old = _webhooks_by_id(installed)
+    new = _webhooks_by_id(offered)
+    # Inserting or removing one name does not reorder the remaining webhooks.
+    before = (name for name in old if name in new)
+    after = (name for name in new if name in old)
     found = {
         "add": [name for name in new if name not in old],
         "remove": [name for name in old if name not in new],
         "change": [name for name in old if name in new and old[name] != new[name]],
+        "reorder": [target for source, target in zip(before, after, strict=True) if source != target],
     }
     return {verb: names for verb, names in found.items() if names}
 

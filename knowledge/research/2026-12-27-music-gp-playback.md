@@ -7,3 +7,5 @@
 - [서스테인](https://www.guitar-pro.com/docs/gp8/playeffects/external-effects/sustain-pedal)은 악보에 밟기와 떼기를 기록한다. [와와 페달](https://www.guitar-pro.com/docs/gp8/playeffects/external-effects/wah)은 필터 위치를 기호로 적는 별도 주법이다.
 
 Studio는 alphaTab의 연주 순서를 사용한다. 현재 박자 변경 알림은 실제로 연주한 직전 마디와 일치하지 않을 수 있다. GP에 저장한 페달을 읽어도 컨트롤러 이벤트가 나가지 않는 경우도 있다. MIDI 파일과 오디오에 서로 다른 보정을 더하지 않고 연주 순서가 정해지는 단계에서 둘을 결정한다.
+
+[시각 메트로놈과 준비 박](https://www.guitar-pro.com/docs/gp8/audio/playback/tempo-metronome)은 클릭 음량, 준비 길이, 반복 사이의 준비 박과 박 표시를 구분한다. Studio에서 재생 틱은 준비 박 동안 움직이지 않는다. 화면이 실제로 들리는 준비 박을 표시하려면 오디오 스레드가 보내는 재생 위치에 그 구간의 진행 정보도 필요하다.

@@ -302,7 +302,7 @@ let act ?(on_dispatch = fun () -> ()) t ~arguments =
       let* name, schema, store = match t.contract.action_tool, action_schema t, t.artifact_store with
         | Some name, Some schema, Some store -> Ok (name, schema, store)
         | _ -> Error (Protocol_failed "worker does not advertise an available action port") in
-      let* arguments = Lane_addon_action.validate ~schema ~name arguments
+      let* arguments = Lane_addon_action.validate_input ~schema ~name arguments
         |> Result.map_error (fun detail -> Protocol_failed detail) in
       on_dispatch ();
       let* result = Agent_core.Mcp.call_tool_full client ~name ~arguments

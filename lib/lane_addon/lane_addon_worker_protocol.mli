@@ -42,6 +42,8 @@ val close : t -> unit
     cleanup, child processes, profiles or resource release. *)
 val exported_tools : t -> Mcp_protocol.Mcp_types.tool list
 val action_schema : t -> Yojson.Safe.t option
+(** The schema of the action tool of a Ready worker. Discovery accepted it
+    with {!Lane_addon_action.validate_schema}. *)
 type operator_error = Operator_unavailable | Operator_rejected | Operator_outcome_unknown
 val operator_schema : t -> Yojson.Safe.t option
 val observation_effect : t -> string -> Lane_addon_call_context.observation_effect

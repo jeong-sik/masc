@@ -54,7 +54,7 @@ let hook_contract () =
   let closed=`Assoc ["type",`String "object";"properties",`Assoc [];
     "additionalProperties",`Bool false] in
   check bool "closed fieldless contract is unchanged" true
-    (Result.is_error (Masc.Lane_addon_action.validate_value ~schema:closed ~name:"closed" (`Assoc ["x",`Int 1])))
+    (Result.is_error (Masc.Lane_addon_action.validate_input ~schema:closed ~name:"closed" (`Assoc ["x",`Int 1])))
 let control_identity ~sw ~owner =
     let client_id=ok (B.client_id_of_string "0b000000-0000-4000-8000-000000000097") in
     let arguments verb = `Assoc ["lane",`String "live";

@@ -384,7 +384,6 @@ let admit_action_unlocked ?caller ~origin m args =
               | Some name, Some schema -> Ok (name, schema)
               | (Some _ | None), (Some _ | None) ->
                   Error (Lane_addon_operation.Request_rejected "worker has no available advertised action port") in
-            let* () = Lane_addon_operation.runtime_result (Lane_addon_action.validate_schema schema) in
             let* _ = Lane_addon_operation.request_result (Lane_addon_action.validate_input ~schema ~name (arguments action)) in
             Ok () in
       let receipt : Lane_addon_action.receipt = {instance_id; incarnation; request_id; requester;

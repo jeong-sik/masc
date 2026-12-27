@@ -111,7 +111,7 @@ dispute 에 쓰지 않는 `questions` 칸도 보인다.
 고정 값과 행 값은 사람이 바꾸지 못한다.
 행 값을 읽지 못하는 행에서도 그 동작은 목록에 남고, 어떤 값이 왜 없는지 적힌다.
 
-완성한 동작은 지금과 같은 동작 검사(`Lane_addon_action.validate`)와 권한을 거쳐 나간다.
+완성한 동작은 지금과 같은 동작 검사(`Lane_addon_action.validate_input`)와 권한을 거쳐 나간다.
 검사 이름은 패키지의 동작 도구 이름(`world.actions.tool`)이다. 퀴즈는 `lane_act` 다.
 행 동작은 새 실행 경로도 새 권한도 아니다. 같은 동작을 덜 쳐서 만드는 길이다.
 그래서 `lane-addon-interface.md` 의 "Display metadata grants no action authority" 는 그대로 참이다. 그 문단에 행 동작이 무엇을 하는지 한 줄 더한다.
@@ -339,7 +339,7 @@ masc 규칙대로 화면 글과 배치는 시험하지 않는다. 보낸 요청,
   - 시험의 동작 도구 schema 는 worker 가 실제로 알릴 수 있는 모양이다(`validate_schema` 통과).
   - 평평한 닫힌 schema 에서 Offered 다.
   - `oneOf` 세 갈래에서 dispute 갈래 하나로 Offered 고, 사람 값은 필수 `note` 다.
-  - Offered 판정마다 채운 동작이 전송 검사(`Lane_addon_action.validate`)를 통과한다. 사람이 채울 필수 칸을 빼면 거절된다.
+  - Offered 판정마다 채운 동작이 전송 검사(`Lane_addon_action.validate_input`)를 통과한다. 사람이 채울 필수 칸을 빼면 거절된다.
   - 두 갈래가 받으면 `Several_branches_accept` 다.
   - 갈래 안에 `oneOf` 가 있거나, 노드가 `oneOf` 와 properties 를 같이 가지거나, object 노드에 `const`·`enum` 이 붙으면 `Schema_shape_unsupported` 다.
 - lib 판정 읽기와 채우기
@@ -352,7 +352,7 @@ masc 규칙대로 화면 글과 배치는 시험하지 않는다. 보낸 요청,
   - 음수 갈래, 마지막 뒤 갈래, 두 번 잠근 칸은 열 때 거절한다.
 - TUI 설치 양식(L6)
   - 갈래 바인딩에서 고른 갈래의 값이 초안 TOML 의 `binding` 이 된다. 갈래를 고르기 전에는 무엇을 쳐도 초안이 나오지 않는다.
-  - 양식이 낸 초안마다 그 `binding` 을 host 검사기(`Lane_addon_action.validate_value`)에 패키지의 바인딩 schema 로 넣어, 받는지 본다.
+  - 양식이 낸 초안마다 그 `binding` 을 host 검사기(`Lane_addon_binding_schema.validate`)에 패키지의 바인딩 schema 로 넣어, 받는지 본다.
   - 갈래를 바꾸면 이전 갈래에서 쓴 값이 초안에 없다. `installation_id`·`run_id` 도 다시 써야 초안이 나온다.
   - 고른 갈래의 칸이 받지 않는 값은 초안이 되지 않는다. host 검사기도 그 `binding` 을 거절한다.
   - 바인딩 갈래의 칸 이름이 `installation_id` 여도 뿌리의 칸과 섞이지 않는다.

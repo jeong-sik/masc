@@ -115,7 +115,7 @@ let test_shipped_ego_binding_schema_accepts_all_targets () =
       | Error detail -> fail detail in
     let schema = match declared.package.binding_schema with
       | Some schema -> schema | None -> fail "the shipped Ego package needs a binding contract" in
-    let validate value = Masc.Lane_addon_action.validate_value ~schema ~name:"Ego binding" value in
+    let validate value = Masc.Lane_addon_binding_schema.validate ~schema value in
     let binding fields = `Assoc (("sources", `List []) :: fields) in
     List.iter (fun (label, value) ->
       check bool (label ^ ": actual shipped schema accepts the target") true

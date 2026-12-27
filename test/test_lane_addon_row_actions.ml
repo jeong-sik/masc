@@ -116,7 +116,7 @@ let tool action = json (Printf.sprintf {|{"type":"object","properties":{
 let verdict schema = R.judge ~tool_name ~tool_schema:(tool schema) (action ())
 (* The check a send of the filled action meets: the package's kind, the row's
    two ids and a value for each named operator member. *)
-let send schema human = Masc.Lane_addon_action.validate ~schema:(tool schema) ~name:tool_name
+let send schema human = Masc.Lane_addon_action.validate_input ~schema:(tool schema) ~name:tool_name
   (`Assoc [ "context", `Assoc [ "instance_id", `String "quiz"; "incarnation", `String "quiz" ];
             "request_id", `String "r1";
             "action", `Assoc ([ "kind", `String "dispute"; "ask_id", `String "a1"; "question_id", `String "q1" ]

@@ -6,23 +6,25 @@ open Result.Syntax
    and duplicate members still reach the ordinary schema checks. *)
 let shape schema =
   let* fields = Lane_addon_json.object_ schema in
-  let schema, zones = match List.assoc_opt "properties" fields with
-    | Some (`Assoc properties) ->
-        let extract zones = function
-          | name, `Assoc rules
-            when List.assoc_opt "type" rules = Some (`String "string")
-              && List.assoc_opt "format" rules = Some (`String "iana-time-zone") ->
-              name :: zones, (name, `Assoc (List.remove_assoc "format" rules))
-          | property -> zones, property in
-        let zones, properties = List.fold_left_map extract [] properties in
-        let fields = ("properties", `Assoc properties) :: List.remove_assoc "properties" fields in
-        `Assoc fields, List.rev zones
-    | None | Some _ -> schema, [] in
-  let* () = Lane_addon_action.validate_value_schema schema in
-  if List.assoc_opt "type" fields = Some (`String "object") then Ok (schema, zones)
-  else Error "binding_schema must describe an object"
+  match List.assoc_opt "properties" fields with
+  | Some (`Assoc properties) ->
+      let extract zones = function
+        | name, `Assoc rules
+          when List.assoc_opt "type" rules = Some (`String "string")
+            && List.assoc_opt "format" rules = Some (`String "iana-time-zone") ->
+            name :: zones, (name, `Assoc (List.remove_assoc "format" rules))
+        | property -> zones, property in
+      let zones, properties = List.fold_left_map extract [] properties in
+      let fields = ("properties", `Assoc properties) :: List.remove_assoc "properties" fields in
+      Ok (`Assoc fields, List.rev zones)
+  | None | Some _ -> Ok (schema, [])
 
-let validate_schema schema = Result.map (fun _ -> ()) (shape schema)
+let validate_schema schema =
+  let* schema, (_ : string list) = shape schema in
+  let* () = Lane_addon_action.validate_value_schema schema in
+  let* fields = Lane_addon_json.object_ schema in
+  if List.assoc_opt "type" fields = Some (`String "object") then Ok ()
+  else Error "binding_schema must describe an object"
 
 let validate ~schema binding =
   let* schema, zones = shape schema in

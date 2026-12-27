@@ -287,12 +287,6 @@ let validate_value_schema schema =
 let validate_input ~schema ~name input =
   let* input = canonical input in
   let* () = validate_node ~name schema input in Ok input
-let validate_value ~schema ~name input =
-  let* () = validate_value_schema schema in
-  validate_input ~schema ~name input
-let validate ~schema ~name input =
-  let* () = validate_schema schema in
-  validate_input ~schema ~name input
 let decode_result ~store json =
   let* fields = exact ~context:"Add-on action answer" ["status"; "result"; "output"] json in
   let* status = Lane_action_wire.status_of_json (List.assoc "status" fields) in

@@ -1134,7 +1134,7 @@ let union_schema_messages_name_constraints_not_values () =
   let branch = `Assoc ["type",`String "string"] in
   let union branches = `Assoc ["type",`String "string";"oneOf",`List branches] in
   let check_union_error label branches value expected =
-    match Lane_addon_action.validate_value ~schema:(union branches) ~name:"value" value with
+    match Lane_addon_action.validate_input ~schema:(union branches) ~name:"value" value with
     | Ok _ -> fail (label ^ ": accepted")
     | Error message -> check bool label true (contains message expected) in
   check_union_error "oneOf reports the number of overlapping alternatives" [branch; branch]
@@ -1145,7 +1145,7 @@ let union_schema_messages_name_constraints_not_values () =
     (`Int 1) "Plain text: /value requires string";
   let minimum = `Assoc ["type", `String "number"; "minimum", `Int 0] in
   let number_union = `Assoc ["type", `String "number"; "oneOf", `List [minimum]] in
-  (match Lane_addon_action.validate_value ~schema:number_union ~name:"value" (`Int (-123456)) with
+  (match Lane_addon_action.validate_input ~schema:number_union ~name:"value" (`Int (-123456)) with
    | Ok _ -> fail "value below minimum was accepted"
    | Error message ->
        check bool "numeric errors name the field and schema bound" true
@@ -1862,7 +1862,7 @@ let operator_quiz_worker_speaks_the_host_contract () = with_directory (fun _root
   ignore (unwrap (Lane_addon_action.validate_schema schema));
   (* Each kind is its own closed alternative, so the host refuses a member
      another kind uses before the worker sees the action. *)
-  let send action = Lane_addon_action.validate ~schema ~name:"lane_act"
+  let send action = Lane_addon_action.validate_input ~schema ~name:"lane_act"
     (`Assoc [ "context", Yojson.Safe.from_string context; "request_id", `String "act-2";
               "action", Yojson.Safe.from_string action ]) in
   List.iter (fun (label, action) -> check bool label true (Result.is_ok (send action)))
@@ -1982,9 +1982,9 @@ let signal_triggers_worker_speaks_the_host_contract () = with_directory (fun roo
   let schema = Yojson.Safe.Util.member "inputSchema"
       (List.find (fun tool -> Yojson.Safe.Util.(member "name" tool) = `String action_tool) tools) in
   ignore (unwrap (Lane_addon_action.validate_schema schema));
-  ignore (unwrap (Lane_addon_action.validate ~schema ~name:action_tool (send (`Assoc []))));
+  ignore (unwrap (Lane_addon_action.validate_input ~schema ~name:action_tool (send (`Assoc []))));
   check bool "the host refuses an action with a member before dispatch" true
-    (Result.is_error (Lane_addon_action.validate ~schema ~name:action_tool
+    (Result.is_error (Lane_addon_action.validate_input ~schema ~name:action_tool
        (send (`Assoc [ "destination", `String "udp://untrusted.example:9" ]))));
   ignore (unwrap (Lane_addon_packet.decode (structured 2)));
   let store = Lane_addon_store.create ~root:(Filename.concat root "store") in

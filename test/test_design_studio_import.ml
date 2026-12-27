@@ -39,6 +39,18 @@ let a_page_becomes_a_draft ~sw folder =
   Alcotest.(check int) "the same call reads nothing again" 0 (lifts later);
   numbers "and is the same draft" [ 1 ] (made later)
 
+(* Made narrower than the screen that it was on, its parts can lie over each other. *)
+let a_page_is_seen_at_its_widest ~sw folder =
+  let run = start ~sw folder in
+  let is_seen what more frame =
+    Alcotest.(check (list string)) what [ "glance of " ^ page ^ " at " ^ frame ]
+      (imports run (house (a_page :: more))).pictures in
+  is_seen "though a narrow frame comes first" [] "1440";
+  is_seen "also when the same call comes again" [] "1440";
+  is_seen "by its width, and not by how that is written" [ "frames", `List [ string "900"; string "1080x1350" ] ]
+    "1080x1350";
+  is_seen "unless the call says which one" [ "see", `List [ string "390" ] ] "390"
+
 let a_foundation_comes_without_a_page ~sw folder =
   let run = start ~sw folder in
   Alcotest.(check (list string)) "it is drawn without one" [ "glance of  at 390" ]
@@ -118,6 +130,7 @@ let () =
   Alcotest.run "design_studio_import" [
     "what was made elsewhere", [
       test "becomes a draft" a_page_becomes_a_draft;
+      test "is seen at its widest" a_page_is_seen_at_its_widest;
       test "can come without a page" a_foundation_comes_without_a_page;
       test "is known by what is in the file" a_file_is_what_is_in_it;
       test "comes out of a file that masc keeps" a_stored_file_comes_with_the_call;

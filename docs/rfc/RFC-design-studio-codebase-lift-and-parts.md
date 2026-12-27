@@ -123,7 +123,7 @@ Design Studio는 내보내기(`design_release`와 `carry.ts`)까지 끝냈다. �
 | `frames` | 선택 | 생략 시 `Make.usual_frames`(`["390", "1440"]`) 또는 디자인 기본 프레임 |
 | `lang` | 선택 | 생략 시 `release_tar`의 `lang` 또는 `Make.usual_lang`(`"ko"`) |
 | `note` | 선택 | 최대 200바이트 (`design_studio_exports.ml:36`) |
-| `see` | 선택 | 바로 그림으로 볼 프레임 목록 |
+| `see` | 선택 | 바로 그림으로 볼 프레임 목록. 안 적으면 페이지는 가장 넓은 것, 나머지는 첫째 것 |
 
 - **멱등성과 번호 부여**:
   - `design_studio_make.ml:28-31`의 `Make.call`과 같은 방식으로 호출 해시를 만든다. `file` 경로가 아니라 **읽은 파일 바이트의 SHA-256**을 해시에 넣는다. 같은 경로에 다른 파일이 올라와도 충돌하지 않는다.

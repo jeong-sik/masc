@@ -2,15 +2,11 @@ import { arithmeticOf } from './arithmetic'
 import { PlayerCore } from './core'
 import { checkedMastering, type Mastering } from './mastering'
 import { OUTPUT_GAIN } from './protocol'
+import { RATE, FRAME_BYTES, HEADER_BYTES, header } from './audio-pcm'
 import { readSmf } from './smf'
 import { instrumentsOf, songForRange, TempoMap, type Instrument, type Song, type TickRange } from './song'
 import { fadeAt, WaveRms } from './wave-rms'
 
-// The same file and level conventions as tools/alphatex/fluid-wave.mjs.
-const RATE = 44_100
-const CHANNELS = 2
-const FRAME_BYTES = CHANNELS * Int16Array.BYTES_PER_ELEMENT
-const HEADER_BYTES = 44
 const RIFF_BYTES = 0xffff_ffff + 8 // the size field excludes the first eight bytes
 const BLOCK = 4096
 const PCM_GROUP_BYTES = 1024 * 1024
@@ -100,25 +96,6 @@ function planFor({ bytes, range, maxBytes = RIFF_BYTES, mastering, normalize = t
   const instruments = instrumentsOf(song)
   if (!stems && !instruments.length) throw new Error('WAV로 만들 연주가 없습니다. 음표와 음소거 설정을 확인하세요.')
   return { song, instruments, from, written, room: stems ? written : room, mastering: settings, normalize, rmsDb, stems }
-}
-
-function header(frames: number) {
-  const bytes = new Uint8Array(HEADER_BYTES)
-  const fields = new DataView(bytes.buffer)
-  const text = new TextEncoder()
-  bytes.set(text.encode('RIFF'))
-  fields.setUint32(4, HEADER_BYTES - 8 + frames * FRAME_BYTES, true)
-  bytes.set(text.encode('WAVEfmt '), 8)
-  fields.setUint32(16, 16, true)
-  fields.setUint16(20, 1, true) // linear PCM
-  fields.setUint16(22, CHANNELS, true)
-  fields.setUint32(24, RATE, true)
-  fields.setUint32(28, RATE * FRAME_BYTES, true)
-  fields.setUint16(32, FRAME_BYTES, true)
-  fields.setUint16(34, 16, true)
-  bytes.set(text.encode('data'), 36)
-  fields.setUint32(40, frames * FRAME_BYTES, true)
-  return bytes
 }
 
 function ready(plan: Plan, sound: Sound) {

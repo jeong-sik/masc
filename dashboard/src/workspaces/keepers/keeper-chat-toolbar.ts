@@ -1,6 +1,7 @@
 import { PopoverMenu } from '../../components/primitives/popover-menu'
 import { html } from '../../lib/html'
-import { ChatPictureSelect, type ChatPictureChoice } from './keeper-chat-picture'
+import { chatInterest } from './chat-landmarks'
+import { ChatPictureControls, type ChatPictureChoice } from './keeper-chat-picture'
 import type { ChatJump } from './use-chat-landmark'
 import {
   internalModeLabel,
@@ -86,12 +87,7 @@ export function KeeperChatToolbar(props: {
             },
           ]}
         />
-        ${props.picture && html`<${ChatPictureSelect} ...${props.picture} hasJump=${!!props.jump} />`}
-        ${props.jump && html`
-          <button type="button" className="btn-ghost kp-chat-jump"
-            title=${`${props.jump.label} 위치로 이동`} onClick=${props.jump.go}
-          >${props.jump.label}<span aria-hidden="true"> ↧</span></button>
-        `}
+        <${ChatPictureControls} picture=${props.picture} jump=${props.jump} describe=${chatInterest} />
         ${props.hasEarlier && html`
           <button type="button" className="btn-ghost" disabled=${props.isLoading} onClick=${props.onLoadEarlier}>
             이전 대화 불러오기

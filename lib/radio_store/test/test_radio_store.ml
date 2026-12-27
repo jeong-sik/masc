@@ -273,6 +273,10 @@ let test_standby_after_restart ~state ~file:_ =
   let ids = using state Radio_relief_cases.reserve in
   using state (Radio_relief_cases.after_restart ids)
 
+let test_recipient_after_restart ~state ~file:_ =
+  let id = using state Radio_recipient_cases.preparation in
+  using state (Radio_recipient_cases.recheck id)
+
 let test_listener_reply ~state ~file:_ =
   let module Requests = Radio_store.Requests in
   let module Command = Radio_store.Command in
@@ -431,7 +435,8 @@ let () =
       "channels", [ case "added on the air" test_added_on_the_air ];
       "handover", [ case "open and close once after a late first tick" test_late_handover;
                     case "preempt before reservation" (test_preemption `Before_claim);
-                    case "preempt a retry without losing an earlier receipt" (test_preemption `After_loss) ];
+                    case "preempt a retry without losing an earlier receipt" (test_preemption `After_loss);
+                    case "recheck the private recipient after restart" test_recipient_after_restart ];
       "breaks", [ station "a line across the closing boundary" Radio_break_cases.closing;
                   station "bulletins belong to a particular shift" Radio_break_cases.bulletins;
                   station "a failed review invitation releases the presenter" Radio_break_cases.review;

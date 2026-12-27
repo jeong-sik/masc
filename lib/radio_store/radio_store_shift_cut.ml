@@ -19,33 +19,41 @@ type t = {
   changes : float array;
 }
 
+(* [seq] orders microphone observations, including a silent handover.
+   Only [after_start_seq] is a position in the same ledger as a segment's
+   [start_seq]. A later controller can set the clock back into this hour.
+   Keep that entire observation out of both sides of the cut. *)
+let observations =
+  "WITH observed AS ( \
+     SELECT seq,shift_id,observed_at,programme_key,after_start_seq FROM shift_airtime \
+     WHERE channel=?1 AND (?6 IS NULL OR after_start_seq BETWEEN 0 AND ?6)) "
+
 (* A superseded booking only interrupted the programme if it actually
-   held the microphone. A channel closure always counts. *)
-let interruption db ~channel ~first ~past ~key ~through =
+   held the microphone. A closure is tied to the piece that was playing. *)
+let interruption db params =
   let* rows = Database.rows db
-      "WITH stopped AS ( \
+      (observations ^
+       ", stopped AS ( \
          SELECT id,updated_at FROM shifts WHERE channel=?1 AND status IN ('superseded','released') \
          UNION ALL SELECT id,updated_at FROM shift_history WHERE channel=?1 AND status IN ('superseded','released') \
        ), interruptions AS ( \
          SELECT MAX(updated_at) AS at FROM stopped s WHERE updated_at<?3 AND EXISTS ( \
-           SELECT 1 FROM shift_airtime a WHERE a.shift_id=s.id AND a.observed_at<=s.updated_at) \
-         UNION ALL SELECT MAX(closed_at) FROM channel_closures WHERE channel=?1 AND closed_at<?3 \
+           SELECT 1 FROM observed a WHERE a.shift_id=s.id AND a.observed_at<=s.updated_at) \
+         UNION ALL SELECT MAX(c.closed_at) FROM channel_closures c JOIN segments piece ON piece.id=c.segment_id \
+           WHERE c.channel=?1 AND c.closed_at<?3 AND (?6 IS NULL OR piece.start_seq<=?6) \
        ) SELECT MAX(at) FROM ( \
          SELECT MAX(started_at) AS at FROM segments WHERE channel=?1 AND started_at<?2 \
-           AND programme_key IS NOT ?4 AND (?5 IS NULL OR start_seq<=?5) \
-         UNION ALL SELECT MAX(observed_at) FROM shift_airtime \
-           WHERE channel=?1 AND observed_at<?2 AND programme_key<>?4 \
+           AND programme_key IS NOT ?4 AND (?6 IS NULL OR start_seq<=?6) \
+         UNION ALL SELECT MAX(observed_at) FROM observed WHERE observed_at<?2 AND programme_key<>?4 \
          UNION ALL SELECT MAX(started_at) FROM segments WHERE channel=?1 \
-           AND started_at<(SELECT MAX(at) FROM interruptions) AND (?5 IS NULL OR start_seq<=?5))"
-      [ Db.text channel; Db.real first; Db.real past; Db.text key; Db.number_or_null through ]
-      (fun row -> Column.real_or_null_at row 0) in
+           AND started_at<(SELECT MAX(at) FROM interruptions) AND (?6 IS NULL OR start_seq<=?6))")
+      params (fun row -> Column.real_or_null_at row 0) in
   Db.only rows
 
-let previous_assignment db (slot : Radio_shifts_laws.shift) seq =
+let previous_assignment db params =
   let+ rows = Database.rows db
-      "SELECT 1 FROM shift_airtime WHERE channel=? AND observed_at>=? AND observed_at<? AND seq<? LIMIT 1"
-      [ Db.text slot.sh_channel; Db.number slot.sh_start; Db.number slot.sh_end; Db.number seq ]
-      (fun row -> Column.flag_at row 0) in
+      (observations ^ "SELECT 1 FROM observed WHERE observed_at>=?2 AND observed_at<?3 AND seq<?7 LIMIT 1")
+      params (fun row -> Column.flag_at row 0) in
   not (List.is_empty rows)
 
 let variables (s : Radio_shifts_laws.shift) key after through =
@@ -54,7 +62,7 @@ let variables (s : Radio_shifts_laws.shift) key after through =
 
 let read db (kept : Shifts.kept) =
   let slot = kept.shift in
-  let first = float_of_int slot.sh_start and past = float_of_int slot.sh_end in
+  let first = float_of_int slot.sh_start in
   let* observation = Airtime.observation db kept in
   let* key, range, seq = match observation with
     | None ->
@@ -66,20 +74,23 @@ let read db (kept : Shifts.kept) =
       | Incomplete -> Ok (mark.programme, None, None)
       | Reversed -> Error "the assignment ends before it starts" in
   let after = Option.map fst range and through = Option.map snd range in
-  let* last = interruption db ~channel:slot.sh_channel ~first ~past ~key ~through in
+  let bounds = variables slot key after through in
+  let params = bounds @ [ Db.number_or_null seq ] in
+  let* last = interruption db bounds in
   let* earlier = match seq with
-    | Some number -> previous_assignment db slot number
+    | Some _ -> previous_assignment db params
     | None -> Ok false in
   let other = Option.fold ~none:false ~some:(fun at -> at >= first) last in
   let edge =
     if Laws.restart_at_cut (Option.is_some seq) other earlier then From_start
     else Option.fold ~none:Entire ~some:(fun at -> After at) last in
   let+ changes = Database.rows db
-      "SELECT started_at FROM segments WHERE channel=?1 AND started_at>=?2 AND started_at<?3 \
+      (observations ^
+       "SELECT started_at FROM segments WHERE channel=?1 AND started_at>=?2 AND started_at<?3 \
          AND programme_key IS NOT ?4 AND (?5 IS NULL OR (start_seq>?5 AND start_seq<=?6)) \
-       UNION ALL SELECT observed_at FROM shift_airtime WHERE channel=?1 AND observed_at>=?2 AND observed_at<?3 \
-         AND programme_key<>?4 AND (?5 IS NULL OR seq>?7) ORDER BY 1"
-      (variables slot key after through @ [ Db.number_or_null seq ]) (fun row -> Db.real_at row 0) in
+       UNION ALL SELECT observed_at FROM observed WHERE observed_at>=?2 AND observed_at<?3 \
+         AND programme_key<>?4 AND (?5 IS NULL OR (seq>?7 AND after_start_seq>=?5)) ORDER BY 1")
+      params (fun row -> Db.real_at row 0) in
   { slot; key; observed = Option.is_some observation; range; edge; changes = Array.of_list changes }
 
 let since t at = match t.edge with

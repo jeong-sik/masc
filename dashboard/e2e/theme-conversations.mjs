@@ -5,7 +5,8 @@ import { PICTURE_IDS } from '../src/lib/picture-names.ts'
 import { PICTURE_THEMES } from '../src/lib/appearance-names.ts'
 import { keeperPath, ROUTE } from '../src/routes/paths.ts'
 import { waitForColours } from './theme-inspection.mjs'
-import { checkPictureGallery, choosePicture, linkedPicture } from './theme-chat-pictures.mjs'
+import { checkPictureGallery, checkToolBookmark, choosePicture, linkedPicture } from './theme-chat-pictures.mjs'
+import { checkScaledPictures } from './theme-scaled-pictures.mjs'
 import { inspectCheckpointCleanup } from './checkpoint-inspection.mjs'
 
 async function readChat(chat) {
@@ -265,7 +266,7 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
   await chat.locator('[data-role=request_failure][data-chat-landmark]:focus').waitFor()
   await page.emulateMedia({ forcedColors: 'none' })
   await waitForPicture(saved)
-  await choosePicture(page, field, '', mobile)
+  await checkToolBookmark(page, field, mobile)
   await waitForPicture(null)
   await kept()
 
@@ -331,5 +332,6 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
     assert(small.row && small.input)
     assert.equal(await input.inputValue(), '나만의 초안')
     await capture(page, 'small-personal-lodge')
+    await checkScaledPictures(page, visit, capture)
   }
 }

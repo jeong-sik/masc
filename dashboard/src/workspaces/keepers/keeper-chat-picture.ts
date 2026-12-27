@@ -1,4 +1,5 @@
 import { Bookmark as BookmarkIcon, ChevronDown } from 'lucide-react'
+import { useId, type ReactElement } from 'react'
 import { AppearanceOptions, AppearancePicker, type PickerControls } from '../../components/appearance-picker'
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
@@ -44,6 +45,7 @@ export function ChatPictureControls({ picture, shortcuts }: {
 function ChatPicturePicker({ requested, onSelect, describe }: ChatPictureChoice & {
   readonly describe: ChatShortcuts['describe']
 }) {
+  const picturesOnly = useId()
   const title = resolveCopy({ ko: '대화 그림', en: 'Chat picture' })
   const inherited = pictureChoice().selected
   const name = requested ? resolveCopy(PICTURE_NAMES[requested])
@@ -57,7 +59,35 @@ function ChatPicturePicker({ requested, onSelect, describe }: ChatPictureChoice 
     }
     const hidden = contrastHidesArtwork.value
     const current = resolveCopy(selectedChoice(userPrefs.value).name)
+    const available = resolveCopy({ ko: '바로가기 있음', en: 'Jump available' })
     const check = html`<span className="dl-check" aria-hidden="true">✓</span>`
+    // Only a difference in protocol changes the group. A stream event may
+    // add a bookmark, but never move a tile out from under the reader.
+    const topics: ReactElement[] = []
+    const art: ReactElement[] = []
+    for (const id of PICTURE_IDS) {
+      const selected = requested === id
+      const topic = describe(id)
+      const group = topic ? topics : art
+      group.push(html`
+        <button key=${id} type="button" data-theme-option=${id} className="up-theme-swatch"
+          ref=${selected ? selectedRef : undefined} aria-pressed=${selected} onClick=${() => choose(id)}>
+          ${!hidden && html`<span className="kp-chat-sample dl-thumbnail" data-illustration=${id} aria-hidden="true" />`}
+          <span className="kp-chat-caption">
+            <span className="up-swatch-label">${resolveCopy(PICTURE_NAMES[id])}${selected && check}</span>
+            ${topic && html`
+              <span className="kp-chat-topic" data-available=${topic.available}>
+                ${topic.available && html`<${Bookmark} />`}
+                ${topic.label}
+                <span className="sr-only">${topic.available
+                  ? available
+                  : resolveCopy({ ko: '표시한 기록 없음', en: 'No matching record shown' })}</span>
+              </span>
+            `}
+          </span>
+        </button>
+      `)
+    }
     return html`
       <${AppearanceOptions} label=${title}>
         <div className="kp-chat-pick-intro">
@@ -69,35 +99,17 @@ function ChatPicturePicker({ requested, onSelect, describe }: ChatPictureChoice 
               ${requested === null && check}
             </span>
           </button>
-          <span><${Bookmark} /> ${resolveCopy({
-            ko: '책갈피가 있으면 지금 대화에서 해당 기록으로 갈 수 있어요.',
-            en: 'A bookmark means you can jump to that record in this chat.',
-          })}</span>
+          <span><${Bookmark} />${available}</span>
         </div>
         ${hidden && html`<p role="status" className="ap-muted">${resolveCopy({
           ko: '고대비에서는 그림을 숨겨도 바로가기는 쓸 수 있어요.',
           en: 'High contrast hides the artwork. Shortcuts still work.',
         })}</p>`}
-        <div className="dl-pictures">
-          ${PICTURE_IDS.map(id => {
-            const selected = requested === id
-            const topic = describe(id)
-            return html`
-              <button key=${id} type="button" data-theme-option=${id} className="up-theme-swatch"
-                ref=${selected ? selectedRef : undefined} aria-pressed=${selected} onClick=${() => choose(id)}>
-                ${!hidden && html`<span className="kp-chat-sample" data-illustration=${id} aria-hidden="true" />`}
-                <span className="up-swatch-label">${resolveCopy(PICTURE_NAMES[id])}${selected && check}</span>
-                <span className="kp-chat-topic" data-available=${topic?.available}>
-                  ${topic?.available && html`<${Bookmark} />`}
-                  ${topic?.label ?? resolveCopy({ ko: '그림만 적용', en: 'Picture only' })}
-                  ${topic && html`<span className="sr-only">${topic.available
-                    ? resolveCopy({ ko: '바로가기 있음', en: 'Jump available' })
-                    : resolveCopy({ ko: '표시한 기록 없음', en: 'No matching record shown' })}</span>`}
-                </span>
-              </button>
-            `
-          })}
-        </div>
+        <div className="dl-pictures kp-chat-samples">${topics}</div>
+        ${art.length > 0 && html`
+          <h3 id=${picturesOnly} className="kp-chat-art-title">${resolveCopy({ ko: '그림만 적용', en: 'Picture only' })}</h3>
+          <div className="dl-pictures kp-chat-samples" role="group" aria-labelledby=${picturesOnly}>${art}</div>
+        `}
       <//>
     `
   }

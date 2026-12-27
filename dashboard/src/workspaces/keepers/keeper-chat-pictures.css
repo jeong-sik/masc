@@ -15,6 +15,30 @@
   background: var(--field-bg);
   color: var(--input-fg);
   border-color: var(--line-2);
+  /* A tap highlight on the old button can be painted over the dialog. */
+  -webkit-tap-highlight-color: transparent;
+}
+
+.kp-chat-toolbar .kp-chat-picture:active {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+/* Forced colours can turn a transparent tap highlight into a solid block
+   over the newly opened dialog. Only the touch opener paints its system
+   colours explicitly. Keep the system focus ring and pressed outline. */
+@media (forced-colors: active) and (any-pointer: coarse) {
+  .kp-chat-toolbar .kp-chat-picture {
+    forced-color-adjust: none;
+    color: ButtonText;
+    background: ButtonFace;
+    border-color: ButtonText;
+    box-shadow: none;
+  }
+
+  .kp-chat-toolbar .kp-chat-picture:active {
+    outline-color: Highlight;
+  }
 }
 
 .kp-chat-bookmark {
@@ -231,8 +255,8 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--sp-2) var(--sp-4);
-  margin-bottom: var(--sp-3);
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
   color: var(--fg-2);
   font-size: var(--fs-13);
 }
@@ -244,12 +268,38 @@
 }
 
 .kp-chat-pick-intro > span {
-  flex: 1 1 15rem;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  margin-inline-start: auto;
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
 
-/* Two empty bubbles use the very same background, trim and corners as
+.kp-chat-art-title {
+  margin-block: var(--sp-3) var(--sp-2);
+  color: var(--fg-2);
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+
+.kp-chat-caption {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  width: 100%;
+  min-width: 0;
+}
+
+.kp-chat-samples .up-swatch-label {
+  padding-inline: var(--sp-1);
+}
+
+:where(:root:has(.ap-shell[data-mobile="true"])) .dl-pictures.kp-chat-samples {
+  row-gap: var(--sp-1);
+}
+
+/* Two small bubbles use the very same background, trim and corners as
    the chat. No transcript text or attachment is copied into the picker. */
 .kp-chat-sample {
   position: relative;
@@ -264,23 +314,27 @@
 .kp-chat-sample::after {
   content: "";
   position: absolute;
-  width: 38%;
-  height: 26%;
+  width: 40%;
+  height: 32%;
   border-radius: var(--chat-corner);
   border: 1px solid var(--chat-stitch);
-  background: var(--bg-1);
   box-shadow: var(--chat-depth, none);
 }
 
 .kp-chat-sample::before {
-  top: 12%;
+  top: 10%;
   right: 5%;
-  background: var(--bg-2);
+  width: 28%;
+  background: linear-gradient(var(--fg-2) 0 0) center / 65% 1px no-repeat, var(--bg-2);
 }
 
 .kp-chat-sample::after {
   left: 5%;
-  bottom: 16%;
+  bottom: 10%;
+  background:
+    linear-gradient(var(--fg-2) 0 0) 38% 34% / 68% 1px no-repeat,
+    linear-gradient(var(--fg-3) 0 0) 23% 68% / 46% 1px no-repeat,
+    var(--bg-1);
 }
 
 .kp-chat-topic {
@@ -302,6 +356,13 @@
 .kp-chat-topic .kp-chat-bookmark,
 .kp-chat-pick-intro .kp-chat-bookmark {
   color: var(--brass-1);
+}
+
+@media (forced-colors: active) {
+  .kp-chat-topic .kp-chat-bookmark,
+  .kp-chat-pick-intro .kp-chat-bookmark {
+    color: ButtonText;
+  }
 }
 
 .kp-chat-main[data-illustration] .kp-chat-jump {

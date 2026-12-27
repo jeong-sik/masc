@@ -3,14 +3,17 @@
  * from here, so they count the same Keepers and jobs.
  */
 
-import { countUndone } from './job-gap'
+import { countToSettle, countWaiting } from './job-gap'
 import { haltOf, isStuck, walksAnOrder, type Halt, type ModelSettings } from './model-types'
 import { outlookOfTurn } from './walk'
 import { counted, say } from './words'
 
 export interface Trouble {
-  /** `keepers` is about some that have a model, `unassigned` about those without one, `halt` about all of them and every job, `jobs` about the internal jobs. */
-  readonly about: 'halt' | 'keepers' | 'unassigned' | 'jobs'
+  /**
+   * `keepers` is about some that have a model, `unassigned` about those without one, `halt` about all of them and every
+   * job, `jobs` about the internal jobs that need something, `waiting` about those that only wait for the default order.
+   */
+  readonly about: 'halt' | 'keepers' | 'unassigned' | 'jobs' | 'waiting'
   /** `rest` may pass without anybody's help, `bad` waits for a person. */
   readonly tone: 'rest' | 'bad'
   readonly says: string
@@ -40,7 +43,8 @@ export function troublesOf(settings: ModelSettings): readonly Trouble[] {
   const unknown = outlooks.filter((outlook) => outlook === 'unknown').length
   // Before the first order nobody has one, and the Models screen says that there is none.
   const without = settings.orders.length > 0 ? settings.keepers.length - all : 0
-  const undone = halt === null ? countUndone(settings) : 0
+  const undone = halt === null ? countToSettle(settings) : 0
+  const waiting = halt === null ? countWaiting(settings) : 0
   const troubles: Trouble[] = []
   if (halt !== null) troubles.push({ about: 'halt', tone: 'bad', says: haltWords(halt) })
   if (stuck > 0) {
@@ -71,6 +75,12 @@ export function troublesOf(settings: ModelSettings): readonly Trouble[] {
     troubles.push({ about: 'jobs', tone: 'rest', says: say(
       `내부 작업 ${undone}개는 지금 돌지 않습니다.`,
       `${counted(undone, 'internal job')} cannot run right now.`,
+    ) })
+  }
+  if (waiting > 0) {
+    troubles.push({ about: 'waiting', tone: 'rest', says: say(
+      `기본 순서가 지금 응답하지 못해 내부 작업 ${waiting}개도 기다립니다.`,
+      `Nobody in the default order answers now, so ${counted(waiting, 'internal job')} ${waiting === 1 ? 'waits' : 'wait'} too.`,
     ) })
   }
   return troubles

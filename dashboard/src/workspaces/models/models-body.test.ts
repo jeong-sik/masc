@@ -245,7 +245,7 @@ it('shows only the job whose name is pressed, with the focus on it', async () =>
   scrolled.mockRestore()
 })
 
-it('keeps in sight each job that is on and that nobody does, where the row itself does not say why', () => {
+it('keeps in sight each job that is on and that nobody does, but not one that only waits for the default order', () => {
   const inSight = () => screen.getAllByTestId('models-job').map((row) => !row.hidden)
   const jobs = [
     makeJob('follows', [sol, terra], { followsDefault: true }),
@@ -255,10 +255,10 @@ it('keeps in sight each job that is on and that nobody does, where the row itsel
   // Nobody in the default order answers.
   server.begin(at('r1', { orders: [makeOrder('main', [sol, terra], { answersNow: null })], jobs }))
   open()
-  expect(inSight()).toEqual([true, true, false])
+  expect(inSight()).toEqual([false, true, false])
   cleanup()
-  // The server runs no settings.
-  server.begin(at('r2', { running: false, refusal: 'no such effort', jobs }))
+  // The order answers, and the job that goes by it does not.
+  server.begin(at('r2', { jobs }))
   open()
   expect(inSight()).toEqual([true, true, false])
 })

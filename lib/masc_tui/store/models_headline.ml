@@ -172,6 +172,23 @@ let everybody (settings : Wire_models.t) =
                  (plural idle "job" "jobs"));
         ]
   in
+  let waiting_jobs =
+    match List.length (Models_rows.with_the_default settings) with
+    | 0 -> []
+    | _ when not runs -> []
+    | waiting ->
+        [
+          calm
+            ~ko:
+              (Printf.sprintf "기본 순서가 지금 응답하지 못해 내부 작업 %d개도 기다립니다."
+                 waiting)
+            ~en:
+              (Printf.sprintf
+                 "No model in the default order can respond right now, so %d internal %s too."
+                 waiting
+                 (plural waiting "job waits" "jobs wait"));
+        ]
+  in
   let of_accounts ?(is_it = fun (_ : account) -> true) help ~one ~many =
     match wanting ~is_it help with
     | [] -> []
@@ -271,7 +288,8 @@ let everybody (settings : Wire_models.t) =
   in
   List.concat
     [
-      halted settings; all; cannot; no_model; may_not; later; idle_jobs; absent; login;
+      halted settings; all; cannot; no_model; may_not; later; idle_jobs; waiting_jobs;
+      absent; login;
       key; keyless; refused; to_change; astray;
     ]
 
@@ -342,13 +360,6 @@ let nobody_now ~clock (job : job) =
   Say.concat ~sep:" " [ nobody; then_ ]
 
 let idle ~clock (settings : Wire_models.t) (job : job) =
-  let default_answers =
-    List.exists
-      (fun (o : order) ->
-        Option.equal String.equal settings.default_order (Some o.name)
-        && Option.is_some o.answers_now)
-      settings.orders
-  in
   match job.lacks, job.steps, job.answers_now with
   | Some Output_limit, _, _ ->
       Some
@@ -367,7 +378,7 @@ let idle ~clock (settings : Wire_models.t) (job : job) =
         (Say.make ~ko:"이 작업을 실행할 수 있는 계정이 없습니다."
            ~en:"No account can run this job.")
   | None, Own _, None -> Some (nobody_now ~clock job)
-  | None, Followed _, None when default_answers -> Some (nobody_now ~clock job)
+  | None, Followed _, None when Models_rows.default_answers settings -> Some (nobody_now ~clock job)
   | None, (Own _ | Followed _), (Some _ | None) | None, No_steps, _ -> None
 
 let waiting (jobs : job list) =

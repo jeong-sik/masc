@@ -47,8 +47,8 @@ function lackOf({ followsDefault, lacks }: ModelJob): Gap | null {
   }
 }
 
-/** Whether nobody does a job now that is on. Where its row does not say why, the card of the default order or the headline does. */
-export const isUndone = ({ enabled, lacks, answersNow }: ModelJob): boolean => enabled && (Boolean(lacks) || !answersNow)
+/** Whether nobody does a job now that is on. */
+const isUndone = ({ enabled, lacks, answersNow }: ModelJob): boolean => enabled && (Boolean(lacks) || !answersNow)
 
 /** Whether the model a person chose for a seat is not called now. */
 export const isAway = ({ step, answersNow }: ModelMediaSeat): boolean => Boolean(step) && !answersNow
@@ -67,14 +67,29 @@ export const isUnfilled = ({ running, orders }: ModelSettings, { seat, step, pic
 export const waitsForAnOrder = ({ orders }: ModelSettings, { enabled, steps, lacks }: ModelJob): boolean =>
   orders.length === 0 && enabled && steps.length === 0 && lacks !== 'TABLE'
 
-/** How many internal jobs nobody does now, reading and making images among them. */
-export const countUndone = (settings: ModelSettings): number =>
-  settings.jobs.filter((job) => isUndone(job) && !waitsForAnOrder(settings, job)).length + settings.media.filter(isVacant).length
+/** Whether nobody in the default order answers now. */
+const isDefaultSilent = ({ defaultOrder, orders }: ModelSettings): boolean => !orders.find(({ name }) => name === defaultOrder)?.answersNow
+
+/** Whether a job only waits for the default order: whatever helps that order helps the job, and there is nothing to do about the job itself. */
+const waitsWithTheDefault = (settings: ModelSettings, job: ModelJob): boolean =>
+  isUndone(job) && job.followsDefault && !job.lacks && isDefaultSilent(settings)
+
+/** Whether nobody does a job now, for a reason of its own. */
+export const isToSettle = (settings: ModelSettings, job: ModelJob): boolean =>
+  isUndone(job) && !waitsForAnOrder(settings, job) && !waitsWithTheDefault(settings, job)
+
+/** How many internal jobs nobody does now for a reason of their own, reading and making images among them. */
+export const countToSettle = (settings: ModelSettings): number =>
+  settings.jobs.filter((job) => isToSettle(settings, job)).length + settings.media.filter(isVacant).length
+
+/** How many do nothing now only because nobody in the default order answers. */
+export const countWaiting = (settings: ModelSettings): number =>
+  settings.jobs.filter((job) => waitsWithTheDefault(settings, job)).length
 
 /** Whether some job is on, and somebody does each one that is. */
 export const allRun = (settings: ModelSettings): boolean =>
-  settings.running && settings.jobs.some(({ enabled }) => enabled) && countUndone(settings) === 0
-  && !settings.jobs.some((job) => waitsForAnOrder(settings, job)) && !settings.media.some((media) => isUnfilled(settings, media))
+  settings.running && settings.jobs.some(({ enabled }) => enabled) && !settings.jobs.some(isUndone)
+  && !settings.media.some((media) => isVacant(media) || isUnfilled(settings, media))
 
 /**
  * Why nobody does a job now that is on: it lacks something, or an account comes

@@ -5,6 +5,22 @@ from collections.abc import Mapping
 import os
 from pathlib import Path
 import subprocess
+import sys
+
+
+def git_output(repo: Path, command: str, *args: str) -> bytes | None:
+    """A failed query gives no permission to omit a probe, even with partial output."""
+    try:
+        result = subprocess.run(
+            ["git", command, *args], cwd=repo, stdout=subprocess.PIPE, check=False
+        )
+    except OSError as error:
+        print(f"::warning::Cannot start git {command} ({error}). Running all tests.", file=sys.stderr)
+        return None
+    if result.returncode:
+        print(f"::warning::git {command} failed ({result.returncode}). Running all tests.", file=sys.stderr)
+        return None
+    return result.stdout
 
 
 def web_only(repo: Path, event: Mapping[str, str]) -> bool:
@@ -19,18 +35,16 @@ def web_only(repo: Path, event: Mapping[str, str]) -> bool:
         return False
 
     # A stale event or shallow checkout cannot identify the inputs that changed.
-    commit = subprocess.check_output(
-        ["git", "rev-list", "-1", "--parents", "HEAD"], cwd=repo, text=True
-    ).split()
-    if commit != [event.get("GITHUB_SHA"), event.get("BASE_SHA"), event.get("HEAD_SHA")]:
+    commit = git_output(repo, "rev-list", "-1", "--parents", "HEAD")
+    expected = [event.get("GITHUB_SHA"), event.get("BASE_SHA"), event.get("HEAD_SHA")]
+    if commit is None or os.fsdecode(commit).split() != expected:
         return False
 
     # The native probes also import JS from the package root and test helpers.
     # Keep them for either side of a move, and for every unknown input.
-    diff = subprocess.check_output(
-        ["git", "diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD", "--"],
-        cwd=repo,
-    )
+    diff = git_output(repo, "diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD", "--")
+    if diff is None:
+        return False
     changed_web = False
     for path in diff.removesuffix(b"\0").split(b"\0"):
         if path.startswith(b"tools/alphatex/studio-web/") and path.endswith((b".mjs", b".css")):

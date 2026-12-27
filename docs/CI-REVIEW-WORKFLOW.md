@@ -85,9 +85,14 @@ The Alphatex job keeps its JavaScript suite and installation checks on web
 changes. It omits the standalone Swift probes only for ordinary PRs to main
 whose checkout matches the event's base and head, with changes to Studio web
 modules or styles and optionally dashboard sources, UI tests or documentation.
-Package code, native probes and their helpers stay outside `studio-web/`.
-If a probe starts reading that directory, update `scripts/ci/alphatex_native_scope.py`
-in the same change. A manual run or a stack runs the full job.
+The native probes and their helpers do not read `studio-web/`. Update
+`scripts/ci/alphatex_native_scope.py` if a probe starts using that directory.
+
+Manual runs, release branches, feature bases and events carrying stack
+metadata keep the full job. Before stack registration, the first event for
+the bottom PR can target main without stack metadata. That event uses the
+ordinary PR rule on the bottom layer's own diff. If Git cannot read the
+parents or the diff, the selector warns and keeps both suites enabled.
 
 The operator-authorized `main-minimal-build.yml` runs on each push to main and
 at minutes 7 and 37: it builds the server, TUI and deployment preflight

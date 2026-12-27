@@ -83,6 +83,28 @@ class SwiftScope(unittest.TestCase):
         self.write("docs/guide.md")
         self.assertEqual(self.decision(self.repo, self.merge()), "web_only=false")
 
+    def test_failed_git_queries_leave_both_suites_enabled(self) -> None:
+        self.write(WEB)
+        event = self.merge()
+        self.assertEqual(self.decision(self.repo, event), "web_only=true")
+
+        # Leave the merge and its two parents readable but take the old tree
+        # offline. The source files in the checkout are still available.
+        tree = self.git("rev-parse", "HEAD^1^{tree}")
+        obj = self.repo / ".git" / "objects" / tree[:2] / tree[2:]
+        obj.rename(obj.with_suffix(".offline"))
+        self.assertEqual(self.git("rev-list", "-1", "--parents", "HEAD").split(),
+                         [event["GITHUB_SHA"], self.base, event["HEAD_SHA"]])
+        for repo, command in ((self.repo, "diff"), (self.repo.parent, "rev-list")):
+            with self.subTest(command=command):
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPT)], cwd=repo, check=True,
+                    env={**os.environ, **event, "GIT_CEILING_DIRECTORIES": str(self.repo.parent.parent)},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.stdout.strip(), "web_only=false")
+                self.assertIn(f"::warning::git {command} failed", result.stderr)
+
     def test_keep_native_without_a_matching_ordinary_pull_request(self) -> None:
         self.write(WEB)
         event = self.merge()

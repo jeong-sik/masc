@@ -100,8 +100,9 @@ function kitIn(shown: Made['shown']): string[] {
 }
 
 /** What is worth knowing and breaks nothing. */
-export const notesOn = ({ specimen, crowded, shown, between, fonts, stray, unused, unfetched, lacking, unheld, stilled, a11y, briefFindings, usual }: Made, today = new Date()): string[] => [
+export const notesOn = ({ specimen, crowded, shown, borrowed, between, fonts, stray, unused, unfetched, lacking, unheld, stilled, a11y, briefFindings, usual }: Made, today = new Date()): string[] => [
   ...kitIn(shown),
+  ...borrowed,
   ...crowded,
   ...(between.measured.length ? [`measured without a picture too: ${byWidth(between.measured)}`] : []),
   ...(between.left.length ? [`not looked at, though the page can break there: ${byWidth(between.left)}`] : []),

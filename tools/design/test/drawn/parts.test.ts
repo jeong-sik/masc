@@ -77,7 +77,9 @@ test('a draft without a page shows its parts, with nothing given to them', PATIE
   assert.deepEqual([...pageless(made), ...lackingIn(made)], [])
 }))
 
-test('what is promised of a page is not held against its parts', PATIENT, () => drawing(async hand => {
-  const { bounds } = await hand.make(job(PAGE, 'parts'))
+test('a page that gives its parts a look of its own hears that they go out without it, and what is promised of a page is not held against its parts', PATIENT, () => drawing(async hand => {
+  const { borrowed, bounds } = await hand.make(job(`<style>.act { margin: 8px; width: 200px } p { color: #57534e }</style>${PAGE}`, 'parts'))
+  assert.equal(borrowed.length, 1)
+  assert.ok(borrowed[0]!.includes('day-note') && !borrowed[0]!.includes('act-button'), borrowed[0])
   assert.deepEqual(bounds.filter(b => b.sort !== 'house' && b.readings.length).map(b => b.text), ['contrast(ink, paper) >= 7'])
 }))

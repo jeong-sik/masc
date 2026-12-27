@@ -44,7 +44,8 @@ let the_example_fits () =
     | Ok _ -> ()
     | Error why -> Alcotest.fail why in
   fits Board.front "board"; fits Board.story "design"; fits Board.piece "picture"; fits Board.pin "pin";
-  fits Argument_shape.(closed Board.readers) "reader"
+  fits Argument_shape.(closed Board.readers) "reader";
+  fits Protocol.inspection "inspect"
 
 let questions_and_what_became_of_them ~sw folder =
   let run = two_drafts ~sw folder in
@@ -160,6 +161,31 @@ let what_went_out_comes_with_its_files ~sw folder =
       let files = in_pieces run tar ~says:(Printf.sprintf "application/x-tar, %d bytes" bytes) in
       is "these are its files" true (String.equal files (ok (Bytes.get run.kit.kept tar)))) releases
 
+let looks_without_leaving_words ~sw folder =
+  let run = two_drafts ~sw folder in
+  let inspect picture place = show (("picture", string picture) :: place) in
+  let file what = Bytes.name (Printf.sprintf "%s of %s at 390" what page) in
+  let picture = file "picture" and sample = get "inspect" Board.example in
+  let knows = run.played.reply in
+  run.played.reply <- (fun asked ->
+      if not (String.equal asked.ask "inspect") then knows asked
+      else (
+        check "the facts belong to this drawing" (file "facts") (text_of (get "facts" asked.question));
+        is "the place on the page" true (get "x" asked.question = `Int 195 && get "y" asked.question = `Int 40);
+        Answers sample));
+  List.iter (fun fields ->
+      let ending, _, effect = operates run (action "inspect" fields) in
+      check "no measurement for this place" "failed_before_effect" ending;
+      is "no write" true (effect = Some Call.Reads_only))
+    [ inspect (Bytes.name "another picture") at_a_place;
+      inspect picture (("x", `Int 390) :: List.remove_assoc "x" at_a_place);
+      inspect picture (("frame", string "no such frame") :: List.remove_assoc "frame" at_a_place) ];
+  is "not even asked" false (asks run "inspect");
+  let answer = reads run Protocol.inspection "inspect" (inspect picture at_a_place) in
+  is "the measured path" true (answer = sample);
+  texts "no pin" [] (left run);
+  is "no new draft" true (List.length (kept run) = 2)
+
 let words_stay_at_their_place ~sw folder =
   let run = two_drafts ~sw folder in
   let id, words = leaves run "더 크게" in
@@ -250,6 +276,7 @@ let () =
       test "what went out, with its files" what_went_out_comes_with_its_files;
       test "a refusal" a_refusal_is_an_answer ];
     "the operator", [
+      test "looks without leaving words" looks_without_leaving_words;
       test "leaves words at a place" words_stay_at_their_place;
       test "waits for nothing" words_wait_for_nothing;
       test "can write a lot" the_longest_words_have_room;

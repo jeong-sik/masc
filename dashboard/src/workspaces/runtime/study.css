@@ -265,6 +265,9 @@
   background-image: var(--look-active, none);
 }
 .study-options button[aria-pressed="true"]::before { content: '✓ '; }
+.study-search { margin-block: var(--sp-3); }
+.study-search input { min-width: 0; width: 100%; }
+.study-search .study-switch button { font-size: var(--fs-13); padding: var(--sp-1) var(--sp-2); }
 .study-topic-row { border-bottom: 1px solid var(--line-1); padding-block: var(--sp-2); color: var(--fg-2); }
 .study-panel p + h3 { margin-top: var(--sp-4); }
 .study-topic, .study-verdict { font-weight: 650; color: var(--warn-fg); }

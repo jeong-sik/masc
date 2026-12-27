@@ -1,0 +1,170 @@
+import { useDeferredValue, useMemo, useState, type SyntheticEvent } from 'react'
+import { html } from '../../lib/html'
+import { entityPath, ROUTE } from '../../routes/paths'
+import { worldMemoryHash } from '../knowledge/world-memory-location'
+import type { Citation, Feedback, StudyResults, Verdict } from './study-results'
+
+export const verdicts: Record<Verdict, string> = {
+  correct: '✓ 맞혔어요', incorrect: '✗ 오답', skipped: '건너뜀',
+  awaiting_judgment: '채점 대기', void: '무효 · 점수 제외',
+}
+
+/** Only workspace routes have enough identity in a pin. A source_id is not
+ *  a Git remote. Keep the pinned version and quote even for a live link. */
+function sourceLink({ kind, pin }: Citation): string | null {
+  const split = pin.lastIndexOf('@')
+  const id = split > 0 ? pin.slice(0, split) : null
+  if (id === '.' || id === '..') return null
+  switch (kind) {
+    case 'world_fact': return id && worldMemoryHash({ kind: 'claim', id })
+    case 'wiki_page': return id && `#${entityPath(ROUTE.knowledgeWiki, id)}`
+    case 'artifact': {
+      const rev = pin.slice(split + 1)
+      return id && `#${entityPath(ROUTE.knowledgeArtifacts, id)}?revision=${encodeURIComponent(rev)}`
+    }
+    case 'task': return id && `#${entityPath(ROUTE.workTasks, id)}`
+    case 'goal': return id && `#${entityPath(ROUTE.workGoals, id)}`
+    case 'board_comment':
+    case 'board_post': {
+      const [post] = pin.split('/')
+      return post && post !== '.' && post !== '..' ? `#${entityPath(ROUTE.knowledgeBoard, post)}` : null
+    }
+    default: return null
+  }
+}
+
+export function AnswerNote({ entry, onLeave, practice }: { entry: Feedback; onLeave: () => void; practice?: string }) {
+  return html`
+    <div className="study-note">
+      <dl>
+        ${practice && html`<dt>연습 답</dt><dd>${practice}</dd>`}
+        <dt>${practice === undefined ? '내 답' : '지난 답'}</dt><dd>${entry.response}</dd>
+        ${entry.expected !== null && html`
+          <dt>채점 기준</dt>
+          <dd>${entry.expected.join(' · ')}</dd>
+        `}
+      </dl>
+      ${entry.expected === null && html`<p>${entry.verdict === 'void'
+        ? '무효 처리한 문제입니다. 출제 당시의 기준은 적용하지 않습니다.'
+        : '출제 당시의 정답과 최종 판정이 달라 원래 답과 해설을 숨겼습니다.'}</p>`}
+      ${entry.grading && html`<p role="status">${entry.grading}</p>`}
+      ${entry.rationale && html`<p><b>판정 이유</b> ${entry.rationale}</p>`}
+      ${entry.explanation && html`<p><b>해설</b> ${entry.explanation}</p>`}
+      ${entry.sources.map((citation, i) => {
+        const href = sourceLink(citation)
+        return html`
+          <figure key=${i}>
+            <blockquote>${citation.quote}</blockquote>
+            <figcaption>
+              ${href
+                ? html`<a href=${href} onClick=${onLeave}>${citation.source} 열기 ↗</a>`
+                : citation.source}
+              <code>${citation.pin}</code>
+            </figcaption>
+          </figure>
+        `
+      })}
+    </div>
+  `
+}
+
+// A later attempt or a new judgment should be studied again, even when
+// it keeps the same item id. A practice pass lives only in this view.
+export function attemptKey(card: Feedback) {
+  return JSON.stringify([card.item, card.at, card.judgmentId, card.verdict])
+}
+
+type Answer = StudyResults['answers'][number]
+type Filter = 'all' | 'review' | 'waiting'
+
+function foundIn(entry: Answer, needle: string) {
+  if (!needle) return true
+  const has = (value: string) => value.toLowerCase().includes(needle)
+  return has(entry.topic) || has(entry.prompt) || has(entry.response)
+    || entry.expected?.some(has) || (entry.explanation !== null && has(entry.explanation))
+    || (entry.rationale !== null && has(entry.rationale))
+    || entry.sources.some(ref => has(ref.source) || has(ref.pin) || has(ref.quote))
+}
+
+// The archive may contain years of citations. Only mount their contents
+// when the person unfolds this answer. The current round starts open.
+function AnswerRow({ entry, open, onLeave, practice }: {
+  entry: Answer; open: boolean; onLeave: () => void; practice: ((item: string) => void) | null
+}) {
+  const [expanded, setExpanded] = useState(open)
+  return html`
+    <details className="study-review" open=${expanded} data-verdict=${entry.verdict}
+      onToggle=${(e: SyntheticEvent<HTMLDetailsElement>) => {
+        if (expanded !== e.currentTarget.open) setExpanded(e.currentTarget.open)
+      }}>
+      <summary>
+        <span className="study-verdict">${verdicts[entry.verdict]}</span> ${entry.topic}
+        <strong>${entry.prompt}</strong>
+      </summary>
+      ${expanded && html`
+        <${AnswerNote} entry=${entry} onLeave=${onLeave} />
+        ${practice && html`
+          <button type="button" className="btn-ghost" onClick=${() => practice(entry.item)}>이 문제부터 복습</button>
+        `}
+      `}
+    </details>
+  `
+}
+
+export function AnswerList({ answers, review, history, onLeave, practice }: {
+  answers: readonly Answer[]; review: readonly Feedback[]
+  history: { topics: StudyResults['topics']; practice: (topic: string) => void } | null
+  onLeave: () => void; practice: (item: string) => void
+}) {
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<Filter>('all')
+  const needle = useDeferredValue(query.trim().toLowerCase())
+  const available = useMemo(() => new Set(review.map(attemptKey)), [review])
+  const visible = useMemo(() => answers.filter(entry => {
+    switch (filter) {
+      case 'review': if (!available.has(attemptKey(entry))) return false; break
+      case 'waiting': if (entry.verdict !== 'awaiting_judgment') return false; break
+      case 'all': break
+    }
+    return foundIn(entry, needle)
+  }), [answers, available, filter, needle])
+  const choose = (id: Filter, label: string) => html`
+    <button type="button" aria-pressed=${filter === id} onClick=${() => setFilter(id)}>${label}</button>`
+
+  if (!answers.length) return html`<p role="status">${history
+    ? '아직 제출한 풀이가 없습니다.'
+    : '답을 기록했습니다. 이 회차의 풀이가 도착하면 여기에 표시합니다.'}</p>`
+  return html`
+    ${history && html`
+      <section className="study-search" aria-label="풀이 찾기">
+        <input type="search" className="ap-input" aria-label="풀이 검색" placeholder="주제, 문제, 답, 해설, 출처 검색"
+          value=${query} onInput=${(e: SyntheticEvent<HTMLInputElement>) => setQuery(e.currentTarget.value)} />
+        <div className="study-line">
+          <div className="study-switch" role="group" aria-label="풀이 필터">
+            ${choose('all', '모두')}${choose('review', '복습할 문제')}${choose('waiting', '채점 대기')}
+          </div>
+          <small role="status" className="tnum">${visible.length} / ${answers.length}개</small>
+        </div>
+        ${!visible.length && html`<div className="study-line">
+          <p>조건에 맞는 풀이가 없습니다.</p>
+          <button type="button" className="btn-ghost" onClick=${() => { setQuery(''); setFilter('all') }}>조건 지우기</button>
+        </div>`}
+      </section>
+      ${filter === 'all' && !needle && history.topics.length > 0 && html`
+        <h3>주제별 복습</h3>
+        ${history.topics.map((topic) => html`
+          <div key=${topic.name} className="study-line study-topic-row">
+            <b>${topic.name}</b><span>${topic.attempts}번 풀고 ${topic.misses}번 놓침</span>
+            ${topic.open > 0
+              ? html`<button type="button" className="btn-ghost" aria-label=${`${topic.name} ${topic.open}개 복습`}
+                  onClick=${() => history.practice(topic.name)}>${topic.open}개 복습</button>`
+              : html`<span>남은 문제 없음</span>`}
+          </div>
+        `)}
+      `}
+    `}
+    ${visible.map(entry => html`<${AnswerRow} key=${JSON.stringify([entry.askId, entry.id])}
+      entry=${entry} open=${!history} onLeave=${onLeave}
+      practice=${available.has(attemptKey(entry)) ? practice : null} />`)}
+  `
+}

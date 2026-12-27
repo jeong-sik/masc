@@ -62,23 +62,34 @@ async function measure(page, phase) {
   return layout
 }
 
-async function exercise(browser, { origin, width, height }) {
+async function exercise(browser, { origin, width, height, track }) {
   const viewport = { width, height }
   const context = await browser.newContext({
     viewport, screen: viewport, isMobile: width !== 1280, hasTouch: width !== 1280,
     locale: 'ko-KR', timezoneId: 'Asia/Seoul', serviceWorkers: 'block', reducedMotion: 'reduce',
   })
   const late = Promise.withResolvers()
+  const refuse = Promise.withResolvers()
   const errors = []
   const requests = []
   const url = origin + '/?ch=cinema'
   const ready = page => page.locator('#request-form[lang=ko] #request-submit:enabled').waitFor()
-  const retry = page => page.locator('#request-retry:enabled')
+  const retry = page => page.locator('#request-retry:enabled[aria-disabled=false]')
   async function recovered(page) {
     await ready(page)
     assert.equal(await page.inputValue('#req-query'), '신청곡')
     assert.equal(await page.inputValue('#req-note'), '첫 줄\n둘째 줄')
-    assert.match(await page.innerText('#req-feedback'), /이미 접수/)
+  }
+  async function choose(page, title) {
+    const item = { provider: 'catalog', id: track, artist: '연주자', title }
+    await page.route('**/discover*', route => route.fulfill({ json: { items: [item] } }))
+    await ready(page)
+    await page.fill('#req-listener', '손님')
+    await page.fill('#req-note', '')
+    await page.fill('#req-query', '목록 검색')
+    await page.press('#req-query', 'Enter')
+    await page.locator('#discover-results button').click()
+    assert.equal(await page.inputValue('#req-track-id'), track)
   }
   async function fill(page, note = '첫 줄\n둘째 줄') {
     await ready(page)
@@ -117,12 +128,15 @@ async function exercise(browser, { origin, width, height }) {
       // receives a response. Hold the second tab's receipt across another use.
       if (n === 2) both.resolve()
       if (n <= 2) await both.promise
-      if (n === 3) return route.fulfill({ status: 429, json: { error: 'Try later' } })
+      if (n === 3) {
+        await refuse.promise
+        return route.fulfill({ status: 429, json: { error: 'Try later' } })
+      }
       const response = await route.fetch()
       entry.status = response.status()
       entry.receipt = await response.json()
       if (n <= 2 && entry.held) await late.promise
-      else if (n <= 2 || n === 5) return route.abort('failed')
+      else if (n <= 2 || n === 5 || n === 8) return route.abort('failed')
       return route.fulfill({ response })
     })
     const first = await open()
@@ -142,10 +156,19 @@ async function exercise(browser, { origin, width, height }) {
     assert.equal(unconfirmed.action, 'request-retry')
     assert.equal(unconfirmed.button.height, sending.button.height)
     await first.locator('#request-form').evaluate(f => f.requestSubmit())
+    const retrying = first.waitForRequest(origin + '/request')
     const refusal = first.waitForResponse(r => r.url() === origin + '/request' && r.status() === 429)
-    await retry(first).click()
+    await retry(first).focus()
+    await first.keyboard.press('Enter')
+    await retrying
+    await first.locator('#request-retry:focus[aria-busy=true]').waitFor()
+    await first.keyboard.press('Enter')
+    await measure(first, 'retrying')
+    assert.equal(requests.length, 3)
+    refuse.resolve()
     await refusal
     await retry(first).waitFor()
+    assert(await retry(first).evaluate(e => document.activeElement === e))
     await measure(first, 'refused')
     assert.deepEqual(await pending(first), [old])
     await first.reload({ waitUntil: 'domcontentloaded' })
@@ -170,23 +193,26 @@ async function exercise(browser, { origin, width, height }) {
     assert.equal(await heldPage.inputValue('#req-query'), delayed.receipt.repeated ? '신청곡' : '')
     assert.deepEqual(await pending(first), [next])
     const other = await open(true)
-    await other.locator('#req-feedback').filter({ hasText: '낭독' }).waitFor()
+    await other.locator('#request-form[lang=ko] #request-submit:disabled').waitFor()
     await other.fill('#req-listener', '손님')
     await other.fill('#req-query', '신청곡')
-    await retry(other).click()
-    await other.locator('#req-feedback').filter({ hasText: '신청 번호가 없습니다' }).waitFor()
+    await other.locator('#req-feedback[aria-busy=false]').waitFor()
+    assert(await other.locator('#request-retry').isHidden())
+    await other.locator('#request-form').evaluate(f => f.requestSubmit())
     assert.equal(requests.length, 5)
     await other.fill('#req-note', '첫 줄\n둘째 줄')
+    await retry(other).waitFor()
+    await measure(other, 'reading')
     await retry(other).click()
-    await other.locator('#req-feedback').filter({ hasText: '이미 접수' }).waitFor()
+    await other.locator('#request-submit:visible:disabled').waitFor()
     assert.equal(requests[5].lookup, true)
     assert(await other.locator('#request-submit').isDisabled())
     assert.equal(await other.inputValue('#req-query'), '신청곡')
-    await measure(other, 'reading')
+    await measure(other, 'checked')
     await retry(first).focus()
     await first.keyboard.press('Enter')
     await recovered(first)
-    assert(await first.locator('#req-query').evaluate(e => document.activeElement === e))
+    assert(await first.locator('#request-submit').evaluate(e => document.activeElement === e))
     assert.deepEqual(await pending(first), [])
     assert.deepEqual(requests.slice(4).map(r => r.id), Array(3).fill(next))
     assert.deepEqual(requests.slice(0, 2).map(r => r.receipt.repeated).sort(), [false, true])
@@ -197,14 +223,35 @@ async function exercise(browser, { origin, width, height }) {
       assert.equal(receipt.request_id, requests[i < 4 ? 0 : 4].receipt.request_id)
       if (i >= 3) assert.equal(receipt.repeated, i !== 4)
     }
+    // These two catalogue results label the same verified track differently.
+    // The original request was stored even though its response was lost.
+    await first.reload({ waitUntil: 'domcontentloaded' })
+    await choose(first, '이전 제목')
+    await first.click('#request-submit')
+    await retry(first).waitFor()
+    const restored = await open()
+    await choose(restored, '변경된 제목')
+    assert.notEqual(await first.inputValue('#req-query'), await restored.inputValue('#req-query'))
+    await restored.click('#request-submit')
+    await ready(restored)
+    assert.equal(requests.length, 9)
+    const [saved, replayed] = requests.slice(7)
+    assert.equal(saved.status, 201)
+    assert.equal(saved.receipt.repeated, false)
+    assert.equal(replayed.status, 201)
+    assert.equal(replayed.id, saved.id)
+    assert.deepEqual(replayed.receipt, { ...saved.receipt, repeated: true })
+    assert.equal(await restored.inputValue('#req-track-id'), track)
+    assert.deepEqual(await pending(restored), [])
     assert.deepEqual(errors, [])
-    return [requests[0].receipt.request_id, requests[4].receipt.request_id]
+    return [requests[0].receipt.request_id, requests[4].receipt.request_id, saved.receipt.request_id]
   } catch (error) {
     console.error(width, requests.map(r => r.status), errors)
     if (screens) for (const [i, page] of context.pages().entries())
       await page.screenshot({ path: path.join(screens, width + '-failed-' + i + '.png') })
     throw error
   } finally {
+    refuse.resolve()
     late.resolve()
     await context.close()
   }

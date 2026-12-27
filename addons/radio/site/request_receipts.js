@@ -15,13 +15,14 @@
     });
   }
 
-  async function update(key, edit) {
+  async function access(key, edit) {
     const db = await open();
     try {
       return await new Promise((resolve, reject) => {
         // Read and write in one transaction across tabs. Only a completed
         // transaction may hand an ID to the network.
-        const tx = db.transaction(storeName, "readwrite", { durability: "strict" });
+        const tx = edit ? db.transaction(storeName, "readwrite", { durability: "strict" })
+          : db.transaction(storeName, "readonly");
         const rows = tx.objectStore(storeName);
         const read = rows.get(key);
         let result;
@@ -29,7 +30,7 @@
         tx.oncomplete = () => resolve(result);
         read.onsuccess = () => {
           try {
-            result = edit(rows, read.result);
+            result = edit ? edit(rows, read.result) : read.result;
           } catch (error) {
             tx.abort();
             reject(error);
@@ -42,24 +43,30 @@
   }
 
   function getOrCreate(key, create) {
-    return update(key, (rows, current) => {
-      if (current !== undefined || !create) return current;
+    return access(key, (rows, current) => {
+      if (current !== undefined) return current;
       const value = create();
       rows.add(value, key);
       return value;
     });
   }
 
-  async function ticket(draft, create) {
+  async function signerForSubmission() {
+    const existing = await access("signer");
+    if (existing) return existing;
     // Web Crypto is asynchronous, so generate outside the transaction and
     // use the key that actually won the first write, including in another tab.
-    const candidate = create && await crypto.subtle.generateKey(
+    const candidate = await crypto.subtle.generateKey(
       { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
     );
-    const signer = await getOrCreate("signer", create && (() => candidate));
+    return getOrCreate("signer", () => candidate);
+  }
+
+  async function ticket(draft, create) {
+    const signer = await (create ? signerForSubmission() : access("signer"));
     if (signer === undefined) return null;
     const key = await crypto.subtle.sign("HMAC", signer, new TextEncoder().encode(draft));
-    const id = await getOrCreate(key, create && newId);
+    const id = await (create ? getOrCreate(key, newId) : access(key));
     if (id === undefined) return null;
     if (typeof id !== "string" || !/^[a-f0-9]{32}$/.test(id)) throw new Error("Invalid pending request");
     return {
@@ -67,7 +74,7 @@
       release() {
         // A later explicit submission can already own this same draft when
         // a slow tab finally gets the earlier receipt.
-        return update(key, (rows, current) => {
+        return access(key, (rows, current) => {
           if (current === id) rows.delete(key);
         });
       },

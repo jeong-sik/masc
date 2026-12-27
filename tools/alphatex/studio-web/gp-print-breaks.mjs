@@ -1,3 +1,5 @@
+import { simileReference } from './gp-range-structure.mjs'
+
 // Boundary numbers are the 1-based written bars before a line break.
 // Users can keep the same list while printing different excerpts.
 function boundaries(text, total) {
@@ -53,29 +55,57 @@ function adjust(first, last, original, forced, keep) {
 
 const endings = rows => rows.filter(r => r.firstMasterBarIndex !== -1).map(r => r.lastMasterBarIndex + 1)
 
+// The two-bar sign is painted by its second measure at the shared barline.
+// Check the excerpt before the renderer can drop a half or compress rests.
+function protectSimiles(parts, marks, first, last, requested, keep) {
+  let markedRest = false
+  for (const part of parts) for (const staff of part.staves) {
+    for (let i = first - 1; i < last; i++) {
+      const bar = staff.bars[i]
+      if (!bar) throw new Error((i + 1) + '마디에 인쇄할 보표가 없습니다.')
+      const link = simileReference(i, marks[bar.simileMark])
+      if (!link) continue
+      const at = (part.name || (part.index + 1) + '번 트랙') + ' ' + (staff.index + 1) + '번 보표 ' + (i + 1) + '마디'
+      if (link.partner !== undefined) {
+        if (link.partner < first - 1 || link.partner >= last)
+          throw new Error(at + '의 두 마디 반복 기호를 모두 포함하도록 인쇄 구간을 바꾸세요.')
+        if (marks[staff.bars[link.partner]?.simileMark] !== link.partnerMark)
+          throw new Error(at + '에서 두 마디 반복 기호의 짝을 찾을 수 없습니다.')
+        const boundary = Math.max(i, link.partner)
+        if (requested.has(boundary)) throw new Error(at + '에서 두 마디 반복 기호를 나눌 수 없습니다.')
+        keep.add(boundary)
+      }
+      if (link.source < 0) throw new Error(at + '에서 반복할 원래 마디가 없습니다.')
+      if (link.source < first - 1)
+        throw new Error(at + '에서 반복할 원래 마디(' + (link.source + 1) + '마디)도 인쇄 구간에 넣으세요.')
+      if (bar.isRestOnly) markedRest = true
+    }
+  }
+  return markedRest
+}
+
 export function renderWithBreaks(engine, copy, settings, options, render) {
   const { tracks, first, last, layout, breakAfter = '', keepAfter = '' } = options
   const total = copy.masterBars.length
   const requested = boundaries(breakAfter, total), keep = boundaries(keepAfter, total)
+  const parts = tracks.map(index => copy.tracks[index])
+  const markedRest = protectSimiles(parts, engine.model.SimileMark, first, last, requested, keep)
   const explicit = layout !== 'auto' && layout !== 'source'
   const active = [...requested, ...keep].some(i => i >= first && i < last)
-  // A compressed run of empty measures would hide a requested boundary
-  // or count as a single bar towards the specified bars per system.
-  if (explicit || active) {
+  // A compressed run of empty measures can hide a simile or requested
+  // boundary and counts as one bar towards the specified bars per system.
+  if (explicit || active || markedRest) {
     copy.stylesheet.multiTrackMultiBarRest = false
     copy.stylesheet.perTrackMultiBarRest = new Set()
   }
   if (!active) return render()
-  const parts = tracks.map(index => copy.tracks[index])
   const forced = new Set()
   for (const i of requested) {
+    if (i < first || i >= last) continue
     if (keep.has(i)) throw new Error(i + '마디 뒤에 줄바꿈과 줄바꿈 금지를 함께 지정할 수 없습니다.')
-    if (i >= first && i < last) forced.add(i)
+    forced.add(i)
   }
   for (let i = first; i < last; i++) {
-    const pair = parts.some(part => part.staves.some(s => s.bars[i].simileMark === engine.model.SimileMark.SecondOfDouble))
-    if (pair && forced.has(i)) throw new Error(i + '마디에서 두 마디 반복 기호를 나눌 수 없습니다.')
-    if (pair) keep.add(i)
     if (!keep.has(i) && parts.every(track => track.lineBreaks?.has(i))) forced.add(i)
   }
   keep.delete(last)

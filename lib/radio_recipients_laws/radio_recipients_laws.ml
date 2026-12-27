@@ -5,6 +5,14 @@ let negb = function
 | true -> false
 | false -> true
 
+(** val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list **)
+
+let map f =
+  let rec map0 = function
+  | [] -> []
+  | a :: l0 -> (f a) :: (map0 l0)
+  in map0
+
 type decision =
 | Deliver
 | Wait
@@ -130,3 +138,11 @@ let story_for who open_now mic desk shared =
     | Unnamed -> (&&) (negb shared) ((||) mic desk)
   in
   route ((&&) open_now right) true
+
+(** val audience : 'a1 option -> 'a1 list -> ('a1 * bool) list **)
+
+let audience host desks =
+  let rest = map (fun who -> (who, false)) desks in
+  (match host with
+   | Some who -> (who, true) :: rest
+   | None -> rest)

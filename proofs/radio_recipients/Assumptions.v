@@ -27,3 +27,6 @@ Print Assumptions a_shared_wire_does_not_name_a_reader.
 Print Assumptions a_desk_cannot_receive_a_presenters_notice.
 Print Assumptions a_presenter_cannot_receive_a_desks_notice.
 Print Assumptions a_named_desk_gets_a_current_story.
+Print Assumptions the_presenter_precedes_every_desk.
+Print Assumptions a_named_presenter_gets_a_current_story.
+Print Assumptions a_private_line_identifies_its_active_reader.

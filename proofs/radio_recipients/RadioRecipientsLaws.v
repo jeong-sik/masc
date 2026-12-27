@@ -2,7 +2,7 @@
     line. Missing equipment can return. A different recipient cannot
     inherit an old question or a reminder. *)
 
-From Stdlib Require Import Bool.
+From Stdlib Require Import Bool List.
 
 Inductive decision := Deliver | Wait | Retire.
 
@@ -253,3 +253,22 @@ Proof. intros. destruct open_now; reflexivity. Qed.
 Theorem a_named_desk_gets_a_current_story :
   forall mic shared, story_for At_desk true mic true shared = Deliver.
 Proof. intros; reflexivity. Qed.
+
+(** Preserve the lineup order. The first role for the current presenter
+    is the one at the microphone, even on a station with a shared cue. *)
+Definition audience {A : Type} (host : option A) (desks : list A) : list (A * bool) :=
+  let rest := List.map (fun who => (who, false)) desks in
+  match host with Some who => cons (who, true) rest | None => rest end.
+
+Theorem the_presenter_precedes_every_desk :
+  forall A (host : A) desks,
+    audience (Some host) desks = cons (host, true) (audience None desks).
+Proof. intros. reflexivity. Qed.
+
+Theorem a_named_presenter_gets_a_current_story :
+  forall desk shared, story_for At_mic true true desk shared = Deliver.
+Proof. intros. reflexivity. Qed.
+
+Theorem a_private_line_identifies_its_active_reader :
+  forall mic desk, mic || desk = true -> story_for Unnamed true mic desk false = Deliver.
+Proof. intros mic desk H. unfold story_for. rewrite H. reflexivity. Qed.

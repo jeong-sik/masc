@@ -18,8 +18,8 @@ let desk ~outputs member =
 
 let mic ~outputs host = Signal.presenter_line ~outputs From_wire (Some host)
 
-let tell writer (story : Story.kept) ~outputs ~at told ~presenter who =
-  if not (Laws.first_copy (String.equal who story.author) (List.mem who told)) then Ok told
+let tell writer (story : Story.kept) ~actor ~outputs ~at told ~presenter who =
+  if not (Laws.first_copy (Option.equal String.equal actor (Some who)) (List.mem who told)) then Ok told
   else
     let* binding = if presenter then mic ~outputs who else desk ~outputs who in
     let tools, role = if presenter then [ `String "radio_newsroom"; `String "radio_speak" ], []
@@ -33,21 +33,19 @@ let tell writer (story : Story.kept) ~outputs ~at told ~presenter who =
         ~key:(key story.id who) ~returns:(fun _ -> None) ~at () in
     who :: told
 
-let add writer (ctx : Clock.context) ~outputs ~kind ~author ~title ~body ?spoken ~priority () =
-  let channel = ctx.place.channel and at = ctx.at in
-  if not channel.air.ch_enabled then Error "this news channel is disabled"
-  else
-    let* story = Story.add writer ~channel:channel.id ~kind ~author ~title ~body ?spoken ~priority ~at () in
-    let deliver = tell writer story ~outputs ~at in
-    let* first = match ctx.place.presenter with
-      | None -> Ok []
-      | Some host -> deliver [] ~presenter:true host in
-    let rec editors told = function
-      | [] -> Ok (story, List.rev told)
-      | member :: rest ->
-        let* told = deliver told ~presenter:false member in
-        editors told rest in
-    editors first ctx.station.newsroom
+let add writer (ctx : Clock.context) ~outputs ~kind ~actor ~title ~body ?spoken ~priority () =
+  let channel = ctx.place.channel.id and at = ctx.at in
+  let author = Option.value actor ~default:"operator" in
+  let* story = Story.add writer ~channel ~kind ~author ~title ~body ?spoken ~priority ~at () in
+  (* The author label "operator" also names submissions without an
+     actor. Only a real participant can be excluded from their own page. *)
+  let actor = Option.map (fun _ -> story.author) actor in
+  let rec send told = function
+    | [] -> Ok (story, List.rev told)
+    | (who, presenter) :: rest ->
+      let* told = tell writer story ~actor ~outputs ~at told ~presenter who in
+      send told rest in
+  send [] (Laws.audience ctx.place.presenter ctx.station.newsroom)
 
 (* A named recipient must still own the same role. The two roles can
    share a fallback wire, so matching just the wire loses information. *)
@@ -92,7 +90,7 @@ let check db (ctx : Clock.context) (notice : Signal.kept) ~outputs =
            | None -> Ok true
            | Some who ->
              let+ sent = Signal.id ~binding:notice.binding Newsroom_brief ~key:(key id who) in
-             String.equal sent notice.id && Laws.first_copy (String.equal who item.author) false in
+             String.equal sent notice.id in
          let+ mic, desk = matches ctx notice ~outputs recipient in
          Laws.story_for role (same && News.undecided current.state) mic desk (String.equal notice.binding Signal.cue)
        | Some _ | None -> Ok Laws.Retire)

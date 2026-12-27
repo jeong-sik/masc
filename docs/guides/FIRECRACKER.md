@@ -121,7 +121,7 @@ Keeper를 일시정지했다가 다시 시작한다. 이전 파일은 남고 `/t
 |---|---|---|
 | `/dev/vda` | 읽기 전용 루트 | 이미지 태그 |
 | `/dev/vdb` | `/masc-work`에 붙이는 쓰기 가능한 ext4 | 작업 공간과 Keeper 이름 |
-| `/dev/vdc` | 읽기 전용 shim, 설정, 이번 부팅의 계정 자료 | 게스트 한 번의 부팅 |
+| `/dev/vdc` | 읽기 전용 shim, 설정, 이번 부팅의 계정 자료와 선택한 프록시 | 게스트 한 번의 부팅 |
 
 작업 디스크는 `<base>/.masc/config/runtime.toml`의
 `[sandbox] microvm_work_volume_size`만큼 주소 공간을 잡는 sparse 파일이다.
@@ -138,7 +138,37 @@ Keeper 해산 시에는 게스트를 제거한 뒤 소유권과 사용 여부를
 
 ## 네트워크를 쓰는 경우
 
-`none`에서는 루프백만 켠다. `policy`는 지원하지 않아 거절한다.
+기본값 `none`에서는 루프백만 켠다. 명령과 파일은 vsock을 쓴다.
+
+### 허용한 목적지에만 연결할 때
+
+Keeper 설정에서 `network_mode = "policy"`를 선택한다.
+`<base>/.masc/config/runtime.toml`에 접속을 허용할 주소를 적는다.
+대시보드에서는 Keeper 설정의 **접속을 허용한 주소**에서 편집한다.
+
+```toml
+[egress.keepers.linux-worker]
+allow = ["github.com", "api.github.com"]
+```
+
+- TAP과 게스트 DNS는 필요 없다. 게스트에는 루프백만 있다.
+  shim이 `127.0.0.1:1022`에서 받은 요청을 vsock으로 보낸다.
+  호스트에서는 해당 Keeper 전용 Unix 소켓이 요청을 받는다.
+- 게스트 프로그램은 HTTP CONNECT를 지원해야 한다.
+  shim이 `http_proxy`, `https_proxy`와 대문자 변수 두 개를 설정한다.
+  주소에 인증값이 들어 있다. 환경 변수나 `curl -v` 출력을 공유하지 않는다.
+  프록시를 쓰지 않는 프로그램은 외부에 연결할 수 없다.
+- 포트를 생략하면 443을 허용한다. 빈 목록은 모든 요청을 거절한다.
+  호스트 프록시가 목적지를 조회한다. 사설 주소로 가는 연결은 거절한다.
+  허용 목록을 바꾸면 다음 CONNECT부터 다시 판단한다.
+  [허용 목록과 요청 로그](../operations/egress-policy-runbook.md)를 참고한다.
+- 모드를 바꾸기 전에 Keeper를 일시정지하고 저장한 뒤 다시 시작한다.
+  프록시가 열리지 않으면 작업 공간의 `runtime.toml`, Keeper 시작 로그,
+  MASC와 같은 소스에서 만든 게스트 shim을 확인한다.
+  리스너를 다시 열면 다음 턴이 작업 디스크를 유지한 채 새로 부팅한다.
+
+### 전용 TAP으로 연결할 때
+
 `inherit`를 쓰려면 운영자가 [TAP과 라우팅](https://github.com/firecracker-microvm/firecracker/blob/main/docs/network-setup.md)을 먼저 준비한다.
 일반 사용자로 열 수 있는 전용 TAP 하나와 겹치지 않는 IPv4 주소가
 Keeper마다 필요하다. MASC가 호스트의 라우팅이나 방화벽을 바꾸지 않는다.
@@ -195,11 +225,15 @@ GitHub의 수동 `Test` 워크플로에서 `suite`에
 커널과 Firecracker의 SHA-256을 확인하고 새 루트 디스크로 부팅한다.
 이 러너에서만 장치를 열기 직전에 접근 권한을 확인한다.
 권한이 없을 때만 `sudo setfacl`로 러너 계정에 읽기·쓰기를 허용한다.
-장치가 없거나 여전히 열리지 않으면 실패한다. 일반 PR에서는 실행하지 않는다.
+장치가 없거나 여전히 열리지 않으면 실패한다.
+수동 시험은 `sudo ip`로 전용 TAP 한 개를 만들고 시험 뒤 지운다.
+호스트와 게스트는 `192.0.2.0/30`에서 통신한다.
+호스트 포워딩과 방화벽은 바꾸지 않는다. 일반 PR에서는 실행하지 않는다.
 
 직접 확인할 때는 **일회용 Linux 계정**과 위에서 만든 커널·루트 디스크를 쓴다.
 위 호스트 준비 절차대로 현재 소스의 `masc-firecracker`를 먼저 설치한다.
-시험 스크립트는 `jq`와 `getent`를 사용한다. 동적 링크로 만든 shim이라면 게스트에도 같은 라이브러리가 필요하다.
+호스트에 `jq`와 `getent`, 게스트에 `curl`과 iproute2가 필요하다.
+동적 링크로 만든 shim이라면 게스트에도 같은 라이브러리가 필요하다.
 
 ```bash
 opam exec -- dune build bin/main_eio.exe bin/masc_exec_shim.exe test/firecracker/test_firecracker_smoke.exe
@@ -214,4 +248,15 @@ bash scripts/firecracker/smoke.sh "$kernel" "$rootfs"
 소켓이 끊긴 경우 게스트를 교체하고 작업 파일을 다시 읽는다.
 마지막에는 Keeper의 `Write`로 만든 파일을 `Read`와 `Execute`로 확인한다.
 대시보드가 읽는 목록에서 부팅 전후의 상태와 CPU·메모리를 확인한다.
+이어서 `policy`에서 인증 누락과 허용 목록 밖 요청을 거절하는지 확인한다.
+운영 프록시에서 사설 주소가 차단되는지 확인한다.
+허용 경로의 시험에만 로컬 서버 접속을 허용한 시험용 프록시를 쓴다.
+이때 게스트의 요청과 응답 바이트, 목록 갱신과 재시작을 확인한다.
 게스트와 작업 디스크는 정리한다. 가져온 시험 이미지 태그는 계정에 남는다.
+
+호스트에 전용 TAP이 이미 있다면 마지막 명령에 TAP 이름과
+같은 `/30`의 호스트·게스트 IPv4 주소를 순서대로 덧붙인다.
+예를 들어 `bash scripts/firecracker/smoke.sh "$kernel" "$rootfs" fc-test 192.0.2.1 192.0.2.2`다.
+이 명령은 해당 TAP을 만들거나 지우지 않는다.
+게스트 주소와 기본 경로, DNS 설정 파일과 재부팅 전후 통신을 확인한다.
+외부 DNS 질의나 인터넷 연결은 시험하지 않는다.

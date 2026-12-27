@@ -845,7 +845,7 @@ memory budget.
 | Profile / backend | Execution unit and current limits | Network and sharing boundary |
 |---|---|---|
 | `microvm` + `apple_container` | One persistent guest per Keeper. Defaults: 4 vCPUs and 2 GiB; `microvm_cpus` and `microvm_memory` override them per Keeper. Work/build volume defaults are sparse 256g/128g ceilings, not current host usage. | `none`, `inherit`, and `policy` are implemented. Each Keeper has its own VM; [policy egress](operations/egress-policy-runbook.md) uses a per-Keeper network and allowlist. |
-| `microvm` + `firecracker` | Linux/KVM. The Keeper owns a sparse ext4 work disk. CPU and memory settings use the microVM defaults. | `none` uses vsock alone. `inherit` requires a dedicated TAP and IPv4 settings. |
+| `microvm` + `firecracker` | Linux/KVM. The Keeper owns a sparse ext4 work disk. CPU and memory settings use the microVM defaults. | `none` and `policy` have no virtual NIC. `policy` reaches the Keeper’s CONNECT proxy over vsock. `inherit` requires a dedicated TAP and IPv4 settings. |
 | `microvm` + `nerdctl_kata` | One guest per Keeper with the same CPU/memory settings. The work volume uses the host filesystem's capacity. | `none` and `inherit` are supported. |
 | `microvm` + `microsandbox` | MASC refuses boot because the backend cannot express required isolation flags. See the [microVM runbook](MICROVM-REMOTE-RUNBOOK.md#백엔드별-부팅과-작업-볼륨-계약). | `policy` is refused. |
 | `docker` | One persistent container per Keeper. Shared hardening defaults: 2 GiB memory, 128 pids, 245760 nofile, and 256m tmpfs. These are workspace settings, not per-Keeper TOML fields. | `none` and `inherit`; `policy` is refused. Each Keeper has its own container. |
@@ -873,6 +873,12 @@ sandbox_image = "base"
 network_mode = "none"
 instructions = "Inspect the assigned files and report the evidence."
 ```
+
+For selected destinations, set `network_mode = "policy"` and configure
+[`egress.keepers.linux-worker`](guides/FIRECRACKER.md#허용한-목적지에만-연결할-때).
+Only clients that use the authenticated CONNECT proxy can reach those destinations.
+The host resolves the requested name. A listener change starts a fresh guest on
+the existing work disk at the next turn.
 
 ### One Linux Kata microVM Keeper
 
@@ -927,9 +933,8 @@ settings on the dashboard or in the effective runtime TOML:
 allow = ["github.com", "api.github.com", "*.githubusercontent.com"]
 ```
 
-A bare host admits port 443 and a wildcard does not include its apex. Other
-backends do not silently fall back to `inherit` when `policy` is unsupported;
-they refuse it.
+A bare host admits port 443 and a wildcard excludes its apex.
+Apple Container and Firecracker support `policy`. Other backends refuse it.
 
 An Apple container guest takes every request through its guest agent: the guest's first process
 is the shim's agent, and the host end of its socket is under

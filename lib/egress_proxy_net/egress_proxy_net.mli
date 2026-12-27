@@ -1,9 +1,8 @@
 (** The socket half of the egress proxy: one listener per keeper.
 
-    A keeper's guest sits on a host-only network with no route out except
-    this listener, so the listener {i is} the keeper's whole reach. Which
-    keeper is connecting is therefore the port it connected to, and no
-    header or source address has to be trusted to answer that.
+    Each listener belongs to one Keeper. An Apple guest connects through
+    the host-only gateway. A Firecracker guest has no NIC and reaches a
+    private Unix socket over vsock. Both use the listener's credential.
 
     Everything the allowlist decides lives in {!Egress_proxy_decision},
     which has no socket under it. This module carries bytes and records what

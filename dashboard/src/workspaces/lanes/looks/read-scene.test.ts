@@ -281,14 +281,25 @@ describe('the scene over time', () => {
   const listed = (counts: Readonly<Record<string, number>>) =>
     patches(Object.entries(counts).map(([id, count]) => patch(id, [busy(count)])))
 
-  it('orders flows by deliveries, and lets one pass its neighbour only by a fifth', () => {
+  it('moves the busier flow immediately and preserves the previous order on a tie', () => {
     const first = read({ patches: listed({ a: 50, b: 100, c: 10 }) })
     expect(flowIds(first)).toEqual(['b', 'a', 'c'])
-    const near = read({ patches: listed({ a: 119, b: 100, c: 10 }) }, first)
-    expect(flowIds(near)).toEqual(['b', 'a', 'c'])
-    const past = read({ patches: listed({ a: 120, b: 100, c: 10 }) }, near)
-    expect(flowIds(past)).toEqual(['a', 'b', 'c'])
-    expect(flowIds(read({ patches: listed({ a: 120, b: 100, c: 300 }) }, past))).toEqual(['c', 'a', 'b'])
+    const more = read({ patches: listed({ a: 101, b: 100, c: 10 }) }, first)
+    expect(flowIds(more)).toEqual(['a', 'b', 'c'])
+    const tie = read({ patches: listed({ c: 10, b: 101, a: 101 }) }, more)
+    expect(flowIds(tie)).toEqual(['a', 'b', 'c'])
+    expect(flowIds(read({ patches: listed({ a: 101, b: 102, c: 300 }) }, tie))).toEqual(['c', 'b', 'a'])
+  })
+
+  it('holds a missing observation in place while measured counts cross it', () => {
+    const first = read({ patches: listed({ a: 100, b: 50, c: 10 }) })
+    const missing = (id: string) => patch(id, [busy(0, { recentDeliveries: null })])
+    const next = read({ patches: patches([
+      missing('new'), patch('a', [busy(0)]), missing('b'), patch('c', [busy(101)]), patch('d', [busy(1)]),
+    ]) }, first)
+    expect(next.flows?.map(f => [f.id, f.delivered])).toEqual([
+      ['c', 101], ['b', null], ['d', 1], ['a', 0], ['new', null],
+    ])
   })
 
   it('puts a new flow in front of the first that delivered less, and drops one that is gone', () => {

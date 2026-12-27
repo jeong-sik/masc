@@ -3,8 +3,8 @@
 import { at, el, keyed, put } from '../kit/elements'
 import type { Faces } from '../kit/faces'
 import type { Lighting } from '../kit/lighting'
-import { amount, fitLines, spanOf, sumOf, sumText, type Measure } from '../kit/words'
-import { DAY_SLOTS, HALF_HOUR_SEC, type FlowScene, type SceneFlow } from '../scene'
+import { amount, amountParts, fitLines, spanOf, sumOf, sumText, type Measure } from '../kit/words'
+import { DAY_SLOTS, HALF_HOUR_SEC, sourcesOf, type FlowScene, type SceneFlow } from '../scene'
 import { heat, shade } from './colours'
 import { chipNumber, chipSays, mustSay, type FlowChip, type FlowRow } from './flow-rows'
 import type { AskPlace } from './head'
@@ -23,10 +23,6 @@ export interface Labels {
 const twoDigits = (n: number) => String(n).padStart(2, '0')
 const clockOf = (unix: number) => { const date = new Date(unix * 1000); return `${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}` }
 
-/** Where it comes from, when that is not in its name already. */
-function sourceOf(flow: SceneFlow): string {
-  return [...new Set(flow.lines.map((l) => l.from.title))].filter((title) => !flow.name.includes(title)).join(', ')
-}
 const flowNumber = (flow: SceneFlow, slot: number | null) => slot === null ? flow.delivered : flow.day?.[slot] ?? null
 
 export function labelsIn(layer: HTMLElement, faces: Faces, measure: Measure): Labels {
@@ -57,15 +53,21 @@ export function labelsIn(layer: HTMLElement, faces: Faces, measure: Measure): La
 
   const peaks = keyed<{ readonly slot: number; readonly text: string; readonly x: number; readonly y: number }>(layer, (p) => String(p.slot), () => el('span', 'peak'), (p, element) => { at(element, p.x, p.y); put(element, p.text) })
 
+  const shownCounts = new WeakMap<HTMLElement, number | null>()
   const setNumber = (row: FlowRow, element: HTMLElement) => {
-    const n = flowNumber(row.flow, shownSlot), number = element.querySelector<HTMLElement>('.no'), text = n === null ? '모름' : amount(n)
+    const n = flowNumber(row.flow, shownSlot), number = element.querySelector<HTMLElement>('.no')
     if (number === null) return
-    // A comma as wide as a digit would tear the number apart.
-    if (number.dataset.text !== text) { number.dataset.text = text; number.firstElementChild?.replaceChildren(...text.split(',').flatMap((part, i) => i === 0 ? [part] : [el('i', '', ','), part])) }
+    if (shownCounts.get(number) !== n) {
+      shownCounts.set(number, n)
+      const parts = n === null ? ['모름'] : amountParts(n).map(({ type, value }) => type === 'group' ? el('i', '', value) : value)
+      number.firstElementChild?.replaceChildren(...parts)
+    }
     number.classList.toggle('none', n === null)
     number.classList.toggle('nil', n === 0)
-    const most = Math.max(15, Math.min(74, row.numberHigh * 0.62)), full = amount(row.flow.delivered ?? 0), digits = full.replaceAll(',', '')
-    const wide = measure(digits, numberFont(most, 800)) * 0.96 + (full.length - digits.length) * most * 0.34
+    // Keep a steady type size across slots and accommodate a slot even without a daily total.
+    const most = Math.max(15, Math.min(74, row.numberHigh * 0.62))
+    const parts = amountParts(Math.max(row.flow.delivered ?? 0, n ?? 0))
+    const wide = parts.reduce((sum, { type, value }) => sum + (type === 'group' ? most * 0.34 : measure(value, numberFont(most, 800)) * 0.96), 0)
     number.style.fontSize = n === null ? '13px' : `${Math.max(12, Math.min(most, most * row.numberWidth / wide))}px`
   }
   const rows = keyed<FlowRow>(layer, (r) => r.flow.id, () => el('article', 'flow', el('div', 'nm', el('b', ''), el('span', '')), el('div', 'no', el('span', ''))), (row, element) => {
@@ -78,7 +80,7 @@ export function labelsIn(layer: HTMLElement, faces: Faces, measure: Measure): La
     const name = element.querySelector<HTMLElement>('.nm b'), from = element.querySelector<HTMLElement>('.nm span')
     if (name !== null) { name.style.fontSize = `${fitted.size}px`; put(name, fitted.lines.join('\n')) }
     const height = fitted.lines.length * fitted.size * 1.2
-    put(from, must !== null || height + 17 < h ? fitLines(must ?? sourceOf(flow), nameWidth, { from: 12, to: 12 }, 1, (s) => koreanFont(s, 500), measure).lines.join('') : '')
+    put(from, must !== null || height + 17 < h ? fitLines(must ?? sourcesOf(flow).map(source => source.title).join(', '), nameWidth, { from: 12, to: 12 }, 1, (s) => koreanFont(s, 500), measure).lines.join('') : '')
     element.classList.toggle('glows', h > 48)
     element.classList.toggle('closed', !flow.on)
     element.classList.toggle('torn', flow.lost !== null)

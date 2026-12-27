@@ -3,13 +3,11 @@
  * Sleepers whom water reaches stand on the far bank, all others lie in boats. Whoever has a place keeps it.
  */
 
-import { byWork, hold, whoStays } from '../kit/places'
-import { directKeeper, MUCH_BACKLOG, type SceneFlow, type SceneKeeper } from '../scene'
+import { byWork, hold, needsQueueSpace, whoStays } from '../kit/places'
+import { directKeeper, type SceneFlow, type SceneKeeper } from '../scene'
 import { clamp } from './brush'
 import type { Peak, Room } from './ridge'
 
-/** A place for a heavy number is given at `MUCH_BACKLOG` and taken back under this. */
-const STILL_MUCH = 15
 const MOST_HEAVY = 3
 /** Work that puts a Keeper in the front row. */
 const LOADED = 10
@@ -160,11 +158,27 @@ export function springsOf(flows: readonly SceneFlow[], peaks: readonly Peak[]): 
   return best
 }
 
+/** Prefer the requested row, then the place closest to the spring. */
+export function nearestLot(places: readonly Pick<Lot, 'x' | 'row' | 'heavy'>[], x: number, row: Lot['row'] | null): number | null {
+  let best: number | null = null, distance = Infinity, inRow = false
+  for (const [i, lot] of places.entries()) {
+    if (lot.heavy) continue
+    const matches = row === null || lot.row === row
+    const gap = Math.abs(lot.x - x)
+    if (best === null || (matches && !inRow) || (matches === inRow && gap < distance)) {
+      best = i
+      distance = gap
+      inRow = matches
+    }
+  }
+  return best
+}
+
 export function shoreOf(keepers: readonly SceneKeeper[], springs: ReadonlyMap<string, Spring>, room: Room, unix: number, before: HeldShore | null): HeldShore {
   const { here, ended } = whoStays(keepers, before?.at.filter((n) => n !== null) ?? [], before?.ended ?? new Map(), unix)
   const present = new Set(here.map((p) => p.name)), known = new Map(keepers.map((one) => [one.name, one])), backlog = (name: string) => known.get(name)?.backlog ?? 0
   const heavyNow = new Set(before?.at.filter((name, i) => name !== null && before.shape.lots[i]?.heavy === true))
-  const heavy = here.filter((p) => (p.backlog ?? 0) >= (heavyNow.has(p.name) ? STILL_MUCH : MUCH_BACKLOG)).sort((a, b) => Number(heavyNow.has(b.name)) - Number(heavyNow.has(a.name)) || byWork(a, b)).slice(0, MOST_HEAVY).map((p) => p.name)
+  const heavy = here.filter((p) => needsQueueSpace(p, heavyNow.has(p.name))).sort((a, b) => Number(heavyNow.has(b.name)) - Number(heavyNow.has(a.name)) || byWork(a, b)).slice(0, MOST_HEAVY).map((p) => p.name)
   const sleepers = keepers.filter((p) => !present.has(p.name)), watered = sleepers.filter((p) => springs.has(p.name)).sort((a, b) => (springs.get(b.name)?.n ?? 0) - (springs.get(a.name)?.n ?? 0) || a.name.localeCompare(b.name))
 
   const names = keepers.map((one) => one.name).sort().join('\n'), sleeping = keepers.length - here.length
@@ -180,13 +194,8 @@ export function shoreOf(keepers: readonly SceneKeeper[], springs: ReadonlyMap<st
   const same = before?.shape === shape ? before : null
   // A number finds no large place while the others keep theirs: then it stands small.
   if (same !== null) heavy.splice(heavyRoom)
-  /** The place nearest to where the water comes from, in the row it should be in. */
-  const nearest = (places: readonly Lot[], name: string, row: Lot['row'] | null) => {
-    const x = springs.get(name)?.x
-    let best: number | null = null, off = Infinity
-    for (const [i, lot] of places.entries()) { const d = Math.abs(lot.x - (x ?? room.w / 2)) + (row !== null && lot.row !== row ? 1e4 : 0); if (!lot.heavy && d < off) { best = i; off = d } }
-    return best
-  }
+  const nearest = (places: readonly Lot[], name: string, row: Lot['row'] | null) =>
+    nearestLot(places, xOf(name), row)
   const heavyAt = shape.lots.flatMap((l, i) => l.heavy ? [i] : []), lightAt = shape.lots.flatMap((l, i) => l.heavy ? [] : [i]), pick = (at: readonly number[], from: readonly (string | null)[] | undefined) => at.map((i) => from?.[i] ?? null)
   const heavies = hold(pick(heavyAt, same?.at), heavy, (name) => byWater.indexOf(name)), lightLots = lightAt.flatMap((i) => shape.lots[i] ?? [])
   const fronts = lightLots.filter((l) => l.row === 'near').length, seated = new Set(same?.at ?? []), order = comers().sort((a, b) => Number(seated.has(b.name)) - Number(seated.has(a.name))).map((p) => p.name)

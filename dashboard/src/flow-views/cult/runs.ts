@@ -1,5 +1,6 @@
 /** The wax that runs from a moon to the candles it reaches, as sampled lines. */
 
+import { branchKey } from '../scene'
 import { hashOf } from '../kit/seeds'
 import { busiestOf, wide } from './arches'
 import type { Hall, Seat } from './hall'
@@ -92,7 +93,7 @@ export function runsOf(hall: Hall, moons: readonly Moon[], standing: ReadonlyMap
   for (const plan of plans) if (!plan.far && plan.to.seat.place === 'floor') feeds.set(plan.reach.keeper, [...(feeds.get(plan.reach.keeper) ?? []), plan])
 
   return plans.map((plan): Run => {
-    const { moon, reach, to, far, trail, gap, w, wet, dry, lost } = plan, { x, y, r } = moon, id = `${moon.flow.id}|${reach.end}|${reach.keeper}`
+    const { moon, reach, to, far, trail, gap, w, wet, dry, lost } = plan, { x, y, r } = moon, id = branchKey(moon.flow.id, reach.end, reach.keeper)
     const mine = plans.filter((p) => p.moon === moon && !p.far).sort((a, b) => a.gap - b.gap || a.to.seat.x - b.to.seat.x)
     const all = sum(mine.map((p) => p.w)), room = Math.min(1, r * 1.8 / Math.max(1, all)), before = sum(mine.slice(0, mine.indexOf(plan)).map((p) => p.w))
     const off = far ? 0 : (-all / 2 + before + w / 2) * room, start: Point = [x + off, y + Math.sqrt(Math.max(0, r * r - off * off)) * 0.55], spread = off / r * r * 0.72

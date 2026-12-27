@@ -1,11 +1,10 @@
 /** The moons of a hall: how large, how high, and where the words of each stand. */
 
 import { amount, fitLines, type FittedLines, type Measure } from '../kit/words'
-import type { SceneFlow } from '../scene'
+import { onlySource, type SceneFlow } from '../scene'
 import { busiestOf, HORNED, radiusOf } from './arches'
 import { fontAt } from './fonts'
 import type { Hall } from './hall'
-import { sourceOf } from './people'
 
 export interface Moon {
   readonly flow: SceneFlow
@@ -65,7 +64,7 @@ export function moonsOf(hall: Hall, flows: readonly SceneFlow[], measure: Measur
       const y = id === vault.main ? Math.max(r * 1.05 + 8, lines.band > 6 ? 157 * lines.s : r * 1.05 + 14 + head + low * 0.6) : Math.min(sky + titled + head + r * 1.05 + 5, Math.max(floorOfVault - r - 2, sky + head + r))
       const number = numberIn(flow, core * 1.72, whole ? r * (large ? 0.56 : 0.6) : r * 0.78)
       const nameTop = whole ? y + (held.lines.length > 1 ? r * 0.08 : r * 0.15) : y - r * 1.04 - head
-      const from = large && whole ? sourceOf(flow)?.title ?? null : null, sourceSize = Math.max(12.5, r * 0.125)
+      const from = large && whole ? onlySource(flow)?.title ?? null : null, sourceSize = Math.max(12.5, r * 0.125)
       return [{
         flow, x, y, r, as: 'vault', unknown,
         number: number === null ? null : { ...number, y: whole ? y - r * (held.lines.length > 1 ? 0.2 : 0.14) : y },

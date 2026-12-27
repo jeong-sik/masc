@@ -8,9 +8,9 @@ import { lightingOf } from '../kit/lighting'
 import { sheet } from '../kit/sheets'
 import { measuring } from '../kit/words'
 import type { Drawing, LookStage, StageSize, Thing } from '../look'
-import type { FlowScene } from '../scene'
+import { branchKey, type FlowScene } from '../scene'
 import type { Channel } from './board'
-import { freshLines, hang, lineOf, NO_LINES, thicknessFor, trunkPath, type Point, type SeenLines } from './cables'
+import { freshLines, hang, NO_LINES, thicknessFor, trunkPath, type Point, type SeenLines } from './cables'
 import { clockIn } from './clock'
 import { DOT, drawDisplay, seatsOf, type Seats } from './display'
 import { dotsOf, type Dots } from '../kit/pixels/dots'
@@ -89,9 +89,15 @@ export function mount(stage: LookStage): Drawing {
     hand.ground(groundOf(made, next, seats))
 
     // A cable that was not there a moment ago swings in.
-    const now = new Set(made.cables.trunks.flatMap((t) => t.leads.map((l) => lineOf(t.flow, l.keeper))))
-    if (lines !== null && !resized && !still) for (const line of now) if (!lines.has(line)) swings.set(line.slice(0, line.lastIndexOf('|')), seconds)
-    lines = now
+    if (next.flows !== null) {
+      const now = new Set<string>()
+      for (const { flow, leads } of made.cables.trunks) for (const lead of leads) {
+        const key = branchKey(flow, lead.end, lead.keeper)
+        now.add(key)
+        if (lines !== null && !resized && !still && !lines.has(key)) swings.set(flow, seconds)
+      }
+      lines = now
+    }
     if (!still) sparks = [...sparks, ...arrivals(before, next).flatMap(({ flow, end, count }) => Array.from({ length: Math.min(MOST_SPARKS, count) }, (_, i): Spark => ({ flow, end, at: seconds + i * SPARK_GAP })))]
     scene = next
     size = room

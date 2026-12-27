@@ -1,31 +1,13 @@
 (* An opening spot is on air. The broadcaster normally writes that row.
    The plan, catalogue, invitations and receipts go through the station. *)
 module Clock = Radio_store.Clock
-module Command = Radio_store.Command
 module Copy = Radio_store.Copy
 module Curation = Radio_store.Curation
-module Database = Radio_store.Database
 module Plan = Radio_store.Reserve_plan
-module Signal = Radio_store.Signal
-module Signals = Radio_store.Signals
 module Track = Radio_station.Track
 module Tracks = Radio_store.Tracks
 
-let ok = function Ok value -> value | Error reason -> Alcotest.fail reason
-let require why = function Some value -> value | None -> Alcotest.fail why
-let write db act = ok (Database.transaction db act)
-let now = 120.
-let command db act = Command.in_one_piece db ~now:(fun () -> now) (fun writer ~now:_ -> act writer)
-
-let accepted = function
-  | Ok value -> value
-  | Error (Command.Refused { code; reason }) -> Alcotest.failf "%s: %s" code reason
-  | Error (Command.Failed detail) -> Alcotest.fail detail
-
-let refused expected = function
-  | Error (Command.Refused { code; _ }) -> Alcotest.(check string) "refusal" expected code
-  | Error (Command.Failed detail) -> Alcotest.fail detail
-  | Ok _ -> Alcotest.failf "expected %s" expected
+open Radio_desk_fixture
 
 let publish_plan ?(curator = "sol") home =
   let path = Filename.concat home "music-reserve.json" in
@@ -69,17 +51,6 @@ let inputs : Curation.inputs =
     promised = false; busy = false; pickup = false; stocked = (fun () -> Ok false);
     held = (fun _ -> Ok false); links = no_links }
 
-let next db =
-  match ok (Signals.due db ~busy:[] ~early:false ~most:2 ~now) with
-  | [ notice ] -> notice
-  | notices -> Alcotest.failf "expected one notice, got %d" (List.length notices)
-
-let deliver db (notice : Signal.kept) =
-  Alcotest.(check bool) "the sender reserves the request" true
-    (write db (fun writer -> Signals.claim writer notice));
-  Alcotest.(check bool) "the desk receives it" true
-    (write db (fun writer -> Signals.delivered writer notice.id ~receipt:"desk-receipt" ~at:now))
-
 let view db ctx plan input viewer =
   ok (Curation.view db ctx ~plan input ~viewer ~returning:false)
 
@@ -117,8 +88,17 @@ let reissue ~home first db =
   Alcotest.(check bool) "the desk cannot reissue" true (receipt (Member "sol") = `Null);
   Alcotest.(check bool) "an unrelated member cannot see the assignment" true
     (Option.is_none (view db ctx plan inputs (Member "yun")));
-  let retry mark_effect = command db (fun writer ->
-    Curation.redispatch writer ctx ~plan inputs ~delivery_id:first ~mark_effect) in
+  let for_editor input = ok (Database.snapshot db (fun file ->
+    Curation.for_editor file ctx ~plan input ~editor:"sol" ~slot_start:None)) in
+  let suspended = { inputs with library = false } in
+  Alcotest.(check bool) "the connected desk can resume" true
+    (List.mem_assoc "my_reserve_request" (for_editor inputs));
+  Alcotest.(check bool) "no work while the library is offline" true
+    (List.is_empty (for_editor suspended));
+  let retry ?(input = inputs) mark_effect = command db (fun writer ->
+    Curation.redispatch writer ctx ~plan input ~delivery_id:first ~mark_effect) in
+  refused "reserve_changed"
+    (retry ~input:suspended (fun () -> Alcotest.fail "redispatched with no library"));
   let response = accepted (retry ignore) in
   let second = next db in
   Alcotest.(check string) "the returned id names the new signal" second.id

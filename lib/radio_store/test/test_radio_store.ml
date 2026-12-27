@@ -437,6 +437,10 @@ let () =
                  case "reopen after ending the cues" (test_stop_recovery Cues_ended);
                  case "reopen after acknowledgement" (test_stop_recovery Stop_acknowledged) ];
       "channels", [ case "added on the air" test_added_on_the_air ];
+      "editors",
+      [ station "the production plan belongs to its date and editor" Radio_editor_cases.plans;
+        station "only unresolved editions need attention" Radio_editor_cases.editions;
+        station "research follows the next programme and its own desk" Radio_editor_cases.research ];
       "curation",
       [ case "only the latest receipt can reissue a request after a restart" (fun ~state ~file:_ ->
           let first = using state (Radio_curation_cases.invite ~home:state) in

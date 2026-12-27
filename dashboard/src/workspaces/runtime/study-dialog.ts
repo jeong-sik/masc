@@ -69,8 +69,8 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
             onChange=${(id: string) => goToQuestion(ask, options.findIndex(option => option.value === id))} />
         </div>
         ${current?.study && 'state' in current.study && (current.study.state === 'disabled' ? html`
-          <p role="status">퀴즈가 꺼져 있어도 답은 저장됩니다. 풀이를 받으려면
-            <a href=${`#${addonSettingsPath(ask.declaration_id)}`} onClick=${closeStudy}>연결과 설정</a>에서 다시 켜세요.</p>`
+          <p role="status">퀴즈가 꺼져 있어도 답을 제출할 수 있습니다. <a
+            href=${`#${addonSettingsPath(ask.declaration_id)}`} onClick=${closeStudy}>연결과 설정</a>에서 다시 켜면 풀이가 도착합니다.</p>`
           : html`<p role="status">답은 지금 보낼 수 있습니다. 워커가 연결되면 풀이가 도착합니다.</p>`)}
         ${ask.context && html`<${MarkdownContent} class="wk-notice" text=${ask.context} />`}
         ${ask.keeper && html`<p>${ask.keeper.called

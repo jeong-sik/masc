@@ -11,8 +11,9 @@
     The Task may have moved to the archive since this event was queued.
     Both a walk and a deliberation read it there by the same Task id.
     They receive its completion criteria and required evidence. A rejection
-    includes the recorded flaws for the verification the event names. The
-    Task's other rejections and the contents of submitted files stay out.
+    includes the reason from the committed transition and any recorded
+    flaws for the verification the event names. Other rejections, private
+    evaluator reads and the contents of submitted files stay out.
 
     An Add-on's output is read at the revision the pointer names
     ({!Patchbay_addon_evidence}): the commit the event is about, whatever the
@@ -47,6 +48,7 @@ val read :
   config:Workspace.config ->
   headline:string ->
   event:Patchbay_signal.trigger_envelope ->
+  ?rejection:Patchbay_task_input.rejection ->
   Patchbay_first_class.payload_ref ->
   Patchbay_first_class.payload_ref list ->
   (string, unread) result

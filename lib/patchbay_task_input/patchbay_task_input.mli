@@ -65,6 +65,18 @@ type evidence = private { occurrence : string; task : string; work : work; revis
 val evidence : intent -> (evidence option, string) result
 
 type committed = private { sequence : int; input : intent; changed : bool }
+
+type rejection = private {
+  rejected_task : string;
+  verification_id : string;
+  reason : string;
+}
+
+val rejection : committed -> (rejection option, string) result
+(** The reason published on the Task transition, bound to its verification.
+    Only rejections have one. An inconsistent verdict source returns [Error].
+    The evaluator's reads remain private to the source. *)
+
 type t
 val empty : t
 val record : sequence:int -> intent -> t -> t * committed

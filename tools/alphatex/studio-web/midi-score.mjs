@@ -52,10 +52,30 @@ export function openMidiScore(host, { bridge, current, edit, closed }) {
     ui.target.textContent = ui.changed.textContent = ''
     ui.differences.hidden = true
     ui.paper.replaceChildren()
+    ui.paper.scrollTop = ui.paper.scrollLeft = 0
+    showScoreOnly(false)
+    ui.focus.disabled = true
+  }
+  function showScoreOnly(on) {
+    ui.focus.setAttribute('aria-pressed', String(on))
+    ui.settings.hidden = !source || on
+  }
+  ui.focus.onclick = () => {
+    if (preview) showScoreOnly(!ui.settings.hidden)
   }
   function failure(error) {
     invalidate()
     status(error.message, true)
+  }
+  function showFirstMeasure() {
+    const { paper } = ui
+    const box = preview.first
+    // Keep a user's scroll in a long score. Only follow the opening bar
+    // while a small screen or the timing report moves that bar out of view.
+    if (!box || !paper.clientHeight || Math.abs(paper.scrollTop - preview.opening) > 1) return
+    const fits = box.y + box.h <= paper.clientHeight
+    paper.scrollTop = fits ? 0 : Math.max(0, box.y - Math.max(0, (paper.clientHeight - box.h) / 2))
+    preview.opening = paper.scrollTop
   }
   function draw() {
     if (!active() || !preview) return
@@ -63,7 +83,9 @@ export function openMidiScore(host, { bridge, current, edit, closed }) {
     const staff = score.tracks[index].staves[0]
     preview.profile = staff.isStringed && staff.showTablature && !staff.isPercussion ? ui.profile.value : 'score'
     width = ui.paper.clientWidth
-    drawWrittenScore(ui.paper, bridge.drawScore, score, index, preview.profile)
+    const bars = drawWrittenScore(ui.paper, bridge.drawScore, score, index, preview.profile)
+    preview.first = bars.get(0)
+    showFirstMeasure()
   }
   function convert() {
     invalidate()
@@ -81,8 +103,7 @@ export function openMidiScore(host, { bridge, current, edit, closed }) {
         const { bytes, score } = writeGpScore(engine, result.song)
         const index = result.song.tracks.findIndex(t => t.id === target.id)
         if (index < 0) throw new Error('미리 볼 악기를 선택하세요.')
-        preview = { ...result, bytes, score, index, id: target.id, plan }
-        draw()
+        preview = { ...result, bytes, score, index, id: target.id, plan, opening: 0 }
         ui.target.textContent = (index + 1) + ' · ' + score.tracks[index].name
         const total = result.song.tracks.reduce((n, track) => n + track.notes.length, 0)
         ui.summary.textContent = '움직이거나 길이가 바뀐 음 ' + result.changes.length + '개 · 현재 트랙 비교'
@@ -90,7 +111,8 @@ export function openMidiScore(host, { bridge, current, edit, closed }) {
         if (result.changes.length) ui.changed.textContent = changesText(source, result, target.id)
         const tempos = result.tempoChanges ? ' · 템포 위치 반올림 ' + result.tempoChanges + '곳' : ''
         status(score.tracks.length + '트랙 · ' + score.masterBars.length + '마디 · 음 ' + total + '개' + tempos)
-        ui.edit.disabled = ui.download.disabled = false
+        draw()
+        ui.focus.disabled = ui.edit.disabled = ui.download.disabled = false
         ui.original.disabled = ui.converted.disabled = !result.song.tracks[index].notes.length
       } catch (error) { failure(error) }
     })
@@ -194,7 +216,9 @@ export function openMidiScore(host, { bridge, current, edit, closed }) {
     closed()
   }
   const observer = new ResizeObserver(() => {
-    if (preview && ui.paper.clientWidth && width !== ui.paper.clientWidth) repaint()
+    if (!preview || !ui.paper.clientWidth) return
+    if (width !== ui.paper.clientWidth) repaint()
+    else showFirstMeasure()
   })
   ui.close.onclick = destroy
   dialog.onkeydown = event => event.stopPropagation()

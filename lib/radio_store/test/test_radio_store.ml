@@ -417,29 +417,72 @@ let with_stage state act =
   let stage = ok (Stage.open_ ~state) in
   Fun.protect ~finally:(fun () -> Stage.close stage) (fun () -> act stage)
 
-type close_after = Stop_recorded | Cues_ended | Stop_acknowledged
-
 (* The station and the stage have separate commits. Open a second connection
    as the stage producer, so the test sees only committed changes. *)
+let with_vault state act =
+  Db.using (Sqlite3.db_open ~mode:`NO_CREATE (Filename.concat state "broadcast.sqlite3")) act
+
+let observe stage ~channel ~at =
+  Database.snapshot (Stage.database stage) (fun _ -> Stage.observe stage ~channel ~at)
+
+let test_stage_view ~state ~file:_ =
+  let module Field = Radio_store.Fields in
+  let channel = "studio" and at = 12.5 in
+  let movie = String.make 64 'f' in
+  with_stage state (fun stage ->
+    with_vault state (fun db ->
+      let insert sql args =
+        Alcotest.(check int) "one record in the vault" 1 (ok (Db.change db sql args)) in
+      insert
+        "INSERT INTO media_assets(asset_id, kind, origin, title, creator, mime, filename, prompt, tags, created_at) \
+         VALUES(?, 'video', 'generated', 'Scene', 'host', 'video/mp4', 'private.mp4', 'private prompt', '[]', 9)"
+        [Db.text movie];
+      let show id mode visual =
+        insert
+          {|INSERT INTO stage_cues(cue_id, channel_id, mode, title, actor, visual_asset, interrupt,
+                                   script, speakers, chyron, started, until, created_at)
+            VALUES(?, ?, ?, 'Show', 'operator', ?, 1, 'private directions',
+                   '[{"name":"Rin","role":"host","speaking":true}]', '{"badge":"Live"}', 10, 60, 10)|}
+          [Db.text id; Db.text channel; Db.text mode; Db.text_or_null visual];
+        let view = ok (observe stage ~channel ~at) in
+        let cue = ok (Field.as_object Result.ok "cue" view.cue) in
+        Alcotest.(check string) "the latest cue at a tie" id (ok (Field.need Field.as_text "id" cue));
+        Alcotest.(check bool) "the clock and the cue agree" view.audible
+          (ok (Stage.has_audio stage ~channel ~at));
+        view, cue in
+      let video, cue = show (String.make 64 'a') "video" (Some movie) in
+      Alcotest.(check bool) "a local video carries sound" true video.audible;
+      let hidden = ["script"; "actor"; "interrupt"; "filename"; "prompt"] in
+      Alcotest.(check (list string)) "no private stage or media fields" []
+        (List.filter (fun name -> List.mem_assoc name cue) hidden);
+      let name = Field.as_object (Field.need Field.as_text "name") in
+      Alcotest.(check (list string)) "the speaker remains public" ["Rin"]
+        (ok (Field.need (Field.as_list name) "speakers" cue));
+      let badge = Field.as_object (Field.need Field.as_text "badge") in
+      Alcotest.(check string) "the caption remains public" "Live" (ok (Field.need badge "chyron" cue));
+      let inventory = `Assoc ["total", `Int 1; "counts", `Assoc ["generated_video", `Int 1]] in
+      Alcotest.(check bool) "only counts leave the vault" true (Yojson.Safe.equal inventory video.media);
+      let overlay, _ = show (String.make 64 'b') "talk_show" None in
+      Alcotest.(check bool) "the overlay does not inherit the video's audio" false overlay.audible))
+
+type close_after = Stop_recorded | Cues_ended | Stop_acknowledged
+
 let test_stop_recovery close_after ~state ~file =
   let channel = "studio" and at = 12.5 and original_end = 60. in
   let cue_id = String.make 64 in
   let playing = cue_id 'a' and scheduled = cue_id 'b' in
   let other = cue_id 'c' and later = cue_id 'd' in
-  let hub act =
-    Db.using (Sqlite3.db_open ~mode:`NO_CREATE (Filename.concat state "broadcast.sqlite3")) act
-  in
   let put id channel started =
-    hub (fun db ->
+    with_vault state (fun db ->
       let count = ok (Db.change db
         "INSERT INTO stage_cues(cue_id, channel_id, mode, title, actor, audio_asset, \
          speakers, chyron, started, until, created_at) \
-         VALUES(?1, ?2, 'audio', 'test', 'host', ?1, '[]', '[]', ?3, ?4, ?3)"
+         VALUES(?1, ?2, 'audio', 'test', 'host', ?1, '[]', '{}', ?3, ?4, ?3)"
         [ Db.text id; Db.text channel; Db.real started; Db.real original_end ]) in
       Alcotest.(check int) "one cue entered the stage" 1 count)
   in
   let check_end label id expected =
-    let observed = hub (fun db ->
+    let observed = with_vault state (fun db ->
       ok (Result.bind (Db.rows db "SELECT until FROM stage_cues WHERE cue_id = ?"
         [ Db.text id ] (fun row -> Db.real_at row 0)) Db.only)) in
     Alcotest.(check (float 0.)) label expected observed
@@ -451,7 +494,9 @@ let test_stop_recovery close_after ~state ~file =
   in
   let pending stage =
     Alcotest.(check bool) "a pending stop prevents a stale clock reading" true
-      (Result.is_error (Stage.has_audio stage ~channel ~at))
+      (Result.is_error (Stage.has_audio stage ~channel ~at));
+    Alcotest.(check bool) "a pending stop prevents a stale stage view" true
+      (Result.is_error (observe stage ~channel ~at))
   in
   with_stage state (fun stage ->
     put playing channel 10.;
@@ -465,7 +510,7 @@ let test_stop_recovery close_after ~state ~file =
     Alcotest.(check bool) "the change rolled back" true (Result.is_error rolled_back);
     ok (Stage.settle stage);
     check_stops original_end;
-    Alcotest.(check bool) "the original cue still plays" true (ok (Stage.has_audio stage ~channel ~at));
+    Alcotest.(check bool) "the original cue still plays" true (ok (observe stage ~channel ~at)).audible;
     Alcotest.(check int) "the stop commits with two cue identities" 2 (ok (Database.transaction db clear));
     pending stage;
     check_stops original_end;
@@ -487,8 +532,9 @@ let test_stop_recovery close_after ~state ~file =
   put later channel 13.;
   with_stage state (fun stage ->
     check_stops at;
-    Alcotest.(check bool) "the station reopens without pending stops" false
-      (ok (Stage.has_audio stage ~channel ~at));
+    let view = ok (observe stage ~channel ~at) in
+    Alcotest.(check bool) "the station reopens without the stopped cue" true
+      (view.cue = `Null && not view.audible);
     ok (Stage.settle stage);
     check_end "a retry leaves the new cue alone" later original_end;
     Alcotest.(check bool) "the new cue plays" true (ok (Stage.has_audio stage ~channel ~at:14.)))
@@ -502,7 +548,8 @@ let () =
                 case "a failed change" test_nothing_of_a_failed_change_is_kept;
                 case "a transaction that is over" test_a_transaction_that_is_over ];
       "request receipts", [ case "a receipt survives a restart and a closed inbox" test_listener_receipt ];
-      "stage", [ case "reopen after recording a stop" (test_stop_recovery Stop_recorded);
+      "stage", [ case "the active cue and the public vault inventory" test_stage_view;
+                 case "reopen after recording a stop" (test_stop_recovery Stop_recorded);
                  case "reopen after ending the cues" (test_stop_recovery Cues_ended);
                  case "reopen after acknowledgement" (test_stop_recovery Stop_acknowledged) ];
       "aircheck", [

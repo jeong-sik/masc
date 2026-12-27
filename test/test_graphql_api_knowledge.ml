@@ -10,7 +10,7 @@ module Auth_gate = Masc.Auth_gate
 let test_an_unreadable_world_memory_is_an_error () =
   with_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
-  mkdir_p (Masc.World_memory_store.db_path ~base_path);
+  mkdir_p (Masc.World_memory_db.db_path ~base_path);
   let answer =
     exec_ok ~config ~reads_keeper:(fun _ -> true) "{ worldMemory { state } }"
   in
@@ -103,13 +103,13 @@ let test_world_memory_query () =
     | Ok v -> v
     | Error err ->
         Alcotest.failf "%s: %s" label
-          (Masc.World_memory_store.error_to_string err)
+          (Masc.World_memory_db.error_to_string err)
   in
   let claim1 = "Primary port is 8935" in
   let f1 = Masc.World_memory_types.fact_id_of_claim ~scope ~claim:claim1 in
   ignore
     (unwrap_store "upsert f1"
-       (Masc.World_memory_store.upsert_fact ~base_path ~now:100.
+       (Masc.World_memory_facts.put ~base_path ~now:100.
           ~actor:"wm-fixture-keeper" ~fact_id:f1 ~claim:claim1
           ~category:Masc.Keeper_memory_os_types.Fact
           ~facets:[ "ops"; "runtime" ] ~scope:scope_str
@@ -121,7 +121,7 @@ let test_world_memory_query () =
   let f2 = Masc.World_memory_types.fact_id_of_claim ~scope ~claim:claim2 in
   ignore
     (unwrap_store "upsert f2"
-       (Masc.World_memory_store.upsert_fact ~base_path ~now:101.
+       (Masc.World_memory_facts.put ~base_path ~now:101.
           ~actor:"helen" ~fact_id:f2 ~claim:claim2
           ~category:Masc.Keeper_memory_os_types.Fact
           ~facets:[ "ops" ] ~scope:scope_str
@@ -131,19 +131,23 @@ let test_world_memory_query () =
           ~lifecycle:Masc.World_memory_types.Working));
   ignore
     (unwrap_store "add edge"
-       (Masc.World_memory_store.add_edge ~base_path ~now:102.
+       (Masc.World_memory_facts.add_edge ~base_path ~now:102.
           ~actor:"helen" ~from_fact_id:f2 ~to_fact_id:f1
           ~kind:Masc.World_memory_types.Refines ~reason:"adds TLS detail"));
   ignore
     (unwrap_store "upsert index"
-       (Masc.World_memory_store.upsert_index_entry ~base_path ~now:103.
-          ~actor:"wm-fixture-keeper" ~entry_id:"wiki:ops"
-          ~kind:Masc.World_memory_types.Wiki_page
-          ~title:"Ops Guide" ~uri:"wiki://ops"
-          ~summary:"Port configuration" ~facets:[ "ops" ] ~sha256:None));
+       (Masc.World_memory_index.put ~base_path ~now:103. ~actor:"wm-fixture-keeper"
+          { entry_id = "wiki:ops"
+          ; kind = Masc.World_memory_types.Wiki_page
+          ; title = "Ops Guide"
+          ; uri = "wiki://ops"
+          ; summary = "Port configuration"
+          ; facets = [ "ops" ]
+          ; sha256 = None
+          }));
   ignore
     (unwrap_store "commit digest"
-       (Masc.World_memory_store.commit_digest ~base_path ~now:104.
+       (Masc.World_memory_digest.commit ~base_path ~now:104.
           ~actor:"wm-fixture-keeper" ()));
   let wm = run_wm () in
   Alcotest.(check string) "available state" "AVAILABLE"

@@ -1851,7 +1851,6 @@ let test_world_fact_reply_evidence () =
   let module Message = Agent_core.Types in
   let module Snapshot = Keeper_provider_input_snapshot in
   let module World = World_memory_types in
-  let module Store = World_memory_store in
   let config = Workspace.default_config base_path in
   let scope = "workspace" and claim = "publish the new service at noon" in
   let fact_id =
@@ -1859,8 +1858,8 @@ let test_world_fact_reply_evidence () =
       ~scope:(match World.scope_of_string scope with Ok s -> s | Error e -> fail e)
       ~claim in
   let fact =
-    require_ok Store.error_to_string
-      (Store.upsert_fact ~base_path ~now:100. ~actor:keeper_name ~fact_id ~claim ~scope
+    require_ok World_memory_db.error_to_string
+      (World_memory_facts.put ~base_path ~now:100. ~actor:keeper_name ~fact_id ~claim ~scope
          ~category:Types.Fact ~facets:[]
          ~provenance:(World.Proposed_by { keeper_id = keeper_name; source_fact_ids = [] })
          ~lifecycle:World.Working)
@@ -1927,15 +1926,15 @@ let test_world_fact_reply_evidence () =
   store 11 calls (make_result ~result_id:"another-tool-call" ~json:payload execution.raw_output);
   let corrected = "publish the new service at six" in
   let next =
-    require_ok Store.error_to_string
-      (Store.upsert_fact ~base_path ~now:101. ~actor:"correction-recorder" ~fact_id
+    require_ok World_memory_db.error_to_string
+      (World_memory_facts.put ~base_path ~now:101. ~actor:"correction-recorder" ~fact_id
          ~claim:corrected ~scope ~category:Types.Fact ~facets:[]
          ~provenance:(World.Proposed_by { keeper_id = keeper_name; source_fact_ids = [] })
          ~lifecycle:World.Working)
   in
   let latest =
-    require_ok Store.error_to_string
-      (Store.transition_fact_lifecycle ~base_path ~now:102. ~actor:keeper_name ~fact_id
+    require_ok World_memory_db.error_to_string
+      (World_memory_facts.transition ~base_path ~now:102. ~actor:keeper_name ~fact_id
          ~to_lifecycle:World.Molted ~reason:"retired after the reply")
   in
   check bool "the world fact advanced since the capture" true
@@ -2018,7 +2017,6 @@ let test_automatic_world_recall () =
   with_fixture @@ fun ~base_path ~router ~fx ~admin ~worker ->
   Eio.Switch.run @@ fun sw ->
   let module Snapshot = Keeper_provider_input_snapshot in
-  let module Store = World_memory_store in
   let config = Workspace.default_config base_path in
   let trace_id = "automatic-world-recall-fixture" in
   let claim = "Retained rotor tolerance is 8397 microseconds" in
@@ -2131,8 +2129,8 @@ let test_automatic_world_recall () =
     ~keeper_id:"person-world-source-id" ~engine_name:person;
   let promote keeper_id now =
     let facts, _, _, _ =
-      require_ok Store.error_to_string
-        (Store.apply_promotion_batch ~base_path ~now ~keeper_id
+      require_ok World_memory_db.error_to_string
+        (World_memory_promotion.apply ~base_path ~now ~keeper_id
            ~shared_claim:(fun ~keeper_id:_ ~source_fact_ids:_ -> None) [ promotion ])
     in
     match facts with
@@ -2219,8 +2217,8 @@ let test_automatic_world_recall () =
      promotion put its own words in the place of the first ones. *)
   let promote_shared keeper_id claim now =
     let facts, _, _, _ =
-      require_ok Store.error_to_string
-        (Store.apply_promotion_batch ~base_path ~now ~keeper_id
+      require_ok World_memory_db.error_to_string
+        (World_memory_promotion.apply ~base_path ~now ~keeper_id
            ~shared_claim:(fun ~keeper_id:_ ~source_fact_ids:_ ->
              Some { World_memory_types.claim_id = "claim-shaft"; corroborated = false })
            [ { promotion with claim; receipt = None } ])

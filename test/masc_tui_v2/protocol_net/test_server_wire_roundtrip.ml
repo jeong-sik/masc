@@ -1757,7 +1757,7 @@ let test_world_memory_roundtrip () =
       let upsert ~keeper claim =
         let id = fact_id claim in
         (match
-           Masc.World_memory_store.upsert_fact ~base_path:base ~now:100.
+           Masc.World_memory_facts.put ~base_path:base ~now:100.
              ~actor:keeper ~fact_id:id ~claim ~scope
              ~category:Masc.Keeper_memory_os_types.Fact ~facets:[]
              ~provenance:
@@ -1767,18 +1767,18 @@ let test_world_memory_roundtrip () =
          with
          | Ok _ -> ()
          | Error e ->
-             Alcotest.fail (Masc.World_memory_store.error_to_string e));
+             Alcotest.fail (Masc.World_memory_db.error_to_string e));
         id
       in
       let first = upsert ~keeper:"alpha" "The port is 8935" in
       let second = upsert ~keeper:"beta" "The port is 8936" in
       (match
-         Masc.World_memory_store.add_edge ~base_path:base ~now:101.
+         Masc.World_memory_facts.add_edge ~base_path:base ~now:101.
            ~actor:"alpha" ~from_fact_id:first ~to_fact_id:second
            ~kind:Masc.World_memory_types.Contradicts ~reason:"two ports"
        with
        | Ok _ -> ()
-       | Error e -> Alcotest.fail (Masc.World_memory_store.error_to_string e));
+       | Error e -> Alcotest.fail (Masc.World_memory_db.error_to_string e));
       match world_memory_read ~reads_keeper:(Fun.const true) ~config () with
       | Error e -> Alcotest.fail ("world memory decode failed: " ^ e)
       | Ok wm -> (

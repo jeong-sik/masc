@@ -1,5 +1,5 @@
 module Memory = World_memory_types
-module Store = World_memory_store
+module Changes = World_memory_changes
 module Events = Map.Make (Int)
 
 type t = {
@@ -9,7 +9,7 @@ type t = {
   body : string;
 }
 
-let project (snapshot : Store.balance_snapshot) =
+let project (snapshot : Changes.balance_snapshot) =
   let witness by_seq ((event : Memory.change_event), change) =
     (* Some views can infer an old event from the current row alone.
        Study requires a recorded version and the event's sharing check. *)
@@ -17,7 +17,7 @@ let project (snapshot : Store.balance_snapshot) =
     | None | Some (Memory.Edge_written _) -> by_seq
     | Some (Memory.Fact_written _) ->
       match change with
-      | Store.Claim_added current | Claim_updated { previous = Some _; current } ->
+      | Changes.Claim_added current | Claim_updated { previous = Some _; current } ->
         Events.add event.seq (event.target_id, event.recorded_at, current) by_seq
       | Claim_updated { previous = None; _ } | Claim_retracted _
       | Shared_edge _ | Shared_index | Shared_digest | Private_change | Missing_change_evidence -> by_seq in
@@ -55,8 +55,7 @@ let operator_reader () =
 let read ~base_path =
   let open Result.Syntax in
   let* reads_keeper = operator_reader () in
-  let reads_fact = Memory.fact_readable ~reads_keeper in
-  match Store.read_balance_snapshot ~reads_keeper ~reads_fact ~base_path with
+  match Changes.read_balance_snapshot ~reads_keeper ~base_path with
   | Ok snapshot -> Ok (project snapshot)
-  | Error (Store.Db_unavailable _) -> Error "World Memory database is unavailable"
+  | Error (World_memory_db.Db_unavailable _) -> Error "World Memory database is unavailable"
   | Error (Invalid_state _) -> Error "World Memory inventory or change log is invalid"

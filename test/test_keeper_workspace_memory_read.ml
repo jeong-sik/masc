@@ -1,7 +1,6 @@
 open Alcotest
 
 module World = Masc.World_memory_types
-module Store = Masc.World_memory_store
 module Ledger = Masc.Workspace_memory_ledger
 module Reader = Masc.Keeper_workspace_memory_read
 module Json = Yojson.Safe.Util
@@ -12,26 +11,26 @@ let with_workspace f =
 ;;
 
 let require = function Ok value -> value | Error detail -> fail detail
-let world result = Result.map_error Store.error_to_string result |> require
+let world result = Result.map_error Masc.World_memory_db.error_to_string result |> require
 let keeper_name = "reader"
 
 let publish base_path ?(scope = "workspace") ?(lifecycle = World.Working) owner now claim =
   let fact_id = World.fact_id_of_claim ~scope:(World.scope_of_string scope |> require) ~claim in
   let provenance = World.Proposed_by { keeper_id = owner; source_fact_ids = [owner ^ "-source"] } in
   let fact =
-    Store.upsert_fact ~base_path ~now ~actor:owner ~fact_id ~scope ~claim
+    Masc.World_memory_facts.put ~base_path ~now ~actor:owner ~fact_id ~scope ~claim
       ~category:Fact ~facets:[] ~provenance ~lifecycle |> world
   in
   fact.fact_id
 ;;
 
 let link base_path now from_fact_id kind to_fact_id =
-  Store.add_edge ~base_path ~now ~actor:keeper_name ~from_fact_id ~to_fact_id
+  Masc.World_memory_facts.add_edge ~base_path ~now ~actor:keeper_name ~from_fact_id ~to_fact_id
     ~kind ~reason:"compare the schedules" |> world |> ignore
 ;;
 
 let retire base_path now fact_id to_lifecycle =
-  Store.transition_fact_lifecycle ~base_path ~now ~actor:keeper_name ~fact_id
+  Masc.World_memory_facts.transition ~base_path ~now ~actor:keeper_name ~fact_id
     ~to_lifecycle ~reason:"old schedule" |> world |> ignore
 ;;
 
@@ -130,10 +129,10 @@ let test_retired_peers () =
   check bool "the remaining endpoint still opens" true Json.(current |> member "found" |> to_bool);
   check pairs "active detail omits connections to both retired peers" []
     (items "edges" current |> List.map endpoints);
-  (match Store.read_fact_with_edges ~reads_fact:(Fun.const true) ~base_path ~fact_id:middle () |> world with
+  (match Masc.World_memory_snapshot.read_fact_with_edges ~reads_fact:(Fun.const true) ~base_path ~fact_id:middle () |> world with
    | Some (_, []) -> ()
    | Some (_, _ :: _) | None -> fail "an unscoped active read disagrees about retired peers");
-  match Store.read_fact_with_edges ~reads_fact:(Fun.const true) ~base_path ~fact_id:middle ~include_inactive:true () |> world with
+  match Masc.World_memory_snapshot.read_fact_with_edges ~reads_fact:(Fun.const true) ~base_path ~fact_id:middle ~include_inactive:true () |> world with
   | Some (_, edges) -> check int "historical reads retain all four edges" 4 (List.length edges)
   | None -> fail "historical read lost the fact"
 ;;
@@ -167,7 +166,7 @@ let test_curator_and_corrupt_world () =
   check_conflicts base_path [];
   link base_path 3. a World.Contradicts b;
   let module Sqlite = Masc_sqlite3.Sqlite3 in
-  let db = Sqlite.db_open (Store.db_path ~base_path) in
+  let db = Sqlite.db_open (Masc.World_memory_db.db_path ~base_path) in
   Fun.protect ~finally:(fun () -> ignore (Sqlite.db_close db : bool)) (fun () ->
     let rc = Sqlite.exec db "UPDATE world_edges SET kind = 'invalid'" in
     if not (Sqlite.Rc.is_success rc) then fail (Sqlite.errmsg db));

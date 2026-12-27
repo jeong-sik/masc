@@ -28,7 +28,6 @@ val content :
 type fact = private
   { content : content
   ; provenance : provenance
-  ; encoded_provenance : string
   }
 
 val fact :

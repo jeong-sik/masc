@@ -1,0 +1,42 @@
+(** The World Memory as it stands at one moment: one read transaction, so the
+    facts, the edges, the index and the digest belong together. *)
+
+open World_memory_types
+
+type t =
+  { facts : world_fact list
+  ; edges : world_edge list
+  ; entries : index_entry list
+  ; digest : world_digest option
+  }
+
+val empty : t
+(** What a missing database holds. *)
+
+val on_db : include_inactive:bool -> Sqlite3.db -> (t, World_memory_db.error) result
+
+val read
+  :  ?include_inactive:bool
+  -> base_path:string
+  -> unit
+  -> (t, World_memory_db.error) result
+(** Inactive ([Superseded] or [Molted]) facts are left out unless asked for.
+    The edges always come whole. *)
+
+val shared_facts : reads_keeper:(string -> bool) -> world_fact list -> world_fact list
+(** The active facts of no private scope that this reader gets
+    ({!World_memory_types.fact_readable}). *)
+
+val read_fact_with_edges
+  :  ?include_inactive:bool
+  -> reads_fact:(world_fact -> bool)
+  -> base_path:string
+  -> fact_id:string
+  -> unit
+  -> ((world_fact * world_edge list) option, World_memory_db.error) result
+(** One fact with the edges that begin or end at it. When [include_inactive] is
+    [false] (the default), a terminal ([Superseded] or [Molted]) fact is
+    [Ok None] and edges to terminal facts are left out. A fact that
+    [reads_fact] refuses is [Ok None] too, like an id nobody has. An edge is
+    left out when [reads_fact] refuses the fact at its other end or that fact
+    is missing. *)

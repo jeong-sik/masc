@@ -24,15 +24,15 @@ val process_promotions_sync
   -> now:float
   -> keeper_id:string
   -> Librarian_lifecycle.world_promotion list
-  -> (batch_report, World_memory_store.store_error) result
+  -> (batch_report, World_memory_db.error) result
 
 (** Fold the World facts the shared ledger now classifies into their claims'
-    facts ({!World_memory_store.fold_shared_claims}), reading the ledger once.
+    facts ({!World_memory_promotion.fold}), reading the ledger once.
     Returns the supersede edges added and whether the digest changed. *)
 val fold_shared_claims_sync
   :  base_path:string
   -> now:float
-  -> (world_edge list * bool, World_memory_store.store_error) result
+  -> (world_edge list * bool, World_memory_db.error) result
 
 (** Scan workspace Wiki pages, published workspace artifacts, and built-in MCP
     resources into the unified [world_index] table and commit an updated

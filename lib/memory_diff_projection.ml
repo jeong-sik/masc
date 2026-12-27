@@ -136,7 +136,7 @@ let rfc3339_of_unix ts =
 
 module World_balance = struct
   module T = World_memory_types
-  module Store = World_memory_store
+  module Changes = World_memory_changes
   module Range = Librarian_history_window
   module Public = Memory_balance_laws.World
   module Window = Memory_balance_laws.Window
@@ -154,7 +154,7 @@ module World_balance = struct
     else Retired
   ;;
 
-  let operation : Store.shared_change -> Public.operation = function
+  let operation : Changes.shared_change -> Public.operation = function
     | Claim_added _ -> Insert
     | Claim_retracted _ -> Retract
     | Claim_updated _ -> Update
@@ -166,7 +166,7 @@ module World_balance = struct
   (* The reader's own first and last revisions bound what it may ask about. A
      range past them has no answer, or the answers would tell how far the log
      goes with the changes this reader does not get. *)
-  let cut (range : Range.range) (history : Store.balance_snapshot) =
+  let cut (range : Range.range) (history : Changes.balance_snapshot) =
     let* () =
       require
         (match range with
@@ -219,7 +219,7 @@ module World_balance = struct
             let visible =
               visible
               ||
-              match (kind : Store.shared_change) with
+              match (kind : Changes.shared_change) with
               | Private_change | Missing_change_evidence -> false
               | Claim_added _ | Claim_updated _ | Claim_retracted _
               | Shared_edge _ | Shared_index | Shared_digest -> true
@@ -297,8 +297,8 @@ module World_balance = struct
     loop facts [] rows
   ;;
 
-  let counts ~reads_fact ~range (history : Store.balance_snapshot) =
-    let ({ inventory = snapshot; head; verified; _ } : Store.balance_snapshot) = history in
+  let counts ~reads_fact ~range (history : Changes.balance_snapshot) =
+    let ({ inventory = snapshot; head; verified; _ } : Changes.balance_snapshot) = history in
     let hidden =
       List.fold_left
         (fun ids (fact : T.world_fact) ->
@@ -1601,10 +1601,10 @@ let read_keeper_diff ~now ~config ~keeper_id ~range =
 ;;
 
 let read_world_diff_from_mvcc_db ~now ~reads_keeper ~base_path ~keepers_dir ~range =
-  let module Store = World_memory_store in
+  let module Changes = World_memory_changes in
   let reads_fact = World_memory_types.fact_readable ~reads_keeper in
-  match Store.read_balance_snapshot ~reads_keeper ~reads_fact ~base_path with
-  | Error err -> Error ("world memory history unavailable: " ^ Store.error_to_string err)
+  match Changes.read_balance_snapshot ~reads_keeper ~base_path with
+  | Error err -> Error ("world memory history unavailable: " ^ World_memory_db.error_to_string err)
   | Ok ({ changes; retained_from_seq; observed_rev; _ } as history) ->
     let from_unix_opt, to_unix_opt, from_rev_opt, to_rev_opt, window_opt, filter =
       match range with
@@ -1648,7 +1648,7 @@ let read_world_diff_from_mvcc_db ~now ~reads_keeper ~base_path ~keepers_dir ~ran
                 ; predecessor_claim
                 ; successor_fact_id
                 ; successor_claim
-                } : Store.public_replacement) ->
+                } : Changes.public_replacement) ->
              { predecessor =
                  { fact_id = predecessor_fact_id; claim = predecessor_claim }
              ; successor =
@@ -1720,23 +1720,23 @@ let read_world_diff_from_mvcc_db ~now ~reads_keeper ~base_path ~keepers_dir ~ran
          if in_range event
          then
            match kind with
-           | Store.Claim_added current ->
+           | Changes.Claim_added current ->
              emit_change_entry added event ~current ~previous:None ~op:World_op_added
-           | Store.Claim_updated { previous; current } ->
+           | Changes.Claim_updated { previous; current } ->
              emit_updated_entry event ~current ~previous
-           | Store.Claim_retracted { previous; current } ->
+           | Changes.Claim_retracted { previous; current } ->
              emit_change_entry retracted event ~current ~previous ~op:World_op_retracted
-           | Store.Shared_edge replacement ->
+           | Changes.Shared_edge replacement ->
              incr edges;
              emit_revision ?replacement event ~op:World_op_edge_added
-           | Store.Shared_index ->
+           | Changes.Shared_index ->
              incr index_updates;
              emit_revision event ~op:World_op_index_upserted
-           | Store.Shared_digest ->
+           | Changes.Shared_digest ->
              incr digest_commits;
              emit_revision event ~op:World_op_digest_committed
-           | Store.Private_change -> ()
-           | Store.Missing_change_evidence -> incr missing_evidence)
+           | Changes.Private_change -> ()
+           | Changes.Missing_change_evidence -> incr missing_evidence)
       changes;
     let added_list = List.rev !added in
     let updated_list = List.rev !updated in
@@ -1780,13 +1780,13 @@ let read_world_diff_from_mvcc_db ~now ~reads_keeper ~base_path ~keepers_dir ~ran
 let read_world_diff ~now ~reads_keeper ~config ~range =
   let base_path = config.Workspace.base_path in
   let keepers_dir = (Keeper_memory_writers.binding ~base_path).keepers_dir in
-  match World_memory_store.presence ~base_path with
+  match World_memory_db.presence ~base_path with
   | Present | Absent ->
     read_world_diff_from_mvcc_db ~now ~reads_keeper ~base_path ~keepers_dir ~range
   | Unreadable detail ->
     Error
       ("world memory db unavailable: "
-       ^ World_memory_store.error_to_string (Db_unavailable detail))
+       ^ World_memory_db.error_to_string (Db_unavailable detail))
 ;;
 
 let read_diff ?(now = Time_compat.now ()) ~reads_keeper ~config ~scope ~range () =

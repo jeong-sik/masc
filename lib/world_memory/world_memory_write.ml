@@ -45,7 +45,6 @@ let content ~proposer ~redaction ~scope ~claim ~facets =
 type fact =
   { content : content
   ; provenance : provenance
-  ; encoded_provenance : string
   }
 
 let fact ~scope ~claim ~facets ~provenance =
@@ -53,8 +52,7 @@ let fact ~scope ~claim ~facets ~provenance =
     content ~scope ~claim ~facets ~proposer:None ~redaction:Keeper_secret_redaction.empty
   in
   let* () = validate_provenance provenance in
-  let encoded_provenance = Yojson.Safe.to_string (provenance_to_json provenance) in
-  Ok { content; provenance; encoded_provenance }
+  Ok { content; provenance }
 ;;
 
 type promotion =

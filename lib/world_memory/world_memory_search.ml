@@ -1,0 +1,122 @@
+open Result.Syntax
+open World_memory_types
+module Sql = World_memory_db.Sql
+
+let remove db ~kind ~target_id =
+  Sql.run db ~operation:"remove a search row"
+    "DELETE FROM world_memory_fts WHERE entry_type = ?1 AND target_id = ?2"
+    Sqlite3.Data.[ TEXT (fts_entry_kind_to_string kind); TEXT target_id ]
+;;
+
+let replace db ~kind ~target_id ~title ~body ~facets =
+  let* () = remove db ~kind ~target_id in
+  Sql.run db ~operation:"write a search row"
+    "INSERT INTO world_memory_fts(entry_type, target_id, title, body, facets) \
+     VALUES (?1, ?2, ?3, ?4, ?5)"
+    Sqlite3.Data.
+      [ TEXT (fts_entry_kind_to_string kind)
+      ; TEXT target_id
+      ; TEXT title
+      ; TEXT body
+      ; TEXT (String.concat " " facets)
+      ]
+;;
+
+let max_query_bytes = 2_048
+let max_words = 16
+let max_limit = 200
+
+let sanitized raw =
+  String_util.utf8_safe ~max_bytes:max_query_bytes ~suffix:"" raw
+  |> String_util.to_string
+  |> String.map (fun c -> if Char.code c < 0x20 || Char.code c = 0x7f then ' ' else c)
+  |> String.trim
+;;
+
+(* Words that differ in case only find the same rows. *)
+let distinct_words query =
+  let (_ : Set_util.StringSet.t), words =
+    List.fold_left
+      (fun (seen, words) word ->
+         let key = String.lowercase_ascii word in
+         if Set_util.StringSet.mem key seen
+         then seen, words
+         else Set_util.StringSet.add key seen, word :: words)
+      (Set_util.StringSet.empty, [])
+      (String_util.query_tokens query)
+  in
+  List.rev words |> List.take max_words
+;;
+
+(* Each statement gives the kind, the id, the title, the body, the facets and
+   the full-text score, and none has a LIMIT: the rows a reader does not get
+   would take the places of the rows it gets. *)
+let statement (words : Fts5_query.words) =
+  match words.matching, words.short with
+  | None, _ ->
+    "SELECT entry_type, target_id, title, body, facets, NULL FROM world_memory_fts", []
+  | Some expression, [] ->
+    ( "SELECT entry_type, target_id, title, body, facets, bm25(world_memory_fts) \
+       FROM world_memory_fts WHERE world_memory_fts MATCH ?1"
+    , [ Sqlite3.Data.TEXT expression ] )
+  | Some expression, _ :: _ ->
+    ( Fts5_query.matched_once ~table:"world_memory_fts" ~match_param:1
+      ^ "SELECT m.entry_type, m.target_id, m.title, m.body, m.facets, f.score \
+         FROM world_memory_fts AS m LEFT JOIN f ON m.rowid = f.rowid"
+    , [ Sqlite3.Data.TEXT expression ] )
+;;
+
+let hit_of_row words stmt =
+  let text = Sqlite3.column_text stmt in
+  let* entry_type =
+    text 0 |> World_memory_rows.known ~what:"search row kind" fts_entry_kind_of_string
+  in
+  let title = text 2 and body = text 3 in
+  let+ full_text = Fts5_query.full_text_score stmt 5 |> World_memory_db.invalid in
+  Fts5_query.score words ~full_text (title ^ " " ^ body ^ " " ^ text 4)
+  |> Option.map (fun score -> { entry_type; target_id = text 1; title; body; score })
+;;
+
+let compare_hits (a : search_hit) (b : search_hit) =
+  match Float.compare a.score b.score with
+  | 0 -> String.compare a.target_id b.target_id
+  | order -> order
+;;
+
+let readable_ids ~reads_keeper db =
+  let ids of_row rows =
+    List.fold_left
+      (fun ids row -> Set_util.StringSet.add (of_row row) ids)
+      Set_util.StringSet.empty rows
+  in
+  let* facts = World_memory_rows.facts ~include_inactive:false db in
+  let+ entries = World_memory_rows.index db in
+  let facts = World_memory_snapshot.shared_facts ~reads_keeper facts in
+  let entries = List.filter (index_entry_readable ~reads_keeper ~facts) entries in
+  let facts = ids (fun (fact : world_fact) -> fact.fact_id) facts
+  and entries = ids (fun (entry : index_entry) -> entry.entry_id) entries in
+  fun (hit : search_hit) ->
+    match hit.entry_type with
+    | Fts_world_fact -> Set_util.StringSet.mem hit.target_id facts
+    | Fts_indexed (_ : index_entry_kind) -> Set_util.StringSet.mem hit.target_id entries
+;;
+
+let find ~reads_keeper ~base_path ~query ~limit =
+  match Fts5_query.words (distinct_words (sanitized query)) with
+  | None -> Ok []
+  | Some words ->
+    let sql, values = statement words in
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      let+ hits =
+        World_memory_db.read ~base_path (fun db ->
+          let* reads = readable_ids ~reads_keeper db in
+          Sql.fold db ~operation:"search" sql values ~init:[] (fun hits stmt ->
+            let+ hit = hit_of_row words stmt in
+            match hit with
+            | Some hit when reads hit -> hit :: hits
+            | Some _ | None -> hits))
+      in
+      Option.value hits ~default:[]
+      |> List.sort compare_hits
+      |> List.take (Int.max 0 (Int.min max_limit limit)))
+;;

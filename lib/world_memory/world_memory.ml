@@ -1,5 +1,3 @@
-module Types = World_memory_types
-module Store = World_memory_store
 module Curator = World_memory_curator
 module By_workspace = Map.Make (String)
 
@@ -45,7 +43,7 @@ let promote_from_librarian ~base_path ~keeper_id promotions =
         | Ok _ -> ()
         | Error err ->
           Log.Server.warn "world_memory promote_from_librarian failed (%s): %s"
-            keeper_id (Store.error_to_string err)))
+            keeper_id (World_memory_db.error_to_string err)))
 ;;
 
 let fold_shared_claims ~base_path =
@@ -55,18 +53,14 @@ let fold_shared_claims ~base_path =
     (match Curator.fold_shared_claims_sync ~base_path ~now:(Time_compat.now ()) with
      | Ok _ -> ()
      | Error err ->
-       Log.Server.warn "world_memory shared claim fold failed: %s" (Store.error_to_string err))
+       Log.Server.warn "world_memory shared claim fold failed: %s" (World_memory_db.error_to_string err))
 ;;
 
 let read_index_snapshot_for_librarian ~reads_keeper ~base_path =
-  match
-    Store.read_index_snapshot
-      ~reads_keeper
-      ~reads_fact:(World_memory_types.fact_readable ~reads_keeper)
-      ~base_path
-  with
-  | Ok snap -> snap
+  match World_memory_librarian_index.read ~reads_keeper ~base_path with
+  | Ok snapshot -> snapshot
   | Error err ->
-    Log.Server.warn "world_memory index snapshot unavailable: %s" (Store.error_to_string err);
+    Log.Server.warn "world_memory index snapshot unavailable: %s"
+      (World_memory_db.error_to_string err);
     None
 ;;

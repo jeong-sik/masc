@@ -1,0 +1,163 @@
+open Result.Syntax
+open World_memory_types
+open World_memory_db
+
+let known ~what of_string word =
+  Option.to_result (of_string word)
+    ~none:(Invalid_state (Printf.sprintf "unknown %s: %s" what word))
+;;
+
+let optional_text ~what stmt column =
+  match Sqlite3.column stmt column with
+  | Sqlite3.Data.NULL -> Ok None
+  | Sqlite3.Data.TEXT text -> Ok (Some text)
+  | Sqlite3.Data.(NONE | INT _ | FLOAT _ | BLOB _) ->
+    Error (Invalid_state (what ^ " is not stored as a text"))
+;;
+
+let stored_json ~what decode text =
+  match Yojson.Safe.from_string text with
+  | json -> decode json |> Result.map_error (fun detail -> Invalid_state (what ^ ": " ^ detail))
+  | exception Yojson.Json_error detail -> Error (Invalid_state (what ^ ": " ^ detail))
+;;
+
+let facets_to_text facets =
+  Yojson.Safe.to_string (`List (List.map (fun facet -> `String facet) facets))
+;;
+
+let facets_of_text = stored_json ~what:"facets" string_list_of_json
+
+let fact_columns =
+  "fact_id, claim, category, facets_json, scope, provenance_json, lifecycle, revision, \
+   created_seq, updated_seq"
+;;
+
+let fact_of_row stmt =
+  let text = Sqlite3.column_text stmt and int = Sqlite3.column_int stmt in
+  let* category = text 2 |> known ~what:"category" Keeper_memory_os_types.category_of_string in
+  let* facets = facets_of_text (text 3) in
+  let* scope = scope_of_stored (text 4) |> invalid in
+  let* provenance = text 5 |> stored_json ~what:"provenance" provenance_of_json in
+  let+ lifecycle = text 6 |> known ~what:"lifecycle" lifecycle_of_string in
+  { fact_id = text 0
+  ; claim = text 1
+  ; category
+  ; facets
+  ; scope
+  ; provenance
+  ; lifecycle
+  ; revision = int 7
+  ; created_seq = int 8
+  ; updated_seq = int 9
+  }
+;;
+
+let facts ~include_inactive db =
+  let only_active =
+    if include_inactive
+    then ""
+    else "WHERE lifecycle IN ('working', 'consolidated', 'canonical')"
+  in
+  Sql.rows db ~operation:"read the facts"
+    (Printf.sprintf "SELECT %s FROM world_facts %s ORDER BY updated_seq DESC, fact_id"
+       fact_columns only_active)
+    [] fact_of_row
+;;
+
+let fact db ~fact_id =
+  Sql.first db ~operation:"read a fact"
+    (Printf.sprintf "SELECT %s FROM world_facts WHERE fact_id = ?1" fact_columns)
+    [ Sqlite3.Data.TEXT fact_id ]
+    fact_of_row
+;;
+
+let edge_columns = "from_fact_id, to_fact_id, kind, reason, created_seq"
+
+let edge_of_row stmt =
+  let text = Sqlite3.column_text stmt in
+  let+ kind = text 2 |> known ~what:"edge kind" edge_kind_of_string in
+  { from_fact_id = text 0
+  ; to_fact_id = text 1
+  ; kind
+  ; reason = text 3
+  ; created_seq = Sqlite3.column_int stmt 4
+  }
+;;
+
+let edges ?fact_id db =
+  let of_the_fact, values =
+    match fact_id with
+    | None -> "", []
+    | Some id -> "WHERE from_fact_id = ?1 OR to_fact_id = ?1", [ Sqlite3.Data.TEXT id ]
+  in
+  Sql.rows db ~operation:"read the edges"
+    (Printf.sprintf "SELECT %s FROM world_edges %s ORDER BY created_seq, from_fact_id"
+       edge_columns of_the_fact)
+    values edge_of_row
+;;
+
+let index db =
+  Sql.rows db ~operation:"read the index"
+    "SELECT entry_id, kind, title, uri, summary, facets_json, sha256, updated_seq \
+     FROM world_index ORDER BY kind, entry_id"
+    []
+    (fun stmt ->
+       let text = Sqlite3.column_text stmt in
+       let* kind = text 1 |> known ~what:"index kind" index_entry_kind_of_string in
+       let* facets = facets_of_text (text 5) in
+       let+ sha256 = optional_text ~what:"index sha256" stmt 6 in
+       { entry_id = text 0
+       ; kind
+       ; title = text 2
+       ; uri = text 3
+       ; summary = text 4
+       ; facets
+       ; sha256
+       ; updated_seq = Sqlite3.column_int stmt 7
+       })
+;;
+
+let latest_digest db =
+  Sql.first db ~operation:"read the latest digest"
+    "SELECT digest_revision, digest_sha256, fact_count, canonical_count, wiki_count, \
+     artifact_count, resource_count, rendered \
+     FROM world_digests ORDER BY digest_revision DESC LIMIT 1"
+    []
+    (fun stmt ->
+       let text = Sqlite3.column_text stmt and int = Sqlite3.column_int stmt in
+       Ok
+         { digest_revision = int 0
+         ; digest_sha256 = text 1
+         ; fact_count = int 2
+         ; canonical_count = int 3
+         ; wiki_count = int 4
+         ; artifact_count = int 5
+         ; resource_count = int 6
+         ; rendered = text 7
+         })
+;;
+
+let check ~base_path =
+  let verdict decoded = Result.map ignore decoded |> Result.map_error error_to_string in
+  let+ rows =
+    World_memory_db.read ~base_path (fun db ->
+      let* facts =
+        Sql.rows db ~operation:"check the facts"
+          (Printf.sprintf "SELECT %s FROM world_facts ORDER BY fact_id" fact_columns)
+          []
+          (fun stmt ->
+             Ok ("world fact " ^ Sqlite3.column_text stmt 0, verdict (fact_of_row stmt)))
+      in
+      let+ edges =
+        Sql.rows db ~operation:"check the edges"
+          (Printf.sprintf "SELECT %s FROM world_edges ORDER BY created_seq, from_fact_id"
+             edge_columns)
+          []
+          (fun stmt ->
+             let text = Sqlite3.column_text stmt in
+             Ok (Printf.sprintf "world edge %s -> %s" (text 0) (text 1), verdict (edge_of_row stmt)))
+      in
+      facts @ edges)
+  in
+  Option.value rows ~default:[]
+;;

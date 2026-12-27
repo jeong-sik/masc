@@ -476,19 +476,18 @@ let sqlite_indexes file =
 ;;
 
 let world_memory_indexes_and_auto_vacuum ~base_path ~open_db:_ ~child:_ =
-  let module WM = Masc.World_memory_store in
   let module WT = Masc.World_memory_types in
   let scope_str = "workspace" in
   let scope = require (WT.scope_of_string scope_str) in
   let wm_ok label = function
     | Ok v -> v
-    | Error err -> Alcotest.failf "%s: %s" label (WM.error_to_string err)
+    | Error err -> Alcotest.failf "%s: %s" label (Masc.World_memory_db.error_to_string err)
   in
   let upsert ~now ~claim =
     let fact_id = WT.fact_id_of_claim ~scope ~claim in
     ignore
       (wm_ok claim
-         (WM.upsert_fact ~base_path ~now ~actor:"wm-index-test" ~fact_id ~claim
+         (Masc.World_memory_facts.put ~base_path ~now ~actor:"wm-index-test" ~fact_id ~claim
             ~category:Masc.Keeper_memory_os_types.Fact ~facets:[ "ops" ]
             ~scope:scope_str
             ~provenance:(WT.Proposed_by { keeper_id = "wm-index-test"; source_fact_ids = [] })
@@ -499,9 +498,9 @@ let world_memory_indexes_and_auto_vacuum ~base_path ~open_db:_ ~child:_ =
   let f2 = upsert ~now:101. ~claim:"world memory index fact two" in
   ignore
     (wm_ok "add edge"
-       (WM.add_edge ~base_path ~now:102. ~actor:"wm-index-test"
+       (Masc.World_memory_facts.add_edge ~base_path ~now:102. ~actor:"wm-index-test"
           ~from_fact_id:f2 ~to_fact_id:f1 ~kind:WT.Refines ~reason:"refines fact one"));
-  let db_file = WM.db_path ~base_path in
+  let db_file = Masc.World_memory_db.db_path ~base_path in
   Alcotest.(check int64) "world_memory auto_vacuum is INCREMENTAL (2)" 2L
     (sqlite_query_int64 db_file "PRAGMA auto_vacuum");
   let expected_indexes =

@@ -65,11 +65,18 @@ interface Props {
 }
 type Address = Pick<QuestionTarget, 'instance' | 'epoch' | 'offer'>
 const ticketId = (target: Address, run: string, seq: number) => JSON.stringify([requestKey(target), run, seq])
-// The observation can advance before the POST settles. Keep its original key for
-// lookups and late replies. Only an explicit edit creates a draft on a new sequence.
-function keepAcrossObservations(ticket: Ticket) {
+// A newer sequence can arrive before or after the POST settles. Keep the
+// original request for recovery without tying an uncertain outcome to the
+// next decision. A known in-flight revision still owns its question.
+function afterAdvance(ticket: Ticket): 'discard' | 'receipt' | 'pending' {
   const { operation, note } = ticket.request.action
-  return producing(operation) && ticket.state !== 'confirmed' && (ticket.state !== 'rejected' || !!note)
+  if (!producing(operation)) return 'discard'
+  switch (ticket.state) {
+    case 'sending': case 'queued': case 'running': return 'pending'
+    case 'unverified': case 'unknown': return 'receipt'
+    case 'rejected': return note ? 'receipt' : 'discard'
+    case 'confirmed': return 'discard'
+  }
 }
 
 function ticketForRun(tickets: ReadonlyMap<string, Ticket>, target: Address, run: string, seq: number) {
@@ -77,7 +84,7 @@ function ticketForRun(tickets: ReadonlyMap<string, Ticket>, target: Address, run
   if (current) return current
   const owner = requestKey(target)
   for (const ticket of tickets.values()) {
-    if (ticket.owner === owner && ticket.request.action.run === run && keepAcrossObservations(ticket)) return ticket
+    if (ticket.owner === owner && ticket.request.action.run === run && afterAdvance(ticket) !== 'discard') return ticket
   }
   return undefined
 }
@@ -90,12 +97,17 @@ export function WorkshopFollowUp(props: Props) {
   useEffect(() => {
     if (sequence === undefined) return
     const current = receipts.peek()
-    const old = [...current].filter(([, ticket]) => ticket.owner === identity && ticket.request.action.run === run
-      && ticket.request.action.expected_seq < sequence && !keepAcrossObservations(ticket))
-    if (!old.length) return
-    const map = new Map(current)
-    for (const [key] of old) map.delete(key)
-    receipts.value = map
+    let updated: Map<string, Ticket> | undefined
+    for (const [key, ticket] of current) {
+      const action = ticket.request.action
+      if (ticket.owner !== identity || action.run !== run || action.expected_seq >= sequence) continue
+      const keep = afterAdvance(ticket)
+      if (keep === 'pending' || (keep === 'receipt' && ticket.askKey === undefined)) continue
+      updated ??= new Map(current)
+      if (keep === 'discard') updated.delete(key)
+      else updated.set(key, { ...ticket, askKey: undefined })
+    }
+    if (updated) receipts.value = updated
   }, [identity, run, sequence, tickets])
   if (!target.offer.controls || !controls) {
     return props.journal ? html`<${WorkshopJournal} target=${target} run=${run} sequence=${props.journal} suggested=${props.suggested} />` : null
@@ -157,6 +169,7 @@ function Actions({ target, run, askKey, subject, controls, sameScope, journal, s
     const map = new Map(receipts.peek())
     map.set(key, {
       owner: requestKey(target), request, state, sources: saved?.sources ?? draft?.sources ?? [],
+      // Once the question is released, a late lookup must not claim it again.
       askKey: saved ? saved.askKey : askKey,
     })
     receipts.value = map

@@ -292,7 +292,11 @@ still uses `declaration_id` and `ask_id`, so a restart preserves the question.
 
 In one Dashboard tab a workshop revision and an answer to the same question
 share the submission state. An explicit refusal lets the operator answer or
-reopen the revision text. A replacement worker releases the old request
+reopen the revision text. A revision still being sent, queued or running
+keeps the question locked. If its outcome is unknown, the next sequence
+of that run releases the answer and keeps the request ID and text for
+lookup. Looking it up never repeats the revision or locks the answer again.
+A replacement worker releases the old request
 when a fresh read started after that request shows the same question with
 a new `answer_instance_id`. A failed read or a missing address cannot do so.
 

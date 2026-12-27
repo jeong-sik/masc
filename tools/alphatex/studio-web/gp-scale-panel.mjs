@@ -1,6 +1,7 @@
 import { stringName } from './ascii-tab-values.mjs'
 import { beatSpan, beforeBeat, isBeatRange } from './gp-beat-selection.mjs'
 import { makeOption } from './gp-option.mjs'
+import { diagramDraft } from './gp-diagram-drafts.mjs'
 import { atDiagram, checkedDiagram, maxDiagramFrets, maxLabel, pointId, setDiagram, symbols } from './gp-scale-data.mjs'
 import { scaleFile, scalePicture } from './gp-scale-svg.mjs'
 import { writtenInstrument } from './gp-transpose-instrument.mjs'
@@ -43,7 +44,7 @@ function controls(host) {
       <p>음계도는 GP 사본에서 Studio로 다시 엽니다. 악보 파일의 음표와 소리는 바뀌지 않습니다.</p>
     </fieldset>`
   host.append(panel)
-  return Object.fromEntries([...panel.querySelectorAll('[data-scale]')].map(el => [el.dataset.scale, el]))
+  return { panel, ...Object.fromEntries([...panel.querySelectorAll('[data-scale]')].map(el => [el.dataset.scale, el])) }
 }
 
 export function selectedFrets(staff, pos) {
@@ -76,7 +77,8 @@ function frame(positions, total) {
   return { first: last < frets ? 0 : Math.min(first, total - frets), frets }
 }
 
-export function scaleTools({ host, tree, score, pos, place, apply }) {
+export function scaleTools(context) {
+  const { host, tree, score, pos, place, apply } = context
   let instrument
   try {
     instrument = writtenInstrument(tree, score, pos)
@@ -85,6 +87,7 @@ export function scaleTools({ host, tree, score, pos, place, apply }) {
     const message = document.createElement('p')
     message.textContent = error.message
     host.append(message)
+    diagramDraft(context, 'scale')
     return
   }
   const { tuning, capo, frets } = instrument, strings = tuning.length, total = frets - capo + 1
@@ -203,13 +206,44 @@ export function scaleTools({ host, tree, score, pos, place, apply }) {
   ui.trim.onclick = protect(() => replace(read(true).points))
   ui.drop.onclick = protect(() => { points.delete(current); select(); paint() })
   ui.remove.onclick = () => apply(setDiagram(pos, null))
-  ui.save.onclick = protect(() => apply(setDiagram(pos, read())))
   ui.export.onclick = protect(() => {
     const diagram = read()
     downloadBlob(scaleFile(diagram), diagram.name + '.svg')
   })
   select()
   protect(paint)()
+  const save = diagramDraft(context, 'scale', {
+    panel: ui.panel, instrument,
+    read() {
+      // The preview omits points outside the window. A draft must retain
+      // them and raw field values, even halfway through an invalid edit.
+      const style = { ...appearance(), text: ui.text.value }
+      const selected = points.get(current)
+      const original = selected ? { ...selected, fill: selected.fill.toLowerCase(), ink: selected.ink.toLowerCase() }
+        : { ...base, text: '' }
+      const brush = Object.keys(style).some(k => style[k] !== original[k]) ? style : null
+      const all = [...points.values()].map(({ string, fret, symbol, fill, ink, text }) =>
+        ({ string, fret, symbol, fill, ink, text })).sort((a, b) => a.string - b.string || a.fret - b.fret)
+      return { current, value: {
+        name: ui.name.value, first: ui.first.value, frets: ui.frets.value,
+        vertical: ui.vertical.checked, markers: ui.markers.checked,
+        tonic: ui.tonic.value, scale: ui.scale.value, points: all, brush,
+      } }
+    },
+    load({ value, current: active }) {
+      for (const key of ['name', 'first', 'frets', 'tonic', 'scale']) ui[key].value = value[key]
+      for (const key of ['vertical', 'markers']) ui[key].checked = value[key]
+      points = new Map(value.points.map(p => [pointId(p), p]))
+      select(active)
+      if (value.brush) for (const [key, input] of Object.entries(value.brush)) ui[key].value = input
+      ui.preview.replaceChildren()
+      protect(() => {
+        paint()
+        if ([...ui.text.value].length > maxLabel) throw new Error('글자는 세 자까지 적을 수 있습니다.')
+      })()
+    },
+  })
+  ui.save.onclick = protect(() => save(setDiagram(pos, read())))
 }
 
 // Separate the diagrams from the renderer's coordinates, so a long

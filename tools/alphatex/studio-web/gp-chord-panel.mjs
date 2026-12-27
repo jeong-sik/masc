@@ -3,6 +3,7 @@ import { chordRequest, chordShapes, fretSequence, inspectShape } from './chord-s
 import { chordSuffixes, readChord, tonics } from './harmony.mjs'
 import { pitchName } from './piano-roll.mjs'
 import { makeOption } from './gp-option.mjs'
+import { diagramDraft } from './gp-diagram-drafts.mjs'
 import { chordFingers, linkChord, setChord } from './gp-chord.mjs'
 import { beatPositions, checkWindow, diagramInstrument, fingerGroups, fingerNames, fretRows,
   notesFor, positionsOf, startFret, suggestedFingers } from './gp-chord-shape.mjs'
@@ -66,7 +67,7 @@ function controls(host) {
       <button type="button" data-gp-chord="link">선택한 도표 연결</button>
     </fieldset>`
   host.append(panel)
-  const ui = {}
+  const ui = { panel }
   for (const node of panel.querySelectorAll('[data-gp-chord]')) {
     const key = node.dataset.gpChord
     ui[key] = node
@@ -273,16 +274,48 @@ function diagramEditor(ui, instrument, beat, initial) {
       draw()
     }
   })
-  return () => shape.notes.length ? { strings: strings(), fingers: [...fingers], firstFret: ui.first.valueAsNumber,
-    showName: ui.showName.checked, showDiagram: ui.showDiagram.checked, showFingering: ui.showFingering.checked } : {}
+  const visibility = () => ({ showName: ui.showName.checked, showDiagram: ui.showDiagram.checked,
+    showFingering: ui.showFingering.checked })
+  return {
+    value: () => shape.notes.length
+      ? { strings: strings(), fingers: [...fingers], firstFret: ui.first.valueAsNumber, ...visibility() } : {},
+    read: () => ({
+      value: {
+        first: ui.first.value, strings: strings(), fingers: shape.notes.length ? [...fingers] : [],
+        ...visibility(), open: ui.open.checked, double: ui.double.checked, missing: [...missing].sort((a, b) => a - b),
+      },
+      manual, hand: ui.hand.open, searched: !!ui.tones.childElementCount, choice: ui.choices.value,
+    }),
+    load: state => run(() => {
+      const { value } = state
+      ui.open.checked = value.open
+      ui.double.checked = value.double
+      syncName()
+      if (state.searched && request) {
+        for (const pc of value.missing) missing.add(pc)
+        find()
+      }
+      // Search rebuilds the candidate list. Always restore the actual frets
+      // and fingers as the user may have adjusted an individual string.
+      const notes = value.strings.length ? notesFor(instrument, value.strings) : []
+      choose(inspectShape(notes, request), value.first, [...value.fingers])
+      manual = !!notes.length && state.manual
+      ui.hand.open = state.hand
+      ui.choices.value = state.choice
+      for (const flag of ['showName', 'showDiagram', 'showFingering']) ui[flag].checked = value[flag]
+      draw()
+    }),
+  }
 }
 
-export function chordTools({ host, tree, score, pos, place, apply }) {
+export function chordTools(context) {
+  const { host, tree, score, pos, place, apply } = context
   const beat = place.bar.voices[pos.voice]?.beats[pos.beat]
   if (!place.pulse || !beat) {
     const message = document.createElement('p')
     message.textContent = '코드 도표를 붙일 음표나 쉼표를 고르세요.'
     host.append(message)
+    diagramDraft(context, 'chord')
     return
   }
   const ui = controls(host)
@@ -319,5 +352,20 @@ export function chordTools({ host, tree, score, pos, place, apply }) {
     ui.name.oninput()
   }
   if (problem) ui.notice.textContent = problem
-  ui.save.onclick = () => apply(setChord(pos, { name: ui.name.value, ...diagram?.() }))
+  const save = diagramDraft(context, 'chord', {
+    panel: ui.panel, instrument,
+    read() {
+      const state = diagram?.read()
+      return { ...state, value: { name: ui.name.value, replace: ui.replace.checked, ...state?.value } }
+    },
+    load(state, moved) {
+      ui.name.value = state.value.name
+      // Permission to replace an unreadable fingering belongs to this beat.
+      ui.replace.checked = !moved && state.value.replace
+      if (diagram) diagram.load(state)
+      else ui.save.disabled = !ready(ui)
+      if (problem) ui.notice.textContent = problem
+    },
+  })
+  ui.save.onclick = () => save(setChord(pos, { name: ui.name.value, ...diagram?.value() }))
 }

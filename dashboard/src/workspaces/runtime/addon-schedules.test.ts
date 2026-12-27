@@ -24,6 +24,7 @@ import {
   SCHEDULE_CREATE_TOOL_PATH,
   SCHEDULE_UPDATE_TOOL_PATH,
 } from './addon-schedules-card'
+import { starterPlan } from './study-plan'
 import { newWhenEdit, storedWhenEdit } from '../work/schedule-when'
 
 function jsonRes(body: unknown, status = 200): Response {
@@ -60,7 +61,7 @@ function wireScheduleRow(overrides: Record<string, unknown> = {}): Record<string
   }
 }
 
-const studySchedule = { zone: 'Asia/Seoul', operatorOnly: true }
+const studySchedule = { zone: 'Asia/Seoul', operatorOnly: true, plan: starterPlan }
 
 function openDetails(container: HTMLElement) {
   const details = container.querySelector<HTMLDetailsElement>('[data-testid="addon-schedules-card"]')!
@@ -195,7 +196,8 @@ describe('AddonSchedulesCard', () => {
         { activeOnlySelector: false, payloadTargetSelector: 'lane:quiz' }) })
     }) as typeof fetch
 
-    const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} studySchedule=${studySchedule} />`)
+    const chosen = { ...studySchedule, plan: { ...starterPlan, questions: '8', mode: 'quick' } as const }
+    const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} studySchedule=${chosen} />`)
     fireEvent.click(await view.findByLabelText('sched-1 수정'))
     expect(calls).toEqual([])
     expect(view.queryByTestId('addon-schedule-action-input')).toBeNull()

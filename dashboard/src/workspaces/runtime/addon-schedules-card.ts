@@ -33,7 +33,7 @@ import type { StudyInstallation } from './study-control'
 import { sessionEpoch } from '../../core/auth'
 import { newWhenEdit, storedWhenEdit, whenEditArguments, type WhenEdit } from '../work/schedule-when'
 import { ScheduleWhenEditor } from '../work/schedule-when-editor'
-import { describePlan, starterPlan, storedPlan, studyAction, StudyPlanFields, studyTime, type StudyPlan } from './study-plan'
+import { describePlan, storedPlan, studyAction, StudyPlanFields, studyTime, type StudyPlan } from './study-plan'
 import { isRecord } from '../../lib/type-guards'
 
 export const SCHEDULE_CREATE_TOOL_PATH = '/api/v1/tools/masc_schedule_lane_act_create'
@@ -131,7 +131,7 @@ export interface AddonSchedulesCardProps {
   readonly installationId: string
   readonly canAdmin: boolean
   readonly onChanged?: () => void
-  readonly studySchedule?: Extract<StudyInstallation, { kind: 'study' }>['schedule']
+  readonly studySchedule?: Extract<StudyInstallation, { kind: 'study' }>['schedule'] & { readonly plan: StudyPlan }
 }
 
 const INPUT_STYLE = {
@@ -186,12 +186,15 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, on
   // While a study draft is open, choosing a different schedule must not
   // discard its questions or time. Refreshing the ledger remains available.
   const canOpen = canAdmin && !busy && (!study || form === null)
+  const proposal = studySchedule && studyAction(studySchedule.plan)
+  const canCreate = canOpen && (!proposal || proposal.ok)
   const openCreate = () => {
-    if (!canOpen) return
+    if (!canCreate) return
     setFormError(null)
     setScheduleId('')
     setActionText('{}')
-    setPlan(study ? starterPlan : null)
+    // Keep a snapshot. Later edits to the instant round cannot alter this request.
+    setPlan(studySchedule?.plan ?? null)
     setForm({ kind: 'create', time: study ? studyTime(Date.now(), studySchedule.zone) : newWhenEdit(Date.now()) })
   }
 
@@ -320,6 +323,13 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, on
     && row.definition?.kind === 'lane' && storedPlan(row.definition.action)) : []
   const planned = reading.filter(row => !checkOwner(row))
   const attention = planned.length !== reading.length
+  const scheduleHint = () => {
+    if (projection?.state === 'available' && projection.truncated) {
+      return `최근 ${availableRows.length} / 전체 ${projection.totalCount}건 표시 중`
+    }
+    if (!study) return '이 설치에 연결된 활성·최근 Lane action 예약'
+    return form ? '다른 예약을 열려면 먼저 저장하거나 닫으세요.' : '위에서 고른 방식으로 예약합니다. 복습도 따로 예약할 수 있습니다.'
+  }
   const summaryCount = !study && projection?.state === 'available' ? ` (${availableRows.length})` : ''
   const studySummary = () => {
     if (failure || projection?.state === 'unavailable') return '예약 조회 실패'
@@ -346,19 +356,22 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, on
       </summary>
       ${open && html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', marginTop: 'var(--sp-2)' }}>
+          ${studySchedule && proposal && canAdmin && !form && html`
+            <div className="study-line">
+              ${proposal.ok ? describePlan(studySchedule.plan) : proposal.error}
+            </div>
+          `}
           <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
             <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
-              ${projection?.state === 'available' && projection.truncated
-                ? `최근 ${availableRows.length} / 전체 ${projection.totalCount}건 표시 중`
-                : study ? '설치별로 예약합니다. 복습을 따로 예약할 수 있습니다.' : '이 설치에 연결된 활성·최근 Lane action 예약'}
+              ${scheduleHint()}
             </span>
-            <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+            <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
               ${canAdmin && html`
                 <button
                   type="button"
                   className="btn-ghost"
                   data-testid="addon-schedule-new-btn"
-                  disabled=${!canOpen}
+                  disabled=${!canCreate}
                   onClick=${openCreate}
                 >
                   ${study ? '출제 예약하기' : '새 예약 추가'}

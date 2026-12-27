@@ -10,6 +10,9 @@ import { html } from '../../lib/html'
 import { StudyHost } from '../../shell/study-host'
 import { inboxPendingCount, resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { gqlScheduledAutomationPageData } from '../../test-support/gate-graphql'
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
+import { SCHEDULE_CREATE_TOOL_PATH } from './addon-schedules-card'
 import { StudyControl, studyInstallation } from './study-control'
 import type { LaneAddonInstanceRow } from './types'
 import { loadStudy } from './study-results'
@@ -64,6 +67,14 @@ describe('an operator in another workspace tab', () => {
     }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input)
+      const gql = parseGraphqlRequest(input, init)
+      if (gql?.op === 'ScheduledAutomationPageQuery') return json({ data: gqlScheduledAutomationPageData([], {
+        activeOnlySelector: false, payloadTargetSelector: gql.vars.payloadTarget,
+      }) })
+      if (path === SCHEDULE_CREATE_TOOL_PATH) {
+        sent.push(JSON.parse(String(init?.body)))
+        return json({ ok: true, data: { schedule_id: 'first' } })
+      }
       if (path === '/api/v1/lane-addons/ask-answer') {
         sent.push(JSON.parse(String(init?.body)))
         return record()
@@ -185,6 +196,69 @@ describe('an operator in another workspace tab', () => {
     }
   }
 
+  it('copies only the plan chosen at opening and keeps it across a worker change', async () => {
+    const source = studySource()
+    const send = vi.fn()
+    const onChanged = vi.fn()
+    const controls = (instance: LaneAddonInstanceRow) => html`<${StudyControl}
+      study=${studyInstallation(instance, quiz.declaration_id, [])} instance=${instance}
+      send=${send} refresh=${vi.fn()} unavailable=${null} canAdmin onChanged=${onChanged} />`
+    const view = render(controls(source))
+    await view.findByTestId('addon-schedules-empty')
+    const round = within(view.getByRole('region', { name: 'World 학습' }))
+    fireEvent.click(round.getByRole('button', { name: '직접 설명하기' }))
+    fireEvent.input(round.getByLabelText('문제 수'), { target: { value: '4' } })
+    const hours = round.getByLabelText('처음 읽을 기간 (시간)')
+    fireEvent.input(hours, { target: { value: '-1' } })
+    const create = view.getByRole('button', { name: '출제 예약하기' })
+    fireEvent.click(create)
+    expect(view.queryByTestId('addon-schedule-form')).toBeNull()
+    fireEvent.input(hours, { target: { value: '48' } })
+    fireEvent.click(create)
+    fireEvent.click(round.getByRole('button', { name: '오답 다시 풀기' }))
+    fireEvent.input(round.getByLabelText('문제 수'), { target: { value: '2' } })
+    view.rerender(controls({ ...source, incarnation: 'worker-2' }))
+    const scheduled = within(view.getByRole('group', { name: '예약할 문제' }))
+    expect(scheduled.getByRole('button', { name: '직접 설명하기', pressed: true })).toBeTruthy()
+    expect(scheduled.getByLabelText<HTMLInputElement>('문제 수').value).toBe('4')
+    expect(scheduled.getByLabelText<HTMLInputElement>('처음 읽을 기간 (시간)').value).toBe('48')
+    expect(sent).toEqual([])
+    await act(async () => fireEvent.click(view.getByRole('button', { name: '예약 등록' })))
+    expect(onChanged).toHaveBeenCalledOnce()
+    expect(sent).toEqual([expect.objectContaining({
+      installation_id: quiz.declaration_id, recurrence_timezone: 'Asia/Seoul', recurrence_kind: 'cron',
+      action: { kind: 'compose', mode: 'explain', questions: 4, initial_window_hours: 48 },
+    })])
+    fireEvent.click(view.getByRole('button', { name: '출제 예약하기' }))
+    const review = within(view.getByRole('group', { name: '예약할 문제' }))
+    expect(review.queryByLabelText('처음 읽을 기간 (시간)')).toBeNull()
+    expect(review.getByLabelText<HTMLInputElement>('문제 수').value).toBe('2')
+    await act(async () => fireEvent.click(view.getByRole('button', { name: '예약 등록' })))
+    expect(sent[1]).toMatchObject({ action: { kind: 'compose', mode: 'review', questions: 2 } })
+    expect(sent).toHaveLength(2)
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('drops unsaved question and schedule settings on account or installation change', async () => {
+    const controls = (id: string) => {
+      const source = { ...studySource(), configuration: { id, revision: 'v1' } }
+      return html`<${StudyControl} study=${studyInstallation(source, id, [])} instance=${source} unavailable=${null}
+        send=${vi.fn()} refresh=${vi.fn()} canAdmin onChanged=${vi.fn()} />`
+    }
+    const view = render(controls('first'))
+    for (const change of ['installation', 'account']) {
+      await view.findByTestId('addon-schedules-empty')
+      fireEvent.click(view.getByRole('button', { name: '한 가지 고르기' }))
+      fireEvent.click(view.getByRole('button', { name: '출제 예약하기' }))
+      fireEvent.input(view.getByLabelText('예약 id'), { target: { value: 'private-draft' } })
+      if (change === 'installation') view.rerender(controls('second'))
+      else await act(async () => { bumpSessionEpoch() })
+      expect(view.queryByTestId('addon-schedule-form')).toBeNull()
+      expect(view.getByRole('button', { name: '섞어 풀기', pressed: true })).toBeTruthy()
+      expect(sent).toEqual([])
+    }
+  })
+
   it('can request a review without reading records while the initial window needs correction', async () => {
     const source = studySource()
     const study = studyInstallation(source, quiz.declaration_id, [])
@@ -194,7 +268,7 @@ describe('an operator in another workspace tab', () => {
         request_id: 'retry-misses', result: { review: 'empty' },
       },
     } as const))
-    const view = render(html`<${StudyControl} study=${study} instance=${source} unavailable=${null} send=${send} refresh=${vi.fn()} />`)
+    const view = render(html`<${StudyControl} study=${study} instance=${source} unavailable=${null} send=${send} refresh=${vi.fn()} canAdmin onChanged=${vi.fn()} />`)
     fireEvent.input(view.getByLabelText('처음 읽을 기간 (시간)'), { target: { value: '-1' } })
     fireEvent.click(view.getByRole('button', { name: '지금 출제' }))
     expect(send).not.toHaveBeenCalled()
@@ -218,7 +292,7 @@ describe('an operator in another workspace tab', () => {
         action, state, instance_id: source.instance_id, incarnation: source.incarnation, request_id: 'lost',
       } } as const
     })
-    const view = render(html`<${StudyControl} study=${study} instance=${source} unavailable=${null} send=${send} refresh=${vi.fn()} />`)
+    const view = render(html`<${StudyControl} study=${study} instance=${source} unavailable=${null} send=${send} refresh=${vi.fn()} canAdmin onChanged=${vi.fn()} />`)
     const newRound = within(view.container).getByRole<HTMLButtonElement>('button', { name: '지금 출제' })
     fireEvent.click(newRound)
     const prepare = await view.findByRole('button', { name: /새 회차 준비/ })

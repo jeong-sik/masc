@@ -2064,15 +2064,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
       `}
       ${study?.kind === 'unreadable' && html`<div role="alert" className="la-notice">${study.message}</div>`}
       ${study?.kind === 'study' && selectedInstance && html`
-        <${StudyControl} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
-          study=${study} instance=${selectedInstance} unavailable=${commandUnavailable}
+        <${StudyControl} study=${study} instance=${selectedInstance} unavailable=${commandUnavailable}
           send=${(action: Record<string, unknown>) => sendAction(selectedInstance, action)}
-          refresh=${() => void loadAddons('manual')} />
-        <div className="la-schedule">
-          <${AddonSchedulesCard} key=${`schedules:${epoch}:${study.target.declarationId}`}
-            installationId=${study.target.declarationId} canAdmin=${canAdminAddons}
-            studySchedule=${study.schedule} onChanged=${refreshImpact} />
-        </div>
+          refresh=${() => void loadAddons('manual')} canAdmin=${canAdminAddons} onChanged=${refreshImpact} />
       `}
       ${selectionMatches && asksPanel}
 

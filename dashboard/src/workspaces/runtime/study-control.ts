@@ -1,12 +1,13 @@
 import { Suspense, useEffect, useRef, useState } from 'react'
 import { apiGet } from '../../core/transport'
-import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { decodeStudyLanes } from '../../api/addon-asks'
 import { readLaneAddonAsks } from './addon-asks-read'
 import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { ShellPart } from '../../shell/shell-part'
 import { isRecord } from '../../lib/type-guards'
+import { AddonSchedulesCard } from './addon-schedules-card'
 import { configurationOf } from './addon-rack'
 import { StudyTotals } from './study-feedback'
 import { studyJobs } from './study-model-orders'
@@ -101,14 +102,43 @@ function sessionNote(session: NonNullable<StudyResults['latestSession']>) {
   }
 }
 
-export function StudyControl({ study, instance, unavailable, send, refresh }: {
-  study: Extract<StudyInstallation, { kind: 'study' }>
-  instance: LaneAddonInstanceRow
-  unavailable: string | null
-  send: (action: Record<string, unknown>) => Promise<ActionResult>
-  refresh: () => void
-}) {
+interface Actions {
+  readonly study: Extract<StudyInstallation, { kind: 'study' }>
+  readonly instance: LaneAddonInstanceRow
+  readonly unavailable: string | null
+  readonly send: (action: Record<string, unknown>) => Promise<ActionResult>
+  readonly refresh: () => void
+}
+
+interface ControlProps extends Actions {
+  readonly canAdmin: boolean
+  readonly onChanged: () => void
+}
+
+// A plan belongs to this account and installation. Only a live command
+// receipt belongs to the worker that accepted it.
+export function StudyControl(props: ControlProps) {
+  const key = JSON.stringify([sessionEpoch.value, props.study.target.declarationId])
+  return html`<${StudySetup} key=${key} ...${props} />`
+}
+
+function StudySetup({ canAdmin, onChanged, ...actions }: ControlProps) {
   const [plan, setPlan] = useState(starterPlan)
+  const { study, instance } = actions
+  return html`
+    <${StudyRound} key=${JSON.stringify([instance.instance_id, instance.incarnation])}
+      ...${actions} plan=${plan} onPlan=${setPlan} />
+    <div className="la-schedule">
+      <${AddonSchedulesCard} installationId=${study.target.declarationId} canAdmin=${canAdmin}
+        studySchedule=${ { ...study.schedule, plan } } onChanged=${onChanged} />
+    </div>
+  `
+}
+
+function StudyRound({ study, instance, unavailable, send, refresh, plan, onPlan }: Actions & {
+  readonly plan: StudyPlan
+  readonly onPlan: (next: StudyPlan) => void
+}) {
   const [sending, setSending] = useState<'read' | 'review' | null>(null)
   const busy = sending !== null
   const lock = useRef(false)
@@ -189,7 +219,7 @@ export function StudyControl({ study, instance, unavailable, send, refresh }: {
       ${latest && html`<p role="status">${sessionNote(latest)}</p>`}
       ${unavailable && html`<p role="status">${unavailable}</p>`}
       <${StudyPlanFields} plan=${plan} disabled=${busy || pending}
-        onChange=${(next: StudyPlan) => { setPlan(next); setProblem(null) }} />
+        onChange=${(next: StudyPlan) => { onPlan(next); setProblem(null) }} />
       ${!command.ok && html`<p role="alert" className="study-error">${command.error}</p>`}
       <div className="study-line">
         <button type="button" className=${read ? 'btn-ghost' : 'btn-primary'} disabled=${disabled || !review.ok}

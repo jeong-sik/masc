@@ -96,7 +96,7 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
                 ~shim_config_host_dir
                 ~guest_size
                 ~network_mode:t.network_mode
-                ~bound_port:(bound_egress_proxy_port t)
+                ~bound_port:(Option.map fst (bound_tcp_proxy t))
             with
             | Adopt_running_guest -> `Adopt snapshot
             | Replace_running_guest reasons ->
@@ -226,23 +226,7 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
             release_unmounted_identity ();
             raise cancelled
           | Ok policy_gateway ->
-         let policy_proxy =
-           (* The port is read from the keeper's registry entry rather than
-              carried in this state: the proxy is bound once per keeper lane
-              and a guest boots per turn, so the two ends have different
-              lifetimes and the entry is what both can see. *)
-           match policy_gateway, bound_egress_proxy_port t with
-           | Some gateway, Some port ->
-             Some
-               { Keeper_sandbox_microvm.gateway
-               ; port
-               ; proxy_auth = bound_egress_proxy_auth t
-               }
-           (* Either half missing means the guest cannot be told its one
-              route. [network_args_for] refuses on [None] rather than booting
-              a guest that reaches nothing silently. *)
-           | Some _, None | None, _ -> None
-         in
+         let policy_proxy = gateway_proxy t policy_gateway in
          (match
             Keeper_sandbox_microvm.network_args_for
               cli

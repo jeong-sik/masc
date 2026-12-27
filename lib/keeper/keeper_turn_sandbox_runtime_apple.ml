@@ -118,9 +118,9 @@ let apple_policy_environment ~timeout_sec (t : t) =
   match t.network_mode with
   | Keeper_types_profile_sandbox.Network_none | Keeper_types_profile_sandbox.Network_inherit -> Ok []
   | Keeper_types_profile_sandbox.Network_policy ->
-    match bound_egress_proxy_port t, bound_egress_proxy_auth t with
-    | None, _ -> Ok []
-    | Some port, proxy_auth ->
+    match bound_tcp_proxy t with
+    | None -> Ok []
+    | Some (port, auth) ->
       let* argv = Keeper_sandbox_microvm.policy_network_inspect_argv_for
           Keeper_microvm_backend.Apple_container ~keeper_name:t.meta.name
         |> Result.map_error (fun detail -> Policy_network_unavailable detail) in
@@ -135,7 +135,7 @@ let apple_policy_environment ~timeout_sec (t : t) =
           (Keeper_sandbox_microvm.apple_policy_environment
              { Keeper_sandbox_microvm.gateway
              ; port
-             ; proxy_auth
+             ; proxy_auth = Some auth
              })
       | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
         Error (Policy_network_unavailable "policy network inspect did not complete successfully")
@@ -523,14 +523,7 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
           if created then rollback_policy_network := Some network_name;
           Ok (Some gateway)
       in
-      let policy_proxy = match gateway, bound_egress_proxy_port t with
-        | Some gateway, Some port ->
-          Some
-            { Keeper_sandbox_microvm.gateway
-            ; port
-            ; proxy_auth = bound_egress_proxy_auth t
-            }
-        | Some _, None | None, _ -> None in
+      let policy_proxy = gateway_proxy t gateway in
       let* argv = Keeper_sandbox_microvm.apple_turn_start_argv ~container_name ~plan
           ~lifecycle_labels:(Keeper_sandbox_runtime_setup.lifecycle_labels ())
           ~dns:(Option.map Ipaddr.to_string nameserver) ~policy_proxy

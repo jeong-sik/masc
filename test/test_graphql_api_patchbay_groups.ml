@@ -1350,9 +1350,9 @@ let test_delete_keeper_group_waits_for_config_recovery () =
     ; manifest_before =
         Keeper_config_journal.Manifest_bytes
           "[keeper]\nname = \"dev-one\"\ngroup = \"builders\"\ninstructions = \"before\"\n"
-    ; runtime_before = None
+    ; runtime_before = Keeper_config_journal.Runtime_absent
     ; manifest_path = keeper_path
-    ; runtime_path = None
+    ; runtime_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path
     ; started_at_unix = 0.0
     ; phase = Keeper_config_journal.Manifest_committed
     }

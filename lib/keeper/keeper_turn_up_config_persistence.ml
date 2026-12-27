@@ -534,8 +534,8 @@ let persist_manifest_with_publication_using ~plan_manifest ~with_lock ~restore_s
       let* runtime_before =
           Keeper_config_journal.read_before_image ~path:runtime_toml
           |> Result.map (function
-               | Some bytes -> Some (Keeper_config_journal.Runtime_bytes bytes)
-               | None -> Some Keeper_config_journal.Runtime_absent)
+               | Some bytes -> Keeper_config_journal.Runtime_bytes bytes
+               | None -> Keeper_config_journal.Runtime_absent)
           |> Result.map_error (fun detail ->
                Io_error
                  (Printf.sprintf
@@ -551,7 +551,7 @@ let persist_manifest_with_publication_using ~plan_manifest ~with_lock ~restore_s
              | Present bytes -> Keeper_config_journal.Manifest_bytes bytes)
         ; runtime_before
         ; manifest_path = path
-        ; runtime_path = Some runtime_toml
+        ; runtime_path = runtime_toml
         ; started_at_unix = Time_compat.now ()
         ; phase = Prepared
         }

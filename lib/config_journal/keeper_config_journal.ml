@@ -26,9 +26,9 @@ type record =
   { tx_id : string
   ; keeper_name : string
   ; manifest_before : manifest_before_image
-  ; runtime_before : runtime_before_image option
+  ; runtime_before : runtime_before_image
   ; manifest_path : string
-  ; runtime_path : string option
+  ; runtime_path : string
   ; started_at_unix : float
   ; phase : phase
   }
@@ -80,24 +80,16 @@ let manifest_snapshot_of_yojson = function
   | _ -> Error "journal.manifest_before must be {state: absent|present, bytes?}"
 ;;
 
-let string_option_of_yojson = function
-  | `Null -> Ok None
-  | `String value -> Ok (Some value)
-  | _ -> Error "expected string or null"
-
 let runtime_before_image_to_yojson = function
-  | None -> `Null
-  | Some Runtime_absent -> manifest_snapshot_to_yojson Manifest_absent
-  | Some (Runtime_bytes bytes) -> manifest_snapshot_to_yojson (Manifest_bytes bytes)
+  | Runtime_absent -> manifest_snapshot_to_yojson Manifest_absent
+  | Runtime_bytes bytes -> manifest_snapshot_to_yojson (Manifest_bytes bytes)
 ;;
 
-let runtime_before_image_option_of_yojson = function
-  | `Null -> Ok None
-  | json ->
-    manifest_snapshot_of_yojson json
-    |> Result.map (function
-         | Manifest_absent -> Some Runtime_absent
-         | Manifest_bytes bytes -> Some (Runtime_bytes bytes))
+let runtime_before_image_of_yojson json =
+  manifest_snapshot_of_yojson json
+  |> Result.map (function
+       | Manifest_absent -> Runtime_absent
+       | Manifest_bytes bytes -> Runtime_bytes bytes)
 
 let record_to_yojson (record : record) =
   `Assoc
@@ -106,7 +98,7 @@ let record_to_yojson (record : record) =
     ; "manifest_before", manifest_snapshot_to_yojson record.manifest_before
     ; "runtime_before", runtime_before_image_to_yojson record.runtime_before
     ; "manifest_path", `String record.manifest_path
-    ; "runtime_path", Json_encode.string_opt record.runtime_path
+    ; "runtime_path", `String record.runtime_path
     ; "started_at_unix", `Float record.started_at_unix
     ; "phase", `String (phase_to_string record.phase)
     ]
@@ -136,7 +128,7 @@ let record_of_yojson = function
     in
     let* runtime_before =
       let* value = field "runtime_before" in
-      runtime_before_image_option_of_yojson value
+      runtime_before_image_of_yojson value
     in
     let* manifest_path =
       let* value = field "manifest_path" in
@@ -146,7 +138,9 @@ let record_of_yojson = function
     in
     let* runtime_path =
       let* value = field "runtime_path" in
-      string_option_of_yojson value
+      match value with
+      | `String value -> Ok value
+      | _ -> Error "journal.runtime_path must be a string"
     in
     let* started_at_unix =
       let* value = field "started_at_unix" in
@@ -220,11 +214,9 @@ let validate_targets ~base_path record =
     Error "journal keeper name is invalid"
   else if not (String.equal manifest_path record.manifest_path) then
     Error "journal manifest path does not belong to this configuration root"
-  else
-    match record.runtime_path, record.runtime_before with
-    | None, None -> Ok ()
-    | Some path, Some _ when String.equal path runtime_path -> Ok ()
-    | _ -> Error "journal runtime before-image and path do not match this configuration root"
+  else if not (String.equal runtime_path record.runtime_path) then
+    Error "journal runtime path does not belong to this configuration root"
+  else Ok ()
 ;;
 
 let remove_durable ~path =
@@ -312,38 +304,18 @@ let stage ~base_path record =
 let apply_rollback record ~manifest_restore ~runtime_restore =
   let manifest_failures = ref [] in
   let manifest_restored =
-    match record.manifest_before with
-    | Manifest_absent ->
-      (match manifest_restore record.manifest_path Manifest_absent with
-       | Ok () -> true
-       | Error detail ->
-         manifest_failures := detail :: !manifest_failures;
-         false)
-    | Manifest_bytes bytes ->
-      (match manifest_restore record.manifest_path (Manifest_bytes bytes) with
-       | Ok () -> true
-       | Error detail ->
-         manifest_failures := detail :: !manifest_failures;
-         false)
+    match manifest_restore record.manifest_path record.manifest_before with
+    | Ok () -> true
+    | Error detail ->
+      manifest_failures := detail :: !manifest_failures;
+      false
   in
   let runtime_failures = ref [] in
   let runtime_restored =
-    match record.runtime_before, record.runtime_path with
-    | Some (Runtime_bytes source_text), Some path ->
-      (match runtime_restore path (Runtime_bytes source_text) with
-       | Ok () -> true
-       | Error detail ->
-         runtime_failures := detail :: !runtime_failures;
-         false)
-    | Some Runtime_absent, Some path ->
-      (match runtime_restore path Runtime_absent with
-       | Ok () -> true
-       | Error detail ->
-         runtime_failures := detail :: !runtime_failures;
-         false)
-    | None, None -> true
-    | None, Some _ | Some _, None ->
-      runtime_failures := ["runtime before-image and target path disagree"];
+    match runtime_restore record.runtime_path record.runtime_before with
+    | Ok () -> true
+    | Error detail ->
+      runtime_failures := detail :: !runtime_failures;
       false
   in
   let failures = !manifest_failures @ !runtime_failures in

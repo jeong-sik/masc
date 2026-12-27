@@ -35,11 +35,9 @@ type manifest_before_image =
   | Manifest_absent
   | Manifest_bytes of string
 
-(** [Some Runtime_absent] pins that runtime.toml did not exist before
-    the interrupted write; [None] means the write never recorded a
-    runtime before-image. Presence-vs-absence used to collapse into the
-    same [None], so a write that created runtime.toml could not roll it
-    back. *)
+(** [Runtime_absent] pins that runtime.toml did not exist before the
+    interrupted write, so the rollback of a write that created it removes
+    it. *)
 type runtime_before_image =
   | Runtime_absent
   | Runtime_bytes of string
@@ -48,9 +46,9 @@ type record =
   { tx_id : string
   ; keeper_name : string
   ; manifest_before : manifest_before_image
-  ; runtime_before : runtime_before_image option
+  ; runtime_before : runtime_before_image
   ; manifest_path : string
-  ; runtime_path : string option
+  ; runtime_path : string
   ; started_at_unix : float
   ; phase : phase
   }

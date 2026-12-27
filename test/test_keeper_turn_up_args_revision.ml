@@ -952,9 +952,9 @@ let test_config_journal_recovery_recovers_composite_write () =
     { tx_id = "journal-recovery-composite"
     ; keeper_name = name
     ; manifest_before = Keeper_config_journal.Manifest_bytes manifest_before
-    ; runtime_before = Some (Keeper_config_journal.Runtime_bytes runtime_before)
+    ; runtime_before = Keeper_config_journal.Runtime_bytes runtime_before
     ; manifest_path
-    ; runtime_path = Some runtime_path
+    ; runtime_path
     ; started_at_unix = Time_compat.now ()
     ; phase = Keeper_config_journal.Prepared
     }
@@ -1014,9 +1014,9 @@ let test_publish_rejected_while_unresolved_journal_exists () =
     { tx_id = "unresolved-guard-tx"
     ; keeper_name = name
     ; manifest_before = Keeper_config_journal.Manifest_absent
-    ; runtime_before = None
+    ; runtime_before = Keeper_config_journal.Runtime_absent
     ; manifest_path
-    ; runtime_path = None
+    ; runtime_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path
     ; started_at_unix = Time_compat.now ()
     ; phase = Keeper_config_journal.Prepared
     }
@@ -1214,9 +1214,10 @@ let test_journal_rejects_foreign_paths_and_unreadable_files () =
   Fs_compat.mkdir_p (Filename.dirname journal_path);
   let record : Keeper_config_journal.record =
     { tx_id = "foreign"; keeper_name = "journal-boundary-fixture"
-    ; manifest_before = Manifest_absent; runtime_before = None
+    ; manifest_before = Manifest_absent; runtime_before = Runtime_absent
     ; manifest_path = Filename.concat base_path "unrelated.toml"
-    ; runtime_path = None; started_at_unix = 0.; phase = Prepared } in
+    ; runtime_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path
+    ; started_at_unix = 0.; phase = Prepared } in
   let json = Keeper_config_journal.record_to_yojson record in
   Fs_compat.save_file journal_path (Yojson.Safe.to_string json);
   let restores = ref 0 in
@@ -1229,11 +1230,11 @@ let test_journal_rejects_foreign_paths_and_unreadable_files () =
   check bool "invalid evidence remains available" true (Sys.file_exists journal_path);
   (match Keeper_config_journal.load ~journal_path:(Filename.concat journal_path "child") with
    | Error _ -> () | Ok _ -> fail "ENOTDIR was misreported as a missing journal");
-  let sentinel = { record with runtime_before = Some (Runtime_bytes "absent") } in
+  let sentinel = { record with runtime_before = Runtime_bytes "absent" } in
   match Keeper_config_journal.record_of_yojson
           (Keeper_config_journal.record_to_yojson sentinel) with
   | Ok decoded -> check bool "literal bytes do not decode as file absence" true
-      (decoded.runtime_before = Some (Runtime_bytes "absent"))
+      (decoded.runtime_before = Runtime_bytes "absent")
   | Error detail -> fail detail
 ;;
 
@@ -1250,8 +1251,8 @@ let test_retained_journal_protects_all_config_writers () =
   let journal_path = Keeper_config_journal.journal_path_for_base_path ~base_path in
   let record : Keeper_config_journal.record =
     { tx_id = "retained"; keeper_name = "guarded";
-      manifest_before = Manifest_bytes "before"; runtime_before = Some (Runtime_bytes source);
-      manifest_path; runtime_path = Some runtime_config_path;
+      manifest_before = Manifest_bytes "before"; runtime_before = Runtime_bytes source;
+      manifest_path; runtime_path = runtime_config_path;
       started_at_unix = 0.; phase = Prepared } in
   let calls = ref 0 in
   let writers =
@@ -1360,8 +1361,8 @@ let test_initial_configuration_rechecks_journal_after_early_recovery () =
   let record : Keeper_config_journal.record =
     {tx_id="boot-race"; keeper_name="boot-race";
      manifest_before=Manifest_bytes "before-manifest";
-     runtime_before=Some (Runtime_bytes "before-runtime");
-     manifest_path; runtime_path=Some runtime_path; started_at_unix=0.; phase=Prepared} in
+     runtime_before=Runtime_bytes "before-runtime";
+     manifest_path; runtime_path; started_at_unix=0.; phase=Prepared} in
   (* A writer acquires the same lock after the early check, then crashes
      after the first file replacement, before startup's actual read. *)
   (match Runtime_config_file.with_config_lock ~runtime_config_path:runtime_path (fun () ->

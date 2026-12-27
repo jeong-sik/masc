@@ -644,9 +644,9 @@ let test_stops_on_a_keeper_configuration_journal () =
       { Keeper_config_journal.tx_id = "made-up-change"
       ; keeper_name = "made-up"
       ; manifest_before = Keeper_config_journal.Manifest_bytes "[keeper]\n"
-      ; runtime_before = None
+      ; runtime_before = Keeper_config_journal.Runtime_absent
       ; manifest_path = Filename.concat folder "made-up.toml"
-      ; runtime_path = None
+      ; runtime_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:base
       ; started_at_unix = 0.0
       ; phase = Keeper_config_journal.Prepared
       }

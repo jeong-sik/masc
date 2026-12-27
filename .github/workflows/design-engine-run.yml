@@ -24,8 +24,9 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: promises }
-          - { os: ubuntu-24.04, what: touch }
+          - { os: ubuntu-24.04, what: held }
+          - { os: macos-26, what: held }
+          - { os: ubuntu-24.04, what: tries }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

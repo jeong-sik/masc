@@ -66,7 +66,7 @@ let scenario name () =
             | _ -> ()) case.catalog) case.silent_outputs;
         Ok "answer pending human review"
   in
-  match Plan.ask ~read ~check:validate ~turn ~plan:case.request initial with
+  match Plan.ask ~read ~check:validate ~turn ~plan:case.request (Plan.start initial) with
   | Error why -> Alcotest.fail why
   | Ok (Proposed {proposal; _}) ->
       Alcotest.(check bool) "same routes after validation" true

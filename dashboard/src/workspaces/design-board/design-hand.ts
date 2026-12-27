@@ -2,8 +2,10 @@
 
 import { useEffect, useId, useRef, type ReactNode } from 'react'
 import './design-hand.css'
+import { authSession } from '../../core/auth'
 import { html } from '../../lib/html'
 import { formatRelativeTime } from '../../lib/format-time'
+import { shortIdentifier } from '../../lib/short-id'
 import type { ToldKeeper } from '../../api/addon-asks'
 import type { Answer, Facet, Round } from './design-answers'
 import { nameOf } from './design-frames'
@@ -139,6 +141,13 @@ function toldLine(told: ToldKeeper | null): ReactNode {
     : html`<p className="db-note">답은 적혔지만 ${told.keeper}에게 전하지 못했습니다. ${told.detail}</p>`
 }
 
+/** masc keeps the account of whoever answered, and no name. Their own answer is 「나」 to a person, and others can be told apart. */
+export function personOf(who: string | null): string {
+  if (who === null) return '누군가'
+  const session = authSession.value
+  return session.kind === 'signed_in' && session.accountId === who ? '나' : `사용자 ${shortIdentifier(who)}`
+}
+
 /** The reasons and the words of an answer, and who gave it. */
 export function Reasons({ said: { because, words, by } }: { said: Said }) {
   return html`
@@ -148,7 +157,7 @@ export function Reasons({ said: { because, words, by } }: { said: Said }) {
           <li key=${facet} className="db-strap" data-facet=${facet} data-tight="true"><span>${FACET_NAMES[facet]}</span></li>`)}
       </ul>`}
     ${words.trim() !== '' && html`<p className="db-quote">${words.trim()}</p>`}
-    ${by !== undefined && html`<p className="db-quiet">${by.who} · ${formatRelativeTime(by.at)}</p>`}`
+    ${by !== undefined && html`<p className="db-quiet">${personOf(by.who)} · ${formatRelativeTime(by.at)}</p>`}`
 }
 
 /** A question that takes no answer any more: `said` is the one that it has, `null` when it was taken back. */

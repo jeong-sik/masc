@@ -119,7 +119,8 @@ let an_answer_counts_once ~sw folder =
   List.iter (fun arguments ->
       let heard = call ~keeper:"sign-painter" run "design_read" arguments in
       is "whoever hears of it can read it" false heard.refused;
-      List.iter (has heard.text) [ "slow-bread/2"; "the-owner"; "build"; "제목은 작게요" ])
+      List.iter (has heard.text) [ "slow-bread/2"; "build"; "제목은 작게요" ];
+      is "and it is told no account" false (String_util.contains_substring heard.text "the-owner"))
     [ []; [ "what", string "answers" ]; [ "of", string "slow-bread" ] ];
   ignore (shows run asks_about_the_build : told);
   let in_words = answered asked [ "which", Wrote "1번이 좋은데 색만 바꿔 주세요"; "why", Skipped; "words", Skipped ] in

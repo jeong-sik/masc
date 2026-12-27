@@ -184,7 +184,7 @@ export interface Carry {
   /** "slow-bread" and "1.0.0". */
   readonly name: string
   readonly version: string
-  /** Where it came from and who chose it, a line each, written by the add-on. */
+  /** Where it came from and when somebody chose it, a line each, written by the add-on. */
   readonly story: readonly string[]
 }
 

@@ -86,6 +86,26 @@ it('says of a release who had chosen its draft when it went out, whatever was ch
   expect((await screen.findByRole('link', { name: '고른 시안 열기' })).getAttribute('href')).toBe(target)
 })
 
+it('tells a person their own choice from that of another account', async () => {
+  const mine = makeSignedInSession().accountId
+  const another = '0123456789abcdef0123456789abcdef'
+  const took = (who: string, at: number) => ({ answer: 'this' as const, draft: 2, because: [], words: '', who, at })
+  bread.rounds = [
+    aRound('slow-bread', 2, { 2: shot(2) }, [2], { at: START + 120, answer: took(another, START + 130) }),
+    aRound('slow-bread', 1, { 1: shot(1), 2: shot(2) }, [2, 1], { at: START + 70, answer: took(mine, START + 80) }),
+  ]
+  bread.releases = [{
+    version: '1.0.0', draft: 2, kind: 'first', at: START + 90, who: 'bakery',
+    chosen: { who: mine, round: 1, at: START + 80 }, tar: 'a'.repeat(64), bytes: 10,
+  }]
+  const [second, release, first] = Array.from((await openStory()).children, item => item.textContent)
+
+  expect(first).toContain('나 · ')
+  expect(release).toContain('고른 사람: 나 · ')
+  expect(second).toContain('사용자 01234567')
+  expect(second).not.toContain(another)
+})
+
 it('compares independent drafts by their pictures even when two releases used the same draft', async () => {
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(808)
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)

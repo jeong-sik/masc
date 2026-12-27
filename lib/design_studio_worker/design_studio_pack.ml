@@ -20,14 +20,13 @@ let nothing = "Nothing went out"
 (* -- What the engine gets. -- *)
 
 (* The same draft and the same choice give the same bytes, so nothing here is
-   about this call. *)
+   about this call. The files go anywhere, so no account is in them. *)
 let story (draft : Drafts.t) chosen = [
   Printf.sprintf "Made of %s." (String.concat ", " (Kit.address draft :: Account.origin draft));
   (match chosen with
    | None -> "Nobody has chosen it."
-   | Some { Rounds.round; who; at } ->
-     Printf.sprintf "%s chose it in round %d, at %s." (Option.value who ~default:"Somebody") round
-       (Time_codec.rfc3339_of_unix at)) ]
+   | Some { Rounds.round; at; who = _ } ->
+     Printf.sprintf "Somebody chose it in round %d, at %s." round (Time_codec.rfc3339_of_unix at)) ]
 
 (* A release stays as it is, and the same draft is the same release. One that
    lacks a font would lack it for ever. *)

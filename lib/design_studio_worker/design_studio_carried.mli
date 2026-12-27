@@ -2,7 +2,7 @@
     says itself what is in it. *)
 
 type t = {
-  story : string list;  (** Where the design came from, and who chose it. *)
+  story : string list;  (** Where the design came from, and when somebody chose it. *)
   lost : Design_studio_loss.t list;  (** What did not come along into a file. *)
   files : (string * string) list;  (** Each path, and the bytes there. *)
 }

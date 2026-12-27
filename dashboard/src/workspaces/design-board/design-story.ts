@@ -9,7 +9,7 @@ import { formatBytes } from '../settings/settings-number-format'
 import type { Draft, Facet, Release, Round } from './design-answers'
 import type { Board } from './design-board'
 import { faceOf, frameLike, framesOf, shotOf, whyNoPicture } from './design-frames'
-import { FACET_NAMES, Reasons, saidIn } from './design-hand'
+import { FACET_NAMES, personOf, Reasons, saidIn } from './design-hand'
 import { Leaf, useNear, useTable } from './design-leaf'
 import { frameLabel } from './design-look'
 import { sayingOf } from './design-marks'
@@ -193,7 +193,7 @@ function Out({ board, design, release }: { board: Board; design: string; release
     <li className="db-across">
       <div className="db-swing">
         <h2>${version}</h2>
-        <p>${chosen === null ? '고른 사람 없음' : `고른 사람 ${chosen.who}, ${formatRelativeTime(chosen.at)}`}</p>
+        <p>${chosen === null ? '고른 사람 없음' : `고른 사람: ${personOf(chosen.who)} · ${formatRelativeTime(chosen.at)}`}</p>
         <p className="db-quiet">${who} · ${formatRelativeTime(at)} 내보냄 · ${formatBytes(bytes)}</p>
         <a className="db-key db-soft" href=${`#${designDraftLink(installationId, design, draft)}`}>시안 ${draft} 비교</a>
         <${Download} shelf=${shelf} tar=${tar} name=${`${design}-${version}.tar`} />

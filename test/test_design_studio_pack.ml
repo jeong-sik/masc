@@ -43,14 +43,15 @@ let the_same_draft_is_the_same_release ~sw folder =
   Alcotest.(check string) "another draft is another one" "file:///slow-bread-1.0.1.tar" (fst (the_files next));
   has next.text "otherwise: paper, the page"
 
-let it_says_who_chose_it ~sw folder =
+(* The files go to other places. An account of masc says nothing there. *)
+let it_says_when_it_was_chosen ~sw folder =
   let run = two_drafts ~sw folder in
   ignore (does run "design_release" (release []) : told);
   somebody_takes run 1;
   ignore (does run "design_release" (release []) : told);
   texts "it is another release" [ "slow-bread@1.0.1"; "slow-bread@1.0.0" ] (out run);
   Alcotest.(check (list (list string))) "and the first one stays"
-    [ [ "Made of slow-bread/1, by bakery."; "mina chose it in round 1, at 1970-01-01T00:00:07Z." ];
+    [ [ "Made of slow-bread/1, by bakery."; "Somebody chose it in round 1, at 1970-01-01T00:00:07Z." ];
       [ "Made of slow-bread/1, by bakery."; "Nobody has chosen it." ] ] (carried run)
 
 (* A design is open to those that were let in, and what a person chose to all. *)
@@ -162,7 +163,7 @@ let () =
   Alcotest.run "design_studio_pack" [
     "a draft", [
       test "is the same release again" the_same_draft_is_the_same_release;
-      test "says who chose it" it_says_who_chose_it;
+      test "says when somebody chose it, and no account" it_says_when_it_was_chosen;
       test "goes out by every Keeper once somebody chose it" every_keeper_gives_out_what_was_chosen;
       test "goes out before it has a page" a_foundation_goes_out_before_its_page;
       test "goes out with its font" nothing_goes_out_without_its_font;

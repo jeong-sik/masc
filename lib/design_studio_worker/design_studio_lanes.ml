@@ -34,6 +34,7 @@ let of_round ({ design; round; who; at; _ } as asked : Rounds.t) =
 
 (* On the screen an empty place would look like a fault. *)
 let nothing = "없음"
+let something = "있음"
 let or_nothing = function "" -> nothing | text -> text
 
 let of_choice ({ design; _ } as asked : Rounds.t) =
@@ -44,12 +45,12 @@ let of_choice ({ design; _ } as asked : Rounds.t) =
           "words", `String (or_nothing (Reply.clipped words)) ])
     (Rounds.taken asked)
 
+(* Whose choice it was stands with the choice. *)
 let of_release ({ design; version; draft; chosen; who; at; _ } as release : Releases.t) =
   let address = Releases.address release in
-  let chooser ({ who; _ } : Rounds.choice) = Question.called who in
   row releases ~id:address ~title:address ~design ~at ~actor:(Some who)
     [ "version", `String (Address.version version); "draft", `Int draft;
-      "chosen", `String (Option.fold chosen ~none:nothing ~some:chooser) ]
+      "chosen", `String (if Option.is_some chosen then something else nothing) ]
 
 let observation store =
   Store.read store (fun db ->

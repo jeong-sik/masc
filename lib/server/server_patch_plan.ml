@@ -11,6 +11,7 @@ open Result.Syntax
 type proposal = {
   draft : Toml.patch_doc;
   changes : Changes.t;
+  since_previous : Changes.t option;
   explanation : string;
 }
 
@@ -18,13 +19,21 @@ type answer = Proposed of { proposal : proposal; note : string option } | Replie
 
 type exchange = { request : string; answer : string }
 
+(* A provisional id is only an address in the copy displayed by the
+   browser. The tools operate on the rechecked document, never those ids. *)
+type preview = { shown : Signal.cable list; checked : Toml.patch_doc }
+
 type edit = {
   original : Toml.patch_doc;
-  working : Toml.patch_doc;
+  preview : preview option;
   history : exchange list;
 }
 
-let start original = {original; working = original; history = []}
+let start original = {original; preview = None; history = []}
+
+let working edit = match edit.preview with
+  | None -> edit.original
+  | Some previous -> previous.checked
 
 type catalog = {
   index : Yojson.Safe.t;
@@ -62,7 +71,7 @@ let prompt plan edit =
   in
   Yojson.Safe.to_string (`Assoc ([
     "plan", `String plan;
-    "current_cables", `List (List.map route_json edit.working.cables)
+    "current_cables", `List (List.map route_json (working edit).cables)
   ] @ history))
 
 let require_module catalog address =
@@ -199,11 +208,13 @@ let validate ~read ~check (base : Toml.patch_doc) cables =
   Ok (checked, Changes.between ~before:base.cables ~after:checked.cables)
 
 let resume ~read ~check ~history ~preview (original : Toml.patch_doc) =
-  let* working = match preview with
-    | None -> Ok original
-    | Some cables -> Result.map fst (validate ~read ~check original cables)
+  let* preview = match preview with
+    | None -> Ok None
+    | Some shown ->
+        let* checked, _ = validate ~read ~check original shown in
+        Ok (Some {shown; checked})
   in
-  Ok {original; working; history}
+  Ok {original; preview; history}
 
 let object_schema required properties : Yojson.Safe.t =
   `Assoc ["type", `String "object"; "additionalProperties", `Bool false;
@@ -237,9 +248,9 @@ let tool name description input_schema respond : Tool.dynamic_tool =
       { success; content; content_blocks = None; abort_turn = None; on_response_sent = None }) }
 
 let ask ~read ~check ~turn ~plan edit =
-  let review (draft : Toml.patch_doc) explanation =
-    let* draft, changes = validate ~read ~check edit.original draft.cables in
-    Ok {draft; changes; explanation}
+  let active = working edit in
+  let review (draft : Toml.patch_doc) =
+    validate ~read ~check edit.original draft.cables
   in
   let catalog =
     tool "patchbay_catalog"
@@ -266,22 +277,31 @@ let ask ~read ~check ~turn ~plan edit =
         match fields input with
         | Some ["add", `List add; "explanation", `String explanation; "remove", `List remove]
           when not (String.equal (String.trim explanation) "") ->
-            let* draft = tool_edit edit.working ~add ~remove in
-            let* proposal = review draft explanation in
-            accepted := Some proposal;
-            Ok (`Assoc ["added", `List (List.map route_json proposal.changes.added);
-                        "removed", `List (List.map route_json proposal.changes.removed)])
+            let* draft = tool_edit active ~add ~remove in
+            let* checked, cumulative = review draft in
+            (* A tool removing a provisional route must see that removal,
+               under the same id that appeared in current_cables. *)
+            let step = match edit.preview with
+              | None -> cumulative
+              | Some _ -> Changes.between ~before:active.cables ~after:checked.cables
+            in
+            accepted := Some (checked, explanation);
+            Ok (`Assoc ["added", `List (List.map route_json step.added);
+                        "removed", `List (List.map route_json step.removed)])
         | _ -> Error "Supply add, remove and a nonempty explanation.")
   in
   let* reply = turn ~prompt:(prompt plan edit) ~tools:[catalog; propose] in
   match !accepted with
-  | Some proposal ->
-      let* final = review proposal.draft proposal.explanation in
+  | Some (candidate, explanation) ->
+      let* draft, changes = review candidate in
+      let since_previous = Option.map (fun previous ->
+        Changes.between ~before:previous.shown ~after:draft.cables) edit.preview
+      in
       let text = String.trim reply in
       let note =
-        if String.equal text "" || String.equal text (String.trim final.explanation) then None
+        if String.equal text "" || String.equal text (String.trim explanation) then None
         else Some text
       in
-      Ok (Proposed {proposal = final; note})
+      Ok (Proposed {proposal = {draft; changes; since_previous; explanation}; note})
   | None when not (String.equal (String.trim reply) "") -> Ok (Replied reply)
   | None -> Error "No proposal or answer was returned."

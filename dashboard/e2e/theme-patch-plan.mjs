@@ -13,8 +13,8 @@ const cable = (name, event, keeper) => ({
   wake: 'NOW', whenFilter: 'any', excludeActor: true, gate: null, fromJackProduced: true,
   judge: null, review: null, lastSubjectKey: null, lastFiredAt: null, passage: null,
 })
-const first = cable('submitted', 'task_submitted', 'dawn')
-const second = cable('done', 'task_done', 'mist')
+const first = cable('cable-1', 'task_submitted', 'dawn')
+const second = cable('cable-2', 'task_done', 'mist')
 function documentFor(cables) {
   const base = createEmptyPatch(id)
   return {
@@ -29,15 +29,19 @@ async function fixtures(page, origin) {
   const saves = []
   const question = '제출한 작업을 어느 Keeper가 검토할까요?'
   const initial = documentFor([first])
+  const replaced = documentFor([{ ...second, id: first.id }])
   const revised = documentFor([first, second])
-  const proposal = (patch, explanation) => ({
+  const proposal = (patch, explanation, step) => ({
     kind: 'proposed', toml: patch.toml, added: patch.cables.map(c => c.id),
-    removed: [], note: null, activation_blocked: null, explanation,
+    removed: [], note: null, activation_blocked: null, explanation, since_previous: step,
   })
   const replies = [
     { kind: 'reply', message: question },
-    proposal(initial, '제출하면 dawn에게 보냅니다. 본인이 제출한 경우는 제외합니다.'),
-    proposal(revised, '검토 요청은 유지하고 완료되면 mist에게도 알립니다.'),
+    proposal(initial, '제출하면 dawn에게 보냅니다. 본인이 제출한 경우는 제외합니다.', null),
+    // Dropping a provisional connection is invisible in the net diff of an empty rack.
+    proposal(replaced, '완료되면 mist에게 알립니다.', { added: [first.id], removed: [first.id] }),
+    proposal(revised, '일치하지 않는 응답', { added: ['unknown'], removed: [] }),
+    proposal(revised, '검토 요청은 유지하고 완료되면 mist에게도 알립니다.', { added: [second.id], removed: [] }),
   ]
   const local = path => url => url.origin === origin && url.pathname === path
   await page.route(local('/api/v1/auth/patch-plans/runtimes'), route =>
@@ -51,7 +55,7 @@ async function fixtures(page, origin) {
     const req = route.request()
     const { op, vars } = parseGraphqlRequest(req.url(), { body: req.postData() }) ?? {}
     if (op === 'PatchbayRelayDraftQuery') {
-      const patch = [initial, revised].find(doc => doc.toml === vars.toml && doc.id === vars.patchId)
+      const patch = [initial, replaced, revised].find(doc => doc.toml === vars.toml && doc.id === vars.patchId)
       if (!patch) return route.abort()
       return route.fulfill({ json: { data: { patchbayDraft: { __typename: 'PatchbayDraftView', patch } } } })
     }
@@ -84,6 +88,12 @@ async function measure(page, action, name, capture) {
         node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
     }
     const touch = document.querySelector('.ap-shell').dataset.mobile === 'true'
+    const ports = Array.from(body.querySelectorAll('.pb-plan-diff code span'))
+    const wrapped = ports.filter(port => {
+      const range = document.createRange()
+      range.selectNodeContents(port)
+      return new Set(Array.from(range.getClientRects(), rect => rect.top)).size > 1
+    })
     return {
       width: innerWidth, height: innerHeight, panel: body.clientWidth,
       overflow: body.scrollWidth - body.clientWidth, inside: b.left >= 0 && b.right <= innerWidth,
@@ -92,6 +102,7 @@ async function measure(page, action, name, capture) {
       ...(content && {
         contentOverflow: content.scrollWidth - content.clientWidth,
         contentScroll: content.scrollHeight - content.clientHeight,
+        addresses: ports.length, wrappedAddresses: wrapped.length,
         close: reachable(body.querySelector('header button')),
         controls: Array.from(body.querySelectorAll('footer button')).every(reachable),
       }),
@@ -124,8 +135,10 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   const submit = button('연결 제안받기')
   const written = '작업을 제출할 때 검토를 요청해 주세요.'
   await sheet.getByLabel('새 패치 ID').fill(id)
-  await plan.fill(written)
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button('텍스트 파일 추가').click()])
+  await chooser.setFiles({ name: 'plan.md', mimeType: 'text/markdown', buffer: Buffer.from(written) })
   await account.selectOption(runtime)
+  assert.equal(await plan.inputValue(), written)
   await page.keyboard.press('Escape')
   await sheet.waitFor({ state: 'detached' })
   await open.click()
@@ -151,19 +164,69 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   assert(await apply.isDisabled())
   await shot('refine', next)
   await next.click()
-  await changes.getByText(second.toJack, { exact: false }).waitFor()
+  const diff = sheet.getByRole('region', { name: '직전 제안과 비교' })
+  const compare = sheet.getByRole('button', { name: /이번 수정 보기/ })
+  const all = button('전체 변경 검토')
+  await diff.locator('[data-change="remove"]').getByText(first.toJack, { exact: false }).waitFor()
+  await diff.locator('[data-change="add"]').getByText(second.toJack, { exact: false }).waitFor()
+  assert.equal(await apply.count(), 0)
+  await shot('difference', all)
   assert.deepEqual(parseToml(requests[2].follow_up.proposal_toml), parseToml(initial.toml))
-  assert.deepEqual(requests.map(x => x.draft_toml), Array(3).fill(requests[0].draft_toml))
-  assert(requests.every(x => x.patch_id === id && x.runtime_id === runtime && x.expected_revision === null))
+  await all.click()
+  await changes.getByText(second.toJack, { exact: false }).waitFor()
+  assert.equal(await changes.locator('[data-change="remove"]').count(), 0)
+  await shot('single', compare)
+  await compare.click()
+  await button('직전 제안 보기').click()
+  const latest = button('최신으로 돌아가기')
+  await changes.getByText(first.toJack, { exact: false }).waitFor()
+  assert.equal(await changes.getByText(second.toJack, { exact: false }).count(), 0)
+  await shot('earlier', latest)
+  await latest.click()
+  await changes.getByText(second.toJack, { exact: false }).waitFor()
   await sheet.getByRole('button', { name: /대화 기록/ }).click()
-  const earlier = button('이 제안부터 이어가기')
+  const earlier = button('이 제안 보기')
   await earlier.scrollIntoViewIfNeeded()
   await shot('history', earlier)
   assert.equal(await apply.count(), 0)
-  await button('검토로 돌아가기').click()
-  await changes.getByText(second.toJack, { exact: false }).waitFor()
+  await earlier.click()
+  await changes.getByText(first.toJack, { exact: false }).waitFor()
   assert.equal(requests.length, 3)
+  const correction = 'dawn의 검토는 유지하고 완료 알림만 mist에게 추가해 주세요.'
+  await answer.fill(correction)
+  await next.click()
+  await sheet.getByRole('alert').waitFor()
+  assert.equal(await answer.inputValue(), correction)
+  assert(await apply.isDisabled())
+  assert(await latest.isVisible())
+  const retry = button('다시 요청')
+  await shot('retry', retry)
+  if (mobile) {
+    const normal = page.viewportSize()
+    await page.setViewportSize({ width: 320, height: 568 })
+    await answer.click()
+    await shot('short', retry)
+    await page.setViewportSize(normal)
+  }
+  assert.equal(requests.length, 4)
+  await retry.click()
+  await changes.getByText(second.toJack, { exact: false }).waitFor()
+  await changes.getByText(first.toJack, { exact: false }).waitFor()
+  assert.equal(await latest.count(), 0)
+  assert.equal(requests.length, 5)
+  for (const request of requests.slice(3)) {
+    assert.equal(request.plan, correction)
+    assert.deepEqual(request.follow_up, requests[2].follow_up)
+  }
+  assert(requests.every(x => x.draft_toml === requests[0].draft_toml
+    && x.patch_id === id && x.runtime_id === runtime && x.expected_revision === null))
+  await compare.click()
+  await diff.getByText(second.toJack, { exact: false }).waitFor()
+  assert.equal(await diff.getByText(first.toJack, { exact: false }).count(), 0)
+  await shot('addition', all)
+  await all.click()
   await shot('review', apply)
+  assert.equal(requests.length, 5)
   await apply.click()
   await sheet.waitFor({ state: 'detached' })
   const dirty = page.getByTestId('patchbay-unsaved-tag')

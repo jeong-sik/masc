@@ -26,8 +26,8 @@ export function ConnectionChanges(props: {
             cable.gate !== null ? humanGateLabel(cable.gate, props.groups) : null,
             cable.review ? `검토 ${cable.review}` : null,
             cable.judge ? `심판 ${cable.judge}` : null].filter(Boolean).join(' · ')}</div>
-          <code>${cable.fromJack} → ${cable.toJack}</code>
         </div>
+        <code><span>${cable.fromJack}</span> <span>→ ${cable.toJack}</span></code>
       </li>
     `
   })

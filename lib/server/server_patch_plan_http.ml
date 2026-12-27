@@ -144,6 +144,9 @@ let delivery ~config ~caller ~(base : T.patch_doc) (doc : T.patch_doc) =
 
 let ids cables = `List (List.map (fun (c : Patchbay_signal.cable) -> `String c.id) cables)
 
+let change_ids (changes : Patchbay_cable_changes.t) =
+  ["added", ids changes.added; "removed", ids changes.removed]
+
 let plan ~base_path ~current ~turn ~patch_id ~expected_revision ~draft_toml ~follow_up ~plan =
   let answer =
     let config = Workspace.default_config base_path in
@@ -188,7 +191,7 @@ let plan ~base_path ~current ~turn ~patch_id ~expected_revision ~draft_toml ~fol
     let* answer = result in
     match answer with
     | Plan.Replied message -> Ok ["kind", `String "reply"; "message", `String message]
-    | Plan.Proposed {proposal = {draft; changes; explanation}; note} ->
+    | Plan.Proposed {proposal = {draft; changes; since_previous; explanation}; note} ->
         (* Even a disabled edit may not be safe to switch on. Query the same
            storage rules without changing its switch or publishing anything. *)
         let* blocked =
@@ -198,10 +201,14 @@ let plan ~base_path ~current ~turn ~patch_id ~expected_revision ~draft_toml ~fol
             | Error (status, why) when status = R.Bad_request_400 -> Ok (`String why)
             | Error failure -> Error failure
         in
-        Ok ["kind", `String "proposed"; "explanation", `String explanation;
-            "note", (match note with None -> `Null | Some note -> `String note);
-            "toml", `String (submit draft); "added", ids changes.added; "removed", ids changes.removed;
-            "activation_blocked", blocked]
+        let since_previous = match since_previous with
+          | None -> `Null
+          | Some step -> `Assoc (change_ids step)
+        in
+        Ok (["kind", `String "proposed"; "explanation", `String explanation;
+             "note", (match note with None -> `Null | Some note -> `String note);
+             "toml", `String (submit draft); "since_previous", since_previous;
+             "activation_blocked", blocked] @ change_ids changes)
   in
   match answer with Ok fields -> R.json R.Ok_200 fields | Error (status, reason) -> error status reason
 

@@ -29,15 +29,20 @@ export interface PlanRequest {
     readonly proposalToml: string | null
   }
 }
+
+export interface PlanChangeIds {
+  readonly added: readonly string[]
+  readonly removed: readonly string[]
+}
+
 export type PlanAnswer =
   | { readonly kind: 'reply'; readonly message: string }
-  | {
+  | PlanChangeIds & {
       readonly kind: 'proposed'
       readonly explanation: string
       readonly note: string | null
       readonly toml: string
-      readonly added: readonly string[]
-      readonly removed: readonly string[]
+      readonly sincePrevious: PlanChangeIds | null
       readonly activationBlocked: string | null
     }
 
@@ -67,22 +72,29 @@ export function readPlanRuntimes(raw: unknown): readonly PlanRuntime[] {
   })
 }
 
+function readChanges(row: Record<string, unknown>, base: 'draft' | 'previous'): PlanChangeIds {
+  const ids = (field: string, seen: Set<string>) => expectRequiredArrayField(row, field, context).map((id) => {
+    if (typeof id !== 'string' || !id.trim() || seen.has(id)) throw new Error('변경할 연결을 구별할 수 없습니다.')
+    seen.add(id)
+    return id
+  })
+  const seen = new Set<string>()
+  const added = ids('added', seen)
+  // Two proposals have independent provisional ids. A replacement can
+  // legitimately remove cable-1 from one and add cable-1 to the other.
+  const removed = ids('removed', base === 'draft' ? seen : new Set())
+  if (!added.length && !removed.length) throw new Error('바뀐 연결이 없습니다.')
+  return { added, removed }
+}
+
 export function readPlanAnswer(raw: unknown): PlanAnswer {
   const row = expectWireRecord(raw, context)
   const kind = required(row, 'kind')
   if (kind === 'reply') return { kind, message: required(row, 'message') }
   if (kind !== 'proposed') throw new Error('제안 형식을 확인할 수 없습니다.')
-  const seen = new Set<string>()
-  const ids = (field: string) => expectRequiredArrayField(row, field, context).map((id) => {
-    if (typeof id !== 'string' || !id.trim() || seen.has(id)) throw new Error('변경할 연결을 구별할 수 없습니다.')
-    seen.add(id)
-    return id
-  })
-  const added = ids('added')
-  const removed = ids('removed')
-  if (seen.size === 0) throw new Error('바뀐 연결이 없습니다.')
   return {
-    kind, added, removed,
+    kind, ...readChanges(row, 'draft'),
+    sincePrevious: row.since_previous === null ? null : readChanges(expectWireRecord(row.since_previous, context), 'previous'),
     toml: required(row, 'toml'),
     explanation: required(row, 'explanation'),
     note: row.note === null ? null : required(row, 'note'),

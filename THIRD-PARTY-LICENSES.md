@@ -53,7 +53,8 @@ lists them with that reason and no file.
 
 masc carries the page and the programs of Music Studio in its `music-studio`
 package. They hold code of alphaTab 1.9.0 (MPL-2.0,
-[source](https://github.com/CoderLine/alphaTab/tree/v1.9.0)) and of npm packages
+[source](https://github.com/CoderLine/alphaTab/tree/v1.9.0)),
+fflate 0.8.4 (MIT, [source](https://github.com/101arrowz/fflate)) and other npm packages
 under the MIT and ISC licences. `scripts/build-music-studio.sh` writes the name,
 version, licence and notice of each package that is in them to
 `studio/LICENSES.txt`, and every install puts that file in the package folder.

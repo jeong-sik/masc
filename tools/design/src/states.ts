@@ -1,6 +1,7 @@
 // What a page looks like while something happens to it. One element of each kind
 // is put into a state, and told is what changes, how much of that is seen, and
 // what goes wrong only then. The draft stays as it is.
+import type { A11yCheck } from './a11y.ts'
 import { type Cell, sets, type Sheet } from './board.ts'
 import type { Built } from './built.ts'
 import { inFrame } from './difference/differ.ts'
@@ -15,6 +16,7 @@ import { holding } from './eyes/hold.ts'
 import { allOf, type Drawing, type Frame, type Region, type Seen, TALLEST } from './eyes/look.ts'
 import { readNodes } from './eyes/nodes.ts'
 import { type Noticed, noticed } from './eyes/noticed.ts'
+import type { Pixels } from './eyes/png.ts'
 import { readWorn } from './eyes/worn.ts'
 import { MARK, OF, OURS } from './expand.ts'
 import type { Keep } from './foundation.ts'
@@ -61,11 +63,109 @@ export interface States {
   /** What goes wrong only in the state. */
   readonly flaws: readonly Measured[]
   readonly broken: Broken
+  /** Structured WCAG 2.4.11/2.4.13 focus indicator checks (present when state is 'focus'). */
+  readonly focusChecks?: readonly A11yCheck[]
   /** The marks of others that can be so: of further kinds, and of those that are not drawn at rest. */
   readonly left: readonly string[]
   readonly unseen: readonly string[]
   /** Each of them at rest, and beside that in the state, at so much of its size on the page. */
   readonly picture: Sheet
+}
+
+export const FOCUS_CONTRAST_THRESHOLD = 3.0
+export const FOCUS_CONTRAST_RULE = 'WCAG 2.2 2.4.11/2.4.13'
+
+export interface FocusCheckInput {
+  readonly mark: string
+  readonly noticed: Noticed
+  readonly moves?: readonly string[]
+  readonly typed?: boolean
+  readonly obscured?: boolean
+}
+
+/** Evaluates WCAG 2.2 2.4.11/2.4.13 focus indicator visibility and >= 3:1 non-text contrast. */
+export function evaluateFocusIndicator({ mark, noticed: seen, moves = [], typed = false, obscured = false }: FocusCheckInput): A11yCheck {
+  if (!Number.isFinite(seen.points) || !Number.isFinite(seen.contrast) || seen.points < 0 || seen.contrast < 1) {
+    return {
+      id: 'focus.contrast',
+      rule: FOCUS_CONTRAST_RULE,
+      status: 'unmeasurable',
+      threshold: FOCUS_CONTRAST_THRESHOLD,
+      at: mark,
+      say: `focus indicator contrast at ${mark} could not be measured (${FOCUS_CONTRAST_RULE})`,
+    }
+  }
+  const measured = Math.floor(seen.contrast * 100) / 100
+  if (obscured) {
+    return {
+      id: 'focus.contrast',
+      rule: FOCUS_CONTRAST_RULE,
+      status: 'fail',
+      threshold: FOCUS_CONTRAST_THRESHOLD,
+      measured,
+      at: mark,
+      say: `focus indicator at ${mark} is obscured (${FOCUS_CONTRAST_RULE})`,
+    }
+  }
+  if (seen.points === 0 && !moves.length) {
+    return {
+      id: 'focus.contrast',
+      rule: FOCUS_CONTRAST_RULE,
+      status: 'fail',
+      threshold: FOCUS_CONTRAST_THRESHOLD,
+      measured: 1,
+      at: mark,
+      say: typed
+        ? `only the blinking caret shows focus at ${mark} (${FOCUS_CONTRAST_RULE})`
+        : `no visible focus indicator at ${mark} (${FOCUS_CONTRAST_RULE})`,
+    }
+  }
+  if (seen.contrast < FOCUS_CONTRAST_THRESHOLD && !moves.length) {
+    return {
+      id: 'focus.contrast',
+      rule: FOCUS_CONTRAST_RULE,
+      status: 'fail',
+      threshold: FOCUS_CONTRAST_THRESHOLD,
+      measured,
+      at: mark,
+      say: `focus indicator contrast at ${mark} is ${measured}:1, below ${FOCUS_CONTRAST_THRESHOLD}:1 (${FOCUS_CONTRAST_RULE})`,
+    }
+  }
+  return {
+    id: 'focus.contrast',
+    rule: FOCUS_CONTRAST_RULE,
+    status: 'pass',
+    threshold: FOCUS_CONTRAST_THRESHOLD,
+    measured,
+    at: mark,
+    say: `focus indicator at ${mark} meets ${FOCUS_CONTRAST_THRESHOLD}:1 at ${measured}:1 (${FOCUS_CONTRAST_RULE})`,
+  }
+}
+
+/** Measures focus-ring contrast directly from resting and focused pixel buffers. */
+export function focusRingContrast(
+  before: Pixels,
+  after: Pixels,
+  line: number,
+  mark: string,
+  options: { readonly moves?: readonly string[]; readonly typed?: boolean; readonly obscured?: boolean } = {},
+): A11yCheck {
+  if (
+    before.width <= 0 || before.height <= 0 || before.width !== after.width || before.height !== after.height
+    || before.channels < 3 || after.channels < 3 || !Number.isFinite(line) || line <= 0
+    || before.data.length < before.width * before.height * before.channels
+    || after.data.length < after.width * after.height * after.channels
+  ) {
+    return {
+      id: 'focus.contrast',
+      rule: FOCUS_CONTRAST_RULE,
+      status: 'unmeasurable',
+      threshold: FOCUS_CONTRAST_THRESHOLD,
+      at: mark,
+      say: `focus indicator pixels at ${mark} are invalid or mismatched (${FOCUS_CONTRAST_RULE})`,
+    }
+  }
+  return evaluateFocusIndicator({ mark, noticed: noticed(before, after, line), ...options })
 }
 /** There is no such element, or nothing there can be so but these, which are not drawn. */
 export interface Nothing { readonly missing: boolean; readonly unseen: readonly string[] }
@@ -209,5 +309,16 @@ export async function inState(stage: Stage, { state, at, scale: wanted }: Asked)
     flaws.push(...wrongIn(state, group.flatMap(one => touched([one], one.changes, state)), [...seen.measured, ...flaws], then.measured))
   }
   const { shown: [least, most], ...sheet } = await sets(browser, cells)
-  return { tried, flaws, broken, left: found.able.slice(MOST).map(a => a.mark), unseen: found.unseen, picture: { ...sheet, shown: [least * scale, most * scale] } }
+  const focusChecks = state === 'focus'
+    ? tried.map(one => evaluateFocusIndicator({
+      mark: one.mark, noticed: one.noticed, moves: one.moves, typed: one.typed,
+      obscured: flaws.some(f => (f.check === 'covered' || f.check === 'covered.word') && f.at?.split(' > ')[0] === one.mark),
+    }))
+    : undefined
+  return {
+    tried, flaws, broken,
+    ...(focusChecks === undefined ? {} : { focusChecks }),
+    left: found.able.slice(MOST).map(a => a.mark), unseen: found.unseen,
+    picture: { ...sheet, shown: [least * scale, most * scale] },
+  }
 }

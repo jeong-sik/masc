@@ -32,5 +32,6 @@ export function written(value: number): Share {
   return [Math.round(value * whole), whole]
 }
 
-export const atMost = ([a, ofA]: Share, [b, ofB]: Share): boolean => BigInt(a) * BigInt(ofB) <= BigInt(b) * BigInt(ofA)
+export const atMost = ([a, ofA]: Share, [b, ofB]: Share): boolean =>
+  ofA > 0 && ofB > 0 && BigInt(a) * BigInt(ofB) <= BigInt(b) * BigInt(ofA)
 export const toNumber = ([parts, whole]: Share): number => parts / whole

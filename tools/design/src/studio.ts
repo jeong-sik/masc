@@ -1,14 +1,19 @@
 // Draws a sheet and tells its author what came of it.
+import { type A11yCheck, evaluateSemanticA11y } from './a11y.ts'
 import type { Browser } from './eyes/browser.ts'
 import { allOf, asWritten, draw, type Drawing, type Frame, type Region, type Seen, TALLEST } from './eyes/look.ts'
 import { between } from './between.ts'
+import { type BriefFinding, checkBriefFidelity } from './brief.ts'
 import { type Cased, type Cases, inCases } from './cases.ts'
 import { type Asset, compose, type Composed, type Cut, face } from './compose.ts'
 import { toCss } from './css.ts'
 import { toWoff2 } from './cut.ts'
 import type { Part } from './expand.ts'
 import { families } from './faces.ts'
-import type { FontStore, Lacking, Unfetched } from './fonts.ts'
+import {
+  type CustomFontAsset, type CustomFontReport, type FontLoadStatus, type FontStore, type Lacking,
+  mergeCustomReport, type Unfetched, withCustomFonts,
+} from './fonts.ts'
 import type { Foundation, Keep } from './foundation.ts'
 import { fold, folded, type Sized } from './board.ts'
 import { ground } from './ground.ts'
@@ -31,15 +36,25 @@ export interface Job extends Page {
   readonly parts: readonly Part[]
   readonly assets: ReadonlyMap<string, Asset>
   readonly frames: readonly Frame[]
+  /** Uploaded custom/brand font assets resolved before Google Fonts. */
+  readonly fonts?: readonly CustomFontAsset[]
+  /** Design brief used for deterministic fact-fidelity verification on non-specimen pages. */
+  readonly brief?: string
 }
 
 export interface Font {
   readonly asked: string
   readonly drew: string
+  /** Browser-used platform families for words requesting this family, ordered by glyph count. */
+  readonly used?: readonly string[]
   /** Its letters are inside the page, so it looks the same everywhere. */
   readonly carried: boolean
   /** Somebody wrote its name. Any other is what a browser takes for words that no style gives a font. */
   readonly named: boolean
+  /** Load status when resolved from uploaded custom/brand font assets. */
+  readonly status?: FontLoadStatus
+  /** Diagnostic detail for corrupt, partial_fallback, or partial_hangul_fallback custom fonts. */
+  readonly detail?: string
 }
 
 export interface Shown { readonly seen: Seen; readonly picture: Buffer; readonly glance: Buffer }
@@ -68,6 +83,10 @@ export interface Made extends Omit<Composed, 'drawn' | 'leaving' | 'outside'> {
   readonly unused: readonly string[]
   /** The addresses that it would fetch from outside, whether they were left out of it or the browser asked for them. */
   readonly refused: readonly string[]
+  /** Structured a11y checks recorded separately from WCAG 2.2 house bounds (APCA and semantic checks). */
+  readonly a11y: readonly A11yCheck[]
+  /** Concrete factual entities on the page that do not appear in `brief`. */
+  readonly briefFindings: readonly BriefFinding[]
 }
 
 const SYSTEM = /^(-apple-system|blinkmacsystemfont|system-ui|ui-\w+(-\w+)?|serif|sans-serif|monospace|cursive|fantasy|math|emoji)$/i
@@ -75,6 +94,70 @@ const SYSTEM = /^(-apple-system|blinkmacsystemfont|system-ui|ui-\w+(-\w+)?|serif
 const same = (asked: string, drew: string) => {
   const plain = (name: string) => name.toLowerCase().replace(/[\s_-]/g, '')
   return plain(drew).startsWith(plain(asked)) || plain(asked).startsWith(plain(drew))
+}
+
+/**
+ * Classifies a custom/brand font family by combining static font-load status
+ * with the platform font families actually reported by the browser.
+ * Cleanly distinguishes `loaded`, `partial_fallback`, `partial_hangul_fallback`, and `corrupt`.
+ */
+export function classifyCustomFontUsage(
+  asked: string,
+  drew: readonly string[],
+  report: CustomFontReport,
+): { readonly status: FontLoadStatus; readonly drew: string; readonly used: readonly string[]; readonly detail?: string } {
+  const own = drew.find(d => same(asked, d))
+  const others = drew.filter(d => !same(asked, d))
+  if (report.status === 'corrupt') {
+    return {
+      status: 'corrupt',
+      drew: drew[0] ?? '',
+      used: drew,
+      ...(report.detail === undefined ? {} : { detail: report.detail }),
+    }
+  }
+  if (own === undefined) {
+    // A valid custom font that covered 0 glyphs of the requested text (e.g. a
+    // Latin-only font on Hangul-only text, or a Hangul-only font on Latin-only
+    // text) leaves Chromium rendering exclusively with the fallback family.
+    // Keep this distinct from corrupt font load failure.
+    if (
+      (report.status === 'partial_hangul_fallback' || report.status === 'partial_fallback')
+      && report.covered === false
+      && drew.length > 0
+    ) {
+      return {
+        status: report.status,
+        drew: drew[0]!,
+        used: drew,
+        ...(report.detail === undefined ? {} : { detail: report.detail }),
+      }
+    }
+    const fallback = drew[0]
+    return {
+      status: 'corrupt',
+      drew: fallback ?? '',
+      used: drew,
+      detail: fallback ? `browser did not use "${asked}" and fell back to "${fallback}"` : (report.detail ?? `browser did not render with "${asked}"`),
+    }
+  }
+  if (report.status === 'partial_hangul_fallback' || report.status === 'partial_fallback') {
+    return {
+      status: report.status,
+      drew: own,
+      used: drew,
+      ...(report.detail === undefined ? {} : { detail: report.detail }),
+    }
+  }
+  if (others.length > 0) {
+    return {
+      status: 'partial_fallback',
+      drew: own,
+      used: drew,
+      detail: `browser fell back to ${others.join(', ')} for uncovered glyphs`,
+    }
+  }
+  return { status: 'loaded', drew: own, used: drew }
 }
 
 export interface Scaled extends Sized {
@@ -104,13 +187,20 @@ export const fineness = ({ frame, whole }: Pick<Seen, 'frame' | 'whole'>): numbe
 /** At so many more widths a page is measured, and at none when it is longer than this, in px. */
 const MOST_BETWEEN = 4, LONGEST = 8000
 
-const rules = (cuts: readonly Cut[], leads: Leads, packed: boolean) => [...cuts.map(c => face(c, packed ? toWoff2(c.data) : undefined)), ...leadRules(leads)].join('\n')
+const rules = (cuts: readonly Cut[], leads: Leads, packed: boolean) =>
+  [...cuts.map(c => face(c, packed && c.format !== 'woff2' ? toWoff2(c.data) : undefined)), ...leadRules(leads)].join('\n')
 /** What a drawing of this job can keep. A specimen keeps no promise about a page. */
 const heldIn = ({ foundation, specimen }: Job): readonly Keep[] => (foundation?.read.promises ?? []).filter(promise => !specimen || isJudged(promise))
 /** The axes that a sheet moves by their own names. */
 const axesIn = (text: string) => [...new Set([...text.matchAll(/["']([A-Za-z]{4})["']\s+-?[\d.]/g)].map(m => m[1]!))]
 
-interface Dressed { readonly cuts: readonly Cut[]; readonly unfetched: readonly Unfetched[]; readonly lacking: readonly Lacking[]; readonly leads: Leads }
+interface Dressed {
+  readonly cuts: readonly Cut[]
+  readonly unfetched: readonly Unfetched[]
+  readonly lacking: readonly Lacking[]
+  readonly custom: readonly CustomFontReport[]
+  readonly leads: Leads
+}
 
 export function openHand(browser: Browser, fonts: FontStore): Hand {
   const css = ({ foundation }: Job) => (foundation ? toCss(foundation.read, foundation.values) + ground(foundation.values) : '')
@@ -118,10 +208,11 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
 
   /** Lays the sheet out at each frame, brings in the fonts it asks for there, and does the work. The first one can name `more` frames, which are only seen. */
   const drawn = async <T, R>(job: Job, at: (drawing: Drawing, seen: Seen, dress: (frame: Frame) => Promise<void>, composed: Composed) => Promise<T>, end: (drawing: Drawing, composed: Composed, all: readonly T[], dressed: Dressed) => Promise<R>, more?: (first: Seen) => { readonly frames: readonly Frame[]; readonly glimpsed: (seen: Seen) => void }): Promise<R> => {
+    const activeFonts = job.fonts?.length ? withCustomFonts(fonts, job.fonts) : fonts
     const composed = compose({ html: job.html, lang: job.lang, css: css(job), parts: job.parts, assets: job.assets }), drawing = await draw(browser, composed.drawn)
     try {
       const all: T[] = [], source = written(job), letters = lettersOf([job.html, ...job.parts.map(p => p.html)]), axes = axesIn(source)
-      const cuts = new Map<string, Cut>(), unfetched = new Map<string, Unfetched>(), lacking = new Map<string, Lacking>(), asked = new Set<string>()
+      const cuts = new Map<string, Cut>(), unfetched = new Map<string, Unfetched>(), lacking = new Map<string, Lacking>(), custom = new Map<string, CustomFontReport>(), asked = new Set<string>()
       let leads: Leads = new Map()
       const dress = async (frame: Frame): Promise<void> => {
         // Lines that are set in another font can end elsewhere and ask for more.
@@ -131,10 +222,11 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
           const before = cuts.size
           for (const used of wanted) {
             asked.add(JSON.stringify(used))
-            const worn = await fonts.wear(used, letters, axes)
+            const worn = await activeFonts.wear(used, letters, axes)
             for (const c of worn.cuts) cuts.set(`${c.family}|${c.weight}|${c.italic}`, c)
             for (const u of worn.unfetched) unfetched.set(u.family, u)
             for (const l of worn.lacking) lacking.set(l.family, l)
+            for (const r of worn.custom ?? []) custom.set(r.family.toLowerCase(), mergeCustomReport(custom.get(r.family.toLowerCase()), r))
           }
           if (cuts.size === before) return
           await drawing.carry(rules([...cuts.values()], leads, false))
@@ -154,7 +246,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
         // The frame that was asked for last stays the last one, since the fonts are read from it.
         for (const other of also?.frames ?? []) also!.glimpsed(await see(other))
       }
-      return await end(drawing, composed, all, { cuts: [...cuts.values()], unfetched: [...unfetched.values()], lacking: [...lacking.values()], leads })
+      return await end(drawing, composed, all, { cuts: [...cuts.values()], unfetched: [...unfetched.values()], lacking: [...lacking.values()], custom: [...custom.values()], leads })
     } finally { await drawing.close() }
   }
 
@@ -172,12 +264,65 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
           // Only a page that is cut into columns has to be put together again.
           return { seen, picture, glance: columns > 1 ? (await fold(browser, { picture, width, height })).picture : scale === fine ? picture : await drawing.picture(undefined, scale) }
         },
-        async (drawing, { drawn: page, leaving, parts, misplaced, vain, stilled, outside, missing }, shown, { cuts, unfetched, lacking, leads }): Promise<Made> => {
+        async (drawing, { drawn: page, leaving, parts, misplaced, vain, stilled, outside, missing }, shown, { cuts, unfetched, lacking, custom, leads }): Promise<Made> => {
           const all = [...shown.map(s => s.seen), ...glimpsed].sort((a, b) => a.frame.width - b.frame.width), values: Values = job.foundation?.values ?? new Map(), carried = new Set(cuts.map(c => c.family.toLowerCase())), names = written(job).toLowerCase()
+          const customByFamily = new Map(custom.map(r => [r.family.toLowerCase(), r]))
+          const seenCustom = new Set<string>()
+          const resolvedFonts: Font[] = (await drawing.fonts()).map(({ asked, drew }): Font => {
+            const report = customByFamily.get(asked.toLowerCase())
+            const named = SYSTEM.test(asked) || names.includes(asked.toLowerCase())
+            if (report) {
+              seenCustom.add(asked.toLowerCase())
+              const classified = classifyCustomFontUsage(asked, drew, report)
+              return {
+                asked, drew: classified.drew, used: classified.used,
+                carried: carried.has(asked.toLowerCase()) && classified.status !== 'corrupt',
+                named, status: classified.status,
+                ...(classified.detail === undefined ? {} : { detail: classified.detail }),
+              }
+            }
+            const own = drew.find(d => same(asked, d))
+            return { asked, drew: own ?? drew[0] ?? '', used: drew, carried: carried.has(asked.toLowerCase()) && own !== undefined, named }
+          })
+          // Surface custom font load results even when the family sat later in a fallback stack.
+          for (const report of custom) {
+            if (seenCustom.has(report.family.toLowerCase())) continue
+            resolvedFonts.push({
+              asked: report.family,
+              drew: report.status === 'corrupt' ? '' : report.family,
+              used: report.status === 'corrupt' ? [] : [report.family],
+              carried: carried.has(report.family.toLowerCase()) && report.status !== 'corrupt',
+              named: true,
+              status: report.status,
+              ...(report.detail === undefined ? {} : { detail: report.detail }),
+            })
+          }
+          const apcaSeen = new Map<string, A11yCheck>()
+          for (const one of all) {
+            for (const m of one.measured) {
+              if (!m.apca || m.meant !== undefined) continue
+              const key = `${m.apca.id}|${m.apca.at ?? ''}|${m.apca.status}|${m.apca.measured ?? ''}`
+              if (!apcaSeen.has(key)) apcaSeen.set(key, m.apca)
+            }
+          }
+          const semanticSeen = new Map<string, A11yCheck>()
+          const failedSemanticIds = new Set<string>()
+          if (!specimen) {
+            for (const one of all) {
+              for (const check of evaluateSemanticA11y(one.facts.a11y)) {
+                if (check.status !== 'pass') failedSemanticIds.add(check.id)
+                const key = `${check.id}|${check.at ?? ''}|${check.status}|${check.measured ?? ''}|${check.say}`
+                if (!semanticSeen.has(key)) semanticSeen.set(key, check)
+              }
+            }
+          }
+          const semantic = [...semanticSeen.values()].filter(c => c.status !== 'pass' || !failedSemanticIds.has(c.id))
+          const a11y: A11yCheck[] = [...apcaSeen.values(), ...semantic]
+          const briefFindings = !specimen && job.brief?.trim() ? checkBriefFidelity(page, job.brief) : []
           return {
             specimen, crowded: job.foundation ? sayCrowded(job.foundation, leads) : [],
             // A family draws the letters that it has, which can be the fewer ones on a page.
-            fonts: (await drawing.fonts()).map(({ asked, drew }) => { const own = drew.find(d => same(asked, d)); return { asked, drew: own ?? drew[0] ?? '', carried: carried.has(asked.toLowerCase()) && own !== undefined, named: SYSTEM.test(asked) || names.includes(asked.toLowerCase()) } }),
+            fonts: resolvedFonts,
             stray: specimen ? [] : strays(await drawing.styles(), values),
             page: leaving(rules(cuts, leads, true)),
             shown, parts, misplaced, vain, stilled, missing, unfetched, lacking, carried: [...carried],
@@ -187,6 +332,8 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
             // What a part is given is only in the page, and a part that stands nowhere is not in it.
             unused: job.foundation && !specimen ? unused([page, ...job.parts.map(p => p.html)].join('\n'), job.foundation.read) : [],
             refused: [...new Set([...outside.map(asWritten), ...drawing.refused])],
+            a11y,
+            briefFindings,
           }
         },
         // Where its widths turn is tested with the engine, and no author could mend it.

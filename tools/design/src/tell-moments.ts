@@ -87,8 +87,11 @@ export function tellMoments(frame: string, at: string | undefined, { moves, ends
     const calm = often.filter(m => !unseen.includes(m) && !flashes.some(f => f.by.includes(m)))
     return [
       ...(often.length ? [] : [`nothing changes often enough to flash more than ${FLASHES} times a second (WCAG 2.3.1)`]),
-      ...flashes.map(({ from, near, by, times: often, area }) => `${!by.length ? `around ${these([near])} there are` : areMany(by) ? `${these(by)} make up to` : `${these(by)} makes`} ${often} flashes of light in the second after ${time(from)}, on ${count(area)}px² within ${FIELD}` +
-        `${area > SMALL ? `, which can bring on a seizure; more than ${FLASHES} are safe on up to ${count(SMALL)}px² only` : ', and that is little enough to be safe'} (WCAG 2.3.1)`),
+      ...flashes.map(({ near, by, times: often, area, kind, window }) => {
+        const what = kind === 'red' ? 'saturated red flashes' : kind === 'both' ? 'flashes of light and saturated red' : 'flashes of light'
+        return `${!by.length ? `around ${these([near])} there are` : areMany(by) ? `${these(by)} make up to` : `${these(by)} makes`} ${often} ${what} in ${time(window.from_ms)}..${time(window.to_ms)}, on ${count(area)}px² within ${FIELD}` +
+          `${area > SMALL ? `, which can bring on a seizure; more than ${FLASHES} are safe on up to ${count(SMALL)}px² only` : ', and that is little enough to be safe'} (WCAG 2.2 2.3.1)`
+      }),
       ...(calm.length ? [`${these(calm)} ${areMany(calm) ? 'change often, and make' : 'changes often, and makes'} no more than ${FLASHES} flashes of light in a second (WCAG 2.3.1)`] : []),
       ...(unseen.length ? [`${these(unseen)} ${areMany(unseen) ? 'change' : 'changes'} often too, and whether that flashes was not looked at; look at one element alone`] : []),
     ]

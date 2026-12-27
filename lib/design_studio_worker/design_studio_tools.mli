@@ -12,6 +12,13 @@ type given_foundation =
 
 type picture_file = { called : string; file : string  (** In the shared folder. *) }
 
+type font_file = {
+  family : string;
+  file : string;  (** In the shared folder. *)
+  weight : string option;
+  italic : bool;
+}
+
 type draw = {
   design : string;
   page : string option;  (** None: as in [from], or else a foundation alone. *)
@@ -19,6 +26,7 @@ type draw = {
   foundation : given_foundation option;
   parts : (string * string) list option;
   pictures : picture_file list option;
+  fonts : font_file list option;
   frames : string list option;
   lang : string option;
   from : int option;

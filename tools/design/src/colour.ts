@@ -10,7 +10,8 @@ const DIGITS = 4
 /** A number as CSS gets it, without the noise of arithmetic. */
 export const fine = (n: number): number => Number(n.toFixed(DIGITS))
 const clamp = (n: number, low: number, high: number) => Math.min(high, Math.max(low, n))
-const toLinear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+/** Linearizes an sRGB channel in [0, 1] per IEC 61966-2-1 / WCAG 2.2. */
+export const toLinear = (v: number): number => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
 const toGamma = (v: number) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055)
 
 // The matrices are those of CSS Color 4 for OKLab and linear sRGB.
@@ -131,4 +132,77 @@ export function clear(colour: Colour, ground: Colour, least: number): Colour {
 export function distance(one: Rgb, other: Rgb): number {
   const a = toOklab(one), b = toOklab(other)
   return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
+}
+
+// -- APCA-W3 0.0.98G-4g perceptual lightness contrast (Lc). --
+
+export const APCA_VERSION = 'APCA-W3 0.0.98G-4g'
+
+const APCA_TRC = 2.4
+const APCA_RCO = 0.2126729, APCA_GCO = 0.7151522, APCA_BCO = 0.0721750
+const APCA_BLK_THRS = 0.022, APCA_BLK_CLMP = 1.414
+const APCA_DELTA_Y_MIN = 0.0005
+const APCA_NORM_BG = 0.56, APCA_NORM_TXT = 0.57
+const APCA_REV_BG = 0.65, APCA_REV_TXT = 0.62
+const APCA_SCALE_BOW = 1.14, APCA_SCALE_WOB = 1.14
+const APCA_LO_BOW_OFFSET = 0.027, APCA_LO_WOB_OFFSET = 0.027
+const APCA_LO_CLIP = 0.1
+
+const isUnitRgb = (rgb: Rgb): boolean => rgb.every(v => Number.isFinite(v) && v >= 0 && v <= 1)
+const apcaSoftClamp = (y: number): number => (y > APCA_BLK_THRS ? y : y + (APCA_BLK_THRS - y) ** APCA_BLK_CLMP)
+const apcaLuminance = ([r, g, b]: Rgb): number => APCA_RCO * (r ** APCA_TRC) + APCA_GCO * (g ** APCA_TRC) + APCA_BCO * (b ** APCA_TRC)
+
+/**
+ * Pure APCA-W3 0.0.98G-4g perceptual contrast (`Lc` in roughly [-108, +106]).
+ * Positive `Lc` indicates dark text on light background (BoW); negative `Lc`
+ * indicates light text on dark background (WoB). Returns undefined when either
+ * colour is non-finite or outside [0, 1] sRGB.
+ */
+export function apcaRgb(text: Rgb, background: Rgb): number | undefined {
+  if (!isUnitRgb(text) || !isUnitRgb(background)) return undefined
+  const txtY = apcaSoftClamp(apcaLuminance(text))
+  const bgY = apcaSoftClamp(apcaLuminance(background))
+  if (Math.abs(bgY - txtY) < APCA_DELTA_Y_MIN) return 0
+  if (bgY > txtY) {
+    const sapc = (bgY ** APCA_NORM_BG - txtY ** APCA_NORM_TXT) * APCA_SCALE_BOW
+    return (sapc < APCA_LO_CLIP ? 0 : sapc - APCA_LO_BOW_OFFSET) * 100
+  }
+  const sapc = (bgY ** APCA_REV_BG - txtY ** APCA_REV_TXT) * APCA_SCALE_WOB
+  return (sapc > -APCA_LO_CLIP ? 0 : sapc + APCA_LO_WOB_OFFSET) * 100
+}
+
+/** APCA-W3 0.0.98G-4g contrast of a Colour on an opaque ground. Returns undefined when unmeasurable. */
+export function apca(colour: Colour, ground: Colour): number | undefined {
+  if (![colour.l, colour.c, colour.h, colour.a, ground.l, ground.c, ground.h, ground.a].every(Number.isFinite)) return undefined
+  return apcaRgb(seen(colour, ground), seen(ground))
+}
+
+/** APCA-W3 0.0.98G-4g contrast of two hex colours. Returns undefined when either hex cannot be parsed. */
+export function apcaHex(textHex: string, backgroundHex: string): number | undefined {
+  const txt = fromHex(textHex), bg = fromHex(backgroundHex)
+  if (!txt || !bg) return undefined
+  return apca(txt, bg)
+}
+
+// -- WCAG 2.3.1 saturated red flash channel metrics. --
+
+/** WCAG 2.2 definition of saturated red: R / (R + G + B) >= 0.8. */
+export const RED_SATURATION = 0.8
+/** WCAG 2.2 red flash scale factor: (R - G - B) * 320, with threshold > 20. */
+export const RED_SCALE = 320
+export const RED_DELTA = 20
+
+export interface RedSample {
+  /** Clamped non-negative (R - G - B) * 320 in linearized sRGB. */
+  readonly value: number
+  /** True when R / (R + G + B) >= 0.8 in linearized sRGB. */
+  readonly saturated: boolean
+}
+
+export function redFlashSample([red, green, blue]: Rgb): RedSample {
+  const r = toLinear(red), g = toLinear(green), b = toLinear(blue), sum = r + g + b
+  return {
+    value: Math.max(0, (r - g - b) * RED_SCALE),
+    saturated: sum > 0 && r / sum >= RED_SATURATION,
+  }
 }

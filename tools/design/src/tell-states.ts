@@ -19,7 +19,7 @@ const KINDS: Readonly<Record<State, string>> = {
   open: 'details, dialog, popover or aria-expanded (the list of a select is drawn by the system)', checked: 'checkbox, radio, switch or tab', disabled: 'button or field', wrong: 'field',
 }
 const FEW_WORDS = 20, FEW_CHANGES = 4, FEW_FLAWS = 8
-// WCAG 2.2: 2.4.13, between the same points with the focus and without it.
+// WCAG 2.2: 2.4.11/2.4.13, between the same points with the focus and without it.
 const CLEAR = 3
 const BUBBLE = ', but for a bubble of the browser when the form is sent'
 
@@ -52,7 +52,7 @@ const speaks = ({ changes: { laid } }: Tried): boolean => laid.things.some(({ wa
 /** What is seen of the state, and is not enough. */
 function lacking(state: State, one: Tried): string | undefined {
   const { noticed: { contrast }, moves, bubble } = one, by = `${Math.floor(contrast * 10) / 10}:1`
-  if (state === 'focus' && contrast < CLEAR && !moves.length) return `the focus is hard to see: it changes what is there by ${by}, and ${CLEAR}:1 is clear (WCAG 2.4.13)`
+  if (state === 'focus' && contrast < CLEAR && !moves.length) return `the focus is hard to see: it changes what is there by ${by}, and ${CLEAR}:1 is clear (WCAG 2.4.11/2.4.13)`
   if (state === 'checked' && contrast < CLEAR && !moves.length) return `checked and unchecked are hard to tell apart: they differ by ${by}, and ${CLEAR}:1 is clear`
   return state === 'wrong' && !speaks(one) ? `no words say what is wrong, unless a script writes them (WCAG 3.3.1)${bubble ? BUBBLE : ''}` : undefined
 }

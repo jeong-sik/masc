@@ -4,6 +4,7 @@
 
 type part = { part : string; markup : string }
 type picture = { called : string; media : string; bytes : string }
+type font = { family : string; media : string; bytes : string; weight : string option; italic : bool }
 
 type t = {
   lang : string;
@@ -11,6 +12,7 @@ type t = {
   sheet : string;
   parts : part list;
   pictures : picture list;
+  fonts : font list;
 }
 
 val sha : string Argument_shape.t
@@ -26,6 +28,12 @@ val part_name : string Argument_shape.t
 
 val picture_name : string Argument_shape.t
 (** [loaf.webp] *)
+
+val font_family : string Argument_shape.t
+(** [Pretendard], [SUIT Variable]: safe CSS family name, not a generic keyword. *)
+
+val font_weight : string Argument_shape.t
+(** [400], [100 900]: a CSS weight or ascending range from 1 to 1000. *)
 
 (** {1 Where they are kept} *)
 

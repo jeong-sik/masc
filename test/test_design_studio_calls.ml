@@ -103,6 +103,52 @@ let pictures_come_out_of_the_shared_folder ~sw folder =
            (ok (Words.get run.kit.kept draft.words)).pictures)) (drafts run);
   numbers "one draft" [ 1 ] (kept run)
 
+let fonts_come_out_of_the_shared_folder ~sw folder =
+  let shared = Filename.concat folder "shared" in
+  let woff2 = "wOF2\x00\x01\x00\x00\x00\x00\x00\x30\x00\x01\x00\x00" ^ String.make 32 '\000' in
+  let bad_woff2 = "wOF2\x00\x01\x00\x00\x00\x00\x00\x40\x00\x01\x00\x00" ^ String.make 32 '\000' in
+  let ttf = "\x00\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00" ^ String.make 16 '\000' in
+  let otf = "OTTO\x00\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00" ^ String.make 16 '\000' in
+  Sys.mkdir shared 0o700;
+  List.iter (fun (name, bytes) ->
+      Out_channel.with_open_bin (Filename.concat shared name) (fun out -> output_string out bytes))
+    [ "pretendard.woff2", woff2; "bad.woff2", bad_woff2; "pretendard-bold.ttf", ttf; "suit.otf", otf;
+      "notes.txt", "no font" ];
+  let run = start ~sw folder ~shared in
+  let entry ?weight ?italic family file =
+    `Assoc (
+      [ "family", string family; "file", string file ]
+      @ Option.to_list (Option.map (fun w -> "weight", string w) weight)
+      @ Option.to_list (Option.map (fun it -> "italic", `Bool it) italic)) in
+  let with_fonts entries = call run "design_draw" (("fonts", `List entries) :: first) in
+  List.iter (fun (what, entries) -> Alcotest.(check bool) what true (with_fonts entries).refused) [
+    "two with one face", [ entry "Pretendard" "pretendard.woff2"; entry "pretendard" "pretendard.woff2" ];
+    "a file that is not there", [ entry "Pretendard" "missing.woff2" ];
+    "a file that is no font", [ entry "Pretendard" "notes.txt" ];
+    "a corrupt woff2 header", [ entry "Pretendard" "bad.woff2" ];
+    "a file of somewhere else", [ entry "Pretendard" "../kept" ];
+    "a reserved generic family", [ entry "serif" "pretendard.woff2" ];
+    "an unsafe family name", [ entry "Bad\"; }" "pretendard.woff2" ];
+    "a descending weight range", [ entry ~weight:"700 400" "Pretendard" "pretendard.woff2" ] ];
+  numbers "nothing is kept" [] (kept run);
+  let valid = [
+    entry ~weight:"45 920" "Pretendard" "pretendard.woff2";
+    entry ~weight:"700" "Pretendard" "pretendard-bold.ttf";
+    entry ~weight:"400" ~italic:true "SUIT" "suit.otf" ] in
+  Alcotest.(check bool) "valid woff2, ttf and otf" false (with_fonts valid).refused;
+  let stored_fonts n =
+    let draft = List.find (fun (d : Drafts.t) -> d.n = n) (drafts run) in
+    (ok (Words.get run.kit.kept draft.words)).fonts in
+  texts "their bytes are kept with the draft" [ woff2; ttf; otf ]
+    (List.map (fun (font : Words.font) -> ok (Bytes.get run.kit.kept font.bytes)) (stored_fonts 1));
+  texts "their media types are detected from magic bytes" [ "font/woff2"; "font/ttf"; "font/otf" ]
+    (List.map (fun (font : Words.font) -> font.media) (stored_fonts 1));
+  Alcotest.(check bool) "from inherits fonts" false
+    (call run "design_draw" [ "design", string "slow-bread"; "page", string "<p>빵</p>"; "from", `Int 1 ]).refused;
+  texts "inherited fonts stay the same" [ "Pretendard"; "Pretendard"; "SUIT" ]
+    (List.map (fun (font : Words.font) -> font.family) (stored_fonts 2));
+  numbers "two drafts" [ 2; 1 ] (kept run)
+
 let a_page_is_kept_without_the_engine ~sw folder =
   let broken = start ~sw folder ~begins:(fun _ () -> Error "node is not on PATH") in
   let told = call broken "design_draw" (List.remove_assoc "foundation" first) in
@@ -349,6 +395,7 @@ let () =
       test "is not kept when it is refused" a_refusal_keeps_nothing;
       test "is kept as a design with its first draft" a_design_comes_with_its_first_draft;
       test "has its pictures" pictures_come_out_of_the_shared_folder;
+      test "has its fonts" fonts_come_out_of_the_shared_folder;
       test "is kept without the engine" a_page_is_kept_without_the_engine;
       test "is not lost while the engine starts" an_engine_that_is_slow_to_start_loses_nothing ];
     "together", [

@@ -114,7 +114,7 @@ Figma 프로토타입은 정적 벡터 아트보드를 화살표로 이어 붙�
 **무JS 단일 파일 구현 원리**:
 1. 모든 화면을 `<section id="screen-<id>" class="ds-screen" [data-entry]>`로 한 문서 안에 넣는다. 공유 `foundation.css`, `ground.css`, `parts` 스타일, 서브셋 글꼴, `data:` 그림은 한 번만 싣는다.
 2. 화면별 작성자 `<style>`은 `@scope (#screen-<id>)`로 감싸 다른 화면 스타일과 섞이지 않게 막는다.
-3. 빌드 시 `data-go="<id>"` 속성이 붙은 링크·버튼을 `<a href="#screen-<id>">`로 변환한다.
+3. 빌드할 때 화면 목록에서 목적지를 확인한다. 내보낸 파일에는 `<a data-go="next" href="#screen-next">`처럼 같은 문서 안의 주소를 넣는다. 보드에서 열 때도 이 화면 목록과 목적지를 쓴다(C5).
 4. 순수 CSS만으로 활성 화면을 전환한다.
    ```css
    .ds-screen { display: none; }
@@ -124,7 +124,7 @@ Figma 프로토타입은 정적 벡터 아트보드를 화살표로 이어 붙�
 5. `compose.ts:62`의 `SEALED` CSP(`default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; base-uri 'none'; form-action 'none'`)를 한 글자도 바꾸지 않는다.
 6. **정직한 한계와 `Loss` 기록**:
    - 순수 HTML·CSS 파일에서는 `<form data-go="next">` 제출을 검증 통과 시에만 `#screen-next`로 이동시키는 조건부 분기를 JS 없이 완전히 흉내 낼 수 없다.
-   - 대신 `form:invalid [data-go-submit]`을 비활성 표시(`pointer-events: none`)하고 `form:valid`일 때 `<a href="#screen-next">`가 열리게 변환한다.
+   - 필수 항목이 비어 있으면 입력 안내와 `<button type="button" disabled>`를 보여 준다. 이동 링크는 기본적으로 `display: none`으로 숨긴다. `form:valid`일 때만 버튼과 안내를 숨기고 링크를 표시한다. [포인터 입력만 차단하면 Tab으로 링크에 갈 수 있다](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/pointer-events#description).
    - 복잡한 조건 분기나 `data-go-back` 이력 스택은 `Loss` 원장(`tools/design/src/loss.ts:13-21`)에 `in: "prototype.html", outcome: "approximated"`로 기록한다. 실제 검증은 `design_look flow`가 담당한다.
 
 ### C5. 보드 인터랙티브 미리보기 계약
@@ -132,8 +132,11 @@ Figma 프로토타입은 정적 벡터 아트보드를 화살표로 이어 붙�
 - **기본 화면 유지**: `DesignChoose`(`design-choose.ts`)와 `DesignDraft`(`design-draft.ts`)의 기본 비교 화면은 지금처럼 정적 WebP(`DesignStage`)다. 휴대폰 5분 선택(RFC §6)과 좌표 기반 `DesignPins`가 깨지지 않는다.
 - **화면 전환기**: 멀티스크린 시안은 `DesignFrames` 옆에 `DesignScreens` 선택기를 띄워 각 화면의 WebP를 같은 자리에서 넘겨 본다.
 - **선택적 「프로토타입 체험」 패널**:
-  - 사용자가 「프로토타입 체험」을 열면 보드가 `lane_operator`의 기존 조각 전송 길(`design_studio_operator.ml:122-129`, `Reads_only`, 1MB 청크 + SHA-256 검증)로 `prototype.html` 바이트를 받아온다. MASC 본체에 새 HTTP 경로를 만들지 않는다(RFC §7).
-  - 받아온 HTML은 격리된 iframe 안에서만 띄운다.
+  - 현재 `design_studio_operator.ml`의 `Picture`는 발행한 tar와 그림만 읽는다. HTML을 요청할 때는 같은 `lane_operator`에 C5 전용 읽기 동작 `prototype`을 추가한다. 새 HTTP 경로는 만들지 않는다.
+  - 사용자가 고른 디자인과 판 번호로 릴리스를 찾는다. 워커는 그 릴리스의 tar에서 `<design>/prototype.html`만 읽는다. 파일의 크기와 SHA-256을 `release.json`의 해당 항목과 대조한다. 임의의 경로나 해시로 다른 파일을 요청할 수 없다. 발행 전에는 정적 화면을 보여 준다.
+  - 조각 하나는 인코딩 전 최대 768 KiB, base64로 최대 1 MiB다. 보드는 같은 판의 같은 파일을 순서대로 받아 전체 크기와 SHA-256을 확인한다. 파일이 없거나 일치하지 않으면 정적 화면과 이유를 보여 준다. 도중에 다른 판을 열면 늦게 도착한 응답은 버린다.
+  - [`srcdoc` 안에서 상대 주소의 기준은 부모 문서다](https://html.spec.whatwg.org/multipage/urls-and-fetching.html#fallback-base-url). 검증을 마친 뒤 보드에 표시할 사본에서만 C4의 이동 링크를 [`about:srcdoc#screen-next` 형식](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe#embedding_source_code_in_an_iframe)으로 만든다. 화면 목록에서 확인한 `data-go`만 사용한다. 내려받는 파일과 `base-uri 'none'`은 그대로 둔다.
+  - 보드용 사본은 격리된 iframe 안에서만 띄운다.
     ```html
     <iframe sandbox="" srcdoc="..." title="인터랙티브 프로토타입"></iframe>
     ```
@@ -183,7 +186,7 @@ RFC D6("판정은 증명된 코드가 한다")에 따라 플로우 그래프의 
 | `lib/design_studio_worker/design_studio_exports.ml:154-187` | `how` 형상에 `flow` 추가, `draw`·`edit`에 `screens` 추가 |
 | `lib/design_studio_worker/design_studio_look.ml:56-64` | `Protocol.how` 매치에 `In_flow` 분기 추가 |
 | `lib/design_studio_worker/design_studio_pieces.ml` | `screens`를 `A_screen` 조각으로 변환 |
-| `lib/design_studio_worker/design_studio_operator.ml:22-53` | `prototype` HTML 청크 읽기(기존 `Picture`와 동일 `Reads_only` 경로) |
+| `lib/design_studio_worker/design_studio_operator.ml`, `design_studio_carried.ml` | `Reads_only`에 `prototype`을 추가해 선택한 릴리스의 HTML을 확인하고 조각으로 돌려준다(C5). |
 
 ### TypeScript 엔진·대시보드·문서 지점
 
@@ -216,6 +219,12 @@ RFC D6("판정은 증명된 코드가 한다")에 따라 플로우 그래프의 
 - **다음 PR로 미루는 이유**:
   - **PR 2 (`carry.ts` 무JS `prototype.html` + `DesignRecordsLaws` `A_screen`)**: 릴리스 포맷과 SemVer 판 규칙을 독립 검증한다.
   - **PR 3 (보드 `DesignScreens` 전환기 + `sandbox=""` 인터랙티브 미리보기)**: PR 2의 `prototype.html` 산출물 위에서 대시보드 E2E 시험과 함께 올린다.
+
+PR 2와 PR 3은 같은 여정을 내려받은 파일과 보드에서 각각 확인한다.
+
+1. 첫 화면에서 다음 화면을 열고 돌아온다. 매번 화면이 한 개만 보이고 추가 문서 요청이 없어야 한다. 보드에서는 부모 주소와 선택한 판도 그대로여야 한다.
+2. 필수 입력이 비었거나 형식이 틀리면 클릭과 Tab·Enter 모두 다음 화면을 열 수 없어야 한다. 올바르게 입력한 뒤에는 두 방법으로 이동할 수 있어야 한다.
+3. 보드에서는 조각이 둘 이상인 파일을 연다. 파일 누락, 조각 누락, 다른 판의 늦은 응답과 정상 응답을 구분한다. 선택한 판의 검증이 끝났을 때만 미리보기가 열린다.
 
 ## 8. 위험과 아직 모르는 것
 

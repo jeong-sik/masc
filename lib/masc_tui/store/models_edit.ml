@@ -30,6 +30,7 @@ type t =
     }
   | Limit_order of { order : string; tokens : int option }
   | Remove_order of { order : string; keepers_to : string option }
+  | Remove_orders of string list
   | Put_keepers of { keepers : string list; order : string }
   | For_everybody of string
   | Replace_model of {
@@ -155,7 +156,8 @@ let number_now settings edit owner step =
       | Some gone when step >= gone -> step + 1
       | Some _ | None -> step)
   | Set _ | Add_step _ | Change_step _ | Drop_values _ | Move_step _ | Remove_step _
-  | New_order _ | Limit_order _ | Remove_order _ | Put_keepers _ | For_everybody _
+  | New_order _ | Limit_order _ | Remove_order _ | Remove_orders _
+  | Put_keepers _ | For_everybody _
   | Replace_model _ | Move_account _ | Keep_aside _ | Put_in_order _ | Start_from _
   | Leave_default _ | Follow_default _ ->
       step
@@ -167,7 +169,8 @@ let takes_away edit (at : at) =
   | Replace_model { service; model; _ } ->
       String.equal at.was.service service && String.equal at.was.model model
   | Set _ | Add_step _ | Move_step _ | New_order _ | Limit_order _
-  | Remove_order _ | Put_keepers _ | For_everybody _ | Move_account _ | Keep_aside _
+  | Remove_order _ | Remove_orders _
+  | Put_keepers _ | For_everybody _ | Move_account _ | Keep_aside _
   | Put_in_order _ | Start_from _ | Leave_default _ | Follow_default _ ->
       false
 
@@ -406,6 +409,13 @@ let changes settings = function
   | Remove_order { order; keepers_to } ->
       let* _ = some_or (Order_missing order) (order_named settings order) in
       Ok (remove_order settings order keepers_to)
+  | Remove_orders orders -> (
+      match List.find_opt (fun order -> Option.is_none (order_named settings order)) orders with
+      | Some gone -> Error (Order_missing gone)
+      | None ->
+          (* The last one goes first: taken back, each is written after those that stood
+             before it. *)
+          Ok (List.concat_map (fun order -> remove_order settings order None) (List.rev orders)))
   | Put_keepers { keepers; order } ->
       let* _ = some_or (Order_missing order) (order_named settings order) in
       Ok (put_keepers settings keepers order)
@@ -454,7 +464,8 @@ let passing_over settings unable = function
           Some (Leave_default { job; without = fewer })
       | (Ok _ | Error _), (Ok _ | Error _) -> None)
   | Set _ | Add_step _ | Change_step _ | Drop_values _ | Move_step _ | Remove_step _
-  | New_order _ | Limit_order _ | Remove_order _ | Put_keepers _ | For_everybody _
+  | New_order _ | Limit_order _ | Remove_order _ | Remove_orders _
+  | Put_keepers _ | For_everybody _
   | Replace_model _ | Move_account _ | Keep_aside _ | Put_in_order _ | Start_from _
   | Follow_default _ ->
       None
@@ -466,7 +477,8 @@ let agreed_to_lose = function
       | Forget_model _ | Enable_account _ | Label_account _ | Limit_account _ | Enable_job _
       | Limit_job _ )
   | Add_step _ | Change_step _ | Drop_values _ | Move_step _ | Remove_step _ | New_order _
-  | Limit_order _ | Remove_order _ | Put_keepers _ | For_everybody _ | Replace_model _
+  | Limit_order _ | Remove_order _ | Remove_orders _
+  | Put_keepers _ | For_everybody _ | Replace_model _
   | Move_account _ | Keep_aside _ | Put_in_order _ | Start_from _ | Follow_default _
   | Leave_default _ ->
       []
@@ -480,7 +492,8 @@ let afresh = function
         | Describe_model _ | Forget_model _ | Enable_account _ | Label_account _
         | Limit_account _ | Enable_job _ | Limit_job _ )
     | Add_step _ | Change_step _ | Drop_values _ | Move_step _ | Remove_step _ | New_order _
-    | Limit_order _ | Remove_order _ | Put_keepers _ | For_everybody _ | Replace_model _
+    | Limit_order _ | Remove_order _ | Remove_orders _
+    | Put_keepers _ | For_everybody _ | Replace_model _
     | Move_account _ | Keep_aside _ | Put_in_order _ | Start_from _ | Follow_default _ ) as
     edit ->
       edit

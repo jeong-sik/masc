@@ -637,6 +637,20 @@ it('keeps the focus by the order that was removed', async () => {
   expect(document.activeElement).toBe(screen.getByRole('button', { name: '새 순서' }))
 })
 
+it('removes the orders nobody uses with one press, and none that is used or was not looked for', async () => {
+  const orders = ['main', 'review', 'old', 'older', 'judged'].map((name) => makeOrder(name, [sol]))
+  const patches = [{ id: 'judge', name: 'Judge', orders: ['judged'], followsDefault: false }]
+  server.begin(at('r1', { orders, patches }))
+  open()
+  await typeSought('older')
+  expect(screen.queryByRole('button', { name: /모두 삭제/ })).toBeNull()
+  await typeSought('')
+  server.saves(at('r2', { orders: orders.filter(({ name }) => !name.startsWith('old')), patches }))
+  await press(screen.getByRole('button', { name: '2개 모두 삭제' }))
+  expect(server.sent.map(({ changes }) => changes)).toEqual([[{ change: 'remove_order', order: 'older' }, { change: 'remove_order', order: 'old' }]])
+  expect([ordersInSight(), screen.queryByRole('button', { name: /모두 삭제/ })]).toEqual([['main', 'review', 'judged'], null])
+})
+
 it('moves the Keepers of an order that is removed to one nobody uses, which is folded away until it is asked for', async () => {
   open()
   await press(within(card('review')).getByRole('button', { name: '「review」 순서 고치기' }))

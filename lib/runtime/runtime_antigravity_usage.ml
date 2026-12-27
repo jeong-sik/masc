@@ -31,62 +31,26 @@ let usage : Runtime_provider_usage_window.report Runtime_cli_usage_command.t =
 
 let error_to_string = Runtime_cli_usage_command.error_to_string usage
 
-let env_key entry =
-  match String.index_opt entry '=' with
-  | Some index -> String.sub entry 0 index
-  | None -> entry
-;;
-
-let allowed_environment_key key =
-  List.mem
-    key
-    [ "COLORTERM"
-    ; "HOME"
-    ; "LANG"
-    ; "LC_ALL"
-    ; "LC_CTYPE"
-    ; "LOGNAME"
-    ; "PATH"
-    ; "SHELL"
-    ; "SSL_CERT_DIR"
-    ; "SSL_CERT_FILE"
-    ; "TEMP"
-    ; "TERM"
-    ; "TMP"
-    ; "TMPDIR"
-    ; "TZ"
-    ; "USER"
-    ; "XDG_CACHE_HOME"
-    ; "XDG_CONFIG_HOME"
-    ; "XDG_DATA_HOME"
-    ; "XDG_RUNTIME_DIR"
-    ]
-;;
-
 (* agy starts a background self-update when it launches. A read would then
    swap the binary under the ACP sessions of running Keepers. Only the value
    "true" stops it; "1" does not.
-   The key is not on the allowlist above, so the
-   operator's own setting never reaches the child and this entry is the only one. *)
-let auto_update_disabled = "AGY_CLI_DISABLE_AUTO_UPDATE=true"
+   The key is not on {!Runtime_child_environment.base_allowlist}, so the
+   operator's own setting never reaches the child and this entry is the only
+   one.
 
-(* The read's agy inherits the account and terminal variables of this
+   The read's agy inherits only the shared OS/runtime allowlist of this
    process, never API keys, provider routing or user tool configuration.
    HOME is the read's disposable HOME, the XDG roots are left to fall under
    it, and temporary files go under [runtime_root]. *)
 let environment ~home_dir ~runtime_root =
-  let replaced =
-    [ "HOME"; "XDG_CACHE_HOME"; "XDG_CONFIG_HOME"; "XDG_DATA_HOME"; "TMPDIR"; "TMP"; "TEMP" ]
-  in
-  let inherited =
-    Unix.environment ()
-    |> Array.to_list
-    |> List.filter (fun entry ->
-      let key = env_key entry in
-      allowed_environment_key key && not (List.mem key replaced))
-  in
-  Array.of_list
-    (("HOME=" ^ home_dir) :: ("TMPDIR=" ^ runtime_root) :: auto_update_disabled :: inherited)
+  Runtime_child_environment.project_allowlist
+    ~strip:[ "XDG_CACHE_HOME"; "XDG_CONFIG_HOME"; "XDG_DATA_HOME"; "TMP"; "TEMP" ]
+    ~overrides:
+      [ "HOME", home_dir
+      ; "TMPDIR", runtime_root
+      ; "AGY_CLI_DISABLE_AUTO_UPDATE", "true"
+      ]
+    (Unix.environment ())
 ;;
 
 let read_in ~host ~cli_path ~oauth_source runtime_root =

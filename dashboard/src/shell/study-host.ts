@@ -42,7 +42,7 @@ export function StudyHost() {
           <a className="btn-primary" href=${`#${board.path}`}>${board.label}</a>
         ` : html`
           <button type="button" className="btn-primary" disabled=${!fresh || progressOf(ask).sending} onClick=${() => openQuestion(ask)}>
-            ${board ? board.label : studyButton(ask)}
+            ${fresh ? studyButton(ask) : '질문 확인 중…'}
           </button>
         `}
       </div>

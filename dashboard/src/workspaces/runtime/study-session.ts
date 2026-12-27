@@ -160,6 +160,9 @@ export async function sendRound(ask: LaneAddonAskRow, onRecorded?: (note: string
   const now = progressOf(ask)
   const current = currentQuestion(ask)
   if (!current || now.sending || !canManageWorkspaceContent(authSession.peek())) return
+  // A worker can stop while the operator is typing. Keep the open
+  // quiz's intent, but take its address only from a current worker.
+  const study = current.study ? current : ask.study && current.addon_id === undefined ? ask : null
   const complete = answersOf(current.questions, now.draft)
   if (complete.kind !== 'complete') return
   change(ask, { sending: true, error: null })
@@ -175,8 +178,8 @@ export async function sendRound(ask: LaneAddonAskRow, onRecorded?: (note: string
     // receipt still answers for this question unless access was revoked.
     const missing = fresh.kind === 'value' && !fresh.stale && !currentQuestion(ask)
     const unavailable = fresh.kind === 'failed' && !accessLost(fresh.error)
-    if (current.study && !accessLost(reply.error) && (missing || unavailable)) {
-      await checkClosedRound(current)
+    if (study && !accessLost(reply.error) && (missing || unavailable)) {
+      await checkClosedRound(study)
     }
     return
   }
@@ -186,9 +189,9 @@ export async function sendRound(ask: LaneAddonAskRow, onRecorded?: (note: string
       : `답을 기록했지만 Keeper ${reply.value.keeper}에게 전하지 못했습니다. ${reply.value.detail}`
     onRecorded?.(notice)
     if (notice !== null) pushShellToast(notice, 'error')
-    if (current.study) {
-      if (notice === null && !viewing(current)) pushShellToast('답을 기록했습니다.', 'success')
-      showRecorded(current, current.study)
+    if (study) {
+      if (notice === null && !viewing(study)) pushShellToast('답을 기록했습니다.', 'success')
+      showRecorded(study, current.study ?? null)
     } else {
       if (viewing(ask)) closeStudy()
       if (notice === null) pushShellToast('답을 기록했습니다.', 'success')

@@ -105,8 +105,21 @@ describe('an operator in another workspace tab', () => {
       const count = inboxPendingCount.value
       const outside = view.getByLabelText('진행 중인 작업')
       outside.focus()
+      // The installation has a saved question while its worker is starting.
+      open = [{ ...quiz, study: undefined }]
+      const changedAsks = { dataset: 'dashboard_observation', topic: 'installation_asks' }
+      notice(changedAsks)
+      await view.findByRole('button', { name: '답하기' })
+      let finish!: (response: Response) => void
+      nextList = new Promise<Response>(resolve => { finish = resolve })
+      notice(changedAsks)
+      const checking = await view.findByRole<HTMLButtonElement>('button', { name: '질문 확인 중…' })
+      expect(checking.disabled).toBe(true)
+      fireEvent.click(checking)
+      expect(studyWindow.peek()).toBeNull()
       open = [quiz]
-      notice({ dataset: 'dashboard_observation', topic: 'installation_asks' })
+      nextList = null
+      await act(async () => { finish(json({ asks: open })) })
       const start = await view.findByRole('button', { name: '바로 풀기' })
       expect(document.activeElement).toBe(outside)
       expect(inboxPendingCount.value).toBe(count + 1)
@@ -463,18 +476,26 @@ describe('an operator in another workspace tab', () => {
     expect(progressOf(decoded).draft.size).toBe(0)
   })
 
-  it('confirms one recorded answer while the list and the grading worker are unavailable', async () => {
+  it.each(['confirmed', 'lost'])('keeps the quiz open when its worker stops before submission and the reply is %s', async (reply) => {
     open = [{ ...quiz, questions: [quiz.questions[1]] }]
     const receipt = { declaration_id: quiz.declaration_id, ask_id: quiz.ask_id, resolution: { state: 'answered' } }
     record = () => {
-      nextList = Promise.resolve(json({ message: 'another installation is unreadable' }, 500))
+      open = []
       resolved = { ...receipt, study: null }
+      if (reply === 'confirmed') return json({
+        recorded: true, declaration_id: quiz.declaration_id, ask_id: quiz.ask_id, answer_count: 1, told: null,
+      })
+      nextList = Promise.resolve(json({ message: 'another installation is unreadable' }, 500))
       return json({ message: 'connection lost' }, 503)
     }
     const view = render(html`<${StudyHost} />`)
     fireEvent.click(await view.findByRole('button', { name: '바로 풀기' }))
     const dialog = within(await view.findByRole('dialog'))
-    fireEvent.input(dialog.getByRole('textbox'), { target: { value: '내 답' } })
+    const input = dialog.getByRole<HTMLTextAreaElement>('textbox')
+    fireEvent.input(input, { target: { value: '내 답' } })
+    open = [{ ...quiz, study: undefined, questions: [quiz.questions[1]] }]
+    await act(async () => { await readLaneAddonAsks('manual') })
+    expect(input.value).toBe('내 답')
     fireEvent.click(dialog.getByRole('button', { name: '제출하고 풀이 보기' }))
     await view.findByText(/답을 기록했습니다. 워커가 연결되면/)
     expect(reads).toBe(0)

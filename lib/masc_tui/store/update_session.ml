@@ -114,8 +114,6 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           m.runtime with
           setup_inventory = Observed.unreported;
           async_requests_auth_denied = false;
-          skill_editor_sources_auth_denied = false;
-          skill_editor_tools_auth_denied = false;
         }
       else
         {
@@ -127,10 +125,6 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           runtime_metrics = Observed.unreported;
           (* The operator's account usage is an admin read. *)
           usage_windows = Observed.unreported;
-          skill_editor_sources = Observed.unreported;
-          skill_editor_tools = Observed.unreported;
-          skill_editor_loaded = Observed.unreported;
-          skill_editor_preview = Observed.unreported;
           async_requests = Observed.unreported;
           async_requests_auth_denied = false;
           lane_addon_asks = Observed.unreported;
@@ -157,6 +151,18 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
     in
     let r2 =
       { r2 with
+        (* The old source, editor and history belong to the previous
+           session even if the next principal is also an administrator. *)
+        skills = empty.skills;
+        skill_editor_sources = Observed.unreported;
+        skill_editor_sources_absent = false;
+        skill_editor_sources_auth_denied = false;
+        skill_editor_tools = Observed.unreported;
+        skill_editor_tools_absent = false;
+        skill_editor_tools_auth_denied = false;
+        skill_editor_loaded = Observed.unreported;
+        skill_editor_preview = Observed.unreported;
+        last_skill_write = None;
         lane_addons = empty.lane_addons; lane_addon_asks = empty.lane_addon_asks;
         addon_view = empty.addon_view; addon_history = empty.addon_history;
         current_cursor = None; history_cursor = None;

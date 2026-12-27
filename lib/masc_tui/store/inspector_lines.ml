@@ -205,14 +205,18 @@ let skill_inspector_lines ~width (m : Model.t) ~reference : Detail_text.styled_l
         | None -> "—"
       in
       let access_s = Wire_skills.skill_access_to_string loaded.access in
-      if Observed.is_stale rt.skill_editor_loaded then
+      let stale = Observed.is_stale rt.skill_editor_loaded in
+      if stale then
         push_all ~tone:Detail_text.Line_warn
           (Detail_text.wrap_lines ~width:w
              (Say.resolve lang
                 (Say.make ~ko:"이전 원문입니다. 최신 판을 다시 확인하세요."
                    ~en:"Showing an older read. Refresh to check the current Skill.")));
-      (match rt.last_skill_history with
-       | Some history when Wire_skills.history_for_reference history loaded.reference_json ->
+      let history = Option.bind rt.last_skill_write (fun receipt ->
+          Wire_skills.history_for_reference ~stale receipt.status loaded.reference_json)
+      in
+      (match history with
+       | Some history ->
            let origin =
              match history.root with
              | Workspace_root -> Say.make ~ko:"작업 공간" ~en:"workspace"
@@ -220,11 +224,11 @@ let skill_inspector_lines ~width (m : Model.t) ~reference : Detail_text.styled_l
                  let source = history.previous.identity.source_id in
                  Say.make ~ko:(source ^ " 소스 폴더") ~en:(source ^ " source folder")
            in
-           let label = Say.resolve lang (Say.make ~ko:"마지막 편집 전 원문" ~en:"Text before the last edit") in
+           let label = Say.resolve lang (Say.make ~ko:"편집 전 보관한 원문" ~en:"Text archived before editing") in
            push_all ~tone:Detail_text.Line_accent
              (Detail_text.wrap_lines ~width:w (label ^ " · " ^ Say.resolve lang origin));
            push_all (Detail_text.wrap_lines ~width:w history.path)
-       | Some _ | None -> ());
+       | None -> ());
       if folded then
         push_all ~tone:Detail_text.Line_accent
           (Detail_text.wrap_lines ~width:w

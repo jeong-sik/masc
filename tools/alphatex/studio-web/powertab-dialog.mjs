@@ -35,7 +35,9 @@ export function choosePowerTabBar(host, { path, message, usedTicks, fullTicks },
       if (finished) return
       finished = true
       signal.removeEventListener('abort', dismiss)
-      dialog.onclose = dialog.oncancel = dialog.onkeydown = null
+      dialog.removeEventListener('cancel', cancel)
+      dialog.removeEventListener('close', dismiss)
+      dialog.onkeydown = null
       ui.pickup.onclick = ui.full.onclick = ui.cancel.onclick = ui.stop.onclick = null
       if (dialog.open) dialog.close()
       dialog.remove()
@@ -43,19 +45,22 @@ export function choosePowerTabBar(host, { path, message, usedTicks, fullTicks },
       else resolve(choice)
     }
     function dismiss() { finish(null) }
+    function cancel(event) {
+      event.preventDefault()
+      event.stopPropagation()
+      dismiss()
+    }
     ui.pickup.onclick = () => finish('pickup')
     ui.full.onclick = () => finish('full')
     ui.cancel.onclick = dismiss
     if (stop) ui.stop.onclick = stop
     dialog.onkeydown = event => event.stopPropagation()
-    dialog.oncancel = event => {
-      event.preventDefault()
-      event.stopPropagation()
-      dismiss()
-    }
-    dialog.onclose = dismiss
+    dialog.addEventListener('cancel', cancel)
+    dialog.addEventListener('close', dismiss)
     signal.addEventListener('abort', dismiss, { once: true })
-    host.append(dialog)
-    try { dialog.showModal() } catch (error) { finish(null, error) }
+    try {
+      host.append(dialog)
+      dialog.showModal()
+    } catch (error) { finish(null, error) }
   })
 }

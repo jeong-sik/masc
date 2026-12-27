@@ -158,8 +158,8 @@ val local_operator_available : t -> base_path:string -> bool
       ({!Authz_local_operator.verify_key});
     - [{"link": "<code>"}]: a code of {!local_login_link}, taken out of
       [links] ({!Local_login_link.redeem}). An unknown, used or expired code
-      is a 401; without [local-operator.key] the answer is the 404 of a key
-      that is absent.
+      is a 401, and so is one asked with a key that was replaced since; without
+      [local-operator.key] the answer is the 404 of a key that is absent.
 
     Either way the [Local_operator] principal must be an active Admin with no
     pending revocation in {!Authz_zone.read}, and the request carries at most

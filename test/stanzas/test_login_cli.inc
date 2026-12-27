@@ -1,4 +1,4 @@
-; The sign-in and PAT commands as a person runs them: the real executable.
+; The sign-in, key and PAT commands as a person runs them: the real executable.
 (rule
  (alias runtest-test_login_cli)
  (deps test_login_cli.py ../bin/main_eio.exe hold_workspace_announcement.exe)

@@ -83,6 +83,7 @@ grep -rnE \
 | 댓글의 `postId`, `parentId` | `post`와 `parent`. 글과 댓글이 바로 나옵니다 |
 | 닫힌 글의 `successorId`, 글의 `successionChainRootId`와 `chainDepth` | 글의 `successor`와 `predecessors` |
 | 추천하지 않았을 때 `null`이던 `currentVote` | `NONE`. `null`은 서버가 읽지 못했다는 뜻입니다 |
+| 글의 `authorKarma` | 글과 댓글에서 `authorKarma`와 `unreadableKarmaSources`를 함께 읽습니다. 뒤의 목록이 비어 있을 때만 합계를 표시합니다. 새 TUI가 두 필드를 요청하므로 서버와 함께 갱신합니다 |
 | `attachmentIds` | `attachments`. 줄 수 없는 파일은 `AttachmentUnavailable`로 나옵니다 |
 | `POST /api/v1/board/reactions` | `toggleBoardReaction(input: { targetId, emoji })`. `targetId`는 글이나 댓글의 `id`입니다. 사람 회원만 쓸 수 있으니, 서비스 자격증명으로 부르던 앱은 `masc_board_reaction` 도구를 씁니다 |
 

@@ -24,7 +24,7 @@ function editor(notes = Array.from({ length: bars }, (_, i) => note(i))) {
   const host = document.createElement('div')
   let capture
   Object.defineProperties(host, {
-    clientWidth: { value: 550 }, clientHeight: { value: 320 },
+    clientWidth: { writable: true, value: 550 }, clientHeight: { writable: true, value: 320 },
     scrollTop: { writable: true, value: 0 }, scrollLeft: { writable: true, value: 0 },
     setPointerCapture: { value(id) { capture = id } },
     hasPointerCapture: { value(id) { return capture === id } },
@@ -72,6 +72,53 @@ function editor(notes = Array.from({ length: bars }, (_, i) => note(i))) {
   }
   return { host, actions, surface, draw, hit, press, pointer, center, click, scroll, initial: state }
 }
+
+it('reveals newly visible rows on a height change and paints only the last width after layout', () => {
+  const deliveries = new Set(), frames = new Map()
+  let serial = 0
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(notify) { this.notify = notify }
+    observe() { deliveries.add(this.notify) }
+    disconnect() { deliveries.delete(this.notify) }
+  })
+  vi.stubGlobal('requestAnimationFrame', callback => {
+    frames.set(++serial, callback)
+    return serial
+  })
+  vi.stubGlobal('cancelAnimationFrame', id => frames.delete(id))
+  onTestFinished(() => vi.unstubAllGlobals())
+  const { host, surface, hit } = editor()
+  const notify = () => { for (const deliver of deliveries) deliver() }
+  const paper = () => host.querySelector('svg')
+  const first = paper()
+  expect(hit(63)).toBeNull()
+  host.clientHeight = Number(first.getAttribute('height'))
+  notify()
+  expect(hit(63)).toBeTruthy()
+  expect(paper()).toBe(first)
+  expect(frames.size).toBe(0)
+  host.clientHeight = 320
+  notify()
+  expect(hit(63)).toBeNull()
+  host.clientWidth = 450
+  notify()
+  host.clientWidth = 640
+  notify()
+  expect(frames.size).toBe(1)
+  expect(paper()).toBe(first)
+  const [paint] = frames.values()
+  frames.clear()
+  paint()
+  expect(paper()).not.toBe(first)
+  expect(hit(0)).toBeTruthy()
+  notify()
+  expect(frames.size).toBe(0)
+  host.clientWidth = 410
+  notify()
+  surface.destroy()
+  expect(frames.size).toBe(0)
+  expect(deliveries.size).toBe(0)
+})
 
 it('scrolls past bar 12, keeps the clicked head and range in place, and restores them after a trip to bar 64', () => {
   const { host, actions, hit, center, click, press, scroll } = editor()

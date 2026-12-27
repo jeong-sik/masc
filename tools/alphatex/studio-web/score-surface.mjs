@@ -1,4 +1,5 @@
 import { atTick, paintScore } from './score-engraving.mjs'
+import { watchScoreWidth } from './score-width.mjs'
 import { degreeOf, fretAt, pitchAt, scrollingScore, staffSpace, staffY, stringSpace, stringY, tickAt, xAt } from './score-layout.mjs'
 import { keyName } from './piano-roll.mjs'
 import { drumChannel } from './harmony.mjs'
@@ -453,11 +454,16 @@ export function scoreSurface(host, actions) {
       else actions.command(command)
     }
   })
-  const resize = new ResizeObserver(() => {
-    if (state && host.clientWidth && width !== host.clientWidth) draw({ ...state, tick: playhead })
-    else scroll()
+  const stopWatchingWidth = watchScoreWidth(host, () => width, () => {
+    if (state) draw({ ...state, tick: playhead })
   })
-  resize.observe(host)
+  // A taller pane reveals more rows without changing the line breaks.
+  // Reuse the same window of rows as a wheel gesture at this position.
+  const viewport = new ResizeObserver(() => {
+    if (width === host.clientWidth) scroll()
+  })
+  viewport.observe(host)
+  lifetime.signal.addEventListener('abort', () => viewport.disconnect())
   // Step entry needs the displayed string before a removed note disappears
   // from the layout. Its MIDI pitch alone can belong to several strings.
   function stringOf(id) {
@@ -467,7 +473,7 @@ export function scoreSurface(host, actions) {
     draw, position, stringOf, dragging: () => !!drag,
     destroy() {
       if (drawing) cancel()
-      resize.disconnect()
+      stopWatchingWidth()
       lifetime.abort()
     },
   }

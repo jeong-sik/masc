@@ -2,6 +2,10 @@
     quotation have the same representation. *)
 type t = private string
 
+val mask_for_review : string -> string
+(** Protect named values in prose and JSON as well as recognizable tokens.
+    Titles and quotations share the same rule. Only a preview is clipped. *)
+
 val of_references : string list -> (t option, string) result
 (** Consider only the submitted note references. Mask before cutting. *)
 

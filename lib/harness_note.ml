@@ -2,6 +2,9 @@ type t = string
 
 let max_chars = 200
 
+let mask_for_review =
+  Secret_key_name.mask_read_text ~redact:Prose_text_mask.redact
+
 let readable text =
   String.is_valid_utf_8 text && not (String.contains text '\000')
 
@@ -28,7 +31,7 @@ let of_references references =
       if not (readable text) then Error "unreadable submission note"
       else
         (* A value spanning the cut must be masked in its entirety. *)
-        Prose_text_mask.redact text
+        mask_for_review text
         |> String_util.utf8_char_prefix ~max_chars
         |> of_string
         |> Result.map Option.some

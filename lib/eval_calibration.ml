@@ -559,8 +559,13 @@ let format_few_shot_block (examples : calibration_example list) : string =
     let examples =
       examples
       |> List.mapi (fun i ex ->
-             let title = Prose_text_mask.redact ex.task_title in
-             let note = (ex.notes_excerpt : Harness_note.t option :> string option) in
+             (* A title is sent even without a quotation. A stored quotation
+                was checked for length, but its text can still name a secret. *)
+             let title = Harness_note.mask_for_review ex.task_title in
+             let note =
+               Option.map Harness_note.mask_for_review
+                 (ex.notes_excerpt : Harness_note.t option :> string option)
+             in
              render Prompt_names.eval_calibration_few_shot_example
                [ "index", string_of_int (i + 1)
                ; "task_title", Yojson.Safe.to_string (`String title)

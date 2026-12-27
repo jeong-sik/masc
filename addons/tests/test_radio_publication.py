@@ -608,6 +608,58 @@ class PublishTests(unittest.TestCase):
         path.chmod(0o755)
         return str(path)
 
+    def _advance_during_staging(self, *, upgrade: bool) -> None:
+        decide = self.program("masc-radio-decide", clock_model.names_line())
+        recording = self.program("masc-radio-recording", recording_decider.names_line())
+        flags = ("--decide", decide, "--recording", recording)
+        self.install(*flags)
+
+        def installed() -> tuple[tuple[bytes, int], ...]:
+            return tuple((p.read_bytes(), p.stat().st_ino) for p in (self.declaration, self.patch))
+
+        previous = installed()
+        original = self.git("rev-parse", "HEAD")
+        # Only a bundled program changes. All staged package files still match
+        # the second commit, unlike an ordinary edit of a Python worker.
+        self.git("switch", "-qc", "next")
+        source = self.repo / "bin/masc_radio_decide.ml"
+        source.parent.mkdir(exist_ok=True)
+        source.write_text("let revision = 2\n", encoding="utf-8")
+        self.git("add", "bin/masc_radio_decide.ml")
+        self.git("commit", "-qm", "Revise just the clock decision")
+        next_commit = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "main")
+        self.git("push", "-q", "origin", "next:refs/heads/main")
+
+        # The first greeting is the preview. The second comes after staging
+        # and before admission under the installation lock.
+        previewed = shlex.quote(str(self.base / "previewed"))
+        advance = shlex.join(["git", "-C", str(self.repo), "merge", "--ff-only", "-q", next_commit])
+        with Path(decide).open("a", encoding="utf-8") as program:
+            program.write(f"if test -f {previewed}; then {advance} >/dev/null; else : > {previewed}; fi\n")
+        if upgrade:
+            error = self.upgrade(*flags, refused=True)
+        else:
+            plan = self.install(*flags, "--dry-run")
+            self.assertEqual(self.git("rev-parse", "HEAD"), original)
+            error = self.refusal(*flags, "--publish", plan["publish_id"])
+        self.assertEqual(self.git("rev-parse", "HEAD"), next_commit)
+        self.assertIn("HEAD changed during staging", error)
+        self.assertEqual(installed(), previous)
+
+        fresh = ("--decide", self.program("new-clock", clock_model.names_line()),
+                 "--recording", self.program("new-recording", recording_decider.names_line()))
+        self.assertIn("Published", self.upgrade(*fresh))
+        live = Path(tomllib.loads(self.declaration.read_text())["manifest_path"]).parent
+        self.assertEqual(subprocess.check_output([live / "masc-radio-decide", "--source-id"],
+                                                 text=True).strip(), self.current_source_stamp())
+
+    def test_publication_cannot_mix_the_previewed_programs_with_a_new_revision(self):
+        self._advance_during_staging(upgrade=False)
+
+    def test_upgrade_cannot_mix_the_previewed_programs_with_a_new_revision(self):
+        self._advance_during_staging(upgrade=True)
+
     def test_a_package_runs_the_programs_it_was_published_with(self):
         command = tomllib.loads(Path(self.install()["manifest_path"]).read_text())["command"]
         self.assertFalse({"--decide", "--recording"} & set(command))

@@ -147,7 +147,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
       }
       const see = async (frame: Frame): Promise<Seen> => {
         await dress(frame)
-        const seen = await drawing.see(frame), apart = job.specimen ? crowdedIn(seen, leads) : undefined
+        const seen = await drawing.see(frame), apart = job.specimen && job.foundation ? crowdedIn(seen, leads, job.foundation) : undefined
         if (!apart) return seen
         leads = apart
         await drawing.carry(rules([...cuts.values()], leads, false))

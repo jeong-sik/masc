@@ -168,6 +168,38 @@ it('groups nearby attacks without a release, discards stale timers and never com
   expect(insertChord).toHaveBeenCalledTimes(1)
 })
 
+it('requires a fresh string assignment when a controller gains or loses strings', async () => {
+  const { state, update, preview, insertChord } = panel()
+  const { connect, send } = keyboard()
+  const selectStrings = tuning => update({ ...state, fretboard: {
+    stringed: true, instrument: { tuning, capo: 0, frets: 24 }, positions: () => new Map(),
+  } })
+  await connect()
+  control('step').click()
+  choose(midi('route'), 'high')
+  choose(midi('first'), '11')
+  send(0x9a, 64, 92)
+  expect(preview).toHaveBeenCalledOnce()
+  selectStrings([43, 38, 33, 28])
+  send(0x8a, 64, 0)
+  send(0x90, 45, 95)
+  send(0x80, 45, 0)
+  expect(midi('route').value).toBe('')
+  expect(insertChord).not.toHaveBeenCalled()
+  expect(preview).toHaveBeenCalledOnce()
+  choose(midi('route'), 'low')
+  choose(midi('first'), '13')
+  send(0x9c, 28, 93)
+  send(0x8c, 28, 0)
+  expect(insertChord).toHaveBeenCalledWith({ tick: 960, duration: 240, notes: [{ pitch: 28, velocity: 93, string: 4 }] })
+  selectStrings([64, 59, 55, 50, 45, 40])
+  expect(midi('route').value).toBe('')
+  expect(midi('first').parentElement.hidden).toBe(true)
+  send(0x90, 64, 88)
+  send(0x80, 64, 0)
+  expect(insertChord).toHaveBeenCalledOnce()
+})
+
 it('drops a MIDI permission reply that arrives after the editor has closed', async () => {
   const { insertChord } = panel()
   const { requestMIDIAccess, input, access, send } = keyboard()

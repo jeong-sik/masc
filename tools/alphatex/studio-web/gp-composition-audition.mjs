@@ -1,15 +1,40 @@
-import { importMidiSource, midiSourcePattern, tempoBytes } from '../midi-source.mjs'
+import { importMidiSource, midiSourcePattern, tempoEvent } from '../midi-source.mjs'
 import { ticksPerQuarter } from '../score-performance.mjs'
+import { controllers } from '../score-mix.mjs'
 import { auditionMidi } from '../studio-audition-midi.mjs'
 import { openGpArchive } from './gp-archive.mjs'
+import { beatIn, fromPlayedBeats, performedBeat, selectionKey } from './gp-beat-selection.mjs'
 import { writtenMusic } from './gp-composition.mjs'
+import { writtenRange } from './gp-composition-range.mjs'
 import { noteAt } from './gp-pitches.mjs'
 import { playedSelection, selectedBars } from './gp-selection.mjs'
-import { stripSteps } from './gp-track.mjs'
 import { selectedStaff } from './gp-transpose-instrument.mjs'
 import { integer } from './gp-tree.mjs'
 import { drumChannel } from './harmony.mjs'
-import { noteMidi } from './note-midi.mjs'
+import { chordMidi } from './note-midi.mjs'
+
+// Each lookup retains a whole generator score. Keep just the active part
+// of a revision and parse its MIDI only when comparison or a note needs it.
+const performances = new WeakMap()
+function partOf(archive, pos) {
+  const { current } = archive
+  const part = integer(pos.track, 0, current.score.tracks.length - 1, '트랙')
+  let cached = performances.get(current)
+  if (cached?.part !== part) {
+    cached = { part, performance: archive.performance({ part }) }
+    performances.set(current, cached)
+  }
+  return cached
+}
+
+export function passagePerformance(archive, pos) {
+  return partOf(archive, pos).performance
+}
+
+export function passagePattern(archive, pos) {
+  const cached = partOf(archive, pos)
+  return cached.pattern ??= midiSourcePattern(importMidiSource(cached.performance.bytes))
+}
 
 function selection({ score }, pos) {
   const staff = selectedStaff(score, pos)
@@ -23,66 +48,89 @@ function sameRevision(current, snapshot) {
     throw new Error('악보가 바뀌었습니다. 현재 구간에서 음을 다시 선택하세요.')
 }
 
-// The GP reader places track automations on the first staff, even
-// when the musician is auditioning the second staff of the part.
-const automation = { volume: 1, instrument: 2, balance: 3 }
-const channelValue = value => Math.min(127, integer(value, 0, stripSteps, '채널 설정') * 128 / stripSteps)
-function soundAt(track, bars, tick) {
-  let { program, volume, balance } = track.playbackInfo
-  for (const bar of bars) {
-    if (bar.tick > tick) break
-    const voice = track.staves[0].bars[bar.index].voices[0]
-    for (const beat of voice?.beats ?? []) {
-      if (bar.tick + beat.playbackStart > tick) continue
-      for (const change of beat.automations) {
-        if (change.type === automation.instrument) program = change.value
-        if (change.type === automation.volume) volume = change.value
-        if (change.type === automation.balance) balance = change.value
-      }
-    }
+// A jump can restore an instrument, tempo or mixer value. Use the events
+// actually emitted for this part, including when another staff owns them.
+function noteSettings(events, part) {
+  const tempos = [], programs = [], levels = [], pans = []
+  for (const event of events) {
+    const tempo = tempoEvent(event)
+    if (tempo) tempos.push({ tick: tempo.tick, bpm: tempo.value })
+    if (event.kind !== 'channel' || event.track !== part) continue
+    const [status, key] = event.bytes
+    if ((status & 0xf0) === 0xc0) programs.push(event)
+    if ((status & 0xf0) !== 0xb0) continue
+    if (key === controllers.volume) levels.push(event)
+    if (key === controllers.pan) pans.push(event)
   }
-  return { program: integer(program, 0, 127, 'MIDI 악기'), level: channelValue(volume), pan: channelValue(balance) }
+  function soundAt(tick) {
+    const at = event => event.tick <= tick
+    const program = programs.findLast(at)?.bytes[1], level = levels.findLast(at)?.bytes[2], pan = pans.findLast(at)?.bytes[2]
+    if (program === undefined || level === undefined || pan === undefined)
+      throw new Error('선택한 트랙의 연주 설정을 확인할 수 없습니다.')
+    return { program, level, pan }
+  }
+  return { ppq: ticksPerQuarter, tempos, soundAt }
 }
 
-export async function writtenNote(current, pos, { pitch, tick }, state) {
+function noteTime(performance, staff, pos, state, ahead) {
+  const { bars } = performance
+  const { first, last } = selectedBars(pos)
+  const duration = ahead ? state.step : state.entry.duration
+  if (ahead && last + 1 === staff.bars.length) {
+    const end = bars.at(-1)
+    if (end?.index !== last) throw new Error('연주가 마지막 마디까지 이어지지 않습니다.')
+    return { tick: end.end, duration }
+  }
+  const bar = ahead ? last + 1 : pos.bar
+  const beats = staff.bars[bar].voices[pos.voice]?.beats
+  const beat = ahead ? beats?.find(item => !item.graceType) : beats?.[pos.beat]
+  const whole = playedSelection(ahead ? { first: bar, last: bar } : { first, last }, bars)
+  const index = bars.findIndex(row => row.index === bar && row.tick >= whole.startTick && row.tick < whole.endTick)
+  if (index < 0) throw new Error('연주 순서에서 선택한 박을 찾을 수 없습니다.')
+  // An empty voice has no attack yet. The entry tool can also split a
+  // whole-bar rest to fit the first note in an irregular meter.
+  if (!beat || beat.isEmpty) return { tick: bars[index].end - staff.bars[bar].masterBar.calculateDuration(), duration }
+  const { startTick, endTick } = performedBeat(performance, { ...pos, bar, beat: beat.index }, index)
+  const length = Math.min(bars[index].end, endTick) - startTick
+  return { tick: startTick, duration: beat.isFullBarRest ? Math.min(duration, length) : length }
+}
+
+export async function writtenNote(current, pos, { pitch, tick }, state, archive) {
+  if (state?.track?.channel === drumChannel) throw new Error('음높이가 있는 트랙을 고르세요.')
+  return writtenChord(current, pos, { notes: [{ pitch, velocity: state?.entry?.velocity }], tick }, state, archive)
+}
+
+// Prepare all attacks together before a successful input moves the cursor.
+// Velocity affects this preview only. GP keeps the dynamics of the beat.
+export function writtenChord(current, pos, { notes, tick }, state, archive) {
   sameRevision(current, state)
-  const { staff, first, last } = selection(current, pos)
-  const { song, track, range, entry } = state
-  if (staff.isPercussion || track.channel === drumChannel) throw new Error('음높이가 있는 트랙을 고르세요.')
-  if (song.ppq !== ticksPerQuarter || track.id !== 'gp-' + pos.track + '-' + pos.staff
-      || song.bars[first]?.tick !== range.startTick || song.bars[last]?.end !== range.endTick)
+  const { staff, last } = selection(current, pos)
+  const { song, track, range, entry, nextTick } = state
+  if (staff.isPercussion !== (track.channel === drumChannel)) throw new Error('악기와 MIDI 채널을 확인하세요.')
+  const { bars } = writtenMusic(current)
+  const expected = writtenRange(current.score, bars, pos)
+  const here = bars[pos.bar].tick + (beatIn(current.score, pos)?.displayStart ?? 0)
+  if (archive.current !== current || song.ppq !== ticksPerQuarter || state.selectionKey !== selectionKey(pos)
+      || track.id !== 'gp-' + pos.track + '-' + pos.staff
+      || entry.tick !== here || nextTick !== bars[last].end || Object.keys(expected).some(key => expected[key] !== range[key]))
     throw new Error('현재 보표와 선택 구간을 다시 확인하세요.')
-  integer(pitch, 0, 127, 'MIDI 음높이')
-  integer(tick, range.startTick, range.endTick, '기보 위치')
-  if (tick !== entry.tick && tick !== range.endTick) throw new Error('선택한 박이나 다음 마디의 첫 박을 고르세요.')
-  const duration = tick === range.endTick ? state.step : entry.duration
-  if (!Number.isSafeInteger(duration) || duration <= 0) throw new Error('미리 들을 음표의 길이를 확인하세요.')
-  for (const tempo of song.tempos) if (tempo.tick < tick + duration) tempoBytes(tempo.bpm)
-  const note = { pitch, tick, duration, velocity: integer(entry.velocity, 1, 127, '셈여림'),
-    channel: integer(track.channel, 0, 15, 'MIDI 채널') }
-  return noteMidi(song, note, soundAt(staff.track, song.bars, tick))
+  if (!notes.length) throw new Error('미리 들을 음을 고르세요.')
+  const attacks = notes.map(({ pitch, velocity }) => ({
+    pitch: integer(pitch, 0, 127, 'MIDI 음높이'), velocity: integer(velocity, 1, 127, '셈여림'),
+  }))
+  if (tick !== here && tick !== nextTick) throw new Error('선택한 박이나 다음 마디의 첫 박을 고르세요.')
+  const cached = partOf(archive, pos)
+  const time = noteTime(cached.performance, staff, pos, state, tick === nextTick)
+  if (!Number.isSafeInteger(time.duration) || time.duration <= 0) throw new Error('미리 들을 음표의 길이를 확인하세요.')
+  const played = cached.settings ??= noteSettings(passagePattern(archive, pos).events, pos.track)
+  const channel = integer(track.channel, 0, 15, 'MIDI 채널')
+  return chordMidi(played, { ...time, channel, notes: attacks }, played.soundAt(time.tick))
 }
 
 export async function writtenPassage(archive, pos) {
-  const span = selection(archive.current, pos)
-  const { bytes, bars } = archive.performance({ part: pos.track })
-  return auditionMidi(bytes, playedSelection(span, bars))
-}
-
-// Swing changes the duration without modifying beat.playbackDuration.
-// The lookup can split one beat into slices at attacks in other voices.
-function firstBeatEnd(engine, score, occurrence, beat) {
-  if (!beat.voice.bar.masterBar.tripletFeel) return beat.playbackStart + beat.playbackDuration
-  const { MidiFile, AlphaSynthMidiFileHandler, MidiFileGenerator } = engine.midi
-  const generator = new MidiFileGenerator(score, new engine.Settings(), new AlphaSynthMidiFileHandler(new MidiFile()))
-  generator.generate()
-  const bar = generator.tickLookup.masterBars[occurrence]
-  if (bar?.masterBar !== beat.voice.bar.masterBar) throw new Error('이어 들을 연주 순서를 확인할 수 없습니다.')
-  let end = 0
-  for (let slice = bar.firstBeat; slice; slice = slice.nextBeat) {
-    if (slice.highlightedBeats.some(item => item.beat === beat)) end = slice.end
-  }
-  return end
+  selection(archive.current, pos)
+  const played = passagePerformance(archive, pos)
+  return auditionMidi(played.bytes, fromPlayedBeats(played, pos))
 }
 
 export async function writtenTransition(current, pos, plan, { engine, zip }) {
@@ -99,7 +147,8 @@ export async function writtenTransition(current, pos, plan, { engine, zip }) {
   if (!candidate || candidate.realValue !== pitch || candidate.isTieDestination
       || candidate.beat.graceType || candidate.beat.displayStart !== 0 || candidate.beat.playbackStart < 0)
     throw new Error('다음 마디 첫 박에서 후보 음을 확인할 수 없습니다.')
-  const { bars, bytes } = trial.performance({ part: pos.track })
+  const performance = trial.performance({ part: pos.track })
+  const { bars, bytes } = performance
   // The first visit to a repeat end might jump back. Use the first
   // occurrence that actually goes straight into the proposed bar.
   const index = bars.findIndex((bar, i) => i > 0 && bar.index === move.bar && bars[i - 1].index === last)
@@ -107,11 +156,10 @@ export async function writtenTransition(current, pos, plan, { engine, zip }) {
   if (!previous || previous.end !== next.tick || previous.tick >= previous.end)
     throw new Error('연주 순서에서 두 마디가 이어지지 않습니다. 반복 괄호와 이동 기호를 확인하세요.')
   const startTick = previous.tick
-  const endTick = next.tick + firstBeatEnd(engine, score, index, candidate.beat)
-  if (!Number.isSafeInteger(endTick) || endTick <= next.tick || endTick > next.end)
-    throw new Error('다음 마디 첫 박의 길이를 확인할 수 없습니다.')
+  const { startTick: attack, endTick } = performedBeat(performance, move, index)
+  if (attack < next.tick || endTick > next.end) throw new Error('다음 마디 첫 박의 길이를 확인할 수 없습니다.')
   const clip = await auditionMidi(bytes, { startTick, endTick })
-  const onset = next.tick - startTick + candidate.beat.playbackStart
+  const onset = attack - startTick
   const spread = candidate.beat.brushType || candidate.beat.hasRasgueado
   const played = midiSourcePattern(importMidiSource(clip)).notes
   if (!played.some(n => n.pitch === pitch && (n.start === onset || spread && n.start > onset)))

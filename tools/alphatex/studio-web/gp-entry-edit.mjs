@@ -1,5 +1,5 @@
 import { ordinaryRests, writtenCapacity } from './gp-capacity.mjs'
-import { editPitch, noteAt } from './gp-pitches.mjs'
+import { editPitch } from './gp-pitches.mjs'
 import { durations, editBeat, editMeasure, rhythmicValue } from './gp-rhythm.mjs'
 import { gpPlace, gpTree, integer } from './gp-tree.mjs'
 import { writtenInstrument } from './gp-transpose-instrument.mjs'
@@ -77,11 +77,16 @@ export function entrySlot(current, pos) {
   const { bar, pulse } = gpPlace(tree, score, pos)
   const beat = bar.voices[pos.voice]?.beats[pos.beat]
   const prepare = []
-  let duration = beat?.displayDuration
+  let duration = beat?.displayDuration, inserted, hasTail = false
   if (!pulse) {
-    const value = emptyValue(current, pos)
-    duration = ticks(value)
-    prepare.push(editBeat(pos, 'insert', value))
+    inserted = emptyValue(current, pos)
+    // A new voice in a pickup must not push back the first downbeat.
+    if (bar.masterBar.isAnacrusis) {
+      const pickup = bar.masterBar.calculateDuration()
+      if (pickup > 0) inserted = fit(inserted, pickup / ticksPerQuarter)
+    }
+    duration = ticks(inserted)
+    prepare.push(editBeat(pos, 'insert', inserted))
   } else if (beat.isFullBarRest) {
     const meter = writtenCapacity(score, pos)
     if (meter.status === 'invalid') throw new Error(meter.reason)
@@ -93,11 +98,22 @@ export function entrySlot(current, pos) {
       if (!parts?.length) throw new Error('온마디 쉼표를 나눌 음가를 먼저 정하세요.')
       const [first, ...tail] = parts
       duration = ticks(first)
+      hasTail = tail.length > 0
       prepare.push(editBeat(pos, 'rhythm', first))
       for (const part of tail.reverse()) prepare.push(editBeat(pos, 'insert', part))
     }
   }
-  return { bar, beat, duration, prepare }
+  return { bar, beat, duration, prepare, inserted, hasTail }
+}
+
+// A missing voice consumes its first figure in this same transaction.
+// Subtract that figure before fitting the following rest to the meter.
+export function followingRest(current, pos, slot, meter) {
+  if (slot.beat?.isFullBarRest || meter.status !== 'under' && meter.status !== 'free') return null
+  const rhythm = slot.inserted ?? rhythmAt(current, pos)
+  if (meter.status === 'free') return rhythm
+  const room = meter.remaining - (slot.inserted ? length(rhythm) : 0)
+  return room > 0 ? fit(rhythm, room) : null
 }
 
 // The reader supplies a synthetic beat for an absent voice. Materialize its
@@ -124,10 +140,6 @@ export function putPitch(current, pos, input, replace = false) {
       return reopened => {
         verifyMeasure?.(reopened)
         verifyPitch(reopened)
-        const saved = noteAt(reopened.score, where)
-        if (string !== undefined &&
-            (saved.string !== saved.beat.voice.bar.staff.tuning.length + 1 - string || saved.fret !== fret))
-          throw new Error('다시 연 악보의 줄이나 프렛이 달라 편집을 취소했습니다.')
         if (beat?.isFullBarRest) {
           const meter = writtenCapacity(reopened.score, pos)
           if (meter.status === 'invalid' || meter.used !== meter.capacity)

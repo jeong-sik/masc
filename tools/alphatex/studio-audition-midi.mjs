@@ -42,16 +42,16 @@ function sustainEvents(performance) {
 // A song that begins at a place strikes no key that went down before it. Rebase a
 // private listening copy to tick zero so a guitar note crossing the selection can be
 // heard.
-export async function auditionMidi(bytes, { startTick, endTick, lastAttackTick = endTick - 1 }) {
+export function auditionEvents(performance, { startTick, endTick, lastAttackTick = endTick - 1 }, { keepPedal = false } = {}) {
   if (!Number.isSafeInteger(startTick) || startTick < 0 || !Number.isSafeInteger(endTick) || endTick <= startTick)
     throw new Error('Select an increasing range in whole MIDI ticks')
   if (!Number.isSafeInteger(lastAttackTick) || lastAttackTick < startTick || lastAttackTick >= endTick)
     throw new Error('The last attack must be inside the listening range')
-  const performance = midiSourcePattern(importMidiSource(bytes))
   if (performance.timing.kind !== 'ppq') throw new Error('Audition needs a musical tick clock')
-  const duration = endTick - startTick, wire = sustainEvents(performance)
+  const duration = endTick - startTick, sounding = sustainEvents(performance)
+  const wire = keepPedal ? performance.events : sounding
   const entering = new Set(), closing = [], omitted = new Set()
-  const byId = new Map(wire.map(event => [event.id, event]))
+  const byId = new Map(sounding.map(event => [event.id, event]))
   for (const note of performance.notes) {
     // While the matched voices finish, keep the tempo and controllers
     // but exclude both events of any note from the following phrase.
@@ -66,7 +66,11 @@ export async function auditionMidi(bytes, { startTick, endTick, lastAttackTick =
     if (note.start < startTick && release.tick === startTick) omitted.add(note.off)
     if (note.start >= endTick || release.tick <= startTick) continue
     if (note.start < startTick) entering.add(note.id)
-    if (release.tick >= endTick) closing.push(release)
+    // An external synth hears the actual pedal changes. If the key was
+    // already up at entry, play its release there, under the held pedal.
+    const offTick = keepPedal ? note.start + note.duration : release.tick
+    if (offTick < startTick) entering.add(note.off)
+    if (offTick >= endTick) closing.push(release)
   }
   // A dangling attack in an imported SMF still sounds until the end of that
   // performance. Keep the attack when its voice overlaps the selection.
@@ -104,5 +108,11 @@ export async function auditionMidi(bytes, { startTick, endTick, lastAttackTick =
   }
   for (const release of closing) append(release, duration)
   events.push({ tick: duration, kind: 'meta', type: 0x2f, data: [] })
+  return events
+}
+
+export async function auditionMidi(bytes, range) {
+  const performance = midiSourcePattern(importMidiSource(bytes))
+  const events = auditionEvents(performance, range)
   return encodeMidiFile({ division: performance.timing.ppq, tracks: [events] })
 }

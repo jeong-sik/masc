@@ -1,9 +1,75 @@
 .ms-gp-print [data-gp-print=toggle] { display: none }
-.ms-gp-print .ms-print-options input { min-width: 0; width: 100% }
+.ms-gp-print .ms-print-browser { min-width: 0 }
+.ms-gp-print .ms-print-options input:not([type=checkbox]) { min-width: 0; width: 100% }
 .ms-gp-print .ms-print-tracks label { display: flex; align-items: center; gap: 5px; min-width: 0 }
+.ms-gp-print .ms-print-tracks .ms-print-options {
+  grid-template-columns: minmax(0, 1fr) minmax(5rem, 44%);
+  align-items: center;
+  padding: 2px 0;
+}
+.ms-gp-print .ms-print-tracks select { width: 100%; text-overflow: ellipsis }
+.ms-gp-print .ms-print-tracks select:disabled { opacity: .55 }
+.ms-gp-print .ms-print-marks label { display: flex; align-items: center; gap: 5px }
+.ms-gp-print details > summary { padding: 7px 9px; font-weight: 600 }
+.ms-gp-print details > div { margin-top: 10px }
+.ms-gp-print .ms-gp-print-fields { display: grid; gap: 10px }
+.ms-gp-print .ms-gp-print-fields > label { display: grid; grid-template-columns: minmax(0, 1fr) }
+.ms-gp-print .ms-gp-print-fields :is(input, select) { width: 100% }
 .ms-gp-print .ms-print-nav output { min-width: 9ch }
+.ms-gp-print .ms-print-nav select { max-width: 10rem }
 .ms-gp-print .ms-print-preview svg { color-scheme: light }
 .ms-gp-print [role=status] { line-height: 1.4 }
+
+.ms-gp-print .ms-print-preview:is([data-view=row], [data-view=grid]) {
+  padding: 8px 14px 14px;
+  gap: 14px;
+  align-items: start;
+  min-width: 0;
+}
+.ms-gp-print .ms-print-preview[data-view=row] { display: flex }
+.ms-gp-print .ms-print-preview[data-view=grid] {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+  align-content: start;
+}
+.ms-gp-print .ms-print-preview button[data-sheet] {
+  display: block;
+  position: relative;
+  flex: none;
+  aspect-ratio: var(--gp-paper-ratio);
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  min-width: 0;
+  border-radius: 0;
+  background: #fff;
+  scroll-margin: 8px;
+  box-shadow: var(--shadow-2);
+}
+.ms-gp-print .ms-print-preview[data-view=row] button[data-sheet] { height: 100% }
+.ms-gp-print .ms-print-preview[data-view=grid] button[data-sheet] { width: 100% }
+.ms-gp-print .ms-print-preview.actual-size[data-view=grid] {
+  grid-template-columns: repeat(auto-fill, var(--gp-paper-width));
+}
+.ms-gp-print .ms-print-preview.actual-size[data-view=row] button[data-sheet] {
+  width: var(--gp-paper-width);
+  height: auto;
+}
+.ms-gp-print .ms-print-preview button[data-sheet] svg {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  forced-color-adjust: none;
+}
+.ms-gp-print .ms-print-preview button[data-sheet]:hover { outline: 2px solid var(--line-3) }
+.ms-gp-print .ms-print-preview button[aria-current=page] { outline: 3px solid var(--brass-1) }
+.ms-gp-print .ms-print-preview button[data-sheet]:focus-visible {
+  outline-color: var(--focus);
+  outline-offset: 3px;
+}
 
 @container (max-width: 43rem) {
   .ms-gp-print [data-gp-print=toggle] { display: inline-flex; align-items: center }
@@ -11,7 +77,19 @@
   .ms-gp-print footer button { font-size: 12px; padding-inline: 7px }
 }
 
+@page ms-gp-a5-portrait { size: 148mm 210mm; margin: 0 }
+@page ms-gp-a5-landscape { size: 210mm 148mm; margin: 0 }
+@page ms-gp-b5-portrait { size: 176mm 250mm; margin: 0 }
+@page ms-gp-b5-landscape { size: 250mm 176mm; margin: 0 }
+@page ms-gp-legal-portrait { size: 215.9mm 355.6mm; margin: 0 }
+@page ms-gp-legal-landscape { size: 355.6mm 215.9mm; margin: 0 }
 @media print {
+  .ms-print-batch[data-paper=A5][data-orientation=portrait] { page: ms-gp-a5-portrait }
+  .ms-print-batch[data-paper=A5][data-orientation=landscape] { page: ms-gp-a5-landscape }
+  .ms-print-batch[data-paper=B5][data-orientation=portrait] { page: ms-gp-b5-portrait }
+  .ms-print-batch[data-paper=B5][data-orientation=landscape] { page: ms-gp-b5-landscape }
+  .ms-print-batch[data-paper=Legal][data-orientation=portrait] { page: ms-gp-legal-portrait }
+  .ms-print-batch[data-paper=Legal][data-orientation=landscape] { page: ms-gp-legal-landscape }
   /* The editor and print preview can both be in the browser's top layer. */
   body:has(> .ms-print-batch) .ms-gp-editor,
   body:has(> .ms-print-batch) .ms-gp-editor::backdrop { display: none !important }

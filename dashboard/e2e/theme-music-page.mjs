@@ -4,8 +4,11 @@ import { join } from 'node:path'
 import * as engine from '@coderline/alphatab'
 import { musicStudioPath } from '../src/routes/paths.ts'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
+import { checkAudioFiles } from './theme-music-audio.mjs'
+import { checkPedalAndPulse } from './theme-music-pulse.mjs'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { checkBatch } from './theme-music-batch.mjs'
+import { checkMidiOutput } from './theme-music-midi-output.mjs'
 import { laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
 import { scorePerformance } from '../../tools/alphatex/score-performance.mjs'
 import { describePerformance } from '../../tools/alphatex/studio-performance.mjs'
@@ -143,6 +146,7 @@ export async function checkStudioPage(parent, { prefix, url, serveScore, directo
     assert.equal(imports.length, 1)
     await el('gpEditor').click()
     const gp = key => app.locator('[data-gp="' + key + '"]')
+    await checkMidiOutput(page, app, gp, directory)
     await gp('format').selectOption('txt')
     const confirmation = page.waitForEvent('dialog').then(dialog => dialog.accept())
     const [tabFile] = await Promise.all([page.waitForEvent('download'), gp('download').click(), confirmation])
@@ -151,6 +155,32 @@ export async function checkStudioPage(parent, { prefix, url, serveScore, directo
     assert.equal(back.capo, 1)
     assert.equal(back.tempo, 100)
     assert.equal(back.timed, true)
+    await app.locator('.ms-gp-editor [data-panel=mix]').click()
+    await app.locator('[data-mix-mode=master]').click()
+    const master = key => app.locator('[data-master="' + key + '"]')
+    await master('preset').selectOption({ index: 2 })
+    assert.equal(await master('enable').getAttribute('aria-pressed'), 'true')
+    await app.locator('.ms-gp-editor').screenshot({ path: join(directory, 'desktop-gp-mastering.png') })
+    await gp('format').selectOption('wav')
+    await gp('download').click()
+    assert.equal(await wave('master').inputValue(), 'mix')
+    assert.equal(await wave('level').inputValue(), 'playback')
+    const render = async kind => {
+      await wave('master').selectOption(kind)
+      const [asset] = await Promise.all([page.waitForEvent('download'), wave('run').click()])
+      assert.equal(await asset.failure(), null)
+      const file = await readFile(await asset.path())
+      assert.equal(file.readUInt32LE(40), file.length - 44)
+      return file
+    }
+    const dry = await render('dry'), mixed = await render('mix')
+    const span = Math.min(dry.length, mixed.length)
+    assert(span > 44 + 44100 * 4)
+    assert(!dry.subarray(44, span).equals(mixed.subarray(44, span)))
+    assert(mixed.subarray(44).some(n => n !== 0))
+    await checkAudioFiles(page, app, wave, gp, mixed, directory)
+    await checkPedalAndPulse(page, app, gp, wave, directory)
+    console.info('Music master bus applied to SoundFont WAV', { dryBytes: dry.length, wetBytes: mixed.length })
     assert.equal(imports.length, 1)
     assert.deepEqual(errors, [])
     console.info('Music page, confirmed text TAB, shipped SoundFont, WASM worker and WAV', { bytes: audio.length, peak })

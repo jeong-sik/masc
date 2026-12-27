@@ -1,10 +1,13 @@
+import { beforeBeat, beatSpan, isBeatRange } from './gp-beat-selection.mjs'
+import { findSymbol, sameBeat, sameVoice, scoreGesture, stringCursor, symbolAddress as at } from './gp-gesture.mjs'
 import { ticksPerQuarter } from '../score-performance.mjs'
+import { beatPositions } from './gp-playhead.mjs'
 
 // Bounds are in page coordinates. Each SVG paints at its own origin, and
 // stacking integer-sized fragments drops the page inset and fractional rows.
-export function drawWrittenScore(host, render, score, track, profile, visit) {
+export function drawWrittenScore(host, render, score, track, profile, visit, view) {
   const origins = []
-  const bars = render(host, score, track, profile, visit, (x, y) => origins.push({ x, y }))
+  const bars = render(host, score, track, profile, visit, (x, y) => origins.push({ x, y }), view)
   const fragments = host.querySelectorAll(':scope > svg')
   if (origins.length && origins.length !== fragments.length)
     throw new Error('화면에 그린 악보와 선택할 수 있는 단의 수가 다릅니다.')
@@ -14,15 +17,6 @@ export function drawWrittenScore(host, render, score, track, profile, visit) {
     })
   }
   return bars
-}
-
-// The renderer reports coordinates in score space, independent of scrolling.
-// Use its actual note heads first. Chords in two voices can share a beat box.
-const sameBeat = (a, b) => a.bar === b.bar && a.staff === b.staff && a.voice === b.voice && a.beat === b.beat
-const contains = (box, x, y) => box && x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h
-const at = bounds => {
-  const beat = bounds.beat
-  return { staff: beat.voice.bar.staff.index, bar: beat.voice.bar.index, voice: beat.voice.index, beat: beat.index }
 }
 
 // A repeated measure has several performance starts but only one written
@@ -50,16 +44,6 @@ export function writtenPosition(score, { track = 0, bar = 0, quarters = 0, pitch
   return closest ?? where
 }
 
-export function findSymbol(beats, bars, x, y) {
-  for (const item of beats) {
-    const note = item.notes?.find(n => contains(n.noteHeadBounds, x, y))
-    if (note) return { ...at(item), note: note.note.index }
-  }
-  const item = beats.find(b => contains(b.realBounds, x, y))
-  if (item) return { ...at(item), note: 0 }
-  for (const [bar, box] of bars) if (contains(box, x, y)) return { bar, beat: 0, note: 0 }
-}
-
 function marker(host, name) {
   const node = document.createElement('span')
   node.className = name
@@ -72,24 +56,47 @@ function marker(host, name) {
   }
 }
 
-export function previewSurface(host, render, select) {
-  let bars, beats, selectBar, selectSymbol, sounding, playing, position, current, profile
-  let markers = [], drag
+export function previewSurface(host, render, select, { mode, moveString, string, plan }) {
+  let bars, beats, selectBar, selectSymbol, sounding, playing, position, current, profile, width
+  let markers = [], showString, targetString, activeStaff, view
+  let playhead, beatPosition, time, timeline
+  function tabBox(pos, line) {
+    for (const item of beats) {
+      if (!sameBeat(at(item), pos)) continue
+      const box = stringCursor(item, profile, line)
+      if (box) return box
+    }
+  }
   function highlight(pos, follow = false) {
     position = pos
     const measure = bars.get(pos.bar)
     const beat = beats.find(item => sameBeat(at(item), pos))
     const head = beat?.notes?.find(n => n.note.index === pos.note)
-    selectBar(measure)
-    selectSymbol(head?.noteHeadBounds ?? beat?.visualBounds)
-    const first = Math.min(pos.anchor ?? pos.bar, pos.bar), last = Math.max(pos.anchor ?? pos.bar, pos.bar)
+    const line = tabBox(pos, string())
+    const symbol = head?.noteHeadBounds ?? beat?.visualBounds
+    selectSymbol(line && (pos.note === -1 || !head || profile === 'tab') ? line : symbol)
+    showString(head && profile !== 'tab' ? line : null)
+    const range = isBeatRange(pos)
+    selectBar(range ? null : measure)
+    activeStaff(view.tracks.length > 1 && beat?.barBounds?.visualBounds)
     let slot = 0
-    for (let bar = first; bar <= last; bar++) if (bar !== pos.bar) {
-      const mark = markers[slot++] ??= marker(host, 'ms-gp-range-bar')
-      mark(bars.get(bar))
+    function mark(box) {
+      const paint = markers[slot++] ??= marker(host, 'ms-gp-range-bar')
+      paint(box)
+    }
+    if (range) {
+      const { start, end } = beatSpan(pos)
+      for (const item of beats) {
+        const here = at(item)
+        if (sameVoice(here, pos) && !beforeBeat(here, start) && !beforeBeat(end, here))
+          mark(item.realBounds)
+      }
+    } else {
+      const first = Math.min(pos.anchor, pos.bar), last = Math.max(pos.anchor, pos.bar)
+      for (let bar = first; bar <= last; bar++) if (bar !== pos.bar) mark(bars.get(bar))
     }
     while (slot < markers.length) markers[slot++]()
-    if (follow) reveal(measure)
+    if (follow) reveal(range || view.tracks.length > 1 ? symbol ?? measure : measure)
   }
   function reveal(box) {
     if (!box) return
@@ -99,73 +106,67 @@ export function previewSurface(host, render, select) {
       host.scrollLeft = Math.max(0, box.x - 20)
   }
   function paint(score, pos, choice) {
+    gesture.cancel()
+    width = host.clientWidth
     current = score
     profile = choice
     const points = []
-    bars = drawWrittenScore(host, render, score, pos.track, profile, bounds => points.push(bounds))
+    view = plan(pos, profile)
+    bars = drawWrittenScore(host, render, view.score, pos.track, profile, bounds => points.push(bounds), view)
     beats = points
+    beatPosition = beatPositions(beats)
     markers = []
     selectBar = marker(host, 'ms-gp-selected-bar')
+    activeStaff = marker(host, 'ms-gp-active-staff')
+    showString = marker(host, 'ms-gp-string')
+    targetString = marker(host, 'ms-gp-string is-target')
+    targetString(null)
     selectSymbol = marker(host, 'ms-gp-selected-note')
     sounding = marker(host, 'ms-gp-playing')
+    playhead = marker(host, 'ms-gp-playhead')
     highlight(pos)
-    sounding(bars.get(playing))
+    play(playing, time, timeline, true)
   }
-  function play(index) {
-    if (!bars || index === playing) return
+  function play(index, tick, lookup, repaint = false) {
+    if (!bars) return
+    const moved = index !== playing
     playing = index
+    time = tick
+    timeline = lookup
     const box = bars.get(index)
-    sounding(box)
-    reveal(box)
+    const line = beatPosition(view.cursor, box, index, position.track, tick, lookup)
+    playhead(line)
+    if (!moved && !repaint) return
+    sounding(view.cursor === 'none' ? null : box)
+    if (view.follow && box) {
+      const active = beats.find(item => {
+        const here = at(item)
+        return here.bar === index && here.track === position.track && here.staff === position.staff
+      })
+      reveal(active?.barBounds?.visualBounds ?? box)
+    }
   }
   function hit(e) {
+    if (!bars) return
     const rect = host.getBoundingClientRect()
     return findSymbol(beats, bars,
       e.clientX - rect.left - host.clientLeft + host.scrollLeft,
-      e.clientY - rect.top - host.clientTop + host.scrollTop)
+      e.clientY - rect.top - host.clientTop + host.scrollTop, profile, position.voice)
   }
-  host.onpointerdown = e => {
-    if (!bars || !e.isPrimary || e.button !== 0 || e.pointerType === 'touch') return
-    const start = hit(e)
-    if (!start) return
-    e.preventDefault()
-    host.focus({ preventScroll: true })
-    host.setPointerCapture(e.pointerId)
-    const anchor = e.shiftKey ? position.anchor ?? position.bar : start.bar
-    drag = { id: e.pointerId, anchor, last: start.bar }
-    select({ ...start, anchor })
-  }
-  host.onpointermove = e => {
-    if (drag?.id !== e.pointerId) return
-    const end = hit(e)
-    if (!end || end.bar === drag.last) return
-    drag.last = end.bar
-    select({ ...end, anchor: drag.anchor })
-  }
-  host.onpointerup = e => {
-    if (drag?.id === e.pointerId) drag = null
-    if (bars && e.isPrimary && e.pointerType === 'touch') {
-      const selected = hit(e)
-      if (selected) select({ ...selected, anchor: selected.bar })
-    }
-  }
-  host.onpointercancel = host.onlostpointercapture = e => {
-    if (drag?.id === e.pointerId) drag = null
-  }
-  // Some browsers dispatch a MouseEvent (without pointerType) even at
-  // the end of a drag. Only handle non-pointer activation here.
-  host.onclick = e => {
-    if (!bars || e.detail || e.pointerType) return
-    const selected = hit(e)
-    if (selected) select({ ...selected, anchor: e.shiftKey ? position.anchor : selected.bar })
-  }
+  const gesture = scoreGesture(host, {
+    hit, position: () => position, select, mode, moveString, lastBar: () => current.masterBars.length - 1,
+    hover: p => targetString(p ? tabBox(p, p.inputString) : null),
+  })
   const repaint = () => { if (current && position && host.isConnected) paint(current, position, profile) }
-  const observer = new ResizeObserver(repaint)
+  // Moving the horizontal divider changes the viewport height. The line
+  // breaks and hit boxes depend on width only.
+  const observer = new ResizeObserver(() => {
+    if (host.clientWidth !== width) repaint()
+  })
   observer.observe(host)
   function destroy() {
     observer.disconnect()
-    host.onclick = host.onpointerdown = host.onpointermove = host.onpointerup = null
-    host.onpointercancel = host.onlostpointercapture = null
+    gesture.destroy()
   }
   return { highlight, paint, play, repaint, destroy }
 }

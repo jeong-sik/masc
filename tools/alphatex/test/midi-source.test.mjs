@@ -2,8 +2,22 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import JZZ from 'jzz'
 import midiFiles from 'jzz-midi-smf'
-import { importMidiSource, exportMidiSource, midiSourcePattern, midiSourceInfo, editMidiSourceNote, editMidiSourceNotes } from '../midi-source.mjs'
+import { importMidiSource, exportMidiSource, midiSourcePattern, midiSourceInfo, midiSourceFromTracks, editMidiSourceNote, editMidiSourceNotes } from '../midi-source.mjs'
 midiFiles(JZZ)
+test('a missing channel byte cannot become a zero on export or device playback', () => {
+  const from = bytes => midiSourceFromTracks([[
+    { tick: 0, kind: 'channel', bytes },
+    { tick: 1, kind: 'meta', type: 0x2f, data: [] },
+  ]], { ppq: 480 })
+  const missingNote = [0x90, 0, 96]
+  delete missingNote[1]
+  const missingStatus = Array(3)
+  missingStatus[1] = 60
+  missingStatus[2] = 96
+  for (const message of [missingNote, missingStatus]) assert.throws(() => from(message), /MIDI byte/)
+  assert.deepEqual(midiSourcePattern(from([0xc1, 0])).events.find(e => e.kind === 'channel').bytes, [0xc1, 0])
+})
+
 const chunk = (type, data, little = false) => {
   const header = Buffer.alloc(8); header.write(type)
   if (little) header.writeUInt32LE(data.length, 4); else header.writeUInt32BE(data.length, 4)

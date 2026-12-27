@@ -281,10 +281,6 @@ val wiki_dir : base_path:string -> string
 (** [<base_path>/.masc/wiki/]. The wiki's pages with its [index.md] and
     [log.md]. *)
 
-val event_queue_bulk_backups_dir : base_path:string -> string
-(** [<base_path>/.masc/event-queue-bulk-backups/]. One backup file per
-    bulk event-queue operation, written before the rows change. *)
-
 (** {2 Config-rooted file accessors} *)
 
 (** ["repositories.toml"]. SSOT basename of the repository catalog file, so

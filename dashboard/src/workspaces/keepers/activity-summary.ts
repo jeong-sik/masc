@@ -4,8 +4,9 @@ import { failureLabels } from '../../lib/tool-failure'
 import { html } from '../../lib/html'
 import { currentSessionEpoch } from '../../core/auth'
 import {
-  fetchActivitySummaryApi, type ActivitySummary, type Attention, type TurnOutcome,
+  fetchActivitySummaryApi, type ActivitySummary, type Attention,
 } from './activity-summary-api'
+import { outcomeLabels } from './turn-outcome'
 import { TAIL_READ_WIDTH } from './connector-timeline-read'
 import './activity-summary.css'
 
@@ -22,10 +23,7 @@ const presets = { '1h': '최근 1시간', '6h': '최근 6시간', '24h': '최근
 type Preset = keyof typeof presets
 const presetHours: Record<Exclude<Preset, 'custom'>, number> = { '1h': 1, '6h': 6, '24h': 24 }
 
-export const outcomeLabels: Record<TurnOutcome, string> = {
-  completed: '완료', errored: '오류', cancelled: '취소', save_failed: '저장 실패', stale_save: '늦은 저장',
-  close_missing: '닫힘 기록 없음', process_exited: '프로세스 종료', rolled_over: '다음 턴으로 이어짐',
-}
+export { outcomeLabels }
 export interface SummaryRange {
   readonly from: number
   readonly until: number

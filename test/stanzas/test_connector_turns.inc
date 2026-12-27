@@ -6,6 +6,8 @@
  (libraries
   masc_test_deps
   masc.keeper_identity
+  masc.patchbay
+  masc.patchbay_stage
   masc.tool_types
   masc_schedule
   unix

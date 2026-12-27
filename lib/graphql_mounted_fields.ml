@@ -76,8 +76,11 @@ let patch_caller ~field ctx =
   |> Result.map patchbay_caller_of_live
   |> Result.to_option
 
+let keeper_turn_outcome_typ = Graphql_connector_turns.make_outcome_typ ()
+
 let patchbay_query_fields, patchbay_mutation_fields =
   Graphql_patchbay.make_fields
+    ~outcome_typ:keeper_turn_outcome_typ
     ~authorize_read:(fun ctx ->
       Result.map
         (fun live ->
@@ -582,6 +585,7 @@ let pointed_from_turn (entry : (_, _, _) Graphql_nodes.node_entry) ~id_of :
 
 let connector_turns_bundle =
   Graphql_connector_turns.make_bundle ~page_info_typ:Graphql_connections.page_info_typ
+    ~outcome_typ:keeper_turn_outcome_typ
     ~authorize:authorize_connector_turns
     ~keeper:
       (pointed_from_turn Graphql_entity_graph.entity_graph.Graphql_entity_graph.eg_keeper ~id_of:(fun name ->

@@ -16,7 +16,7 @@ import { goalPlan, readCheckedPlan, type CheckedPlan } from './patchbay-plan'
 import { ConnectionChanges } from './patchbay-plan-diff'
 import type { PatchPlanner, PlanRuntime } from '../../api/patchbay-plan-wire'
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
-import { useEpochAdvance } from './patchbay-webhook-inventory'
+import { useEpochAdvance } from '../../lib/use-epoch-advance'
 
 export interface PlanActionProps {
   readonly account: string

@@ -42,7 +42,8 @@ val capture_context_bundle
   :  reads_results:bool
   -> entry:Keeper_approval_queue_rules_types.pending_approval
   -> Yojson.Safe.t * bool
-(** The masked bundle and what {!results_told} says of its turn.
+(** The masked bundle and the [tells_results] flag of its {!judge_view}.
+    A request without a saved turn carries [false].
 
     Acquire the host-observed task/repository/execution facts and the Keeper's
     instructions, then the configured thinking retention when request context is

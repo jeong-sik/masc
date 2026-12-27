@@ -62,6 +62,9 @@ export function Orders() {
   const looks = sought.value
   const isFound = (order: ModelOrder) =>
     looks === null || isNew(order) || noteSpot === `order ${order.name}` || isOrderFound(looks, shown, [order.name, firstName(order.name)])
+  const unused = folded.filter(isFound)
+  // Where nothing else has the words, those nobody uses are what was looked for.
+  const isOnlyUnused = looks !== null && !orders.some((order) => isShown(order) && isFound(order))
   const isMaking = mayChange && adds !== null
   const addFor = (keeper: string) => setAdds({ keeper })
   const card = (order: ModelOrder) => {
@@ -77,8 +80,8 @@ export function Orders() {
   const cards = [
     ...orders.filter(isShown).map(card),
     html`<${KeepersOnNone} key="none" onNewOrder=${addFor} />`,
-    folded.length > 0 && looks === null && html`<${UnusedOrders} key="fold" count=${folded.length} isOpen=${all} onToggle=${() => setAll(!all)} />`,
-    ...folded.filter((order) => all || held.includes(firstName(order.name)) || (looks !== null && isFound(order))).map(card),
+    unused.length > 0 && !isOnlyUnused && html`<${UnusedOrders} key="fold" count=${unused.length} isOpen=${all} onToggle=${() => setAll(!all)} />`,
+    ...folded.filter((order) => all || isOnlyUnused || held.includes(firstName(order.name))).map(card),
   ]
   const isNoneFound = looks !== null && !isMaking && !orders.some(isFound) && !isUnassignedFound(looks, shown)
   return html`

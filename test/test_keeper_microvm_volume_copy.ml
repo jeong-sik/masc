@@ -590,6 +590,32 @@ let test_forgetting_one_copy_keeps_an_earlier_one () =
 
 let test_losing_the_original_during_a_copy () =
   with_machine (fun machine ->
+    let copy = copy_name ~base_path:machine.base_path 1 in
+    let lose_source machine ~timeout_sec argv =
+      let result = run machine ~timeout_sec argv in
+      (match argv with
+       | "container" :: "volume" :: "create" :: _ ->
+         machine.volumes <- List.filter (fun volume -> not (String.equal legacy volume)) machine.volumes
+       | _ -> ());
+      result
+    in
+    let no_mount _ = Alcotest.fail "the helper tried to mount a missing source" in
+    Alcotest.(check bool) "the source disappeared while creating the destination" true
+      (Result.is_error (copying_with ~run:lose_source ~run_helper:no_mount machine));
+    Alcotest.(check (list string)) "no automatic deletion" [] machine.deleted;
+    Alcotest.(check (list string)) "the destination remains" [ copy ] machine.volumes;
+    (match decide machine with
+     | Choice.Ask (Choice.Copy_unfinished { source; copy = pending; source_present = false; _ } as question) ->
+       Alcotest.(check string) "the recorded source" legacy source;
+       Alcotest.(check string) "the unfinished destination" copy pending;
+       Alcotest.(check bool) "neither retry nor keep is offered without the source" true
+         (Choice.answers question = [ Record.Start_empty ])
+     | _ -> Alcotest.fail "the next boot must ask about the missing source");
+    machine.volumes <- legacy :: machine.volumes;
+    let retried = ok (copying machine) in
+    Alcotest.(check bool) "a new attempt can finish once the source returns" true
+      (decide machine = Choice.Use retried));
+  with_machine (fun machine ->
     let base_path = machine.base_path in
     let copy = copy_name ~base_path 1 in
     let lose_source argv =
@@ -1053,7 +1079,7 @@ let () =
             test_a_finished_copy_needs_the_same_record
         ; Alcotest.test_case "forgetting one copy keeps an earlier one" `Quick
             test_forgetting_one_copy_keeps_an_earlier_one
-        ; Alcotest.test_case "losing the original during publication or retry preserves the copy" `Quick
+        ; Alcotest.test_case "losing the original during creation, publication or retry preserves the copy" `Quick
             test_losing_the_original_during_a_copy
         ; Alcotest.test_case "a Keeper whose removal stopped can copy" `Quick
             test_a_keeper_whose_removal_stopped_can_copy

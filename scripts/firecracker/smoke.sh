@@ -24,7 +24,9 @@ masc sandbox-catalog --backend firecracker |
     jq -e '.candidates | length == 1 and .[0].id == "firecracker" and .[0].state == "service_ready"'
 masc init --base-path "$base" --config-only > "$scratch/init.log"
 install -D -m 0600 scripts/firecracker/keeper.toml "$base/.masc/config/keepers/firecracker-proof.toml"
-mkdir -p "$shim_dir"
+# Config-only init does not create the trace root the server normally
+# prepares before registering and unregistering Keepers.
+mkdir -p "$shim_dir" "$base/.masc/traces"
 install -m 0700 _build/default/bin/masc_exec_shim.exe "$shim_dir/masc-exec-shim"
 (cd "$shim_dir" && sha256sum masc-exec-shim > masc-exec-shim.sha256)
 masc sandbox-image promote --base-path "$base" base "$ref" --runtime firecracker

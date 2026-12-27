@@ -1968,6 +1968,34 @@ let test_supervised_launch_without_server_root_is_refused () =
       | Some _ -> fail "the lane was settled by something other than the missing root switch"
       | None -> fail "the refused lane was not settled")
 
+(* A supervised restart reads the manifest over the saved snapshot. Neither
+   the guest backend nor the network mode lives in the snapshot. *)
+let supervised_worker_meta (config : Masc.Workspace.config) ~name ~policy =
+  let base_path = config.base_path in
+  let config_dir = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  mkdir_p (Filename.concat config_dir "keepers");
+  write_file (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path) test_runtime_toml;
+  (if policy then
+     write_file (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path name)
+       {|
+[keeper]
+instructions = "test keeper"
+activation_mode = "on_demand"
+sandbox_profile = "microvm"
+microvm_backend = "firecracker"
+sandbox_image = "base"
+network_mode = "policy"
+|}
+   else write_empty_keeper_toml config_dir ~name);
+  (match Keeper_meta_store.replace_snapshot config (make_meta name) with
+   | Ok () -> ()
+   | Error err -> fail err);
+  match Keeper_meta_store.read_effective_meta config name with
+  | Ok (Some meta) -> meta
+  | Ok None -> fail "missing supervised Keeper"
+  | Error err -> fail err
+;;
+
 (* Exercise the supervisor's real start path. Joining the lane must also
    release the proxy even if a connected client is still silent. *)
 let test_supervised_stop_joins_workers ~policy () =
@@ -1985,21 +2013,8 @@ let test_supervised_stop_joins_workers ~policy () =
     (fun () ->
       let config = Masc.Workspace.default_config base_dir in
       ignore (Masc.Workspace.init config ~agent_name:(Some supervisor_agent_name));
-      let name = "supervised-board-worker-stop" in
-      let meta = make_meta name in
-      let meta =
-        if not policy then meta
-        else (
-          let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:base_dir in
-          mkdir_p (Filename.dirname path);
-          write_file path test_runtime_toml;
-          { meta with sandbox_profile = Micro_vm; sandbox_image = Some "base"
-          ; microvm_backend = Some Masc.Keeper_microvm_backend.Firecracker
-          ; network_mode = Network_policy; activation_mode = Masc.Keeper_activation_mode.On_demand })
-      in
-      (match Keeper_meta_store.replace_snapshot config meta with
-       | Ok () -> ()
-       | Error err -> fail err);
+      let name = if policy then "supervised-firecracker" else "supervised-board-worker-stop" in
+      let meta = supervised_worker_meta config ~name ~policy in
       let reg = Reg.register_offline ~base_path:config.base_path name meta in
       let ctx : _ Keeper_types_profile.context =
         { config

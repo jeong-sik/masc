@@ -9,3 +9,6 @@ val resolve : image:string -> t
 
 val configuration_key : t -> string
 (** Identifies the same image reference and resource arguments used for creation. *)
+
+val managed_label : t -> string
+(** The key=value pair for both [docker run --label] and [docker ps --filter]. *)

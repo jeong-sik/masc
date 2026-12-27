@@ -20,3 +20,5 @@ let resolve ~image =
 let configuration_key { image; resource_args } =
   Agent_core_sha256.hex (String.concat "\000" (image :: resource_args))
 ;;
+
+let managed_label t = "masc.mcp.launch=" ^ configuration_key t

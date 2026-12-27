@@ -246,7 +246,7 @@ let rec probe_container_state_optional
       Error (inspect_failure ^ "; " ^ inventory_failure)
 ;;
 
-let docker_filter_args ?keeper_name ?container_kind ?owner_pid ~base_path () =
+let docker_filter_args ?keeper_name ?container_kind ?owner_pid ?managed_launch ~base_path () =
   let label_filter key value = [ "--filter"; "label=" ^ key ^ "=" ^ value ] in
   label_filter sandbox_component_label_key sandbox_component_label_value
   @ label_filter sandbox_base_path_hash_label_key (base_path_hash base_path)
@@ -262,16 +262,19 @@ let docker_filter_args ?keeper_name ?container_kind ?owner_pid ~base_path () =
   @ (match owner_pid with
      | Some pid -> label_filter sandbox_owner_pid_label_key (string_of_int pid)
      | None -> [])
+  @ (match managed_launch with
+     | Some launch -> [ "--filter"; "label=" ^ Keeper_sandbox_docker_launch.managed_label launch ]
+     | None -> [])
 ;;
 
 let list_container_ids
-      ?keeper_name ?container_kind ?owner_pid ~base_path ~timeout_sec ()
+      ?keeper_name ?container_kind ?owner_pid ?managed_launch ~base_path ~timeout_sec ()
   =
   try
     let argv =
       docker_command_argv ()
       @ [ "ps"; "-aq"; "--no-trunc" ]
-      @ docker_filter_args ?keeper_name ?container_kind ?owner_pid ~base_path ()
+      @ docker_filter_args ?keeper_name ?container_kind ?owner_pid ?managed_launch ~base_path ()
     in
     let st, out =
       run_docker_argv_with_status
@@ -413,8 +416,8 @@ let live_inspect_format =
   ^ "\" }}"
 ;;
 
-let list_containers ?keeper_name ?container_kind ~base_path ~timeout_sec () =
-  match list_container_ids ?keeper_name ?container_kind ~base_path ~timeout_sec () with
+let list_containers ?keeper_name ?container_kind ?managed_launch ~base_path ~timeout_sec () =
+  match list_container_ids ?keeper_name ?container_kind ?managed_launch ~base_path ~timeout_sec () with
   | Error _ as err -> err
   | Ok [] -> Ok []
   | Ok ids ->

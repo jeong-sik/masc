@@ -2,6 +2,7 @@ import { apiGetV2, apiMutateV2, type ApiError } from '../core/transport'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import type { Result } from '../lib/result'
 import { isRecord, isStringArray } from '../lib/type-guards'
+import { parseWireDecimal } from '../lib/wire-decimal'
 
 /** When a saved field takes effect, in the order a page lists them. */
 export const CONFIG_RELOAD_SCOPES = ['hot_reload', 'next_turn', 'restart_required'] as const
@@ -206,8 +207,10 @@ export function patchOpForField(
       return { op: 'set_bool', table: field.table, key: field.key, full_key: field.full_key, value }
     }
     case 'integer': {
-      const n = typeof nextValue === 'number' ? nextValue
-        : typeof nextValue === 'string' && nextValue.trim() ? Number(nextValue) : NaN
+      if (typeof nextValue !== 'number' && typeof nextValue !== 'string') return null
+      const parsed = parseWireDecimal(String(nextValue).trim())
+      if (!parsed.ok) return null
+      const n = parsed.value
       return Number.isSafeInteger(n) ? { op: 'set_int', table: field.table, key: field.key, full_key: field.full_key, value: n } : null
     }
     case 'float': {

@@ -12,6 +12,7 @@ import {
 } from '../../test-support/gate-graphql'
 import { openKeeperSettings, RoutedScreen } from '../../test-support/routed-screen'
 import { keeperFieldCopy } from './keeper-config-copy'
+import { settingsPagePath } from '../settings/settings-catalog'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
@@ -1054,6 +1055,157 @@ describe('KeeperConfigTab categories', () => {
     preview()
     await waitFor(() => expect(api.patchBodies[0]?.changes).toEqual([
       { op: 'set_string', table: 'keeper', key: profile.key, full_key: profile.full_key, value: 'docker' },
+    ]))
+  })
+
+  it('clears Docker overrides without sending blank sizes, zero limits or unrelated changes', async () => {
+    const limits = [
+      keeperField('docker_memory', 'string', '512m'),
+      keeperField('docker_pids_limit', 'integer', 96),
+      keeperField('docker_nofile_limit', 'integer', 4096),
+      keeperField('docker_tmpfs_size', 'string', '64m'),
+    ]
+    const image = keeperField('sandbox_image', 'string', 'builder')
+    const api = stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_ACTIVATION_SCHEMA,
+      categories: [category('sandbox_infra', [image, ...limits])],
+    }) })
+    const { view, preview } = renderAlpha()
+    for (const field of limits) {
+      fireEvent.input(await view.findByLabelText(nameOf(field)), { target: { value: '' } })
+    }
+    const defaults = view.getAllByRole('link').filter((link) =>
+      link.getAttribute('href') === `#${settingsPagePath('sandbox', 'container')}`)
+    expect(defaults).toHaveLength(1)
+    expect(defaults[0]?.getAttribute('target')).toBe('_blank')
+    preview()
+    await waitFor(() => expect(api.patchBodies[0]).toMatchObject({
+      dry_run: true,
+      changes: limits.map(({ table, key, full_key }) => ({ op: 'remove', table, key, full_key })),
+    }))
+    for (const change of api.patchBodies[0]?.changes ?? []) expect(change).not.toHaveProperty('value')
+  })
+
+  it('finds workspace defaults with no override yet and drops a cleared unsaved edit', async () => {
+    const field = { ...keeperField('docker_pids_limit', 'integer', null), provenance: 'default', value_state: 'optional_unset' }
+    const api = stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_ACTIVATION_SCHEMA, categories: [category('sandbox_infra', [field])],
+    }) })
+    const { view } = renderAlpha()
+    const defaults = await view.findByTestId('keeper-config-defaults-disclosure')
+    fireEvent.click(within(defaults).getByRole('button'))
+    const count = within(defaults).getByLabelText(nameOf(field))
+    const link = within(defaults).getByRole('link')
+    expect(link.getAttribute('href')).toBe(`#${settingsPagePath('sandbox', 'container')}`)
+    fireEvent.input(count, { target: { value: '64' } })
+    const save = view.getByRole('button', { name: '저장' })
+    expect(save.matches(':enabled')).toBe(true)
+    fireEvent.input(count, { target: { value: '' } })
+    expect(save.matches(':disabled')).toBe(true)
+    fireEvent.click(save)
+    expect(api.patchBodies).toHaveLength(0)
+  })
+
+  it('blocks the entire save outside the offered range, then writes sizes and counts with their types', async () => {
+    const memory = keeperField('docker_memory', 'string', null)
+    const pids = { ...keeperField('docker_pids_limit', 'integer', null),
+      range: { kind: 'integer', min_inclusive: 32, max_inclusive: 241 } }
+    const files = { ...keeperField('docker_nofile_limit', 'integer', 4096),
+      range: { kind: 'integer', min_inclusive: 1024, max_inclusive: null } }
+    const tmp = keeperField('docker_tmpfs_size', 'string', '64m')
+    const api = stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_ACTIVATION_SCHEMA,
+      categories: [category('sandbox_infra', [memory, pids, files, tmp])],
+    }) })
+    const { view, preview, apply } = renderAlpha()
+    const edit = (field: { readonly full_key: string }, value: string) =>
+      fireEvent.input(view.getByLabelText(nameOf(field)), { target: { value } })
+    await view.findByLabelText(nameOf(memory))
+    edit(memory, '2g')
+    edit(tmp, '128m')
+    edit(files, '1023')
+    edit(pids, '31')
+    preview()
+    expect(view.getByLabelText(nameOf(pids)).getAttribute('aria-invalid')).toBe('true')
+    expect(view.getByLabelText(nameOf(files)).getAttribute('aria-invalid')).toBe('true')
+    edit(files, '1024')
+    edit(pids, '31.99999999999999999')
+    apply()
+    expect(view.getByLabelText(nameOf(pids)).getAttribute('aria-invalid')).toBe('true')
+    edit(pids, '242')
+    apply()
+    expect(api.patchBodies).toHaveLength(0)
+    expect(view.getByLabelText(nameOf(pids)).getAttribute('aria-invalid')).toBe('true')
+    edit(pids, '2.410e2')
+    apply()
+    await waitFor(() => expect(api.patchBodies[0]).toMatchObject({
+      dry_run: false, expected_sha256: 'sha-before',
+      changes: [
+        { op: 'set_string', full_key: memory.full_key, value: '2g' },
+        { op: 'set_int', full_key: pids.full_key, value: 241 },
+        { op: 'set_int', full_key: files.full_key, value: 1024 },
+        { op: 'set_string', full_key: tmp.full_key, value: '128m' },
+      ],
+    }))
+  })
+
+  it('keeps a pending removal and a rejected size together until a corrected save', async () => {
+    const memory = keeperField('docker_memory', 'string', '512m')
+    const tmp = keeperField('docker_tmpfs_size', 'string', '64m')
+    let reject = true
+    const api = stubConfigApi({
+      readSchema: () => envelope({
+        ...CONTEXT_AND_ACTIVATION_SCHEMA,
+        categories: [category('sandbox_infra', [memory, tmp])],
+      }),
+      patchStatus: () => reject ? 422 : undefined,
+    })
+    const { view, apply } = renderAlpha()
+    const size = await view.findByLabelText(nameOf(tmp))
+    fireEvent.input(view.getByLabelText(nameOf(memory)), { target: { value: '' } })
+    fireEvent.input(size, { target: { value: '0m' } })
+    apply()
+    await view.findByText('rejected preview')
+    const cleared = view.getByLabelText(nameOf(memory))
+    const rejected = view.getByLabelText(nameOf(tmp))
+    if (!(cleared instanceof HTMLInputElement && rejected instanceof HTMLInputElement)) {
+      throw new Error('Expected both size inputs after the rejected save')
+    }
+    expect(cleared.value).toBe('')
+    expect(rejected.value).toBe('0m')
+    reject = false
+    fireEvent.input(rejected, { target: { value: '128m' } })
+    apply()
+    await waitFor(() => expect(api.patchBodies).toMatchObject(['0m', '128m'].map(value => ({
+      dry_run: false, expected_sha256: 'sha-before',
+      changes: [
+        { op: 'remove', full_key: memory.full_key },
+        { op: 'set_string', full_key: tmp.full_key, value },
+      ],
+    }))))
+  })
+
+  it('keeps exclusive limits open and leaves untouched out-of-range fields alone', async () => {
+    const ratio = { ...keeperField('ratio', 'float', 0.5),
+      range: { kind: 'float', min_inclusive: null, max_inclusive: null, min_exclusive: 0, max_exclusive: 1 } }
+    const unedited = { ...keeperField('max_context_override', 'integer', 100),
+      range: { kind: 'integer', min_inclusive: 200, max_inclusive: null } }
+    const api = stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_ACTIVATION_SCHEMA,
+      categories: [category('config', [ratio, unedited])],
+    }) })
+    const { view, preview } = renderAlpha()
+    const input = await view.findByLabelText(nameOf(ratio))
+    for (const value of ['0', '1']) {
+      fireEvent.input(input, { target: { value } })
+      expect(input.getAttribute('aria-invalid')).toBe('true')
+      preview()
+    }
+    expect(api.patchBodies).toHaveLength(0)
+    fireEvent.input(input, { target: { value: '0.25' } })
+    preview()
+    await waitFor(() => expect(api.patchBodies[0]?.changes).toMatchObject([
+      { op: 'set_float', full_key: ratio.full_key, value: 0.25 },
     ]))
   })
 

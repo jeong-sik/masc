@@ -2,7 +2,7 @@ import type { ConfigCategorySpec, ConfigFieldSpec } from '../../api/config-schem
 import { currentUiLang, resolveCopy } from '../../lib/copy'
 import { ROUTE } from '../../routes/paths'
 import type { SettingsPageId } from '../settings/settings-catalog'
-import { KEEPER_ORDER_FIELD } from './keeper-config-value'
+import { DOCKER_LIMITS, KEEPER_ORDER_FIELD } from './keeper-config-value'
 
 /** From when a Keeper reads a prompt text that was just saved. A Claude Code session keeps the text it started with
  *  until the client compacts it (`is_carried_on_resume` in keeper_official_client_host.mli). */
@@ -85,6 +85,22 @@ const keeperFields = new Map<string, FieldCopy>([
   ['keeper.sandbox_profile', { label: '실행 환경', description: 'Docker, microVM 또는 원격 SSH에서 명령을 실행합니다.' }],
   ['keeper.network_mode', { label: '네트워크 접근', description: '고른 실행 환경에서 되는 것만 나옵니다. 「허용 목록만」을 고르면 아래 「접속을 허용한 주소」에서 목록을 적습니다.' }],
   ['keeper.sandbox_image', { label: '샌드박스 이미지', description: 'Docker와 microVM은 등록된 이미지 이름이 필요합니다.' }],
+  [DOCKER_LIMITS.memory, {
+    label: 'Docker 메모리 한도',
+    description: '512m, 2g처럼 단위를 붙여 6m 이상으로 정하세요.',
+  }],
+  [DOCKER_LIMITS.pids, {
+    label: 'Docker PID 한도',
+    description: '컨테이너의 프로세스와 스레드 수를 합친 한도입니다.',
+  }],
+  [DOCKER_LIMITS.nofile, {
+    label: 'Docker 프로세스당 열린 파일 수',
+    description: '한 프로세스가 동시에 열 수 있는 파일 수입니다.',
+  }],
+  [DOCKER_LIMITS.tmpfs, {
+    label: 'Docker 임시 공간 크기',
+    description: '/tmp에 쓸 수 있는 크기를 64m, 1g처럼 적으세요.',
+  }],
   ['keeper.microvm_backend', {
     label: 'microVM 백엔드',
     description: 'macOS의 기본값은 Apple 컨테이너입니다. 다른 서버에서는 직접 고르세요. Firecracker는 Linux KVM에서 실행합니다. 네트워크를 열려면 전용 TAP이 필요합니다.',

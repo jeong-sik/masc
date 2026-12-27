@@ -1,8 +1,21 @@
 import { serializeConfigValue, type ConfigFieldSpec } from '../../api/config-schema'
 import { configChoiceWord } from '../../lib/config-choice-words'
+import { resolveCopy } from '../../lib/copy'
 
 /** The model order a Keeper goes by, as the schema of a Keeper names it. */
 export const KEEPER_ORDER_FIELD = 'runtime.assignments.runtime'
+
+export const DOCKER_LIMITS = {
+  memory: 'keeper.docker_memory',
+  pids: 'keeper.docker_pids_limit',
+  nofile: 'keeper.docker_nofile_limit',
+  tmpfs: 'keeper.docker_tmpfs_size',
+} as const
+const dockerLimitKeys: ReadonlySet<string> = new Set(Object.values(DOCKER_LIMITS))
+
+export function isDockerLimit(field: ConfigFieldSpec): boolean {
+  return dockerLimitKeys.has(field.full_key)
+}
 
 const PROFILE_FIELD = 'keeper.sandbox_profile'
 const NETWORK_FIELD = 'keeper.network_mode'
@@ -48,6 +61,7 @@ export function hasHiddenListEdit(field: ConfigFieldSpec, draft?: KeeperFieldDra
 }
 
 export function optionalKeeperScalar(field: ConfigFieldSpec): boolean {
+  if (isDockerLimit(field)) return true
   switch (field.full_key) {
     case 'keeper.group':
     case 'keeper.max_context_override':
@@ -96,6 +110,23 @@ export function heldToAList(fields: readonly ConfigFieldSpec[], drafts: Readonly
 export interface KeeperFieldProblem {
   readonly field: ConfigFieldSpec
   readonly message: string
+}
+
+// Check the value that the patch would send. A removal has no number to check.
+export function keeperNumberProblem(kind: ConfigFieldSpec['kind'], value: number): string | null {
+  if (kind.type !== 'integer' && kind.type !== 'float') return null
+  const { min, max, min_exclusive, max_exclusive } = kind.range
+  if (min !== null && (min_exclusive ? value <= min : value < min)) {
+    return min_exclusive
+      ? resolveCopy({ ko: `${min}보다 큰 값을 입력하세요.`, en: `Enter a value greater than ${min}.` })
+      : resolveCopy({ ko: `${min} 이상으로 입력하세요.`, en: `Enter at least ${min}.` })
+  }
+  if (max !== null && (max_exclusive ? value >= max : value > max)) {
+    return max_exclusive
+      ? resolveCopy({ ko: `${max}보다 작은 값을 입력하세요.`, en: `Enter a value below ${max}.` })
+      : resolveCopy({ ko: `${max} 이하로 입력하세요.`, en: `Enter at most ${max}.` })
+  }
+  return null
 }
 
 // The patch endpoint accepts incomplete profiles for staged setup. Check only

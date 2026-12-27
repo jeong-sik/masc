@@ -117,3 +117,13 @@ val reviewed_intro : script -> string -> int -> int -> bool
 val full_hearing : int -> int -> int -> int -> int -> int -> bool
 
 val reusable : bool -> bool -> bool -> bool -> bool
+
+val on_shelf : string option -> script -> bool
+
+val listed : string option -> bool -> bool -> script -> bool
+
+type notice =
+| Invitation
+| Returned
+
+val open_notice : notice -> string -> bool -> bool -> script -> bool

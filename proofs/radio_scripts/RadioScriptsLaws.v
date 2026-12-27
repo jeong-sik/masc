@@ -557,3 +557,74 @@ Theorem no_substitute_inherits_approval :
     reusable approved complete same_recording same_note = true <->
     approved = true /\ complete = true /\ same_recording = true /\ same_note = true.
 Proof. intros. unfold reusable. rewrite !andb_true_iff. tauto. Qed.
+
+(** The ordinary shelf belongs to the author. Only the operator has no
+    author restriction. An editor follows one verified revision notice,
+    never a list of other people's drafts. *)
+Definition on_shelf (reader : option string) (s : script) : bool :=
+  match reader with
+  | None => true
+  | Some actor => String.eqb actor (sc_author s)
+  end.
+
+Definition listed (reader : option string) (archive current : bool)
+    (s : script) : bool :=
+  on_shelf reader s && (archive || (outstanding s && current)).
+
+Inductive notice := Invitation | Returned.
+
+(** A notice already identifies this exact revision. For a queued result
+    [current] includes the check that the reserved sound can still air. *)
+Definition open_notice (kind : notice) (actor : string)
+    (current first : bool) (s : script) : bool :=
+  current &&
+  match kind, sc_state s with
+  | Invitation, In_review => first
+  | Returned, Sent_back => first && on_shelf (Some actor) s
+  | Returned, Queued => on_shelf (Some actor) s
+  | _, _ => false
+  end.
+
+Theorem the_shelf_of_a_participant_is_private :
+  forall who archive current s,
+    listed (Some who) archive current s = true -> sc_author s = who.
+Proof.
+  intros who archive current s H. unfold listed in H. apply andb_true_iff in H.
+  destruct H as [H _]. unfold on_shelf in H.
+  symmetry. apply String.eqb_eq. exact H.
+Qed.
+
+Theorem the_live_shelf_contains_only_current_drafts :
+  forall who current s, listed who false current s = true ->
+    outstanding s = true /\ current = true.
+Proof.
+  intros who current s H. unfold listed in H.
+  rewrite orb_false_l, !andb_true_iff in H. exact (proj2 H).
+Qed.
+
+Theorem a_stale_notice_does_not_open_a_copy :
+  forall kind actor first s, open_notice kind actor false first s = false.
+Proof. reflexivity. Qed.
+
+Theorem only_the_first_review_can_be_opened :
+  forall actor current first s,
+    open_notice Invitation actor current first s = true ->
+    sc_state s = In_review /\ first = true.
+Proof.
+  intros actor current first s H. unfold open_notice in H.
+  apply andb_true_iff in H. destruct H as [_ H].
+  destruct (sc_state s); try discriminate. split; [reflexivity | exact H].
+Qed.
+
+Theorem results_return_to_the_writer :
+  forall actor current first s,
+    open_notice Returned actor current first s = true ->
+    sc_author s = actor /\ (sc_state s = Sent_back \/ sc_state s = Queued).
+Proof.
+  intros actor current first s H. unfold open_notice in H.
+  apply andb_true_iff in H. destruct H as [_ H].
+  destruct (sc_state s); try discriminate.
+  - apply andb_true_iff in H. split; [| now left].
+    symmetry. apply String.eqb_eq. exact (proj2 H).
+  - split; [| now right]. symmetry. apply String.eqb_eq. exact H.
+Qed.

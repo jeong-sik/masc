@@ -66,6 +66,9 @@ val channels : Radio_store_database.t -> (string list, string) result
 val to_record : Radio_store_database.t -> channel:string -> (kept list, string) result
 (** Those that an editor has accepted and that have no sound yet. *)
 
+val at_the_head : Radio_store_database.t -> kept -> (bool, string) result
+(** First outstanding script of the programme, including a rewrite. *)
+
 val for_the_editor : Radio_store_database.t -> kept -> (bool, string) result
 (** Whether an editor may read it now. *)
 
@@ -79,7 +82,8 @@ val versions :
 val all :
   Radio_store_database.t -> ?channel:string -> ?author:string -> ?before:string -> most:int -> unit ->
   (kept list, string) result
-(** The last ones, also those that are over. [before]: older than this one. *)
+(** Latest first, including closed scripts. An optional cursor must
+    belong to the requested channel and author scope. *)
 
 (** {1 What they keep} *)
 

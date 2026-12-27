@@ -204,8 +204,13 @@ let to_record db ~channel =
 let beside_it db kept =
   Result.map (List.map (fun kept -> kept.script)) (outstanding db ~programme:kept.script.sc_programme ())
 
+let at_the_head db kept =
+  Result.map (fun scripts -> Laws.at_the_head scripts kept.script) (beside_it db kept)
+
 let for_the_editor db kept =
-  Result.map (fun scripts -> Laws.for_the_editor scripts kept.script) (beside_it db kept)
+  if Laws.outstanding kept.script then
+    Result.map (fun scripts -> Laws.for_the_editor scripts kept.script) (beside_it db kept)
+  else Ok (Laws.for_the_editor [] kept.script)
 
 let latest_words db ~channel ~author =
   let* there = outstanding db ~channel ~author () in
@@ -226,10 +231,16 @@ let versions db id ?before ~most () =
     [ Db.text id; Db.number_or_null before; Db.number most ] (fun row -> version_at row 0)
 
 let all db ?channel ?author ?before ~most () =
+  (* An id outside the reader's collection must not reveal even its
+     position among the scripts. Bind the cursor to the same scope. *)
+  let cursor =
+    "s.rowid < (SELECT old.rowid FROM radio_scripts old WHERE old.script_id = ?" ^
+    (if Option.is_some author then " AND old.author = s.author" else "") ^
+    (if Option.is_some channel then " AND old.channel = s.channel" else "") ^ ")" in
   let conditions, values =
     given
       [ "s.channel = ?", channel; "s.author = ?", author;
-        "s.rowid < (SELECT rowid FROM radio_scripts WHERE script_id = ?)", before ] in
+        cursor, before ] in
   found db (all_of ("1" :: conditions) ^ " ORDER BY s.rowid DESC LIMIT ?") (values @ [ Db.number most ])
 
 (* -- What they keep. -- *)

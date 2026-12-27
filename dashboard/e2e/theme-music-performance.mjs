@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { importer } from '@coderline/alphatab'
+import { importMidiSource, midiSourcePattern } from '../../tools/alphatex/midi-source.mjs'
+import { playImportedScore } from '../../tools/alphatex/studio-import.mjs'
+
+const heard = midi => midiSourcePattern(midi).notes
+  .map(({ start, duration, velocity, pitch, channel, port }) => [start, duration, velocity, pitch, channel, port])
+  .sort(([a], [b]) => a - b)
+
+export async function checkPerformance(page, dialog, pick, action, field, download, directory, size) {
+  const tab = name => dialog.locator('[data-panel="' + name + '"]')
+  const get = async format => {
+    await pick('format').selectOption(format)
+    return download(page, pick('download'), format)
+  }
+  const plain = heard(importMidiSource(await get('mid')))
+  assert.deepEqual(plain[0].slice(0, 2), [0, 960])
+  await pick('bar').fill('1')
+  await pick('bar').press('Tab')
+  await pick('beat').selectOption('0')
+  await pick('paper').press('Shift+f')
+  assert(await field('performanceDuration').evaluate(el => document.activeElement === el))
+  await field('performanceScope').selectOption('note')
+  await field('performanceDuration').fill('50')
+  await field('performanceOffset').fill('120')
+  await field('performanceDb').fill('-6')
+  await action('applyPerformance').click()
+  assert.equal(await action('resetPerformance').isEnabled(), true)
+  await field('interpretationAccent').fill('3')
+  await action('applyInterpretation').click()
+  await field('performanceScope').scrollIntoViewIfNeeded()
+  await dialog.screenshot({ path: join(directory, size + '-gp-performance.png') })
+  const midi = heard(importMidiSource(await get('mid')))
+  assert.deepEqual(midi[0].slice(0, 4), [120, 480, Math.round(plain[0][2] * 10 ** (-6 / 20)), plain[0][3]])
+  assert.equal(midi[1][0], 960)
+  assert(midi[2][2] > plain[2][2])
+  const gp = await get('gp')
+  const written = importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(gp))
+  const beat = written.tracks[0].staves[0].bars[0].voices[0].beats[0]
+  assert.deepEqual([beat.displayStart, beat.displayDuration], [0, 960])
+  const back = await playImportedScore('Saved.gp', gp)
+  assert.deepEqual(heard(back.midi), midi)
+  for (let i = 0; i < 2; i++) await pick('undo').click()
+  assert.deepEqual(heard(importMidiSource(await get('mid'))), plain)
+  await tab('track').click()
+  await field('newTrackKind').selectOption('drums')
+  await action('addTrack').click()
+  await tab('notes').click()
+  await action('addBeat').click()
+  const choices = await field('drum').evaluate(el => Array.from(el.options, o =>
+    ({ id: o.value, key: Number(o.textContent.split(' · ').at(-1)) })))
+  const pair = [36, 38].map(key => choices.find(option => option.key === key))
+  assert.ok(pair.every(Boolean))
+  for (const item of pair) {
+    await field('drum').selectOption(item.id)
+    await action('addNote').click()
+  }
+  await tab('drums').click()
+  await field('drumPan-36').fill('-24')
+  await field('drumPan-38').fill('24')
+  await action('drumMix').click()
+  await dialog.screenshot({ path: join(directory, size + '-gp-drum-mix.png') })
+  const kit = midiSourcePattern(importMidiSource(await get('mid')))
+  const drums = kit.notes.filter(n => n.channel === 9).sort((a, b) => a.pitch - b.pitch)
+  assert.deepEqual(drums.map(n => n.pitch), [36, 38])
+  assert.notEqual(drums[0].port, drums[1].port)
+  const pans = drums.map(hit => kit.events.findLast(e => e.kind === 'channel' && e.port === hit.port &&
+    e.tick <= hit.start && e.bytes[0] === 0xb9 && e.bytes[1] === 10).bytes[2])
+  assert.equal(pans[1] - pans[0], 48)
+  const copy = await playImportedScore('Kit.gp', await get('gp'))
+  assert.deepEqual(heard(copy.midi), heard(importMidiSource(await get('mid'))))
+  for (let i = 0; i < 5; i++) await pick('undo').click()
+  assert.equal(await pick('undo').isDisabled(), true)
+  assert.equal(await pick('track').locator('option').count(), 1)
+  await pick('format').selectOption('gp')
+  console.info(size, 'Music note sound, accent, TAB and GP/MIDI drum ports', {
+    start: midi[0][0], length: midi[0][1], pans, ports: drums.map(d => d.port),
+  })
+}

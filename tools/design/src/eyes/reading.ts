@@ -6,6 +6,7 @@ import type { Broken } from './breaks.ts'
 import { boundOf, type Check, HIDDEN, HUNDREDTHS, MILLIONTHS, type Notes, type Sight, THOUSANDTHS } from './checks.ts'
 import type { Lettered, Read } from './ink.ts'
 import type { Facts, Line, Writing } from './page.ts'
+import type { Struck } from './struck.ts'
 import { alike, holdersOf, thingOver, thingUnder } from './whose.ts'
 
 const known = new Map<string, number>()
@@ -77,6 +78,10 @@ const PALE = 1.7
 const isGround = (l: Lettered) => l.drawn && ratio(l.shows, l.under) < PALE
 export const isCovered = (l: Lettered) => (l.covered ?? 0) > HIDDEN
 
+/** The words that a line runs through, where they could be read without it. */
+export const struckWords = ({ lines, struck }: Sight): (Struck & { readonly l: Lettered })[] =>
+  struck.map(s => ({ ...s, l: lines[s.line]! })).filter(({ l }) => l.shown && l.within === 1 && !l.behind && !l.rolls && isInked(l) && !isCovered(l))
+
 /** A number that is told beside the least that is needed. Rounded, one that falls just short would be told as enough. */
 export const cutTo = (value: number, digits: number): number => Math.floor(value * 10 ** digits) / 10 ** digits
 const times = (n: number) => (n > 1 ? `, ${n}x` : '')
@@ -145,9 +150,9 @@ export function measureWords(sight: Sight, note: Notes): void {
   if (again.some(l => blocks[l.block]!.rows.length > 1)) note('tight', [0, 1], '', undefined)
 
   // Words in the same colours are told once, by the ones that take the most room. WCAG leaves out what cannot be used.
-  // Letters at the edge of what lies over a word would be read against that thing.
-  const clear = seen.filter(l => !isCovered(l) && (l.hidden ?? 0) <= boundOf('covered.word'))
-  const read = [...clear, ...fields.filter(t => t.shown && !t.behind && isInked(t))].filter(l => !l.idle && !EMOJI.test(l.text))
+  // Letters at the edge of what lies over a word would be read against that thing, and those that a line runs through against the line.
+  const clear = seen.filter(l => !isCovered(l) && (l.hidden ?? 0) <= boundOf('covered.word')), through = new Set(struckWords(sight).filter(s => s.by > boundOf('struck')).map(s => s.l))
+  const read = [...clear.filter(l => !through.has(l)), ...fields.filter(t => t.shown && !t.behind && isInked(t))].filter(l => !l.idle && !EMOJI.test(l.text))
   const room = (l: Writing) => l.size * l.size * l.chars, reads = (l: Read) => ratio(l.shows, l.under)
   // Over a gradient or a picture each line has a ground of its own, so the worst one speaks for its element.
   const texts = [...Map.groupBy(read, l => l.by).values()].map(all => ({ all, l: most(all, one => -reads(one)) }))

@@ -80,8 +80,8 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
     <i style="position:absolute;left:8em;top:0;bottom:0;width:2em;background:${DARK}"></i></p>`],
   ['a bar over one word of a line with figures that are all as wide', ['covered.word'], `<p style="position:relative;white-space:nowrap;margin:0;font-family:system-ui;font-variant-numeric:tabular-nums">
     11:17 21:11 1,111 loaves of bread a day<i style="position:absolute;left:9em;top:0;bottom:0;width:2em;background:${DARK}"></i></p>`],
-  ['the lower side of a box through a text that has grown past it', ['struck', 'outside'],
-    `<p style="box-sizing:border-box;width:240px;height:64px;margin:0 0 80px;padding:0 12px;border:1px solid ${DARK}">${TEXT}</p>`],
+  ['the lower side of a box, in the colour of the words, through a text that has grown past it', ['struck', 'outside'],
+    `<p style="box-sizing:border-box;width:240px;height:64px;margin:0 0 80px;padding:0 12px;border:4px solid ${DARK}">${TEXT}</p>`],
   // A picture of half the size shows such a line with a contrast below 2. One of the full size does so too with this line of a drawing, which lies between two rows of points.
   ['a grey line of a chart through its number', ['struck'],
     `<svg style="display:block" width="300" height="60"><path d="M0 30H300" stroke="#6b7280"/><text x="60" y="35" fill="${DARK}">5.9</text></svg>`],

@@ -5,11 +5,11 @@
 import { fromRgb, type Rgb, toHex } from '../colour.ts'
 import { inParts, onItsSide, toNumber } from '../share.ts'
 import { boundOf, HUNDREDTHS, MILLIONTHS, type Notes, type Sight } from './checks.ts'
-import { apart, colourAt, type Lettered } from './ink.ts'
+import { apart, colourAt } from './ink.ts'
 import type { Region } from './look.ts'
 import type { Line } from './page.ts'
 import type { Pixels } from './png.ts'
-import { isCovered, isInked, most, ratio } from './reading.ts'
+import { most, ratio, struckWords } from './reading.ts'
 
 const CLEAR = 4          // In px: so far above a line and below it, its ground shows again.
 const SHOWS = 0.1        // Summed over three channels.
@@ -83,13 +83,12 @@ function ownerOf({ from, to, y }: Stretch, boxes: Sight['facts']['boxes']): stri
   return boxes.findLast(b => b.x <= middle && b.x + b.w >= middle && ((b.border[0] && isThere(b.y)) || (b.border[2] && isThere(b.y + b.h)) || (b.fill && b.h <= CLEAR && isThere(b.y))))?.at
 }
 
-export function measureStruck({ facts: { boxes }, lines, struck }: Sight, note: Notes): void {
-  const bound = boundOf('struck'), isRead = (l: Lettered) => l.shown && l.within === 1 && !l.behind && !l.rolls && isInked(l) && !isCovered(l)
-  const seen = struck.map(s => ({ ...s, l: lines[s.line]! })).filter(({ l }) => isRead(l))
-  for (const here of Map.groupBy(seen, ({ l }) => JSON.stringify([l.at, note.meantAt('struck', l.by)])).values()) {
-    const worst = most(here, one => one.by), { l, by } = worst, owner = ownerOf(worst, boxes), whose = owner ? ` of ${owner}` : ''
+export function measureStruck(sight: Sight, note: Notes): void {
+  const bound = boundOf('struck')
+  for (const here of Map.groupBy(struckWords(sight), ({ l }) => JSON.stringify([l.at, note.meantAt('struck', l.by)])).values()) {
+    const worst = most(here, one => one.by), { l, by } = worst, owner = ownerOf(worst, sight.facts.boxes), whose = owner ? ` of ${owner}` : ''
     const strong = `with a contrast of ${toNumber(onItsSide(by, HUNDREDTHS, 0, bound))}; up to ${bound} it would count as ground`
     note('struck', inParts(by, MILLIONTHS), `${l.at} "${l.text}" is crossed by a line${whose} that goes on past it, ${strong}`, l.by, l.at)
   }
-  if (lines.some(l => l.shown && !l.drawn)) note('struck', [0, 1], '', undefined)
+  if (sight.lines.some(l => l.shown && !l.drawn)) note('struck', [0, 1], '', undefined)
 }

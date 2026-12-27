@@ -200,7 +200,7 @@ let admit t ~id params =
 (* The call itself never writes to the client: only the fiber that reads the
    turn does, and it knows by now whether the turn still exists. *)
 let deliver t { request; answer; stop = _ } =
-  let { call_id; tool; arguments; _ } = request in
+  let ({ call_id; tool; arguments; _ } : Messages.request) = request in
   let response = Messages.response_json request answer in
   let retain () =
     let { Runtime_codex_notification.thread_id; turn_id } = t.turn in

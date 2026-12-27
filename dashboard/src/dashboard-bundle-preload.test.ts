@@ -151,6 +151,18 @@ describe('dashboard production bundle preloads', () => {
     if (!runtime) throw new Error('vendor output chunk missing')
     const runtimeImports = staticChunkClosure(chunks, runtime).flatMap(chunk => chunk.imports)
     expect(runtimeImports).not.toContain(runtime.fileName)
+    // Calling into a shared component should not load the Keeper roster and
+    // chat on a direct visit to the account or model screen.
+    const workspaceChunk = (name: string) => {
+      const path = resolve(__dirname, 'workspaces', name, 'index.ts').replaceAll('\\', '/')
+      const owner = chunks.find(chunk => chunk.moduleIds.includes(path))
+      if (!owner) throw new Error(`Workspace output missing for ${name}`)
+      return owner
+    }
+    const keeperEntry = workspaceChunk('keepers')
+    for (const name of ['account', 'models']) {
+      expect(staticChunkClosure(chunks, workspaceChunk(name)).includes(keeperEntry)).toBe(false)
+    }
     const initialModuleIds = staticChunkClosure(chunks, entryChunk)
       .flatMap(chunk => Object.keys(chunk.modules))
       .map(moduleId => moduleId.replaceAll('\\', '/'))

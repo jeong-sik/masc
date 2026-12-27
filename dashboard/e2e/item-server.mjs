@@ -20,6 +20,7 @@ const tab = '[data-keeper-tab="portrait-candle"]'
 const portrait = 'img.kp-portrait-preview[data-portrait-url]'
 const keeperPath = `/keepers/${encodeURIComponent(keeper)}`
 const accountPath = `/api/v1${keeperPath}/items`
+const phone = { width: 360, height: 844 }
 const browser = await chromium.launch({ headless: true })
 const requests = []
 const resources = []
@@ -154,6 +155,13 @@ async function journey(name, viewport, mobile) {
       const after = requests.length
       await page.reload()
       await verifyAccount(page, panel, after)
+      if (name === 'landscape') {
+        await capture(page, 'landscape-reloaded')
+        stage = 'retained-portrait'
+        await page.setViewportSize(phone)
+        await verifyAccount(page, panel, after)
+        await capture(page, 'retained-portrait')
+      }
     } else {
       stage = name + '-preview-and-draft'
       await previewAndDraft(page, panel)
@@ -173,12 +181,14 @@ async function journey(name, viewport, mobile) {
 let finished = false
 try {
   await journey('desktop', { width: 1280, height: 900 }, false)
-  await journey('mobile', { width: 360, height: 844 }, true)
+  await journey('mobile', phone, true)
   await journey('landscape', { width: 740, height: 360 }, true)
   stage = 'cleanup'
   await browser.close()
+  stage = 'request-results'
   assert.equal(pageErrors, 0)
   assert.equal(sends, 0)
+  assert.equal(resources.filter(row => row.status === 429).length, 0, 'rate-limited dashboard requests')
   stage = 'complete'
   await publish(true)
   finished = true

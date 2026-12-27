@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig, type HtmlTagDescriptor, type Plugin } from 'vite'
 import tailwindcss from '@tailwindcss/vite'
 import { sourceContextPlugin } from './dev/source-context-plugin'
+import { keeperChunk } from './dev/keeper-chunks'
 import { dashboardRelayPlugin } from './dev/relay-plugin'
 import { persistedDocumentsPlugin } from './dev/persisted-documents-plugin'
 import { remoteMcpPlugin } from './dev/remote-mcp'
@@ -15,8 +16,7 @@ import { visualizer } from 'rollup-plugin-visualizer'
 const dashboardBasePath = '/dashboard/'
 const dashboardVendorChunkName = 'vendor'
 // On a cold Keeper visit, small imports compete with the account reads.
-// This pre-minification target halved the portrait module requests. Doubling
-// it again brought more code to the same number of requests.
+// Rollup applies this target before minification to the remaining shared code.
 const sharedChunkTargetBytes = 16 * 1024
 
 function normalizeModuleId(id: string): string {
@@ -248,7 +248,7 @@ export default defineConfig(({ command }) => {
           // Keep runtime helpers with their consumers. Otherwise a helper
           // used by vendor can land in a UI chunk that itself imports React.
           onlyExplicitManualChunks: false,
-          manualChunks(id) {
+          manualChunks(id, graph) {
             const normalizedId = normalizeModuleId(id)
             if (chunkByPackage(normalizedId, ['react', 'react-dom', 'react-relay', 'relay-runtime', 'scheduler', 'htm', '@preact/signals-react', '@preact/signals-core', 'use-sync-external-store'])) {
               return 'vendor'
@@ -265,7 +265,7 @@ export default defineConfig(({ command }) => {
             if (chunkByPackage(normalizedId, ['marked', 'dompurify', 'diff'])) {
               return 'markdown'
             }
-            return undefined
+            return keeperChunk(id, graph)
           },
         },
       },

@@ -229,14 +229,38 @@ describe('Goals tab: the latest measurement and its evidence', () => {
     await waitFor(() => expect(shellToasts.peek().some(t => t.tone === 'success')).toBe(true))
   })
 
-  it('can keep a literal task prefix when it belongs to the ID itself', async () => {
-    const evidence = 'task:task:my-id'
+  it.each([
+    ['task', '근거로 쓸 할 일 ID', 'task:까지 ID에 포함', 'task:my-id', 'task:task:my-id'],
+    ['artifact', '산출물 상대 경로', 'artifact:까지 경로에 포함', 'artifact:logs/a.txt', 'artifact:artifact:logs/a.txt'],
+  ])('preserves a literal %s tag while editing the name', async (source, label, choice, input, evidence) => {
+    const result = { ...saved, measurement: { ...saved.measurement, evidence } }
+    const write = vi.fn(() => ({ goals: [initial], result, isError: false }))
+    const { view, save } = await start(write)
+    const kind = view.getByLabelText('근거 유형')
+    fireEvent.change(kind, { target: { value: source } })
+    fireEvent.change(view.getByLabelText(label), { target: { value: input + 'x' } })
+    fireEvent.click(view.getByRole('checkbox', { name: choice }))
+    fireEvent.change(kind, { target: { value: 'note' } })
+    fireEvent.change(kind, { target: { value: source } })
+    fireEvent.change(view.getByLabelText(label), { target: { value: ` ${input} ` } })
+    fireEvent.click(save)
+    await waitFor(() => expect(write).toHaveBeenCalledWith(expect.objectContaining({
+      arguments: expect.objectContaining({ evidence }),
+    })))
+    await waitFor(() => expect(shellToasts.peek().some(t => t.tone === 'success')).toBe(true))
+  })
+
+  it('forgets the literal choice when the tag is removed and a new reference is pasted', async () => {
+    const evidence = 'task:next'
     const result = { ...saved, measurement: { ...saved.measurement, evidence } }
     const write = vi.fn(() => ({ goals: [initial], result, isError: false }))
     const { view, save } = await start(write)
     fireEvent.change(view.getByLabelText('근거 유형'), { target: { value: 'task' } })
-    fireEvent.change(view.getByLabelText('근거로 쓸 할 일 ID'), { target: { value: 'task:my-id' } })
+    const field = view.getByLabelText('근거로 쓸 할 일 ID')
+    fireEvent.change(field, { target: { value: 'task:first' } })
     fireEvent.click(view.getByRole('checkbox', { name: 'task:까지 ID에 포함' }))
+    fireEvent.change(field, { target: { value: 'first' } })
+    fireEvent.change(field, { target: { value: evidence } })
     fireEvent.click(save)
     await waitFor(() => expect(write).toHaveBeenCalledWith(expect.objectContaining({
       arguments: expect.objectContaining({ evidence }),

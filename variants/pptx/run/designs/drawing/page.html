@@ -1,0 +1,34 @@
+<title>그림 속 글자</title>
+<style>
+.slide{position:relative;width:1920px;height:1080px;overflow:hidden;background:#fff;color:#1d2433;font:400 26px/1.4 "Noto Sans KR",sans-serif}
+svg{position:absolute}
+.tick{font:500 16px "Noto Sans KR",sans-serif;fill:#667085}
+.big{font:700 28px "Noto Sans KR",sans-serif;fill:#1f7a6d}
+.line{position:absolute;left:80px;margin:0}
+</style>
+<section class="slide">
+<svg viewBox="0 0 800 400" style="left:80px;top:60px;width:1200px" role="img" aria-label="요일마다 구운 빵">
+<g fill="#fbe6b4"><rect x="100" y="180" width="80" height="170"/><rect x="220" y="150" width="80" height="200"/><rect x="340" y="200" width="80" height="150"/><rect x="460" y="120" width="80" height="230"/><rect x="580" y="60" width="80" height="290"/></g>
+<g class="tick" text-anchor="middle"><text x="140" y="375">월요일</text><text x="260" y="375">화요일</text><text x="380" y="375">수요일</text><text x="500" y="375">목요일</text><text x="620" y="375">금요일</text></g>
+<g class="tick" text-anchor="end"><text x="88" y="60" dominant-baseline="middle">300개</text><text x="88" y="205" dominant-baseline="middle">150개</text><text x="88" y="350" dominant-baseline="middle">0</text></g>
+<text transform="translate(24 205) rotate(-90)" text-anchor="middle" font-size="18" fill="#c2410c">하루에 구운 빵</text>
+<text class="big" x="620" y="48" text-anchor="middle">금요일 <tspan font-size="40" fill="#c2410c">312</tspan>개</text>
+<text class="tick" x="120" y="60"><tspan x="120">첫 줄은 여기에 서고</tspan><tspan x="120" dy="1.5em">둘째 줄은 그 아래에 선다</tspan></text>
+<text x="700" y="200" font-size="22" fill="#224488" transform="rotate(20 700 200)">기운 글</text>
+</svg>
+<svg viewBox="0 0 300 300" style="left:1340px;top:60px;width:450px">
+<defs><path id="ring" d="M50 150a100 100 0 0 1 200 0"/><linearGradient id="warm"><stop stop-color="#c03"/><stop offset="1" stop-color="#06c"/></linearGradient><text id="copy" font-size="16" fill="#667">되풀이한 글</text></defs>
+<circle cx="150" cy="150" r="96" fill="#e8eef5"/>
+<text font-size="20" fill="#224488"><textPath href="#ring" startOffset="50%" text-anchor="middle">둥글게 도는 글</textPath></text>
+<text x="150" y="145" font-size="30" font-weight="700" text-anchor="middle" fill="url(#warm)">물드는 글</text>
+<text x="80" y="180" font-size="18" textLength="140" lengthAdjust="spacingAndGlyphs">늘어난 글</text>
+<text x="80" y="210" font-size="18" textLength="140">벌린 글자</text>
+<use href="#copy" x="100" y="240"/>
+</svg>
+<p class="line" dir="rtl" style="top:720px;width:900px">خبز 24 قهوة Slow bread ليل</p>
+<pre class="line" style="top:780px;font:400 24px/1.5 'IBM Plex Mono','Noto Sans KR',monospace;tab-size:8;white-space:pre">let loaves = 24	// 스물넷
+	if (sold) bake()
+		again</pre>
+<p class="line" style="top:920px">같은 크기로 <span style="position:relative;top:-4px">조금 올린</span> 말과 x<sup style="font-size:15px">2</sup> 그리고 <span style="font-family:'No Such Font','Noto Serif KR',serif">없는 글꼴 뒤의 명조</span></p>
+<p class="line" style="top:990px;direction:ltr">어제 <b>24</b>개, 오늘 <a href="https://slow.example/">두 배</a>를 구웠다</p>
+</section>

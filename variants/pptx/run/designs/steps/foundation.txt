@@ -1,0 +1,17 @@
+foundation slow-steps "a list that somebody talks through"
+colour
+  paper  = #ffffff
+  ink    = #1d2433
+  quiet  = #5b6577
+  sea    = #0b63ce
+  mint   = #d7f3e6
+  coral  = #e8553d
+type
+  title.face = "Black Han Sans", sans-serif
+  text.face  = "Noto Sans KR", sans-serif
+scale
+  title.size = 88px
+  text.size  = 34px
+  note.size  = 24px
+space
+  edge = 120px

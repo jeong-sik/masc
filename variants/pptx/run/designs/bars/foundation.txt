@@ -1,0 +1,16 @@
+foundation rainy-week "numbers that are read before they are explained"
+colour
+  paper = oklch(0.97 0.012 95)
+  ink   = oklch(0.24 0.02 265)
+  rain  = oklch(0.52 0.16 255)
+  sun   = oklch(0.78 0.16 75)
+  faint = mix(paper, ink, 14%)
+type
+  title.face = "Do Hyeon", sans-serif
+  text.face  = "IBM Plex Sans KR", sans-serif
+scale
+  title.size = 80px
+  text.size  = 30px
+  note.size  = 22px
+space
+  edge = 96px

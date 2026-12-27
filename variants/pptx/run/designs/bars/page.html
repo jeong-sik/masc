@@ -1,0 +1,32 @@
+<title>비 오는 날에 더 팔린다</title>
+<style>
+.slide{position:relative;width:1920px;height:1080px;overflow:hidden;background:var(--paper);color:var(--ink);font:400 var(--text-size)/1.4 var(--text-face)}
+h1{position:absolute;left:var(--edge);top:80px;margin:0;font:400 var(--title-size)/1.2 var(--title-face)}
+.plot{position:absolute;left:var(--edge);top:260px;width:1080px;height:620px;border-bottom:3px solid var(--ink);display:flex;align-items:flex-end;gap:36px;padding:0 24px;box-sizing:border-box;background:repeating-linear-gradient(0deg,transparent 0 153px,var(--faint) 153px 155px)}
+.bar{flex:1;position:relative;border-radius:12px 12px 0 0;background:var(--sun)}
+.bar.wet{background:linear-gradient(180deg,var(--rain),oklch(0.42 0.14 262))}
+.bar b{position:absolute;left:0;right:0;top:-48px;text-align:center;font-weight:600}
+.bar span{position:absolute;left:0;right:0;bottom:-52px;text-align:center;font-size:26px}
+.avg{position:absolute;left:var(--edge);top:560px;width:1080px;border-top:3px dashed var(--ink);opacity:.6}
+.avg i{position:absolute;right:0;top:-40px;font-style:normal;font-size:var(--note-size)}
+.ring{position:absolute;left:1370px;top:290px;width:360px;height:360px;border-radius:50%;background:conic-gradient(var(--rain) 0 64%,var(--faint) 0)}
+.ring::after{content:"";position:absolute;inset:64px;border-radius:50%;background:var(--paper)}
+.ring b{position:absolute;inset:0;display:grid;place-items:center;z-index:1;font:400 84px/1 var(--title-face)}
+.key{position:absolute;left:1330px;top:720px;width:450px;margin:0;padding:0;list-style:none}
+.key li{display:flex;align-items:center;gap:16px;padding:10px 0}
+.key i{width:26px;height:26px;border-radius:6px;background:var(--sun)}.key li:first-child i{background:var(--rain)}
+.key em{margin-left:auto;font-style:normal;font-weight:600}
+.meter{height:14px;border-radius:7px;background:var(--faint);margin-top:18px;overflow:hidden}.meter i{display:block;width:64%;height:100%;background:var(--rain)}
+.foot{position:absolute;left:var(--edge);bottom:56px;margin:0;font-size:var(--note-size);opacity:.7}
+</style>
+<section class="slide">
+  <h1>비 오는 날에 빵이 더 팔린다</h1>
+  <div class="plot">
+    <div class="bar" style="height:42%"><b>84</b><span>월</span></div><div class="bar wet" style="height:78%"><b>156</b><span>화</span></div><div class="bar" style="height:48%"><b>96</b><span>수</span></div>
+    <div class="bar wet" style="height:88%"><b>176</b><span>목</span></div><div class="bar" style="height:55%"><b>110</b><span>금</span></div><div class="bar" style="height:61%"><b>122</b><span>토</span></div>
+  </div>
+  <div class="avg"><i>하루 평균 124개</i></div>
+  <div class="ring"><b>64%</b></div>
+  <div class="key"><ul style="margin:0;padding:0;list-style:none"><li><i></i>비 온 날<em>332개</em></li><li><i></i>맑은 날<em>412개</em></li></ul><div class="meter"><i></i></div></div>
+  <p class="foot">지어낸 숫자</p>
+</section>

@@ -1,0 +1,70 @@
+<style>
+body { min-height: 100vh; background: var(--paper); color: var(--ink); font: 400 var(--text-size)/1.6 var(--text-face); }
+header { display: grid; grid-template-columns: 1fr auto; gap: 12px; padding: 20px var(--edge); }
+.way { grid-column: 1 / -1; height: 10px; background: #dcd3b8; }
+.way i { display: block; height: 100%; width: calc(100% * var(--page-number) / var(--page-count)); background: var(--accent); }
+main { padding: 32px var(--edge) 120px; }
+h1 { font: 700 var(--title-size)/1.25 var(--title-face); margin-bottom: 24px; }
+form { display: grid; gap: var(--gap); }
+label { display: grid; gap: 8px; font-weight: 700; }
+input { width: 100%; padding: 16px; border: 2px solid var(--ink); background: #fff; font: 400 20px/1.2 var(--text-face); }
+input:user-invalid { border-color: var(--wrong); border-width: 4px; }
+.why { display: none; color: var(--wrong); font-weight: 400; }
+label:has(:user-invalid) .why { display: block; }
+.next { display: block; width: 100%; padding: 20px; border: 0; background: var(--accent); color: var(--accent-ink); font: 700 var(--text-size)/1 var(--text-face); text-align: center; text-decoration: none; }
+.pick { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0; padding: 0; border: 0; }
+.pick label { grid-template-columns: auto 1fr; padding: 16px; border: 2px solid var(--ink); }
+.pick input { width: 20px; padding: 0; }
+.pick label:has(:checked) { background: var(--accent); color: var(--accent-ink); }
+.count { counter-reset: n var(--page-number) m var(--page-count); }
+.count::before { content: counter(n) " / " counter(m); }
+</style>
+<header>
+  <strong>숲속도서관</strong> <span class="count"></span>
+  <div class="way"><i></i></div>
+</header>
+<main data-page="email"><title>이메일</title>
+  <h1>이메일을 알려 주세요</h1>
+    <form action="code.html">
+    <label>이메일 <input name="email" type="email" required autocomplete="email">
+      <span class="why">@ 뒤까지 적어 주세요. 예: book@example.com</span></label>
+    <button class="next">다음</button>
+  </form>
+</main>
+<main data-page="code"><title>확인 번호</title>
+  <h1>메일로 보낸 여섯 자리 숫자</h1>
+    <form action="name.html">
+    <label>확인 번호 <input name="code" inputmode="numeric" pattern="[0-9]{6}" required>
+      <span class="why">숫자 여섯 개를 적어 주세요.</span></label>
+    <a href="email.html">이메일을 잘못 적었어요</a>
+    <button class="next">다음</button>
+  </form>
+</main>
+<main data-page="name"><title>이름</title>
+  <h1>대출 카드에 적을 이름</h1>
+    <form action="branch.html">
+    <label>이름 <input name="name" required minlength="2" autocomplete="name">
+      <span class="why">두 글자 이상 적어 주세요.</span></label>
+    <button class="next">다음</button>
+  </form>
+</main>
+<main data-page="branch"><title>도서관</title>
+  <h1>자주 가실 도서관</h1>
+    <form action="done.html">
+    <fieldset class="pick">
+      <label><input type="radio" name="branch" required> 숲속 본관</label>
+      <label><input type="radio" name="branch"> 냇가 분관</label>
+      <label><input type="radio" name="branch"> 언덕 분관</label>
+      <label><input type="radio" name="branch"> 역 앞 책방</label>
+    </fieldset>
+    <button class="next">다음</button>
+  </form>
+</main>
+<main data-page="done"><title>가입 완료</title>
+<style>
+.card { margin-bottom: 24px; padding: 32px 24px; background: var(--ink); color: var(--paper); font: 700 24px/1.4 var(--title-face); }
+</style>
+  <h1>이제 책을 빌릴 수 있어요</h1>
+  <p class="card">대출 카드<br>숲속도서관 본관</p>
+  <p>첫 책은 본관 1층 안내대에서 이 화면을 보여 주고 빌리세요.</p>
+</main>

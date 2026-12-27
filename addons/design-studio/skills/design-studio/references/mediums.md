@@ -27,7 +27,10 @@ grey and colour what is to be seen. Write the name at the line or the bar instea
 five colours. Risks as 「10명 중 3명」. Made-up rows carry 「예시 데이터」 on the picture.
 
 **Slides.** The title is a claim in one sentence, and the slide shows its proof: a chart, a picture, a comparison. The
-title stands at the same place on every slide of a kind. The source stands at the foot.
+title stands at the same place on every slide of a kind. The source stands at the foot. A talk is one draft: each slide is
+a page in an element of its own, such as `<section data-page="cover">`, and `slide` is the only frame. They number
+themselves: `counter-reset: n var(--page-number) m var(--page-count)` on an element that stands outside of them, and
+`content: counter(n) " / " counter(m)` in its `::before`.
 
 **Motion.** It explains why something has changed: 100 to 200ms for a control, 300 to 400ms for something large, coming in with
 `curve(0, 0, 0, 1)` and leaving faster with `curve(0.3, 0, 1, 1)`. A drawing shows the page

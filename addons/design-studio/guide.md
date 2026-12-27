@@ -26,6 +26,15 @@ element of the part, and a <tr> is a row of its table. A part takes only what it
 class="card {class}" lets a place add one. A frame that is only a width has the height of a screen, 844px
 below 700 and 900 from there: 100vh is that, and a longer page is drawn whole.
 
+SEVERAL PAGES of one thing, such as a shop, a sign-up or a talk, go into one draft. Write them one after the
+other, each in an element of its own with data-page="menu", in the order that people come to them. What
+stands outside of these is on every page, so a header is written once. What only some have can be a part. A
+<style> or a <title> inside of one is for that page alone. Each page is drawn without the others, so hide
+nothing. It goes out as menu.html, and what leads to it says so: <a href="menu.html">, <form
+action="done.html">. A link to the page that it stands on gets aria-current="page". The picture 390 shows
+all pages beside each other, and "menu 390" one. Read or look at one as slow-bread/4:menu. Its elements are
+menu:e12. A person chooses between drafts, not between pages.
+
 THE FOUNDATION holds the decisions, one a line. The page uses them by name, and needs no :root
 for them: title.size is var(--title-size). A page without one is drawn too, but cannot be mixed with others.
 The foundation can come first, without a page: the answer shows in use what it decides, and a person can

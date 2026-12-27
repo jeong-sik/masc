@@ -14,6 +14,7 @@ spoil what is there.
 | Begin a change to a screen that exists | `design_import` with `design`, `brief`, `from`, and `text` or `file` |
 | First drawing of a design | `design_draw` with `design`, `brief`, `foundation`, `page` |
 | A foundation before there is a page | `design_draw` without `page`; see `references/foundation.md` |
+| Several pages of one thing, such as a sign-up | One `design_draw`, with each page in an element that has `data-page`; see section 2 |
 | Every change after that | `design_edit`; it answers with the measured difference |
 | See one closer, or several beside each other | `design_look` |
 | Put drafts before a person | `design_show`, with what they decide; the answer comes as that person's message |
@@ -115,6 +116,22 @@ Be bold in one place and quiet everywhere else.
 
 Every part of the page answers something that a reader came to ask. Take out a part that answers
 nothing.
+
+### Several pages
+
+A shop, a sign-up, a list with its detail, a talk: pages that people go through one after the other are one draft.
+
+1. Write down the way before the pages: where people come in, what they press to go on, where it ends, and how they
+   get back. The report says which page leads to which, and names those that nothing leads to.
+2. Draw the one or two pages that carry the most, with their `data-page` from the start, and put them right. Then add
+   the others with an edit such as `{"put": "<main data-page=\"done\">…</main>", "where": "after", "of": "menu"}`. What they
+   share is decided by then.
+3. Write what is on every page once, outside of them, and make a part of what only some have. A header that is typed
+   into each page keeps an old word on one of them sooner or later.
+4. Look at all of them in the picture that is called by the size alone, such as `390`. What comes back, such as the
+   header, the title and the button that leads on, stands where it stood on the page before. Then see each alone.
+5. Not every state needs a page. An empty list, a wrong field and longer words come with `design_look`. Draw one as a
+   page when somebody has to decide on it or to build it.
 
 ## 3. Decisions with their reasons
 

@@ -1091,11 +1091,11 @@ let test_cable_event_turn () =
   append_line line;
   append_line same_subject;
   let opened = open_turn ws "alpha" ~stimuli:[Turn_log.Patchbay_event {event = envelope.event_id}] 1 in
-  let read ~reads_keeper =
-    query ws ~reads_keeper
-      {|{
+  let read ~reads_keeper variables =
+    query ws ~reads_keeper ~variables
+      {|query CableTurns($readTurns: Boolean) {
         patchbayCablePassages(patchId: "calls", cableId: "called",
-          fromJack: "keeper:alpha.out.owner_mention", toJack: "keeper:alpha.in.inbox", limit: 5, readTurns: true) {
+          fromJack: "keeper:alpha.out.owner_mention", toJack: "keeper:alpha.in.inbox", limit: 5, readTurns: $readTurns) {
           ... on PatchbayCablePassageLines {
             newest { subjectKey eventRef turnOpenedAt turnClosedAt turnRef turnOutcome turnCallsUntil turnLogUnreadable }
           }
@@ -1132,10 +1132,24 @@ let test_cable_event_turn () =
   let hidden = T.for_lines ~config:ws.config ~reads_keeper:(Fun.const false)
       ~pending:(held (Some ws.now)) [line] in
   Alcotest.(check bool) "private running turn withheld" true (hidden line = T.Unobserved);
-  let privately = read ~reads_keeper:(Fun.const false) in
-  Alcotest.(check bool) "private record withheld" true
-    (List.for_all (fun row -> member "turnRef" row = `Null && member "turnOpenedAt" row = `Null) privately);
-  (match read ~reads_keeper:(String.equal "alpha") with
+  let without_turns why rows =
+    Alcotest.(check int) (why ^ " keeps both deliveries") 2 (List.length rows);
+    List.iter
+      (fun row ->
+        Alcotest.(check bool) (why ^ " keeps the event") true (member "eventRef" row <> `Null);
+        Alcotest.(check bool) (why ^ " reports no log error") true (member "turnLogUnreadable" row = `Bool false);
+        List.iter
+          (fun field -> Alcotest.(check bool) (why ^ " hides " ^ field) true (member field row = `Null))
+          ["turnRef"; "turnOpenedAt"; "turnClosedAt"; "turnOutcome"; "turnCallsUntil"])
+      rows
+  in
+  let requested = ["readTurns", `Bool true] in
+  without_turns "private recipient" (read ~reads_keeper:(Fun.const false) requested);
+  let allowed = read ~reads_keeper:(String.equal "alpha") in
+  without_turns "no request" (allowed []);
+  without_turns "null request" (allowed ["readTurns", `Null]);
+  without_turns "disabled request" (allowed ["readTurns", `Bool false]);
+  (match allowed requested with
    | [different; matching] ->
        Alcotest.(check bool) "same subject, distinct events" true
          (member "subjectKey" matching = member "subjectKey" different

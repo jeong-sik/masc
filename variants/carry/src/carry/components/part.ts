@@ -97,8 +97,8 @@ const FROM_A_SITE = 'https://site.invalid/'
 /** What the page of a design is called among its components. No part has a capital in its name. */
 export const PAGE = 'Page'
 
-/** The components of a design by their names, those of the parts first and the page last, where there is one. */
-export function componentsOf(parts: readonly Part[], sheet: string | undefined): { readonly components: Components; readonly lost: readonly Loss[] } {
+/** The components of a design by their names, those of the parts first and the page last. */
+export function componentsOf(parts: readonly Part[], sheet: string): { readonly components: Components; readonly lost: readonly Loss[] } {
   const lost: Loss[] = [], trees = new Map(parts.map(({ name, html }) => [name, partOf(html)]))
   const isPart = (element: Tree.Element): boolean => isPlain(element) && trees.has(element.tagName)
   const partsIn = (tree: Tree.DocumentFragment) => new Set([...nodesOf(tree)].flatMap(n => (isElement(n) && isPart(n) ? [n.tagName] : [])))
@@ -156,12 +156,11 @@ export function componentsOf(parts: readonly Part[], sheet: string | undefined):
 
   const components = new Map([...read].map(([name, { stilled, ...part }]): [string, Component] => {
     const why = whyNot(name), addresses = addressesOf(name)
-    if (why) lost.push({ in: 'components/', what: name, outcome: 'dropped', say: `${why} ${sheet === undefined ? '' : 'sheet.html has its markup written out, and '}React has it as a component.` })
+    if (why) lost.push({ in: 'components/', what: name, outcome: 'dropped', say: `${why} sheet.html has its markup written out, and React has it as a component.` })
     for (const all of [stilled, still(part.tree, asks)]) lost.push(...lossesOf(all, `components/${name}`))
     return [name, { ...part, holes: holesIn(part.tree), addresses, element: why === undefined }]
   }))
 
-  if (sheet === undefined) return { components, lost }
   // Nothing is given to the page, so a brace in it is a letter and a slot is an element like any other. What is taken out of it is told for sheet.html.
   const page = pageOf(sheet), tree = partOf('')
   still(page, asksIn(components))

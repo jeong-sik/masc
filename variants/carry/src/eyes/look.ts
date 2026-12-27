@@ -72,12 +72,8 @@ export interface Drawing {
   picture(region?: Region, scale?: number): Promise<Buffer>
   /** The same, point by point. */
   pixels(region?: Region, scale?: number): Promise<Pixels>
-  /** Brings all that moves to its end. */
-  settle(): Promise<void>
   /** Runs a function in the page as it is laid out now. */
   readonly run: Page['run']
-  /** Asks the browser itself something about the page. */
-  readonly call: Page['call']
   /** Where an element of the last frame lies on the page. */
   find(selector: string): Promise<Region | undefined>
   fonts(): Promise<Drawn[]>
@@ -173,8 +169,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
   } catch (problem) { await page.close().catch(() => undefined); throw problem }
 
   return {
-    refused, run: page.run, call: page.call,
-    settle: () => page.run(rest),
+    refused, run: page.run,
     pixels: async (region = whole, scale = 1) => readPng(await shoot(region, scale, { format: 'png', optimizeForSpeed: true })),
     async wants(frame) { await lay(frame); return page.run(readCuts) },
     async carry(rules) {

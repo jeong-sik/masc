@@ -15,7 +15,7 @@ import type { Sort } from './foundation.ts'
 import type { Loss } from './loss.ts'
 import type { Share } from './share.ts'
 
-export const PROTOCOL = 3
+export const PROTOCOL = 2
 
 /** The SHA-256 of some bytes, in 64 small hex digits. */
 export type Sha = string
@@ -49,12 +49,6 @@ export interface Draft {
   readonly foundation?: Foundation
   /** The names of the foundation, each after the names that it needs. */
   readonly order: readonly string[]
-  /**
-   * The page. A blank one is no page yet: then all that would draw it or look
-   * at it has a specimen in its place, which shows what the foundation decides.
-   * It comes from the lines of the foundation alone. Its elements have marks
-   * for `look` and `place`, and cannot be read or edited.
-   */
   readonly sheet: Sha
   readonly parts: readonly Piece[]
   readonly pictures: readonly Picture[]
@@ -129,18 +123,7 @@ export type State = 'hover' | 'focus' | 'pressed' | 'open' | 'checked' | 'disabl
 /** What a page looks like with content that its author did not think of. */
 export type Stress = 'long' | 'short' | 'empty' | 'many' | 'large'
 
-/**
- * A page that something has happened to. `at` names the element that is in the
- * state or holds the other content; without it, that is all of what is shown.
- * There every box is checked, every field wrong, every button and field
- * disabled. The pointer, the focus or a press is on one element of each kind,
- * and of all that can open the first does.
- */
-export type Case =
-  | { readonly state: State; readonly at?: string }
-  | { readonly stress: Stress; readonly at?: string }
-
-/** A drawing, or a part of it at its own size or larger. Of `state`, `stress`, `moments` and `cases` one at a time. */
+/** A drawing, or a part of it at its own size or larger. */
 export interface Look {
   readonly ask: 'look'
   readonly draft: Draft
@@ -148,38 +131,19 @@ export interface Look {
   /** An element such as e12. Left out for the whole drawing. */
   readonly at?: string
   readonly scale: 1 | 2
-  /** Puts the element into the state, or what in it can be so. Without one, an element of each kind on the page. */
   readonly state?: State
-  /** Puts other content into the element, or into the whole page. */
   readonly stress?: Stress
-  /** Up to 12 instants, in ms after the page has opened: how it stands at each of them, or how the element does. */
+  /** Milliseconds after the page has opened. Several make a strip. Left out for the page at rest. */
   readonly moments?: readonly number[]
-  /** Up to 6: the drawing at rest, or the element, and beside it the same in each of these cases, all at one size. */
-  readonly cases?: readonly Case[]
 }
 
-/**
- * Drawings beside each other in one picture. From `far` each is there twice: what a
- * screen shows of it, small, and the same blurred until only its masses are left.
- */
-export interface Beside {
-  readonly ask: 'beside'
-  readonly cells: readonly {
-    readonly label: string
-    readonly picture: Sha
-    readonly width: number
-    readonly height: number
-    /** What it was drawn at, such as "390". `far` needs it, since a screen shows only so much of a page. */
-    readonly frame?: string
-  }[]
-  readonly far?: boolean
-}
+/** Drawings beside each other in one picture. */
+export interface Beside { readonly ask: 'beside'; readonly cells: readonly { readonly label: string; readonly picture: Sha; readonly width: number; readonly height: number }[] }
 
-/** The files of a release, in one tar. A foundation goes out without a page too, and with its specimen. */
+/** The files of a release, in one tar. */
 export interface Carry {
   readonly ask: 'carry'
   readonly draft: Draft
-  /** As `draw` answered it. */
   readonly page: Sha
   readonly pictures: readonly { readonly frame: string; readonly picture: Sha }[]
   /** "slow-bread" and "1.0.0". */
@@ -219,9 +183,6 @@ export interface Shown {
   readonly facts: Sha
 }
 
-/** Where an element lies at one of the sizes, in px of the page. */
-export interface Spot { readonly frame: string; readonly x: number; readonly y: number; readonly width: number; readonly height: number }
-
 /** Something that was measured. Places with the same number and nothing to tell apart are one reading. */
 export interface Reading {
   readonly value: Share
@@ -232,18 +193,10 @@ export interface Reading {
   readonly say: string
   /** Why its author wants it so. Such a reading breaks no promise, and is told on its own. */
   readonly meant?: string
-  /**
-   * Of one that lies outside what every design promises, the element that `say`
-   * names, at each size where it does. Left out for the page as a whole. A size
-   * that nobody asked for has no picture and can be among them.
-   */
-  readonly spots?: readonly Spot[]
 }
 
 /** A promise, and all that was measured for it. */
 export interface Bound {
-  /** Its name in data/eyes.json, when it is one that every design makes. */
-  readonly check?: string
   /** `area(accent) <= 5%`, or in words when it is one that every design makes. */
   readonly text: string
   /** Where its line stands in the foundation. `house`: every design promises it, and no line says so. */
@@ -259,16 +212,12 @@ export interface Drawn {
   /** The page alone, with its fonts and pictures inside. */
   readonly page: Sha
   readonly frames: readonly Shown[]
-  /** The promises of the foundation in the order of their lines, then those that every design makes. Those about a page have no readings as long as there is none. */
+  /** The promises of the foundation in the order of their lines, then those that every design makes. */
   readonly bounds: readonly Bound[]
   /** What the draft refers to and is not there, a line each: a name without a value, a part, a picture. */
   readonly lacking: readonly string[]
-  /** What is worth knowing and breaks nothing: first that there is no page yet, where that is so, then fonts, values written out instead of named, what was not looked at. */
+  /** What is worth knowing and breaks nothing: fonts, values written out instead of named, what was not looked at. */
   readonly notes: readonly string[]
-  /** What it looks like in a few words that can be counted among designs, such as a cream ground. */
-  readonly habits: readonly { readonly key: string; /** Reads after "it has". */ readonly say: string }[]
-  /** Those of them that models draw when nobody asks, in a line. Null where there are none, or where the foundation says why. */
-  readonly usual: string | null
   /** False when something that can come later was missing, such as a font. The add-on does not keep such an answer. */
   readonly whole: boolean
 }
@@ -285,13 +234,6 @@ export interface Changed {
   readonly because: readonly string[]
   /** A whole line, frame included. */
   readonly say: string
-  /**
-   * Where that is seen in the drawing before, and in this one. Left out for what
-   * only moved or grew because something else did, and for the page itself. What
-   * is in one of the drawings alone has no place in the other.
-   */
-  readonly was?: readonly Spot[]
-  readonly is?: readonly Spot[]
 }
 
 export interface Answers {

@@ -31,8 +31,6 @@ export interface Lined {
 export interface Remembered {
   /** "390", "1440 dark" */
   readonly frame: string
-  /** Nobody had written a page, so its elements are those of a specimen. */
-  readonly specimen?: true
   /** Of its picture. */
   readonly width: number; readonly height: number
   /** How far the page goes on, which can be further than its picture. */
@@ -70,11 +68,11 @@ function told(value: Value, values: Values, width: number): string {
   }
 }
 
-export function remember({ seen: { frame, whole, facts, nodes, worn, prints } }: Pick<Shown, 'seen'>, values: Values, built: Built, specimen = false): Remembered {
+export function remember({ seen: { frame, whole, facts, nodes, worn, prints } }: Pick<Shown, 'seen'>, values: Values, built: Built): Remembered {
   const named = ({ light, dark, needs, text }: Settled): Named => {
     const value = (frame.dark ? dark : undefined) ?? light, fluid = value.kind === 'number' && value.narrow !== value.wide && values.has(SCREEN)
     return { kind: value.kind, is: told(value, values, frame.width), needs: fluid ? [...needs, SCREEN] : needs, text }
   }
   const names = Object.fromEntries([...values].map(([name, settled]) => [name, named(settled)]))
-  return { frame: nameOf(frame), ...(specimen ? { specimen } : {}), width: whole.width, height: whole.height, long: lengthOf(frame, facts.height), names, nodes, worn, built, lined: linedOf(facts), prints }
+  return { frame: nameOf(frame), width: whole.width, height: whole.height, long: lengthOf(frame, facts.height), names, nodes, worn, built, lined: linedOf(facts), prints }
 }

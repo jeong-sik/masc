@@ -99,8 +99,6 @@ export interface Paired {
 export function paired(before: readonly Remembered[], after: readonly Remembered[], marks: Marks | undefined): Paired {
   const [was, is] = [before[0], after[0]]
   if (!was || !is) return { to: new Map() }
-  // Nobody wrote the elements of a specimen, so none of them went on into the other text.
-  if (was.specimen || is.specimen) return { to: new Map(), typed: [items(before).length, items(after).length] }
   // Something can be in both texts and drawn after the change alone.
   if (marks) return { to: new Map([...carried(was, is, marks), ...carried(is, was, marks.map(([b, a]) => [a, b])).map(([a, b]): [string, string] => [b, a])]) }
   // The same text stands for itself, also where two of its elements say the same.

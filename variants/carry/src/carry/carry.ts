@@ -29,11 +29,10 @@ export interface Release {
   readonly story: readonly string[]
   readonly lang: string
   readonly foundation: { readonly read: Foundation; readonly values: Values } | undefined
-  /** None where nobody has written a page yet. Then the foundation goes out by itself. */
-  readonly sheet: string | undefined
+  readonly sheet: string
   readonly parts: readonly Part[]
   readonly assets: ReadonlyMap<string, Asset>
-  /** As the engine drew it, with everything inside: the page, or the specimen of the foundation where there is none. */
+  /** As the engine drew it, with everything inside. */
   readonly page: string
   readonly drawings: readonly { readonly frame: string; readonly picture: Buffer }[]
 }
@@ -58,7 +57,7 @@ function picturesOf(pictures: readonly Asset[]): ReadonlyMap<string, string> {
 
 /** Every file of a release stands in a folder of its name, so that a newer version can be laid over an older one. */
 export async function carry(release: Release, fonts: WholeFonts): Promise<{ readonly files: readonly Parcel[]; readonly lost: readonly Loss[] }> {
-  const { name, version, foundation, sheet = '', parts, page, lang } = release, design = `${name} ${version}`, isPage = release.sheet !== undefined, drawn = isPage ? 'page.html' : 'specimen.html'
+  const { name, version, foundation, sheet, parts, page, lang } = release, design = `${name} ${version}`
   if (!NAME.test(name)) throw new Error(`"${name}" cannot name a release; write it like slow-bread`)
   if (!VERSION.test(version)) throw new Error(`"${version}" is not a version; write it like 1.0.0`)
   for (const part of parts) if (!NAME.test(part.name)) throw new Error(`"${part.name}" cannot name a part; write it like day-row`)
@@ -75,7 +74,7 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
     lost.push(...left)
   }
 
-  const worn = await fontsOf(page, drawn, foundation?.values, fonts), styles: string[] = []
+  const worn = await fontsOf(page, foundation?.values, fonts), styles: string[] = []
   for (const [file, data] of worn.files) files.set(file, data)
   if (foundation) {
     const css = foundationCss(foundation, worn.rules), format = tokens(foundation), theme = tailwind(foundation)
@@ -88,7 +87,7 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
     files.set('fonts.css', `${worn.rules.join('\n')}\n`)
   }
 
-  const { components, lost: undone } = componentsOf(parts, release.sheet), react = reactFiles(components, design, pictures)
+  const { components, lost: undone } = componentsOf(parts, sheet), react = reactFiles(components, design, pictures)
   // What is left out of them is told for their components.
   for (const part of parts) files.set(`parts/${part.name}.html`, stillText(part.html, partOf, asksIn(components)).text)
   for (const component of components.values()) {
@@ -104,8 +103,7 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
     sheet, lang, parts, components, address: from('pictures/'),
     styles: [...styles, ...inUse.flatMap(c => (c.css ? `components/${c.name}.css` : []))], scripts: inUse.flatMap(c => (c.element ? `components/${c.name}.js` : [])),
   })
-  files.set(drawn, page)
-  if (isPage) files.set(SHEET, opens.page)
+  files.set('page.html', page).set(SHEET, opens.page)
   for (const { frame, picture } of release.drawings) files.set(`drawings/${inPath(frame)}.webp`, picture)
   if (story.length) files.set('story.txt', `${story.join('\n')}\n`)
 

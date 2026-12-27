@@ -834,7 +834,7 @@ body.is-mini #video-booth::part(stage) {
   flex-wrap: wrap;
 }
 
-#request-retry[aria-busy="true"] {
+.req-form .form-row button[aria-busy="true"] {
   cursor: wait;
   border-style: dashed;
 }

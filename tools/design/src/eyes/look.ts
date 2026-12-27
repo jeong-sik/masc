@@ -31,6 +31,8 @@ export interface Frame {
   /** A poster ends where its frame ends; a page goes on below it. */
   readonly fixed: boolean
   readonly dark: boolean
+  /** It shows the parts of a draft beside each other, and not its page. */
+  readonly parts?: true
 }
 
 /** The family that was asked for, and the ones that drew the letters. */

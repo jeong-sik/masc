@@ -20,7 +20,8 @@ test('a frame is read as somebody writes it', () => {
   }
   assert.deepEqual(readFrame('a4'), { width: 794, height: 1123, fixed: true, dark: false })
   assert.deepEqual(readFrame('email'), { width: 600, height: 844, fixed: false, dark: false })
-  for (const text of ['', '9', '00', '000', '0390', '390x00', '390x', 'x844', '390px', 'dark', '390 night', 'slides', 'slidex2', 'slide2', 'a4x2', 'a42', 'og2', 'emailx2', 'A4']) {
+  assert.deepEqual(['parts', ' parts dark '].map(text => { const frame = readFrame(text); return frame && [nameOf(frame), frame.parts, isPhone(frame)] }), [['parts', true, false], ['parts dark', true, false]])
+  for (const text of ['', '9', '00', '000', '0390', '390x00', '390x', 'x844', '390px', 'dark', '390 night', 'slides', 'slidex2', 'slide2', 'a4x2', 'a42', 'og2', 'emailx2', 'A4', 'partsx2', 'parts 390', 'part']) {
     assert.equal(named(text), undefined, text)
   }
 })

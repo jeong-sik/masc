@@ -1,4 +1,5 @@
 import { pickScores } from './batch-files.mjs'
+import { gpBinaryFile } from './score-formats.mjs'
 import { downloadBlob } from './score-download.mjs'
 import { batchPanel, showGroups, showResults } from './batch-dialog-view.mjs'
 import { choosePowerTabBar } from './powertab-dialog.mjs'
@@ -62,6 +63,7 @@ export function openBatchDialog(host, { run, closed }) {
       })
     } catch (error) { ui.problem.textContent = message(error) }
     selected = showGroups(ui, picked, skipped, changeFile)
+    ui.textChoice.hidden = !selected.some(file => gpBinaryFile(file.name))
     ui.message.textContent = !source.length ? '파일이나 폴더를 고르세요.'
       : !selected.length ? '변환할 악보가 없습니다. 범위와 확장자를 확인하세요.'
         : source.length + '개 중 ' + selected.length + '개를 변환합니다.'
@@ -133,7 +135,8 @@ export function openBatchDialog(host, { run, closed }) {
         signal: owner.signal,
         stop() { if (current()) cancel() },
       })
-      const output = await run({ files, target, signal: owner.signal, progress, chooseFirstBar })
+      const choice = ui.textChoice.hidden ? {} : { gpEncoding: ui.gpEncoding.value }
+      const output = await run({ files, target, signal: owner.signal, progress, chooseFirstBar, ...choice })
       if (!current()) return
       if (output.results.length !== files.length)
         throw new Error('선택한 파일 수와 변환 결과 수가 다릅니다. 다시 시도하세요.')
@@ -204,7 +207,7 @@ export function openBatchDialog(host, { run, closed }) {
   }
   ui.all.onclick = () => checkExtensions(true)
   ui.none.onclick = () => checkExtensions(false)
-  ui.recursive.onchange = ui.extensions.onchange = ui.target.onchange = choose
+  ui.recursive.onchange = ui.extensions.onchange = ui.target.onchange = ui.gpEncoding.onchange = choose
   ui.run.onclick = convert
   ui.cancel.onclick = cancel
   ui.download.onclick = download
